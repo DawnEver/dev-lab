@@ -14,6 +14,8 @@ the subject (:data:`STANDING`, :func:`read_answer`), so a preflight shows the re
 ``rederives`` says the action changes WHAT ITS HOST DERIVES OR ADMITS afterwards -- its live config (sudo doors, the
 placed family file), its installed revision (the verbs and subjects that revision knows) -- so a later step of a
 plan on that host can only be checked once this one ran (:mod:`dev_lab.dev.planrunpreflight`: ``after step N``).
+``inbox`` says the action is carried out by its HOST, not by the client that granted it: the client delivers the
+credential to the issuer's inbox and the host's timer drains it (:mod:`dev_lab.ops.consent.inbox`).
 """
 
 from __future__ import annotations
@@ -58,6 +60,7 @@ class Action:
     boundary: bool
     reads: tuple[str, ...] = ()
     rederives: bool = False
+    inbox: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a row that lies: an unknown scope, or a default above its ceiling."""
@@ -96,6 +99,9 @@ ACTIONS: Final[Mapping[str, Action]] = MappingProxyType({
         # One `ops upgrade --sha S` (dev-lab installed at S, the declared upgrade ref's tip); subject = S.
         Action('ops.upgrade', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=True,
                reads=('upgrade',), rederives=True),
+        # One `ops install` on the issuer's host, delivered to its inbox and run by its root `config tick` (user ruling
+        # 2026-11-27: a manual reinstall from a workstation, no ssh); subject = the reason, a free label.
+        Action('ops.install', {}, SINGLE, 1 * _HOUR, 6 * _HOUR, boundary=True, rederives=True, inbox=True),
         # One `ops forge protect apply` (one repo's declared branch protection at a ref); subject = the repo, the ref
         # and the rendered protection's digest.
         Action('ops.forge.protect', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=True,

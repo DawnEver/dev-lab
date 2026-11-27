@@ -5,7 +5,8 @@ Verbs: ``install``, ``promote``, ``judge``,
 ``probe``, ``breakglass serve|tick``,
 ``consent serve|enroll|keygen|ready`` (:mod:`dev_lab.ops.consentverbs`), ``backup export|pull``,
 ``access enroll|adopt``, ``disk``, ``clean`` (:mod:`dev_lab.ops.disk`), ``config apply|tick``
-(:mod:`dev_lab.ops.configdoor`), ``forge account ensure`` and ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`),
+(:mod:`dev_lab.ops.configdoor`; a tick then drains the consented reinstalls, :mod:`.reinstall`),
+``forge account ensure`` and ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`),
 ``forge protect plan|apply`` (:mod:`dev_lab.ops.forgeprotection`).
 
 Exit codes: 0 done, 1 a failure (alerted), 2 refused. ``install --root <dir>`` renders into a test root.
@@ -27,6 +28,7 @@ from dev_lab.ops import (
     disk,
     forgeaccounts,
     githubwho,
+    reinstall,
     secretplace,
 )
 from dev_lab.ops.config import load
@@ -121,7 +123,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         'judge': lambda: judge_verb(config),
         'upgrade': lambda: upgrade_verb(config, args),
         'config': lambda: (
-            configverbs.tick(config, alert=lambda title, detail: alert(config, title, detail), render=rendered)
+            max(
+                configverbs.tick(config, alert=lambda title, detail: alert(config, title, detail), render=rendered),
+                reinstall.drain_verb(
+                    config, alert=lambda title, detail: alert(config, title, detail), install=rendered
+                ),
+            )
             if args.action == 'tick'
             else configverbs.apply(
                 config,

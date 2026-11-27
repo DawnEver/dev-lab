@@ -116,6 +116,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgeorphan',  # MERGE-OR-DELETE executed: an orphaned PR is labeled to the integrator (2026-11-15)
     'forgebacklog',  # a ready head unreviewed past the bound pages once, new here
     'forgebreakglass',
+    'forgehost',  # a consented reinstall of the forge host's role files from a workstation (2026-11-27), new here
     'forgeauthnotice',  # the session-start token check: a refused forge token heard before an agent complains
     'forgereview_bundle',
     'forgereview_job',  # an in-kit split of forgetakeover: the forge's review job

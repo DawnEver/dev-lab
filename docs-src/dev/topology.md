@@ -223,6 +223,10 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
 - Each merge carries a `Break-Glass: <reason>` trailer (at least `min_reason` characters) that opens a follow-up
   issue; the wave sends ONE summary alert when it ends. Client: `python -m dev_lab.dev.forge breakglass
   open|close|ack|status` and `forge pr breakglass` (`dev_lab.dev.forgebreakglass`).
+- A manual reinstall of the issuer host's role files (`ops install`) needs no ssh: `python -m dev_lab.dev.forgehost
+  reinstall --preflight --reason R`, then `--code <code> --reason R`, grants an `ops.install` credential and delivers
+  it to the issuer's inbox; the host's root `config tick` runs it once and settles the outcome, read back with
+  `--status <id>` (`dev_lab.ops.reinstall`, `dev_lab.ops.consent.inbox`).
 
 ## 7. Configuration files
 
