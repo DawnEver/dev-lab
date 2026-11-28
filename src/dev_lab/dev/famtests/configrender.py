@@ -52,6 +52,7 @@ from dev_lab.dev.famconfig import (
     render,
     ruff_config_path,
 )
+from dev_lab.dev.famfiles import repo_base
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.famtests._configrender_readings import (
     Reopening,
@@ -106,7 +107,7 @@ def assert_artifact_is_rendered(
     measured today, one lab runs a Makefile target and the other an inline interpreter line -- and a
     guessed remedy is a refusal nobody can act on, which is how a refusal gets routed around.
     """
-    base = artifact_base(artifact)
+    base = repo_base(artifact, root)
     report = inspect_file(root / artifact, base, deltas[artifact])
     if report.status == INSTALLED:
         return

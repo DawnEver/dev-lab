@@ -29,6 +29,7 @@ from dev_lab.dev.famfiles import (
     render_all,
     render_argv,
     render_repo,
+    repo_base,
 )
 from dev_lab.dev.famtests.famfiles import (
     assert_every_managed_file_is_rendered,
@@ -125,6 +126,29 @@ def test_a_rendered_file_is_lf_on_every_os(tmp_path: Path) -> None:
     render_all(tmp_path, rendered, write=True)
     for name in rendered:
         assert b'\r\n' not in (tmp_path / name).read_bytes(), name
+
+
+_EXTENSION_LAYOUT: Final = "[layout]\n'.' = ['.toml']\n'src/pkg' = ['.py', '.pyd', '.so', '.pdb']\n"
+_PURE_LAYOUT: Final = "[layout]\n'.' = ['.toml']\n'src/pkg' = ['.py']\n"
+
+
+def test_a_declared_extension_directory_ignores_its_native_debug_symbols(tmp_path: Path) -> None:
+    """PLANTED (#1120): a layout row placing a compiled extension renders the .pdb / .dSYM it builds as ignored."""
+    (tmp_path / 'layout.toml').write_text(_EXTENSION_LAYOUT, encoding='utf-8')
+    render_all(tmp_path, {'.gitignore': DELTAS['.gitignore']}, write=True)
+    lines = (tmp_path / '.gitignore').read_text(encoding='utf-8').splitlines()
+    assert {'/src/pkg/*.pdb', '/src/pkg/*.dSYM/'} <= set(lines)
+    assert '.gitignore: current' in render_all(tmp_path, {'.gitignore': DELTAS['.gitignore']}, write=False)
+    assert '/src/pkg/*.pdb' in repo_base('.gitignore', tmp_path).lines
+
+
+def test_a_layout_with_no_compiled_extension_renders_no_debug_symbol_line(tmp_path: Path) -> None:
+    """CONTROL (#1120): no .pyd/.so placement, no .pdb / .dSYM line -- the lines are derived, not constant."""
+    (tmp_path / 'layout.toml').write_text(_PURE_LAYOUT, encoding='utf-8')
+    render_all(tmp_path, {'.gitignore': DELTAS['.gitignore']}, write=True)
+    text = (tmp_path / '.gitignore').read_text(encoding='utf-8')
+    assert '.pdb' not in text
+    assert '.dSYM' not in text
 
 
 def test_famfiles_writes_the_agents_section_and_keeps_the_repo_text(tmp_path: Path) -> None:
