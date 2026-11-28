@@ -238,6 +238,39 @@ def test_the_shell_targets_are_every_place_a_line_writes(command: str, targets: 
     assert shell_targets(command.removeprefix('CONTROL: ')) == targets
 
 
+@pytest.mark.parametrize(
+    'command',
+    [
+        'x=$(git -C $w branch --show-current 2>/dev/null)',
+        'git merge-base --is-ancestor a b 2>/dev/null && echo y',
+        'foo 2>/dev/null; bar',
+        'foo 2>/dev/null || bar',
+        '(cmd >/dev/null)',
+        '(cmd>NUL)',
+        'x=$(cmd 2>NUL); echo $x',
+        'echo "$(git -C "$w" branch 2>/dev/null)"',
+        'x=`cmd 2>/dev/null`; echo $x',
+        '`cmd >NUL`',
+        'x=$(echo `cmd 2>/dev/null`)',
+    ],
+)
+def test_a_discard_is_never_a_write_target_wherever_it_closes(family: dict[str, Path], command: str) -> None:
+    """#1122: ``/dev/null``/``NUL`` before ``)``, a backtick, ``;``, ``&&`` or ``||`` writes nothing."""
+    assert judge(_payload(command, family['repo']), allowed=_fallback(family), admitted=()) is None, command
+
+
+@pytest.mark.parametrize('command', ['echo x > C:/elsewhere/f', 'x=`cmd > C:/elsewhere/f`', '(cmd > C:/elsewhere/f)'])
+def test_planted_control_a_real_out_of_tree_redirect_still_refuses_with_a_door(
+    family: dict[str, Path], command: str
+) -> None:
+    """The control for the discard test above: an out-of-tree target in the same shapes refuses and names a door."""
+    reason = judge(_payload(command, family['repo']), allowed=_fallback(family), admitted=())
+    assert reason is not None, command
+    assert 'elsewhere/f' in reason
+    assert writeroots.REMEDY in reason
+    assert 'scratch/f' in reason
+
+
 @pytest.mark.parametrize('target', ['D:/var/x.txt', 'C:\\tmp\\out.csv'])
 def test_a_drive_spelled_target_is_absolute_on_every_os(tmp_path: Path, target: str) -> None:
     """A drive letter names a root outside the call's cwd even where the OS has no drives (CI's POSIX runner)."""
