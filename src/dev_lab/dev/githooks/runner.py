@@ -51,7 +51,15 @@ from lab_commons.log import emit
 
 from dev_lab.dev import metrics, venvpointer, walls
 from dev_lab.dev.githooks import fitting, inprocess
-from dev_lab.dev.githooks._gitread import PushLine, git, parse_push_lines, pushed_paths, staged_paths, worktree_diff
+from dev_lab.dev.githooks._gitread import (
+    PushLine,
+    git,
+    parse_push_lines,
+    pushed_paths,
+    rewritten_paths,
+    staged_paths,
+    worktree_diff,
+)
 from dev_lab.dev.githooks.gitfailure import git_failed
 from dev_lab.dev.githooks.table import ADVISORY, STAGES, Hook, hook_table
 
@@ -167,9 +175,17 @@ def _run_hook(
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
-        rewrote = f'[githooks] pre-commit {hook.id}: it changed the working tree; review, stage, commit again'
-        return code or 1, f'{output}{rewrote}\n', after
+        return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after))}\n', after
     return code, output, tree
+
+
+def rewrote_lines(hook: Hook, paths: Sequence[str]) -> str:
+    """A pre-commit row rewrote *paths*: the commit was NOT made, and the door is staging them (#6998)."""
+    named = ' '.join(paths) or 'the working tree'
+    return (
+        f'{hook.wall_rule()}: commit aborted: {named} changed by pre-commit row {hook.id}; '
+        f'git add {named} and commit again\n  Door: git add {named}, review the change, and commit again'
+    )
 
 
 def _note(line: str) -> None:
