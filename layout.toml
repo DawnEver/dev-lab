@@ -29,6 +29,8 @@ retired = [
 '.codex' = []
 '.codex/rules' = ['.rules']
 '.github' = []
+# The editor settings the vscode render step writes (#1141).
+'.vscode' = ['settings.json']
 '.github/workflows' = ['.yml']
 'docs-src' = ['.md']
 'docs-src/dev' = ['.md']
