@@ -6,6 +6,7 @@ selects and runs the hooks of a stage; this one only asks git what the stage is 
 
 from __future__ import annotations
 
+import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,7 +17,16 @@ import lab_commons.launch as _door
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__all__ = ['ZERO_SHA', 'PushLine', 'git', 'parse_push_lines', 'pushed_paths', 'staged_paths', 'worktree_diff']
+__all__ = [
+    'ZERO_SHA',
+    'PushLine',
+    'git',
+    'parse_push_lines',
+    'pushed_paths',
+    'rewritten_paths',
+    'staged_paths',
+    'worktree_diff',
+]
 
 #: The object name git writes for the absent side of a ref: a deleted ref, or one the remote lacks.
 ZERO_SHA: Final = '0' * 40
@@ -126,3 +136,18 @@ def _has_commit(root: Path, sha: str) -> bool:
 def worktree_diff(root: Path) -> str:
     """The working tree's unstaged diff -- what a hook must not change during a commit."""
     return git(root, 'diff', '--no-color', '--binary')
+
+
+def _per_path(diff: str) -> dict[str, str]:
+    """*diff* (``git diff`` output) split into each path's own section, keyed by its post-image path."""
+    sections: dict[str, str] = {}
+    for section in re.split(r'^(?=diff --git )', diff, flags=re.MULTILINE):
+        if header := re.match(r'diff --git a/.+? b/(.+)$', section, flags=re.MULTILINE):
+            sections[header.group(1)] = section
+    return sections
+
+
+def rewritten_paths(before: str, after: str) -> tuple[str, ...]:
+    """The paths whose working-tree diff differs between *before* and *after* (two :func:`worktree_diff`)."""
+    old, new = _per_path(before), _per_path(after)
+    return tuple(sorted(path for path in old.keys() | new.keys() if old.get(path) != new.get(path)))
