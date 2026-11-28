@@ -18,9 +18,10 @@ from lab_commons.liveness import CreationClock, creation_stamp
 from lab_commons.proc import pid_alive
 
 from dev_lab.dev import stoprun as door
-from dev_lab.dev.proctable import process_cwds, process_executables, process_table, subtree
+from dev_lab.dev.proctable import Snapshot, process_table, snapshot, subtree
 from dev_lab.dev.servelock import was_stopped
 from dev_lab.dev.stopapproved import ApprovedRun
+from dev_lab.dev.stoporphan import Holder
 from dev_lab.dev.stoprun import stop
 from dev_lab.dev.stopsignatures import (
     SignaturesNotDeclared,
@@ -236,12 +237,25 @@ def _none_claimed() -> set[int]:
     return set()
 
 
-def test_an_orphan_vendor_tool_with_no_claim_is_stopped_children_first() -> None:
+def _gone_at_once(_pid: int, _seconds: float) -> bool:
+    return True
+
+
+def _frozen(table: dict, cwds: dict | None = None, exes: dict | None = None, stamps: dict | None = None) -> Snapshot:
+    """The table an orphan stop re-reads before its first kill and after its last: unchanged."""
+    return Snapshot(dict(table), dict(cwds or {}), dict(exes or {}), dict(stamps or {}))
+
+
+def test_an_orphan_vendor_tool_with_no_claim_is_stopped_root_first() -> None:
+    """An orphan's ROOT goes first: stopped last, a loop root starts its next child meanwhile (#1128 review, item 3)."""
     table = {40: (7, _DESIGNER), 41: (40, 'jmag solver child'), 20: (1, 'node server.js'), 1: (0, 'init')}
     killed: list[int] = []
-    code, lines = stop(40, table, dry_run=False, kill=killed.append, orphans=_ORPHANS, claimed=_none_claimed)
+    code, lines = stop(
+        40, table, dry_run=False, kill=killed.append, orphans=_ORPHANS, claimed=_none_claimed,
+        refresh=lambda: _frozen(table), gone=_gone_at_once,
+    )  # fmt: skip
     assert code == 0, lines
-    assert killed == [41, 40]
+    assert killed == [40, 41]
     assert 'orphan' in lines[0]
 
 
@@ -251,9 +265,13 @@ def test_a_node_side_jobsystem_and_a_scratch_watcher_are_orphans_too() -> None:
         60: (9, 'bash /d/repo/scratch/jmag_watch.sh'),
         61: (60, 'tail -F /d/repo/output/run.log'),
     }
-    for pid, expect in ((50, [50]), (60, [61, 60])):
+    for pid, expect in ((50, [50]), (60, [60, 61])):
         killed: list[int] = []
-        assert stop(pid, table, dry_run=False, kill=killed.append, orphans=_ORPHANS, claimed=_none_claimed)[0] == 0
+        code, lines = stop(
+            pid, table, dry_run=False, kill=killed.append, orphans=_ORPHANS, claimed=_none_claimed,
+            refresh=lambda: _frozen(table), gone=_gone_at_once,
+        )  # fmt: skip
+        assert code == 0, lines
         assert killed == expect
 
 
@@ -787,7 +805,7 @@ def test_complete_approval_cli_passes_the_exact_identity_and_user_words_to_the_o
         calls.append((pid, table, kwargs))
         return 0, ['would stop the approved controller']
 
-    monkeypatch.setattr(door, 'process_table', scene.fresh)
+    monkeypatch.setattr(door, 'snapshot', lambda _born: Snapshot(scene.fresh()))
     monkeypatch.setattr(door, 'stop', observed)
     words = 'Stop only the controller I just identified.'
     assert (
@@ -1028,73 +1046,123 @@ def test_a_venv_build_and_its_follow_are_runs_the_build_lock_wall_may_name() -> 
     assert not identify('python.exe -m dev_lab.dev.depcites'), 'PLANTED CONTROL: a sibling module is no build'
 
 
-# AN ORPHAN OF THIS CHECKOUT (2026-11-28, forge comment 44829 on v1 #1): a `sh mutate2.sh` tree whose shell TaskStop
-# had killed matched no signature and no orphan role, RAW-PROCESS-KILL refused taskkill, and nothing could stop it.
-# Its root sat in the checkout's regenerable output/; that place -- the ROOT's own, never a descendant's -- is the role.
+# AN ORPHAN OF THIS CHECKOUT (2026-11-28, forge comment 44829 on v1 #1; reworked after the #1128 review): a
+# `sh mutate2.sh` tree whose shell TaskStop had killed matched no signature and no orphan role, and RAW-PROCESS-KILL
+# refused taskkill. Its ROOT works in the checkout's output/ AND its environment names this session -- place is not
+# ownership, because every worktree's output resolves to the MAIN checkout's output/.
 
-_SH = r'"D:\Program Files\Git\usr\bin\sh.exe" mutate2.sh'
-_SH_EXE = r'D:\Program Files\Git\usr\bin\sh.exe'
+_SH = '"D:/Program Files/Git/usr/bin/sh.exe" mutate2.sh'
+_SH_EXE = 'D:/Program Files/Git/usr/bin/sh.exe'
+_ME = {'LAB_SESSION': 'lab-session-0001', 'CLAUDE_CODE_SESSION_ID': 'native-session-mine'}
+_OTHER = {'LAB_SESSION': 'lab-session-0001', 'CLAUDE_CODE_SESSION_ID': 'native-session-other'}
+_BORN = {45588: 100, 51136: 101, 11972: 102, 32384: 103}
 
 
 def _mutation_tree(checkout: Path, cwd: Path | str) -> tuple[dict, dict, dict]:
     """The measured shape: an orphaned sh -> sh -> cargo -> a test exe built under output/."""
     table = {45588: (38460, _SH), 51136: (45588, _SH), 11972: (51136, 'cargo.exe test'), 32384: (11972, 'geom.exe')}
     cwds = dict.fromkeys(table, str(cwd))
-    exes = {45588: _SH_EXE, 51136: _SH_EXE, 11972: r'C:\cargo.exe', 32384: str(checkout / 'output' / 'geom.exe')}
+    exes = {45588: _SH_EXE, 51136: _SH_EXE, 11972: 'C:/cargo.exe', 32384: str(checkout / 'output' / 'geom.exe')}
     return table, cwds, exes
 
 
 def _stop_in(
     checkout: Path,
-    table: dict,
-    cwds: dict,
-    exes: dict,
+    tree: tuple[dict, dict, dict],
     killed: list[int],
     *,
+    root_env: dict | None = _ME,
     claimed: Callable[[], set[int]] = _none_claimed,
-    born: CreationClock = creation_stamp,
+    born: CreationClock = _BORN.get,
+    holders: Callable[[], list[Holder]] = list,
+    environments: dict | None = None,
+    refresh: Callable[[], Snapshot] | None = None,
+    moved: frozenset[int] = frozenset(),
+    gone: Callable[[int, float], bool] = _gone_at_once,
+    dry_run: bool = False,
 ) -> tuple[int, list[str]]:
+    table, cwds, exes = tree
+    envs = {45588: root_env, **(environments or {})}
     return stop(
-        45588, table, dry_run=False, kill=killed.append, claimed=claimed, born=born, checkout=checkout, cwds=cwds,
-        executables=exes,
+        45588, table, dry_run=dry_run, kill=killed.append, claimed=claimed, born=born, checkout=checkout, cwds=cwds,
+        executables=exes, mine=_ME, identity_of=envs.get, holders=holders, moved=moved, gone=gone, stamps=_BORN,
+        refresh=refresh or (lambda: _frozen(table, cwds, exes, _BORN)),
     )  # fmt: skip
 
 
-def test_an_orphan_whose_root_sits_in_the_checkout_s_output_is_stopped_whole_children_first(tmp_path: Path) -> None:
-    table, cwds, exes = _mutation_tree(tmp_path, tmp_path / 'output' / 'logs' / 'review')
+def test_an_orphan_of_this_session_working_in_output_is_stopped_root_first(tmp_path: Path) -> None:
+    tree = _mutation_tree(tmp_path, tmp_path / 'output' / 'logs' / 'review')
     killed: list[int] = []
-    code, lines = _stop_in(tmp_path, table, cwds, exes, killed)
+    code, lines = _stop_in(tmp_path, tree, killed)
     assert code == 0, lines
-    assert killed == [32384, 11972, 51136, 45588]
+    assert killed == [45588, 51136, 11972, 32384]
     assert 'orphan of this checkout' in lines[0]
-    assert 'output' in lines[0]
+    assert 'names this session' in lines[0]
+
+
+def test_a_dry_run_lists_the_root_first_and_stops_nothing(tmp_path: Path) -> None:
+    killed: list[int] = []
+    code, lines = _stop_in(tmp_path, _mutation_tree(tmp_path, tmp_path / 'output'), killed, dry_run=True)
+    assert code == 0, lines
+    assert killed == []
+    assert [line.split()[2] for line in lines[1:]] == ['45588', '51136', '11972', '32384']
 
 
 def test_an_orphan_whose_root_runs_a_scratch_executable_is_an_orphan_of_this_checkout(tmp_path: Path) -> None:
     table, cwds, exes = _mutation_tree(tmp_path, tmp_path.parent)
     exes[45588] = str(tmp_path / 'scratch' / 'probe.exe')
-    code, lines = _stop_in(tmp_path, table, cwds, exes, [])
+    code, lines = _stop_in(tmp_path, (table, cwds, exes), [])
     assert code == 0, lines
     assert 'scratch' in lines[0]
+
+
+def test_place_is_not_ownership_another_session_s_orphan_in_main_output_is_refused(tmp_path: Path) -> None:
+    """PLANTED (#1128 review, blocking 1): a vendor server another session launched sits in MAIN's output/ too."""
+    tree = _mutation_tree(tmp_path, tmp_path / 'output' / 'logs' / 'run')
+    for root_env in (_OTHER, {}, None):
+        killed: list[int] = []
+        code, lines = _stop_in(tmp_path, tree, killed, root_env=root_env)
+        assert code == 3, lines
+        assert killed == []
+        said = '\n'.join(lines)
+        assert 'nor is it an orphan of this checkout' in said
+        assert 'from the session that started it' in said
+        assert 'signatures = [' not in said, 'a signature cannot reach an orphan: the run exit is the wrong advice'
+
+
+def test_a_live_holder_that_could_own_it_refuses_the_main_output_root(tmp_path: Path) -> None:
+    """PLANTED (#1128 review, blocking 1): a dead-parent root in main/output/logs, an unrelated controller holding.
+
+    A forge producer names no session, so it could have started it.
+    """
+    tree = _mutation_tree(tmp_path, tmp_path / 'output' / 'logs' / '26' / '11' / '28' / 'review')
+    killed: list[int] = []
+    code, lines = _stop_in(
+        tmp_path, tree, killed, holders=lambda: [Holder(777, 'forge run tests/fast on 9fc0cef9a277')],
+        environments={777: {}},
+    )  # fmt: skip
+    assert code == 3, lines
+    assert killed == []
+    assert 'a live holder could own it: 777' in '\n'.join(lines)
 
 
 def test_an_orphan_of_this_checkout_is_refused_naming_each_condition_that_failed(tmp_path: Path) -> None:
     """PLANTED CONTROLS: outside the checkout, a live unrelated parent, a tracked tree -- each alone refuses."""
     killed: list[int] = []
 
-    def refused(cwd: Path | str, table_edit: dict | None = None, born: CreationClock = creation_stamp) -> str:
+    def refused(cwd: Path | str, table_edit: dict | None = None, born: CreationClock = _BORN.get) -> str:
         table, cwds, exes = _mutation_tree(tmp_path, cwd)
         table.update(table_edit or {})
-        code, lines = _stop_in(tmp_path, table, cwds, exes, killed, born=born)
+        code, lines = _stop_in(tmp_path, (table, cwds, exes), killed, born=born)
         assert code == 3, lines
         return '\n'.join(lines)
 
     outside = refused(tmp_path.parent / 'elsewhere')
     assert 'outside this checkout' in outside
-    assert 'cwd' in outside
-    assert 'executable' in outside
+    assert 'its cwd' in outside
+    assert 'its executable' in outside
     alive = {45588: (7, _SH), 7: (1, 'explorer.exe')}
-    parented = refused(tmp_path / 'output', alive, born={45588: 200, 7: 100}.get)
+    parented = refused(tmp_path / 'output', alive, born={45588: 200, 7: 100, **_BORN}.get)
     assert 'parent 7 is alive' in parented
     tracked = refused(tmp_path / 'src' / 'pkg')
     assert "under 'src'" in tracked
@@ -1111,36 +1179,114 @@ def test_a_descendant_in_output_does_not_make_an_orphaned_root_this_checkout_s(t
     """
     table, cwds, exes = _mutation_tree(tmp_path, tmp_path / 'output')
     cwds[45588] = str(tmp_path)  # the root sits at the checkout's top, like an agent session
-    exes[32384] = r'C:\elsewhere\geom.exe'
     killed: list[int] = []
-    code, lines = _stop_in(tmp_path, table, cwds, exes, killed)
+    code, lines = _stop_in(tmp_path, (table, cwds, exes), killed)
     assert code == 3, lines
     assert killed == []
     assert 'checkout root' in '\n'.join(lines)
 
 
 def test_an_orphan_of_this_checkout_still_may_not_hold_a_box_claim(tmp_path: Path) -> None:
-    table, cwds, exes = _mutation_tree(tmp_path, tmp_path / 'output')
     killed: list[int] = []
-    code, lines = _stop_in(tmp_path, table, cwds, exes, killed, claimed=lambda: {32384})
+    code, lines = _stop_in(tmp_path, _mutation_tree(tmp_path, tmp_path / 'output'), killed, claimed=lambda: {32384})
     assert code == 3
     assert 'holds a box claim' in lines[0]
     assert killed == []
 
 
-def test_another_worktree_s_output_is_not_this_checkout_s(tmp_path: Path) -> None:
-    lane = tmp_path / '.claude' / 'worktrees' / 'lane'
-    table, cwds, exes = _mutation_tree(tmp_path, lane / 'output')
-    code, lines = _stop_in(tmp_path, table, cwds, exes, [])
+def test_a_pid_reused_between_the_census_and_the_kill_is_never_stopped(tmp_path: Path) -> None:
+    """PLANTED (#1128 review, blocking 2): one snapshot per decision; the root re-read right before the first kill."""
+    tree = _mutation_tree(tmp_path, tmp_path / 'output')
+    killed: list[int] = []
+    code, lines = _stop_in(tmp_path, tree, killed, moved=frozenset({51136}))
+    assert code == 3
+    assert 'moved under [51136]' in lines[0]
+    reborn = {**_BORN, 45588: 999}  # the root's number now names a process created after the snapshot
+    code, lines = _stop_in(tmp_path, tree, killed, born=reborn.get, refresh=lambda: _frozen(tree[0], tree[1], tree[2]))
     assert code == 3, lines
-    assert "under '.claude'" in '\n'.join(lines)
+    assert 'changed since it was judged' in lines[-1]
+    assert killed == []
 
 
-def test_a_real_orphan_working_in_output_is_stopped_and_one_working_at_the_top_is_spared(tmp_path: Path) -> None:
-    """End to end on the census: the cwd it reads is the one the door judges (PLANTED: the same orphan, elsewhere).
+def test_a_member_reused_after_the_snapshot_is_skipped_and_the_rest_still_stop(tmp_path: Path) -> None:
+    tree = _mutation_tree(tmp_path, tmp_path / 'output')
+    live = {**_BORN, 11972: 555}
+    killed: list[int] = []
+    pinned = dict(_BORN)
+    code, lines = stop(
+        45588, tree[0], dry_run=False, kill=killed.append, claimed=_none_claimed, born=live.get, checkout=tmp_path,
+        cwds=tree[1], executables=tree[2], stamps=pinned, mine=_ME, identity_of={45588: _ME}.get, holders=list,
+        gone=_gone_at_once, refresh=lambda: _frozen(*tree, _BORN),
+    )  # fmt: skip
+    assert code == 0, lines
+    assert killed == [45588, 51136, 32384]
+    assert any('skipped 11972' in line for line in lines)
+
+
+def test_the_root_s_place_is_rechecked_right_before_the_first_kill(tmp_path: Path) -> None:
+    table, cwds, exes = _mutation_tree(tmp_path, tmp_path / 'output')
+    moved_out = {**cwds, 45588: str(tmp_path / 'src')}
+    killed: list[int] = []
+    code, lines = _stop_in(
+        tmp_path, (table, cwds, exes), killed, refresh=lambda: _frozen(table, moved_out, exes, _BORN)
+    )
+    assert code == 3, lines
+    assert 'left this checkout`s regenerable trees' in lines[-1]
+    assert killed == []
+
+
+def test_a_loop_root_s_child_born_after_the_snapshot_is_stopped_too(tmp_path: Path) -> None:
+    """PLANTED (#1128 review, blocking 3): the loop started its next cargo before it was stopped; that one goes too.
+
+    A process provably OLDER than the stopped parent it names wears a stale ppid and is spared; one whose birth cannot
+    be ordered is reported, never stopped.
+    """
+    table, cwds, exes = tree = _mutation_tree(tmp_path, tmp_path / 'output')
+    after = {
+        **table,
+        60001: (45588, 'cargo.exe test (the next one)'),
+        60002: (60001, 'geom.exe (the next one)'),
+        60003: (51136, 'an older stranger wearing a stale ppid'),
+        60004: (11972, 'unreadable birth'),
+    }
+    stamps = {**_BORN, 60001: 300, 60002: 301, 60003: 50}
+    reads = iter([_frozen(table, cwds, exes, _BORN), _frozen(after, {}, {}, stamps)])
+    killed: list[int] = []
+    code, lines = _stop_in(tmp_path, tree, killed, born={**stamps}.get, refresh=lambda: next(reads))
+    assert code == 0, lines
+    assert killed == [45588, 51136, 11972, 32384, 60001, 60002]
+    said = '\n'.join(lines)
+    assert 'born after the snapshot under 45588' in said
+    assert 'unproven: 60004' in said
+    assert '60003' not in said
+
+
+def test_a_member_still_alive_after_the_stop_is_reported_partial(tmp_path: Path) -> None:
+    killed: list[int] = []
+    code, lines = _stop_in(
+        tmp_path, _mutation_tree(tmp_path, tmp_path / 'output'), killed, gone=lambda pid, _s: pid != 11972
+    )
+    assert code == 3
+    assert 'partial: still alive' in lines[-1]
+    assert '11972' in lines[-1]
+
+
+def test_a_stranger_wearing_a_stale_ppid_is_never_part_of_the_tree(tmp_path: Path) -> None:
+    """PLANTED (#1128 review, item 4): the subtree descends only into children no older than their parent."""
+    table, cwds, exes = _mutation_tree(tmp_path, tmp_path / 'output')
+    table[70000] = (51136, 'an unrelated process older than 51136')
+    killed: list[int] = []
+    code, lines = _stop_in(tmp_path, (table, cwds, exes), killed, born={**_BORN, 70000: 10}.get)
+    assert code == 0, lines
+    assert 70000 not in killed
+
+
+def test_a_real_orphan_of_this_session_in_output_is_stopped_and_one_at_the_top_is_spared(tmp_path: Path) -> None:
+    """End to end on the census and the environment reader (PLANTED: the same orphan, at the checkout's top).
 
     The orphan is the BASE interpreter: a Windows venv's ``python.exe`` is a launcher whose own cwd the census reads as
-    the temp directory (measured 2026-11-28), while the interpreter it starts holds the real one.
+    the temp directory (measured 2026-11-28), while the interpreter it starts holds the real one. It is handed a test
+    session identity; a box that cannot read a process environment (macOS) refuses it, as it must.
     """
     sleeper = 'import time; time.sleep(120)'
     spawn = (
@@ -1149,36 +1295,40 @@ def test_a_real_orphan_working_in_output_is_stopped_and_one_working_at_the_top_i
         'stdin=d, stdout=d, stderr=d).pid)'
     )
     interpreter = getattr(sys, '_base_executable', sys.executable)
+    session = {'LAB_SESSION': f'lab-e2e-{os.getpid()}', 'CLAUDE_CODE_SESSION_ID': f'native-e2e-{os.getpid()}'}
     (tmp_path / 'output' / 'run').mkdir(parents=True)
-    orphans = []
+    orphans: dict[int, int | None] = {}
     for cwd in (tmp_path / 'output' / 'run', tmp_path):
         launched = subprocess.run(
             [sys.executable, '-c', spawn, str(cwd), interpreter], capture_output=True, text=True, encoding='utf-8',
-            timeout=60, check=True,
+            timeout=60, check=True, env={**os.environ, **session},
         )  # fmt: skip
-        orphans.append(int(launched.stdout.strip()))
+        pid = int(launched.stdout.strip())
+        orphans[pid] = creation_stamp(pid)
     working, at_top = orphans
     try:
-        cwds = process_cwds()
+        snap = snapshot(creation_stamp)
         for _ in range(100):
-            if cwds.get(working) and cwds.get(at_top):
+            if snap.cwds.get(working) and snap.cwds.get(at_top):
                 break
             time.sleep(0.1)
-            cwds = process_cwds()
-        table, exes = process_table(), process_executables()
-        for pid, expect in ((at_top, 3), (working, 0)):
+            snap = snapshot(creation_stamp)
+        readable = sys.platform in {'win32', 'linux'}
+        for pid, expect in ((at_top, 3), (working, 0 if readable else 3)):
             code, lines = stop(
-                pid, table, dry_run=False, claimed=_none_claimed, checkout=tmp_path, cwds=cwds, executables=exes
-            )
+                pid, snap.table, dry_run=False, claimed=_none_claimed, checkout=tmp_path, cwds=snap.cwds,
+                executables=snap.executables, stamps=snap.stamps, moved=snap.moved, mine=session, holders=list,
+            )  # fmt: skip
             assert code == expect, lines
-            assert expect == 0 or 'checkout root' in '\n'.join(lines)
+            assert expect == 0 or pid != at_top or 'checkout root' in '\n'.join(lines)
         for _ in range(100):
-            if working not in process_table():
+            if not readable or working not in process_table():
                 break
             time.sleep(0.1)
-        assert working not in process_table()
+        assert (working not in process_table()) == readable
         assert at_top in process_table()
     finally:
-        for pid in orphans:
-            with contextlib.suppress(OSError):
-                os.kill(pid, signal.SIGTERM)
+        for pid, stamp in orphans.items():
+            if stamp is not None and creation_stamp(pid) == stamp:  # never a process that reused the number
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGTERM)

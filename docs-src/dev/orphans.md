@@ -24,9 +24,10 @@ holder instead.
 | tool | what it does |
 |---|---|
 | a tool-level stop, or closing the shell | ends the wrapper only |
-| `python -m dev_lab.dev.stoprun --pid PID [--repo PATH] [--dry-run]` | stops one identified run and its subtree, or an orphan (parent gone, no box claim) that is a declared orphan role or whose ROOT's cwd or executable lies in the checkout's `output/` or `scratch/`; a refusal names every condition that failed |
+| `python -m dev_lab.dev.stoprun --pid PID [--repo PATH] [--dry-run]` | stops one identified run and its subtree; or an orphan (parent gone, no box claim), root first, that is a declared orphan role or an orphan of this session's checkout -- its ROOT's cwd in `layout.NO_COPY_ROOTS` or executable in `scratch/`, its environment naming this session, no live holder that could own it (`dev_lab.dev.stoporphan`); a refusal names every condition that failed |
 | a repo's reaper script | reaps orphans box-wide, and refuses while any live controller exists |
 
+- Place is not ownership: every worktree's and forge producer's output resolves to the MAIN checkout's `output/`, so an orphan there is stoppable only by the session its environment names, and only while no live holder (ledger claim, forge intent journal) that could own it runs. An output root a machine binds elsewhere (`[storage] roots.output`) is outside the checkout and not covered.
 - A reaper decides at the box level: a test process is an orphan only when no live controller is anywhere on
   the box. It refuses even over provable orphans while one is, because reaping a live run's workers voids
   someone's verdict.

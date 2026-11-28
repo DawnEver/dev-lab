@@ -47,13 +47,17 @@ signature, RAW-PROCESS-KILL forbade ``taskkill``, and the memory they held kept 
 
 AN ORPHAN OF THIS CHECKOUT (2026-11-28, forge comment 44829 on v1 #1): TaskStop killed the shell above a
 ``sh mutate2.sh`` tree (sh -> rustup -> cargo -> a growing test exe); it matched no signature and no orphan role, and
-RAW-PROCESS-KILL left no door. The third condition is also met by WHERE the root sits: its OWN cwd or executable lies
-in the caller's checkout (``--repo`` or the cwd's) under a regenerable tree (:data:`dev_lab.dev.layout.NO_COPY_ROOTS`:
-``output/``, ``scratch/``; :func:`~dev_lab.dev.stopsignatures.regenerable_place`). The ROOT's place, never a
-descendant's: measured that day, 149 of 479 processes on a workstation had a gone parent -- ``explorer.exe`` and every
-agent session's ``node.exe`` among them -- so a descendant that merely cd-ed into ``output/`` would admit a session.
-A refusal names EVERY condition that failed -- a live parent (so the run it belongs to is stopped instead), and why
-the root's cwd and executable are no place of this checkout's (outside it, its root, or a tracked tree).
+RAW-PROCESS-KILL left no door. The third condition is also met by an orphan of the caller's checkout (``--repo`` or the
+cwd's) that is THIS SESSION'S: its root works in the checkout's ``output/`` or ``scratch/``, its environment names this
+session, and no live holder could own it -- :mod:`dev_lab.dev.stoporphan` states why each is needed (place alone is
+not ownership: every worktree's output resolves to the main checkout's ``output/``). An orphan is stopped ROOT FIRST,
+then its descendants, then any child born after the snapshot (:func:`~dev_lab.dev.stoporphan.stop_root_first`): a loop
+root stopped last starts its next child meanwhile. A refusal names EVERY condition that failed, and an orphan's
+refusal ends with its own exit -- a signature cannot reach a process whose run is gone.
+
+ONE SNAPSHOT PER DECISION (#1128 review): :func:`main` reads :func:`dev_lab.dev.proctable.snapshot` once -- table,
+cwds, executables and creation stamps -- and refuses a decision touching a pid that moved while it was read; the stamps
+it was judged on are the ones every kill is checked against, and an orphan's root is re-read right before the first.
 A REFUSAL IS NEVER BARE (2026-11-13: an agent got "no signature" and nothing to act on): it says WHAT the pid is
 (its command line), WHO started it (its parent), whether it descends from this session (:func:`whose`), and the
 exit -- ask the user, or declare the run's command line as a signature when it is a run of this repo.
@@ -77,10 +81,9 @@ import contextlib
 import os
 import shutil
 import signal
-import sqlite3
 import sys
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -91,30 +94,14 @@ from lab_commons.log import emit
 from lab_commons.proc import pid_alive
 
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.forgeintent import journaled
 from dev_lab.dev.gitdirs import checkout_of, run_owner, same_owner
-from dev_lab.dev.layout import NO_COPY_ROOTS
-from dev_lab.dev.proctable import (
-    INIT,
-    Proc,
-    process_cwds,
-    process_executables,
-    process_table,
-    subtree,
-    unstoppable,
-    whose,
-)
+from dev_lab.dev.procenv import process_identity, session_identity
+from dev_lab.dev.proctable import Proc, Snapshot, process_table, snapshot, subtree, unstoppable, whose
 from dev_lab.dev.servelock import note_stopped
 from dev_lab.dev.stopapproved import ApprovedRun, stop_approved
-from dev_lab.dev.stopsignatures import (
-    BUILTIN_ORPHANS,
-    SERVE,
-    TABLE,
-    declared_orphans,
-    declared_signatures,
-    orphan_role,
-    regenerable_place,
-    why_stoppable,
-)
+from dev_lab.dev.stoporphan import Holder, Verdict, changed, judge, regenerable_place, stop_root_first
+from dev_lab.dev.stopsignatures import SERVE, TABLE, declared_orphans, declared_signatures, why_stoppable
 
 __all__ = ['SERVE_GRACE_S', 'main', 'owner_refusal', 'repo_root', 'stop', 'stop_subtree']
 
@@ -133,68 +120,65 @@ def _claimed() -> set[int]:
     return {held.pid for held in holdings()}
 
 
-def _orphan_refusal(
-    pid: int,
-    table: Mapping[int, Proc],
-    orphans: tuple[str, ...],
-    claimed: Callable[[], set[int]],
-    born: CreationClock,
-    *,
-    place: tuple[str | None, list[str]] | None = None,
-) -> str | None:
-    """Why *pid* is NOT a stoppable orphan, or ``None`` when it is (the module docstring's three conditions).
-
-    *place* is :func:`regenerable_place` of the root in the caller's checkout; ``None`` when no checkout was given.
-    """
-    failed: list[str] = []
-    if not orphan_role(table[pid][1], orphans) and (place is None or place[0] is None):
-        builtin = ', '.join(repr(sig.pattern) for sig in BUILTIN_ORPHANS)
-        trees = ', '.join(f'{tree}/' for tree in NO_COPY_ROOTS)
-        nowhere = f'; nor is it an orphan of this checkout ({trees}): {"; ".join(place[1])}' if place else ''
-        failed.append(f'no orphan signature either (built-in {builtin} or {TABLE} orphans){nowhere}')
-    ppid = table[pid][0]
-    if ppid > INIT and ppid in table:  # POSIX reparents an orphan to init: its parent is gone
-        parent, child = born(ppid), born(pid)
-        if parent is None or child is None or parent <= child:
-            failed.append(f'its parent {ppid} is alive ({table[ppid][1][:120]!r}) -- stop that run instead')
-    if failed:
-        return '; and '.join(failed)
-    try:
-        held = claimed() & set(subtree(table, pid))
-    except (OSError, sqlite3.Error) as exc:
-        return f'the box ledger could not be read, so a claim cannot be ruled out: {exc}'
-    if held:
-        return f'{sorted(held)} holds a box claim -- release it through the door that took it'
-    return None
+def _live_holders(root: Path) -> list[Holder]:
+    """Every live holder on this box: a ledger claim's pid, and a journaled forge run's producer."""
+    found = {held.pid: Holder(held.pid, held.what) for held in holdings() if pid_alive(held.pid)}
+    for run in journaled(root):
+        if run.pid and pid_alive(run.pid):
+            found.setdefault(run.pid, Holder(run.pid, f'forge run {run.context} on {run.sha[:12]}'))
+    return list(found.values())
 
 
-#: The exit every refusal ends with: the two ways forward, never a bare "refused".
+#: The exit a refused RUN ends with: the two ways forward, never a bare "refused".
 EXIT: Final = (
     'exit: ask the user to stop it, or -- when it is a run of this repo -- declare its command line as a regex in '
     '`{table} signatures = [...]` of {manifest}'
 )
+#: The exit a refused ORPHAN ends with: a signature cannot reach a process whose run is gone.
+ORPHAN_EXIT: Final = (
+    'exit: an orphan is stopped from the session that started it (its environment names that session), with '
+    '--repo <the checkout it works in>; otherwise ask the user to stop it'
+)
 
 
-def _refusal(table: Mapping[int, Proc], pid: int, why: str, me: int, manifest: str) -> list[str]:
-    """The refusal of *pid*: what it is, who started it, whose it is, and the exit."""
+def _refusal(table: Mapping[int, Proc], pid: int, failed: Sequence[str], me: int, manifest: str) -> list[str]:
+    """The refusal of *pid*: what it is, who started it, whose it is, and its exit (an orphan's: its parent is gone)."""
     ppid = table[pid][0]
     parent = f'{ppid} {table[ppid][1][:120]!r}' if ppid in table else f'{ppid} (gone)'
+    orphan = not any(why.startswith('its parent ') for why in failed)
     return [
-        f'refused: {pid} matches no run signature (built-in or {TABLE}) and {why}',
+        f'refused: {pid} matches no run signature (built-in or {TABLE}) and {"; and ".join(failed)}',
         f'what: {table[pid][1][:200]!r}',
         f'parent: {parent}',
         f'whose: {whose(table, pid, me)}',
-        EXIT.format(table=TABLE, manifest=manifest),
+        ORPHAN_EXIT if orphan else EXIT.format(table=TABLE, manifest=manifest),
     ]
 
 
-def owner_refusal(pid: int, table: Mapping[int, Proc], cwds: Mapping[int, str | None], checkout: Path) -> list[str]:
-    """Why *pid* is not *checkout*'s run to stop (its owner is another checkout, or unreadable); empty when it is."""
-    cwd = cwds.get(pid)
+def owner_refusal(
+    pid: int,
+    table: Mapping[int, Proc],
+    cwds: Mapping[int, str | None],
+    checkout: Path,
+    executables: Mapping[int, str | None] | None = None,
+) -> list[str]:
+    """Why *pid* is not *checkout*'s run to stop (its owner is another checkout, or unreadable); empty when it is.
+
+    The owner is the checkout its cwd is in. A cwd in NO checkout (a Windows venv launcher's reads as the temp
+    directory, measured 2026-11-28; WS5's own verify was refused for it) defers to the checkout its EXECUTABLE is
+    under -- the run's own venv interpreter. An executable in a shared or global location names no checkout: refused.
+    """
+    cwd, executable = cwds.get(pid), (executables or {}).get(pid)
     owner = checkout_of(Path(cwd)) if cwd else None
+    if owner is None and executable:
+        owner = checkout_of(Path(executable))
     if owner is not None and same_owner(owner, checkout):
         return []
-    named = run_owner(owner) if owner is not None else f'unknown (cwd {cwd!r} is in no checkout)'
+    named = (
+        run_owner(owner)
+        if owner is not None
+        else f'unknown (cwd {cwd!r} and executable {executable!r} are in no checkout)'
+    )
     return [
         f'refused: {pid} is not a run of this checkout -- its owner is {named}, the caller is {run_owner(checkout)}',
         f'what: {table[pid][1][:200]!r}',
@@ -244,45 +228,95 @@ def stop(
     checkout: Path | None = None,
     cwds: Mapping[int, str | None] | None = None,
     executables: Mapping[int, str | None] | None = None,
+    stamps: Mapping[int, int | None] | None = None,
+    moved: frozenset[int] = frozenset(),
+    mine: Mapping[str, str] | None = None,
+    identity_of: Callable[[int], Mapping[str, str] | None] = process_identity,
+    holders: Callable[[], Sequence[Holder]] | None = None,
+    refresh: Callable[[], Snapshot] | None = None,
 ) -> tuple[int, list[str]]:
     """Stop *pid*'s subtree if it is an identifiable run or a stoppable orphan. ``(exit code, lines)``; 3 refused.
 
-    With *checkout*, a run matched by signature must be that checkout's (its cwd per *cwds*), else it is refused;
-    and an orphan whose root's cwd or executable (*executables*) is in its regenerable trees is an orphan of it.
+    The decision rests on ONE snapshot: *table*, *cwds*, *executables* and the creation *stamps* pinned with them
+    (default: read now through *born*), *moved* naming the pids it could not hold still. With *checkout*, a run
+    matched by signature must be that checkout's, and an orphan may be its (:mod:`dev_lab.dev.stoporphan`) when its
+    environment names this session (*mine*, read through *identity_of*) and no live holder (*holders*) could own it.
     """
     if never := unstoppable(pid, table):
         return 3, [f'refused: {never}']
     if approved is not None:
         return stop_approved(
-            pid,
-            table,
-            approved,
-            dry_run=dry_run,
-            born=born,
-            fresh=fresh,
-            kill=kill,
-            gone=gone,
-            signatures=signatures,
-            orphans=orphans,
-        )
-    matched = why_stoppable(table, pid, signatures, born)
-    if matched is None:
-        place = None
-        if checkout is not None:
-            where = {'cwd': (cwds or {}).get(pid), 'executable': (executables or {}).get(pid)}
-            place = regenerable_place(checkout, where)
-        if why := _orphan_refusal(pid, table, orphans, claimed, born, place=place):
-            return 3, _refusal(table, pid, why, os.getpid() if me is None else me, manifest)
-        said = f'{table[pid][1][:120]!r}'
-        if place is not None and place[0] is not None and not orphan_role(table[pid][1], orphans):
-            lines = [f'an orphan of this checkout: its parent is gone, {place[0]}, and it holds no box claim: {said}']
-        else:
-            lines = [f'an orphan: its parent is gone and it holds no box claim: {said}']
-    else:
-        if checkout is not None and (foreign := owner_refusal(pid, table, cwds or {}, checkout)):
+            pid, table, approved, dry_run=dry_run, born=born, fresh=fresh, kill=kill, gone=gone,
+            signatures=signatures, orphans=orphans,
+        )  # fmt: skip
+    clock = _pinned(born, stamps)
+    members = subtree(table, pid, clock)
+    if unstable := moved & {pid, table[pid][0], *members}:
+        return 3, [f'refused: the process table moved under {sorted(unstable)} while it was read -- run it again']
+    matched = why_stoppable(table, pid, signatures, clock)
+    if matched is not None:
+        if checkout is not None and (foreign := owner_refusal(pid, table, cwds or {}, checkout, executables)):
             return 3, foreign
         lines = [f'matched signature {matched!r}']
-    return stop_subtree(pid, table, matched, lines, dry_run=dry_run, kill=kill, gone=gone, notes=notes, born=born)
+        return stop_subtree(
+            pid, table, matched, lines, dry_run=dry_run, kill=kill, gone=gone, notes=notes, born=born, clock=clock
+        )
+    place = None
+    if checkout is not None:
+        place = regenerable_place(checkout, (cwds or {}).get(pid), (executables or {}).get(pid))
+    verdict = judge(
+        pid, table, orphans=orphans, born=clock, claimed=claimed, place=place,
+        mine=session_identity() if mine is None else mine, identity_of=identity_of,
+        holders=holders or (lambda: _live_holders(checkout or Path.cwd())),
+    )  # fmt: skip
+    return _stop_orphan(
+        pid, table, verdict, members, dry_run=dry_run, kill=kill, gone=gone, born=born, clock=clock,
+        refresh=refresh or (lambda: snapshot(born)), checkout=checkout, refused=lambda: _refusal(
+            table, pid, verdict.failed, os.getpid() if me is None else me, manifest
+        ),
+    )  # fmt: skip
+
+
+def _stop_orphan(
+    pid: int,
+    table: Mapping[int, Proc],
+    verdict: Verdict,
+    members: Sequence[int],
+    *,
+    dry_run: bool,
+    kill: Callable[[int], None],
+    gone: Callable[[int, float], bool],
+    born: CreationClock,
+    clock: CreationClock,
+    refresh: Callable[[], Snapshot],
+    checkout: Path | None,
+    refused: Callable[[], list[str]],
+) -> tuple[int, list[str]]:
+    """Act on an orphan's *verdict*: refuse, list a dry run, or re-read the root right before the first kill, then stop.
+
+    The re-read checks its row and creation stamp and, when it was admitted by place, that it still sits there.
+    """
+    if verdict.admitted is None:
+        return 3, refused()
+    lines = [verdict.admitted]
+    if dry_run:
+        return 0, [*lines, *(f'would stop {one}  {table[one][1][:120]}' for one in reversed(members))]
+    where = checkout if verdict.by_place else None
+    if why := changed(pid, table, refresh(), born=born, clock=clock, checkout=where):
+        return 3, [*lines, f'refused: {why} -- nothing was stopped']
+    return stop_root_first(pid, table, lines, kill=kill, gone=gone, born=born, clock=clock, refresh=refresh)
+
+
+def _pinned(born: CreationClock, stamps: Mapping[int, int | None] | None) -> CreationClock:
+    """A clock that answers as the decision saw it: the snapshot's stamp, else one read through *born* and pinned."""
+    pinned: dict[int, int | None] = dict(stamps or {})
+
+    def clock(one: int) -> int | None:
+        if one not in pinned:
+            pinned[one] = born(one)
+        return pinned[one]
+
+    return clock
 
 
 def stop_subtree(
@@ -296,23 +330,25 @@ def stop_subtree(
     gone: Callable[[int, float], bool] = _gone,
     notes: Path | None = None,
     born: CreationClock = creation_stamp,
+    clock: CreationClock | None = None,
 ) -> tuple[int, list[str]]:
     """Stop *pid*'s subtree children first, a member whose pid was recycled skipped; a serve gets its grace.
 
-    The ONE tree-kill path: the identified-run and orphan modes reach it after :func:`stop` judged *pid*, and
-    :mod:`dev_lab.dev.shellreaper` after its own judgment (an agent shell past its bound, no seat, no spare).
+    The tree-kill path of an identified RUN (an orphan is stopped root first, :func:`stop_root_first`), and of
+    :mod:`dev_lab.dev.shellreaper` after its own judgment (an agent shell past its bound, no seat, no spare). *clock*
+    answers each creation stamp as the decision saw it (default: pinned now); *born* reads it live before each kill.
     """
     serve = matched == SERVE.pattern
-    # Each member's creation stamp as the snapshot saw it: a pid recycled during the serve grace is not ours.
-    stamps = {member: born(member) for member in subtree(table, pid)} if not dry_run else {}
+    clock = clock or _pinned(born, None)  # a pid recycled since the decision is not ours
+    members = subtree(table, pid, clock)
     if serve and not dry_run:
         for child in (p for p, (ppid, *_) in table.items() if ppid == pid and p != pid):
             note_stopped(child, root=notes)
-    for member in subtree(table, pid):
+    for member in members:
         if serve and member == pid and not dry_run and gone(pid, SERVE_GRACE_S):
             lines.append(f'serve {pid} released its claim and exited')
             continue
-        if not dry_run and born(member) != stamps[member]:
+        if not dry_run and born(member) != clock(member):
             lines.append(f'skipped {member}: its pid now names another process (creation stamp moved)')
             continue
         lines.append(f'{"would stop" if dry_run else "stopped"} {member}  {table[member][1][:120]}')
@@ -325,7 +361,13 @@ def main(argv: list[str] | None = None) -> int:
     """Stop one identifiable run, or one orphan, and its subtree. Exit 3 when refused."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.stoprun', description=main.__doc__)
     parser.add_argument('--pid', type=int, required=True)
-    parser.add_argument('--repo', type=Path, default=None, help='repo whose pyproject declares signatures')
+    parser.add_argument(
+        '--repo',
+        type=Path,
+        default=None,
+        help='the checkout this stop acts for (default: the cwd`s): its pyproject declares signatures and orphans, a '
+        'run must work in it, and an orphan of it works in its output/ or scratch/',
+    )
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument(
         '--approved-created', type=int, help='creation stamp of the explicitly user-approved controller'
@@ -343,17 +385,20 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(str(exc))
     root = args.repo or repo_root(Path.cwd())
+    snap = snapshot(creation_stamp)
     code, lines = stop(
         args.pid,
-        process_table(),
+        snap.table,
         dry_run=args.dry_run,
         signatures=declared_signatures(root),
         orphans=declared_orphans(root),
         manifest=str(root / 'pyproject.toml'),
         approved=approved,
         checkout=root,
-        cwds=process_cwds(),
-        executables=process_executables(),
+        cwds=snap.cwds,
+        executables=snap.executables,
+        stamps=snap.stamps,
+        moved=snap.moved,
     )
     for line in lines:
         emit(f'[stoprun] {line}', err=bool(code))

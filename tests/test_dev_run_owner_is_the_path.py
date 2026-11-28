@@ -92,3 +92,32 @@ def test_a_live_run_in_the_twin_is_never_reported_as_ours(twins: tuple[Path, Pat
 
     assert live_runs(mine, census=lambda: census(theirs), me=1) == ()
     assert [one.pid for one in live_runs(mine, census=lambda: census(mine), me=1)] == [70]
+
+
+def test_a_run_whose_cwd_reads_temp_is_owned_through_its_own_venv_executable(
+    twins: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """WS5 (v1 #1, 2026-11-28) could not stop its OWN verify: a venv launcher's cwd reads as the temp directory.
+
+    PLANTED CONTROLS: the same run executing a global interpreter is refused; a cwd that names ANOTHER checkout
+    decides even when the executable sits in the caller's (the executable only stands in for a cwd in no checkout).
+    """
+    mine, theirs = twins
+    temp = str(tmp_path / 'AppData' / 'Local' / 'Temp')
+    table = {50: (1, _RUN), 51: (50, 'python worker')}
+    cwds = {50: temp, 51: temp}
+    own = str(mine / '.venv' / 'Scripts' / 'python.exe')
+    killed: list[int] = []
+    code, lines = stop(50, table, dry_run=False, kill=killed.append, checkout=mine, cwds=cwds, executables={50: own})
+    assert (code, killed) == (0, [51, 50]), lines
+    shared = str(tmp_path / 'uv' / 'python' / 'cpython-3.14' / 'python.exe')
+    killed = []
+    code, lines = stop(50, table, dry_run=False, kill=killed.append, checkout=mine, cwds=cwds, executables={50: shared})
+    assert (code, killed) == (3, [])
+    assert 'unknown' in lines[0]
+    assert repr(shared) in lines[0]
+    code, lines = stop(
+        50, table, dry_run=False, kill=killed.append, checkout=mine, cwds={50: str(theirs)}, executables={50: own}
+    )
+    assert (code, killed) == (3, [])
+    assert run_owner(theirs) in lines[0]
