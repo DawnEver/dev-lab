@@ -59,6 +59,7 @@ __all__ = [
     'TABLE',
     'Check',
     'Register',
+    'endpoint_of',
     'given_code',
     'grant',
     'grant_plan',
@@ -188,7 +189,7 @@ def verify_held(
 
 def remote_register(table: Mapping[str, Any] | None = None, *, send: Send = endpoint_send) -> Register:
     """A :data:`Register` over ssh to ``[consent] endpoint``; exit 2 is the issuer's refusal, anything else raises."""
-    found = _endpoint(table)
+    found = endpoint_of(table)
 
     def register(credential: Mapping[str, Any], amount: int) -> object:
         status, said = send(found, {'verb': 'register', 'credential': dict(credential), 'amount': amount})
@@ -204,7 +205,7 @@ def remote_register(table: Mapping[str, Any] | None = None, *, send: Send = endp
 
 def spent_ids(ids: list[str], table: Mapping[str, Any] | None = None, *, send: Send = endpoint_send) -> set[str]:
     """Which of *ids* the issuer's ledger says were used; raises when it cannot say (the caller then keeps them)."""
-    status, said = send(_endpoint(table), {'verb': 'spent', 'ids': list(ids)})
+    status, said = send(endpoint_of(table), {'verb': 'spent', 'ids': list(ids)})
     answers = [found for line in said.splitlines() if isinstance(found := _json_line(line), list)]
     if status != 0 or len(answers) != 1:
         msg = f'the consent issuer could not say which credentials were spent ({status}): {said[:300]!r}'
@@ -238,7 +239,8 @@ def _six_digits(code: str) -> str:
     return given_code(code)
 
 
-def _endpoint(table: Mapping[str, Any] | None) -> Mapping[str, Any]:
+def endpoint_of(table: Mapping[str, Any] | None) -> Mapping[str, Any]:
+    """The ``[ops.consent]`` table *table* names, else the machine file's; refused by name without an endpoint."""
     found = section(TABLE) if table is None else table
     if not found.get('endpoint'):
         msg = f'the machine file has no [{TABLE}] endpoint = "<account>@<host>"'
@@ -309,7 +311,7 @@ def preflight(
             skewed, a subject no longer current, or a failed *checks* -- each naming its door; no receipt is written.
 
     """
-    found = _endpoint(table)
+    found = endpoint_of(table)
     _proved(request, found, send, subjects)
     for check in checks:
         check()
@@ -354,7 +356,7 @@ def grant(
             or the issuer refused (with what the proof run after it found).
 
     """
-    found = _endpoint(table)
+    found = endpoint_of(table)
     public_key(found)  # refused here, before the user spends a code
     request = json.loads(request_file.read_text(encoding='utf-8'))
     requested(request)
@@ -402,7 +404,7 @@ def grant_plan(
             refused (with what a handshake run after it found).
 
     """
-    found = _endpoint(table)
+    found = endpoint_of(table)
     public_key(found)
     plan = load_plan(plan_file, shown)
     if host not in plan.hosts:
@@ -434,7 +436,7 @@ def recover(
     Re-delivery, never a grant: the issuer answers the signed credentials it issued for this plan's digest, and each
     is refused here unless it verifies and names a grant of the plan the user was *shown*, at most once.
     """
-    found = _endpoint(table)
+    found = endpoint_of(table)
     plan = load_plan(plan_file, shown)
     within = Counter((grant_['action'], grant_['subject']) for grant_ in plan.grants)
     payload = {'verb': 'fetch-unspent', 'plan': plan.digest}
