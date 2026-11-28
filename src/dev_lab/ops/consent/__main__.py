@@ -40,7 +40,8 @@ from typing import Any
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.ops.consent.client import TABLE, certify, grant, preflight, recover
+from dev_lab.ops.consent.certificate import certify
+from dev_lab.ops.consent.client import TABLE, grant, preflight, recover
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import (
     CODE_PREFLIGHT_FRESH_S,
