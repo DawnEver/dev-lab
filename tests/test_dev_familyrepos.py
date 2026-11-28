@@ -10,6 +10,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from lab_commons import home
 from lab_commons.config import config_path
 from lab_commons.hostenv import HOME_ENV
 from lab_commons.launch import run
@@ -200,3 +201,38 @@ def test_the_origin_is_read_from_a_real_checkout(tmp_path: Path) -> None:
     said = familyrepos.stale_origins(live)
     assert len(said) == 1, said
     assert 'its origin is https://old.example/o/alpha,' in said[0]
+
+
+def _committed(root: Path, path: str, body: bytes) -> str:
+    """A real checkout at *root* committing *body* at *path*; the sha of that commit."""
+    git = ['git', '-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@example', '-c', 'core.autocrlf=false']
+    run(['git', 'init', '-q', str(root)], check=True, timeout=60)
+    (root / path).write_bytes(body)
+    run([*git, 'add', path], check=True, timeout=60)
+    run([*git, 'commit', '-q', '-m', 'one'], check=True, timeout=60)
+    return run([*git, 'rev-parse', 'HEAD'], check=True, capture_output=True, text=True, timeout=60).stdout.strip()
+
+
+def test_show_reads_a_path_at_a_commit_of_a_mapped_repo_never_its_working_copy(tmp_path: Path) -> None:
+    alpha = tmp_path / 'alpha'
+    committed = b'committed\r\nbytes\x00\n'
+    sha = _committed(alpha, 'f.txt', committed)
+    (alpha / 'f.txt').write_bytes(b'working copy')
+    repos = {'alpha': alpha}
+    assert familyrepos.show('alpha', sha, 'f.txt', repos) == committed, 'the commit, byte for byte'
+    assert (alpha / 'f.txt').read_bytes() == b'working copy', 'nothing checked out or written'
+    assert familyrepos.show('beta', sha, 'f.txt', repos) is None, 'a repo the machine does not map'
+    assert familyrepos.show('alpha', 'f' * 40, 'f.txt', repos) is None, 'a commit the checkout lacks'
+    assert familyrepos.show('alpha', sha, 'absent.txt', repos) is None, 'a path absent at that commit'
+
+
+def test_show_reads_this_machine_file_by_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mapping is :func:`lab_commons.home.repos`: the machine home's file, never moved by ``LAB_COMMONS_CONFIG``."""
+    alpha = tmp_path / 'alpha'
+    sha = _committed(alpha, 'f.txt', b'one')
+    monkeypatch.setenv(HOME_ENV, str(tmp_path / 'home'))
+    machine = home.config_path()
+    machine.parent.mkdir(parents=True, exist_ok=True)
+    machine.write_text(f'[repos]\nalpha = "{alpha.as_posix()}"\n', encoding='utf-8')
+    assert familyrepos.show('alpha', sha, 'f.txt') == b'one'
+    assert familyrepos.show('beta', sha, 'f.txt') is None

@@ -7,8 +7,10 @@ front of the agent, and nothing refused the duplicate.
 TWO FACTS, EACH IN ONE PLACE. The family's repo LIST -- each name, its remote and its integration branch -- is the
 config source's family layer, ``[family_repos]`` (rendered into the machine file by :mod:`dev_lab.dev.devhost`).
 Where each one is checked out is the machine's local layer, ``[repos]`` (:func:`lab_commons.home.repos`). This
-module holds no list; it only compares the two:
+module holds no list; it only reads and compares the two:
 
+* :func:`show` -- the bytes of one path at one commit of a family repo's ``[repos]`` checkout, ``None`` when the repo
+  is unmapped or the commit or path is absent: a read of git's object store, never a checkout or a write;
 * :func:`listing` -- one ``name -> path`` line per ``[repos]`` row, ``MISSING`` when the path is absent, printed by
   the ``SessionStart`` hook (:mod:`dev_lab.dev.venvfollow`);
 * :func:`census` -- a family repo with no path and a path naming no family repo, each with its door; read by
@@ -36,11 +38,13 @@ import re
 import sys
 from collections.abc import Callable, Mapping
 from pathlib import Path
-from typing import Any, Final, TextIO
+from typing import Any, Final, TextIO, cast
 
 import lab_commons.launch as _door
+from lab_commons.home import repos as _mapped
 from lab_commons.log import emit
 
+from dev_lab.dev.checkout import git_bytes
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.familymanifest import FAMILY_TABLE
 from dev_lab.dev.familymanifest import family_rows as _family
@@ -61,6 +65,7 @@ __all__ = [
     'listing',
     'main',
     'notice',
+    'show',
     'stale_origins',
 ]
 
@@ -82,7 +87,18 @@ _URL: Final = re.compile(r'(?:[a-z][a-z0-9+.-]*://|[\w.-]+@[\w.-]+:)[^\s"\';&|()
 
 def _local(live: Mapping[str, Any]) -> dict[str, str]:
     table = live.get(LOCAL_TABLE, {})
-    return {name: str(path) for name, path in table.items()} if isinstance(table, Mapping) else {}
+    rows: Mapping[str, object] = cast('Mapping[str, object]', table) if isinstance(table, Mapping) else {}
+    return {name: str(path) for name, path in rows.items()}
+
+
+def show(name: str, sha: str, path: str, repos: Mapping[str, Path] | None = None) -> bytes | None:
+    """The bytes of *path* at commit *sha* in family repo *name*; ``None`` when any of the three is absent.
+
+    The checkout is the one this machine's ``[repos]`` maps (:func:`lab_commons.home.repos`, or *repos*). The blob is
+    read from git's object store as committed: nothing is checked out or written, no line ending is converted.
+    """
+    root = (_mapped() if repos is None else repos).get(name)
+    return None if root is None else git_bytes(Path(root), 'cat-file', 'blob', f'{sha}:{path}')
 
 
 def listing(live: Mapping[str, Any]) -> list[str]:
