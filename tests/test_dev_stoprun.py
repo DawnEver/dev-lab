@@ -18,6 +18,7 @@ from lab_commons.liveness import CreationClock, creation_stamp
 from lab_commons.proc import pid_alive
 
 from dev_lab.dev import stoprun as door
+from dev_lab.dev.harness import Session
 from dev_lab.dev.proctable import Snapshot, process_table, snapshot, subtree
 from dev_lab.dev.servelock import was_stopped
 from dev_lab.dev.stopapproved import ApprovedRun
@@ -1055,6 +1056,7 @@ _SH = '"D:/Program Files/Git/usr/bin/sh.exe" mutate2.sh'
 _SH_EXE = 'D:/Program Files/Git/usr/bin/sh.exe'
 _ME = {'LAB_SESSION': 'lab-session-0001', 'CLAUDE_CODE_SESSION_ID': 'native-session-mine'}
 _OTHER = {'LAB_SESSION': 'lab-session-0001', 'CLAUDE_CODE_SESSION_ID': 'native-session-other'}
+_MINE = Session(tuple(_ME.items()))
 _BORN = {45588: 100, 51136: 101, 11972: 102, 32384: 103}
 
 
@@ -1085,7 +1087,7 @@ def _stop_in(
     envs = {45588: root_env, **(environments or {})}
     return stop(
         45588, table, dry_run=dry_run, kill=killed.append, claimed=claimed, born=born, checkout=checkout, cwds=cwds,
-        executables=exes, mine=_ME, identity_of=envs.get, holders=holders, moved=moved, gone=gone, stamps=_BORN,
+        executables=exes, mine=_MINE, identity_of=envs.get, holders=holders, moved=moved, gone=gone, stamps=_BORN,
         refresh=refresh or (lambda: _frozen(table, cwds, exes, _BORN)),
     )  # fmt: skip
 
@@ -1215,7 +1217,7 @@ def test_a_member_reused_after_the_snapshot_is_skipped_and_the_rest_still_stop(t
     pinned = dict(_BORN)
     code, lines = stop(
         45588, tree[0], dry_run=False, kill=killed.append, claimed=_none_claimed, born=live.get, checkout=tmp_path,
-        cwds=tree[1], executables=tree[2], stamps=pinned, mine=_ME, identity_of={45588: _ME}.get, holders=list,
+        cwds=tree[1], executables=tree[2], stamps=pinned, mine=_MINE, identity_of={45588: _ME}.get, holders=list,
         gone=_gone_at_once, refresh=lambda: _frozen(*tree, _BORN),
     )  # fmt: skip
     assert code == 0, lines
@@ -1306,6 +1308,7 @@ def test_a_real_orphan_of_this_session_in_output_is_stopped_and_one_at_the_top_i
         pid = int(launched.stdout.strip())
         orphans[pid] = creation_stamp(pid)
     working, at_top = orphans
+    caller = Session(tuple(session.items()))
     try:
         snap = snapshot(creation_stamp)
         for _ in range(100):
@@ -1317,7 +1320,7 @@ def test_a_real_orphan_of_this_session_in_output_is_stopped_and_one_at_the_top_i
         for pid, expect in ((at_top, 3), (working, 0 if readable else 3)):
             code, lines = stop(
                 pid, snap.table, dry_run=False, claimed=_none_claimed, checkout=tmp_path, cwds=snap.cwds,
-                executables=snap.executables, stamps=snap.stamps, moved=snap.moved, mine=session, holders=list,
+                executables=snap.executables, stamps=snap.stamps, moved=snap.moved, mine=caller, holders=list,
             )  # fmt: skip
             assert code == expect, lines
             assert expect == 0 or pid != at_top or 'checkout root' in '\n'.join(lines)

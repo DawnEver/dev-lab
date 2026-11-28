@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Final, NamedTuple
 
 from dev_lab.dev.gitdirs import checkout_of
+from dev_lab.dev.harness import Session
 from dev_lab.dev.layout import NO_COPY_ROOTS
 from dev_lab.dev.procenv import another_session, names_a_session, same_session
 from dev_lab.dev.proctable import INIT, CreationClock, Proc, Snapshot, subtree
@@ -146,19 +147,20 @@ def _ownership(
     members: set[int],
     *,
     place: Place,
-    mine: Mapping[str, str],
+    mine: Session,
     identity_of: Callable[[int], Mapping[str, str] | None],
     holders: Callable[[], Sequence[Holder]],
 ) -> list[str]:
     """Why the root is no orphan of this checkout: place, identity, a holder that could own it. Empty when it is."""
     reasons = list(place.misses) if place.found is None else []
-    if not same_session(theirs := identity_of(pid), mine):
-        reasons.append(_identity_miss(theirs, mine))
+    ids = mine.as_dict()
+    if not same_session(theirs := identity_of(pid), ids):
+        reasons.append(_identity_miss(theirs, ids))
     try:
         live = [one for one in holders() if one.pid not in members]
     except (OSError, ValueError, sqlite3.Error) as exc:
         return [*reasons, f'the box ledger or the forge intent journal could not be read: {exc}']
-    if blocking := [one for one in live if not another_session(identity_of(one.pid), mine)]:
+    if blocking := [one for one in live if not another_session(identity_of(one.pid), ids)]:
         named = ', '.join(f'{one.pid} ({one.what})' for one in blocking)
         reasons.append(f'a live holder could own it: {named} -- wait for it to end, or ask the user')
     return reasons
@@ -172,7 +174,7 @@ def judge(
     born: CreationClock,
     claimed: Callable[[], set[int]],
     place: Place | None,
-    mine: Mapping[str, str],
+    mine: Session,
     identity_of: Callable[[int], Mapping[str, str] | None],
     holders: Callable[[], Sequence[Holder]],
 ) -> Verdict:

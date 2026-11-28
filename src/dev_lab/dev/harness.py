@@ -3,12 +3,14 @@
 Family policy 2026-11-25 (v1-migration D67/D68): a fact an external system offers only as an environment variable
 (class B) is read at ONE entry and turned into a typed record at once; host and scheduler facts are lab-commons',
 the agent harness's context is dev-lab's, and it is this module (``[tool.dev_lab.env] entry``). Nothing read here
-may change a numeric result. Three doors, and no fourth:
+may change a numeric result. Four doors, and no fifth:
 
 * :func:`context` -- the typed :class:`Harness` record of the facts dev-lab reads by NAME: which agent project
   directory a hook runs for, which machine a forge claim names, who ran a door;
 * :func:`actions_run` -- the typed :class:`ActionsRun` record of the CI run a job executes in, which a status it
   posts links (``''`` outside a run, so the link is simply absent);
+* :func:`session` -- the typed :class:`Session` record of the session ids this process runs under, by the key names
+  its caller asks for (:data:`dev_lab.dev.procenv.IDENTITY_KEYS`): whose orphan a stop may end;
 * :func:`child_env` -- the environment a child process inherits, with overlays applied and keys dropped: passing
   the environment through is not reading a value from it.
 
@@ -35,9 +37,11 @@ __all__ = [
     'USER_ENVS',
     'ActionsRun',
     'Harness',
+    'Session',
     'actions_run',
     'child_env',
     'context',
+    'session',
 ]
 
 #: The agent harness's project directory (Claude Code sets it for every hook).
@@ -99,6 +103,23 @@ def context(env: Mapping[str, str] | None = None) -> Harness:
         user=next((value for name in USER_ENVS if (value := env.get(name, ''))), ''),
         sudo_user=env.get(SUDO_USER_ENV, ''),
     )
+
+
+@dataclass(frozen=True, slots=True)
+class Session:
+    """The session ids this process's environment names: ``(key, id)`` for each key asked for that is set."""
+
+    ids: tuple[tuple[str, str], ...] = ()
+
+    def as_dict(self) -> dict[str, str]:
+        """``{key: id}``."""
+        return dict(self.ids)
+
+
+def session(keys: Iterable[str], env: Mapping[str, str] | None = None) -> Session:
+    """The :class:`Session` record of *keys* in *env* (default: this process's environment, read now)."""
+    env = os.environ if env is None else env
+    return Session(tuple((key, env[key]) for key in keys if env.get(key)))
 
 
 def child_env(*overlays: Mapping[str, str], drop: Iterable[str] = ()) -> dict[str, str]:

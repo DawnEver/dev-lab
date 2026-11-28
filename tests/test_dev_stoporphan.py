@@ -12,12 +12,14 @@ from pathlib import Path
 from lab_commons.census import Process
 from lab_commons.liveness import creation_stamp
 
-from dev_lab.dev.procenv import another_session, process_identity, same_session, session_identity
+from dev_lab.dev.harness import Session, session
+from dev_lab.dev.procenv import IDENTITY_KEYS, another_session, process_identity, same_session, session_identity
 from dev_lab.dev.proctable import snapshot, subtree
 from dev_lab.dev.stoporphan import Holder, judge, normalized, regenerable_place
 
 _ME = {'LAB_SESSION': 'lab-session-0001', 'CLAUDE_CODE_SESSION_ID': 'native-session-mine'}
 _OTHER = {'LAB_SESSION': 'lab-session-0001', 'CLAUDE_CODE_SESSION_ID': 'native-session-other'}
+_MINE = Session(tuple(_ME.items()))
 _WINDOWS = os.name == 'nt'
 
 
@@ -25,8 +27,11 @@ _WINDOWS = os.name == 'nt'
 
 
 def test_the_identity_is_the_session_keys_only_never_another_variable() -> None:
+    """Another process's block is parsed by procenv; this process's own ids are read at the harness entry."""
     env = {**_ME, 'GITEA_TOKEN': 'secret-value', 'PATH': '/bin'}
     assert session_identity(env) == _ME
+    assert session(IDENTITY_KEYS, env).as_dict() == _ME
+    assert session(IDENTITY_KEYS, {'PATH': '/bin'}) == Session()
 
 
 def test_same_session_needs_a_native_id_and_every_key_equal() -> None:
@@ -188,7 +193,7 @@ def _judge(tmp_path: Path, **change: object) -> tuple[str | None, str]:
 
     verdict = judge(
         50, facts['table'], orphans=(), born={40: 10, 50: 20, 51: 30}.get, claimed=lambda: facts['claimed'],
-        place=regenerable_place(tmp_path, facts['cwd'], None), mine=_ME,
+        place=regenerable_place(tmp_path, facts['cwd'], None), mine=_MINE,
         identity_of=environments.get, holders=holders,
     )  # fmt: skip
     return verdict.admitted, '\n'.join(verdict.failed)
@@ -212,7 +217,8 @@ def test_a_caller_naming_only_its_launcher_cannot_prove_ownership(tmp_path: Path
     """LAB_SESSION is the launcher's, shared by several sessions (measured 2026-11-28): it alone proves nothing."""
     launcher = {'LAB_SESSION': 'lab-session-0001'}
     verdict = judge(
-        50, {50: (40, 'sh loop.sh')}, orphans=(), born={40: 10, 50: 20}.get, claimed=set, mine=launcher,
+        50, {50: (40, 'sh loop.sh')}, orphans=(), born={40: 10, 50: 20}.get, claimed=set,
+        mine=Session(tuple(launcher.items())),
         place=regenerable_place(tmp_path, str(tmp_path / 'output'), None), identity_of={50: launcher}.get,
         holders=list,
     )  # fmt: skip
@@ -259,7 +265,7 @@ def test_the_real_reader_never_admits_a_process_of_another_environment(tmp_path:
     try:
         table = {child.pid: (0, 'sleeper')}
         verdict = judge(
-            child.pid, table, orphans=(), born=creation_stamp, claimed=set, mine=_ME,
+            child.pid, table, orphans=(), born=creation_stamp, claimed=set, mine=_MINE,
             place=regenerable_place(tmp_path, str(tmp_path / 'output'), None), identity_of=process_identity,
             holders=list,
         )  # fmt: skip

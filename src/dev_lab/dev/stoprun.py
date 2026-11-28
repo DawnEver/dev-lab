@@ -96,7 +96,8 @@ from lab_commons.proc import pid_alive
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.forgeintent import journaled
 from dev_lab.dev.gitdirs import checkout_of, run_owner, same_owner
-from dev_lab.dev.procenv import process_identity, session_identity
+from dev_lab.dev.harness import Session, session
+from dev_lab.dev.procenv import IDENTITY_KEYS, process_identity
 from dev_lab.dev.proctable import Proc, Snapshot, process_table, snapshot, subtree, unstoppable, whose
 from dev_lab.dev.servelock import note_stopped
 from dev_lab.dev.stopapproved import ApprovedRun, stop_approved
@@ -230,7 +231,7 @@ def stop(
     executables: Mapping[int, str | None] | None = None,
     stamps: Mapping[int, int | None] | None = None,
     moved: frozenset[int] = frozenset(),
-    mine: Mapping[str, str] | None = None,
+    mine: Session | None = None,
     identity_of: Callable[[int], Mapping[str, str] | None] = process_identity,
     holders: Callable[[], Sequence[Holder]] | None = None,
     refresh: Callable[[], Snapshot] | None = None,
@@ -266,7 +267,7 @@ def stop(
         place = regenerable_place(checkout, (cwds or {}).get(pid), (executables or {}).get(pid))
     verdict = judge(
         pid, table, orphans=orphans, born=clock, claimed=claimed, place=place,
-        mine=session_identity() if mine is None else mine, identity_of=identity_of,
+        mine=session(IDENTITY_KEYS) if mine is None else mine, identity_of=identity_of,
         holders=holders or (lambda: _live_holders(checkout or Path.cwd())),
     )  # fmt: skip
     return _stop_orphan(

@@ -17,7 +17,6 @@ identity keys leave the reader: an environment holds tokens, and nothing else of
 from __future__ import annotations
 
 import ctypes
-import os
 import sys
 from collections.abc import Mapping
 from pathlib import Path
@@ -45,9 +44,11 @@ _PARAMETERS_ENVIRONMENT_SIZE: Final = 0x3F0  # RTL_USER_PROCESS_PARAMETERS.Envir
 _ENVIRONMENT_CAP: Final = 1 << 20  # a block larger than 1 MiB is no environment this reader trusts
 
 
-def session_identity(env: Mapping[str, str] | None = None) -> dict[str, str]:
-    """The identity keys *env* (default: this process's) sets, non-empty."""
-    env = os.environ if env is None else env
+def session_identity(env: Mapping[str, str]) -> dict[str, str]:
+    """The identity keys *env* -- another process's environment block -- sets, non-empty.
+
+    This process's own ids are read at the ENV-IS-READ-ONCE entry, :func:`dev_lab.dev.harness.session`.
+    """
     return {key: env[key] for key in IDENTITY_KEYS if env.get(key)}
 
 
