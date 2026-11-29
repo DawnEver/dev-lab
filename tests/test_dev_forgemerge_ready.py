@@ -301,6 +301,78 @@ def test_a_failed_merge_call_on_a_pr_the_forge_holds_merged_is_said_merged(
     assert 'NOT merged' not in line
 
 
+def _native(forge: StateForge, number: int) -> None:
+    """GitHub's own merge of PR *number*: recorded beside the job's, so a second merge of it would show."""
+    forge.merges.append((number, {'native': True}))
+    forge.pulls[number] |= {'state': 'closed', 'merged': True}
+
+
+def _auto_merging(forge: StateForge, monkeypatch: pytest.MonkeyPatch, *, when: str) -> list[str]:
+    """*forge* merges a PR natively (GitHub auto-merge) once *when* happens, and refuses 405 a merge of a merged PR.
+
+    *when* is ``'ready'`` (the merge-ready success posts) or ``'call'`` (the job's own merge call arrives: the
+    native merge wins the race). Returns the merge calls the job sent.
+    """
+    real, sent = forge.call, []
+
+    def call(method: str, path: str, body: dict[str, Any] | None = None, durable: object = None) -> object:
+        sent_body = body or {}
+        number = int(path.split('/pulls/')[1].split('/', maxsplit=1)[0]) if '/pulls/' in path else 0
+        decided = sent_body.get('context') == MERGE_READY_CONTEXT
+        if method == 'POST' and '/statuses/' in path and decided and when == 'ready':
+            answer = real(method, path, body, durable)
+            for n, pull in forge.pulls.items():
+                if sent_body['state'] == 'success' and pull['head']['sha'] == path.rsplit('/', 1)[1]:
+                    _native(forge, n)
+            return answer
+        if method == 'PUT' and path.endswith('/merge'):
+            sent.append(path)
+            if when == 'call' and not forge.pulls[number]['merged']:
+                _native(forge, number)  # the native merge wins the race
+            if forge.pulls[number]['merged']:
+                refusal = Attempt(1, 405, '{"message": "Pull Request is not mergeable"}', Diagnosis.FORGE_REFUSED)
+                raise ForgeCallFailed(Report(('PUT', path), (refusal,), 1))
+        return real(method, path, body, durable)
+
+    monkeypatch.setattr(forge, 'call', call)
+    return sent
+
+
+def test_a_pr_merged_natively_once_posted_ready_is_merged_once_and_said_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """dev-lab #1148: GitHub's auto-merge merged on the posted ready; the job's merge call then got 405, said refused.
+
+    The job reads the PR before merging: already merged is said merged, and no second merge is asked.
+    """
+    carry(monkeypatch, EVERY_CI)
+    work, forge, number, _head = _hub_pr(tmp_path)
+    sent = _auto_merging(forge, monkeypatch, when='ready')
+    assert forgemergeready.main(['ready', '--pr', str(number)], cwd=work, client=forge) == 0
+    assert [one[0] for one in forge.merges] == [number], 'exactly ONE merge'
+    assert sent == []
+    out = capsys.readouterr().out
+    assert 'merged' in out
+    assert 'refused' not in out
+    assert 'after it' not in out
+
+
+def test_a_merge_call_refused_because_the_pr_was_merged_meanwhile_is_said_merged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The native merge lands between the read and the call: the refusal of a merged PR is its merge, not a failure.
+
+    PLANTED CONTROL: the 405 of a still-open PR (the next test) is NOT merged.
+    """
+    carry(monkeypatch, EVERY_CI)
+    work, forge, number, _head = _hub_pr(tmp_path)
+    _auto_merging(forge, monkeypatch, when='call')
+    line = ready(work, forge, number)
+    assert line.endswith('; merged (by the forge before this call)')
+    assert 'refused' not in line
+    assert [one[0] for one in forge.merges] == [number]
+
+
 def test_a_ready_pr_the_forge_refuses_to_merge_fails_the_tick_and_the_prs_after_it_are_still_judged(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

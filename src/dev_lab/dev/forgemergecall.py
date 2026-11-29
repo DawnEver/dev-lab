@@ -6,6 +6,7 @@ The merge is a MERGE COMMIT (never squash or rebase: the merge audit reads merge
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import forgepr, forgestatus, sessionprs
@@ -89,11 +90,17 @@ def merge(client: Client, number: int, *, head: str, message: str, delete_branch
     Gitea retargets the children itself when its merge deletes the head (``RETARGET_CHILDREN_ON_MERGE``, on by
     default since Gitea 1.20).
 
-    A forge's refusal of the merge itself (:data:`MERGE_REFUSALS`) raises :class:`MergeRefused` naming its cause and
-    door (:func:`_why`): a conflict with the base, a head that is not current, else the forge's own text.
+    A forge's refusal of the merge request itself (:data:`MERGE_REFUSALS`; never a step after it) raises
+    :class:`MergeRefused` naming its cause and door (:func:`_why`): a conflict with the base, a head that is not
+    current, else the forge's own text.
     """
+    _merge(client, number, head=head, message=message, delete_branch=delete_branch, force=force)
+
+
+def _asked(client: Client, method: str, number: int, head: str, body: Mapping[str, object]) -> None:
+    """The merge request ITSELF; its refusal (:data:`MERGE_REFUSALS`) is :class:`MergeRefused`, never a later step's."""
     try:
-        _merge(client, number, head=head, message=message, delete_branch=delete_branch, force=force)
+        client.call(method, f'{client.repo}/pulls/{number}/merge', body)
     except ForgeCallFailed as refused:
         if refused.final not in MERGE_REFUSALS:
             raise
@@ -127,9 +134,11 @@ def _why(client: Client, number: int, head: str, refused: ForgeCallFailed) -> st
 def _merge(client: Client, number: int, *, head: str, message: str, delete_branch: bool, force: bool) -> None:
     title, _, body = message.partition('\n\n')
     if client.backend is GITHUB:
-        client.call(
+        _asked(
+            client,
             'PUT',
-            f'{client.repo}/pulls/{number}/merge',
+            number,
+            head,
             {'commit_title': title, 'commit_message': body, 'sha': head, 'merge_method': 'merge'},
         )
         sessionprs.ended(client.forge, number)
@@ -145,7 +154,7 @@ def _merge(client: Client, number: int, *, head: str, message: str, delete_branc
         'head_commit_id': head,
         'delete_branch_after_merge': delete_branch,
     }
-    client.call('POST', f'{client.repo}/pulls/{number}/merge', asked | ({'force_merge': True} if force else {}))
+    _asked(client, 'POST', number, head, asked | ({'force_merge': True} if force else {}))
     sessionprs.ended(client.forge, number)
 
 
