@@ -58,6 +58,19 @@ def test_the_floor_carries_lab_commons_storage() -> None:
     assert int(floor.group(1)) >= 1579, requirement
 
 
+def test_the_floor_carries_the_run_spec_entry_and_items() -> None:
+    """The cluster submits the cargo part as ``RunSpec(entry=, items=)`` (:func:`dev_lab.dev.forgeslurm.entry_of`).
+
+    lab-commons pr/toolchain/arch-part-entry (0.3.1.dev1822) added both fields. A relock moving dev-lab alone left a
+    consumer on dev1818 (2026-11-28), where that call raises: the floor names the first lab-commons it works on.
+    """
+    manifest = tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+    (requirement,) = (dep for dep in manifest['project']['dependencies'] if dep.startswith('lab-commons'))
+    floor = re.search(r'>=0\.3\.1\.dev(\d+)', requirement)
+    assert floor is not None, requirement
+    assert int(floor.group(1)) >= 1822, requirement
+
+
 def test_the_named_heal_runs_from_a_foreign_kit_against_a_skewed_checkout(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
