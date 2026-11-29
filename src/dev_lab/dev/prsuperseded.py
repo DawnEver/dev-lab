@@ -18,7 +18,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -31,7 +30,7 @@ from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete
-from dev_lab.dev.labsession import ENV
+from dev_lab.dev.native_session import current
 from dev_lab.dev.prlanded import landing
 
 if TYPE_CHECKING:
@@ -132,7 +131,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
             tuple(args.numbers),
             by=args.by,
             line=line,
-            session=os.environ.get(ENV, ''),
+            session=current(),
             fetch=fetch_origin,
             say=emit,
         )

@@ -2,20 +2,19 @@
 
 * A REVIEW STATUS comes only from the forge's own identity (:func:`ruling`): the Actions bot a workflow job token
   writes as (:data:`CI_LOGINS`), or the ``forge serve`` process. A developer or agent session never posts one,
-  whatever ``LAB_SESSION`` says (#11 round 2, F-e97824b7b801).
+  whatever session identity the environment names (#11 round 2, F-e97824b7b801).
 * NO SESSION REVIEWS ITS OWN HEAD (:func:`self_review`): the review is an INDEPENDENT acceptance check, so a session
   that authored the head may not review it, and a reviewer naming no session is no identity (fail closed).
 """
 
 from __future__ import annotations
 
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev._forgebackends import GITEA, GITHUB
-from dev_lab.dev.labsession import ENV as SESSION_ENV
+from dev_lab.dev.native_session import current
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -35,8 +34,8 @@ class ReviewerRefused(ValueError):
 class Identity:
     """Who acts: the forge login, the host, the agent session, and whether it IS the forge.
 
-    *session* is ``LAB_SESSION`` (``''`` for the forge itself); *ci* is a :data:`CI_LOGINS` login or the serve
-    process -- the one identity whose review posts a status.
+    *session* is the native session identity (``''`` for the forge itself); *ci* is a :data:`CI_LOGINS` login or
+    the serve process -- the one identity whose review posts a status.
     """
 
     login: str
@@ -56,7 +55,7 @@ def identity(client: Client, host: str, env: Mapping[str, str] | None = None, *,
     ``forge serve`` tick passes it from its own code path, never from a variable a session could set.
     """
     login = client.whoami()
-    session = (os.environ if env is None else env).get(SESSION_ENV, '').strip()
+    session = current(env)
     return Identity(login, host, session, ci=serving or login in CI_LOGINS)
 
 
@@ -73,11 +72,11 @@ def ruling(who: Identity, what: str) -> None:
 def self_review(reviewer: Identity, authors: frozenset[str], what: str) -> None:
     """Refuse when *reviewer*'s session authored the head under review: the review is independent.
 
-    FAIL CLOSED: a reviewer that is not the forge and names no session is refused -- an unset ``LAB_SESSION`` is
+    FAIL CLOSED: a reviewer that is not the forge and names no session is refused -- no native session is
     no identity, so it cannot be proved different from the author's.
     """
     if not reviewer.ci and not reviewer.session:
-        msg = f'{what}: refused -- {reviewer.text()} names no session (LAB_SESSION unset), so it is no reviewer'
+        msg = f'{what}: refused -- {reviewer.text()} names no native session, so it is no reviewer'
         raise ReviewerRefused(msg)
     if reviewer.session and reviewer.session in authors:
         msg = (

@@ -26,7 +26,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import os
 import sys
 import time
 from collections.abc import Mapping
@@ -92,8 +91,7 @@ from dev_lab.dev.forgefeedstatus import unheard_notice
 from dev_lab.dev.forgelabels import LabelMissing, relabel
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
-from dev_lab.dev.labsession import ENV
-from dev_lab.dev.native_session import session_of
+from dev_lab.dev.native_session import current, session_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -314,9 +312,7 @@ def issue_and_pr(
     if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
         emit(forgedraft.opened_line(result))  # the exact next step for a draft, on stdout (D53)
     if (args.noun, args.verb) == ('pr', 'create') and (
-        said := branchnotices.report(
-            root, [args.head], (os.environ if env is None else env).get(ENV, ''), client=client
-        )
+        said := branchnotices.report(root, [args.head], current(env), client=client)
     ):
         emit(said, err=True)
     return 0

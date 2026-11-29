@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -34,7 +33,7 @@ from dev_lab.dev.forgealarm import PRUNED, Alarm
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, Marker, comment_upsert, pr_list
-from dev_lab.dev.labsession import ENV
+from dev_lab.dev.native_session import current
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
@@ -125,7 +124,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
             root,
             client_for(root),
             tuple(args.numbers),
-            session=os.environ.get(ENV, ''),
+            session=current(),
             fetch=fetch_origin,
             say=emit,
             summarize=True,

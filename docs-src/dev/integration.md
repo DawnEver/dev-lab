@@ -380,12 +380,13 @@ python -m dev_lab.dev.forge sync --watch origin/<ref>  # opt in to one more upst
 `PRS-TARGET-INTEGRATION`: every pull request targets integration; one opened against the trunk is retargeted
 with a comment saying why. Each child carries one PR at most.
 
-`ONE-SESSION-ONE-PR`: a launcher (`ccc`, `ccds`, `codc`; cc-config `scripts/shared/machine.mjs`) issues one
-`LAB_SESSION` per session, inherited by every child. The `lab-session` commit-msg row writes it as a
-`Lab-Session:` trailer (`dev_lab.dev.labsession`). A commit without `LAB_SESSION` is never refused, agent or
-human (user ruling 2026-10-21): it carries no trailer and the rule does not judge it, so a path no launcher
-starts (the VS Code Claude extension, the codex desktop app, `codc` attached to a shared app-server) keeps
-committing. Only a session that has an id is judged. `Claude-Session:` is prose nothing reads. The rule is the guidance of a
+`ONE-SESSION-ONE-PR`: a session's identity is its native harness session with its agent, `<agent>:<native id>`
+(`dev_lab.dev.native_session`, declared once in `native_session.json`), inherited by every child. The
+`lab-session` commit-msg row writes it as a `Lab-Session:` trailer (the machine stays in the hashed `Forge-Host:`)
+(`dev_lab.dev.labsession`); `python -m dev_lab.dev.native_session whoami` prints it with its derived display name
+`<machine> · <agent> · <6-hex suffix>`. A commit without a native session is never refused (user ruling
+2026-10-21): a human's shell carries no trailer and the rule does not judge it; an ambiguous or invalid native
+identity is refused by name. Only a session that has an id is judged. `Claude-Session:` is prose nothing reads. The rule is the guidance of a
 development agent focused on ONE task: it gathers all of its work on one PR. A PR never blocks the flow (user
 ruling 2026-10-25): `forge pr create` always opens the PR, and for a head that shares a session with another open
 head it names that head's branch, on stderr and as an `Admission:` line in the PR body (`dev_lab.dev.pradmit`).
