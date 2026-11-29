@@ -193,6 +193,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     # ORIGINAL: the one reader of the global task ledger and of the task a branch names (user ruling 2026-11-23).
     'taskledger',
     'task',  # the task door, the ledger's one writer (rem's task CLI retired, 2026-11-23), new here
+    'taskclaim',  # the claim: one branch, one PR, one owner at a time (user design 2026-11-29), new here
+    'taskremind',  # the claim's end-of-turn push reminder, a light Stop row (2026-11-29), new here
     'taskjournal',  # a task's record read: the journal grammar and the union-duplicate reader, new here
     'taskauthority',  # the user's grant to open/close a task, from their own prompt only, new here
     'taskmigrate',  # the one-time move of a checkout's retired task store into the ledger, new here

@@ -101,7 +101,7 @@ advisory = true
 id = "forge-host"
 run = ["python", "-m", "dev_lab.dev.forgeorigin"]
 
-# ONE-SESSION-ONE-PR's identity: the launcher's LAB_SESSION as a `Lab-Session:` trailer, replacing any the
+# ONE-BRANCH-ONE-OWNER's identity: the launcher's LAB_SESSION as a `Lab-Session:` trailer, replacing any the
 # agent wrote; a commit without it (agent or human) passes unstamped and is not judged (dev_lab.dev.labsession).
 [[commit-msg]]
 id = "lab-session"

@@ -380,15 +380,19 @@ python -m dev_lab.dev.forge sync --watch origin/<ref>  # opt in to one more upst
 `PRS-TARGET-INTEGRATION`: every pull request targets integration; one opened against the trunk is retargeted
 with a comment saying why. Each child carries one PR at most.
 
-`ONE-SESSION-ONE-PR`: a launcher (`ccc`, `ccds`, `codc`; cc-config `scripts/shared/machine.mjs`) issues one
+`ONE-BRANCH-ONE-OWNER` (user design 2026-11-29): one branch, one PR, one owner at a time -- the claim IS the
+branch (`python -m dev_lab.dev.task start [--take] <slug>/<feature>`, `dev_lab.dev.taskclaim`). Its owner is the
+tip commit's `Lab-Session` trailer and its lease the tip's time, with no heartbeat; a takeover waits
+`[tasks] takeover_after` (default 2 h) for a branch held on this machine, in that machine's worktree, and
+`[tasks] remote_takeover_after` (default twice that) for one held elsewhere. A launcher (`ccc`, `ccds`, `codc`;
+cc-config `scripts/shared/machine.mjs`) issues one
 `LAB_SESSION` per session, inherited by every child. The `lab-session` commit-msg row writes it as a
 `Lab-Session:` trailer (`dev_lab.dev.labsession`). A commit without `LAB_SESSION` is never refused, agent or
 human (user ruling 2026-10-21): it carries no trailer and the rule does not judge it, so a path no launcher
 starts (the VS Code Claude extension, the codex desktop app, `codc` attached to a shared app-server) keeps
-committing. Only a session that has an id is judged. `Claude-Session:` is prose nothing reads. The rule is the guidance of a
-development agent focused on ONE task: it gathers all of its work on one PR. A PR never blocks the flow (user
-ruling 2026-10-25): `forge pr create` always opens the PR, and for a head that shares a session with another open
-head it names that head's branch, on stderr and as an `Admission:` line in the PR body (`dev_lab.dev.pradmit`).
+committing. `Claude-Session:` is prose nothing reads. A session may hold several PRs, one per branch it
+claimed; at the end of a turn the Stop row reminds a task branch with uncommitted or unpushed work to push, so
+another session can take it over. A PR never blocks the flow (user ruling 2026-10-25).
 
 `NO-STACKED-PRS`: `forge pr create` tells a head holding a commit of another open PR's head that integration does
 not hold (`trialmerge.shares_unmerged`) that it is stacked and lands only after that PR, and opens it anyway.

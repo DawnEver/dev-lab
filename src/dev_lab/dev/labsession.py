@@ -1,11 +1,11 @@
-"""ONE-SESSION-ONE-PR's identity: the launcher's ``LAB_SESSION``, stamped as a ``Lab-Session`` trailer at commit-msg.
+"""ONE-BRANCH-ONE-OWNER's identity: the launcher's ``LAB_SESSION``, stamped as a ``Lab-Session`` trailer at commit-msg.
 
 The id is ISSUED BY THE LAUNCHER, once per session and vendor-neutral (ai-lab's ``python -m ai_lab.session``,
 which every launch path calls), and inherited by every child process -- a subagent, a fabric takeover, a codex
 run. The agent never writes it: this hook stamps it from the environment, replacing any trailer already in the
 message. A commit WITHOUT the id -- a human's, or an agent's on a path no launcher
 started (the VS Code extension, the codex desktop app, ``codc`` attached to a shared app-server) -- is NEVER
-refused (user ruling 2026-10-21): it carries no trailer and ONE-SESSION-ONE-PR does not judge it. Only a
+refused (user ruling 2026-10-21): it carries no trailer and owns no branch. Only a
 session that has an id is judged. ``Claude-Session:`` is plain prose; nothing reads it.
 
 A commit the FORGE makes (a relock, a machine merge) is the forge's, never a session's: it runs git under
@@ -35,6 +35,7 @@ __all__ = [
     'FORGE_NAME',
     'TRAILER',
     'forge_email',
+    'holder',
     'machine_env',
     'main',
     'sessions',
@@ -90,6 +91,20 @@ def sessions(root: Path, base: str, head: str) -> frozenset[str]:
         capture_output=True, text=True, encoding='utf-8', timeout=_GIT_TIMEOUT_S, check=False,
     )  # fmt: skip
     return frozenset(done.stdout.split()) if done.returncode == 0 else frozenset()
+
+
+def holder(root: Path, ref: str) -> str | None:
+    """THE ONE READER of who holds a branch: the ``Lab-Session`` of *ref*'s tip commit, ``None`` when it carries none.
+
+    A task branch's owner is its tip's session and nothing else (ONE-BRANCH-ONE-OWNER, :mod:`dev_lab.dev.taskclaim`);
+    a change of the trailer's shape lands here alone.
+    """
+    done = _door.run(
+        [_GIT, '-C', str(root), 'log', '-1', f'--format=%(trailers:key={TRAILER},valueonly)', ref],
+        capture_output=True, text=True, encoding='utf-8', timeout=_GIT_TIMEOUT_S, check=False,
+    )  # fmt: skip
+    found = str(done.stdout).split() if done.returncode == 0 else []
+    return found[-1] if found else None
 
 
 def trailers(env: Mapping[str, str] | None = None) -> tuple[str, ...]:

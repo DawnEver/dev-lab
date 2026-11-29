@@ -1,4 +1,4 @@
-"""ONE-SESSION-ONE-PR's identity: the launcher's ``LAB_SESSION`` stamped as ``Lab-Session`` at commit-msg.
+"""ONE-BRANCH-ONE-OWNER's identity: the launcher's ``LAB_SESSION`` stamped as ``Lab-Session`` at commit-msg.
 
 PLANTED CONTROLS on each side: a commit with the env is stamped (and so judged), a commit without it -- agent
 or human -- passes untouched (and so is not judged), and a trailer the agent wrote itself is replaced by the
