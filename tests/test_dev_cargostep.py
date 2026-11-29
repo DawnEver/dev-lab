@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 
 from dev_lab.dev import cargostep, localpart
+from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import PRODUCING_VAR, ProducerExit, producing
 
@@ -141,3 +142,45 @@ def test_a_pytest_part_hands_each_workspace_to_the_cargo_part(tmp_path: Path) ->
         f'cargo {command} rust/Cargo.toml': 'cargo' for command in ('fmt', 'clippy', 'doc', 'test')
     }
     assert cargostep.handed(tmp_path, []) == {}
+
+
+def test_a_rs_selection_runs_its_crates_cargo_test_and_a_py_selection_runs_none(tmp_path: Path) -> None:
+    """PLANTED CASE + CONTROL: a ``.rs`` file or crate dir selects its owning crate; a ``.py`` selects no cargo."""
+    _plant(
+        tmp_path,
+        {
+            'rust/Cargo.toml': '[workspace]\nmembers = ["crates/a", "crates/b"]\n',
+            'rust/crates/a/Cargo.toml': '[package]\nname = "a"\n',
+            'rust/crates/a/src/deep/lib.rs': '',
+            'rust/crates/b/Cargo.toml': '[package]\nname = "b"\n',
+            'tests/test_x.py': '',
+        },
+    )
+    rest, crates = cargostep.crate_paths(tmp_path, ('rust/crates/a/src/deep/lib.rs', 'rust/crates/b', '-q'))
+    assert (rest, crates) == (('-q',), ('rust/crates/a/Cargo.toml', 'rust/crates/b/Cargo.toml'))
+    assert cargostep.crate_paths(tmp_path, ('tests/test_x.py',)) == (('tests/test_x.py',), ())
+    assert cargostep.crate_paths(tmp_path, ('rust',)) == (('rust',), ())  # a workspace root is no crate
+
+
+def test_a_selected_crate_runs_cargo_test_through_the_verify_native_steps(tmp_path: Path) -> None:
+    """The targeted verify path: a crate's ``cargo test`` runs, red by name; a ``.py``-only selection runs none."""
+    seen: list[list[str]] = []
+
+    def tee(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+        del cwd, handle
+        seen.append(argv)
+        return 101
+
+    crate = 'rust/crates/a/Cargo.toml'
+    red = cargostep.crate_step(tmp_path, crate, handle=io.StringIO(), tee=tee, cargo='cargo')
+    assert seen == [['cargo', 'test', '--manifest-path', crate, '--locked']]
+    assert (red.name, red.failures) == (f'cargo test {crate}', (f'cargo test {crate}',))
+    missing = cargostep.crate_step(tmp_path, crate, handle=io.StringIO(), tee=tee, cargo=None)
+    assert 'no cargo on this host' in missing.truncated[0]
+    seen.clear()
+    _plant(tmp_path, {'tests/test_x.py': ''})
+    assert native_steps(tmp_path, ('tests/test_x.py',), (), (), handle=io.StringIO(), cargo=True, tee=tee) == []
+    assert seen == []
+    stepped = native_steps(tmp_path, (), (), (crate,), handle=io.StringIO(), cargo=False, tee=tee)
+    assert [one.name for one in stepped] == [f'cargo test {crate}']
+    assert [argv[1:] for argv in seen] == [['test', '--manifest-path', crate, '--locked']]

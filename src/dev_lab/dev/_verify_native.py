@@ -13,13 +13,13 @@ from typing import IO, Final
 
 from dev_lab.dev import baselines, cargostep
 from dev_lab.dev._verify_address import _git_z
-from dev_lab.dev.commandtests import declared_command, selected_command
+from dev_lab.dev.commandtests import declared_command, script_paths, selected_command
 from dev_lab.dev.jsrun import NoEngine, node_path
 from dev_lab.dev.reports import StepReport
 from dev_lab.dev.selection import is_targeted
 from dev_lab.dev.testtemp import script_temp_env
 
-__all__ = ['SCRIPTS_BANNER', 'native_steps', 'script_step']
+__all__ = ['SCRIPTS_BANNER', 'native_selection', 'native_steps', 'script_step']
 
 #: The banner before the declared command's run of the selected script tests.
 SCRIPTS_BANNER: Final = '--- script tests ---\n'
@@ -62,22 +62,33 @@ def script_step(root: Path, paths: tuple[str, ...], *, handle: IO[str], tee: Cal
     return StepReport(name=name, reported=(name, *paths), failures=() if code == 0 else paths)
 
 
+def native_selection(root: Path, arguments: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
+    """``(pytest arguments, script tests, crate manifests)``: a selection split by the runner that measures it."""
+    rest, scripts = script_paths(root, arguments)
+    pytest_args, crates = cargostep.crate_paths(root, rest)
+    return pytest_args, scripts, crates
+
+
 def native_steps(
     root: Path,
     pytest_args: tuple[str, ...],
     scripts: tuple[str, ...],
+    crates: tuple[str, ...] = (),
     *,
     handle: IO[str],
     cargo: bool,
     tee: Callable[..., int],
 ) -> list[StepReport]:
-    """The steps beside pytest: script tests, then on an untargeted run ``baselines verify`` and cargo.
+    """The steps beside pytest: script tests, selected crates' ``cargo test``, then untargeted baselines and cargo.
 
     ``baselines verify`` is H2's; each cargo workspace's own step (T8) runs only outside a producer, whose part
     hands it to ``tests/cargo``.
     """
     steps = [script_step(root, scripts, handle=handle, tee=tee)] if scripts else []
-    if scripts or is_targeted(root, pytest_args):  # a selection (pytest or script) judges itself, not the tree
+    steps += [cargostep.crate_step(root, one, handle=handle, tee=tee) for one in crates]
+    if (
+        scripts or crates or is_targeted(root, pytest_args)
+    ):  # a selection (pytest or script) judges itself, not the tree
         return steps
     steps.append(baselines.step(root))
     if not cargo:

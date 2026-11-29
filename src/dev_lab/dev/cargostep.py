@@ -18,6 +18,12 @@ WHICH workspaces is derived, never declared: every tracked ``Cargo.toml`` holdin
 a root ``Cargo.toml`` package (:func:`workspaces`). A crate that is a member of a workspace, or a planted crate a
 test builds on purpose, is not a workspace and runs no step. No cargo on the host truncates the step by name, so
 the run is INCONCLUSIVE rather than a silent green.
+
+A TARGETED SELECTION MEASURES ITS CRATES (v1 migration wall, 2026-11-29): ``verify -- <a .rs file or crate dir>``
+runs ``cargo test`` on each owning crate (:func:`crate_paths`, :func:`crate_step`), so a developer or reviewer of a
+Rust change gets a verdict without the producer-only full part. ``--part cargo`` stays the producer's: it POSTS
+``tests/cargo`` for HEAD, a full-suite record a developer box may not mint
+(:func:`~dev_lab.dev.producer.full_suite_refusal`).
 """
 
 from __future__ import annotations
@@ -45,6 +51,8 @@ __all__ = [
     'ITEM_ENTRY',
     'PART',
     'argv',
+    'crate_paths',
+    'crate_step',
     'handed',
     'items',
     'node',
@@ -137,6 +145,47 @@ def argv(cargo: str, manifest: str, command: str) -> list[str]:
         'test': ['--workspace', '--locked'],
     }[command]
     return [cargo, command, '--manifest-path', manifest, *tail]
+
+
+def _owning_crate(root: Path, arg: str) -> str | None:
+    """The package manifest (posix, *root*-relative) of the crate *arg* -- a ``.rs`` file or a crate dir -- lies in."""
+    start = root / arg
+    if not (start.is_dir() or (start.is_file() and start.suffix == '.rs')):
+        return None
+    top = root.resolve()
+    here = (start if start.is_dir() else start.parent).resolve()
+    while here == top or top in here.parents:
+        manifest = here / 'Cargo.toml'
+        if manifest.is_file() and 'package' in _table(manifest.read_text(encoding='utf-8')):
+            return manifest.relative_to(top).as_posix()
+        if here == top:
+            return None
+        here = here.parent
+    return None
+
+
+def crate_paths(root: Path, arguments: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(other arguments, owning crate manifests)``: a ``.rs`` file or crate dir selects its crate's ``cargo test``."""
+    owned = {arg: crate for arg in arguments if not arg.startswith('-') and (crate := _owning_crate(root, arg))}
+    return tuple(arg for arg in arguments if arg not in owned), tuple(sorted(set(owned.values())))
+
+
+def crate_step(
+    root: Path,
+    manifest: str,
+    *,
+    handle: IO[str],
+    tee: Callable[..., int] | None,
+    cargo: str | None = shutil.which('cargo'),
+) -> StepReport:
+    """``cargo test`` of the one crate *manifest* names (its workspace's lockfile), red by name on a non-zero exit."""
+    name = node(manifest, 'test')
+    handle.write(BANNER)
+    if cargo is None or tee is None:
+        why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
+        return StepReport(name=name, truncated=(why,))
+    code = tee([cargo, 'test', '--manifest-path', manifest, '--locked'], cwd=root, handle=handle)
+    return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
 
 
 def items(root: Path, sha: str) -> list[dict[str, str]]:
