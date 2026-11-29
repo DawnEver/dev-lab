@@ -66,6 +66,7 @@ __all__ = [
     'gitlinks',
     'linked',
     'locked_trees',
+    'never_checked_out',
     'origin_branches',
     'orphan_directories',
     'split_drifted',
@@ -375,6 +376,28 @@ def gitlinks(tree: Path, paths: tuple[str, ...]) -> tuple[str, ...]:
         return ()
     out = git_out(tree, 'ls-files', '--stage', '-z', '--', *paths) or ''
     return tuple(row.split('\t', 1)[1] for row in out.split('\0') if row.startswith('160000 '))
+
+
+def never_checked_out(tree: Path, paths: tuple[str, ...]) -> frozenset[str]:
+    """The *paths* that are submodules *tree* never checked out: recorded alike in HEAD and the index, no directory.
+
+    D280 (6), 2026-11-29: a submodule never initialized whose directory is absent shows as `` D <path>`` and read
+    as "another commit", whose door cannot run on a submodule never cloned. Nothing of the tree's own is in it, so
+    it never keeps a tree; ``python -m dev_lab.dev.netverb -- git -C <tree> submodule update --init -- <path>``
+    restores it. A staged change to the gitlink is not this.
+    """
+    linked = gitlinks(tree, paths)
+    if not linked:
+        return frozenset()
+    staged = git_out(tree, 'diff', '--cached', '--name-only', '-z', 'HEAD', '--', *linked)
+    if staged is None:
+        return frozenset()
+    moved = set(staged.split('\0'))
+    return frozenset(p for p in linked if p not in moved and not _populated(tree / p))
+
+
+def _populated(path: Path) -> bool:
+    return path.is_dir() and any(path.iterdir())
 
 
 def split_drifted(tree: Path, paths: tuple[str, ...]) -> tuple[tuple[str, ...], str]:

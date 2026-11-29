@@ -36,6 +36,7 @@ from dev_lab.dev.checkout import (
     git_bytes,
     git_out,
     locked_trees,
+    never_checked_out,
     orphan_directories,
     split_drifted,
     unmerged_changes,
@@ -94,13 +95,16 @@ def blockers(tree: Path, generated: tuple[str, ...] = ()) -> tuple[str, ...] | N
     What git IGNORES (``.venv``, caches, builds) goes with the tree, its run outputs moved home first
     (:func:`reclaim`); untracked, not-ignored files are work and keep it (D31, 2026-11-17).
     Ruling 2026-10-27: a change that is only CR/LF at line ends (``--ignore-cr-at-eol``: line-ending churn of a
-    checkout) or only to a path matching a *generated* glob is not work either.
+    checkout) or only to a path matching a *generated* glob is not work either, nor a submodule the tree never
+    checked out (:func:`dev_lab.dev.checkout.never_checked_out`, D280 (6)).
     """
     out = git_out(tree, 'diff', 'HEAD', '--ignore-cr-at-eol', '--no-renames', '--numstat', '-z')
     if out is None:
         return None
-    paths = (row.split('\t', 2)[-1] for row in out.split('\0') if row.strip())
-    return tuple(p for p in paths if not any(fnmatch.fnmatchcase(p, glob) for glob in generated))
+    rows = (row.split('\t', 2)[-1] for row in out.split('\0') if row.strip())
+    paths = tuple(p for p in rows if not any(fnmatch.fnmatchcase(p, glob) for glob in generated))
+    absent = never_checked_out(tree, paths)
+    return tuple(p for p in paths if p not in absent)
 
 
 def repository_at(root: Path, path: Path) -> str:
