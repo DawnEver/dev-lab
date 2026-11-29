@@ -203,7 +203,7 @@ def _submit(fake: FakeRunCluster, **kw: object) -> str:
 
 
 def _gather(fake: FakeRunCluster, **kw: object) -> dict | None:
-    return gather_run(SHA, BASE, MACHINE, lambda _g: fake, policy=POLICY, **kw)
+    return gather_run(SHA, BASE, MACHINE, lambda _g: fake, cost=COST, policy=POLICY, **kw)
 
 
 def _run(fake: FakeRunCluster, carry: object = None, **kw: object) -> dict:
