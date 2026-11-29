@@ -10,7 +10,9 @@ there, so the candidate source does (:func:`dev_lab.dev.forgeschedule.candidates
 commit tracking a workspace needs ``tests/cargo``. Its cluster producer is an ITEM KIND of the lab-commons array --
 :data:`ITEM_ENTRY` run once per item :data:`ITEMS_ENTRY` lists in the prep job (``RunSpec.entry`` and
 ``RunSpec.items``, :func:`dev_lab.dev.forgeslurm.entry_of`): exit 0 is a pass, any other exit a reject, a raise
-(no cargo on the node) an environment error.
+(no cargo on the node) an environment error. A box seat and an Actions job run :data:`PRODUCER` -- ``verify --part
+cargo``, :func:`produce` -- whatever door the repo declares for its pytest parts (:func:`part_producer`): that door
+selects need-sets, collects nothing for this part, and was released inconclusive in a loop (live 2026-11-28).
 A pytest test that shells out to cargo hides the Rust suite inside one Python node id, prices a cargo build as
 one test, and is retired.
 
@@ -34,7 +36,7 @@ from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.platformparts import part_context, record_directory
+from dev_lab.dev.platformparts import part_context, producer_argv, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
 from dev_lab.dev.reports import StepReport
 
@@ -44,10 +46,12 @@ __all__ = [
     'ITEMS_ENTRY',
     'ITEM_ENTRY',
     'PART',
+    'PRODUCER',
     'argv',
     'handed',
     'items',
     'node',
+    'part_producer',
     'produce',
     'run_item',
     'step',
@@ -65,6 +69,17 @@ COMMANDS: Final = ('fmt', 'clippy', 'doc', 'test')
 ITEM_ENTRY: Final = 'dev_lab.dev.cargostep:run_item'
 #: The lab-commons prep entry (``module:function``, ``items(tree, sha)``) listing :data:`PART`'s array items.
 ITEMS_ENTRY: Final = 'dev_lab.dev.cargostep:items'
+#: What follows a tree's interpreter to produce :data:`PART` off a cluster: ``verify --part cargo`` (:func:`produce`).
+PRODUCER: Final = ('-m', 'dev_lab.dev.verify', '--part', PART)
+
+
+def part_producer(root: Path, part: str, *, sha: str) -> list[str]:
+    """The argv producing *part* at commit *sha* off a cluster: :data:`PRODUCER` for :data:`PART`, else the declared.
+
+    The repo's declared producer (:func:`~dev_lab.dev.platformparts.producer_argv`) runs its pytest need-sets; the
+    cargo part is none of them (T8), so it is never handed that door.
+    """
+    return list(PRODUCER) if part == PART else producer_argv(root, part, sha=sha)
 
 
 def node(manifest: str, command: str) -> str:

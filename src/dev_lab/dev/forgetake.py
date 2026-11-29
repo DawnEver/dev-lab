@@ -42,6 +42,7 @@ from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
 from lab_commons.resources import admits
 
+from dev_lab.dev.cargostep import part_producer
 from dev_lab.dev.forgeaffinity import DEFERRED
 from dev_lab.dev.forgecarry import docs_only, part_standing
 from dev_lab.dev.forgeclaim import (
@@ -72,7 +73,7 @@ from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgewait import Box, Outlook
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.partrows import needs_of_row
-from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context, producer_argv
+from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
 
 __all__ = ['ClaimPass', 'skips']
@@ -375,7 +376,7 @@ class ClaimPass:
 
 
 def _part_producer(root: Path, work: Work, *, hpc: bool) -> Work:
-    """*work* carrying what produces its part: a cluster part on a cluster seat, else the sha's producer argv."""
+    """*work* carrying what produces its part: a cluster part on a cluster seat, else the part's producer argv."""
     if hpc:
         return dataclasses.replace(work, cluster=cluster_part(root, work.sha))
-    return dataclasses.replace(work, argv=tuple(producer_argv(root, work.platform, sha=work.sha)))
+    return dataclasses.replace(work, argv=tuple(part_producer(root, work.platform, sha=work.sha)))

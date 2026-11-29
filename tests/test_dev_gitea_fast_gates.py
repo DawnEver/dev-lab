@@ -1,9 +1,9 @@
 """GITEA COLLABORATION v2 (user ruling 2026-11-27): the cluster owns tests/cargo, the light runner the fast gates.
 
 (a) A Gitea commit tracking a Cargo workspace NEEDS ``tests/cargo`` -- derived at the candidate source, since no Actions
-job derives it there -- and a cluster seat that cannot produce it yet posts an ``error`` naming the lab-commons gap,
-never leaving it silently absent. (b) forge-a1's light runner posts security and the head gates through ``gates.yml``
-(no pytest, no cargo), and the HPC serve tick then runs neither.
+job derives it there. A cluster seat produces it through the part's own entry and items; a box seat or an Actions job
+runs its own producer, ``verify --part cargo``, never the repo's pytest door. (b) forge-a1's light runner posts
+security and the head gates through ``gates.yml`` (no pytest, no cargo), and the HPC serve tick then runs neither.
 """
 
 from __future__ import annotations
@@ -19,7 +19,16 @@ import pytest
 from _roles_fixtures import EVERY_CI, HPC_REPO, carry
 from lab_commons.hpc.config import Config
 
-from dev_lab.dev import cargostep, ciworkflows, forgeschedule, forgeservesteps, forgeslurm
+from dev_lab.dev import (
+    cargostep,
+    ciworkflows,
+    forgeclaim,
+    forgeschedule,
+    forgeservesteps,
+    forgeslurm,
+    forgetake,
+    jobparts,
+)
 from dev_lab.dev._forgebackends import GITEA, GITHUB
 from dev_lab.dev.forgestatus import CommitStatus
 
@@ -114,6 +123,57 @@ def test_the_cargo_item_runs_one_command_and_reports_its_exit(monkeypatch: pytes
     monkeypatch.setattr(cargostep.shutil, 'which', lambda _name: None)
     with pytest.raises(FileNotFoundError, match='no cargo'):
         cargostep.run_item({'manifest': 'rust/Cargo.toml', 'command': 'test'})
+
+
+_RUNNER_DOOR = '[tool.lab_commons.tests]\nproduce = ["scripts/gate/runner.py", "measure", "--part", "{part}"]\n'
+
+
+def test_a_box_seat_runs_the_cargo_part_s_own_producer_never_the_repo_s_pytest_door(tmp_path: Path) -> None:
+    """Live 2026-11-28 (a consumer's Gitea forge): ``tests/cargo`` ran the repo's declared pytest door.
+
+    ``runner.py measure --part cargo`` selects pytest need-set ``cargo``, collects nothing and is released
+    ``inconclusive (exit 3) -- no part``; requeued, claimed again: no merge could land. The cargo part is dev-lab's
+    own (T8), so whatever door a repo declares, it runs ``verify --part cargo`` (:func:`cargostep.produce`).
+
+    PLANTED CONTROL: a pytest part on the same seat keeps the declared door.
+    """
+    sha = _commit(tmp_path, {'pyproject.toml': _RUNNER_DOOR, **_RUST})
+
+    def argv_of(part: str) -> tuple[str, ...]:
+        work = forgeclaim.Work(ref='pr/x', sha=sha, platform=part, state=forgeclaim.OPEN)
+        return forgetake._part_producer(tmp_path, work, hpc=False).argv
+
+    assert argv_of(cargostep.PART) == ('-m', 'dev_lab.dev.verify', '--part', cargostep.PART)
+    assert argv_of('base') == ('scripts/gate/runner.py', 'measure', '--part', 'base')
+
+
+def test_an_actions_job_runs_the_cargo_part_s_own_producer_never_the_repo_s_pytest_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hosted cargo row (dev-lab#1033) runs the same producer a box seat does.
+
+    PLANTED CONTROL: a pytest part's job keeps the declared door.
+    """
+    sha = _commit(tmp_path, {'pyproject.toml': _RUNNER_DOOR, **_RUST})
+    ran: list[list[str]] = []
+    real = jobparts._door.run  # one module object: the declaration is read through it with git, at the sha
+
+    def run(argv: list[str], **kwargs: object) -> object:
+        if Path(argv[0]).stem == 'git':
+            return real(argv, **kwargs)
+        ran.append(argv[1:])
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(jobparts, 'head_sha', lambda _root: sha)
+    monkeypatch.setattr(jobparts._door, 'run', run)
+    monkeypatch.setattr(jobparts, 'deliver_unit', lambda *_a: ())
+    monkeypatch.setattr(jobparts, '_settled', lambda *_a: True)
+    for part in (cargostep.PART, 'base'):
+        jobparts.produce(tmp_path, part, cast('Client', None), env={})
+    assert ran == [
+        ['-m', 'dev_lab.dev.verify', '--part', cargostep.PART],
+        ['scripts/gate/runner.py', 'measure', '--part', 'base'],
+    ]
 
 
 def _gitea_repo(root: Path, layer: str = '') -> Path:

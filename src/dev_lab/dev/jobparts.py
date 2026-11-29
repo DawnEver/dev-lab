@@ -10,7 +10,8 @@ ONE LIFECYCLE ON BOTH FORGES (user ruling 2026-10-29); only who PRODUCES and who
   event on macos too (a merge's smoke run passes ``--event pull_request``, D48-1A). Its row off its own runner is
   ``<part>@<os>`` (``tests/base@windows``), its own status, so two
   OSes are two settled results; a part that names an OS keeps exactly that OS;
-* each job runs ``produce <part>``: the ONE declared producer (:func:`dev_lab.dev.platformparts.producer_argv`),
+* each job runs ``produce <part>``: the ONE declared producer (:func:`dev_lab.dev.platformparts.producer_argv`) --
+  the cargo part its own, ``verify --part cargo`` (:func:`dev_lab.dev.cargostep.part_producer`) --
   which posts its part as any local verify does, the job token being the credential there
   (:func:`dev_lab.dev.forgework.actions_token`);
 * an ``if: always()`` job runs ``absent <sha>`` over the SAME event's matrix: ABSENT IS A STATE, NOT A FAILURE
@@ -90,7 +91,7 @@ from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.harness import actions_run
 from dev_lab.dev.hostedparts import Hosted, hosted_parts
 from dev_lab.dev.partrows import ROW_SEPARATOR, needs_of_row, row_part
-from dev_lab.dev.platformparts import part_context, producer_argv
+from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import OUTCOME_VAR, Owner, outage_said, owned, producing, release_reason
 from dev_lab.dev.unproduced import unproduced, unproduced_parts
 
@@ -362,7 +363,7 @@ def produce(root: Path, part: str, client: Client, *, env: Mapping[str, str] | N
     """
     given = os.environ if env is None else env
     sha = head_sha(root)
-    argv = producer_argv(root, part, sha=sha)
+    argv = cargostep.part_producer(root, part, sha=sha)
     context = part_context(part)
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         outcome = Path(scratch) / 'outcome'
