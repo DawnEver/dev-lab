@@ -6,12 +6,16 @@ Measured 2026-11-23: a hung tick on a key-only account could not be seen at all.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import TypedDict
 
 import pytest
+from lab_commons.hpc.cluster import Runner
 
 from dev_lab.dev.hpcaccount import look
 from dev_lab.dev.hpcaccount.fleet import Target
+from dev_lab.dev.hpcaccount.storage import Pin
 
 ROOT = '/scratch/u1/lab'
 
@@ -37,7 +41,17 @@ def test_a_write_shaped_request_is_refused_naming_the_reads(what: str, repo: str
         look.command_of(what, repo, ROOT)
 
 
-def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> dict[str, object]:
+class _Fleet(TypedDict):
+    connect: Callable[..., Runner]
+    pin: Pin
+
+
+def _unreached(_grant: object) -> Runner:
+    """A connect the refusal under test must never reach."""
+    raise AssertionError
+
+
+def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
     grant = SimpleNamespace(user='u1')
     monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
     monkeypatch.setattr(look, 'declared_target', lambda _g, _shell: Target('login1', ROOT))
@@ -117,7 +131,7 @@ def test_a_stale_kit_schema_refusal_names_its_door(monkeypatch: pytest.MonkeyPat
         raise ValueError(msg)
 
     monkeypatch.setattr(look, 'reached_machine', stale)
-    assert look.look('u1', 'modules', say=said.append, connect=lambda _g: None) == 2
+    assert look.look('u1', 'modules', say=said.append, connect=_unreached) == 2
     assert 'dev_lab.dev.dep --sync' in said[0]
     assert 'cluster_reach' in said[0]
 
@@ -130,5 +144,5 @@ def test_planted_control_an_ordinary_refusal_names_no_kit_door(monkeypatch: pyte
         raise LookupError(msg)
 
     monkeypatch.setattr(look, 'reached_machine', other)
-    assert look.look('u1', 'modules', say=said.append, connect=lambda _g: None) == 2
+    assert look.look('u1', 'modules', say=said.append, connect=_unreached) == 2
     assert 'dep --sync' not in said[0]

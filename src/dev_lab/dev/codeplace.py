@@ -52,7 +52,7 @@ import tomllib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from types import ModuleType
-from typing import Final, TextIO
+from typing import Any, Final, TextIO
 
 from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
@@ -188,7 +188,7 @@ class PlacementNotDeclared(LookupError):
     """A repo's ``layout.toml`` is absent, unreadable or not the declared shape, or the retired table remains."""
 
 
-def placement_table(root: Path) -> dict | None:
+def placement_table(root: Path) -> dict[str, Any] | None:
     """*root*'s :data:`LAYOUT_FILE` as a table; ``None`` when the checkout has none.
 
     Raises:
