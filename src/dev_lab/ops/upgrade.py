@@ -22,6 +22,10 @@ installs S only when S IS that tip -- an older or foreign sha is refused before 
 consented form installs nothing the bare verb could not -- and an S already installed is done again without
 spending it (idempotent: a resumed plan re-runs the step harmlessly). The bare ``upgrade`` stays the operator's
 argument-less sudo door.
+
+THE TARGET NAMES ITS PYTHON (2026-11-29): when ``[ops] python`` cannot satisfy the target's ``requires-python``, the
+upgrade rebuilds that venv in place on a fitting interpreter first (:mod:`dev_lab.ops.upgraderebuild`); a failure
+there restores the old venv instead of reinstalling the old commit. :data:`REBUILDS` says so to a preflight.
 """
 
 from __future__ import annotations
@@ -32,6 +36,7 @@ import subprocess
 import tempfile
 import tomllib
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -41,11 +46,12 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev._dep_project import follow_pin
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.netverb import run_network_verb
-from dev_lab.ops import configdoor
+from dev_lab.ops import configdoor, upgraderebuild
 from dev_lab.ops.config import OpsConfig, Upgrade
 
 __all__ = [
     'ACTION',
+    'REBUILDS',
     'checks',
     'command',
     'commit',
@@ -56,6 +62,7 @@ __all__ = [
     'run',
     'run_check',
     'subject',
+    'upgrade_role',
 ]
 
 #: Runs a command line; its exit code and stdout.
@@ -66,6 +73,9 @@ type Fetcher = Callable[[str, str], tuple[str, str]]
 
 #: The consent action of one ``upgrade --sha`` (:mod:`dev_lab.ops.consent.actions`).
 ACTION: Final = 'ops.upgrade'
+
+#: This upgrade rebuilds ``[ops] python`` on the target's Python; a preflight reads it off the installed module.
+REBUILDS: Final = True
 
 #: Redeems a credential on one subject (:func:`dev_lab.ops.consent.client.redeem`); raises when it does not.
 type Redeem = Callable[[object, str], object]
@@ -244,40 +254,74 @@ def _install_locked(config: OpsConfig, ref: str, install: Runner, fetch: Fetcher
 def run(
     config: OpsConfig,
     *,
-    install: Runner = _install,
+    install: Runner | None = None,
     probe: Runner = run_check,
     fetch: Fetcher = fetch_lock,
     follow: Callable[[OpsConfig, Runner], str] | None = None,
     candidate: Callable[[OpsConfig], str | None] | None = None,
 ) -> tuple[int, str]:
-    """Install the tip, self-check it, roll back to the recorded commit on failure; the exit code and what happened."""
-    if config.upgrade is None:
-        msg = f'{config.path} enables no [ops.upgrade]'
-        raise ValueError(msg)
+    """Install the tip, self-check it, roll back to the recorded commit on failure; the exit code and what happened.
+
+    When ``[ops] python`` cannot satisfy the tip's ``requires-python``, its venv is rebuilt in place first and a
+    failure restores the old venv (:func:`dev_lab.ops.upgraderebuild.rebuild`).
+    """
+    role = upgrade_role(config)
     old = commit(config, probe)
     if not old:
         return 2, 'refused: no installed dev-lab commit is recordable (direct_url.json), so no rollback is possible'
-    code, out = _install_locked(config, config.upgrade.ref, install, fetch)
-    if code != 0:
-        return code, out.strip()
-    new = commit(config, probe) or 'unknown'
-    failed = failed_check(config, probe)
-    if not failed:
-        lagging = (follow or follow_uv)(config, probe)
-        return 0, f'dev-lab {old} -> {new}' + (f'; {lagging}' if lagging else '')
-    if not (pending := _candidate_loads(config, probe, candidate or reviewed_candidate)):
-        lagging = (follow or follow_uv)(config, probe)
-        said = f'dev-lab {old} -> {new}; config apply pending: the live file does not load under the tip ({failed}); '
-        return 0, said + 'run config apply --credential <consent> now' + (f'; {lagging}' if lagging else '')
-    failed = f'{failed}; candidate {pending}' if pending != 'none' else failed
-    code, out = _install_locked(config, old, install, fetch)
-    again = failed_check(config, probe) if code == 0 else 'reinstall'
-    if again:
-        return 1, f'self-check {failed} FAILED on tip {new}; rollback to {old} ALSO FAILED ({again}): {out.strip()}'
-    return 1, f'self-check {failed} FAILED on tip {new}; restored {old}'
+    tip, lock = fetch(role.source, role.ref)
+
+    def pinned(source: str, ref: str) -> tuple[str, str]:  # the tip read IS the tip installed
+        return (tip, lock) if ref == role.ref else fetch(source, ref)
+
+    install = install or _install
+    attempt = _Attempt(config, old, install, probe, pinned, follow or follow_uv, candidate or reviewed_candidate)
+    if spec := upgraderebuild.unmet(config, lock, probe):
+        return upgraderebuild.rebuild(config, spec, run=install, onto=lambda: attempt.onto(rollback=False))
+    return attempt.onto(rollback=True)
 
 
-def _role(config: OpsConfig) -> Upgrade:
+@dataclass(frozen=True)
+class _Attempt:
+    """One install of the configured ref onto the recorded commit *old*, with what it runs through."""
+
+    config: OpsConfig
+    old: str
+    install: Runner
+    probe: Runner
+    fetch: Fetcher
+    follow: Callable[[OpsConfig, Runner], str]
+    candidate: Callable[[OpsConfig], str | None]
+
+    def onto(self, *, rollback: bool) -> tuple[int, str]:
+        """Install and self-check the tip; on a failed check reinstall *old* when *rollback*, else only report it."""
+        config, probe = self.config, self.probe
+        code, out = _install_locked(config, upgrade_role(config).ref, self.install, self.fetch)
+        if code != 0:
+            return code, out.strip()
+        new = commit(config, probe) or 'unknown'
+        failed = failed_check(config, probe)
+        if not failed:
+            lagging = self.follow(config, probe)
+            return 0, f'dev-lab {self.old} -> {new}' + (f'; {lagging}' if lagging else '')
+        if not (pending := _candidate_loads(config, probe, self.candidate)):
+            lagging = self.follow(config, probe)
+            said = (f'dev-lab {self.old} -> {new}; config apply pending: the live file does not load under the tip '
+                    f'({failed}); run config apply --credential <consent> now')  # fmt: skip
+            return 0, said + (f'; {lagging}' if lagging else '')
+        failed = f'{failed}; candidate {pending}' if pending != 'none' else failed
+        if not rollback:
+            return 1, f'self-check {failed} FAILED on tip {new}'
+        code, out = _install_locked(config, self.old, self.install, self.fetch)
+        again = failed_check(config, probe) if code == 0 else 'reinstall'
+        if again:
+            return 1, (f'self-check {failed} FAILED on tip {new}; rollback to {self.old} ALSO FAILED ({again}): '
+                       f'{out.strip()}')  # fmt: skip
+        return 1, f'self-check {failed} FAILED on tip {new}; restored {self.old}'
+
+
+def upgrade_role(config: OpsConfig) -> Upgrade:
+    """*config*'s ``[ops.upgrade]``; refuses a config enabling none."""
     if config.upgrade is None:
         msg = f'{config.path} enables no [ops.upgrade]'
         raise ValueError(msg)
@@ -286,7 +330,7 @@ def _role(config: OpsConfig) -> Upgrade:
 
 def subject(config: OpsConfig, *, fetch: Fetcher = fetch_lock) -> str:
     """The :data:`ACTION` subject a plan grants: the sha the declared ``[ops.upgrade] ref`` names now."""
-    role = _role(config)
+    role = upgrade_role(config)
     return fetch(role.source, role.ref)[0]
 
 
@@ -306,7 +350,7 @@ def planned(
         ConsentRefused: the credential does not consent to *sha* (nothing is installed).
 
     """
-    role = _role(config)
+    role = upgrade_role(config)
     if commit(config, probe) == sha:
         return 0, f'dev-lab already at {sha}; credential not spent'
     tip, lock = fetch(role.source, role.ref)

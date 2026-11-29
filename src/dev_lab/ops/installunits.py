@@ -15,7 +15,7 @@ from dev_lab.ops.backuprole import Backup
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.placement import Placement
 from dev_lab.ops.proberole import Probe
-from dev_lab.ops.upgradefollow import AUDIT
+from dev_lab.ops.upgradefollow import AUDIT, TIMER
 from dev_lab.supervise.daemon import watchdog_seconds
 
 __all__ = ['SUPERVISE', 'UNIT', 'door', 'scheduled', 'service_unit']
@@ -107,7 +107,7 @@ def _upgrade_follow(config: OpsConfig) -> dict[str, str]:
     if (role := config.upgrade) is None or not role.follow:
         return {}
     what = f'Follow {role.follow} of the dev-lab source (dev_lab.ops)'
-    return _root_timer(config, 'upgrade-follow', what, role.schedule, 'upgrade', '--follow')
+    return _root_timer(config, TIMER, what, role.schedule, 'upgrade', '--follow')
 
 
 def _config_tick(config: OpsConfig) -> dict[str, str]:

@@ -12,6 +12,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Final
 
 from lab_commons.log import emit
 
@@ -38,6 +39,7 @@ from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.consentrole import Consent
 from dev_lab.ops.giteaadmin import ForgeRefused
+from dev_lab.ops.installunits import UNIT
 from dev_lab.supervise.alert import Notifier
 from dev_lab.supervise.notice import Context, Notice, host_label
 
@@ -52,6 +54,10 @@ __all__ = [
     'promote_verb',
     'show',
 ]
+
+
+#: Where a promotion pass's full output is: its service journal.
+PROMOTE_LOG: Final = f'journalctl -u {UNIT}-promote.service'
 
 
 def alert(config: OpsConfig, title: str, detail: str) -> bool:
@@ -118,8 +124,15 @@ def install_verb(config: OpsConfig, root: Path) -> int:
 
 
 def promote_verb(config: OpsConfig) -> int:
-    """``promote``: one promotion pass; each failed, refused or passing-over repo alerted -- no refusal is quiet."""
-    outcomes = promote.run(config)
+    """``promote``: one promotion pass; each failed, refused or passing-over repo alerted -- no refusal is quiet.
+
+    A pass that RAISES is alerted too, naming the unit's journal (2026-11-29: the promote unit sat FAILED unseen).
+    """
+    try:
+        outcomes = promote.run(config)
+    except (OSError, ValueError, LookupError, RuntimeError, ImportError) as broke:
+        alert(config, 'promote FAILED', f'{type(broke).__name__}: {broke} -- the full output: {PROMOTE_LOG}')
+        return 1
     for outcome in outcomes:
         if outcome.state in {'failed', 'refused'} or outcome.alarmed:
             alert(config, f'promote {outcome.state.upper()} {outcome.repo}', outcome.detail)
