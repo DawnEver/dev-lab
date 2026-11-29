@@ -57,6 +57,7 @@ from dev_lab.dev import (
     native_session,
     sessionfeed,
     sessionprs,
+    sessionwake,
     taskledger,
 )
 from dev_lab.dev.backgroundrun import detach_argv
@@ -75,7 +76,6 @@ from dev_lab.dev.forgefeedstatus import (
 from dev_lab.dev.forgethreads import (
     Thread,
     declared_seconds,
-    feed_dir,
     is_own,
     own,
     read_feed,
@@ -119,7 +119,7 @@ WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
-    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ...'
+    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>]'
 )
 
 
@@ -131,10 +131,6 @@ def tick_s(table: object = None) -> float:
 
     """
     return declared_seconds('forgefeed', 'tick', DEFAULT_TICK_S, table)
-
-
-def _dir() -> Path:
-    return feed_dir()
 
 
 @contextlib.contextmanager
@@ -196,7 +192,7 @@ def _checkouts() -> list[Path]:
 
 def _forges() -> list[Forge]:
     """The repositories to hear: the forge of each of :func:`_checkouts`."""
-    forges = []
+    forges: list[Forge] = []
     for path in _checkouts():
         with contextlib.suppress(OSError, ValueError, subprocess.CalledProcessError):
             forges.append(forge_from_remote(path))
@@ -322,6 +318,8 @@ def _session_start(stdin: TextIO) -> None:
     if why := deaf(session, now=time.time()):
         said = ' | '.join(f'{cause}; door: {door}' for cause, door in why)
         emit(f'{RULE}: session {session} starts DEAF -- {said}')
+    if notice := sessionwake.arm_notice():
+        emit(notice)
 
 
 def _inbox_hook(stdin: TextIO) -> None:
@@ -396,6 +394,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             _session_start(stdin or sys.stdin)
         case ['inbox', *_]:
             _inbox_hook(stdin or sys.stdin)
+        case ['await', *words]:
+            return sessionwake.cli(words)
         case ['subscribe', *words]:
             return _subscribe(words)
         case ['task-pending', slug]:

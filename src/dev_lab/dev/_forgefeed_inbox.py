@@ -65,6 +65,7 @@ def take_unread(session: str) -> list[str]:
     for raw in lines[done:]:
         with contextlib.suppress(ValueError, TypeError):
             fresh.append(str(json.loads(raw)['line']))
+    _cursor(session).parent.mkdir(parents=True, exist_ok=True)
     _cursor(session).write_text(str(len(lines)), encoding='utf-8')
     return fresh
 

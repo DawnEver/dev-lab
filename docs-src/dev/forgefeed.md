@@ -29,6 +29,10 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   A PR a session pushed belongs to the task its branch names. A comment this
   machine posted is not news.
 
+- **An idle session is woken (D319).** The session's inbox is its one harness-neutral queue. `python -m
+  dev_lab.dev.forgefeed await --session <id> [--timeout <duration>]` blocks until it holds an event, prints it as a
+  prompt and exits (else names its re-arm line at the bound); run in the background, its exit re-enters the idle
+  session. The session-start hook names the running harness's adapter and its arm line (`dev_lab.dev.sessionwake`).
 - **One stable hearer, and a question that answers it.** `forgefeed start` and the session-start hook run the
   hearer from the DECLARED dev-lab tool environment -- the current environment of the checkout the machine file
   names as `[repos] dev-lab` -- on every host layout: the caller's main tree may be an empty root with no
