@@ -119,7 +119,8 @@ class Upgrade:
     ``follow`` (a branch of ``source``; empty: off) makes the host upgrade ITSELF to that branch's tip on the
     ``schedule`` timer (a systemd ``OnCalendar``), authorized by this declaration instead of a consent grant
     (:mod:`dev_lab.ops.upgradefollow`). ``follow`` is boundary (only a consented ``config apply`` sets it);
-    ``schedule`` is routine.
+    ``schedule`` is routine. ``python_dir`` is where uv installs the interpreter an upgrade REBUILDS ``[ops] python``
+    on when the target's ``requires-python`` refuses the current one (:mod:`dev_lab.ops.upgraderebuild`).
     """
 
     source: str
@@ -129,6 +130,7 @@ class Upgrade:
     uv: str = ''
     follow: str = ''
     schedule: str = '*:0/15'
+    python_dir: str = '/opt/dev-lab/python'
 
 
 @dataclass(frozen=True)

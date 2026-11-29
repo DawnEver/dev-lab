@@ -81,3 +81,41 @@ def test_a_door_missing_until_the_upgrade_names_the_upgrade_step() -> None:
     green, lines = planrunpreflight.preflight(plan, steps, lambda _dest: host, readers=READERS)
     assert green, lines
     assert 'its door after step 1 (installed by that ops.upgrade)' in lines[2]
+
+
+FAMILY = '>=3.14,<3.15'
+
+
+def _upgrading(answer: str) -> tuple[bool, list[str]]:
+    """Preflight of a lone upgrade step on a host whose installed upgrade answers *answer* to the probe."""
+    host = _old_host()
+    host.upgrade_probe = (answer, 0)
+    plan = parsed({'hosts': [HOST], 'grants': [UPGRADE]})
+    return planrunpreflight.preflight(plan, planrunsteps.Steps((UPGRADE_STEP,)), lambda _dest: host, readers=READERS)
+
+
+def test_an_upgrade_its_host_cannot_carry_out_is_blocked_naming_the_bootstrap() -> None:
+    """2026-11-29: a consented upgrade failed at uv resolution (Python 3.12 vs the family 3.14) and spent its code."""
+    green, lines = _upgrading(f'3.12.3\nrequires-python: {FAMILY}\nhttps://forge.example/o/dev-lab.git\n')
+    assert not green
+    assert "BLOCKED -- the host's [ops] python is Python 3.12.3" in lines[1]
+    assert f'requires-python {FAMILY}' in lines[1]
+    assert f'dev-lab[ops] @ git+https://forge.example/o/dev-lab.git@{SHA}' in lines[1]  # the one-time door
+
+
+def test_the_same_mismatch_on_a_host_that_rebuilds_is_green() -> None:
+    """The PLANTED CONTROL: an installed upgrade that rebuilds carries the mismatch itself."""
+    green, lines = _upgrading('3.12.3\nrebuilds\n')
+    assert green, lines
+    assert lines[-1].startswith('preflight: green, every door checked')
+
+
+def test_an_old_upgrade_whose_python_fits_the_target_is_green() -> None:
+    green, lines = _upgrading(f'3.14.2\nrequires-python: {FAMILY}\nhttps://forge.example/o/dev-lab.git\n')
+    assert green, lines
+
+
+def test_a_probe_that_cannot_answer_is_listed_unchecked_never_guessed() -> None:
+    green, lines = _upgrading('Traceback: ModuleNotFoundError: dev_lab\n')
+    assert green, lines
+    assert 'whether its installed upgrade can reach' in lines[-1]
