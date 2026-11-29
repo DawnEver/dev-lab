@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Final, TextIO, cast
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 from dev_lab.dev.taskledger import slug_on
 
@@ -51,7 +52,7 @@ def reminder(cwd: Path) -> str | None:
 def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """``stop``: the ``Stop`` agent hook on the payload in *stdin* -- a system message, never a block."""
     if (argv or [None])[0] != 'stop':
-        sys.stderr.write('usage: python -m dev_lab.dev.taskremind stop\n')
+        emit('usage: python -m dev_lab.dev.taskremind stop', err=True)
         return 2
     try:
         payload: object = json.load(stdin or sys.stdin)
@@ -59,7 +60,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         return 0
     where = cast('dict[str, object]', payload).get('cwd') if isinstance(payload, dict) else None
     if said := reminder(Path(where) if isinstance(where, str) and where else Path.cwd()):
-        sys.stdout.write(json.dumps({'systemMessage': said}) + '\n')
+        emit(json.dumps({'systemMessage': said}))
     return 0
 
 

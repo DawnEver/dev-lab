@@ -12,12 +12,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             # Why: user design 2026-11-29 (multi-session part C): ownership is per branch, never per session.
             'One branch, one PR, one owner at a time: THE CLAIM IS THE BRANCH. `python -m dev_lab.dev.task start '
             '<slug>/<feature>` pushes `pr/<slug>/<feature>` as a NEW ref (never forced; the forge refusing an '
-            'existing ref is the atomic claim, refused naming its holder and since when), then makes its worktree '
-            'and opens a draft PR. The owner is the tip commit`s `Lab-Session` trailer, the lease the tip`s time '
+            'existing ref is the atomic claim, naming its holder and since when), then makes its worktree '
+            'and draft PR. The owner is the tip`s `Lab-Session` trailer, the lease the tip`s time '
             '(no heartbeat); `start --take` takes over a branch with no push for `[tasks] takeover_after` (default '
-            '2 h) in its own worktree when held on this machine, else after `[tasks] remote_takeover_after` (default '
-            'twice that), by fast-forward. A session may hold several PRs, one per branch; the Stop row reminds a '
-            'task branch with uncommitted or unpushed work to push.'
+            '2 h) in its worktree when held on this machine, else after `[tasks] remote_takeover_after` (default '
+            'twice that), by fast-forward. A session may hold several PRs, one per branch; the Stop row asks a '
+            'dirty or unpushed task branch to push.'
         ),
         ('tests/test_dev_taskclaim.py', 'tests/test_dev_labsession.py', 'tests/test_dev_pradmit.py'),
     ),
