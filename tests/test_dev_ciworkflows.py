@@ -19,7 +19,7 @@ import urllib.error
 import urllib.request
 from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 from _roles_fixtures import CI_REPO, EVERY_CI, carry
@@ -42,7 +42,7 @@ from dev_lab.dev.forgedraft import READY_ONLY
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.jobparts import PULL_REQUEST_SYSTEMS, systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
-from dev_lab.dev.pythontoolchain import MACOS_PROVISION, RUNNER_SYNC_FLAGS
+from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, ambient_venvs, family_venv
 from dev_lab.dev.taskkeys import REVIEW_TASK, secret_name
 
 #: A repo declares no placement: the roles are the kinds the test carries (_roles_fixtures; EVERY_CI by default).
@@ -1766,3 +1766,39 @@ def test_a_job_whose_macos_interpreter_is_not_the_provisioned_one_is_refused_at_
     )
     with pytest.raises(ValueError, match=f'MACOS-INTERPRETER.*{said}'):
         workflows(tmp_path)
+
+
+#: A data repo's check job as it was declared (2026-11-29): a venv on the light runner's own python3.
+_AMBIENT_CHECK: Final = (
+    '[tool.dev_lab.ci."check.yml"]\nforge = "gitea"\nname = "check"\n'
+    '[tool.dev_lab.ci."check.yml".jobs.check]\nrole = "tests"\nruns-on = "light"\n'
+    'steps = [{{ name = "Install the check door", run = \'{venv} "$RUNNER_TEMP/door"\' }}]\n'
+)
+
+
+def test_every_rendered_venv_runs_the_family_python(tmp_path: Path) -> None:
+    """AMBIENT-PYTHON: every base workflow, on either forge, makes its venvs on the family interpreter."""
+    for forge, url in (('github', 'https://github.com/o/r.git'), ('gitea', 'https://gitea.example/o/r.git')):
+        root = _hosted(tmp_path / forge, url)
+        for name, flow in workflows(root).items():
+            assert ambient_venvs(flow) == [], (forge, name)
+    (tmp_path / 'review').mkdir()
+    runs = [step.get('run', '') for step in _gitea_review(tmp_path / 'review')['jobs']['review']['steps']]
+    assert sum(FAMILY_VENV in run for run in runs) == 2, 'the door and the method'
+
+
+def test_a_venv_on_the_runner_s_python3_is_refused_at_render_and_the_placeholder_renders_the_family_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PLANTED CONTROL for the arm above, in the data repo's own shape; then a moved version moves the render."""
+    _hosted(tmp_path, 'https://gitea.example/o/r.git')
+    manifest = tmp_path / 'pyproject.toml'
+    manifest.write_text(_AMBIENT_CHECK.format(venv='python3 -I -m venv'), encoding='utf-8')
+    with pytest.raises(ValueError, match=r'AMBIENT-PYTHON.*@family-venv@'):
+        workflows(tmp_path)
+    manifest.write_text(_AMBIENT_CHECK.format(venv=ciworkflows.VENV_PLACEHOLDER), encoding='utf-8')
+    (step,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
+    assert step['run'] == FAMILY_VENV + ' "$RUNNER_TEMP/door"'
+    monkeypatch.setattr(ciworkflows, 'FAMILY_VENV', family_venv('3.99'))
+    (moved,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
+    assert '--python 3.99' in moved['run']

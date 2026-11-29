@@ -28,8 +28,11 @@ THE BRANCHES ARE THE REPO'S DECLARATION: :data:`INTEGRATION_PLACEHOLDER` in any 
 THE INTERPRETER IS THE FAMILY'S: :data:`PYTHON_PLACEHOLDER` renders as
 :data:`dev_lab.dev.pythontoolchain.RUNNER_SYNC_FLAGS` (user ruling 2026-11-27), so no workflow types a Python version;
 :data:`MACOS_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.MACOS_PROVISION`, the step installing the macOS
-interpreter. A job that syncs is refused at render unless that step precedes its first sync and every sync carries
-the flags (:func:`refuse_foreign_python`, dev-lab #1105): a macOS part runs on the interpreter its setup installed.
+interpreter; :data:`VENV_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.FAMILY_VENV`, the venv a bare runner's
+door installs into, made on the family interpreter -- a venv on the runner's own ``python3`` is refused at render
+(:func:`refuse_ambient_venv`). A job that syncs is refused at render unless that step precedes its first sync and
+every sync carries the flags (:func:`refuse_foreign_python`, dev-lab #1105): a macOS part runs on the interpreter
+its setup installed.
 
 SHARED STEPS ARE DECLARED ONCE. The top-level ``_steps`` table (the base's, the repo's ``[tool.dev_lab.ci._steps]``
 merged over it) names step lists; a step ``{ use-steps = "<name>" }`` in any job is replaced by that list at render,
@@ -106,7 +109,7 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, policy_from
 from dev_lab.dev.nightlycron import scheduled
-from dev_lab.dev.pythontoolchain import MACOS_PROVISION, RUNNER_SYNC_FLAGS
+from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, UV_BOOT, ambient_venvs
 from dev_lab.dev.roles import HOST, REVIEW, ROLES_ENV, Roles, roles_at
 from dev_lab.dev.verifybox import wall_of
 
@@ -126,6 +129,7 @@ __all__ = [
     'RUNNERS',
     'SHARED',
     'STAMP',
+    'VENV_PLACEHOLDER',
     'declared_forge',
     'declared_paths',
     'drift',
@@ -133,6 +137,7 @@ __all__ = [
     'light_gates',
     'part_timeout_minutes',
     'placed',
+    'refuse_ambient_venv',
     'refuse_everything',
     'refuse_foreign_python',
     'render',
@@ -162,6 +167,8 @@ EXTRAS_PLACEHOLDER: Final = '@extras@'
 PYTHON_PLACEHOLDER: Final = '@python@'
 #: In any base or layer string, the command installing the macOS interpreter (:data:`MACOS_PROVISION`), at render.
 MACOS_PLACEHOLDER: Final = '@macos-python@'
+#: In any base or layer string, the command prefix making a venv on the family interpreter (:data:`FAMILY_VENV`).
+VENV_PLACEHOLDER: Final = '@family-venv@'
 #: A base value that IS this string renders as :func:`part_timeout_minutes` of the repo's selection wall (an int).
 PART_TIMEOUT_PLACEHOLDER: Final = '@part-timeout-minutes@'
 #: Minutes a part spends outside its selection wall: checkout, sync, posting and the log upload.
@@ -300,6 +307,7 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
         rendered = cast('dict[str, Any]', _named(workflow, integration, timeout, extras_words))
         refuse_everything(rendered, f'[tool.dev_lab.ci."{name}"]')
         refuse_foreign_python(rendered, f'[tool.dev_lab.ci."{name}"]')
+        refuse_ambient_venv(rendered, f'[tool.dev_lab.ci."{name}"]')
         out[name] = (WORKFLOW_DIRS[forge], rendered)
     for name, wheels in (
         (nativewheels.WORKFLOW, nativewheels.wheels_workflow(text, origin)),
@@ -370,15 +378,16 @@ def _named(value: object, integration: str, timeout: int, extras_words: str = ''
     """*value* with its placeholders rendered (integration branch, part timeout, declared extras, Python). PURE.
 
     :data:`INTEGRATION_PLACEHOLDER` in every string becomes *integration*, :data:`EXTRAS_PLACEHOLDER` the
-    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`MACOS_PLACEHOLDER`
-    :data:`MACOS_PROVISION`; a string that IS
+    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`VENV_PLACEHOLDER`
+    :data:`FAMILY_VENV`, :data:`MACOS_PLACEHOLDER` :data:`MACOS_PROVISION`; a string that IS
     :data:`PART_TIMEOUT_PLACEHOLDER` becomes the int *timeout*.
     """
     if value == PART_TIMEOUT_PLACEHOLDER:
         return timeout
     if isinstance(value, str):
         named = value.replace(INTEGRATION_PLACEHOLDER, integration).replace(EXTRAS_PLACEHOLDER, extras_words)
-        return named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(MACOS_PLACEHOLDER, MACOS_PROVISION)
+        named = named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(VENV_PLACEHOLDER, FAMILY_VENV)
+        return named.replace(MACOS_PLACEHOLDER, MACOS_PROVISION)
     if isinstance(value, dict):
         return {key: _named(item, integration, timeout, extras_words) for key, item in value.items()}
     if isinstance(value, list):
@@ -423,6 +432,21 @@ def refuse_foreign_python(workflow: dict[str, Any], origin: str) -> None:
         if bad := [runs[at] for at in syncs if RUNNER_SYNC_FLAGS not in runs[at]]:
             msg = f'{origin} job {job_name}: MACOS-INTERPRETER -- {bad[0]!r} syncs without the family flags; {door}'
             raise ValueError(msg)
+
+
+def refuse_ambient_venv(workflow: dict[str, Any], origin: str) -> None:
+    """AMBIENT-PYTHON: no rendered step makes a venv on the runner's own ``python3``, whose minor is the host's.
+
+    A data repo's check door did (2026-11-29): its light runner's ``python3`` was older than dev-lab's
+    ``requires-python``, so installing dev-lab failed every PR in seconds. :data:`VENV_PLACEHOLDER` is the door.
+    """
+    if bad := ambient_venvs(workflow):
+        msg = (
+            f"{origin}: AMBIENT-PYTHON -- {bad[0].strip()!r} makes a venv on the runner's python3; write "
+            f'`{VENV_PLACEHOLDER} "<dir>"` (the family Python, pythontoolchain.FAMILY_VENV) and run uv as '
+            f'{UV_BOOT}'
+        )
+        raise ValueError(msg)
 
 
 def light_gates(root: Path) -> bool:

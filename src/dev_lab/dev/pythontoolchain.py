@@ -11,6 +11,9 @@
   interpreter per OS, the one the job's setup provisions -- Homebrew's on macOS (:data:`MACOS_PROVISION`, with the
   system Tk a GUI capture needs, dev-lab #1105: uv's standalone build bundles Tk 8.6), uv-managed everywhere else;
   never the runner's own;
+* every venv a rendered workflow makes on a bare runner (``ci_base.toml``'s ``@family-venv@``, :data:`FAMILY_VENV`):
+  the runner's ``python3`` only bootstraps uv (any minor runs it), which installs this interpreter and makes the venv
+  on it -- a data repo's check door on a ``python3`` older than the family failed in seconds installing dev-lab;
 * the interpreter a rendered wheels workflow builds and smoke-imports on (:mod:`dev_lab.dev.nativewheels`);
 * a cluster deployment's default interpreter (:data:`dev_lab.dev.hpcaccount.spec.DEFAULT_PYTHON`).
 
@@ -28,6 +31,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Final, cast
@@ -39,6 +43,7 @@ from dev_lab.dev.famconfig import OWNED, SectionBase, SectionDelta, inspect_sect
 from dev_lab.dev.sectionrender import render_section
 
 __all__ = [
+    'FAMILY_VENV',
     'MACOS_FORMULAE',
     'MACOS_PROVISION',
     'MACOS_SYNC_FLAGS',
@@ -49,8 +54,11 @@ __all__ = [
     'RUNNER_SYNC_FLAGS',
     'SECTIONS',
     'SYNC_FLAGS',
+    'UV_BOOT',
     'VERSION',
+    'ambient_venvs',
     'drift',
+    'family_venv',
     'main',
     'minor_check',
     'unpinned_syncs',
@@ -76,6 +84,27 @@ MACOS_PROVISION: Final = 'HOMEBREW_NO_AUTO_UPDATE=1 brew install ' + ' '.join(MA
 MACOS_SYNC_FLAGS: Final = f'--python "$(brew --prefix python@{VERSION})/bin/python{VERSION}" --no-managed-python'
 #: What every rendered workflow ``uv sync`` carries: an Actions expression the runner resolves to its OS's flags.
 RUNNER_SYNC_FLAGS: Final = f"${{{{ runner.os == 'macOS' && '{MACOS_SYNC_FLAGS}' || '{SYNC_FLAGS}' }}}}"
+
+#: The uv every rendered family venv is made with, bootstrapped by :data:`FAMILY_VENV` from the runner's python3.
+UV_BOOT: Final = '"$RUNNER_TEMP/uv-boot/bin/uv"'
+
+
+def family_venv(version: str) -> str:
+    """The command prefix making a venv on Python *version*: ``<this> "<dir>"``. Hermetic: ``-I``, ``--no-config``.
+
+    The runner's ``python3`` (any minor) only bootstraps :data:`UV_BOOT`; uv installs *version* (downloads allowed for
+    this one command, whatever the job's ``UV_PYTHON_DOWNLOADS``) and makes the venv on it, never on ``python3``.
+    """
+    return (
+        'python3 -I -m venv "$RUNNER_TEMP/uv-boot" && "$RUNNER_TEMP/uv-boot/bin/python" -I -m pip install -q uv && '
+        f'UV_PYTHON_DOWNLOADS=automatic {UV_BOOT} python install -q --no-config {version} && '
+        f'{UV_BOOT} venv -q --no-config --clear --managed-python --python {version}'
+    )
+
+
+#: What every rendered workflow's venv is made with (``@family-venv@``): the family interpreter, never the runner's.
+FAMILY_VENV: Final = family_venv(VERSION)
+_AMBIENT_VENV: Final = re.compile(r'\bpython3 (?:-I )?-m venv (?!"\$RUNNER_TEMP/uv-boot")')
 
 #: The file both keys live in (ruff's dedicated files are retired: ``_famfiles_registry.RETIRED_PROJECT_FILES``).
 MANIFEST: Final = 'pyproject.toml'
@@ -115,6 +144,21 @@ def unpinned_syncs(workflow: object) -> list[str]:
     return [line for value in values for line in unpinned_syncs(value)]
 
 
+def ambient_venvs(workflow: object) -> list[str]:
+    """Every line in *workflow* (a rendered workflow's data) making a venv on the runner's own ``python3``.
+
+    Only :data:`FAMILY_VENV`'s uv bootstrap may: a venv the door installs into must run the family interpreter.
+    """
+    if isinstance(workflow, str):
+        return [line for line in workflow.splitlines() if _AMBIENT_VENV.search(line)]
+    values: Iterable[object] = ()
+    if isinstance(workflow, Mapping):
+        values = cast('Mapping[object, object]', workflow).values()
+    elif isinstance(workflow, list):
+        values = cast('list[object]', workflow)
+    return [line for value in values for line in ambient_venvs(value)]
+
+
 def _rendered_workflows(root: Path) -> dict[Path, object]:
     """Every rendered workflow file under *root*'s forge directories, parsed (a stamp line, then JSON)."""
     found: dict[Path, object] = {}
@@ -140,6 +184,11 @@ def drift(root: Path) -> list[str]:
             f'{path.relative_to(root).as_posix()}: `{line.strip()}` syncs without `{RUNNER_SYNC_FLAGS}` -- the family '
             f'Python reaches a workflow through ci_base.toml; drop the override, then `python -m dev_lab.dev.famfiles`'
             for line in unpinned_syncs(workflow)
+        ]
+        out += [
+            f"{path.relative_to(root).as_posix()}: `{line.strip()}` makes a venv on the runner's python3 -- use "
+            '`@family-venv@ "<dir>"` (pythontoolchain.FAMILY_VENV), then `python -m dev_lab.dev.ciworkflows render`'
+            for line in ambient_venvs(workflow)
         ]
     return out
 
