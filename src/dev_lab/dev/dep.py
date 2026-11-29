@@ -77,7 +77,16 @@ with importing(entry=__name__ == '__main__'):
     from lab_commons.envkey import env_key, env_manifest
     from lab_commons.log import emit
 
-    from dev_lab.dev import _dep_cli, _dep_local, _dep_project, depneeds, toolchain, venvcurrent, worktreeseeds
+    from dev_lab.dev import (
+        _dep_cli,
+        _dep_local,
+        _dep_project,
+        depneeds,
+        devdeclared,
+        toolchain,
+        venvcurrent,
+        worktreeseeds,
+    )
     from dev_lab.dev._dep_aftersync import after_sync, retire_anchors
     from dev_lab.dev._dep_network import CHILD_WALL_S, init_submodules, run_change
     from dev_lab.dev._dep_pip import Mode, Version, pip_argv
@@ -330,12 +339,12 @@ def main(
     if why := _dep_cli.argv_error(args, locking=locking):
         parser.error(why)
     root = _dep_project.target_root(args.bootstrap or args.lock_upgrade or args.root, cwd or Path.cwd())
-    if args.dry_run:
-        return _run(args, root, locking=locking, run=run, census=census)
     try:
+        if args.dry_run:
+            return _run(args, root, locking=locking, run=run, census=census)
         with venvcurrent.exclusive_build(root, census=census):
             return _run(args, root, locking=locking, run=run, census=census)
-    except venvcurrent.BuildBusy as exc:
+    except (venvcurrent.BuildBusy, devdeclared.UvCacheRefused) as exc:
         emit(f'REFUSED: {exc}')
         return 1
 
@@ -363,7 +372,7 @@ def _run(
     if Path(base).is_file() and Path(_snapshot(base)[0]).resolve() != live.resolve():
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
-    environment = child_env(drop=('VIRTUAL_ENV',))
+    environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
     if why := init_submodules(root, dry_run=args.dry_run):
         emit(f'REFUSED: {why}')
         return 1
