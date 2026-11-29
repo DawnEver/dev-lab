@@ -399,13 +399,37 @@ def test_a_failed_build_is_released_inconclusive_naming_its_log(home: Path) -> N
     store = _Store()
     _start(home, store)
     assert _tick(store, _Unbuilt(home / 'r')) is None, 'released and dropped'
+    cause = f'the build for {SHA[:12]} failed on h, nothing was submitted; {log} cmake not found'
     assert (store.posts[-1]['status'], store.posts[-1]['description']) == (
         'error',
-        release_reason(ProducerExit.INCONCLUSIVE, outage=None).replace(' class=', f' {log} class='),
+        release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=f': part linux not submitted -- {cause}'),
     )
     assert forgerunstate.live('https://f/o/r.git') == ()
     _start(home, store)
     assert _tick(store, _Slurm(home / 'r')).phase == forgerunstate.SUBMITTED
+
+
+def test_a_part_nothing_was_submitted_for_is_released_naming_the_part_and_the_cause(home: Path) -> None:
+    """Live 2026-11-28 (a consumer's tests/cargo): every release read ``inconclusive (exit 3) -- no part``.
+
+    The prep job collected nothing for the part and said so; the release dropped that sentence because it held no
+    ``log=`` word, so the requeue livelock named neither the part nor its cause (every-wall-teaches).
+
+    PLANTED CONTROL: :func:`test_a_failed_build_is_released_inconclusive_naming_its_log` -- a cause carrying a log
+    keeps naming it.
+    """
+    cause = 'nothing collected under tests in /runs/t: no test id matches the part'
+
+    class _Empty(_Slurm):
+        def submit(self, _run: forgerunstate.Run) -> list[str]:
+            raise NotSubmitted(cause)
+
+    store = _Store()
+    _start(home, store)
+    assert _tick(store, _Empty(home / 'r')) is None, 'released and dropped'
+    description = store.posts[-1]['description']
+    assert 'part linux not submitted -- nothing collected under tests' in description, description
+    assert owner_of('error', description) is Owner.ENVIRONMENT, 'the class field survives the status cut'
 
 
 def test_a_host_with_no_room_releases_the_part_open_never_inconclusive(home: Path) -> None:

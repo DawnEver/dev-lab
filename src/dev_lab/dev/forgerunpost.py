@@ -59,7 +59,12 @@ _OUTPUT_REFUSALS: Final[tuple[tuple[type[Exception], str, Owner, str], ...]] = (
 
 
 def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None]) -> str:
-    """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms."""
+    """Why a run that ran no judged test is released: a missing, over-budget or corrupt declared output alarms.
+
+    Any other refusal (:class:`~lab_commons.hpc.tree.NotSubmitted`: nothing collected, a failed build, a missing
+    need) is released naming the part and the whole cause, its log path included -- never a bare ``no part``, which
+    left a requeue loop of ``tests/cargo`` naming neither (live 2026-11-28, every-wall-teaches).
+    """
     for kind, subject, owner, prefix in _OUTPUT_REFUSALS:
         if isinstance(why, kind):
             alarm(Alarm(RUN, run.repo_url, subject.format(sha=run.sha[:12]), str(why), context=Context(sha=run.sha)))
@@ -75,8 +80,10 @@ def release_reason_for(run: Run, why: Exception, alarm: Callable[[Alarm], None])
         return release_reason(ProducerExit.PART_REFUSED, outage=None, detail=f': {why}')
     if isinstance(why, NoRoom):  # a fact about this HOST: the part stays open to every host (forgeclaim.assess)
         return owned(Owner.SCHEDULING, f'{RETRYABLE} -- this host had no room: {why}')
-    log = next((word for word in str(why).split() if word.startswith('log=')), '')  # the build log, named
-    return release_reason(ProducerExit.INCONCLUSIVE, outage=None, detail=f' {log}' if log else '')
+    cause = ' '.join(str(why).split()) or type(why).__name__
+    return release_reason(
+        ProducerExit.INCONCLUSIVE, outage=None, detail=f': part {run.platform} not submitted -- {cause}'
+    )
 
 
 def step(run: Run, **changes: object) -> Run:
