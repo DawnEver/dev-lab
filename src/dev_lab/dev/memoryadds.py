@@ -23,7 +23,11 @@ global tasks repo by the task door, :func:`dev_lab.dev.taskledger.ledger`, user 
   ``.claude/memory/`` in the same dated directory, its text byte-identical, when the same pushed range adds an
   amendment note whose reason says ``moved`` and names ``<old> -> <new>`` (the paths, or two directories ending
   ``/`` that carry a whole scope), with the user's words (:func:`dev_lab.dev.memoryentry.move_approved`). Git
-  reads it as ``R`` or as ``D`` + ``A``; both are judged as the move (:func:`_without_approved_moves`).
+  reads it as ``R`` or as ``D`` + ``A``; both are judged as the move (:func:`_without_approved_moves`);
+* rem's one-shot migration (REM-MIGRATION-MOVE) -- the same byte-identical move into the root under the name rem's
+  ``migrate.mjs`` gives it (:func:`dev_lab.dev.memoryentry.rem_moved`) needs no note, and rem's drop of a scoped
+  copy the root holds byte-identical at the same dated path is no deletion. A root entry may cite a moved entry
+  in ``merged_from:`` by its old scoped path.
 
 A MERGED ENTRY CITES. An added entry with ``merged_from:`` names sources that are memory files of its
 OWN scope existing at the base the change is judged against or added by that same change, and every
@@ -67,6 +71,8 @@ from dev_lab.dev.memoryentry import (
     only_redacted,
     only_renamed_redacting,
     only_volatile_stripped,
+    rem_moved,
+    scope_of,
     shape_problems,
 )
 from dev_lab.dev.rangebase import EMPTY_TREE, NoMergeBaseError, range_base
@@ -142,31 +148,38 @@ def _without_redacting_renames(
 
 def _without_approved_moves(
     root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, str]]
-) -> list[tuple[str, str, str]]:
-    """*rows* without the ROOT-MOVE pairs: byte-identical text, approved by a note the range adds."""
+) -> tuple[list[tuple[str, str, str]], set[str]]:
+    """*rows* without the scoped entries admitted into the root, and those entries' old paths.
+
+    A pair is admitted when its blob is identical (git normalizes line endings on add) and it is a rem migration
+    move (:func:`rem_moved`) or a ROOT-MOVE an added note approves; a scoped entry whose blob the root holds at the
+    same dated path in *new_rev* is rem's drop of an identical copy.
+    """
     notes = _added_notes(root, old_rev, new_rev, rows)
-    if not notes:
-        return rows
 
     def blob(rev: str, path: str) -> str:
-        return _git(root, 'rev-parse', f'{rev}:{path}').strip()
+        code, out, _ = _run(root, 'rev-parse', '-q', '--verify', f'{rev}:{path}')
+        return out.strip() if code == 0 else ''
 
     def admitted(old: str, new: str) -> bool:
-        return move_approved(old, new, notes) and blob(old_rev, old) == blob(new_rev, new)
+        named = rem_moved(old, new) or move_approved(old, new, notes)
+        return named and blob(old_rev, old) == blob(new_rev, new) != ''
 
     moved = {(old, new) for status, old, new in rows if status == 'R' and is_memory(old) and admitted(old, new)}
-    gone = [old for status, old, _ in rows if status == 'D' and is_memory(old)]
+    gone = [old for status, old, _ in rows if status == 'D' and is_memory(old) and scope_of(old)]
     for new in (new for status, _, new in rows if status == 'A' and is_memory(new)):
         old = next((old for old in gone if admitted(old, new)), None)
         if old is not None:
             gone.remove(old)
             moved.add((old, new))
-    olds, news = {old for old, _ in moved}, {new for _, new in moved}
-    return [
+    dropped = {old for old in gone if admitted(old, MEMORY_DIR + old.split(MEMORY_DIR, 1)[1])}
+    olds, news = {old for old, _ in moved} | dropped, {new for _, new in moved}
+    kept = [
         (status, old, new)
         for status, old, new in rows
         if not ((status in 'RD' and old in olds) or (status in 'RA' and new in news))
     ]
+    return kept, olds
 
 
 #: SUMMARY-RETIRED (user ruling 2026-11-24): the month summary ``<yyyy>/<mm>/SUMMARY-*.md`` is a retired format, no
@@ -192,7 +205,9 @@ def _without_retired_summaries(rows: list[tuple[str, str, str]]) -> list[tuple[s
 
 def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, str]]) -> tuple[str, ...]:
     rows = _without_retired_summaries(rows)
-    rows = _without_approved_moves(root, old_rev, new_rev, _without_redacting_renames(root, old_rev, new_rev, rows))
+    rows, moved = _without_approved_moves(
+        root, old_rev, new_rev, _without_redacting_renames(root, old_rev, new_rev, rows)
+    )
     added = {new for status, _, new in rows if status in 'AC'}
 
     def exists(path: str) -> bool:
@@ -203,7 +218,7 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
     for status, old, new in rows:
         if status in 'AC' and is_memory(new):
             text = _git(root, 'show', f'{new_rev}:{new}')
-            out.extend((*shape_problems(new, text), *merged_entry_problems(new, text, exists)))
+            out.extend((*shape_problems(new, text), *merged_entry_problems(new, text, exists, moved)))
         elif status == 'R' and is_memory(new) and not is_memory(old):
             out.append(
                 f'{new}: nothing moves into memory, not {old}; write a new entry instead (a closed task is '

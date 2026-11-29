@@ -14,7 +14,7 @@ import re
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Container, Iterable
     from datetime import date
 
 __all__ = [
@@ -40,6 +40,7 @@ __all__ = [
     'only_redacted',
     'only_renamed_redacting',
     'only_volatile_stripped',
+    'rem_moved',
     'scope_of',
     'shape_problems',
 ]
@@ -306,6 +307,21 @@ def move_approved(old: str, new: str, notes: Iterable[str]) -> bool:
     return False
 
 
+def rem_moved(old: str, new: str) -> bool:
+    """REM-MIGRATION-MOVE: *new* is where rem's one-shot migration puts the scoped entry *old* at the root.
+
+    rem's ``migrate.mjs`` ``git mv``s ``<scope>/.claude/memory/<rel>`` to ``.claude/memory/<rel>``, or to
+    ``<rel stem>-<scope with / as ->.md`` when the root already holds a different entry there. Byte-identity of the
+    text is the caller's check (it reads blobs; this reads names). Any other name takes the ROOT-MOVE note.
+    """
+    if not (is_memory(old) and is_memory(new)) or scope_of(old) == '' or scope_of(new) != '':
+        return False
+    rel = f'/{old}'.split(f'/{MEMORY_DIR}', 1)[1]
+    stem, dot, ext = rel.rpartition('.')
+    suffixed = f'{stem}-{scope_of(old).replace("/", "-")}{dot}{ext}' if dot else f'{rel}-{scope_of(old)}'
+    return new in {MEMORY_DIR + rel, MEMORY_DIR + suffixed}
+
+
 def amendment_notes(text: str) -> set[str]:
     """The amendment note lines *text* holds."""
     return {line for line in lf(text).splitlines() if _AMEND_LINE.fullmatch(line)}
@@ -316,10 +332,13 @@ def scope_of(path: str) -> str:
     return f'/{path}'.split(f'/{MEMORY_DIR}', 1)[0].lstrip('/')
 
 
-def merged_entry_problems(path: str, text: str, exists: Callable[[str], bool] | None = None) -> tuple[str, ...]:
+def merged_entry_problems(
+    path: str, text: str, exists: Callable[[str], bool] | None = None, moved: Container[str] = ()
+) -> tuple[str, ...]:
     """Why the entry at *path* (repo-relative) fails as a merge.
 
-    *exists* says a source is at the base or added by the same change.
+    *exists* says a source is at the base or added by the same change; *moved* holds the scoped entries the same
+    change moves to the root (REM-MIGRATION-MOVE or ROOT-MOVE), which a root entry may cite by their old path.
     """
     text = lf(text)
     match = FRONTMATTER.match(text)
@@ -331,6 +350,8 @@ def merged_entry_problems(path: str, text: str, exists: Callable[[str], bool] | 
     out: list[str] = []
     for source in re.findall(r'[^\s\[\],\'"]+', sources.group(1)):
         full = source if is_memory(source) else home + source
+        if full in moved:
+            continue
         if '..' in source or scope_of(full) != scope:
             out.append(f'{path}: merged_from {source} is not a memory file of the scope {home}')
         elif exists is not None and not exists(full):

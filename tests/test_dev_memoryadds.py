@@ -900,6 +900,7 @@ def test_an_attachment_is_a_memory_file_that_is_not_an_entry(path: str, *, attac
 # approved by an amendment note the same range adds naming old -> new. Each admit below has its planted refusal.
 SCOPED = 'pkg/.claude/memory/2026/10/01/scoped.md'
 ROOTED = '.claude/memory/2026/10/01/scoped.md'
+RENAMED = '.claude/memory/2026/10/01/renamed.md'  # not rem's name: only the ROOT-MOVE note admits it
 _SCOPED_TEXT = '---\nname: scoped\ndescription: d\n---\n\nScoped body.\n'
 _NOTE_ENTRY = '.claude/memory/2026/11/23/scoped-memory-moves-to-the-root.md'
 
@@ -934,7 +935,7 @@ def test_one_note_naming_both_memory_directories_carries_a_whole_scope(repo: Pat
 
 
 def test_planted_a_move_without_its_note_is_refused_and_names_the_door(repo: Path) -> None:
-    found = _moved(repo)
+    found = _moved(repo, new=RENAMED)
     assert len(found) == 1, found
     assert SCOPED in found[0]
     assert 'ROOT-MOVE' in found[0]
@@ -951,9 +952,12 @@ def test_planted_a_move_without_its_note_is_refused_and_names_the_door(repo: Pat
                 'note': _move_note(f'{SCOPED} -> .claude/memory/2026/10/02/scoped.md'),
             },
         ),
-        ('note names other paths', {'note': _move_note(f'{SCOPED} -> .claude/memory/2026/10/01/other.md')}),
-        ('reason does not say moved', {'note': _move_note(reason='relocated')}),
-        ('no user words', {'note': _move_note(approved=' ')}),
+        ('note names other paths', {'new': RENAMED, 'note': _move_note(f'{SCOPED} -> {ROOTED}')}),
+        (
+            'reason does not say moved',
+            {'new': RENAMED, 'note': _move_note(f'{SCOPED} -> {RENAMED}', reason='relocated')},
+        ),
+        ('no user words', {'new': RENAMED, 'note': _move_note(f'{SCOPED} -> {RENAMED}', approved=' ')}),
     ],
 )
 def test_planted_a_move_breaking_one_condition_is_refused(repo: Path, change: str, kwargs: dict) -> None:
@@ -964,3 +968,76 @@ def test_planted_a_move_between_two_nested_scopes_is_refused() -> None:
     other = 'other/.claude/memory/2026/10/01/scoped.md'
     assert not memoryentry.move_approved(SCOPED, other, [_move_note(f'{SCOPED} -> {other}')])
     assert memoryentry.move_approved(SCOPED, ROOTED, [_move_note()])  # control: the root admits it
+
+
+# REM-MIGRATION-MOVE (a consumer's issue: rem's migrate.mjs and this hook contradicted each other): rem's one-shot
+# migration `git mv`s each scoped entry to the root at the same dated path (or `<name>-<scope>.md` on a collision)
+# and drops a scoped copy byte-identical to the root entry. Same blob, scope -> root: admitted with no note.
+REM_SCOPED = 'src/pkg/.claude/memory/2026/11/20/x.md'
+REM_ROOTED = '.claude/memory/2026/11/20/x.md'
+_REM_TEXT = '---\nname: x\ndescription: d\n---\n\nX body.\nSecond line.\n'
+_REM_MERGED = f'---\nname: m\ndescription: d\nmerged_from: [{REM_SCOPED}]\n---\n\nFrom {REM_ROOTED}.\n'
+
+
+def _rem_migrated(
+    repo: Path, old: str, new: str, text: str = _REM_TEXT, *, keep: str = '', also: tuple[str, str] | None = None
+) -> tuple[str, ...]:
+    _write(repo, old, _REM_TEXT)
+    paths = [old]
+    if keep:
+        _write(repo, keep, _REM_TEXT)
+        paths.append(keep)
+    _commit(repo, 'scoped entry', *paths)
+    _publish(repo)
+    _lane(repo)
+    _git(repo, 'rm', '-q', old)
+    if new:
+        _write(repo, new, text)
+        _git(repo, 'add', '--', new)
+    if also is not None:
+        _write(repo, *also)
+        _git(repo, 'add', '--', also[0])
+    _git(repo, 'commit', '-q', '-m', 'rem migrate')
+    return _push(repo, _git(repo, 'rev-parse', 'HEAD'))
+
+
+@pytest.mark.parametrize('new', [REM_ROOTED, '.claude/memory/2026/11/20/x-src-pkg.md'])
+def test_a_rem_migration_move_of_an_identical_entry_to_the_root_passes(repo: Path, new: str) -> None:
+    assert _rem_migrated(repo, REM_SCOPED, new) == ()
+
+
+def test_a_rem_migration_drop_of_a_copy_identical_to_the_root_entry_passes(repo: Path) -> None:
+    assert _rem_migrated(repo, REM_SCOPED, '', keep=REM_ROOTED) == ()
+
+
+def test_planted_a_rem_move_with_one_changed_line_is_refused_naming_the_entry(repo: Path) -> None:
+    found = _rem_migrated(repo, REM_SCOPED, REM_ROOTED, _REM_TEXT.replace('Second line', 'Rewritten'))
+    assert any(REM_SCOPED in line and 'ROOT-MOVE' in line for line in found), found
+
+
+def test_planted_a_plain_delete_of_a_root_entry_is_still_refused(repo: Path) -> None:
+    found = _rem_migrated(repo, REM_ROOTED, '')
+    assert any(REM_ROOTED in line for line in found), found
+
+
+def test_planted_a_move_from_the_root_into_a_scoped_home_is_refused(repo: Path) -> None:
+    found = _rem_migrated(repo, REM_ROOTED, REM_SCOPED)
+    assert any(REM_ROOTED in line for line in found), found
+
+
+def test_planted_a_drop_whose_root_copy_differs_is_refused(repo: Path) -> None:
+    _write(repo, REM_ROOTED, _REM_TEXT.replace('X body', 'Other'))
+    _commit(repo, 'root', REM_ROOTED)
+    found = _rem_migrated(repo, REM_SCOPED, '')
+    assert any(REM_SCOPED in line for line in found), found
+
+
+def test_a_merged_entry_citing_a_moved_scoped_source_passes(repo: Path) -> None:
+    merged = '.claude/memory/2026/11/21/merged.md'
+    assert _rem_migrated(repo, REM_SCOPED, REM_ROOTED, also=(merged, _REM_MERGED)) == ()
+
+
+def test_planted_a_merged_entry_citing_an_unmoved_scoped_source_is_refused() -> None:
+    merged = '.claude/memory/2026/11/21/merged.md'
+    assert memoryentry.merged_entry_problems(merged, _REM_MERGED, moved={'other.md'})
+    assert memoryentry.merged_entry_problems(merged, _REM_MERGED, moved={REM_SCOPED}) == ()
