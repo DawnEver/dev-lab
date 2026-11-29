@@ -91,6 +91,7 @@ from dev_lab.dev.forgemergewaits import hand_note, off_record, recorded_as_ran, 
 from dev_lab.dev.forgemessages import MESSAGES_NOT_DECLARED, message_row, message_wait
 from dev_lab.dev.forgereview_declared import load_review
 from dev_lab.dev.forgereview_gate import review_gate
+from dev_lab.dev.forgereview_independent import independence
 from dev_lab.dev.forgestatus import fingerprints_at, status_list
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
@@ -307,9 +308,12 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         others = (hidden, *others)
     if external(client, pull):  # INTERNAL-ONLY (2026-11-05): never merged by the forge, whatever else is green
         others = (EXTERNAL, *others)
+    independent = independence(root, client, number, base=f'refs/remotes/origin/{policy.integration}', head=head)
+    others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too
         others = (HELD.format(n=number), *others)
     waiting = found.waiting and len(others) == len(found.others)
-    return Decision(others, found.message, found.review, found.unreviewed, found.notes, waiting)
+    notes = (*found.notes, *independent.notes)
+    return Decision(others, found.message, found.review, found.unreviewed, notes, waiting)

@@ -65,6 +65,7 @@ __all__ = [
     'Freeze',
     'check',
     'declared',
+    'frozen_paths',
     'index_object',
     'judge',
     'main',
@@ -266,6 +267,19 @@ def _frozen_of(path: Path) -> tuple[Path, Freeze] | None:
         return root, parse((root / FREEZE_FILE).read_text(encoding='utf-8'))
     except OSError, ValueError:
         return None
+
+
+def frozen_paths(root: Path) -> frozenset[str]:
+    """The paths *root* freezes (files and directories, repo-relative); none undeclared.
+
+    FAIL CLOSED: a declared freeze whose file cannot be read still freezes :data:`FREEZE_FILE` itself.
+    """
+    if not declared(root):
+        return frozenset()
+    try:
+        return frozenset(parse((root / FREEZE_FILE).read_text(encoding='utf-8')).frozen)
+    except OSError, ValueError:
+        return frozenset({FREEZE_FILE})
 
 
 def refuse_write(path: Path) -> str | None:

@@ -23,6 +23,7 @@ import re
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
@@ -36,17 +37,23 @@ __all__ = [
     'CLAUDE_ENV',
     'CLAUDE_TRAILER',
     'FORGE_NAME',
+    'ORIGIN_HOST',
     'TRAILER',
+    'Signature',
     'forge_email',
     'machine_env',
     'main',
     'sessions',
+    'signature',
+    'signatures',
     'stamp',
     'trailers',
 ]
 
 #: The commit trailer naming the session, ``<agent>:<native id>``.
 TRAILER: Final = 'Lab-Session'
+#: The trailer naming the (hashed) host card a commit was made on, stamped by the ``forge-host`` commit-msg hook.
+ORIGIN_HOST: Final = 'Forge-Host'
 #: The variable the Claude Code harness names its session in, as the ``session_...`` id of the session's page.
 CLAUDE_ENV: Final = 'CLAUDE_CODE_BRIDGE_SESSION_ID'
 #: The prose trailer naming that page (the commit attribution a Claude session writes by hand).
@@ -84,13 +91,45 @@ def machine_env(root: Path | None = None, *, env: Mapping[str, str] | None = Non
     return out
 
 
-def sessions(root: Path, base: str, head: str) -> frozenset[str]:
-    """Every ``Lab-Session`` the commits in ``base..head`` carry; empty when git cannot read the range."""
+@dataclass(frozen=True)
+class Signature:
+    """Who wrote a commit or a comment: its ``Lab-Session`` and hashed ``Forge-Host`` (``''`` where none)."""
+
+    session: str
+    host: str = ''
+
+    @property
+    def agent(self) -> str:
+        """The harness half of ``<agent>:<native id>``; ``''`` for a session id that names none."""
+        agent, colon, _ = self.session.partition(':')
+        return agent if colon else ''
+
+
+def signature(text: str) -> Signature:
+    """THE ONE READER of the session trailers in *text* (a commit message, a comment): its last of each wins."""
+    found = {TRAILER: '', ORIGIN_HOST: ''}
+    for line in text.splitlines():
+        key, colon, value = line.strip().partition(':')
+        if colon and key.strip() in found:
+            found[key.strip()] = value.strip()
+    return Signature(found[TRAILER], found[ORIGIN_HOST])
+
+
+def signatures(root: Path, base: str, head: str) -> tuple[Signature, ...]:
+    """The :func:`signature` of every commit in ``base..head``; empty when git cannot read the range."""
+    keys = f'key={TRAILER},key={ORIGIN_HOST}'
     done = _door.run(
-        [_GIT, '-C', str(root), 'log', f'--format=%(trailers:key={TRAILER},valueonly)', f'{base}..{head}'],
+        [_GIT, '-C', str(root), 'log', f'--format=%(trailers:{keys})%x1e', f'{base}..{head}'],
         capture_output=True, text=True, encoding='utf-8', timeout=_GIT_TIMEOUT_S, check=False,
     )  # fmt: skip
-    return frozenset(done.stdout.split()) if done.returncode == 0 else frozenset()
+    if done.returncode != 0:
+        return ()
+    return tuple(signature(chunk) for chunk in done.stdout.split('') if chunk.strip())
+
+
+def sessions(root: Path, base: str, head: str) -> frozenset[str]:
+    """Every ``Lab-Session`` the commits in ``base..head`` carry; empty when git cannot read the range."""
+    return frozenset(one.session for one in signatures(root, base, head) if one.session)
 
 
 def trailers(env: Mapping[str, str] | None = None) -> tuple[str, ...]:

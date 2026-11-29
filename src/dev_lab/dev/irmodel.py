@@ -41,6 +41,7 @@ __all__ = [
     'Reader',
     'Record',
     'TypeRef',
+    'declaration',
     'load_module',
     'parse',
 ]
@@ -208,7 +209,8 @@ class IR:
         return {**self.external, **self.modules}[module].records[name]
 
 
-def _declaration(root: Path, read: Reader) -> Declaration | None:
+def declaration(root: Path, read: Reader) -> Declaration | None:
+    """The ``[tool.dev_lab.ir_schema]`` table *read* finds in the pyproject; ``None`` when none."""
     table = tomllib.loads(read('pyproject.toml')).get('tool', {})
     table = table.get('dev_lab', {}).get('ir_schema')
     if table is None:
@@ -385,14 +387,13 @@ def parse(root: Path, read: Reader | None = None) -> IR | None:
     the working tree), so :mod:`dev_lab.dev.irversion` can read the same IR at a git revision.
     """
     read = read or (lambda relative: (root / relative).read_text(encoding='utf-8'))
-    declaration = _declaration(root, read)
-    if declaration is None:
+    found = declaration(root, read)
+    if found is None:
         return None
     modules = {
-        name: load_module(name, read(path), f'{declaration.package}._ir_{name}', read)
-        for name, path in declaration.modules.items()
+        name: load_module(name, read(path), f'{found.package}._ir_{name}', read) for name, path in found.modules.items()
     }
-    external = {alias: _external(alias, target) for alias, target in declaration.external.items()}
-    source = read(declaration.quantities)
+    external = {alias: _external(alias, target) for alias, target in found.external.items()}
+    source = read(found.quantities)
     quantities, domains, constants = catalogue(source)
-    return IR(declaration, modules, quantities, source, domains, external, constants)
+    return IR(found, modules, quantities, source, domains, external, constants)

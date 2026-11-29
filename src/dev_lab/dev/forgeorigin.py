@@ -22,7 +22,6 @@ import subprocess
 import sys
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
-from typing import Final
 
 import lab_commons.launch as _door
 from lab_commons.compute.model import REQUEST, Candidate
@@ -32,12 +31,10 @@ from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehosts import host_id, this_host
 from dev_lab.dev.forgework import GITHUB, Client
+from dev_lab.dev.labsession import ORIGIN_HOST
 from dev_lab.dev.privatemarkers import MARKERS_FILE, load_markers, repo_is_private, scan_text
 
-__all__ = ['ORIGIN_HOST', 'head_login', 'main', 'origin_host_of', 'stamp', 'stamped_name', 'vouched']
-
-#: The commit trailer naming the host card a commit was made on (written by the ``forge-host`` commit-msg hook).
-ORIGIN_HOST: Final = 'Forge-Host'
+__all__ = ['head_login', 'main', 'origin_host_of', 'stamp', 'stamped_name', 'vouched']
 
 
 def origin_host_of(root: Path, sha: str) -> str:
