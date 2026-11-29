@@ -339,6 +339,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'planremote',  # ORIGINAL: split from planrun: the hosts a consent plan runs on (2026-11-11)
     'planrunpreflight',  # ORIGINAL: split from planrun: every door checked before the code is spent (2026-11-13)
     'planrunsteps',  # ORIGINAL: split from planrun: the steps file a plan runs (2026-11-13)
+    'planrunupgrade',  # ORIGINAL: preflight asks a host whether its installed upgrade reaches the grant (2026-11-29)
     'sshholdrun',  # ORIGINAL: split from sshhold: a command or credential sent through a held session (2026-11-13)
     'planrunoffer',  # ORIGINAL: split from planrunpreflight: the green recorded, reproved by the code door (2026-11-22)
     'sshholdprobe',  # ORIGINAL: the key asked with no code before a key + code host reads one (2026-11-22)
