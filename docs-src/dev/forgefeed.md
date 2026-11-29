@@ -16,16 +16,32 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **A break-glass wave awaiting review is news, never an issue.** Where the machine file declares a `[breakglass]`
   endpoint, the hearer asks its status at most every 30 minutes and each session is told each wave in `audit`
   once, with its door (`forge breakglass status`, then `forge breakglass ack <wave>`): `dev_lab.dev.forgewaves`.
+- **Delivered per session, on any branch (D319).** Each session hears its own subscription
+  (`<home>/sessions/<session>.subs`): `python -m dev_lab.dev.forgefeed subscribe task:<slug> <forge>/<o>/<r>#<n>`
+  names tasks and threads (e.g. a coordination issue addressed to its role); a PR it authored is heard without
+  subscribing. A session on `main`, `integrate/main` or a review worktree hears as well as one on `pr/<slug>/<x>`;
+  the first prompt subscribes a session to the task its branch names. Every event lands in the session's inbox.
 - **Heard at the next prompt.** Each change lands in its task's queue (`python -m dev_lab.dev.forgefeed
   task-pending <slug>` lists it); every session whose checkout is on a head `pr/<slug>/<feature>` of the task reads
-  it once, through its own cursor. A PR a session pushed belongs to the task its branch names. A comment this
+  it once, through its own cursor. A cursor is per session and persisted under the machine home: an event
+  read once is never replayed after the hearer or the session restarts, and one still being appended is read on
+  the next take, never counted and lost (D319).
+  A PR a session pushed belongs to the task its branch names. A comment this
   machine posted is not news.
 
+- **An idle session is woken (D319).** The session's inbox is its one harness-neutral queue. `python -m
+  dev_lab.dev.forgefeed await --session <id> [--timeout <duration>]` blocks until it holds an event, prints it as a
+  prompt and exits (else names its re-arm line at the bound); run in the background, its exit re-enters the idle
+  session. The session-start hook names the running harness's adapter and its arm line (`dev_lab.dev.sessionwake`).
 - **One stable hearer, and a question that answers it.** `forgefeed start` and the session-start hook run the
-  hearer from the MAIN checkout's current environment, never a worktree's (which is republished or pruned under
-  it); with none there the start is refused naming the bootstrap and `forgefeed start`. A `task:<slug>` label
+  hearer from the DECLARED dev-lab tool environment -- the current environment of the checkout the machine file
+  names as `[repos] dev-lab` -- on every host layout: the caller's main tree may be an empty root with no
+  pyproject, or on any branch (D319). Never a worktree's (republished or pruned under it); with none declared or
+  bootstrapped the start is refused naming the declaration, the bootstrap and `forgefeed start`. A `task:<slug>` label
   written while no hearer runs says so with that door. `python -m dev_lab.dev.forgefeed status [<slug>]` answers
-  whether the hearer runs (pid, interpreter, last tick) and which open issues carry `task:<slug>`.
+  whether the hearer runs (pid, interpreter, last tick), then EACH SESSION by name: whether it hears and since
+  when, else why not and the door; and which open issues carry `task:<slug>`. The session-start hook says the same
+  reasons for its own session, so no session starts silently deaf (D319).
 - **A forge read is bounded.** `forge issue ...` and the forge's `pr view` read end within 45 s, naming what each attempt
   measured, instead of sitting through the retry loop's 96 s in silence.
 

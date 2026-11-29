@@ -14,6 +14,8 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   task its branch ``pr/<slug>/<feature>`` names (:func:`dev_lab.dev.taskledger.slug_on`) -- into that task's queue
   (:func:`dev_lab.dev._forgefeed_inbox.task_pending`). Every session whose checkout works on the task (its branch,
   :func:`dev_lab.dev.taskledger.task_of`) reads the queue through its own cursor, so each hears every event once.
+  The same event lands in the inbox of every SESSION that listens to it (:func:`dev_lab.dev.sessionfeed.listeners`:
+  its subscribed tasks and threads, its own PRs) whatever branch its checkout is on (D319); ``subscribe`` names them.
   A thread whose newest change is this machine's own comment (:func:`record_own`, called by the one comment door,
   within :data:`OWN_WINDOW_S`) is not news.
 * COMMIT STATUSES ARE NOT IN ANY FEED: neither forge notifies a status change, so a session's OPEN PRs keep their
@@ -25,8 +27,9 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   :func:`dev_lab.dev.branchpolicy.run_here` over its declared checkouts -- one fetch and one branch survey per repo
   per interval: close landed PRs, sweep, prune merged heads, observe the branch policy (D46).
 
-* ONE STABLE HEARER: ``start`` and the session-start hook run it from the MAIN checkout's current environment
-  (:func:`dev_lab.dev.forgefeedstatus.stable_python`), never a worktree's; ``status [<slug>]`` answers whether it
+* ONE STABLE HEARER: ``start`` and the session-start hook run it from the DECLARED dev-lab tool environment
+  (``[repos] dev-lab``, :func:`dev_lab.dev.forgefeedstatus.stable_python`) on every host layout -- never the caller's
+  tree, which may be an empty root or on any branch; ``status [<slug>]`` answers whether it
   runs and what the task is subscribed to (:mod:`dev_lab.dev.forgefeedstatus`).
 
 ``python -m dev_lab.dev.forgefeed`` + :data:`USAGE`; hooks always exit 0.
@@ -41,13 +44,22 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, TextIO
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.config import section
 from lab_commons.liveness import creation_stamp
 from lab_commons.log import emit
 
-from dev_lab.dev import _forgefeed_inbox, branchpolicy, forgewaves, native_session, sessionprs, taskledger
+from dev_lab.dev import (
+    _forgefeed_inbox,
+    branchpolicy,
+    forgewaves,
+    native_session,
+    sessionfeed,
+    sessionprs,
+    sessionwake,
+    taskledger,
+)
 from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.forge import Forge, forge_from_remote
 from dev_lab.dev.forgefeedstatus import (
@@ -55,6 +67,7 @@ from dev_lab.dev.forgefeedstatus import (
     NoStableInterpreter,
     alive,
     beat_path,
+    deaf,
     lock_path,
     running,
     stable_python,
@@ -63,7 +76,6 @@ from dev_lab.dev.forgefeedstatus import (
 from dev_lab.dev.forgethreads import (
     Thread,
     declared_seconds,
-    feed_dir,
     is_own,
     own,
     read_feed,
@@ -107,6 +119,7 @@ WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
+    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>]'
 )
 
 
@@ -118,10 +131,6 @@ def tick_s(table: object = None) -> float:
 
     """
     return declared_seconds('forgefeed', 'tick', DEFAULT_TICK_S, table)
-
-
-def _dir() -> Path:
-    return feed_dir()
 
 
 @contextlib.contextmanager
@@ -155,22 +164,25 @@ def _say(thread: Thread) -> str:
 
 
 def hear_feed(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> tuple[str, ...]:
-    """One read per declared repository; each changed thread to its tasks' queues; the repositories heard."""
-    pr_tasks, mine, heard_repos = _forgefeed_inbox.pr_tasks(), own(), []
+    """One read per declared repository; each changed thread to its tasks' queues and its sessions' inboxes."""
+    pr_tasks, mine, subs = _forgefeed_inbox.pr_tasks(), own(), sessionfeed.subscribers()
+    heard_repos: list[str] = []
     for forge in sorted(set(forges), key=lambda f: f.identity):
         threads = read_feed(clients(forge))
         heard_repos.append(forge.identity)
         for thread in threads:
             if not is_own(thread, mine):
-                _deliver_thread(thread, route(thread, thread.labels, pr_tasks))
+                _deliver_thread(thread, route(thread, thread.labels, pr_tasks), subs)
     return tuple(heard_repos)
 
 
-def _deliver_thread(thread: Thread, tasks: set[str]) -> None:
-    """*thread* into the queue of each of *tasks*."""
+def _deliver_thread(thread: Thread, tasks: set[str], subs: dict[str, sessionfeed.Subs]) -> None:
+    """*thread* into the queue of each of *tasks* and the inbox of each session that listens to it (D319)."""
     line = _say(thread)
     for slug in sorted(tasks):
         _forgefeed_inbox.keep(slug, line)
+    for session in sorted(sessionfeed.listeners(thread.key, tasks, subs)):
+        _forgefeed_inbox.deliver(session, line)
 
 
 def _checkouts() -> list[Path]:
@@ -180,7 +192,7 @@ def _checkouts() -> list[Path]:
 
 def _forges() -> list[Forge]:
     """The repositories to hear: the forge of each of :func:`_checkouts`."""
-    forges = []
+    forges: list[Forge] = []
     for path in _checkouts():
         with contextlib.suppress(OSError, ValueError, subprocess.CalledProcessError):
             forges.append(forge_from_remote(path))
@@ -213,7 +225,7 @@ def poll_once(
         ]
     beat = {
         'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'at': started, 'covers': sorted(covers),
-        'hosts': sorted(hosts),
+        'hosts': sorted(hosts), 'fresh_s': FRESH_S,
     }  # fmt: skip
     beat_path().parent.mkdir(parents=True, exist_ok=True)
     beat_path().write_text(json.dumps(beat), encoding='utf-8')
@@ -254,26 +266,26 @@ def run(
         return YIELDED
 
 
-def ensure(root: Path) -> bool:
-    """Detach a hearer unless one runs -- from *root*'s MAIN checkout and its stable interpreter; whether one started.
+def ensure() -> bool:
+    """Detach a hearer unless one runs -- from the declared dev-lab tool environment; whether one started.
 
     Raises:
-        NoStableInterpreter: the main checkout has no environment; never started from a worktree's instead.
+        NoStableInterpreter: no tool environment is declared or it is missing; never started from a session tree.
 
     """
     if running():
         return False
-    main, python = stable_python(root)
-    detach_argv(main, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)
+    tool, python = stable_python()
+    detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)
     return True
 
 
-def _payload(stdin: TextIO) -> dict:
+def _payload(stdin: TextIO) -> dict[str, object]:
     try:
-        found = json.load(stdin)
+        found: object = json.load(stdin)
     except ValueError:
         return {}
-    return found if isinstance(found, dict) else {}
+    return cast('dict[str, object]', found) if isinstance(found, dict) else {}
 
 
 def _task_here(root: Path) -> str | None:
@@ -286,33 +298,76 @@ def _task_here(root: Path) -> str | None:
 
 
 def _session_start(stdin: TextIO) -> None:
-    """The SessionStart hook: start the hearer unless one runs; a hearer it cannot start is said with the door."""
+    """The SessionStart hook: start the hearer unless one runs; then this session's self-check -- never silently deaf.
+
+    The task the checkout's branch names is subscribed first; whatever still leaves the session deaf is said by name
+    with its door (:func:`dev_lab.dev.forgefeedstatus.deaf`).
+    """
+    payload = _payload(stdin)
     try:
-        ensure(Path(_payload(stdin).get('cwd') or Path.cwd()))
+        ensure()
     except NoStableInterpreter as refused:
         emit(str(refused))
     except OSError as failed:
         emit(f'{RULE}: the hearer could not be started ({failed}); start it: python -m dev_lab.dev.forgefeed start')
+    session = str(payload.get('session_id') or '') or _running_session()
+    if not native_session.valid(session):
+        return
+    if (slug := _task_here(Path(str(payload.get('cwd') or Path.cwd())))) is not None:
+        sessionfeed.subscribe(session, tasks=(slug,))
+    if why := deaf(session, now=time.time()):
+        said = ' | '.join(f'{cause}; door: {door}' for cause, door in why)
+        emit(f'{RULE}: session {session} starts DEAF -- {said}')
+    if notice := sessionwake.arm_notice():
+        emit(notice)
 
 
 def _inbox_hook(stdin: TextIO) -> None:
-    """The UserPromptSubmit hook: this session's unread events and its task's, once."""
+    """The UserPromptSubmit hook: this session's unread events, once; its branch's task is subscribed on the way."""
     payload = _payload(stdin)
     session = str(payload.get('session_id') or '')
-    lines = _forgefeed_inbox.take_unread(session)
+    lines: list[str] = []
+    slug = _task_here(Path(str(payload.get('cwd') or Path.cwd()))) if native_session.valid(session) else None
+    if slug is not None and slug not in sessionfeed.subscriptions(session).tasks:
+        lines += _forgefeed_inbox.take_task_unread(session, slug)  # heard before it subscribed
+        sessionfeed.subscribe(session, tasks=(slug,))
+    lines += _forgefeed_inbox.take_unread(session)
     if native_session.valid(session):
         lines += forgewaves.news(session)
-    if (slug := _task_here(Path(payload.get('cwd') or Path.cwd()))) is not None:
-        lines += _forgefeed_inbox.take_task_unread(session, slug)
-    if lines:
+    if lines := list(dict.fromkeys(lines)):
         said = f"{RULE}: news on this session's task:\n" + '\n'.join(lines)
         emit(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': said}}))
+
+
+def _running_session() -> str:
+    """The native id of the harness session this process runs in; ``''`` outside one or when ambiguous."""
+    try:
+        return native_session.session_of()
+    except ValueError:
+        return ''
+
+
+def _subscribe(args: list[str]) -> int:
+    """``subscribe [--session <id>] task:<slug>|<forge>#<n> ...``: what this session hears, by name."""
+    named = args[:1] == ['--session'] and len(args) > 1
+    session, words = (args[1], args[2:]) if named else (_running_session(), args)
+    try:
+        tasks, threads = sessionfeed.parse(words)
+    except ValueError as refused:
+        emit(f'{RULE}: {refused}', err=True)
+        return 2
+    if not session or not words:
+        emit(f'{RULE}: no session to subscribe; run inside a harness or pass --session <native id>', err=True)
+        return 1
+    held = sessionfeed.subscribe(session, tasks=tasks, threads=threads)
+    emit(f'{session} hears tasks {sorted(held.tasks)} and threads {sorted(held.threads)}')
+    return 0
 
 
 def _start() -> int:
     """``start``: the hearer from the stable interpreter, unless one runs; 1 when there is none to run it from."""
     try:
-        emit('forgefeed: started' if ensure(Path.cwd()) else 'forgefeed: already running')
+        emit('forgefeed: started' if ensure() else 'forgefeed: already running')
     except NoStableInterpreter as refused:
         emit(str(refused), err=True)
         return 1
@@ -332,15 +387,17 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             slug = args[1] if len(args) > 1 else _task_here(root)
             emit(
                 '\n'.join(
-                    status(
-                        root, slug, clients=clients_at(root), forges=_forges(), pending=_forgefeed_inbox.task_pending
-                    )
+                    status(slug, clients=clients_at(root), forges=_forges(), pending=_forgefeed_inbox.task_pending)
                 )
             )
         case ['session-start', *_]:
             _session_start(stdin or sys.stdin)
         case ['inbox', *_]:
             _inbox_hook(stdin or sys.stdin)
+        case ['await', *words]:
+            return sessionwake.cli(words)
+        case ['subscribe', *words]:
+            return _subscribe(words)
         case ['task-pending', slug]:
             kept = _forgefeed_inbox.task_pending(slug)
             emit('\n'.join(kept) if kept else f'task {slug}: no events kept ({_forgefeed_inbox.queue(slug)})')
