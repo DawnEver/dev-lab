@@ -455,7 +455,7 @@ _CLIENT = cast(
 
 
 def test_a_relock_commit_is_the_forges_and_carries_no_session(monkeypatch, tmp_path: Path) -> None:
-    """ONE-SESSION-ONE-PR: a forge started inside a session must not stamp that session on its own commits."""
+    """ONE-BRANCH-ONE-OWNER: a forge started inside a session must not stamp that session on its own commits."""
     seen: dict = {}
 
     def fake(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:

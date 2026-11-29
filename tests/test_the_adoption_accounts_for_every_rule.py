@@ -205,7 +205,7 @@ _ENFORCED = {
     # User ruling 2026-11-11 (consumer-a D51/D52): no reader keeps an old schema alive.
     'FORMATS-MIGRATE-ONCE': (guard('tests/test_arch_formats_migrate_once.py'),),
     # Incident 2026-10-21: 28 open consumer-a PRs, one session spread over several, one stalled base holding a dozen.
-    'ONE-SESSION-ONE-PR': (guard('tests/test_dev_labsession.py'), guard('tests/test_dev_pradmit.py')),
+    'ONE-BRANCH-ONE-OWNER': (guard('tests/test_dev_taskclaim.py'), guard('tests/test_dev_pradmit.py')),
     'NO-STACKED-PRS': (guard('tests/test_dev_pradmit.py'),),
     # User ruling 2026-11-01 (D53): an author's unfinished heads each spent a review round.
     'DRAFT-UNTIL-READY': (guard('tests/test_dev_forgedraft.py'),),

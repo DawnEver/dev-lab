@@ -1,4 +1,4 @@
-"""ONE-SESSION-ONE-PR's identity: the native session as ``Lab-Session: <agent>:<id>`` at commit-msg.
+"""ONE-BRANCH-ONE-OWNER's identity: the native session as ``Lab-Session: <agent>:<id>`` at commit-msg.
 
 PLANTED CONTROLS on each side: a commit inside each harness is stamped with its session (and so judged), a
 commit from a human shell passes untouched (and so is not judged), an ambiguous or invalid native identity is

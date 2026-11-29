@@ -32,6 +32,14 @@ MOVED_TABLES: Final = (
 
 #: Retired spelling -> (its replacement, the decision that retired it, its class -- dev_lab.dev.retirementclass).
 RETIRED_SPELLINGS: Final = {
+    'ONE-SESSION-ONE-PR': (
+        (
+            'ONE-BRANCH-ONE-OWNER: one branch, one PR, one owner at a time; the claim is the branch '
+            '(python -m dev_lab.dev.task start, dev_lab.dev.taskclaim); a session may hold several PRs'
+        ),
+        'user design 2026-11-29 (multi-session part C): ownership is per branch, never per session',
+        'renamed',
+    ),
     **dict.fromkeys(
         (
             'dev_lab.dev.components',

@@ -222,7 +222,7 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 #: Every stop, the main session's and each subagent's: the hand-back check and the wall ledger's stop; the main
 #: session's adds the stray census, the scratch census (this session's entries inline; the integrator's report of
 #: the entries no live session owns detached: proving the role imports the consent client), the unfilled install
-#: home and the shell reaper -- Stop is the
+#: home, the task-branch push reminder (ONE-BRANCH-ONE-OWNER: never a block) and the shell reaper -- Stop is the
 #: one event that recurs inside a session, so it is the reaper's clock, and a session's first stop sweeps what an ended
 #: one left (measured 2026-11-16: 37 sweeps and both over-bound stops of the day fell in an 11-hour window with no
 #: session start). Session start: the ONE reclaim, the machine-file notice (once: drift cannot change within a turn),
@@ -249,6 +249,7 @@ WIRING: Final = (
     Wire(('Stop',), 'dev_lab.dev.scratchorphans', detached=True),
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
+    Wire(('Stop',), 'dev_lab.dev.taskremind', ('stop',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.reclaimrun', ('--session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.devhost', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.venvfollow', ('--session-start',), detached=True),

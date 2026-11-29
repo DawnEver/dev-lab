@@ -624,10 +624,10 @@ def test_download_refuses_an_endless_redirect(server) -> None:
 
 
 def test_pr_create_never_refuses_and_records_its_advice_on_the_pr(server, tmp_path: Path, capsys, monkeypatch) -> None:
-    """ONE-SESSION-ONE-PR / NO-STACKED-PRS advise, never block. PLANTED CONTROL: no advice adds nothing."""
+    """NO-STACKED-PRS advises, never block. PLANTED CONTROL: no advice adds nothing."""
     repo = _repo(tmp_path, 'https://f.example/o/r.git')
     argv = ['pr', 'create', '--title', 't', '--body', 'b', '--head', 'pr/b', '--base', 'integrate/main']
-    line = 'session s also has open PR #7 (pr/a) (ONE-SESSION-ONE-PR)'
+    line = 'stacked on open PR #7 (pr/a) (NO-STACKED-PRS)'
     for said, expected in (((line,), True), ((), False)):
         monkeypatch.setattr(pradmit, 'create_advice', lambda *_a, said=said, **_k: said)
         _answer('POST', '/api/v1/repos/o/r/pulls', (201, _PR))

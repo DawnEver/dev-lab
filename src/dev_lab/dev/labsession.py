@@ -1,11 +1,11 @@
-"""ONE-SESSION-ONE-PR's identity: the native harness session, stamped as ``Lab-Session`` at commit-msg.
+"""ONE-BRANCH-ONE-OWNER's identity: the native harness session, stamped as ``Lab-Session`` at commit-msg.
 
 The identity is ``<agent>:<native id>`` (:func:`dev_lab.dev.native_session.identity_of`, user design 2026-11-29):
 the harness issues it once per session and every child process inherits it -- a subagent, a fabric takeover, a
 codex run. The agent never writes it: this hook stamps it from the environment, replacing any trailer already in
 the message. The machine is never stamped raw: the hashed ``Forge-Host`` trailer already records it (dev-lab is public).
 A commit WITHOUT a native session -- a human's shell -- is NEVER refused (user ruling 2026-10-21): it carries no
-trailer and ONE-SESSION-ONE-PR does not judge it. An ambiguous or invalid native identity is refused by name.
+trailer and ONE-BRANCH-ONE-OWNER does not judge it. An ambiguous or invalid native identity is refused by name.
 ``Claude-Session:`` is plain prose; nothing reads it.
 
 The trailer moved ONCE from the launcher's opaque ``LAB_SESSION`` to this form (FORMATS-MIGRATE-ONCE). Nothing
@@ -41,6 +41,7 @@ __all__ = [
     'TRAILER',
     'Signature',
     'forge_email',
+    'holder',
     'machine_env',
     'main',
     'sessions',
@@ -130,6 +131,20 @@ def signatures(root: Path, base: str, head: str) -> tuple[Signature, ...]:
 def sessions(root: Path, base: str, head: str) -> frozenset[str]:
     """Every ``Lab-Session`` the commits in ``base..head`` carry; empty when git cannot read the range."""
     return frozenset(one.session for one in signatures(root, base, head) if one.session)
+
+
+def holder(root: Path, ref: str) -> str | None:
+    """THE ONE READER of who holds a branch: the ``Lab-Session`` of *ref*'s tip commit, ``None`` when it carries none.
+
+    A task branch's owner is its tip's session and nothing else (ONE-BRANCH-ONE-OWNER, :mod:`dev_lab.dev.taskclaim`);
+    a change of the trailer's shape lands here alone.
+    """
+    done = _door.run(
+        [_GIT, '-C', str(root), 'log', '-1', f'--format=%(trailers:key={TRAILER},valueonly)', ref],
+        capture_output=True, text=True, encoding='utf-8', timeout=_GIT_TIMEOUT_S, check=False,
+    )  # fmt: skip
+    found = str(done.stdout).split() if done.returncode == 0 else []
+    return found[-1] if found else None
 
 
 def trailers(env: Mapping[str, str] | None = None) -> tuple[str, ...]:

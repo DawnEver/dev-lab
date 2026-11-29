@@ -34,7 +34,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import taskauthority, taskjournal, taskpublish
+from dev_lab.dev import taskauthority, taskclaim, taskjournal, taskpublish
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -90,6 +90,7 @@ VERBS: Final = (
         '<slug> ["<reason>"] [--journal-only D<n>,...]',
         'refused while a pr/<slug>/* head is unmerged; close its issue, archive, commit, prune its merged heads',
     ),
+    ('start', 'agent', '[--take] <slug>/<feature>', 'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR'),
     ('request', 'agent', '<open|close> <slug> ["<goal>"]', 'ask the user: they reply `approve <code>`'),
     ('log', 'branch', '"<progress>"', 'a progress line'),
     ('decide', 'branch', '"<decision>"', 'a decision, numbered D<n>'),
@@ -316,6 +317,10 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return (
             f'[task] ask the user to reply `approve {code}`; then run python -m dev_lab.dev.task {words[0]} {words[1]}'
         )
+    if verb == 'start':
+        if len(words) != 1:
+            raise _usage(verb)
+        return taskclaim.claim(cwd, words[0], take=args.take)
     if verb == 'list':
         return listing()
     if verb in {'status', 'show'}:
@@ -337,6 +342,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--reason')
     parser.add_argument('--journal-only')
     parser.add_argument('--dry-run', action='store_true')
+    parser.add_argument('--take', action='store_true')
     args = parser.parse_args(argv)
     try:
         said = _run(args, cwd or Path.cwd())

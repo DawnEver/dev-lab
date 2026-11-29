@@ -92,7 +92,7 @@ _IDS = frozenset(
         'VERDICTS-FROM-THE-FORGE',
         'ONE-BOX-ONE-LOCK',
         'FORMATS-MIGRATE-ONCE',
-        'ONE-SESSION-ONE-PR',
+        'ONE-BRANCH-ONE-OWNER',
         'NO-STACKED-PRS',
         'DRAFT-UNTIL-READY',
         'FORGE-DOORS-ARE-CONSENT',
