@@ -139,7 +139,9 @@ declares (`dev_lab.ops.config.load`).
 - `[ops.access]` is the agent's troubleshooting login: ssh key AND the user's TOTP (pam_oath, a root-only secret),
   sudo narrowed to exactly the listed `commands` (`dev_lab.ops.access`).
 - `ops upgrade` installs dev-lab at the tip of `[ops.upgrade] ref` with the family pins of THAT commit's lock,
-  self-checks, and rolls back on failure (`dev_lab.ops.upgrade`).
+  self-checks, and rolls back on failure (`dev_lab.ops.upgrade`). When `[ops] python` cannot satisfy the target's
+  `requires-python`, it rebuilds that venv in place on a uv-managed Python installed into `[ops.upgrade] python_dir`
+  (default `/opt/dev-lab/python`), restoring the old venv on any failure (`dev_lab.ops.upgraderebuild`).
 - `[ops.upgrade] follow = "<branch>"` (boundary: set only by a consented `config apply`) makes the host follow
   that branch with no code per upgrade: a root timer (`schedule`, an `OnCalendar`, default every 15 min) runs
   `ops upgrade --follow`, which installs a moved tip by the same path, refuses one that is not a first-parent
