@@ -8,6 +8,10 @@ start one. Each adapter (:data:`ADAPTERS`) names that surface and the line that 
   prints it as a prompt and exits (:func:`await_events`; bounded by ``--timeout``, then it names its re-arm line).
   Every harness that re-enters an idle session when a background command exits wakes on it.
 * The session-start hook arms the running harness's adapter by naming its line (:func:`arm_notice`).
+* THE GOAL CHECK: a Claude Code session with an unmet goal is re-invoked when a background command exits, so its
+  wake is the await door running in the background. The Stop hook (:func:`stop_check`) says, once per stop, that a
+  session with an active goal and no live await for its own id is deaf, naming the exact arm line; a session
+  without a goal is never held.
 
 A harness surface dev-lab does not own (a channel server, a resume command) is a contract the harness config meets:
 it reads the same queue through the same door, so nothing is delivered twice.
@@ -15,19 +19,33 @@ it reads the same queue through the same door, so nothing is delivered twice.
 
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final
+from pathlib import Path
+from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons.log import emit
 from lab_commons.quantity import parse
 
-from dev_lab.dev import _forgefeed_inbox, native_session
+from dev_lab.dev import _forgefeed_inbox, native_session, proctable
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-__all__ = ['ADAPTERS', 'DEFAULT_TIMEOUT_S', 'RULE', 'Adapter', 'arm_line', 'arm_notice', 'await_events', 'cli']
+__all__ = [
+    'ADAPTERS',
+    'DEFAULT_TIMEOUT_S',
+    'RULE',
+    'Adapter',
+    'arm_line',
+    'arm_notice',
+    'await_armed',
+    'await_events',
+    'cli',
+    'goal_active',
+    'stop_check',
+]
 
 #: The rule the wake serves.
 RULE: Final = 'TASK-HEARS-ITS-FORGE-EVENTS'
@@ -56,8 +74,8 @@ class Adapter:
 #: One adapter per harness ``native_session.json`` declares.
 ADAPTERS: Final[Mapping[str, Adapter]] = {
     'claude': Adapter(
-        'a background Bash (run_in_background, bounded by timeout) re-invokes the session when it exits; '
-        'a channel server may push the same queue as a <channel> message'
+        'a session with a goal is re-invoked when a background Bash (run_in_background, bounded by timeout) exits; '
+        'the Stop hook names the arm line while the goal holds and no await runs'
     ),
     'codex': Adapter(
         'a background shell the thread awaits; out of a turn, `codex exec resume <thread id> "<events>"` '
@@ -91,6 +109,53 @@ def arm_notice(env: Mapping[str, str] | None = None) -> str | None:
         return None
     agent, native = native_session.split(session)
     return f'{RULE}: arm the wake for this idle session ({ADAPTERS[agent].surface}): {ADAPTERS[agent].arm(native)}'
+
+
+def goal_active(transcript: Path) -> bool:
+    """Whether *transcript*'s last ``goal_status`` attachment is unmet: Claude Code's record of an active goal."""
+    met: bool | None = None
+    try:
+        with transcript.open(encoding='utf-8', errors='replace') as lines:
+            for line in lines:
+                if '"goal_status"' not in line:
+                    continue
+                try:
+                    record: object = json.loads(line)
+                except ValueError:
+                    continue
+                found = cast('dict[str, object]', record).get('attachment') if isinstance(record, dict) else None
+                attachment = cast('dict[str, object]', found) if isinstance(found, dict) else {}
+                if attachment.get('type') == 'goal_status':
+                    met = bool(attachment.get('met'))
+    except OSError:
+        return False
+    return met is False
+
+
+def await_armed(session: str, table: Mapping[int, proctable.Proc]) -> bool:
+    """Whether a live process runs the await door for *session*."""
+    return any(
+        'dev_lab.dev.forgefeed' in cmd and ' await' in cmd and session in cmd.split() for _ppid, cmd in table.values()
+    )
+
+
+def stop_check(
+    payload: Mapping[str, object], *, table: Callable[[], Mapping[int, proctable.Proc]] | None = None
+) -> str | None:
+    """The Stop hook's reason: an active goal with no live await for this session; ``None`` otherwise.
+
+    A session without a goal is never held, nor one already held in this stop (``stop_hook_active``).
+    """
+    session = str(payload.get('session_id') or '')
+    transcript = str(payload.get('transcript_path') or '')
+    if payload.get('stop_hook_active') or not native_session.valid(session) or not transcript:
+        return None
+    if not goal_active(Path(transcript)) or await_armed(session, (table or proctable.process_table)()):
+        return None
+    return (
+        f'{RULE}: this session has an active goal but no wake armed -- a forge event would not re-invoke it. '
+        f'Arm it as a background command (run_in_background, bounded): timeout 30m {arm_line(session)}'
+    )
 
 
 def cli(args: Sequence[str]) -> int:

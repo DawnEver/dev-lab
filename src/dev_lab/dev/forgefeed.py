@@ -119,7 +119,7 @@ WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
-    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>]'
+    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>] | stop'
 )
 
 
@@ -339,6 +339,12 @@ def _inbox_hook(stdin: TextIO) -> None:
         emit(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': said}}))
 
 
+def _stop_hook(stdin: TextIO) -> None:
+    """The Stop hook: hold a session with an active goal and no live await once, naming its arm line."""
+    if reason := sessionwake.stop_check(_payload(stdin)):
+        emit(json.dumps({'decision': 'block', 'reason': reason}))
+
+
 def _running_session() -> str:
     """The native id of the harness session this process runs in; ``''`` outside one or when ambiguous."""
     try:
@@ -394,6 +400,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             _session_start(stdin or sys.stdin)
         case ['inbox', *_]:
             _inbox_hook(stdin or sys.stdin)
+        case ['stop', *_]:
+            _stop_hook(stdin or sys.stdin)
         case ['await', *words]:
             return sessionwake.cli(words)
         case ['subscribe', *words]:
