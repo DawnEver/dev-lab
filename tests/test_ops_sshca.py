@@ -234,3 +234,26 @@ def test_the_client_presents_its_certificate_explicitly(tmp_path: Path) -> None:
     assert argv[argv.index(f'CertificateFile={cert}') - 1] == '-o'
     assert not any('CertificateFile' in word for word in remote.ssh_argv('a@b.example', 'true', batch=True,
                                                                            host_keys={}))  # fmt: skip
+
+
+def test_a_row_before_its_keygen_renders_no_trust_and_still_names_the_keygen(tmp_path: Path) -> None:
+    """Rollout step 1: the issuer declares ``key`` before ``ca-keygen`` has printed the public line to declare."""
+    block = '\n[ops.ssh_ca]\npublic_key = ""\nprincipals = ["consent"]\nkey = "/etc/dev-lab/ops/ssh-ca.key"\n'
+    host = load(_host_with_ca(tmp_path, block), environ={})
+    assert host.ssh_ca is not None
+    assert sshca.trusted(host.ssh_ca) is None  # no host trusts a CA that does not exist yet
+    rendered = files(host)
+    assert sshca.DROP_IN not in rendered
+    assert sshca.CA_FILE.lstrip('/') not in rendered
+    assert (
+        'AuthorizedKeysFile /etc/dev-lab/ops/consent.keys'
+        in rendered['etc/ssh/sshd_config.d/60-dev-lab-ops-consent.conf']
+    )
+
+
+def test_planted_control_an_empty_public_key_with_no_key_to_make_it_is_refused(tmp_path: Path) -> None:
+    """Without ``key`` nothing will ever print the line: an empty public_key is a lie, refused by name."""
+    block = '\n[ops.ssh_ca]\npublic_key = ""\nprincipals = ["consent"]\n'
+    host = load(_host_with_ca(tmp_path, block), environ={})
+    with pytest.raises(ValueError, match='consent ca-keygen prints it'):
+        files(host)
