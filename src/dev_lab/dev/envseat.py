@@ -4,13 +4,15 @@ TWO RESOURCES, ONE LEDGER. The box ledger (:mod:`lab_commons.box`) holds the MAC
 RUNS, and it holds this seat too: a named exclusion keyed by ONE environment (the resolved prefix of its
 interpreter), claimed with no cores and no memory. A run and a mutation of THAT environment contend for it;
 a verify in repo A therefore never refuses a sync of repo B's venv, while a sync of A's venv mid-verify is
-refused naming the run. (It had a second ledger of its own until D2 of 2026-10-16 folded it in.)
+refused naming the run. (It had a second ledger of its own until D2 of 2026-10-16 folded it in.) A mutation that
+BUILDS native code holds its *cost* (cores and memory) on the same claim, so it queues behind other heavy work.
 """
 
 from __future__ import annotations
 
 import hashlib
 import os
+from collections.abc import Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -35,9 +37,18 @@ def environment_seat(prefix: Path | str) -> str:
 class EnvironmentSeat:
     """One seat per environment on the box ledger, independent of the cores and memory a run claims."""
 
-    def __init__(self, prefix: Path | str, what: str, *, wait_s: float = 0.0, poll_s: float = POLL_S) -> None:
-        """Bind the seat of the environment at *prefix*."""
+    def __init__(
+        self,
+        prefix: Path | str,
+        what: str,
+        *,
+        wait_s: float = 0.0,
+        poll_s: float = POLL_S,
+        cost: Mapping[str, float] | None = None,
+    ) -> None:
+        """Bind the seat of the environment at *prefix*, claimed with *cost* (cores, memory) beside it."""
         self.seat = environment_seat(prefix)
+        self.cost = dict(cost or {})
         self.what = what
         self.wait_s = wait_s
         self.poll_s = poll_s
@@ -45,7 +56,9 @@ class EnvironmentSeat:
     @contextmanager
     def held(self) -> Iterator[Claim]:
         """Hold the environment for the operation, or raise :class:`~lab_commons.box.Refused` naming its holder."""
-        with hold({self.seat: 1}, SEAT_WALL_S, self.what, self.wait_s, poll_s=self.poll_s, key=self.seat) as claim:
+        with hold(
+            {self.seat: 1, **self.cost}, SEAT_WALL_S, self.what, self.wait_s, poll_s=self.poll_s, key=self.seat
+        ) as claim:
             yield claim
 
     @staticmethod

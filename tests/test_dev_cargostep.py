@@ -14,6 +14,7 @@ import pytest
 from dev_lab.dev import cargostep, localpart
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import PRODUCING_VAR, ProducerExit, producing
+from tests._box_fake import ended, record
 
 
 def _plant(root: Path, files: dict[str, str]) -> list[str]:
@@ -42,6 +43,19 @@ def test_a_repo_without_rust_has_no_cargo_step(tmp_path: Path) -> None:
     assert cargostep.workspaces(tmp_path, _plant(tmp_path, {'pyproject.toml': ''})) == ()
 
 
+def _boxed(code_of: Callable[[list[str]], int]) -> Callable[[list[str]], int]:
+    """A process runner standing in for the box CLI too: *code_of* the cargo child, recorded as the box would."""
+
+    def run(argv: list[str]) -> int:
+        child = argv[argv.index('--') + 1 :] if '--outcome' in argv else argv
+        code = code_of(child)
+        if '--outcome' in argv:
+            record(argv, ended(code))
+        return code
+
+    return run
+
+
 def test_a_failing_cargo_run_is_its_own_named_red_and_a_passing_one_its_own_green(tmp_path: Path) -> None:
     """PLANTED CONTROL, both sides, through the real step with the process runner planted."""
     argv_seen: list[list[str]] = []
@@ -49,8 +63,7 @@ def test_a_failing_cargo_run_is_its_own_named_red_and_a_passing_one_its_own_gree
     def run(code: int) -> Callable[..., int]:
         def tee(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
             del cwd, handle
-            argv_seen.append(argv)
-            return code
+            return _boxed(lambda child: argv_seen.append(child) or code)(argv)
 
         return tee
 
@@ -59,7 +72,8 @@ def test_a_failing_cargo_run_is_its_own_named_red_and_a_passing_one_its_own_gree
     assert green.name == red.name == 'cargo test rust/Cargo.toml'
     assert (green.reported, green.failures) == ((green.name,), ())
     assert (red.reported, red.failures) == ((red.name,), (red.name,))
-    assert argv_seen[0] == ['cargo', 'test', '--manifest-path', 'rust/Cargo.toml', '--workspace', '--locked']
+    assert argv_seen[0][:2] == ['cargo', 'test']
+    assert argv_seen[0][-4:] == ['--manifest-path', 'rust/Cargo.toml', '--workspace', '--locked']
 
 
 def test_rustfmt_and_clippy_are_steps_of_their_own_beside_cargo_test() -> None:
@@ -113,12 +127,12 @@ def test_the_cargo_part_posts_one_cell_per_workspace_as_tests_cargo(
     posted: list[dict[str, Any]] = []
     _producing(monkeypatch, posted)
     doc_only = cargostep.produce(
-        _repo(tmp_path / 'doc'), run=lambda argv: code if argv[1] == 'doc' else 0, cargo='cargo'
+        _repo(tmp_path / 'doc'), run=_boxed(lambda argv: code if argv[1] == 'doc' else 0), cargo='cargo'
     )
     assert doc_only == exit_code, 'a red rustdoc alone reds the part'
     assert posted.pop()['cells']['cargo doc rust/Cargo.toml']['status'] == status
     fmt_only = cargostep.produce(
-        _repo(tmp_path / 'fmt'), run=lambda argv: code if argv[1] == 'fmt' else 0, cargo='cargo'
+        _repo(tmp_path / 'fmt'), run=_boxed(lambda argv: code if argv[1] == 'fmt' else 0), cargo='cargo'
     )
     assert fmt_only == exit_code, 'an unformatted file alone reds the part'
     (record,) = posted
