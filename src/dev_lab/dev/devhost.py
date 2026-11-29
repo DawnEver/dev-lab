@@ -150,6 +150,7 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
         layered = merge(layered, devprofile.bridge_tables(dev, live))
         layered = merge(layered, {OWN_TABLE: {'hooks': dev['hooks']}} if 'hooks' in dev else {})
         layered = merge(layered, {OWN_TABLE: {'forge_reach': dev['forge_reach']}} if 'forge_reach' in dev else {})
+        layered = merge(layered, {OWN_TABLE: {'uv_cache': dev['uv_cache']}} if 'uv_cache' in dev else {})
         if (
             not unmanaged and devservers.joins(dev) and (servers := dev.get(devservers.KEY))
         ):  # a registered workstation operates them all

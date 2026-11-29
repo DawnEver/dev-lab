@@ -61,8 +61,9 @@ from typing import Any, Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev import devdeclared
 from dev_lab.dev._hook_admit import refusal, write_targets
-from dev_lab.dev._netverb_argv import NotANetworkVerb, spelled
+from dev_lab.dev._netverb_argv import NotANetworkVerb, program_of, spelled
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.bounded import run_bounded
 from dev_lab.dev.pushwatch import heard_line, pushed_head
@@ -365,6 +366,8 @@ def run_network_verb(
         raise ValueError(msg)
     argv = tuple(argv)
     child_env = _child_env(env, no_prompt=no_prompt)
+    if argv and program_of(argv[0]) == 'uv':
+        child_env = devdeclared.uv_env(child_env, door='netverb')  # the machine's declared uv cache, else uv's own
     made: list[Attempt] = []
     for index in range(1, attempts + 1):
         left = None if deadline is None else deadline - time.monotonic()

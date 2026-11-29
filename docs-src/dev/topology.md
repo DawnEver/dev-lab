@@ -262,6 +262,8 @@ the key files. No server lists a workstation key by hand.
 2. Clone each member beside its siblings and record it in the machine file's `[repos]` (name -> absolute path).
    Further checkouts go under `<repo>/.claude/worktrees/<name>` ([worktrees](worktrees.md)).
 3. Bootstrap each repo's venv through its install door (`uv sync --frozen`, or the product's bootstrap script).
+   A profile on a mounted disk (uv os error 1224) declares `[dev] uv_cache = "<absolute local path>"` in its host
+   file; every uv `dep` and `netverb` spawn then runs with `UV_CACHE_DIR` there (`dev_lab.dev.devdeclared.uv_env`).
 4. Give the box its forge credentials with the developer's OWN account: `python -m dev_lab.dev.forge auth login`
    per forge host, or move them from an old box with `forge auth export | ssh <box> "... auth login --from-file -"`;
    verify with `auth status` ([credentials](forge.md#credentials)).
