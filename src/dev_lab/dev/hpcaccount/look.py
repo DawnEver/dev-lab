@@ -201,6 +201,10 @@ def command_of(what: str, repo: str, root: str) -> str:
     }[what]
 
 
+def _lines(out: str) -> list[str]:
+    return out.rstrip().splitlines()
+
+
 def look(
     user: str,
     what: str,
@@ -227,7 +231,7 @@ def look(
         say(str(refused) if str(refused).startswith('look:') else f'look: {user}: refused -- {refused}{door}')
         return 2
     say(f'{user}@{target.host}: {what}{f" {repo}" if repo else ""}')
-    rows = {'inventory': inventory.rows, 'modules': module_rows}.get(what, lambda o: o.rstrip().splitlines())
+    rows: Callable[[str], list[str]] = {'inventory': inventory.rows, 'modules': module_rows}.get(what, _lines)
     for line in rows(out):
         say(line)
     if what == 'crontab' and (why := crontab_refusal(out)):
