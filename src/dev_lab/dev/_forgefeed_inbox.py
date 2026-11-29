@@ -1,6 +1,9 @@
 """THE HEARER'S MAILBOXES: each session's inbox and each task's queue, with the read cursors over them.
 
 :mod:`dev_lab.dev.forgefeed` writes them as it hears the forge; a session's hooks and ``task status`` read them.
+A cursor is per session and persisted under the machine home, so an event read once is never replayed after either
+side restarts (D319 #5); it counts COMPLETE lines only, so an event the hearer is still appending is read on the
+next take rather than counted and lost (:func:`_complete`).
 """
 
 from __future__ import annotations
@@ -32,6 +35,15 @@ def _cursor(session: str) -> Path:
     return _home.home() / sessionprs.SESSIONS / f'{session}.inbox.read'
 
 
+def _complete(path: Path) -> list[str]:
+    """*path*'s newline-terminated lines; a trailing half-written line is not one yet."""
+    try:
+        text = path.read_text(encoding='utf-8')
+    except OSError:
+        return []
+    return text.split('\n')[:-1]
+
+
 def deliver(session: str, line: str, *, at: float | None = None) -> None:
     """Append *line* to *session*'s inbox."""
     path = _inbox(session)
@@ -44,15 +56,12 @@ def take_unread(session: str) -> list[str]:
     """*session*'s inbox lines not yet read, oldest first; they are marked read."""
     if not native_session.valid(session):
         return []
-    try:
-        lines = _inbox(session).read_text(encoding='utf-8').splitlines()
-    except OSError:
-        return []
+    lines = _complete(_inbox(session))
     try:
         done = int(_cursor(session).read_text(encoding='utf-8').strip() or 0)
     except OSError, ValueError:
         done = 0
-    fresh = []
+    fresh: list[str] = []
     for raw in lines[done:]:
         with contextlib.suppress(ValueError, TypeError):
             fresh.append(str(json.loads(raw)['line']))
@@ -77,12 +86,8 @@ def queue(slug: str) -> Path:
 
 def task_pending(slug: str) -> list[str]:
     """Every event kept for task *slug*, oldest first; read, not consumed (``task status``)."""
-    try:
-        raws = queue(slug).read_text(encoding='utf-8').splitlines()
-    except OSError:
-        return []
-    found = []
-    for raw in raws:
+    found: list[str] = []
+    for raw in _complete(queue(slug)):
         with contextlib.suppress(ValueError, KeyError, TypeError):
             found.append(str(json.loads(raw)['line']))
     return found

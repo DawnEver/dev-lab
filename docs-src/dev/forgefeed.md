@@ -23,7 +23,10 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   the first prompt subscribes a session to the task its branch names. Every event lands in the session's inbox.
 - **Heard at the next prompt.** Each change lands in its task's queue (`python -m dev_lab.dev.forgefeed
   task-pending <slug>` lists it); every session whose checkout is on a head `pr/<slug>/<feature>` of the task reads
-  it once, through its own cursor. A PR a session pushed belongs to the task its branch names. A comment this
+  it once, through its own cursor. A cursor is per session and persisted under the machine home: an event
+  read once is never replayed after the hearer or the session restarts, and one still being appended is read on
+  the next take, never counted and lost (D319).
+  A PR a session pushed belongs to the task its branch names. A comment this
   machine posted is not news.
 
 - **One stable hearer, and a question that answers it.** `forgefeed start` and the session-start hook run the
