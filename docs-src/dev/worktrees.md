@@ -101,3 +101,6 @@ run outputs with it. With `--approved "<the user words>"` it discards the unland
 DETACHED tree, which has no branch for `branchset --discard`; dev-lab#1123); a process and an unheld commit still
 refuse. A live session is a HEAD moved within the hour, never an index a read refreshed (dev-lab#1125). A branch the tree held
 stays for `branchset --apply`. D31 retired the flag that saved a tree's work aside; it is refused by name.
+A submodule the tree never checked out (its directory absent or empty, its gitlink unchanged in HEAD and the
+index: `git status` shows ` D <path>`) holds nothing of the tree's own, so it never keeps a tree (D280 (6),
+`dev_lab.dev.checkout.never_checked_out`); a submodule checked out at ANOTHER commit still names its checkout door.

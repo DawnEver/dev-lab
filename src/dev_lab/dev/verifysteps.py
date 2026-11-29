@@ -35,9 +35,8 @@ from dev_lab.dev import durations
 from dev_lab.dev._logdistil import distil_log
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev._verify_coverage import cache_env, coverage_args, coverage_env, coverage_report, coverage_total
-from dev_lab.dev._verify_native import native_steps
+from dev_lab.dev._verify_native import native_selection, native_steps
 from dev_lab.dev.codeplace import scratch_placement
-from dev_lab.dev.commandtests import script_paths
 from dev_lab.dev.datedlog import output_dir
 from dev_lab.dev.envseat import EnvironmentSeat
 from dev_lab.dev.gitdirs import run_owner
@@ -370,11 +369,11 @@ def run_verify(
 
     """
     selection = pytest_args
-    pytest_args, scripts = script_paths(root, pytest_args)
+    pytest_args, scripts, crates = native_selection(root, pytest_args)
     # No pytest step for a script-only selection, nor in a repo declaring no Python test tree (`test_roots = []`):
     # there an empty collection is the declaration, not a shortfall. A repo WITH test roots collecting none stays
     # INCONCLUSIVE.
-    no_pytest = (bool(scripts) and not is_targeted(root, pytest_args)) or declares_no_test_roots(root)
+    no_pytest = (bool(scripts or crates) and not is_targeted(root, pytest_args)) or declares_no_test_roots(root)
     allowed = declared_skips(root)
     vanished = vanished_shortfall(stale_declarations(root, allowed))
     path = output_dir(root, LOG_KIND) / f'verify-{datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")}.log'
@@ -394,7 +393,7 @@ def run_verify(
                         name, _tee([sys.executable, '-m', *lint_arguments(root, arguments)], cwd=root, handle=handle)
                     )
                 )
-            reports.extend(native_steps(root, pytest_args, scripts, handle=handle, cargo=cargo, tee=_tee))
+            reports.extend(native_steps(root, pytest_args, scripts, crates, handle=handle, cargo=cargo, tee=_tee))
             if not no_pytest:
                 handle.write(_PYTEST_BANNER)
                 stamp = {
