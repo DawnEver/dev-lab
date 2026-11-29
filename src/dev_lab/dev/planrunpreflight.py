@@ -285,6 +285,17 @@ def _stands(refusal: str | None, plan: Plan, steps: Steps, index: int) -> Checke
     )
 
 
+def _rederived_by(plan: Plan, steps: Steps, index: int) -> int | None:
+    """The last earlier host step on step *index*'s host that changes what it derives (1-based), if any.
+
+    Both subject paths read it -- asked of a reached host and read through the issuer for an unreached one -- so a
+    subject that differs before such a step waits for it (``after step N``) on either path.
+    """
+    dest = steps.steps[index].dest
+    here = [i for i in range(index) if not steps.steps[i].local and steps.steps[i].dest == dest]
+    return next((i + 1 for i in reversed(here) if _rederives(plan.grants[i]['action'])), None)
+
+
 def _read_unreached(plan: Plan, steps: Steps, index: int, readers: Readers) -> Checked:
     """The verdict of a step on an unreached host whose subject only that host derives: read, no code."""
     grant, step = plan.grants[index], steps.steps[index]
@@ -295,6 +306,9 @@ def _read_unreached(plan: Plan, steps: Steps, index: int, readers: Readers) -> C
     except (ConsentRefused, OSError) as unread:
         return f"BLOCKED -- its host is unreachable and its subject is the host's to derive ({unread})", True, ''
     if derived != grant['subject']:
+        if after := _rederived_by(plan, steps, index):  # the host as it stands, before that step changes it
+            verdict = f'after step {after} (subject read as the host stands: {derived}; derived once it applied)'
+            return verdict, False, f'its subject, derived once step {after} applied'
         why = f'the host derives subject {derived}, the plan grants {grant["subject"]} (read)'
         return f'BLOCKED -- {why}', True, ''
     return _stands(refusal, plan, steps, index) or ('green (subject read from the host, no code)', False, '')
@@ -307,8 +321,7 @@ def _host_check(plan: Plan, steps: Steps, index: int, remote: Remote, readers: R
         return f'BLOCKED -- {missing}', True, ''
     placeholder = f'{REMOTE_DIR}/preflight.json'
     said, status = remote.run(ops_command(step, [*step.argv, '--credential', placeholder], sudo='sudo -n -l'))
-    here = [i for i in range(index) if not steps.steps[i].local and steps.steps[i].dest == step.dest]
-    after = next((i + 1 for i in reversed(here) if _rederives(plan.grants[i]['action'])), None)
+    after = _rederived_by(plan, steps, index)
     changed = plan.grants[after - 1]['action'] if after else ''
     if status:
         if after and _derivable(step):

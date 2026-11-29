@@ -22,7 +22,7 @@ from dev_lab.dev.forge import Forge, NoCredential
 from dev_lab.dev.forgecli import NOUNS
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import CI_LOGS_DOOR, status_show
-from dev_lab.dev.forgework import GITHUB, Client
+from dev_lab.dev.forgework import GITEA, GITHUB, Backend, Client
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 SHA = 'c' * 40
@@ -74,6 +74,9 @@ class _Forge:
         if path not in self.files:
             raise _refused(path, 404)
         return self.files[path]
+
+    def whoami(self) -> str:
+        return 'agent'
 
     def pr_view(self, number: int) -> SimpleNamespace:
         self.asked.append(f'pulls/{number}')
@@ -300,15 +303,43 @@ def test_no_credential_is_refused_naming_auth_login(
     assert '-m dev_lab.dev.forge auth login --host github.com' in err
 
 
-def test_a_refused_read_names_the_actions_permission_and_auth_login(
+def test_a_refused_credential_names_auth_login(
     checkout: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """Planted beside the grant case: GET /user refused the credential itself, so a new token is the door."""
     client = _forge()
-    monkeypatch.setattr(client, 'call', lambda _m, path: (_ for _ in ()).throw(_refused(path, 403)))
+    monkeypatch.setattr(client, 'call', lambda _m, path: (_ for _ in ()).throw(_refused(path, 401)))
     assert _main(client, monkeypatch, checkout, 'logs', SHA, '--failed') == 1
     _, err = _printed(capsys)
-    assert 'needs a token that may read Actions' in err
+    assert 'the forge refused the stored credential itself' in err
     assert 'auth login --host github.com' in err
+
+
+def _denied(path: str) -> ForgeCallFailed:
+    body = '{"message": "user should have specific read permission or be a repo admin or a site admin"}'
+    attempt = Attempt(1, 403, body, Diagnosis.PERMISSION_REFUSED)
+    return ForgeCallFailed(Report(('GET', path), (attempt,), 1))
+
+
+@pytest.mark.parametrize(
+    ('backend', 'door'),
+    [
+        (GITEA, "[ops.forge.accounts.agent] declaration (role, repos) in the forge host's config file"),
+        (GITHUB, "the account's Actions read on o/r"),
+    ],
+)
+def test_a_refused_grant_names_the_account_the_repo_and_the_declaration_never_auth_login(
+    checkout: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], backend: Backend, door: str
+) -> None:
+    """The wall met 2026-11-29: the credential authenticates, the ACCOUNT lacks Actions read on the repo."""
+    client = _forge()
+    client.backend = backend
+    monkeypatch.setattr(client, 'call', lambda _m, path: (_ for _ in ()).throw(_denied(path)))
+    assert _main(client, monkeypatch, checkout, 'logs', SHA, '--failed') == 1
+    _, err = _printed(capsys)
+    assert 'account agent lacks Actions read on o/r' in err
+    assert door in err
+    assert 'auth login' not in err
 
 
 def test_a_commit_with_no_run_is_refused_naming_the_serve_door(
