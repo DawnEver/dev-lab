@@ -101,8 +101,9 @@ advisory = true
 id = "forge-host"
 run = ["python", "-m", "dev_lab.dev.forgeorigin"]
 
-# ONE-BRANCH-ONE-OWNER's identity: the launcher's LAB_SESSION as a `Lab-Session:` trailer, replacing any the
-# agent wrote; a commit without it (agent or human) passes unstamped and is not judged (dev_lab.dev.labsession).
+# ONE-BRANCH-ONE-OWNER's identity: the native harness session as `Lab-Session: <agent>:<native id>` (the machine stays
+# in the hashed `Forge-Host:`, never a raw name), replacing any the agent wrote; a commit without one (a human's) passes unstamped and is not judged
+# (dev_lab.dev.labsession).
 [[commit-msg]]
 id = "lab-session"
 run = ["python", "-m", "dev_lab.dev.labsession"]
@@ -213,7 +214,7 @@ refs = '^refs/heads/pr/'
 advisory = true
 
 # FORGE NOTICES WHERE A SESSION ACTS ON ITS PR (user ruling 2026-10-21): a pr/* push prints that PR's open notices
-# for this LAB_SESSION (dev_lab.dev.branchnotices: one reader, cached 60 s, short deadline, read-only, silent when
+# for this session (dev_lab.dev.branchnotices: one reader, cached 60 s, short deadline, read-only, silent when
 # none, exit 0 always; `advisory`, so what it prints is shown). The PUSH is where a session acts on its PR -- a commit
 # is local, and the PR has not seen it -- and git's ref lines name exactly the pr/* heads it publishes.
 [[pre-push]]

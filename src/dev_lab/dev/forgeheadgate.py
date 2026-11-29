@@ -21,7 +21,7 @@ by :func:`dev_lab.dev.forgemerge.decide`); the hook stays as early feedback only
   cannot run is ``error`` with its diagnosis, never a pass.
 * :data:`HOOKS_WIRED_CONTEXT` -- HOOKS-ARE-WIRED's server-side backstop (v1 FAM-14): each commit the head adds over
   ``origin/<integration>`` carries the ``Forge-Host`` trailer the ``forge-host`` commit-msg stage stamps
-  (:data:`dev_lab.dev.forgeorigin.ORIGIN_HOST`), so one without it was made where no family stage ran -- an unwired
+  (:data:`dev_lab.dev.labsession.ORIGIN_HOST`), so one without it was made where no family stage ran -- an unwired
   checkout -- and is named by sha. An ALARM, never a gate: a commit made on the forge or cherry-picked from outside
   the family carries no stamp either. No pre-push stage can stamp the pushed commit, so the commit-msg stamp is
   the one admission mark a head carries.
@@ -55,8 +55,8 @@ from dev_lab.dev import prcurrent, sessionbranch
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgeorigin import ORIGIN_HOST
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, status_list, status_post
+from dev_lab.dev.labsession import ORIGIN_HOST
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.lockcheck import LOCK, NOT_RENDERED, RESOLVE_TIMEOUT_S, UNRESOLVED, unrendered
 from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours

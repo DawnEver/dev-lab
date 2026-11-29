@@ -640,7 +640,7 @@ def test_pr_create_prints_the_heads_open_notices_for_this_session(server, tmp_pa
     """FORGE NOTICES at ``pr create`` (branchnotices). PLANTED CONTROL: no notice, nothing printed; exit 0 both."""
     repo = _repo(tmp_path, 'https://f.example/o/r.git')
     argv = ['pr', 'create', '--title', 't', '--head', 'pr/b', '--base', 'integrate/main']
-    env = credential_env(tmp_path) | {'LAB_SESSION': 's1'}
+    env = credential_env(tmp_path) | {'CLAUDE_CODE_SESSION_ID': 's1'}
     asked: list[tuple[list[str], str]] = []
     monkeypatch.setattr(pradmit, 'create_advice', lambda *_a, **_k: ())
     monkeypatch.setattr(
@@ -648,7 +648,7 @@ def test_pr_create_prints_the_heads_open_notices_for_this_session(server, tmp_pa
     )
     _answer('POST', '/api/v1/repos/o/r/pulls', (201, _PR))
     assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0
-    assert asked == [(['pr/b'], 's1')]
+    assert asked == [(['pr/b'], 'claude:s1')]
     assert 'NOTICE-LINE' in capsys.readouterr().err
     monkeypatch.setattr(branchnotices, 'report', lambda *_a, **_k: '')
     assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0

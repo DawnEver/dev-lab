@@ -462,10 +462,10 @@ def test_a_relock_commit_is_the_forges_and_carries_no_session(monkeypatch, tmp_p
         seen.update(kwargs)
         return subprocess.CompletedProcess(argv, 0, '', '')
 
-    monkeypatch.setenv('LAB_SESSION', 'session-from-the-host-shell')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'session-from-the-host-shell')
     monkeypatch.setattr(relock._door, 'run', fake)
     relock._git(tmp_path, 'status')
-    assert 'LAB_SESSION' not in seen['env']
+    assert 'CLAUDE_CODE_SESSION_ID' not in seen['env']
     assert 'PATH' in {key.upper() for key in seen['env']}
 
 

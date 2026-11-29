@@ -65,8 +65,8 @@ from dev_lab.dev.forgealarm import PRUNED, STALE_BRANCH, Alarm
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
-from dev_lab.dev.labsession import ENV
 from dev_lab.dev.lanepolicy import Policy, load_policy
+from dev_lab.dev.native_session import current
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -362,7 +362,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     say: Callable[[str], None] = lines.append if args.verb == 'sweep' and args.log else emit
     try:
         client = client_for(root)
-        session = os.environ.get(ENV, '')
+        session = current()
         if args.verb in {'delete', 'discard'}:
             door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
             return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)

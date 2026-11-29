@@ -20,10 +20,11 @@ import pytest
 
 from dev_lab.dev import taskclaim, taskremind
 from dev_lab.dev._task_io import TaskRefused
-from dev_lab.dev.labsession import ENV, holder
+from dev_lab.dev.labsession import holder
 
 _GIT = shutil.which('git') or 'git'
 _BASE = 'integrate/main'
+_NATIVE = 'CODEX_THREAD_ID'  # the harness whose native id names the claiming session
 _WINDOWS = taskclaim.Windows(local=timedelta(hours=2), remote=timedelta(hours=4))
 
 
@@ -66,7 +67,7 @@ class _Opener:
 
 
 def _claim(root: Path, session: str, opener: _Opener | None = None) -> str:
-    return taskclaim.start(root, 'demo', 'feat', base=_BASE, opener=opener or _Opener(), env={ENV: session})
+    return taskclaim.start(root, 'demo', 'feat', base=_BASE, opener=opener or _Opener(), env={_NATIVE: session})
 
 
 def _tip_time(forge: Path) -> datetime:
@@ -82,7 +83,7 @@ def test_a_claim_pushes_a_new_ref_held_by_its_session_and_opens_a_draft(forge: P
     one = _clone(forge, tmp_path / 'one')
     opener = _Opener()
     said = _claim(one, 'session-one', opener)
-    assert holder(forge, 'refs/heads/pr/demo/feat') == 'session-one'
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
     assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
     place = one / '.claude' / 'worktrees' / 'demo-feat'
     assert _git(place, 'symbolic-ref', '--short', 'HEAD') == 'pr/demo/feat'
@@ -93,11 +94,11 @@ def test_a_second_claim_is_refused_naming_the_holder(forge: Path, tmp_path: Path
     _claim(_clone(forge, tmp_path / 'one'), 'session-one')
     two = _clone(forge, tmp_path / 'two')
     opener = _Opener()
-    with pytest.raises(TaskRefused, match=r'(?s)held by session-one since .*--take demo/feat') as refused:
+    with pytest.raises(TaskRefused, match=r'(?s)held by codex:session-one since .*--take demo/feat') as refused:
         _claim(two, 'session-two', opener)
     assert 'Door:' in str(refused.value)
     assert opener.opened == []  # CONTROL: the refused claim opened no PR and moved nothing
-    assert holder(forge, 'refs/heads/pr/demo/feat') == 'session-one'
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
 
 
 def test_a_race_lost_at_the_push_is_refused_by_the_forge(
@@ -107,9 +108,9 @@ def test_a_race_lost_at_the_push_is_refused_by_the_forge(
     two = _clone(forge, tmp_path / 'two')
     _claim(_clone(forge, tmp_path / 'one'), 'session-one')
     monkeypatch.setattr(taskclaim, '_exists', lambda *_: False)
-    with pytest.raises(TaskRefused, match='held by session-one'):
+    with pytest.raises(TaskRefused, match='held by codex:session-one'):
         _claim(two, 'session-two')
-    assert holder(forge, 'refs/heads/pr/demo/feat') == 'session-one'
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
 
 
 def test_a_remote_takeover_waits_the_remote_window(forge: Path, tmp_path: Path) -> None:
@@ -120,7 +121,7 @@ def test_a_remote_takeover_waits_the_remote_window(forge: Path, tmp_path: Path) 
         _take(two, tip + timedelta(hours=3))  # past the LOCAL window: still refused for a remote holder
     said = _take(two, tip + timedelta(hours=4, minutes=1))
     place = two / '.claude' / 'worktrees' / 'demo-feat'
-    assert 'from session-one' in said
+    assert 'from codex:session-one' in said
     assert _git(place, 'rev-parse', 'HEAD') == _git(forge, 'rev-parse', 'refs/heads/pr/demo/feat')
 
 

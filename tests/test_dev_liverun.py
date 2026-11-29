@@ -458,9 +458,9 @@ def test_a_live_run_probe_that_cannot_answer_refuses_and_names_the_target(tmp_pa
         'git -C {other} status && git -C {tree} merge origin/integrate/main',
         'cd {tree} && git merge origin/integrate/main && cd {other}',
         'git -C {other} log -1; cd {tree} && uv sync',
-        'python -m dev_lab.dev.dep --bootstrap {tree}',
+        'python -m dev_lab.dev.dep --lock-upgrade {tree}',
         # 2026-11-17: a wrapper hid the mutating command, and a `cd` inside `bash -c` was never followed.
-        'timeout 50m python -m dev_lab.dev.dep --bootstrap {tree}',
+        'timeout 50m python -m dev_lab.dev.dep --lock-upgrade {tree}',
         "timeout 50m bash -c 'cd {tree} && git merge origin/integrate/main'",
         'cd {other} && bash -c "git -C {other} status; cd {tree} && uv sync"',
     ],
@@ -636,7 +636,7 @@ def test_the_real_engine_judges_the_target_worktree_not_the_checkout_holding_it(
     'shape',
     [
         "timeout 50m bash -c 'cd {tree} && git merge origin/integrate/main'",
-        'timeout 50m python -m dev_lab.dev.dep --bootstrap {tree}',
+        'timeout 50m python -m dev_lab.dev.dep --lock-upgrade {tree}',
     ],
 )
 def test_the_real_engine_judges_the_tree_a_wrapped_command_acts_in_not_the_cwd(
@@ -644,7 +644,7 @@ def test_the_real_engine_judges_the_tree_a_wrapped_command_acts_in_not_the_cwd(
 ) -> None:
     """MEASURED 2026-11-17, twice: the call's cwd held a live run, the command acted in another tree, and was refused.
 
-    ``timeout 50m bash -c 'cd <B> && ...'`` and ``timeout 50m python -m dev_lab.dev.dep --bootstrap <C>`` -- the
+    ``timeout 50m bash -c 'cd <B> && ...'`` and ``timeout 50m python -m dev_lab.dev.dep --lock-upgrade <C>`` -- the
     bound BACKGROUND-SHELL-IS-BOUNDED requires -- were judged against the cwd: the wrapper hid the mutating
     command from the target resolver, and a ``cd`` inside a ``bash -c`` script was never followed. PLANTED
     CONTROL: the same shape aimed at the live tree from an idle cwd is refused and names the run.

@@ -384,15 +384,16 @@ with a comment saying why. Each child carries one PR at most.
 branch (`python -m dev_lab.dev.task start [--take] <slug>/<feature>`, `dev_lab.dev.taskclaim`). Its owner is the
 tip commit's `Lab-Session` trailer and its lease the tip's time, with no heartbeat; a takeover waits
 `[tasks] takeover_after` (default 2 h) for a branch held on this machine, in that machine's worktree, and
-`[tasks] remote_takeover_after` (default twice that) for one held elsewhere. A launcher (`ccc`, `ccds`, `codc`;
-cc-config `scripts/shared/machine.mjs`) issues one
-`LAB_SESSION` per session, inherited by every child. The `lab-session` commit-msg row writes it as a
-`Lab-Session:` trailer (`dev_lab.dev.labsession`). A commit without `LAB_SESSION` is never refused, agent or
-human (user ruling 2026-10-21): it carries no trailer and the rule does not judge it, so a path no launcher
-starts (the VS Code Claude extension, the codex desktop app, `codc` attached to a shared app-server) keeps
-committing. `Claude-Session:` is prose nothing reads. A session may hold several PRs, one per branch it
-claimed; at the end of a turn the Stop row reminds a task branch with uncommitted or unpushed work to push, so
-another session can take it over. A PR never blocks the flow (user ruling 2026-10-25).
+`[tasks] remote_takeover_after` (default twice that) for one held elsewhere. A session's identity is its native
+harness session with its agent, `<agent>:<native id>` (`dev_lab.dev.native_session`, declared once in
+`native_session.json`), inherited by every child. The `lab-session` commit-msg row writes it as a `Lab-Session:`
+trailer (the machine stays in the hashed `Forge-Host:`) (`dev_lab.dev.labsession`);
+`python -m dev_lab.dev.native_session whoami` prints it with its derived display name
+`<machine> · <agent> · <6-hex suffix>`. A commit without a native session is never refused (user ruling
+2026-10-21): a human's shell carries no trailer and the rule does not judge it; an ambiguous or invalid native
+identity is refused by name. `Claude-Session:` is prose nothing reads. A session may hold several PRs, one per
+branch it claimed; at the end of a turn the Stop row reminds a task branch with uncommitted or unpushed work to
+push, so another session can take it over. A PR never blocks the flow (user ruling 2026-10-25).
 
 `NO-STACKED-PRS`: `forge pr create` tells a head holding a commit of another open PR's head that integration does
 not hold (`trialmerge.shares_unmerged`) that it is stacked and lands only after that PR, and opens it anyway.
