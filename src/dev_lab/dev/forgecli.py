@@ -218,9 +218,7 @@ def _labels(args: argparse.Namespace) -> Sequence[str]:
     return args.label if args.verb in {'list', 'create'} else ()
 
 
-def _show(
-    args: argparse.Namespace, result: Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...], root: Path
-) -> None:
+def _show(args: argparse.Namespace, result: Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]) -> None:
     """Print *result* (JSON with ``--json``); an issue verb that subscribed a task nobody hears says so."""
     items = result if isinstance(result, tuple) else (result,)
     if args.json:
@@ -229,7 +227,7 @@ def _show(
     else:
         for item in items:
             emit(_render(item))
-    if args.noun == 'issue' and (said := unheard_notice(root, _labels(args))):
+    if args.noun == 'issue' and (said := unheard_notice(_labels(args))):
         emit(f'[forge] {said}', err=True)  # TASK-HEARS-ITS-FORGE-EVENTS: a subscription nobody hears is said
 
 
@@ -308,7 +306,7 @@ def issue_and_pr(
         return 1
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
-    _show(args, result, root)
+    _show(args, result)
     if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
         emit(forgedraft.opened_line(result))  # the exact next step for a draft, on stdout (D53)
     if (args.noun, args.verb) == ('pr', 'create') and (

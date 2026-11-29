@@ -25,8 +25,9 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   :func:`dev_lab.dev.branchpolicy.run_here` over its declared checkouts -- one fetch and one branch survey per repo
   per interval: close landed PRs, sweep, prune merged heads, observe the branch policy (D46).
 
-* ONE STABLE HEARER: ``start`` and the session-start hook run it from the MAIN checkout's current environment
-  (:func:`dev_lab.dev.forgefeedstatus.stable_python`), never a worktree's; ``status [<slug>]`` answers whether it
+* ONE STABLE HEARER: ``start`` and the session-start hook run it from the DECLARED dev-lab tool environment
+  (``[repos] dev-lab``, :func:`dev_lab.dev.forgefeedstatus.stable_python`) on every host layout -- never the caller's
+  tree, which may be an empty root or on any branch; ``status [<slug>]`` answers whether it
   runs and what the task is subscribed to (:mod:`dev_lab.dev.forgefeedstatus`).
 
 ``python -m dev_lab.dev.forgefeed`` + :data:`USAGE`; hooks always exit 0.
@@ -254,17 +255,17 @@ def run(
         return YIELDED
 
 
-def ensure(root: Path) -> bool:
-    """Detach a hearer unless one runs -- from *root*'s MAIN checkout and its stable interpreter; whether one started.
+def ensure() -> bool:
+    """Detach a hearer unless one runs -- from the declared dev-lab tool environment; whether one started.
 
     Raises:
-        NoStableInterpreter: the main checkout has no environment; never started from a worktree's instead.
+        NoStableInterpreter: no tool environment is declared or it is missing; never started from a session tree.
 
     """
     if running():
         return False
-    main, python = stable_python(root)
-    detach_argv(main, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)
+    tool, python = stable_python()
+    detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)
     return True
 
 
@@ -285,10 +286,10 @@ def _task_here(root: Path) -> str | None:
     return None
 
 
-def _session_start(stdin: TextIO) -> None:
+def _session_start() -> None:
     """The SessionStart hook: start the hearer unless one runs; a hearer it cannot start is said with the door."""
     try:
-        ensure(Path(_payload(stdin).get('cwd') or Path.cwd()))
+        ensure()
     except NoStableInterpreter as refused:
         emit(str(refused))
     except OSError as failed:
@@ -312,7 +313,7 @@ def _inbox_hook(stdin: TextIO) -> None:
 def _start() -> int:
     """``start``: the hearer from the stable interpreter, unless one runs; 1 when there is none to run it from."""
     try:
-        emit('forgefeed: started' if ensure(Path.cwd()) else 'forgefeed: already running')
+        emit('forgefeed: started' if ensure() else 'forgefeed: already running')
     except NoStableInterpreter as refused:
         emit(str(refused), err=True)
         return 1
@@ -332,13 +333,11 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             slug = args[1] if len(args) > 1 else _task_here(root)
             emit(
                 '\n'.join(
-                    status(
-                        root, slug, clients=clients_at(root), forges=_forges(), pending=_forgefeed_inbox.task_pending
-                    )
+                    status(slug, clients=clients_at(root), forges=_forges(), pending=_forgefeed_inbox.task_pending)
                 )
             )
         case ['session-start', *_]:
-            _session_start(stdin or sys.stdin)
+            _session_start()
         case ['inbox', *_]:
             _inbox_hook(stdin or sys.stdin)
         case ['task-pending', slug]:

@@ -84,12 +84,12 @@ def test_the_watcher_is_a_singleton_and_a_dead_holders_lock_is_taken_over(monkey
 
 def test_start_detaches_only_when_no_watcher_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: os.PathLike) -> None:
     started: list[list[str]] = []
-    monkeypatch.setattr(forgefeed, 'stable_python', lambda root: (Path(root), Path(root) / 'python'))
+    monkeypatch.setattr(forgefeed, 'stable_python', lambda: (Path(tmp_path), Path(tmp_path) / 'python'))
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda _root, args, **_k: started.append(args))
-    assert forgefeed.ensure(tmp_path)
+    assert forgefeed.ensure()
     assert started == [['-m', 'dev_lab.dev.forgefeed', 'run']]
     with forgefeed.held():
-        assert not forgefeed.ensure(tmp_path), 'PLANTED CONTROL: a running watcher is not started twice'
+        assert not forgefeed.ensure(), 'PLANTED CONTROL: a running watcher is not started twice'
     assert len(started) == 1
 
 

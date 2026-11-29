@@ -32,7 +32,19 @@ from dev_lab.dev.venvpath import VENV_LAYOUTS
 _INTERPRETER = VENV_LAYOUTS[os.name]
 
 
-def _main_with_worktree(tmp_path: Path, *, venv: bool) -> tuple[Path, Path]:
+def _tool_checkout(tmp_path: Path, *, venv: bool) -> Path:
+    """The dev-lab checkout the machine file declares under ``[repos]``: the hearer's tool environment."""
+    tool = tmp_path / 'dev-lab'
+    tool.mkdir()
+    if venv:
+        python = tool.joinpath(*_INTERPRETER)
+        python.parent.mkdir(parents=True)
+        python.write_text('', encoding='utf-8')
+    return tool
+
+
+def _empty_root_with_lane(tmp_path: Path) -> tuple[Path, Path]:
+    """A host layout whose main tree is an EMPTY root (no pyproject, no venv) and a lane worktree with its own venv."""
     main = tmp_path / 'main'
     main.mkdir()
     run_git(main, 'init', '-q', '-b', 'main')
@@ -42,46 +54,50 @@ def _main_with_worktree(tmp_path: Path, *, venv: bool) -> tuple[Path, Path]:
     lane_python = lane.joinpath(*_INTERPRETER)
     lane_python.parent.mkdir(parents=True)
     lane_python.write_text('', encoding='utf-8')
-    if venv:
-        python = main.joinpath(*_INTERPRETER)
-        python.parent.mkdir(parents=True)
-        python.write_text('', encoding='utf-8')
     return main, lane
 
 
-def test_the_hearer_runs_from_the_main_checkouts_interpreter_even_when_started_in_a_worktree(
+def test_an_empty_root_host_starts_the_hearer_from_the_declared_dev_lab_tool_env(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    main, lane = _main_with_worktree(tmp_path, venv=True)
-    found_main, python = stable_python(lane)
-    assert found_main.resolve() == main.resolve()
-    assert python.resolve() == main.joinpath(*_INTERPRETER).resolve()
-    assert lane.resolve() not in python.resolve().parents, 'PLANTED CONTROL: never the worktree venv beside it'
+    main, lane = _empty_root_with_lane(tmp_path)
+    tool = _tool_checkout(tmp_path, venv=True)
+    repos = {'dev-lab': str(tool), 'other': str(main)}
+    found, python = stable_python(repos)
+    assert found.resolve() == tool.resolve()
+    assert python.resolve() == tool.joinpath(*_INTERPRETER).resolve()
+    for tree in (main, lane):
+        assert tree.resolve() not in python.resolve().parents, 'PLANTED CONTROL: never the caller tree or its lane'
+    monkeypatch.setattr(forgefeedstatus, 'section', lambda name: repos if name == 'repos' else {})
     started: list[tuple[Path, list[str], Path]] = []
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda root, args, python: started.append((root, args, python)))
-    assert forgefeed.ensure(lane)
-    assert [(r.resolve(), p.resolve()) for r, _a, p in started] == [(main.resolve(), python.resolve())]
+    assert forgefeed.ensure()
+    assert [(r.resolve(), p.resolve()) for r, _a, p in started] == [(tool.resolve(), python.resolve())]
 
 
-def test_no_main_environment_refuses_naming_the_start_door_and_starts_nothing(
+def test_no_declared_tool_env_refuses_naming_the_door_and_starts_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _main, lane = _main_with_worktree(tmp_path, venv=False)
+    _main, lane = _empty_root_with_lane(tmp_path)
+    with pytest.raises(NoStableInterpreter, match=r'\[repos\] dev-lab'):
+        stable_python({})  # PLANTED CONTROL: nothing declared
+    tool = _tool_checkout(tmp_path, venv=False)
     started: list[object] = []
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda *a, **_k: started.append(a))
+    monkeypatch.setattr(forgefeedstatus, 'section', lambda name: {'dev-lab': str(tool)} if name == 'repos' else {})
     with pytest.raises(NoStableInterpreter, match='forgefeed start'):
-        forgefeed.ensure(lane)
+        forgefeed.ensure()
     payload = json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(lane)})
     assert forgefeed.main(['session-start'], stdin=io.StringIO(payload)) == 0
     said = capsys.readouterr().out
     assert 'forgefeed start' in said, 'the hook says what to do'
     assert 'dep --bootstrap' in said
-    assert started == [], 'never fell back to the worktree venv'
+    assert started == [], 'never fell back to the lane venv'
 
 
-def test_status_says_whether_the_hearer_runs_and_how_to_start_it(tmp_path: Path) -> None:
+def test_status_says_whether_the_hearer_runs_and_how_to_start_it() -> None:
     def ask() -> str:
-        return '\n'.join(status(tmp_path, None, clients=lambda _f: StateForge(), forges=[], pending=lambda _s: []))
+        return '\n'.join(status(None, clients=lambda _f: StateForge(), forges=[], pending=lambda _s: []))
 
     assert 'NOT running' in ask()
     assert 'forgefeed start' in ask()
@@ -93,18 +109,18 @@ def test_status_says_whether_the_hearer_runs_and_how_to_start_it(tmp_path: Path)
     assert 'forgefeed status <slug>' in said, 'no task named: says how to name one'
 
 
-def test_status_lists_a_tasks_subscribed_issues_and_its_queue(tmp_path: Path) -> None:
+def test_status_lists_a_tasks_subscribed_issues_and_its_queue() -> None:
     forge = StateForge()
     forge.add_issue('plain')
     tagged = create(forge, 'mine', '', 'need', ['task:v1'])
     create(forge, 'theirs', '', 'need', ['task:other'])
-    lines = status(tmp_path, 'v1', clients=lambda _f: forge, forges=[FORGE], pending=lambda _s: ['e1', 'e2'])
+    lines = status('v1', clients=lambda _f: forge, forges=[FORGE], pending=lambda _s: ['e1', 'e2'])
     said = '\n'.join(lines)
     assert f'{FORGE.identity}#{tagged.number} mine' in said
     assert 'theirs' not in said, 'PLANTED CONTROL: the issue of another task'
     assert 'plain' not in said, 'PLANTED CONTROL: an unlabeled issue'
     assert '2 event(s) kept' in said
-    none = '\n'.join(status(tmp_path, 'nobody', clients=lambda _f: forge, forges=[FORGE], pending=lambda _s: []))
+    none = '\n'.join(status('nobody', clients=lambda _f: forge, forges=[FORGE], pending=lambda _s: []))
     assert '0 open thread(s)' in none
     assert 'forge issue label <N> --add task:nobody' in none, 'an unsubscribed task is told how to subscribe'
 
@@ -112,10 +128,10 @@ def test_status_lists_a_tasks_subscribed_issues_and_its_queue(tmp_path: Path) ->
 def test_a_task_label_written_while_no_hearer_runs_names_the_start_door(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert 'forgefeed start' in (unheard_notice(tmp_path, ['kind:need', 'task:v1']) or '')
-    assert unheard_notice(tmp_path, ['kind:need']) is None, 'PLANTED CONTROL: no task label, nothing to hear'
+    assert 'forgefeed start' in (unheard_notice(['kind:need', 'task:v1']) or '')
+    assert unheard_notice(['kind:need']) is None, 'PLANTED CONTROL: no task label, nothing to hear'
     with forgefeed.held():
-        assert unheard_notice(tmp_path, ['task:v1']) is None, 'PLANTED CONTROL: a running hearer hears it'
+        assert unheard_notice(['task:v1']) is None, 'PLANTED CONTROL: a running hearer hears it'
     forge = StateForge()
     number = forge.add_issue('x')
     monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
