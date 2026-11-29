@@ -61,6 +61,7 @@ __all__ = [
     'public_line',
     'sign_certificate',
     'steps',
+    'trusted',
 ]
 
 #: How far behind a host's clock may be and still admit a fresh certificate: ``valid_after`` is backdated by it.
@@ -175,6 +176,18 @@ def _checked(role: SshCa) -> None:
     if bad := [ident for ident in role.revoked if not ident or set(ident) & set('\n\r')]:
         msg = f'[ops.ssh_ca] revoked holds certificate key ids, one line each; refused {bad}'
         raise ValueError(msg)
+
+
+def trusted(role: SshCa | None) -> SshCa | None:
+    """The row hosts render, or ``None`` while the issuer has not made its CA key (rollout step 1).
+
+    A row declaring ``key`` with an empty ``public_key`` is the issuer before ``consent ca-keygen``: the install runs
+    the keygen, and no host trusts a CA that does not exist yet. Without ``key`` an empty line is refused by
+    :func:`files` -- nothing would ever print it.
+    """
+    if role is None or (not role.public_key and role.key):
+        return None
+    return role
 
 
 def files(role: SshCa) -> dict[str, str]:

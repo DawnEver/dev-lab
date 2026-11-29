@@ -170,7 +170,9 @@ def _consent(config: OpsConfig) -> dict[str, str]:
     role = config.consent
     if role is None:
         return {}
-    forced = forcecommand.files(_UNIT, role.account, role.keys, door(config, 'consent', 'serve'), config.ssh_ca)
+    forced = forcecommand.files(
+        _UNIT, role.account, role.keys, door(config, 'consent', 'serve'), sshca.trusted(config.ssh_ca)
+    )
     return {**forced, **_https_door(config, 'consent', role, role.account)}
 
 
@@ -190,7 +192,9 @@ def _breakglass(config: OpsConfig) -> dict[str, str]:
     return {
         f'etc/systemd/system/{_UNIT}-breakglass-tick.service': tick_service,
         f'etc/systemd/system/{_UNIT}-breakglass-tick.timer': tick_timer,
-        **forcecommand.files(_UNIT, role.account, role.keys, door(config, 'breakglass', 'serve'), config.ssh_ca),
+        **forcecommand.files(
+            _UNIT, role.account, role.keys, door(config, 'breakglass', 'serve'), sshca.trusted(config.ssh_ca)
+        ),
         **_https_door(config, 'breakglass', role, role.account),
         **machine,
     }
@@ -200,9 +204,9 @@ def files(config: OpsConfig) -> dict[str, str]:
     """Every file the configuration renders, by path relative to the root."""
     if config.access is not None:
         secret_file(config)  # refuse two TOTP secrets on one host before anything renders
-    access = access_files(config.access, config.ssh_ca) if config.access is not None else {}
+    access = access_files(config.access, sshca.trusted(config.ssh_ca)) if config.access is not None else {}
     return {
-        **(sshca.files(config.ssh_ca) if config.ssh_ca is not None else {}),
+        **(sshca.files(ca) if (ca := sshca.trusted(config.ssh_ca)) is not None else {}),
         **_promote(config),
         **_judge(config),
         **_breakglass(config),
@@ -228,7 +232,7 @@ def _consent_steps(config: OpsConfig, root: Path) -> list[str]:
 
 
 def _steps(config: OpsConfig, root: Path, prepared: list[str], access: Prepared | None) -> tuple[str, ...]:
-    steps = sshca.steps() if config.ssh_ca is not None else []  # the KRL exists before any sshd reload
+    steps = sshca.steps() if sshca.trusted(config.ssh_ca) is not None else []  # the KRL exists before any sshd reload
     if config.promote is not None:
         steps += [f'id {config.promote.user} || useradd --system --home-dir {config.home} {config.promote.user}',
                   *prepared, 'systemctl daemon-reload', f'systemctl enable --now {_UNIT}-promote.timer']  # fmt: skip
