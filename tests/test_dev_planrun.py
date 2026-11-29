@@ -64,6 +64,10 @@ class FakeHost:
         self.carried: list[str] = []
         self.stdins: list[tuple[str, bytes | None]] = []
         self.down = ''  # a host whose session dropped: every command raises with this reason
+        self.upgrade_probe: tuple[str, int] = (
+            '3.14.0\nrebuilds\n',
+            0,
+        )  # planrunupgrade.PROBE: an installed upgrade that rebuilds
 
     def run(self, command: str, stdin: bytes | None = None) -> tuple[str, int]:
         if self.down:
@@ -89,7 +93,7 @@ class FakeHost:
             if registers:
                 self.ledger.add(json.loads(carried)['id'])
             return output, status
-        return '', 0
+        return self.upgrade_probe if words[1:2] == ['-c'] else ('', 0)
 
     def put(self, path: str, text: str) -> None:
         self.files[path] = text
