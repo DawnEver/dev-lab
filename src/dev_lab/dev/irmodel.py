@@ -43,6 +43,7 @@ __all__ = [
     'TypeRef',
     'load_module',
     'parse',
+    'schema_paths',
 ]
 
 #: Reads one repo-relative path to its text.
@@ -376,6 +377,14 @@ def _record(module: str, name: str, row: dict[str, Any]) -> Record:
 def _external(alias: str, module_name: str) -> Module:
     generated = importlib.import_module(module_name)
     return load_module(alias, generated.SCHEMA_TOML, module_name, resolved=generated.ENUM_VALUES)
+
+
+def schema_paths(root: Path) -> frozenset[str]:
+    """The repo-relative schema files *root* declares (its modules and its quantities catalogue); none undeclared."""
+    if not (root / 'pyproject.toml').is_file():
+        return frozenset()
+    declaration = _declaration(root, lambda relative: (root / relative).read_text(encoding='utf-8'))
+    return frozenset() if declaration is None else frozenset({*declaration.modules.values(), declaration.quantities})
 
 
 def parse(root: Path, read: Reader | None = None) -> IR | None:
