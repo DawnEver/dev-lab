@@ -16,6 +16,11 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **A break-glass wave awaiting review is news, never an issue.** Where the machine file declares a `[breakglass]`
   endpoint, the hearer asks its status at most every 30 minutes and each session is told each wave in `audit`
   once, with its door (`forge breakglass status`, then `forge breakglass ack <wave>`): `dev_lab.dev.forgewaves`.
+- **Delivered per session, on any branch (D319).** Each session hears its own subscription
+  (`<home>/sessions/<session>.subs`): `python -m dev_lab.dev.forgefeed subscribe task:<slug> <forge>/<o>/<r>#<n>`
+  names tasks and threads (e.g. a coordination issue addressed to its role); a PR it authored is heard without
+  subscribing. A session on `main`, `integrate/main` or a review worktree hears as well as one on `pr/<slug>/<x>`;
+  the first prompt subscribes a session to the task its branch names. Every event lands in the session's inbox.
 - **Heard at the next prompt.** Each change lands in its task's queue (`python -m dev_lab.dev.forgefeed
   task-pending <slug>` lists it); every session whose checkout is on a head `pr/<slug>/<feature>` of the task reads
   it once, through its own cursor. A PR a session pushed belongs to the task its branch names. A comment this

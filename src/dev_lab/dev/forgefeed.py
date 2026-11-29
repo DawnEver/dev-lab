@@ -14,6 +14,8 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   task its branch ``pr/<slug>/<feature>`` names (:func:`dev_lab.dev.taskledger.slug_on`) -- into that task's queue
   (:func:`dev_lab.dev._forgefeed_inbox.task_pending`). Every session whose checkout works on the task (its branch,
   :func:`dev_lab.dev.taskledger.task_of`) reads the queue through its own cursor, so each hears every event once.
+  The same event lands in the inbox of every SESSION that listens to it (:func:`dev_lab.dev.sessionfeed.listeners`:
+  its subscribed tasks and threads, its own PRs) whatever branch its checkout is on (D319); ``subscribe`` names them.
   A thread whose newest change is this machine's own comment (:func:`record_own`, called by the one comment door,
   within :data:`OWN_WINDOW_S`) is not news.
 * COMMIT STATUSES ARE NOT IN ANY FEED: neither forge notifies a status change, so a session's OPEN PRs keep their
@@ -48,7 +50,15 @@ from lab_commons.config import section
 from lab_commons.liveness import creation_stamp
 from lab_commons.log import emit
 
-from dev_lab.dev import _forgefeed_inbox, branchpolicy, forgewaves, native_session, sessionprs, taskledger
+from dev_lab.dev import (
+    _forgefeed_inbox,
+    branchpolicy,
+    forgewaves,
+    native_session,
+    sessionfeed,
+    sessionprs,
+    taskledger,
+)
 from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.forge import Forge, forge_from_remote
 from dev_lab.dev.forgefeedstatus import (
@@ -108,6 +118,7 @@ WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
+    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ...'
 )
 
 
@@ -156,22 +167,25 @@ def _say(thread: Thread) -> str:
 
 
 def hear_feed(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> tuple[str, ...]:
-    """One read per declared repository; each changed thread to its tasks' queues; the repositories heard."""
-    pr_tasks, mine, heard_repos = _forgefeed_inbox.pr_tasks(), own(), []
+    """One read per declared repository; each changed thread to its tasks' queues and its sessions' inboxes."""
+    pr_tasks, mine, subs = _forgefeed_inbox.pr_tasks(), own(), sessionfeed.subscribers()
+    heard_repos: list[str] = []
     for forge in sorted(set(forges), key=lambda f: f.identity):
         threads = read_feed(clients(forge))
         heard_repos.append(forge.identity)
         for thread in threads:
             if not is_own(thread, mine):
-                _deliver_thread(thread, route(thread, thread.labels, pr_tasks))
+                _deliver_thread(thread, route(thread, thread.labels, pr_tasks), subs)
     return tuple(heard_repos)
 
 
-def _deliver_thread(thread: Thread, tasks: set[str]) -> None:
-    """*thread* into the queue of each of *tasks*."""
+def _deliver_thread(thread: Thread, tasks: set[str], subs: dict[str, sessionfeed.Subs]) -> None:
+    """*thread* into the queue of each of *tasks* and the inbox of each session that listens to it (D319)."""
     line = _say(thread)
     for slug in sorted(tasks):
         _forgefeed_inbox.keep(slug, line)
+    for session in sorted(sessionfeed.listeners(thread.key, tasks, subs)):
+        _forgefeed_inbox.deliver(session, line)
 
 
 def _checkouts() -> list[Path]:
@@ -297,17 +311,45 @@ def _session_start() -> None:
 
 
 def _inbox_hook(stdin: TextIO) -> None:
-    """The UserPromptSubmit hook: this session's unread events and its task's, once."""
+    """The UserPromptSubmit hook: this session's unread events, once; its branch's task is subscribed on the way."""
     payload = _payload(stdin)
     session = str(payload.get('session_id') or '')
-    lines = _forgefeed_inbox.take_unread(session)
+    lines: list[str] = []
+    slug = _task_here(Path(payload.get('cwd') or Path.cwd())) if native_session.valid(session) else None
+    if slug is not None and slug not in sessionfeed.subscriptions(session).tasks:
+        lines += _forgefeed_inbox.take_task_unread(session, slug)  # heard before it subscribed
+        sessionfeed.subscribe(session, tasks=(slug,))
+    lines += _forgefeed_inbox.take_unread(session)
     if native_session.valid(session):
         lines += forgewaves.news(session)
-    if (slug := _task_here(Path(payload.get('cwd') or Path.cwd()))) is not None:
-        lines += _forgefeed_inbox.take_task_unread(session, slug)
-    if lines:
+    if lines := list(dict.fromkeys(lines)):
         said = f"{RULE}: news on this session's task:\n" + '\n'.join(lines)
         emit(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': said}}))
+
+
+def _running_session() -> str:
+    """The native id of the harness session this process runs in; ``''`` outside one or when ambiguous."""
+    try:
+        return native_session.session_of()
+    except ValueError:
+        return ''
+
+
+def _subscribe(args: list[str]) -> int:
+    """``subscribe [--session <id>] task:<slug>|<forge>#<n> ...``: what this session hears, by name."""
+    named = args[:1] == ['--session'] and len(args) > 1
+    session, words = (args[1], args[2:]) if named else (_running_session(), args)
+    try:
+        tasks, threads = sessionfeed.parse(words)
+    except ValueError as refused:
+        emit(f'{RULE}: {refused}', err=True)
+        return 2
+    if not session or not words:
+        emit(f'{RULE}: no session to subscribe; run inside a harness or pass --session <native id>', err=True)
+        return 1
+    held = sessionfeed.subscribe(session, tasks=tasks, threads=threads)
+    emit(f'{session} hears tasks {sorted(held.tasks)} and threads {sorted(held.threads)}')
+    return 0
 
 
 def _start() -> int:
@@ -340,6 +382,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             _session_start()
         case ['inbox', *_]:
             _inbox_hook(stdin or sys.stdin)
+        case ['subscribe', *words]:
+            return _subscribe(words)
         case ['task-pending', slug]:
             kept = _forgefeed_inbox.task_pending(slug)
             emit('\n'.join(kept) if kept else f'task {slug}: no events kept ({_forgefeed_inbox.queue(slug)})')
