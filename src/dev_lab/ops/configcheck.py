@@ -1,6 +1,6 @@
 """Check a config-source repository OFF its hosts: the CI of the repository ``[ops.config] source`` names.
 
-Six checks, each generic (the repository's own facts arrive as the files it holds):
+Seven checks, each generic (the repository's own facts arrive as the files it holds):
 
 - a HOST file is a server's (``[ops]``), a development machine's (``[dev]``, :mod:`dev_lab.dev.devhost`,
   checked with the family file: a restated family key is refused; the machine tables it renders are open, but
@@ -21,6 +21,9 @@ Six checks, each generic (the repository's own facts arrive as the files it hold
   and the binding are one fact, the binding its source;
 - no development machine's host file declares a route (ssh jump, host key, endpoint) to another one
   (:func:`check_routes`, MACHINES-MEET-ONLY-THROUGH-THE-FORGE): they meet only through the forge;
+- a forge's ``write`` account covers every ``[ops.forge] repos`` entry or withholds it BY NAME (:func:`write_gaps`):
+  agents push, open PRs and read the CI that gates them through it, and a repo it does not hold may refuse it
+  that CI's logs;
 - a GitHub repo is tested by GitHub Actions alone (:mod:`dev_lab.dev.githubtests`, GITHUB-TESTS-ON-ACTIONS): a
   ``tests`` binding off ``"ci"`` for one, or an account's ``[deploy] repos`` row that would serve one, is refused;
 - a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configdoor.boundary`): merging it
@@ -36,7 +39,7 @@ import re
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 from urllib.parse import urlsplit
 
 from lab_commons.log import emit
@@ -68,6 +71,7 @@ __all__ = [
     'check_routes',
     'main',
     'needs_consent',
+    'write_gaps',
 ]
 
 #: Tables a machine holds for itself; the family layer never carries them.
@@ -128,6 +132,7 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
         except (ValueError, TypeError, KeyError) as bad:
             return [*found, f'{path.name}: {bad}']
         found += [f'{path.name}: {line}' for line in _forge_repos(parsed.get('ops', {}), shared)]
+        found += [f'{path.name}: {line}' for line in write_gaps(parsed.get('ops', {}).get('forge', {}))]
     schema = {
         **DEFAULTS,
         'ops': {},
@@ -182,6 +187,41 @@ def _forge_repos(ops: Mapping[str, Any], family: Mapping[str, Any]) -> list[str]
     if extra:
         found.append(f'[ops.forge] repos has extra {extra}: no [family_repos] row on {sorted(sites)}')
     return found
+
+
+def write_gaps(forge: Mapping[str, Any]) -> list[str]:
+    """Each ``write`` account of ``[ops.forge]`` that omits a forge repo without withholding it by name.
+
+    A write account is one agents work through: it pushes, opens PRs and reads the CI that gates them on every
+    forge repo, and only a repo it holds as a collaborator gives it the Actions unit (a team-only reach may not).
+    So its ``repos`` (absent: the forge's set) must cover ``[ops.forge] repos``, except the repos its ``withheld``
+    names -- the explicit exclusion. A withheld repo the account holds, or one the forge lacks, is refused too.
+    """
+    shared, found = _names(forge.get('repos')), list[str]()
+    accounts: Mapping[str, Any] = forge.get('accounts') or {}
+    for login, row in accounts.items():
+        if not isinstance(row, Mapping) or cast('Mapping[str, Any]', row).get('role') != 'write':
+            continue
+        declared = cast('Mapping[str, Any]', row)
+        withheld = _names(declared.get('withheld'))
+        held = set(_names(declared['repos'])) if 'repos' in declared else set(shared) - set(withheld)
+        where = f'[ops.forge.accounts.{login}]'
+        if stray := sorted(set(withheld) - set(shared)):
+            found.append(f'{where} withheld names {stray}, no [ops.forge] repos entry')
+        if granted := sorted(set(withheld) & held):
+            found.append(f'{where} withheld names {granted}, which its repos grant: drop one')
+        if missing := [repo for repo in shared if repo not in held and repo not in withheld]:
+            whole = held | set(missing) == set(shared)
+            add = 'drop its repos line (it then holds the whole set)' if whole else f'add {missing} to its repos'
+            named = ', '.join(f'"{repo}"' for repo in missing)
+            found.append(f'{where} repos omits {missing}: a write account works on, and reads the CI of, every '
+                         f'[ops.forge] repo -- {add}, or exclude by name: withheld = [{named}]')  # fmt: skip
+    return found
+
+
+def _names(value: object) -> list[str]:
+    """A TOML list of repo names as strings; anything else holds none."""
+    return [str(item) for item in cast('list[object]', value)] if isinstance(value, list) else []
 
 
 def _leaves(table: Mapping[str, Any], prefix: str = '') -> Iterator[tuple[str, Any]]:

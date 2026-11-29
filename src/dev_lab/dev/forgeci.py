@@ -19,7 +19,10 @@ token out of git's store by hand. No verb here re-runs, cancels or writes anythi
   verify log (``verify-log-<part>-<attempt>``), where the real test failure is.
 
 Both forges answer the same Actions paths under their API root (GitHub; Gitea with its Actions run API); a forge
-answering 404 there has no Actions runs to read, and the refusal says so.
+answering 404 there has no Actions runs to read, and the refusal says so. A 403 whose credential ``GET /user``
+authenticated is the ACCOUNT lacking Actions read on the repo: the refusal names the account, the repo and its grant's
+declaration (:data:`ACCOUNT_DOOR` on Gitea), never ``auth login``, which only a refused credential names. No other
+read reaches the log: a commit status's ``target_url`` is the run's HTML page, behind the same Actions unit.
 """
 
 from __future__ import annotations
@@ -44,9 +47,10 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecredential import LOGIN_DOOR
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import resolve_commit
-from dev_lab.dev.forgework import Client
+from dev_lab.dev.forgework import GITEA, Client
 
 __all__ = [
+    'ACCOUNT_DOOR',
     'DEFAULT_TAIL',
     'ERROR_MARK',
     'FAILED_JOB',
@@ -369,15 +373,43 @@ def _status(failed: ForgeCallFailed) -> int:
     return failed.report.attempts[-1].returncode if failed.report.attempts else 0
 
 
-def _refusal(failed: ForgeCallFailed, host: str) -> str:
-    """What a failed API read says, with the door its status names: a credential's scope, or no Actions API."""
+#: The door of an ACCOUNT refused Actions read on a Gitea forge: its grant is declared, then applied under consent.
+ACCOUNT_DOOR: Final = (
+    "the [ops.forge.accounts.{login}] declaration (role, repos) in the forge host's config file -- a write role "
+    'grants every repo unit, Actions included, on each repo it holds; the user applies it (config apply, then '
+    'forge account ensure --login {login}) under consent'
+)
+
+
+def _refusal(failed: ForgeCallFailed, host: str, client: Client) -> str:
+    """What a failed API read says, with the door its cause names: the ACCOUNT's grant, the credential, no API.
+
+    A permission refusal (the credential authenticated, the account lacks the right) never names ``auth login``:
+    a new token of the same account is refused the same. Only a refused CREDENTIAL names it.
+    """
     status = _status(failed)
+    if failed.permission:
+        login, repo = _login(client), f'{client.forge.owner}/{client.forge.repo}'
+        door = (
+            ACCOUNT_DOOR.format(login=login)
+            if client.backend is GITEA
+            else f"the account's Actions read on {repo} (a collaborator grant, or a fine-grained token's Actions read)"
+        )
+        return f'{failed} -- account {login} lacks Actions read on {repo}; the door is {door}'  # fmt: skip
     if status in {HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}:
-        return (f'{failed} -- reading CI logs needs a token that may read Actions (GitHub: the Actions read '
-                f'permission, or classic repo scope); store one: {LOGIN_DOOR.format(host=host)}')  # fmt: skip
+        return (f'{failed} -- the forge refused the stored credential itself; store a working token: '
+                f'{LOGIN_DOOR.format(host=host)}')  # fmt: skip
     if status == HTTPStatus.NOT_FOUND:
         return f'{failed} -- {host} answered 404: no such run, pull request or job, or this forge has no Actions API'
     return str(failed)
+
+
+def _login(client: Client) -> str:
+    """The login the credential authenticates as; ``<this account>`` when even that read fails."""
+    try:
+        return client.whoami()
+    except ForgeCallFailed:
+        return '<this account>'
 
 
 def main(
@@ -422,5 +454,5 @@ def _read(args: argparse.Namespace, root: Path, env: Mapping[str, str] | None, t
             raise ValueError(msg)
         return verb(client, root, args.ref, runs, args)
     except ForgeCallFailed as failed:
-        emit(f'[forge] ci: {_refusal(failed, host)}', err=True)
+        emit(f'[forge] ci: {_refusal(failed, host, client)}', err=True)
         return 1
