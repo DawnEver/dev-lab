@@ -81,8 +81,10 @@ with importing(entry=__name__ == '__main__'):
         _dep_cli,
         _dep_local,
         _dep_project,
+        cargostep,
         depneeds,
         devdeclared,
+        heavybox,
         toolchain,
         venvcurrent,
         worktreeseeds,
@@ -291,12 +293,14 @@ def _change(
     With *base* the change builds a NEW environment beside the live one whose interpreter *base* is (dev-lab #632):
     the key before is the live one's, and a build that failed is never published, so the key did not move.
     """
-    gaps = []
+    gaps: list[str] = []
     declared = port.anchors()
     if declared is None:
         gaps.append(NO_ANCHORS_DECLARED)
     try:
-        with EnvironmentSeat(prefix, f'dep:{port.name}').held():
+        cost = heavybox.build_cost(native=cwd is not None and bool(cargostep.tracked_workspaces(cwd)))
+        wait_s = heavybox.MEASURE_WAIT_S if cost else 0.0  # a native build queues behind heavy work; a seat never
+        with EnvironmentSeat(prefix, f'dep:{port.name}', wait_s=wait_s, cost=cost).held():
 
             def key(target: str | None = python) -> str:
                 if target is not None and not Path(target).is_file():
