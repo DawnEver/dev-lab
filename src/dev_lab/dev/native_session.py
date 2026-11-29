@@ -15,7 +15,7 @@ import os
 import socket
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons import config as machineconfig
 from lab_commons.log import emit
@@ -71,6 +71,10 @@ def _catalog() -> dict[str, Any]:
         msg = 'native session catalog is invalid.\nDoor: restore the declared dev-lab installation.'
         raise ValueError(msg)
     return catalog
+
+
+#: The directory, under the machine home, holding each session's records (PRs, inbox, feed, cursors).
+SESSIONS: Final = 'sessions'
 
 
 def valid(session: object) -> bool:

@@ -119,7 +119,7 @@ WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
-    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>] | stop'
+    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>]'
 )
 
 
@@ -163,9 +163,19 @@ def _say(thread: Thread) -> str:
     return f'{thread.key} ({thread.kind or "thread"}) changed at {thread.updated}: {thread.title}'
 
 
+def _pr_tasks() -> dict[str, set[str]]:
+    """PR key -> the task its branch ``pr/<slug>/<feature>`` names, for every open PR a session here pushed."""
+    tasks: dict[str, set[str]] = {}
+    for session in _forgefeed_inbox.sessions():
+        for row in sessionprs.open_rows(session):
+            if slug := taskledger.slug_on(row.branch):
+                tasks.setdefault(row.key, set()).add(slug)
+    return tasks
+
+
 def hear_feed(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> tuple[str, ...]:
     """One read per declared repository; each changed thread to its tasks' queues and its sessions' inboxes."""
-    pr_tasks, mine, subs = _forgefeed_inbox.pr_tasks(), own(), sessionfeed.subscribers()
+    pr_tasks, mine, subs = _pr_tasks(), own(), sessionfeed.subscribers()
     heard_repos: list[str] = []
     for forge in sorted(set(forges), key=lambda f: f.identity):
         threads = read_feed(clients(forge))
@@ -339,12 +349,6 @@ def _inbox_hook(stdin: TextIO) -> None:
         emit(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': said}}))
 
 
-def _stop_hook(stdin: TextIO) -> None:
-    """The Stop hook: hold a session with an active goal and no live await once, naming its arm line."""
-    if reason := sessionwake.stop_check(_payload(stdin)):
-        emit(json.dumps({'decision': 'block', 'reason': reason}))
-
-
 def _running_session() -> str:
     """The native id of the harness session this process runs in; ``''`` outside one or when ambiguous."""
     try:
@@ -400,8 +404,6 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             _session_start(stdin or sys.stdin)
         case ['inbox', *_]:
             _inbox_hook(stdin or sys.stdin)
-        case ['stop', *_]:
-            _stop_hook(stdin or sys.stdin)
         case ['await', *words]:
             return sessionwake.cli(words)
         case ['subscribe', *words]:

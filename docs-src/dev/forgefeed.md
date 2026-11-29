@@ -33,7 +33,7 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   dev_lab.dev.forgefeed await --session <id> [--timeout <duration>]` blocks until it holds an event, prints it as a
   prompt and exits (else names its re-arm line at the bound); run in the background, its exit re-enters the idle
   session. The session-start hook names the running harness's adapter and its arm line (`dev_lab.dev.sessionwake`).
-  Claude Code re-invokes a session with a GOAL when such a command exits, so the Stop hook (`forgefeed stop`) holds a
+  Claude Code re-invokes a session with a GOAL when such a command exits, so the Stop hook (`sessionwake stop`) holds a
   session whose transcript records an unmet goal and no live await for its own id, once, naming the exact arm line;
   a session without a goal is never held. The Codex and agy surfaces live in the bridge (cc-config).
 - **One stable hearer, and a question that answers it.** `forgefeed start` and the session-start hook run the
