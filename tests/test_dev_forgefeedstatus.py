@@ -22,7 +22,7 @@ import pytest
 from _forge_fake import run_git
 from _forge_state import FORGE, StateForge
 
-from dev_lab.dev import _forgefeed_inbox, forgecli, forgefeed, forgefeedstatus
+from dev_lab.dev import _forgefeed_inbox, forgecli, forgefeed, forgefeedstatus, sessionfeed, sessionprs
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgefeedstatus import NoStableInterpreter, stable_python, status, unheard_notice
 from dev_lab.dev.forgework import Client
@@ -219,3 +219,45 @@ def test_a_read_that_answers_is_untouched_by_the_budget(tmp_path: Path, monkeypa
     monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
     assert forgecli.issue_and_pr(['issue', 'view', str(number)], cwd=tmp_path, env={}, budget_s=1.0) == 0
     assert f'#{number}' in capsys.readouterr().out
+
+
+# --- D319 #4: health by name, per session ------------------------------------------------------------------------
+
+NOW = 1_800_000_000.0  # 2027-01-15T08:00:00Z
+
+
+def _per_session() -> str:
+    return '\n'.join(status(None, clients=lambda _f: StateForge(), forges=[], pending=lambda _s: [], now=NOW))
+
+
+def test_status_says_per_session_whether_it_hears_since_when_why_not_and_the_door() -> None:
+    sessionfeed.subscribe('s-on', tasks=('alpha',), at=NOW - 60)
+    assert sessionprs.record_pr('s-none', FORGE, 1, branch='pr/x', sha='c' * 40)
+    sessionprs.close('s-none', sessionprs.rows('s-none')[f'{FORGE.identity}#1'], 'merged')
+    said = _per_session()
+    assert 'session s-on: DEAF -- no hearer runs' in said, 'PLANTED CONTROL: subscribed, but nobody hears'
+    assert 'forgefeed start' in said
+    with forgefeed.held() as mine:
+        assert mine
+        forgefeed.poll_once(clients=lambda _f: StateForge(), forges=list, now=NOW - 5)
+        said = _per_session()
+    assert 'session s-on: hears since 2027-01-15T07:59:00Z (tasks alpha)' in said
+    assert 'session s-none: DEAF -- subscribed to nothing and no open PR' in said
+    assert 'forgefeed subscribe --session s-none task:<slug>' in said
+
+
+def test_a_session_that_would_start_deaf_says_so_by_name_with_its_door(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    monkeypatch.setattr(forgefeed, 'ensure', lambda: False)
+    payload = json.dumps({'hook_event_name': 'SessionStart', 'session_id': 'sess-deaf1', 'cwd': str(tmp_path)})
+    assert forgefeed.main(['session-start'], stdin=io.StringIO(payload)) == 0
+    said = capsys.readouterr().out
+    assert 'sess-deaf1' in said
+    assert 'DEAF' in said
+    assert 'forgefeed subscribe' in said, 'the refusal names its door'
+    sessionfeed.subscribe('sess-deaf1', tasks=('alpha',))
+    with forgefeed.held():
+        forgefeed.poll_once(clients=lambda _f: StateForge(), forges=list)
+        assert forgefeed.main(['session-start'], stdin=io.StringIO(payload)) == 0
+    assert 'DEAF' not in capsys.readouterr().out, 'PLANTED CONTROL: a heard session starts quietly'

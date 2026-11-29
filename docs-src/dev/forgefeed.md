@@ -35,7 +35,9 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   pyproject, or on any branch (D319). Never a worktree's (republished or pruned under it); with none declared or
   bootstrapped the start is refused naming the declaration, the bootstrap and `forgefeed start`. A `task:<slug>` label
   written while no hearer runs says so with that door. `python -m dev_lab.dev.forgefeed status [<slug>]` answers
-  whether the hearer runs (pid, interpreter, last tick) and which open issues carry `task:<slug>`.
+  whether the hearer runs (pid, interpreter, last tick), then EACH SESSION by name: whether it hears and since
+  when, else why not and the door; and which open issues carry `task:<slug>`. The session-start hook says the same
+  reasons for its own session, so no session starts silently deaf (D319).
 - **A forge read is bounded.** `forge issue ...` and the forge's `pr view` read end within 45 s, naming what each attempt
   measured, instead of sitting through the retry loop's 96 s in silence.
 

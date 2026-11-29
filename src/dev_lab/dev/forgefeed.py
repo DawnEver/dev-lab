@@ -44,7 +44,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, TextIO
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.config import section
 from lab_commons.liveness import creation_stamp
@@ -66,6 +66,7 @@ from dev_lab.dev.forgefeedstatus import (
     NoStableInterpreter,
     alive,
     beat_path,
+    deaf,
     lock_path,
     running,
     stable_python,
@@ -228,7 +229,7 @@ def poll_once(
         ]
     beat = {
         'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'at': started, 'covers': sorted(covers),
-        'hosts': sorted(hosts),
+        'hosts': sorted(hosts), 'fresh_s': FRESH_S,
     }  # fmt: skip
     beat_path().parent.mkdir(parents=True, exist_ok=True)
     beat_path().write_text(json.dumps(beat), encoding='utf-8')
@@ -283,12 +284,12 @@ def ensure() -> bool:
     return True
 
 
-def _payload(stdin: TextIO) -> dict:
+def _payload(stdin: TextIO) -> dict[str, object]:
     try:
-        found = json.load(stdin)
+        found: object = json.load(stdin)
     except ValueError:
         return {}
-    return found if isinstance(found, dict) else {}
+    return cast('dict[str, object]', found) if isinstance(found, dict) else {}
 
 
 def _task_here(root: Path) -> str | None:
@@ -300,14 +301,27 @@ def _task_here(root: Path) -> str | None:
     return None
 
 
-def _session_start() -> None:
-    """The SessionStart hook: start the hearer unless one runs; a hearer it cannot start is said with the door."""
+def _session_start(stdin: TextIO) -> None:
+    """The SessionStart hook: start the hearer unless one runs; then this session's self-check -- never silently deaf.
+
+    The task the checkout's branch names is subscribed first; whatever still leaves the session deaf is said by name
+    with its door (:func:`dev_lab.dev.forgefeedstatus.deaf`).
+    """
+    payload = _payload(stdin)
     try:
         ensure()
     except NoStableInterpreter as refused:
         emit(str(refused))
     except OSError as failed:
         emit(f'{RULE}: the hearer could not be started ({failed}); start it: python -m dev_lab.dev.forgefeed start')
+    session = str(payload.get('session_id') or '') or _running_session()
+    if not native_session.valid(session):
+        return
+    if (slug := _task_here(Path(str(payload.get('cwd') or Path.cwd())))) is not None:
+        sessionfeed.subscribe(session, tasks=(slug,))
+    if why := deaf(session, now=time.time()):
+        said = ' | '.join(f'{cause}; door: {door}' for cause, door in why)
+        emit(f'{RULE}: session {session} starts DEAF -- {said}')
 
 
 def _inbox_hook(stdin: TextIO) -> None:
@@ -315,7 +329,7 @@ def _inbox_hook(stdin: TextIO) -> None:
     payload = _payload(stdin)
     session = str(payload.get('session_id') or '')
     lines: list[str] = []
-    slug = _task_here(Path(payload.get('cwd') or Path.cwd())) if native_session.valid(session) else None
+    slug = _task_here(Path(str(payload.get('cwd') or Path.cwd()))) if native_session.valid(session) else None
     if slug is not None and slug not in sessionfeed.subscriptions(session).tasks:
         lines += _forgefeed_inbox.take_task_unread(session, slug)  # heard before it subscribed
         sessionfeed.subscribe(session, tasks=(slug,))
@@ -379,7 +393,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
                 )
             )
         case ['session-start', *_]:
-            _session_start()
+            _session_start(stdin or sys.stdin)
         case ['inbox', *_]:
             _inbox_hook(stdin or sys.stdin)
         case ['subscribe', *words]:

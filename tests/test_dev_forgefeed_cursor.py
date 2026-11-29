@@ -31,11 +31,11 @@ def test_a_read_event_is_never_replayed_after_restart_and_a_half_written_one_is_
     assert _forgefeed_inbox.take_unread('s7') == [], 'read once, never replayed'
     _forgefeed_inbox.keep('delta', 'three')
     assert _forgefeed_inbox.take_task_unread('s7', 'delta') == ['three']
-    _half_write(_forgefeed_inbox.queue('delta'), '{"at": 4.0, "line": "fo')
+    _half_write(_forgefeed_inbox.queue('delta'), '{"at": 4.0, "line": "abc')
     assert _forgefeed_inbox.take_task_unread('s7', 'delta') == []
-    _half_write(_forgefeed_inbox.queue('delta'), 'ur"}\n')
+    _half_write(_forgefeed_inbox.queue('delta'), 'def"}\n')
     importlib.reload(_forgefeed_inbox)
-    assert _forgefeed_inbox.take_task_unread('s7', 'delta') == ['four']
+    assert _forgefeed_inbox.take_task_unread('s7', 'delta') == ['abcdef']
 
 
 def test_a_restarted_hearer_never_redelivers_a_thread_a_session_read() -> None:

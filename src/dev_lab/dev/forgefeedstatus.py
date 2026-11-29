@@ -11,8 +11,10 @@
   linked worktree's, which is republished or pruned under it (v1 #2).
 * THE DOOR. Whatever cannot start it names :func:`start_door`; a label write that subscribes a task while no hearer
   runs says so (:func:`unheard_notice`).
-* ``forgefeed status [<slug>]`` (:func:`status`): the hearer (pid, interpreter, last tick) and the task's
-  subscription -- the open issues labeled ``task:<slug>`` in each declared repository -- and its kept events.
+* ``forgefeed status [<slug>]`` (:func:`status`): the hearer (pid, interpreter, last tick), then EACH SESSION by
+  name -- whether it hears, since when, else why not and the door (:func:`deaf`, D319) -- then the task's
+  subscription -- the open issues labeled ``task:<slug>`` in each declared repository -- and its kept events. The
+  session-start hook says the same :func:`deaf` reasons, so no session starts silently deaf.
 """
 
 from __future__ import annotations
@@ -26,6 +28,7 @@ from typing import TYPE_CHECKING, Final, cast
 from lab_commons.config import section
 from lab_commons.liveness import still_the_same_process
 
+from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import LABEL, feed_dir, read_json
 from dev_lab.dev.venvpath import VENV_LAYOUTS
@@ -42,6 +45,7 @@ __all__ = [
     'NoStableInterpreter',
     'alive',
     'beat_path',
+    'deaf',
     'lock_path',
     'running',
     'stable_python',
@@ -163,6 +167,44 @@ def _subscribed(slug: str, clients: Callable[[Forge], Client], forges: Iterable[
     return [f'task {slug}: {found} open thread(s) labeled {label}', *lines]
 
 
+def _iso(at: float) -> str:
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
+
+
+def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
+    """Why *session* would not hear, each with its door; ``[]`` when it hears."""
+    found: list[tuple[str, str]] = []
+    if not running():
+        found.append(('no hearer runs on this machine', start_door()))
+    else:
+        beat = cast('dict[str, object]', read_json(beat_path()))
+        at, fresh = beat.get('at'), beat.get('fresh_s')
+        if isinstance(at, int | float) and isinstance(fresh, int | float) and now - at > fresh:
+            holder = cast('dict[str, object]', read_json(lock_path()))
+            door = f'stop pid {holder.get("pid")}, then {start_door()}'
+            found.append((f'the hearer has not ticked since {_iso(at)}', door))
+    subs = sessionfeed.subscriptions(session)
+    if not (subs.tasks or subs.threads or sessionprs.open_rows(session)):
+        door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug> | <forge>/<o>/<r>#<n>'
+        found.append(('subscribed to nothing and no open PR', door))
+    return found
+
+
+def _sessions(now: float) -> list[str]:
+    lines: list[str] = []
+    for session in sorted(set(sessionfeed.subscribers()) | set(_forgefeed_inbox.sessions())):
+        if why := deaf(session, now=now):
+            lines.append(f'session {session}: DEAF -- ' + ' | '.join(f'{cause}; door: {door}' for cause, door in why))
+            continue
+        subs, rows = sessionfeed.subscriptions(session), sessionprs.open_rows(session)
+        since = subs.since or min(row.at for row in rows)
+        heard = [f'tasks {", ".join(sorted(subs.tasks))}'] if subs.tasks else []
+        heard += [f'threads {", ".join(sorted(subs.threads))}'] if subs.threads else []
+        heard += [f'{len(rows)} open PR(s)'] if rows else []
+        lines.append(f'session {session}: hears since {_iso(since)} ({"; ".join(heard)})')
+    return lines or ['sessions: none subscribed and none with a PR on this machine']
+
+
 def status(
     slug: str | None,
     *,
@@ -172,7 +214,8 @@ def status(
     now: float | None = None,
 ) -> list[str]:
     """``forgefeed status [<slug>]``: the hearer's liveness, then -- given a task -- its subscription and queue."""
-    lines = _hearer(time.time() if now is None else now)
+    clock = time.time() if now is None else now
+    lines = [*_hearer(clock), *_sessions(clock)]
     if slug is None:
         return [*lines, 'task: none named and this checkout works on none; ask: forgefeed status <slug>']
     lines += _subscribed(slug, clients, forges)
