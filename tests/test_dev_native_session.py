@@ -4,17 +4,14 @@ from __future__ import annotations
 
 import json
 from importlib import import_module
+from pathlib import Path
 from types import ModuleType
-from typing import TYPE_CHECKING
 
 import pytest
 from _forge_state import FORGE
 from _task_ledger import on_branch, open_task, plant_ledger
 
 from dev_lab.dev import sessionprs, taskgate, walls
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 _CODEX = 'CODEX_THREAD_ID'
 _CLAUDE = 'CLAUDE_CODE_SESSION_ID'
@@ -154,3 +151,78 @@ def test_the_required_task_gate_applies_to_antigravity_too(tmp_path: Path) -> No
     assert taskgate.RULE in refusal
     assert '/task open' in refusal
     assert taskgate.refusal(_required_on(tmp_path / 'repo', 'pr/native-task/x'), env=env) is None
+
+
+@pytest.mark.parametrize(
+    ('field', 'agent'), [(_CLAUDE, 'claude'), (_CODEX, 'codex'), (_AGY, 'agy')], ids=['claude', 'codex', 'agy']
+)
+def test_each_agents_environment_is_its_identity_agent_colon_native_id(field: str, agent: str) -> None:
+    """User design 2026-11-29: ``<agent>:<native id>``. PLANTED CONTROL: a human shell has none, never a guess."""
+    assert _native().identity_of({field: _ID}) == f'{agent}:{_ID}'
+    assert _native().split(f'{agent}:{_ID}') == (agent, _ID)
+    assert _native().identity_of({}) == ''
+    assert _native().current({_CODEX: _ID, _CLAUDE: _ID}) == '', 'a reader gets no identity for an ambiguous one'
+    with pytest.raises(ValueError, match='Door:'):
+        _native().identity_of({_CODEX: _ID, _CLAUDE: _ID})
+
+
+@pytest.mark.parametrize('identity', ['native-session-7', 'human:native-session-7', 'claude:', 'claude:a b'])
+def test_a_value_that_is_not_an_identity_is_refused_by_name(identity: str) -> None:
+    with pytest.raises(ValueError, match='not a session identity') as refused:
+        _native().split(identity)
+    assert 'Door:' in str(refused.value)
+
+
+# Two native ids whose sha256 shares its first six hex (7dd7ce): the planted collision.
+_TWIN_A, _TWIN_B = 'native-109', 'native-3276'
+
+
+def test_the_display_name_is_machine_agent_and_a_six_hex_suffix() -> None:
+    shown = _native().display_name(f'codex:{_TWIN_A}', 'box-1')
+    assert shown == 'box-1 \u00b7 codex \u00b7 7dd7ce'
+
+
+def test_a_suffix_collision_extends_the_suffix_only_while_it_collides() -> None:
+    """PLANTED CONTROL: a live peer that does not collide leaves the six-hex suffix as it is."""
+    a, b = f'claude:{_TWIN_A}', f'codex:{_TWIN_B}'
+    assert _native().display_name(a, 'm', among=[a, b]).endswith(' \u00b7 7dd7ce2')
+    assert _native().display_name(b, 'm', among=[a, b]).endswith(' \u00b7 7dd7ced')
+    assert _native().display_name(a, 'm', among=[a, f'claude:{_ID}']).endswith(' \u00b7 7dd7ce')
+
+
+def test_the_machine_is_the_one_the_machine_file_declares_before_any_fallback() -> None:
+    """PLANTED CONTROL: with no declared host, the harness's machine name answers."""
+    declared = {'devhost': {'host': 'ws-declared'}}
+    assert _native().machine_name({'HARNESS_MACHINE': 'h'}, live=declared) == 'ws-declared'
+    assert _native().machine_name({'HARNESS_MACHINE': 'h'}, live={}) == 'h'
+
+
+def test_whoami_prints_the_identity_and_its_derived_display(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PLANTED CONTROL: a human shell is told it has no session, by name, with its door."""
+    native = _native()
+    monkeypatch.setattr(native.machineconfig, 'machine', lambda: {'devhost': {'host': 'box-1'}})
+    assert native.main(['whoami'], env={_AGY: _TWIN_A}) == 0
+    record = json.loads(capsys.readouterr().out)
+    assert record == {
+        'identity': f'agy:{_TWIN_A}', 'agent': 'agy', 'native': _TWIN_A, 'machine': 'box-1',
+        'display': 'box-1 \u00b7 agy \u00b7 7dd7ce',
+    }  # fmt: skip
+    assert native.main(['whoami'], env={}) == 1
+    said = capsys.readouterr().err
+    assert 'no native harness session' in said
+    assert 'Door:' in said
+
+
+def test_the_catalog_declares_each_agent_its_keys_payload_and_the_display_rule() -> None:
+    """The ONE table claude-code-config's session identity derives from (.claude/hooks/native_session.json)."""
+    catalog = json.loads(Path(str(_native().__file__)).with_suffix('.json').read_text(encoding='utf-8'))
+    rows = {row['agent']: row for row in catalog['harnesses']}
+    assert rows['claude']['primary'] == _CLAUDE
+    assert rows['codex']['primary'] == _CODEX
+    assert rows['codex']['auxiliary'] == ['CODEX_SESSION_ID']
+    assert rows['agy']['primary'] == _AGY
+    assert rows['claude']['payload'] == ['session_id']
+    assert catalog['identity'] == {'separator': ':'}
+    assert catalog['display'] == {'hash': 'sha256', 'suffix_hex': 6, 'separator': ' \u00b7 '}

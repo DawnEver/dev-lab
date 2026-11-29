@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import os
 import re
 import shutil
 import time
@@ -19,7 +18,7 @@ from typing import TYPE_CHECKING, Final, Protocol
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev.labsession import ENV
+from dev_lab.dev.native_session import current
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -104,7 +103,7 @@ def checkout_branches(cwd: Path) -> Branches:
         msg = f'{Path(cwd).as_posix()} is no git checkout.\nDoor: run task close from the checkout holding pr/<slug>/*'
         raise TaskRefused(msg)
     root = Path(top.strip())
-    return TaskBranches(root, client=client_for(root), session=os.environ.get(ENV, ''), fetch=fetch_origin)
+    return TaskBranches(root, client=client_for(root), session=current(), fetch=fetch_origin)
 
 
 def today() -> str:

@@ -17,7 +17,6 @@ from dev_lab.dev.forgereview_scope import landed_base
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.forgetakeover import LEDGER_TITLE, TakeoverRefused, ledger_of, main, pull_for, takeover
 from dev_lab.dev.forgework import GITEA_ACTIONS_LOGIN
-from dev_lab.dev.labsession import ENV as SESSION_ENV
 from dev_lab.dev.platformparts import REVIEW_CONTEXT
 from dev_lab.dev.reviewgate import RERUN
 
@@ -28,7 +27,7 @@ _WHOLE = Review(command=('reviewer', '--range', RANGE_FIELD))
 @pytest.fixture(autouse=True)
 def _integrator_session(monkeypatch: pytest.MonkeyPatch) -> None:
     """The takeover is a SESSION's review: it names its session, never an unset one (#11 round 2)."""
-    monkeypatch.setenv(SESSION_ENV, 'S-integrator')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'S-integrator')
 
 
 def _latest(forge: object, sha: str, context: str) -> object:

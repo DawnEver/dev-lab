@@ -61,6 +61,7 @@ from typing import Final
 import lab_commons.launch as _door
 
 from dev_lab.dev.datedlog import date_parts
+from dev_lab.dev.native_session import current
 from dev_lab.dev.storage import main_of, output_path
 
 __all__ = [
@@ -96,7 +97,6 @@ HAND_VERBS: Final = frozenset({
 
 _GIT: Final = shutil.which('git') or 'git'
 _SHA: Final = re.compile(r'^[0-9a-f]{7,40}$')
-_SESSION_ENV: Final = 'LAB_SESSION'
 #: The ``lab.action`` of an admitted ``Break-Glass:`` commit (:func:`break_glass`).
 BREAK_GLASS_ACTION: Final = 'break-glass'
 
@@ -148,7 +148,7 @@ def record(kind: str, *, root: Path, repo: str, rule: str = '', reason: str = ''
         'time': datetime.now(UTC).isoformat(),
         'event.name': f'lab.{kind}',
         'vcs.repository.url.full': repo,
-        'enduser.id': os.environ.get(_SESSION_ENV, ''),
+        'enduser.id': current(),
     }
     if rule:
         line['lab.rule.id'] = rule
