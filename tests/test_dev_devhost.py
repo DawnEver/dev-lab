@@ -730,3 +730,60 @@ def test_an_opt_out_that_also_declares_keys_is_refused(tmp_path: Path) -> None:
     text = HOST.replace('os = "windows"\n', f'os = "windows"\noperates_servers = false\nclient_keys = ["{key}"]\n')
     clone = _clone(tmp_path, text)
     assert any('operates_servers' in line for line in check_host(clone / 'hosts/ws.toml', clone / 'family.toml'))
+
+
+def _scan(tmp_path: Path) -> tuple[list[vendordetect.Found], list[str]]:
+    return vendordetect.scan({}, tools=tmp_path / 'tools', drive=(tmp_path / 'C').as_posix())
+
+
+def _kinds(found: list[vendordetect.Found]) -> list[tuple[str, str, bool]]:
+    return [(hit.kind, hit.version, hit.retired) for hit in found]
+
+
+MANAGED = 'tools/femm/installed.json'
+
+
+@pytest.mark.parametrize(
+    ('marker', 'kind', 'version'),
+    [(MANAGED, 'FEMM 5 (managed)', '5.0.20261112'), ('C/femm-qt/bin/femm_headless.exe', 'FEMM 5 (Qt)', '')],
+)
+def test_detect_finds_each_live_femm_layout_with_its_kind(tmp_path: Path, marker: str, kind: str, version: str) -> None:
+    _write(tmp_path, marker, '{"version": "5.0.20261112"}')
+    assert _kinds(_scan(tmp_path)[0]) == [(kind, version, False)]
+
+
+def test_the_managed_femm_home_wins_and_femm42_is_named_retired(tmp_path: Path) -> None:
+    _write(tmp_path, MANAGED, '{"version": "5.0.20261112"}')
+    _write(tmp_path, 'C/femm-qt/bin/femm_headless.exe', '')
+    _write(tmp_path, 'C/femm42/bin/femm.exe', '')
+    assert _kinds(_scan(tmp_path)[0]) == [('FEMM 5 (managed)', '5.0.20261112', False), ('FEMM 4.2', '', True)]
+
+
+def test_femm42_alone_is_retired_and_never_a_home_row(tmp_path: Path) -> None:
+    _write(tmp_path, 'C/femm42/bin/femm.exe', '')
+    assert _kinds(_scan(tmp_path)[0]) == [('FEMM 4.2', '', True)]
+
+
+def test_no_femm_install_finds_nothing_and_names_every_path_searched(tmp_path: Path) -> None:
+    """PLANTED CONTROL: a bare femm42 directory without its exe is no install."""
+    (tmp_path / 'C/femm42').mkdir(parents=True)
+    found, searched = _scan(tmp_path)
+    assert found == []
+    assert [Path(path).relative_to(tmp_path).as_posix() for path in searched] == [
+        MANAGED,
+        'C/femm-qt/bin/femm_headless.exe',
+        'C/femm42/bin/femm.exe',
+    ]
+
+
+def test_report_prints_the_row_or_names_the_searched_paths(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(vendordetect, 'LAYOUTS', {})
+    pattern = (tmp_path / 'SolverX*').as_posix()
+    _write(tmp_path, 'family.toml', f'[dev]\ndetect = {{ solverx = ["{pattern}"] }}\n')
+    assert vendordetect.report(tmp_path) == 0
+    assert f'searched: {pattern}' in capsys.readouterr().out
+    (tmp_path / 'SolverX-1').mkdir()
+    assert vendordetect.report(tmp_path) == 0
+    assert '[dev.vendors.solverx]' in capsys.readouterr().out
