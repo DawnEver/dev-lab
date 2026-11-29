@@ -235,6 +235,7 @@ class SlurmCluster:
             run.platform,
             self.machine,
             self.connect,
+            cost=self.config.cost,
             policy=self.config.policy,
             carry=functools.partial(self.carry_of, run),
         )

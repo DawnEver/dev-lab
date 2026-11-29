@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import gzip
 import hashlib
+import inspect
 import io
 import json
 import os
@@ -2083,7 +2084,13 @@ def test_the_submit_reports_the_prep_job_and_round_zero_is_planned_by_a_gather_w
     assert 'carry' not in asked, 'the submit no longer takes the carry'
     gathered: list[Any] = []
     settled: list[str] = []
-    monkeypatch.setattr(forgeslurm, 'gather_run', lambda *_a, **kw: gathered.append(kw['carry']))
+    real_gather = inspect.signature(forgeslurm.gather_run)
+
+    def gather(*args: object, **kw: object) -> None:
+        real_gather.bind(*args, **kw)  # the call must fit lab-commons' signature, not a fake's
+        gathered.append(kw['carry'])
+
+    monkeypatch.setattr(forgeslurm, 'gather_run', gather)
     monkeypatch.setattr(forgeslurm, 'settle', lambda *_a, **_k: settled.append('settle') or forgeslurm.PENDING)
     monkeypatch.setattr(forgeslurm, 'where', lambda *_a, **_k: None)
     monkeypatch.setattr(forgeslurm, 'held_by_a_limit', lambda *_a: '')
