@@ -15,24 +15,24 @@ from pathlib import Path
 
 from lab_commons import home as _home
 
-from dev_lab.dev import native_session, sessionprs, taskledger
+from dev_lab.dev import native_session
 from dev_lab.dev.forgethreads import feed_dir
 
-__all__ = ['deliver', 'keep', 'pr_tasks', 'queue', 'sessions', 'take_task_unread', 'take_unread', 'task_pending']
+__all__ = ['deliver', 'keep', 'queue', 'sessions', 'take_task_unread', 'take_unread', 'task_pending']
 
 
 def sessions() -> tuple[str, ...]:
     """Every session with a PR record on this machine."""
-    found = _home.home() / sessionprs.SESSIONS
+    found = _home.home() / native_session.SESSIONS
     return tuple(sorted(p.stem for p in found.glob('*.json') if native_session.valid(p.stem))) if found.is_dir() else ()
 
 
 def _inbox(session: str) -> Path:
-    return _home.home() / sessionprs.SESSIONS / f'{session}.inbox.jsonl'
+    return _home.home() / native_session.SESSIONS / f'{session}.inbox.jsonl'
 
 
 def _cursor(session: str) -> Path:
-    return _home.home() / sessionprs.SESSIONS / f'{session}.inbox.read'
+    return _home.home() / native_session.SESSIONS / f'{session}.inbox.read'
 
 
 def _complete(path: Path) -> list[str]:
@@ -70,16 +70,6 @@ def take_unread(session: str) -> list[str]:
     return fresh
 
 
-def pr_tasks() -> dict[str, set[str]]:
-    """PR key -> the task its branch ``pr/<slug>/<feature>`` names, for every open PR a session here pushed."""
-    tasks: dict[str, set[str]] = {}
-    for session in sessions():
-        for row in sessionprs.open_rows(session):
-            if slug := taskledger.slug_on(row.branch):
-                tasks.setdefault(row.key, set()).add(slug)
-    return tasks
-
-
 def queue(slug: str) -> Path:
     """Task *slug*'s queue file."""
     return feed_dir() / 'tasks' / f'{slug}.jsonl'
@@ -99,7 +89,7 @@ def take_task_unread(session: str, slug: str) -> list[str]:
     if not native_session.valid(session):
         return []
     found = task_pending(slug)
-    cursor = _home.home() / sessionprs.SESSIONS / f'{session}.{slug}.read'
+    cursor = _home.home() / native_session.SESSIONS / f'{session}.{slug}.read'
     try:
         done = int(cursor.read_text(encoding='utf-8').strip() or 0)
     except OSError, ValueError:

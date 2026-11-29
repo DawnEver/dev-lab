@@ -47,7 +47,7 @@ def _path(session: str) -> Path:
     if not native_session.valid(session):
         msg = f'{session!r} is not a native session id.\nDoor: subscribe from inside a harness, or pass --session <id>.'
         raise ValueError(msg)
-    return _home.home() / sessionprs.SESSIONS / f'{session}{SUFFIX}'
+    return _home.home() / native_session.SESSIONS / f'{session}{SUFFIX}'
 
 
 def subscriptions(session: str) -> Subs:
@@ -97,7 +97,7 @@ def parse(words: Iterable[str]) -> tuple[list[str], list[str]]:
 
 def subscribers() -> dict[str, Subs]:
     """Every session on this machine with a subscription."""
-    found = _home.home() / sessionprs.SESSIONS
+    found = _home.home() / native_session.SESSIONS
     if not found.is_dir():
         return {}
     names = (p.name[: -len(SUFFIX)] for p in found.glob(f'*{SUFFIX}'))

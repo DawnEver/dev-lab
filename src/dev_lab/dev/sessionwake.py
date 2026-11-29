@@ -20,10 +20,11 @@ it reads the same queue through the same door, so nothing is delivered twice.
 from __future__ import annotations
 
 import json
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, cast
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.log import emit
 from lab_commons.quantity import parse
@@ -44,6 +45,7 @@ __all__ = [
     'await_events',
     'cli',
     'goal_active',
+    'main',
     'stop_check',
 ]
 
@@ -180,3 +182,26 @@ def cli(args: Sequence[str]) -> int:
     else:
         emit(f'{RULE}: nothing in {bound:.0f} s; re-arm: {arm_line(session)}')
     return 0
+
+
+def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
+    """``stop``: the Stop hook -- hold a session with an active goal and no live await once, naming its arm line.
+
+    It lives here, not in :mod:`dev_lab.dev.forgefeed`, so the inline hook path imports nothing heavy.
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] != ['stop']:
+        emit(f'{RULE}: sessionwake takes stop, not {args!r}', err=True)
+        return 2
+    try:
+        found: object = json.load(stdin or sys.stdin)
+    except ValueError:
+        found = {}
+    payload = cast('dict[str, object]', found) if isinstance(found, dict) else {}
+    if reason := stop_check(payload):
+        emit(json.dumps({'decision': 'block', 'reason': reason}))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

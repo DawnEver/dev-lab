@@ -110,7 +110,7 @@ def test_the_stop_hook_blocks_with_the_reason(
 ) -> None:
     monkeypatch.setattr(sessionwake.proctable, 'process_table', dict)
     payload = json.dumps({'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))})
-    assert forgefeed.main(['stop'], stdin=io.StringIO(payload)) == 0
+    assert sessionwake.main(['stop'], stdin=io.StringIO(payload)) == 0
     said = json.loads(capsys.readouterr().out)
     assert said['decision'] == 'block'
     assert sessionwake.arm_line(_SID) in said['reason']

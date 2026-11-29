@@ -77,9 +77,6 @@ __all__ = [
 #: The rule this record serves (``dev_lab.dev.rules``).
 RULE: Final = 'TASK-HEARS-ITS-FORGE-EVENTS'
 
-#: The directory, under the machine home, holding one record per session.
-SESSIONS: Final = 'sessions'
-
 
 @dataclass(frozen=True)
 class Row:
@@ -104,7 +101,7 @@ class Row:
 
 
 def _path(session: str) -> Path | None:
-    return _home.home() / SESSIONS / f'{session}.json' if native_session.valid(session) else None
+    return _home.home() / native_session.SESSIONS / f'{session}.json' if native_session.valid(session) else None
 
 
 def _row(raw: dict) -> Row | None:
@@ -207,7 +204,8 @@ def ended(forge: Forge, number: int, done: str = 'merged') -> tuple[str, ...]:
     The door that merges calls this, so the record says the state the moment it changes -- the session that
     opened the PR need not be the one that merged it, so every record on this machine is read.
     """
-    found = sorted((_home.home() / SESSIONS).glob('*.json')) if (_home.home() / SESSIONS).is_dir() else []
+    root = _home.home() / native_session.SESSIONS
+    found = sorted(root.glob('*.json')) if root.is_dir() else []
     closed: list[str] = []
     for session in (path.stem for path in found if native_session.valid(path.stem)):
         row = rows(session).get(Row(forge, number=number).key)

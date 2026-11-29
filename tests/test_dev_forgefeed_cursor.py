@@ -11,7 +11,7 @@ from pathlib import Path
 from lab_commons import home as _home
 from test_dev_forgefeed import RepoForge, _hear, _row
 
-from dev_lab.dev import _forgefeed_inbox, forgethreads, sessionfeed, sessionprs
+from dev_lab.dev import _forgefeed_inbox, forgethreads, native_session, sessionfeed
 
 
 def _half_write(path: Path, raw: str) -> None:
@@ -22,7 +22,7 @@ def _half_write(path: Path, raw: str) -> None:
 def test_a_read_event_is_never_replayed_after_restart_and_a_half_written_one_is_never_lost() -> None:
     _forgefeed_inbox.deliver('s7', 'one')
     assert _forgefeed_inbox.take_unread('s7') == ['one']
-    inbox = _home.home() / sessionprs.SESSIONS / 's7.inbox.jsonl'
+    inbox = _home.home() / native_session.SESSIONS / 's7.inbox.jsonl'
     _half_write(inbox, '{"at": 2.0, "li')  # the hearer is mid-append
     assert _forgefeed_inbox.take_unread('s7') == [], 'a half-written event is not read yet'
     _half_write(inbox, 'ne": "two"}\n')
