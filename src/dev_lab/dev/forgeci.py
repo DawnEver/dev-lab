@@ -35,7 +35,6 @@ import sys
 import zipfile
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -43,14 +42,14 @@ from lab_commons.log import emit
 
 from dev_lab.dev.datedlog import UndeclaredOutput, dated_base, declared_output, output_dir
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, forge_from_remote, forge_transport
+from dev_lab.dev.forgecirefusal import refusal, status_of
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecredential import LOGIN_DOOR
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import resolve_commit
-from dev_lab.dev.forgework import GITEA, Client
+from dev_lab.dev.forgework import Client
 
 __all__ = [
-    'ACCOUNT_DOOR',
     'DEFAULT_TAIL',
     'ERROR_MARK',
     'FAILED_JOB',
@@ -288,7 +287,7 @@ def _logs(client: Client, root: Path, ref: str, runs: Sequence[Run], args: argpa
         try:
             text = client.download(f'{client.repo}/actions/jobs/{job.id}/logs').decode('utf-8', 'replace')
         except ForgeCallFailed as failed:
-            lines.append(f'--- {job.name}: its log could not be read (HTTP {_status(failed)})')
+            lines.append(f'--- {job.name}: its log could not be read (HTTP {status_of(failed)})')
             code = 1
             continue
         path = out / f'{job.run.sha[:12]}-{_safe(job.name)}-{job.id}.log'
@@ -316,7 +315,7 @@ def _artifacts(client: Client, root: Path, ref: str, runs: Sequence[Run], args: 
         try:
             packed = client.download(f'{client.repo}/actions/artifacts/{artifact.id}/zip')
         except ForgeCallFailed as failed:
-            lines.append(f'--- {artifact.name}: it could not be downloaded (HTTP {_status(failed)})')
+            lines.append(f'--- {artifact.name}: it could not be downloaded (HTTP {status_of(failed)})')
             code = 1
             continue
         where = out / f'{artifact.run.sha[:12]}-{_safe(artifact.name)}-{artifact.id}'
@@ -368,50 +367,6 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _status(failed: ForgeCallFailed) -> int:
-    """The HTTP status *failed* ended on; a download's message is never printed (a redirect's URL is signed)."""
-    return failed.report.attempts[-1].returncode if failed.report.attempts else 0
-
-
-#: The door of an ACCOUNT refused Actions read on a Gitea forge: its grant is declared, then applied under consent.
-ACCOUNT_DOOR: Final = (
-    "the [ops.forge.accounts.{login}] declaration (role, repos) in the forge host's config file -- a write role "
-    'grants every repo unit, Actions included, on each repo it holds; the user applies it (config apply, then '
-    'forge account ensure --login {login}) under consent'
-)
-
-
-def _refusal(failed: ForgeCallFailed, host: str, client: Client) -> str:
-    """What a failed API read says, with the door its cause names: the ACCOUNT's grant, the credential, no API.
-
-    A permission refusal (the credential authenticated, the account lacks the right) never names ``auth login``:
-    a new token of the same account is refused the same. Only a refused CREDENTIAL names it.
-    """
-    status = _status(failed)
-    if failed.permission:
-        login, repo = _login(client), f'{client.forge.owner}/{client.forge.repo}'
-        door = (
-            ACCOUNT_DOOR.format(login=login)
-            if client.backend is GITEA
-            else f"the account's Actions read on {repo} (a collaborator grant, or a fine-grained token's Actions read)"
-        )
-        return f'{failed} -- account {login} lacks Actions read on {repo}; the door is {door}'  # fmt: skip
-    if status in {HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN}:
-        return (f'{failed} -- the forge refused the stored credential itself; store a working token: '
-                f'{LOGIN_DOOR.format(host=host)}')  # fmt: skip
-    if status == HTTPStatus.NOT_FOUND:
-        return f'{failed} -- {host} answered 404: no such run, pull request or job, or this forge has no Actions API'
-    return str(failed)
-
-
-def _login(client: Client) -> str:
-    """The login the credential authenticates as; ``<this account>`` when even that read fails."""
-    try:
-        return client.whoami()
-    except ForgeCallFailed:
-        return '<this account>'
-
-
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -454,5 +409,5 @@ def _read(args: argparse.Namespace, root: Path, env: Mapping[str, str] | None, t
             raise ValueError(msg)
         return verb(client, root, args.ref, runs, args)
     except ForgeCallFailed as failed:
-        emit(f'[forge] ci: {_refusal(failed, host, client)}', err=True)
+        emit(f'[forge] ci: {refusal(failed, host, client)}', err=True)
         return 1
