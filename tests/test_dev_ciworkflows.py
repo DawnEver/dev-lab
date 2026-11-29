@@ -24,7 +24,7 @@ from typing import Any, Final
 import pytest
 from _roles_fixtures import CI_REPO, EVERY_CI, carry
 
-from dev_lab.dev import ciworkflows, ciworkflowshape
+from dev_lab.dev import ciworkflowrefusals, ciworkflows, ciworkflowshape
 from dev_lab.dev.ciworkflows import (
     RENDER_COMMAND,
     RUNNERS,
@@ -1726,10 +1726,10 @@ def test_a_repo_with_optional_dependencies_and_no_declared_extras_is_refused_at_
 def test_a_layer_syncing_every_extra_is_refused_by_name() -> None:
     """ALL-EXTRAS-REFUSED, with its planted control: a narrowed sync passes the same walk."""
     with pytest.raises(ValueError, match='ALL-EXTRAS-REFUSED'):
-        ciworkflows.refuse_everything({'steps': [{'run': 'uv sync --frozen --all-extras'}]}, 'x')
+        ciworkflowrefusals.refuse_everything({'steps': [{'run': 'uv sync --frozen --all-extras'}]}, 'x')
     with pytest.raises(ValueError, match='ALL-EXTRAS-REFUSED'):
-        ciworkflows.refuse_everything(['uv sync --extra all'], 'x')
-    ciworkflows.refuse_everything({'steps': [{'run': 'uv sync --frozen --extra dev'}]}, 'x')
+        ciworkflowrefusals.refuse_everything(['uv sync --extra all'], 'x')
+    ciworkflowrefusals.refuse_everything({'steps': [{'run': 'uv sync --frozen --extra dev'}]}, 'x')
 
 
 def test_every_syncing_job_provisions_the_macos_interpreter_before_it_syncs(tmp_path: Path) -> None:
@@ -1796,7 +1796,7 @@ def test_a_venv_on_the_runner_s_python3_is_refused_at_render_and_the_placeholder
     manifest.write_text(_AMBIENT_CHECK.format(venv='python3 -I -m venv'), encoding='utf-8')
     with pytest.raises(ValueError, match=r'AMBIENT-PYTHON.*@family-venv@'):
         workflows(tmp_path)
-    manifest.write_text(_AMBIENT_CHECK.format(venv=ciworkflows.VENV_PLACEHOLDER), encoding='utf-8')
+    manifest.write_text(_AMBIENT_CHECK.format(venv=ciworkflowrefusals.VENV_PLACEHOLDER), encoding='utf-8')
     (step,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
     assert step['run'] == FAMILY_VENV + ' "$RUNNER_TEMP/door"'
     monkeypatch.setattr(ciworkflows, 'FAMILY_VENV', family_venv('3.99'))

@@ -12,7 +12,7 @@ from typing import Final
 
 import pytest
 
-from dev_lab.dev import ciworkflows
+from dev_lab.dev import ciworkflowrefusals, ciworkflows
 from dev_lab.dev.ciworkflowshape import BASE_PATH
 from dev_lab.dev.famtests.pythontoolchain import ForeignPython, assert_the_family_python
 from dev_lab.dev.hpcaccount.spec import DEFAULT_PYTHON
@@ -79,7 +79,7 @@ def test_a_runner_syncs_the_provisioned_interpreter_on_macos_and_the_managed_one
 def test_the_ci_base_types_no_python_version() -> None:
     """The workflows reach the version only through the placeholder; a literal there would be a second source."""
     base = BASE_PATH.read_text(encoding='utf-8')
-    assert ciworkflows.PYTHON_PLACEHOLDER in base
+    assert ciworkflowrefusals.PYTHON_PLACEHOLDER in base
     assert '--python 3' not in base
     assert VERSION not in base
 
