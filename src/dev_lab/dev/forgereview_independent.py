@@ -21,7 +21,7 @@ from dev_lab.dev.forgeissue import issue_comments
 from dev_lab.dev.forgeorigin import ORIGIN_HOST
 from dev_lab.dev.forgereview_declared import CONTRACTS
 from dev_lab.dev.frozen import frozen_paths
-from dev_lab.dev.irmodel import schema_paths
+from dev_lab.dev.irmodel import declaration
 from dev_lab.dev.labsession import TRAILER, Signature, signature, signatures
 from dev_lab.dev.reviewcode import matches
 
@@ -40,6 +40,14 @@ FORMAT: Final = f'`{APPROVAL}` with `{TRAILER}: <agent>:<id>` and `{ORIGIN_HOST}
 
 _PREFIX: Final = APPROVAL.split('{', 1)[0]
 _SHORTEST: Final = 7
+
+
+def schema_paths(root: Path) -> frozenset[str]:
+    """The repo-relative schema files *root* declares (its modules and its quantities catalogue); none undeclared."""
+    if not (root / 'pyproject.toml').is_file():
+        return frozenset()
+    found = declaration(root, lambda relative: (root / relative).read_text(encoding='utf-8'))
+    return frozenset() if found is None else frozenset({*found.modules.values(), found.quantities})
 
 
 @dataclass(frozen=True)
@@ -67,7 +75,7 @@ def guarded(root: Path, paths: Iterable[str]) -> tuple[str, ...]:
     """Those of *paths* a schema, contracts or frozen declaration of *root* covers: reviewed from another host.
 
     Derived from the declarations, never a list here: :func:`~dev_lab.dev.frozen.frozen_paths` (a file, or a
-    directory and all beneath it), :func:`~dev_lab.dev.irmodel.schema_paths` and the review's contracts lens.
+    directory and all beneath it), :func:`schema_paths` and the review's contracts lens.
     """
     frozen, schemas = frozen_paths(root), schema_paths(root)
     return tuple(
