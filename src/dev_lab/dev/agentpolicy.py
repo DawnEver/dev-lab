@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import Final
 
 from dev_lab.dev._policy_door import ACTORS, MAIN, SUBAGENT, USER, Door, module_argv
+from dev_lab.dev._ready_approval import approval_refusals
 from dev_lab.dev.remotedoors import REMOTE_DOORS
 
 #: The row shape (:class:`Door`, the actors) lives in :mod:`dev_lab.dev._policy_door`; this module is its one
@@ -166,12 +167,14 @@ POLICY: Final[tuple[Door, ...]] = (
         MAIN,
         'Marking a draft pull request ready for review once its pushed head is current, from any checkout.',
         _FORGE_WRITE,
+        guard=approval_refusals,
     ),
     Door(
         _forge('pr', 'draft'),
         MAIN,
         'Returning a pull request to draft, so nothing reviews or merges it.',
         _FORGE_WRITE,
+        guard=approval_refusals,
     ),
     Door(
         _forge('pr', 'hold'),

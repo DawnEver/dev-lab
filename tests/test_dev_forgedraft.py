@@ -10,7 +10,7 @@ import argparse
 import subprocess
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from _forge_state import StateForge
@@ -18,6 +18,7 @@ from test_dev_forgemerge_ready import _merge_ready, _pr
 from test_dev_forgereview import _DECLARED, FakeCommand, _can, _forge, _work
 
 from dev_lab.dev import forgedraft
+from dev_lab.dev._ready_approval import declares_approval
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecli import _declared_body
 from dev_lab.dev.forgedraft import (
@@ -35,6 +36,9 @@ from dev_lab.dev.forgemessages import MESSAGES_NOT_DECLARED
 from dev_lab.dev.forgereview_command import Runner
 from dev_lab.dev.forgereview_job import review_run
 from dev_lab.dev.forgework import ACTIONS_BOT, Client
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import PullRequest
 
 _NOW = datetime(2026, 11, 1, 12, tzinfo=UTC)
 
@@ -210,3 +214,48 @@ def test_pr_create_ready_when_current_writes_the_declaration_line() -> None:
     args = argparse.Namespace(body='what and why', ready_when_current=True)
     assert _declared_body(args).splitlines()[-1] == READY_WHEN
     assert _declared_body(argparse.Namespace(body='b', ready_when_current=False)) == 'b', 'PLANTED CONTROL'
+
+
+def _declaring(tmp_path: Path, value: str = 'true') -> Path:
+    (tmp_path / 'pyproject.toml').write_text(f'[tool.dev_lab.ready]\napproval_at_head = {value}\n', encoding='utf-8')
+    return tmp_path
+
+
+def test_d299_on_gitea_ready_needs_the_approval_at_the_current_head(tmp_path: Path) -> None:
+    """PLANTED CONTROLS: an approval at an OLDER head refuses; the line at the head passes; undeclared never asks."""
+    forge = StateForge()
+    head = 'b' * 40
+    number = forge.add_pull('pr/x', 'integrate/main', title='WIP: add x', sha=head)
+    root = _declaring(tmp_path)
+    forge.comments[number].append({'id': 1, 'body': 'Integrator review: approved at ' + 'a' * 12, 'user': {}})
+    with pytest.raises(NotReady, match=r'D299: head bbbbbbbbbbbb .*`Integrator review: approved at bbbbbbbbbbbb`'):
+        mark_ready(forge, number, root=root, judge=_current)
+    assert forge.pulls[number]['title'] == 'WIP: add x', 'a refused ready writes nothing'
+    forge.comments[number].append({'id': 2, 'body': 'ok\nIntegrator review: approved at `bbbbbbb`', 'user': {}})
+    assert not mark_ready(forge, number, root=root, judge=_current).draft
+    assert mark_draft(forge, number).draft, 'the inverse door: a fix push re-drafts it'
+    other = forge.add_pull('pr/y', 'integrate/main', title='WIP: y', sha='c' * 40)
+    assert not mark_ready(forge, other, root=tmp_path / 'undeclared', judge=_current).draft
+
+
+class _HeadHub(_Hub):
+    """A :class:`_Hub` whose every PR is #N at head ``d...d``: the guard reads the number and the head only."""
+
+    def pr_view(self, number: int) -> PullRequest:
+        return cast('PullRequest', argparse.Namespace(number=number, head_sha='d' * 40))
+
+
+def test_d299_on_github_the_guard_reads_the_prs_comments_before_the_mutation(tmp_path: Path) -> None:
+    hub = _HeadHub({'GET /repos/o/r/issues/7/comments?per_page=100': [{'body': 'lgtm'}]})
+    with pytest.raises(NotReady, match='D299'):
+        mark_ready(hub, 7, root=_declaring(tmp_path), judge=_current)
+    assert all(path != '/graphql' for _, path, _ in hub.sent), 'refused before any mutation'
+    hub.answers['GET /repos/o/r/issues/7/comments?per_page=100'] = [{'body': 'Integrator review: approved at ddddddd'}]
+    hub.answers |= {'GET /repos/o/r/pulls/7': {'node_id': 'PR_n7'}, 'POST /graphql': {'data': {}}}
+    mark_ready(hub, 7, root=tmp_path, judge=_current)
+    assert hub.sent[-1][1] == '/graphql'
+
+
+def test_d299_a_declaration_that_is_not_a_boolean_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match='approval_at_head'):
+        declares_approval(_declaring(tmp_path, '"yes"'))

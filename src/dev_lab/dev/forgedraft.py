@@ -60,6 +60,7 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 
 from dev_lab.dev._forge_records import WIP_PREFIXES, draft_title, ready_title
+from dev_lab.dev._ready_approval import approval_refusals
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm, pull_context
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
@@ -132,9 +133,11 @@ class NotReady(ValueError):
 def mark_ready(client: Client, number: int, *, root: Path, judge: Judge) -> PullRequest:
     """Mark PR *number* ready for review once *judge* finds nothing; RAISES :class:`NotReady` naming what failed.
 
-    The PR as the forge holds it now. *judge* is read on the PR as the forge holds it before the move.
+    The PR as the forge holds it now. *judge* is read on the PR as the forge holds it before the move, and so is
+    D299's before-merge guard (:func:`dev_lab.dev._ready_approval.approval_refusals`), on every path that readies.
     """
-    if found := judge(root, client, client.pr_view(number)):
+    before = client.pr_view(number)
+    if found := [*judge(root, client, before), *approval_refusals(root, client, before)]:
         raise NotReady('; '.join(found))
     if client.backend is GITHUB:
         _graphql(client, number, _READY)

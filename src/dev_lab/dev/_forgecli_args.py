@@ -6,7 +6,7 @@ Read by :func:`dev_lab.dev.forgecli.issue_and_pr` before any forge call.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
 from lab_commons.log import emit
@@ -24,7 +24,8 @@ def _verb(group: argparse._SubParsersAction, name: str) -> argparse.ArgumentPars
     return sub
 
 
-def parser() -> argparse.ArgumentParser:
+def parser(pr_doors: Iterable[str] = ()) -> argparse.ArgumentParser:
+    """The issue/PR verbs; *pr_doors* are the ``pr`` verbs a door module owns, named in ``pr --help``."""
     built = argparse.ArgumentParser(
         prog='dev_lab.dev.forge',
         description='issue and PR verbs on the forge',
@@ -55,7 +56,10 @@ def parser() -> argparse.ArgumentParser:
     comment = _verb(issue, 'comment')
     comment.add_argument('number', type=int)
     comment.add_argument('--body', required=True)
-    pr = nouns.add_parser('pr').add_subparsers(dest='verb', required=True)
+    doors = ', '.join(sorted(pr_doors))
+    pr = nouns.add_parser(
+        'pr', epilog=f'also, each its own door (`pr <verb> --help`): {doors}' if doors else None
+    ).add_subparsers(dest='verb', required=True)
     pulls = _verb(pr, 'list')
     pulls.add_argument('--state', choices=('open', 'closed', 'all'), default='open')
     pulls.add_argument('--limit', type=int, default=30)
