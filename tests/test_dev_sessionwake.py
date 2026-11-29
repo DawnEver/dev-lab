@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+from pathlib import Path
 
 import pytest
 
@@ -66,3 +67,50 @@ def test_the_session_start_hook_arms_the_wake_for_the_running_harness(
     said = capsys.readouterr().out
     assert 'forgefeed await --session thread-0001' in said
     assert sessionwake.ADAPTERS['codex'].surface in said
+
+
+_SID = '0b1c2d3e-0000-4000-8000-000000000001'
+
+
+def _transcript(tmp_path: Path, met: tuple[bool, ...] = ()) -> str:
+    """A Claude Code transcript whose goal_status attachments say *met* in order."""
+    lines = [json.dumps({'type': 'user', 'message': {'content': 'hi'}})]
+    lines += [json.dumps({'type': 'attachment', 'attachment': {'type': 'goal_status', 'met': m}}) for m in met]
+    path = tmp_path / 't.jsonl'
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return str(path)
+
+
+def _await_proc(session: str) -> dict[int, tuple[int, str]]:
+    return {42: (1, f'python.exe -m dev_lab.dev.forgefeed await --session {session} --timeout 30m')}
+
+
+def test_a_goal_session_with_no_await_is_told_the_exact_arm_line(tmp_path: Path) -> None:
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    reason = sessionwake.stop_check(payload, table=dict)
+    assert reason is not None
+    assert sessionwake.arm_line(_SID) in reason
+    assert sessionwake.stop_check(payload, table=lambda: _await_proc(_SID)) is None, 'armed: silent'
+    other = _await_proc('0b1c2d3e-0000-4000-8000-000000000002')
+    assert sessionwake.stop_check(payload, table=lambda: other) is not None, "another session's await does not count"
+
+
+def test_no_goal_a_met_goal_or_a_second_stop_is_never_held(tmp_path: Path) -> None:
+    none = {'session_id': _SID, 'transcript_path': _transcript(tmp_path)}
+    assert sessionwake.stop_check(none, table=dict) is None, 'PLANTED CONTROL: no goal, never held'
+    met = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False, True))}
+    assert sessionwake.stop_check(met, table=dict) is None, 'the last goal_status rules'
+    again = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,)), 'stop_hook_active': True}
+    assert sessionwake.stop_check(again, table=dict) is None
+    assert sessionwake.stop_check({'session_id': _SID, 'transcript_path': str(tmp_path / 'gone')}, table=dict) is None
+
+
+def test_the_stop_hook_blocks_with_the_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sessionwake.proctable, 'process_table', dict)
+    payload = json.dumps({'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))})
+    assert forgefeed.main(['stop'], stdin=io.StringIO(payload)) == 0
+    said = json.loads(capsys.readouterr().out)
+    assert said['decision'] == 'block'
+    assert sessionwake.arm_line(_SID) in said['reason']
