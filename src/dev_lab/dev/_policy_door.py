@@ -6,12 +6,13 @@ and refuses a malformed one; the table says which doors exist.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Final
+from typing import Any, Final
 
 from dev_lab.dev.doorrows import allow_rows
 
-__all__ = ['ACTORS', 'MAIN', 'SUBAGENT', 'USER', 'Door', 'module_argv']
+__all__ = ['ACTORS', 'MAIN', 'REVIEW_STATE_VERBS', 'SUBAGENT', 'USER', 'Door', 'module_argv']
 
 #: The main session: it publishes (MAIN-SESSION-PUBLISHES) and changes forge state.
 MAIN: Final = 'main'
@@ -22,6 +23,14 @@ USER: Final = 'user'
 ACTORS: Final = (MAIN, SUBAGENT, USER)
 
 _RUNNERS: Final = ('python', 'git', 'sh', 'gh')
+
+
+#: The forge's review-state doors (D299, user ruling 2026-11-29): each is allowed only TOGETHER with the
+#: before-merge guard ``pr ready`` applies (:mod:`dev_lab.dev._ready_approval`), so a row is never rendered alone.
+REVIEW_STATE_VERBS: Final = frozenset({
+    ('python', '-m', 'dev_lab.dev.forge', 'pr', 'ready'),
+    ('python', '-m', 'dev_lab.dev.forge', 'pr', 'draft'),
+})  # fmt: skip
 
 
 def module_argv(name: str, *verbs: str) -> tuple[str, ...]:
@@ -37,6 +46,7 @@ class Door:
     actor: str
     intent: str
     deny: str | None = None
+    guard: Callable[..., Any] | None = None
 
     def __post_init__(self) -> None:
         """Refuse an unknown actor or runner, an empty intent, and an allowed door with no argv."""
@@ -45,6 +55,12 @@ class Door:
             raise ValueError(msg)
         if self.argv and self.argv[0] not in _RUNNERS:
             msg = f'{self.argv}: runner {self.argv[0]!r} is none of {_RUNNERS}'
+            raise ValueError(msg)
+        if self.argv in REVIEW_STATE_VERBS and self.actor != USER and self.guard is None:
+            msg = (
+                f'{" ".join(self.argv)}: D299 allows a review-state door only with its before-merge guard -- '
+                'pass guard=dev_lab.dev._ready_approval.approval_refusals, or make it a user door'
+            )
             raise ValueError(msg)
         if not self.intent.strip():
             msg = f'{self.argv}: no intent -- say what the door is for, once'

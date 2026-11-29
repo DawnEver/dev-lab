@@ -18,11 +18,18 @@ WHICH workspaces is derived, never declared: every tracked ``Cargo.toml`` holdin
 a root ``Cargo.toml`` package (:func:`workspaces`). A crate that is a member of a workspace, or a planted crate a
 test builds on purpose, is not a workspace and runs no step. No cargo on the host truncates the step by name, so
 the run is INCONCLUSIVE rather than a silent green.
+
+A TARGETED SELECTION MEASURES ITS CRATES (v1 migration wall, 2026-11-29): ``verify -- <a .rs file or crate dir>``
+runs ``cargo test`` on each owning crate (:func:`crate_paths`, :func:`crate_step`), so a developer or reviewer of a
+Rust change gets a verdict without the producer-only full part. ``--part cargo`` stays the producer's: it POSTS
+``tests/cargo`` for HEAD, a full-suite record a developer box may not mint
+(:func:`~dev_lab.dev.producer.full_suite_refusal`).
 """
 
 from __future__ import annotations
 
 import shutil
+import tempfile
 import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
@@ -33,6 +40,7 @@ from lab_commons.hpc.shell import FULL
 from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 
+from dev_lab.dev import heavybox
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
@@ -45,6 +53,8 @@ __all__ = [
     'ITEM_ENTRY',
     'PART',
     'argv',
+    'crate_paths',
+    'crate_step',
     'handed',
     'items',
     'node',
@@ -139,6 +149,47 @@ def argv(cargo: str, manifest: str, command: str) -> list[str]:
     return [cargo, command, '--manifest-path', manifest, *tail]
 
 
+def _owning_crate(root: Path, arg: str) -> str | None:
+    """The package manifest (posix, *root*-relative) of the crate *arg* -- a ``.rs`` file or a crate dir -- lies in."""
+    start = root / arg
+    if not (start.is_dir() or (start.is_file() and start.suffix == '.rs')):
+        return None
+    top = root.resolve()
+    here = (start if start.is_dir() else start.parent).resolve()
+    while here == top or top in here.parents:
+        manifest = here / 'Cargo.toml'
+        if manifest.is_file() and 'package' in _table(manifest.read_text(encoding='utf-8')):
+            return manifest.relative_to(top).as_posix()
+        if here == top:
+            return None
+        here = here.parent
+    return None
+
+
+def crate_paths(root: Path, arguments: tuple[str, ...]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(other arguments, owning crate manifests)``: a ``.rs`` file or crate dir selects its crate's ``cargo test``."""
+    owned = {arg: crate for arg in arguments if not arg.startswith('-') and (crate := _owning_crate(root, arg))}
+    return tuple(arg for arg in arguments if arg not in owned), tuple(sorted(set(owned.values())))
+
+
+def crate_step(
+    root: Path,
+    manifest: str,
+    *,
+    handle: IO[str],
+    tee: Callable[..., int] | None,
+    cargo: str | None = shutil.which('cargo'),
+) -> StepReport:
+    """``cargo test`` of the one crate *manifest* names (its workspace's lockfile), red by name on a non-zero exit."""
+    name = node(manifest, 'test')
+    handle.write(BANNER)
+    if cargo is None or tee is None:
+        why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
+        return StepReport(name=name, truncated=(why,))
+    code = tee([cargo, 'test', '--manifest-path', manifest, '--locked'], cwd=root, handle=handle)
+    return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
+
+
 def items(root: Path, sha: str) -> list[dict[str, str]]:
     """The array items of commit *sha*'s cargo part: one per workspace and :data:`COMMANDS` entry, cheapest first."""
     return [{'manifest': one, 'command': command} for one in workspaces_at(root, sha) for command in COMMANDS]
@@ -174,7 +225,15 @@ def step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    code = tee(argv(cargo, manifest, command), cwd=root, handle=handle)
+    with tempfile.TemporaryDirectory() as scratch:
+        run, record = heavybox.boxed(
+            argv(cargo, manifest, command), command, root=root, queue_s=heavybox.MEASURE_WAIT_S,
+            outcome=Path(scratch) / 'outcome.json',
+        )  # fmt: skip
+        code = tee(run, cwd=root, handle=handle)
+        cut = heavybox.refused(record)
+    if cut:
+        return StepReport(name=name, truncated=tuple(f'{name}: {why}' for why in cut))
     return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
 
 
@@ -202,8 +261,21 @@ def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | N
     def spawn(command: list[str]) -> int:
         return _door.run(command, cwd=root, check=False).returncode
 
-    launch = run or spawn
-    codes = {node(one, command): launch(argv(cargo, one, command)) for one in found for command in COMMANDS}
+    launch, toolchain = run or spawn, cargo
+
+    def boxed(manifest: str, command: str) -> int:
+        with tempfile.TemporaryDirectory() as scratch:
+            spelled, record = heavybox.boxed(
+                argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
+                outcome=Path(scratch) / 'outcome.json',
+            )  # fmt: skip
+            code = launch(spelled)
+            if cut := heavybox.refused(record):
+                emit(f'verify: {node(manifest, command)}: {"; ".join(cut)}', err=True)
+                return code or 1
+            return code
+
+    codes = {node(one, command): boxed(one, command) for one in found for command in COMMANDS}
     sha = _door.run(
         [git, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, encoding='utf-8', check=True
     )

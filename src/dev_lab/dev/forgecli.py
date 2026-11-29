@@ -278,7 +278,7 @@ def issue_and_pr(
 
     An issue verb, ``pr view`` and ``pr list`` end within *budget_s* (:data:`READ_BUDGET_S`), naming the cause.
     """
-    parser = _forgecli_args.parser()
+    parser = _forgecli_args.parser(PR_VERBS)
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     if _budgeted(args.noun, args.verb):

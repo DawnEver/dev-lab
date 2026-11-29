@@ -219,6 +219,55 @@ def test_a_submodule_at_another_commit_names_its_checkout_door_not_discard(work:
     assert 'branchset --discard' in line
 
 
+def test_a_submodule_never_checked_out_is_nothing_of_the_tree_own(work: Path, tmp_path: Path) -> None:
+    """D280 (6), 2026-11-29: a submodule never initialized, its directory absent, read as ``another commit``.
+
+    ``git status`` showed `` D <path>`` and the door named ``submodule update --checkout`` -- which cannot run on a
+    submodule never cloned -- refusing a tree holding nothing of its own. Not checked out is no work: the tree
+    goes. PLANTED CONTROL: a tracked edit beside it still refuses, naming the edit and never the submodule.
+    """
+    (tmp_path / 'sub').mkdir()
+    sub = plant_checkout(tmp_path / 'sub', trunk='main').work
+    _run(work, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(sub), 'vendored')
+    _run(work, 'commit', '-q', '-m', 'vendor')
+    tree = _tree(work, 'lane')
+    _run(tree, 'merge', '-q', '--ff-only', 'main')
+    (tree / 'vendored').rmdir()  # never initialized: git left it empty; the observed tree had it absent
+    (tree / '.gitignore').write_text('edited\n', encoding='utf-8')
+    removed, line = remove(work, 'lane', census=_idle, quiet_s=0)
+    assert not removed
+    assert 'branchset --discard' in line, line
+    assert 'vendored' not in line, line
+    _run(tree, 'checkout', '--', '.gitignore')
+    removed, line = remove(work, 'lane', census=_idle, quiet_s=0)
+    assert removed, line
+    assert not tree.exists()
+
+
+def test_a_checked_out_submodule_with_work_still_keeps_the_tree(work: Path, tmp_path: Path) -> None:
+    """CONTROL for D280 (6): a checked-out submodule holding an edit or an untracked file keeps the tree, naming it.
+
+    The untracked file was invisible (``ls-files --others`` stops at a gitlink) and the tree went with it.
+    """
+    (tmp_path / 'sub').mkdir()
+    sub = plant_checkout(tmp_path / 'sub', trunk='main').work
+    _run(work, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(sub), 'vendored')
+    _run(work, 'commit', '-q', '-m', 'vendor')
+    tree = _tree(work, 'lane')
+    _run(tree, 'merge', '-q', '--ff-only', 'main')
+    _run(tree, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init')
+    (tree / 'vendored' / 'base.txt').write_text('edited\n', encoding='utf-8')
+    removed, line = remove(work, 'lane', census=_idle, quiet_s=0)
+    assert not removed, line
+    assert 'vendored' in line, line
+    _run(tree / 'vendored', 'checkout', '--', 'base.txt')
+    (tree / 'vendored' / 'notes.txt').write_text('mine\n', encoding='utf-8')
+    removed, line = remove(work, 'lane', census=_idle, quiet_s=0)
+    assert not removed, line
+    assert 'vendored/notes.txt' in line, line
+    assert tree.is_dir()
+
+
 def test_a_just_used_tree_is_refused_naming_the_quiet_wait(work: Path) -> None:
     """O46 (2026-11-19): the door refused a tree used minutes before; the refusal says how long to wait.
 
