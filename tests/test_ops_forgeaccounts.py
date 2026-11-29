@@ -504,3 +504,14 @@ def test_an_account_with_no_repos_anywhere_is_still_refused() -> None:
     role = Forge(api='http://127.0.0.1:3000', admin='site-admin', accounts={'reader': {'role': 'read'}})
     with pytest.raises(ForgeRefused, match='at least one repo'):
         forgerequests.declared_request(role, 'reader')
+
+
+def test_an_account_without_repos_holds_the_forge_repos_but_what_it_withholds_by_name() -> None:
+    """``withheld`` is the named exclusion configcheck admits: the grant applied is the forge's set less it."""
+    role = Forge(
+        api='http://127.0.0.1:3000',
+        admin='site-admin',
+        repos=('owner/a', 'owner/b', 'owner/c'),
+        accounts={'bot': {'role': 'write', 'withheld': ['owner/c']}},
+    )
+    assert forgerequests.declared_request(role, 'bot').repos == ('owner/a', 'owner/b')

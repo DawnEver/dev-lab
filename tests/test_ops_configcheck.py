@@ -8,6 +8,7 @@ import pytest
 
 from dev_lab.dev import accounthost
 from dev_lab.ops import config as opsconfig
+from dev_lab.ops import configcheck
 from dev_lab.ops.configcheck import check_family, check_host, needs_consent
 
 HOST = """\
@@ -361,3 +362,41 @@ def test_an_oraclegc_root_declaration_is_family_only(tmp_path: Path) -> None:
     found = check_host(_write(tmp_path, 'G.toml', DEV_HOST + '\n' + ORACLEGC))
     want = 'G.toml: [oraclegc] is a family fact (the GC root set is the same on every machine); it lives in family.toml'
     assert found == [want]
+
+
+def _writer(row: str) -> str:
+    return FORGE_HOST + f'\n[ops.forge.accounts.agent]\nrole = "write"\n{row}'
+
+
+@pytest.mark.parametrize(
+    ('row', 'named'),
+    [
+        ('repos = ["o/a"]\n', "[ops.forge.accounts.agent] repos omits ['o/b']"),
+        ('repos = ["o/a"]\nwithheld = ["o/z"]\n', "withheld names ['o/z'], no [ops.forge] repos"),
+        ('repos = ["o/a"]\nwithheld = ["o/a", "o/b"]\n', "withheld names ['o/a'], which its repos grant"),
+    ],
+)
+def test_a_write_account_omitting_a_forge_repo_is_refused_naming_it(tmp_path: Path, row: str, named: str) -> None:
+    """Planted: a write account works on, and reads the CI of, every forge repo; a gap is named with its line."""
+    found = check_host(_write(tmp_path, 'f.toml', _writer(row)), _write(tmp_path, 'family.toml', FORGE_FAMILY))
+    assert [line for line in found if named in line], found
+
+
+def test_the_refusal_names_the_line_that_closes_the_gap(tmp_path: Path) -> None:
+    found = check_host(
+        _write(tmp_path, 'f.toml', _writer('repos = ["o/a"]\n')), _write(tmp_path, 'family.toml', FORGE_FAMILY)
+    )
+    assert [line for line in found if 'drop its repos line' in line and 'withheld = ["o/b"]' in line], found
+
+
+@pytest.mark.parametrize('row', ['', 'withheld = ["o/b"]\n', 'repos = ["o/a"]\nwithheld = ["o/b"]\n'])
+def test_a_write_account_covering_every_forge_repo_or_withholding_by_name_passes(tmp_path: Path, row: str) -> None:
+    """Control: the whole set (no repos), or a gap withheld BY NAME, is admitted."""
+    assert check_host(_write(tmp_path, 'f.toml', _writer(row)), _write(tmp_path, 'family.toml', FORGE_FAMILY)) == []
+
+
+def test_a_read_account_may_hold_a_subset() -> None:
+    """Control: only a write account works on the repos; a reader's subset is its own business."""
+    assert (
+        configcheck.write_gaps({'repos': ['o/a', 'o/b'], 'accounts': {'r': {'role': 'read', 'repos': ['o/a']}}}) == []
+    )
