@@ -28,8 +28,11 @@ THE BRANCHES ARE THE REPO'S DECLARATION: :data:`INTEGRATION_PLACEHOLDER` in any 
 THE INTERPRETER IS THE FAMILY'S: :data:`PYTHON_PLACEHOLDER` renders as
 :data:`dev_lab.dev.pythontoolchain.RUNNER_SYNC_FLAGS` (user ruling 2026-11-27), so no workflow types a Python version;
 :data:`MACOS_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.MACOS_PROVISION`, the step installing the macOS
-interpreter. A job that syncs is refused at render unless that step precedes its first sync and every sync carries
-the flags (:func:`refuse_foreign_python`, dev-lab #1105): a macOS part runs on the interpreter its setup installed.
+interpreter; :data:`VENV_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.FAMILY_VENV`, the venv a bare runner's
+door installs into, made on the family interpreter -- a venv on the runner's own ``python3`` is refused at render
+(:func:`refuse_ambient_venv`). A job that syncs is refused at render unless that step precedes its first sync and
+every sync carries the flags (:func:`refuse_foreign_python`, dev-lab #1105): a macOS part runs on the interpreter
+its setup installed.
 
 SHARED STEPS ARE DECLARED ONCE. The top-level ``_steps`` table (the base's, the repo's ``[tool.dev_lab.ci._steps]``
 merged over it) names step lists; a step ``{ use-steps = "<name>" }`` in any job is replaced by that list at render,
@@ -81,7 +84,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import Any, Final, cast
@@ -91,6 +93,14 @@ from lab_commons.log import emit
 
 from dev_lab.dev import hostedjobs, hostedparts, nativewheels
 from dev_lab.dev._forgebackends import BACKENDS, JUDGE_HOST, backend_for, require_producer
+from dev_lab.dev.ciworkflowrefusals import (
+    MACOS_PLACEHOLDER,
+    PYTHON_PLACEHOLDER,
+    VENV_PLACEHOLDER,
+    refuse_ambient_venv,
+    refuse_everything,
+    refuse_foreign_python,
+)
 from dev_lab.dev.ciworkflowshape import (
     BASE_PATH,
     FORGE_KEY,
@@ -106,7 +116,7 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, policy_from
 from dev_lab.dev.nightlycron import scheduled
-from dev_lab.dev.pythontoolchain import MACOS_PROVISION, RUNNER_SYNC_FLAGS
+from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS
 from dev_lab.dev.roles import HOST, REVIEW, ROLES_ENV, Roles, roles_at
 from dev_lab.dev.verifybox import wall_of
 
@@ -126,6 +136,7 @@ __all__ = [
     'RUNNERS',
     'SHARED',
     'STAMP',
+    'VENV_PLACEHOLDER',
     'declared_forge',
     'declared_paths',
     'drift',
@@ -133,8 +144,6 @@ __all__ = [
     'light_gates',
     'part_timeout_minutes',
     'placed',
-    'refuse_everything',
-    'refuse_foreign_python',
     'render',
     'repo_forge',
     'runner_labels',
@@ -158,10 +167,6 @@ GATES: Final = 'gates.yml'
 INTEGRATION_PLACEHOLDER: Final = '@integration@'
 #: In any base or layer string, the repo's declared extras as ` --extra <name>` words (empty when none), at render.
 EXTRAS_PLACEHOLDER: Final = '@extras@'
-#: In any base or layer string, the family interpreter's sync flags (:data:`RUNNER_SYNC_FLAGS`), at render.
-PYTHON_PLACEHOLDER: Final = '@python@'
-#: In any base or layer string, the command installing the macOS interpreter (:data:`MACOS_PROVISION`), at render.
-MACOS_PLACEHOLDER: Final = '@macos-python@'
 #: A base value that IS this string renders as :func:`part_timeout_minutes` of the repo's selection wall (an int).
 PART_TIMEOUT_PLACEHOLDER: Final = '@part-timeout-minutes@'
 #: Minutes a part spends outside its selection wall: checkout, sync, posting and the log upload.
@@ -300,6 +305,7 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
         rendered = cast('dict[str, Any]', _named(workflow, integration, timeout, extras_words))
         refuse_everything(rendered, f'[tool.dev_lab.ci."{name}"]')
         refuse_foreign_python(rendered, f'[tool.dev_lab.ci."{name}"]')
+        refuse_ambient_venv(rendered, f'[tool.dev_lab.ci."{name}"]')
         out[name] = (WORKFLOW_DIRS[forge], rendered)
     for name, wheels in (
         (nativewheels.WORKFLOW, nativewheels.wheels_workflow(text, origin)),
@@ -370,59 +376,21 @@ def _named(value: object, integration: str, timeout: int, extras_words: str = ''
     """*value* with its placeholders rendered (integration branch, part timeout, declared extras, Python). PURE.
 
     :data:`INTEGRATION_PLACEHOLDER` in every string becomes *integration*, :data:`EXTRAS_PLACEHOLDER` the
-    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`MACOS_PLACEHOLDER`
-    :data:`MACOS_PROVISION`; a string that IS
+    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`VENV_PLACEHOLDER`
+    :data:`FAMILY_VENV`, :data:`MACOS_PLACEHOLDER` :data:`MACOS_PROVISION`; a string that IS
     :data:`PART_TIMEOUT_PLACEHOLDER` becomes the int *timeout*.
     """
     if value == PART_TIMEOUT_PLACEHOLDER:
         return timeout
     if isinstance(value, str):
         named = value.replace(INTEGRATION_PLACEHOLDER, integration).replace(EXTRAS_PLACEHOLDER, extras_words)
-        return named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(MACOS_PLACEHOLDER, MACOS_PROVISION)
+        named = named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(VENV_PLACEHOLDER, FAMILY_VENV)
+        return named.replace(MACOS_PLACEHOLDER, MACOS_PROVISION)
     if isinstance(value, dict):
         return {key: _named(item, integration, timeout, extras_words) for key, item in value.items()}
     if isinstance(value, list):
         return [_named(item, integration, timeout, extras_words) for item in value]
     return value
-
-
-#: A sync line installing every extra -- the over-install the per-need declaration ends (user, 2026-11-20).
-_EVERYTHING: Final = re.compile(r'\buv sync\b[^\n]*(--all-extras|--extra[ =]all\b)')
-
-
-def refuse_everything(workflow: object, origin: str) -> None:
-    """ALL-EXTRAS-REFUSED: no rendered step syncs every extra; the repo declares extras and needs instead."""
-    if isinstance(workflow, str):
-        if _EVERYTHING.search(workflow):
-            msg = (
-                f'{origin}: ALL-EXTRAS-REFUSED -- {workflow!r} syncs every extra; declare [tool.dev_lab.dep] extras '
-                '(every environment) and needs (need -> extra), and sync the part with `depneeds flags`'
-            )
-            raise ValueError(msg)
-    elif isinstance(workflow, dict):
-        for item in workflow.values():
-            refuse_everything(item, origin)
-    elif isinstance(workflow, list):
-        for item in workflow:
-            refuse_everything(item, origin)
-
-
-def refuse_foreign_python(workflow: dict[str, Any], origin: str) -> None:
-    """MACOS-INTERPRETER (dev-lab #1105): every job that syncs installs the macOS interpreter first and syncs onto it.
-
-    A job's first ``uv sync`` must follow a step running :data:`MACOS_PROVISION`, and every sync must carry
-    :data:`RUNNER_SYNC_FLAGS`; otherwise a macOS runner would sync onto an interpreter nobody provisioned.
-    """
-    for job_name, job in workflow.get('jobs', {}).items():
-        runs = [str(step.get('run', '')) for step in job.get('steps', [])]
-        syncs = [at for at, run in enumerate(runs) if 'uv sync' in run]
-        door = f"use `{PYTHON_PLACEHOLDER}` and `{MACOS_PLACEHOLDER}` (the base's `setup` steps)"
-        if syncs and not any(MACOS_PROVISION in run for run in runs[: syncs[0]]):
-            msg = f'{origin} job {job_name}: MACOS-INTERPRETER -- no step installs it before it syncs; {door}'
-            raise ValueError(msg)
-        if bad := [runs[at] for at in syncs if RUNNER_SYNC_FLAGS not in runs[at]]:
-            msg = f'{origin} job {job_name}: MACOS-INTERPRETER -- {bad[0]!r} syncs without the family flags; {door}'
-            raise ValueError(msg)
 
 
 def light_gates(root: Path) -> bool:

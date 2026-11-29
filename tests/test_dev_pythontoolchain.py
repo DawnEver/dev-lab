@@ -12,11 +12,12 @@ from typing import Final
 
 import pytest
 
-from dev_lab.dev import ciworkflows
+from dev_lab.dev import ciworkflowrefusals, ciworkflows
 from dev_lab.dev.ciworkflowshape import BASE_PATH
 from dev_lab.dev.famtests.pythontoolchain import ForeignPython, assert_the_family_python
 from dev_lab.dev.hpcaccount.spec import DEFAULT_PYTHON
 from dev_lab.dev.pythontoolchain import (
+    FAMILY_VENV,
     MACOS_FORMULAE,
     MACOS_PROVISION,
     MACOS_SYNC_FLAGS,
@@ -25,7 +26,9 @@ from dev_lab.dev.pythontoolchain import (
     RUNNER_SYNC_FLAGS,
     SYNC_FLAGS,
     VERSION,
+    ambient_venvs,
     drift,
+    family_venv,
     main,
     unpinned_syncs,
     write,
@@ -76,7 +79,7 @@ def test_a_runner_syncs_the_provisioned_interpreter_on_macos_and_the_managed_one
 def test_the_ci_base_types_no_python_version() -> None:
     """The workflows reach the version only through the placeholder; a literal there would be a second source."""
     base = BASE_PATH.read_text(encoding='utf-8')
-    assert ciworkflows.PYTHON_PLACEHOLDER in base
+    assert ciworkflowrefusals.PYTHON_PLACEHOLDER in base
     assert '--python 3' not in base
     assert VERSION not in base
 
@@ -154,3 +157,41 @@ def test_the_check_door_exits_by_its_verdict(tmp_path: Path, capsys: pytest.Capt
     assert 'requires-python' in capsys.readouterr().out
     assert main(['render', '--repo', str(root)]) == 0
     assert main(['check', '--repo', str(root)]) == 0
+
+
+def test_the_family_venv_is_made_on_the_one_version_and_a_moved_version_moves_it() -> None:
+    """A data repo's check door made its venv on the runner's python3 (older than requires-python) and failed.
+
+    PLANTED CONTROL: the command derives from its argument, so moving :data:`VERSION` moves every rendered venv.
+    """
+    assert family_venv(VERSION) == FAMILY_VENV
+    assert f'python install -q --no-config {VERSION} ' in FAMILY_VENV
+    assert f'venv -q --no-config --clear --managed-python --python {VERSION}' in FAMILY_VENV
+    moved = family_venv('3.99')
+    assert moved != FAMILY_VENV
+    assert '--python 3.99' in moved
+    assert VERSION not in moved
+    assert ambient_venvs(FAMILY_VENV + ' "$RUNNER_TEMP/door"') == [], 'its own uv bootstrap is the one allowed'
+
+
+@pytest.mark.parametrize(
+    ('workflow', 'ambient'),
+    [
+        ({'run': 'python3 -I -m venv "$RUNNER_TEMP/door"'}, ['python3 -I -m venv "$RUNNER_TEMP/door"']),
+        ([{'steps': [{'run': 'x\npython3 -m venv d && y'}]}], ['python3 -m venv d && y']),
+        ({'run': 'python3 -I -m venv "$RUNNER_TEMP/uv-boot"'}, []),
+        ({'run': 'python -m venv .smoke'}, []),  # an interpreter its job provisioned (the wheels smoke)
+    ],
+)
+def test_every_ambient_venv_line_is_read_at_any_depth(workflow: object, ambient: list[str]) -> None:
+    assert ambient_venvs(workflow) == ambient
+
+
+def test_a_rendered_venv_on_the_runner_s_python3_is_named(tmp_path: Path) -> None:
+    root = _repo(tmp_path / 'consumer')
+    write(root)
+    _workflow(root, 'python3 -I -m venv "$RUNNER_TEMP/door"')
+    with pytest.raises(ForeignPython, match=r"makes a venv on the runner's python3"):
+        assert_the_family_python(root=root)
+    _workflow(root, FAMILY_VENV + ' "$RUNNER_TEMP/door"')
+    assert_the_family_python(root=root)

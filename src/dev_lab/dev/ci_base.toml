@@ -447,7 +447,7 @@ method = [
     { name = "Install the review method", run = '''
 cd "$RUNNER_TEMP"
 export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.${FORGE_URL:-$GITHUB_SERVER_URL}/.extraHeader" GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "${FAMILY_READ_TOKEN:-$GITHUB_TOKEN}" | base64 -w0)"
-python3 -I -m venv "$RUNNER_TEMP/ai-lab" && "$RUNNER_TEMP/ai-lab/bin/python" -I -m pip install -q uv
+@family-venv@ "$RUNNER_TEMP/ai-lab"
 AI_LAB_REV=$(python3 -I -c 'import sys, tomllib
 lock = tomllib.loads(sys.stdin.read())
 (source,) = [p["source"] for p in lock.get("package", []) if p["name"] == "ai-lab"] or sys.exit("the door lock pins no ai-lab")
@@ -456,9 +456,9 @@ print(source["git"].rpartition("#")[2])' < "$RUNNER_TEMP/dev-lab/uv.lock") || ex
 git clone -q --no-tags --filter=blob:none --no-checkout "${FAMILY_SOURCE}ai-lab.git" "$RUNNER_TEMP/ai-lab-src"
 git -C "$RUNNER_TEMP/ai-lab-src" fetch -q --no-tags origin "$AI_LAB_REV"
 git -C "$RUNNER_TEMP/ai-lab-src" checkout -q --detach "$AI_LAB_REV"
-"$RUNNER_TEMP/ai-lab/bin/uv" export --no-config --project "$RUNNER_TEMP/ai-lab-src" --frozen --no-hashes --no-header --no-annotate --no-emit-project > "$RUNNER_TEMP/ai-lab.txt"
-"$RUNNER_TEMP/ai-lab/bin/uv" pip install --no-config --no-deps --python "$RUNNER_TEMP/ai-lab/bin/python" -r "$RUNNER_TEMP/ai-lab.txt"
-"$RUNNER_TEMP/ai-lab/bin/uv" pip install --no-config --no-deps --python "$RUNNER_TEMP/ai-lab/bin/python" "$RUNNER_TEMP/ai-lab-src"
+"$RUNNER_TEMP/uv-boot/bin/uv" export --no-config --project "$RUNNER_TEMP/ai-lab-src" --frozen --no-hashes --no-header --no-annotate --no-emit-project > "$RUNNER_TEMP/ai-lab.txt"
+"$RUNNER_TEMP/uv-boot/bin/uv" pip install --no-config --no-deps --python "$RUNNER_TEMP/ai-lab/bin/python" -r "$RUNNER_TEMP/ai-lab.txt"
+"$RUNNER_TEMP/uv-boot/bin/uv" pip install --no-config --no-deps --python "$RUNNER_TEMP/ai-lab/bin/python" "$RUNNER_TEMP/ai-lab-src"
 ''', env = { FAMILY_READ_TOKEN = "${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && secrets.FAMILY_READ_TOKEN || '' }}", GITHUB_TOKEN = "${{ github.token }}" } },
     { name = "Keep the review keys in memory", run = 'git config --global credential.helper "cache --timeout=1800 --socket=$RUNNER_TEMP/git-credential-cache/socket"' },
 ]
@@ -497,6 +497,9 @@ review = [
 # --no-deps -- a name the lock lacks refuses the job, and a test imports each verb to prove the set suffices; the door lives in a
 # venv of its own (REVIEW_PYTHON). Every uv call runs from $RUNNER_TEMP with --no-config (F-963500c5db57): a PR's
 # uv.toml or [tool.uv.pip] in the checkout would otherwise name the index the locked packages come from.
+# The door's venv runs THE FAMILY PYTHON (`@family-venv@`, pythontoolchain.FAMILY_VENV): the runner's python3 only
+# bootstraps uv, which installs the family interpreter -- a venv on a python3 older than dev-lab's requires-python
+# cannot install the door (AMBIENT-PYTHON, refused at render). Every uv call runs that bootstrapped uv.
 # The door is fetched by sha as well as cloned: a commit not on a branch head the clone took is still served by sha
 # while it is reachable on the forge.
 door = [
@@ -519,15 +522,15 @@ fi
 git clone -q --no-tags --filter=blob:none --no-checkout "${FAMILY_SOURCE}dev-lab.git" "$RUNNER_TEMP/dev-lab"
 git -C "$RUNNER_TEMP/dev-lab" fetch -q --no-tags origin "$DEV_LAB_REF"
 git -C "$RUNNER_TEMP/dev-lab" checkout -q --detach FETCH_HEAD
-python3 -I -m venv "$RUNNER_TEMP/review" && "$RUNNER_TEMP/review/bin/python" -I -m pip install -q uv
-"$RUNNER_TEMP/review/bin/uv" export --no-config --project "$RUNNER_TEMP/dev-lab" --frozen --no-hashes --no-header --no-annotate --no-emit-project > "$RUNNER_TEMP/review.txt"
+@family-venv@ "$RUNNER_TEMP/review"
+"$RUNNER_TEMP/uv-boot/bin/uv" export --no-config --project "$RUNNER_TEMP/dev-lab" --frozen --no-hashes --no-header --no-annotate --no-emit-project > "$RUNNER_TEMP/review.txt"
 if [ -n "$DOOR_ONLY" ]; then
 grep -E "^($DOOR_ONLY)( @ |==)" "$RUNNER_TEMP/review.txt" > "$RUNNER_TEMP/only.txt" && [ "$(wc -l < "$RUNNER_TEMP/only.txt")" -eq "$(echo "$DOOR_ONLY" | awk -F'|' '{print NF}')" ] || { echo "DOOR_ONLY=$DOOR_ONLY names a package the door's lock does not pin"; exit 1; }
-"$RUNNER_TEMP/review/bin/uv" pip install --no-config --no-deps --python "$RUNNER_TEMP/review/bin/python" -r "$RUNNER_TEMP/only.txt"
+"$RUNNER_TEMP/uv-boot/bin/uv" pip install --no-config --no-deps --python "$RUNNER_TEMP/review/bin/python" -r "$RUNNER_TEMP/only.txt"
 else
-"$RUNNER_TEMP/review/bin/uv" pip install --no-config --python "$RUNNER_TEMP/review/bin/python" -r "$RUNNER_TEMP/review.txt"
+"$RUNNER_TEMP/uv-boot/bin/uv" pip install --no-config --python "$RUNNER_TEMP/review/bin/python" -r "$RUNNER_TEMP/review.txt"
 fi
-"$RUNNER_TEMP/review/bin/uv" pip install --no-config --python "$RUNNER_TEMP/review/bin/python" --no-deps "$RUNNER_TEMP/dev-lab"
+"$RUNNER_TEMP/uv-boot/bin/uv" pip install --no-config --python "$RUNNER_TEMP/review/bin/python" --no-deps "$RUNNER_TEMP/dev-lab"
 echo "REVIEW_PYTHON=$RUNNER_TEMP/review/bin/python" >> "$GITHUB_ENV"
 ''', env = { DOOR_SHA = "${{ github.event.pull_request.base.sha || env.INTEGRATION_SHA }}", FAMILY_READ_TOKEN = "${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && secrets.FAMILY_READ_TOKEN || '' }}", GITHUB_TOKEN = "${{ github.token }}" } },
 ]
@@ -907,8 +910,8 @@ steps = [
     { use-steps = "door" },
     { name = "Check out the whole head", run = "git sparse-checkout disable" },
     { name = "Install typos as the door's lock pins it", run = '''
-"$RUNNER_TEMP/review/bin/uv" export --no-config --project "$RUNNER_TEMP/dev-lab" --frozen --extra test --no-hashes --no-header --no-annotate --no-emit-project | grep -E '^typos==' > "$RUNNER_TEMP/typos.txt" || { echo "the door's lock pins no typos"; exit 1; }
-"$RUNNER_TEMP/review/bin/uv" pip install --no-config --no-deps --python "$RUNNER_TEMP/review/bin/python" -r "$RUNNER_TEMP/typos.txt"
+"$RUNNER_TEMP/uv-boot/bin/uv" export --no-config --project "$RUNNER_TEMP/dev-lab" --frozen --extra test --no-hashes --no-header --no-annotate --no-emit-project | grep -E '^typos==' > "$RUNNER_TEMP/typos.txt" || { echo "the door's lock pins no typos"; exit 1; }
+"$RUNNER_TEMP/uv-boot/bin/uv" pip install --no-config --no-deps --python "$RUNNER_TEMP/review/bin/python" -r "$RUNNER_TEMP/typos.txt"
 ''' },
     { name = "ruff check", run = '"$RUNNER_TEMP/review/bin/ruff" check --force-exclude .' },
     { name = "ruff format --check", if = "${{ !cancelled() }}", run = '"$RUNNER_TEMP/review/bin/ruff" format --check --force-exclude .' },
