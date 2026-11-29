@@ -15,6 +15,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'needs',  # ORIGINAL: 2026-11-24, one family need registry; a missing declared need fails by name (T2)
     'testcost',  # ORIGINAL: 2026-11-24, cost derived from the durations ledger against the host budget (T3, H1)
     'baselines',  # ORIGINAL: 2026-11-24, baselines live in the run store, one lock in the repo (H2)
+    'baselinelocks',  # ORIGINAL: 2026-11-29, which declared lock and store namespace serve a baseline (D278)
     'cargostep',  # ORIGINAL: 2026-11-24, verify runs cargo test natively beside pytest, its own result (T8)
     'oraclegc',  # ORIGINAL: 2026-11-25, a report-only GC of the run store, every branch a root (D86)
     'rangebase',  # ORIGINAL: 2026-11-26, one family answer for no merge base with the integration branch
