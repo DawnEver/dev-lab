@@ -29,6 +29,7 @@ Rust change gets a verdict without the producer-only full part. ``--part cargo``
 from __future__ import annotations
 
 import shutil
+import tempfile
 import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
@@ -39,6 +40,7 @@ from lab_commons.hpc.shell import FULL
 from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 
+from dev_lab.dev import heavybox
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
@@ -223,7 +225,15 @@ def step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    code = tee(argv(cargo, manifest, command), cwd=root, handle=handle)
+    with tempfile.TemporaryDirectory() as scratch:
+        run, record = heavybox.boxed(
+            argv(cargo, manifest, command), command, root=root, queue_s=heavybox.MEASURE_WAIT_S,
+            outcome=Path(scratch) / 'outcome.json',
+        )  # fmt: skip
+        code = tee(run, cwd=root, handle=handle)
+        cut = heavybox.refused(record)
+    if cut:
+        return StepReport(name=name, truncated=tuple(f'{name}: {why}' for why in cut))
     return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
 
 
@@ -251,8 +261,21 @@ def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | N
     def spawn(command: list[str]) -> int:
         return _door.run(command, cwd=root, check=False).returncode
 
-    launch = run or spawn
-    codes = {node(one, command): launch(argv(cargo, one, command)) for one in found for command in COMMANDS}
+    launch, toolchain = run or spawn, cargo
+
+    def boxed(manifest: str, command: str) -> int:
+        with tempfile.TemporaryDirectory() as scratch:
+            spelled, record = heavybox.boxed(
+                argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
+                outcome=Path(scratch) / 'outcome.json',
+            )  # fmt: skip
+            code = launch(spelled)
+            if cut := heavybox.refused(record):
+                emit(f'verify: {node(manifest, command)}: {"; ".join(cut)}', err=True)
+                return code or 1
+            return code
+
+    codes = {node(one, command): boxed(one, command) for one in found for command in COMMANDS}
     sha = _door.run(
         [git, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, encoding='utf-8', check=True
     )
