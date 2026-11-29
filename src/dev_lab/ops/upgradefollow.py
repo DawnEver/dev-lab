@@ -17,7 +17,11 @@ only what moved) and judges the step from the installed sha to the branch tip:
 
 Every attempt that is not a no-op is ONE audit line (``from``, ``to``, ``result``, ``detail``, ``at``) in
 ``<home>/upgrade-follow/audit.jsonl``, and a refusal or a failure is alerted -- once while it stands: a tick that
-would repeat the last line exactly records and alerts nothing.
+would repeat the last line exactly records and alerts nothing -- unless that line's alert reached no channel, so an
+undelivered alert is sent again next tick (``alerted``). NO FAILURE IS QUIET (2026-11-29: the timer sat FAILED for
+days, nobody told): a tick that RAISES -- an unreadable branch, a dead fetch -- is a ``failed`` line and an alert as
+well, and every failed detail names its door (:func:`door`): the interpreter mismatch names the rebuild
+(:mod:`dev_lab.ops.upgraderebuild`), anything else the unit's journal.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Final
 
@@ -35,15 +40,19 @@ from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.netverb import run_network_verb
-from dev_lab.ops import upgrade
+from dev_lab.ops import upgrade, upgraderebuild
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.statelock import exclusive
 
-__all__ = ['AUDIT', 'Line', 'LineReader', 'follow', 'read_line']
+__all__ = ['AUDIT', 'LOG', 'TIMER', 'Line', 'LineReader', 'door', 'follow', 'read_line']
 
 #: The audit file, under ``[ops] home``.
 AUDIT: Final = 'upgrade-follow/audit.jsonl'
 _CACHE: Final = 'upgrade-follow/source.git'
+#: The follow timer's unit name, after the ops unit prefix (:mod:`dev_lab.ops.installunits` renders it).
+TIMER: Final = 'upgrade-follow'
+#: Where a tick's full output is: the follow timer's service journal.
+LOG: Final = f"journalctl -u '*-{TIMER}.service'"
 
 
 @dataclass(frozen=True)
@@ -100,15 +109,32 @@ def _last(path: Path) -> dict[str, str]:
     return json.loads(rows[-1]) if rows else {}
 
 
+def door(config: OpsConfig, detail: str) -> str:
+    """*detail* with its door: the rebuild for an interpreter the target refuses, else the unit's journal."""
+    refused = upgraderebuild.mismatch(detail)
+    if refused is None or config.upgrade is None:
+        return f'{detail} -- the full output: {LOG}'
+    version, spec = refused
+    role = config.upgrade
+    return (
+        f'{detail} -- [ops] python is Python {version} and the target requires {spec}: an upgrade rebuilds the venv '
+        f'on a fitting Python (dev_lab.ops.upgraderebuild), so this installed dev-lab predates it; bootstrap once: '
+        f'{upgraderebuild.bootstrap_door(role.source, role.follow or role.ref, str(config.path), spec)}'
+    )
+
+
 def _record(config: OpsConfig, alert: Callable[[str, str], bool], row: dict[str, str]) -> None:
-    """Append *row* and alert a non-install -- unless the last line already says exactly this."""
+    """Append *row* and alert a non-install -- unless the last line already says exactly this AND was delivered."""
     path = config.home / AUDIT
-    if {key: value for key, value in _last(path).items() if key != 'at'} == row:
+    last = _last(path)
+    said = {key: value for key, value in last.items() if key not in {'at', 'alerted'}}
+    if said == row and last.get('alerted') != 'no':
         return
+    title = f'upgrade --follow {row["result"].upper()}: {row["to"][:12] or "no tip"}'
+    alerted = row['result'] == 'installed' or alert(title, row['detail'])
     with path.open('a', encoding='utf-8') as audit:
-        audit.write(json.dumps({**row, 'at': datetime.now(UTC).isoformat(timespec='seconds')}) + '\n')
-    if row['result'] != 'installed':
-        alert(f'upgrade --follow {row["result"].upper()}: {row["to"][:12]}', row['detail'])
+        stamp = datetime.now(UTC).isoformat(timespec='seconds')
+        audit.write(json.dumps({**row, 'at': stamp, **({} if alerted else {'alerted': 'no'})}) + '\n')
 
 
 def follow(
@@ -126,28 +152,52 @@ def follow(
     if role is None or not role.follow:
         return 2, f'refused: {config.path} declares no follow in [ops.upgrade]; upgrades stay consented'
     old = upgrade.commit(config, probe)
-    if not old:
-        return 2, 'refused: no installed dev-lab commit is recordable (direct_url.json), so no rollback is possible'
     state = config.home / AUDIT
     with exclusive(state.parent):
-        seen = (line or (lambda s, b, i: read_line(s, b, i, cache=config.home / _CACHE)))(role.source, role.follow, old)
-        if seen.tip == old or seen.behind:
-            return 0, f'nothing to do: dev-lab {old} is at or ahead of {role.follow} ({seen.tip})'
-        row = {'from': old, 'to': seen.tip}
-        if not seen.fast_forward:
-            why = f'refused: {seen.tip} ({role.follow}) is not a fast-forward from the installed {old}'
-            _record(config, alert, {**row, 'result': 'refused', 'detail': why})
+        if not old:  # [ops] python itself is broken or foreign: as loud as a failed install
+            why = 'refused: no installed dev-lab commit is recordable (direct_url.json), so no rollback is possible'
+            _record(config, alert, {'from': '', 'to': '', 'result': 'refused', 'detail': door(config, why)})
             return 2, why
-        if not seen.on_line:
-            why = f'refused: the installed {old} is not on the first-parent line of {role.follow} at {seen.tip}'
-            _record(config, alert, {**row, 'result': 'refused', 'detail': why})
-            return 2, why
+        try:
+            return _tick(config, old, alert=alert, line=line, install=install, probe=probe, fetch=fetch,
+                         candidate=candidate)  # fmt: skip
+        except (OSError, ValueError) as broke:
+            said = door(config, f'failed: the tick raised {type(broke).__name__}: {broke}')
+            _record(config, alert, {'from': old, 'to': '', 'result': 'failed', 'detail': said})
+            return 1, said
 
-        def pinned(source: str, ref: str) -> tuple[str, str]:  # the tip judged IS the tip installed
-            return (seen.tip, seen.lock) if ref == role.ref else fetch(source, ref)
 
-        installer = {'install': install} if install is not None else {}
-        code, said = upgrade.run(config, **installer, probe=probe, fetch=pinned, candidate=candidate)
-        result = 'installed' if code == 0 else 'rolled-back' if 'restored' in said else 'failed'
-        _record(config, alert, {**row, 'result': result, 'detail': said})
+def _tick(
+    config: OpsConfig,
+    old: str,
+    *,
+    alert: Callable[[str, str], bool],
+    line: LineReader | None,
+    install: upgrade.Runner | None,
+    probe: upgrade.Runner,
+    fetch: upgrade.Fetcher,
+    candidate: Callable[[OpsConfig], str | None] | None,
+) -> tuple[int, str]:
+    """The tick under the state lock, from the installed *old* (see the module docstring)."""
+    role = upgrade.upgrade_role(config)
+    seen = (line or partial(read_line, cache=config.home / _CACHE))(role.source, role.follow, old)
+    if seen.tip == old or seen.behind:
+        return 0, f'nothing to do: dev-lab {old} is at or ahead of {role.follow} ({seen.tip})'
+    row = {'from': old, 'to': seen.tip}
+    if not seen.fast_forward:
+        why = f'refused: {seen.tip} ({role.follow}) is not a fast-forward from the installed {old}'
+        _record(config, alert, {**row, 'result': 'refused', 'detail': why})
+        return 2, why
+    if not seen.on_line:
+        why = f'refused: the installed {old} is not on the first-parent line of {role.follow} at {seen.tip}'
+        _record(config, alert, {**row, 'result': 'refused', 'detail': why})
+        return 2, why
+
+    def pinned(source: str, ref: str) -> tuple[str, str]:  # the tip judged IS the tip installed
+        return (seen.tip, seen.lock) if ref == role.ref else fetch(source, ref)
+
+    code, said = upgrade.run(config, install=install, probe=probe, fetch=pinned, candidate=candidate)
+    result = 'installed' if code == 0 else 'rolled-back' if 'restored' in said else 'failed'
+    said = said if code == 0 else door(config, said)
+    _record(config, alert, {**row, 'result': result, 'detail': said})
     return (0 if code == 0 else 1), said

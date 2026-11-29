@@ -20,6 +20,9 @@ A SUBJECT DERIVED HERE IS STILL ASKED OF A REACHED HOST (incident 2026-11-22: a 
 ``green (subject derived here)`` while its host could not render the protection at all -- no family layer for its
 roles -- and the granted step was refused at run). The host's ``--subject`` runs the rendering its apply runs, so a
 host that cannot derive it BLOCKS; an unreached host's is listed unchecked, as its door is.
+
+AN UPGRADE ITS HOST CANNOT CARRY OUT BLOCKS (2026-11-29: a code spent on an install uv refused): a reached host's
+installed upgrade is asked whether it reaches the granted commit (:mod:`dev_lab.dev.planrunupgrade`).
 """
 
 from __future__ import annotations
@@ -34,7 +37,7 @@ from typing import Any, Final
 
 from lab_commons.config import section
 
-from dev_lab.dev import devhost, devsource, forgesecrets, sshholdprobe, sshholdwire
+from dev_lab.dev import devhost, devsource, forgesecrets, planrunupgrade, sshholdprobe, sshholdwire
 from dev_lab.dev import remote as ssh_remote
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.planremote import Remote
@@ -59,6 +62,7 @@ from dev_lab.ops.consent.door import PREFLIGHT_FRESH_S, endpoint_send, subject_r
 from dev_lab.ops.consent.plan import Plan, not_registered, unregistered
 from dev_lab.ops.forgerequests import ACCOUNT_ACTION, REVOKE_ACTION
 from dev_lab.ops.giteaadmin import ForgeRefused
+from dev_lab.ops.upgrade import ACTION as UPGRADE_ACTION
 
 __all__ = [
     'BLOCKED',
@@ -352,7 +356,15 @@ def _asked_of_host(plan: Plan, steps: Steps, index: int, remote: Remote, after: 
         why = (f'the host could not derive the subject ({derived})' if status else
                f'the host derives subject {derived}, the plan grants {granted}')  # fmt: skip
         return f'BLOCKED -- {why}', True, ''
-    return _stands(refusal, plan, steps, index) or ('green', False, '')
+    return _stands(refusal, plan, steps, index) or _carried(plan.grants[index]['action'], step, granted, remote)
+
+
+def _carried(action: str, step: Step, granted: str, remote: Remote) -> Checked:
+    """Green, unless *action* is an upgrade its host's INSTALLED upgrade cannot carry out (:mod:`.planrunupgrade`)."""
+    if action != UPGRADE_ACTION:
+        return 'green', False, ''
+    blocker, unchecked = planrunupgrade.doomed(step, granted, remote)
+    return (blocker, True, '') if blocker else ('green', False, unchecked)
 
 
 #: What no preflight can ask of a host it did not reach, whichever way the step's subject was checked.
