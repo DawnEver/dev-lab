@@ -38,8 +38,11 @@ reads it: a sha a live run file names (``forge-runs/``), a sha a queued or runni
 account works under (``squeue --me -o %Z`` at or under ``runs/<sha>/tree`` or ``jobs/<sha>``,
 :func:`occupied_shas`), or a sha ACTIVE within ``min_age`` -- its run state, its tree, its artifact,
 or a stream directory under ``.lab-ci`` touched (being built, or a round ended and not yet gathered). An unreadable
-queue (``None``) keeps every tree. NOT "no record yet": measured 2026-10-15 on the served accounts, 9 run
-states in 10 had no record -- runs SUPERSEDED by a newer commit or released, which nobody will ever gather --
+queue (``None``) keeps every tree but a FINISHED run's (every part recorded: no job of it is left to work there),
+and says so in :attr:`Plan.notes` (measured 2026-11-30: a verification account's dry run, its kit retention
+started outside the account's declared setup, selected no tree of 965,753 files under ``runs``). NOT "no record
+yet": measured 2026-10-15 on the served accounts, 9 run states in 10 had no record -- runs SUPERSEDED by a
+newer commit or released, which nobody will ever gather --
 and that clause kept 79 trees of 81 and every env.
 
 THE COLLECT CACHE (``collect/``, :mod:`lab_commons.hpc.collect`) is one ``<key>.json`` per collection key,
@@ -97,6 +100,7 @@ from dev_lab.dev.storage import worktrees_root
 from dev_lab.dev.tablequantity import quantity, values
 
 __all__ = [
+    'UNREAD_QUEUE',
     'Doomed',
     'Plan',
     'Policy',
@@ -173,6 +177,7 @@ class Plan:
     doomed: tuple[Doomed, ...]
     harder: tuple[Doomed, ...] = ()
     commands: tuple[tuple[str, ...], ...] = ()
+    notes: tuple[str, ...] = ()  # why a rule decided less than it could, each naming its cause
 
 
 def _age(path: Path, now: datetime) -> timedelta:
@@ -315,6 +320,15 @@ def slurm_occupied(run: Callable[..., Any] = _door.run) -> set[str] | None:
     return occupied_shas(parse_workdirs(done.stdout)) if done.returncode == 0 else None
 
 
+#: Said when the queue cannot be read: what it keeps, and the door (the account's declared ``setup`` puts Slurm on
+#: PATH, as every tick and deploy runs it).
+UNREAD_QUEUE: Final = (
+    f'the Slurm queue could not be read ({" ".join(WORKDIRS_COMMAND[:2])} failed or is not on PATH): only finished '
+    "runs' trees go; unfinished trees, artifacts, envs, native builds and toolchains are kept -- run retention "
+    "inside the account's declared setup ([hpc.clusters.<c>] setup), where squeue answers"
+)
+
+
 def cluster_plan(
     home: Path,
     policy: Policy,
@@ -353,18 +367,19 @@ def cluster_plan(
             harder.append((when, sha))
         else:
             doomed += [Doomed(part, 'run-not-a-carry-source') for part in _parts(path)]
-    if occupied is not None:
-        unrecorded = {path.name: state for path, state, _ in states if 'record' not in state}
-        doomed += [
-            Doomed(
-                tree,
-                'tree-not-in-flight',
-                keep=_kept_streams(ci, tree.parent.name, unrecorded.get(tree.parent.name)),
-                idle_hours=policy.min_age / _HOUR,
-            )
-            for tree in _trees(ci)
-            if tree.parent.name not in kept
-        ]
+    unrecorded = {path.name: state for path, state, _ in states if 'record' not in state}
+    # a recorded run's parts all ended, so no job of it works in its tree: an unreadable queue keeps only the rest
+    finished = {path.name for path, state, _ in states if 'record' in state}
+    doomed += [
+        Doomed(
+            tree,
+            'tree-not-in-flight',
+            keep=_kept_streams(ci, tree.parent.name, unrecorded.get(tree.parent.name)),
+            idle_hours=policy.min_age / _HOUR,
+        )
+        for tree in _trees(ci)
+        if tree.parent.name not in kept and (occupied is not None or tree.parent.name in finished)
+    ]
     doomed += _retired_kept_streams(ci, states)
     if occupied is not None:
         doomed += _dead_artifacts(ci / 'artifacts', flying)
@@ -380,7 +395,8 @@ def cluster_plan(
     doomed += [Doomed(run, 'run-emptied', if_empty=True) for run in _entries(ci / 'runs')
                if run.is_dir() and set(_entries(run)) <= going]  # fmt: skip
     doomed = [d for d in doomed if d.path.exists() or d.path.is_symlink()]
-    return Plan(tuple(doomed), hard, tuple(commands))
+    notes = () if occupied is not None else (UNREAD_QUEUE,)
+    return Plan(tuple(doomed), hard, tuple(commands), notes)
 
 
 def _dead_artifacts(store: Path, flying: set[str]) -> list[Doomed]:

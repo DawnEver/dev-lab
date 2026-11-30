@@ -276,6 +276,8 @@ def serve_pass(
         if not mine:
             return None
         plan = (planner or _plan_for)(root, policy, cluster=cluster, home=home, account=account, now=now, live=live())
+        for note in plan.notes:
+            say(f'[retention] {note}')
         plan = _with_left_behind(plan, home, account, say) if cluster else plan
         done = apply(plan, policy, usage=measured, dry_run=False, say=say, run=run)
     for line in quotawatch.lines(quotawatch.freed(measured, done.freed_bytes, done.freed_files), policy):
@@ -313,6 +315,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     plan = _plan_for(
         Path.cwd(), policy, cluster=args.cluster, home=home, account=account, now=now, live=_live_shas()
     )  # fmt: skip
+    for note in plan.notes:
+        emit(f'[retention] {note}')
     plan = _with_left_behind(plan, home, account, emit) if args.cluster else plan
     usage = read_usage(home if args.cluster else Path.cwd(), cluster=args.cluster)
     done = apply(plan, policy, usage=usage, dry_run=not args.apply, say=emit)

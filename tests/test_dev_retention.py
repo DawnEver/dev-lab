@@ -384,14 +384,22 @@ def test_a_tree_a_slurm_job_runs_in_is_kept_under_every_rule(home: Path) -> None
     assert not (home / 'lab' / 'runs' / 'a4' / 'tree').exists(), 'PLANTED CONTROL: pressure still prunes the rest'
 
 
-def test_an_unreadable_queue_deletes_no_tree(home: Path) -> None:
-    plan = cluster_plan(home, POLICY, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES, occupied=None)
-    near = Usage(used=95 * 10**9, limit=100 * 10**9, files=None, files_limit=None)
-    apply(plan, POLICY, usage=near, dry_run=False, say=lambda _: None, run=_no_run)
-    trees = home / 'lab' / 'runs'
-    assert {t.name for t in trees.iterdir()} >= {'a1', 'a2', 'a3', 'a4', 'a5', 'g1', 'orphan'}
-    assert not (home / 'lab' / 'runs' / 'a1' / 'base').exists(), 'PLANTED CONTROL: the run rules still decide runs'
-    assert not any(d.rule.endswith('-unreferenced') or d.rule == 'tree-not-in-flight' for d in plan.doomed)
+def test_an_unreadable_queue_still_reclaims_a_finished_runs_tree(home: Path) -> None:
+    # measured 2026-11-30 on a verification account: 965,753 files under runs/, the dry run selected no tree --
+    # an unreadable queue kept EVERY tree, though a recorded run's parts all ended and no job can work in its tree
+    _run(home, 'live1', 'e1', OLD)  # recorded, yet named by a live run file: in flight
+    plan = cluster_plan(home, POLICY, root=home / 'lab', now=NOW, live={'f1', 'live1'}, repo='r', sources=SOURCES,
+                        occupied=None)  # fmt: skip
+    trees = {d.path.parent.name for d in plan.doomed if d.rule == 'tree-not-in-flight'}
+    assert trees == {'a1', 'a2', 'a3', 'a4', 'a5', 'b1'}, 'every finished, idle, not-live run'
+    assert not trees & {'f1', 'g1', 'orphan', 'building', 'live1'}, 'unfinished or stateless trees stay unprovable'
+    assert all(d.idle_hours is not None for d in plan.doomed if d.rule == 'tree-not-in-flight'), 're-read at removal'
+    assert not any(d.rule.endswith('-unreferenced') for d in plan.doomed), 'builds stay unprovable'
+    assert any('queue' in note and 'squeue' in note for note in plan.notes), 'the wall names its cause'
+
+
+def test_a_readable_queue_says_nothing(home: Path) -> None:
+    assert _plan(home).notes == ()
 
 
 def test_the_queue_read_fails_closed() -> None:

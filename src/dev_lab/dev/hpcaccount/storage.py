@@ -168,15 +168,19 @@ def ticks_command() -> str:
     return f"crontab -l 2>/dev/null | grep -c -F '{MARK}' || true"
 
 
-def retention_command(target: Target, *, apply: bool) -> str:
+def retention_command(grant: Grant, target: Target, *, apply: bool) -> str:
     """The shell line that runs the account's own retention over its declared root: a dry run unless *apply*.
 
     THE ROOT IS PASSED, never left to the login file (as the cron line passes it): a deploy that could not finish
     wrote no ``export LAB_ROOT``, and an account whose quota is full cannot finish a deploy -- so the one verb that
     frees space would need the deploy that needs space (measured 2026-11-22, a deadlock).
+
+    IN THE GRANT'S ``setup``, as its ticks and deploy run: outside it Slurm may be off PATH, the queue unreadable, and
+    an unreadable queue keeps every unfinished tree (:data:`~dev_lab.dev.retentionplan.UNREAD_QUEUE`).
     """
     retention = in_checkout(target, ['-m', 'dev_lab.dev.retention', '--cluster', *(['--apply'] if apply else [])])
-    return f'export {ROOT_VAR}={shlex.quote(target.root)} && {retention}'
+    line = f'export {ROOT_VAR}={shlex.quote(target.root)} && {retention}'
+    return f'( {" && ".join([*grant.setup, line])} )' if grant.setup else line
 
 
 #: The oldest interpreter the streamed rules run on (``from __future__ import annotations``, ``:=``).
@@ -253,7 +257,7 @@ def _one(grant: Grant, shell: Runner, pin: Pin, *, apply: bool, census: bool, se
     lines.extend(shell(streamed_rules_command(target, apply=apply), SWEEP_SOURCE).rstrip().splitlines())
     lines.append(f"{grant.user}: retention {mode}, the account kit's own rules")
     try:
-        lines.extend(shell(retention_command(target, apply=apply), None).rstrip().splitlines())
+        lines.extend(shell(retention_command(grant, target, apply=apply), None).rstrip().splitlines())
     except RuntimeError as broken:  # a kit that cannot run is named; the caller's rules above already ran
         return False, [*lines, f"{grant.user}: refused -- the kit's own retention did not run: {broken}"]
     return True, lines
