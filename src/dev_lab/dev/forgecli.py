@@ -42,6 +42,7 @@ from dev_lab.dev import (
     forgebreakglass,
     forgeci,
     forgedraft,
+    forgegittimeout,
     forgeheadgate,
     forgehold,
     forgehosts,
@@ -147,7 +148,7 @@ ISSUE_VERBS = frozenset({'claim', 'status', 'comments', 'comments-since', 'comme
 
 def main(argv: Sequence[str]) -> int:
     """Route *argv* to the door owning its noun; returns that door's exit code, a hand verb's success logged."""
-    code = _route(list(argv))
+    code = forgegittimeout.bounded(lambda: _route(list(argv)))
     if code == 0:
         metrics.hand_action(Path.cwd(), argv)
     return code
