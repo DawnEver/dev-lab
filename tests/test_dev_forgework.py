@@ -907,7 +907,7 @@ def test_a_pr_create_that_opened_nothing_names_its_cause_and_door(
     assert 'git push origin pr/unpushed' in err
 
 
-_WORDS = '[WS5 · codex · main] 同意丢弃这17个分支'  # CJK, escaped
+_WORDS = '[WS5 · codex · main] \u540c\u610f\u4e22\u5f03\u8fd917\u4e2a\u5206\u652f'  # CJK, escaped
 
 
 def test_a_comment_from_a_utf8_body_file_arrives_byte_exact(server, tmp_path: Path) -> None:

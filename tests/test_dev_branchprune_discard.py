@@ -162,7 +162,7 @@ def test_a_refused_shared_root_delete_gates_discard_on_the_user(tmp_path: Path) 
         assert '--approved' in told
 
 
-_CJK = '同意丢弃这17个分支 · ok'  # the user's Chinese approval, escaped
+_CJK = '\u540c\u610f\u4e22\u5f03\u8fd917\u4e2a\u5206\u652f · ok'  # the user's Chinese approval, escaped
 
 
 def test_the_users_words_round_trip_exactly_from_a_utf8_file(tmp_path: Path, monkeypatch) -> None:
