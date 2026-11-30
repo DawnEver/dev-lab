@@ -252,3 +252,41 @@ def test_the_commit_msg_row_judges_every_declared_lock(
     assert "rewrites baseline 'data/cases/ipm/torque'" in capsys.readouterr().err
     message.write_text('refresh torque\n\nbaseline data/cases/ipm/torque: old 0.021 new 0.011\n', encoding='utf-8')
     assert baselines.main(['check-message', str(message)]) == 0
+
+
+def _tracked_fixture(root: Path, text: str) -> None:
+    _git(root, 'init', '-q')
+    _commit(root, [_row()], 'add the torque baseline')
+    (root / 'tests' / 'golden.csv').write_text(text, encoding='utf-8')
+    _git(root, 'add', 'tests/golden.csv')
+
+
+def test_h2_refuses_tracked_test_data_only_in_a_private_repo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Ruling 2026-11-30, PLANTED CONTROL: private still refused; public keeps the fixture and says so in one line."""
+    monkeypatch.setattr('dev_lab.dev._baselines_scope.public_names', lambda _root: ())
+    monkeypatch.setattr('dev_lab.dev._baselines_scope.MARKERS_FILE', tmp_path / 'none')
+    _tracked_fixture(tmp_path, '1\n')
+    assert baselines.refusals(tmp_path, visibility=lambda _root: (True, '')) == [
+        (
+            f'tests/golden.csv: a tracked data file under tests/ -- move it to the run store with {baselines.DOOR} '
+            'put and delete it'
+        )
+    ]
+    assert baselines.refusals(tmp_path, visibility=lambda _root: (False, '')) == []
+    assert 'is public -- its 1 tracked test fixtures stay in git (H2 binds private repos only)' in (
+        capsys.readouterr().err
+    )
+    unread = baselines.refusals(tmp_path, visibility=lambda _root: (False, 'no origin'))
+    assert unread[0].endswith('(visibility unread: no origin; H2 applies)')
+
+
+def test_a_public_fixture_naming_a_private_value_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr('dev_lab.dev._baselines_scope.public_names', lambda _root: ())
+    markers = tmp_path / 'markers'
+    markers.write_text('secret-host\n', encoding='utf-8')
+    monkeypatch.setattr('dev_lab.dev._baselines_scope.MARKERS_FILE', markers)
+    _tracked_fixture(tmp_path, 'node,load\nsecret-host,1\n')
+    [refused] = baselines.refusals(tmp_path, visibility=lambda _root: (False, ''))
+    assert refused.startswith('tests/golden.csv:2: a public fixture names a private value (private marker')
