@@ -47,6 +47,7 @@ __all__ = [
     'alive',
     'beat_path',
     'deaf',
+    'hearer_faults',
     'lock_path',
     'running',
     'stable_python',
@@ -228,8 +229,8 @@ def _iso(at: float) -> str:
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
 
 
-def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
-    """Why *session* would not hear, each with its door; ``[]`` when it hears."""
+def hearer_faults(now: float) -> list[tuple[str, str]]:
+    """Why no CURRENT, ticking hearer serves this machine, each with its door; ``[]`` when one does."""
     found: list[tuple[str, str]] = []
     if not running():
         found.append(('no hearer runs on this machine', start_door()))
@@ -242,6 +243,12 @@ def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
             holder = cast('dict[str, object]', read_json(lock_path()))
             door = f'stop pid {holder.get("pid")}, then {start_door()}'
             found.append((f'the hearer has not ticked since {_iso(at)}', door))
+    return found
+
+
+def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
+    """Why *session* would not hear, each with its door; ``[]`` when it hears."""
+    found = hearer_faults(now)
     subs = sessionfeed.subscriptions(session)
     if not (subs.tasks or subs.threads or sessionprs.open_rows(session)):
         door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug> | <forge>/<o>/<r>#<n>'

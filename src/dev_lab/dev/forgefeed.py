@@ -54,6 +54,7 @@ from dev_lab.dev import (
     _forgefeed_inbox,
     branchpolicy,
     forgewaves,
+    forumthreads,
     native_session,
     sessionfeed,
     sessionprs,
@@ -317,11 +318,23 @@ def _task_here(root: Path) -> str | None:
     return None
 
 
+def _forum_here(root: Path) -> tuple[str, ...]:
+    """The forum threads *root*'s checkout declares (:mod:`dev_lab.dev.forumthreads`); a bad declaration is said."""
+    try:
+        return forumthreads.declared(root)
+    except ValueError as refused:
+        emit(f'{RULE}: the forum is unheard -- {refused}; door: fix the declaration in the repo pyproject')
+    except (OSError, subprocess.CalledProcessError) as failed:
+        emit(f'{RULE}: the forum is unheard -- its origin is unreadable ({failed}); door: git remote -v')
+    return ()
+
+
 def _session_start(stdin: TextIO) -> None:
     """The SessionStart hook: start the hearer unless one runs; then this session's self-check -- never silently deaf.
 
-    The task the checkout's branch names is subscribed first; whatever still leaves the session deaf is said by name
-    with its door (:func:`dev_lab.dev.forgefeedstatus.deaf`).
+    The task the checkout's branch names and the repo's declared forum threads are subscribed first; whatever still
+    leaves the session deaf -- to anything, or to the forum -- is said by name with its door
+    (:func:`dev_lab.dev.forgefeedstatus.deaf`, :func:`dev_lab.dev.forumthreads.unheard`).
     """
     payload = _payload(stdin)
     try:
@@ -333,11 +346,19 @@ def _session_start(stdin: TextIO) -> None:
     session = str(payload.get('session_id') or '') or _running_session()
     if not native_session.valid(session):
         return
-    if (slug := _task_here(Path(str(payload.get('cwd') or Path.cwd())))) is not None:
+    cwd = Path(str(payload.get('cwd') or Path.cwd()))
+    if (slug := _task_here(cwd)) is not None:
         sessionfeed.subscribe(session, tasks=(slug,))
-    if why := deaf(session, now=time.time()):
+    forum = _forum_here(cwd)
+    if forum:
+        sessionfeed.subscribe(session, threads=forum)
+    now = time.time()
+    if why := deaf(session, now=now):
         said = ' | '.join(f'{cause}; door: {door}' for cause, door in why)
         emit(f'{RULE}: session {session} starts DEAF -- {said}')
+    if why := forumthreads.unheard(session, forum, now=now):
+        said = ' | '.join(f'{cause}; door: {door}' for cause, door in why)
+        emit(f'{RULE}: session {session} is DEAF to the forum {" ".join(forum)} -- {said}')
     if notice := sessionwake.arm_notice():
         emit(notice)
 
