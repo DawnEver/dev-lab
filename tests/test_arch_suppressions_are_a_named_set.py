@@ -680,15 +680,10 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev import tickholder',
     ): 'the hpcaccount package imports no verb at import time; the tick verb loads its own',
     (
-        'src/dev_lab/dev/hpcaccount/tickstop.py',
-        'attr-defined',
-        'me = os.getuid() if uid is None else uid',
-    ): 'os.getuid is POSIX-only: mypy on Windows lacks it, on POSIX the ignore is unused',
-    (
-        'src/dev_lab/dev/hpcaccount/tickstop.py',
-        'unused-ignore',
-        'me = os.getuid() if uid is None else uid',
-    ): 'the other half of the same platform split (see attr-defined above)',
+        'tests/test_dev_accountsweep.py',
+        'PLC0415',
+        'import _winapi',
+    ): 'Windows-only module, imported after the POSIX branch raised, so the checker reads _link alike on every OS',
     (
         'src/dev_lab/dev/task.py',
         'C901',

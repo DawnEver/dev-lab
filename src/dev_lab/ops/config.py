@@ -322,7 +322,10 @@ def _environment(path: Path) -> dict[str, str]:
 
 
 def _is_root() -> bool:
-    return sys.platform != 'win32' and os.geteuid() == 0
+    """Whether this process runs as POSIX root (never on Windows)."""
+    if sys.platform == 'win32':
+        return False
+    return os.geteuid() == 0
 
 
 def load(

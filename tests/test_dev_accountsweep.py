@@ -23,14 +23,15 @@ from dev_lab.dev import accountsweep
 from dev_lab.dev.hpcaccount.fleet import Target
 from dev_lab.dev.hpcaccount.storage import SWEEP_SOURCE, sweep_spec
 
-if os.name == 'nt':
-    import _winapi
-
 
 def _link(link: Path, target: Path) -> None:
     try:
         link.symlink_to(target, target_is_directory=True)
     except OSError:  # Windows without the symlink privilege: a junction, as the pointer is there
+        if sys.platform != 'win32':
+            raise
+        import _winapi  # noqa: PLC0415 -- Windows only; the branch above ruled POSIX out
+
         _winapi.CreateJunction(str(target), str(link))
 
 

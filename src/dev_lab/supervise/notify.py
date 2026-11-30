@@ -55,16 +55,19 @@ def _send(payload: str) -> bool:
     # its destination has nowhere to report that to.
     if address.startswith(_ABSTRACT):
         address = '\0' + address[1:]
+    # A MISSING `AF_UNIX` IS NOT A STAND-IN FOR A REAL FAILURE. `socket.AF_UNIX` does not exist on
+    # every platform this kit is developed on -- measured on this one. A development box has no
+    # service manager either, so "there is nobody to tell" is the TRUE answer there, and the
+    # alternative is that every local run of the daemon dies inside `ready()` for a reason that
+    # has nothing to do with the deployment it was checking. Looked up by name, so the type
+    # checker reads this function the same on every OS.
+    family: int | None = getattr(socket, 'AF_UNIX', None)
+    if family is None:
+        return False
     try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
+        with socket.socket(family, socket.SOCK_DGRAM) as sock:
             sock.sendto(payload.encode('utf-8'), address)
-    except OSError, AttributeError:
-        # `AttributeError` IS NOT DEFENSIVE PADDING AND IS NOT A STAND-IN FOR A REAL FAILURE.
-        # `socket.AF_UNIX` does not exist on every platform this kit is developed on -- measured on
-        # this one, where the lookup raises before any socket is made. A development box has no
-        # service manager either, so "there is nobody to tell" is the TRUE answer there, and the
-        # alternative is that every local run of the daemon dies inside `ready()` for a reason that
-        # has nothing to do with the deployment it was checking.
+    except OSError:
         return False
     return True
 
