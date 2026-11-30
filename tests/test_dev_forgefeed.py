@@ -206,8 +206,8 @@ def test_an_owner_named_issue_reaches_its_roles_sessions_without_a_subscribe() -
 def test_a_task_issue_reaches_its_owner_seat_by_its_owner_label() -> None:
     """v1 #442 item 2: a task issue's ``owner:<seat>`` label routes its events to that seat, no manual binding."""
     sessionfeed.subscribe('s9', tasks=('toolchain',))
-    labelled = _row(8, '2026-11-30T10:03:00Z', ('owner:Toolchain', 'state:active')) | {'body': 'owner: other'}
-    _hear(RepoForge([labelled, _row(9, '2026-11-30T10:04:00Z', ('state:active',))]))
+    labeled = _row(8, '2026-11-30T10:03:00Z', ('owner:Toolchain', 'state:active')) | {'body': 'owner: other'}
+    _hear(RepoForge([labeled, _row(9, '2026-11-30T10:04:00Z', ('state:active',))]))
     said = _forgefeed_inbox.take_unread('s9')
     assert any('#8 ' in line for line in said), 'the owner label routes it, before any body line'
     assert not any('#9 ' in line for line in said), 'PLANTED CONTROL: a task issue with no owner label routes nowhere'

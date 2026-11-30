@@ -97,8 +97,8 @@ def _thread(forge: Forge, raw: dict) -> Thread | None:
     kind = 'pull' if row.get('pull_request') else 'issue'
     labels = tuple(str(one.get('name') or '') for one in raw.get('labels') or () if isinstance(one, dict))
     title = str(row.get('title') or '')
-    labelled = next((one[len(OWNER_LABEL) :].lower() for one in labels if one.startswith(OWNER_LABEL)), '')
-    owner = labelled or _owner(title) or _owner(str(row.get('body') or ''))
+    labeled = next((one[len(OWNER_LABEL) :].lower() for one in labels if one.startswith(OWNER_LABEL)), '')
+    owner = labeled or _owner(title) or _owner(str(row.get('body') or ''))
     return Thread(forge, number, kind, title, str(row.get('updated_at') or ''), labels, owner)
 
 
