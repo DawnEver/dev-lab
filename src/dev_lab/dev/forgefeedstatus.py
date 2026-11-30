@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import signal
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
@@ -112,6 +113,34 @@ def stale() -> str:
         f'the hearer (pid {held.get("pid")}) runs stale code from {running_from or "an unrecorded interpreter"}, '
         f'not the current tool environment {python}'
     )
+
+
+#: How long :func:`current_hearer` waits for a stale hearer it stopped to be gone.
+_STOP_WAIT_S: Final = 10.0
+
+
+def current_hearer() -> bool:
+    """Whether a hearer on CURRENT code runs; a :func:`stale` one is this machine's own daemon -- stopped here.
+
+    The designed upgrade path: the stale hearer is ended (bounded wait) so ``start`` takes its lock over, never a
+    second hearer beside it.
+    """
+    if not running():
+        return False
+    if not stale():
+        return True
+    holder = cast('dict[str, object]', read_json(lock_path()))
+    _stop_hearer(int(str(holder['pid'])))
+    return False
+
+
+def _stop_hearer(pid: int) -> None:
+    """End this machine's own stale hearer and wait (bounded) until it is gone; its lock is then taken over."""
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGTERM)  # TerminateProcess on Windows
+    deadline = time.monotonic() + _STOP_WAIT_S
+    while running() and time.monotonic() < deadline:
+        time.sleep(0.2)
 
 
 def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path]:

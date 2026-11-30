@@ -303,7 +303,7 @@ def test_start_replaces_a_stale_hearer_and_leaves_a_current_one(
     started: list[Path] = []
     stopped: list[int] = []
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda _root, _args, python: started.append(python))
-    monkeypatch.setattr(forgefeed, '_stop_hearer', stopped.append)
+    monkeypatch.setattr(forgefeedstatus, '_stop_hearer', stopped.append)
     with forgefeed.held():
         _held_from(tool.joinpath(*_INTERPRETER))
         assert not forgefeed.ensure(), 'PLANTED CONTROL: a current hearer is left running'

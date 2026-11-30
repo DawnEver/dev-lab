@@ -40,7 +40,6 @@ from __future__ import annotations
 import contextlib
 import json
 import os
-import signal
 import subprocess
 import sys
 import time
@@ -68,11 +67,11 @@ from dev_lab.dev.forgefeedstatus import (
     NoStableInterpreter,
     alive,
     beat_path,
+    current_hearer,
     deaf,
     lock_path,
     running,
     stable_python,
-    stale,
     status,
 )
 from dev_lab.dev.forgethreads import (
@@ -116,8 +115,6 @@ DEFAULT_TICK_S: Final = 120
 POLL_S: Final = SESSION_EVERY_S
 #: A beat older than this is a watcher that stopped polling: two default ticks missed.
 FRESH_S: Final = 2 * max(POLL_S, DEFAULT_TICK_S)
-#: How long ``start`` waits for a stale hearer it stopped to be gone.
-_STOP_WAIT_S: Final = 10.0
 #: The directory, under the machine home, holding the hearer's lock, beat, cursors and task queues.
 WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
@@ -280,15 +277,6 @@ def run(
         return YIELDED
 
 
-def _stop_hearer(pid: int) -> None:
-    """End this machine's own stale hearer and wait (bounded) until it is gone; its lock is then taken over."""
-    with contextlib.suppress(OSError):
-        os.kill(pid, signal.SIGTERM)  # TerminateProcess on Windows
-    deadline = time.monotonic() + _STOP_WAIT_S
-    while running() and time.monotonic() < deadline:
-        time.sleep(0.2)
-
-
 def ensure() -> bool:
     """Detach a hearer unless a CURRENT one runs -- from the declared dev-lab tool environment; whether one started.
 
@@ -299,11 +287,8 @@ def ensure() -> bool:
         NoStableInterpreter: no tool environment is declared or it is missing; never started from a session tree.
 
     """
-    if running():
-        if not stale():
-            return False
-        holder = cast('dict[str, object]', read_json(lock_path()))
-        _stop_hearer(int(str(holder['pid'])))
+    if current_hearer():
+        return False
     tool, python = stable_python()
     detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)
     return True
