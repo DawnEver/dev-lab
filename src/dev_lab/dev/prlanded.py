@@ -34,6 +34,7 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, Marker, comment_upsert, pr_list
 from dev_lab.dev.native_session import current
+from dev_lab.dev.taskissue import land_named
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
@@ -63,6 +64,8 @@ def close_pr(
 ) -> str:
     """Close *pr*, whose *head* landed on its base (*merged_by*: the commit or content holding it), commenting once.
 
+    Every task issue *pr* names is then marked landed and closed with the same line (:func:`taskissue.land_named`).
+
     ``''`` when the forge's answer holds it closed; else the refusal naming the state it answered and the door.
     """
     text = f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
@@ -72,6 +75,8 @@ def close_pr(
         return f'#{pr.number}: NOT closed -- the forge answered state {state!r}. Door: {_close_door(pr.number)}'
     record = {'event': EVENT, 'pr': pr.number, 'head': pr.head, 'sha': head, 'base': pr.base}
     say(json.dumps(record | {'merged_by': merged_by, 'session': session or None}))
+    for number in land_named(client, pr, text):
+        say(f'#{number}: task issue landed via #{pr.number} and closed')
     return ''
 
 

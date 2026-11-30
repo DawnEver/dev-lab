@@ -13,7 +13,7 @@ from pathlib import Path
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
+from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers, queuecomment
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.issuekind import KINDS
 
@@ -137,6 +137,8 @@ def refused(
     if (args.noun, args.verb) == ('pr', 'retarget') and (
         said := forgepr.retarget_refusal(args.number, args.base, forgepr.declared_bases(root))
     ):
+        return said
+    if (args.noun, args.verb) == ('issue', 'comment') and (said := queuecomment.comment_refusal(root, args.number)):
         return said
     if (published := _PUBLISHED_TEXT.get((args.noun, args.verb))) is None:
         return None

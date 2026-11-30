@@ -39,7 +39,6 @@ from dev_lab.dev.forgeissue import (
     lanes_for,
     main,
     plan_task,
-    render_queue,
     scope_refusals,
     verify,
 )
@@ -304,7 +303,7 @@ def test_a_forge_that_pages_lists_every_page_once(server) -> None:
     assert [c.id for c in found] == [100 + n for n in range(120)]
 
 
-# --- tracked tasks: plan, leased claims, the queue body, scope, verification (#442) ---------------------------------
+# --- tracked tasks: plan, leased claims, scope, verification (#442) ---------------------------------
 
 _STAMP_G = '[box-g · agent-1 · pr/t/a]'
 _STAMP_W = '[box-w · agent-2 · pr/t/b]'
@@ -421,20 +420,6 @@ def test_a_claim_posted_second_in_a_race_counts_for_nothing() -> None:
     held = holder(tracker.read(None, 5))
     assert held is not None
     assert held.branch == 'pr/t/a'
-
-
-def test_the_queue_body_is_rendered_from_claim_comments() -> None:
-    queue = Issue(13, 'queue', 'open', 'hand text', 'u/13', 'me', (TRACKED,))
-    tracker = _Tracker(_STAMP_G, {13: queue, 1: _tracked(1, _plan(title='one')), 2: _tracked(2, _plan(title='two'))})
-    tracker.say(1, _STAMP_G, 'claim pr/t/a until=2026-12-01T12:00:00Z', _NOW)
-    tracker.say(2, _STAMP_W, 'claim pr/t/b until=2026-12-01T01:00:00Z', _NOW - timedelta(hours=9))
-    render_queue(cast('Client', tracker), 13, now=_NOW, read=tracker.read)
-    body = tracker.edited[13]
-    assert 'forge queue --render 13' in body
-    assert 'hand text' not in body
-    assert '| #1 | one | held until 2026-12-01T12:00:00Z | pr/t/a |' in body
-    assert '| #2 | two | LAPSED at 2026-12-01T01:00:00Z (reclaimable) | pr/t/b |' in body
-    assert '| #13 |' not in body
 
 
 def _task_repo(tmp_path: Path, paths: Sequence[str], message: str) -> tuple[Path, str]:

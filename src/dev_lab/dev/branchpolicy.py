@@ -55,6 +55,7 @@ from dev_lab.dev.forgethreads import declared_seconds, feed_dir, read_json
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.prlanded import serve_close_landed
 from dev_lab.dev.roles import PRUNE, Roles, Unbound, performs, roles_at
+from dev_lab.dev.taskindex import serve_render
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -187,7 +188,7 @@ def prune_duty(
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
 ) -> None:
-    """THE ``prune`` role's pass, whoever executes it: close landed PRs, sweep, prune, prune records, observe.
+    """THE ``prune`` role's pass, whoever executes it: close landed PRs, sweep, prune, records, queue index, observe.
 
     The refs must be fetched already. Each step only alarms on failure; the policy observation last, so it reads
     what the prune left. *repo* is the forge identity the alarms carry, given by the caller (the serve tick names its
@@ -197,6 +198,7 @@ def prune_duty(
     serve_sweep(root, client, say=say, alarm=alarm)
     serve_prune(root, client, now=now, say=say, alarm=alarm)
     serve_records_prune(root, client, now=now, say=say, alarm=alarm)
+    serve_render(root, client, now=now, say=say, alarm=alarm)
     try:
         activity = activity_of(client, load_policy(root).integration)
         for raised in observe(root, repo, now=now, activity=activity):

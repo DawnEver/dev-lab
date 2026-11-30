@@ -37,7 +37,7 @@ from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
 from lab_commons.log import emit
 
-from dev_lab.dev import forgeissue, forgerunshow
+from dev_lab.dev import forgerunshow, taskindex
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
@@ -49,6 +49,7 @@ from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
 from dev_lab.dev.forgehosts import RETIRE, HostCard, read_cards, serving_cards
 from dev_lab.dev.forgephases import FETCH, Phases
 from dev_lab.dev.forgeprovides import supplied, unserved
+from dev_lab.dev.forgepulls import ListingIncomplete
 from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request, request_context
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import (
@@ -343,8 +344,8 @@ def main(
 ) -> int:
     """``queue [--json]``; exit 1 when the forge cannot be read, or not within *budget_s* -- naming the call.
 
-    ``queue --render N`` instead regenerates issue N's body from the leased task claims
-    (:func:`~dev_lab.dev.forgeissue.render_queue`).
+    ``queue --render N`` instead regenerates issue N's one index comment from the task issues
+    (:func:`~dev_lab.dev.taskindex.render_index`).
 
     ONE deadline, *budget_s* from the start, bounds the whole read: the fetch (every attempt and backoff,
     :func:`~dev_lab.dev.forge.fetch_origin`'s *deadline*) and then each forge call, cut to what the fetch
@@ -354,7 +355,7 @@ def main(
     parser.add_argument('--json', action='store_true', help='print the whole view as JSON')
     parser.add_argument(
         '--render', type=int, default=None, metavar='N',
-        help="regenerate issue N's body from the leased claims on every tracked task issue",
+        help="regenerate issue N's one index comment from the task issues and pending user decisions",
     )  # fmt: skip
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
@@ -379,11 +380,12 @@ def main(
 
 def _rendered(root: Path, number: int, env: Mapping[str, str] | None, transport: Transport) -> int:
     try:
-        issue = forgeissue.render_queue(client_for(root, env=env, transport=transport), number)
-    except (ForgeCallFailed, OSError, ValueError) as failed:  # a missing credential or remote is an OSError
+        client = client_for(root, env=env, transport=transport)
+        said = taskindex.render_index(client, number, pending=taskindex.pending_decisions(), now=forge_now(client))
+    except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:  # no credential/remote: OSError
         emit(f'[queue] {failed}', err=True)
         return 1
-    emit(f'#{issue.number} rendered: {issue.url}')
+    emit(f'#{number} index {said}')
     return 0
 
 

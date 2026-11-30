@@ -29,6 +29,7 @@ if TYPE_CHECKING:
 __all__ = [
     'LABEL',
     'OWNER',
+    'OWNER_LABEL',
     'OWN_WINDOW_S',
     'PAGE',
     'Thread',
@@ -48,6 +49,9 @@ LABEL: Final = 'task:'
 #: The role an issue names as its owner -- ``(owner <role>, ...)`` in its title or an ``owner: <role>`` body line
 #: (v1 #13's owner table) -- routes it to the task of that name, whose sessions hear it without a subscribe.
 OWNER: Final = re.compile(r'\(owner\s+([A-Za-z0-9][\w.-]*)|^[ \t]*owner:[ \t]*([A-Za-z0-9][\w.-]*)', re.MULTILINE)
+#: The label naming a task issue's owner seat, ``owner:<seat>`` (:mod:`dev_lab.dev.taskissue`); it routes the issue
+#: before any title or body :data:`OWNER` does, so a task issue reaches its seat without a manual binding.
+OWNER_LABEL: Final = 'owner:'
 #: Issues per page; a shorter page is the last.
 PAGE: Final = 50
 
@@ -93,7 +97,8 @@ def _thread(forge: Forge, raw: dict) -> Thread | None:
     kind = 'pull' if row.get('pull_request') else 'issue'
     labels = tuple(str(one.get('name') or '') for one in raw.get('labels') or () if isinstance(one, dict))
     title = str(row.get('title') or '')
-    owner = _owner(title) or _owner(str(row.get('body') or ''))
+    labelled = next((one[len(OWNER_LABEL) :].lower() for one in labels if one.startswith(OWNER_LABEL)), '')
+    owner = labelled or _owner(title) or _owner(str(row.get('body') or ''))
     return Thread(forge, number, kind, title, str(row.get('updated_at') or ''), labels, owner)
 
 

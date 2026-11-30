@@ -404,6 +404,16 @@ HINT: the hazard is minutes, not harm.
 - **Why it is refused.** break-glass skips the merge FLOW, never the evidence (audit 2026-11-30: 55 break-glass merges since 11-29 carried no verdict). In every repo `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`).
 - **The exit.** Post the evidence on this head (`verify --post`) or let a part pass at it, get the contracts review at it when the refusal names one, then rerun `python -m dev_lab.dev.forge pr breakglass <N> --reason "..."`.
 
+## QUEUE-IS-GENERATED
+
+- **Why it is refused.** The repo's queue issue (`[tool.dev_lab.forum] queue`, v1's #13) is an index: ONE comment the serve regenerates from the task issues (seat, task, state, blocker, whom it waits on, and the user decisions pending; `dev_lab.dev.taskindex`). An assignment, question, ruling or verdict posted there by hand belongs to no task issue, so the owner seat never hears it and the next reader cannot find it. `forge issue comment` refuses it before posting (`dev_lab.dev.queuecomment`).
+- **The exit.** Comment on the task issue (`forge issue comment <task issue> --body ...`); move its state with `forge task state <task issue> <queued|active|blocked|review> [--blocked "<what>"]`. Landing sets `landed` and closes it.
+
+## TASK-STATE
+
+- **Why it is refused.** A task issue stands in exactly one `state:` label (`dev_lab.dev.taskissue`). `landed` is the one state the refs decide, so only the landing sets it (`pr close-landed` closes every task issue a PR names by `Task: #N` or a closing reference); `blocked` must say what it waits on, and no other state carries a blocker.
+- **The exit.** `forge task state N <queued|active|blocked|review> [--blocked "<what>"]`; for `landed`, land the PR that names the issue.
+
 ## Cross-repo refusals
 
 When a refused command targets a repo other than the session's (its cwd, `cd X &&`, `git -C X`), the engine in `dev_lab.dev.agenthooks` adds one header line. If the target repo declares a door for the rule in its pyproject `[tool.dev_lab.doors]`, the header names that door and the target repo's exit replaces the session's. When that door runs the target's own interpreter and that venv lacks dev_lab, the header says so and names the bootstrap first: `cd <target> && <session python> -m dev_lab.dev.dep --bootstrap <target>`. If it declares none and the rule's exit is a per-repo door (its row carries `needs`), the session's exit is never shown: a need whose family door reads no file of the target is sent to that door, printed with the session's interpreter (a network verb: `python -m dev_lab.dev.netverb -- git <verb>`; a raw kill: `python -m dev_lab.dev.stoprun --pid <pid>`); a bare test line names the target's own `<venv python> -m dev_lab.dev.verify -- <paths>` when that interpreter carries dev_lab, else the `[tool.dev_lab.doors]` row to declare. For any other rule the header says the target declares no door, and the refusal below it is the session repo's: any repo file it names belongs to the session repo and may not exist in the target.
