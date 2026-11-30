@@ -378,11 +378,12 @@ def test_dry_run_writes_nothing_on_any_writing_verb(
     """2026-11-26 (v1 #1): `--dry-run decide` WROTE a duplicate D119; every writing verb now honors it."""
     _open(ledger)
     task.append('toolchain', 'open-item', 'port', date=_DAY)
+    (ledger / 'toolchain' / 'subjects.toml').write_text('[door]\n', encoding='utf-8')
     journal = ledger / 'toolchain' / 'JOURNAL.md'
     before, commits, grants = journal.read_text(encoding='utf-8'), _log(ledger), taskauthority.events(ledger)
     work = on_branch(tmp_path / 'work', 'pr/toolchain/door')
     runs = (
-        ['decide', 'use A'],
+        ['decide', 'use A', '--subject', 'door'],
         ['log', 'progress'],
         ['open-item', 'more'],
         ['close-item', 'O1'],
@@ -402,5 +403,5 @@ def test_dry_run_writes_nothing_on_any_writing_verb(
     assert not (ledger / 'other').exists()
     assert taskauthority.events(ledger) == grants, 'a dry-run spends no grant'
     # PLANTED CONTROL: the same verb without --dry-run writes.
-    assert task.main(['decide', 'use A'], cwd=work) == 0
+    assert task.main(['decide', 'use A', '--subject', 'door'], cwd=work) == 0
     assert journal.read_text(encoding='utf-8') != before

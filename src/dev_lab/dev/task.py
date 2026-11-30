@@ -20,7 +20,11 @@ THE STABLE PYTHON API (other tools rely on exactly these):
   of a task declaring ``deciders`` is refused from any other seat (TASK-DECIDER-DECLARED, :mod:`taskauthority`);
 * :func:`decide` -- a decision with its DATA (``--supersedes``, ``--standing``) and, with ``--broadcast``, the
   regenerated standing-orders body of the task's broadcast issue in the same step (:mod:`._task_broadcast`);
-* :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked.
+  Every decision names its subjects of the task's closed table and passes the prior-rulings gates
+  (:mod:`._task_subjects`); ``TASK.md`` carries the generated summary of the active rulings;
+* :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked;
+  with no words (or a *subject*) the ACTIVE rulings, user first;
+* :func:`migrate_subjects` -- the one-time tagging of a journal written before subjects: propose, then apply.
 
 Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger resolver) naming its cause and door.
 """
@@ -39,7 +43,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskclaim, taskjournal, taskpublish
+from dev_lab.dev import _task_broadcast, _task_subjects, taskauthority, taskclaim, taskjournal, taskpublish
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -74,6 +78,7 @@ __all__ = [
     'decide',
     'ledger',
     'main',
+    'migrate_subjects',
     'open_task',
     'rebroadcast',
     'rulings',
@@ -104,14 +109,29 @@ VERBS: Final = (
     (
         'decide',
         'branch',
-        '"<decision>" [--supersedes D<n>[:<item>]]... [--standing] [--broadcast [--replace-hand-edit]]',
-        'a decision, numbered D<n>; --broadcast also regenerates the broadcast issue body and comments there',
+        (
+            '"<decision>" --subject <key>... [--new-subject] [--authority integrator|user --user-words "<quote>"] '
+            '[--supersedes D<n>[:<item>]]... [--cites D<n>]... [--standing] [--broadcast [--replace-hand-edit]]'
+        ),
+        (
+            'a decision, numbered D<n>; every active ruling of its subjects is superseded or cited first; '
+            '--broadcast also regenerates the broadcast issue body and comments there'
+        ),
     ),
     (
         'rulings',
         'agent',
-        '[<topic words>...] [--live-only] [--broadcast]',
-        'the decisions on a topic, live first, superseded marked; --broadcast regenerates the body from the journal',
+        '[--subject <key>] | [<topic words>...] [--live-only] | [--broadcast]',
+        (
+            'the ACTIVE rulings (of a subject), user first; with words the decisions on a topic, superseded '
+            'marked; --broadcast regenerates the body from the journal'
+        ),
+    ),
+    (
+        'migrate-subjects',
+        'agent',
+        '--propose | --apply <proposal>',
+        'tag a journal written before subjects: propose a mapping by keyword (writes nothing else), then apply it',
     ),
     ('open-item', 'branch', '"<text>"', 'an open item, numbered O<n>'),
     ('close-item', 'branch', 'O<n> ["<how>"]', 'close an open item'),
@@ -126,13 +146,15 @@ VERBS: Final = (
 
 def append(
     slug: str, verb: str, text: str, *, item: int | None = None, date: str | None = None, dry_run: bool = False,
-    mark: str = '', seat: tuple[str, str] | None = None,
+    mark: str = '', seat: tuple[str, str] | None = None, check: Callable[[taskjournal.Record], None] | None = None,
+    after: Callable[[taskjournal.Record], Sequence[str]] | None = None,
 ) -> str:  # fmt: skip
     """Append ONE line of *verb* (:data:`JOURNAL_VERBS`) to *slug*'s journal and commit it; the line.
 
     A decision carries *mark* (``standing; supersedes D78:5``) in its bracket and is refused from a *seat*
     (default :func:`~dev_lab.dev.taskauthority.seat`) the task's ``deciders`` omits. *dry_run* validates and returns
-    the line it would write, writing nothing.
+    the line it would write, writing nothing. Under the ledger lock, *check* refuses before the line is written and
+    *after* writes the files it returns (relative to the ledger), committed with the line.
     """
     if verb not in JOURNAL_VERBS:
         msg = f'{verb!r} is no journal verb; the verbs: {", ".join(JOURNAL_VERBS)}'
@@ -145,6 +167,8 @@ def append(
         if verb == 'decide':
             if found.fields.get('deciders'):
                 taskauthority.refuse_undeclared_decider(slug, found.fields, seat or taskauthority.seat())
+            if check is not None:
+                check(found)
             label = journal.next_free('D') + (f' [{mark}]' if mark else '')
         elif verb == 'open-item':
             label = f'{journal.next_free("O")} open'
@@ -157,7 +181,8 @@ def append(
             label = JOURNAL_VERBS[verb]
         line = append_line(found, label, text, date, dry_run=dry_run)
         if not dry_run:
-            commit(root, f'chore(tasks): {slug} {label.split()[0]}', f'{slug}/JOURNAL.md')
+            more = after(found) if after is not None else ()
+            commit(root, f'chore(tasks): {slug} {label.split()[0]}', f'{slug}/JOURNAL.md', *more)
     return line
 
 
@@ -181,11 +206,15 @@ def _cited(found: taskjournal.Record, cited: str) -> str:
 
 
 def decide(
-    slug: str, text: str, *, supersedes: Sequence[str] = (), standing: bool = False,
+    slug: str, text: str, *, subjects: Sequence[str] = (), authority: str = 'integrator', user_words: str = '',
+    cites: Sequence[str] = (), new_subject: bool = False, supersedes: Sequence[str] = (), standing: bool = False,
     broadcast: _task_broadcast.Broadcast | None = None, replace_hand_edit: bool = False,
     seat: tuple[str, str] | None = None, date: str | None = None, dry_run: bool = False,
 ) -> str:  # fmt: skip
-    """Journal decision *text* of *slug*, its supersede links and standing mark as DATA; the line written.
+    """Journal decision *text* of *slug*, its subjects, authority, links and standing mark as DATA; the line written.
+
+    The row passes the prior-rulings gates first (:func:`._task_subjects.check`); a user ruling ends in the user's
+    quoted *user_words*; *new_subject* declares its subjects in the table; ``TASK.md``'s summary is regenerated.
 
     With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
     and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
@@ -194,26 +223,63 @@ def decide(
     """
     found = open_record(ledger(), slug)
     cited = tuple(_cited(found, c) for c in supersedes)
-    mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
+    kept = tuple(_cited(found, c) for c in cites)
+    mark = _task_subjects.mark(subjects, authority, standing=standing, supersedes=cited, cites=kept)
+    quoted = authority == 'user' and user_words.strip()
+    said = f'{text} (user: "{one_line(user_words, "the user words")}")' if quoted else text
+
+    def gate(now: taskjournal.Record) -> None:
+        _task_subjects.check(now, subjects=subjects, authority=authority, user_words=user_words, supersedes=cited,
+                             cites=kept, new_subject=new_subject)  # fmt: skip
+
+    def summary(now: taskjournal.Record) -> Sequence[str]:
+        if new_subject:
+            for key in subjects:
+                _task_subjects.declare(now.dir, key)
+        _task_subjects.summarize(now)
+        return (f'{slug}/TASK.md', f'{slug}/{_task_subjects.TABLE}')
+
     number = _task_broadcast.issue_of(found) if broadcast is not None else 0
     if broadcast is not None and not dry_run and not replace_hand_edit:
         _task_broadcast.refuse_hand_edit(number, broadcast.view(number))
-    line = append(slug, 'decide', text, date=date, dry_run=dry_run, mark=mark, seat=seat)
+    line = append(slug, 'decide', said, date=date, dry_run=dry_run, mark=mark, seat=seat, check=gate, after=summary)
     if broadcast is not None and not dry_run:
         after = open_record(ledger(), slug)
         minted = max(n for n, _, _ in after.journal.decisions)
-        said = f'D{minted}: {text}' + (f' (supersedes {", ".join(cited)})' if cited else '')
-        _task_broadcast.publish(after, broadcast, comment=said)
+        comment = f'D{minted}: {said}' + (f' (supersedes {", ".join(cited)})' if cited else '')
+        _task_broadcast.publish(after, broadcast, comment=comment)
     return line
 
 
-def rulings(slug: str, words: Sequence[str], *, live_only: bool = False) -> str:
-    """The decisions of *slug* on the topic *words* (``topics.toml`` in the task folder declares synonyms)."""
+def rulings(slug: str, words: Sequence[str], *, live_only: bool = False, subject: str | None = None) -> str:
+    """The ACTIVE rulings of *slug* (of *subject*), user first; with *words*, the decisions on that topic instead.
+
+    ``topics.toml`` in the task folder declares a topic word's synonyms.
+    """
     found = open_record(ledger(), slug, strict=False)
+    if subject is not None or not words:
+        active = _task_subjects.view(found, subject)
+        return '\n'.join(active) if active else f'no active ruling of {slug}' + (f' on {subject}' if subject else '')
     table = found.dir / 'topics.toml'
     synonyms = tomllib.loads(table.read_text(encoding='utf-8')) if table.is_file() else {}
     lines = taskjournal.rulings(found.journal, words, synonyms, live_only=live_only)
     return '\n'.join(lines) if lines else f'no ruling of {slug} matches {" ".join(words) or "(any)"}'
+
+
+def migrate_subjects(slug: str, *, propose: bool = False, apply: Path | None = None) -> str:
+    """Tag *slug*'s decisions with subjects ONCE: *propose* writes the reviewable mapping; *apply* rewrites the rows."""
+    if propose == (apply is not None):
+        verb = 'migrate-subjects'
+        raise _usage(verb)
+    root = ledger()
+    with locked(root):
+        found = open_record(root, slug)
+        if apply is None:
+            where = _task_subjects.propose(found).as_posix()
+            return f'[task] proposal written, nothing else: {where}\nReview it, then: migrate-subjects --apply {where}'
+        _task_subjects.apply(found, apply)
+        commit(root, f'chore(tasks): {slug} migrate-subjects', f'{slug}/JOURNAL.md', f'{slug}/TASK.md')
+    return f'[task] {slug}: every decision tagged with its subjects; python -m dev_lab.dev.task rulings'
 
 
 def rebroadcast(slug: str, *, broadcast: _task_broadcast.Broadcast) -> str:
@@ -372,14 +438,18 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if args.broadcast and dry:
             _task_broadcast.issue_of(open_record(ledger(), slug))
         sent = _task_broadcast.ForgeBroadcast(cwd) if args.broadcast and not dry else None
-        line = decide(slug, ' '.join(words), supersedes=args.supersedes or (), standing=args.standing,
-                      broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry)  # fmt: skip
+        line = decide(slug, ' '.join(words), subjects=args.subject or (), authority=args.authority,
+                      user_words=args.user_words or '', cites=args.cites or (), new_subject=args.new_subject,
+                      supersedes=args.supersedes or (), standing=args.standing, broadcast=sent,
+                      replace_hand_edit=args.replace_hand_edit, dry_run=dry)  # fmt: skip
         return _dry(line, dry=dry)
     if verb == 'rulings':
         slug = bound(cwd, args.task)
         if args.broadcast:
             return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
-        return rulings(slug, words, live_only=args.live_only)
+        return rulings(slug, words, live_only=args.live_only, subject=(args.subject or [None])[-1])
+    if verb == 'migrate-subjects':
+        return migrate_subjects(bound(cwd, args.task), propose=args.propose, apply=args.apply and Path(args.apply))
     if verb in JOURNAL_VERBS:
         slug = bound(cwd, args.task)
         if verb == 'close-item':
@@ -447,6 +517,13 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--broadcast', action='store_true')
     parser.add_argument('--replace-hand-edit', action='store_true')
     parser.add_argument('--live-only', action='store_true')
+    parser.add_argument('--subject', action='append')
+    parser.add_argument('--new-subject', action='store_true')
+    parser.add_argument('--authority', default='integrator')
+    parser.add_argument('--user-words')
+    parser.add_argument('--cites', action='append')
+    parser.add_argument('--propose', action='store_true')
+    parser.add_argument('--apply')
     args = parser.parse_args(argv)
     try:
         said = _run(args, cwd or Path.cwd())

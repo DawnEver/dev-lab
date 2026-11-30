@@ -43,8 +43,10 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
         monkeypatch.setenv(key, 't@x')
     root = plant_ledger()
     open_task(root, 'v1-migration', extra='broadcast: 10\n')
+    (root / 'v1-migration' / 'subjects.toml').write_text('[s]\n[other]\n', encoding='utf-8')
     (root / 'v1-migration' / 'JOURNAL.md').write_text(
-        '- 2026-10-01 D1 [standing]: (1) one bucket (5) results kept forever\n- 2026-10-02 D2: not standing\n',
+        '- 2026-10-01 D1 [subject s; authority integrator; standing]: (1) one bucket (5) results kept forever\n'
+        '- 2026-10-02 D2 [subject other; authority integrator]: not standing\n',
         encoding='utf-8',
     )
     return root
@@ -60,9 +62,21 @@ def _generated(root: Path) -> str:
 
 def test_decide_broadcast_appends_then_regenerates_10_body(ledger: Path) -> None:
     forge = _Forge(_generated(ledger))
-    task.decide('v1-migration', 'results expire', supersedes=('D1:5',), standing=True, broadcast=forge, date=_DAY)
+    task.decide(
+        'v1-migration',
+        'results expire',
+        subjects=('s',),
+        cites=('D1',),
+        supersedes=('D1:5',),
+        standing=True,
+        broadcast=forge,
+        date=_DAY,
+    )
     journal = (ledger / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
-    assert '- 2026-11-30 D3 [standing; supersedes D1:5]: results expire' in journal
+    assert (
+        '- 2026-11-30 D3 [subject s; authority integrator; standing; supersedes D1:5; cites D1]: results expire'
+        in journal
+    )
     assert forge.edits == [10]
     assert '- D3 (2026-11-30): results expire' in forge.body
     assert '- D1 (2026-10-01; item 5 superseded by D3): (1) one bucket' in forge.body
@@ -72,7 +86,15 @@ def test_decide_broadcast_appends_then_regenerates_10_body(ledger: Path) -> None
 
 def test_a_wholly_superseded_standing_row_is_dropped(ledger: Path) -> None:
     forge = _Forge(_generated(ledger))
-    task.decide('v1-migration', 'one bucket per host', supersedes=('D1',), standing=True, broadcast=forge, date=_DAY)
+    task.decide(
+        'v1-migration',
+        'one bucket per host',
+        subjects=('s',),
+        supersedes=('D1',),
+        standing=True,
+        broadcast=forge,
+        date=_DAY,
+    )
     assert '- D1 ' not in forge.body
     assert '- D3 ' in forge.body
 
@@ -81,18 +103,29 @@ def test_a_hand_edited_10_body_is_refused_before_anything_is_written(ledger: Pat
     """PLANTED: a person edited #10's body; the decide refuses and writes no journal row."""
     forge = _Forge(_generated(ledger).replace('one bucket', 'two buckets'))
     with pytest.raises(TaskRefused, match=r'(?s)#10 body was edited by hand.*Door: .*--replace-hand-edit'):
-        task.decide('v1-migration', 'x', standing=True, broadcast=forge, date=_DAY)
+        task.decide('v1-migration', 'x', subjects=('s',), cites=('D1',), standing=True, broadcast=forge, date=_DAY)
     assert 'D3' not in (ledger / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
     assert forge.edits == []
-    task.decide('v1-migration', 'x', standing=True, broadcast=forge, replace_hand_edit=True, date=_DAY)
+    task.decide(
+        'v1-migration',
+        'x',
+        subjects=('s',),
+        cites=('D1',),
+        standing=True,
+        broadcast=forge,
+        replace_hand_edit=True,
+        date=_DAY,
+    )
     assert forge.edits == [10]
 
 
 def test_a_forge_outage_leaves_the_row_journaled_and_names_the_rebroadcast(ledger: Path) -> None:
     forge = _Forge(_generated(ledger), down=True)
     with pytest.raises(TaskRefused, match=r'(?s)D3 is journaled.*Door: python -m dev_lab.dev.task rulings --broadcast'):
-        task.decide('v1-migration', 'x', standing=True, broadcast=forge, date=_DAY)
-    assert 'D3 [standing]: x' in (ledger / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
+        task.decide('v1-migration', 'x', subjects=('s',), cites=('D1',), standing=True, broadcast=forge, date=_DAY)
+    assert 'D3 [subject s; authority integrator; standing; cites D1]: x' in (
+        ledger / 'v1-migration' / 'JOURNAL.md'
+    ).read_text(encoding='utf-8')
     forge.down = False
     task.rebroadcast('v1-migration', broadcast=forge)
     assert '- D3 (2026-11-30): x' in forge.body

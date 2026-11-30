@@ -5,8 +5,10 @@ Pure reading, no writes: :mod:`dev_lab.dev.task` is the one writer. A journal li
 decision) or ``O<n> open`` / ``O<n> closed`` (an item). Only ``D<n>`` and ``O<n> open`` MINT an id. A decision may carry
 DATA in one bracket after its id, ``D<n> [standing; supersedes D78:5, D278]``: ``standing`` makes it a standing order
 (the broadcast body, :mod:`dev_lab.dev._task_broadcast`) and ``supersedes`` names the rows or items ``D<n>:<item>`` it
-replaces (workflow design 4.1). :func:`superseded` derives the latest replacement of every cited id and
-:func:`rulings` the topic read; the supersede link is never parsed from prose.
+replaces (workflow design 4.1); ``subject <key>, ...`` names the subjects of the task's closed table
+(``subjects.toml``), ``authority user|integrator`` who ruled, ``cites D<n>, ...`` the active rows of those subjects
+it read and keeps (:mod:`dev_lab.dev._task_subjects` gates them). :func:`superseded` derives the latest replacement
+of every cited id and :func:`rulings` the topic read; the supersede link is never parsed from prose.
 
 THE LEDGER IS MERGED BY UNION (``.gitattributes``: ``JOURNAL.md merge=union``), so two machines' journals can mint
 one id twice. :func:`scan` reads TOLERANTLY -- every repeat recorded with its 1-based line and the next free id of
@@ -71,6 +73,12 @@ class Journal:
     supersedes: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
     #: The decisions marked ``standing``.
     standing: frozenset[int] = frozenset()
+    #: Each decision's ``subject`` mark: ``{n: ('oracle', 'cli')}``.
+    subjects: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
+    #: Each decision's ``authority`` mark: ``{n: 'user'}``.
+    authority: dict[int, str] = field(default_factory=dict[int, str])
+    #: Each decision's ``cites`` mark: ``{n: ('D3',)}``.
+    cites: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
 
     def next_free(self, kind: str) -> str:
         """The next free id of *kind* (``D`` or ``O``)."""
@@ -81,19 +89,28 @@ class RepeatedId(ValueError):
     """A journal mints one id twice (a union merge): any citation of it is ambiguous."""
 
 
-def _read_marks(n: int, bracket: str, standing: set[int], supersedes: dict[int, tuple[str, ...]]) -> None:
-    """Record decision *n*'s bracket marks (``standing``, ``supersedes ...``) into *standing* and *supersedes*."""
+#: The bracket marks that list values: ``<name> a, b``.
+_LISTED: Final = ('supersedes', 'subject', 'cites')
+
+
+def _read_marks(n: int, bracket: str, standing: set[int], listed: dict[str, dict[int, tuple[str, ...]]],
+                authority: dict[int, str]) -> None:  # fmt: skip
+    """Record decision *n*'s bracket marks (``standing``, :data:`_LISTED`, ``authority``) into the maps given."""
     for mark in (part.strip() for part in bracket.split(';')):
+        name, _, value = mark.partition(' ')
         if mark == 'standing':
             standing.add(n)
-        elif mark.startswith('supersedes '):
-            supersedes[n] = tuple(c.strip() for c in mark.removeprefix('supersedes ').split(','))
+        elif name in _LISTED:
+            listed[name][n] = tuple(c.strip() for c in value.split(','))
+        elif name == 'authority':
+            authority[n] = value.strip()
 
 
 def scan(text: str) -> Journal:
     """Every journal line of *text*, read WITHOUT judging: repeats are recorded, never raised."""
     decisions: list[tuple[int, str, str]] = []
-    supersedes: dict[int, tuple[str, ...]] = {}
+    listed: dict[str, dict[int, tuple[str, ...]]] = {name: {} for name in _LISTED}
+    authority: dict[int, str] = {}
     standing: set[int] = set()
     items: dict[int, dict[str, object]] = {}
     seen: set[str] = set()
@@ -108,7 +125,7 @@ def scan(text: str) -> Journal:
             seen.add(minted)
         if m[3]:
             decisions.append((int(m[3]), m[1], m[7]))
-            _read_marks(int(m[3]), m[4] or '', standing, supersedes)
+            _read_marks(int(m[3]), m[4] or '', standing, listed, authority)
         elif m[5]:
             n = int(m[5])
             if m[6] == 'open':
@@ -121,8 +138,11 @@ def scan(text: str) -> Journal:
         repeats=tuple(repeats),
         next_d=max((d[0] for d in decisions), default=0) + 1,
         next_o=max(items, default=0) + 1,
-        supersedes=supersedes,
+        supersedes=listed['supersedes'],
         standing=frozenset(standing),
+        subjects=listed['subject'],
+        authority=authority,
+        cites=listed['cites'],
     )
 
 
