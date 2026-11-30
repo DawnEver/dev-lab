@@ -11,6 +11,7 @@ from __future__ import annotations
 import contextlib
 import json
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from lab_commons import home as _home
@@ -18,7 +19,25 @@ from lab_commons import home as _home
 from dev_lab.dev import native_session
 from dev_lab.dev.forgethreads import feed_dir
 
-__all__ = ['deliver', 'keep', 'queue', 'sessions', 'take_task_unread', 'take_unread', 'task_pending']
+__all__ = [
+    'Event',
+    'deliver',
+    'keep',
+    'queue',
+    'sessions',
+    'take_events',
+    'take_task_unread',
+    'take_unread',
+    'task_pending',
+]
+
+
+@dataclass(frozen=True)
+class Event:
+    """One inbox event: the *line* said, and the *thread* (``<forge>#<n>``) it is about; ``''`` when none."""
+
+    line: str
+    thread: str = ''
 
 
 def sessions() -> tuple[str, ...]:
@@ -44,16 +63,22 @@ def _complete(path: Path) -> list[str]:
     return text.split('\n')[:-1]
 
 
-def deliver(session: str, line: str, *, at: float | None = None) -> None:
-    """Append *line* to *session*'s inbox."""
+def deliver(session: str, line: str, *, at: float | None = None, thread: str = '') -> None:
+    """Append *line* to *session*'s inbox, naming the *thread* (``<forge>#<n>``) it is about when it is about one."""
     path = _inbox(session)
     path.parent.mkdir(parents=True, exist_ok=True)
+    row = {'at': time.time() if at is None else at, 'line': line} | ({'thread': thread} if thread else {})
     with path.open('a', encoding='utf-8') as out:
-        out.write(json.dumps({'at': time.time() if at is None else at, 'line': line}) + '\n')
+        out.write(json.dumps(row) + '\n')
 
 
 def take_unread(session: str) -> list[str]:
     """*session*'s inbox lines not yet read, oldest first; they are marked read."""
+    return [event.line for event in take_events(session)]
+
+
+def take_events(session: str) -> list[Event]:
+    """*session*'s inbox events not yet read, oldest first, each with its thread; they are marked read."""
     if not native_session.valid(session):
         return []
     lines = _complete(_inbox(session))
@@ -61,10 +86,11 @@ def take_unread(session: str) -> list[str]:
         done = int(_cursor(session).read_text(encoding='utf-8').strip() or 0)
     except OSError, ValueError:
         done = 0
-    fresh: list[str] = []
+    fresh: list[Event] = []
     for raw in lines[done:]:
-        with contextlib.suppress(ValueError, TypeError):
-            fresh.append(str(json.loads(raw)['line']))
+        with contextlib.suppress(ValueError, TypeError, KeyError):
+            row = json.loads(raw)
+            fresh.append(Event(str(row['line']), str(row.get('thread') or '')))
     _cursor(session).parent.mkdir(parents=True, exist_ok=True)
     _cursor(session).write_text(str(len(lines)), encoding='utf-8')
     return fresh
