@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.backgroundrun import held
-from dev_lab.dev.branchlocal import main
+from dev_lab.dev.branchlocal import main, reclaim_gone
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, checked_out, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, Verdict, grant, judge, unlanded
@@ -145,6 +145,11 @@ def delete(
     failed = 0
     for branch in branches:
         tip = (git_out(root, 'rev-parse', '--verify', '--quiet', f'{ORIGIN}{branch}^{{commit}}') or '').strip()
+        gone, line = (False, '') if tip else reclaim_gone(root, branch, policy.integration)
+        if line:
+            say(line)
+            failed += not gone
+            continue
         found = judge(root, policy, branch, tip, open_heads=heads)
         why = found.refused or push(root, branch, found.sha)
         if why:
@@ -406,6 +411,7 @@ def _sweep_local(root: Path, policy: Policy, keep: frozenset[str], say: Callable
         busy = checked_out(root)
         for name in (git_out(root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/') or '').split():
             if name in keep or name in busy:
+                say(f'kept     local   {name}: {"declared" if name in keep else "checked out in a worktree"}')
                 continue
             found = landed(root, policy, f'refs/heads/{name}')
             if found.refused:

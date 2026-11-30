@@ -25,7 +25,7 @@ from lab_commons.log import emit
 from dev_lab.dev.branchset import checked_out
 from dev_lab.dev.checkout import git_out
 
-__all__ = ['ALWAYS_KEPT', 'INTEGRATION', 'main', 'sweep_local']
+__all__ = ['ALWAYS_KEPT', 'INTEGRATION', 'main', 'reclaim_gone', 'sweep_local']
 
 #: The origin integration ref every family repo lands on.
 INTEGRATION: Final = 'refs/remotes/origin/integrate/main'
@@ -61,6 +61,27 @@ def _judged(root: Path, keep: Sequence[str], contained_in: Sequence[str]) -> lis
         else:
             rows.append(('kept', branch, sha, 'commits only here -- fold or discard'))
     return rows
+
+
+def reclaim_gone(root: Path, branch: str, integration: str) -> tuple[bool, str]:
+    """Delete the local *branch* whose origin copy is gone when ``origin/<integration>`` contains it; the line said.
+
+    Proof first (``merge-base --is-ancestor``), then a delete pinned to the proved sha; a head with commits of its
+    own, or one checked out in a worktree (named), is kept with why. ``(False, '')``: no local branch either.
+    """
+    sha = (git_out(root, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}') or '').strip()
+    if not sha:
+        return False, ''
+    held = f'refs/remotes/origin/{integration}'
+    trees = git_out(root, 'for-each-ref', '--format=%(worktreepath)', f'refs/heads/{branch}') or ''
+    if tree := trees.strip():
+        return False, f'{branch}: not on origin; local kept -- checked out in the worktree {tree}'
+    if git_out(root, 'merge-base', '--is-ancestor', sha, held) is None:
+        ahead = (git_out(root, 'rev-list', '--count', sha, '--not', held) or '?').strip()
+        return False, f'{branch}: not on origin; local kept -- {ahead} commit(s) not on {integration}'
+    if git_out(root, 'update-ref', '-d', f'refs/heads/{branch}', sha) is None:
+        return False, f'{branch}: not on origin; local kept -- it moved since {sha[:12]} was judged'
+    return True, f'{branch}: not on origin; local deleted at {sha[:12]} -- held by origin/{integration}'
 
 
 def sweep_local(
