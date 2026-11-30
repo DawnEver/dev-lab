@@ -350,7 +350,7 @@ def main(
     :func:`~dev_lab.dev.forge.fetch_origin`'s *deadline*) and then each forge call, cut to what the fetch
     left. A slow fetch therefore leaves the calls less, and a spent budget is named rather than waited out.
     """
-    parser = argparse.ArgumentParser(prog='dev_lab.dev.forge queue', description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog='dev_lab.dev.forge queue', description=(__doc__ or 'queue').splitlines()[0])
     parser.add_argument('--json', action='store_true', help='print the whole view as JSON')
     parser.add_argument(
         '--render', type=int, default=None, metavar='N',

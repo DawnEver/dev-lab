@@ -154,7 +154,7 @@ def lanes_for(root: Path, number: int) -> tuple[tuple[tuple[str, str], ...], boo
     branches = _branches(root)
     default = _default(root, branches)
     referencing = mentions(number, closing=False)
-    lanes = []
+    lanes: list[tuple[str, str]] = []
     for name, tip in sorted(branches.items()):
         if name == default:
             continue

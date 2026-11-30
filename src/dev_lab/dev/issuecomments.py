@@ -58,7 +58,8 @@ class IssueThread:
 
 def _comment(raw: Mapping[str, Any]) -> IssueComment:
     matched = _ISSUE_OF.search(raw.get('issue_url') or '')
-    author = (raw.get('user') or {}).get('login') or ''
+    user: Mapping[str, Any] = raw.get('user') or {}
+    author = str(user.get('login') or '')
     issue = int(matched.group(1)) if matched else 0
     return IssueComment(issue, raw['id'], author, raw.get('body') or '', raw.get('created_at') or '')
 
