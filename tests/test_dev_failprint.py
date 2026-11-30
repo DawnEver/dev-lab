@@ -14,6 +14,7 @@ from collections.abc import Callable
 from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal, subject_lines, subjects_of
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at
+from dev_lab.dev.forgework import GITEA
 
 _NODE = 'tests/test_arch_module_size_alarm.py::test_the_debt_is_exactly_the_modules_that_are_over_the_band'
 _HEAD, _TIP = 'a' * 40, 'b' * 40
@@ -50,7 +51,7 @@ def test_pass_to_fail_is_not_judged_here() -> None:
 class _Forge:
     """The calls the merge's fingerprint reading makes: a branch tip, each sha's statuses, each record."""
 
-    backend = 'gitea'
+    backend = GITEA
     repo = '/api/v1/repos/o/r'
 
     def __init__(self, subjects: dict[str, set[str]]) -> None:
