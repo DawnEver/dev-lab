@@ -73,3 +73,21 @@ def test_a_branch_task_is_subscribed_at_the_first_prompt_and_heard_once(
     assert forgefeed.main(['inbox'], stdin=io.StringIO(payload)) == 0
     said = json.loads(capsys.readouterr().out)['hookSpecificOutput']['additionalContext']
     assert said.count('#4 ') == 1, 'heard once, though both the task queue and the inbox carry it'
+
+
+def test_a_subscribed_thread_wakes_only_on_new_content_never_on_a_bare_update() -> None:
+    """v1 2026-11-30: an edit or label change moved ``updated_at`` and woke the session with nothing new to read.
+
+    PLANTED CONTROL: a new comment, and a close, still wake it.
+    """
+    key = f'{REPO.identity}#7'
+    sessionfeed.subscribe('s-coord', threads=(key,))
+
+    def tick(updated: str, comments: int, state: str = 'open') -> list[str]:
+        _hear(RepoForge([_row(7, updated) | {'comments': comments, 'state': state}], etag=updated))
+        return _forgefeed_inbox.take_unread('s-coord')
+
+    assert len(tick('2026-11-30T10:00:00Z', 3)) == 1, 'first heard: news'
+    assert tick('2026-11-30T10:05:00Z', 3) == [], 'an edit or a label change is no news'
+    assert len(tick('2026-11-30T10:06:00Z', 4)) == 1, 'a new comment wakes'
+    assert len(tick('2026-11-30T10:07:00Z', 4, 'closed')) == 1, 'a close wakes'

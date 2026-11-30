@@ -13,7 +13,7 @@ import json
 import time
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons import home as _home
 from lab_commons.config import section
@@ -33,6 +33,7 @@ __all__ = [
     'cursor',
     'declared_seconds',
     'feed_dir',
+    'has_content',
     'is_own',
     'own',
     'read_feed',
@@ -71,6 +72,8 @@ class Thread:
     title: str
     updated: str
     labels: tuple[str, ...] = ()
+    comments: int = 0
+    state: str = ''
 
     @property
     def key(self) -> str:
@@ -78,14 +81,40 @@ class Thread:
         return f'{self.forge.identity}#{self.number}'
 
 
-def _thread(forge: Forge, raw: dict) -> Thread | None:
+def _thread(forge: Forge, raw: dict[str, object]) -> Thread | None:
     """One issue or PR of *forge* from its ``issues`` listing row, labels inline."""
     number = raw.get('number')
     if not isinstance(number, int):
         return None
     kind = 'pull' if raw.get('pull_request') else 'issue'
-    labels = tuple(str(one.get('name') or '') for one in raw.get('labels') or () if isinstance(one, dict))
-    return Thread(forge, number, kind, str(raw.get('title') or ''), str(raw.get('updated_at') or ''), labels)
+    listed = raw.get('labels')
+    names = cast('list[object]', listed) if isinstance(listed, list) else []
+    labels = tuple(str(cast('dict[str, object]', one).get('name') or '') for one in names if isinstance(one, dict))
+    comments = raw.get('comments')
+    count = comments if isinstance(comments, int) else 0
+    title, updated = str(raw.get('title') or ''), str(raw.get('updated_at') or '')
+    return Thread(forge, number, kind, title, updated, labels, count, str(raw.get('state') or ''))
+
+
+def has_content(thread: Thread) -> bool:
+    """Whether *thread* brings news since it was last heard: a comment beyond the count seen, or a state change.
+
+    The listing row's ``comments`` count and ``state`` are the content; an edit, a label change or any other bare
+    ``updated_at`` bump is not (a subscribed thread woke its session every few minutes on edits, 2026-11-30). A thread
+    never seen before is news. The fingerprint is kept per thread under :func:`feed_dir`.
+    """
+    path = feed_dir() / 'thread-content.json'
+    seen = cast('dict[str, object]', read_json(path))
+    held = seen.get(thread.key)
+    pair = cast('list[object]', held) if isinstance(held, list) else []
+    count = pair[0] if len(pair) == len(('count', 'state')) and isinstance(pair[0], int) else -1
+    state = pair[1] if len(pair) == len(('count', 'state')) else None
+    new = thread.comments > count or thread.state != state
+    if new:
+        seen[thread.key] = [max(thread.comments, count), thread.state]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(seen), encoding='utf-8')
+    return new
 
 
 def _cursor_path(forge: Forge) -> Path:
@@ -119,8 +148,9 @@ def read_feed(client: Client) -> list[Thread]:
             return []
         if page == 1 and header:
             new_etag = header
-        rows = found if isinstance(found, list) else []
-        threads += [t for raw in rows if (t := _thread(forge, raw)) is not None and t.updated != since]
+        rows = cast('list[object]', found) if isinstance(found, list) else []
+        dicts = [cast('dict[str, object]', raw) for raw in rows if isinstance(raw, dict)]
+        threads += [t for raw in dicts if (t := _thread(forge, raw)) is not None and t.updated != since]
         if len(rows) < PAGE:
             break
         page += 1

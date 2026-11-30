@@ -80,6 +80,7 @@ from dev_lab.dev.forgefeedstatus import (
 from dev_lab.dev.forgethreads import (
     Thread,
     declared_seconds,
+    has_content,
     is_own,
     own,
     read_feed,
@@ -193,11 +194,19 @@ def hear_feed(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> tu
 def _deliver_thread(
     thread: Thread, tasks: set[str], subs: dict[str, sessionfeed.Subs], mine: dict[str, list[tuple[float, str]]]
 ) -> None:
-    """*thread* into each of *tasks*' queues and the inbox of each session listening to it but its poster (D319)."""
+    """*thread* into each of *tasks*' queues and the inbox of each session listening to it but its poster (D319).
+
+    A session hearing the thread only by its key is woken only by new content (:func:`has_content`: a new comment or
+    a state change), never by a bare ``updated_at`` bump from an edit or a label change.
+    """
     line = _say(thread)
     for slug in sorted(tasks):
         _forgefeed_inbox.keep(slug, line)
-    for session in sorted(sessionfeed.listeners(thread.key, tasks, subs)):
+    hearing = sessionfeed.listeners(thread.key, tasks, subs)
+    if not has_content(thread):
+        by_task = {s: sessionfeed.Subs(sub.tasks, frozenset(), sub.since) for s, sub in subs.items()}
+        hearing = sessionfeed.listeners(thread.key, tasks, by_task)
+    for session in sorted(hearing):
         if not is_own(thread, mine, session):
             _forgefeed_inbox.deliver(session, line)
 
