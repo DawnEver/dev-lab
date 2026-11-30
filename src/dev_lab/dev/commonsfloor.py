@@ -154,6 +154,23 @@ def schema_refusal(error: Exception, root: Path) -> str:
     )
 
 
+def refused(
+    error: Exception, root: Path, known: tuple[type[Exception], ...], *, say: Callable[[str], None]
+) -> int | None:
+    """Say the refusal for *error* and return its exit code; ``None`` when it is no refusal.
+
+    A *known* refusal exits 1, a kit whose lab-commons cannot read the family file exits 2; anything else is a
+    defect the caller re-raises, never dressed as a refusal.
+    """
+    if isinstance(error, known):
+        say(f'REFUSED: {error}')
+        return 1
+    if family_unreadable(error):
+        say(f'REFUSED: {schema_refusal(error, root)}')
+        return 2
+    return None
+
+
 def locked_commons(checkout: Path) -> str | None:
     """The lab-commons version *checkout*'s ``uv.lock`` pins, or ``None`` when it has no readable lock or pin."""
     try:
