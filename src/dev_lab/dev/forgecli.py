@@ -89,6 +89,7 @@ from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
 from dev_lab.dev.forgefeedstatus import unheard_notice
+from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
@@ -143,7 +144,7 @@ PR_VERBS: dict[str, Callable[[list[str]], int]] = {
     'close-landed': prlanded.main,
     'close-superseded': prsuperseded.main,
     'continue': prcontinue.main,
-    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=_ready_refusals),
+    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=_ready_refusals, gates=ready_walls),
     'draft': lambda argv: forgedraft.main(['draft', *argv], judge=prcurrent.ready_refusals),
     'hold': lambda argv: forgehold.main(['hold', *argv]),
     'release': lambda argv: forgehold.main(['release', *argv]),

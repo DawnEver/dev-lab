@@ -174,4 +174,5 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'hostsissue',  # the hosts issue (identity, lookup, opening), split from forgehosts (2026-11-26)
     'hostedsetup',  # ORIGINAL: 2026-11-27, a hosted part's setup posts its own failure class (dev-lab#998)
     'issuetracked',  # ORIGINAL: 2026-11-30, an integrator-tracked issue's plan and verified close (v1 #13 59279)
+    'forgegates',  # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
 )
