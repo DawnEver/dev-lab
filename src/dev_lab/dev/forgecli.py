@@ -68,6 +68,7 @@ from dev_lab.dev import (
     forgesync,
     forgetakeover,
     forgetask,
+    forgetaskplan,
     forgetick,
     forgetidy,
     forgetry,
@@ -114,7 +115,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'serve': lambda argv: servelock.locked(argv, forgeserve.main),
     'tick': forgetick.main,
     'queue': forgequeue.main,
-    'task': forgeissue.task_main,
+    'task': forgetaskplan.task_main,
     'sync': forgesync.main,
     'integration': forgeintegration.main,
     'merge': forgemergeready.main,
@@ -135,7 +136,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
 
 def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
     """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
-    return [*prcurrent.ready_refusals(root, client, pull), *forgeissue.scope_refusals(root, client, pull)]
+    return [*prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
 
 
 #: The ``pr`` verbs owned by a door module of their own; every other ``pr`` verb is the issue/PR door's.

@@ -37,7 +37,7 @@ from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
 from lab_commons.log import emit
 
-from dev_lab.dev import forgeissue, forgerunshow
+from dev_lab.dev import forgerunshow, issueclaim
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
@@ -344,7 +344,7 @@ def main(
     """``queue [--json]``; exit 1 when the forge cannot be read, or not within *budget_s* -- naming the call.
 
     ``queue --render N`` instead regenerates issue N's body from the leased task claims
-    (:func:`~dev_lab.dev.forgeissue.render_queue`).
+    (:func:`~dev_lab.dev.issueclaim.render_queue`).
 
     ONE deadline, *budget_s* from the start, bounds the whole read: the fetch (every attempt and backoff,
     :func:`~dev_lab.dev.forge.fetch_origin`'s *deadline*) and then each forge call, cut to what the fetch
@@ -359,7 +359,7 @@ def main(
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     if args.render is not None:
-        return _rendered(root, args.render, env, transport)
+        return issueclaim.render_main(root, args.render, env=env, transport=transport)
     phases = Phases()
     try:
         deadline = time.monotonic() + budget_s
@@ -374,16 +374,6 @@ def main(
         return 1
     emit(json.dumps(seen, indent=2) if args.json else '\n'.join(render(seen)))
     emit(f'[queue] {phases.line()}', err=bool(args.json))
-    return 0
-
-
-def _rendered(root: Path, number: int, env: Mapping[str, str] | None, transport: Transport) -> int:
-    try:
-        issue = forgeissue.render_queue(client_for(root, env=env, transport=transport), number)
-    except (ForgeCallFailed, OSError, ValueError) as failed:  # a missing credential or remote is an OSError
-        emit(f'[queue] {failed}', err=True)
-        return 1
-    emit(f'#{issue.number} rendered: {issue.url}')
     return 0
 
 
