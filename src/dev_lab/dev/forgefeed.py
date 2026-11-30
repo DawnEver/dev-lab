@@ -10,14 +10,8 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   never a request per issue or per PR. Labels come inline, so routing costs no further read; adding a label moves the
   thread's ``updated_at`` (measured on Gitea 2026-11-18), so a labeled thread is heard on the next tick. A reply of
   304 to the stored ETag costs nothing.
-* ROUTED TO THE TASK. Each changed thread goes to every task it belongs to -- a PR a session opened belongs to the
-  task its branch ``pr/<slug>/<feature>`` names (:func:`dev_lab.dev.taskledger.slug_on`) -- into that task's queue
-  (:func:`dev_lab.dev._forgefeed_inbox.task_pending`). Every session whose checkout works on the task (its branch,
-  :func:`dev_lab.dev.taskledger.task_of`) reads the queue through its own cursor, so each hears every event once.
-  The same event lands in the inbox of every SESSION that listens to it (:func:`dev_lab.dev.sessionfeed.listeners`:
-  its subscribed tasks and threads, its own PRs) whatever branch its checkout is on (D319); ``subscribe`` names them.
-  A thread whose newest change is a session's own comment (:func:`record_own`, called by the one comment door,
-  within :data:`OWN_WINDOW_S`) is not news to THAT session; every other session listening to it hears it.
+* ROUTED TO THE TASK AND ITS LISTENERS: each changed thread goes to every task it belongs to and the inbox of every
+  session listening to it but its poster (D319) -- :mod:`dev_lab.dev.forgedeliver`; ``subscribe`` names a session's.
 * COMMIT STATUSES ARE NOT IN ANY FEED: neither forge notifies a status change, so a session's OPEN PRs keep their
   status read (:func:`dev_lab.dev.sessionpoll.poll_session`) -- the only per-PR read left.
 * THE TICK IS A SETTING: ``[forgefeed] tick`` in the machine file (:func:`tick_s`, a duration such as ``"2 min"``),
@@ -65,6 +59,7 @@ from dev_lab.dev import (
 )
 from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.forge import Forge, forge_from_remote
+from dev_lab.dev.forgedeliver import hear_feed
 from dev_lab.dev.forgefeedstatus import (
     RULE,
     NoStableInterpreter,
@@ -77,16 +72,7 @@ from dev_lab.dev.forgefeedstatus import (
     stable_python,
     status,
 )
-from dev_lab.dev.forgethreads import (
-    Thread,
-    declared_seconds,
-    has_content,
-    is_own,
-    own,
-    read_feed,
-    read_json,
-    route,
-)
+from dev_lab.dev.forgethreads import declared_seconds, read_json
 from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at, env_superseded
 from dev_lab.dev.sessionpoll import poll_session
 from dev_lab.ops.consent.door import endpoint_send
@@ -103,7 +89,6 @@ __all__ = [
     'RULE',
     'YIELDED',
     'ensure',
-    'hear_feed',
     'heard',
     'held',
     'main',
@@ -163,52 +148,6 @@ def held() -> Iterator[bool]:
                 lock.unlink(missing_ok=True)
         return
     yield False
-
-
-def _say(thread: Thread) -> str:
-    return f'{thread.key} ({thread.kind or "thread"}) changed at {thread.updated}: {thread.title}'
-
-
-def _pr_tasks() -> dict[str, set[str]]:
-    """PR key -> the task its branch ``pr/<slug>/<feature>`` names, for every open PR a session here pushed."""
-    tasks: dict[str, set[str]] = {}
-    for session in _forgefeed_inbox.sessions():
-        for row in sessionprs.open_rows(session):
-            if slug := taskledger.slug_on(row.branch):
-                tasks.setdefault(row.key, set()).add(slug)
-    return tasks
-
-
-def hear_feed(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> tuple[str, ...]:
-    """One read per declared repository; each changed thread to its tasks' queues and its sessions' inboxes."""
-    pr_tasks, mine, subs = _pr_tasks(), own(), sessionfeed.subscribers()
-    heard_repos: list[str] = []
-    for forge in sorted(set(forges), key=lambda f: f.identity):
-        threads = read_feed(clients(forge))
-        heard_repos.append(forge.identity)
-        for thread in threads:
-            _deliver_thread(thread, route(thread, thread.labels, pr_tasks), subs, mine)
-    return tuple(heard_repos)
-
-
-def _deliver_thread(
-    thread: Thread, tasks: set[str], subs: dict[str, sessionfeed.Subs], mine: dict[str, list[tuple[float, str]]]
-) -> None:
-    """*thread* into each of *tasks*' queues and the inbox of each session listening to it but its poster (D319).
-
-    A session hearing the thread only by its key is woken only by new content (:func:`has_content`: a new comment or
-    a state change), never by a bare ``updated_at`` bump from an edit or a label change.
-    """
-    line = _say(thread)
-    for slug in sorted(tasks):
-        _forgefeed_inbox.keep(slug, line)
-    hearing = sessionfeed.listeners(thread.key, tasks, subs)
-    if not has_content(thread):
-        by_task = {s: sessionfeed.Subs(sub.tasks, frozenset(), sub.since) for s, sub in subs.items()}
-        hearing = sessionfeed.listeners(thread.key, tasks, by_task)
-    for session in sorted(hearing):
-        if not is_own(thread, mine, session):
-            _forgefeed_inbox.deliver(session, line)
 
 
 def _checkouts() -> list[Path]:

@@ -119,10 +119,16 @@ def census(*, now: float | None = None, repos: Mapping[str, object] | None = Non
     return Census(machine, clock, tuple(rows), unowned, silent, unreadable)
 
 
+def _lanes(row: Mapping[str, object]) -> list[str]:
+    """A session row's worktrees, as the census wrote them."""
+    held = row['worktrees']
+    return [str(lane) for lane in cast('list[object]', held)] if isinstance(held, list) else []
+
+
 def _summary(found: Census) -> str:
     busy = sum(1 for row in found.sessions if row['state'] == 'busy')
     agents = sum(int(n) for row in found.sessions if isinstance(n := row['subagents'], int))
-    lanes = sum(len(row['worktrees']) for row in found.sessions) + len(found.unowned)  # type: ignore[arg-type]
+    lanes = sum(len(_lanes(row)) for row in found.sessions) + len(found.unowned)
     return (
         f'seat {found.seat} at {_iso(found.at)}: {len(found.sessions)} live session(s) ({busy} busy), '
         f'{agents} running subagent(s), {lanes} worktree(s) ({len(found.unowned)} unowned), {found.silent} silent'
@@ -135,7 +141,7 @@ def lines(found: Census) -> list[str]:
     for row in found.sessions:
         count = row['subagents'] if row['subagents'] is not None else f'n/a ({row["subagents_unsupported"]})'
         since = f' since {row["idle_since"]}' if row['idle_since'] else ''
-        lanes = ', '.join(row['worktrees']) or 'no worktree'  # type: ignore[arg-type]
+        lanes = ', '.join(_lanes(row)) or 'no worktree'
         said.append(f'  {row["session"]}: {row["state"]}{since}; subagents {count}; {lanes}')
     said += [f'  unowned: {lane.repo}:{lane.name} ({lane.branch})' for lane in found.unowned]
     said += [f'  unreadable checkout: [repos] {key}' for key in found.unreadable]

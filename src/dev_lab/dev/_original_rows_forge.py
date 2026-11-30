@@ -152,6 +152,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgepages',  # ORIGINAL: split from forgework: a listing read page by page (2026-11-15)
     'forgefeed',  # ORIGINAL: one machine hearer reads declared repos' updated issues into task inboxes (D79, D81)
     'forgethreads',  # the threads read, cursor and own comments, split from forgefeed (module-size band)
+    'forgedeliver',  # each changed thread to its tasks and listening sessions, split from forgefeed (size band)
     'forgefeedstatus',  # the hearer's liveness, stable interpreter and a task's subscription (v1 #2)
     'sessionfeed',  # ORIGINAL: what each session hears -- tasks, threads, its PRs -- whatever its branch (D319)
     'sessionpulse',  # ORIGINAL: a session's busy/idle clock and running subagents from its hooks (v1 #1 57524)

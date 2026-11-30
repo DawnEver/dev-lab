@@ -9,12 +9,16 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from _forge_fake import run_git
 
 from dev_lab.dev import forgefeed, seatcensus, sessionpulse
 from dev_lab.dev.forge import Forge
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 NOW = 2_000_000_000.0
 MINE, OTHER = 'claude:s-mine', 'claude:s-gone'
@@ -90,12 +94,12 @@ def test_the_tick_edits_the_seat_card_on_a_private_repo_and_refuses_a_public_one
         seatcensus, 'comment_upsert',
         lambda _client, number, *, kind, key, text: (posted.append((number, f'{kind}:{key}', text)) or 'updated', None),
     )  # fmt: skip
-    said = seatcensus.tick(lambda _forge: _Client(private=True), now=NOW)  # type: ignore[arg-type,return-value]
+    said = seatcensus.tick(lambda _forge: cast('Client', _Client(private=True)), now=NOW)
     assert said == 'updated on forge.example/o/r#76'
     assert posted[0][:2] == (76, 'seat:seat-x')
     assert '"seat": "seat-x"' in posted[0][2]
     assert seatcensus.last_publish().startswith('card: updated on forge.example/o/r#76')
-    refused = seatcensus.tick(lambda _forge: _Client(private=False), now=NOW)  # type: ignore[arg-type,return-value]
+    refused = seatcensus.tick(lambda _forge: cast('Client', _Client(private=False)), now=NOW)
     assert refused.startswith('refused: forge.example/o/r is public')
     assert len(posted) == 1
 
