@@ -153,7 +153,9 @@ def test_a_plain_venv_a_live_process_runs_from_moves_aside_on_publish_and_the_ho
     new = root / venvpointer.HOME / 'new'
     new.mkdir(parents=True)
     sleeper = 'import sys, time; print("up", flush=True); time.sleep(60)'
-    holder = subprocess.Popen([str(plain.joinpath(*TAIL)), '-c', sleeper], stdout=subprocess.PIPE, text=True)
+    holder = subprocess.Popen(
+        [str(plain.joinpath(*TAIL)), '-c', sleeper], stdout=subprocess.PIPE, text=True, encoding='utf-8'
+    )
     try:
         assert holder.stdout is not None
         assert holder.stdout.readline().strip() == 'up'
