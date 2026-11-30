@@ -23,7 +23,7 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons.log import emit
 
@@ -60,13 +60,23 @@ def landing(root: Path, pr: PullRequest) -> str:
 
 def close_pr(
     client: Client, pr: PullRequest, *, head: str, merged_by: str, session: str, say: Callable[[str], None]
-) -> None:
-    """Close *pr*, whose *head* landed on its base (*merged_by*: the commit or content holding it), commenting once."""
+) -> str:
+    """Close *pr*, whose *head* landed on its base (*merged_by*: the commit or content holding it), commenting once.
+
+    ``''`` when the forge's answer holds it closed; else the refusal naming the state it answered and the door.
+    """
     text = f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
     comment_upsert(client, pr.number, kind=Marker.LANDED, key=head, text=text)
-    client.call('PATCH', f'{client.repo}/pulls/{pr.number}', {'state': 'closed'})
+    answer = client.call('PATCH', f'{client.repo}/pulls/{pr.number}', {'state': 'closed'})
+    if (state := cast('dict[str, object]', answer).get('state') if isinstance(answer, dict) else None) != 'closed':
+        return f'#{pr.number}: NOT closed -- the forge answered state {state!r}. Door: {_close_door(pr.number)}'
     record = {'event': EVENT, 'pr': pr.number, 'head': pr.head, 'sha': head, 'base': pr.base}
     say(json.dumps(record | {'merged_by': merged_by, 'session': session or None}))
+    return ''
+
+
+def _close_door(number: int | str) -> str:
+    return f'python -m dev_lab.dev.forge pr close {number} --reason "landed"'
 
 
 def close_landed(
@@ -94,7 +104,9 @@ def close_landed(
             if numbers:
                 refused.append(f'#{pr.number}: refused -- head {_head_sha(root, pr)[:12]} is not on {pr.base}')
             continue
-        close_pr(client, pr, head=_head_sha(root, pr), merged_by=merged_by, session=session, say=say)
+        if unclosed := close_pr(client, pr, head=_head_sha(root, pr), merged_by=merged_by, session=session, say=say):
+            refused.append(unclosed)
+            continue
         closed.append(pr.number)
     for line in refused:
         say(line)
@@ -129,8 +141,10 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
             say=emit,
             summarize=True,
         )
-    except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
-        emit(f'[forge] pr close-landed: {failed}', err=True)
+    except (ForgeCallFailed, ListingIncomplete, OSError, LookupError, TypeError, ValueError) as failed:
+        cause = f'{type(failed).__name__}: {failed}'
+        door = f'fix the cause and re-run; a landed PR by hand: {_close_door("<n>")}'
+        emit(f'[forge] pr close-landed FAILED -- {cause}. Door: {door}', err=True)
         return 2
 
 

@@ -258,6 +258,25 @@ def _render(item: Issue | PullRequest | Comment) -> str:
 READ_BUDGET_S: Final = 45.0
 
 
+def _stopped(args: argparse.Namespace, stopped: Exception) -> int:
+    """Say why the verb stopped and return 1; a ``pr create`` that opened nothing also names its door.
+
+    An answer that is no record (a ``KeyError``/``TypeError``/``ValueError`` reading it) is said only for
+    ``pr create``; on any other verb it is raised as it was.
+    """
+    creating = (args.noun, args.verb) == ('pr', 'create')
+    answered = isinstance(stopped, (ForgeCallFailed, BudgetSpent, LabelMissing))
+    if not answered and not creating:
+        raise stopped
+    if answered:
+        emit(f'[forge] {stopped}', err=True)
+    if isinstance(stopped, ForgeCallFailed) and stopped.report.attempts:
+        emit(stopped.report.attempts[-1].output, err=True)
+    if creating:
+        emit(forgepr.create_refused(args.head, args.base, stopped), err=True)
+    return 1
+
+
 def _budgeted(noun: str, verb: str) -> bool:
     return noun == 'issue' or (noun, verb) in {('pr', 'view'), ('pr', 'list')}
 
@@ -297,13 +316,8 @@ def issue_and_pr(
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
                 emit(f'[forge] {pushwatch.heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED
-    except ForgeCallFailed as failed:
-        emit(f'[forge] {failed}', err=True)
-        emit(failed.report.attempts[-1].output, err=True)
-        return 1
-    except (BudgetSpent, LabelMissing) as stopped:
-        emit(f'[forge] {stopped}', err=True)
-        return 1
+    except (ForgeCallFailed, BudgetSpent, LabelMissing, KeyError, TypeError, ValueError) as stopped:
+        return _stopped(args, stopped)
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
     _show(args, result)
