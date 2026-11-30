@@ -78,6 +78,16 @@ _CLAIMPASS_DOUBLE: Final = (
 
 ALLOWED: Final[dict[Site, str]] = {
     (
+        'tests/_ir_fixture_repo.py',
+        'E501',
+        '# ruff: noqa: E501 -- the embedded files are byte-for-byte inputs; their lines keep their own length.',
+    ): 'the fake IR repo the tests write out is embedded byte-for-byte: wrapping a line would change the input',
+    (
+        'tests/_ownerdag_v1.py',
+        'E501',
+        '# ruff: noqa: E501 -- the embedded files are byte-for-byte inputs; their lines keep their own length.',
+    ): 'the ownerdag v1 draft the tests read is embedded byte-for-byte: wrapping a line would change the input',
+    (
         'tests/_forge_state.py',
         'PLR0911',
         'def _shape(self, route: str) -> tuple[str, str]:',
