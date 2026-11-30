@@ -173,4 +173,5 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'producerpriority',  # below-normal producer process priority, split from forgeproduce (2026-11-26)
     'hostsissue',  # the hosts issue (identity, lookup, opening), split from forgehosts (2026-11-26)
     'hostedsetup',  # ORIGINAL: 2026-11-27, a hosted part's setup posts its own failure class (dev-lab#998)
+    'forgegates',  # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
 )

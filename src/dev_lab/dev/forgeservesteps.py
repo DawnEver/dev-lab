@@ -32,6 +32,7 @@ from dev_lab.dev.forgedataruns import serve_step as data_runs
 from dev_lab.dev.forgedraft import alarms as idle_drafts
 from dev_lab.dev.forgedraft import ready_when_current
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeintegration import alarms as sync_alarms
 from dev_lab.dev.forgeintegration import tick as integration_tick
@@ -138,7 +139,7 @@ def prompt(
         ticked = integration_tick(root, built, policy, host=host, head_gates=not light)  # claims each auto-sync
         for line in ticked.lines:
             say(f'[serve] integration: {line}')
-        for line in ready_when_current(root, built, policy.integration, judge=ready_refusals):
+        for line in ready_when_current(root, built, policy.integration, judge=ready_refusals, gates=ready_walls):
             say(f'[serve] ready-when: {line}')
         if not light:
             security_step(root, built, say=say)  # tests/security on each unjudged head: a merge condition
