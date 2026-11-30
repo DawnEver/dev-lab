@@ -519,7 +519,8 @@ SPELLING_HEADROOM = 3
 # Re-taken 2026-10-17 at 497: the launch door (one more spelling per module, 2026-10-16) and dev.forgedemand (D4).
 # Re-taken 2026-10-20 at 531 by both famtests.onboarding (#181) and the declared review command (#177);
 # the tighter of the two floors stands.
-CASE_FLOOR = 900
+# RE-TAKEN 2026-11-30 at 1824 cases when 900 stopped binding (924 clear, past the 90 headroom): floor 1740.
+CASE_FLOOR = 1740
 CASE_HEADROOM = 90
 
 #: The sub-packages of the kit under measurement, read from the same walk `kit_modules` does.
