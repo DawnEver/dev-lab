@@ -13,7 +13,7 @@ line,
 
     Verified: <sha> on origin/<integration>; acceptance: <the acceptance test and its result>
 
-which ``forge task verify N --close`` (:func:`dev_lab.dev.forgeissue.verify`) DERIVES from origin: nobody types the
+which ``forge task verify N --close`` (:func:`dev_lab.dev.forgetaskplan.verify`) DERIVES from origin: nobody types the
 claim, so ``forge issue close N`` passes none and a tracked issue is refused there, naming that door. The line's
 sha must be one ``git merge-base --is-ancestor <sha> origin/<integration>`` finds on the declared integration branch
 (``[tool.dev_lab.lanes] integration``). The line is posted as a comment, then the issue is closed: a relay or a
