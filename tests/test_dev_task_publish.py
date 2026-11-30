@@ -86,3 +86,39 @@ def test_every_verb_warns_while_the_clone_is_ahead(clone: Path, capsys: pytest.C
     err = capsys.readouterr().err
     assert '1 commit ahead' in err
     assert taskpublish.door(clone) in err
+
+
+def _other_writer(clone: Path, tmp_path: Path, name: str, text: str) -> None:
+    """Another host's ledger write reaching origin first: the shared clone is now behind."""
+    other = tmp_path / 'other'
+    subprocess.run([_GIT, 'clone', '-q', _git(clone, 'remote', 'get-url', 'origin'), str(other)], check=True)
+    (other / name).write_text(text, encoding='utf-8')
+    _git(other, 'add', name)
+    _git(other, 'commit', '-q', '-m', f'other: {name}')
+    _git(other, 'push', '-q', 'origin', 'HEAD')
+
+
+def test_a_clone_behind_its_origin_merges_it_before_the_push_never_stranding_the_write(
+    clone: Path, tmp_path: Path
+) -> None:
+    """v1 #1 57502: a ledger write on a clone behind origin was ref-rejected and stranded; now origin is merged in."""
+    _other_writer(clone, tmp_path, 'theirs.md', 'theirs')
+    (clone / 'mine.md').write_text('mine', encoding='utf-8')
+    commit(clone, 'chore(tasks): mine', 'mine.md')
+    assert taskpublish.ahead_warning(clone) is None, 'the write is published'
+    origin = Path(_git(clone, 'remote', 'get-url', 'origin'))
+    assert set(_git(origin, 'ls-tree', '--name-only', 'HEAD').split()) >= {'mine.md', 'theirs.md'}
+    assert len(_git(origin, 'log', '-1', '--format=%P').split()) == 2, 'MERGED, never rebased'
+
+
+def test_a_clone_whose_merge_conflicts_is_refused_by_name_and_left_clean(
+    clone: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _other_writer(clone, tmp_path, 'same.md', 'theirs')
+    (clone / 'same.md').write_text('mine', encoding='utf-8')
+    commit(clone, 'chore(tasks): mine', 'same.md')
+    err = capsys.readouterr().err
+    assert 'diverged' in err
+    assert f'git -C {clone.as_posix()} merge origin/' in err
+    assert _git(clone, 'log', '-1', '--format=%s') == 'chore(tasks): mine', 'the local write stands'
+    assert not (Path(_git(clone, 'rev-parse', '--absolute-git-dir')) / 'MERGE_HEAD').exists(), 'no merge left open'
