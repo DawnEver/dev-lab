@@ -24,6 +24,10 @@ Seven checks, each generic (the repository's own facts arrive as the files it ho
 - a forge's ``write`` account covers every ``[ops.forge] repos`` entry or withholds it BY NAME (:func:`write_gaps`):
   agents push, open PRs and read the CI that gates them through it, and a repo it does not hold may refuse it
   that CI's logs;
+- a fact is declared once, a restatement refused (hosts-config #44): an account's ``[deploy] repos`` row naming a
+  ``[family_repos]`` row takes its url and ref from it (:func:`dev_lab.dev.accounthost.resolved_repos`), and a
+  forge login's ``repos`` equal to the forge's set less its ``withheld`` is refused at load
+  (:class:`dev_lab.ops.giteaadmin.Forge`);
 - a GitHub repo is tested by GitHub Actions alone (:mod:`dev_lab.dev.githubtests`, GITHUB-TESTS-ON-ACTIONS): a
   ``tests`` binding off ``"ci"`` for one, or an account's ``[deploy] repos`` row that would serve one, is refused;
 - a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configdoor.boundary`): merging it

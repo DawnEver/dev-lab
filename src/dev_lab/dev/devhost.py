@@ -145,6 +145,8 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     reach = cluster_reach(clone, _reach_of(host, parsed, family), family) if 'hpc' in layered else {}
     layered = merge(layered, {'hpc': {'cluster_reach': reach}} if reach else {})
     layered = merge(layered, accounthost.derived(host, family) if accounthost.is_account(parsed) else {})
+    if accounthost.is_account(parsed) and 'repos' in parsed['deploy']:  # each row naming a family repo, whole
+        layered = merge(layered, {'deploy': {'repos': accounthost.resolved_repos(parsed['deploy'], family)}})
     if not accounthost.is_account(parsed):
         dev = declared(host_file, family_file)
         layered = merge(layered, devprofile.bridge_tables(dev, live))
