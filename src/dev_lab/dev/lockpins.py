@@ -22,12 +22,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.venvpath import running_interpreter
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
 __all__ = [
-    'DEFAULT_DOOR',
     'Installed',
     'installed_git',
     'lock_freshness',
@@ -37,9 +37,6 @@ __all__ = [
     'refusal',
     'sync_door',
 ]
-
-#: The sync door when a repo declares none in ``[tool.dev_lab.doors]``.
-DEFAULT_DOOR: Final = '<venv python> -m dev_lab.dev.dep --bootstrap'
 
 _DOOR_KEY: Final = 'ENV-MUTATION-THROUGH-THE-DOOR'
 
@@ -94,14 +91,18 @@ def mismatches(installed: Iterable[Installed], pins: Mapping[str, str]) -> tuple
 
 
 def sync_door(root: Path) -> str:
-    """The command *root* offers for a dependency change: ``[tool.dev_lab.doors]``, else the shared one, on *root*."""
+    """The command *root* offers for a dependency change: ``[tool.dev_lab.doors]``, else the shared one, on *root*.
+
+    The shared one is RUNNABLE AS PRINTED (2026-11-30: ``<venv python> -m dev_lab.dev.dep --bootstrap`` named no
+    interpreter): this interpreter, which carries dev_lab, and the checkout ``--bootstrap`` requires.
+    """
     manifest = root / 'pyproject.toml'
     if manifest.is_file():
         doors = declared_table(tomllib.loads(manifest.read_text(encoding='utf-8')), 'doors', {})
         door = doors.get(_DOOR_KEY)
         if isinstance(door, str) and door:
             return door
-    return f'{DEFAULT_DOOR} {root.as_posix()}'  # --bootstrap takes the checkout it re-syncs
+    return f'{running_interpreter()} -m dev_lab.dev.dep --bootstrap {root.as_posix()}'
 
 
 def refusal(stale: Iterable[tuple[Installed, str]], *, door: str) -> str | None:

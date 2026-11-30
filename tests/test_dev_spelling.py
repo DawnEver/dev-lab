@@ -73,6 +73,43 @@ def test_memory_dated_before_the_cutoff_is_history_and_unchecked(tmp_path: Path)
     assert spelling.checked((old, new, 'src/a.py')) == (new, 'src/a.py')
 
 
+_AFTER = '.claude/memory/2026/11/26/entry.md'
+
+
+def test_a_published_entry_unchanged_upstream_is_not_checked() -> None:
+    """A dated entry byte-identical to its blob at ``origin/<integration>`` is immutable history."""
+    assert spelling.checked((_AFTER, 'src/a.py'), upstream={_AFTER: 'b1'}, local={_AFTER: 'b1'}) == ('src/a.py',)
+
+
+def test_a_published_entry_edited_locally_is_checked() -> None:
+    assert spelling.checked((_AFTER,), upstream={_AFTER: 'b1'}, local={_AFTER: 'b2'}) == (_AFTER,)
+
+
+def test_a_new_entry_is_checked() -> None:
+    assert spelling.checked((_AFTER,), upstream={}, local={_AFTER: 'b1'}) == (_AFTER,)
+
+
+def test_without_a_declared_integration_branch_only_the_cutoff_holds(tmp_path: Path) -> None:
+    """No ``[tool.dev_lab.integrator] integration``: no upstream blobs, so a post-cutoff entry is checked."""
+    root = _repo(tmp_path / 'r', {_AFTER: 'the colour\n'})  # spelling-ignore-line
+    assert spelling.published(root) == {}
+    assert _check(root) == spelling.FOUND
+
+
+def test_a_published_entry_is_read_from_the_integration_ref(tmp_path: Path) -> None:
+    """End to end: the entry committed at ``origin/<integration>`` and unchanged is skipped; edited, it reds."""
+    root = _repo(tmp_path / 'r', {_AFTER: 'the colour\n'})  # spelling-ignore-line
+    manifest = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
+    (root / 'pyproject.toml').write_text(manifest, encoding='utf-8')
+    _track(root)
+    git = [_GIT, '-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@t']
+    subprocess.run([*git, 'commit', '-qm', 'x'], check=True, capture_output=True, timeout=60)
+    subprocess.run([*git, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD'], check=True, timeout=60)
+    assert _check(root) == spelling.CLEAN
+    (root / _AFTER).write_text('the colour again\n', encoding='utf-8')  # spelling-ignore-line
+    assert _check(root) == spelling.FOUND
+
+
 def test_a_marked_block_is_not_checked(tmp_path: Path) -> None:
     """The door for DATA that names a foreign spelling (a unit token, a retired-name registry)."""
     text = '# spelling-off\nbehaviour\n# spelling-on\ncolour = 1  # spelling-ignore-line\n'
