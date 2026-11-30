@@ -146,3 +146,39 @@ def test_planted_control_an_ordinary_refusal_names_no_kit_door(monkeypatch: pyte
     monkeypatch.setattr(look, 'reached_machine', other)
     assert look.look('u1', 'modules', say=said.append, connect=_unreached) == 2
     assert 'dep --sync' not in said[0]
+
+
+@pytest.mark.parametrize('job', ['4242', 'envprep-0123456789ab', 'run-v1-cargo'])
+def test_job_reads_its_sacct_row_and_the_log_its_kind_writes(job: str) -> None:
+    line = look.command_of('job', job, ROOT)
+    for read in ('sacct', 'State', 'ExitCode', f'{ROOT}/jobs/envprep/', 'prep.log', f'{ROOT}/serve/', 'results.jsonl'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+def test_failed_lists_the_last_day_of_jobs_failed_first() -> None:
+    line = look.command_of('failed', '', ROOT)
+    for read in ('sacct', 'now-24hours', 'State', 'TotalCPU', 'AllocCPUS'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize('job', ['', '4242;rm -rf ~', '../x', 'a b', '$(id)'])
+def test_a_shell_shaped_job_is_refused(job: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of('job', job, ROOT)
+
+
+@pytest.mark.parametrize('what', ['log', 'ticks', 'failed'])
+def test_an_empty_read_says_why_it_is_empty(monkeypatch: pytest.MonkeyPatch, what: str) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or ''
+    assert look.look('u1', what, say=said.append, **fleet) == 0
+    assert said[-1].startswith(f'look: u1: {what} printed nothing -- ')
+    assert said[-1].removeprefix(f'look: u1: {what} printed nothing -- ') == look.EMPTY[what]
+
+
+def test_every_read_names_why_it_could_be_empty() -> None:
+    assert set(look.EMPTY) == set(look.READS)
