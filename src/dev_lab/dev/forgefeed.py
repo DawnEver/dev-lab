@@ -67,6 +67,7 @@ from dev_lab.dev.forgefeedstatus import (
     NoStableInterpreter,
     alive,
     beat_path,
+    current_hearer,
     deaf,
     lock_path,
     running,
@@ -277,13 +278,16 @@ def run(
 
 
 def ensure() -> bool:
-    """Detach a hearer unless one runs -- from the declared dev-lab tool environment; whether one started.
+    """Detach a hearer unless a CURRENT one runs -- from the declared dev-lab tool environment; whether one started.
+
+    A hearer running stale code (:func:`~dev_lab.dev.forgefeedstatus.stale`) is this machine's own daemon from an
+    older environment: it is stopped and replaced -- the designed upgrade path, never a second hearer beside it.
 
     Raises:
         NoStableInterpreter: no tool environment is declared or it is missing; never started from a session tree.
 
     """
-    if running():
+    if current_hearer():
         return False
     tool, python = stable_python()
     detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)
