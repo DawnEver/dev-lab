@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
@@ -119,7 +120,7 @@ def test_a_close_the_forge_did_not_apply_is_said_with_its_door_never_counted_clo
         got = answered(method, path, body, durable)
         if method == 'PATCH':
             forge.pulls[done]['state'] = 'open'
-            return {**got, 'state': 'open'}
+            return {**cast('dict[str, object]', got), 'state': 'open'}
         return got
 
     forge.call = unapplied

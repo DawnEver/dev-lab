@@ -23,7 +23,7 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons.log import emit
 
@@ -68,7 +68,7 @@ def close_pr(
     text = f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
     comment_upsert(client, pr.number, kind=Marker.LANDED, key=head, text=text)
     answer = client.call('PATCH', f'{client.repo}/pulls/{pr.number}', {'state': 'closed'})
-    if (state := answer.get('state') if isinstance(answer, dict) else None) != 'closed':
+    if (state := cast('dict[str, object]', answer).get('state') if isinstance(answer, dict) else None) != 'closed':
         return f'#{pr.number}: NOT closed -- the forge answered state {state!r}. Door: {_close_door(pr.number)}'
     record = {'event': EVENT, 'pr': pr.number, 'head': pr.head, 'sha': head, 'base': pr.base}
     say(json.dumps(record | {'merged_by': merged_by, 'session': session or None}))
