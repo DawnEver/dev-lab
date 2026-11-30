@@ -10,7 +10,9 @@ derived from what each is FOR, not from what happens to name it:
   <lab_commons.hpc.gather.gather_run>` folds them into the record. Of its ~22 k files only the streams of the
   round in flight (``.lab-ci/<tag>.jsonl``, one file) are read after its jobs end: the carry takes a SUPERSEDED
   run's finished shards from them (:func:`lab_commons.hpc.records.held_cells`). So a tree is kept exactly
-  while its sha is IN FLIGHT, by any repo's run -- ``tree-not-in-flight`` otherwise -- and before an
+  while its sha is IN FLIGHT, by any repo's run -- ``tree-not-in-flight`` otherwise, once its parts finished --
+  or, when a recorded part of it concluded FAIL, for ``failed_keep`` (ruled 30 days) to diagnose, its state with
+  it (:func:`failed_shas`); a tree holds only a commit the cache keeps, so no reclaim loses work. Before an
   unrecorded run's tree goes its round's stream is KEPT as one file beside its state
   (:func:`lab_commons.hpc.records.stream_sources`). A run kept in the retired many-file shape
   (``runs/<sha>/streams/<tag>.txt``) is upgraded into that one file, ``streams-upgraded``.
@@ -82,10 +84,12 @@ from pathlib import Path
 from typing import Any, Final
 
 import lab_commons.launch as _door
-from lab_commons.hpc.layout import ROOT
+from lab_commons.hpc.layout import ROOT, RootUndeclared, local_root
 from lab_commons.hpc.records import stream_sources
 from lab_commons.hpc.retired import refuse_retired_keys
 from lab_commons.hpc.slurm import WORKDIRS_COMMAND, parse_workdirs
+from lab_commons.hpc.testcells import TestCell, conclude
+from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import retentionrust as _rust
 from dev_lab.dev.forgecarry import read_by
@@ -96,8 +100,11 @@ __all__ = [
     'Doomed',
     'Plan',
     'Policy',
+    'account_files_held',
     'carry_sources',
     'cluster_plan',
+    'failed_shas',
+    'files_held',
     'idle_for',
     'in_flight',
     'load_policy',
@@ -117,12 +124,15 @@ _GIT: Final = shutil.which('git') or 'git'
 class Policy:
     """The kit defaults; the machine file's ``[retention]`` overrides any key (module docstring).
 
-    ``min_age``, ``abandon`` and ``slurm_out`` are durations and ``log_max`` a size, each declared with its unit
+    ``failed_keep`` is how long a FAILED run's tree and state stay after its last touch, to diagnose (ruled 30 days).
+    ``min_age``, ``abandon``, ``failed_keep`` and ``slurm_out`` are durations and ``log_max`` a size, each declared
+    with its unit
     (``min_age = "6 h"``) and held here in seconds or bytes (:mod:`dev_lab.dev.tablequantity`).
     """
 
     min_age: float = quantity('duration', 6 * _HOUR, retired=('min_age_hours', 'h'))
     abandon: float = quantity('duration', 7 * _DAY, retired=('abandon_days', 'd'))
+    failed_keep: float = quantity('duration', 30 * _DAY)
     log_max: float = quantity('size', 20 * _MB, retired=('log_max_mb', 'MiB'))
     slurm_out: float = quantity('duration', 7 * _DAY, retired=('slurm_out_days', 'd'))
     uv_prune: bool = True
@@ -229,6 +239,49 @@ def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], o
     return shas | {tree.parent.name for tree in _trees(ci) if idle_for(tree, now) < young}
 
 
+def failed_shas(ci: Path, policy: Policy, *, now: datetime) -> set[str]:
+    """The shas a recorded part of which concluded FAIL, touched within ``failed_keep``: kept to diagnose."""
+    keep, out = timedelta(seconds=policy.failed_keep), set()
+    for run in _entries(ci / 'runs'):
+        for state in sorted(run.glob('*/state.json')):
+            try:
+                record = json.loads(state.read_text(encoding='utf-8')).get('record') or {}
+                cells = [TestCell.from_plain(plain) for plain in (record.get('cells') or {}).values()]
+            except OSError, ValueError, AttributeError, KeyError:
+                continue
+            if cells and conclude(cells) is Conclusion.FAIL and _age(state, now) < keep:
+                out.add(run.name)
+    return out
+
+
+def _files_in(path: Path) -> int:
+    """Entries at and under *path*, as ``find <path> | wc -l`` counts them (the file quota counts inodes)."""
+    return 1 + sum(len(dirs) + len(files) for _, dirs, files in path.walk())
+
+
+def files_held(root: Path, *, top: int = 6) -> str:
+    """Who holds the account's files: each ``runs/<sha>`` (its tree within) and ``envs/<key>``, largest first.
+
+    Named beside a ``lacking files`` refusal (v1 #1 61252), so its reader sees which runs or envs to reclaim.
+    """
+    held = [(f'runs/{run.name[:12]}', run) for run in _entries(root / 'runs') if run.is_dir()]
+    held += [(f'envs/{env.name}', env) for env in _entries(root / 'envs') if env.is_dir()]
+    if not held:
+        return 'held by nothing under the account root'
+    counted = sorted(((_files_in(path), name) for name, path in held), key=lambda one: (-one[0], one[1]))
+    named = ', '.join(f'{name} {count} files' for count, name in counted[:top])
+    rest = sum(count for count, _ in counted[top:])
+    return f'held by {named}' + (f', {len(counted) - top} more {rest} files' if rest else '')
+
+
+def account_files_held() -> str:
+    """:func:`files_held` of the account this runs on; ``''`` off an account (no ``LAB_ROOT``)."""
+    try:
+        return files_held(Path(local_root().root))
+    except RootUndeclared:
+        return ''
+
+
 def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[str]:
     """The runs among *shas* a commit at or on top of any of *tips* would carry from (module docstring).
 
@@ -283,12 +336,13 @@ def cluster_plan(
     """
     ci, sources = root, set(sources)
     flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
+    kept = flying | failed_shas(ci, policy, now=now)  # a failed run's tree and state stay to diagnose
     states = runs(ci)
     doomed: list[Doomed] = []
     harder: list[tuple[datetime, str]] = []
     for path, state, when in states:
         sha = path.name
-        if sha in flying:
+        if sha in kept:
             continue
         if 'record' not in state:
             if now - when >= timedelta(seconds=policy.abandon):
@@ -309,7 +363,7 @@ def cluster_plan(
                 idle_hours=policy.min_age / _HOUR,
             )
             for tree in _trees(ci)
-            if tree.parent.name not in flying
+            if tree.parent.name not in kept
         ]
     doomed += _retired_kept_streams(ci, states)
     if occupied is not None:
