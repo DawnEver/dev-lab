@@ -240,8 +240,6 @@ markers = [
 [tool.ruff]
 line-length = 120
 cache-dir = "output/cache/ruff"
-# The family Python's syntax, rendered with requires-python by dev_lab.dev.pythontoolchain.
-target-version = "py314"
 
 [tool.ruff.format]
 quote-style = "single"
