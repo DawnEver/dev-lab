@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import shutil
 import sys
 import time
@@ -174,7 +173,7 @@ def main(
     with contextlib.suppress(OSError, ValueError):
         payload: object = json.load(stdin or sys.stdin)
         if isinstance(payload, dict) and args:
-            record(args[0], cast('dict[str, object]', payload), env=os.environ if env is None else env)
+            record(args[0], cast('dict[str, object]', payload), env=env)  # None: native_session reads it
     return 0
 
 
