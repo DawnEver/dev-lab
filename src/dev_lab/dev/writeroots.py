@@ -64,6 +64,7 @@ __all__ = [
     'HAZARD',
     'REMEDY',
     'RULE_ID',
+    'SHARED_FILE_DOORS',
     'Allowance',
     'Root',
     'admitted_paths',
@@ -320,7 +321,7 @@ def admitted_paths(
     """
     env = os.environ if env is None else env
     machine = declared() if machine is None else machine
-    config = Path(env['CLAUDE_CONFIG_DIR']) if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
+    config = _claude_config(env)
     found = [Path(env[var]) for var in _CACHE_VARS if env.get(var)]
     found += _paths(machine, 'excluded')
     found += storage_roots(storages.declared() if storage is None else storage)
@@ -336,17 +337,47 @@ def _door(name: str, checkout: Path) -> str:
     return f'{REMEDY} Here: {(checkout / "scratch" / (name or "<name>")).as_posix()}.'
 
 
+def _claude_config(env: Mapping[str, str]) -> Path:
+    return Path(env['CLAUDE_CONFIG_DIR']).expanduser() if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
+
+
+#: Files outside every tree that are shared live state with a door of their own, by name in the Claude config dir:
+#: the owning repo (a ``[repos]`` key) and the door's script in it. The refusal names that door, not ``scratch/``.
+SHARED_FILE_DOORS: Final[Mapping[str, tuple[str, str]]] = {
+    'claude_env_settings.json': ('claude-code-config', 'scripts/settings/settings.mjs'),
+}
+
+
+def _shared_file_door(target: Path, config: Path, repos: Mapping[str, Path] | None) -> str | None:
+    """The refusal for *target* if it is a :data:`SHARED_FILE_DOORS` file, through its link or at its real place."""
+    for name, (repo, script) in SHARED_FILE_DOORS.items():
+        if target not in {_norm(config / name), Path(os.path.normcase(config / name))}:
+            continue
+        repos = machine_home.repos() if repos is None else repos
+        where = Path(repos[repo]) / script if repo in repos else Path(f'<{repo}>') / script
+        return (
+            f'{RULE_ID}: {name} is shared live state in a synced folder; it is changed only through its door, and '
+            f"only on the user's explicit request.\n"
+            f'Door: node {where.as_posix()} get|set|add|remove|replace <dotted.path> [<json> ...] '
+            '(atomic; refuses a file changed under it).'
+        )
+    return None
+
+
 def refuse_outside_tree(
     path: Path,
     *,
     allowed: Allowance | None = None,
     admitted: Iterable[Path] | None = None,
     checkout: Path | None = None,
+    config: Path | None = None,
+    repos: Mapping[str, Path] | None = None,
 ) -> str | None:
     """The refusal for writing *path* outside every allowed root and admitted place; ``None`` inside one.
 
     A checkout's sibling, a drive root, the temp dir, OneDrive: all are simply not on the list. The door names
-    *checkout*'s ``scratch/`` (the one the write came from; default the cwd) as the literal place to write instead.
+    *checkout*'s ``scratch/`` (the one the write came from; default the cwd) as the literal place to write instead,
+    except for a shared file with a door of its own (:data:`SHARED_FILE_DOORS` under *config*, the Claude config dir).
     """
     checkout = Path.cwd() if checkout is None else checkout
     target = _norm(Path(path))
@@ -357,6 +388,8 @@ def refuse_outside_tree(
     admitted = admitted_paths() if admitted is None else admitted
     if any(_within(target, _norm(one)) for one in (*allowed.roots, *admitted)):
         return None
+    if door := _shared_file_door(target, _claude_config(os.environ) if config is None else config, repos):
+        return f'{door}\n{details_for(RULE_ID)}'
     if allowed.source == 'declared':
         whose = "this machine's [writeroots] allow"
     else:
