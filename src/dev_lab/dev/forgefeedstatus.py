@@ -197,6 +197,9 @@ def _hearer(now: float) -> list[str]:
     held = cast('dict[str, object]', read_json(lock_path()))
     beat: dict[str, object] = read_json(beat_path())
     tick = beat.get('at')
+    faults = beat.get('faults')
+    rows = [str(f) for f in cast('list[object]', faults)] if isinstance(faults, list) else []
+    skipped = [f'  last tick skipped a row the forge cannot answer -- {fault}' for fault in rows]
     ago = f'last tick {now - float(tick):.0f} s ago' if isinstance(tick, int | float) else 'no tick recorded'
     if alive(held):
         python = str(held.get('python') or '(interpreter not recorded)')
@@ -205,8 +208,8 @@ def _hearer(now: float) -> list[str]:
         said = f'hearer: running, pid {held["pid"]} ({python}), {ago}, {heard} repos heard'
         if cause := stale():
             said += f' -- STALE: {cause}; restart it on the current code: {start_door()}'
-        return [said]
-    return [f'hearer: NOT running ({ago}); start it: {start_door()}']
+        return [said, *skipped]
+    return [f'hearer: NOT running ({ago}); start it: {start_door()}', *skipped]
 
 
 def _subscribed(slug: str, clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> list[str]:

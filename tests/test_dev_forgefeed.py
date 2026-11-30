@@ -17,8 +17,9 @@ import pytest
 from _forge_state import FORGE, StateForge
 from _task_ledger import on_branch, open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionfeed, sessionprs
+from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionfeed, sessionpoll, sessionprs
 from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgepulls import ListingIncomplete
 from dev_lab.dev.forgestatus import status_post
 
 SHA = 'a' * 40
@@ -282,3 +283,59 @@ def test_the_tick_is_the_machine_files_setting_and_a_bad_value_is_refused_by_nam
             forgefeed.tick_s({'tick': bad})  # PLANTED CONTROL: each non-positive or unitless value is refused
     with pytest.raises(ValueError, match=r'tick_s = 60 is retired.*write tick = "60 s"'):
         forgefeed.tick_s({'tick_s': 60})
+
+
+def test_one_unlistable_row_is_reported_and_the_hearer_keeps_hearing_the_rest(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #1 comment 62476: one closed PR /pulls never listed raised ListingIncomplete and killed the whole hearer."""
+    forge = StateForge()
+    healthy = _open(forge, 's1')
+    bad = _open(forge, 's2', 'pr/v1-migration/s1-runtime')
+    status_post(forge, SHA, context='tests/base', state='failure', description='boom')
+    real = sessionpoll.pull_of
+
+    def pull_of(session: str, row: sessionprs.Row, client: object) -> object:
+        if row.branch == 'pr/v1-migration/s1-runtime':
+            msg = '/pulls lists no closed PR for pr/v1-migration/s1-runtime'
+            raise ListingIncomplete(msg)
+        return real(session, row, client)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(sessionpoll, 'pull_of', pull_of)
+    forgefeed.poll_once(clients=lambda _f: forge, now=100.0)
+    assert any(line.startswith(healthy) for line in _forgefeed_inbox.take_unread('s1')), 'the healthy row is heard'
+    faults = json.loads(forgefeedstatus.beat_path().read_text(encoding='utf-8'))['faults']
+    assert len(faults) == 1
+    assert bad in faults[0]
+    assert 'pr/v1-migration/s1-runtime' in faults[0]
+    assert 'lists no closed PR' in faults[0]
+    assert 'lists no closed PR' in capsys.readouterr().err
+    assert any('lists no closed PR' in line for line in forgefeedstatus._hearer(100.0))
+
+
+def test_start_reports_a_hearer_that_dies_in_its_first_tick(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spawn_and_die() -> bool:
+        forgefeed.record_crash(RuntimeError('boom at the first tick'))
+        return True
+
+    monkeypatch.setattr(forgefeed, 'ensure', spawn_and_die)
+    monkeypatch.setattr(forgefeed, 'START_WAIT_S', 0.5)
+    assert forgefeed.main(['start']) == 1
+    said = capsys.readouterr()
+    assert 'started' not in said.out
+    assert 'boom at the first tick' in said.err
+
+
+def test_start_says_started_once_the_spawned_hearer_ticks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spawn_and_tick() -> bool:
+        forgefeedstatus.beat_path().parent.mkdir(parents=True, exist_ok=True)
+        forgefeedstatus.beat_path().write_text(json.dumps({'at': 4e9}), encoding='utf-8')
+        return True
+
+    monkeypatch.setattr(forgefeed, 'ensure', spawn_and_tick)
+    assert forgefeed.main(['start']) == 0
+    assert 'forgefeed: started' in capsys.readouterr().out
