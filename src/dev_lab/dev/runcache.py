@@ -30,13 +30,13 @@ meet in one file while the family converges (the retired file is regenerable; de
 from __future__ import annotations
 
 import json
-import sys
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 from lab_commons.outcomes import (
     OUTCOME,
     Cell,
@@ -167,7 +167,7 @@ def _open(path: Path) -> Record:
     except TornRecord as torn:
         aside = path.with_name(f'{path.name}.{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.torn')
         path.replace(aside)
-        sys.stderr.write(f'runcache: {torn} -- the cache is regenerable, so it moved aside to {aside}\n')
+        emit(f'runcache: {torn} -- the cache is regenerable, so it moved aside to {aside}', err=True)
         return Record(path)
 
 
