@@ -113,6 +113,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'serve': lambda argv: servelock.locked(argv, forgeserve.main),
     'tick': forgetick.main,
     'queue': forgequeue.main,
+    'task': forgeissue.task_main,
     'sync': forgesync.main,
     'integration': forgeintegration.main,
     'merge': forgemergeready.main,
@@ -130,13 +131,19 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'watch': forgewatch.main,
 }
 
+
+def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
+    """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
+    return [*prcurrent.ready_refusals(root, client, pull), *forgeissue.scope_refusals(root, client, pull)]
+
+
 #: The ``pr`` verbs owned by a door module of their own; every other ``pr`` verb is the issue/PR door's.
 PR_VERBS: dict[str, Callable[[list[str]], int]] = {
     'breakglass': forgebreakglass.merge_main,
     'close-landed': prlanded.main,
     'close-superseded': prsuperseded.main,
     'continue': prcontinue.main,
-    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=prcurrent.ready_refusals),
+    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=_ready_refusals),
     'draft': lambda argv: forgedraft.main(['draft', *argv], judge=prcurrent.ready_refusals),
     'hold': lambda argv: forgehold.main(['hold', *argv]),
     'release': lambda argv: forgehold.main(['release', *argv]),
