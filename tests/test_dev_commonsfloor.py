@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import pytest
 from _venv_fake import uv_child
+from lab_commons.storage import StorageError
 
 from dev_lab.dev import _dep_project, commonsfloor, dep
 from dev_lab.dev._deny_rows import NETWORK_VERB_PATTERN
@@ -164,3 +165,29 @@ def test_with_no_passing_interpreter_the_door_says_what_it_needs(tmp_path: Path)
     """Planted control: no candidate passes, so the door names the interpreter it needs instead of a wrong path."""
     chosen = commonsfloor.healthy_interpreter([tmp_path / 'stale'], passes=lambda _python: False, own=None)
     assert chosen == commonsfloor.ANY_HEALTHY
+
+
+def test_a_kit_whose_lab_commons_predates_the_family_file_refuses_with_the_runnable_bootstrap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Incident 2026-11-30: ``dep --bootstrap .`` from an older venv died on a bare StorageError.
+
+    ``the family file: [storage] runs is not a storage key; allowed: ['remotes']`` -- a traceback, no cause, no door.
+    """
+    said = "the family file: [storage] runs is not a storage key; allowed: ['remotes']"
+
+    def old_schema(*_a: object, **_k: object) -> int:
+        raise StorageError(said)
+
+    healthy = tmp_path / 'sibling' / 'python.exe'
+    monkeypatch.setattr(dep._dep_project, 'target_or_refused', lambda *_a: tmp_path)
+    monkeypatch.setattr(dep, '_run', old_schema)
+    monkeypatch.setattr(commonsfloor, '_sibling_interpreters', lambda _root: [healthy])
+    monkeypatch.setattr(commonsfloor, '_reads_family', lambda python: python == healthy)
+    assert dep.main(['--bootstrap', str(tmp_path), '--dry-run']) == 2
+    out = capsys.readouterr()
+    text = out.out + out.err
+    assert RULE in text
+    assert said in text, "lab-commons' own words are the cause"
+    assert 'predates the family' in text
+    assert f'{healthy} -m dev_lab.dev.dep --bootstrap {tmp_path}' in text, 'the door is runnable, its path named'

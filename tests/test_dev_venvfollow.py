@@ -132,7 +132,7 @@ def test_a_second_follow_of_one_checkout_waits_for_none_and_runs_nothing(tmp_pat
     monkeypatch.setattr(sys, 'stdout', out)
     assert venvfollow.main(['--root', str(root)]) == 0
     assert done == []
-    assert 'another follow of this checkout is running' in out.getvalue()
+    assert 'another follow of this checkout is running (pid ' in out.getvalue()
     lock.unlink()
     assert venvfollow.main(['--root', str(root)]) == 0
     assert done == ['checkout', 'venv']

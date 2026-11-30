@@ -20,6 +20,14 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``inventory <path>`` -- what ``~/<path>`` holds before it is archived or cleaned: each entry's files, bytes and
   newest change, and every git checkout in it judged pushed or NOT PUSHED (:mod:`~dev_lab.dev.hpcaccount.inventory`,
   whose rows are printed instead of the raw lines);
+* ``failed`` -- the account's Slurm jobs of the last 24 h (``sacct``), failed first: id, name, state, exit, elapsed,
+  CPU time against CPUs allocated (a job at 2 % CPU waits on a lock or the network);
+* ``job <id|name>`` -- one job's ``sacct`` rows, then the tail of the log ITS KIND writes, which is never
+  ``slurm-%j.out``: an ``envprep-<key12>`` job ``<root>/jobs/envprep/<key12>/prep.log``
+  (``lab_commons.hpc.prep``), a ``lab-<name>`` job ``<root>/serve/<name>-<id>.log``
+  (:func:`~dev_lab.dev.hpcaccount.fleet.in_job`), a run job ``--output=/dev/null`` (its task log is node-local), so
+  the ``results.jsonl`` of its newest run directory under ``<root>/jobs/*/``. Measured 2026-11-30: an integrator
+  saw 90 of 201 jobs FAILED on a seat's card and no read could show one job's output;
 * ``modules [<pattern>]`` -- the Lmod modules matching *pattern* (``module -t avail``, ``module -t spider`` when
   avail lists none), one ``name/version`` per line (:func:`module_rows`);
 * ``where <module> <tool>`` -- after ``module load <module>`` in the read's own shell (nothing persists): the
@@ -54,6 +62,7 @@ from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
 
 __all__ = [
+    'EMPTY',
     'LOG_LINES',
     'MODULE_NAME',
     'READS',
@@ -61,6 +70,7 @@ __all__ = [
     'STALE_KIT_DOOR',
     'command_of',
     'home_path',
+    'job_command',
     'look',
     'main',
     'module_rows',
@@ -89,11 +99,27 @@ READS: Final = {
     'crontab': 'crontab -l',
     'stuck': 'why entries under ~/<path> cannot be removed (stuck <path>)',
     'inventory': 'what ~/<path> holds: entries, and each git checkout pushed or not (inventory <path>)',
+    'failed': "the account's Slurm jobs of the last 24 h, failed first",
+    'job': "one Slurm job's sacct rows and the tail of its log (job <id|name>)",
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
 }
 #: The reads that take an argument: ``stuck`` and ``inventory`` a home-relative path of such names.
-_TAKES = {'stuck': 'path', 'inventory': 'path'}
+_TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name'}
+#: Why each read can print nothing: an empty answer says why it is empty (every-wall-teaches).
+EMPTY: Final = {
+    'processes': 'no process of this user runs on the declared login host',
+    'ticks': 'no tick lock under <root>/serve: no tick runs now (its last output: look ... log)',
+    'log': '<root>/serve/tick.log is empty or absent: the cron poller never wrote it (look ... crontab); '
+    "a job's output is in its own log: look ... failed, then look ... job <id|name>",
+    'crontab': 'crontab -l printed nothing',
+    'stuck': 'the path printed nothing',
+    'inventory': 'the path holds nothing',
+    'failed': 'sacct lists no job of this user in the last 24 h',
+    'job': 'sacct knows no such job and no log of its kind exists under <root>',
+    'modules': 'no module matches',
+    'where': 'module load printed nothing',
+}
 _TIMEOUT_S: Final = 120.0
 
 
@@ -177,6 +203,8 @@ def command_of(what: str, repo: str, root: str) -> str:
         home_path(repo, _TAKES[what])
     if what == 'inventory':
         return inventory.command(repo)
+    if what == 'job':
+        return job_command(repo, root)
     serve = shlex.quote(f'{root}/serve')
     return {
         'processes': 'ps -u "$(id -un)" -o pid=,ppid=,etimes=,args= | cut -c1-300',
@@ -187,6 +215,12 @@ def command_of(what: str, repo: str, root: str) -> str:
         ),
         'log': f'tail -n {LOG_LINES} {shlex.quote(f"{root}/serve/{TICK_LOG}")}',
         'crontab': 'crontab -l 2>&1',
+        'failed': (
+            'sacct -X -n -P -u "$(id -un)" -S now-24hours '
+            '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,NodeList 2>&1 '
+            "| sort -t'|' -k3,3 | awk -F'|' '$3 !~ /^COMPLETED/ {print} $3 ~ /^COMPLETED/ {ok++} "
+            'END {if (ok) print ok " COMPLETED"}\''
+        ),
         'stuck': (
             f'p="$HOME"/{shlex.quote(repo)}; echo "== id"; id; echo "== fs"; stat -f -c "%T" "$p" 2>&1; '
             'echo "== ancestors"; d="$p"; while [ "$d" != / ]; do ls -ld "$d" 2>&1; lsattr -d "$d" 2>&1; '
@@ -199,6 +233,35 @@ def command_of(what: str, repo: str, root: str) -> str:
             'lsattr "$f" 2>&1; getfacl -p "$f" 2>&1 | head -12'
         ),
     }[what]
+
+
+def job_command(job: str, root: str) -> str:
+    """The read of one job (*job*: its id or name): its ``sacct`` rows, then the tail of the log its kind writes.
+
+    Raises:
+        ValueError: a job that is not an id or a name -- named, nothing run.
+
+    """
+    if not REPO_NAME.fullmatch(job) or '..' in job:
+        msg = f'look: job takes one Slurm job id or name ({REPO_NAME.pattern}), not {job!r}'
+        raise ValueError(msg)
+    q = shlex.quote
+    select = f'-j {job}' if job.isdigit() else f'--name={q(job)} -S now-7days'
+    show = f'f="$1"; if [ -s "$f" ]; then echo "== $f"; tail -n {LOG_LINES} "$f"; else echo "== no log at $f"; fi'
+    return (
+        f'echo "== sacct"; sacct -n -P {select} '
+        '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,NodeList,WorkDir 2>&1 | tail -n 20; '
+        f'id=$(sacct -X -n -P {select} -o JobID 2>/dev/null | tail -n 1); '
+        f'name=$(sacct -X -n -P {select} -o JobName%80 2>/dev/null | tail -n 1); '
+        f'[ -n "$name" ] || name={q(job)}; show() {{ {show}; }}; '
+        'case "$name" in '
+        f'envprep-*) show {q(root)}/jobs/envprep/"${{name#envprep-}}"/prep.log ;; '
+        f'lab-*) show {q(root)}/serve/"${{name#lab-}}-$id".log ;; '
+        f'*) d=$(ls -1td {q(root)}/jobs/*/"$name"-* 2>/dev/null | head -n 1); '
+        'if [ -n "$d" ]; then show "$d"/results.jsonl; '
+        'else echo "== no run directory $name-* under the jobs tree: a run job writes --output=/dev/null"; fi ;; '
+        'esac'
+    )
 
 
 def _lines(out: str) -> list[str]:
@@ -232,8 +295,11 @@ def look(
         return 2
     say(f'{user}@{target.host}: {what}{f" {repo}" if repo else ""}')
     rows: Callable[[str], list[str]] = {'inventory': inventory.rows, 'modules': module_rows}.get(what, _lines)
-    for line in rows(out):
+    shown = rows(out)
+    for line in shown:
         say(line)
+    if not shown:
+        say(f'look: {user}: {what} printed nothing -- {EMPTY[what]}')
     if what == 'crontab' and (why := crontab_refusal(out)):
         say(f'look: {user}: refused -- {why}')
         return 2

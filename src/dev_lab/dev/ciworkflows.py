@@ -49,8 +49,9 @@ it works for; neither is rendered. A job renders only where the repo's roles bin
 (:func:`role_jobs`); a step may name its own ``role`` (the sweep inside the promote job) and renders only where that
 role is on ``ci``. A kept job that ``needs`` a job whose role is elsewhere is refused by name: that mix of executors
 has no workflow. A workflow left with no job is not rendered, so a repo with no role on ``ci`` renders none at all.
-Every rendered workflow carries the repo's kinds as :data:`~dev_lab.dev.roles.ROLES_ENV`, so a job -- which holds no
-family layer -- reads the same binding the render did.
+Every role-bound rendered workflow carries the repo's kinds as :data:`~dev_lab.dev.roles.ROLES_ENV`, so a job -- which
+holds no family layer -- reads the same binding the render did. The wheels workflows (:mod:`dev_lab.dev.nativewheels`)
+are bound to no role -- built on Actions everywhere -- and carry none.
 
 THE JUDGE NEEDS NO WORKFLOW (D77): where ``review`` is bound to a ``host`` (a judge), that host fetches each head and
 prepares its bundle itself (:func:`~dev_lab.dev.reviewbundle.fetched`), so nothing is rendered for it; the forge

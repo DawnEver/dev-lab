@@ -47,6 +47,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final
 
 from lab_commons.launch import run
 
+from dev_lab.dev._frozen_python import python_targets
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -349,7 +350,7 @@ def shell_targets(command: str) -> list[str]:
         found.extend(targets)
         if rest:
             found.extend(_verb_targets(rest))
-    return found
+    return [*found, *python_targets(command)]
 
 
 def _shell_refusal(payload: Mapping[str, object]) -> str | None:

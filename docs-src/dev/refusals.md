@@ -337,7 +337,7 @@ HINT: the hazard is minutes, not harm.
 
 ## BASELINE-REWRITE-QUOTED
 
-- **Why it is refused.** a baseline a test compares against lives in the run store, and the repo's `tests/baselines.lock` names it by hash (`dev_lab.dev.baselines`). A rewrite -- a locked name whose hash moved -- is a claim that the new data agrees better, and a claim without both numbers is unchecked. The commit-msg row `baseline-rewrite-quoted` judges the STAGED lock against `HEAD`'s before the commit exists; `python -m dev_lab.dev.baselines verify --commit <sha>` judges a landed one. An added row is no rewrite. A repo declaring `[tool.dev_lab.baselines] locks = [<glob>, ...]` (e.g. `data/cases/**/references.lock`, JSON rows with a `name`) has every declared lock judged the same way; a name outside `tests/baselines.lock` is qualified by its lock's directory.
+- **Why it is refused.** a baseline a test compares against lives in the run store, and the repo's `tests/baselines.lock` names it by hash (`dev_lab.dev.baselines`). A rewrite -- a locked name whose hash moved -- is a claim that the new data agrees better, and a claim without both numbers is unchecked. The commit-msg row `baseline-rewrite-quoted` judges the STAGED lock against `HEAD`'s before the commit exists; `python -m dev_lab.dev.baselines verify --commit <sha>` judges a landed one. An added row is no rewrite. A repo declaring `[tool.dev_lab.baselines] locks = [<glob>, ...]` (e.g. `data/cases/**/references.lock`, JSON rows with a `name`) has every declared lock judged the same way; a name outside `tests/baselines.lock` is qualified by its lock's directory. Tracked test DATA under `tests/` is refused only in a PRIVATE repo (the forge's `private` flag; unread counts as private and says so): the run store is private, and a public repo never depends on it (user ruling 2026-11-30). A public repo keeps its synthetic fixtures in git, `verify` says so in one line, and each fixture is scanned for private markers instead -- the exit there is a placeholder for the named value.
 - **The exit.** Add one line per rewritten name to the message -- `baseline <name>: old <number> new <number>` -- and commit again.
 
 ## DOWNSTREAM-SYNCS-INTEGRATION
@@ -378,6 +378,26 @@ HINT: the hazard is minutes, not harm.
 
 - **Why it is refused.** The family's repos are declared once, in the config source's `[family_repos]` (remote and integration branch), and where each is checked out on this machine is `[repos]` (the local layer). A clone of a repo `[repos]` already maps is a second checkout that splits work between two trees (2026-11-15: an agent cloned a second copy of a family repo it did not find). The row matches `git clone` and asks `python -m dev_lab.dev.familyrepos clone-check` (`when: 'declared-repo'`); a url no family repo declares passes. Every session starts with one `repo <name> -> <path>` line per `[repos]` row (`MISSING` when absent), and `devhost drift` names a family repo with no path and a path for no family repo.
 - **The exit.** Work in the registered checkout: `git -C <path> worktree add -b pr/<slug> .claude/worktrees/<slug> origin/<branch>`. If the registered path is wrong, `python -m dev_lab.dev.devhost local set repos.<name> <absolute path>`.
+
+## ONE-PR-PER-TASK
+
+- **Why it is refused.** a task has ONE open PR (v1 ruling D322): a second PR on the same issue splits its review, its evidence and its landing. On a repo declaring `[tool.dev_lab.ready] one_pr_per_task = true`, `forge pr ready <N>` reads the issues the PR body references (`Refs #N` or a closing verb) and refuses while another open PR references one of them (`dev_lab.dev.forgegates`). A body referencing no issue names no task and is not judged.
+- **The exit.** Push the work to the branch the refusal names (the other PR's head), close this PR with `python -m dev_lab.dev.forge pr close <N>`, and ready the one PR.
+
+## EVIDENCE-AT-HEAD
+
+- **Why it is refused.** a ready head carries its evidence (v1 ruling D320): the author's own run, posted as a `success` commit status under `evidence/` on the head sha it ran on. On a repo declaring `[tool.dev_lab.ready] evidence_at_head = true`, `forge pr ready <N>` refuses a head with none -- evidence at an older head does not count, and a failed one is named.
+- **The exit.** Run the evidence on this head and post it (`verify --post`), then rerun `python -m dev_lab.dev.forge pr ready <N>`.
+
+## D323-REVIEWER
+
+- **Why it is refused.** a contracts-tier change is reviewed BEFORE it merges (v1 rulings D323, D335 (2)), and only it. On a repo declaring `[tool.dev_lab.ready] reviewer_at_head = true`, a head changing a guarded path -- a frozen path, a declared IR schema, a contracts tree (`dev_lab.dev.forgereview_independent.guarded`, read from the repo's declarations, never a list) -- is refused at `forge pr ready` and waits in the merge decision until a forge review APPROVED that exact head (its `commit_id`). A push after the review moves the head, so it is reviewed again.
+- **The exit.** Request a review from the contracts reviewer; once it approves the PR on the forge at the head the refusal names, rerun `python -m dev_lab.dev.forge pr ready <N>`.
+
+## BREAK-GLASS-NEEDS-EVIDENCE
+
+- **Why it is refused.** break-glass skips the merge FLOW, never the evidence (audit 2026-11-30: 55 break-glass merges since 11-29 carried no verdict). In every repo `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`).
+- **The exit.** Post the evidence on this head (`verify --post`) or let a part pass at it, get the contracts review at it when the refusal names one, then rerun `python -m dev_lab.dev.forge pr breakglass <N> --reason "..."`.
 
 ## Cross-repo refusals
 

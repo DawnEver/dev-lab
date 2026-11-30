@@ -14,6 +14,7 @@ import pytest
 from lab_commons.outcomes import Conclusion, Status
 
 from dev_lab.dev import verifysteps
+from dev_lab.dev.producer import PRODUCING_VAR
 from dev_lab.dev.test_outcomes import (
     DEAD_WORKER_KIND,
     FAILURE_NAMES,
@@ -140,6 +141,15 @@ def test_the_recorder_is_a_hashable_plugin(tmp_path: Path) -> None:
     assert len({recorder, CellRecorder(tmp_path / 'cells.jsonl')}) == 2
 
 
+def _inner_env(out: Path) -> dict[str, str]:
+    """The inner pytest's environment: never a forge production, so a producer's marker does not leak in.
+
+    Inherited, it turns a declared resource the host lacks into a FAIL (``dev_lab.dev.needs.judge``), which the
+    outer CI producer's run measured as ``rejected`` where the marker maps it ``unavailable``.
+    """
+    return {**{k: v for k, v in os.environ.items() if k != PRODUCING_VAR}, OUTCOMES_DIR_VAR: str(out)}
+
+
 def test_a_real_pytest_run_maps_its_skips_by_the_declaring_marker(tmp_path: Path) -> None:
     """End to end through ``-p``: a resource-marked skip is UNAVAILABLE, a plain skip is refused by name."""
     (tmp_path / 'pyproject.toml').write_text(
@@ -158,7 +168,7 @@ def test_a_real_pytest_run_maps_its_skips_by_the_declaring_marker(tmp_path: Path
     subprocess.run(
         [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider', '-p', 'dev_lab.dev.test_outcomes'],
         cwd=tmp_path,
-        env={**os.environ, OUTCOMES_DIR_VAR: str(out)},
+        env=_inner_env(out),
         capture_output=True,
         check=False,
     )
@@ -302,7 +312,7 @@ def test_a_real_worker_death_is_a_cell_and_the_session_still_ends_on_its_own(tmp
     done = subprocess.run(
         [sys.executable, '-m', 'pytest', '-q', '-n', '1', '-p', 'no:cacheprovider', '-p', 'dev_lab.dev.test_outcomes'],
         cwd=tmp_path,
-        env={**os.environ, OUTCOMES_DIR_VAR: str(out)},
+        env=_inner_env(out),
         capture_output=True,
         text=True,
         encoding='utf-8',

@@ -200,7 +200,7 @@ def test_sync_failure_is_nonzero_publishes_nothing_and_keeps_the_anchors(tmp_pat
     assert not built, 'only the worktree build lock stays'
 
 
-def test_a_lane_cannot_target_main_but_main_can_bootstrap_the_lane(tmp_path) -> None:
+def test_a_lane_cannot_target_main_but_main_can_bootstrap_the_lane(tmp_path, capsys) -> None:
     git = shutil.which('git')
     assert git is not None
     main = tmp_path / 'main'
@@ -224,8 +224,8 @@ def test_a_lane_cannot_target_main_but_main_can_bootstrap_the_lane(tmp_path) -> 
         capture_output=True,
     )
     subprocess.run([git, '-C', str(main), 'worktree', 'add', '-b', 'lane', str(lane)], check=True, capture_output=True)
-    with pytest.raises(ValueError, match='may not mutate main'):
-        dep.main(['--bootstrap', str(lane / '../..' / '..')], cwd=lane)
+    assert dep.main(['--bootstrap', str(lane / '../..' / '..')], cwd=lane) == 2
+    assert 'REFUSED: a worktree may not mutate main' in ''.join(capsys.readouterr())
     assert _dep_project.target_root(lane, main) == lane.resolve()
 
 
@@ -366,7 +366,7 @@ def test_explicit_interpreters_with_one_resolved_binary_still_have_distinct_pref
     assert prefix == str(target)
 
 
-def test_a_lane_cannot_bootstrap_an_unrelated_repositories_main_environment(tmp_path) -> None:
+def test_a_lane_cannot_bootstrap_an_unrelated_repositories_main_environment(tmp_path, capsys) -> None:
     git = shutil.which('git')
     assert git is not None
     main = tmp_path / 'main-A'
@@ -397,8 +397,8 @@ def test_a_lane_cannot_bootstrap_an_unrelated_repositories_main_environment(tmp_
     def run(_argv, **_kwargs: object) -> SimpleNamespace:
         return SimpleNamespace(returncode=0, stdout='', stderr='')
 
-    with pytest.raises(ValueError, match='main'):
-        dep.main(['--bootstrap', str(foreign)], cwd=lane, run=run)
+    assert dep.main(['--bootstrap', str(foreign)], cwd=lane, run=run) == 2
+    assert 'REFUSED: ' in ''.join(capsys.readouterr())
 
 
 def test_a_bootstrap_builds_exactly_the_lock_and_a_sync_installs_it_unmoved(tmp_path) -> None:
@@ -464,7 +464,7 @@ def test_lock_upgrade_refuses_an_unreasoned_hold_before_resolving_anything(tmp_p
     calls, run = _recording()
     assert dep.main(['--lock-upgrade', str(tmp_path)], cwd=tmp_path, run=run) == 1
     assert calls == []
-    assert '"peer==1"' in capsys.readouterr().out
+    assert '"peer==1"' in ''.join(capsys.readouterr())
     (tmp_path / 'pyproject.toml').write_text(
         '[project]\nname="empty"\nversion="0"\ndependencies=["peer==1"]  # held: peer 2 drops Windows\n',
         encoding='utf-8',
@@ -565,7 +565,7 @@ def test_a_lock_upgrade_whose_toolchain_cannot_resolve_refuses_before_it_writes(
     upgrade = functools.partial(_dep_project.lock_upgrade, tmp_path, 'py', dry_run=False, environment={})
     assert upgrade(run=lambda argv, **_k: ran.append(argv), stable=unresolved) == 1
     assert ran == [], 'nothing ran: the lock was never rewritten'
-    assert 'REFUSED' in capsys.readouterr().out
+    assert 'REFUSED' in ''.join(capsys.readouterr())
     assert pin.read_text(encoding='utf-8') == '[toolchain]\nchannel = "1.99.0"\n'
 
 
@@ -658,3 +658,16 @@ def test_a_named_extra_adds_to_the_declared_extras_and_never_drops_dev(tmp_path)
     assert dep.main(['--sync', '--extra', 'gpu'], cwd=tmp_path, run=run) == 0
     command = calls[0]
     assert [command[i + 1] for i, flag in enumerate(command) if flag == '--extra'] == ['dev', 'gpu']
+
+
+def test_dep_main_refuses_another_primary_checkout_in_one_line_with_its_door(tmp_path, capsys) -> None:
+    """The refusal reaches the agent as one ``REFUSED:`` line naming its door, exit 2 -- never a traceback."""
+    git = shutil.which('git')
+    assert git is not None
+    session, sibling = _primary(git, tmp_path / 'session'), _primary(git, tmp_path / 'sibling')
+    assert dep.main(['--bootstrap', str(sibling)], cwd=session) == 2
+    said = capsys.readouterr()
+    lines = [line for line in (said.out + said.err).splitlines() if line.strip()]
+    assert len(lines) == 1, lines
+    assert lines[0].startswith('REFUSED: '), lines
+    assert f'cd {sibling} && {sys.executable} -m dev_lab.dev.dep --bootstrap {sibling}' in lines[0], lines

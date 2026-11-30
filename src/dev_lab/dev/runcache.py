@@ -12,6 +12,11 @@ stored (:func:`remember` refuses anything else). The first decision is final: a 
 other way is a ``flaky`` event, never an overwrite, and a flaky key is never served. A repeat of the same
 decision writes nothing, so the first log is the one cited.
 
+A TORN INTERIOR LINE (two appenders interleaved before appends were locked, or a damaged disk) is not
+refused: the cache is regenerable, so the whole file is moved aside to ``<name>.<stamp>.torn`` with one
+warning naming it, and the cache starts empty. A record that is not a cache keeps raising
+:class:`~lab_commons.outcomes.TornRecord`.
+
 A cache of the retired line shape (one JSON object per run, no schema) is refused by name with
 :class:`RetiredCache`: it is regenerable -- delete it and the next runs re-fill it.
 
@@ -31,7 +36,19 @@ from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
-from lab_commons.outcomes import OUTCOME, Cell, Conclusion, Event, FinalityError, Identity, Reason, Record, Status
+from lab_commons.log import emit
+from lab_commons.outcomes import (
+    OUTCOME,
+    Cell,
+    Conclusion,
+    Event,
+    FinalityError,
+    Identity,
+    Reason,
+    Record,
+    Status,
+    TornRecord,
+)
 
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.storage import output_path
@@ -145,7 +162,13 @@ def _open(path: Path) -> Record:
             'upgraded -- delete it and the next runs re-fill it'
         )
         raise RetiredCache(msg)
-    return Record(path)
+    try:
+        return Record(path)
+    except TornRecord as torn:
+        aside = path.with_name(f'{path.name}.{datetime.now(UTC):%Y%m%dT%H%M%S%fZ}.torn')
+        path.replace(aside)
+        emit(f'runcache: {torn} -- the cache is regenerable, so it moved aside to {aside}', err=True)
+        return Record(path)
 
 
 def _replayed(path: Path) -> tuple[list[CachedRun], set[str]]:

@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import cast
 
 from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
+from dev_lab.dev import prlanded
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.prlanded import EVENT, close_landed
 
@@ -107,3 +109,34 @@ def test_the_serve_tick_stays_quiet_when_nothing_landed(tmp_path: Path) -> None:
     _tick(work, forge)
     _code, said = _tick(work, forge)
     assert said == []
+
+
+def test_a_close_the_forge_did_not_apply_is_said_with_its_door_never_counted_closed(tmp_path: Path) -> None:
+    """EVERY-WALL-TEACHES (v1 #295): a PATCH answered but not applied is NOT closed, and the verb says so."""
+    work, forge, done, _, _ = _setup(tmp_path)
+    answered = forge.call
+
+    def unapplied(method: str, path: str, body: object = None, durable: object = None) -> object:
+        got = answered(method, path, body, durable)
+        if method == 'PATCH':
+            forge.pulls[done]['state'] = 'open'
+            return {**cast('dict[str, object]', got), 'state': 'open'}
+        return got
+
+    forge.call = unapplied
+    said: list[str] = []
+    code = close_landed(work, forge, (done,), session='s', fetch=fetch_origin, say=said.append, summarize=True)
+    assert code == 1
+    assert any(f'#{done}: NOT closed' in line and f'pr close {done}' in line for line in said)
+    assert said[-1] == 'none landed'
+
+
+def test_the_verb_says_an_unexpected_failure_by_name(tmp_path: Path, monkeypatch, capsys) -> None:
+    work, forge, _, _, _ = _setup(tmp_path)
+    monkeypatch.setattr(prlanded, 'client_for', lambda _root: forge)
+    monkeypatch.setattr(prlanded, 'fetch_origin', lambda _root: None)
+    monkeypatch.setattr(prlanded, 'pr_list', lambda _c: (_ for _ in ()).throw(KeyError('number')))
+    assert prlanded.main([], cwd=work) == 2
+    err = capsys.readouterr().err
+    assert 'pr close-landed FAILED' in err
+    assert "KeyError: 'number'" in err
