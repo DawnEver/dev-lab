@@ -53,7 +53,7 @@ from dev_lab.dev import (
     rolecheck,
     roles,
     testcost,
-    writeroots,
+    writeallow,
 )
 from dev_lab.dev.machineroutes import route_defects
 from dev_lab.ops import clientkeys
@@ -111,7 +111,7 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
         return [f'{path.name}: {bad}']
     shared = tomllib.loads(family.read_text(encoding='utf-8')) if family is not None else {}
     table = parsed.get('writeroots', {})
-    allow = [f'{path.name}: {line}' for line in writeroots.allow_defects(table.get('allow', []))] if table else []
+    allow = [f'{path.name}: {line}' for line in writeallow.allow_defects(table.get('allow', []))] if table else []
     if accounthost.is_account(parsed):
         found = allow + [f'{path.name}: {line}' for line in accounthost.check(path, parsed, shared)]
         return found + [f'{path.name}: {line}' for line in githubtests.account_refusals(path.stem, parsed, shared)]

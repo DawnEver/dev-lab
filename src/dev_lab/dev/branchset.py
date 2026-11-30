@@ -37,7 +37,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import fnmatch
-import re
 import subprocess
 import tomllib
 from collections.abc import Callable
@@ -63,6 +62,8 @@ __all__ = [
     'FAMILY_EPHEMERAL',
     'FAMILY_TASK_HEADS',
     'ORIGIN_DOOR',
+    'TABLE',
+    'UNIT_RENAMED',
     'BranchSet',
     'BranchSetKeyRetired',
     'BranchSetNotDeclared',
@@ -75,17 +76,15 @@ __all__ = [
     'declared_branchset',
     'holders',
     'main',
-    'merge_branchset',
     'merge_candidates',
-    'migrate_text',
 ]
 
-_TABLE = '[tool.dev_lab.branchset]'
+TABLE = '[tool.dev_lab.branchset]'
 _KEYS = frozenset({'trunk', 'sessions', 'ephemeral', 'prune_merged', 'max_idle', 'max_ahead', 'task_heads'})
 #: RETIRED-NAMES-REGISTERED: a key this module renamed, refused by name with its replacement (D46, 2026-11-19).
 _RENAMED: Final = {'grace_hours': 'renamed max_idle (one idle bound for prune and STALE, D46)'}
 #: Unit-suffixed keys retired by the 2026-11-25 ruling (a value carries its unit), refused with their new line.
-_UNIT_RENAMED: Final = {'max_idle_hours': Renamed('max_idle', 'h')}
+UNIT_RENAMED: Final = {'max_idle_hours': Renamed('max_idle', 'h')}
 #: The idle bound when undeclared, in seconds.
 DEFAULT_MAX_IDLE: Final = 24 * 3600.0
 
@@ -202,50 +201,6 @@ def branchset_at(root: Path, rev: str) -> BranchSet:
     return branchset_from(text, f'{rev}:pyproject.toml')
 
 
-#: The door every retired-key refusal on a merge names (FORMATS-MIGRATE-ONCE, #1115).
-MIGRATE_DOOR: Final = 'python -m dev_lab.dev.branchset --migrate <checkout>'
-#: Each retired key the migration rewrites: its replacement and the unit its bare number was in.
-_MIGRATED: Final = {**_UNIT_RENAMED, 'grace_hours': Renamed('max_idle', 'h')}
-_HEADER = re.compile(r'^\s*\[')
-_RETIRED_LINE = re.compile(r'^(\s*)(' + '|'.join(map(re.escape, _MIGRATED)) + r')(\s*=\s*)([0-9.]+)(.*)$')
-
-
-def merge_branchset(base: str, base_label: str, head: Callable[[], str], head_label: str) -> BranchSet:
-    """The branch set a merge of *head* into *base* is judged by: the base's, unless the base declares a RETIRED key.
-
-    A base still carrying a retired key would refuse every merge into it -- including the PR whose head migrates
-    it (#1115). So only a retired base reads *head*: one that reads cleanly judges the merge (it IS the
-    migration), logged; a head retired too refuses naming the migration line and :data:`MIGRATE_DOOR`.
-    """
-    try:
-        return branchset_from(base, base_label)
-    except BranchSetKeyRetired as retired:
-        try:
-            declared = branchset_from(head(), head_label)
-        except BranchSetKeyRetired as also:
-            msg = f'{retired}; the head migrates nothing ({also}); migrate the base with {MIGRATE_DOOR}, then merge'
-            raise BranchSetKeyRetired(msg) from also
-        emit(f'{base_label} declares a retired key ({retired}); judging by {head_label}, which migrates it')
-        return declared
-
-
-def migrate_text(text: str) -> str:
-    """*text* with every retired key of its branchset table rewritten to the current spelling; idempotent."""
-    out: list[str] = []
-    inside = False
-    for line in text.splitlines(keepends=True):
-        if _HEADER.match(line):
-            inside = line.strip() == _TABLE
-        elif inside and (found := _RETIRED_LINE.match(body := line.rstrip('\r\n'))):
-            indent, key, eq, number, rest = found.groups()
-            ending = line[len(body) :]
-            renamed = _MIGRATED[key]
-            out.append(f'{indent}{renamed.key}{eq}"{number} {renamed.unit}"{rest}{ending}')
-            continue
-        out.append(line)
-    return ''.join(out)
-
-
 def branchset_from(text: str, manifest: str) -> BranchSet:
     """The branch set *text* declares; *manifest* names where it came from in every refusal."""
     try:
@@ -257,36 +212,36 @@ def branchset_from(text: str, manifest: str) -> BranchSet:
     trunk = table.get('trunk') if isinstance(table, dict) else None
     sessions = table.get('sessions', []) if isinstance(table, dict) else None
     if not isinstance(trunk, str) or not trunk:
-        msg = f'{manifest} declares no {_TABLE} trunk; name it -- a guessed trunk reads every checkout clean'
+        msg = f'{manifest} declares no {TABLE} trunk; name it -- a guessed trunk reads every checkout clean'
         raise BranchSetNotDeclared(msg)
     if not isinstance(sessions, list) or not all(isinstance(name, str) and name for name in sessions):
-        msg = f'{_TABLE} sessions in {manifest} is {sessions!r}; it must be a list of branch names'
+        msg = f'{TABLE} sessions in {manifest} is {sessions!r}; it must be a list of branch names'
         raise BranchSetNotDeclared(msg)
     try:
-        refuse_renamed(f'{_TABLE} in {manifest}:', table, _UNIT_RENAMED)
+        refuse_renamed(f'{TABLE} in {manifest}:', table, UNIT_RENAMED)
     except QuantityRefused as retired_unit:
         raise BranchSetKeyRetired(str(retired_unit)) from retired_unit
     if retired := [
         f'{key} is retired: {RETIRED[f"branchset.{key}"]}' for key in table if f'branchset.{key}' in RETIRED
     ] + [f'{key} is retired: {_RENAMED[key]}' for key in table if key in _RENAMED]:
-        msg = f'{_TABLE} in {manifest}: ' + '; '.join(retired)
+        msg = f'{TABLE} in {manifest}: ' + '; '.join(retired)
         raise BranchSetKeyRetired(msg)
     unknown = sorted(set(table) - _KEYS)
     if unknown:
         msg = (
-            f'your kit is older than this checkout: {_TABLE} in {manifest} has key(s) {unknown} this '
+            f'your kit is older than this checkout: {TABLE} in {manifest} has key(s) {unknown} this '
             f'installed lab-commons does not know (it knows {sorted(_KEYS)}); rebuild the venv '
             f'({running_interpreter()} -m dev_lab.dev.dep --bootstrap <checkout>)'
         )
         raise KitOlderThanCheckout(msg)
     ephemeral = table.get('ephemeral', list(FAMILY_EPHEMERAL))
     if not isinstance(ephemeral, list) or not all(isinstance(glob, str) and glob for glob in ephemeral):
-        msg = f'{_TABLE} ephemeral in {manifest} is {ephemeral!r}; it must be a list of branch globs (pr/*)'
+        msg = f'{TABLE} ephemeral in {manifest} is {ephemeral!r}; it must be a list of branch globs (pr/*)'
         raise BranchSetNotDeclared(msg)
     heads = table.get('task_heads', FAMILY_TASK_HEADS)
     if not isinstance(heads, str) or (heads and (not heads.endswith(_TASK_TAIL) or heads == _TASK_TAIL)):
         msg = (
-            f'{_TABLE} task_heads in {manifest} is {heads!r}; it must be <namespace>{_TASK_TAIL} '
+            f'{TABLE} task_heads in {manifest} is {heads!r}; it must be <namespace>{_TASK_TAIL} '
             f"(the default {FAMILY_TASK_HEADS!r}), or '' to judge no task head"
         )
         raise BranchSetNotDeclared(msg)
@@ -305,21 +260,21 @@ def branchset_from(text: str, manifest: str) -> BranchSet:
 def _bounds(table: dict, manifest: str) -> tuple[bool, float, int | None]:
     """``prune_merged``, ``max_idle`` (seconds) and ``max_ahead`` of *table*, each refused by name when malformed."""
     if not isinstance(prune := table.get('prune_merged', False), bool):
-        msg = f'{_TABLE} prune_merged in {manifest} is {prune!r}; it must be true or false'
+        msg = f'{TABLE} prune_merged in {manifest} is {prune!r}; it must be true or false'
         raise BranchSetNotDeclared(msg)
     idle = DEFAULT_MAX_IDLE
     if 'max_idle' in table:
         try:
-            idle = parse(f'{_TABLE} in {manifest}: max_idle', table['max_idle'], 'duration')
+            idle = parse(f'{TABLE} in {manifest}: max_idle', table['max_idle'], 'duration')
         except QuantityRefused as bad:
             raise BranchSetNotDeclared(str(bad)) from bad
         if idle < 0:
-            msg = f'{_TABLE} max_idle in {manifest} is {table["max_idle"]!r}; it must be a non-negative duration'
+            msg = f'{TABLE} max_idle in {manifest} is {table["max_idle"]!r}; it must be a non-negative duration'
             raise BranchSetNotDeclared(msg)
     if (ahead := table.get('max_ahead')) is not None and (
         isinstance(ahead, bool) or not isinstance(ahead, int) or ahead < 0
     ):
-        msg = f'{_TABLE} max_ahead in {manifest} is {ahead!r}; it must be a non-negative whole number of commits'
+        msg = f'{TABLE} max_ahead in {manifest} is {ahead!r}; it must be a non-negative whole number of commits'
         raise BranchSetNotDeclared(msg)
     return prune, float(idle), ahead
 
@@ -438,17 +393,6 @@ def _drop_tag(root: Path, row: Candidate, holders: tuple[str, ...]) -> str:
     return f'{"deleted " if done else "FAILED  "} tag     {row.name}  {hint}'
 
 
-def _migrate(checkout: Path) -> int:
-    """Rewrite *checkout*'s retired branchset keys in place (:func:`migrate_text`); the integrator commits it."""
-    manifest = checkout / 'pyproject.toml'
-    text = manifest.read_text(encoding='utf-8')
-    migrated = migrate_text(text)
-    if migrated != text:
-        manifest.write_bytes(migrated.encode('utf-8'))
-    emit(f'{manifest}: {"migrated; review and commit it" if migrated != text else "nothing retired"}')
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     """List the merge-and-delete candidates; ``--apply`` deletes the deletable LOCAL ones. Exit 2: unread."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.branchset', description=main.__doc__)
@@ -459,13 +403,8 @@ def main(argv: list[str] | None = None) -> int:
         help='reclaim and delete landed LOCAL work, list unlanded work with its doors; origin gets its door',
     )
     parser.add_argument('--discard', metavar='BRANCH', help='remove ONE unlanded lane: its worktree and local branch')
-    parser.add_argument(
-        '--migrate', metavar='CHECKOUT', type=Path, help='rewrite retired branchset keys in CHECKOUT; commits nothing'
-    )
     parser.add_argument('--approved', default='', help="with --discard: the user's words approving it (required)")
     args = parser.parse_args(argv)
-    if args.migrate is not None:
-        return _migrate(args.migrate)
     top = git_out(args.root, 'rev-parse', '--show-toplevel')
     if top is None:
         emit(f'{args.root} is not inside a git checkout; run from the checkout or pass --root <checkout>')

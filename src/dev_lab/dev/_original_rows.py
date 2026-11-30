@@ -153,6 +153,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'logref',
     # ORIGINAL: the declared-set census is new; the consumers' origin pins live in famtests.visibility.
     'branchset',
+    'branchsetmigrate',  # FORMATS-MIGRATE-ONCE for the branchset table, split from branchset
     'branchfate',  # TWO-FATES: each local branch/tree is merged-and-cleaned or listed with its doors (D31)
     'family',
     # ORIGINAL: the family member list's check, its forge reading and its serve watch are new (2026-11-09).
@@ -383,6 +384,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'familyrepos',  # FAMILY-REPO-IS-CHECKED-OUT: [repos] against the family's repos, listed and enforced, new here
     'familymanifest',  # a repo's manifest text or its family row's declaration (split from familyrepos)
     'writeroots',  # WRITES-STAY-IN-THE-TREE: the write-prone roots outside every checkout, new here
+    'writeallow',  # the [writeroots] allow spelling judge, split from writeroots
     'tmpsweep',  # the census, Stop report and age sweep over those roots, new here
     'purge',  # one door deletes one git-ignored, untracked named path (rulings 2026-11-23), new here
     'strayleaks',  # the leak families the suites left outside temp, removed only by proof, new here

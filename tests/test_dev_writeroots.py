@@ -24,10 +24,10 @@ from dev_lab.dev._deny_writeroots_row import WRITES_STAY_IN_THE_TREE
 from dev_lab.dev._writeroots_shell import shell_targets
 from dev_lab.dev.codeplace import main
 from dev_lab.dev.famtests import tempprefix
+from dev_lab.dev.writeallow import allow_defects
 from dev_lab.dev.writeroots import (
     Allowance,
     Root,
-    allow_defects,
     allowed_roots,
     excluded_paths,
     judge,

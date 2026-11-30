@@ -8,10 +8,11 @@ THE ALLOWLIST (ruling R8, 2026-11-24): the writable roots are a per-machine allo
 (``hosts/<machine>.toml`` ``[writeroots] allow``, rendered into the machine file), and EVERY other path is refused --
 drive roots, ``<home>/src``, ``/tmp``, ``%TEMP%``, ``$CLAUDE_JOB_DIR/tmp``, OneDrive and a checkout's siblings
 above all.
-An entry is an absolute path or a token (:data:`ALLOW_TOKENS`: ``{repos}`` -- every family checkout the machine
-file's ``[repos]`` maps, its ``.claude/worktrees`` inside it; ``{lab_root}`` -- an HPC account's declared root).
-UNDECLARED, the allowlist is ``{repos}`` alone, and the refusal says so. An entry no machine may allow (a drive root,
-the home, a temp dir, ``src``, OneDrive: :func:`allow_defects`) is refused by name, in ``configcheck`` and here.
+An entry is an absolute path or a token (:data:`~.writeallow.ALLOW_TOKENS`: ``{repos}`` -- every family checkout
+the machine file's ``[repos]`` maps, its ``.claude/worktrees`` inside it; ``{lab_root}`` -- an HPC account's declared
+root). UNDECLARED, the allowlist is ``{repos}`` alone, and the refusal says so. An entry no machine may allow (a drive
+root, the home, a temp dir, ``src``, OneDrive: :func:`~.writeallow.allow_defects`) is refused by name, in
+``configcheck`` and here.
 Admitted besides, as declared places and never strays: the tool caches, every bound storage root, ``[writeroots]
 excluded`` and the harness's own plan files (:func:`admitted_paths`).
 
@@ -54,10 +55,9 @@ from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._writeroots_shell import shell_assignments, shell_targets
 from dev_lab.dev.disclosure import details_for
+from dev_lab.dev.writeallow import DOOR, allow_defects
 
 __all__ = [
-    'ALLOW_TOKENS',
-    'DOOR',
     'DRIVE_NAMES',
     'EXCLUDED_GLOBS_IN_TEMP',
     'EXCLUDED_IN_TEMP',
@@ -68,7 +68,6 @@ __all__ = [
     'Allowance',
     'Root',
     'admitted_paths',
-    'allow_defects',
     'allowed_roots',
     'declared',
     'excluded_paths',
@@ -216,61 +215,6 @@ def _norm(path: Path) -> Path:
 
 # ---------------------------------------------------------------- THE ALLOWLIST (ruling R8, 2026-11-24)
 
-#: The tokens an ``allow`` entry may name instead of a path, each with what it stands for.
-ALLOW_TOKENS: Final[Mapping[str, str]] = {
-    '{repos}': "every family checkout the machine file's [repos] maps (its .claude/worktrees inside it)",
-    '{lab_root}': "an HPC account's declared root (LAB_ROOT, which its deploy sets)",
-}
-#: Path segments no allowed root may be or lie under, each with its reason.
-_NEVER_SEGMENTS: Final[Mapping[str, str]] = {
-    'tmp': 'a temp dir is shared with every program on the machine',
-    'temp': 'a temp dir is shared with every program on the machine',
-    'src': 'a checkout under src is an abandoned old version (user ruling 2026-11-06)',
-}
-_ABSOLUTE: Final = re.compile(r'^(?:[A-Za-z]:/|/|~)')
-_DRIVE_ROOT: Final = re.compile(r'^(?:[A-Za-z]:|/[A-Za-z]?|)$')
-_HOME: Final = re.compile(r'^(?:~|[A-Za-z]:/Users/[^/]+|/home/[^/]+|/Users/[^/]+|/gpfs\d*/home/[^/]+)$', re.IGNORECASE)
-DOOR: Final = (
-    'declare it in the config source -- hosts/<machine>.toml [writeroots] allow, through its pull request -- then '
-    'python -m dev_lab.dev.devhost render --host <machine> --from <clone> --write'
-)
-
-
-def allow_defects(entries: object) -> list[str]:
-    """Why each ``[writeroots] allow`` entry is refused, judged on its SPELLING (``configcheck`` runs on any OS).
-
-    Refused: a non-list, a non-string, a relative path, an unknown token, a drive root, the home itself, and anything
-    at or under a ``tmp``/``temp``/``src`` segment or a OneDrive folder.
-    """
-    if not isinstance(entries, list):
-        return [f'[writeroots] allow is {entries!r}; it must be a list of absolute paths or {sorted(ALLOW_TOKENS)}']
-    found = []
-    for entry in entries:
-        if not isinstance(entry, str) or not entry.strip():
-            found.append(f'[writeroots] allow entry {entry!r} must be a non-empty string')
-            continue
-        if entry.startswith('{'):
-            if entry not in ALLOW_TOKENS:
-                found.append(f'[writeroots] allow entry {entry!r} is no token; the tokens are {sorted(ALLOW_TOKENS)}')
-        elif never := _never(entry):
-            found.append(f'[writeroots] allow entry {entry!r} is refused: {never}')
-    return found
-
-
-def _never(entry: str) -> str | None:
-    """Why the path *entry* can never be a writable root, or ``None``."""
-    spelled = entry.replace('\\', '/').rstrip('/')
-    segments = [one.casefold() for one in spelled.split('/')]
-    if not _ABSOLUTE.match(entry.replace('\\', '/')):
-        return 'it is not an absolute path'
-    if _DRIVE_ROOT.match(spelled):
-        return 'it is a drive root'
-    if _HOME.match(spelled):
-        return 'it is the home itself'
-    if any(one.startswith('onedrive') for one in segments):
-        return 'OneDrive is a synced folder with a live human session on the other end'
-    return next((why for one in segments if (why := _NEVER_SEGMENTS.get(one))), None)
-
 
 @dataclass(frozen=True, slots=True)
 class Allowance:
@@ -288,7 +232,8 @@ def allowed_roots(
 ) -> Allowance:
     """The machine's allowlist: ``[writeroots] allow`` with its tokens expanded; undeclared, ``{repos}`` alone.
 
-    A defective declaration raises ``ValueError`` naming each entry (:func:`allow_defects`), never a silent widening.
+    A defective declaration raises ``ValueError`` naming each entry (:func:`~.writeallow.allow_defects`), never a
+    silent widening.
     """
     machine = declared() if machine is None else machine
     env = os.environ if env is None else env

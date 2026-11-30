@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import branchset
-from dev_lab.dev.branchset import BranchSetKeyRetired, merge_branchset, migrate_text
+from dev_lab.dev.branchset import BranchSetKeyRetired
+from dev_lab.dev.branchsetmigrate import merge_branchset, migrate_text
 
 _TABLE = '[tool.dev_lab.branchset]\ntrunk = "main"\nsessions = ["integrate/main"]\n'
 RETIRED = _TABLE + 'max_idle_hours = 12\n'
@@ -24,7 +25,7 @@ def test_a_retired_base_with_a_clean_head_is_judged_by_the_head() -> None:
 
 
 def test_both_retired_refuses_naming_the_line_and_the_door() -> None:
-    with pytest.raises(BranchSetKeyRetired, match=r'write max_idle = "12 h".*dev_lab\.dev\.branchset --migrate'):
+    with pytest.raises(BranchSetKeyRetired, match=r'write max_idle = "12 h".*dev_lab.dev.branchsetmigrate'):
         merge_branchset(RETIRED, 'base', lambda: RETIRED, 'head')
 
 
