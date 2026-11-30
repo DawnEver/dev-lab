@@ -22,7 +22,7 @@ def test_issue_create_help_names_each_kind_and_makes_no_forge_call(
 
     monkeypatch.setattr(forgecli, 'client_for', no_forge)
     with pytest.raises(SystemExit) as done:
-        forgecli.issue_and_pr(['issue', 'create', '--help'], cwd=tmp_path, transport=no_forge)
+        forgecli.issue_and_pr(['issue', 'create', '--help'], cwd=tmp_path)
     assert done.value.code == 0
     said = ' '.join(capsys.readouterr().out.split())
     for kind, meaning in KIND_MEANINGS.items():

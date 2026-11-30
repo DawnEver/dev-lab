@@ -14,7 +14,7 @@ import platform
 import subprocess
 from typing import TYPE_CHECKING, Final, cast
 
-from dev_lab.dev.bounded import run_bounded
+from dev_lab.dev.bounded import run_bounded  # pyright: ignore[reportUnknownVariableType]
 from dev_lab.dev.githooks.fitting import fits, requires_python
 from dev_lab.dev.venvpath import checkout_interpreter, current_os_name
 
@@ -42,11 +42,11 @@ def elsewhere(root: Path, rule: str) -> list[str] | None:
     except FileNotFoundError as why:
         return [f'{rule}: {running}, and {why}']
     try:
-        done = run_bounded(
+        done = cast('subprocess.CompletedProcess[str]', run_bounded(
             [str(python), '-m', 'dev_lab.dev.ownerdag', JSON_FLAG],
             cwd=root, text=True, encoding='utf-8', timeout=_TIMEOUT_S,
-        )  # fmt: skip
-        found: object = json.loads(str(done.stdout).strip().splitlines()[-1])
+        ))  # fmt: skip
+        found: object = json.loads(done.stdout.strip().splitlines()[-1])
     except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as why:
         return [f'{rule}: {running}; judging on {python} failed ({type(why).__name__}: {why}) -- dep --sync it']
     return [str(line) for line in cast('list[object]', found)] if isinstance(found, list) else None
