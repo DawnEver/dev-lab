@@ -15,7 +15,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import forgedraft, forgepr, privatemarkers
 from dev_lab.dev.forge import Transport
-from dev_lab.dev.issuekind import KINDS
+from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
 __all__ = ['parser', 'refused']
 
@@ -56,7 +56,7 @@ def parser(pr_doors: Iterable[str] = ()) -> argparse.ArgumentParser:
     create.add_argument('--title', required=True)
     create.add_argument('--body', default='')
     create.add_argument('--body-file', help=_BODY_FILE)
-    create.add_argument('--kind', required=True, choices=KINDS, help='an issue is a need, defect or decision')
+    create.add_argument('--kind', required=True, choices=KINDS, help=KIND_HELP)
     create.add_argument('--label', action='append', default=[], help='also label it; a missing one is created')
     label = _verb(issue, 'label')
     label.add_argument('number', type=int)
