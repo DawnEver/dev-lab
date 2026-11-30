@@ -71,6 +71,7 @@ __all__ = [
     'judge',
     'main',
     'parse',
+    'pinned_files',
     'receipt_problems',
     'refuse_write',
     'shell_targets',
@@ -281,6 +282,32 @@ def frozen_paths(root: Path) -> frozenset[str]:
         return frozenset(parse((root / FREEZE_FILE).read_text(encoding='utf-8')).frozen)
     except OSError, ValueError:
         return frozenset({FREEZE_FILE})
+
+
+def pinned_files(root: Path, path: str) -> dict[str, bytes]:
+    """The files (repo-relative path -> bytes) the ``[frozen]`` row holding *path* pins at or under *path*.
+
+    Read from the PINNED object id in *root*'s :data:`FREEZE_FILE`, never the working copy or the index, so a
+    consumer gate compares its tree against what the user finalized. RAISES :class:`ValueError` naming *path* when
+    no row covers it (or the freeze is malformed), and :class:`RuntimeError` when git lacks the pinned object.
+    """
+    path = path.strip('/')
+    rows = parse((root / FREEZE_FILE).read_text(encoding='utf-8')).frozen
+    row = next((r for r in sorted(rows, key=len, reverse=True) if path == r or path.startswith(f'{r}/')), None)
+    if row is None or rows[row] == SELF:
+        msg = f'{path} is under no [frozen] row of {FREEZE_FILE} in {root}: rows {sorted(rows)}'
+        raise ValueError(msg)
+    oid = rows[row]
+    if _git(root, 'cat-file', '-t', oid).strip() == b'blob':
+        return {row: _git(root, 'cat-file', 'blob', oid)}
+    listed = _git(root, '-c', 'core.quotepath=off', 'ls-tree', '-r', '-z', oid).decode('utf-8')
+    found: dict[str, bytes] = {}
+    for entry in filter(None, listed.split('\0')):
+        meta, name = entry.split('\t', 1)
+        rel = f'{row}/{name}'
+        if (rel == path or rel.startswith(f'{path}/')) and meta.split()[1] == 'blob':
+            found[rel] = _git(root, 'cat-file', 'blob', meta.split()[2])
+    return found
 
 
 def refuse_write(path: Path) -> str | None:
