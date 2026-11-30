@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import shlex
+
 import pytest
 from lab_commons.hpc.cluster import Runner, Unreachable
 from lab_commons.hpc.grants import Grant
@@ -9,6 +11,7 @@ from lab_commons.hpc.grants import Grant
 from dev_lab.dev._deny_hpc_row import HPC_THROUGH_THE_DOOR, exits, remedy
 from dev_lab.dev.agentpolicy import exits_of
 from dev_lab.dev.hpcaccount.forget import forget_fleet
+from dev_lab.dev.pythontoolchain import VERSION, minor_check
 from dev_lab.dev.venvpointer import shell_interpreter
 
 _HOSTS = ('login01.example', 'login02.example')
@@ -22,8 +25,9 @@ _ROW = '{"peak_mem_gb": 412.0, "cpu_s": 1.0, "wall_s": 1.0, "files": 9.0, "ended
 
 
 def _line(argv: str) -> str:
-    """The remote line in the account's dev-lab checkout, run by its current environment (the one resolver)."""
-    return f'cd /r/src/repos/dev-lab && {shell_interpreter(".")} {argv}'
+    """The remote line in the account's dev-lab checkout, its venv's minor checked first (the one resolver)."""
+    python = shell_interpreter('.')
+    return f'cd /r/src/repos/dev-lab && {python} -c {shlex.quote(minor_check(VERSION))} && {python} {argv}'
 
 
 def _account(row: str | None, *, unreachable: bool = False, seen: list[str]) -> Runner:
@@ -34,7 +38,7 @@ def _account(row: str | None, *, unreachable: bool = False, seen: list[str]) -> 
         seen.append(cmd)
         if 'sed -n' in cmd:
             return _DEPLOY
-        if ' -c ' in cmd:
+        if 'learned(sys.argv[1])' in cmd:  # the peek; every checkout line runs `-c` for its minor check
             return 'null' if row is None else row
         return 'removed slurm| {} (backup ~/.local/state/compute-learned/x.json.bak-1)'
 

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import signal
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
@@ -49,6 +50,7 @@ __all__ = [
     'lock_path',
     'running',
     'stable_python',
+    'stale',
     'start_door',
     'status',
     'unheard_notice',
@@ -87,6 +89,58 @@ def alive(held_by: Mapping[str, object]) -> bool:
 def running() -> bool:
     """Whether a live hearer holds the machine lock."""
     return alive(read_json(lock_path()))
+
+
+def stale() -> str:
+    """Why the live hearer runs OLD code: its interpreter is not the declared tool environment's current one; ``''``.
+
+    A hearer outlives every environment update; one started before a publish keeps the code it loaded, so it hears
+    nothing a newer version added (live test 2026-11-30: a hearer from an 11-27 environment ignored every session
+    subscription). ``''`` when none runs or no tool environment is declared (that is :func:`deaf`'s own cause).
+    """
+    held = cast('dict[str, object]', read_json(lock_path()))
+    if not alive(held):
+        return ''
+    try:
+        python = stable_python()[1]
+    except NoStableInterpreter:
+        return ''
+    running_from = str(held.get('python') or '')
+    with contextlib.suppress(OSError):
+        if running_from and Path(running_from).resolve() == python.resolve():
+            return ''
+    return (
+        f'the hearer (pid {held.get("pid")}) runs stale code from {running_from or "an unrecorded interpreter"}, '
+        f'not the current tool environment {python}'
+    )
+
+
+#: How long :func:`current_hearer` waits for a stale hearer it stopped to be gone.
+_STOP_WAIT_S: Final = 10.0
+
+
+def current_hearer() -> bool:
+    """Whether a hearer on CURRENT code runs; a :func:`stale` one is this machine's own daemon -- stopped here.
+
+    The designed upgrade path: the stale hearer is ended (bounded wait) so ``start`` takes its lock over, never a
+    second hearer beside it.
+    """
+    if not running():
+        return False
+    if not stale():
+        return True
+    holder = cast('dict[str, object]', read_json(lock_path()))
+    _stop_hearer(int(str(holder['pid'])))
+    return False
+
+
+def _stop_hearer(pid: int) -> None:
+    """End this machine's own stale hearer and wait (bounded) until it is gone; its lock is then taken over."""
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGTERM)  # TerminateProcess on Windows
+    deadline = time.monotonic() + _STOP_WAIT_S
+    while running() and time.monotonic() < deadline:
+        time.sleep(0.2)
 
 
 def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path]:
@@ -139,7 +193,7 @@ def unheard_notice(labels: Iterable[str]) -> str | None:
 
 
 def _hearer(now: float) -> list[str]:
-    held: dict[str, object] = read_json(lock_path())
+    held = cast('dict[str, object]', read_json(lock_path()))
     beat: dict[str, object] = read_json(beat_path())
     tick = beat.get('at')
     ago = f'last tick {now - float(tick):.0f} s ago' if isinstance(tick, int | float) else 'no tick recorded'
@@ -147,7 +201,10 @@ def _hearer(now: float) -> list[str]:
         python = str(held.get('python') or '(interpreter not recorded)')
         hosts = beat.get('hosts')
         heard = len(cast('list[object]', hosts)) if isinstance(hosts, list) else 0
-        return [f'hearer: running, pid {held["pid"]} ({python}), {ago}, {heard} repos heard']
+        said = f'hearer: running, pid {held["pid"]} ({python}), {ago}, {heard} repos heard'
+        if cause := stale():
+            said += f' -- STALE: {cause}; restart it on the current code: {start_door()}'
+        return [said]
     return [f'hearer: NOT running ({ago}); start it: {start_door()}']
 
 
@@ -176,6 +233,8 @@ def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     if not running():
         found.append(('no hearer runs on this machine', start_door()))
+    elif cause := stale():
+        found.append((cause, start_door()))
     else:
         beat = cast('dict[str, object]', read_json(beat_path()))
         at, fresh = beat.get('at'), beat.get('fresh_s')

@@ -19,6 +19,8 @@ from lab_commons import home as _home
 from lab_commons.config import section
 from lab_commons.quantity import Renamed, parse, refuse_renamed
 
+from dev_lab.dev import native_session
+
 if TYPE_CHECKING:
     from dev_lab.dev.forge import Forge
     from dev_lab.dev.forgework import Client
@@ -129,7 +131,7 @@ def read_feed(client: Client) -> list[Thread]:
     return threads
 
 
-#: A thread changed within this many seconds of this machine's own comment on it is that comment, not news.
+#: A thread changed within this many seconds of a session's own comment on it is that comment: no news to THAT session.
 OWN_WINDOW_S: Final = 5.0
 
 
@@ -137,16 +139,29 @@ def _own_path() -> Path:
     return feed_dir() / 'own-comments.jsonl'
 
 
-def record_own(key: str, at: float | None = None) -> None:
-    """Remember that this machine commented on thread *key* at *at* (the one comment door calls it)."""
+def _posting_session() -> str:
+    """The native id of the harness session posting; ``''`` outside one or when ambiguous."""
+    try:
+        return native_session.session_of()
+    except ValueError:
+        return ''
+
+
+def record_own(key: str, at: float | None = None, *, session: str | None = None) -> None:
+    """Remember that *session* (the running one by default) commented on thread *key* at *at* (the comment door).
+
+    Per SESSION, not per machine: several sessions on one workstation coordinate through the forge, so one's
+    comment is news to every other session listening to the thread.
+    """
+    who = _posting_session() if session is None else session
     _own_path().parent.mkdir(parents=True, exist_ok=True)
     with _own_path().open('a', encoding='utf-8') as out:
-        out.write(json.dumps({'key': key, 'at': time.time() if at is None else at}) + '\n')
+        out.write(json.dumps({'key': key, 'at': time.time() if at is None else at, 'session': who}) + '\n')
 
 
-def own() -> dict[str, list[float]]:
-    """Thread key -> the times this machine commented on it (:func:`record_own`)."""
-    found: dict[str, list[float]] = {}
+def own() -> dict[str, list[tuple[float, str]]]:
+    """Thread key -> ``(time, posting session)`` of each own comment on it (:func:`record_own`)."""
+    found: dict[str, list[tuple[float, str]]] = {}
     try:
         lines = _own_path().read_text(encoding='utf-8').splitlines()
     except OSError:
@@ -154,12 +169,12 @@ def own() -> dict[str, list[float]]:
     for raw in lines:
         with contextlib.suppress(ValueError, KeyError, TypeError):
             row = json.loads(raw)
-            found.setdefault(str(row['key']), []).append(float(row['at']))
+            found.setdefault(str(row['key']), []).append((float(row['at']), str(row['session'])))
     return found
 
 
-def is_own(thread: Thread, own: dict[str, list[float]]) -> bool:
-    """Whether *thread*'s newest change is this machine's own comment: within :data:`OWN_WINDOW_S` of one."""
+def is_own(thread: Thread, own: dict[str, list[tuple[float, str]]], session: str) -> bool:
+    """Whether *thread*'s newest change is *session*'s own comment: within :data:`OWN_WINDOW_S` of one it posted."""
     stamps = own.get(thread.key)
     if not stamps or not thread.updated:
         return False
@@ -167,7 +182,7 @@ def is_own(thread: Thread, own: dict[str, list[float]]) -> bool:
         changed = dt.datetime.fromisoformat(thread.updated).timestamp()
     except ValueError:
         return False
-    return any(abs(changed - at) <= OWN_WINDOW_S for at in stamps)
+    return any(who == session and abs(changed - at) <= OWN_WINDOW_S for at, who in stamps)
 
 
 def route(thread: Thread, labels: tuple[str, ...], pr_tasks: dict[str, set[str]]) -> set[str]:

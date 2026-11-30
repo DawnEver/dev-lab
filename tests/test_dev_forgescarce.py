@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _forge_fake import git_out, run_git
@@ -18,6 +19,7 @@ from lab_commons.outcomes import Conclusion
 from dev_lab.dev import forgescarce, forgeschedule
 from dev_lab.dev.forgescarce import files_by_part, red_alarms, unreached
 from dev_lab.dev.forgestatus import CommitStatus
+from dev_lab.dev.forgework import GITEA
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.platformparts import standing
 
@@ -156,8 +158,8 @@ def test_a_pr_is_offered_only_its_reached_scarce_parts_whatever_the_ref_filter(
 
     def offered(waived: frozenset[str]) -> set[tuple[str, str]]:
         found = forgeschedule.candidates(
-            repo, None, repo='o/r', parts=lambda _sha: ('base', 'jmag'), schedule=Schedule(), policy=_DECLARED,
-            now=NOW, waived=lambda _sha: waived,
+            repo, SimpleNamespace(backend=GITEA), repo='o/r', parts=lambda _sha: ('base', 'jmag'), schedule=Schedule(),
+            policy=_DECLARED, now=NOW, waived=lambda _sha: waived,
         )  # fmt: skip
         return {(one.ref, one.platform) for one in found}
 

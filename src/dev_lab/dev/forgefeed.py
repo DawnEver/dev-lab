@@ -16,8 +16,8 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   :func:`dev_lab.dev.taskledger.task_of`) reads the queue through its own cursor, so each hears every event once.
   The same event lands in the inbox of every SESSION that listens to it (:func:`dev_lab.dev.sessionfeed.listeners`:
   its subscribed tasks and threads, its own PRs) whatever branch its checkout is on (D319); ``subscribe`` names them.
-  A thread whose newest change is this machine's own comment (:func:`record_own`, called by the one comment door,
-  within :data:`OWN_WINDOW_S`) is not news.
+  A thread whose newest change is a session's own comment (:func:`record_own`, called by the one comment door,
+  within :data:`OWN_WINDOW_S`) is not news to THAT session; every other session listening to it hears it.
 * COMMIT STATUSES ARE NOT IN ANY FEED: neither forge notifies a status change, so a session's OPEN PRs keep their
   status read (:func:`dev_lab.dev.sessionpoll.poll_session`) -- the only per-PR read left.
 * THE TICK IS A SETTING: ``[forgefeed] tick`` in the machine file (:func:`tick_s`, a duration such as ``"2 min"``),
@@ -67,6 +67,7 @@ from dev_lab.dev.forgefeedstatus import (
     NoStableInterpreter,
     alive,
     beat_path,
+    current_hearer,
     deaf,
     lock_path,
     running,
@@ -181,18 +182,20 @@ def hear_feed(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> tu
         threads = read_feed(clients(forge))
         heard_repos.append(forge.identity)
         for thread in threads:
-            if not is_own(thread, mine):
-                _deliver_thread(thread, route(thread, thread.labels, pr_tasks), subs)
+            _deliver_thread(thread, route(thread, thread.labels, pr_tasks), subs, mine)
     return tuple(heard_repos)
 
 
-def _deliver_thread(thread: Thread, tasks: set[str], subs: dict[str, sessionfeed.Subs]) -> None:
-    """*thread* into the queue of each of *tasks* and the inbox of each session that listens to it (D319)."""
+def _deliver_thread(
+    thread: Thread, tasks: set[str], subs: dict[str, sessionfeed.Subs], mine: dict[str, list[tuple[float, str]]]
+) -> None:
+    """*thread* into each of *tasks*' queues and the inbox of each session listening to it but its poster (D319)."""
     line = _say(thread)
     for slug in sorted(tasks):
         _forgefeed_inbox.keep(slug, line)
     for session in sorted(sessionfeed.listeners(thread.key, tasks, subs)):
-        _forgefeed_inbox.deliver(session, line)
+        if not is_own(thread, mine, session):
+            _forgefeed_inbox.deliver(session, line)
 
 
 def _checkouts() -> list[Path]:
@@ -277,13 +280,16 @@ def run(
 
 
 def ensure() -> bool:
-    """Detach a hearer unless one runs -- from the declared dev-lab tool environment; whether one started.
+    """Detach a hearer unless a CURRENT one runs -- from the declared dev-lab tool environment; whether one started.
+
+    A hearer running stale code (:func:`~dev_lab.dev.forgefeedstatus.stale`) is this machine's own daemon from an
+    older environment: it is stopped and replaced -- the designed upgrade path, never a second hearer beside it.
 
     Raises:
         NoStableInterpreter: no tool environment is declared or it is missing; never started from a session tree.
 
     """
-    if running():
+    if current_hearer():
         return False
     tool, python = stable_python()
     detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)

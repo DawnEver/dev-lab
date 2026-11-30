@@ -81,7 +81,7 @@ def test_a_path_that_is_not_home_relative_names_is_refused(path: str) -> None:
 def test_inventory_is_a_read_of_look_and_takes_a_path() -> None:
     assert 'inventory' in look.READS
     assert look.command_of('inventory', 'work/src', '/root') == inventory.command('work/src')
-    with pytest.raises(ValueError, match='takes exactly one'):
+    with pytest.raises(ValueError, match='take one home-relative path'):
         look.command_of('inventory', '', '/root')
 
 

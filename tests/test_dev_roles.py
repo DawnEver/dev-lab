@@ -15,6 +15,7 @@ import pytest
 from _ops_fixtures import git
 from lab_commons.config import CONFIG_ENV
 
+from dev_lab.dev import nativewheels
 from dev_lab.dev.ciworkflows import placed, render
 from dev_lab.dev.ciworkflowshape import role_jobs
 from dev_lab.dev.rolecheck import CI_WORKFLOW, host_refusals, repo_refusals
@@ -42,6 +43,21 @@ from dev_lab.ops.configcheck import check_roles
 
 ROOT: Final = Path(__file__).resolve().parents[1]
 OWN: Final = (ROOT / 'pyproject.toml').read_text(encoding='utf-8')
+
+
+def _without_native(text: str) -> str:
+    """*text* with its ``[tool.dev_lab.native]`` tables dropped: the wheels render on GitHub Actions only."""
+    kept, inside = [], False
+    for line in text.splitlines(keepends=True):
+        if line.startswith('['):
+            inside = line.startswith('[tool.dev_lab.native')
+        if not inside:
+            kept.append(line)
+    return ''.join(kept)
+
+
+#: This repo as a Gitea repo would declare it: no wheels, which only GitHub Actions builds (nativewheels).
+OWN_GITEA: Final = _without_native(OWN)
 
 #: A planted family layer: one cluster, a verification and a research account, two ops hosts.
 FAMILY: Final = """
@@ -227,8 +243,8 @@ def test_a_repo_with_no_role_on_ci_renders_no_workflow() -> None:
 
     PLANTED CONTROL: the same Gitea repo with every role on the forge's CI renders, and GitHub's ``ci.yml`` does.
     """
-    assert placed(OWN, 'x', 'gitea', GITEA) == {}
-    assert placed(OWN, 'x', 'gitea', EVERY_CI), 'PLANTED CONTROL: on the forge CI the same Gitea repo renders'
+    assert placed(OWN_GITEA, 'x', 'gitea', GITEA) == {}
+    assert placed(OWN_GITEA, 'x', 'gitea', EVERY_CI), 'PLANTED CONTROL: on the forge CI the same Gitea repo renders'
     assert CI_WORKFLOW in placed(OWN, 'x', 'github', GITHUB)
 
 
@@ -243,7 +259,9 @@ def test_a_retired_workflow_still_declared_is_refused_by_name() -> None:
 def test_every_rendered_workflow_carries_the_kinds_its_job_reads() -> None:
     rendered = placed(OWN, 'x', 'github', GITHUB)
     assert CI_WORKFLOW in rendered
-    assert {flow['env'][ROLES_ENV] for _, flow in rendered.values()} == {GITHUB.env()}
+    wheels = {nativewheels.WORKFLOW, nativewheels.VENDOR_WORKFLOW}  # bound to no role: built on Actions everywhere
+    assert {flow['env'][ROLES_ENV] for name, (_, flow) in rendered.items() if name not in wheels} == {GITHUB.env()}
+    assert all(ROLES_ENV not in render(rendered[name][1]) for name in wheels & set(rendered)), 'no wheel job reads it'
 
 
 def test_a_mix_of_executors_no_workflow_can_hold_is_refused() -> None:
@@ -284,7 +302,7 @@ def test_a_planted_clean_ci_repo_is_not_refused(tmp_path: Path) -> None:
 
 
 def test_a_workflow_nothing_renders_is_refused(tmp_path: Path) -> None:
-    root = _repo(tmp_path, OWN, GITEA, rendered=False)
+    root = _repo(tmp_path, OWN_GITEA, GITEA, rendered=False)
     assert repo_refusals(root, 'gitea', GITEA) == []
     (root / '.gitea' / 'workflows').mkdir(parents=True)
     (root / '.gitea' / 'workflows' / 'stray.yml').write_text('{}\n', encoding='utf-8')
@@ -296,7 +314,7 @@ def test_a_github_repo_whose_tests_are_off_ci_is_refused(tmp_path: Path) -> None
 
     PLANTED CONTROL: the same binding on a Gitea repo is no such refusal.
     """
-    root = _repo(tmp_path, OWN, GITEA, rendered=False)
+    root = _repo(tmp_path, OWN_GITEA, GITEA, rendered=False)
     refused = [line for line in repo_refusals(root, 'github', GITEA) if 'GITHUB-TESTS-ON-ACTIONS' in line]
     assert refused, refused
     assert '[tool.dev_lab.parts] hosted' in refused[0]

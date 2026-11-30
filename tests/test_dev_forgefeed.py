@@ -17,7 +17,7 @@ import pytest
 from _forge_state import FORGE, StateForge
 from _task_ledger import on_branch, open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionprs
+from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionfeed, sessionprs
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgestatus import status_post
 
@@ -212,13 +212,23 @@ def test_a_304_to_the_stored_etag_costs_nothing() -> None:
     assert any('#5 ' in line for line in _alpha()), 'PLANTED CONTROL: a new version is read'
 
 
-def test_this_machines_own_comment_is_not_news() -> None:
-    forgethreads.record_own(f'{Forge(HOST, "o", "r").identity}#3', at=1_794_996_000.0)  # 2026-11-18T10:00:00Z
-    rows = [_row(3, '2026-11-18T10:00:02Z', ('task:alpha',)), _row(4, '2026-11-18T10:00:02Z', ('task:alpha',))]
-    _hear(RepoForge(rows))
-    said = _alpha()
-    assert not any('#3 ' in line for line in said), 'its own comment is skipped'
-    assert any('#4 ' in line for line in said), 'PLANTED CONTROL: another thread changed at the same time is news'
+def test_a_comment_is_an_echo_only_to_the_session_that_posted_it() -> None:
+    """Several sessions on one workstation coordinate through the forge: one's comment is another's news."""
+    thread = f'{Forge(HOST, "o", "r").identity}#3'
+    for session in ('s-poster', 's-peer'):
+        sessionfeed.subscribe(session, threads=(thread,))
+    forgethreads.record_own(thread, at=1_794_996_000.0, session='s-poster')  # 2026-11-18T10:00:00Z
+    _hear(RepoForge([_row(3, '2026-11-18T10:00:02Z')]))
+    assert _forgefeed_inbox.take_unread('s-poster') == [], 'PLANTED CONTROL: its own words are never news to it'
+    assert [line.split(' ')[0] for line in _forgefeed_inbox.take_unread('s-peer')] == [thread], (
+        'another session on the same machine hears the comment'
+    )
+
+
+def test_the_comment_door_records_the_posting_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(forgethreads.native_session, 'session_of', lambda: 's-poster')
+    forgethreads.record_own('k#1', at=5.0)
+    assert forgethreads.own() == {'k#1': [(5.0, 's-poster')]}
 
 
 def test_every_session_on_a_tasks_branch_hears_its_events_once(
