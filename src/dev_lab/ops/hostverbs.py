@@ -94,9 +94,16 @@ def show(link: str, *, uri_only: bool) -> None:
     emit('[ops] scan this QR into the Authenticator; it is shown once (--uri prints the bare URI instead)', err=True)
 
 
+def _as_root() -> bool:
+    """Whether this process runs as POSIX root (never on Windows)."""
+    if sys.platform == 'win32':
+        return False
+    return os.geteuid() == 0
+
+
 def install_verb(config: OpsConfig, root: Path) -> int:
     """``install``: render this host's role files (as root: owned as the role declares); 2 when refused."""
-    as_root = sys.platform != 'win32' and os.geteuid() == 0
+    as_root = _as_root()
     try:
         done = install.install(config, root, chown=shutil.chown if as_root else None)
     except ValueError as refused:
