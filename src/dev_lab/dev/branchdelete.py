@@ -44,7 +44,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.backgroundrun import held
-from dev_lab.dev.branchlocal import main
+from dev_lab.dev.branchlocal import main, reclaim_gone
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, checked_out, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, Verdict, grant, judge, unlanded
@@ -145,6 +145,9 @@ def delete(
     failed = 0
     for branch in branches:
         tip = (git_out(root, 'rev-parse', '--verify', '--quiet', f'{ORIGIN}{branch}^{{commit}}') or '').strip()
+        if not tip and (gone := reclaim_gone(root, branch, policy.integration, say)) is not None:
+            failed += not gone
+            continue
         found = judge(root, policy, branch, tip, open_heads=heads)
         why = found.refused or push(root, branch, found.sha)
         if why:
@@ -332,10 +335,8 @@ class TaskBranches:
             if found.refused or name in busy:
                 said.append(f'kept     local   {found.refused or f"{name}: checked out in a worktree"}')
                 continue
-            done = git_out(self.root, 'update-ref', '-d', ref, found.sha) is not None
-            said.append(
-                f'{"deleted " if done else "FAILED  "} local   {name}  ({found.sha[:10]}, held by {found.container})'
-            )
+            done = 'deleted ' if git_out(self.root, 'update-ref', '-d', ref, found.sha) is not None else 'FAILED  '
+            said.append(f'{done} local   {name}  ({found.sha[:10]}, held by {found.container})')
         return said
 
 
@@ -406,6 +407,7 @@ def _sweep_local(root: Path, policy: Policy, keep: frozenset[str], say: Callable
         busy = checked_out(root)
         for name in (git_out(root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/') or '').split():
             if name in keep or name in busy:
+                say(f'kept     local   {name}: {"declared" if name in keep else "checked out in a worktree"}')
                 continue
             found = landed(root, policy, f'refs/heads/{name}')
             if found.refused:
