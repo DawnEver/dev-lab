@@ -53,13 +53,13 @@ def feed_dir() -> Path:
     return _home.home() / 'forgefeed'
 
 
-def read_json(path: Path) -> dict:
+def read_json(path: Path) -> dict[str, object]:
     """*path*'s JSON object, or ``{}`` when it is missing, unreadable or not an object."""
     try:
         found = json.loads(path.read_text(encoding='utf-8'))
     except OSError, ValueError:
         return {}
-    return found if isinstance(found, dict) else {}
+    return cast('dict[str, object]', found) if isinstance(found, dict) else {}
 
 
 @dataclasses.dataclass(frozen=True)
