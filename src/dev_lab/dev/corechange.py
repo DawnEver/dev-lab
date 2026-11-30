@@ -137,7 +137,7 @@ def decision_missing(ledger: Path, slug: str, number: int) -> str | None:
     if journal is None:
         return f'no task {slug} in the task ledger {ledger.as_posix()} (open or archived)'
     try:
-        decisions = taskjournal.parse(journal.read_text(encoding='utf-8')).decisions
+        decisions = taskjournal.parse(journal.read_text(encoding='utf-8'), layered=False).decisions
     except taskjournal.RepeatedId as exc:
         return str(exc)
     if all(n != number for n, _, _ in decisions):

@@ -18,9 +18,17 @@ THE STABLE PYTHON API (other tools rely on exactly these):
 * :func:`append` ``(slug, verb, text, *, item=None) -> str`` -- append ONE journal line and commit; *verb* is one of
   :data:`JOURNAL_VERBS` (``close-item`` takes *item*, the ``O<n>`` number); the line written is returned. A decision
   of a task declaring ``deciders`` is refused from any other seat (TASK-DECIDER-DECLARED, :mod:`taskauthority`);
-* :func:`decide` -- a decision with its DATA (``--supersedes``, ``--standing``) and, with ``--broadcast``, the
-  regenerated standing-orders body of the task's broadcast issue in the same step (:mod:`._task_broadcast`);
+* :func:`decide` -- a decision with its DATA (``--subject``, ``--authority``, ``--supersedes``, ``--cites``,
+  ``--retracts``, ``--standing``), judged by the subject gate and the authority wall (:mod:`._task_gate`) and, with
+  ``--broadcast``, the regenerated standing-orders body of the task's broadcast issue in the same step
+  (:mod:`._task_broadcast`);
+* :func:`migrate_propose` / :func:`migrate_apply` -- the journal's one-time move to the layered shape
+  (:mod:`._task_layering`);
 * :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked.
+
+The journal writes (``append``, ``decide``, ``amend``, ``rulings``, ``rebroadcast``, the migration) live in
+:mod:`._task_write` and are re-exported here. EVERY JOURNAL WRITE RE-RENDERS THE VIEWS in the same commit
+(:mod:`._task_views`): layer 1 ``TASK.md``, layer 2 ``subjects/<key>.md``; layer 3 is ``JOURNAL.md`` itself.
 
 Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger resolver) naming its cause and door.
 """
@@ -28,11 +36,9 @@ Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger re
 from __future__ import annotations
 
 import argparse
-import hashlib
 import re
 import shutil
 import sys
-import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
@@ -61,7 +67,16 @@ from dev_lab.dev._task_record import (
     slug_of,
     task_head,
 )
-from dev_lab.dev.taskjournal import LINE
+from dev_lab.dev._task_write import (
+    JOURNAL_VERBS,
+    amend,
+    append,
+    decide,
+    migrate_apply,
+    migrate_propose,
+    rebroadcast,
+    rulings,
+)
 from dev_lab.dev.taskledger import ledger
 from dev_lab.dev.taskmigrate import migrate
 
@@ -74,6 +89,8 @@ __all__ = [
     'decide',
     'ledger',
     'main',
+    'migrate_apply',
+    'migrate_propose',
     'open_task',
     'rebroadcast',
     'rulings',
@@ -81,14 +98,6 @@ __all__ = [
 
 #: ``open <slug> <goal>`` and ``request open|close <slug>`` both need at least two words.
 _SLUG_AND_GOAL: Final = 2
-#: The append verbs and the tag each writes.
-JOURNAL_VERBS: Final = {
-    'log': 'progress',
-    'decide': 'D',
-    'open-item': 'O',
-    'close-item': 'closed',
-    'handoff': 'handoff',
-}
 #: Every verb: ``(verb, who, arguments, what it does)``; ``help`` prints it.
 VERBS: Final = (
     ('open', 'user', '<slug> "<goal>"', "open a task and its task:<slug> issue (spends the user's /task open grant)"),
@@ -104,8 +113,11 @@ VERBS: Final = (
     (
         'decide',
         'branch',
-        '"<decision>" [--supersedes D<n>[:<item>]]... [--standing] [--broadcast [--replace-hand-edit]]',
-        'a decision, numbered D<n>; --broadcast also regenerates the broadcast issue body and comments there',
+        (
+            '"<decision>" --subject <key>[,<key>] [--new-subject] [--authority user|integrator] '
+            '[--supersedes|--cites|--retracts D<n>[:<item>]]... [--standing] [--broadcast [--replace-hand-edit]]'
+        ),
+        'a decision D<n>: cites every active row of its subjects; --broadcast also regenerates the broadcast issue',
     ),
     (
         'rulings',
@@ -120,145 +132,13 @@ VERBS: Final = (
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
-    ('migrate', 'owner', '<checkout>... [--dry-run]', 'the one-time move of retired stores; open tasks get issues'),
+    (
+        'migrate',
+        'owner',
+        '<checkout>... [--dry-run] | --propose [<file>] | --apply <file>',
+        'the one-time move of retired stores; --propose/--apply: the journal to the layered shape, reviewed between',
+    ),
 )
-
-
-def append(
-    slug: str, verb: str, text: str, *, item: int | None = None, date: str | None = None, dry_run: bool = False,
-    mark: str = '', seat: tuple[str, str] | None = None,
-) -> str:  # fmt: skip
-    """Append ONE line of *verb* (:data:`JOURNAL_VERBS`) to *slug*'s journal and commit it; the line.
-
-    A decision carries *mark* (``standing; supersedes D78:5``) in its bracket and is refused from a *seat*
-    (default :func:`~dev_lab.dev.taskauthority.seat`) the task's ``deciders`` omits. *dry_run* validates and returns
-    the line it would write, writing nothing.
-    """
-    if verb not in JOURNAL_VERBS:
-        msg = f'{verb!r} is no journal verb; the verbs: {", ".join(JOURNAL_VERBS)}'
-        raise TaskRefused(msg)
-    root = ledger()
-    one_line(text, 'a journal line')
-    with locked(root):
-        found = open_record(root, slug)
-        journal = found.journal
-        if verb == 'decide':
-            if found.fields.get('deciders'):
-                taskauthority.refuse_undeclared_decider(slug, found.fields, seat or taskauthority.seat())
-            label = journal.next_free('D') + (f' [{mark}]' if mark else '')
-        elif verb == 'open-item':
-            label = f'{journal.next_free("O")} open'
-        elif verb == 'close-item':
-            if item is None or not any(i.n == item for i in found.open_items):
-                msg = f'O{item} is not an open item of {slug} (open: {[f"O{i.n}" for i in found.open_items]})'
-                raise TaskRefused(msg)
-            label = f'O{item} closed'
-        else:
-            label = JOURNAL_VERBS[verb]
-        line = append_line(found, label, text, date, dry_run=dry_run)
-        if not dry_run:
-            commit(root, f'chore(tasks): {slug} {label.split()[0]}', f'{slug}/JOURNAL.md')
-    return line
-
-
-def _cited(found: taskjournal.Record, cited: str) -> str:
-    """*cited* (``D<n>`` or ``D<n>:<item>``) when *found*'s journal holds it; refused naming the door."""
-    if (m := taskjournal.CITED.fullmatch(cited)) is None:
-        msg = f'decide refused: {cited!r} is no decision id. Door: cite D<n> or D<n>:<item>'
-        raise TaskRefused(msg)
-    row = next((t for n, _, t in found.journal.decisions if n == int(m[1])), None)
-    if row is None:
-        msg = f'decide refused: D{m[1]} is no decision of {found.slug}. Door: python -m dev_lab.dev.task rulings'
-        raise TaskRefused(msg)
-    items = re.findall(r'\((\d+)\)', row)
-    if m[2] is not None and m[2] not in items:
-        msg = (
-            f'decide refused: {cited} has no item {m[2]}. Door: cite D{m[1]} or one of its items '
-            f'{", ".join(f"({i})" for i in items) or "(it numbers none)"}'
-        )
-        raise TaskRefused(msg)
-    return cited
-
-
-def decide(
-    slug: str, text: str, *, supersedes: Sequence[str] = (), standing: bool = False,
-    broadcast: _task_broadcast.Broadcast | None = None, replace_hand_edit: bool = False,
-    seat: tuple[str, str] | None = None, date: str | None = None, dry_run: bool = False,
-) -> str:  # fmt: skip
-    """Journal decision *text* of *slug*, its supersede links and standing mark as DATA; the line written.
-
-    With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
-    and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
-    committed, the body regenerated from the journal and one comment ``D<n>: <text> (supersedes ...)`` posted. No
-    path broadcasts without the row. *dry_run* validates the row and reaches no forge.
-    """
-    found = open_record(ledger(), slug)
-    cited = tuple(_cited(found, c) for c in supersedes)
-    mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
-    number = _task_broadcast.issue_of(found) if broadcast is not None else 0
-    if broadcast is not None and not dry_run and not replace_hand_edit:
-        _task_broadcast.refuse_hand_edit(number, broadcast.view(number))
-    line = append(slug, 'decide', text, date=date, dry_run=dry_run, mark=mark, seat=seat)
-    if broadcast is not None and not dry_run:
-        after = open_record(ledger(), slug)
-        minted = max(n for n, _, _ in after.journal.decisions)
-        said = f'D{minted}: {text}' + (f' (supersedes {", ".join(cited)})' if cited else '')
-        _task_broadcast.publish(after, broadcast, comment=said)
-    return line
-
-
-def rulings(slug: str, words: Sequence[str], *, live_only: bool = False) -> str:
-    """The decisions of *slug* on the topic *words* (``topics.toml`` in the task folder declares synonyms)."""
-    found = open_record(ledger(), slug, strict=False)
-    table = found.dir / 'topics.toml'
-    synonyms = tomllib.loads(table.read_text(encoding='utf-8')) if table.is_file() else {}
-    lines = taskjournal.rulings(found.journal, words, synonyms, live_only=live_only)
-    return '\n'.join(lines) if lines else f'no ruling of {slug} matches {" ".join(words) or "(any)"}'
-
-
-def rebroadcast(slug: str, *, broadcast: _task_broadcast.Broadcast) -> str:
-    """Regenerate *slug*'s broadcast body from the journal alone (the door after a failed broadcast)."""
-    found = open_record(ledger(), slug)
-    _task_broadcast.publish(found, broadcast)
-    return f'[task] #{_task_broadcast.issue_of(found)} regenerated from the {slug} journal'
-
-
-def amend(
-    slug: str, number: int, replacement: str, *, reason: str, date: str | None = None, dry_run: bool = False
-) -> str:
-    """Rewrite journal line *number* of *slug*: same prefix, or a REPEATED id renumbered to the next free one.
-
-    One audit line records the reason and the old line's digest. A changed mind is a new decision, never an amend.
-    """
-    if not reason or re.search(r'[\r\n"]', reason):
-        msg = 'an amendment names its reason (--reason), one line without "'
-        raise TaskRefused(msg)
-    one_line(replacement, 'the amended line')
-    root = ledger()
-    with locked(root):
-        found = open_record(root, slug, strict=False)
-        file = found.dir / 'JOURNAL.md'
-        lines = file.read_text(encoding='utf-8').split('\n')
-        if not 1 <= number <= len(lines) or (m := LINE.match(old := lines[number - 1].rstrip('\r'))) is None:
-            msg = f'line {number} is not a journal line of {slug}'
-            raise TaskRefused(msg)
-        prefix = old[: len(old) - len(m[7])]
-        repeat = next((rid for rid, at in found.journal.repeats if at == number), None)
-        renumbered = repeat and re.sub(r'[DO]\d+', found.journal.next_free(repeat[0]), prefix, count=1)
-        keeps = replacement.startswith(prefix) or (renumbered and replacement.startswith(renumbered))
-        if not keeps or not LINE.match(replacement) or replacement == old:
-            also = f' or renumber it to the next free id ("{renumbered}")' if renumbered else ''
-            msg = f'the amendment must keep the prefix byte-identical ("{prefix}"){also} and change the line'
-            raise TaskRefused(msg)
-        digest = hashlib.sha256(old.encode('utf-8')).hexdigest()[:12]
-        audit = f'line {number} amended: {reason} (was sha256:{digest})'
-        if dry_run:
-            return f'{replacement}\n' + append_line(found, 'progress', audit, date, dry_run=True)
-        lines[number - 1] = replacement
-        file.write_text('\n'.join(lines), encoding='utf-8', newline='\n')
-        line = append_line(found, 'progress', audit, date)
-        commit(root, f'chore(tasks): {slug} amend line {number}', f'{slug}/JOURNAL.md')
-    return line
 
 
 def open_task(
@@ -372,8 +252,10 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if args.broadcast and dry:
             _task_broadcast.issue_of(open_record(ledger(), slug))
         sent = _task_broadcast.ForgeBroadcast(cwd) if args.broadcast and not dry else None
-        line = decide(slug, ' '.join(words), supersedes=args.supersedes or (), standing=args.standing,
-                      broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry)  # fmt: skip
+        line = decide(slug, ' '.join(words), subjects=args.subject or (), authority=args.authority,
+                      new_subject=args.new_subject, supersedes=args.supersedes or (), cites=args.cites or (),
+                      retracts=args.retracts or (), standing=args.standing, broadcast=sent,
+                      replace_hand_edit=args.replace_hand_edit, dry_run=dry)  # fmt: skip
         return _dry(line, dry=dry)
     if verb == 'rulings':
         slug = bound(cwd, args.task)
@@ -424,6 +306,10 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return listing()
     if verb in {'status', 'show'}:
         return shown(verb, slug_of(words[0]) if words else bound(cwd, args.task))
+    if verb == 'migrate' and (args.propose or args.apply):
+        slug = bound(cwd, args.task)
+        file = cwd / (args.apply or (words[0] if words else f'{slug}.journal-migration.toml'))
+        return migrate_apply(slug, file) if args.apply else migrate_propose(slug, file)
     if verb == 'migrate':
         if not words:
             raise _usage(verb)
@@ -443,6 +329,13 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
     parser.add_argument('--supersedes', action='append')
+    parser.add_argument('--cites', action='append')
+    parser.add_argument('--retracts', action='append')
+    parser.add_argument('--subject', action='extend', type=lambda v: [k.strip() for k in v.split(',') if k.strip()])
+    parser.add_argument('--authority', default='integrator')
+    parser.add_argument('--new-subject', action='store_true')
+    parser.add_argument('--propose', action='store_true')
+    parser.add_argument('--apply')
     parser.add_argument('--standing', action='store_true')
     parser.add_argument('--broadcast', action='store_true')
     parser.add_argument('--replace-hand-edit', action='store_true')
@@ -450,7 +343,13 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         said = _run(args, cwd or Path.cwd())
-    except (TaskRefused, taskjournal.RepeatedId, taskauthority.AuthorityRefused, LookupError) as refused:
+    except (
+        TaskRefused,
+        taskjournal.RepeatedId,
+        taskjournal.Unshaped,
+        taskauthority.AuthorityRefused,
+        LookupError,
+    ) as refused:
         emit(f'[task] {refused}', err=True)
         _warn_ahead()
         return 1

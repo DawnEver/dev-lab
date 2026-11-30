@@ -57,4 +57,4 @@ def shown(verb: str, slug: str) -> str:
             + '\n'
             + (journal.read_text(encoding='utf-8') if journal.is_file() else '')
         )
-    return status(taskjournal.record(folder))  # type: ignore[arg-type]
+    return status(taskjournal.record(folder, layered=folder.parent == ledger()))  # type: ignore[arg-type]

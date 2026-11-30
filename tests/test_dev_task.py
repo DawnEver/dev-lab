@@ -186,8 +186,12 @@ def test_a_grant_dated_in_the_future_is_not_live(ledger: Path) -> None:
 
 def test_appends_mint_the_next_id_and_commit(ledger: Path, tmp_path: Path) -> None:
     _open(ledger)
-    assert task.append('toolchain', 'decide', 'use A', date=_DAY) == f'- {_DAY} D1: use A'
-    assert task.append('toolchain', 'decide', 'use B', date=_DAY) == f'- {_DAY} D2: use B'
+    a = task.decide('toolchain', 'use A', subjects=('tooling',), new_subject=True, date=_DAY)
+    assert a == f'- {_DAY} D1 [subject tooling; authority integrator]: use A'
+    b = task.decide('toolchain', 'use B', subjects=('tooling',), supersedes=('D1',), date=_DAY)
+    assert b == f'- {_DAY} D2 [subject tooling; authority integrator; supersedes D1]: use B'
+    with pytest.raises(TaskRefused, match='decision is written by decide'):
+        task.append('toolchain', 'decide', 'unjudged')
     assert task.append('toolchain', 'open-item', 'port', date=_DAY) == f'- {_DAY} O1 open: port'
     assert task.append('toolchain', 'close-item', 'done', item=1, date=_DAY) == f'- {_DAY} O1 closed: done'
     with pytest.raises(TaskRefused, match='not an open item'):
@@ -202,9 +206,10 @@ def test_appends_mint_the_next_id_and_commit(ledger: Path, tmp_path: Path) -> No
     assert current(on_branch(tmp_path / 'off', 'main')) is None
 
 
+_ROW = ' [subject s; authority user]'
 _UNION = (
-    f'- {_DAY} opened: g (authority a)\n- {_DAY} D1: mine\n- {_DAY} O1 open: mine\n'
-    f'- {_DAY} D1: theirs\n- {_DAY} O1 open: theirs\n'
+    f'- {_DAY} opened: g (authority a)\n- {_DAY} D1{_ROW}: mine\n- {_DAY} O1 open: mine\n'
+    f'- {_DAY} D1{_ROW}: theirs\n- {_DAY} O1 open: theirs\n'
 )
 
 
@@ -226,10 +231,10 @@ def test_a_union_merged_journal_is_refused_naming_the_renumbering_amend(ledger: 
     work = on_branch(tmp_path / 'work', 'pr/toolchain/x')
     assert current(work) == 'toolchain', 'the tolerant read resolves, so the remedy can run'
     with pytest.raises(TaskRefused, match='next free id'):
-        task.amend('toolchain', 4, f'- {_DAY} D7: theirs', reason='dup')  # planted: not the next free id
+        task.amend('toolchain', 4, f'- {_DAY} D7{_ROW}: theirs', reason='dup')  # planted: not the next free id
     with pytest.raises(TaskRefused):
-        task.amend('toolchain', 2, f'- {_DAY} D2: mine', reason='dup')  # planted: line 2 is no repeat
-    task.amend('toolchain', 4, f'- {_DAY} D2: theirs', reason='duplicate D1 after a union merge')
+        task.amend('toolchain', 2, f'- {_DAY} D2{_ROW}: mine', reason='dup')  # planted: line 2 is no repeat
+    task.amend('toolchain', 4, f'- {_DAY} D2{_ROW}: theirs', reason='duplicate D1 after a union merge')
     task.amend('toolchain', 5, f'- {_DAY} O2 open: theirs', reason='duplicate O1 after a union merge')
     found = read('toolchain')
     assert found is not None
@@ -238,7 +243,7 @@ def test_a_union_merged_journal_is_refused_naming_the_renumbering_amend(ledger: 
 
 def test_close_validates_everything_before_the_first_write(ledger: Path, tmp_path: Path) -> None:
     forge = _open(ledger)
-    task.append('toolchain', 'decide', 'use A')
+    task.decide('toolchain', 'use A', subjects=('tooling',), new_subject=True)
     task.append('toolchain', 'open-item', 'port')
     checkout = on_branch(tmp_path / 'repo', 'main')
     before = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
@@ -335,14 +340,15 @@ def test_migrate_union_merges_journals_across_checkouts(ledger: Path, tmp_path: 
 
 def test_migrate_never_restores_a_line_the_ledger_amended(ledger: Path, tmp_path: Path) -> None:
     _open(ledger)
-    task.append('toolchain', 'decide', 'the old wording', date=_DAY)
+    task.decide('toolchain', 'the old wording', subjects=('tooling',), new_subject=True, date=_DAY)
     checkout = on_branch(tmp_path / 'repo', 'pr/toolchain/x')
     store = _store(checkout) / 'toolchain'
     store.mkdir(parents=True)
-    shutil.copy(ledger / 'toolchain' / 'TASK.md', store / 'TASK.md')
     journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
     (store / 'JOURNAL.md').write_bytes(journal.replace('\n', '\r\n').encode('utf-8'))  # a CRLF checkout
-    task.amend('toolchain', 2, f'- {_DAY} D1: the new wording', reason='typo', date=_DAY)
+    task.amend('toolchain', 2, f'- {_DAY} D1 [subject tooling; authority integrator]: the new wording', reason='typo',
+               date=_DAY)  # fmt: skip
+    shutil.copy(ledger / 'toolchain' / 'TASK.md', store / 'TASK.md')  # the views the amend re-rendered
     held = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
     home = tmp_path / 'user'
     assert 'skipped toolchain' in migrate(checkout, dry_run=True, user_home=home), 'the amended line counts as held'
@@ -382,7 +388,7 @@ def test_dry_run_writes_nothing_on_any_writing_verb(
     before, commits, grants = journal.read_text(encoding='utf-8'), _log(ledger), taskauthority.events(ledger)
     work = on_branch(tmp_path / 'work', 'pr/toolchain/door')
     runs = (
-        ['decide', 'use A'],
+        ['decide', 'use A', '--subject', 'tooling', '--new-subject'],
         ['log', 'progress'],
         ['open-item', 'more'],
         ['close-item', 'O1'],
@@ -402,5 +408,5 @@ def test_dry_run_writes_nothing_on_any_writing_verb(
     assert not (ledger / 'other').exists()
     assert taskauthority.events(ledger) == grants, 'a dry-run spends no grant'
     # PLANTED CONTROL: the same verb without --dry-run writes.
-    assert task.main(['decide', 'use A'], cwd=work) == 0
+    assert task.main(['decide', 'use A', '--subject', 'tooling', '--new-subject'], cwd=work) == 0
     assert journal.read_text(encoding='utf-8') != before

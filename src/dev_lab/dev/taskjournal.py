@@ -2,11 +2,18 @@
 
 Pure reading, no writes: :mod:`dev_lab.dev.task` is the one writer. A journal line is
 ``- <YYYY-MM-DD> <tag>: <text>``, its tag one of ``opened``, ``progress``, ``handoff``, ``closed``, ``D<n>`` (a
-decision) or ``O<n> open`` / ``O<n> closed`` (an item). Only ``D<n>`` and ``O<n> open`` MINT an id. A decision may carry
-DATA in one bracket after its id, ``D<n> [standing; supersedes D78:5, D278]``: ``standing`` makes it a standing order
-(the broadcast body, :mod:`dev_lab.dev._task_broadcast`) and ``supersedes`` names the rows or items ``D<n>:<item>`` it
-replaces (workflow design 4.1). :func:`superseded` derives the latest replacement of every cited id and
-:func:`rulings` the topic read; the supersede link is never parsed from prose.
+decision) or ``O<n> open`` / ``O<n> closed`` (an item). Only ``D<n>`` and ``O<n> open`` MINT an id.
+
+A DECISION CARRIES ITS DATA in one bracket after its id (#442 extension item 3, the layered journal):
+``D<n> [subject acceptance, litz; authority user; supersedes D78:5, D278; cites D80; retracts D81; standing]``.
+``subject`` (keys of the task's closed ``subjects.toml``) and ``authority`` (``user`` or ``integrator``) are REQUIRED:
+a row without them is the retired shape, refused by :func:`parse` as :class:`Unshaped` naming the one-time migration
+(``task migrate --propose``). ``supersedes`` names the rows or items ``D<n>:<item>`` it replaces, ``cites`` the rows
+it read and keeps, ``retracts`` the rows it withdraws; ``standing`` makes it a standing order (the broadcast body,
+:mod:`dev_lab.dev._task_broadcast`). A row's ``status`` (active, superseded, retracted) is DERIVED by
+:func:`statuses` from the later rows, never written, so the journal stays append-only; :func:`active_on` is a
+subject's active rows. :func:`superseded` derives the latest replacement of every cited id and :func:`rulings` the
+topic read; no link is ever parsed from prose.
 
 THE LEDGER IS MERGED BY UNION (``.gitattributes``: ``JOURNAL.md merge=union``), so two machines' journals can mint
 one id twice. :func:`scan` reads TOLERANTLY -- every repeat recorded with its 1-based line and the next free id of
@@ -30,12 +37,15 @@ __all__ = [
     'Journal',
     'Record',
     'RepeatedId',
+    'Unshaped',
+    'active_on',
     'amend_door',
     'frontmatter',
     'parse',
     'record',
     'rulings',
     'scan',
+    'statuses',
     'stems',
     'superseded',
 ]
@@ -71,6 +81,13 @@ class Journal:
     supersedes: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
     #: The decisions marked ``standing``.
     standing: frozenset[int] = frozenset()
+    #: Each decision's subjects, authority, ``cites`` and ``retracts`` marks.
+    subjects: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
+    authority: dict[int, str] = field(default_factory=dict[int, str])
+    cites: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
+    retracts: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
+    #: The decisions in the retired shape (no subject or no authority), oldest first.
+    unshaped: tuple[int, ...] = ()
 
     def next_free(self, kind: str) -> str:
         """The next free id of *kind* (``D`` or ``O``)."""
@@ -81,19 +98,28 @@ class RepeatedId(ValueError):
     """A journal mints one id twice (a union merge): any citation of it is ambiguous."""
 
 
-def _read_marks(n: int, bracket: str, standing: set[int], supersedes: dict[int, tuple[str, ...]]) -> None:
-    """Record decision *n*'s bracket marks (``standing``, ``supersedes ...``) into *standing* and *supersedes*."""
+class Unshaped(ValueError):
+    """A decision row in the retired shape: no ``subject`` or no ``authority`` in its bracket."""
+
+
+#: The list marks of a decision's bracket, each a field of :class:`Journal`.
+_LISTS: Final = ('subject', 'supersedes', 'cites', 'retracts')
+
+
+def _read_marks(n: int, bracket: str, standing: set[int], marks: dict[str, dict[int, tuple[str, ...]]]) -> None:
+    """Record decision *n*'s bracket marks into *standing* and *marks* (``{mark: {n: values}}``)."""
     for mark in (part.strip() for part in bracket.split(';')):
+        key, _, value = mark.partition(' ')
         if mark == 'standing':
             standing.add(n)
-        elif mark.startswith('supersedes '):
-            supersedes[n] = tuple(c.strip() for c in mark.removeprefix('supersedes ').split(','))
+        elif key in _LISTS or key == 'authority':
+            marks[key][n] = tuple(c.strip() for c in value.split(','))
 
 
 def scan(text: str) -> Journal:
     """Every journal line of *text*, read WITHOUT judging: repeats are recorded, never raised."""
     decisions: list[tuple[int, str, str]] = []
-    supersedes: dict[int, tuple[str, ...]] = {}
+    marks: dict[str, dict[int, tuple[str, ...]]] = {key: {} for key in (*_LISTS, 'authority')}
     standing: set[int] = set()
     items: dict[int, dict[str, object]] = {}
     seen: set[str] = set()
@@ -108,7 +134,7 @@ def scan(text: str) -> Journal:
             seen.add(minted)
         if m[3]:
             decisions.append((int(m[3]), m[1], m[7]))
-            _read_marks(int(m[3]), m[4] or '', standing, supersedes)
+            _read_marks(int(m[3]), m[4] or '', standing, marks)
         elif m[5]:
             n = int(m[5])
             if m[6] == 'open':
@@ -121,9 +147,30 @@ def scan(text: str) -> Journal:
         repeats=tuple(repeats),
         next_d=max((d[0] for d in decisions), default=0) + 1,
         next_o=max(items, default=0) + 1,
-        supersedes=supersedes,
+        supersedes=marks['supersedes'],
         standing=frozenset(standing),
+        subjects=marks['subject'],
+        authority={n: a[0] for n, a in marks['authority'].items()},
+        cites=marks['cites'],
+        retracts=marks['retracts'],
+        unshaped=tuple(n for n, _, _ in decisions if n not in marks['subject'] or n not in marks['authority']),
     )
+
+
+def statuses(journal: Journal) -> dict[int, str]:
+    """Every decision's DERIVED status: ``retracted`` or ``superseded`` when a later row says so, else ``active``."""
+    out = {n: 'active' for n, _, _ in journal.decisions}
+    for kind, marks in (('superseded', journal.supersedes), ('retracted', journal.retracts)):
+        for cited in (c for cites in marks.values() for c in cites if ':' not in c):
+            if (n := int(cited.lstrip('D'))) in out and out[n] == 'active':
+                out[n] = kind
+    return out
+
+
+def active_on(journal: Journal, subject: str) -> list[int]:
+    """The ACTIVE decisions on *subject*, oldest first."""
+    status = statuses(journal)
+    return [n for n, _, _ in journal.decisions if status[n] == 'active' and subject in journal.subjects.get(n, ())]
 
 
 def superseded(journal: Journal) -> dict[str, int]:
@@ -190,8 +237,12 @@ def amend_door(line: int, free: str, repeated: str) -> str:
     )
 
 
-def parse(text: str) -> Journal:
-    """:func:`scan`, STRICT: the first repeated id is refused naming it, its line and :func:`amend_door`."""
+def parse(text: str, *, layered: bool = True) -> Journal:
+    """:func:`scan`, STRICT: the first repeated id is refused naming it, its line and :func:`amend_door`.
+
+    *layered* also refuses a retired-shape decision row (:class:`Unshaped`); only a closed task's final journal, which
+    never migrates, is read without it.
+    """
     journal = scan(text)
     if journal.repeats:
         repeated, line = journal.repeats[0]
@@ -201,6 +252,14 @@ def parse(text: str) -> Journal:
             f'citation of {repeated} is ambiguous.\nDoor: {amend_door(line, free, repeated)}'
         )
         raise RepeatedId(msg)
+    if layered and journal.unshaped:
+        n = journal.unshaped[0]
+        msg = (
+            f'D{n} carries no subject or authority: the journal is in the retired shape ({len(journal.unshaped)} '
+            'row(s)); it migrates ONCE (FORMATS-MIGRATE-ONCE).\nDoor: python -m dev_lab.dev.task migrate --propose '
+            '[<file>], review the file, then python -m dev_lab.dev.task migrate --apply <file>'
+        )
+        raise Unshaped(msg)
     return journal
 
 
@@ -246,8 +305,8 @@ class Record:
         return tuple(i for i in self.journal.items if i.open)
 
 
-def record(folder: Path, *, strict: bool = True) -> Record | None:
-    """The task at *folder* (``TASK.md`` + ``JOURNAL.md``), or ``None`` with no TASK.md; *strict* refuses repeats."""
+def record(folder: Path, *, strict: bool = True, layered: bool = True) -> Record | None:
+    """The task at *folder* (``TASK.md`` + ``JOURNAL.md``), or ``None`` with no TASK.md; *strict* :func:`parse`-s."""
     try:
         head = (folder / 'TASK.md').read_text(encoding='utf-8')
     except OSError:
@@ -257,8 +316,8 @@ def record(folder: Path, *, strict: bool = True) -> Record | None:
     except OSError:
         text = ''
     try:
-        journal = parse(text) if strict else scan(text)
-    except RepeatedId as repeated:
-        msg = f'task {folder.name}: {repeated}'
-        raise RepeatedId(msg) from None
+        journal = parse(text, layered=layered) if strict else scan(text)
+    except (RepeatedId, Unshaped) as refused:
+        msg = f'task {folder.name}: {refused}'
+        raise type(refused)(msg) from None
     return Record(folder.name, folder, frontmatter(head), journal)

@@ -24,7 +24,7 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_decide_from_undeclared_seat_is_refused_naming_the_door(ledger: Path) -> None:
     """PLANTED: TASK.md declares deciders HUB; the caller is G."""
     with pytest.raises(taskauthority.AuthorityRefused) as refused:
-        task.append('v1-migration', 'decide', 'a ruling', seat=('G', 'ana@G'))
+        task.decide('v1-migration', 'a ruling', subjects=('x',), new_subject=True, seat=('G', 'ana@G'))
     said = str(refused.value)
     assert 'v1-migration decisions are recorded by the declared decider seat (HUB); you are G' in said
     assert 'Door: post the question on #13 with python -m dev_lab.dev.forge issue comment 13' in said
@@ -33,11 +33,13 @@ def test_decide_from_undeclared_seat_is_refused_naming_the_door(ledger: Path) ->
 
 
 def test_the_declared_seat_decides_by_machine_or_login_at_machine(ledger: Path) -> None:
-    assert ' D1: a ruling' in task.append('v1-migration', 'decide', 'a ruling', seat=('hub', 'bob@hub'))
+    assert ': a ruling' in task.decide(
+        'v1-migration', 'a ruling', subjects=('x',), new_subject=True, seat=('hub', 'bob@hub')
+    )
     (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\ndeciders: bob@HUB\n---\n', encoding='utf-8')
-    assert ' D2: again' in task.append('v1-migration', 'decide', 'again', seat=('HUB', 'bob@HUB'))
+    assert ' D2 [' in task.decide('v1-migration', 'again', subjects=('x',), cites=('D1',), seat=('HUB', 'bob@HUB'))
     with pytest.raises(taskauthority.AuthorityRefused):
-        task.append('v1-migration', 'decide', 'x', seat=('HUB', 'eve@HUB'))
+        task.decide('v1-migration', 'x', subjects=('x',), cites=('D1',), seat=('HUB', 'eve@HUB'))
 
 
 @pytest.mark.usefixtures('ledger')
