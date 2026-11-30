@@ -49,7 +49,7 @@ from lab_commons.census import processes
 from lab_commons.log import emit
 
 from dev_lab.dev import checkoutfollow, hook_install, liverun, venvcurrent, vscodesettings
-from dev_lab.dev.backgroundrun import detach_argv, held
+from dev_lab.dev.backgroundrun import detach_argv, held, holder
 from dev_lab.dev.checkout import authority_for, git_out, worktrees
 from dev_lab.dev.lockpins import Installed, installed_git, sync_door
 from dev_lab.dev.venvpath import VENV_LAYOUTS
@@ -273,7 +273,10 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         follow_lock(root).parent.mkdir(parents=True, exist_ok=True)
         with held(root, at=follow_lock(root)) as mine:
             if not mine:
-                emit(f'venv {root}: another follow of this checkout is running; it covers this one')
+                emit(
+                    f'venv {root}: another follow of this checkout is running ({holder(follow_lock(root))}); it covers'
+                    ' this one -- wait for it, or end a hung one with python -m dev_lab.dev.stoprun --pid <pid>'
+                )
                 return 0
             if moved := checkoutfollow.advance(root):
                 emit(moved)
