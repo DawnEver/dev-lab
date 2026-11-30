@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import needs
+from dev_lab.dev.producer import PRODUCING_VAR
 
 pytest_plugins = ['pytester']
 
@@ -88,19 +89,44 @@ _RUNNER_MANIFEST = (
 )
 
 
-def test_a_missing_need_fails_never_skips(pytester: pytest.Pytester) -> None:
-    """The run on a host that lacks a declared need FAILS that test naming the need; a present one passes."""
+def _elsewhere(pytester: pytest.Pytester) -> str:
+    """A suite with one test needing another OS and one needing this one; the other OS's name."""
     pytester.makefile('.toml', pyproject=_RUNNER_MANIFEST)
     here = needs.Host.this().system
     other = next(name for name in ('windows', 'linux', 'macos') if name != here)
     pytester.makepyfile(
-        f'from dev_lab.dev.needs import needs\n'
+        f'import pytest\nfrom dev_lab.dev.needs import needs\n'
         f'@needs("os:{other}")\ndef test_elsewhere():\n    pass\n'
+        f'@pytest.mark.{other}\ndef test_bare_marker_elsewhere():\n    pass\n'
         f'@needs("os:{here}")\ndef test_here():\n    pass\n'
     )
+    return other
+
+
+def test_a_produced_test_missing_its_need_fails_never_skips(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In the forge producer's run (routing put it here) a missing need FAILS naming it; a present one passes."""
+    monkeypatch.setenv(PRODUCING_VAR, 'tests/base@host')
+    other = _elsewhere(pytester)
     result = pytester.runpytest('-p', 'no:cacheprovider')
-    result.assert_outcomes(passed=1, failed=1)
+    result.assert_outcomes(passed=1, failed=2)
     result.stdout.fnmatch_lines([f'*need os:{other}*missing on this host*'])
+
+
+def test_a_measured_test_missing_its_need_is_not_runnable_here_never_failed(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-11-30: a targeted verify of a FEMM test on a host without FEMM failed it as if broken.
+
+    Outside a producer nothing routed it: each test missing a need -- by ``@needs`` or a bare declared resource
+    marker -- is a skip NAMING the need and the door, never a red. PLANTED CONTROL: the present need still runs.
+    """
+    monkeypatch.delenv(PRODUCING_VAR, raising=False)
+    other = _elsewhere(pytester)
+    result = pytester.runpytest('-p', 'no:cacheprovider', '-rs')
+    result.assert_outcomes(passed=1, skipped=2)
+    result.stdout.fnmatch_lines([f'*not runnable here: needs os:{other}*forge routes it*'])
 
 
 def test_an_unregistered_need_on_a_test_is_refused_at_collection(pytester: pytest.Pytester) -> None:
