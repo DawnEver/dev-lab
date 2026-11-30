@@ -86,7 +86,9 @@ DEV_DIR = Path(dev_pkg.__file__).resolve().parent
 # Re-taken 2026-10-13 at 161 after the compute system, requests, retention and forge-audit modules: floor 145.
 # Re-taken 2026-10-19 at 171 with famtests.boxneeds: floor 155.
 # Re-taken 2026-10-22 at 185: labsession, pradmit, ephemeralrefs, famtests.{ephemeralrefs,restatedrules,sizesplits}.
-KIT_FLOOR = 300
+# RE-TAKEN 2026-11-30 AT 611 (300 was 311 behind, past the 25 headroom; the 11-24..30 waves, writeallow and
+# branchsetmigrate): floor 595.
+KIT_FLOOR = 595
 KIT_HEADROOM = 25
 
 #: Both halves of the validation need a population or the separation is vacuous. MEASURED over the
