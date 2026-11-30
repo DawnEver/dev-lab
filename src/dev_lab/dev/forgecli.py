@@ -83,7 +83,6 @@ from dev_lab.dev import (
     pushwatch,
     servelock,
     standby,
-    taskissue,
     walls,
 )
 from dev_lab.dev.forge import Transport, forge_transport
@@ -115,7 +114,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'serve': lambda argv: servelock.locked(argv, forgeserve.main),
     'tick': forgetick.main,
     'queue': forgequeue.main,
-    'task': lambda argv: taskissue.main(argv[1:]) if argv[:1] == ['state'] else forgeissue.task_main(argv),
+    'task': forgeissue.task_main,
     'sync': forgesync.main,
     'integration': forgeintegration.main,
     'merge': forgemergeready.main,

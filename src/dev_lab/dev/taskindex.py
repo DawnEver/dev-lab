@@ -41,7 +41,7 @@ Upsert = Callable[..., tuple[str, object]]
 def waiting_on(state: str, blocker: str, seat: str) -> str:
     """Whom a task in *state* waits on: the integrator to assign or review, its *seat* at work, the *blocker*."""
     if state == taskissue.BLOCKED:
-        return 'user' if blocker.lower().startswith(('user', 'decision')) else blocker
+        return 'user' if taskissue.reaches_user(blocker) else blocker
     return _WAITS.get(state, seat or 'integrator')
 
 
@@ -68,14 +68,22 @@ def _lease(held: forgeissue.Claim | None, now: datetime) -> str:
 
 
 def pending_decisions() -> tuple[str, ...]:
-    """``<task> O<n>: <text>`` for every open item of every open task in the ledger; ``()`` when none resolves."""
+    """``<task> O<n>: <text>`` for every open item of an open task that waits on the user; ``()`` none resolves.
+
+    An item waits on the user by :func:`dev_lab.dev.taskissue.reaches_user`, the rule the index's "waiting on" reads.
+    """
     try:
         tasks = taskledger.ledger()
         found = (taskjournal.record(one, strict=False) for one in sorted(tasks.iterdir()) if one.is_dir())
         records = [one for one in found if one is not None and one.status == 'open']
     except OSError, RuntimeError:
         return ()
-    return tuple(f'{one.slug} O{item.n}: {item.text}' for one in records for item in one.open_items)
+    return tuple(
+        f'{one.slug} O{item.n}: {item.text}'
+        for one in records
+        for item in one.open_items
+        if taskissue.reaches_user(item.text)
+    )
 
 
 def render_index(

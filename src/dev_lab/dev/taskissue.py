@@ -9,26 +9,19 @@ families say where it stands, each read and written only here:
 These labels are a deliberate exception to :mod:`dev_lab.dev.forgeissue`'s "no status labels": queued, blocked and
 review are facts of the plan and its people, not of the refs, so no ref can derive them. ``landed`` is the one state
 the refs DO decide, so a person never sets it: :func:`land_named` sets it when ``pr close-landed`` closes a PR that
-names the issue (``Task: #N`` or a closing reference), then closes the issue with the landing line.
+names the issue (``Task: #N`` or a closing reference), then closes the issue with the landing line -- unless it is
+integrator-tracked, which stays open until its verified close.
 
-``forge task state N <state> [--blocked "<what>"]`` is the door (:func:`main`).
+``forge task state N <state> [--blocked "<what>"]`` is the door (:func:`dev_lab.dev.forgeissue.task_main`).
 """
 
 from __future__ import annotations
 
-import argparse
 import re
-import sys
-from collections.abc import Callable, Iterable, Mapping, Sequence
-from pathlib import Path
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Final
 
-from lab_commons.log import emit
-
-from dev_lab.dev import forgelabels
-from dev_lab.dev.forge import Transport, forge_transport
-from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev import forgelabels, issuetracked
 from dev_lab.dev.forgethreads import OWNER_LABEL
 from dev_lab.dev.issueref import CLOSING_VERBS
 
@@ -42,9 +35,9 @@ __all__ = [
     'STATE',
     'STATES',
     'land_named',
-    'main',
     'named_issues',
     'owner_of',
+    'reaches_user',
     'set_state',
     'state_of',
 ]
@@ -70,6 +63,11 @@ def state_of(labels: Iterable[str]) -> tuple[str, str]:
             state, _, blocker = label[len(STATE) :].partition(':')
             return state, blocker
     return '', ''
+
+
+def reaches_user(text: str) -> bool:
+    """Whether *text* (a blocker, a journal item) waits on the user: it starts with ``user`` or ``decision``."""
+    return text.strip().lower().startswith(('user', 'decision'))
 
 
 def owner_of(labels: Iterable[str]) -> str:
@@ -120,7 +118,9 @@ def land_named(
 ) -> tuple[int, ...]:
     """Mark every open TASK issue *pr* names landed, comment *line* and close it; the numbers closed.
 
-    Only an issue carrying a ``state:`` label is a task issue; any other the PR names is left to its own door.
+    Only an issue carrying a ``state:`` label is a task issue; any other the PR names is left to its own door. An
+    :data:`~dev_lab.dev.issuetracked.TRACKED` issue is marked and commented but stays OPEN: it closes only on its
+    ``Verified:`` line (CLOSE-ON-VERIFIED-ORIGIN, ``forge task verify --close``).
     """
     closed: list[int] = []
     for number in named_issues(pr):
@@ -129,36 +129,8 @@ def land_named(
             continue
         _put(client, issue, f'{STATE}{LANDED}', relabel)
         client.issue_comment(number, f'landed via #{pr.number}: {line}')
+        if issuetracked.TRACKED in issue.labels:
+            continue
         client.issue_close(number)
         closed.append(number)
     return tuple(closed)
-
-
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog='dev_lab.dev.forge task state', description='set a task issue state')
-    parser.add_argument('number', type=int)
-    parser.add_argument('state', help=f'one of {", ".join(_HAND_STATES)}')
-    parser.add_argument('--blocked', default='', help='what a blocked task waits on (required with blocked)')
-    return parser
-
-
-def main(
-    argv: Sequence[str] | None = None,
-    *,
-    cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
-    transport: Transport = forge_transport,
-) -> int:
-    """``forge task state N <state> [--blocked "<what>"]``: exit 1 forge failure, 2 refusal."""
-    args = _parser().parse_args(list(sys.argv[1:] if argv is None else argv))
-    root = Path.cwd() if cwd is None else cwd
-    try:
-        label = set_state(client_for(root, env=env, transport=transport), args.number, args.state, blocked=args.blocked)
-    except ForgeCallFailed as failed:
-        emit(f'[forge] {failed}', err=True)
-        return 1
-    except (ValueError, LookupError, OSError) as exc:
-        emit(f'[forge] {exc}', err=True)
-        return 2
-    emit(f'#{args.number} {label}')
-    return 0

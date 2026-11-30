@@ -14,6 +14,7 @@ import pytest
 
 from dev_lab.dev import taskissue
 from dev_lab.dev.forgework import Comment, Issue, PullRequest
+from dev_lab.dev.issuetracked import TRACKED
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -102,3 +103,20 @@ def test_landing_marks_the_named_task_issue_landed_comments_and_closes_it() -> N
     assert 'state:review' not in forge.issues[12].labels
     assert forge.said == [(12, 'landed via #77: landed: head abc')]
     assert forge.issues[9].state == 'open', 'PLANTED CONTROL: an issue with no state label is not a task issue'
+
+
+def test_a_tracked_task_issue_is_marked_landed_but_stays_open_for_its_verified_close() -> None:
+    forge = _Forge(_issue(12, 'state:review', TRACKED), _issue(13, 'state:review'))
+    pr = _pr('Task: #12\nTask: #13')
+    closed = taskissue.land_named(cast('Client', forge), pr, 'landed: head abc', relabel=forge.relabel)
+    assert closed == (13,), 'only the untracked task issue is closed by the landing'
+    assert forge.issues[12].state == 'open', 'CLOSE-ON-VERIFIED-ORIGIN: a tracked issue waits for its Verified: line'
+    assert 'state:landed' in forge.issues[12].labels
+    assert (12, 'landed via #77: landed: head abc') in forge.said
+    assert forge.issues[13].state == 'closed'
+
+
+def test_a_text_reaches_the_user_when_it_starts_with_user_or_decision() -> None:
+    assert taskissue.reaches_user('User: pick the litz model')
+    assert taskissue.reaches_user('decision on end winding')
+    assert not taskissue.reaches_user('train bk to land')

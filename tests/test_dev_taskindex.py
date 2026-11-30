@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
+import pytest
+
 from dev_lab.dev import taskindex
 from dev_lab.dev.forgeissue import IssueComment
 from dev_lab.dev.forgepulls import Marker
@@ -12,6 +14,7 @@ from dev_lab.dev.forgework import Issue
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+    from pathlib import Path
 
     from dev_lab.dev.forgework import Client
 
@@ -71,3 +74,18 @@ def test_whom_a_task_waits_on() -> None:
     assert taskindex.waiting_on('review', '', 'g1') == 'integrator'
     assert taskindex.waiting_on('active', '', 'g1') == 'g1'
     assert taskindex.waiting_on('blocked', 'train bk', 'g1') == 'train bk'
+
+
+def test_pending_lists_only_open_items_waiting_on_the_user(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    task = tmp_path / 'v1'
+    task.mkdir()
+    (task / 'TASK.md').write_text('---\nstatus: open\n---\n', encoding='utf-8')
+    (task / 'JOURNAL.md').write_text(
+        '- 2026-11-30 O1 open: user: which litz model\n'
+        '- 2026-11-30 O2 open: train bk to land\n'
+        '- 2026-11-30 O3 open: decision on end winding\n'
+        '- 2026-11-30 O3 closed: ruled D9\n',
+        encoding='utf-8',
+    )
+    monkeypatch.setattr(taskindex.taskledger, 'ledger', lambda: tmp_path)
+    assert taskindex.pending_decisions() == ('v1 O1: user: which litz model',)
