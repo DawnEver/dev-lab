@@ -340,6 +340,7 @@ def main(
     transport: Transport = forge_transport,
     fetch: Callable[[Path], None] | None = None,
     budget_s: float = QUEUE_BUDGET_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> int:
     """``queue [--json]``; exit 1 when the forge cannot be read, or not within *budget_s* -- naming the call.
 
@@ -349,6 +350,7 @@ def main(
     ONE deadline, *budget_s* from the start, bounds the whole read: the fetch (every attempt and backoff,
     :func:`~dev_lab.dev.forge.fetch_origin`'s *deadline*) and then each forge call, cut to what the fetch
     left. A slow fetch therefore leaves the calls less, and a spent budget is named rather than waited out.
+    *clock* is the monotonic clock the deadline and the phase timings read (a test injects one).
     """
     parser = argparse.ArgumentParser(prog='dev_lab.dev.forge queue', description=(__doc__ or 'queue').splitlines()[0])
     parser.add_argument('--json', action='store_true', help='print the whole view as JSON')
@@ -360,10 +362,10 @@ def main(
     root = Path.cwd() if cwd is None else cwd
     if args.render is not None:
         return issueclaim.render_main(root, args.render, env=env, transport=transport)
-    phases = Phases()
+    phases = Phases(clock)
     try:
-        deadline = time.monotonic() + budget_s
-        bounded = within(phases.transport(transport), deadline, 'the queue', budget_s)
+        deadline = clock() + budget_s
+        bounded = within(phases.transport(transport), deadline, 'the queue', budget_s, now=clock)
         built = client_for(root, env=dict(os.environ) if env is None else env, transport=bounded)
         fetching = phases.timed(FETCH, fetch or functools.partial(fetch_origin, deadline=deadline))
         with phases.children():
