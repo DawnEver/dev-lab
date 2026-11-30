@@ -204,7 +204,7 @@ def host_mismatches(installed: Iterable[Installed], pins: Mapping[str, str]) -> 
 
 
 def findings(
-    lags: Iterable[Lag], hosts: Sequence[Mismatch], *, now: datetime, bound: timedelta, door: str = ''
+    lags: Iterable[Lag], hosts: Sequence[Mismatch], *, now: datetime, bound: timedelta, door: str
 ) -> tuple[Finding, ...]:
     """The lags behind past *bound* and every host mismatch, each as one :class:`Finding`."""
     found: list[Finding] = []
@@ -227,7 +227,7 @@ def findings(
             f'host:{host.name}',
             f'this host runs {host.name} {host.running[:_SHORT]}, its lock pins {host.pinned[:_SHORT]}',
             f'Installed: {host.name} {host.running}\nLocked: {host.name} {host.pinned}',
-            f'Sync this host to its lock: `{door or "python -m dev_lab.dev.dep --bootstrap"}`.',
+            f'Sync this host to its lock: `{door}`.',
         )
         for host in hosts
     )

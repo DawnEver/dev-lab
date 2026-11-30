@@ -61,6 +61,7 @@ __all__ = [
     'authority_for',
     'classify',
     'debris',
+    'git_answer',
     'git_bytes',
     'git_out',
     'gitlinks',
@@ -74,6 +75,7 @@ __all__ = [
     'survey',
     'unmerged_changes',
     'worktrees',
+    'worktrees_or_why',
 ]
 
 #: Resolved once: a bare name is a PATH lookup at every call site, and a PATH that answers
@@ -85,6 +87,10 @@ _GIT = shutil.which('git') or 'git'
 #: suite at 0% CPU until something far away times out, and the verdict is then evidence about
 #: nothing.
 _GIT_TIMEOUT_S = 30
+
+#: ``git worktree list`` STATS EVERY REGISTERED TREE (its HEAD, its lock, its gitdir): on a box with two hundred
+#: lanes it measured 30.6 s (2026-11-30), so the half-minute bound refused a healthy repository as unreadable.
+WORKTREE_LIST_TIMEOUT_S = 300
 
 #: Branch names that are never debris and never deletion candidates, whatever their merge state.
 #: A DEFAULT rather than a law: a repo whose trunk is not called ``main`` passes its own.
@@ -132,12 +138,8 @@ class Debris:
         return self.orphan_directories is not None and self.stale_branches is not None
 
 
-def git_out(root: Path, *args: str) -> str | None:
-    """``git <args>`` in *root*, or ``None`` when git could not answer.
-
-    ``None`` IS NOT THE EMPTY STRING, and every caller in this module depends on the distinction:
-    an unreadable repository must never render as a clean one.
-    """
+def git_answer(root: Path, *args: str, timeout: float = _GIT_TIMEOUT_S) -> tuple[str | None, str]:
+    """``(stdout, '')`` of ``git <args>`` in *root*, or ``(None, why)`` quoting git's own error or the timeout."""
     try:
         done = _door.run(
             [_GIT, *args],
@@ -147,11 +149,25 @@ def git_out(root: Path, *args: str) -> str | None:
             encoding='utf-8',
             errors='replace',
             check=False,
-            timeout=_GIT_TIMEOUT_S,
+            timeout=timeout,
         )
-    except OSError, subprocess.TimeoutExpired:
-        return None
-    return done.stdout if done.returncode == 0 else None
+    except subprocess.TimeoutExpired:
+        return None, f'git {" ".join(args)} did not answer within {timeout:g} s'
+    except OSError as why:
+        return None, f'git could not start: {why}'
+    if done.returncode == 0:
+        return done.stdout, ''
+    said = ' '.join((done.stderr or done.stdout or '').split()) or 'no message'
+    return None, f'git {" ".join(args)} exited {done.returncode}: {said}'
+
+
+def git_out(root: Path, *args: str) -> str | None:
+    """``git <args>`` in *root*, or ``None`` when git could not answer.
+
+    ``None`` IS NOT THE EMPTY STRING, and every caller in this module depends on the distinction:
+    an unreadable repository must never render as a clean one.
+    """
+    return git_answer(root, *args)[0]
 
 
 def git_bytes(root: Path, *args: str) -> bytes | None:
@@ -169,9 +185,15 @@ def worktrees(root: Path) -> tuple[tuple[Path, str], ...] | None:
     The main worktree is the first entry of ``git worktree list --porcelain`` -- git's own
     definition, independent of where the caller happens to be standing.
     """
-    out = git_out(root, 'worktree', 'list', '--porcelain')
+    found = worktrees_or_why(root)
+    return None if isinstance(found, str) else found
+
+
+def worktrees_or_why(root: Path) -> tuple[tuple[Path, str], ...] | str:
+    """:func:`worktrees`, or the cause git could not list them (its own error, or the timeout)."""
+    out, why = git_answer(root, 'worktree', 'list', '--porcelain', timeout=WORKTREE_LIST_TIMEOUT_S)
     if out is None:
-        return None
+        return why
     found: list[tuple[Path, str]] = []
     path: Path | None = None
     for line in out.splitlines():
@@ -409,7 +431,7 @@ def split_drifted(tree: Path, paths: tuple[str, ...]) -> tuple[tuple[str, ...], 
 
 def locked_trees(root: Path) -> frozenset[Path] | None:
     """The resolved paths of every ``git worktree lock``-ed tree of *root*; ``None`` when git could not answer."""
-    out = git_out(root, 'worktree', 'list', '--porcelain')
+    out = git_answer(root, 'worktree', 'list', '--porcelain', timeout=WORKTREE_LIST_TIMEOUT_S)[0]
     if out is None:
         return None
     found: set[Path] = set()
