@@ -145,9 +145,7 @@ def delete(
     failed = 0
     for branch in branches:
         tip = (git_out(root, 'rev-parse', '--verify', '--quiet', f'{ORIGIN}{branch}^{{commit}}') or '').strip()
-        gone, line = (False, '') if tip else reclaim_gone(root, branch, policy.integration)
-        if line:
-            say(line)
+        if not tip and (gone := reclaim_gone(root, branch, policy.integration, say)) is not None:
             failed += not gone
             continue
         found = judge(root, policy, branch, tip, open_heads=heads)
@@ -337,10 +335,8 @@ class TaskBranches:
             if found.refused or name in busy:
                 said.append(f'kept     local   {found.refused or f"{name}: checked out in a worktree"}')
                 continue
-            done = git_out(self.root, 'update-ref', '-d', ref, found.sha) is not None
-            said.append(
-                f'{"deleted " if done else "FAILED  "} local   {name}  ({found.sha[:10]}, held by {found.container})'
-            )
+            done = 'deleted ' if git_out(self.root, 'update-ref', '-d', ref, found.sha) is not None else 'FAILED  '
+            said.append(f'{done} local   {name}  ({found.sha[:10]}, held by {found.container})')
         return said
 
 

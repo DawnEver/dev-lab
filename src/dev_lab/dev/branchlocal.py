@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import argparse
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from fnmatch import fnmatchcase
 from pathlib import Path
 from typing import Final
@@ -63,25 +63,29 @@ def _judged(root: Path, keep: Sequence[str], contained_in: Sequence[str]) -> lis
     return rows
 
 
-def reclaim_gone(root: Path, branch: str, integration: str) -> tuple[bool, str]:
+def reclaim_gone(root: Path, branch: str, integration: str, say: Callable[[str], None]) -> bool | None:
     """Delete the local *branch* whose origin copy is gone when ``origin/<integration>`` contains it; the line said.
 
     Proof first (``merge-base --is-ancestor``), then a delete pinned to the proved sha; a head with commits of its
-    own, or one checked out in a worktree (named), is kept with why. ``(False, '')``: no local branch either.
+    own, or one checked out in a worktree (named), is kept with why. True deleted, False kept, None: no local branch.
     """
     sha = (git_out(root, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}') or '').strip()
     if not sha:
-        return False, ''
+        return None
     held = f'refs/remotes/origin/{integration}'
     trees = git_out(root, 'for-each-ref', '--format=%(worktreepath)', f'refs/heads/{branch}') or ''
     if tree := trees.strip():
-        return False, f'{branch}: not on origin; local kept -- checked out in the worktree {tree}'
-    if git_out(root, 'merge-base', '--is-ancestor', sha, held) is None:
+        why = f'checked out in the worktree {tree}'
+    elif git_out(root, 'merge-base', '--is-ancestor', sha, held) is None:
         ahead = (git_out(root, 'rev-list', '--count', sha, '--not', held) or '?').strip()
-        return False, f'{branch}: not on origin; local kept -- {ahead} commit(s) not on {integration}'
-    if git_out(root, 'update-ref', '-d', f'refs/heads/{branch}', sha) is None:
-        return False, f'{branch}: not on origin; local kept -- it moved since {sha[:12]} was judged'
-    return True, f'{branch}: not on origin; local deleted at {sha[:12]} -- held by origin/{integration}'
+        why = f'{ahead} commit(s) not on {integration}'
+    elif git_out(root, 'update-ref', '-d', f'refs/heads/{branch}', sha) is None:
+        why = f'it moved since {sha[:12]} was judged'
+    else:
+        say(f'{branch}: not on origin; local deleted at {sha[:12]} -- held by origin/{integration}')
+        return True
+    say(f'{branch}: not on origin; local kept -- {why}')
+    return False
 
 
 def sweep_local(
