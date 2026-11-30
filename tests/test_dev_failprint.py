@@ -61,7 +61,7 @@ class _Forge:
         assert method == 'GET'
         if path.endswith('/branches/integrate/main'):
             return {'commit': {'id': _TIP}}
-        sha = path.rsplit('/', 1)[1]
+        sha = path.partition('?')[0].rsplit('/', 1)[1]  # the statuses listing is paged (#1102)
         url = f'https://forge.example.org/attachments/{sha}.json.gz'
         return [{'id': 1, 'context': 'tests/base', 'status': 'failure', 'description': 'fail', 'target_url': url}]
 
