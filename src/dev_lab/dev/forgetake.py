@@ -135,7 +135,7 @@ class ClaimPass:
     box: Box | None = None
     #: Why a cluster seat defers a candidate to the affined accounts (:mod:`dev_lab.dev.forgeaffinity`); '' claims.
     defer: Callable[[Candidate], str] = lambda _wanted: ''
-    #: Who holds a cluster account's files (:func:`dev_lab.dev.retentionplan.files_held`), counted once per pass and
+    #: Who holds a cluster account's files (:func:`dev_lab.dev.retentionheld.files_held`), counted once per pass and
     #: only for a ``files`` refusal: ``lacking files`` alone read as a silent stall (v1 #1 61252).
     files_held: Callable[[], str] = lambda: ''
     _held: str | None = None
