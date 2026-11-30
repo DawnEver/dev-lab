@@ -8,6 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import _ir_fixture_repo
 import lab_commons.launch as _door
 import pytest
 
@@ -16,7 +17,6 @@ from dev_lab.dev.irmigrate import migrate
 from dev_lab.dev.irschema import changed_reach, main, stale_refusal
 
 GIT = shutil.which('git') or 'git'
-FIXTURE = Path(__file__).parent / 'data' / 'ir_schema' / 'repo'
 CONSUMER = 'from sample_pkg._ir_samples import Sample\n'
 MIGRATIONS = """
 def _to_1(name, value):
@@ -41,7 +41,7 @@ def _purge() -> None:
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    root = Path(shutil.copytree(FIXTURE, tmp_path / 'repo'))
+    root = _ir_fixture_repo.build(tmp_path / 'repo')
     package = root / 'src' / 'sample_pkg'
     package.mkdir(parents=True)
     (package / '__init__.py').write_text('', encoding='utf-8')

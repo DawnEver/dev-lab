@@ -9,7 +9,7 @@ committed.
 - Units exist only at the boundary. Generated types hold linear, absolute SI values and nothing else.
 - dev-lab hard-codes no path: the repo declares every path in its `pyproject.toml`.
 - The generator is `dev_lab.dev.irschema` (CLI: `python -m dev_lab.dev.irschema --help`).
-- The worked example is a fixture repo: `tests/data/ir_schema/repo/`.
+- The worked example is a fixture repo: `tests/_ir_fixture_repo.py`, built under a test's `tmp_path`.
 
 ## The declaration
 
@@ -335,7 +335,7 @@ The consuming crate's `build.rs` runs the generator into `OUT_DIR`; nothing is c
 
 ## Worked example
 
-The fixture repo `tests/data/ir_schema/repo/` declares two modules.
+The fixture repo `tests/_ir_fixture_repo.py`, built under a test's `tmp_path` declares two modules.
 
 - `widgets` holds the enum `Finish` and the record `Widget`, which has a gauge pressure.
 - `samples` holds `Sample` (a complex gain, `n`-shaped arrays, a list and an optional dB-capable level)

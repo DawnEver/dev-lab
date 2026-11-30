@@ -2,19 +2,17 @@
 
 from __future__ import annotations
 
-import shutil
 import zipfile
 from pathlib import Path
 
+import _ir_fixture_repo
 import pytest
 from hatchling.builders.wheel import WheelBuilder
-
-FIXTURE = Path(__file__).parent / 'data' / 'ir_schema' / 'repo'
 
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    root = Path(shutil.copytree(FIXTURE, tmp_path / 'repo'))
+    root = _ir_fixture_repo.build(tmp_path / 'repo')
     (root / 'src' / 'sample_pkg').mkdir(parents=True)
     (root / 'src' / 'sample_pkg' / '__init__.py').write_text('', encoding='utf-8')
     return root

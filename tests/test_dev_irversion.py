@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
+import _ir_fixture_repo
 import lab_commons.launch as _door
 import pytest
 
@@ -14,7 +15,6 @@ from dev_lab.dev.irversion import Level, at_revision, bump_refusal, classify, de
 SPARE = '[quantity.spare]\nunit = "m"\ndimension = "0 1 0 0 0 0 0"\n'
 SPARE_CONSTANT = '[constant.spare]\nvalue = 1.5\nunit = "m"\ncitation = "c"\nreason = "r"\n'
 GIT = shutil.which('git') or 'git'
-FIXTURE = Path(__file__).parent / 'data' / 'ir_schema' / 'repo'
 
 
 def _git(root: Path, *args: str) -> None:
@@ -23,7 +23,7 @@ def _git(root: Path, *args: str) -> None:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    root = Path(shutil.copytree(FIXTURE, tmp_path / 'repo'))
+    root = _ir_fixture_repo.build(tmp_path / 'repo')
     _git(root, 'init', '-q')
     _git(root, 'add', '.')
     _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base')
