@@ -3,11 +3,12 @@
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons import extras
@@ -241,13 +242,16 @@ def fetch_python(root: Path, *, run: Callable[..., Any], environment: dict[str, 
 
 def installed_python(uv: str, spec: str) -> str:
     """The path of an installed interpreter *uv* finds fitting *spec* (a local read, no download); ``''`` if none."""
-    done = _door.run(
-        [uv, 'python', 'find', '--no-python-downloads', spec],
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        check=False,
-        timeout=60,
+    done = cast(
+        'subprocess.CompletedProcess[str]',
+        _door.run(
+            [uv, 'python', 'find', '--no-python-downloads', spec],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            check=False,
+            timeout=60,
+        ),
     )
     return done.stdout.strip() if done.returncode == 0 else ''
 
