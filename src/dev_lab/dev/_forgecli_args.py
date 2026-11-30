@@ -154,10 +154,15 @@ _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace],
 }
 
 
+#: The verbs whose ``--body-file`` loads into ``--body``; ``pr edit`` has no ``--body`` and reads its file itself.
+_BODY_FROM_FILE = frozenset({('pr', 'create'), ('issue', 'create'), ('issue', 'comment')})
+
+
 def _body_read(args: argparse.Namespace) -> str | None:
     """Load ``--body-file`` (UTF-8, strict) into ``args.body``; the refusal when it cannot be, or no comment body."""
-    named = getattr(args, 'body_file', None)
-    if named:
+    if (args.noun, args.verb) not in _BODY_FROM_FILE:
+        return None
+    if named := args.body_file:
         if args.body:
             return f'[forge] {args.noun} {args.verb}: give --body or --body-file, not both'
         try:
