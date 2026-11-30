@@ -39,6 +39,7 @@ import lab_commons.launch as _door
 from lab_commons.hpc.shell import FULL
 from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
+from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import heavybox
 from dev_lab.dev.harness import child_env
@@ -225,7 +226,7 @@ def step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    with tempfile.TemporaryDirectory() as scratch:
+    with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         run, record = heavybox.boxed(
             argv(cargo, manifest, command), command, root=root, queue_s=heavybox.MEASURE_WAIT_S,
             outcome=Path(scratch) / 'outcome.json',
@@ -264,7 +265,7 @@ def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | N
     launch, toolchain = run or spawn, cargo
 
     def boxed(manifest: str, command: str) -> int:
-        with tempfile.TemporaryDirectory() as scratch:
+        with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
             spelled, record = heavybox.boxed(
                 argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
                 outcome=Path(scratch) / 'outcome.json',

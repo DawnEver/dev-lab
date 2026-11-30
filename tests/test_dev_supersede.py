@@ -86,7 +86,9 @@ DEV_DIR = Path(dev_pkg.__file__).resolve().parent
 # Re-taken 2026-10-13 at 161 after the compute system, requests, retention and forge-audit modules: floor 145.
 # Re-taken 2026-10-19 at 171 with famtests.boxneeds: floor 155.
 # Re-taken 2026-10-22 at 185: labsession, pradmit, ephemeralrefs, famtests.{ephemeralrefs,restatedrules,sizesplits}.
-KIT_FLOOR = 300
+# RE-TAKEN 2026-11-30 AT 611 (300 was 311 behind, past the 25 headroom; the 11-24..30 waves, writeallow and
+# branchsetmigrate): floor 595.
+KIT_FLOOR = 595
 KIT_HEADROOM = 25
 
 #: Both halves of the validation need a population or the separation is vacuous. MEASURED over the
@@ -517,7 +519,8 @@ SPELLING_HEADROOM = 3
 # Re-taken 2026-10-17 at 497: the launch door (one more spelling per module, 2026-10-16) and dev.forgedemand (D4).
 # Re-taken 2026-10-20 at 531 by both famtests.onboarding (#181) and the declared review command (#177);
 # the tighter of the two floors stands.
-CASE_FLOOR = 900
+# RE-TAKEN 2026-11-30 at 1824 cases when 900 stopped binding (924 clear, past the 90 headroom): floor 1740.
+CASE_FLOOR = 1740
 CASE_HEADROOM = 90
 
 #: The sub-packages of the kit under measurement, read from the same walk `kit_modules` does.

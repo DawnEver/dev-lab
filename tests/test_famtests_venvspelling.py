@@ -115,7 +115,9 @@ SOURCE = Path(__file__).resolve().parent.parent / 'src'
 #: floor 701 (726 - 650 = 76 outgrew the 40 margin).
 #: RE-TAKEN 2026-11-27 AT 826 (CI's walk on 039122c read 825, plus hpcaccount.salvagerepo): floor 801
 #: (826 - 701 = 125 outgrew the 40 margin).
-FILE_FLOOR = 801
+#: RE-TAKEN 2026-11-30 AT 868 (the 11-28..30 waves: heavybox, forgereview_independent, writeallow, branchsetmigrate):
+#: floor 843 (868 - 801 = 67 outgrew the 40 margin).
+FILE_FLOOR = 843
 
 
 def _tree() -> dict[str, str]:

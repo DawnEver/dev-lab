@@ -85,11 +85,11 @@ def _await_proc(session: str) -> dict[int, tuple[int, str]]:
     return {42: (1, f'python.exe -m dev_lab.dev.forgefeed await --session {session} --timeout 30m')}
 
 
-def test_a_goal_session_with_no_await_is_told_the_exact_arm_line(tmp_path: Path) -> None:
+def test_a_goal_session_with_no_await_is_told_the_exact_await_line(tmp_path: Path) -> None:
     payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
     reason = sessionwake.stop_check(payload, table=dict)
     assert reason is not None
-    assert sessionwake.arm_line(_SID) in reason
+    assert sessionwake.await_line(_SID) in reason
     assert sessionwake.stop_check(payload, table=lambda: _await_proc(_SID)) is None, 'armed: silent'
     other = _await_proc('0b1c2d3e-0000-4000-8000-000000000002')
     assert sessionwake.stop_check(payload, table=lambda: other) is not None, "another session's await does not count"
@@ -113,4 +113,4 @@ def test_the_stop_hook_blocks_with_the_reason(
     assert sessionwake.main(['stop'], stdin=io.StringIO(payload)) == 0
     said = json.loads(capsys.readouterr().out)
     assert said['decision'] == 'block'
-    assert sessionwake.arm_line(_SID) in said['reason']
+    assert sessionwake.await_line(_SID) in said['reason']

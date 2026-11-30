@@ -1,7 +1,7 @@
 """#1115: a retired branchset key on a merge's BASE never blocks the PR that migrates it, and the migration has a door.
 
 Each acquittal stands beside its refusal: base retired + head clean is judged by the head; both retired refuses
-naming the migration line and the ``--migrate`` door; a clean base is judged by the base even when the head is broken.
+naming the migration line and its door; a clean base is judged by the base even when the head is broken.
 """
 
 from __future__ import annotations
@@ -10,8 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import branchset
-from dev_lab.dev.branchset import BranchSetKeyRetired, merge_branchset, migrate_text
+from dev_lab.dev import branchsetmigrate
+from dev_lab.dev.branchset import BranchSetKeyRetired
+from dev_lab.dev.branchsetmigrate import merge_branchset, migrate_text
 
 _TABLE = '[tool.dev_lab.branchset]\ntrunk = "main"\nsessions = ["integrate/main"]\n'
 RETIRED = _TABLE + 'max_idle_hours = 12\n'
@@ -24,7 +25,7 @@ def test_a_retired_base_with_a_clean_head_is_judged_by_the_head() -> None:
 
 
 def test_both_retired_refuses_naming_the_line_and_the_door() -> None:
-    with pytest.raises(BranchSetKeyRetired, match=r'write max_idle = "12 h".*dev_lab\.dev\.branchset --migrate'):
+    with pytest.raises(BranchSetKeyRetired, match=r'write max_idle = "12 h".*dev_lab.dev.branchsetmigrate'):
         merge_branchset(RETIRED, 'base', lambda: RETIRED, 'head')
 
 
@@ -47,7 +48,7 @@ def test_migrate_rewrites_the_retired_key_and_is_idempotent() -> None:
 
 def test_the_migrate_door_rewrites_a_checkout_and_touches_nothing_else(tmp_path: Path) -> None:
     (tmp_path / 'pyproject.toml').write_text(RETIRED, encoding='utf-8')
-    assert branchset.main(['--migrate', str(tmp_path)]) == 0
+    assert branchsetmigrate.main([str(tmp_path)]) == 0
     assert (tmp_path / 'pyproject.toml').read_text(encoding='utf-8') == CLEAN
-    assert branchset.main(['--migrate', str(tmp_path)]) == 0
+    assert branchsetmigrate.main([str(tmp_path)]) == 0
     assert (tmp_path / 'pyproject.toml').read_text(encoding='utf-8') == CLEAN
