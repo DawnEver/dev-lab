@@ -342,7 +342,11 @@ def main(
     locking = args.lock_upgrade is not None
     if why := _dep_cli.argv_error(args, locking=locking):
         parser.error(why)
-    root = _dep_project.target_root(args.bootstrap or args.lock_upgrade or args.root, cwd or Path.cwd())
+    try:
+        root = _dep_project.target_root(args.bootstrap or args.lock_upgrade or args.root, cwd or Path.cwd())
+    except ValueError as exc:  # another checkout's environment: the message names the cd that moves it
+        emit(f'REFUSED: {exc}')
+        return 2
     try:
         if args.dry_run:
             return _run(args, root, locking=locking, run=run, census=census)
