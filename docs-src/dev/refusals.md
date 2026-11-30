@@ -384,6 +384,26 @@ HINT: the hazard is minutes, not harm.
 - **Why it is refused.** The family's repos are declared once, in the config source's `[family_repos]` (remote and integration branch), and where each is checked out on this machine is `[repos]` (the local layer). A clone of a repo `[repos]` already maps is a second checkout that splits work between two trees (2026-11-15: an agent cloned a second copy of a family repo it did not find). The row matches `git clone` and asks `python -m dev_lab.dev.familyrepos clone-check` (`when: 'declared-repo'`); a url no family repo declares passes. Every session starts with one `repo <name> -> <path>` line per `[repos]` row (`MISSING` when absent), and `devhost drift` names a family repo with no path and a path for no family repo.
 - **The exit.** Work in the registered checkout: `git -C <path> worktree add -b pr/<slug> .claude/worktrees/<slug> origin/<branch>`. If the registered path is wrong, `python -m dev_lab.dev.devhost local set repos.<name> <absolute path>`.
 
+## ONE-PR-PER-TASK
+
+- **Why it is refused.** a task has ONE open PR (v1 ruling D322): a second PR on the same issue splits its review, its evidence and its landing. On a repo declaring `[tool.dev_lab.ready] one_pr_per_task = true`, `forge pr ready <N>` reads the issues the PR body references (`Refs #N` or a closing verb) and refuses while another open PR references one of them (`dev_lab.dev.forgegates`). A body referencing no issue names no task and is not judged.
+- **The exit.** Push the work to the branch the refusal names (the other PR's head), close this PR with `python -m dev_lab.dev.forge pr close <N>`, and ready the one PR.
+
+## EVIDENCE-AT-HEAD
+
+- **Why it is refused.** a ready head carries its evidence (v1 ruling D320): the author's own run, posted as a `success` commit status under `evidence/` on the head sha it ran on. On a repo declaring `[tool.dev_lab.ready] evidence_at_head = true`, `forge pr ready <N>` refuses a head with none -- evidence at an older head does not count, and a failed one is named.
+- **The exit.** Run the evidence on this head and post it (`verify --post`), then rerun `python -m dev_lab.dev.forge pr ready <N>`.
+
+## D323-REVIEWER
+
+- **Why it is refused.** a contracts-tier change is reviewed BEFORE it merges (v1 rulings D323, D335 (2)), and only it. On a repo declaring `[tool.dev_lab.ready] reviewer_at_head = true`, a head changing a guarded path -- a frozen path, a declared IR schema, a contracts tree (`dev_lab.dev.forgereview_independent.guarded`, read from the repo's declarations, never a list) -- is refused at `forge pr ready` and waits in the merge decision until a forge review APPROVED that exact head (its `commit_id`). A push after the review moves the head, so it is reviewed again.
+- **The exit.** Request a review from the contracts reviewer; once it approves the PR on the forge at the head the refusal names, rerun `python -m dev_lab.dev.forge pr ready <N>`.
+
+## BREAK-GLASS-NEEDS-EVIDENCE
+
+- **Why it is refused.** break-glass skips the merge FLOW, never the evidence (audit 2026-11-30: 55 break-glass merges since 11-29 carried no verdict). In every repo `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`).
+- **The exit.** Post the evidence on this head (`verify --post`) or let a part pass at it, get the contracts review at it when the refusal names one, then rerun `python -m dev_lab.dev.forge pr breakglass <N> --reason "..."`.
+
 ## Cross-repo refusals
 
 When a refused command targets a repo other than the session's (its cwd, `cd X &&`, `git -C X`), the engine in `dev_lab.dev.agenthooks` adds one header line. If the target repo declares a door for the rule in its pyproject `[tool.dev_lab.doors]`, the header names that door and the target repo's exit replaces the session's. When that door runs the target's own interpreter and that venv lacks dev_lab, the header says so and names the bootstrap first: `cd <target> && <session python> -m dev_lab.dev.dep --bootstrap <target>`. If it declares none and the rule's exit is a per-repo door (its row carries `needs`), the session's exit is never shown: a need whose family door reads no file of the target is sent to that door, printed with the session's interpreter (a network verb: `python -m dev_lab.dev.netverb -- git <verb>`; a raw kill: `python -m dev_lab.dev.stoprun --pid <pid>`); a bare test line names the target's own `<venv python> -m dev_lab.dev.verify -- <paths>` when that interpreter carries dev_lab, else the `[tool.dev_lab.doors]` row to declare. For any other rule the header says the target declares no door, and the refusal below it is the session repo's: any repo file it names belongs to the session repo and may not exist in the target.
