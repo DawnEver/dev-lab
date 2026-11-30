@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from typing import Final
+from typing import Final, cast
 
 #: The tokens an ``allow`` entry may name instead of a path, each with what it stands for.
 ALLOW_TOKENS: Final[Mapping[str, str]] = {
@@ -38,8 +38,8 @@ def allow_defects(entries: object) -> list[str]:
     """
     if not isinstance(entries, list):
         return [f'[writeroots] allow is {entries!r}; it must be a list of absolute paths or {sorted(ALLOW_TOKENS)}']
-    found = []
-    for entry in entries:
+    found: list[str] = []
+    for entry in cast('list[object]', entries):
         if not isinstance(entry, str) or not entry.strip():
             found.append(f'[writeroots] allow entry {entry!r} must be a non-empty string')
             continue
