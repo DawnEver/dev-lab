@@ -6,6 +6,8 @@ Read by :func:`dev_lab.dev.forgecli.issue_and_pr` before any forge call.
 from __future__ import annotations
 
 import argparse
+import re
+import sys
 from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 
@@ -16,6 +18,12 @@ from dev_lab.dev.forge import Transport
 from dev_lab.dev.issuekind import KINDS
 
 __all__ = ['parser', 'refused']
+
+
+#: The help of every ``--body-file``: the door for text a console cannot carry through argv.
+_BODY_FILE = 'the body from this UTF-8 file (- is stdin): every character arrives, whatever the console code page'
+#: What a channel that could not carry the text leaves of it: U+FFFD, or a lone surrogate (an undecodable byte).
+_LOST = re.compile(r'[\ufffd\ud800-\udfff]')
 
 
 def _verb(group: argparse._SubParsersAction, name: str) -> argparse.ArgumentParser:
@@ -47,6 +55,7 @@ def parser(pr_doors: Iterable[str] = ()) -> argparse.ArgumentParser:
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
     create.add_argument('--body', default='')
+    create.add_argument('--body-file', help=_BODY_FILE)
     create.add_argument('--kind', required=True, choices=KINDS, help='an issue is a need, defect or decision')
     create.add_argument('--label', action='append', default=[], help='also label it; a missing one is created')
     label = _verb(issue, 'label')
@@ -55,7 +64,8 @@ def parser(pr_doors: Iterable[str] = ()) -> argparse.ArgumentParser:
     label.add_argument('--remove', nargs='+', default=[], help='labels to take off it')
     comment = _verb(issue, 'comment')
     comment.add_argument('number', type=int)
-    comment.add_argument('--body', required=True)
+    comment.add_argument('--body', default='')
+    comment.add_argument('--body-file', help=_BODY_FILE)
     doors = ', '.join(sorted(pr_doors))
     pr = nouns.add_parser(
         'pr', epilog=f'also, each its own door (`pr <verb> --help`): {doors}' if doors else None
@@ -84,6 +94,7 @@ def parser(pr_doors: Iterable[str] = ()) -> argparse.ArgumentParser:
     opened = _verb(pr, 'create')
     opened.add_argument('--title', required=True)
     opened.add_argument('--body', default='')
+    opened.add_argument('--body-file', help=_BODY_FILE)
     opened.add_argument('--head', required=True)
     opened.add_argument('--base', required=True)
     opened.add_argument(
@@ -120,6 +131,8 @@ def refused(
     if (published := _PUBLISHED_TEXT.get((args.noun, args.verb))) is None:
         return None
     what, texts = published
+    if said := _body_read(args) or _lost(what, texts(args)):
+        return said
     private, why = privatemarkers.repo_is_private(root, env=env, transport=transport)
     if private:
         return None
@@ -139,3 +152,30 @@ _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace],
     ('issue', 'comment'): ('comment body', lambda a: (a.body,)),
     ('issue', 'label'): ('label names', lambda a: (*a.add, *a.remove)),
 }
+
+
+def _body_read(args: argparse.Namespace) -> str | None:
+    """Load ``--body-file`` (UTF-8, strict) into ``args.body``; the refusal when it cannot be, or no comment body."""
+    named = getattr(args, 'body_file', None)
+    if named:
+        if args.body:
+            return f'[forge] {args.noun} {args.verb}: give --body or --body-file, not both'
+        try:
+            raw = sys.stdin.buffer.read() if named == '-' else Path(named).read_bytes()
+            args.body = raw.decode('utf-8')
+        except (OSError, UnicodeDecodeError) as unread:
+            return f'[forge] {args.noun} {args.verb}: --body-file {named} cannot be read as UTF-8 ({unread})'
+    if (args.noun, args.verb) == ('issue', 'comment') and not args.body.strip():
+        return '[forge] issue comment: a body is required (--body "<text>" or --body-file <utf-8 file>)'
+    return None
+
+
+def _lost(what: str, texts: Iterable[str]) -> str | None:
+    """The refusal of a *what* a console already damaged (U+FFFD, a lone surrogate): a record is never sent lossy."""
+    if not any(_LOST.search(text) for text in texts):
+        return None
+    return (
+        f'[forge] the {what} was damaged in transit (U+FFFD or an undecodable byte: a console code page could not '
+        'carry a character such as " · " or CJK through argv), so it is not sent. Door: write the text to a UTF-8 '
+        'file and pass --body-file <path> (or - for stdin)'
+    )
