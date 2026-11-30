@@ -579,6 +579,9 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.task` -- the task door: ``python -m dev_lab.dev.task``, the one writer of the task ledger.
 * :mod:`dev_lab.dev.taskclaim` -- ``task start``: the claim IS the pushed branch; and its takeover.
 * :mod:`dev_lab.dev.taskremind` -- the Stop row reminding a task branch with unpushed work to push.
+* :mod:`dev_lab.dev.machinehooks` -- the session checks run from the machine's dev-lab environment, not a checkout's.
+* :mod:`dev_lab.dev.sessioncheck` -- session start: the main checkout on its integration branch, the env fitting.
+* :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
 * :mod:`dev_lab.dev.taskjournal` -- a task's record read: TASK.md fields and the journal grammar, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
 * :mod:`dev_lab.dev.taskmigrate` -- the one-time move of a retired task store into the ledger; open tasks get issues.

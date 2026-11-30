@@ -228,7 +228,8 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 #: session start). Session start: the ONE reclaim, the machine-file notice (once: drift cannot change within a turn),
 #: the venv follower, the forge-token notice, the classifier render, the PR watcher, the hard rules for a harness
 #: that does not load them itself (inline: they must be in the first context) and the retired-rem notice
-#: (REM-RETIRED: a repo's leftovers, a machine's install).
+#: (REM-RETIRED: a repo's leftovers, a machine's install). One row per event is the machine's own
+#: (:mod:`dev_lab.dev.machinehooks`): its checks run from the machine's dev-lab environment, not this checkout's kit.
 #: INLINE ONLY A GUARD OR A CHEAP READ (HOOK-UNDER-FIVE-SECONDS, D24; measured 2026-11-17: the prompt's two readers
 #: imported 0.5-0.8 s, the session start's rows took 10-20 s, the shell reaper 1-3 s). Every row reaching the
 #: network, git beyond one listing, a bootstrap, a process census, a render or a heavy import chain is ``detached``:
@@ -251,6 +252,7 @@ WIRING: Final = (
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
     Wire(('Stop',), 'dev_lab.dev.taskremind', ('stop',), detached=True),
+    Wire(('Stop',), 'dev_lab.dev.machinehooks', ('Stop',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.reclaimrun', ('--session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.devhost', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.venvfollow', ('--session-start',), detached=True),
@@ -258,6 +260,7 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.automode', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.forgefeed', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.machinehooks', ('SessionStart',), once=True, detached=True),
 )
 
 
