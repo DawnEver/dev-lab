@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 import lab_commons.launch as _door
 
-from dev_lab.dev.checkout import git_out, locked_trees, worktrees
+from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
 from dev_lab.dev.reclaim import (
@@ -49,9 +49,12 @@ def _scratch_path(root: Path, name: str, home: Path | None, door: str) -> tuple[
             f"refused: {name!r} is not one plain directory name -- give the tree's bare name under the worktree "
             f'home: {door.format(bare)}'
         )
-    trees = worktrees(root)
-    if not trees:
-        return f'refused: git cannot read the worktrees of {root} -- run from the repository or pass --root <checkout>'
+    trees = worktrees_or_why(root)
+    if isinstance(trees, str) or not trees:
+        return (
+            f'refused: git cannot read the worktrees of {root} ({trees or "no worktree listed"}) -- run from the '
+            f'repository or pass --root <checkout>'
+        )
     main = trees[0][0].resolve()
     return main, (main / home if home is not None else worktree_home(main)) / name
 
@@ -90,6 +93,30 @@ def _wire(tree: Path) -> str:
     return ''
 
 
+#: Seconds ``git worktree add`` may take: it checks out the whole tree, measured past 120 s on a loaded box
+#: (2026-11-30), where the 30 s bound of a ref read killed it mid-checkout.
+ADD_TIMEOUT_S = 900
+
+
+def _has_branch(main: Path, branch: str) -> bool:
+    return git_answer(main, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}')[0] is not None
+
+
+def _rolled_back(main: Path, tree: Path, branch: str) -> str:
+    """Undo a ``worktree add -b`` that failed part way; the clause saying nothing is left, or what still stands.
+
+    Its registration (locked ``initializing`` or not), its directory and the branch it created all go.
+    """
+    git_answer(main, 'worktree', 'remove', '--force', '--force', str(tree))
+    if tree.exists():
+        _removed(tree)
+    git_answer(main, 'worktree', 'prune')
+    if _has_branch(main, branch):
+        git_answer(main, 'branch', '-D', branch)
+    left = [f'tree {tree}'] * tree.exists() + [f'branch {branch}'] * _has_branch(main, branch)
+    return f'; left standing: {", ".join(left)}' if left else '; rolled back, nothing left'
+
+
 #: Seconds a lane's venv bootstrap may take: a cold one resolves and installs the whole lock.
 BOOTSTRAP_TIMEOUT_S = 1800
 
@@ -114,8 +141,11 @@ def lane(
     main, tree = place
     if tree.exists():
         return f'refused: {tree} already exists'
-    if git_out(main, 'worktree', 'add', '-b', branch, str(tree), base) is None:
-        return f'refused: git worktree add -b {branch} {tree} {base} failed'
+    if _has_branch(main, branch):
+        return f'refused: branch {branch} already exists -- pick a new name or remove it first'
+    added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
+    if added is None:
+        return f'refused: {why}{_rolled_back(main, tree, branch)}'
     if (exited := venv(tree)) != 0:
         return (
             f'FAILED   {tree} was made but its venv was not: the bootstrap exited {exited}; run '
