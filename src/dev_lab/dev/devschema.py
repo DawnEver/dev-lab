@@ -10,6 +10,7 @@ from collections.abc import Iterator, Mapping
 from typing import Any, Final
 
 from lab_commons import config as machineconfig
+from lab_commons.box.machine import seat_count
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
 from dev_lab.dev import devservers, remote
@@ -54,8 +55,8 @@ RETIRED_KEYS: Final = {
         'credential (dev_lab.dev.hpcaccount.session)'
     ),
 }
-#: One vendor install's keys.
-VENDOR: Final = {'seats': int, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
+#: One vendor install's keys; ``seats`` is checked by lab-commons ``seat_count`` (a positive int or "unlimited").
+VENDOR: Final = {'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
 #: Every ``[dev]`` key and its type; ``vendors`` and ``forges`` are tables of named entries.
 SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,
@@ -281,10 +282,23 @@ def _shape(table: Mapping[str, Any], where: str) -> list[str]:
     found += _resources(table, where)
     vendors = table.get('vendors') if isinstance(table.get('vendors'), dict) else {}
     for name, vendor in vendors.items():
-        if isinstance(vendor, dict):
-            found += _typed(vendor, VENDOR, f'{where}.vendors.{name}')
-        else:
-            found.append(f'{where}.vendors.{name} must be a table')
+        found += _vendor(name, vendor, f'{where}.vendors.{name}')
+    return found
+
+
+def _vendor(name: str, vendor: object, where: str) -> list[str]:
+    """Defects of one ``[dev.vendors.<name>]`` table; its seats parse through lab-commons ``seat_count``.
+
+    ``seats = 0`` is a ruled "none here" (ruling 2026-11-12): it renders no capability row; the tool stays withheld.
+    """
+    if not isinstance(vendor, dict):
+        return [f'{where} must be a table']
+    found = _typed(vendor, VENDOR, where)
+    if 'seats' in vendor and vendor['seats'] != 0:
+        try:
+            seat_count(name, vendor['seats'])
+        except ValueError as bad:
+            found.append(f'{where}.seats: {bad}')
     return found
 
 
