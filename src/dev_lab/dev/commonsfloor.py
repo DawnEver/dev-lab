@@ -25,6 +25,12 @@ both doors name ``dep`` run by :func:`healthy_interpreter` -- the first interpre
 repository's worktrees, the main one first) whose ``dev_lab.dev.dep`` imports -- with ``--root`` aimed at THIS
 checkout (SYNC-OWNS-ITS-ENV admits the foreign invoker). Derived, never a hard-coded path.
 
+A FAMILY FILE NEWER THAN THE KIT IS A FOURTH (2026-11-30). Every module imports, but the installed lab-commons
+reads the shared family file with an older schema (``[storage] runs is not a storage key; allowed: ['remotes']``),
+so ``dep --bootstrap`` died on a traceback deep in a seat claim. :func:`schema_refusal` names the cause (the
+installed and locked lab-commons, lab-commons' own words) and the door: the same bootstrap run by a sibling
+interpreter that both imports ``dep`` AND reads the family file (:func:`_reads_family`).
+
 IMPORTS ONLY THE STANDARD LIBRARY, so it loads against any lab-commons.
 """
 
@@ -40,7 +46,16 @@ from contextlib import contextmanager
 from importlib import metadata
 from pathlib import Path
 
-__all__ = ['CommonsBelowFloor', 'heal', 'healthy_interpreter', 'importing', 'locked_commons', 'sync_door']
+__all__ = [
+    'CommonsBelowFloor',
+    'family_unreadable',
+    'heal',
+    'healthy_interpreter',
+    'importing',
+    'locked_commons',
+    'schema_refusal',
+    'sync_door',
+]
 
 RULE = 'COMMONS-BELOW-FLOOR'
 #: What a door names when no sibling interpreter passes the floor: the need, not a wrong path.
@@ -83,6 +98,19 @@ def _passes_floor(python: Path) -> bool:
     return ran.returncode == 0
 
 
+#: The probe :func:`_reads_family` runs: the door imports AND its lab-commons reads the family file's schema.
+_READS_FAMILY = 'import dev_lab.dev.dep; from lab_commons import storage; storage.declared()'
+
+
+def _reads_family(python: Path) -> bool:
+    """*python* can run the door against THIS family file: :func:`_passes_floor` and its storage schema reads it."""
+    try:
+        ran = subprocess.run([str(python), '-I', '-c', _READS_FAMILY], capture_output=True, check=False, timeout=60)
+    except OSError, subprocess.SubprocessError:
+        return False
+    return ran.returncode == 0
+
+
 def healthy_interpreter(
     candidates: Iterable[Path], *, passes: Callable[[Path], bool] = _passes_floor, own: Path | None = None
 ) -> str:
@@ -106,6 +134,24 @@ def heal(root: Path) -> str:
 def sync_door(root: Path) -> str:
     """The command that syncs *root*'s venv to its (already right) lock, run from a healthy dev-lab kit."""
     return f'{_door_python(root)} -m dev_lab.dev.dep --root {root} --sync'
+
+
+def family_unreadable(error: BaseException) -> bool:
+    """*error* is lab-commons refusing the family file (its ``StorageError``), named without importing lab-commons."""
+    return type(error).__module__ == 'lab_commons.storage' and type(error).__name__ == 'StorageError'
+
+
+def schema_refusal(error: Exception, root: Path) -> str:
+    """The refusal for a kit whose lab-commons cannot read the family file: the cause, then the runnable door."""
+    checkout = _own_checkout()
+    locked = locked_commons(checkout) if checkout else None
+    pins = f'; its uv.lock pins {locked}' if locked and locked != _installed_commons() else ''
+    python = healthy_interpreter(_sibling_interpreters(root), passes=_reads_family, own=Path(sys.executable))
+    return (
+        f'{RULE}: this kit ({sys.executable}) holds lab_commons {_installed_commons()}, which predates the family '
+        f"file's schema ({error}){pins}. Bootstrap from an interpreter whose lab-commons reads it:\n"
+        f'{python} -m dev_lab.dev.dep --bootstrap {root}'
+    )
 
 
 def locked_commons(checkout: Path) -> str | None:

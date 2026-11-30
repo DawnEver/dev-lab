@@ -66,7 +66,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from dev_lab.dev.commonsfloor import importing
+from dev_lab.dev.commonsfloor import family_unreadable, importing, schema_refusal
 from dev_lab.dev.harness import child_env
 
 with importing(entry=__name__ == '__main__'):
@@ -352,6 +352,11 @@ def main(
     except (venvcurrent.BuildBusy, devdeclared.UvCacheRefused) as exc:
         emit(f'REFUSED: {exc}')
         return 1
+    except Exception as exc:  # this kit's lab-commons cannot read the family file (commonsfloor's fourth case)
+        if not family_unreadable(exc):
+            raise
+        emit(f'REFUSED: {schema_refusal(exc, root)}')
+        return 2
 
 
 def _prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str, str]) -> str:
