@@ -21,9 +21,10 @@ only a host whose capability covers that part produces it (:func:`lab_commons.co
 An unregistered need, or one whose marker the repo does not declare (its test would land in ``base`` and run
 everywhere), is refused BY NAME at collection.
 
-A SELECTED TEST WHOSE NEED IS MISSING FAILS, NEVER SKIPS. Routing put it here, so the host declared the need
-present; a probe that disagrees is a host defect, and a skip would turn it into a silent green. The failure
-names the need and the probe's reading (:meth:`Host.missing`).
+A PRODUCED TEST WHOSE NEED IS MISSING FAILS. Routing put it here, so the host declared the need present; a probe
+that disagrees is a host defect, and a skip would turn it into a silent green. The failure names the need and the
+probe's reading (:meth:`Host.missing`). A MEASURED one (no producer, nothing routed it) is NOT RUNNABLE HERE: a
+named skip, which verify reports as INCONCLUSIVE naming it (:func:`judge`).
 """
 
 from __future__ import annotations
@@ -52,6 +53,7 @@ __all__ = [
     'Host',
     'Need',
     'UnregisteredNeed',
+    'declared',
     'judge',
     'needs',
     'of_item',
@@ -220,12 +222,60 @@ class Host:
         return None
 
 
-def judge(item: pytest.Item, *, root: Path, host: Host) -> None:
-    """Fail *item* naming every need of it missing on *host* -- never a skip."""
-    if lacking := [
-        f'{need.spelled} ({why})' for need in of_item(item, root=root) if (why := host.missing(need, root=root))
-    ]:
+@cache
+def _resources(root: Path) -> frozenset[str]:
+    """The repo's declared resource markers, read once per run."""
+    resources = _table(_manifest(root), 'tool', 'lab_commons', 'tests').get('resources', [])
+    listed = cast('list[object]', resources) if isinstance(resources, list) else []
+    return frozenset(str(one) for one in listed)
+
+
+def _marker_need(marker: str, root: Path) -> Need | None:
+    """The probe-able :class:`Need` a bare resource *marker* is, ``None`` when no kind can probe it."""
+    if marker in CHECKS:
+        return Need('tool', marker)
+    if marker in _registered('os', root):
+        return Need('os', marker)
+    for kind in ('extra', 'data'):
+        for name in _registered(kind, root) if marker.startswith(f'{kind}_') else ():
+            if Need(kind, name).marker == marker:
+                return Need(kind, name)
+    return None
+
+
+def declared(item: pytest.Item, *, root: Path) -> tuple[Need, ...]:
+    """Every need of *item*: its :data:`MARK` needs, and each declared resource marker on it a kind can probe.
+
+    A bare resource marker (``pytest.mark.femm``, listed in ``[tool.lab_commons.tests] resources``) IS a need
+    (2026-11-30: a FEMM-marked test measured on a host without FEMM failed as if broken).
+    """
+    listed = _resources(root)
+    found = {need.marker: need for need in of_item(item, root=root)}
+    for mark in item.iter_markers():
+        if mark.name in listed and mark.name not in found and (need := _marker_need(mark.name, root)) is not None:
+            found[mark.name] = need
+    return tuple(found.values())
+
+
+def judge(item: pytest.Item, *, root: Path, host: Host, producing: bool) -> None:
+    """Judge *item*'s needs on *host*: all present, nothing; else name each missing one.
+
+    *producing* (a forge producer's run, which routing put here): FAIL -- the host declared the need, so a probe
+    that disagrees is a host defect, never a silent green. Otherwise (a developer's or agent's measure, which
+    nothing routed): NOT RUNNABLE HERE, a skip naming the need and its door -- never a red of a test that is not
+    broken; verify reads an undeclared skip as INCONCLUSIVE and names it (:mod:`dev_lab.dev.skipallowance`).
+    """
+    lacking = [
+        f'{need.spelled} ({why})' for need in declared(item, root=root) if (why := host.missing(need, root=root))
+    ]
+    if not lacking:
+        return
+    if producing:
         pytest.fail(f'need {", ".join(lacking)} -- missing on this host, which was routed this test', pytrace=False)
+    pytest.skip(
+        f'not runnable here: needs {", ".join(lacking)}; run it on a host that has it '
+        f'(push: the forge routes it to a host declaring it)'
+    )
 
 
 def refuse_unregistered(items: list[pytest.Item], *, root: Path) -> None:
