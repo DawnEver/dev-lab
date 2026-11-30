@@ -91,15 +91,31 @@ def test_only_a_frozen_bootstrap_builds_under_the_invoking_interpreter(tmp_path,
         _dep_project.uv_command(root, missing, (), frozen=False)
 
 
-def test_a_bootstrap_the_caller_cannot_serve_asks_uv_for_the_targets_requires_python(tmp_path, monkeypatch) -> None:
+def test_a_bootstrap_the_caller_cannot_serve_builds_under_the_installed_fitting_interpreter(
+    tmp_path, monkeypatch
+) -> None:
+    """MEASURED 2026-11-30 (v1 #442): a 3.13.15 caller bootstrapped a ``==3.14.*`` target under itself."""
     root = _project(tmp_path / 'config')
     (root / 'pyproject.toml').write_text(
         '[project]\nname="empty"\nversion="0"\nrequires-python = ">=99.0"\n', encoding='utf-8'
     )
     monkeypatch.setattr(_dep_project.shutil, 'which', lambda _name: 'uv')
+    monkeypatch.setattr(_dep_project, 'installed_python', lambda _uv, spec: '/py/99/python' if spec else '')
     missing = str(root / '.venv' / 'Scripts' / 'python.exe')
     command = _dep_project.uv_command(root, missing, (), frozen=True)
-    assert command[command.index('--python') + 1] == '>=99.0'
+    assert command[command.index('--python') + 1] == '/py/99/python'
+
+
+def test_a_bootstrap_with_no_fitting_interpreter_installed_refuses_naming_both_versions(tmp_path, monkeypatch) -> None:
+    root = _project(tmp_path / 'config')
+    (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = "==3.14.*"\n', encoding='utf-8')
+    monkeypatch.setattr(_dep_project, 'installed_python', lambda _uv, _spec: '')
+    with pytest.raises(_dep_project.NoFittingPythonRefused) as refused:
+        _dep_project.bootstrap_python(root, running=(3, 13, 15), uv='uv')
+    said = str(refused.value)
+    assert '3.13.15' in said
+    assert '==3.14.*' in said
+    assert 'python install' in said
 
 
 @pytest.mark.parametrize(
@@ -114,10 +130,14 @@ def test_a_bootstrap_the_caller_cannot_serve_asks_uv_for_the_targets_requires_py
         ((3, 12, 9), '>=3.12; nonsense', False),
     ],
 )
-def test_a_fitting_caller_builds_and_any_other_hands_uv_the_spec(tmp_path, running, spec, *, caller) -> None:
+def test_a_fitting_caller_builds_and_any_other_names_the_installed_fit(
+    tmp_path, monkeypatch, running, spec, *, caller
+) -> None:
     root = _project(tmp_path / 'config')
     (root / 'pyproject.toml').write_text(f'[project]\nname="e"\nrequires-python = "{spec}"\n', encoding='utf-8')
-    assert _dep_project.bootstrap_python(root, running=running) == (sys.executable if caller else spec)
+    monkeypatch.setattr(_dep_project, 'installed_python', lambda _uv, _spec: '/py/fit/python')
+    chosen = _dep_project.bootstrap_python(root, running=running, uv='uv')
+    assert chosen == (sys.executable if caller else '/py/fit/python')
 
 
 def _own_env(root: Path, cfg: str) -> Path:

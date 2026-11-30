@@ -407,6 +407,7 @@ def _run(
         _dep_project.OtherUvRefused,
         _dep_project.ForeignEnvRefused,
         _dep_project.UnfitEnvRefused,
+        _dep_project.NoFittingPythonRefused,
         _dep_local.OverlayRefused,
     ) as exc:
         emit(f'REFUSED: {exc}')

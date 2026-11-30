@@ -330,13 +330,19 @@ def open_walls(root: Path, session: str) -> tuple[str, ...]:
 
 
 def _error_text(payload: dict) -> str:
+    """The text of a tool OUTCOME that can be a refusal: a denial envelope's error, else a response's stderr.
+
+    The outcome is classified before any line is read: a successful tool's text output -- a ``Get-Content`` of a
+    source file whose docstring talks about refusals (v1 #1 comment 60309) -- is what the tool printed, never a
+    refusal, so it yields nothing to inspect.
+    """
     said = payload.get('error')
     if isinstance(said, str):
         return said
     response = payload.get('tool_response')
     if isinstance(response, dict):
         return str(response.get('stderr') or '')
-    return response if isinstance(response, str) else ''
+    return ''
 
 
 def _leads_with_rule(text: str) -> bool:

@@ -115,6 +115,26 @@ def stale() -> str:
     )
 
 
+def foreign_env(python: str) -> str:
+    """Why a hearer running from *python* must stop: it is not the current tool environment's interpreter; ``''``.
+
+    MEASURED 2026-11-30 (v1 #442): a hearer launched by an older dev-lab pinned in a consumer's venv ran from that
+    checkout's retired ``.venvs/<name>`` while status expected dev-lab's current env, so every session was deaf. The
+    hearer asks this on every tick and exits on a cause, naming the door that starts it from the current env.
+    """
+    try:
+        current_python = stable_python()[1]
+    except NoStableInterpreter as missing:
+        return str(missing)
+    with contextlib.suppress(OSError):
+        if Path(python).resolve() == current_python.resolve():
+            return ''
+    return (
+        f'{RULE}: this hearer runs from {python}, not the current tool environment {current_python}; it exits so '
+        f'the current one can hear. door: {current_python} -m dev_lab.dev.forgefeed start'
+    )
+
+
 #: How long :func:`current_hearer` waits for a stale hearer it stopped to be gone.
 _STOP_WAIT_S: Final = 10.0
 

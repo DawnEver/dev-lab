@@ -314,3 +314,31 @@ def test_a_standby_older_than_the_last_commit_is_not_a_resting_state(tmp_path: P
     _committed(tmp_path, '2090-01-01T00:00:00+00:00')
     assert not walls.resting(tmp_path, SESSION)
     assert _stop(tmp_path) is not None
+
+
+#: MEASURED (v1 #1 comment 60309, WS5): a read-only ``Get-Content`` printed a module docstring about refusals.
+_PRINTED_DOCSTRING = '"""The door.\n\nraises: refused -- a doorless refusal is a gap\n"""\nimport os\n'
+
+
+@pytest.mark.parametrize(
+    'response',
+    [
+        _PRINTED_DOCSTRING,  # a shell tool's successful output, handed back as text
+        {'stdout': _PRINTED_DOCSTRING, 'stderr': ''},
+    ],
+)
+def test_source_text_echoed_by_a_successful_tool_is_never_a_wall(tmp_path: Path, response: object) -> None:
+    payload = {
+        'session_id': SESSION,
+        'cwd': str(tmp_path),
+        'hook_event_name': 'PostToolUse',
+        'tool_name': 'PowerShell',
+        'tool_input': {'command': 'Get-Content src/x.py'},
+        'tool_response': response,
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert not walls.ledger(tmp_path).exists()
+    # Planted control: the same door line as a real denial envelope is still a wall.
+    denied = {**payload, 'error': 'raises: refused -- a doorless refusal is a gap'}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(denied))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-RAISES']
