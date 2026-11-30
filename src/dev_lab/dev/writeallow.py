@@ -10,6 +10,8 @@ import re
 from collections.abc import Mapping
 from typing import Final, cast
 
+__all__ = ['ALLOW_TOKENS', 'DOOR', 'allow_defects']
+
 #: The tokens an ``allow`` entry may name instead of a path, each with what it stands for.
 ALLOW_TOKENS: Final[Mapping[str, str]] = {
     '{repos}': "every family checkout the machine file's [repos] maps (its .claude/worktrees inside it)",
