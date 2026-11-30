@@ -237,11 +237,18 @@ def relock(
     try:
         names = (*door(root), *data(root))
         moved = {row[3:] for row in _git(root, 'status', '--porcelain', '--', LOCK, PYPROJECT).stdout.splitlines()}
+        # The door owns ONLY the lock and pyproject: whatever else it wrote (its after-sync automode render, ...) is
+        # a side effect a sync does not own, put back before the render step (2026-11-30: .claude files rode along).
+        _restore(root, frozenset(item for item in _touched(root) - clean if item[1] not in moved))
         if not names or not moved:
             return ()
+        before_render = _touched(root)
         rendered = tuple(render(root))
-        # ONLY what the door and the renderers wrote: they never stage, so a path staged meanwhile is someone else's.
-        wrote = sorted(({path for _, path in _touched(root) - clean} - set(_staged(root))) | moved)
+        # ONLY what the renderers wrote: they never stage, so a path staged meanwhile is someone else's.
+        renders = sorted({path for _, path in _touched(root) - before_render} - set(_staged(root)) - moved)
+        if renders:
+            emit(f'[sync] render step: the relocked pins re-render {", ".join(renders)} (committed with the lock)')
+        wrote = sorted({*renders, *moved})
         body = '\n'.join([f'Relocked: {", ".join(names)}', *([f'Rendered: {", ".join(rendered)}'] if rendered else [])])
         if (done := _git(root, 'add', '--', *wrote)).returncode != 0 or (
             done := _commit(root, wrote, RELOCK_TITLE, body)

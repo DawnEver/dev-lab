@@ -87,6 +87,25 @@ def test_an_absent_cache_or_a_torn_last_line_serves_nothing_extra(tmp_path: Path
     assert [run.result for run in runs(cache)] == ['FAIL'], 'a torn LAST line is a kill mid-append, dropped'
 
 
+def test_planted_a_torn_interior_line_is_quarantined_not_raised(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A cache is regenerable: a split interior line moves the file aside to a named ``.torn`` and warns once."""
+    cache = tmp_path / 'runs.jsonl'
+    record(cache, _run('FAIL'))
+    damaged = cache.read_bytes() + b'{"torn\n' + cache.read_bytes()
+    cache.write_bytes(damaged)
+    assert runs(cache) == ()
+    quarantined = list(tmp_path.glob('runs.jsonl.*.torn'))
+    assert [path.read_bytes() for path in quarantined] == [damaged]
+    assert not cache.exists()
+    warning = capsys.readouterr().err
+    assert str(quarantined[0]) in warning
+    assert warning.count('\n') == 1
+    record(cache, _run('PASS'))
+    assert [run.result for run in runs(cache)] == ['PASS'], 'the next run re-fills a fresh cache'
+
+
 def test_the_cache_lives_in_the_main_checkout_even_from_a_worktree(tmp_path: Path) -> None:
     """ONE file per repository: a lane resolves the main checkout's path, never its own copy."""
     main = tmp_path / 'main'

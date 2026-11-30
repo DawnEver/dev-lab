@@ -90,8 +90,10 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   `forge queue` reads `tick held <age> in <phase>`. From the workstation: `python -m dev_lab.dev.hpcaccount
   tick-status --account <user>` reads every lock's holder; `tick-stop --account <user> [--repo R]` stops a tick
   older than its wall (verified a tick of that repo, this user's) and refuses a younger one by name;
-  `look --account <user> {processes|ticks|log|crontab|stuck <path>|inventory <path>}` is the closed set of
-  read-only looks; `inventory` lists each entry's files, bytes and newest change and judges every git checkout under
+  `look --account <user> {processes|ticks|log|crontab|failed|job <id|name>|stuck <path>|inventory <path>}` is the
+  closed set of read-only looks; `failed` lists the last 24 h of Slurm jobs failed first, and `job` reads one job's
+  `sacct` rows and the log its kind writes (an envprep's `prep.log`, a deploy job's `serve/<name>-<id>.log`, a run's
+  `results.jsonl`); a read that prints nothing says why; `inventory` lists each entry's files, bytes and newest change and judges every git checkout under
   the path pushed or NOT PUSHED (`dev_lab.dev.hpcaccount.inventory`).
   A failed environment prep job is reported every tick, never retried blind; one that failed under an older kit
   commit is resubmitted once by the tick itself, and `prep-retry --account <user> <repo>` resubmits one under the
