@@ -6,6 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+import _ownerdag_v1
 import pytest
 
 from dev_lab.dev import deptable, ownerdag
@@ -397,9 +398,6 @@ def test_a_sibling_neither_a_package_nor_a_crate_declares_is_refused(tmp_path: P
     ]
 
 
-_V1 = Path(__file__).resolve().parent / '_ownerdag_fixtures' / 'v1'
-
-
 def test_the_v1_draft_declaration_is_read_and_judged_before_its_code_exists(tmp_path: Path) -> None:
     """ACCEPTANCE: a consumer's draft dependencies.toml and layout.toml (its v1 skeleton at 73772a1).
 
@@ -412,8 +410,8 @@ def test_the_v1_draft_declaration_is_read_and_judged_before_its_code_exists(tmp_
     """
     files = {
         'pyproject.toml': '[project]\nname = "product"\n',
-        deptable.FILE: (_V1 / 'dependencies.toml').read_text(encoding='utf-8'),
-        'layout.toml': (_V1 / 'layout.toml').read_text(encoding='utf-8'),
+        deptable.FILE: _ownerdag_v1.DEPENDENCIES_TOML,
+        'layout.toml': _ownerdag_v1.LAYOUT_TOML,
     }
     for rel, text in files.items():
         (tmp_path / rel).write_text(text, encoding='utf-8')

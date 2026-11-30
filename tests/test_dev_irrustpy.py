@@ -20,6 +20,7 @@ import sys
 import sysconfig
 from pathlib import Path
 
+import _ir_fixture_repo
 import lab_commons.launch as _door
 import numpy as np
 import pytest
@@ -28,7 +29,6 @@ from _cargo_probe import usable_cargo
 from dev_lab.dev import irpython, irrust, irrustpy
 from dev_lab.dev.ircheck import load
 
-FIXTURE = Path(__file__).parent / 'data' / 'ir_schema' / 'repo'
 _OFFLINE = ('offline', 'no matching package', 'failed to select a version', 'failed to download')
 _MANIFEST = f"""[package]
 name = "ir_ext"
@@ -130,7 +130,7 @@ def test_pyo3_converts_field_by_field_and_reads_arrays_zero_copy(
     cargo, unusable = usable_cargo()
     if cargo is None:
         pytest.xfail(f'no usable cargo on this host ({unusable}): the pyo3 half cannot be built here')
-    repo = Path(shutil.copytree(FIXTURE, tmp_path / 'repo'))
+    repo = _ir_fixture_repo.build(tmp_path / 'repo')
     (repo / 'src' / 'sample_pkg').mkdir(parents=True)
     (repo / 'src' / 'sample_pkg' / '__init__.py').write_text('', encoding='utf-8')
     ir = load(repo)

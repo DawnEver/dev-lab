@@ -10,11 +10,11 @@ import importlib
 import json
 import math
 import os
-import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
 
+import _ir_fixture_repo
 import lab_commons.launch as _door
 import numpy as np
 import pytest
@@ -26,7 +26,6 @@ from dev_lab.dev._irrust_buildrs import build_rs
 from dev_lab.dev.ircheck import load
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 
-FIXTURE = Path(__file__).parent / 'data' / 'ir_schema' / 'repo'
 _OFFLINE_MARKERS = ('offline', 'no matching package', 'failed to select a version', 'failed to download')
 _MANIFEST = """[package]
 name = "ir_equivalence"
@@ -64,7 +63,7 @@ fn main() {
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    root = Path(shutil.copytree(FIXTURE, tmp_path / 'repo'))
+    root = _ir_fixture_repo.build(tmp_path / 'repo')
     (root / 'src' / 'sample_pkg').mkdir(parents=True)
     (root / 'src' / 'sample_pkg' / '__init__.py').write_text('', encoding='utf-8')
     return root

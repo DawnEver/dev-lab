@@ -8,7 +8,6 @@ import hashlib
 import importlib
 import json
 import math
-import shutil
 import sys
 import tomllib
 from collections.abc import Iterator
@@ -17,6 +16,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 from typing import Protocol
 
+import _ir_fixture_repo
 import numpy as np
 import pytest
 
@@ -24,8 +24,6 @@ from dev_lab.dev import irpython
 from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev.ircheck import load
 from dev_lab.dev.irmodel import IR
-
-FIXTURE = Path(__file__).parent / 'data' / 'ir_schema' / 'repo'
 
 
 def _purge() -> None:
@@ -35,7 +33,7 @@ def _purge() -> None:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    root = Path(shutil.copytree(FIXTURE, tmp_path / 'repo'))
+    root = _ir_fixture_repo.build(tmp_path / 'repo')
     (root / 'src' / 'sample_pkg').mkdir(parents=True)
     (root / 'src' / 'sample_pkg' / '__init__.py').write_text('', encoding='utf-8')
     return root

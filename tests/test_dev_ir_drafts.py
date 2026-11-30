@@ -12,11 +12,11 @@ from __future__ import annotations
 import importlib
 import json
 import os
-import shutil
 import sys
 from pathlib import Path
 from types import ModuleType
 
+import _ir_fixture_repo
 import lab_commons.launch as _door
 import pytest
 from _cargo_probe import usable_cargo
@@ -27,13 +27,12 @@ from dev_lab.dev._ir_metadata import DefaultFrom
 from dev_lab.dev.ircheck import bounds, default_si, load
 from dev_lab.dev.irmodel import IR
 
-DATA = Path(__file__).parent / 'data' / 'ir_schema'
 D = 'ir/drafts.toml'
 
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    root = Path(shutil.copytree(DATA / 'repo', tmp_path / 'repo'))
+    root = _ir_fixture_repo.build(tmp_path / 'repo')
     _edit(root, 'pyproject.toml', 'samples = "ir/samples.toml"', f'samples = "ir/samples.toml"\ndrafts = "{D}"')
     (root / 'src' / 'sample_pkg').mkdir(parents=True)
     (root / 'src' / 'sample_pkg' / '__init__.py').write_text('', encoding='utf-8')

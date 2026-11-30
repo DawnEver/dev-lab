@@ -6,24 +6,23 @@ Each carries its planted control.
 from __future__ import annotations
 
 import importlib
-import shutil
 import sys
 from collections.abc import Iterator
 from pathlib import Path
 
+import _ir_fixture_repo
 import pytest
 
 from dev_lab.dev import irpython, irrust
 from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev.ircheck import load
 
-FIXTURE = Path(__file__).parent / 'data' / 'ir_schema' / 'repo'
 W = 'ir/widgets.toml'
 
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    root = Path(shutil.copytree(FIXTURE, tmp_path / 'repo'))
+    root = _ir_fixture_repo.build(tmp_path / 'repo')
     (root / 'src' / 'sample_pkg').mkdir(parents=True, exist_ok=True)
     (root / 'src' / 'sample_pkg' / '__init__.py').write_text('', encoding='utf-8')
     return root
