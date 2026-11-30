@@ -44,10 +44,9 @@ LIVE_RUN: dict[str, object] = {
     'when': 'live-run',
     'hazard': 'a run in progress executes this checkout and its .venv; changing either mid-run makes its '
     'result describe a tree that never existed.',
-    'remedy': 'If the thing in use is the .venv (a lost package), rebuild it beside the live one, which the guard '
-    f'admits: {PYTHON_SLOT} -m dev_lab.dev.dep --bootstrap <root> (or under uv run --no-project --with dev-lab). '
-    'Otherwise work in another worktree (git worktree add --detach .claude/worktrees/<name> <sha>), wait for '
-    f'the run, or stop it yourself: {PYTHON_SLOT} -m dev_lab.dev.stoprun --pid <pid>.',
+    'remedy': 'A broken .venv is rebuilt beside the live one, which the guard admits: '
+    f'{PYTHON_SLOT} -m dev_lab.dev.dep --bootstrap <root>. Else work in another worktree (git worktree add --detach '
+    f'.claude/worktrees/<name> <sha>), wait, or stop your own run: {PYTHON_SLOT} -m dev_lab.dev.stoprun --pid <pid>.',
     'needs': None,
     'refuses': (
         'git merge origin/integrate/main',
@@ -90,9 +89,5 @@ LIVE_RUN: dict[str, object] = {
         'python -m dev_lab.dev.netverb --cwd ../x -- git fetch origin',
         # The recovery door for a live tree's broken venv (2026-11-29).
         f'{_POSIX} -m dev_lab.dev.dep --bootstrap .claude/worktrees/x',
-        (
-            'uv run --no-project --with "dev-lab @ git+https://example.invalid/dev-lab@integrate/main" python -m '
-            'dev_lab.dev.dep --bootstrap .claude/worktrees/x'
-        ),
     ),
 }
