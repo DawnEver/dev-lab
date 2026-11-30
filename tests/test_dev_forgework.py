@@ -887,3 +887,50 @@ def test_an_absolute_path_keeps_its_query_string(server) -> None:
         == []
     )
     assert _Recorder.received[-1]['path'] == '/api/v1/repos/o/r/pulls?state=open&limit=5'
+
+
+_HEAD_INVALID = {'message': 'Validation Failed', 'errors': [{'field': 'head', 'code': 'invalid'}]}
+
+
+@pytest.mark.parametrize('answer', [(422, _HEAD_INVALID), (201, '')], ids=['head-invalid', 'empty-answer'])
+def test_a_pr_create_that_opened_nothing_names_its_cause_and_door(
+    server, tmp_path: Path, capsys, monkeypatch, answer: tuple[int, object]
+) -> None:
+    """EVERY-WALL-TEACHES (v1 #1): a create that opened nothing says REFUSED, its cause and door, and exits 1."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    monkeypatch.setattr(pradmit, 'create_advice', lambda *_a, **_k: ())
+    _answer('POST', '/api/v1/repos/o/r/pulls', answer)
+    argv = ['pr', 'create', '--title', 't', '--body', 'b', '--head', 'pr/unpushed', '--base', 'integrate/main']
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    err = capsys.readouterr().err
+    assert 'pr create REFUSED -- no PR was opened from pr/unpushed into integrate/main' in err
+    assert 'git push origin pr/unpushed' in err
+
+
+_WORDS = '[WS5 · codex · main] \u540c\u610f\u4e22\u5f03\u8fd917\u4e2a\u5206\u652f'  # CJK, escaped
+
+
+def test_a_comment_from_a_utf8_body_file_arrives_byte_exact(server, tmp_path: Path) -> None:
+    """v1 #1 57502: comment headers arrived with ' · ' as U+FFFD; the file door carries every character."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git', branch='lane')
+    words = tmp_path / 'body.md'
+    words.write_bytes(_WORDS.encode('utf-8'))
+    _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 1, 'body': 'b', 'html_url': 'u'}))
+    argv = ['issue', 'comment', '7', '--body-file', str(words)]
+    env = credential_env(tmp_path) | {'HARNESS_MACHINE': 'g', 'HARNESS_AGENT': 'claude'}
+    assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0
+    assert _Recorder.received[-1]['body'] == {'body': f'[g · claude · lane]\n\n{_WORDS}'}
+
+
+@pytest.mark.parametrize('damaged', ['[WS5 \ufffd codex \ufffd main] hi', 'lone \udcb7 byte'])
+def test_a_body_a_console_damaged_is_refused_naming_the_file_door_and_never_sent(
+    server, tmp_path: Path, capsys, damaged: str
+) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    sent = len(_Recorder.received)
+    argv = ['issue', 'comment', '7', '--body', damaged]
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    err = capsys.readouterr().err
+    assert 'damaged in transit' in err
+    assert '--body-file' in err
+    assert not [r for r in _Recorder.received[sent:] if r.get('body')], 'nothing was posted'

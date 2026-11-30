@@ -160,3 +160,31 @@ def test_a_refused_shared_root_delete_gates_discard_on_the_user(tmp_path: Path) 
         assert 'on their words' in told
         assert 'a root of its own' not in told
         assert '--approved' in told
+
+
+_CJK = '\u540c\u610f\u4e22\u5f03\u8fd917\u4e2a\u5206\u652f · ok'  # the user's Chinese approval, escaped
+
+
+def test_the_users_words_round_trip_exactly_from_a_utf8_file(tmp_path: Path, monkeypatch) -> None:
+    """v1 #1 52053: CJK approval words on Git Bash argv arrived as ``?????17???``; a UTF-8 file carries them whole."""
+    words = tmp_path / 'approval.txt'
+    words.write_bytes(_CJK.encode('utf-8'))
+    got: list[str] = []
+    monkeypatch.setattr('dev_lab.dev.branchprune.discard', lambda *_a, approved, **_k: got.append(approved) or 0)
+    monkeypatch.setattr('dev_lab.dev.branchprune.client_for', lambda _root: StateForge())
+    assert main(['discard', 'pr/x', '--approved-file', str(words)], cwd=tmp_path) == 0
+    assert got == [_CJK]
+
+
+def test_words_a_console_already_replaced_are_refused_naming_the_file_door(tmp_path: Path, monkeypatch, capsys) -> None:
+    """PLANTED CONTROL: the measured mojibake and a U+FFFD are refused by name; a lone ``?`` is a user's word."""
+    got: list[str] = []
+    monkeypatch.setattr('dev_lab.dev.branchprune.discard', lambda *_a, approved, **_k: got.append(approved) or 0)
+    monkeypatch.setattr('dev_lab.dev.branchprune.client_for', lambda _root: StateForge())
+    for lossy in ('?????17???', 'agree \ufffd drop'):
+        assert main(['discard', 'pr/x', '--approved', lossy], cwd=tmp_path) == 2
+        err = capsys.readouterr().err
+        assert 'lost in transit' in err
+        assert '--approved-file' in err
+    assert main(['discard', 'pr/x', '--approved', 'drop it? yes'], cwd=tmp_path) == 0
+    assert got == ['drop it? yes']
