@@ -88,7 +88,23 @@ def test_an_unverified_or_off_branch_close_is_refused_naming_line_and_door(
     with pytest.raises(TrackedRefused, match=said) as refused:
         close(client, root, 7, verified, _INTEGRATION)
     assert 'Verified: <sha> on origin/<integration>; acceptance:' in str(refused.value)
-    assert 'forge issue close N --verified' in str(refused.value)
+    assert 'forge task verify 7 --close' in str(refused.value)
+    assert client.acts == []
+
+
+def test_the_forge_issue_close_door_refuses_a_tracked_issue_naming_task_verify(
+    clone: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`forge issue close` takes no typed claim: a tracked issue is refused there, its door the derived close."""
+    from dev_lab.dev import forgecli  # noqa: PLC0415
+
+    root, _, _ = clone
+    declared = f'[tool.dev_lab.integrator]\nintegration = "{_INTEGRATION}"\n'
+    (root / 'pyproject.toml').write_text(declared, encoding='utf-8')
+    client = _Client((TRACKED,))
+    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: client)
+    assert forgecli.issue_and_pr(['issue', 'close', '7'], cwd=root) != 0
+    assert 'forge task verify 7 --close' in capsys.readouterr().err
     assert client.acts == []
 
 

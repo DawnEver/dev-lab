@@ -8,12 +8,14 @@ THE PLAN (INTEGRATOR-PLANS-AND-DECIDES, PRIOR-DECISIONS-FIRST, ONE-TASK-ONE-OWNE
 a non-empty line for each of :data:`PLAN_FIELDS` and exactly ONE ``Owner:`` naming one owner. Whether the cited
 rulings are the latest, and whether the cut is right, is judgment no door reads.
 
-THE CLOSE (CLOSE-ON-VERIFIED-ORIGIN). ``forge issue close N`` on such an issue is refused unless ``--verified``
-carries one line,
+THE CLOSE (CLOSE-ON-VERIFIED-ORIGIN). :func:`close` is the one close function. It closes such an issue only on one
+line,
 
     Verified: <sha> on origin/<integration>; acceptance: <the acceptance test and its result>
 
-whose sha ``git merge-base --is-ancestor <sha> origin/<integration>`` finds on the declared integration branch
+which ``forge task verify N --close`` (:func:`dev_lab.dev.forgeissue.verify`) DERIVES from origin: nobody types the
+claim, so ``forge issue close N`` passes none and a tracked issue is refused there, naming that door. The line's
+sha must be one ``git merge-base --is-ancestor <sha> origin/<integration>`` finds on the declared integration branch
 (``[tool.dev_lab.lanes] integration``). The line is posted as a comment, then the issue is closed: a relay or a
 forum post never closes it. Fetch-free: the remote-tracking ref is read as it stands; the caller fetches first.
 """
@@ -53,7 +55,7 @@ PLAN_FIELDS: Final = ('Goal', 'Rulings', 'Decisions', 'Acceptance', 'Owner')
 _ONE_OWNER: Final = re.compile(r'^[^\s,;&/]+$')
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 30
-_DOOR: Final = 'python -m dev_lab.dev.forge issue close N --verified "<line>"'
+_DOOR: Final = 'python -m dev_lab.dev.forge task verify {number} --close'
 
 
 class IssueDoor(Protocol):
@@ -99,7 +101,8 @@ def refusal(issue: Issue, verified: str | None, root: Path, integration: str) ->
     if TRACKED not in issue.labels:
         return None
     head = f'CLOSE-ON-VERIFIED-ORIGIN: #{issue.number} is {TRACKED}'
-    remedy = f'close it with `{_DOOR}`, the line being `{LINE_FORMAT}` (origin/{integration}; fetch first)'
+    door = _DOOR.format(number=issue.number)
+    remedy = f'close it with `{door}`, which derives `{LINE_FORMAT}` from origin/{integration} (fetch first)'
     matched = _LINE.match((verified or '').strip())
     if matched is None:
         return f'{head} and carries no verification line; {remedy}'

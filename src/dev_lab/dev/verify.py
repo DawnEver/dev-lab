@@ -49,9 +49,10 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, ownerdag, passthrough, verifiedby
-from dev_lab.dev._hook_shim import INSTALL_COMMAND
+from dev_lab.dev import cargostep, depneeds, evidencestatus, ownerdag, passthrough, verifiedby
 from dev_lab.dev._verify_address import tree_address
+from dev_lab.dev._verify_args import verify_parser
+from dev_lab.dev._verify_failures import failure_lines
 from dev_lab.dev.changeselect import changed_paths, select
 from dev_lab.dev.footprint import Footprints
 from dev_lab.dev.forgeclaim import this_machine
@@ -59,13 +60,11 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgerequest import offer_line
 from dev_lab.dev.forgestatus import head_sha, verdict_commit
 from dev_lab.dev.forgework import Client
-from dev_lab.dev.hook_install import HOOKS_STEP
 from dev_lab.dev.inflight import RunKey, box_directory, run_once
 from dev_lab.dev.irschema import changed_reach, stale_refusal
 from dev_lab.dev.layout import scan_refusal
 from dev_lab.dev.localpart import part_selection, post_cited, post_part
 from dev_lab.dev.lockpins import lock_freshness
-from dev_lab.dev.lockwait import lock_wait_arg
 from dev_lab.dev.logref import UnverifiableLog
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
@@ -73,6 +72,7 @@ from dev_lab.dev.runcache import cache_path, cached, remember
 from dev_lab.dev.selection import is_targeted, missing_paths
 from dev_lab.dev.skipallowance import MalformedAllowance
 from dev_lab.dev.treedirt import status_paths
+from dev_lab.dev.verdict import Verdict
 from dev_lab.dev.verdictenv import verdict_env
 from dev_lab.dev.verdictstore import ContentKey, Found
 from dev_lab.dev.verifybox import (
@@ -94,6 +94,10 @@ __all__ = [
 #: The process exit code each outcome maps to. FAIL and INCONCLUSIVE are distinct because their
 #: remedies are distinct: one is "fix the code", the other is "nobody knows yet".
 EXIT_CODES: Final[dict[Conclusion, int]] = {outcome: ProducerExit[outcome.name] for outcome in Conclusion}
+
+
+#: The ``verify --post`` poster: the verdict and the commit it is about (``None``: none) -> the line to print.
+type Evidence = Callable[[Verdict, str | None], str]
 
 
 def project_root(start: Path | None = None) -> Path:
@@ -151,7 +155,9 @@ def main(argv: list[str] | None = None) -> int:
 
     ONLY THE PRODUCER POSTS (VERDICTS-FROM-THE-FORGE): a run inside the process ``forge serve`` spawned for
     this part (:func:`~dev_lab.dev.producer.full_suite_refusal` answers ``None``) posts its settled run;
-    any other run -- a developer's or an agent's targeted measure -- is never a verdict and posts NOTHING.
+    any other run -- a developer's or an agent's targeted measure -- is never a verdict and posts no part. ``--post``
+    is the AUTHOR's evidence, not a verdict (EVIDENCE-AT-HEAD, D320): it runs afresh (the cache is not cited) and
+    posts ``evidence/verify`` on the commit a clean run is about (:mod:`dev_lab.dev.evidencestatus`).
     Measured 2026-10-17/18: local measures posted ``tests/base`` on integrate/main shas 911a9f8, 1299048
     and 6b34c738b156, a partial selection claiming a whole part.
 
@@ -165,40 +171,7 @@ def main(argv: list[str] | None = None) -> int:
     A refused or failed post is one line; it changes neither the verdict nor
     the exit code.
     """
-    parser = argparse.ArgumentParser(
-        prog='python -m dev_lab.dev.verify',
-        description='Run ruff check, ruff format --check, typos and pytest, and print a citable verdict.',
-        epilog='Exit codes: 0 pass, 1 fail (failures named), 2 refused argv, 3 inconclusive (the run cannot say).',
-    )
-    parser.add_argument(
-        '--lock-wait',
-        type=lock_wait_arg,
-        default=None,
-        metavar='DURATION',
-        help=(
-            f'ceiling on the wait for this box, a duration such as "30 s" (default {MEASURE_WAIT_S:.0f} s for a '
-            f'selection, {WAIT_S:.0f} s for the producer); "0 s" checks once and refuses'
-        ),
-    )
-    parser.add_argument('--part', default='', help='produce this part (tests/<part>): exactly its need-set')
-    parser.add_argument(
-        '--changed',
-        nargs='?',
-        const='',
-        default=None,
-        metavar='RANGE',
-        help='select only the tests a change reaches (dev_lab.dev.changeselect): the working tree, or a git RANGE',
-    )
-    parser.add_argument(
-        '--serial', action='store_true', help='run with no workers (-n 0): a lost worker cannot hide which test hung'
-    )
-    parser.add_argument(
-        '--price',
-        action='store_true',
-        help='price every test: serial, no per-test timeout (--timeout=0) and every duration (--durations=0)',
-    )
-    parser.add_argument('--rerun', action='store_true', help='run even when the run cache already judged this key')
-    parser.add_argument('pytest_args', nargs='*', help='extra arguments forwarded to pytest, after a bare --')
+    parser = verify_parser()
     if retired := _retired(sys.argv[1:] if argv is None else argv):
         emit(retired, err=True)
         return ProducerExit.USAGE
@@ -237,7 +210,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_CODES[Conclusion.INCONCLUSIVE]
     key = run_key(root, arguments)
     cache = cache_path(root)
-    cited = None if parsed.rerun else cached(cache, tree=key.tree, env=key.env, selector=key.selector)
+    cited = None if parsed.rerun or parsed.post else cached(cache, tree=key.tree, env=key.env, selector=key.selector)
     if cited is not None:
         emit(
             f'verify: CITED {cited.result} -- the run cache ({cache}) already judged this tree, env and selection; '
@@ -252,25 +225,34 @@ def main(argv: list[str] | None = None) -> int:
     stored, check = _stored(root, parsed.part, key, producer=post is not None and not posted and not parsed.rerun)
     if stored is not None and check is None:
         return EXIT_CODES[stored.result]
-    code = _lead(root, arguments, key, cache, wait_s=wait_s, post=post)
+    evidence = functools.partial(evidencestatus.post_verify, root) if parsed.post else None
+    code = _lead(root, arguments, key, cache, wait_s=wait_s, post=post, evidence=evidence)
     if stored is not None and check is not None:
         emit(after_run(check, stored, _CONCLUSION_OF.get(code, Conclusion.INCONCLUSIVE)))
     return code
 
 
 def _lead(
-    root: Path, arguments: tuple[str, ...], key: RunKey, cache: Path, *, wait_s: float, post: Callable[..., str] | None
+    root: Path,
+    arguments: tuple[str, ...],
+    key: RunKey,
+    cache: Path,
+    *,
+    wait_s: float,
+    post: Callable[..., str] | None,
+    evidence: Evidence | None = None,
 ) -> int:
     """Run *key* once across the box -- leading it, or attaching to the run in flight; the exit code."""
 
     def lead() -> str:
-        code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post)
+        code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post, evidence=evidence)
         return json.dumps({'code': code, 'lines': lines})
 
     answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
     shared = json.loads(answer)
     if attached:
         emit('verify: ATTACHED to the run already in flight for this tree, env and selection; its answer:')
+        emit('verify --post: nothing posted by an attached run -- re-run with --post once it ends' * bool(evidence))
         for line in shared['lines']:
             emit(line)
     return int(shared['code'])
@@ -401,30 +383,20 @@ def _inconclusive(line: str) -> tuple[int, list[str]]:
     return EXIT_CODES[Conclusion.INCONCLUSIVE], [line]
 
 
-#: The door out of each failed STEP (a test node's own output is in the log). 2026-11-13: ``failed: hooks-installed``
-#: said nothing of why or what to do.
-STEP_REMEDIES: Final = {
-    HOOKS_STEP: f'no live hook shim in this checkout -- run: {INSTALL_COMMAND}',
-    'ruff check .': 'lint findings -- run: ruff check --fix . (then fix what it cannot)',
-    'ruff format --check .': 'unformatted files -- run: ruff format .',
-    'typos': 'non-US or misspelled words -- run: python -m dev_lab.dev.spelling --write (then fix what it cannot)',
-}
-
-
-def failure_lines(failures: tuple[str, ...], log: Path) -> list[str]:
-    """One summary line per failure: a step's remedy, else where its output is (the run's log)."""
-    return [
-        f'  failed: {failure} -- {STEP_REMEDIES.get(failure) or f"its output: {Path(log).as_posix()}"}'
-        for failure in failures
-    ]
-
-
 def _judge(
-    root: Path, arguments: tuple[str, ...], key: RunKey, cache: Path, *, wait_s: float, post: Callable[..., str] | None
+    root: Path,
+    arguments: tuple[str, ...],
+    key: RunKey,
+    cache: Path,
+    *,
+    wait_s: float,
+    post: Callable[..., str] | None,
+    evidence: Evidence | None = None,
 ) -> tuple[int, list[str]]:
     """The leader's run: judge, stamp, cache, post the parts, and return the exit code with the lines it printed.
 
-    *arguments* is what pytest ran; *post* posts the parts (``None``: not the producer).
+    *arguments* is what pytest ran; *post* posts the parts (``None``: not the producer); *evidence* posts the
+    author's ``evidence/verify`` on the commit the run is about (``verify --post``, :mod:`evidencestatus`).
     """
     head, start = head_sha(root), status_paths(root)
     try:
@@ -454,6 +426,8 @@ def _judge(
         remember(cache, verdict, tree=key.tree, env=key.env, selector=key.selector, commit=commit or '')
     if post is not None:
         emit(post(verdict.log.path, commit, settled=verdict.result.outcome.settled))
+    if evidence is not None:
+        emit(evidence(verdict, commit))
     return EXIT_CODES[verdict.result.outcome], lines
 
 

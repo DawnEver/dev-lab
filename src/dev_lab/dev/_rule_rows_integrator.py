@@ -42,9 +42,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'CLOSE-ON-VERIFIED-ORIGIN',
         (
             'A tracked issue closes only on the integrator`s verification: the head on origin and the acceptance '
-            'result. A relay or forum post never closes it. `forge issue close N` on an `integrator-tracked` issue '
-            'needs `--verified "Verified: <sha> on origin/<integration>; acceptance: <result>"` whose sha '
-            '`merge-base --is-ancestor` finds there; the line is posted, then the issue closes (`issuetracked`).'
+            'result. A relay or forum post never closes it, nor a typed claim: `forge issue close N` on an '
+            '`integrator-tracked` issue is refused, naming `forge task verify N --close`, which derives '
+            '"Verified: <sha> on origin/<integration>; acceptance: <result>" from origin; the line is posted, then '
+            'the issue closes through the one close function (`issuetracked.close`).'
         ),
         ('tests/test_dev_issuetracked.py',),
     ),

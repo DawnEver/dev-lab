@@ -13,7 +13,7 @@ from pathlib import Path
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
+from dev_lab.dev import forgedraft, forgepr, privatemarkers
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.issuekind import KINDS
 
@@ -32,14 +32,9 @@ def _verb(group: argparse._SubParsersAction, name: str) -> argparse.ArgumentPars
     return sub
 
 
-def _issue_number(sub: argparse.ArgumentParser, verb: str) -> None:
-    """``issue view|close N``; a close also takes the verification line CLOSE-ON-VERIFIED-ORIGIN reads."""
+def _issue_number(sub: argparse.ArgumentParser) -> None:
+    """``issue view|close N``; a tracked issue's close is ``forge task verify N --close`` (CLOSE-ON-VERIFIED-ORIGIN)."""
     sub.add_argument('number', type=int)
-    if verb == 'close':
-        sub.add_argument(
-            '--verified', default=None,
-            help=f'a {issuetracked.TRACKED} issue closes only with `{issuetracked.LINE_FORMAT}`',
-        )  # fmt: skip
 
 
 def parser(pr_doors: Iterable[str] = ()) -> argparse.ArgumentParser:
@@ -61,7 +56,7 @@ def parser(pr_doors: Iterable[str] = ()) -> argparse.ArgumentParser:
     listing.add_argument('--limit', type=int, default=30)
     listing.add_argument('--label', action='append', default=[], help='only issues carrying it (repeatable)')
     for name in ('view', 'close'):
-        _issue_number(_verb(issue, name), name)
+        _issue_number(_verb(issue, name))
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
     create.add_argument('--body', default='')

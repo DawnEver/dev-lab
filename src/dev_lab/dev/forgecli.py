@@ -1,6 +1,7 @@
 """``python -m dev_lab.dev.forge <noun> <verb>`` -- the one noun dispatch over the ``forge*`` doors.
 
-``status`` for commit statuses, ``issue claim|status|comments|comments-since|comment-view|view --comments``
+``status`` for commit statuses, ``evidence cargo`` for the author's cargo evidence,
+``issue claim|status|comments|comments-since|comment-view|view --comments``
 for derived issue state and comment reads, ``auth`` for the token, ``protect plan|check|apply`` for the declared
 branch protection,
 ``publish`` for the status outbox, ``records`` for
@@ -38,6 +39,7 @@ from lab_commons.log import emit
 from dev_lab.dev import (
     _forgecli_args,
     branchnotices,
+    evidencestatus,
     forgeauth,
     forgebreakglass,
     forgeci,
@@ -105,6 +107,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'auth': forgeauth.main,
     'breakglass': forgebreakglass.wave_main,
     'ci': forgeci.main,
+    'evidence': evidencestatus.main,
     'status': forgestatus.main,
     'protect': forgeprotect.main,
     'publish': forgeoutbox.main,
@@ -191,9 +194,7 @@ def _dispatch(
         ('issue', 'view'): lambda: client.issue_view(args.number),
         ('issue', 'create'): lambda: _created(client, args),
         ('issue', 'comment'): lambda: client.issue_comment(args.number, args.body),
-        ('issue', 'close'): lambda: issuetracked.close(
-            client, root, args.number, args.verified, load_policy(root).integration
-        ),
+        ('issue', 'close'): lambda: issuetracked.close(client, root, args.number, None, load_policy(root).integration),
         ('issue', 'label'): lambda: _relabeled(client, args),
         ('pr', 'create'): lambda: client.pr_create(
             args.title, _declared_body(args), head=args.head, base=args.base, draft=not args.ready

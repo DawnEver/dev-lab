@@ -54,6 +54,7 @@ __all__ = [
     'ITEM_ENTRY',
     'PART',
     'argv',
+    'boxed_run',
     'crate_paths',
     'crate_step',
     'handed',
@@ -61,6 +62,7 @@ __all__ = [
     'node',
     'produce',
     'run_item',
+    'spawn_in',
     'step',
     'tracked_workspaces',
     'workspaces',
@@ -238,6 +240,25 @@ def step(
     return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
 
 
+def spawn_in(root: Path) -> Callable[[list[str]], int]:
+    """A launcher running an argv in *root*, answering its exit code."""
+    return lambda command: _door.run(command, cwd=root, check=False).returncode
+
+
+def boxed_run(root: Path, cargo: str, manifest: str, command: str, launch: Callable[[list[str]], int]) -> int:
+    """Run one :data:`COMMANDS` entry on *manifest* through the heavy box; its exit, a refused box non-zero."""
+    with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
+        spelled, record = heavybox.boxed(
+            argv(cargo, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
+            outcome=Path(scratch) / 'outcome.json',
+        )  # fmt: skip
+        code = launch(spelled)
+        if cut := heavybox.refused(record):
+            emit(f'cargo: {node(manifest, command)}: {"; ".join(cut)}', err=True)
+            return code or 1
+        return code
+
+
 def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | None = None) -> int:
     """``verify --part cargo``: run every workspace and post ``tests/cargo`` at HEAD; the producer contract's exit.
 
@@ -259,24 +280,8 @@ def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | N
     if cargo is None:
         return unreachable('no cargo on this host -- install the toolchain rust-toolchain.toml pins', Owner.ENVIRONMENT)
 
-    def spawn(command: list[str]) -> int:
-        return _door.run(command, cwd=root, check=False).returncode
-
-    launch, toolchain = run or spawn, cargo
-
-    def boxed(manifest: str, command: str) -> int:
-        with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
-            spelled, record = heavybox.boxed(
-                argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
-                outcome=Path(scratch) / 'outcome.json',
-            )  # fmt: skip
-            code = launch(spelled)
-            if cut := heavybox.refused(record):
-                emit(f'verify: {node(manifest, command)}: {"; ".join(cut)}', err=True)
-                return code or 1
-            return code
-
-    codes = {node(one, command): boxed(one, command) for one in found for command in COMMANDS}
+    launch = run or spawn_in(root)
+    codes = {node(one, command): boxed_run(root, cargo, one, command, launch) for one in found for command in COMMANDS}
     sha = _door.run(
         [git, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, encoding='utf-8', check=True
     )

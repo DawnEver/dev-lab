@@ -62,9 +62,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             # Why: v1 ruling D320 (#442): the author's own run is the merge evidence, bound to the sha it ran on.
             'A PR is marked ready only with its evidence at its head: on a repo declaring `[tool.dev_lab.ready] '
             'evidence_at_head = true`, `forge pr ready <N>` is refused unless the head sha carries a `success` '
-            'commit status under `evidence/` (`forgegates`).'
+            'commit status under `evidence/` (`forgegates`). Its producers: `verify --post` posts `evidence/verify` '
+            'and `forge evidence cargo` posts `evidence/cargo` on the commit a clean run measured (`evidencestatus`).'
         ),
-        ('tests/test_dev_forgegates.py',),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_evidencestatus.py'),
     ),
     (
         'D323-REVIEWER',
