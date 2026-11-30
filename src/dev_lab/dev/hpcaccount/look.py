@@ -238,6 +238,9 @@ def command_of(what: str, repo: str, root: str) -> str:
 def job_command(job: str, root: str) -> str:
     """The read of one job (*job*: its id or name): its ``sacct`` rows, then the tail of the log its kind writes.
 
+    A run's prep job is known by the ``prep.sbatch`` in its ``sacct`` WorkDir: its ``prep.log`` and every step's
+    ``<step>.txt`` there are shown, so a prep that failed in seconds names why (v1 #442).
+
     Raises:
         ValueError: a job that is not an id or a name -- named, nothing run.
 
@@ -253,14 +256,19 @@ def job_command(job: str, root: str) -> str:
         '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,NodeList,WorkDir 2>&1 | tail -n 20; '
         f'id=$(sacct -X -n -P {select} -o JobID 2>/dev/null | tail -n 1); '
         f'name=$(sacct -X -n -P {select} -o JobName%80 2>/dev/null | tail -n 1); '
+        f'w=$(sacct -X -n -P {select} -o WorkDir%400 2>/dev/null | tail -n 1); '
         f'[ -n "$name" ] || name={q(job)}; show() {{ {show}; }}; '
+        # a run's prep job (lab_commons.hpc.prep) keeps prep.log and one <step>.txt per step where it was submitted
+        'if [ -n "$w" ] && [ -f "$w/prep.sbatch" ]; then show "$w"/prep.log; '
+        'for s in "$w"/*.txt; do [ -f "$s" ] && show "$s"; done; else '
         'case "$name" in '
         f'envprep-*) show {q(root)}/jobs/envprep/"${{name#envprep-}}"/prep.log ;; '
         f'lab-*) show {q(root)}/serve/"${{name#lab-}}-$id".log ;; '
         f'*) d=$(ls -1td {q(root)}/jobs/*/"$name"-* 2>/dev/null | head -n 1); '
         'if [ -n "$d" ]; then show "$d"/results.jsonl; '
-        'else echo "== no run directory $name-* under the jobs tree: a run job writes --output=/dev/null"; fi ;; '
-        'esac'
+        'else echo "== no run directory $name-* under the jobs tree and no prep.sbatch at its WorkDir ${w:-(none)}: '
+        'an array task keeps only the tail its worker --close writes into results.jsonl"; fi ;; '
+        'esac; fi'
     )
 
 

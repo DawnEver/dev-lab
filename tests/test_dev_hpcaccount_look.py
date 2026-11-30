@@ -6,7 +6,10 @@ Measured 2026-11-23: a hung tick on a key-only account could not be seen at all.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TypedDict
 
@@ -154,6 +157,30 @@ def test_job_reads_its_sacct_row_and_the_log_its_kind_writes(job: str) -> None:
     for read in ('sacct', 'State', 'ExitCode', f'{ROOT}/jobs/envprep/', 'prep.log', f'{ROOT}/serve/', 'results.jsonl'):
         assert read in line
     assert not _WRITES.search(line)
+
+
+@pytest.mark.skipif(shutil.which('bash') is None, reason='the read is a POSIX shell line')
+def test_a_prep_job_shows_its_log_and_every_step_output_from_its_workdir(tmp_path: Path) -> None:
+    """A prep job's read shows its log and every step's output, never "--output=/dev/null".
+
+    v1 #442: half the forge prep jobs exited 1 in seconds and ``look job`` said only that. A prep job
+    (``lab_commons.hpc.prep``) keeps ``prep.log`` and one ``<step>.txt`` per step in its submit
+    directory, which ``sacct`` names as its WorkDir: the read shows them.
+    """
+    prep = tmp_path / 'runs' / 'abc' / 'base' / 'prep'
+    prep.mkdir(parents=True)
+    (prep / 'prep.sbatch').write_text('#!/bin/bash\n', encoding='utf-8')
+    (prep / 'prep.log').write_text('slurm said\n', encoding='utf-8')
+    (prep / 'fetch.txt').write_text("error: cannot lock ref 'refs/remotes/origin/main'\nmissing\n", encoding='utf-8')
+    # sacct stands in as a shell function: it names the job and the WorkDir the prep was submitted from
+    sacct = 'sacct() { case "$*" in *WorkDir*) echo "' + prep.as_posix() + '";; *JobName*) echo run-abc-base;; '
+    sacct += '*) echo 7;; esac; }; '
+    line = look.command_of('job', '7', tmp_path.as_posix())
+    bash = shutil.which('bash') or 'bash'
+    done = subprocess.run([bash, '-c', sacct + line], capture_output=True, text=True, check=False)
+    assert 'slurm said' in done.stdout, done.stdout
+    assert "cannot lock ref 'refs/remotes/origin/main'" in done.stdout, done.stdout
+    assert '/dev/null' not in done.stdout, 'a prep job keeps its output; the read never says it was discarded'
 
 
 def test_failed_lists_the_last_day_of_jobs_failed_first() -> None:
