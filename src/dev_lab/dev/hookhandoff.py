@@ -177,7 +177,15 @@ def _orphans(queue: Path) -> bool:
     """Adopt every record whose writer died (a torn one is dropped); whether a live writer's record remains."""
     live = False
     for record in sorted(queue.glob(f'*{PENDING}')):
-        body = _read_json(record)
+        try:
+            text = record.read_text(encoding='utf-8')
+        except OSError:  # gone, or (Windows) delete-pending as its writer settles it: not torn, not ours
+            continue
+        try:
+            found = json.loads(text)
+        except ValueError:
+            found = None
+        body = found if isinstance(found, dict) else None
         if body is not None and _alive(body.get('writer')):
             live = True
         elif body is not None:
