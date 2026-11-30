@@ -25,7 +25,7 @@ from dev_lab.dev._writeroots_shell import command_segments
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-__all__ = ['ASSUME_WIRED', 'RULE_ID', 'WRITE_VERBS', 'payload_refusal', 'refusal', 'write_targets']
+__all__ = ['ASSUME_WIRED', 'RULE_ID', 'WRITE_VERBS', 'git_calls', 'payload_refusal', 'refusal', 'write_targets']
 
 RULE_ID: Final = 'HOOKS-ARE-WIRED'
 #: The payload key a PROBE sets (``run_engine(assume_wired=True)``): every tree its verb targets is taken as wired.
@@ -48,8 +48,8 @@ def refusal(tree: Path, python: str) -> str:
     )
 
 
-def _git_verb(words: list[str], base: Path) -> tuple[str, Path] | None:
-    """``(verb, dir)`` when *words* invoke git (``-C``/``-c`` options read); else ``None``."""
+def _git_call(words: list[str], base: Path) -> tuple[list[str], Path] | None:
+    """``(verb and its arguments, dir)`` when *words* invoke git (``-C``/``-c`` options read); else ``None``."""
     if not words or not _GIT.fullmatch(words[0]):
         return None
     at = 1
@@ -57,11 +57,11 @@ def _git_verb(words: list[str], base: Path) -> tuple[str, Path] | None:
         if words[at] == '-C':
             base = base / words[at + 1]
         at += 2
-    return (words[at], base) if at < len(words) else None
+    return (words[at:], base) if at < len(words) else None
 
 
-def _netverb_git(words: list[str], base: Path) -> tuple[str, Path] | None:
-    """The git verb a ``python -m dev_lab.dev.netverb [--cwd D] [--] git ...`` line forwards, in its directory."""
+def _netverb_git(words: list[str], base: Path) -> tuple[list[str], Path] | None:
+    """The git call a ``python -m dev_lab.dev.netverb [--cwd D] [--] git ...`` line forwards, in its directory."""
     if _NETVERB not in words:
         return None
     rest = words[words.index(_NETVERB) + 1 :]
@@ -70,22 +70,27 @@ def _netverb_git(words: list[str], base: Path) -> tuple[str, Path] | None:
             base = base / rest[1]
             rest = rest[1:]
         rest = rest[1:]
-    return _git_verb(rest, base)
+    return _git_call(rest, base)
 
 
-def write_targets(command: str, cwd: Path) -> list[Path]:
-    """Every directory a history-writing git verb on *command* runs in.
+def git_calls(command: str, cwd: Path) -> list[tuple[list[str], Path]]:
+    """Every git call on *command*: its verb and arguments, and the directory it runs in.
 
     The segment's directory is :func:`~dev_lab.dev._writeroots_shell.command_segments`' (a ``cd`` chain, inside a
     bounded ``bash -c`` too); git's ``-C`` and netverb's ``--cwd``/``--repo`` then move it.
     """
-    found: list[Path] = []
+    found: list[tuple[list[str], Path]] = []
     for words, where in command_segments(command):
         here = cwd / where
-        verb = _git_verb(words, here) or _netverb_git(words, here)
-        if verb is not None and verb[0] in WRITE_VERBS:
-            found.append(verb[1])
+        call = _git_call(words, here) or _netverb_git(words, here)
+        if call is not None:
+            found.append(call)
     return found
+
+
+def write_targets(command: str, cwd: Path) -> list[Path]:
+    """Every directory a history-writing git verb on *command* runs in (:func:`git_calls`)."""
+    return [where for words, where in git_calls(command, cwd) if words[0] in WRITE_VERBS]
 
 
 def payload_refusal(payload: object, unwired: Callable[[Path], bool], python: str) -> str | None:

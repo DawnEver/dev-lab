@@ -304,6 +304,7 @@ ASKING_ROWS = {
     'MACHINE-FILE-IS-RENDERED': 'dev_lab.dev.machineguard',
     'WRITES-STAY-IN-THE-TREE': 'dev_lab.dev.writeroots',
     'HOOKS-ARE-WIRED': 'dev_lab.dev.hook_install',
+    'MAIN-CHECKOUT-STAYS-ON-INTEGRATION': 'dev_lab.dev.mainstays',
 }
 
 

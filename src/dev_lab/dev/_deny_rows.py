@@ -71,6 +71,7 @@ from dev_lab.dev._deny_journal_row import JOURNAL_CITES
 from dev_lab.dev._deny_ledger_row import LEDGER_WRITES_THROUGH_ITS_DOOR
 from dev_lab.dev._deny_liverun_row import LIVE_RUN
 from dev_lab.dev._deny_machinefile_row import MACHINE_FILE_IS_RENDERED
+from dev_lab.dev._deny_mainstays_row import MAIN_CHECKOUT_STAYS_ON_INTEGRATION
 from dev_lab.dev._deny_nobackup_row import NO_BACKUP_COPIES
 from dev_lab.dev._deny_outputcode_row import OUTPUT_HOLDS_NO_CODE
 from dev_lab.dev._deny_push_rows import PUSH_ROWS
@@ -408,6 +409,8 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     CI_CRON_NEEDS_CONSENT,
     HPC_THROUGH_THE_DOOR,
     REMOTE_WRITE,
+    # Before HOOKS-ARE-WIRED: leaving or committing on a main checkout's integration branch is the specific harm.
+    MAIN_CHECKOUT_STAYS_ON_INTEGRATION,
     # LAST: it prefilters every history-writing git verb, so a row naming the specific harm (a force, an amend)
     # refuses first, by its own name; this one is asked only of a line no other row refused.
     HOOKS_ARE_WIRED,

@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
-__all__ = ['advance', 'behind', 'holders', 'integration', 'obstacle']
+__all__ = ['advance', 'behind', 'holders', 'integration', 'obstacle', 'primary']
 
 #: Where a tree too old to declare its integration branch reads the declaration instead.
 UPSTREAM_DECLARATION: Final = 'refs/remotes/origin/HEAD'
@@ -50,7 +50,8 @@ def integration(root: Path) -> str | None:
     return None
 
 
-def _primary(root: Path) -> bool:
+def primary(root: Path) -> bool:
+    """*root* is a repository's MAIN checkout (its git dir is the common one), not a linked worktree."""
     git_dir, common = git_out(root, 'rev-parse', '--absolute-git-dir'), git_out(root, 'rev-parse', '--git-common-dir')
     if git_dir is None or common is None:
         return False
@@ -64,7 +65,7 @@ def _ancestor(root: Path, older: str, newer: str) -> bool:
 
 def _state(root: Path) -> tuple[str, str, str] | None:
     """``(branch or '', integration, origin tip)`` of a primary checkout the follow may judge, else ``None``."""
-    if not _primary(root) or (name := integration(root)) is None:
+    if not primary(root) or (name := integration(root)) is None:
         return None
     tip = git_out(root, 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{name}^{{commit}}')
     if tip is None:

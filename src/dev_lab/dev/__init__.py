@@ -115,6 +115,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   :mod:`dev_lab.dev.famtests.agentsection`), and handed to the review method as ``--principles <json>``.
 * :mod:`dev_lab.dev.reviewpolicy` — the family REVIEW POLICY resolved for one repo (``--json [--repo]``),
   read from the values the forge review runs on and exported for both triggers (user ruling D83).
+* :mod:`dev_lab.dev.mainstays` — MAIN-CHECKOUT-STAYS-ON-INTEGRATION (D344): a main checkout never leaves, nor
+  commits on, its declared integration branch; the agent guard's judge (``--admit``).
 * :mod:`dev_lab.dev.hook_install` — HOOKS-ARE-WIRED, and the half a hook table cannot answer
   for itself: the TOML DECLARES hooks, installing their shims is a separate act on a separate
   machine, and nothing links the two. Measured 2026-09-16: ``consumer-b`` and
