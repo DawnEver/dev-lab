@@ -13,7 +13,7 @@ from pathlib import Path
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, privatemarkers
+from dev_lab.dev import forgedraft, forgepr, privatemarkers, rulingcomment
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.issuekind import KINDS
 
@@ -132,6 +132,10 @@ def refused(
         return None
     what, texts = published
     if said := _body_read(args) or _lost(what, texts(args)):
+        return said
+    if (args.noun, args.verb) == ('issue', 'comment') and (
+        said := rulingcomment.comment_refusal(args.number, args.body, rulingcomment.tasks_for(root))
+    ):
         return said
     private, why = privatemarkers.repo_is_private(root, env=env, transport=transport)
     if private:
