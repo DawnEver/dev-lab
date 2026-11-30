@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import io
 from collections.abc import Sequence
@@ -10,6 +11,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from dev_lab.dev.opsserver import Server, declared_servers, main, remote_line
+from dev_lab.dev.remote import login_argv
 
 _FILE = {'server': [{'name': 'forge', 'target': 'ops@forge.example'}]}
 
@@ -24,8 +26,10 @@ def test_a_unit_verb_runs_its_fixed_sudo_command_over_an_attached_ssh() -> None:
     code, ran = _run(['forge', 'restart', 'gitea'])
     assert code == 0
     assert ran[0][:2] == ['ssh', '-t'], 'the ops login asks a one-time code: a terminal, never BatchMode'
-    assert ran[0][-2] == 'ops@forge.example'
-    assert 'sudo systemctl restart gitea' in ran[0][-1]
+    at = ran[0].index('ops@forge.example')
+    pieces = ran[0][at + 2 : -1]  # the command travels base64-encoded after the target (remote.login_argv)
+    assert ran[0][at + 1 :] == login_argv(base64.b64decode(''.join(pieces)).decode('utf-8'))
+    assert 'sudo systemctl restart gitea' in base64.b64decode(''.join(pieces)).decode('utf-8')
 
 
 def test_install_runs_the_ops_door_from_the_servers_kit_checkout() -> None:
