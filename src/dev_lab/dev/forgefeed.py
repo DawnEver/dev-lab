@@ -22,6 +22,8 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   status read (:func:`dev_lab.dev.sessionpoll.poll_session`) -- the only per-PR read left.
 * THE TICK IS A SETTING: ``[forgefeed] tick`` in the machine file (:func:`tick_s`, a duration such as ``"2 min"``),
   default :data:`DEFAULT_TICK_S`; anything but a positive duration is refused by name.
+* THE SEAT'S LANE CENSUS RIDES ON EVERY TICK: :func:`dev_lab.dev.seatcensus.tick` edits this seat's card on the
+  thread ``[forgefeed] census`` declares -- live sessions, their worktrees and running subagents; ``census`` prints it.
 * THE PRUNE DUTY RIDES ON ITS OWN INTERVAL: where the family binds ``prune`` to THIS machine (``{ host = "<name>" }``),
   every ``[forgefeed] prune_duty`` (:func:`dev_lab.dev.branchpolicy.prune_duty_s`) the hearer runs
   :func:`dev_lab.dev.branchpolicy.run_here` over its declared checkouts -- one fetch and one branch survey per repo
@@ -55,6 +57,7 @@ from dev_lab.dev import (
     branchpolicy,
     forgewaves,
     native_session,
+    seatcensus,
     sessionfeed,
     sessionprs,
     sessionwake,
@@ -119,7 +122,8 @@ FRESH_S: Final = 2 * max(POLL_S, DEFAULT_TICK_S)
 WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
-    'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
+    'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | census | session-start | inbox'
+    ' | task-pending <slug>'
     ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>]'
 )
 
@@ -273,6 +277,7 @@ def run(
         while not yielding():
             poll_once(clients=clients)
             branchpolicy.duty_once(clients=clients, now=time.time(), every_s=duty_every, checkouts=_checkouts())
+            seatcensus.tick(clients)  # the seat's lane census, with this tick as its heartbeat (SEAT-LANE-CENSUS)
             with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
                 forgewaves.refresh(endpoint_send)
             sleep(period)
@@ -414,6 +419,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             return sessionwake.cli(words)
         case ['subscribe', *words]:
             return _subscribe(words)
+        case ['census']:
+            emit('\n'.join([*seatcensus.lines(seatcensus.census()), seatcensus.last_publish()]))
         case ['task-pending', slug]:
             kept = _forgefeed_inbox.task_pending(slug)
             emit('\n'.join(kept) if kept else f'task {slug}: no events kept ({_forgefeed_inbox.queue(slug)})')

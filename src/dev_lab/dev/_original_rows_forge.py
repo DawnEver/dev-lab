@@ -154,6 +154,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgethreads',  # the threads read, cursor and own comments, split from forgefeed (module-size band)
     'forgefeedstatus',  # the hearer's liveness, stable interpreter and a task's subscription (v1 #2)
     'sessionfeed',  # ORIGINAL: what each session hears -- tasks, threads, its PRs -- whatever its branch (D319)
+    'sessionpulse',  # ORIGINAL: a session's busy/idle clock and running subagents from its hooks (v1 #1 57524)
+    'seatcensus',  # ORIGINAL: a seat's live sessions, worktrees and subagents published as a card (v1 #1 57524)
     'sessionwake',  # ORIGINAL: an idle session woken from its one queue, one adapter per harness (D319)
     'forgewaves',  # ORIGINAL: an unacknowledged break-glass wave reaches each session once (ruling 2026-11-19)
     'prsuperseded',

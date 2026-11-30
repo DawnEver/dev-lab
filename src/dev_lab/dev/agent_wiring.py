@@ -41,6 +41,7 @@ __all__ = [
     'HOOK_COMMAND',
     'HOOK_TIMEOUT_S',
     'LAUNCHER_REL',
+    'PULSE_EVENTS',
     'REINSTALL_COMMAND',
     'RULES_REL',
     'SETTINGS_REL',
@@ -209,6 +210,16 @@ class Wire:
 
 
 _STOPS: Final = ('Stop', 'SubagentStop')
+#: The events :mod:`dev_lab.dev.sessionpulse` records and the verb each row passes (SEAT-LANE-CENSUS). Held here,
+#: not in the handler: every event's dispatcher imports this table, and the handler's imports cost ~0.2 s.
+PULSE_EVENTS: Final = {
+    'SessionStart': 'start',
+    'UserPromptSubmit': 'prompt',
+    'Stop': 'stop',
+    'SessionEnd': 'end',
+    'SubagentStart': 'agent-start',
+    'SubagentStop': 'agent-stop',
+}
 
 #: THE WIRING, ONE TABLE, AND EACH CHECK HAS ONE TRIGGER. Before every shell call: no handler -- a check judging a
 #: command is an engine deny row, so a shell call starts one interpreter (the journal door asks Python only on a
@@ -233,7 +244,8 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 #: imported 0.5-0.8 s, the session start's rows took 10-20 s, the shell reaper 1-3 s). Every row reaching the
 #: network, git beyond one listing, a bootstrap, a process census, a render or a heavy import chain is ``detached``:
 #: it runs to completion in the background and its notice reaches the session at its next context event. The
-#: scratch claims stay inline: an owner recorded later can lose the race to another session's.
+#: scratch claims stay inline: an owner recorded later can lose the race to another session's. The session pulse
+#: (SEAT-LANE-CENSUS) is one small file write per event -- start, prompt, stop, end, subagent start and stop -- inline.
 WIRING: Final = (
     Wire(('PreToolUse',), 'dev_lab.dev.codeplace', tools=WRITE_TOOLS, may_block=True),
     Wire(('PreToolUse',), 'dev_lab.dev.docrules', tools=WRITE_TOOLS),
@@ -258,6 +270,7 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.automode', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.forgefeed', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
+    *(Wire((event,), 'dev_lab.dev.sessionpulse', (verb,)) for event, verb in PULSE_EVENTS.items()),
 )
 
 

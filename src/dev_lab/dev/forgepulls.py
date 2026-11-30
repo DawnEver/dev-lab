@@ -193,6 +193,7 @@ class Marker(StrEnum):
 
     HOSTS = 'forge-hosts'  #: the hosts issue's body (:mod:`dev_lab.dev.forgehosts`)
     HOST = 'host'  #: one card comment per serving host, keyed by the host (:mod:`dev_lab.dev.forgehosts`)
+    SEAT = 'seat'  #: one lane-census card per seat, keyed by its machine name (:mod:`dev_lab.dev.seatcensus`)
     INTEGRATION = 'integration'  #: a child PR's one integration comment (:mod:`dev_lab.dev.forgeintegration`)
     TIDY = 'tidy'  #: ``forge tidy``'s one summary comment (:mod:`dev_lab.dev.forgetidy`)
     REVIEW = 'review'  #: a PR's one-shot review, keyed by the reviewed sha (:mod:`dev_lab.dev.forgereview`)

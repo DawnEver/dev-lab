@@ -45,6 +45,13 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   whether the hearer runs (pid, interpreter, last tick), then EACH SESSION by name: whether it hears and since
   when, else why not and the door; and which open issues carry `task:<slug>`. The session-start hook says the same
   reasons for its own session, so no session starts silently deaf (D319).
+- **Each seat publishes its lane census** (v1 #1 57524). Every session's hooks record its busy/idle clock and its
+  running subagents (`dev_lab.dev.sessionpulse`: Claude Code's `SubagentStart`/`SubagentStop`; Codex and agy fire
+  no subagent start, so their count is said unsupported by name). Every tick the hearer joins those records with
+  the linked worktrees of every `[repos]` checkout, each owned by its tip's `Lab-Session`, and edits ONE card
+  marked `<!-- lab-commons:seat:<machine> -->` on the private thread `[forgefeed] census = "<forge>/<o>/<r>#<n>"`
+  names; the edit is the heartbeat. `python -m dev_lab.dev.forgefeed census` prints it locally with the last
+  publish's outcome (`dev_lab.dev.seatcensus`).
 - **A forge read is bounded.** `forge issue ...` and the forge's `pr view` read end within 45 s, naming what each attempt
   measured, instead of sitting through the retry loop's 96 s in silence.
 
