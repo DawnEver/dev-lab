@@ -215,7 +215,9 @@ def test_a_break_glass_merge_ends_the_pr_in_every_session_record_and_a_refused_o
 
         argv = [str(number), '--reason', 'r']
         client = cast('Client', _Client())
-        return merge_main(argv, cwd=tmp_path, client=client, table={'endpoint': 'bg@host'}, send=send)
+        return merge_main(
+            argv, cwd=tmp_path, client=client, table={'endpoint': 'bg@host'}, send=send, gates=lambda *_: ()
+        )
 
     for session in ('s1', 's2'):
         sessionprs.record_pr(session, forge, 7, branch='pr/fix')

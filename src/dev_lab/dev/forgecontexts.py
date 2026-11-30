@@ -11,6 +11,7 @@ from typing import Final
 
 __all__ = [
     'CONTEXT_PREFIX',
+    'EVIDENCE_PREFIX',
     'HOLD_CONTEXT',
     'JUDGE_CHECK',
     'MERGE_READY_CONTEXT',
@@ -46,6 +47,10 @@ MERGE_READY_CONTEXT: Final = f'{CONTEXT_PREFIX}merge-ready'
 #: approves, ``failure`` requests changes. ADVISORY (:data:`dev_lab.dev._forgebackends.ADVISORY`): no merge or
 #: ruleset requires it. Outside ``tests/``: it is no status and never a part.
 JUDGE_CHECK: Final = 'review/judge'
+
+#: An EVIDENCE record's prefix (D320): the author's own run, posted as a commit status on the head sha it ran on.
+#: Outside ``tests/``: never a part; :mod:`dev_lab.dev.forgegates` reads it at ``pr ready`` and break-glass.
+EVIDENCE_PREFIX: Final = 'evidence/'
 
 #: The contexts under the prefix that are never a part.
 NOT_PARTS: Final = frozenset({REVIEW_CONTEXT, HOLD_CONTEXT, SECURITY_CONTEXT, MERGE_READY_CONTEXT})

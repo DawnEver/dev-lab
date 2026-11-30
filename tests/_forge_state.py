@@ -67,6 +67,8 @@ class StateForge(Client):
         self.pyproject_at: dict[str, str | None] = {}  # ``None``: the file is absent at that ref
         #: Every PR review by pull number, as ``GET .../pulls/{n}/reviews`` lists them (:meth:`add_review`).
         self.reviews: dict[int, list[dict[str, Any]]] = {}
+        #: Every PR's changed paths by pull number, as ``GET .../pulls/{n}/files`` lists them.
+        self.files: dict[int, list[str]] = {}
         #: The repository's labels, and each issue's or PR's label ids, as the label routes answer them.
         self.labels: list[dict[str, Any]] = []
         self.issue_labels: dict[int, list[int]] = {}
@@ -214,7 +216,7 @@ class StateForge(Client):
             number, _, tail = rest.partition('/')
             # gitea's ``pulls/{base}/{head}`` is the OLDEST PR of that pair
             kind = 'pull_pair' if not number.isdigit() else 'merge' if tail == 'merge' else 'pull'
-            kind = 'reviews' if tail == 'reviews' else kind
+            kind = tail if tail in {'reviews', 'files'} else kind
             return kind, rest if kind == 'pull_pair' else number
         head, _, tail = route.removeprefix(f'{api}/issues/').partition('/')
         if tail == 'labels' or tail.startswith('labels/'):
@@ -410,6 +412,7 @@ class StateForge(Client):
             ('POST', 'pulls'): lambda: self._create_pull(sent),
             ('GET', 'pull'): lambda: self.pulls[number] | {'labels': self._issue_labels(str(number))},
             ('GET', 'reviews'): lambda: self._page(self.reviews.get(number, []), query),
+            ('GET', 'files'): lambda: self._page([{'filename': f} for f in self.files.get(number, [])], query),
             ('GET', 'commit_pull'): lambda: self._pull_of(key),
             ('GET', 'commit_pulls'): lambda: self._pulls_of(key),
             ('GET', 'pull_pair'): lambda: self._pull_pair(key),
