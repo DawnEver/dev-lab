@@ -429,3 +429,30 @@ def test_a_variable_only_read_is_no_target() -> None:
         'f=$(ls -t $(find output -name "*.jsonl" 2>/dev/null | head -5) 2>/dev/null | head -1); grep W "$f" | tail -3'
     )
     assert shell_targets(line) == []
+
+
+def test_the_shared_settings_file_is_refused_naming_its_own_door(family: dict[str, Path], tmp_path: Path) -> None:
+    """The shared settings are a synced file with a door of their own: the refusal names it, the roots stay narrow."""
+    config, synced, cc_config = tmp_path / 'cfg', tmp_path / 'synced', tmp_path / 'cc-config'
+    config.mkdir()
+    synced.mkdir()
+    real = synced / 'claude_env_settings.json'
+    real.write_text('{}\n', encoding='utf-8')
+    link = config / 'claude_env_settings.json'
+    try:
+        link.symlink_to(real)
+    except OSError:  # a host without symlink rights: the link spelling alone is still judged
+        link = real
+        config = synced
+    door = f'node {(cc_config / "scripts/settings/settings.mjs").as_posix()}'
+    repos = {'claude-code-config': cc_config}
+    for target in (link, real):
+        reason = refuse_outside_tree(target, allowed=_fallback(family), admitted=(), config=config, repos=repos)
+        assert reason is not None, target
+        assert reason.startswith('WRITES-STAY-IN-THE-TREE: ')
+        assert f'{door} get|set|add|remove|replace' in reason
+        assert "only on the user's explicit request" in reason
+        assert 'scratch' not in reason
+    other = refuse_outside_tree(synced / 'o.json', allowed=_fallback(family), admitted=(), config=config, repos=repos)
+    assert other is not None
+    assert 'settings.mjs' not in other
