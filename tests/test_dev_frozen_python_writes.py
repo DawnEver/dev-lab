@@ -19,12 +19,13 @@ import pytest
 
 from dev_lab.dev import frozen
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
+from dev_lab.dev.forge import _GIT
 
 _SETTINGS = '.vscode/settings.json'
 
 
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(['git', *args], cwd=root, check=True, capture_output=True, text=True).stdout  # noqa: S607
+    return subprocess.run([_GIT, *args], cwd=root, check=True, capture_output=True, text=True, encoding='utf-8').stdout
 
 
 @pytest.fixture
