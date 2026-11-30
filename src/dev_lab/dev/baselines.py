@@ -14,9 +14,11 @@ THE DOOR, generic for any family repo::
     python -m dev_lab.dev.baselines put <file> --name N --test T --command "<cmd>" [--source-sha S]
     python -m dev_lab.dev.baselines verify [--commit <sha>]
 
-``verify`` refuses (1) a malformed lock, (2) a tracked DATA file under ``tests/`` (code and in-code expected
-values only, :func:`data_files`), and with ``--commit`` (3) a commit that REWRITES a baseline -- a lock row whose
-hash moved -- without quoting old and new numbers in its message, one line per rewritten name::
+``verify`` refuses (1) a malformed lock, (2) in a PRIVATE repo, a tracked DATA file under ``tests/`` (code and
+in-code expected values only, :func:`data_files`) -- a public repo keeps its synthetic fixtures in git, each scanned
+for private markers (:mod:`dev_lab.dev._baselines_scope`, ruling 2026-11-30), and with ``--commit`` (3) a
+commit that REWRITES a baseline -- a lock row whose hash moved -- without quoting old and new numbers in its message,
+one line per rewritten name::
 
     baseline <name>: old <number> new <number>
 
@@ -43,7 +45,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -54,7 +56,9 @@ from lab_commons import storage
 from lab_commons.compute.store import Ref
 from lab_commons.log import emit
 
+from dev_lab.dev._baselines_scope import data_refusals
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.privatemarkers import repo_is_private
 from dev_lab.dev.reports import StepReport
 from dev_lab.dev.storage import run_objects
 
@@ -71,6 +75,7 @@ __all__ = [
     'LockRefused',
     'Row',
     'Store',
+    'Visibility',
     'data_files',
     'declared_locks',
     'get',
@@ -95,6 +100,8 @@ DOOR: Final = 'python -m dev_lab.dev.baselines'
 #: What may be tracked under ``tests/``: code, and the files a Rust test crate cannot exist without.
 CODE_SUFFIXES: Final = frozenset({'.py', '.pyi', '.rs', '.js', '.mjs', '.cjs', '.ts', '.tsx'})
 CODE_NAMES: Final = frozenset({'Cargo.toml', 'Cargo.lock', LOCK.name})
+#: How a repo's visibility is read: ``(private, why unread)`` (:func:`~dev_lab.dev.privatemarkers.repo_is_private`).
+type Visibility = Callable[[Path], tuple[bool, str]]
 _GIT: Final = shutil.which('git') or 'git'
 _SHA256: Final = re.compile(r'^[0-9a-f]{64}$')
 _NUMBER: Final = r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?'
@@ -263,18 +270,22 @@ def _rows_at(root: Path, rev: str) -> list[Row]:
     return parse_lock(text, where=f'{rev}:{LOCK}')
 
 
-def refusals(root: Path, commit: str | None = None) -> list[str]:
-    """Every refusal ``verify`` names for *root* (and *commit*'s rewrites): malformed lock, tracked test data."""
+def _say(line: str) -> None:
+    emit(line, err=True)
+
+
+def refusals(root: Path, commit: str | None = None, *, visibility: Visibility = repo_is_private) -> list[str]:
+    """Every refusal ``verify`` names for *root* (and *commit*'s rewrites): malformed lock, tracked test data.
+
+    Tracked test data is refused only in a private repo (:mod:`dev_lab.dev._baselines_scope`, ruling 2026-11-30).
+    """
     refusals: list[str] = []
     try:
         read_lock(root / LOCK)
     except LockRefused as why:
         refusals.append(str(why))
     tracked = _git(root, 'ls-files', '--', 'tests').splitlines()
-    refusals += [
-        f'{path}: a tracked data file under tests/ -- move it to the run store with {DOOR} put and delete it'
-        for path in data_files(tracked)
-    ]
+    refusals += data_refusals(root, data_files(tracked), DOOR, visibility=visibility, say=_say)
     if commit:
         names = rewritten(_rows_at(root, f'{commit}^'), _rows_at(root, commit))
         message = _git(root, 'log', '-1', '--format=%B', commit)
@@ -413,11 +424,11 @@ if __name__ == '__main__':
     sys.exit(main())
 
 
-def step(root: Path) -> StepReport:
+def step(root: Path, *, visibility: Visibility = repo_is_private) -> StepReport:
     """``baselines verify`` as a verify step of its own: red by name on any refusal (:func:`refusals`)."""
     name = 'baselines verify'
     try:
-        found = refusals(root)
+        found = refusals(root, visibility=visibility)
     except (OSError, subprocess.CalledProcessError) as cannot:
         return StepReport(name=name, truncated=(f'{name}: cannot read the checkout: {cannot}',))
     for line in found:
