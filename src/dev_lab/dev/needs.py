@@ -59,6 +59,7 @@ __all__ = [
     'of_item',
     'parse',
     'refuse_unregistered',
+    'served_extras',
 ]
 
 #: The pytest mark carrying a test's needs as spelled, beside the resource markers they imply.
@@ -213,7 +214,7 @@ class Host:
             listed = cast('list[object]', rows) if isinstance(rows, list) else []
             dists = [m.group(1) for row in listed if (m := _DIST.match(str(row)))]
             if lacking := [dist for dist in dists if not self.installed(dist)]:
-                return f'extra {need.name} lacks {lacking}: python -m dev_lab.dev.dep --sync --extra {need.name}'
+                return f'lacks {lacking}'
             return None
         variable = str(_table(manifest, 'tool', 'dev_lab', 'needs', 'data')[need.name])
         where = self.environ.get(variable, '')
@@ -257,17 +258,39 @@ def declared(item: pytest.Item, *, root: Path) -> tuple[Need, ...]:
     return tuple(found.values())
 
 
+@cache
+def _mapped_needs(root: Path) -> dict[str, str]:
+    """``[tool.dev_lab.dep] needs`` of *root* (need -> extra), read once per run; nothing when undeclared."""
+    found = _table(_manifest(root), 'tool', 'dev_lab', 'dep').get('needs', {})
+    return {str(k): str(v) for k, v in cast('Mapping[str, object]', found).items()} if isinstance(found, dict) else {}
+
+
+def served_extras(item: pytest.Item, *, root: Path) -> tuple[Need, ...]:
+    """The extras *item*'s resource markers are served by (``[tool.dev_lab.dep] needs``, D43 and D78)."""
+    mapped = _mapped_needs(root)
+    return tuple(Need('extra', mapped[mark.name]) for mark in item.iter_markers() if mark.name in mapped)
+
+
 def judge(item: pytest.Item, *, root: Path, host: Host, producing: bool) -> None:
     """Judge *item*'s needs on *host*: all present, nothing; else name each missing one.
+
+    A missing EXTRA is installable here, so it is REFUSED BY NAME on every run (v1 #13 65208): a failure naming
+    ``needs extra `X` -- door: dep --sync --with X``, never a skip and never an ImportError.
 
     *producing* (a forge producer's run, which routing put here): FAIL -- the host declared the need, so a probe
     that disagrees is a host defect, never a silent green. Otherwise (a developer's or agent's measure, which
     nothing routed): NOT RUNNABLE HERE, a skip naming the need and its door -- never a red of a test that is not
     broken; verify reads an undeclared skip as INCONCLUSIVE and names it (:mod:`dev_lab.dev.skipallowance`).
     """
-    lacking = [
-        f'{need.spelled} ({why})' for need in declared(item, root=root) if (why := host.missing(need, root=root))
-    ]
+    missing = [(need, why) for need in declared(item, root=root) if (why := host.missing(need, root=root))]
+    served = served_extras(item, root=root)
+    lacking_extras = [need.name for need, _why in missing if need.kind == 'extra']
+    lacking_extras += [need.name for need in served if host.missing(need, root=root)]
+    if extras := list(dict.fromkeys(lacking_extras)):  # installable HERE: refused by name, never a skip
+        named = ', '.join(f'`{name}`' for name in extras)
+        flags = ' '.join(f'--with {name}' for name in extras)
+        pytest.fail(f'needs extra {named} -- door: python -m dev_lab.dev.dep --sync {flags}', pytrace=False)
+    lacking = [f'{need.spelled} ({why})' for need, why in missing]
     if not lacking:
         return
     if producing:

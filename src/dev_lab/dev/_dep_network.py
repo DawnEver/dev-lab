@@ -37,9 +37,13 @@ def run_change(
     timeout: float,
     cwd: Path | None,
     environment: dict[str, str] | None,
+    verb: Sequence[str] | None = None,
 ) -> int:
-    """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT)."""
-    if is_network_verb(argv):
+    """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT).
+
+    *verb* is the command *argv* runs when *argv* wraps it (a box run): it decides whether *argv* resolves.
+    """
+    if is_network_verb(verb or argv):
         report = run_network_verb(argv, run=run, timeout=timeout, cwd=cwd, env=environment)
         if not report.ok:
             emit(f'[netverb] {report.remedy}', err=True)

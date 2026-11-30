@@ -13,7 +13,7 @@ forge's job, not yours.
   `lab-commons[dev]`:
 
   ```text
-  <available python> -m dev_lab.dev.dep --bootstrap <worktree> [--extra <name> ...]
+  <available python> -m dev_lab.dev.dep --bootstrap <worktree> [--with <extra> ...]
   <worktree>/.venv/Scripts/python.exe -m dev_lab.dev.dep --root <worktree> --sync
   ```
 
@@ -34,7 +34,7 @@ forge's job, not yours.
   ```
 
   `verify --part <part>` refuses a part whose need maps to an extra this environment lacks, naming the exact sync
-  that adds it (the declared extras plus the missing one, `python -m dev_lab.dev.dep --sync <tree> --extra ...`).
+  that adds it (the missing extra, `python -m dev_lab.dev.dep --root <tree> --sync --with <extra>`).
   Add an extra when a task needs it; never bootstrap a lane with every extra.
 
 - An environment is the lock. To run against a family sibling's LOCAL checkout instead of its locked version,

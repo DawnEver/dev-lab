@@ -24,7 +24,7 @@ ENVIRONMENT_THROUGH_DEP: dict[str, object] = {
     'matches': 'command',
     'hazard': 'a bare uv sync builds a checkout environment with no declared extras and no published prefix.',
     'remedy': 'Build the environment through its door: {python} -m dev_lab.dev.dep --bootstrap <checkout> '
-    '(a new tree), or {python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X].',
+    '(a new tree), or {python} -m dev_lab.dev.dep --root <checkout> --sync [--with X].',
     'needs': None,
     'refuses': (
         'uv sync',
@@ -36,7 +36,7 @@ ENVIRONMENT_THROUGH_DEP: dict[str, object] = {
     ),
     'permits': (
         'python -m dev_lab.dev.dep --bootstrap .claude/worktrees/x',
-        'python -m dev_lab.dev.dep --root . --sync --extra test',
+        'python -m dev_lab.dev.dep --root . --sync --with test',
         'uv lock',
         'uv pip list',
         'uv lock --no-sync',

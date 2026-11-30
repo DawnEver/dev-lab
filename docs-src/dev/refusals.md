@@ -53,7 +53,7 @@ HINT: a bare network verb loses only the retry; force, delete and no-verify push
 ## ENVIRONMENT-THROUGH-DEP
 
 - **Why it is refused.** `dev_lab.dev.dep` is the one writer of a checkout's environment: it selects the declared extras, builds a side-by-side prefix and publishes it, and runs `uv sync` through the network door itself. A bare `uv sync` -- raw, or behind `netverb --` -- builds a plain `.venv` with none of that. Measured 2026-11-26: such a sync built a checkout's environment and nothing refused it.
-- **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` for a new tree, or `{python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X]` to resync one.
+- **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` for a new tree, or `{python} -m dev_lab.dev.dep --root <checkout> --sync [--with X]` to resync one.
 
 ## TREE-HAS-A-LIVE-RUN
 

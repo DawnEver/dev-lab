@@ -81,18 +81,21 @@ with importing(entry=__name__ == '__main__'):
         _dep_cli,
         _dep_local,
         _dep_project,
-        cargostep,
+        _dep_reuse,
+        buildidentity,
         depneeds,
         devdeclared,
-        heavybox,
         toolchain,
         venvcurrent,
+        venvplace,
         worktreeseeds,
     )
     from dev_lab.dev._dep_aftersync import after_sync, retire_anchors
+    from dev_lab.dev._dep_build import NativeBuild
     from dev_lab.dev._dep_network import CHILD_WALL_S, init_submodules, run_change
     from dev_lab.dev._dep_pip import Mode, Version, pip_argv
     from dev_lab.dev._dep_publish import publish_built
+    from dev_lab.dev._dep_report import Report
     from dev_lab.dev.envseat import EnvironmentSeat
     from dev_lab.dev.liverun import Census, env_in_use, executing_from
 
@@ -165,44 +168,6 @@ def _held_refusal(name: str, refused: Refused, prefix: str, wait_s: float) -> He
         f'an environment it never tested. Wait for that run to finish and re-issue; nothing else is '
         f'required.'
     )
-
-
-@dataclass(frozen=True, slots=True)
-class Report:
-    """What the door did, in the terms the invariant is stated in -- and what it could not check."""
-
-    repo: str
-    prefix: str
-    argv: tuple[str, ...]
-    returncode: int | None
-    before: str
-    after: str | None
-    retired: tuple[str, ...]
-    gaps: tuple[str, ...]
-
-    @property
-    def moved(self) -> bool:
-        """Did the environment change? ``False`` for a dry run, which changed nothing by construction."""
-        return self.after is not None and self.after != self.before
-
-    def render(self) -> str:
-        """The lines a caller prints. Every gap is rendered, because a silent skip is a vacuous green."""
-        if len(self.argv) > 1 and self.argv[1] == 'lock':
-            verb = 'would resolve' if self.returncode is None else 'resolved'
-        else:
-            verb = 'would install' if self.returncode is None else 'installed'
-        lines = [
-            f'{self.repo}: {verb} into {self.prefix}',
-            f'  command: {" ".join(self.argv)}',
-            f'  env_key: {self.before} -> {self.after or "(unchanged: nothing ran)"}',
-        ]
-        if self.returncode not in (None, 0):
-            lines.append(f'  the command FAILED with exit code {self.returncode}; the checks below still ran')
-        lines.extend(f'  retired {path} -- env_key has moved' for path in self.retired)
-        if self.moved and not self.retired:
-            lines.append('  env_key moved and no anchor existed to retire')
-        lines.extend(f'  {gap}' for gap in self.gaps)
-        return '\n'.join(lines)
 
 
 def mutate(
@@ -288,6 +253,7 @@ def _change(
     census: Census = processes,
     then: Callable[[], int] | None = None,
     base: str | None = None,
+    builds: bool = True,
 ) -> Report:
     """Hold the seat, refuse an environment any live process executes from, run *argv* (retried when it resolves).
 
@@ -298,10 +264,9 @@ def _change(
     declared = port.anchors()
     if declared is None:
         gaps.append(NO_ANCHORS_DECLARED)
-    cost = heavybox.build_cost(native=cwd is not None and bool(cargostep.tracked_workspaces(cwd)))
-    wait_s = heavybox.BUILD_WAIT_S if cost else 0.0  # a native build queues behind heavy work; a seat never
+    build = NativeBuild.of(list(argv), cwd, builds=builds)  # a native build runs in the box at its measured cost
     try:
-        with EnvironmentSeat(prefix, f'dep:{port.name}', wait_s=wait_s, cost=cost).held():
+        with EnvironmentSeat(prefix, f'dep:{port.name}').held():
 
             def key(target: str | None = python) -> str:
                 if target is not None and not Path(target).is_file():
@@ -315,7 +280,12 @@ def _change(
             if dry_run:
                 return Report(port.name, prefix, tuple(argv), None, before, None, (), tuple(gaps))
             try:
-                returncode = run_change(argv, run=run, timeout=timeout, cwd=cwd, environment=environment)
+                returncode = run_change(
+                    build.argv, verb=argv, run=run, timeout=timeout, cwd=cwd, environment=environment
+                )
+                if why := build.refusal():
+                    why = f'{port.name}: {why}'
+                    raise HeldEnvironmentError(why)
                 if not returncode and then is not None:
                     returncode = then()  # in the SAME seat: nothing runs between the sync and what lands on it
             finally:
@@ -323,7 +293,7 @@ def _change(
                 retired = retire_anchors(declared) if declared and after != before else ()
             return Report(port.name, prefix, tuple(argv), returncode, before, after, retired, tuple(gaps))
     except Refused as exc:
-        raise _held_refusal(port.name, exc, prefix, wait_s) from exc
+        raise _held_refusal(port.name, exc, prefix, 0.0) from exc
 
 
 def main(
@@ -374,17 +344,16 @@ def _run(
     census: Census,
 ) -> int:
     """One ``dep`` run on *root*; a building one runs under :func:`venvcurrent.exclusive_build`."""
-    base, selected, paths = _dep_project.read_project(root, args.extra or depneeds.task_extras(root))
+    base, selected, paths = _dep_project.read_project(root, depneeds.requested(root, args.extras, full=args.full))
     live = Path(base).parent.parent
     if Path(base).is_file() and Path(_snapshot(base)[0]).resolve() != live.resolve():
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
     environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
-    if why := init_submodules(root, dry_run=args.dry_run):
-        emit(f'REFUSED: {why}')
-        return 1
-    bootstrapping = args.bootstrap is not None and not args.dry_run
-    if bootstrapping and (why := _prerequisites(root, run=run, environment=environment)):
+    why = init_submodules(root, dry_run=args.dry_run)
+    if not why and args.bootstrap is not None and not args.dry_run:
+        why = _prerequisites(root, run=run, environment=environment)
+    if why:
         emit(f'REFUSED: {why}')
         return 1
     if locking:
@@ -393,6 +362,13 @@ def _run(
         )
         if code:
             return code
+    if line := _dep_reuse.reused(
+        root, live, selected, local=args.local, rebuild=args.dry_run or locking or args.bootstrap is not None
+    ):
+        emit(line)
+        return 0
+    natives = buildidentity.declared(root)  # read BEFORE the build: the inputs it builds from
+    venvplace.prepare(root, environment, dry_run=args.dry_run)  # the declared venvs and build roots
     prefix, python = venvcurrent.target(root, base, live, side_by_side=not args.dry_run)
     environment['UV_PROJECT_ENVIRONMENT'] = str(prefix)
     try:
@@ -402,6 +378,8 @@ def _run(
             selected,
             frozen=args.bootstrap is not None or locking,
         )
+        rebuilt = _dep_reuse.reinstall(live, natives)
+        command += rebuilt
         overlay = _dep_local.step(
             root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
         )
@@ -428,11 +406,14 @@ def _run(
             environment=environment,
             census=census,
             then=overlay,
+            builds=bool(rebuilt),  # a sync rebuilding no native asks no build claim
         )
     except HeldEnvironmentError as exc:
         emit(f'REFUSED: {exc}')
         return 1
     emit(result.render())
+    if not args.dry_run and not result.returncode:
+        _dep_reuse.remember(prefix, root, selected, natives)
     stale = publish_built(root, prefix, live, ok=not result.returncode, census=census)
     _name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
     synced = not args.dry_run and not result.returncode

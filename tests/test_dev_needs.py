@@ -135,3 +135,32 @@ def test_an_unregistered_need_on_a_test_is_refused_at_collection(pytester: pytes
     result = pytester.runpytest('-p', 'no:cacheprovider')
     result.stderr.fnmatch_lines(["*test_x*'beos'*"])
     assert result.ret != 0
+
+
+def test_a_test_needing_an_extra_not_installed_is_refused_by_name_never_skipped(
+    pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 #13 65208: an extra is installable here, so its lack is a named refusal with the door, on every run.
+
+    Both spellings: ``@needs("extra:...")`` and a resource marker ``[tool.dev_lab.dep] needs`` maps to an extra.
+    PLANTED CONTROL: a test needing an installed extra runs.
+    """
+    monkeypatch.delenv(PRODUCING_VAR, raising=False)
+    pytester.makefile(
+        '.toml',
+        pyproject=(
+            '[project]\nname="example"\nversion="0"\n'
+            '[project.optional-dependencies]\nheavy=["no-such-dist-xyz"]\nlight=["pytest"]\n'
+            '[tool.lab_commons.tests]\nresources=["learn", "extra_heavy", "extra_light"]\n'
+            '[tool.dev_lab.dep]\nextras=[]\nneeds={learn="heavy"}\n'
+        ),
+    )
+    pytester.makepyfile(
+        'import pytest\nfrom dev_lab.dev.needs import needs\n'
+        '@needs("extra:heavy")\ndef test_spelled():\n    pass\n'
+        '@pytest.mark.learn\ndef test_marked():\n    pass\n'
+        '@needs("extra:light")\ndef test_present():\n    pass\n'
+    )
+    result = pytester.runpytest('-p', 'no:cacheprovider')
+    result.assert_outcomes(passed=1, failed=2)
+    result.stdout.fnmatch_lines(['*needs extra `heavy` -- door: python -m dev_lab.dev.dep --sync --with heavy*'])

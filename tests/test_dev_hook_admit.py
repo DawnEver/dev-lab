@@ -44,12 +44,16 @@ def _payload(command: str, cwd: Path) -> dict[str, object]:
 
 @pytest.mark.parametrize('command', _LINES)
 def test_an_unwired_checkout_is_refused_by_name_for_each_verb(repo: Path, command: str) -> None:
-    """PLANTED CONTROL: nothing installed -- every history-writing verb is refused, naming both doors."""
+    """PLANTED CONTROL: nothing installed -- every history-writing verb is refused, naming the wiring door.
+
+    v1 #1 65300: the door is the hook install alone, run from the interpreter at hand -- never a full environment
+    build of the target, which queued a second checkout's wiring behind the native build's memory claim.
+    """
     said = _hook_admit.payload_refusal(_payload(command, repo), hook_install.unwired, 'py')
     assert said is not None
     assert said.startswith(f'{_hook_admit.RULE_ID}: {repo.resolve().as_posix()}')
-    assert f'py -m dev_lab.dev.dep --bootstrap {repo.resolve().as_posix()}' in said
-    assert '-m dev_lab.dev.hook_install --repo' in said
+    assert 'dep --bootstrap' not in said
+    assert f'py -m dev_lab.dev.hook_install --repo {repo.resolve().as_posix()} --install' in said
     assert '--install' in said
 
 

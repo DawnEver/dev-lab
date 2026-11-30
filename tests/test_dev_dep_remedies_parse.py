@@ -24,8 +24,8 @@ _REPO = Path(__file__).resolve().parents[1]
 #: with a comma or a paren, or a sentence's closing period).
 _VALUE = r'"?(?:<[\w-]+>|\{[\w.]+\}|\$\w+|\[?ROOT\]?|\.|[\w./:~-]+(?<![.,]))"?(?=[\s`\x27")]|$)'
 _SPELLED = re.compile(rf'-m dev_lab\.dev\.dep((?:\s+(?:--?[a-z][\w-]*|{_VALUE}))*)')
-#: ``{flags}`` is depneeds' remedy; the flags it stands for are ``--extra`` rows.
-_FILLED = {'{flags}': '--extra x'}
+#: ``{flags}`` is depneeds' remedy; the flags it stands for are ``--with`` rows.
+_FILLED = {'{flags}': '--with x'}
 #: A flag whose value the caller appends after the printed prefix (``DEFAULT_DOOR + ' ' + root``).
 _VALUED = frozenset({'--bootstrap', '--root'})
 #: Deny-row test commands, not remedies: ``dep --dry-run`` is a hook fixture.

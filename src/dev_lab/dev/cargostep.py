@@ -46,6 +46,7 @@ from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
 from dev_lab.dev.reports import StepReport
+from dev_lab.dev.venvplace import cargo_target
 
 __all__ = [
     'BANNER',
@@ -138,8 +139,12 @@ def workspaces(root: Path, tracked: Iterable[str]) -> tuple[str, ...]:
     return tuple(found)
 
 
-def argv(cargo: str, manifest: str, command: str) -> list[str]:
-    """The cargo argv of one :data:`COMMANDS` entry for *manifest*'s workspace."""
+def argv(cargo: str, manifest: str, command: str, target: Path | None = None) -> list[str]:
+    """The cargo argv of one :data:`COMMANDS` entry for *manifest*'s workspace, building into *target* when given.
+
+    *target* is the checkout's declared ``build`` root (:func:`dev_lab.dev.venvplace.cargo_target`); ``fmt`` builds
+    nothing and takes none.
+    """
     tail = {
         'fmt': ['--all', '--', '--check'],
         'clippy': ['--workspace', '--all-targets', '--locked', '--', '-D', 'warnings'],
@@ -147,7 +152,8 @@ def argv(cargo: str, manifest: str, command: str) -> list[str]:
         'doc': ['--workspace', '--no-deps', '--locked', '--config', 'build.rustdocflags=["-D", "warnings"]'],
         'test': ['--workspace', '--locked'],
     }[command]
-    return [cargo, command, '--manifest-path', manifest, *tail]
+    placed = ['--target-dir', str(target)] if target is not None and command != 'fmt' else []
+    return [cargo, command, '--manifest-path', manifest, *placed, *tail]
 
 
 def _owning_crate(root: Path, arg: str) -> str | None:
@@ -228,7 +234,7 @@ def step(
         return StepReport(name=name, truncated=(why,))
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         run, record = heavybox.boxed(
-            argv(cargo, manifest, command), command, root=root, queue_s=heavybox.MEASURE_WAIT_S,
+            argv(cargo, manifest, command, cargo_target(root)), command, root=root, queue_s=heavybox.MEASURE_WAIT_S,
             outcome=Path(scratch) / 'outcome.json',
         )  # fmt: skip
         code = tee(run, cwd=root, handle=handle)
@@ -267,7 +273,7 @@ def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | N
     def boxed(manifest: str, command: str) -> int:
         with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
             spelled, record = heavybox.boxed(
-                argv(toolchain, manifest, command), command, root=root, queue_s=heavybox.WAIT_S,
+                argv(toolchain, manifest, command, cargo_target(root)), command, root=root, queue_s=heavybox.WAIT_S,
                 outcome=Path(scratch) / 'outcome.json',
             )  # fmt: skip
             code = launch(spelled)

@@ -37,9 +37,13 @@ from lab_commons.hpc.needsets import BASE
 from lab_commons.log import emit
 
 from dev_lab.dev import taskledger
+from dev_lab.dev.devdeclared import HOST_NEEDS, host_needs
 from dev_lab.dev.partrows import needs_of_row
 
-__all__ = ['declared_needs', 'extras_for', 'flags', 'main', 'missing_for_part', 'task_extras', 'task_needs']
+__all__ = [
+    'declared_needs', 'extras_for', 'flags', 'full_extras', 'main', 'missing_for_part', 'requested', 'task_extras',
+    'task_needs',
+]  # fmt: skip
 
 #: A requirement's distribution name: the leading identifier, before extras, versions, URLs or markers.
 _NAME: Final = re.compile(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)')
@@ -75,11 +79,11 @@ def missing_for_part(root: Path, part: str, *, installed: Callable[[str], bool] 
     ]
     if not missing:
         return None
-    flags = ' '.join(f'--extra {extra}' for extra in dict.fromkeys([*found.extras, *missing]))
+    flags = ' '.join(f'--with {extra}' for extra in dict.fromkeys(missing))
     need_list = ', '.join(repr(extra) for extra in missing)
     return (
         f'verify: refused -- part {part} needs extra {need_list}, not installed in this environment '
-        f'(D78: extras are installed on demand); add it: python -m dev_lab.dev.dep --root {root} --sync {flags}'
+        f'(D78: extras are installed on demand); door: python -m dev_lab.dev.dep --root {root} --sync {flags}'
     )
 
 
@@ -116,9 +120,29 @@ def extras_for(root: Path, needs: tuple[str, ...]) -> tuple[str, ...]:
     return extras.extras_for(_manifest(root), needs, str(root / 'pyproject.toml'))
 
 
-def flags(root: Path, part: str) -> str:
-    """The ``uv sync`` extra flags an environment of *root* for *part* (a need-set name) selects."""
-    return ' '.join(f'--extra {extra}' for extra in extras_for(root, tuple(sorted(needs_of_row(part)))))
+def full_extras(root: Path) -> tuple[str, ...]:
+    """EVERY extra of *root* but the host-variant ones, which the host's own declaration picks.
+
+    CI, HPC and the integrator train gate judge the full set (v1 #13 65208); a host-variant extra
+    (:data:`~dev_lab.dev.devdeclared.HOST_NEEDS`) is chosen by the host's ``cuda``, never both.
+    """
+    manifest = _manifest(root)
+    variants = {extra for need, extra in declared_needs(root).items() if need in HOST_NEEDS.values()}
+    project = manifest.get('project', {})
+    available: dict[str, object] = project.get('optional-dependencies', {}) if isinstance(project, dict) else {}
+    return tuple(str(extra) for extra in available if extra not in variants)
+
+
+def requested(root: Path, extras: Sequence[str] | None, *, full: bool) -> tuple[str, ...] | None:
+    """The extras a ``dep`` run asks beyond the declared ones: ``--full``, else ``--with``, else the task's needs."""
+    return full_extras(root) if full else (tuple(extras) if extras else task_extras(root))
+
+
+def flags(root: Path, part: str, *, full: bool = False) -> str:
+    """The ``uv sync`` extra flags an environment of *root* for *part* (a need-set name), or *full*, selects."""
+    needs = (*host_needs(), *(() if full else sorted(needs_of_row(part))))  # the host picks its builds
+    chosen = (*full_extras(root), *extras_for(root, needs)) if full else extras_for(root, needs)
+    return ' '.join(f'--extra {extra}' for extra in dict.fromkeys(chosen))
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -128,9 +152,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     flag = sub.add_parser('flags', help="the part's `--extra` flags: the declared extras plus its needs' extras")
     flag.add_argument('--root', type=Path, default=Path.cwd())
     flag.add_argument('--part', default=BASE, help=f'a need-set name (default {BASE})')
+    flag.add_argument('--full', action='store_true', help='every extra (CI, HPC, the train gate)')
     args = parser.parse_args(argv)
     try:
-        emit(flags(args.root, args.part))
+        emit(flags(args.root, args.part, full=args.full))
     except (ValueError, TypeError) as refused:
         emit(f'depneeds: refused -- {refused}', err=True)
         return 2

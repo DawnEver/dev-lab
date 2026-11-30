@@ -31,6 +31,7 @@ __all__ = [
     'UvCacheRefused',
     'declared',
     'declared_by',
+    'host_needs',
     'layered',
     'merge',
     'this_machine',
@@ -43,6 +44,20 @@ OWN_TABLE: Final = 'devhost'
 UV_CACHE: Final = 'uv_cache'
 #: The variable uv reads its cache location from.
 UV_CACHE_ENV: Final = 'UV_CACHE_DIR'
+
+
+#: The host file's ``[dev]`` key declaring a CUDA GPU (a bool), rendered under :data:`OWN_TABLE`. Declared, never
+#: probed (v1 #13 65176): the host's declaration picks which build of an accelerated package a sync installs.
+CUDA: Final = 'cuda'
+#: The need a host declaring a CUDA GPU carries, and the one every other host carries: a repo maps each to an extra
+#: in ``[tool.dev_lab.dep] needs`` (e.g. ``host-cuda = "torch-cuda"``); a repo mapping neither installs as before.
+HOST_NEEDS: Final = {True: 'host-cuda', False: 'host-cpu'}
+
+
+def host_needs(live: Mapping[str, Any] | None = None) -> tuple[str, ...]:
+    """The needs this machine's declaration carries into every ``dep`` sync: :data:`HOST_NEEDS` of its ``cuda``."""
+    table: Mapping[str, Any] = (machineconfig.machine() if live is None else live).get(OWN_TABLE) or {}
+    return (HOST_NEEDS[table.get(CUDA) is True],)
 
 
 class UvCacheRefused(ValueError):

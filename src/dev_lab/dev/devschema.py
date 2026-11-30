@@ -62,6 +62,7 @@ SCHEMA: Final = {
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
     'client_keys': list, 'hostname': str, 'key_account': str, 'forge_reach': list, 'servers': dict,
     'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str,
+    'cuda': bool,
 }  # fmt: skip
 #: ``[dev] forge_reach``: the transports this machine reaches the forge's approval doors (consent, break-glass) by,
 #: in its order of preference -- ``ssh`` (port 22) and/or ``https`` (443, :mod:`dev_lab.ops.httpsdoor`). Undeclared
@@ -96,8 +97,11 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: every one of its key comments (:func:`key_comment_defects`); ``forge_reach`` -- the transports its own network lets
 #: it reach the forge by (:data:`FORGE_REACH`); ``hpc_reach`` -- how its network reaches each cluster
 #: (:data:`HPC_REACH`); ``uv_cache`` -- the absolute path uv caches in on this machine, rendered as the machine file's
-#: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_env`; undeclared is uv's default).
-HOST_ONLY: Final = ('channels', 'client_keys', 'hostname', 'forge_reach', 'operates_servers', 'hpc_reach', 'uv_cache')
+#: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_env`; undeclared is uv's default); ``cuda`` -- whether
+#: this machine has a CUDA GPU, rendered as ``[devhost] cuda`` (:func:`dev_lab.dev.devdeclared.host_needs`).
+HOST_ONLY: Final = (
+    'channels', 'client_keys', 'hostname', 'forge_reach', 'operates_servers', 'hpc_reach', 'uv_cache', 'cuda',
+)  # fmt: skip
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
 #: the workstation login is one person's, so another person's machine names its own; ``key_account`` -- the account
 #: named before ``@`` in every client key comment, likewise one person's. A host restating the family's value is still

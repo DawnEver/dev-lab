@@ -30,7 +30,7 @@ def test_a_part_whose_need_maps_to_an_uninstalled_extra_names_the_sync_door(tmp_
     assert refusal is not None
     assert "needs extra 'simba'" in refusal
     # the door keeps the declared selection and adds the missing extra (explicit flags narrow)
-    assert f'python -m dev_lab.dev.dep --root {root} --sync --extra dev --extra simba' in refusal
+    assert f'python -m dev_lab.dev.dep --root {root} --sync --with simba' in refusal
 
 
 def test_an_installed_extra_admits_the_part(tmp_path: Path) -> None:
@@ -137,3 +137,23 @@ def test_the_flags_door_prints_the_part_selection_and_refuses_an_undeclared_defa
     assert capsys.readouterr().out.strip() == '--extra dev --extra simba'
     undeclared = _root(tmp_path, _MANIFEST.replace('extras=["dev"]\n', ''))
     assert depneeds.main(['flags', '--root', str(undeclared)]) == 2, 'planted: no declared extras is refused'
+
+
+def test_the_full_set_is_every_extra_and_the_host_picks_its_variant(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 #13 65208: CI, HPC and the train gate resolve the FULL set; the torch build is the host's declaration."""
+    monkeypatch.setattr(depneeds, 'host_needs', lambda: ('host-cpu',))
+    root = _root(
+        tmp_path,
+        '[project]\nname="example"\nversion="0"\n[project.optional-dependencies]\n'
+        'dev=["pytest"]\nlearn=["torch"]\ntorch-cpu=["torch"]\ntorch-cuda=["torch"]\n'
+        '[tool.dev_lab.dep]\nextras=["dev"]\nneeds={learn="learn", host-cpu="torch-cpu", host-cuda="torch-cuda"}\n',
+    )
+    assert depneeds.full_extras(root) == ('dev', 'learn')
+    assert depneeds.requested(root, None, full=True) == ('dev', 'learn')
+    assert depneeds.requested(root, ['learn'], full=False) == ('learn',)
+    assert depneeds.flags(root, 'base') == '--extra dev --extra torch-cpu'
+    assert depneeds.flags(root, 'base', full=True) == '--extra dev --extra learn --extra torch-cpu'
+    monkeypatch.setattr(depneeds, 'host_needs', lambda: ('host-cuda',))
+    assert depneeds.flags(root, 'base') == '--extra dev --extra torch-cuda'

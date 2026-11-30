@@ -15,6 +15,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import uvrelease
 from dev_lab.dev._dep_network import CHILD_WALL_S, run_change
+from dev_lab.dev.devdeclared import host_needs
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.lockcheck import (
     TOOLCHAIN,
@@ -350,7 +351,7 @@ def read_project(root: Path, requested: Sequence[str] | None) -> tuple[str, tupl
     """
     manifest = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
     available = manifest.get('project', {}).get('optional-dependencies', {})
-    declared = extras.extras_for(manifest, (), str(root / 'pyproject.toml'))
+    declared = extras.extras_for(manifest, host_needs(), str(root / 'pyproject.toml'))  # the host picks its builds
     # A named extra ADDS to the always-on ones (dev-lab #1005): `--extra gpu` replacing `dev` left no dev_lab.
     selected = tuple(dict.fromkeys([*declared, *(requested or ())]))
     unknown = set(selected) - set(available)

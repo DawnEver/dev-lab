@@ -1,0 +1,163 @@
+"""NATIVE BUILD IDENTITY: an editable path dependency is keyed by its build inputs, and a stale native refuses.
+
+Planted on a real git tree and a real ``.dist-info`` (read through :mod:`importlib.metadata`), both directions:
+the same inputs key the same (an mtime, another commit), a moved input keys apart (a dirty edit), and a native
+built from other inputs than the tree's refuses naming ``dep --sync`` while a matching one passes.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from importlib import metadata
+from pathlib import Path
+
+import pytest
+
+from dev_lab.dev import buildidentity, verdictenv, verify
+
+_GIT = shutil.which('git') or 'git'
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run([_GIT, '-C', str(root), *args], check=True, capture_output=True)
+
+
+def _repo(tmp_path: Path) -> Path:
+    """A checkout with a cargo workspace ``rust/`` holding a pybind crate, and a pure-Python sibling ``lib/``."""
+    root = tmp_path / 'repo'
+    crate = root / 'rust' / 'pybind' / 'native'
+    crate.mkdir(parents=True)
+    (root / 'rust' / 'Cargo.toml').write_text('[workspace]\nmembers = ["pybind/native"]\n', encoding='utf-8')
+    (root / 'rust' / 'Cargo.lock').write_text('version = 4\n', encoding='utf-8')
+    (crate / 'Cargo.toml').write_text('[package]\nname = "native"\n', encoding='utf-8')
+    (crate / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
+    (root / 'lib').mkdir()
+    (root / 'lib' / 'mod.py').write_text('A = 1\n', encoding='utf-8')
+    (root / 'README').write_text('x\n', encoding='utf-8')
+    _git(root, 'init', '-q')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')
+    return root
+
+
+def _site(tmp_path: Path, name: str, source: Path, stamp: str | None = None) -> Path:
+    """A site directory holding *name* installed editable from *source*, stamped with *stamp* when given."""
+    site = tmp_path / 'site'
+    info = site / f'{name}-0.0.0.dist-info'
+    info.mkdir(parents=True, exist_ok=True)
+    (info / 'METADATA').write_text(f'Metadata-Version: 2.1\nName: {name}\nVersion: 0.0.0\n', encoding='utf-8')
+    url = {'url': source.as_uri(), 'dir_info': {'editable': True}}
+    (info / 'direct_url.json').write_text(json.dumps(url), encoding='utf-8')
+    if stamp is not None:
+        (info / buildidentity.STAMP).write_text(stamp, encoding='utf-8')
+    return site
+
+
+def _dists(site: Path) -> list[metadata.Distribution]:
+    return list(metadata.distributions(path=[str(site)]))
+
+
+def test_the_identity_is_the_tracked_contents_not_the_mtime_nor_the_commit(tmp_path: Path) -> None:
+    """Same inputs key the same across a touch and an unrelated commit; a dirty edit keys apart, and back."""
+    root = _repo(tmp_path)
+    rust = root / 'rust'
+    first = buildidentity.identity(rust)
+    source = rust / 'pybind' / 'native' / 'lib.rs'
+    os.utime(source, (1_000_000, 1_000_000))
+    assert buildidentity.identity(rust) == first
+    (root / 'README').write_text('moved outside the inputs\n', encoding='utf-8')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'two')
+    assert buildidentity.identity(rust) == first
+    source.write_text('fn b() {}\n', encoding='utf-8')
+    assert buildidentity.identity(rust) != first
+    source.write_text('fn a() {}\n', encoding='utf-8')
+    (rust / 'Cargo.lock').write_text('version = 5\n', encoding='utf-8')
+    assert buildidentity.identity(rust) != first
+
+
+def test_a_crate_inside_a_cargo_workspace_builds_from_the_whole_workspace(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    assert buildidentity.inputs_root(root / 'rust' / 'pybind' / 'native') == (root / 'rust', True)
+    assert buildidentity.inputs_root(root / 'lib') == (root / 'lib', False)
+
+
+def test_the_env_key_names_the_installed_build_not_the_version(tmp_path: Path) -> None:
+    """Two builds of ``native==0.0.0`` from other inputs are two environments; an unstamped one says so."""
+    root = _repo(tmp_path)
+    crate = root / 'rust' / 'pybind' / 'native'
+    lines = verdictenv.verdict_manifest(
+        tmp_path, ('cpython', 'native==0.0.0'), _dists(_site(tmp_path, 'native', crate, 'aaaa'))
+    )
+    assert lines == ('cpython', 'native==0.0.0+build.aaaa')
+    (crate.parent.parent / 'Cargo.lock').write_text('moved\n', encoding='utf-8')
+    again = verdictenv.verdict_manifest(tmp_path, ('cpython', 'native==0.0.0'), _dists(tmp_path / 'site'))
+    assert again == lines  # the INSTALLED build keys the environment, never the tree it may lag
+    (tmp_path / 'site' / 'native-0.0.0.dist-info' / buildidentity.STAMP).unlink()
+    unstamped = verdictenv.verdict_manifest(tmp_path, ('cpython', 'native==0.0.0'), _dists(tmp_path / 'site'))
+    assert unstamped == ('cpython', f'native==0.0.0+build.{buildidentity.UNSTAMPED}')
+
+
+def test_a_pure_python_editable_is_keyed_by_its_live_tree(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    site = _site(tmp_path, 'lib', root / 'lib')
+    before = verdictenv.verdict_manifest(tmp_path, ('lib==0.0.0',), _dists(site))
+    assert before == (f'lib==0.0.0+build.{buildidentity.identity(root / "lib")}',)
+    (root / 'lib' / 'mod.py').write_text('A = 2\n', encoding='utf-8')
+    assert verdictenv.verdict_manifest(tmp_path, ('lib==0.0.0',), _dists(site)) != before
+
+
+def test_a_native_built_from_other_inputs_refuses_naming_dep_sync(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    crate = root / 'rust' / 'pybind' / 'native'
+    built = buildidentity.identity(root / 'rust')
+    assert buildidentity.refusal(_dists(_site(tmp_path, 'native', crate, built))) is None
+    (crate / 'lib.rs').write_text('fn moved() {}\n', encoding='utf-8')
+    why = buildidentity.refusal(_dists(tmp_path / 'site'))
+    assert why is not None
+    assert 'native' in why
+    assert built in why
+    assert buildidentity.identity(root / 'rust') in why
+    assert 'dev_lab.dev.dep --sync' in why
+
+
+def test_an_unstamped_native_refuses_and_a_pure_editable_never_does(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    why = buildidentity.refusal(_dists(_site(tmp_path, 'native', root / 'rust' / 'pybind' / 'native')))
+    assert why is not None
+    assert buildidentity.UNSTAMPED in why
+    assert buildidentity.refusal(_dists(_site(tmp_path / 'pure', 'lib', root / 'lib'))) is None
+
+
+def test_dep_stamps_the_declared_natives_with_the_identity_it_built_from(tmp_path: Path) -> None:
+    """The declared editable natives (``[tool.uv.sources]``) are read before the build and stamped after it."""
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text(
+        '[tool.uv.sources]\n'
+        'native = { path = "rust/pybind/native", editable = true }\n'
+        'lib = { path = "lib", editable = true }\n'
+        'other = { git = "https://example.invalid/o" }\n',
+        encoding='utf-8',
+    )
+    declared = buildidentity.declared(root)
+    assert declared == {'native': buildidentity.identity(root / 'rust')}
+    prefix = tmp_path / 'env'
+    site = prefix / 'Lib' / 'site-packages'
+    site.parent.mkdir(parents=True)
+    _site(tmp_path, 'native', root / 'rust' / 'pybind' / 'native').rename(site)
+    buildidentity.stamp(prefix, declared)
+    assert buildidentity.installed(prefix) == declared
+    assert buildidentity.refusal(_dists(site)) is None
+
+
+def test_verify_refuses_a_stale_native_before_it_runs_anything(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The refusal is verify's own, ahead of the run cache and pytest: exit USAGE, the door printed."""
+    monkeypatch.setattr(
+        verify.buildidentity, 'refusal', lambda: 'verify: refused -- planted stale native; door dep --sync'
+    )
+    assert verify.main(['--', 'tests/test_dev_buildidentity.py']) == verify.ProducerExit.USAGE
+    assert 'planted stale native' in capsys.readouterr().err

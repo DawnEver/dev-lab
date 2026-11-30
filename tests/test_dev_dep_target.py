@@ -282,7 +282,7 @@ def test_a_worktree_targeting_its_own_main_keeps_the_worktree_cause(tmp_path) ->
 def test_an_unknown_extra_refuses_before_sync(tmp_path) -> None:
     (tmp_path / 'pyproject.toml').write_text('[project]\nname="empty"\nversion="0"\n', encoding='utf-8')
     with pytest.raises(ValueError, match='unknown dependency extras'):
-        dep.main(['--bootstrap', str(tmp_path), '--extra', 'undeclared'], cwd=tmp_path)
+        dep.main(['--bootstrap', str(tmp_path), '--with', 'undeclared'], cwd=tmp_path)
 
 
 def test_bootstrap_refuses_an_own_venv_alias_to_another_environment(tmp_path) -> None:
@@ -634,7 +634,7 @@ def test_an_explicit_extra_still_selects_it(tmp_path) -> None:
         calls.append(tuple(argv))
         return uv_child(argv, kwargs)
 
-    assert dep.main(['--sync', '--extra', 'all'], cwd=tmp_path, run=run) == 0
+    assert dep.main(['--sync', '--with', 'all'], cwd=tmp_path, run=run) == 0
     command = calls[0]
     assert [command[i + 1] for i, flag in enumerate(command) if flag == '--extra'] == ['all']
 
@@ -655,7 +655,7 @@ def test_a_named_extra_adds_to_the_declared_extras_and_never_drops_dev(tmp_path)
         calls.append(tuple(argv))
         return uv_child(argv, kwargs)
 
-    assert dep.main(['--sync', '--extra', 'gpu'], cwd=tmp_path, run=run) == 0
+    assert dep.main(['--sync', '--with', 'gpu'], cwd=tmp_path, run=run) == 0
     command = calls[0]
     assert [command[i + 1] for i, flag in enumerate(command) if flag == '--extra'] == ['dev', 'gpu']
 

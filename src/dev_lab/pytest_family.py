@@ -88,7 +88,7 @@ def pytest_runtest_call(item: pytest.Item) -> None:
     fixtures; a measure's is a named skip, NOT RUNNABLE HERE.
     """
     module = importlib.import_module('dev_lab.dev.needs')
-    if module.declared(item, root=item.config.rootpath):
+    if module.declared(item, root=item.config.rootpath) or module.served_extras(item, root=item.config.rootpath):
         host = module.Host.this()
         producing = bool(host.environ.get(importlib.import_module('dev_lab.dev.producer').PRODUCING_VAR))
         module.judge(item, root=item.config.rootpath, host=host, producing=producing)
