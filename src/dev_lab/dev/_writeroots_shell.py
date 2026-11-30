@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-__all__ = ['shell_assignments', 'shell_targets']
+__all__ = ['command_segments', 'shell_assignments', 'shell_targets']
 
 _TOKEN: Final = re.compile(r"""\d?>>?|&>>?|\|\||&&|[|;&\n]|<<?|(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s|;&<>"'])+""")
 _HEREDOC: Final = re.compile(r"""<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1""")
@@ -133,6 +133,48 @@ def shell_targets(command: str) -> list[tuple[str, str]]:
         elif token not in ('<', '<<'):
             segment.append(token)
     return [(target, where) for target, where in found if target and target.casefold() not in _DISCARDS]
+
+
+def command_segments(command: str, cwd: str = '') -> list[tuple[list[str], str]]:
+    """Each command segment of *command* as (its unquoted words, the directory it runs in), in order.
+
+    The ONE reading of which tree a line targets (#1199), for every row that judges "the checkout": a leading
+    ``cd``/``pushd``/``Set-Location`` moves the directory later segments run in, and a ``[launcher ...] bash -c
+    '<script>'`` segment (``timeout 50m bash -c '...'``, BACKGROUND-SHELL-IS-BOUNDED's form) is followed by its
+    script's own segments, read from the directory it was launched in. A redirect stays a word of its segment
+    (``>`` and its target), so a caller reads it; ``2>&1`` is dropped. The directory is as spelled, joined onto
+    *cwd*; ``''`` is the call's own.
+    """
+    found: list[tuple[list[str], str]] = []
+    segment: list[str] = []
+    duplicating = False
+    for token in [*_TOKEN.findall(_without_heredoc_bodies(command)), '\n']:
+        if duplicating:
+            duplicating = False
+            if token.isdigit() or token == '-':  # noqa: S105 -- a shell token, no secret
+                continue
+        if token == '&' and segment and _REDIRECT.fullmatch(segment[-1]):  # noqa: S105 -- a shell token
+            segment.pop()
+            duplicating = True
+        elif token in _SEPARATORS:
+            cwd = _segment(segment, cwd, found)
+            segment = []
+        elif token not in ('<', '<<'):
+            segment.append(_unquote(token))
+    return found
+
+
+def _segment(words: list[str], cwd: str, found: list[tuple[list[str], str]]) -> str:
+    """Append one segment (and its ``bash -c`` script's) to *found*; return the directory after it."""
+    if not words:
+        return cwd
+    found.append((words, cwd))
+    script = _shell_script(words)
+    if script is not None:
+        found.extend(command_segments(script, cwd))
+    verb = words[0].replace('\\', '/').rsplit('/', 1)[-1].casefold()
+    operands = [one for one in words[1:] if not one.startswith('-')]
+    return _join(cwd, operands[0]) if verb in _CD and operands else cwd
 
 
 #: ``NAME=value`` opening a segment: an assignment a later target of the same line may name (#1070).

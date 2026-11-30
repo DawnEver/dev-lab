@@ -36,7 +36,6 @@ import argparse
 import hashlib
 import json
 import re
-import shlex
 import sys
 import time
 import tomllib
@@ -48,6 +47,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final
 from lab_commons.launch import run
 
 from dev_lab.dev._frozen_python import python_targets
+from dev_lab.dev._writeroots_shell import command_segments
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -300,7 +300,6 @@ def refuse_write(path: Path) -> str | None:
     return None
 
 
-_SEGMENTS: Final = re.compile(r'&&|\|\||[;|\n]')
 _REMOVERS: Final = frozenset({'mv', 'rm', 'touch', 'tee', 'truncate', 'Move-Item', 'Remove-Item', 'New-Item'})
 _SETTERS: Final = frozenset({'Set-Content', 'Out-File', 'Add-Content', 'Clear-Content'})
 
@@ -338,19 +337,26 @@ def _verb_targets(words: list[str]) -> list[str]:
     return []
 
 
-def shell_targets(command: str) -> list[str]:
-    """The paths *command* writes, moves or removes: redirect targets and the write verbs' operands."""
-    found: list[str] = []
-    for segment in _SEGMENTS.split(command):
-        try:
-            words = [w.strip('"\'') for w in shlex.split(segment, posix=False)]
-        except ValueError:
-            continue
+def _git_dir(words: list[str], here: Path) -> tuple[list[str], Path]:
+    """*words* without git's ``-C <dir>`` options, and the directory they move *here* to."""
+    while words[:1] and words[0].rsplit('/', 1)[-1] == 'git' and words[1:2] == ['-C'] and words[2:3]:
+        here, words = here / words[2], ['git', *words[3:]]
+    return words, here
+
+
+def shell_targets(command: str, cwd: Path) -> list[Path]:
+    """The paths *command* writes, moves or removes, run from *cwd*: redirect targets and the write verbs' operands.
+
+    Each is read from the directory its segment runs in (:func:`~dev_lab.dev._writeroots_shell.command_segments`:
+    a ``cd`` chain, inside a bounded ``bash -c`` too, then git's ``-C``), so the tree judged is the one the line
+    TARGETS (#1199). An interpreter's literals are read from *cwd*.
+    """
+    found: list[Path] = []
+    for spelled, where in command_segments(command):
+        words, here = _git_dir(spelled, cwd / where)
         targets, rest = _redirects(words)
-        found.extend(targets)
-        if rest:
-            found.extend(_verb_targets(rest))
-    return [*found, *python_targets(command)]
+        found.extend(here / Path(token).expanduser() for token in [*targets, *(_verb_targets(rest) if rest else [])])
+    return [*found, *(cwd / Path(token).expanduser() for token in python_targets(command))]
 
 
 def _shell_refusal(payload: Mapping[str, object]) -> str | None:
@@ -358,11 +364,7 @@ def _shell_refusal(payload: Mapping[str, object]) -> str | None:
     if not isinstance(tool_input, dict):
         return None
     cwd = Path(str(payload.get('cwd') or Path.cwd()))
-    for token in shell_targets(str(tool_input.get('command', ''))):
-        target = Path(token).expanduser()
-        if reason := refuse_write(target if target.is_absolute() else cwd / target):
-            return reason
-    return None
+    return next(filter(None, map(refuse_write, shell_targets(str(tool_input.get('command', '')), cwd))), None)
 
 
 def _request(root: Path, now: datetime) -> str:

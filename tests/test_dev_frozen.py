@@ -297,3 +297,43 @@ def test_shell_judge_refuses_writes_onto_frozen_paths(repo: Path, command: str, 
 def test_deny_row_asks_the_judge() -> None:
     assert USER_FROZEN_FILES['asks'] == 'dev_lab.dev.frozen'
     assert USER_FROZEN_FILES['id'] == frozen.RULE_ID
+
+
+def _admit(command: str, cwd: Path) -> int:
+    payload = {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(cwd)}
+    return frozen.main(['--admit'], stdin=io.BytesIO(json.dumps(payload).encode()), stdout=io.BytesIO())
+
+
+def _plain_checkout(root: Path) -> Path:
+    """A checkout that freezes nothing, holding the same settings file."""
+    root.mkdir(parents=True)
+    _git(root, 'init', '-q')
+    (root / '.vscode').mkdir()
+    (root / _SETTINGS).write_bytes(_BYTES)
+    return root
+
+
+@pytest.mark.parametrize(
+    'shape',
+    [
+        'cd {tree} && rm {path}',
+        "timeout 50m bash -c 'cd {tree} && rm {path}'",
+        'cd {tree}; echo x > {path}',
+    ],
+)
+def test_shell_judge_reads_the_freeze_of_the_tree_the_line_targets(repo: Path, tmp_path: Path, shape: str) -> None:
+    """#1199: the frozen set is the TARGET tree's, reached through a leading ``cd`` (inside ``bash -c`` too).
+
+    PLANTED CONTROL both ways: from the frozen session checkout into an unfrozen tree admits; from an unfrozen
+    session checkout into the frozen tree refuses.
+    """
+    other = _plain_checkout(tmp_path / 'other')
+    assert _admit(shape.format(tree=other.as_posix(), path=_SETTINGS), repo) == 0
+    assert _admit(shape.format(tree=repo.as_posix(), path=_SETTINGS), other) == 1
+
+
+def test_shell_judge_reads_the_freeze_of_the_repo_owning_an_absolute_path(repo: Path) -> None:
+    """#1199: a path in another checkout (a worktree nested under the session's) is judged by that checkout."""
+    nested = _plain_checkout(repo / '.claude' / 'worktrees' / 'x')
+    assert _admit(f'rm {(nested / _SETTINGS).as_posix()}', repo) == 0
+    assert _admit(f'rm {(repo / _SETTINGS).as_posix()}', nested) == 1

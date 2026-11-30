@@ -190,6 +190,9 @@ def sync(root: Path, policy: Policy, refs: Sequence[str] | None = None) -> tuple
         if tried.behind == 0:
             continue
         done = _git(root, 'merge', '--no-ff', '--no-commit', ref)
+        if done.returncode != 0 and (shadowed := _untracked_in_the_way(done)):
+            _adopt(root, ref, shadowed)
+            done = _git(root, 'merge', '--no-ff', '--no-commit', ref)
         if done.returncode == 0:
             done = _hooked(root, 'commit', '-q', '--no-edit', *_trailer_args())
         if done.returncode != 0:
@@ -280,6 +283,39 @@ def _hooked(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """
     argv = [_GIT, *args]
     return _door.run(argv, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
+
+
+_IN_THE_WAY: Final = 'untracked working tree files would be overwritten by merge'
+
+
+def _untracked_in_the_way(done: subprocess.CompletedProcess[str]) -> tuple[str, ...]:
+    """The untracked files git named when a merge refused to overwrite them (tab-indented after the header)."""
+    text = (done.stderr or '') + (done.stdout or '')
+    if _IN_THE_WAY not in text:
+        return ()
+    listed = text.split(_IN_THE_WAY, 1)[1].splitlines()[1:]
+    return tuple(line.strip() for line in listed if line.startswith(('\t', ' ')) and line.strip())
+
+
+def _adopt(root: Path, ref: str, shadowed: Sequence[str]) -> None:
+    """Remove each untracked copy byte-identical to *ref*'s tracked blob, so the merge brings it back unchanged.
+
+    #1199: a renderer's untracked output, already tracked upstream with the same bytes, stopped every sync. Nothing
+    is removed unless EVERY file matches; one that differs is refused by name -- its bytes are the owner's.
+    """
+    differ = [
+        path
+        for path in shadowed
+        if _git(root, 'hash-object', '--', path).stdout.strip()
+        != _git(root, 'rev-parse', '-q', '--verify', f'{ref}:{path}').stdout.strip()
+    ]
+    if differ:
+        cause = f'git merge {ref} would overwrite untracked files that differ from what it brings: {", ".join(differ)}'
+        door = f'move them aside or commit them (git add <paths>; git commit), {_RERUN}'
+        raise ValueError(_refusal(STARTS_FROM_A_COMMIT, cause, door))
+    for path in shadowed:
+        (root / path).unlink()
+    emit(f'[sync] adopted {", ".join(shadowed)}: untracked, byte-identical to what {ref} tracks')
 
 
 def _failed_merge(root: Path, ref: str, merged: Sequence[str], done: subprocess.CompletedProcess[str]) -> str:
