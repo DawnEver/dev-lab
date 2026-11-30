@@ -48,7 +48,8 @@ def _no_socket_left_behind() -> None:
 
 
 def _installed(monkeypatch: pytest.MonkeyPatch, factory: type = _FakeSocket) -> None:
-    """Make the module's socket a recorder, with `AF_UNIX` present whether or not the box has it."""
+    """Make the module's socket a recorder on a platform with `AF_UNIX`, whether or not the box has it."""
+    monkeypatch.setattr(notify.sys, 'platform', 'linux')
     monkeypatch.setattr(notify.socket, 'socket', factory)
     monkeypatch.setattr(notify.socket, 'AF_UNIX', 1, raising=False)
     monkeypatch.setattr(notify.socket, 'SOCK_DGRAM', 2, raising=False)
@@ -104,7 +105,7 @@ def test_an_unusable_socket_is_a_no_and_not_a_crash(monkeypatch: pytest.MonkeyPa
     daemon for a reason that has nothing to do with what it was checking.
     """
     monkeypatch.setenv(notify.NOTIFY_SOCKET, _ADDRESS)
-    monkeypatch.delattr(notify.socket, 'AF_UNIX', raising=False)
+    monkeypatch.setattr(notify.sys, 'platform', 'win32')  # the platform without `AF_UNIX`
     assert notify.ready() is False
 
 

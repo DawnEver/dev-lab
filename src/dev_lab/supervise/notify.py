@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 from typing import Final
 
 __all__ = ['NOTIFY_SOCKET', 'ready', 'watchdog']
@@ -59,13 +60,12 @@ def _send(payload: str) -> bool:
     # every platform this kit is developed on -- measured on this one. A development box has no
     # service manager either, so "there is nobody to tell" is the TRUE answer there, and the
     # alternative is that every local run of the daemon dies inside `ready()` for a reason that
-    # has nothing to do with the deployment it was checking. Looked up by name, so the type
-    # checker reads this function the same on every OS.
-    family: int | None = getattr(socket, 'AF_UNIX', None)
-    if family is None:
+    # has nothing to do with the deployment it was checking. An early platform return, so the type
+    # checker reads the rest as unreachable there and counts this function the same on every OS.
+    if sys.platform == 'win32':
         return False
     try:
-        with socket.socket(family, socket.SOCK_DGRAM) as sock:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as sock:
             sock.sendto(payload.encode('utf-8'), address)
     except OSError:
         return False
