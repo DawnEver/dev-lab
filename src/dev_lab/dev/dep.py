@@ -151,12 +151,13 @@ def current_env_key() -> str:
     return env_key(env_manifest())
 
 
-def _held_refusal(name: str, refused: Refused, prefix: str) -> HeldEnvironmentError:
+def _held_refusal(name: str, refused: Refused, prefix: str, wait_s: float) -> HeldEnvironmentError:
     """H1, PREVENTED: the seat was not granted; the refusal names who holds it, or the queue ahead when nobody does."""
     if not EnvironmentSeat.holders(prefix):
         return HeldEnvironmentError(
-            f'{name}: {refused}. Nothing holds this environment: the box queue is ahead of it. Re-issue when it '
-            f'drains; nothing else is required.'
+            f'{name}: {refused}. Nothing holds this environment: the box queue is ahead of it after waiting '
+            f'{wait_s:.0f} s (its bound). `python -m lab_commons.box claims` names what holds the room; re-issue '
+            f'when it drains; nothing else is required.'
         )
     return HeldEnvironmentError(
         f'{name}: a verdict is running in this environment ({refused}). Its env_key is '
@@ -297,9 +298,9 @@ def _change(
     declared = port.anchors()
     if declared is None:
         gaps.append(NO_ANCHORS_DECLARED)
+    cost = heavybox.build_cost(native=cwd is not None and bool(cargostep.tracked_workspaces(cwd)))
+    wait_s = heavybox.BUILD_WAIT_S if cost else 0.0  # a native build queues behind heavy work; a seat never
     try:
-        cost = heavybox.build_cost(native=cwd is not None and bool(cargostep.tracked_workspaces(cwd)))
-        wait_s = heavybox.MEASURE_WAIT_S if cost else 0.0  # a native build queues behind heavy work; a seat never
         with EnvironmentSeat(prefix, f'dep:{port.name}', wait_s=wait_s, cost=cost).held():
 
             def key(target: str | None = python) -> str:
@@ -322,7 +323,7 @@ def _change(
                 retired = retire_anchors(declared) if declared and after != before else ()
             return Report(port.name, prefix, tuple(argv), returncode, before, after, retired, tuple(gaps))
     except Refused as exc:
-        raise _held_refusal(port.name, exc, prefix) from exc
+        raise _held_refusal(port.name, exc, prefix, wait_s) from exc
 
 
 def main(

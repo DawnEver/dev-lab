@@ -130,6 +130,16 @@ def test_a_second_heavy_claim_queues_naming_the_first(builds: int) -> None:
 
 
 @pytest.mark.usefixtures('outside_a_claim')
-def test_a_native_dependency_sync_holds_the_cargo_cost_and_a_pure_one_none() -> None:
-    assert heavybox.build_cost(native=True) == dict(heavybox.CARGO_COST)
+def test_a_native_dependency_sync_holds_the_build_cost_and_a_pure_one_none() -> None:
+    """LIVE 2026-11-29 (v1 #1, host G): a relock's sync asked the 8 GB of a cargo TEST link and was refused at once.
+
+    One cdylib built by maturin links no test binaries: it declares its own, smaller cost.
+    """
+    assert heavybox.build_cost(native=True) == dict(heavybox.BUILD_COST)
+    assert heavybox.BUILD_COST['mem_gb'] < heavybox.CARGO_COST['mem_gb']
     assert heavybox.build_cost(native=False) == {}
+
+
+def test_a_native_dependency_sync_waits_a_bounded_time_in_the_queue() -> None:
+    """Short memory is a wait, not an instant refusal: longer than a targeted measure's, and finite."""
+    assert heavybox.MEASURE_WAIT_S < heavybox.BUILD_WAIT_S <= heavybox.WAIT_S

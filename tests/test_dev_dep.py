@@ -26,7 +26,7 @@ from lab_commons.census import Process
 from lab_commons.compute.model import Demand
 
 from dev_lab.dev import dep as dep_module
-from dev_lab.dev import liverun
+from dev_lab.dev import heavybox, liverun
 from dev_lab.dev._dep_pip import Mode, Version, has_pip, pip_argv
 from dev_lab.dev.dep import (
     NO_ANCHORS_DECLARED,
@@ -335,3 +335,33 @@ def test_a_watch_holding_the_environment_is_named_with_its_stop_and_rearm(monkey
     with pytest.raises(HeldEnvironmentError) as plain:
         mutate(_REQS, port=Port(name='x'), run=_Run(), census=lambda: [watch, runner])
     assert 're-arm' not in str(plain.value)
+
+
+def test_a_queued_refusal_names_the_bound_it_waited_and_the_door(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LIVE 2026-11-29 (v1 #1, host G): a sync's native build refused on short memory named neither bound nor door."""
+    waits: list[float] = []
+
+    @contextmanager
+    def queued(self: EnvironmentSeat) -> Iterator[None]:
+        waits.append(self.wait_s)
+        msg = 'dep:x: not admitted -- no room within the queue limit -- lacking mem_gb (4 asked, 3 free)'
+        raise NotAdmitted(msg)
+        yield
+
+    monkeypatch.setattr(EnvironmentSeat, 'held', queued)
+    monkeypatch.setattr(dep_module.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(dep_module.heavybox, 'inside_a_claim', lambda: False)
+    with pytest.raises(HeldEnvironmentError) as caught:
+        dep_module._change(
+            ['uv', 'sync'],
+            port=Port(name='x'),
+            prefix=sys.prefix,
+            python=None,
+            run=_Run(),
+            dry_run=False,
+            cwd=Path.cwd(),
+        )
+    message = str(caught.value)
+    assert waits == [heavybox.BUILD_WAIT_S]
+    assert f'{heavybox.BUILD_WAIT_S:.0f} s' in message
+    assert 'python -m lab_commons.box claims' in message

@@ -5,7 +5,10 @@ once. Pytest already queues through the box (:mod:`dev_lab.dev.verifybox`); a ca
 compiles the workspace on every core it finds, so it takes the SAME claim -- :func:`lab_commons.box.command` at
 :data:`CARGO_COST` within :data:`CARGO_WALL_S` -- and runs its ``-j`` at the cores it declared (declared == used).
 ``cargo fmt`` reads sources only and is :data:`LIGHT`: never boxed. A native build a dependency sync runs (maturin
-through ``uv sync``) holds the same cost beside its environment seat (:func:`build_cost`).
+through ``uv sync``) holds its OWN declared cost beside its environment seat (:func:`build_cost`): one cdylib links
+no test binaries, so it asks :data:`BUILD_COST`, not the test link's 8 GB, and WAITS up to :data:`BUILD_WAIT_S` in
+the queue rather than failing on a box that is briefly short (live 2026-11-29, v1 #1 host G: a sync's relock asked
+8 GB of a box with 6.2 free and was refused after the 60 s of a targeted measure).
 
 A run that cannot be admitted within its queue ceiling ends with the box's own refusal, which names every holder of
 what it lacks (``verify:<owner> (pid N) holds 4 until ...``): :func:`refused` turns that record into the step's
@@ -26,6 +29,8 @@ from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S
 
 __all__ = [
+    'BUILD_COST',
+    'BUILD_WAIT_S',
     'CARGO_COST',
     'CARGO_WALL_S',
     'LIGHT',
@@ -59,12 +64,22 @@ def jobs() -> int:
 CARGO_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': CARGO_MEM_GB}
 
 
+#: The memory a dependency sync's native build declares, in GB: rustc and the link of ONE release cdylib (maturin),
+#: no test binaries. Declared, not yet measured: the box's record of the build (``peak_mem_bytes``) is the measure.
+BUILD_MEM_GB: Final = 4.0
+#: A dependency sync's native-build claim on the box: the cargo cores, the build's own memory.
+BUILD_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': BUILD_MEM_GB}
+#: The ceiling on a native dependency sync's wait in the box queue, in seconds: a box briefly short of memory is
+#: waited out, a box held past it is refused with this bound named.
+BUILD_WAIT_S: Final = 900.0
+
+
 def build_cost(*, native: bool) -> dict[str, float]:
-    """The cores and memory a dependency sync holds beside its seat: :data:`CARGO_COST` when it builds *native* code.
+    """The cores and memory a dependency sync holds beside its seat: :data:`BUILD_COST` when it builds *native* code.
 
     Nothing for a pure-Python sync, and nothing inside a claim already holding this tree (never counted twice).
     """
-    return dict(CARGO_COST) if native and not inside_a_claim() else {}
+    return dict(BUILD_COST) if native and not inside_a_claim() else {}
 
 
 def boxed(
