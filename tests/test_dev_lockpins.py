@@ -11,7 +11,6 @@ from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import lockpins, verify
 from dev_lab.dev.lockpins import (
-    DEFAULT_DOOR,
     Installed,
     installed_git,
     lock_freshness,
@@ -22,6 +21,7 @@ from dev_lab.dev.lockpins import (
 )
 from dev_lab.dev.platformparts import BASE, part_context
 from dev_lab.dev.producer import PRODUCING_VAR
+from dev_lab.dev.venvpath import running_interpreter
 
 _X, _Y = 'a' * 40, 'b' * 40
 _URL = 'https://gitea.example.org/Team/lab-commons.git'
@@ -74,7 +74,7 @@ def test_an_env_that_differs_from_the_lock_is_stale(tmp_path: Path, monkeypatch)
     text = lock_freshness(tmp_path)
     assert text is not None
     assert 'STALE' in text
-    assert DEFAULT_DOOR in text
+    assert f'{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tmp_path.as_posix()}' in text
     assert f'uv.lock pins {_Y[:12]}' in text
 
 
@@ -84,7 +84,9 @@ def test_a_package_the_lock_does_not_pin_by_git_is_not_judged() -> None:
 
 
 def test_the_sync_door_is_the_repos_declaration_else_the_shared_one(tmp_path: Path) -> None:
-    assert sync_door(tmp_path) == f'{DEFAULT_DOOR} {tmp_path.as_posix()}', 'the shared door names the checkout'
+    shared = f'{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tmp_path.as_posix()}'
+    assert sync_door(tmp_path) == shared, 'the shared door is runnable as printed: an interpreter and the checkout'
+    assert '<' not in shared, 'no placeholder a reader must fill'
     (tmp_path / 'pyproject.toml').write_text(
         '[tool.dev_lab.doors]\nENV-MUTATION-THROUGH-THE-DOOR = "python scripts/gate/dep_sync.py --sync"\n',
         encoding='utf-8',

@@ -21,6 +21,7 @@ from dev_lab.dev.lockpins import Installed
 
 _GIT = shutil.which('git') or 'git'
 _NOW = datetime(2026, 11, 3, 12, tzinfo=UTC)
+_DOOR = 'D:/lane/.venv/Scripts/python.exe -m dev_lab.dev.dep --bootstrap D:/lane'
 
 
 def _git(root: Path, *argv: str, when: datetime | None = None) -> str:
@@ -82,20 +83,20 @@ def test_a_pin_behind_past_the_bound_is_a_finding_and_a_fresh_one_is_not(
     cache = tmp_path / 'cache'
     lag = drift.lag('dev-lab', url, pinned, cache=cache, schemes=_LOCAL)
     assert (lag.behind, lag.head, lag.since) == (2, head, _NOW - timedelta(days=5))
-    (found,) = drift.findings([lag], (), now=_NOW, bound=timedelta(days=2))
+    (found,) = drift.findings([lag], (), now=_NOW, bound=timedelta(days=2), door=_DOOR)
     assert found.about == 'dev-lab'
     assert '2 commits behind' in found.body
     assert pinned[:12] in found.body
 
     fresh = drift.lag('dev-lab', url, head, cache=cache, schemes=_LOCAL)
     assert fresh.behind == 0
-    assert drift.findings([fresh], (), now=_NOW, bound=timedelta(days=2)) == ()
+    assert drift.findings([fresh], (), now=_NOW, bound=timedelta(days=2), door=_DOOR) == ()
 
 
 def test_a_pin_behind_inside_the_bound_waits_for_the_relock(dependency: tuple[str, str, str], tmp_path: Path) -> None:
     url, pinned, _ = dependency
     lag = drift.lag('dev-lab', url, pinned, cache=tmp_path / 'cache', schemes=_LOCAL)
-    assert drift.findings([lag], (), now=_NOW, bound=timedelta(days=6)) == (), (
+    assert drift.findings([lag], (), now=_NOW, bound=timedelta(days=6), door=_DOOR) == (), (
         'behind 5 days, bound 6: the relock has time'
     )
 
@@ -104,7 +105,8 @@ def test_a_host_running_what_its_lock_does_not_pin_is_a_finding() -> None:
     """PLANTED control: an install equal to the lock finds nothing."""
     pins = {'lab-commons': '82538656'}
     stale = (Installed('lab-commons', '0b352024'),)
-    (found,) = drift.findings((), drift.host_mismatches(stale, pins), now=_NOW, bound=timedelta(days=2))
+    (found,) = drift.findings((), drift.host_mismatches(stale, pins), now=_NOW, bound=timedelta(days=2), door=_DOOR)
+    assert f'`{_DOOR}`' in found.action, 'the remedy is the exact runnable door, the checkout named'
     assert '0b352024' in found.body
     assert '82538656' in found.body
     assert found.about == 'host:lab-commons'
@@ -114,7 +116,11 @@ def test_a_host_running_what_its_lock_does_not_pin_is_a_finding() -> None:
 def test_each_finding_is_one_drift_alarm_naming_the_remedy(dependency: tuple[str, str, str], tmp_path: Path) -> None:
     url, pinned, _ = dependency
     (found,) = drift.findings(
-        [drift.lag('dev-lab', url, pinned, cache=tmp_path / 'c', schemes=_LOCAL)], (), now=_NOW, bound=timedelta(0)
+        [drift.lag('dev-lab', url, pinned, cache=tmp_path / 'c', schemes=_LOCAL)],
+        (),
+        now=_NOW,
+        bound=timedelta(0),
+        door=_DOOR,
     )
     alarm = drift.alarm_of('https://forge/o/lab-commons', found)
     assert isinstance(alarm, Alarm)
