@@ -39,10 +39,10 @@ __all__ = [
     'DEFAULT_TIMEOUT_S',
     'RULE',
     'Adapter',
-    'arm_line',
     'arm_notice',
     'await_armed',
     'await_events',
+    'await_line',
     'cli',
     'goal_active',
     'main',
@@ -57,7 +57,7 @@ DEFAULT_TIMEOUT_S: Final = 25 * 60
 POLL_S: Final = 5.0
 
 
-def arm_line(session: str) -> str:
+def await_line(session: str) -> str:
     """The neutral line that waits on *session*'s queue."""
     return f'python -m dev_lab.dev.forgefeed await --session {session}'
 
@@ -70,7 +70,7 @@ class Adapter:
 
     def arm(self, session: str) -> str:
         """The line this harness runs to arm the wake for *session*."""
-        return arm_line(session)
+        return await_line(session)
 
 
 #: One adapter per harness ``native_session.json`` declares.
@@ -156,7 +156,7 @@ def stop_check(
         return None
     return (
         f'{RULE}: this session has an active goal but no wake armed -- a forge event would not re-invoke it. '
-        f'Arm it as a background command (run_in_background, bounded): timeout 30m {arm_line(session)}'
+        f'Arm it as a background command (run_in_background, bounded): timeout 30m {await_line(session)}'
     )
 
 
@@ -180,7 +180,7 @@ def cli(args: Sequence[str]) -> int:
     if found := await_events(session, timeout_s=bound):
         emit(f"{RULE}: news on this session's task:\n" + '\n'.join(found))
     else:
-        emit(f'{RULE}: nothing in {bound:.0f} s; re-arm: {arm_line(session)}')
+        emit(f'{RULE}: nothing in {bound:.0f} s; re-arm: {await_line(session)}')
     return 0
 
 
