@@ -511,6 +511,22 @@ def test_the_cli_prints_the_normalized_result_as_json(server, tmp_path: Path, ca
     assert json.loads(capsys.readouterr().out)['number'] == 7
 
 
+def test_issue_view_prints_the_thread_each_comment_with_author_and_time(server, tmp_path: Path, capsys) -> None:
+    """v1 #442: a bare ``issue view N`` showed only the title line; the comments are what a reader came for."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    _answer('GET', '/api/v1/repos/o/r/issues/7', (200, _ISSUE))
+    raw = [
+        {'id': n, 'body': f'note {n}', 'user': {'login': who}, 'created_at': f'2026-11-30T1{n}:00:00Z'}
+        for n, who in ((1, 'alice'), (2, 'bob'))
+    ]
+    _answer('GET', '/api/v1/repos/o/r/issues/7/comments', (200, raw))
+    env = credential_env(tmp_path)
+    assert issue_and_pr(['issue', 'view', '7'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+    out = capsys.readouterr().out
+    assert out.index('#7 [open] a bug') < out.index('#1 alice 2026-11-30T11:00:00Z') < out.index('note 1')
+    assert out.index('note 1') < out.index('#2 bob 2026-11-30T12:00:00Z') < out.index('note 2')
+
+
 def test_the_cli_stamps_from_the_environment(server, tmp_path: Path, capsys) -> None:
     repo = _repo(tmp_path, 'https://f.example/o/r.git', branch='lane')
     _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 1, 'body': 'b', 'html_url': 'u'}))

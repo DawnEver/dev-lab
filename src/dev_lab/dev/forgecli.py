@@ -1,8 +1,8 @@
 """``python -m dev_lab.dev.forge <noun> <verb>`` -- the one noun dispatch over the ``forge*`` doors.
 
 ``status`` for commit statuses, ``issue claim|status|comments|comments-since|comment-view|view --comments``
-for derived issue state and comment reads, ``auth`` for the token, ``protect plan|check|apply`` for the declared
-branch protection,
+for derived issue state and comment reads (a bare ``issue view N`` prints the thread too), ``auth`` for the token,
+``protect plan|check|apply`` for the declared branch protection,
 ``publish`` for the status outbox, ``records`` for
 run records, ``run show <sha>`` for what a cluster run published (each round's losses, the final
 failing ids), ``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
@@ -336,6 +336,8 @@ def issue_and_pr(
             emit('\n'.join(f'[forge] {line}' for line in lines), err=True)
             args.body = '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])
         result = _dispatch(client, args, root)
+        viewed = (args.noun, args.verb) == ('issue', 'view') and not args.json
+        thread = forgeissue.issue_comments(client, args.number) if viewed else ()
         if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
@@ -345,6 +347,8 @@ def issue_and_pr(
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
     _show(args, result)
+    if thread:
+        emit('\n\n'.join(map(forgeissue.shown, thread)))
     if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
         emit(forgedraft.opened_line(result))  # the exact next step for a draft, on stdout (D53)
     if (args.noun, args.verb) == ('pr', 'create') and (
