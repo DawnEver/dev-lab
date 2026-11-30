@@ -261,3 +261,53 @@ def test_a_session_that_would_start_deaf_says_so_by_name_with_its_door(
         forgefeed.poll_once(clients=lambda _f: StateForge(), forges=list)
         assert forgefeed.main(['session-start'], stdin=io.StringIO(payload)) == 0
     assert 'DEAF' not in capsys.readouterr().out, 'PLANTED CONTROL: a heard session starts quietly'
+
+
+# --- live test 2026-11-30: a hearer left running from an OLD environment heard none of the new subscriptions ------
+
+
+def _held_from(python: Path) -> None:
+    """Rewrite the live lock so its holder ran from *python* -- the hearer an older environment started."""
+    held: dict[str, object] = json.loads(forgefeedstatus.lock_path().read_text(encoding='utf-8'))
+    forgefeedstatus.lock_path().write_text(json.dumps({**held, 'python': str(python)}), encoding='utf-8')
+
+
+def test_a_hearer_running_other_than_the_declared_tool_env_is_reported_stale_with_its_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _tool_checkout(tmp_path, venv=True)
+    monkeypatch.setattr(forgefeedstatus, 'section', lambda name: {'dev-lab': str(tool)} if name == 'repos' else {})
+    current = tool.joinpath(*_INTERPRETER)
+    with forgefeed.held():
+        _held_from(current)
+        assert forgefeedstatus.stale() == '', 'PLANTED CONTROL: the current tool environment is not stale'
+        assert not any('stale' in cause for cause, _ in forgefeedstatus.deaf('s1', now=time.time()))
+        old = tmp_path / 'old-env' / 'python'
+        _held_from(old)
+        cause = forgefeedstatus.stale()
+        assert str(old) in cause
+        assert str(current) in cause, 'names both environments'
+        said = '\n'.join(status(None, clients=lambda _f: StateForge(), forges=[], pending=lambda _s: []))
+        assert 'STALE' in said
+        assert 'forgefeed start' in said, 'the door restarts it'
+        reasons = forgefeedstatus.deaf('s1', now=time.time())
+        assert any('stale' in cause and 'forgefeed start' in door for cause, door in reasons)
+
+
+def test_start_replaces_a_stale_hearer_and_leaves_a_current_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = _tool_checkout(tmp_path, venv=True)
+    repos = {'dev-lab': str(tool)}
+    monkeypatch.setattr(forgefeedstatus, 'section', lambda name: repos if name == 'repos' else {})
+    started: list[Path] = []
+    stopped: list[int] = []
+    monkeypatch.setattr(forgefeed, 'detach_argv', lambda _root, _args, python: started.append(python))
+    monkeypatch.setattr(forgefeed, '_stop_hearer', stopped.append)
+    with forgefeed.held():
+        _held_from(tool.joinpath(*_INTERPRETER))
+        assert not forgefeed.ensure(), 'PLANTED CONTROL: a current hearer is left running'
+        _held_from(tmp_path / 'old-env' / 'python')
+        assert forgefeed.ensure(), 'a stale hearer is replaced'
+    assert stopped == [os.getpid()]
+    assert [p.resolve() for p in started] == [tool.joinpath(*_INTERPRETER).resolve()]
