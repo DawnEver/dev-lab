@@ -336,7 +336,7 @@ def self_refused(allow: AllowAdoption, rules: Sequence[DenyRule] = DENY_RULES) -
     its TAIL -- ``netverb``'s exit is exactly that -- is INVISIBLE here and is caught by the real
     engine, which splits nested command positions. An ``argument``-matched rule is searched anywhere
     and is fully reachable, which is the shape this module's own control is planted on. Deciding
-    what a shell line executes belongs to ``deny-commands.js``, and the guard drives the real one.
+    what a shell line executes belongs to ``deny-commands.cjs``, and the guard drives the real one.
 
     A SHAPE IS JUDGED IN A WIRED TREE. HOOKS-ARE-WIRED refuses by the box's state (the target tree's hook
     shims), never by the command's shape, so its pattern alone would read every sanctioned ``git merge

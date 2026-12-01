@@ -1,6 +1,6 @@
 """A TRACKED render is written only by the checkout's own kit, and never into a MAIN checkout (toolchain O14).
 
-THE INCIDENT, 2026-11-17: a consumer's MAIN checkout held a ``deny-commands.js`` and a ``settings.json`` that
+THE INCIDENT, 2026-11-17: a consumer's MAIN checkout held a ``deny-commands.cjs`` and a ``settings.json`` that
 differed from HEAD, because ``agent_guard --install`` ran there from a dev-lab kit its lock does not pin. The
 dirt made the fast-forward refresh refuse the checkout, which fell 180 commits behind.
 
@@ -171,7 +171,7 @@ def test_a_copied_hook_file_in_either_line_ending_is_already_present(tmp_path: P
     PLANTED CONTROL: a file whose TEXT differs is still rewritten.
     """
     agent_guard.install_guard(tmp_path)
-    copies = [tmp_path / '.claude' / 'hooks' / name for name in ('venv_resolver.js', 'native_session.json')]
+    copies = [tmp_path / '.claude' / 'hooks' / name for name in ('venv_resolver.cjs', 'native_session.json')]
     for copy in copies:
         text = copy.read_bytes().decode('utf-8').replace('\r\n', '\n')
         copy.write_bytes(text.replace('\n', ending).encode('utf-8'))

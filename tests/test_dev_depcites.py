@@ -78,3 +78,20 @@ def test_a_cited_workspace_crate_is_granted_by_being_a_crate(tmp_path: Path) -> 
             '[rust.external] or workspace crate row grants'
         )
     ]
+
+
+def test_a_cited_crate_is_granted_by_a_row_under_either_cargo_spelling(tmp_path: Path) -> None:
+    """A reason citing `num_bigint` is granted by the row ``num-bigint``: Cargo's ``-`` and ``_`` are one name.
+
+    PLANTED CONTROL: `num_integer`, which no row names under either spelling, is refused.
+    """
+    row = 'num-bigint = { crates = [], reason = "exact integers" }\n'
+    cites = HONEST.replace('reason = "the solver; `faer` stays out"', 'reason = "the solver over `num_bigint`"')
+    cites = cites.replace('[rust.external]\n', f'[rust.external]\n{row}')
+    assert depcites.problems(_decl(tmp_path, cites)) == []
+    assert depcites.problems(_decl(tmp_path, cites.replace('`num_bigint`', '`num_integer`'))) == [
+        (
+            'dependencies.toml [rust.external] numerics cites num_integer in its reason, which no '
+            '[rust.external] or workspace crate row grants'
+        )
+    ]

@@ -38,10 +38,13 @@ from lab_commons.log import emit
 from dev_lab.dev import (
     _forgecli_args,
     branchnotices,
+    forgeadmission,
     forgeauth,
     forgebreakglass,
     forgeci,
+    forgedeadline,
     forgedraft,
+    forgegittimeout,
     forgeheadgate,
     forgehold,
     forgehosts,
@@ -91,7 +94,7 @@ from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
 from dev_lab.dev.forgefeedstatus import unheard_notice
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
-from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
 from dev_lab.dev.native_session import current, session_of
 
@@ -101,6 +104,7 @@ if TYPE_CHECKING:
 __all__ = ['ISSUE_VERBS', 'NOUNS', 'PR_VERBS', 'issue_and_pr', 'main']
 
 NOUNS: dict[str, Callable[[list[str]], int]] = {
+    'admission': forgeadmission.main,
     'auth': forgeauth.main,
     'breakglass': forgebreakglass.wave_main,
     'ci': forgeci.main,
@@ -147,16 +151,22 @@ PR_VERBS: dict[str, Callable[[list[str]], int]] = {
 ISSUE_VERBS = frozenset({'claim', 'status', 'comments', 'comments-since', 'comment-view'})
 
 
-def main(argv: Sequence[str]) -> int:
-    """Route *argv* to the door owning its noun; returns that door's exit code, a hand verb's success logged."""
-    code = _route(list(argv))
+def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -> int:
+    """Route *argv* to the door owning its noun; returns that door's exit code, a hand verb's success logged.
+
+    The verb ends within *deadline_s* (:mod:`dev_lab.dev.forgedeadline`), naming the phase it was stopped in.
+    """
+    code = forgedeadline.bounded(
+        lambda: forgegittimeout.bounded(lambda: _route(list(argv))), argv, deadline_s=deadline_s
+    )
     if code == 0:
         metrics.hand_action(Path.cwd(), argv)
     return code
 
 
 def _route(args: list[str]) -> int:
-    if args[:1] and (retired := refusal('forge', args[0])):
+    unknown = _forgecli_args.unknown_pr_verb(args[1:2]) if args[:1] == ['pr'] else None
+    if args[:1] and (retired := refusal('forge', args[0]) or unknown):
         emit(retired, err=True)
         return 2
     if args[:1] and args[0] in NOUNS:
@@ -203,9 +213,21 @@ def _dispatch(
 
 
 def _pulls(client: Client, args: argparse.Namespace) -> tuple[PullRequest, ...]:
-    """The first *args.limit* pulls in *args.state* (every page read), only those from *args.head* when it is named."""
-    listed = pr_list(client, state=args.state)
-    return tuple(pull for pull in listed if args.head in {None, pull.head})[: args.limit]
+    """EVERY pull in *args.state* (every page read), only those from *args.head* when it is named.
+
+    ``--limit N`` shows the first N and SAYS what it left out; as data (``--json``) a cut list is refused.
+    MEASURED 2026-12-01 (a consumer, 57 open): the default cut the list at 30 without a word, and a merge
+    train's member list was built from the short read.
+    """
+    listed = tuple(pull for pull in pr_list(client, state=args.state) if args.head in {None, pull.head})
+    if args.limit is None or len(listed) <= args.limit:
+        return listed
+    said = f'pr list: {args.limit} of {len(listed)} {args.state} pull requests'
+    if args.json:
+        msg = f'{said} would be listed -- a list read as data is whole: drop --limit (every one is the default)'
+        raise ListingIncomplete(msg)
+    emit(f'[forge] {said} shown; drop --limit (or raise it to {len(listed)}) to show the rest', err=True)
+    return listed[: args.limit]
 
 
 def _relabeled(client: Client, args: argparse.Namespace) -> Issue:
@@ -259,16 +281,26 @@ def _render(item: Issue | PullRequest | Comment) -> str:
 #: v1 #2: reads hung 90-120 s without a word -- three 30 s socket timeouts and two backoffs, the retry loop's whole
 #: bound, while the forge did not answer. Past the budget the verb ends, naming what each attempt measured.
 READ_BUDGET_S: Final = 45.0
+#: The whole time any other issue/PR verb -- a WRITE: ``pr create`` with its admission reads before the POST and
+#: its auto-merge after, ``pr edit``, ``retarget``, ``close`` -- may wait on the forge. Measured 2026-12-01: the
+#: read budget left the writes out, so a create waited on every 30 s socket and every retry with no sum.
+WRITE_BUDGET_S: Final = 180.0
 
 
-def _stopped(args: argparse.Namespace, stopped: Exception) -> int:
+def _stopped(args: argparse.Namespace, stopped: BaseException) -> int:
     """Say why the verb stopped and return 1; a ``pr create`` that opened nothing also names its door.
 
     An answer that is no record (a ``KeyError``/``TypeError``/``ValueError`` reading it) is said only for
-    ``pr create``; on any other verb it is raised as it was.
+    ``pr create``; on any other verb it is raised as it was. A ``SystemExit`` of 0 under ``pr create`` is a
+    refusal too: measured 2026-12-01 (a consumer, Gitea), the verb exited 0 with no output and no PR, and exit 0
+    is the one code a caller reads as "opened".
     """
     creating = (args.noun, args.verb) == ('pr', 'create')
-    answered = isinstance(stopped, (ForgeCallFailed, BudgetSpent, LabelMissing))
+    if isinstance(stopped, SystemExit):
+        if not creating or stopped.code not in {0, None}:
+            raise stopped
+        stopped = RuntimeError(f'a step under the verb ended it with exit {stopped.code} and said nothing')
+    answered = isinstance(stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete))
     if not answered and not creating:
         raise stopped
     if answered:
@@ -291,22 +323,24 @@ def issue_and_pr(
     env: Mapping[str, str] | None = None,
     transport: Transport = forge_transport,
     budget_s: float = READ_BUDGET_S,
+    write_budget_s: float = WRITE_BUDGET_S,
 ) -> int:
     """``python -m dev_lab.dev.forge issue|pr <verb> ...`` (:mod:`forgework`); exit 1 with netverb's remedy.
 
-    An issue verb, ``pr view`` and ``pr list`` end within *budget_s* (:data:`READ_BUDGET_S`), naming the cause.
+    An issue verb, ``pr view`` and ``pr list`` end within *budget_s* (:data:`READ_BUDGET_S`), naming the cause;
+    every other verb's forge waits end within *write_budget_s* (:data:`WRITE_BUDGET_S`).
     """
-    parser = _forgecli_args.parser(PR_VERBS)
+    parser = _forgecli_args.parser()
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
-    if _budgeted(args.noun, args.verb):
-        transport = within(transport, time.monotonic() + budget_s, f'forge {args.noun} {args.verb}', budget_s)
+    budget = budget_s if _budgeted(args.noun, args.verb) else write_budget_s
+    transport = within(transport, time.monotonic() + budget, f'forge {args.noun} {args.verb}', budget)
     if (refused := _forgecli_args.refused(parser, args, root, env, transport)) is not None:
         emit(refused, err=True)
         walls.refused_text(root, refused, reason=f'forge {args.noun} {args.verb}')
         return 1
-    client = client_for(root, env=env, transport=transport)
     try:
+        client = client_for(root, env=env, transport=transport)
         if (args.noun, args.verb) == ('pr', 'create') and (
             said := forgetask.head_advice(args.head, root)
             + pradmit.create_advice(root, client, head=args.head, base=args.base)
@@ -319,11 +353,13 @@ def issue_and_pr(
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
                 emit(f'[forge] {pushwatch.heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED
-    except (ForgeCallFailed, BudgetSpent, LabelMissing, KeyError, TypeError, ValueError) as stopped:
+    except (
+        ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, KeyError, TypeError, ValueError, SystemExit,
+    ) as stopped:  # fmt: skip
         return _stopped(args, stopped)
+    _show(args, result)  # the opened PR is printed before any later step can end the process
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
-    _show(args, result)
     if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
         emit(forgedraft.opened_line(result))  # the exact next step for a draft, on stdout (D53)
     if (args.noun, args.verb) == ('pr', 'create') and (

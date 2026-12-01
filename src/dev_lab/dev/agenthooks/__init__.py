@@ -3,7 +3,7 @@
 THE GAP THIS CLOSES, MEASURED 2026-09-17. :mod:`dev_lab.dev.hooks` authors the deny REGISTRY and
 :mod:`dev_lab.dev.hook_adoption` renders it into the engine's own JSON -- its docstring even
 carries the wiring recipe -- but the ENGINE the recipe points at lived in exactly ONE repo
-(``consumer-a/.claude/hooks/deny-commands.js``, wired by a ``PreToolUse`` matcher in that
+(``consumer-a/.claude/hooks/deny-commands.cjs``, wired by a ``PreToolUse`` matcher in that
 repo's ``.claude/settings.json``). A ``find`` over the installed ``lab_commons`` returned no ``.js``
 at all. So a repo could render a perfectly correct ``deny-rules.json`` and be left with AN INERT
 DECLARATION THAT READS AS A GUARD -- precisely the defect the registry exists to remove, arriving
@@ -70,7 +70,7 @@ __all__ = [
 ]
 
 #: Every shipped engine is JavaScript; the suffix is what :data:`ENGINES` is derived through.
-ENGINE_SUFFIX: Final = '.js'
+ENGINE_SUFFIX: Final = '.cjs'
 
 #: The provenance line every shipped engine carries, and the ONE string an installed copy is
 #: recognized by. Its absence in an occupied slot means somebody else's engine is there -- a
@@ -163,7 +163,7 @@ def run_engine(
     agree today because somebody reinstalled, not because they cannot differ.
 
     Args:
-        engine: the ``deny-commands.js`` to run -- a consumer's installed copy, or
+        engine: the ``deny-commands.cjs`` to run -- a consumer's installed copy, or
             :func:`engine_path` for the one this wheel ships. Say which; never guess.
         command: the Bash command line the agent asked for.
         rules: the ``deny-rules.json`` to judge it against.
@@ -243,7 +243,7 @@ def decide(
 
     THE SUBJECT IS THE WHEEL, AND THAT IS THE ONLY QUESTION THIS ANSWERS: *does the engine this
     family ships refuse this shape?* A body asking about a CHECKOUT wants :func:`run_engine` with
-    that checkout's own ``.claude/hooks/deny-commands.js`` -- the installed copy drifts, and the
+    that checkout's own ``.claude/hooks/deny-commands.cjs`` -- the installed copy drifts, and the
     measurement is in :func:`run_engine`. A shipped NAME is what makes a call read as a family
     question; a PATH is what makes it read as a repo question.
 
