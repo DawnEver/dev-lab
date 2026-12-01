@@ -24,7 +24,7 @@ class _Done:
 
 def _calls(monkeypatch: pytest.MonkeyPatch) -> tuple[list[list[str]], Callable[..., _Done]]:
     calls: list[list[str]] = []
-    monkeypatch.setattr(_dep_aftersync, 'migrate_box', lambda _python, run: 0)  # noqa: ARG005
+    monkeypatch.setattr(_dep_aftersync, 'migrate_box', lambda *_a, **_k: 0)
 
     def run(argv: list[str], **_kw: object) -> _Done:
         calls.append(list(argv))
@@ -49,7 +49,7 @@ def test_a_plain_sync_renders_nothing(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_a_failed_render_fails_the_relock_by_name(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(_dep_aftersync, 'migrate_box', lambda _python, run: 0)  # noqa: ARG005
+    monkeypatch.setattr(_dep_aftersync, 'migrate_box', lambda *_a, **_k: 0)
 
     class Failed:
         returncode = 3

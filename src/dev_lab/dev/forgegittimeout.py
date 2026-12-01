@@ -10,10 +10,11 @@ program's timeout propagates unchanged, since its cause is not known here.
 from __future__ import annotations
 
 import subprocess
-import sys
 import time
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Final, cast
+
+from lab_commons.log import emit
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,8 +29,7 @@ PAUSE_S: float = 5.0
 
 def _say(line: str) -> None:
     """One diagnosis line on stderr, flushed."""
-    sys.stderr.write(f'{line}\n')
-    sys.stderr.flush()
+    emit(line, err=True, flush=True)
 
 
 def _words(argv: object) -> list[str]:

@@ -17,7 +17,9 @@ _GIT = shutil.which('git') or 'git'
 
 
 def _out(root: Path, *args: str) -> str:
-    return subprocess.run([_GIT, *args], cwd=root, capture_output=True, text=True, check=True, timeout=60).stdout
+    return subprocess.run(
+        [_GIT, *args], cwd=root, capture_output=True, text=True, encoding='utf-8', check=True, timeout=60
+    ).stdout
 
 
 def _repo(root: Path) -> Path:

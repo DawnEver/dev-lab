@@ -6,8 +6,9 @@ rendered in its own process so this door imports nothing of the forge it does no
 
 from __future__ import annotations
 
-import sys
 from typing import TYPE_CHECKING, Any
+
+from lab_commons.log import emit
 
 from dev_lab.dev._dep_network import CHILD_WALL_S
 from dev_lab.dev.boxmigrate import migrate as migrate_box
@@ -17,12 +18,6 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 __all__ = ['after_sync', 'refresh_automode', 'rerender', 'retire_anchors']
-
-
-def _say(line: str) -> None:
-    """One line on stdout, flushed: this module imports no logger (it stays light for every sync)."""
-    sys.stdout.write(f'{line}\n')
-    sys.stdout.flush()
 
 
 def after_sync(root: Path, python: str, *, run: Callable[..., Any], relocked: bool = False) -> int:
@@ -49,12 +44,16 @@ def rerender(root: Path, python: str, *, run: Callable[..., Any]) -> int:
     argv = [python, '-m', RENDER_COMMAND.split()[-1], '--repo', str(root)]
     code = run(argv, check=False, timeout=CHILD_WALL_S, cwd=root).returncode
     if code:
-        _say(
+        emit(
             f'REFUSED: the relock moved the lock, but `{RENDER_COMMAND} --repo {root}` exited {code} under {python}: '
-            'the family files are stale against the new pin -- fix the renderer it names, then rerun that door'
+            'the family files are stale against the new pin -- fix the renderer it names, then rerun that door',
+            flush=True,
         )
     else:
-        _say(f'[dep] relock: re-rendered the family files under the new pin ({RENDER_COMMAND}); commit them with it')
+        emit(
+            f'[dep] relock: re-rendered the family files under the new pin ({RENDER_COMMAND}); commit them with it',
+            flush=True,
+        )
     return code
 
 

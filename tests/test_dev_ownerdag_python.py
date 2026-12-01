@@ -38,7 +38,7 @@ def test_a_repo_newer_than_the_running_python_is_judged_on_its_own(
         ran.append(argv)
         return Done()
 
-    monkeypatch.setattr(there, 'checkout_interpreter', lambda _root, os_name: python)  # noqa: ARG005
+    monkeypatch.setattr(there, 'checkout_interpreter', lambda *_a, **_k: python)
     monkeypatch.setattr(there, 'run_bounded', run)
     assert there.elsewhere(root, ownerdag.RULE_ID) == ['src/x.py: imports y, which no [python.packages] row names']
     assert ran == [[str(python), '-m', 'dev_lab.dev.ownerdag', there.JSON_FLAG]]

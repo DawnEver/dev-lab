@@ -211,6 +211,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'run(pdoc_argv(modules, out_dir, **options), cwd=root)',
     ): 'pdoc_argv takes `**options: object` so any caller option reaches it; run() is typed on str',
     (
+        'src/dev_lab/dev/_dep_aftersync.py',
+        'PLC0415',
+        'from dev_lab.dev.famfiles import RENDER_COMMAND',
+    ): 'every sync and bootstrap imports this module, and famfiles pulls every renderer (4 s, measured '
+    '2026-12-01); only a relock re-renders, so the render door is read where the relock runs',
+    (
         'src/dev_lab/dev/netverb.py',
         'PLC0415',
         'from dev_lab.dev.hook_install import unwired',

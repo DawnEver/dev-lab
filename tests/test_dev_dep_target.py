@@ -446,8 +446,9 @@ def test_lock_upgrade_rewrites_the_lock_at_the_newest_then_builds_exactly_it(tmp
     )
     calls, run = _recording()
     assert dep.main(['--lock-upgrade', str(tmp_path)], cwd=tmp_path, run=run) == 0
-    lock, sync, render = calls
+    lock, sync, render, rerender = calls
     assert render[1:4] == ('-m', 'dev_lab.dev.automode', 'write')
+    assert rerender[1:3] == ('-m', 'dev_lab.dev.famfiles'), 'a relock re-renders the family files'
     assert lock[1:3] == ('lock', '--upgrade')
     assert str(tmp_path) in lock
     assert sync[1] == 'sync'
@@ -580,7 +581,7 @@ def test_a_lock_upgrade_naming_packages_moves_only_them(tmp_path) -> None:
     )
     calls, run = _recording()
     assert dep.main(['--lock-upgrade', str(tmp_path), '--upgrade-package=peer'], cwd=tmp_path, run=run) == 0
-    lock, sync, _ = calls
+    lock, sync, *_ = calls
     assert lock[1:4] == ('lock', '--upgrade-package', 'peer')
     assert '--upgrade' not in lock
     assert '--frozen' in sync
