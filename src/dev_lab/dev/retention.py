@@ -36,6 +36,7 @@ import dataclasses
 import json
 import shutil
 import sys
+import tarfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -100,12 +101,22 @@ def _remove(doomed: Doomed) -> None:
         if text := kept_text(source):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding='utf-8')
+    if doomed.pack:
+        _pack(doomed.path)
     if doomed.rotate:
         doomed.path.replace(doomed.path.with_name(doomed.path.name + '.1'))
     elif doomed.path.is_dir() and not doomed.path.is_symlink():
         remove_tree(doomed.path)
     else:
         doomed.path.unlink(missing_ok=True)
+
+
+def _pack(tree: Path) -> None:
+    """*tree* as ONE ``<tree>.tar`` beside it, written whole before it is renamed into place (then *tree* goes)."""
+    part = tree.with_name(f'{tree.name}.tar.part')
+    with tarfile.open(part, 'w') as tar:
+        tar.add(tree, arcname=tree.name)
+    part.replace(tree.with_name(f'{tree.name}.tar'))
 
 
 def _kept_active(doomed: Doomed, say: Callable[[str], None]) -> bool:
@@ -144,7 +155,7 @@ def apply(
         size, files = measure(doomed.path)
         if not dry_run:
             _remove(doomed)
-        files = 0 if doomed.rotate else files
+        files = 0 if doomed.rotate else files - 1 if doomed.pack else files  # a pack leaves its one tar
         freed[0], freed[1] = freed[0] + size, freed[1] + files
         paths, total, count = by_rule.get(doomed.rule, (0, 0, 0))
         by_rule[doomed.rule] = (paths + 1, total + size, count + files)
