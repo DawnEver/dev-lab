@@ -8,10 +8,12 @@ never an mtime (a touch is no change) and never a commit (the same inputs on ano
 
 A NATIVE build is fixed when it is built, so its identity is STAMPED into its ``.dist-info`` (:data:`STAMP`) by
 ``dep`` (:func:`declared` read before the build, :func:`stamp` after it); a reinstall that dropped the stamp reads
-:data:`UNSTAMPED`. A pure-Python editable is imported live, so its identity is its tree's now. The env key carries
-both (:func:`keyed_lines`, read by :func:`dev_lab.dev.verdictenv.verdict_manifest`), so the run cache, keyed by it,
-never cites a run of another build; and :func:`refusal` stops ``verify`` while an installed native's stamp differs
-from its tree's identity, naming the door ``dep --sync``.
+:data:`UNSTAMPED`. The env key carries each native's stamp (:func:`keyed_lines`, read by
+:func:`dev_lab.dev.verdictenv.verdict_manifest`), so the run cache, keyed by it, never cites a run of another build.
+A pure-Python editable is imported live and fixed by no build, so its line stays as it is -- hashing its tree on every
+key read cost a whole checkout per call (dev-lab #1212: a tree importing dev-lab editable timed its workers out).
+:func:`refusal` stops ``verify`` while an installed native's stamp differs from its tree's identity, naming the door
+``dep --sync``.
 """
 
 from __future__ import annotations
@@ -69,10 +71,12 @@ def _tracked(root: Path) -> list[str] | None:
     done = _door.run(
         [shutil.which('git') or 'git', '-C', str(root), 'ls-files', '-z', '--', '.'],
         capture_output=True,
+        text=True,
+        encoding='utf-8',
         check=False,
         timeout=60,
     )
-    return None if done.returncode else sorted(name for name in done.stdout.decode('utf-8').split('\0') if name)
+    return None if done.returncode else sorted(name for name in str(done.stdout).split('\0') if name)
 
 
 def identity(root: Path) -> str:
@@ -119,12 +123,12 @@ def _installed_identity(dist: metadata.Distribution) -> str:
 
 
 def keyed_lines(distributions: Iterable[metadata.Distribution] | None = None, *, skip: str = '') -> dict[str, str]:
-    """``{normalized name: '<name>==<version>+build.<identity>'}`` of every editable path install but *skip*."""
-    lines: dict[str, str] = {}
-    for name, dist, root, native in _editables(distributions, skip):
-        built = _installed_identity(dist) if native else identity(root)
-        lines[name] = f'{dist.metadata["Name"]}=={dist.version}+build.{built}'
-    return lines
+    """``{normalized name: '<name>==<version>+build.<stamp>'}`` of every editable NATIVE install but *skip*."""
+    return {
+        name: f'{dist.metadata["Name"]}=={dist.version}+build.{_installed_identity(dist)}'
+        for name, dist, _root, native in _editables(distributions, skip)
+        if native
+    }
 
 
 def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str | None:

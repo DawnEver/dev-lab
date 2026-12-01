@@ -100,13 +100,11 @@ def test_the_env_key_names_the_installed_build_not_the_version(tmp_path: Path) -
     assert unstamped == ('cpython', f'native==0.0.0+build.{buildidentity.UNSTAMPED}')
 
 
-def test_a_pure_python_editable_is_keyed_by_its_live_tree(tmp_path: Path) -> None:
+def test_a_pure_python_editable_keeps_its_line_and_its_tree_is_never_hashed(tmp_path: Path) -> None:
+    """dev-lab #1212: hashing an imported editable's whole tree on every env-key read timed workers out."""
     root = _repo(tmp_path)
     site = _site(tmp_path, 'lib', root / 'lib')
-    before = verdictenv.verdict_manifest(tmp_path, ('lib==0.0.0',), _dists(site))
-    assert before == (f'lib==0.0.0+build.{buildidentity.identity(root / "lib")}',)
-    (root / 'lib' / 'mod.py').write_text('A = 2\n', encoding='utf-8')
-    assert verdictenv.verdict_manifest(tmp_path, ('lib==0.0.0',), _dists(site)) != before
+    assert verdictenv.verdict_manifest(tmp_path, ('lib==0.0.0',), _dists(site)) == ('lib==0.0.0',)
 
 
 def test_a_native_built_from_other_inputs_refuses_naming_dep_sync(tmp_path: Path) -> None:
