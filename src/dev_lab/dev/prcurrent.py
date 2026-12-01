@@ -238,8 +238,8 @@ def ready_refusals(
 
     Ready is a forge API call on a pushed head (user ruling 2026-11-13): the checkout it runs from -- a main checkout
     with an unrelated ``M uv.lock``, any worktree of the repo -- has no say, so no dirty-tree condition exists.
-    The required test statuses are NOT read (ruling 2026-11-07, D53): a draft runs nothing, so ready is the event
-    that starts the tests, and the merge gate (:mod:`dev_lab.dev.forgemerge`) already requires them to pass.
+    The required test statuses are NOT read (ruling 2026-11-07, D53): a draft is tested too (D395); ready is the event
+    that admits it to review, and the merge gate (:mod:`dev_lab.dev.forgemerge`) already requires them to pass.
     """
     del client  # the head is read off the PR record; the forge itself is not asked again
     if (why := fetch(root, pull.head)) is not None:
