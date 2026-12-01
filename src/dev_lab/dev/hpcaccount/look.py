@@ -47,16 +47,19 @@ import functools
 import re
 import shlex
 import subprocess
+import tomllib
 from collections.abc import Callable, Sequence
 from typing import Final
 
+from lab_commons import config as machineconfig
 from lab_commons.hpc.cluster import Runner
+from lab_commons.hpc.grants import Grant
 from lab_commons.log import emit
 
 from dev_lab.dev.hpcaccount import inventory
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
-from dev_lab.dev.hpcaccount.fleet import declared_target
+from dev_lab.dev.hpcaccount.fleet import config_source_of, declared_target, layer_target
 from dev_lab.dev.hpcaccount.spec import TICK_LOG
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
@@ -69,6 +72,7 @@ __all__ = [
     'REPO_NAME',
     'STALE_KIT_DOOR',
     'command_of',
+    'declared_login',
     'home_path',
     'job_command',
     'look',
@@ -268,6 +272,19 @@ def _lines(out: str) -> list[str]:
     return out.rstrip().splitlines()
 
 
+def declared_login(grant: Grant) -> str:
+    """``user@host`` of *grant*'s account as its layer ``[deploy] host`` declares it; ``''`` when unreadable here.
+
+    2026-12-01: a look at an account declared on login02 led with login01 (the grant's order), whose host key this
+    machine had never been given, so ssh refused before the account's own host was tried.
+    """
+    try:
+        target = layer_target(grant, config_source_of(machineconfig.machine()))
+    except OSError, ValueError, KeyError, tomllib.TOMLDecodeError:
+        return ''
+    return '' if isinstance(target, str) else f'{grant.user}@{target.host}'
+
+
 def look(
     user: str,
     what: str,
@@ -281,7 +298,8 @@ def look(
     try:
         command_of(what, repo, '/')  # the request is judged before anything is reached
         grant = next(g for g in reached_machine([user]).grants if g.user == user)
-        target = declared_target(grant, connect(grant))
+        first = declared_login(grant)
+        target = declared_target(grant, connect(grant, first=first) if first else connect(grant))
         if isinstance(target, str):
             say(target)
             return 2

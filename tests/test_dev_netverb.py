@@ -707,6 +707,15 @@ _CERTAIN = (
     ),
     ('x.c(3): fatal error C1083: Cannot open include file\n  x Failed to build `x==1`', Diagnosis.BUILD_FAILED),
     ('error: could not compile `wdg` (lib) due to 2 previous errors', Diagnosis.BUILD_FAILED),
+    (
+        # 2026-11-30 (a consumer): maturin's `cargo metadata` under a rustup with no default, as uv reports it.
+        (
+            '  x Failed to build `native @ file:///c/rust/pybind/native`\n'
+            "error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, "
+            "and no default is configured.\nhelp: run 'rustup default stable' to download the latest stable release"
+        ),
+        Diagnosis.TOOLCHAIN_UNCHOSEN,
+    ),
     ("fatal: couldn't find remote ref refs/heads/nope", Diagnosis.REF_ABSENT),
     ('error: src refspec nope does not match any', Diagnosis.REF_ABSENT),
     ('git@forge: Permission denied (publickey).', Diagnosis.PERMISSION_REFUSED),
@@ -777,3 +786,22 @@ def test_a_push_from_an_unwired_checkout_is_refused_before_the_forge(
     assert main(['--cwd', str(repo), '--', 'git', 'push', 'origin', 'HEAD']) == 0
     assert ran[-1][:2] == ('git', 'push')
     assert ran[-1][-2:] == ('origin', 'HEAD')
+
+
+def test_a_rustup_with_no_default_is_answered_with_both_doors() -> None:
+    """The remedy names the cause and its doors, where the build row could only say "fix the error"."""
+    said = "error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, "
+    report = run_network_verb(
+        [
+            sys.executable,
+            '-c',
+            f'import sys; sys.stderr.write({said + "and no default is configured."!r}); sys.exit(1)',
+        ],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert report.attempt_count == 1, 'never retried: the same process is answered the same'
+    assert report.diagnosis is Diagnosis.TOOLCHAIN_UNCHOSEN
+    assert 'dev_lab.dev.rusttoolchain render' in report.remedy
+    assert 'rustup default' in report.remedy

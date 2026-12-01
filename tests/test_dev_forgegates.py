@@ -1,0 +1,193 @@
+"""The gates on ``forge pr ready`` and ``forge pr breakglass``: one PR per task, evidence and a D323 review at head."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import pytest
+from _forge_state import StateForge
+from _ops_fixtures import git
+
+from dev_lab.dev import forgedraft, walls
+from dev_lab.dev.forgebreakglass import merge_main
+from dev_lab.dev.forgedraft import NotReady, mark_ready
+from dev_lab.dev.forgegates import (
+    BREAKGLASS,
+    EVIDENCE,
+    ONE_PR,
+    REVIEWER,
+    breakglass_walls,
+    declares,
+    merge_walls,
+    ready_walls,
+)
+from dev_lab.dev.forgestatus import status_post
+
+HEAD = 'b' * 40
+CONTRACT = 'src/pkg/contracts/schema/mesh.toml'
+
+
+def _current(_root: object, _client: object, _pull: object) -> tuple[str, ...]:
+    return ()
+
+
+def _declaring(root: Path, *keys: str) -> Path:
+    lines = '\n'.join(f'{key} = true' for key in keys)
+    (root / 'pyproject.toml').write_text(f'[tool.dev_lab.ready]\n{lines}\n', encoding='utf-8')
+    return root
+
+
+def _draft(forge: StateForge, *, body: str = 'Refs #432', head: str = 'pr/v1/x', sha: str = HEAD) -> int:
+    return forge.add_pull(head, 'integrate/main', title='WIP: x', body=body, sha=sha)
+
+
+def test_second_pr_for_task_refused(tmp_path: Path) -> None:
+    """PLANTED CONTROLS: another open PR on the same task refuses; another task, or undeclared, passes."""
+    forge = StateForge()
+    root = _declaring(tmp_path, 'one_pr_per_task')
+    first = _draft(forge, head='pr/v1/first', sha='a' * 40)
+    second = _draft(forge, body='what\n\nRefs #432', head='pr/v1/second')
+    (wall,) = ready_walls(root, forge, forge.pr_view(second))
+    assert wall.rule == ONE_PR
+    assert f'#432 already has PR #{first} open' in wall.cause
+    assert 'pr/v1/first' in wall.door
+    with pytest.raises(NotReady, match=ONE_PR):
+        mark_ready(forge, second, root=root, judge=_current, gates=ready_walls)
+    assert forge.pr_view(second).draft, 'a refused ready writes nothing'
+    other = _draft(forge, body='Refs #433', head='pr/v1/other', sha='c' * 40)
+    assert ready_walls(root, forge, forge.pr_view(other)) == []
+    assert ready_walls(tmp_path / 'undeclared', forge, forge.pr_view(second)) == []
+
+
+def test_ready_without_evidence_at_head_refused(tmp_path: Path) -> None:
+    """PLANTED CONTROLS: evidence at an older head, or a failed one, refuses; a success at the head passes."""
+    forge = StateForge()
+    root = _declaring(tmp_path, 'evidence_at_head')
+    number = _draft(forge)
+    status_post(forge, 'a' * 40, context='evidence/verify', state='success', description='old head')
+    status_post(forge, HEAD, context='evidence/verify', state='failure', description='red')
+    (wall,) = ready_walls(root, forge, forge.pr_view(number))
+    assert wall.rule == EVIDENCE
+    assert 'head bbbbbbbbbbbb' in wall.cause
+    assert 'evidence/verify=failure' in wall.cause
+    status_post(forge, HEAD, context='evidence/verify', state='success', description='green')
+    assert not mark_ready(forge, number, root=root, judge=_current, gates=ready_walls).draft
+
+
+def test_contracts_tier_ready_without_reviewer_approval_refused(tmp_path: Path) -> None:
+    """PLANTED CONTROLS: a review at an older head refuses; one at the head passes; a non-contracts head is free."""
+    forge = StateForge()
+    root = _declaring(tmp_path, 'reviewer_at_head')
+    number = _draft(forge)
+    forge.files[number] = [CONTRACT, 'docs-src/x.md']
+    forge.add_review(number, login='reviewer', state='APPROVED', commit='a' * 40)
+    forge.add_review(number, login='reviewer', state='COMMENT', commit=HEAD)
+    (wall,) = ready_walls(root, forge, forge.pr_view(number))
+    assert wall.rule == REVIEWER
+    assert CONTRACT in wall.cause
+    assert 'docs-src/x.md' not in wall.cause
+    assert merge_walls(root, forge, forge.pr_view(number)) != [], 'the merge decision reads the same gate'
+    forge.add_review(number, login='reviewer', state='APPROVED', commit=HEAD)
+    assert not mark_ready(forge, number, root=root, judge=_current, gates=ready_walls).draft
+    plain = _draft(forge, body='', head='pr/v1/plain', sha='c' * 40)
+    forge.files[plain] = ['docs-src/x.md']
+    assert ready_walls(root, forge, forge.pr_view(plain)) == []
+
+
+def test_a_gate_key_that_is_not_a_boolean_is_refused(tmp_path: Path) -> None:
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.ready]\nevidence_at_head = "yes"\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='evidence_at_head'):
+        declares(tmp_path, EVIDENCE)
+
+
+def test_a_refused_ready_shows_and_records_each_wall_with_its_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    recorded: list[tuple[str, str]] = []
+    monkeypatch.setattr(walls, 'refused_text', lambda _root, text, **kw: recorded.append((kw['rule'], text)))
+    forge = StateForge()
+    number = _draft(forge)
+    root = _declaring(tmp_path, 'evidence_at_head')
+    assert forgedraft.main(['ready', str(number)], judge=_current, gates=ready_walls, cwd=root, client=forge) == 1
+    said = capsys.readouterr()
+    assert said.out.count('\n') == 1, 'the verdict stays one stdout line'
+    assert f'details: docs-src/dev/refusals.md#{EVIDENCE.lower()} (dev-lab)' in said.err
+    ((rule, text),) = recorded
+    assert rule == EVIDENCE
+    assert walls.has_remedy(text)
+
+
+class _Send:
+    def __init__(self) -> None:
+        self.sent: list[dict[str, Any]] = []
+
+    def __call__(self, table: Mapping[str, Any], request: dict[str, Any]) -> tuple[int, str]:
+        del table
+        self.sent.append(request)
+        return 0, 'merged'
+
+
+def test_breakglass_without_a_verdict_at_head_is_refused_and_sends_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    _opt_in(tmp_path)
+    recorded: list[str] = []
+    monkeypatch.setattr(walls, 'refused_text', lambda _root, _text, **kw: recorded.append(kw['rule']))
+    forge = StateForge()
+    number = _draft(forge)
+    status_post(forge, HEAD, context='tests/review', state='success', description='a review is no verdict')
+    send = _Send()
+    argv = [str(number), '--reason', 'forge down']
+    assert merge_main(argv, cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send) == 2
+    assert send.sent == []
+    assert recorded == [BREAKGLASS]
+    assert f'refusals.md#{BREAKGLASS.lower()}' in capsys.readouterr().err
+    status_post(forge, HEAD, context='tests/unit', state='success', description='a part passed')
+    assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == []
+
+
+def _opt_in(root: Path) -> None:
+    (root / 'pyproject.toml').write_text('[tool.dev_lab.ready]\nbreakglass_evidence = true\n', encoding='utf-8')
+
+
+def test_breakglass_bypasses_tests_in_a_repo_that_does_not_opt_in(tmp_path: Path) -> None:
+    """User ruling 2026-11-30: break-glass is the door past tests; an undeclared repo asks no verdict, no review."""
+    forge = StateForge()
+    number = _draft(forge)
+    forge.files[number] = [CONTRACT]
+    assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == []
+
+
+def test_breakglass_on_a_contracts_tier_head_needs_a_review_at_it(tmp_path: Path) -> None:
+    """Opted in: the evidence alone does not carry a contracts-tier head past break-glass."""
+    _opt_in(tmp_path)
+    forge = StateForge()
+    number = _draft(forge)
+    forge.files[number] = [CONTRACT]
+    status_post(forge, HEAD, context='evidence/verify', state='success', description='green')
+    (wall,) = breakglass_walls(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == BREAKGLASS
+    assert CONTRACT in wall.cause
+    forge.add_review(number, login='reviewer', state='APPROVED', commit=HEAD)
+    assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == []
+
+
+def test_breakglass_lifts_a_draft_the_ready_judge_would_refuse(tmp_path: Path) -> None:
+    """User ruling 2026-12-01: break-glass lands a draft whose head is behind; the forge cannot merge a draft."""
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    forge = StateForge()
+    number = _draft(forge)
+    send = _Send()
+    assert (
+        merge_main(
+            [str(number), '--reason', 'lag window'], cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send
+        )
+        == 0
+    )
+    assert not forge.pr_view(number).draft
+    assert [request['pr'] for request in send.sent] == [number]

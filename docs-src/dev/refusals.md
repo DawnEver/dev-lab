@@ -267,7 +267,7 @@ HINT: the hazard is minutes, not harm.
 ## COMMIT-HOOKS-RUN
 
 - **Why it is refused.** A commit hook that refuses is a wall, and `git commit --no-verify`/`-n` or a `-c core.hooksPath=` pointing git at no hooks routes around it: the cause stays, and the next commit meets it again (`every-wall-teaches`, ruling 2026-11-13; [feedback.md](feedback.md)). Every agent is refused, not only a subagent (`SUBAGENT-NO-PUSH` already refuses that skip there).
-- **The exit.** Commit with the hooks and fix the cause the refusing hook names. A worktree whose hooks cannot run because it has no venv gets one: `python -m dev_lab.dev.dep --bootstrap <worktree>`. A hook that refused without naming its cause or door is a gap: close it, or record it (`python -m dev_lab.dev.walls close --rule <hook id> --by <issue>`).
+- **The exit.** Commit with the hooks and fix the cause the refusing hook names. A worktree with no venv of its own runs every `kit_only` row on a borrowed interpreter; when the refusal names a row that runs only in its own venv, it gets one: `python -m dev_lab.dev.dep --bootstrap <worktree>` (a tree that builds native code queues there for the box's build claim, and a refusal names the holder). A hook that refused without naming its cause or door is a gap: close it, or record it (`python -m dev_lab.dev.walls close --rule <hook id> --by <issue>`).
 
 ## CONSENT-CODE-FROM-THE-USER
 
@@ -283,7 +283,7 @@ HINT: the hazard is minutes, not harm.
 ## HOOKS-ARE-WIRED
 
 - **Why it is refused.** A checkout whose declared git hook stages have no live shim runs none of them: every commit, merge and push from it skips the family's commit, merge-audit and pre-push checks while the tree reads as guarded. Measured in v1 (FAM-14, 2026-11-27): under `extensions.worktreeConfig` each `git worktree add` starts with no `core.hooksPath`, and every lane committed, merged and pushed unchecked. The agent guard's row matches `git commit|merge|push|cherry-pick|rebase` (typed, behind `-C`, after `cd`, or forwarded by `netverb`) and asks `python -m dev_lab.dev.hook_install --admit`, which refuses only when the tree the verb runs in is unwired (`dev_lab.dev._hook_admit`).
-- **The exit.** Wire the tree the refusal names: `{python} -m dev_lab.dev.dep --bootstrap <tree>`, then `{python} -m dev_lab.dev.hook_install --repo <tree> --install`, and run the verb again.
+- **The exit.** Wire the tree the refusal names: `{python} -m dev_lab.dev.hook_install --repo <tree> --install`, and run the verb again. Any interpreter that imports `dev_lab` runs it (the main checkout's, a sibling's): it writes the shims into the git dir, builds no environment and takes no claim on the box. A wired tree with no venv of its own still pushes committed work: a judged stage whose every row is `kit_only` runs on the interpreter the shim borrowed.
 
 ## ZERO-CORE-CHANGE
 
@@ -378,6 +378,26 @@ HINT: the hazard is minutes, not harm.
 
 - **Why it is refused.** The family's repos are declared once, in the config source's `[family_repos]` (remote and integration branch), and where each is checked out on this machine is `[repos]` (the local layer). A clone of a repo `[repos]` already maps is a second checkout that splits work between two trees (2026-11-15: an agent cloned a second copy of a family repo it did not find). The row matches `git clone` and asks `python -m dev_lab.dev.familyrepos clone-check` (`when: 'declared-repo'`); a url no family repo declares passes. Every session starts with one `repo <name> -> <path>` line per `[repos]` row (`MISSING` when absent), and `devhost drift` names a family repo with no path and a path for no family repo.
 - **The exit.** Work in the registered checkout: `git -C <path> worktree add -b pr/<slug> .claude/worktrees/<slug> origin/<branch>`. If the registered path is wrong, `python -m dev_lab.dev.devhost local set repos.<name> <absolute path>`.
+
+## ONE-PR-PER-TASK
+
+- **Why it is refused.** a task has ONE open PR (v1 ruling D322): a second PR on the same issue splits its review, its evidence and its landing. On a repo declaring `[tool.dev_lab.ready] one_pr_per_task = true`, `forge pr ready <N>` reads the issues the PR body references (`Refs #N` or a closing verb) and refuses while another open PR references one of them (`dev_lab.dev.forgegates`). A body referencing no issue names no task and is not judged.
+- **The exit.** Push the work to the branch the refusal names (the other PR's head), close this PR with `python -m dev_lab.dev.forge pr close <N>`, and ready the one PR.
+
+## EVIDENCE-AT-HEAD
+
+- **Why it is refused.** a ready head carries its evidence (v1 ruling D320): the author's own run, posted as a `success` commit status under `evidence/` on the head sha it ran on. On a repo declaring `[tool.dev_lab.ready] evidence_at_head = true`, `forge pr ready <N>` refuses a head with none -- evidence at an older head does not count, and a failed one is named.
+- **The exit.** Run the evidence on this head and post it (`verify --post`), then rerun `python -m dev_lab.dev.forge pr ready <N>`.
+
+## D323-REVIEWER
+
+- **Why it is refused.** a contracts-tier change is reviewed BEFORE it merges (v1 rulings D323, D335 (2)), and only it. On a repo declaring `[tool.dev_lab.ready] reviewer_at_head = true`, a head changing a guarded path -- a frozen path, a declared IR schema, a contracts tree (`dev_lab.dev.forgereview_independent.guarded`, read from the repo's declarations, never a list) -- is refused at `forge pr ready` and waits in the merge decision until a forge review APPROVED that exact head (its `commit_id`). A push after the review moves the head, so it is reviewed again.
+- **The exit.** Request a review from the contracts reviewer; once it approves the PR on the forge at the head the refusal names, rerun `python -m dev_lab.dev.forge pr ready <N>`.
+
+## BREAK-GLASS-NEEDS-EVIDENCE
+
+- **Why it is refused.** Break-glass is the door that bypasses tests (user ruling 2026-11-30), so this gate is OPT-IN: only a repo declaring `breakglass_evidence = true` in `[tool.dev_lab.ready]` refuses. There, `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`).
+- **The exit.** Post the evidence on this head (`verify --post`) or let a part pass at it, get the contracts review at it when the refusal names one, then rerun `python -m dev_lab.dev.forge pr breakglass <N> --reason "..."`.
 
 ## Cross-repo refusals
 

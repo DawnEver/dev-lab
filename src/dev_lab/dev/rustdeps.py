@@ -35,7 +35,7 @@ from typing import TYPE_CHECKING, Any, Final
 
 from dev_lab.dev import rustsource
 from dev_lab.dev._layout_table import allowed
-from dev_lab.dev.deptable import ALL, Declared, Grant, hop
+from dev_lab.dev.deptable import ALL, Declared, Grant, crate_key, hop
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
@@ -85,7 +85,7 @@ def _planned(layout: Layout | None) -> dict[str, str]:
     for pattern, allows in layout.rows.items() if layout is not None else ():
         if '*' not in pattern and allowed(_MANIFEST, allows):
             stage = stage_of(pattern)
-            out['_'.join(stage) if stage else pattern.rpartition('/')[2]] = pattern
+            out[crate_key('_'.join(stage) if stage else pattern.rpartition('/')[2])] = pattern
     return out
 
 
@@ -94,10 +94,6 @@ def stages(root: Path, files: Iterable[str], layout: Layout | None) -> dict[str,
     out = {n: s for n, d in _planned(layout).items() if (s := stage_of(d)) is not None}
     out.update({c.name: c.stage for c in crates(root, files).values() if c.stage is not None})
     return out
-
-
-def _norm(name: str) -> str:
-    return name.replace('-', '_')
 
 
 def _manifests(root: Path, files: Iterable[str]) -> Iterator[tuple[str, dict[str, Any] | str]]:
@@ -116,7 +112,7 @@ def crates(root: Path, files: Iterable[str]) -> dict[str, Crate]:
         package = data.get('package') if isinstance(data, dict) else None
         if isinstance(package, dict) and isinstance(package.get('name'), str):
             directory = str(PurePosixPath(rel).parent).removeprefix('.')
-            out[_norm(package['name'])] = Crate(_norm(package['name']), directory, data)
+            out[crate_key(package['name'])] = Crate(crate_key(package['name']), directory, data)
     return out
 
 
@@ -131,7 +127,7 @@ def _dependencies(manifest: Mapping[str, Any]) -> Iterator[tuple[str, str, Any]]
 def _real_name(key: str, spec: object, workspace: Mapping[str, Any]) -> str:
     if isinstance(spec, dict) and spec.get('workspace') is True and isinstance(workspace.get(key), dict):
         spec = workspace[key]
-    return _norm(spec['package'] if isinstance(spec, dict) and isinstance(spec.get('package'), str) else key)
+    return crate_key(spec['package'] if isinstance(spec, dict) and isinstance(spec.get('package'), str) else key)
 
 
 def _features(key: str, spec: object, workspace: Mapping[str, Any]) -> set[str]:
@@ -141,7 +137,7 @@ def _features(key: str, spec: object, workspace: Mapping[str, Any]) -> set[str]:
 
 
 def _allowed(grant: Grant, crate: str) -> bool:
-    return ALL in grant.holders or _norm(crate) in {_norm(h) for h in grant.holders}
+    return ALL in grant.holders or crate_key(crate) in {crate_key(h) for h in grant.holders}
 
 
 def _only(grant: Grant) -> str:
@@ -149,14 +145,14 @@ def _only(grant: Grant) -> str:
 
 
 def _external(crate: Crate, kind: str, real: str, have: set[str], decl: Declared) -> str | None:
-    row = next((k for k in decl.external if _norm(k) == real), None)  # Cargo: '-' and '_' name one package
+    row = next((k for k in decl.external if crate_key(k) == real), None)  # Cargo: '-' and '_' name one package
     head = f'{crate.manifest_path}: crate {crate.name} depends on {real} ({kind})'
     if row is None:
         return f'{head}, which no [rust.external] row names'
     grant = decl.external[row]
     if kind not in _GRANTS[grant.kind]:
         return f'{head}, but [rust.external] {row} is kind {grant.kind}'
-    tests_only = kind == 'dev' and (ALL in grant.dev_holders or crate.name in {_norm(h) for h in grant.dev_holders})
+    tests_only = kind == 'dev' and (ALL in grant.dev_holders or crate.name in {crate_key(h) for h in grant.dev_holders})
     if not tests_only and not _allowed(grant, crate.name):
         return f'{head}, but [rust.external] {row} allows it only in {_only(grant)}'
     if missing := sorted(set(grant.features) - have):
@@ -214,7 +210,7 @@ def _stale_rows(decl: Declared, found: Mapping[str, Crate], layout: Layout | Non
     return [
         f'dependencies.toml [rust.{table}] {key} names crate {name}, {nowhere}'
         for table, key, name in named
-        if name != ALL and _norm(name) not in found and name not in planned
+        if name != ALL and crate_key(name) not in found and crate_key(name) not in planned
     ]
 
 

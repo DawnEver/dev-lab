@@ -32,6 +32,7 @@ from dev_lab.dev.forgedataruns import serve_step as data_runs
 from dev_lab.dev.forgedraft import alarms as idle_drafts
 from dev_lab.dev.forgedraft import ready_when_current
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeintegration import alarms as sync_alarms
 from dev_lab.dev.forgeintegration import tick as integration_tick
@@ -65,6 +66,7 @@ __all__ = [
     'every_host',
     'exit_on_sigterm',
     'gates_on_light',
+    'guard_quota',
     'host_failure',
     'hygiene',
     'pressed',
@@ -138,7 +140,7 @@ def prompt(
         ticked = integration_tick(root, built, policy, host=host, head_gates=not light)  # claims each auto-sync
         for line in ticked.lines:
             say(f'[serve] integration: {line}')
-        for line in ready_when_current(root, built, policy.integration, judge=ready_refusals):
+        for line in ready_when_current(root, built, policy.integration, judge=ready_refusals, gates=ready_walls):
             say(f'[serve] ready-when: {line}')
         if not light:
             security_step(root, built, say=say)  # tests/security on each unjudged head: a merge condition
@@ -228,10 +230,11 @@ def retain_storage(
     who: str,
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
+    only_over: bool = False,
 ) -> None:
-    """The retention pass; a failure, or usage still over the pressure line after it, alarms."""
+    """The retention pass (*only_over*: the pre-claim guard's); a failure, or usage still over pressure, alarms."""
     try:
-        done = retain(root, cluster=cluster, say=say)
+        done = retain(root, cluster=cluster, say=say, **({'only_over': True} if only_over else {}))
     except (OSError, ValueError) as why:
         alarm(Alarm(RUN, repo, f'the storage retention pass failed on {who}', str(why)))
         return
@@ -239,6 +242,25 @@ def retain_storage(
         body = done.alarm or f'freed {done.freed_bytes} bytes and {done.freed_files} files; still over pressure'
         named = f': {done.watch}' if done.watch else ''
         alarm(Alarm(STORAGE, repo, f'{who} storage is still near its quota{named}', body))
+
+
+def guard_quota(
+    root: Path,
+    repo: str,
+    retain: Callable[..., retention.Freed | None],
+    *,
+    seat: object | None,
+    who: str,
+    say: Callable[[str], None],
+    alarm: Callable[[Alarm], object],
+) -> None:
+    """THE QUOTA GUARD, before a cluster seat reads its quota and claims: at the ``pressure`` line retention runs first.
+
+    Past the ``refuse`` line after it the claim admits no files (:func:`dev_lab.dev.quotawatch.admitted_files`) and the
+    host card names the line and its door; a workstation seat has no account quota to guard.
+    """
+    if seat is not None:
+        retain_storage(root, repo, retain, cluster=True, who=who, say=say, alarm=alarm, only_over=True)
 
 
 def pressed(root: Path, repo: str, *, who: str, say: Callable[[str], None], alarm: Callable[[Alarm], object]) -> None:

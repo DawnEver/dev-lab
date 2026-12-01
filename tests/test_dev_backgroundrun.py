@@ -8,11 +8,13 @@ something always executed from it. PLANTED CONTROL: with no pointer the legacy `
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from _venv_fake import linked_env
+from lab_commons.liveness import creation_stamp
 
 from dev_lab.dev import backgroundrun, venvpointer
 from dev_lab.dev.venvpath import VENV_LAYOUTS
@@ -67,3 +69,33 @@ def test_a_run_left_inside_the_hooks_job_is_reported_as_not_outliving_it(
     assert not flags[-1] & backgroundrun._BREAKAWAY, 'it still started, inside the job'
     refuse = False
     assert backgroundrun.detach_argv(tmp_path, ['-m', 'x']) is True
+
+
+def test_a_dead_holders_lock_is_reclaimed_and_a_live_one_refuses(tmp_path: Path) -> None:
+    """MEASURED 2026-11-30: a follow refused for a ``follow.lock`` whose recorded pid had died, until 6 h passed.
+
+    PLANTED CONTROL: the same fresh lock naming THIS live process still refuses, and says who holds it.
+    """
+    lock = tmp_path / 'follow.lock'
+    child = subprocess.Popen([sys.executable, '-c', ''])
+    child.wait()
+    lock.write_text(f'{child.pid} 1\n', encoding='ascii')
+    assert backgroundrun.holder(lock) is None
+    with backgroundrun.held(tmp_path, at=lock) as mine:
+        assert mine, 'a dead holder holds nothing'
+    assert not lock.exists()
+    lock.write_text(f'{os.getpid()} {creation_stamp(os.getpid()) or ""}\n', encoding='ascii')
+    assert f'pid {os.getpid()} since ' in (backgroundrun.holder(lock) or '')
+    with backgroundrun.held(tmp_path, at=lock) as mine:
+        assert not mine, 'PLANTED: a live holder refuses'
+    assert lock.exists()
+
+
+def test_a_reused_pid_is_not_the_holder(tmp_path: Path) -> None:
+    """A live pid whose creation stamp disagrees with the record is a different process wearing the number."""
+    if creation_stamp(os.getpid()) is None:
+        return  # no stamp on this box: the identity cannot be disproved, and held is the safe answer
+    lock = tmp_path / 'x.lock'
+    lock.write_text(f'{os.getpid()} 1\n', encoding='ascii')
+    with backgroundrun.held(tmp_path, at=lock) as mine:
+        assert mine

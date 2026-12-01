@@ -85,6 +85,7 @@ from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import WAITING
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgegates import merge_walls
 from dev_lab.dev.forgeheadgate import alarms_said
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgemergewaits import hand_note, off_record, recorded_as_ran, red_checks, status_waits
@@ -310,6 +311,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         others = (EXTERNAL, *others)
     independent = independence(root, client, number, base=f'refs/remotes/origin/{policy.integration}', head=head)
     others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
+    others = (*map(str, merge_walls(root, client, pull)), *others)  # D323-REVIEWER: contracts tier only (D335 (2))
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too

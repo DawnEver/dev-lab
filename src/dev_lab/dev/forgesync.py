@@ -47,6 +47,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import datadeps, taskgate, walls
+from dev_lab.dev._relock_lockfile import floated
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S, fetch_origin
 from dev_lab.dev.labsession import trailers
@@ -57,7 +58,7 @@ from dev_lab.dev.trialmerge import Trial, rev, trial
 
 __all__ = [
     'CONFIG_KEY', 'RELOCK_TITLE', 'STARTS_FROM_A_COMMIT', 'STEP_FAILED', 'STOPS_ON_A_CONFLICT', 'UPSTREAM_SET', 'Plan',
-    'main', 'plan', 'refused', 'relock', 'relock_floating', 'sync', 'unwatch', 'upstreams', 'watch',
+    'main', 'plan', 'refused', 'relock', 'relock_floating', 'relock_said', 'sync', 'unwatch', 'upstreams', 'watch',
 ]  # fmt: skip
 
 #: The per-branch git config key holding the opt-in refs (``branch.<child>.labSyncFrom``).
@@ -317,6 +318,27 @@ def _restore(root: Path, touched: frozenset[tuple[bool, str]]) -> None:
         (root / path).unlink(missing_ok=True)
 
 
+def relock_said(before: str, after: str, manifest: Sequence[str]) -> str:
+    """What a sync's relock commit moved -- each sibling old -> new, each manifest line -- and why it is there.
+
+    2026-12-01 (a consumer's PR already 0 behind integration): the sync left a commit integration does not carry
+    and said only the sibling names, so the author could not tell what moved or whether to keep it.
+    """
+    old = {one.name: one.sha for one in floated(before)}
+    moves = [
+        f'{one.name} {old[one.name][:8]} -> {one.sha[:8]}'
+        for one in floated(after)
+        if old.get(one.name, one.sha) != one.sha
+    ]
+    moves += [f'{PYPROJECT} {line}' for line in manifest]
+    return (
+        f'[sync] relocked {"; ".join(moves) or "nothing named"} and committed {LOCK}; integration does not carry it '
+        "yet. Why: a sync moves every floated sibling to its line's head (user ruling 2026-11-07) so the pushed head "
+        "passes PR-HEAD-IS-CURRENT (dev_lab.dev.prcurrent). To keep integration's lock instead: git reset --keep "
+        'HEAD~1 (PR-HEAD-IS-CURRENT then judges the lag window)'
+    )
+
+
 def _render(found: Plan) -> list[str]:
     lines = [f'[sync] {found.branch}: upstream set {", ".join(ref for ref, _ in found.trials)}']
     for ref, tried in found.trials:
@@ -377,6 +399,7 @@ def main(
             return 0
         fetch(root)
         found, merged = sync(root, policy)
+        locked = _git(root, 'show', f'HEAD:{LOCK}').stdout
         relocked = () if found.conflicting else relock(root, door=door)
     except (OSError, ValueError, subprocess.SubprocessError, datadeps.DataRefused) as exc:
         return _refuse(root, str(exc), reason='refused')
@@ -387,7 +410,9 @@ def main(
         door = f'git merge {found.conflicting[0][0]}, resolve those files, commit, run your tests, {_RERUN}'
         return _refuse(root, _refusal(STOPS_ON_A_CONFLICT, f'{clashes}; nothing was merged', door), reason='conflict')
     if relocked:
-        emit(f'[sync] relocked {", ".join(relocked)} to their current heads; committed {LOCK} with what it renders')
+        manifest = _git(root, 'diff', '--unified=0', 'HEAD~1', 'HEAD', '--', PYPROJECT).stdout.splitlines()
+        lines = [line for line in manifest if line[:1] in '+-' and line[:3] not in {'+++', '---'}]
+        emit(relock_said(locked, _git(root, 'show', f'HEAD:{LOCK}').stdout, lines))
     if not merged and not relocked:
         emit('[sync] up to date; nothing to merge or relock')
         return 0

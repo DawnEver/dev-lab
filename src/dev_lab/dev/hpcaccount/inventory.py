@@ -29,8 +29,8 @@ from datetime import UTC, datetime
 from typing import Final
 
 __all__ = [
-    'DEPTH', 'FOUND', 'SHOWN', 'UNPUSHED', 'Checkout', 'Entry', 'Inventory', 'command', 'opened', 'parse', 'rows',
-    'sized',
+    'DEPTH', 'FOUND', 'GENERATED', 'SHOWN', 'UNPUSHED', 'Checkout', 'Entry', 'Inventory', 'command', 'opened',
+    'parse', 'rows', 'sized',
 ]  # fmt: skip
 
 #: How many levels below the inventoried path a git checkout is looked for (``src/<repo>`` is two).
@@ -55,6 +55,10 @@ FOUND: Final = (
     '|| continue; case "$w" in */.git/*) ;; "$p"/*) [ -e "$w/.git" ] && printf "%s/.git\\n" "$w";; esac; done; } '
     '| grep . | sort -u'
 )
+#: What the family itself writes into a checkout and never commits: a run tree's ``.lab-ci/`` (its env, job files
+#: and streams, :mod:`lab_commons.hpc.records`). It is no one's work, so ``status`` excludes it; what it holds is
+#: the forge's to gather, never a reason to archive.
+GENERATED: Final = ('.lab-ci',)
 #: An ``E`` row's fields: files, bytes, newest change and the entry's path.
 _E_FIELDS: Final = 4
 #: An ``R`` row's fields: the remote's name and its url.
@@ -65,7 +69,9 @@ _KIB: Final = 1024
 _GIT_STEPS: Final = (
     'd=${g%/.git}; printf "G\\t%s\\n" "$d"; '
     'git -C "$d" remote -v 2>&1 | awk \'$3 == "(fetch)" { printf "R\\t%s\\t%s\\n", $1, $2 }\'; '
-    's=$(git -C "$d" --no-optional-locks status --porcelain --ignored 2>&1); '
+    's=$(git -C "$d" --no-optional-locks status --porcelain --ignored -- ":(top)" '
+    + ' '.join(f'":(top,exclude){name}"' for name in GENERATED)
+    + ' 2>&1); '
     "printf 'S\\t%s\\n' \"$(printf '%s\\n' \"$s\" | grep -v '^!! ' | grep -c .)\"; "
     f"printf '%s\\n' \"$s\" | grep -v '^!! ' | grep . | head -n {SHOWN} | awk '{{ print \"s\\t\" $0 }}'; "
     f"printf '%s\\n' \"$s\" | grep '^!! ' | head -n {SHOWN} | awk '{{ print \"I\\t\" substr($0, 4) }}'; "

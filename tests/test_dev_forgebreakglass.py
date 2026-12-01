@@ -117,7 +117,12 @@ def test_a_merge_sends_the_shown_head_and_no_code(tmp_path: Path) -> None:
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
     send = _Recorder()
     code = merge_main(
-        ['7', '--reason', 'review-bot is down'], cwd=tmp_path, client=cast('Client', _Client()), table=_TABLE, send=send
+        ['7', '--reason', 'review-bot is down'],
+        cwd=tmp_path,
+        client=cast('Client', _Client()),
+        table=_TABLE,
+        send=send,
+        gates=lambda *_: (),
     )
     assert code == 0
     assert send.sent == [

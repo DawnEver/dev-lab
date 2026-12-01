@@ -22,7 +22,6 @@ from dev_lab.dev.pythontoolchain import (
     MACOS_PROVISION,
     MACOS_SYNC_FLAGS,
     REQUIRES_PYTHON,
-    RUFF_TARGET,
     RUNNER_SYNC_FLAGS,
     SYNC_FLAGS,
     VERSION,
@@ -61,7 +60,6 @@ def _workflow(root: Path, sync: str) -> Path:
 def test_every_derived_fact_reads_the_one_version() -> None:
     major, minor = VERSION.split('.')
     assert f'>={VERSION},<{major}.{int(minor) + 1}' == REQUIRES_PYTHON
-    assert f'py{major}{minor}' == RUFF_TARGET
     assert f'--python {VERSION} --managed-python' == SYNC_FLAGS
     assert DEFAULT_PYTHON == VERSION, 'a cluster venv on another minor would install no family repo'
     assert (f'python@{VERSION}', f'python-tk@{VERSION}') == MACOS_FORMULAE
@@ -95,7 +93,7 @@ def test_a_consumer_left_on_its_own_python_is_named_key_by_key(tmp_path: Path) -
         assert_the_family_python(root=root)
     said = str(refused.value)
     assert "requires-python: the file says '>=3.12'" in said
-    assert "target-version: the file says 'py312'" in said
+    assert 'target-version: restates the version ruff infers from requires-python' in said
     assert 'python -m dev_lab.dev.pythontoolchain render' in said
 
 
@@ -108,6 +106,7 @@ def test_the_render_writes_only_the_family_keys_and_the_body_then_passes(tmp_pat
     assert '# why this floor' in text
     assert 'dependencies = ["numpy"]' in text
     assert 'line-length = 120' in text
+    assert 'target-version' not in text, 'ruff infers the target from requires-python (T45: declared once)'
     assert write(root) == 'pyproject.toml: current'
 
 
