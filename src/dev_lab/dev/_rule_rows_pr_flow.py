@@ -62,9 +62,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             # Why: v1 ruling D320 (#442): the author's own run is the merge evidence, bound to the sha it ran on.
             'A PR is marked ready only with its evidence at its head: on a repo declaring `[tool.dev_lab.ready] '
             'evidence_at_head = true`, `forge pr ready <N>` is refused unless the head sha carries a `success` '
-            'commit status under `evidence/` (`forgegates`).'
+            "commit status under `evidence/` or its body carries the author's passing `VERDICT` line, plus a cargo "
+            'test or clippy summary line when the diff touches Rust (D394) (`forgegates`).'
         ),
-        ('tests/test_dev_forgegates.py',),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
     ),
     (
         'D323-REVIEWER',
@@ -72,11 +73,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             # Why: v1 rulings D323 and D335 (2) (#442): a contracts-tier change is reviewed BEFORE merge, only it.
             'A contracts-tier head is reviewed before it merges: on a repo declaring `[tool.dev_lab.ready] '
             'reviewer_at_head = true`, a head changing a guarded path (a frozen path, a declared IR schema, a '
-            'contracts tree: `forgereview_independent.guarded`, read from the declarations) is refused at `forge pr '
+            'contracts tree: `forgereview_independent.guarded`, read from the declarations -- or exactly the globs '
+            'of `[tool.dev_lab.ready] substantive` where a repo declares them, D394) is refused at `forge pr '
             'ready` and waits in the merge decision until a forge review APPROVED that exact head; any other head is '
             'free of it (`forgegates`).'
         ),
-        ('tests/test_dev_forgegates.py',),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
     ),
     (
         'BREAK-GLASS-NEEDS-EVIDENCE',
