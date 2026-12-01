@@ -132,7 +132,7 @@ def test_a_bootstrap_dry_run_exits_zero_with_its_plan_on_a_box_that_admits_nothi
     (root / 'pyproject.toml').write_text('[project]\nname="example"\nversion="0"\n', encoding='utf-8')
     monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('rust',))
     monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
-    monkeypatch.setattr(_dep_build.sys, 'platform', 'win32')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
     monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
     monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
     asked = []

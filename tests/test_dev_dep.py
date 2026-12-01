@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import shutil
 import subprocess
 import sys
 from collections.abc import Callable, Iterator
@@ -334,7 +335,7 @@ def test_a_native_change_holds_a_bare_seat_and_its_build_is_a_bounded_box_run(
     """
     monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
     monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
-    monkeypatch.setattr(_dep_build.sys, 'platform', 'win32')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
     monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
     seen: list[tuple[int, int]] = []
     boxed: list[tuple[str, ...]] = []
@@ -446,7 +447,7 @@ def test_a_queued_refusal_names_the_bound_it_waited_and_the_door(monkeypatch: py
 
     monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
     monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
-    monkeypatch.setattr(_dep_build.sys, 'platform', 'win32')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
     monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
     with pytest.raises(HeldEnvironmentError) as caught:
         dep_module._change(
@@ -467,11 +468,44 @@ def test_a_queued_refusal_names_the_bound_it_waited_and_the_door(monkeypatch: py
     assert 'python -m lab_commons.box claims' in message
 
 
+def test_the_build_is_boxed_by_the_declared_platforms_and_the_interpreter_is_never_relabelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whether a build is boxed is decided by ``heavybox.UNENFORCED_PLATFORMS``, which a test may set; never by ``sys``.
+
+    Measured 2026-12-01 on the forge's Linux part: three tests set ``sys.platform`` to ``win32`` through a module's
+    ``sys`` (the ONE interpreter-wide module), and the next ``shutil.which`` took the Windows path and died on a
+    ``_winapi`` that is ``None`` there. Both sides are driven here on whatever OS runs this, and ``sys.platform`` is
+    read back unchanged; ``shutil.which`` still answers.
+    """
+    here = sys.platform
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset({here}))
+    unboxed = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert (unboxed.argv, unboxed.record) == (['uv', 'sync'], None)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())
+    boxed = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert boxed.record is not None
+    assert boxed.argv[-3:] == ['--', 'uv', 'sync']
+    assert sys.platform == here
+    assert shutil.which(Path(sys.executable).name, path=str(Path(sys.executable).parent))
+
+
+def test_no_dependency_door_test_relabels_the_interpreters_platform() -> None:
+    """PLANTED on this OS too: the spelling that broke Linux is absent from the tests of the door it broke."""
+    spelled = 'sys, ' + "'platform'"
+    for name in ('test_dev_dep.py', 'test_dev_dep_target.py', 'test_dev_dep_local.py'):
+        text = (Path(__file__).parent / name).read_text(encoding='utf-8')
+        assert spelled not in text, f'{name} sets sys.platform: patch heavybox.UNENFORCED_PLATFORMS instead'
+
+
 def test_a_sync_that_rebuilds_no_native_asks_no_build_claim(monkeypatch: pytest.MonkeyPatch) -> None:
     """v1 #1 65300: a sync whose native inputs did not move was refused for an 8 GB build claim; it asks none."""
     monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
     monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
-    monkeypatch.setattr(_dep_build.sys, 'platform', 'win32')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
     monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
     idle = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd(), builds=False)
     assert (idle.argv, idle.record) == (['uv', 'sync'], None)

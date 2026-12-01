@@ -153,7 +153,7 @@ def test_a_native_build_claims_its_measured_peak_and_the_declared_estimate_until
     assert heavybox.build_cost(native=True, repo='https://g/v1.git')['mem_gb'] == heavybox.BUILD_MEM_GB
     learned.record_run('https://g/v1.git', heavybox.BUILD_PRODUCER, (), learned.Run(2.0, 60.0, 30.0), ended='exit')
     measured = heavybox.build_cost(native=True, repo='https://g/v1.git')
-    assert measured['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM)
+    assert measured['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM, abs=1e-9)
     assert heavybox.build_cost(native=True, repo='https://g/other.git')['mem_gb'] == heavybox.BUILD_MEM_GB
 
 
@@ -168,7 +168,7 @@ def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) 
     assert heavybox.learn_build('https://g/v1.git', outcome) is None
     ran = learned.run_of('https://g/v1.git', heavybox.BUILD_PRODUCER, ())
     assert ran is not None
-    assert ran.peak_mem_gb == pytest.approx(3.0)
+    assert ran.peak_mem_gb == pytest.approx(3.0, abs=1e-9)
 
 
 @pytest.mark.usefixtures('learned_here')
