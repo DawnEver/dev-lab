@@ -1,8 +1,8 @@
 """``python -m dev_lab.dev.forge <noun> <verb>`` -- the one noun dispatch over the ``forge*`` doors.
 
 ``status`` for commit statuses, ``issue claim|status|comments|comments-since|comment-view|view --comments``
-for derived issue state and comment reads, ``auth`` for the token, ``protect plan|check|apply`` for the declared
-branch protection,
+for derived issue state and comment reads (a bare ``issue view N`` prints the thread too), ``auth`` for the token,
+``protect plan|check|apply`` for the declared branch protection,
 ``publish`` for the status outbox, ``records`` for
 run records, ``run show <sha>`` for what a cluster run published (each round's losses, the final
 failing ids), ``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
@@ -74,6 +74,7 @@ from dev_lab.dev import (
     forgetaskplan,
     forgetick,
     forgetidy,
+    forgetrain,
     forgetry,
     forgewatch,
     issuekind,
@@ -133,6 +134,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'hosts': forgehosts.main,
     'request': forgepublish.main,
     'cancel-stuck': forgestuck.main,
+    'train': forgetrain.main,
     'try': forgetry.main,
     'watch': forgewatch.main,
 }
@@ -373,6 +375,8 @@ def issue_and_pr(
             emit('\n'.join(f'[forge] {line}' for line in lines), err=True)
             args.body = '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])
         result = _dispatch(client, args, root)
+        viewed = (args.noun, args.verb) == ('issue', 'view') and not args.json
+        thread = forgeissue.issue_comments(client, args.number) if viewed else ()
         if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
@@ -382,6 +386,8 @@ def issue_and_pr(
     ) as stopped:  # fmt: skip
         return _stopped(args, stopped)
     _show(args, result)  # the opened PR is printed before any later step can end the process
+    if thread:
+        emit('\n\n'.join(map(forgeissue.shown, thread)))
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
     if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):

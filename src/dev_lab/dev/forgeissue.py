@@ -72,6 +72,7 @@ __all__ = [
     'lanes_for',
     'main',
     'mentions',
+    'shown',
 ]
 
 TODO: Final = 'todo'
@@ -213,7 +214,8 @@ def _render(state: IssueState) -> str:
     return '\n'.join(lines)
 
 
-def _shown(comment: IssueComment) -> str:
+def shown(comment: IssueComment) -> str:
+    """*comment* as a reader sees it: a ``--- #<id> <author> <created>`` head over its body."""
     return f'--- #{comment.id} {comment.author} {comment.created}\n{comment.body}'
 
 
@@ -296,9 +298,9 @@ def main(
         emit(json.dumps(dataclasses.asdict(result), indent=2))
     elif isinstance(result, IssueThread):
         head = f'#{result.issue.number} [{result.issue.state}] {result.issue.title}  {result.issue.url}'
-        emit('\n\n'.join([head, *map(_shown, result.comments)]))
+        emit('\n\n'.join([head, *map(shown, result.comments)]))
     elif isinstance(result, IssueComment):
-        emit(_shown(result))
+        emit(shown(result))
     else:
         emit(result.url if isinstance(result, Comment) else _render(result))
     return 0

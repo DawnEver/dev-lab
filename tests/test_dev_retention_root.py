@@ -21,7 +21,7 @@ from dev_lab.dev.retentionplan import Plan
 
 def _quiet(monkeypatch: pytest.MonkeyPatch, said: list[str]) -> None:
     monkeypatch.setattr(retention, 'section', lambda _name: {})
-    monkeypatch.setattr(retention, '_live_shas', set)
+    monkeypatch.setattr(retention, '_run_files', lambda *_: (set(), []))
     monkeypatch.setattr(retention, 'read_usage', lambda *_a, **_k: None)
     monkeypatch.setattr(retention, '_plan_for', lambda *_a, **_k: Plan(()))
     monkeypatch.setattr(retention, 'emit', lambda line, **_k: said.append(line))

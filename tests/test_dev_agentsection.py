@@ -72,3 +72,24 @@ def test_a_citation_of_a_rule_the_registry_lacks_is_refused(monkeypatch: pytest.
 def test_the_kit_commits_the_render() -> None:
     """THE ADOPTION, run by the kit on the kit."""
     assert_agents_section_is_rendered(root=ROOT)
+
+
+def test_a_sync_and_a_normal_push_to_a_seat_branch_never_wait_for_approval_in_both_agent_surfaces() -> None:
+    """A sync plus a normal push to a seat-owned branch is the default, held for no approval, in both surfaces.
+
+    LIVE 2026-11-29 (v1 #1, #13): a Codex seat held a routine `forge sync` and a NON-force push to its own branch
+    for approval, bundled with the PR ready/hold decision, and stalled 75 min; no git refusal was involved.
+
+    The default lives in SHARED-CHECKOUT's first sentence, so the family section carries it; AGENTS.md is what Codex
+    reads and CLAUDE.md imports it for Claude, so both surfaces hold the one rendered sentence.
+    """
+    section = ' '.join(render_section().split())
+    for phrase in (
+        'a sync plus a normal (non-force) push to a seat-owned branch proceeds by default and never waits for approval',
+        'marking a PR ready and merging stay separate decisions',
+    ):
+        assert phrase in section
+    codex = ' '.join((ROOT / AGENTS_REL).read_text(encoding='utf-8').split())
+    assert held_section((ROOT / AGENTS_REL).read_text(encoding='utf-8')) == render_section()
+    assert 'never waits for approval' in codex
+    assert (ROOT / 'CLAUDE.md').read_text(encoding='utf-8').splitlines()[0] == '@AGENTS.md'

@@ -188,6 +188,20 @@ def test_a_labeled_thread_reaches_its_tasks_sessions_and_an_unlabeled_one_reache
     assert _forgefeed_inbox.take_task_unread('s2', 'beta') == [], 'PLANTED CONTROL: an unnamed task hears nothing'
 
 
+def test_an_owner_named_issue_reaches_its_roles_sessions_without_a_subscribe() -> None:
+    """v1 #442: ``[integrator-tracked] ... (owner toolchain, ...)`` carried no label: the owning role never heard it."""
+    sessionfeed.subscribe('s7', tasks=('toolchain',))
+    tracked = _row(5, '2026-11-30T10:00:00Z') | {'title': '[integrator-tracked] HARNESS (owner toolchain, one task)'}
+    by_body = _row(6, '2026-11-30T10:01:00Z') | {'body': 'plan\nowner: Toolchain\n'}
+    prose = _row(7, '2026-11-30T10:02:00Z') | {'title': 'the owner toolchain asked', 'body': 'the owner: of it'}
+    _hear(RepoForge([tracked, by_body, prose]))
+    said = _forgefeed_inbox.take_unread('s7')
+    assert any('#5 ' in line for line in said), 'the title names the owner'
+    assert any('#6 ' in line for line in said), 'an owner: body line names it too'
+    assert not any('#7 ' in line for line in said), 'PLANTED CONTROL: prose naming an owner routes nowhere'
+    assert _forgefeed_inbox.take_unread('s8') == [], 'PLANTED CONTROL: a session of no such role hears nothing'
+
+
 def test_the_cursor_resumes_per_repository_and_a_thread_at_the_cursor_is_not_heard_twice() -> None:
     forge = RepoForge([_row(3, '2026-11-18T10:00:00Z', ('task:alpha',))])
     _hear(forge)

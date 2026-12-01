@@ -25,7 +25,7 @@ from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['Trial', 'contains', 'merged_at', 'rev', 'shares_unmerged', 'trial']
+__all__ = ['Trial', 'contains', 'merged_at', 'rev', 'shares_unmerged', 'touched', 'trial']
 
 #: ``git merge-tree --write-tree`` exits 1 for a merge with conflicts; anything else non-zero is an error.
 _CONFLICTED: Final = 1
@@ -94,6 +94,15 @@ def shares_unmerged(root: Path, head: str, other: str, tip: str) -> bool:
     """
     bases = _git(root, 'merge-base', '--all', head, other).stdout.split()
     return any(not contains(root, tip, base) for base in bases)
+
+
+def touched(root: Path, base: str, head: str) -> tuple[str, ...]:
+    """The repo-relative files *head* changes against its merge base with *base* (``git diff base...head``)."""
+    done = _git(root, 'diff', '--name-only', '--no-renames', f'{base}...{head}')
+    if done.returncode != 0:
+        msg = f'cannot diff {head} against {base} in {root}: {done.stderr.strip()}'
+        raise ValueError(msg)
+    return tuple(line for line in done.stdout.splitlines() if line.strip())
 
 
 def merged_at(root: Path, target: str, tip: str) -> str | None:

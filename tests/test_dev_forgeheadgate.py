@@ -213,7 +213,7 @@ def test_pr_current_judges_only_what_the_row_judges(tmp_path: Path) -> None:
     for branch in ('pr/relock', 'integrate/main'):
         assert prcurrent.head_refusals(tmp_path, _SHA, branch, 'integrate/main', fetch=fetch) == []
     assert fetched == []
-    (why,) = prcurrent.head_refusals(tmp_path, _SHA, 'pr/x', 'integrate/main', fetch=fetch, read=lambda _t: ())
+    (why,) = prcurrent.head_refusals(tmp_path, _SHA, 'pr/x', 'integrate/main', fetch=fetch)
     assert 'could not be fetched' in why
     assert fetched == ['integrate/main'], 'CONTROL'
 

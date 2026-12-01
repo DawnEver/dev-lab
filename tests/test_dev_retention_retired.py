@@ -84,3 +84,13 @@ def test_a_retired_or_undeclared_clone_goes_unless_referenced(tmp_path: Path) ->
     gone = {d.path.name: d.rule for d in doomed}
     assert gone == {'gone': 'repo-retired', 'stray': 'repo-retired'}
     assert kept == []
+
+
+def test_a_stale_run_file_goes_and_no_longer_holds_its_retired_run(tmp_path: Path) -> None:
+    _run(tmp_path, 'r1', GONE, 'e9')
+    stale = tmp_path / 'lab' / 'forge-runs' / 'x-r1-base-full.json'
+    stale.parent.mkdir(parents=True)
+    stale.write_text('{}', encoding='utf-8')
+    rules = _rules(tmp_path, FAMILY, stale_run_files=[stale])  # type: ignore[arg-type]
+    assert rules['forge-runs/x-r1-base-full.json'] == 'run-file-stale'
+    assert rules['runs/r1'] == 'run-repo-retired'
