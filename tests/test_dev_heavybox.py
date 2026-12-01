@@ -233,3 +233,70 @@ def test_a_native_build_the_box_did_not_admit_or_killed_is_named(tmp_path: Path)
 def test_a_native_dependency_sync_waits_a_bounded_time_in_the_queue() -> None:
     """Short memory is a wait, not an instant refusal: longer than a targeted measure's, and finite."""
     assert heavybox.MEASURE_WAIT_S < heavybox.BUILD_WAIT_S <= heavybox.WAIT_S
+
+
+CRATE = 'rust/crates/solve/Cargo.toml'
+
+
+def _tested(tmp_path: Path, crate: str, source: str, end: ProcessEnd) -> None:
+    outcome = tmp_path / 'cargo.json'
+    record(['--outcome', str(outcome)], end)
+    heavybox.learn_cargo(V1, outcome, crate, source)
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_crate_test_claims_its_measured_peak_keyed_by_crate_and_source(tmp_path: Path) -> None:
+    """v1 forge #1 76467: the fixed 8 GB never admitted on a host whose unqueued use left less free, 5 tries in 50 min.
+
+    An unknown crate claims the declared cold default; a measured one claims its peak times the headroom, at least
+    the floor; a changed source of that crate claims at least the crate's largest measure (a rebuild).
+    """
+    assert heavybox.cargo_cost(repo=V1, crate=CRATE, source='a')['mem_gb'] == heavybox.CARGO_MEM_GB
+    _tested(tmp_path, CRATE, 'a', ProcessEnd(0, 'exit', 2 * GB, 60.0, 30.0, 'fake', 'k', None))
+    warm = heavybox.cargo_cost(repo=V1, crate=CRATE, source='a')
+    assert warm['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM, abs=1e-9)
+    assert warm['cpu'] == heavybox.jobs()
+    _tested(tmp_path, CRATE, 'b', ProcessEnd(0, 'exit', int(0.1 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert heavybox.cargo_cost(repo=V1, crate=CRATE, source='b')['mem_gb'] == heavybox.CARGO_FLOOR_GB
+    changed = heavybox.cargo_cost(repo=V1, crate=CRATE, source='c')['mem_gb']
+    assert changed == pytest.approx(2.0 * learned.BOX_HEADROOM, abs=1e-9), 'a warm tiny peak never prices a rebuild'
+    other = heavybox.cargo_cost(repo=V1, crate='rust/crates/other/Cargo.toml', source='a')['mem_gb']
+    assert other == heavybox.CARGO_MEM_GB, 'PLANTED CONTROL: another crate is still unknown'
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_crate_test_killed_at_its_claim_retries_above_it(tmp_path: Path) -> None:
+    _tested(tmp_path, CRATE, 'a', ProcessEnd(0, 'exit', 1 * GB, 1.0, 1.0, 'fake', 'k', None))
+    _tested(tmp_path, CRATE, 'a', ProcessEnd(-1, 'memory', int(1.5 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert heavybox.cargo_cost(repo=V1, crate=CRATE, source='a')['mem_gb'] > 1.5
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_the_crate_step_claims_the_learned_price_learns_its_run_and_names_what_holds_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the real targeted step: the claim is the measure, the run teaches it, a refusal names the memory."""
+    monkeypatch.setattr(cargostep, 'origin_url', lambda _root: V1)
+    monkeypatch.setattr(cargostep.buildidentity, 'identity', lambda _root: 'src1')
+    asked: list[str] = []
+
+    def tee(answer: ProcessEnd | Refused) -> Callable[..., int]:
+        def run(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+            del cwd, handle
+            asked.append(argv[argv.index('--mem-gb') + 1])
+            record(argv, answer)
+            return 0
+
+        return run
+
+    peak = ProcessEnd(0, 'exit', 2 * GB, 60.0, 30.0, 'fake', 'k', None)
+    cargostep.crate_step(tmp_path, CRATE, handle=io.StringIO(), tee=tee(peak), cargo='cargo')
+    account = (
+        'cargo test: not admitted -- lacking mem_gb (3 asked, 1 free); cargo test:/other (pid 7) holds 2 until '
+        '2026-12-01T18:00:00; memory: 32 GB total -- processes not on the ledger 20 GB (largest: Code.exe x9 9 GB)'
+    )
+    held = cargostep.crate_step(tmp_path, CRATE, handle=io.StringIO(), tee=tee(Refused(account)), cargo='cargo')
+    assert asked == [f'{heavybox.CARGO_MEM_GB:g}', f'{2.0 * learned.BOX_HEADROOM:g}']
+    assert 'Code.exe x9 9 GB' in held.truncated[0]
+    assert 'cargo test:/other (pid 7)' in held.truncated[0]
+    assert 'python -m lab_commons.box claims' in held.truncated[0]
