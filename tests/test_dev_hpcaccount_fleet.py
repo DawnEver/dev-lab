@@ -495,12 +495,17 @@ _SBATCH = (
 )
 
 
-def _first_install(tmp_path: Path, *, venv: bool) -> str:
+def _first_install(tmp_path: Path, *, venv: bool, stale: bool = False) -> str:
     """Run the first-install line in bash against a fake home, ``uv``/``git``/``curl`` stubbed to record calls."""
     bash = shutil.which('bash')
     assert bash, 'the first-install line runs in bash on the account'
     home, stubs, root = tmp_path / 'home', tmp_path / 'stubs', tmp_path / 'root'
-    (root / 'repos' / 'dev-lab' / '.venv' / 'bin').mkdir(parents=True)
+    kit = root / 'repos' / 'dev-lab'
+    if stale:  # the pointer links to a published env whose interpreter is gone
+        (kit / '.venvs' / 'gone' / 'bin').mkdir(parents=True)
+        _link(kit / '.venv', kit / '.venvs' / 'gone')
+    else:
+        (kit / '.venv' / 'bin').mkdir(parents=True)
     home.mkdir()
     stubs.mkdir()
     for tool in ('uv', 'git', 'curl'):
@@ -528,6 +533,19 @@ def test_a_kit_with_no_venv_is_first_installed_in_a_slurm_job(tmp_path: Path) ->
     synced = next(i for i, line in enumerate(lines) if line.startswith('uv sync --frozen'))
     assert submitted < synced, 'the sync is the job'
     assert not [line for line in lines if line.startswith('curl')], 'a uv already on PATH is not reinstalled'
+
+
+def test_a_kit_whose_pointer_names_a_gone_interpreter_is_reinstalled_fresh(tmp_path: Path) -> None:
+    """A stale ``.venv`` link is dropped before the sync, so the sync builds a whole ``.venv``.
+
+    Measured 2026-12-01 (ezztz): ``.venv`` linked to an env without ``bin/python``; the first install synced through
+    the stale link and every later step exited 127.
+    """
+    calls = _first_install(tmp_path, venv=False, stale=True)
+    assert 'uv sync --frozen' in calls
+    pointer = tmp_path / 'root' / 'repos' / 'dev-lab' / '.venv'
+    assert not pointer.is_symlink(), 'the stale link is gone before the sync'
+    assert not os.path.isjunction(pointer), 'the stale junction is gone before the sync'
 
 
 def test_a_kit_with_its_venv_skips_the_first_install(tmp_path: Path) -> None:
@@ -756,3 +774,14 @@ def test_a_layer_row_naming_a_family_repo_takes_its_remote_and_branch(tmp_path: 
     target = layer_target(grant, source)
     assert isinstance(target, Target)
     assert target.repos == (('kit', 'https://forge.example/team/kit.git', 'integrate/main'),)
+
+
+def _link(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:  # Windows without the symlink privilege: a junction, as the pointer is there
+        if sys.platform != 'win32':
+            raise
+        import _winapi  # noqa: PLC0415 -- Windows only
+
+        _winapi.CreateJunction(str(target), str(link))

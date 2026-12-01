@@ -49,6 +49,7 @@ from lab_commons.log import emit
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.liverun import Census, describe, label, occupants, removal_holders
 from dev_lab.dev.servelock import held
+from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, named
 
 if sys.platform == 'win32':
@@ -156,6 +157,12 @@ def publish(root: Path, env: Path, *, census: Census = processes) -> str:
         msg = (
             f'{env} cannot be published: the build reported success and left no environment there. Rebuild it:\n'
             f'{sys.executable} -m dev_lab.dev.dep --bootstrap {root}'
+        )
+        raise PublishRefused(msg)
+    if not (python := env.joinpath(*VENV_LAYOUTS[os.name][1:])).is_file():
+        msg = (
+            f'{env} holds no interpreter ({python}): a pointer to it would run nothing (measured 2026-12-01: every '
+            f'tick exited 127). Rebuild it:\n{sys.executable} -m dev_lab.dev.dep --bootstrap {root}'
         )
         raise PublishRefused(msg)
     link = root / POINTER
