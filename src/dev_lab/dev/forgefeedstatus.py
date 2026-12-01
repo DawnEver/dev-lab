@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
@@ -32,6 +33,7 @@ from lab_commons.liveness import still_the_same_process
 from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import LABEL, feed_dir, read_json
+from dev_lab.dev.forgewatch import env_superseded
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import current
 
@@ -47,6 +49,8 @@ __all__ = [
     'alive',
     'beat_path',
     'deaf',
+    'foreign_env',
+    'hearer_retired',
     'lock_path',
     'running',
     'stable_python',
@@ -113,6 +117,11 @@ def stale() -> str:
         f'the hearer (pid {held.get("pid")}) runs stale code from {running_from or "an unrecorded interpreter"}, '
         f'not the current tool environment {python}'
     )
+
+
+def hearer_retired() -> str:
+    """Why THIS hearer stops now: its venv is superseded, or it is not the current tool environment's; ``''``."""
+    return env_superseded() or foreign_env(sys.executable)
 
 
 def foreign_env(python: str) -> str:

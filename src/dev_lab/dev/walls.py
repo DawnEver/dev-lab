@@ -84,8 +84,12 @@ UNNAMED: Final = 'UNNAMED'
 _HARNESS: Final = re.compile(
     r"(?i)permission to use \S+ (?:has been|was) denied|doesn't want to proceed|tool use was rejected"
 )
-#: A door's own refusal line, ``box: refused -- ...``: the door is the word before the colon.
-_DOOR: Final = re.compile(r'(?im)^\s*([a-z][\w.-]*):\s+(?:refused|denied|blocked)\b')
+#: The hook event of a tool call that SUCCEEDED; a failed call arrives as ``PostToolUseFailure`` with its error.
+SUCCEEDED: Final = 'PostToolUse'
+#: A door's own refusal line, ``box: refused -- ...``: the door is the word before the colon. ONE LINE: the
+#: whitespace is horizontal, so ``Raises:`` followed by an indented ``Refused: ...`` on the next line (a
+#: docstring in a source listing, measured on a consumer 2026-12-01 as UNNAMED-RAISES) is two lines, no door.
+_DOOR: Final = re.compile(r'(?im)^[ \t]*([a-z][\w.-]*):[ \t]+(?:refused|denied|blocked)\b')
 #: Hex characters of a command's sha256 kept on a line: enough to tell two commands apart, never the command.
 DIGEST_CHARS: Final = 16
 #: A tool's error text that is a REFUSAL rather than an ordinary failure.
@@ -93,7 +97,7 @@ _DENIAL: Final = re.compile(r'(?i)\b(?:hook error|denied|refused|blocked|not per
 #: A refusal line as the deny engine and the refusal printers emit one: ``<RULE-ID>: ...`` at the start of a line,
 #: after the harness's ``<Event>:<Tool> hook error:`` prefix if any. An id anywhere else is tool OUTPUT (a grep hit,
 #: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall.
-_RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:\s*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
+_RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
 #: The harness's first line of a failed shell call, before the program's own text.
 _EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
 #: The harness's own wrapper of a hook's refusal: a refusal whatever its body names.
@@ -103,7 +107,7 @@ _CAUSE_AND_DOOR: Final = 2
 #: The engine's header when a command targets another checkout: context, not the cause or the door.
 _TARGET_HEADER: Final = re.compile(r'^\[targets .*\]$')
 #: A hook's refusal line naming its rule, ``[REFUSED: ]<RULE-ID>: ...``: the rule a hook row's wall is recorded as.
-_HOOK_RULE_LINE: Final = re.compile(r'(?m)^\s*(?:REFUSED:\s*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
+_HOOK_RULE_LINE: Final = re.compile(r'(?m)^[ \t]*(?:REFUSED:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
 #: The longest cause line kept; a refusal's cause is one sentence, a longer line is output.
 CAUSE_CHARS: Final = 240
 #: The most the stop hook waits on git for the last commit's time (HOOK-UNDER-FIVE-SECONDS).
@@ -334,15 +338,16 @@ def _error_text(payload: dict) -> str:
 
     The outcome is classified before any line is read: a successful tool's text output -- a ``Get-Content`` of a
     source file whose docstring talks about refusals (v1 #1 comment 60309) -- is what the tool printed, never a
-    refusal, so it yields nothing to inspect.
+    refusal, so it yields nothing to inspect. Nor is the stderr of a tool that SUCCEEDED (a ``PostToolUse`` event with
+    no error): git and the retry door narrate there, and a quoted refusal in that narration refused nothing.
     """
     said = payload.get('error')
     if isinstance(said, str):
         return said
+    if payload.get('hook_event_name') == SUCCEEDED:
+        return ''
     response = payload.get('tool_response')
-    if isinstance(response, dict):
-        return str(response.get('stderr') or '')
-    return ''
+    return str(response.get('stderr') or '') if isinstance(response, dict) else ''
 
 
 def _leads_with_rule(text: str) -> bool:

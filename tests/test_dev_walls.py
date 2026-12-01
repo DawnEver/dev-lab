@@ -342,3 +342,85 @@ def test_source_text_echoed_by_a_successful_tool_is_never_a_wall(tmp_path: Path,
     denied = {**payload, 'error': 'raises: refused -- a doorless refusal is a gap'}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(denied))) == 0
     assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-RAISES']
+
+
+#: MEASURED on a consumer (its forum #1 65801, 66762, 66769): four successful reads, each recorded as a wall.
+_SHOWN_SOURCE = (
+    'commit 1b81bb3b\n\n    fix(walls): a refusal names its door\n\ndiff --git a/src/x.py b/src/x.py\n'
+    '+    """Refuse a doorless write.\n+\n+    box: refused -- no room within the queue limit\n'
+    '+    Raises: Refused -- the caller is denied; the door is `x --apply`.\n+    """\n'
+    "+    assert said == 'REFUSED: GIT-STASH: refused; a stash hides work'\n"
+    'GIT-STASH: refused; a stash hides work from every scan.\n'
+)
+_MERGE_TREE = (
+    '3f2a9c1d0e\n100644 8d3d5a02 0\tsrc/dev_lab/dev/forgegates.py\n\n'
+    "+    return Refusal(rule=RULE, door='forge pr ready', cause='blocked: not permitted')\n"
+    'door=forge sync\nwalls: refused -- door= is required\n'
+)
+_NETVERB = (
+    '[netverb] attempt 1/3: succeeded\n[netverb] git fetch origin: succeeded on the first attempt\n'
+    'git push: REFUSED on attempt 3 with diagnosis auth -- the forge denied the credential\n'
+    'netverb: refused -- a bare network verb\n'
+)
+_SOURCE_COMMENT = (
+    '#: A refusal that names no door is a gap: `box: refused -- ...` is recorded as UNNAMED-BOX.\n'
+    '# hook error: blocked, denied, not permitted\nPreToolUse:Bash hook error: OTHER-RULE: blocked\n'
+    'OTHER-RULE: refused -- quoted\n'
+)
+
+
+@pytest.mark.parametrize(
+    ('command', 'printed'),
+    [
+        ('git show HEAD', _SHOWN_SOURCE),
+        ('git merge-tree --write-tree HEAD origin/integrate/main', _MERGE_TREE),
+        ('python -m dev_lab.dev.netverb -- git fetch origin', _NETVERB),
+        ('cat src/dev_lab/dev/walls.py', _SOURCE_COMMENT),
+    ],
+)
+@pytest.mark.parametrize('where', ['text', 'stdout', 'stderr'])
+def test_what_a_successful_command_printed_is_never_a_wall(
+    tmp_path: Path, command: str, printed: str, where: str
+) -> None:
+    """A tool that SUCCEEDED refused nothing, whatever it printed and on whichever stream (git narrates on stderr).
+
+    POSITIVE CONTROL: the same command FAILED on a refusal that names no door is a wall, recorded door-less.
+    """
+    responses = {
+        'text': printed,
+        'stdout': {'stdout': printed, 'stderr': ''},
+        'stderr': {'stdout': '', 'stderr': printed},
+    }
+    payload = {
+        'session_id': SESSION,
+        'cwd': str(tmp_path),
+        'hook_event_name': 'PostToolUse',
+        'tool_name': 'Bash',
+        'tool_input': {'command': command},
+    }
+    ran = {**payload, 'tool_response': responses[where]}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(ran))) == 0
+    assert not walls.ledger(tmp_path).exists()
+    failed = {**payload, 'hook_event_name': 'PostToolUseFailure', 'error': 'Exit code 1\nbox: refused -- no room'}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(failed))) == 0
+    assert [(line['rule'], line['remedy_present']) for line in _lines(tmp_path)] == [('UNNAMED-BOX', False)]
+
+
+#: MEASURED on a consumer (its forum #1 67589), the ROOT CAUSE: the door pattern's whitespace crossed a line.
+_RAISES_THEN_REFUSED = '    Raises:\n        Refused: the write is outside every writable root.\n'
+
+
+def test_a_door_line_is_one_line_never_two(tmp_path: Path) -> None:
+    """``Raises:`` and an indented ``Refused:`` on the NEXT line are a docstring, not the door ``raises`` refusing.
+
+    Judged where the text IS inspected (a failed call's error), so the pattern itself is what holds.
+    POSITIVE CONTROL: the two words on ONE line are a door's refusal, recorded as UNNAMED-RAISES.
+    """
+    assert walls.rule_of(_RAISES_THEN_REFUSED) == 'UNNAMED-REFUSAL'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'hook_event_name': 'PostToolUseFailure'}
+    listing = {**payload, 'error': f'Exit code 1\ndef write(path):\n    """Write *path*.\n\n{_RAISES_THEN_REFUSED}'}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(listing))) == 0
+    assert not walls.ledger(tmp_path).exists()
+    one_line = {**payload, 'error': 'Exit code 1\nraises: refused -- the write is outside every writable root'}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(one_line))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-RAISES']

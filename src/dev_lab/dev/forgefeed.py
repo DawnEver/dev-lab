@@ -69,7 +69,7 @@ from dev_lab.dev.forgefeedstatus import (
     beat_path,
     current_hearer,
     deaf,
-    foreign_env,
+    hearer_retired,
     lock_path,
     running,
     stable_python,
@@ -84,7 +84,7 @@ from dev_lab.dev.forgethreads import (
     read_json,
     route,
 )
-from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at, env_superseded
+from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at
 from dev_lab.dev.sessionpoll import poll_session
 from dev_lab.ops.consent.door import endpoint_send
 
@@ -263,21 +263,20 @@ def run(
     clients: Callable[[Forge], Client],
     every_s: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
-    yielding: Callable[[], str] | None = None,
+    yielding: Callable[[], str] = hearer_retired,
 ) -> int:
     """Hold the machine lock and poll until the venv is wanted (:data:`YIELDED`); 1 when another watcher runs.
 
     By default a tick yields when a newer environment is published beside this one, or when this interpreter is not
-    the current tool environment's (:func:`~dev_lab.dev.forgefeedstatus.foreign_env`): the cause and its door are
+    the current tool environment's (:func:`~dev_lab.dev.forgefeedstatus.hearer_retired`): the cause and its door are
     said on stderr, and a retired venv never keeps the machine's hearer.
     """
-    retire = yielding or _retired
     period = tick_s() if every_s is None else every_s
     duty_every = branchpolicy.prune_duty_s()
     with held() as mine:
         if not mine:
             return 1
-        while not (why := retire()):
+        while not (why := yielding()):
             poll_once(clients=clients)
             branchpolicy.duty_once(clients=clients, now=time.time(), every_s=duty_every, checkouts=_checkouts())
             with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
@@ -285,11 +284,6 @@ def run(
             sleep(period)
         emit(why, err=True)
         return YIELDED
-
-
-def _retired() -> str:
-    """Why this hearer stops now: its venv is superseded, or it is not the current tool environment; ``''``."""
-    return env_superseded() or foreign_env(sys.executable)
 
 
 def ensure() -> bool:

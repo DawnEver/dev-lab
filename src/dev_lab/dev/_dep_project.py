@@ -221,6 +221,10 @@ class NoFittingPythonRefused(ValueError):
     """A bootstrap needs an interpreter fitting the target's ``requires-python`` and none is installed."""
 
 
+#: Every refusal of this module the dependency door says and exits on (:mod:`dev_lab.dev.dep`).
+REFUSALS = (OtherUvRefused, ForeignEnvRefused, UnfitEnvRefused, NoFittingPythonRefused)
+
+
 def fetch_python(root: Path, *, run: Callable[..., Any], environment: dict[str, str] | None) -> str:
     """Fetch an interpreter fitting *root*'s ``requires-python`` when uv finds none; ``''`` once one is there.
 
