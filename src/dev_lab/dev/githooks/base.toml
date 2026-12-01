@@ -100,6 +100,14 @@ id = "baseline-rewrite-quoted"
 run = ["python", "-m", "dev_lab.dev.baselines", "check-message"]
 kit_only = true
 
+# USER-FROZEN-FILES per row (dev_lab.dev.frozen, user ruling v1-migration D401): under a `{ mode = "rows" }` path, a
+# RULED row changed or deleted, or a row promoted to RULED, since merge-base(HEAD, origin/<integration>) needs a
+# `User-Ruling: D<n>` trailer (in this message or base..HEAD) citing a journal row in the user's own words.
+[[commit-msg]]
+id = "frozen-rows"
+run = ["python", "-m", "dev_lab.dev.frozen", "commit-msg"]
+kit_only = true
+
 [[commit-msg]]
 id = "issue-ref"
 run = ["python", "-m", "dev_lab.dev.issueref"]
