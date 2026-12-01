@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -17,7 +18,7 @@ from _forge_fake import git_out, run_git
 from lab_commons.hpc.slurm import parse_workdirs
 from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import retention, retentionheld, retentionqueue
+from dev_lab.dev import retention, retentionheld, retentionplan, retentionqueue
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota
 from dev_lab.dev.retention import apply, serve_pass
 from dev_lab.dev.retentionplan import (
@@ -659,3 +660,34 @@ def test_a_files_refusal_names_who_holds_the_accounts_files(tmp_path: Path) -> N
     said = retentionheld.files_held(root)
     assert said.startswith('held by envs/k1 6 files, runs/aaaaaaaaaaaa 5 files, runs/bbbbbbbbbbbb 3 files'), said
     assert retentionheld.files_held(tmp_path / 'none') == 'held by nothing under the account root'
+
+
+def test_the_uv_cache_is_pruned_every_pass_and_cleaned_once_its_age_passed(home: Path, monkeypatch) -> None:
+    """Measured 2026-12-01: ``cache/uv`` held 308,499 of an account's 310,945 cache files; prune never shrank it.
+
+    Each pass bounds it under ``<cache>.lock`` held exclusive WITHOUT WAITING, so a build holding it shared skips the
+    pass; once the last whole clean (``cache/uv.cleaned``) is older than ``uv_cache_age`` the cache is cleaned whole.
+    """
+    monkeypatch.setattr(retentionplan.shutil, 'which', lambda name: f'/bin/{name}')
+    cache = home / 'lab' / 'cache' / 'uv'
+    cache.mkdir(parents=True)
+    policy = Policy(log_max=1024**2)
+
+    def bound() -> str:
+        plan = cluster_plan(home, policy, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES)
+        [(shell, flag, script)] = plan.every
+        assert (shell, flag) == ('sh', '-c')
+        assert f'exec 6> {shlex.quote(f"{cache}.lock")}; flock -xn 6 || ' in script, 'exclusive, non-waiting'
+        return script
+
+    clean = shlex.join(['/bin/uv', 'cache', 'clean', '--cache-dir', str(cache)])
+    assert f'{clean} && touch {shlex.quote(str(cache.parent / "uv.cleaned"))}' in bound(), 'never cleaned'
+    _touch(cache.parent / 'uv.cleaned', NOW - timedelta(days=1))
+    assert 'cache prune' in bound(), 'cleaned a day ago: pruned only'
+    assert 'cache clean' not in bound()
+    _touch(cache.parent / 'uv.cleaned', NOW - timedelta(days=4))
+    assert 'cache clean' in bound(), 'past uv_cache_age: cleaned again'
+    ran: list[list[str]] = []
+    plan = Plan((), commands=(('git', 'worktree', 'prune'),), every=(('sh', '-c', 'bound'),))
+    apply(plan, policy, usage=None, dry_run=False, say=lambda _: None, run=lambda argv, **_: ran.append(argv))
+    assert ran == [['sh', '-c', 'bound']], 'nothing went: no git prune, yet the bound runs'

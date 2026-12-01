@@ -72,6 +72,15 @@ its producer (:mod:`dev_lab.dev.shatree`) failed to remove -- the same rule, sin
 in flight exactly while its producer runs. Each repository has its own ``cache/git/<slug>.git``
 (:func:`lab_commons.hpc.shell.cache_dir`), whose worktrees are pruned every pass; a cache is regenerable.
 
+THE UV CACHE IS BOUNDED BY AGE (``uv_cache_age``, :attr:`Plan.every`). ``uv cache prune`` drops only entries no cache
+index names, never the wheels of an env since deleted, so the ONE cache grows by every env ever built: measured
+2026-12-01, ``cache/uv`` held 308,499 of a verification account's 310,945 cache files (git caches 1,173, cargo 1,106,
+packs 60, already bounded by their rules). Every pass the cache is pruned -- and CLEANED whole once its last clean
+(``cache/uv.cleaned``) is older than ``uv_cache_age`` -- only under ``$UV_CACHE_DIR.lock`` held EXCLUSIVE WITHOUT
+WAITING (:data:`lab_commons.hpc.shell.UV_CACHE_LOCK_FD`): every build holds it shared, so a build in flight skips the
+pass and never loses an extraction. An env HARDLINKS its files from the cache, so a clean frees exactly the files no
+standing env holds; a rebuild downloads again.
+
 THE LAYOUT IS THE ACCOUNT'S DECLARED ROOT (:mod:`lab_commons.hpc.layout`): ``runs/<sha>`` with its ``tree``,
 ``envs``, ``native``, ``artifacts``, ``jobs``, ``cache/{git,packs,collect,uv,cargo}`` and ``serve`` (tick logs).
 
@@ -89,6 +98,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
+import shlex
 import shutil
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -99,6 +109,7 @@ from typing import Any, Final
 from lab_commons.hpc.layout import ROOT
 from lab_commons.hpc.records import stream_sources
 from lab_commons.hpc.retired import refuse_retired_keys
+from lab_commons.hpc.shell import UV_CACHE_LOCK_FD
 
 from dev_lab.dev import retentionrust as _rust
 from dev_lab.dev.familymanifest import family_rows, remote_key
@@ -143,7 +154,7 @@ PRODUCERS: Final[Mapping[str, str]] = {
     'PACKS': 'pack-not-in-flight',
     'COLLECT': 'collect-over-budget',
     'CACHES': 'git worktree prune after a deleting pass; a bare cache per repo, regenerable and bounded by repos',
-    'UV_CACHE': 'uv cache prune after a deleting pass (uv_prune)',
+    'UV_CACHE': 'uv cache prune every pass, cleaned whole past uv_cache_age, under its lock (uv_prune)',
     'SERVE': 'log-over-size (rotated)',
     'BIN': 'the deploy rewrites its tools in place: a fixed set, no growth',
     'LEASES': 'released by its producer (lab_commons.hpc.lease): a record goes with its lease',
@@ -166,6 +177,7 @@ class Policy:
     log_max: float = quantity('size', 20 * _MB, retired=('log_max_mb', 'MiB'))
     slurm_out: float = quantity('duration', 7 * _DAY, retired=('slurm_out_days', 'd'))
     uv_prune: bool = True
+    uv_cache_age: float = quantity('duration', 3 * _DAY)  # the account uv cache is cleaned whole this often
     pressure: float = 0.85  # the WARNING line too (dev_lab.dev.quotawatch): warned and trying harder are one fact
     refuse: float = 0.95  # the refuse-new-work line: no deploy build, tick refresh or claim at or past it
     target: float = 0.70
@@ -206,6 +218,7 @@ class Plan:
     harder: tuple[Doomed, ...] = ()
     commands: tuple[tuple[str, ...], ...] = ()
     notes: tuple[str, ...] = ()  # why a rule decided less than it could, each naming its cause
+    every: tuple[tuple[str, ...], ...] = ()  # run by every pass, deleting or not: the uv cache bound
 
 
 def _age(path: Path, now: datetime) -> timedelta:
@@ -406,7 +419,7 @@ def cluster_plan(
     doomed += _rust_rules(home, ci, policy, now, flying=flying if occupied is not None else None, checkouts=checkouts)
     hard = tuple(Doomed(part, 'quota-pressure') for _, sha in sorted(harder) for part in _parts(ci / 'runs' / sha))
     commands = [(_GIT, '--git-dir', str(c), 'worktree', 'prune') for c in _entries(ci / 'cache' / 'git') if c.is_dir()]
-    commands += _uv(policy, ci / 'cache' / 'uv')
+    commands += _uv(policy)
     going = {d.path for d in doomed}
     doomed += [Doomed(run, 'run-emptied', if_empty=True) for run in _entries(ci / 'runs')
                if run.is_dir() and run.name not in retired and set(_entries(run)) <= going]  # fmt: skip
@@ -417,7 +430,7 @@ def cluster_plan(
         + (() if current is not None else (NO_FAMILY,))
         + (_kept_note(states, flying, failed, live=set(live), occupied=set(occupied or ())),)
     )
-    return Plan(tuple(doomed), hard, tuple(commands), notes)
+    return Plan(tuple(doomed), hard, tuple(commands), notes, _uv_cache(policy, ci / 'cache' / 'uv', now))
 
 
 def _dead_artifacts(store: Path, flying: set[str]) -> list[Doomed]:
@@ -586,6 +599,28 @@ def _uv(policy: Policy, *caches: Path) -> list[tuple[str, ...]]:
     if not policy.uv_prune or uv is None:
         return []
     return [*((uv, 'cache', 'prune', '--cache-dir', str(c)) for c in caches if c.is_dir()), (uv, 'cache', 'prune')]
+
+
+#: Beside the account's uv cache: touched by each whole clean, so its age says when the next is due.
+UV_CLEANED: Final = 'uv.cleaned'
+
+
+def _uv_cache(policy: Policy, cache: Path, now: datetime) -> tuple[tuple[str, ...], ...]:
+    """The ONE command bounding the account's uv cache (module docstring): prune, or clean once ``uv_cache_age`` passed.
+
+    Under ``<cache>.lock`` held exclusive and non-blocking: while any build holds it shared the pass says so and skips.
+    """
+    uv = shutil.which('uv')
+    if not policy.uv_prune or uv is None or not cache.is_dir():
+        return ()
+    stamp = cache.parent / UV_CLEANED
+    due = not stamp.exists() or _age(stamp, now) >= timedelta(seconds=policy.uv_cache_age)
+    verb = 'clean' if due else 'prune'
+    work = shlex.join([uv, 'cache', verb, '--cache-dir', str(cache)])
+    work += f' && touch {shlex.quote(str(stamp))}' if due else ''
+    fd, lock = UV_CACHE_LOCK_FD, shlex.quote(f'{cache}.lock')
+    skip = f'echo "[retention] a build holds {cache}.lock: uv cache {verb} waits for the next pass"; exit 0'
+    return (('sh', '-c', f'exec {fd}> {lock}; flock -xn {fd} || {{ {skip}; }}; {work}'),)
 
 
 def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime) -> Plan:

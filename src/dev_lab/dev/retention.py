@@ -8,8 +8,8 @@ EVERY FORGE TICK (user ruling 2026-10-15: files are an HPC resource, and a budge
 exceeded between reads). ``forge serve`` (:mod:`dev_lab.dev.forgeserve`) calls :func:`serve_pass`
 each tick, under one lock per account (``forge-retention.lock`` beside the machine file), so the several
 serves of one account (one per served repo) never delete side by side. A tick with nothing to delete
-deletes nothing and runs no command; ``git worktree prune`` and ``uv cache prune`` run only after a pass
-that deleted something, so git and the cache forget what went.
+deletes nothing and runs no command but the uv cache bound; ``git worktree prune`` runs only after a pass
+that deleted something, so git forgets what went (:attr:`~dev_lab.dev.retentionplan.Plan.every`).
 
 THE FILE BUDGET IS THE ACCOUNT'S QUOTA, read once and used twice: ``mmlsquota`` (a workstation's disk) is
 read every tick (:func:`dev_lab.dev.diskusage.read_usage`), and the same reading is the ``files``
@@ -172,7 +172,8 @@ def apply(
             if usage.fraction(*freed) <= policy.target:
                 break
             one(doomed)
-    for argv in plan.commands if by_rule else ():  # nothing went: nothing for git or the cache to forget
+    # nothing went: nothing for git or the cache to forget -- but the uv cache bound runs every pass (plan.every)
+    for argv in (*(plan.commands if by_rule else ()), *plan.every):
         say(json.dumps({'event': EVENT, 'command': list(argv), 'dry_run': dry_run}))
         if not dry_run:
             run(list(argv), capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
