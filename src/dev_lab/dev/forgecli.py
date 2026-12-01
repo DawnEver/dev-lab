@@ -77,6 +77,7 @@ from dev_lab.dev import (
     forgetry,
     forgewatch,
     issuekind,
+    issuetracked,
     metrics,
     pradmit,
     prcontinue,
@@ -96,6 +97,7 @@ from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.native_session import current, session_of
 
 if TYPE_CHECKING:
@@ -192,9 +194,11 @@ def _dispatch(
     verbs: dict[tuple[str, str], Callable[[], Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]]] = {
         ('issue', 'list'): lambda: client.issue_list(state=args.state, limit=args.limit, labels=args.label),
         ('issue', 'view'): lambda: client.issue_view(args.number),
-        ('issue', 'create'): lambda: issuekind.create(client, args.title, args.body, args.kind, args.label),
+        ('issue', 'create'): lambda: _created(client, args),
         ('issue', 'comment'): lambda: client.issue_comment(args.number, args.body),
-        ('issue', 'close'): lambda: client.issue_close(args.number),
+        ('issue', 'close'): lambda: issuetracked.close(
+            client, root, args.number, args.verified, load_policy(root).integration
+        ),
         ('issue', 'label'): lambda: _relabeled(client, args),
         ('pr', 'create'): lambda: client.pr_create(
             args.title, _declared_body(args), head=args.head, base=args.base, draft=not args.ready
@@ -230,8 +234,20 @@ def _pulls(client: Client, args: argparse.Namespace) -> tuple[PullRequest, ...]:
     return listed[: args.limit]
 
 
+def _created(client: Client, args: argparse.Namespace) -> Issue:
+    """Open the issue; one labeled :data:`~dev_lab.dev.issuetracked.TRACKED` only when its body is a plan."""
+    if issuetracked.TRACKED in args.label and (said := issuetracked.plan_refusal('the issue', args.body)):
+        raise issuetracked.TrackedRefused(said)
+    return issuekind.create(client, args.title, args.body, args.kind, args.label)
+
+
 def _relabeled(client: Client, args: argparse.Namespace) -> Issue:
-    """Relabel issue *args.number* (:func:`~dev_lab.dev.forgelabels.relabel`) and show it as it now stands."""
+    """Relabel issue *args.number* (:func:`~dev_lab.dev.forgelabels.relabel`) and show it as it now stands.
+
+    Adding :data:`~dev_lab.dev.issuetracked.TRACKED` is refused unless the body is a plan.
+    """
+    if issuetracked.TRACKED in args.add:
+        issuetracked.tracking(client, args.number)
     relabel(client, args.number, add=args.add, remove=args.remove)
     return client.issue_view(args.number)
 
@@ -300,7 +316,9 @@ def _stopped(args: argparse.Namespace, stopped: BaseException) -> int:
         if not creating or stopped.code not in {0, None}:
             raise stopped
         stopped = RuntimeError(f'a step under the verb ended it with exit {stopped.code} and said nothing')
-    answered = isinstance(stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete))
+    answered = isinstance(
+        stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, issuetracked.TrackedRefused)
+    )
     if not answered and not creating:
         raise stopped
     if answered:
