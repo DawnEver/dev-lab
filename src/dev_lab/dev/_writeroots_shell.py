@@ -148,19 +148,19 @@ def command_segments(command: str, cwd: str = '') -> list[tuple[list[str], str]]
     found: list[tuple[list[str], str]] = []
     segment: list[str] = []
     duplicating = False
-    for token in [*_TOKEN.findall(_without_heredoc_bodies(command)), '\n']:
+    for word in [*_TOKEN.findall(_without_heredoc_bodies(command)), '\n']:
         if duplicating:
             duplicating = False
-            if token.isdigit() or token == '-':  # noqa: S105 -- a shell token, no secret
+            if word.isdigit() or word == '-':
                 continue
-        if token == '&' and segment and _REDIRECT.fullmatch(segment[-1]):  # noqa: S105 -- a shell token
+        if word == '&' and segment and _REDIRECT.fullmatch(segment[-1]):
             segment.pop()
             duplicating = True
-        elif token in _SEPARATORS:
+        elif word in _SEPARATORS:
             cwd = _segment(segment, cwd, found)
             segment = []
-        elif token not in ('<', '<<'):
-            segment.append(_unquote(token))
+        elif word not in ('<', '<<'):
+            segment.append(_unquote(word))
     return found
 
 
