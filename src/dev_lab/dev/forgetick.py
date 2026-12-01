@@ -116,6 +116,7 @@ from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.layout import scan_refusal
 from dev_lab.dev.partrows import this_platform
 from dev_lab.dev.platformparts import derived, origin_url
+from dev_lab.dev.retentionheld import account_files_held
 from dev_lab.dev.testcost import read_budget
 from dev_lab.dev.unproduced import unproduced_waived
 
@@ -273,6 +274,7 @@ def tick(
         serves=serves or Serves.of(section(SERVE_TABLE)), reserve=reserve, box=box,
         test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
+        files_held=account_files_held if serve.hpc else lambda: '',
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches
     mine = (declared(config_path(), origin_url(root)) if verify is None else tuple(verify)) if serve.hpc else ()

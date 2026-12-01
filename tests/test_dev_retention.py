@@ -15,8 +15,9 @@ from typing import Final
 import pytest
 from _forge_fake import git_out, run_git
 from lab_commons.hpc.slurm import parse_workdirs
+from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import retention, retentionplan
+from dev_lab.dev import retention, retentionheld, retentionplan
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota
 from dev_lab.dev.retention import apply, serve_pass
 from dev_lab.dev.retentionplan import (
@@ -578,3 +579,41 @@ def test_a_tree_touched_between_plan_and_remove_is_kept_and_an_idle_one_goes(hom
     kept = [json.loads(line) for line in lines if 'kept' in json.loads(line)]
     assert kept == [{'event': retention.EVENT, 'path': str(home / 'lab' / 'runs' / 'a1' / 'tree'),
                      'rule': 'tree-not-in-flight', 'kept': 'became active'}]  # fmt: skip
+
+
+def _failed_run(home: Path, sha: str, when: datetime) -> None:
+    """A recorded run of this repo whose one cell was REJECTED: a FAIL, whose tree is kept for diagnosis."""
+    _run(home, sha, 'e1', when)
+    path = home / 'lab' / 'runs' / sha / 'base' / 'state.json'
+    state = json.loads(path.read_text(encoding='utf-8'))
+    rejected = Cell(Status.REJECTED, reason=Reason('assertion', 'expected 1, got 2')).to_plain()
+    state['record'] = {'cells': {'tests/test_a.py::t': rejected}}
+    path.write_text(json.dumps(state), encoding='utf-8')
+    _touch(path, when)
+
+
+def test_a_failed_runs_tree_and_state_stay_for_the_ruled_window_then_go(tmp_path: Path) -> None:
+    """A passed run's tree goes once its part finished; a FAILED one's stays ``failed_keep`` (30 days) to diagnose."""
+    _failed_run(tmp_path, 'bad', NOW - timedelta(days=10))
+    _run(tmp_path, 'good', 'e1', NOW - timedelta(days=10))
+    _failed_run(tmp_path, 'stale', NOW - timedelta(days=31))
+    plan = cluster_plan(tmp_path, Policy(), root=tmp_path / 'lab', now=NOW, live=(), repo='r', sources=())
+    gone = {d.path.relative_to(tmp_path / 'lab').as_posix(): d.rule for d in plan.doomed}
+    assert 'runs/bad/tree' not in gone, 'a failed tree is kept within the window'
+    assert 'runs/bad/base' not in gone, 'its record too: it is what says the tree failed'
+    assert gone['runs/good/tree'] == 'tree-not-in-flight', 'PLANTED CONTROL: a passed, finished tree goes'
+    assert gone['runs/stale/tree'] == 'tree-not-in-flight', 'past the window a failed tree goes too'
+    assert Policy().failed_keep == 30 * 86400.0
+
+
+def test_a_files_refusal_names_who_holds_the_accounts_files(tmp_path: Path) -> None:
+    """v1 #1 61252: ``lacking files`` alone left the reader guessing: the holders are counted, largest first."""
+    root = tmp_path / 'lab'
+    for sha, count in (('a' * 40, 3), ('b' * 40, 1)):
+        for i in range(count):
+            _touch(root / 'runs' / sha / 'tree' / f'f{i}', OLD)
+    for i in range(5):
+        _touch(root / 'envs' / 'k1' / f'f{i}', OLD)
+    said = retentionheld.files_held(root)
+    assert said.startswith('held by envs/k1 6 files, runs/aaaaaaaaaaaa 5 files, runs/bbbbbbbbbbbb 3 files'), said
+    assert retentionheld.files_held(tmp_path / 'none') == 'held by nothing under the account root'
