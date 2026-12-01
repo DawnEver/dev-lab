@@ -229,7 +229,7 @@ def _crontab(run: Callable[..., Any] = _door.run) -> str | None:
 
 def _with_left_behind(plan: Plan, home: Path, account: Path, say: Callable[[str], None]) -> Plan:
     """*plan* and the account's old copies (:mod:`dev_lab.dev.oldcopies`); a referenced one is kept and said."""
-    doomed, kept = oldcopies.plan(home, account, cwd=Path.cwd(), crontab=_crontab)
+    doomed, kept = oldcopies.plan(home, account, cwd=Path.cwd(), crontab=_crontab, family=section('family_repos'))
     for line in kept:
         say(line)
     return dataclasses.replace(plan, doomed=(*plan.doomed, *doomed))
@@ -254,6 +254,7 @@ def _plan_for(
             sources=sources,
             occupied=occupied,
             checkouts=checkouts,
+            family=section('family_repos'),
         )
     return workstation_plan([main_checkout(root)], policy, now=now)
 

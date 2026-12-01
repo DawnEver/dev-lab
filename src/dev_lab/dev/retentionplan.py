@@ -33,7 +33,9 @@ derived from what each is FOR, not from what happens to name it:
 * An ARTIFACT (``artifacts/<sha>.<suffix>``, :mod:`lab_commons.hpc.artifact`) is the one file a job at a
   commit runs from. It is kept while its sha is in flight -- a queued or running job submits from
   ``jobs/<sha>/<run>`` -- and the newest artifact is kept besides, as the next job most likely runs the same
-  commit; ``artifact-not-live`` otherwise. An unreadable queue keeps every artifact.
+  commit; ``artifact-not-live`` otherwise. An unreadable queue keeps every artifact. A JOB DIRECTORY
+  (``jobs/<sha>``) goes once its sha is not in flight and it is older than ``min_age``, ``job-not-in-flight``;
+  an unreadable queue keeps every one.
 
 IN FLIGHT IS ONE FUNCTION, :func:`in_flight`, and every rule that keeps something for being in flight
 reads it: a sha a live run file names (``forge-runs/``), a sha a queued or running Slurm job of this
@@ -92,6 +94,7 @@ from lab_commons.hpc.records import stream_sources
 from lab_commons.hpc.retired import refuse_retired_keys
 
 from dev_lab.dev import retentionrust as _rust
+from dev_lab.dev.familymanifest import family_rows, remote_key
 from dev_lab.dev.forgecarry import read_by
 from dev_lab.dev.retentionfailed import failed_shas
 from dev_lab.dev.retentionqueue import UNREAD_QUEUE
@@ -99,6 +102,7 @@ from dev_lab.dev.storage import worktrees_root
 from dev_lab.dev.tablequantity import quantity, values
 
 __all__ = [
+    'PRODUCERS',
     'Doomed',
     'Plan',
     'Policy',
@@ -112,9 +116,31 @@ __all__ = [
 ]
 
 _MB: Final = 1024**2
+#: A RECORDED run's tree is re-checked at removal over this short window, not ``min_age``: its jobs ended, so only a
+#: re-run of the sha starting between the plan and the removal touches it -- the tree then stays.
+RECHECK_HOURS: Final = 0.25
 _HOUR: Final = 3600.0
 _DAY: Final = 86400.0
 _GIT: Final = shutil.which('git') or 'git'
+
+
+#: EVERY DIRECTORY UNDER THE ACCOUNT ROOT (:mod:`lab_commons.hpc.layout`, by name) and what reclaims it: a rule here
+#: or the producer that releases its own. ``tests/test_arch_every_account_directory_has_a_retention_row.py`` fails on
+#: a layout directory with no row, so nothing a tick writes grows unjudged.
+PRODUCERS: Final[Mapping[str, str]] = {
+    'RUNS': 'run-abandoned, run-not-a-carry-source, tree-not-in-flight, tree-packed, streams-upgraded, run-emptied',
+    'JOBS': 'job-not-in-flight',
+    'ENVS': 'env-unreferenced',
+    'NATIVE': 'native-unreferenced',
+    'ARTIFACTS': 'artifact-not-live',
+    'PACKS': 'pack-not-in-flight',
+    'COLLECT': 'collect-over-budget',
+    'CACHES': 'git worktree prune after a deleting pass; a bare cache per repo, regenerable and bounded by repos',
+    'UV_CACHE': 'uv cache prune after a deleting pass (uv_prune)',
+    'SERVE': 'log-over-size (rotated)',
+    'BIN': 'the deploy rewrites its tools in place: a fixed set, no growth',
+    'LEASES': 'released by its producer (lab_commons.hpc.lease): a record goes with its lease',
+}
 
 
 @dataclass(frozen=True)
@@ -202,6 +228,21 @@ def _parts(run: Path) -> list[Path]:
     return [p for p in _entries(run) if p.name not in {'tree', PACKED}]
 
 
+#: Said when the family's repos cannot be read: the retired-repo rule then decides nothing.
+NO_FAMILY: Final = (
+    'run-repo-retired decided nothing: the machine file holds no [family_repos] table (the family layer hosts-config '
+    'renders), so no repo is known retired -- redeploy the account so its machine file carries the family layer'
+)
+
+
+def current_remotes(family: Mapping[str, Any] | None) -> set[str] | None:
+    """The remote of every repo *family* (``[family_repos]``) declares and has not ``retired``; ``None`` unread."""
+    rows = family_rows({'family_repos': family}) if family else {}
+    if not rows:
+        return None
+    return {remote_key(str(row.get('remote', ''))) for row in rows.values() if not row.get('retired')}
+
+
 def _newest_per_part(ci: Path, shas: set[str], keep: int) -> set[str]:
     """The newest *keep* of *shas* per part (``runs/<sha>/<part>/state.json`` mtime): their trees stay live."""
     by_part: dict[str, list[tuple[float, str]]] = {}
@@ -245,11 +286,18 @@ def idle_for(tree: Path, now: datetime) -> timedelta:
 
 
 def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str]) -> set[str]:
-    """THE shas in flight (module docstring): live, occupied, or active within ``min_age``."""
+    """THE shas in flight (module docstring): live, occupied, or active within ``min_age``.
+
+    A RECORDED run (every part concluded) is in flight only while live or occupied: its jobs ended and its verdict is
+    stored, so recent activity in its tree is the job that just finished, not one still to come.
+    """
     young = timedelta(seconds=policy.min_age)
-    shas = set(live) | set(occupied) | {path.name for path, _, when in runs(ci) if now - when < young}
+    states = runs(ci)
+    recorded = {path.name for path, state, _ in states if 'record' in state}
+    shas = {path.name for path, _, when in states if now - when < young}
     shas |= {art.name.split('.')[0] for art in _entries(ci / 'artifacts') if _age(art, now) < young}
-    return shas | {tree.parent.name for tree in _trees(ci) if idle_for(tree, now) < young}
+    shas |= {tree.parent.name for tree in _trees(ci) if idle_for(tree, now) < young}
+    return (shas - recorded) | set(live) | set(occupied)
 
 
 def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[str]:
@@ -273,8 +321,13 @@ def cluster_plan(
     sources: Iterable[str],
     occupied: Iterable[str] | None = (),
     checkouts: Iterable[Path] = (),
+    family: Mapping[str, Any] | None = None,
 ) -> Plan:
     """The plan for one cluster account: its declared *root* by the rules above, then its home's slurm outputs.
+
+    *family* is the family's ``[family_repos]`` (``None``: unread). A run of a repo no current row declares -- absent,
+    or its row ``retired`` -- goes whole, cited or not, unless in flight (``run-repo-retired``, user ruling
+    2026-12-01: old repos' test data is garbage); its envs then lose their last reference.
 
     *home* is the login's home (slurm outputs, toolchains, uv's retired default cache); *root* the account layout.
 
@@ -286,8 +339,13 @@ def cluster_plan(
     failed = failed_shas(ci, timedelta(seconds=policy.failed_keep), now=now)  # cited by its FAIL: its tree stays
     kept = flying | failed
     packed = failed - flying - _newest_per_part(ci, failed, policy.runs_keep)
-    states = runs(ci)
-    doomed: list[Doomed] = []
+    current = current_remotes(family)
+    retired = {path.name for path, state, _ in runs(ci) if path.name not in flying and current is not None
+               and state.get('repo') and remote_key(str(state['repo'])) not in current}  # fmt: skip
+    doomed: list[Doomed] = [Doomed(ci / 'runs' / sha, 'run-repo-retired') for sha in sorted(retired)]
+    states = [one for one in runs(ci) if one[0].name not in retired]
+    kept |= retired  # gone whole above: no rule below judges a part of it
+    packed -= retired
     harder: list[tuple[datetime, str]] = []
     for path, state, when in states:
         sha = path.name
@@ -310,20 +368,24 @@ def cluster_plan(
             tree,
             'tree-not-in-flight',
             keep=_kept_streams(ci, tree.parent.name, unrecorded.get(tree.parent.name)),
-            idle_hours=policy.min_age / _HOUR,
+            idle_hours=RECHECK_HOURS if tree.parent.name in finished else policy.min_age / _HOUR,
         )
         for tree in _trees(ci)
         if tree.parent.name not in kept and (occupied is not None or tree.parent.name in finished)
     ]
     # a failed run is recorded, so finished: no job works in its tree, whatever the queue says
-    doomed += [Doomed(tree, 'tree-packed', pack=True, idle_hours=policy.min_age / _HOUR)
+    doomed += [Doomed(tree, 'tree-packed', pack=True, idle_hours=RECHECK_HOURS)
                for tree in _trees(ci) if tree.parent.name in packed]  # fmt: skip
     doomed += [Doomed(run / PACKED, 'tree-not-in-flight') for run in _entries(ci / 'runs')
                if (run / PACKED).is_file() and run.name not in kept]  # fmt: skip
     doomed += _retired_kept_streams(ci, states)
     if occupied is not None:
         doomed += _dead_artifacts(ci / 'artifacts', flying)
-    doomed += _unreferenced_builds(ci, _needed_builds(ci, states, flying, occupied), now, policy)
+        young = timedelta(seconds=policy.min_age)  # a submission being written is in flight
+        doomed += [Doomed(job, 'job-not-in-flight') for job in _entries(ci / 'jobs')
+                   if job.name not in flying and _age(job, now) >= young]  # fmt: skip
+    needed = _needed_builds(ci, states, flying, occupied)
+    doomed += _unreferenced_builds(ci, [builds for _, builds in needed], now, policy)
     doomed += _collect_over_budget(ci / 'cache' / 'collect', policy, now)
     doomed += [Doomed(p, 'pack-not-in-flight') for p in _entries(ci / 'cache' / 'packs') if p.stem not in flying]
     doomed += _home_rules(home, ci, policy, now)
@@ -333,9 +395,14 @@ def cluster_plan(
     commands += _uv(policy, ci / 'cache' / 'uv')
     going = {d.path for d in doomed}
     doomed += [Doomed(run, 'run-emptied', if_empty=True) for run in _entries(ci / 'runs')
-               if run.is_dir() and set(_entries(run)) <= going]  # fmt: skip
+               if run.is_dir() and run.name not in retired and set(_entries(run)) <= going]  # fmt: skip
     doomed = [d for d in doomed if d.path.exists() or d.path.is_symlink()]
-    notes = () if occupied is not None else (UNREAD_QUEUE,)
+    notes = (
+        (() if occupied is not None else (UNREAD_QUEUE,))
+        + _undecided(needed)
+        + (() if current is not None else (NO_FAMILY,))
+        + (_kept_note(states, flying, failed, live=set(live), occupied=set(occupied or ())),)
+    )
     return Plan(tuple(doomed), hard, tuple(commands), notes)
 
 
@@ -391,15 +458,22 @@ def _sourced_builds(tree: Path) -> object:
 
 def _needed_builds(
     ci: Path, states: list[tuple[Path, dict[str, Any], datetime]], flying: set[str], occupied: Iterable[str] | None
-) -> list[object]:
-    """The ``builds`` of each in-flight run and each repo's newest recorded run naming any; ``None`` unread.
+) -> list[tuple[str, object]]:
+    """``(who, builds)`` of each in-flight run and each repo's newest recorded run naming any; ``None`` unread.
 
-    A job in a tree no run state names reads the ``env.sh`` it sources; an unreadable queue reads nothing.
+    A job in a tree no run state names reads the ``env.sh`` it sources; an unreadable queue reads nothing. *who*
+    names the reference and the proof it would need, so an undecided rule says why (:func:`_undecided`).
     """
     by_sha = {path.name: state for path, state, _ in states}
-    needed = [by_sha[sha].get('builds') for sha in sorted(flying) if sha in by_sha]
-    needed += [_sourced_builds(_tree(ci, sha)) for sha in sorted(occupied or ()) if sha not in by_sha]
-    needed += [None] if occupied is None else []
+    needed: list[tuple[str, object]] = [
+        (f'in-flight run {sha} (its state names no builds)', by_sha[sha].get('builds'))
+        for sha in sorted(flying) if sha in by_sha
+    ]  # fmt: skip
+    needed += [
+        (f'queued job in {sha} (no run state, and no readable .lab-ci/env.sh)', _sourced_builds(_tree(ci, sha)))
+        for sha in sorted(occupied or ()) if sha not in by_sha
+    ]  # fmt: skip
+    needed += [('the Slurm queue (unread)', None)] if occupied is None else []
     newest: dict[str, tuple[datetime, object]] = {}
     for _, state, when in states:
         repo = str(state.get('repo', ''))
@@ -409,7 +483,35 @@ def _needed_builds(
             and (repo not in newest or when >= newest[repo][0])
         ):
             newest[repo] = (when, state.get('builds'))
-    return needed + [builds for _, builds in newest.values()]
+    return needed + [(f'newest recorded run of {repo}', builds) for repo, (_, builds) in sorted(newest.items())]
+
+
+def _undecided(needed: list[tuple[str, object]]) -> tuple[str, ...]:
+    """The note an env/native/cargo rule that decided nothing says: each unprovable reference, by name."""
+    unproven = [who for who, builds in needed if not isinstance(builds, dict)]
+    if not unproven:
+        return ()
+    text = (
+        'env-unreferenced, native-unreferenced and cargo-unreferenced decided nothing: an unprovable reference '
+        f'is a reference, and {len(unproven)} cannot be proven -- {"; ".join(unproven[:5])}'
+    )
+    return (text,)
+
+
+def _kept_note(
+    states: list[tuple[Path, dict[str, Any], datetime]],
+    flying: set[str],
+    failed: set[str],
+    *,
+    live: set[str],
+    occupied: set[str],
+) -> str:
+    """Why runs are kept, counted by cause: a pass that deletes nothing says what held everything."""
+    shas = {path.name for path, _, _ in states}
+    young = flying - live - occupied
+    return (f'runs kept: {len(shas & flying)} of {len(shas)} in flight (live run file {len(shas & live)}, queued or '
+            f'running job {len(shas & occupied)}, active within min_age {len(shas & young)}); '
+            f'{len(shas & failed - flying)} failed within failed_keep')  # fmt: skip
 
 
 def _unreferenced_builds(ci: Path, builds: list[object], now: datetime, policy: Policy) -> list[Doomed]:
