@@ -16,7 +16,7 @@ import pytest
 from dev_lab.dev import dep
 from dev_lab.dev.jsrun import node_path
 
-LAUNCHER = Path(dep.__file__).with_name('agent_launcher.js')
+LAUNCHER = Path(dep.__file__).with_name('agent_launcher.cjs')
 
 #: Child scripts are one line of `print(..., file=sys.stderr)`: a backslash before a quote is lost in Windows argv.
 _USAGE = (

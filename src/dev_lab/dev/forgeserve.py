@@ -157,6 +157,7 @@ from dev_lab.dev.forgeservesteps import (
     demote_unreachable,
     every_host,
     exit_on_sigterm,
+    guard_quota,
     host_failure,
     pressed,
     repo_wide,
@@ -237,6 +238,7 @@ def serve(
 
     table, capable, priority, serves, verify, role = declaration(repo, seat, table, withhold=withheld)  # refused: named
     tools = {name: one.row() for name, one in inventory(capable, present(root)).items()}
+    guard_quota(root, repo, retain, seat=seat, who=card_host(machine, seat), say=say, alarm=alarm)
     slurm, standing, why = standing_of(cluster) if seat is not None else (None, None, '')
     if slurm is not None:
         cancel_strays(slurm, repo, seat, alarm)

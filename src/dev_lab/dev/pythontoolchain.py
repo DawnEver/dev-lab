@@ -2,9 +2,11 @@
 
 :data:`VERSION` is the one declaration; nothing else in the family types the number. What derives from it:
 
-* a repo's ``[project] requires-python`` (:data:`REQUIRES_PYTHON`) and ``[tool.ruff] target-version``
-  (:data:`RUFF_TARGET`), rendered into its ``pyproject.toml`` by this module -- the one door
-  (``python -m dev_lab.dev.famfiles``) runs it -- and judged by :func:`drift`;
+* a repo's ``[project] requires-python`` (:data:`REQUIRES_PYTHON`), rendered into its ``pyproject.toml`` by this
+  module -- the one door (``python -m dev_lab.dev.famfiles``) runs it -- and judged by :func:`drift`. Every tool reads
+  the version from it: ruff infers its target from ``requires-python``, so a ``[tool.ruff] target-version``
+  (:data:`RESTATED_KEY`) is a second declaration (a consumer's T45 refused it), removed by the render and named by
+  :func:`drift`;
 * every venv ``dep --bootstrap`` builds: it builds under the target's ``requires-python``, which only this
   interpreter fits (:func:`dev_lab.dev._dep_project.bootstrap_python`);
 * every ``uv sync`` a rendered CI workflow runs (``ci_base.toml``'s ``@python@``, :data:`RUNNER_SYNC_FLAGS`): ONE
@@ -32,6 +34,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Final, cast
@@ -50,7 +53,7 @@ __all__ = [
     'MANIFEST',
     'RENDER_COMMAND',
     'REQUIRES_PYTHON',
-    'RUFF_TARGET',
+    'RESTATED_KEY',
     'RUNNER_SYNC_FLAGS',
     'SECTIONS',
     'SYNC_FLAGS',
@@ -71,8 +74,8 @@ VERSION: Final = '3.14'
 _MAJOR, _MINOR = (int(part) for part in VERSION.split('.'))
 #: ``[project] requires-python``: this minor and no other (the ceiling is the ruling; see the module docstring).
 REQUIRES_PYTHON: Final = f'>={VERSION},<{_MAJOR}.{_MINOR + 1}'
-#: ``[tool.ruff] target-version``: the syntax ruff may assume is this interpreter's.
-RUFF_TARGET: Final = f'py{_MAJOR}{_MINOR}'
+#: ``[tool.ruff] target-version``: a restatement of the version ruff already infers from ``requires-python``.
+RESTATED_KEY: Final = ('tool', 'ruff', 'target-version')
 #: What every rendered ``uv sync`` carries: this interpreter, uv-managed -- never the runner's own.
 SYNC_FLAGS: Final = f'--python {VERSION} --managed-python'
 #: The macOS runner's interpreter and its Tk (dev-lab #1105): Homebrew's, whose ``python-tk`` links the system Tk 9
@@ -108,10 +111,9 @@ _AMBIENT_VENV: Final = re.compile(r'\bpython3 (?:-I )?-m venv (?!"\$RUNNER_TEMP/
 
 #: The file both keys live in (ruff's dedicated files are retired: ``_famfiles_registry.RETIRED_PROJECT_FILES``).
 MANIFEST: Final = 'pyproject.toml'
-#: The two keys this fact owns, each a one-scalar section the family writer renders and the section reader judges.
+#: The one key this fact owns, a one-scalar section the family writer renders and the section reader judges.
 SECTIONS: Final[tuple[SectionBase, ...]] = (
     SectionBase('[project]', ('project',), (), {'requires-python': REQUIRES_PYTHON}, {}),
-    SectionBase('[tool.ruff]', ('tool', 'ruff'), ('tool', 'ruff'), {'target-version': RUFF_TARGET}, {}),
 )
 RENDER_COMMAND: Final = 'python -m dev_lab.dev.pythontoolchain render'
 
@@ -179,6 +181,11 @@ def drift(root: Path) -> list[str]:
         if report.status != OWNED:
             said = '; '.join(report.offending) or report.detail
             out.append(f'{MANIFEST} {base.artifact}: {said} -- {RENDER_COMMAND}')
+    if _restates(root / MANIFEST):
+        out.append(
+            f'{MANIFEST} [tool.ruff] target-version: restates the version ruff infers from requires-python '
+            f'(the Python version is declared once) -- {RENDER_COMMAND} removes it'
+        )
     for path, workflow in _rendered_workflows(root).items():
         out += [
             f'{path.relative_to(root).as_posix()}: `{line.strip()}` syncs without `{RUNNER_SYNC_FLAGS}` -- the family '
@@ -193,16 +200,46 @@ def drift(root: Path) -> list[str]:
     return out
 
 
+def _restates(path: Path) -> bool:
+    """Whether the manifest at *path* carries :data:`RESTATED_KEY`."""
+    if not path.is_file():
+        return False
+    table: object = tomllib.loads(path.read_text(encoding='utf-8'))
+    for key in RESTATED_KEY:
+        if not isinstance(table, dict):
+            return False
+        table = cast('dict[str, object]', table).get(key)
+    return table is not None
+
+
+def _drop_restated(path: Path) -> None:
+    """Remove the ``[tool.ruff]`` table's ``target-version`` line (and its render comment) from *path*."""
+    kept: list[str] = []
+    table = ''
+    for line in path.read_text(encoding='utf-8').splitlines(keepends=True):
+        stripped = line.strip()
+        if stripped.startswith('['):
+            table = stripped.split('#', 1)[0].strip()
+        if table == '[tool.ruff]' and stripped.split('=', 1)[0].strip() == 'target-version':
+            if kept and kept[-1].lstrip().startswith('#') and 'family Python' in kept[-1]:
+                kept.pop()
+            continue
+        kept.append(line)
+    path.write_text(''.join(kept), encoding='utf-8', newline='')
+
+
 def write(root: Path) -> str:
     """Render the family Python's keys into *root*'s manifest; one status line. Every other key stays the repo's."""
     path = root / MANIFEST
     if not path.is_file():
         msg = f'{path}: no manifest to render the family Python into'
         raise FileNotFoundError(msg)
-    if all(inspect_section(path, base, _NO_DELTA).status == OWNED for base in SECTIONS):
+    if not _restates(path) and all(inspect_section(path, base, _NO_DELTA).status == OWNED for base in SECTIONS):
         return f'{MANIFEST}: current'
     for base in SECTIONS:
         render_section(path, base)
+    if _restates(path):
+        _drop_restated(path)
     return f'{MANIFEST}: rendered'
 
 

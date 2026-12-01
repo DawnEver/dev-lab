@@ -37,9 +37,13 @@ def run_change(
     timeout: float,
     cwd: Path | None,
     environment: dict[str, str] | None,
+    verb: Sequence[str] | None = None,
 ) -> int:
-    """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT)."""
-    if is_network_verb(argv):
+    """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT).
+
+    *verb* is the command *argv* runs when *argv* wraps it (a box run): it decides whether *argv* resolves.
+    """
+    if is_network_verb(verb or argv):
         report = run_network_verb(argv, run=run, timeout=timeout, cwd=cwd, env=environment)
         if not report.ok:
             emit(f'[netverb] {report.remedy}', err=True)
@@ -58,7 +62,7 @@ def _local_submodule_urls(root: Path) -> bool:
     The effective URL is the repo config's (``git submodule init`` copies it there, and a worktree shares
     it), so a ``.gitmodules`` naming the forge can still clone from ``<main>/.git/modules/...``.
     """
-    urls = []
+    urls: list[str] = []
     for source in (['config'], ['config', '-f', str(root / '.gitmodules')]):
         done = _door.run(
             [shutil.which('git') or 'git', '-C', str(root), *source, '--get-regexp', r'^submodule\..*\.url$'],
