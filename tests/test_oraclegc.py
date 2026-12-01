@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -168,26 +168,42 @@ def test_an_unreadable_repo_aborts_by_name_before_the_store_is_asked(
 def test_a_tip_absent_locally_aborts_naming_the_fetch(repo: tuple[Path, dict[str, str]]) -> None:
     root, refs = repo
     forge = FakeForge({'alpha': {**refs, 'pr/unfetched': 'e' * 40}})
-    with pytest.raises(RootsUnread, match=r'alpha: eeeeeeeeeeee is not in the local checkout.*fetch origin --tags'):
+    with pytest.raises(RootsUnread, match=r'alpha: eeeeeeeeeeee is not in the local checkout.*fetch origin'):
         report({'alpha': root}, forge, FakeStore(STORE))
 
 
-def test_the_git_forge_reads_heads_and_archive_tags_and_refuses_an_empty_answer() -> None:
-    def answering(stdout: str, code: int = 0) -> Callable[..., subprocess.CompletedProcess[str]]:
-        def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-            assert argv[-4:] == ['ls-remote', 'origin', 'refs/heads/*', 'refs/tags/archive/*']
-            return subprocess.CompletedProcess(argv, code, stdout, '')
+def test_the_git_forge_fetches_what_it_lists_so_a_fresh_push_is_read_not_refused(tmp_path: Path) -> None:
+    """A branch and an archive tag pushed AFTER the checkout last fetched are roots, their trees local.
 
-        return run
+    The wall this closes: listing the remote and hoping each tip was local refused the whole report whenever a busy
+    repo was pushed to between a fetch and the listing. PLANTED CONTROL: a tag outside archive/ is no root.
+    """
+    origin, work, checkout = tmp_path / 'origin.git', tmp_path / 'work', tmp_path / 'checkout'
+    _git(tmp_path, 'init', '-q', '--bare', str(origin))
+    work.mkdir()
+    _git(work, 'init', '-q')
+    _git(work, 'remote', 'add', 'origin', str(origin))
+    first = _commit(work, {'references.lock': f'{{"sha256": "{MAIN}"}}' + chr(10)})
+    _git(work, 'push', '-q', 'origin', 'HEAD:refs/heads/main')
+    _git(tmp_path, 'clone', '-q', str(origin), str(checkout))
+    late = _commit(work, {'cases/y/references.lock': f'{{"sha256": "{KEPT}"}}' + chr(10)})
+    _git(work, 'push', '-q', 'origin', 'HEAD:refs/heads/pr/late')
+    _git(work, 'tag', 'archive/v1-migration')
+    _git(work, 'tag', 'v9')
+    _git(work, 'push', '-q', 'origin', 'archive/v1-migration', 'v9')
+    forge = oraclegc.GitForge()
+    assert forge.refs('alpha', checkout) == {'main': first, 'pr/late': late, 'tags/archive/v1-migration': late}
+    roots, count = oraclegc.collect_roots({'alpha': checkout}, forge)
+    assert (set(roots), count) == ({MAIN, KEPT}, 3)
 
-    sha, tag = '1' * 40, '2' * 40
-    said = f'{sha}\trefs/heads/pr/x\n{tag}\trefs/tags/archive/v1-migration\n{sha}\trefs/tags/v9\n'
-    assert oraclegc.GitForge(run=answering(said)).refs('alpha', Path()) == {
-        'pr/x': sha,
-        'tags/archive/v1-migration': tag,
-    }
-    with pytest.raises(RootsUnread, match='alpha: the forge listed no branches'):
-        oraclegc.GitForge(run=answering('fatal: repository not found\n', 128)).refs('alpha', Path())
+
+def test_the_git_forge_refuses_by_name_when_the_fetch_fails(tmp_path: Path) -> None:
+    lonely = tmp_path / 'lonely'
+    lonely.mkdir()
+    _git(lonely, 'init', '-q')
+    _git(lonely, 'remote', 'add', 'origin', str(tmp_path / 'absent.git'))
+    with pytest.raises(RootsUnread, match='alpha: its branches and archive tags could not be fetched'):
+        oraclegc.GitForge(attempts=1).refs('alpha', lonely)
 
 
 def _main(

@@ -80,9 +80,10 @@ LOCK_NAMES: Final = ('references.lock', 'baselines.lock')
 KIND: Final = 'oraclegc'
 
 _SHA256: Final = re.compile(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])')
-#: A root ref: every branch head, and every ``archive/*`` tag (peeled or not: either names the archived tree).
-_REF: Final = re.compile(r'^([0-9a-f]{40})\trefs/(?:heads/(\S+)|(tags/archive/\S+))$', re.MULTILINE)
-_REFSPECS: Final = ('refs/heads/*', 'refs/tags/archive/*')
+#: A root ref as this checkout holds it once fetched: a branch of ``origin``, or an ``archive/*`` tag.
+_REF: Final = re.compile(r'^([0-9a-f]{40})\trefs/(?:remotes/origin/(\S+)|(tags/archive/\S+))$', re.MULTILINE)
+#: What is fetched before anything is listed: every branch (forced, as any fetch) and every archive tag.
+_REFSPECS: Final = ('+refs/heads/*:refs/remotes/origin/*', 'refs/tags/archive/*:refs/tags/archive/*')
 _GIT: Final = 'git'
 _KEY: Final = re.compile(r'[A-Za-z_][A-Za-z0-9_-]*')
 #: Where a repo declares its own root patterns, in its pyproject at each ref.
@@ -139,18 +140,35 @@ class Store(Protocol):
 
 @dataclass(frozen=True)
 class GitForge:
-    """The forge as ``git ls-remote origin`` of the branch heads and archive tags, through the network-verb door."""
+    """The forge as ``git fetch origin`` of the branch heads and archive tags, then this checkout's own refs.
 
+    FETCHED, THEN READ LOCALLY: what is listed is what is here. Listing the remote and expecting each tip to be
+    local refused the whole report whenever a repo was pushed to between a fetch and the listing (measured
+    2026-12-01: five runs in a row on a busy family).
+    """
+
+    #: How the fetch is run and how often it is tried (``None``: the network-verb door's own).
     run: Callable[..., Any] | None = None
+    attempts: int | None = None
 
     def refs(self, name: str, checkout: Path) -> Mapping[str, str]:
-        """The heads and ``archive/*`` tags ``origin`` advertises; a refusal or an empty answer is unread."""
-        argv = [_GIT, '-C', str(checkout), 'ls-remote', 'origin', *_REFSPECS]
-        done = run_network_verb(argv) if self.run is None else run_network_verb(argv, run=self.run)
-        said = done.attempts[-1].output if done.attempts else ''
-        found = {head or tag: sha for sha, head, tag in _REF.findall(said)}
-        if not done.ok or not found:
-            msg = f'{name}: the forge listed no branches ({done.remedy})'
+        """Fetch through the network-verb door, then the fetched refs; a refused fetch or none is unread."""
+        argv = [_GIT, '-C', str(checkout), 'fetch', '--no-tags', 'origin', *_REFSPECS]
+        how: dict[str, Any] = {}
+        if self.run is not None:
+            how['run'] = self.run
+        if self.attempts is not None:
+            how['attempts'] = self.attempts
+        done = run_network_verb(argv, **how)
+        if not done.ok:
+            msg = f'{name}: its branches and archive tags could not be fetched ({done.remedy})'
+            raise RootsUnread(msg)
+        listed = _git(
+            checkout, 'for-each-ref', '--format=%(objectname)%09%(refname)', 'refs/remotes/origin', 'refs/tags/archive'
+        )
+        found = {head or tag: sha for sha, head, tag in _REF.findall(listed.stdout) if head != 'HEAD'}
+        if listed.returncode != 0 or not found:
+            msg = f'{name}: origin holds no branch this checkout could list ({listed.stderr.strip()[-200:]})'
             raise RootsUnread(msg)
         return found
 
@@ -252,7 +270,7 @@ def _roots_at(
     if listed.returncode != 0:
         msg = (
             f'{name}: {sha[:12]} is not in the local checkout ({listed.stderr.strip()[-200:]}) -- '
-            f'python -m dev_lab.dev.netverb -- git -C {checkout} fetch origin --tags'
+            f'python -m dev_lab.dev.netverb -- git -C {checkout} fetch origin'
         )
         raise RootsUnread(msg)
     paths = listed.stdout.splitlines()
