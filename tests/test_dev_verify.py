@@ -855,6 +855,14 @@ class TestThePlantedControl:
             (('--deselect', 'tests/test_other.py'), '3 passed in 0.1s\n', Conclusion.PASS),
             (('--deselect=tests/test_other.py',), '3 passed in 0.1s\n', Conclusion.PASS),
             (('--unknown-selection',), '3 passed in 0.1s\n', Conclusion.INCONCLUSIVE),
+            (('tests/test_selected.py::test_a', '-n', '0'), '3 passed in 0.1s\n', Conclusion.PASS),
+            (('tests/test_selected.py::test_a[slab-7]', '-n', '0'), '3 passed in 0.1s\n', Conclusion.PASS),
+            (
+                ('tests/test_selected.py::test_a', '--timeout=0', '--durations=0', '-n', '0'),
+                '3 passed in 0.1s\n',
+                Conclusion.PASS,
+            ),
+            (('tests/test_selected.py::test_a', '-n'), '3 passed in 0.1s\n', Conclusion.INCONCLUSIVE),
         ],
         ids=[
             'three-nodes-not-a-global-census',
@@ -866,6 +874,10 @@ class TestThePlantedControl:
             'deselect-scope',
             'inline-deselect-scope',
             'unknown-scope-refuses',
+            'serial-one-node',
+            'serial-one-parametrized-node',
+            'price-one-node',
+            'a-width-with-no-value-refuses',
         ],
     )
     def test_verify_judges_skip_retirement_only_from_a_complete_census(
@@ -929,7 +941,7 @@ class TestThePlantedControl:
         assert coverage[0] == '--cov', coverage
         assert verdict.selector.spec == ' '.join(('verify', *selection))
         assert verdict.result.outcome is expected
-        if selection == ('--unknown-selection',):
+        if selection == ('--unknown-selection',) or selection[-1:] == ('-n',):
             assert 'cannot establish skip census scope' in verdict.result.reason
         elif selection and selection != ('-v',) and expected is Conclusion.INCONCLUSIVE:
             assert 'not declared' in verdict.result.reason

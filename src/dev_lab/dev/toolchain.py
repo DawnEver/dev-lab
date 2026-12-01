@@ -10,6 +10,10 @@ than one wall at a time; ``python -m dev_lab.dev.toolchain [--root ROOT] [--prob
 * a C LINKER -- ``--probe-linker`` builds a trivial cdylib under the checkout's own ``rust-toolchain.toml``: rustup on
   Windows installs no linker, so cargo exists, every Rust-only check passes, and the first real build fails at link
   time. The probe turns that wall into one named remedy (VS Build Tools, or without admin rights a portable MSVC).
+* a CHOSEN Rust toolchain (:func:`unchosen_toolchain`) -- a rustup with toolchains installed and no default runs
+  nothing where no ``rust-toolchain.toml`` applies, and whether a default is set is a fact about one user's
+  ``settings.toml``, so a non-login process on the same box may have none. ``dep`` refuses the build before it
+  starts rather than hand back maturin's ``cargo metadata`` traceback.
 
 A gap is DATA (:class:`Gap`), never an exit: the caller decides what blocks.
 """
@@ -24,16 +28,18 @@ import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+from dev_lab.dev.harness import child_env
 
-__all__ = ['Gap', 'diagnose', 'main', 'probe_linker']
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping, Sequence
+
+__all__ = ['Gap', 'diagnose', 'main', 'probe_linker', 'unchosen_toolchain']
 
 _WINDOWS: Final = sys.platform == 'win32'
 _EXE: Final = '.exe' if _WINDOWS else ''
@@ -49,6 +55,15 @@ _REMEDIES: Final[dict[str, str]] = {
         else ('xcode-select --install' if sys.platform == 'darwin' else 'install build-essential (gcc, make)')
     ),
 }
+#: The files rustup reads a directory's toolchain from, searched from the working directory up to the filesystem root.
+_PIN_FILES: Final = ('rust-toolchain.toml', 'rust-toolchain')
+#: The prefix Windows rustup writes before an override's directory (an extended-length path).
+_EXTENDED: Final = '\\\\?\\'
+_UNCHOSEN_REMEDY: Final = (
+    'declare the toolchain in the repo -- `python -m dev_lab.dev.rusttoolchain render --repo <checkout>` writes the '
+    'family rust-toolchain.toml (commit it), which cargo reads in every process; or give this host a default: '
+    '`rustup default stable`'
+)
 _PROBE_TIMEOUT_S: Final = 600
 _FIND_TIMEOUT_S: Final = 60
 
@@ -123,6 +138,63 @@ def diagnose(
     return gaps
 
 
+def _table(path: Path) -> dict[str, Any]:
+    return tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+
+
+def _maturin_builds(root: Path) -> list[Path]:
+    """Each directory a sync of *root* runs maturin in: *root* and its ``[tool.uv.sources]`` path projects."""
+    sources = _table(root / 'pyproject.toml').get('tool', {}).get('uv', {}).get('sources', {})
+    paths = [root, *(root / one['path'] for one in sources.values() if isinstance(one, dict) and 'path' in one)]
+    return [
+        one for one in paths if _table(one / 'pyproject.toml').get('build-system', {}).get('build-backend') == 'maturin'
+    ]
+
+
+def _chosen_from(build: Path, overrides: Iterable[str]) -> bool:
+    """Whether rustup, run in *build*, finds a toolchain there or above it: a pin file or a directory override."""
+    here = build.resolve()
+    overridden = {Path(one.removeprefix(_EXTENDED)).resolve() for one in overrides}
+    return any(one in overridden or any((one / name).is_file() for name in _PIN_FILES) for one in (here, *here.parents))
+
+
+def unchosen_toolchain(
+    root: Path,
+    environ: Mapping[str, str],
+    *,
+    which: Callable[[str], str | None] = shutil.which,
+    home: Path | None = None,
+) -> Gap | None:
+    """The gap when a native build of *root* would run a rustup that cannot choose a toolchain, else ``None``.
+
+    rustup chooses, in order: ``RUSTUP_TOOLCHAIN``, a directory override, a ``rust-toolchain.toml`` from the working
+    directory up, its default. maturin runs cargo in the project it builds, so a pin at the repo root reaches every
+    build inside it; with none of the four the build ends in ``cargo metadata`` (measured 2026-11-30, a consumer:
+    fresh-worktree bootstraps on a box whose rustup had ``stable`` installed and no default in a non-login
+    process, in a repo declaring no toolchain). A cargo that is not rustup's, and a settings file that cannot be
+    read, are never refused.
+    """
+    home = home or Path.home()
+    cargo = _cargo(which, home)
+    if cargo is None or not Path(cargo).with_name(f'rustup{_EXE}').is_file() or environ.get('RUSTUP_TOOLCHAIN'):
+        return None
+    rustup = Path(environ.get('RUSTUP_HOME') or home / '.rustup')
+    try:
+        settings, builds = _table(rustup / 'settings.toml'), _maturin_builds(root)
+    except OSError, tomllib.TOMLDecodeError:
+        return None
+    if settings.get('default_toolchain'):
+        return None
+    for build in builds:
+        if not _chosen_from(build, settings.get('overrides', {})):
+            why = (
+                f'{build} builds with maturin, no {_PIN_FILES[0]} from it up declares a toolchain, and rustup '
+                f'({rustup}) has no default toolchain in this process'
+            )
+            return Gap('rust toolchain', why, _UNCHOSEN_REMEDY)
+    return None
+
+
 def probe_linker(
     root: Path, cargo: str, *, run: Callable[..., tuple[int, str]] | None = None, work: Path | None = None
 ) -> Gap | None:
@@ -159,6 +231,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--probe-linker', action='store_true', help='also build a trivial cdylib to prove a linker')
     args = parser.parse_args(argv)
     gaps = diagnose(args.root)
+    if (unchosen := unchosen_toolchain(args.root, child_env())) is not None:
+        gaps.append(unchosen)
     cargo = _cargo(shutil.which, Path.home())
     if args.probe_linker and cargo is not None and (linker := probe_linker(args.root, cargo)) is not None:
         gaps.append(linker)
