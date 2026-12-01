@@ -49,6 +49,7 @@ from lab_commons.census import processes
 from lab_commons.log import emit
 
 from dev_lab.dev import checkoutfollow, hook_install, liverun, venvcurrent, vscodesettings
+from dev_lab.dev._dep_project import NoFittingPythonRefused, bootstrap_python
 from dev_lab.dev.backgroundrun import detach_argv, held, holder
 from dev_lab.dev.checkout import authority_for, git_out, worktrees
 from dev_lab.dev.lockpins import Installed, installed_git, sync_door
@@ -92,6 +93,7 @@ CURRENT: Final = 'current'
 BOOTSTRAPPED: Final = 'bootstrapped'
 FAILED: Final = 'bootstrap failed'
 SKIPPED: Final = 'skipped: a live run'
+NO_PYTHON: Final = 'refused before the bootstrap: no fitting interpreter'
 #: The distribution whose installed commit the behind notice compares with the integration lock's pin.
 FAMILY_KIT: Final = 'dev-lab'
 #: One follow per checkout at a time (measured 2026-11-17: four session starts in a row detached four follows of one
@@ -151,6 +153,19 @@ def busy(checkout: Path, *, census: Callable[[], Iterable[Process]] = processes)
     return liverun.describe(runs) if runs else ''
 
 
+def missing_python(checkout: Path) -> str:
+    """The NO-FITTING-PYTHON wall a bootstrap of *checkout* would die on; ``''`` when an interpreter fits.
+
+    MEASURED (a consumer, #1): a 3.13 host met a repo needing 3.14; the follow named the wall yet started the
+    bootstrap, which died and left its build lock behind. The wall is read BEFORE anything starts.
+    """
+    try:
+        bootstrap_python(checkout)
+    except NoFittingPythonRefused as wall:
+        return str(wall)
+    return ''
+
+
 def _bootstrap(checkout: Path) -> int:
     """``dep --bootstrap`` IN *checkout* (it moves a primary checkout only from itself), from the current env."""
     argv = [current_interpreter(), '-m', 'dev_lab.dev.dep', '--bootstrap', str(checkout)]
@@ -162,13 +177,16 @@ def follow(
     *,
     bootstrap: Callable[[Path], int] = _bootstrap,
     busy: Callable[[Path], str] = busy,
+    missing: Callable[[Path], str] = missing_python,
 ) -> str:
-    """Re-bootstrap *checkout*'s venv when :func:`stale`, unless a run lives there; what was done."""
+    """Re-bootstrap *checkout*'s venv when :func:`stale`, unless a run lives there or no interpreter fits it."""
     key = stale(checkout)
     if key is None:
         return CURRENT
     if runs := busy(checkout):
         return f'{SKIPPED} ({runs})'
+    if wall := missing(checkout):
+        return f'{NO_PYTHON}; {wall}'
     if bootstrap(checkout):
         return FAILED
     stamp(checkout, key)
