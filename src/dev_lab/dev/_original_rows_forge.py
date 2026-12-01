@@ -176,6 +176,9 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'hostedsetup',  # ORIGINAL: 2026-11-27, a hosted part's setup posts its own failure class (dev-lab#998)
     'issuetracked',  # ORIGINAL: 2026-11-30, an integrator-tracked issue's plan and verified close (v1 #13 59279)
     'forgegates',  # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
+    'issueclaim',  # leased issue claims and the queue render, split from forgeissue (2026-11-30)
+    'issuecomments',  # issue comment reads, split from forgeissue (2026-11-30)
+    'forgetaskplan',  # a tracked task's plan, scope and verified closure, split from forgeissue (2026-11-30)
     'forgedeadline',  # ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
     'forgegittimeout',  # ORIGINAL: 2026-11-30, a git timeout under a forge verb is retried, then named
     'retentionfailed',  # ORIGINAL: 2026-11-30, a failed run's tree kept the ruled 30 days (v1 #1 61252)
