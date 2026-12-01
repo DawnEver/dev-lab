@@ -12,6 +12,7 @@ and the normalized results are identical across backends; only the request shape
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import subprocess
 import sys
@@ -29,7 +30,7 @@ from _forge_fake import credential_env, serve
 from _forge_fake import make_repo as _repo
 from _forge_fake import run_git as _run
 
-from dev_lab.dev import branchnotices, forge, forgecred, pradmit, walls
+from dev_lab.dev import _forgework_verbs, branchnotices, forge, forgecred, pradmit, walls
 from dev_lab.dev.family.forgefacts import ClientFacts
 from dev_lab.dev.forge import Forge, NoCredential
 from dev_lab.dev.forgeclaim import forge_now
@@ -994,3 +995,40 @@ def test_a_body_a_console_damaged_is_refused_naming_the_file_door_and_never_sent
     assert 'damaged in transit' in err
     assert '--body-file' in err
     assert not [r for r in _Recorder.received[sent:] if r.get('body')], 'nothing was posted'
+
+
+def test_a_comment_carries_attachments_each_printed_with_its_link_and_sha256(server, tmp_path: Path, capsys) -> None:
+    """A consumer pins reference data as comment attachments (2026-12-01): the CLI had no door to post one."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git', branch='lane')
+    data = tmp_path / 'ref.csv'
+    data.write_bytes(b'x,y\n1,2\n')
+    _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 55, 'body': 'b', 'html_url': 'u'}))
+    asset = {'id': 9, 'name': 'ref.csv', 'size': 8, 'browser_download_url': 'https://f.example/attachments/9'}
+    _answer('POST', '/api/v1/repos/o/r/issues/comments/55/assets', (201, asset))
+    argv = ['issue', 'comment', '7', '--body', 'pinned', '--attach', str(data)]
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
+    sent = _Recorder.received[-1]
+    assert (sent['method'], sent['path']) == ('POST', '/api/v1/repos/o/r/issues/comments/55/assets?name=ref.csv')
+    assert b'name="attachment"; filename="ref.csv"' in sent['raw']
+    assert b'x,y\n1,2\n' in sent['raw']
+    out = capsys.readouterr().out
+    assert f'attached ref.csv https://f.example/attachments/9 sha256={hashlib.sha256(b"x,y\n1,2\n").hexdigest()}' in out
+
+
+def test_an_attachment_on_github_or_past_the_bound_is_refused_before_anything_is_posted(
+    server, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """GitHub has no comment-attachment API, and a file past the bound is refused naming its door; nothing posts."""
+    data = tmp_path / 'ref.csv'
+    data.write_bytes(b'0123456789')
+    for box in ('hub', 'tea'):
+        (tmp_path / box).mkdir()
+    hub = _repo(tmp_path / 'hub', 'https://github.com/o/r.git')
+    argv = ['issue', 'comment', '7', '--body', 'pinned', '--attach', str(data)]
+    assert issue_and_pr(argv, cwd=hub, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    assert 'GitHub has no REST API that attaches a file to a comment' in capsys.readouterr().err
+    monkeypatch.setattr(_forgework_verbs, 'ATTACH_MAX_BYTES', 4)
+    tea = _repo(tmp_path / 'tea', 'https://f.example/o/r.git')
+    assert issue_and_pr(argv, cwd=tea, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    assert 'past the attachment bound of 4 bytes' in capsys.readouterr().err
+    assert not [r for r in _Recorder.received if r['method'] == 'POST'], 'a refused attachment posted something'
