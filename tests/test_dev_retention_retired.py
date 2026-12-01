@@ -38,18 +38,23 @@ def _run(home: Path, sha: str, repo: str | None, env: str, *, record: bool = Tru
     _at(home / 'lab' / 'envs' / env, OLD)
 
 
+#: The current repo's current build (``retention.current_builds``): its next tick builds ``ek``.
+CURRENT = (('repo new', {'env': 'ek', 'native': 'n'}),)
+
+
 def _rules(home: Path, family: dict[str, dict[str, str]] | None, **kw: frozenset[str]) -> dict[str, str]:
     plan = cluster_plan(home, Policy(uv_prune=False), root=home / 'lab', now=NOW, repo=NEW, sources={'k1'},
-                        family=family, **{'live': (), 'occupied': frozenset(), **kw})  # fmt: skip
+                        family=family, current_builds=CURRENT,
+                        **{'live': (), 'occupied': frozenset(), **kw})  # fmt: skip
     return {d.path.relative_to(home / 'lab').as_posix(): d.rule for d in plan.doomed if not d.if_empty}
 
 
 def test_a_retired_repos_runs_and_envs_go_cited_or_not(tmp_path: Path) -> None:
     _run(tmp_path, 'g1', GONE, 'eg')  # a recorded run: its verdict cites it, still garbage
-    _run(tmp_path, 'k1', NEW, 'ek')  # PLANTED CONTROL: the current repo's newest run and its env stay
+    _run(tmp_path, 'k1', NEW, 'ek')  # PLANTED CONTROL: the current repo's run and its current env stay
     rules = _rules(tmp_path, FAMILY)
     assert rules['runs/g1'] == 'run-repo-retired'
-    assert rules['envs/eg'] == 'env-unreferenced', "a retired repo's newest run keeps no env"
+    assert rules['envs/eg'] == 'env-unreferenced', "a retired repo's run keeps no env"
     assert not any(path.startswith(('runs/k1/base', 'envs/ek')) for path in rules)
 
 
