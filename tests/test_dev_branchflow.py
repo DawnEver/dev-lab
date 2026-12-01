@@ -512,3 +512,26 @@ def test_a_sync_refuses_a_half_done_merge_naming_it_and_the_remedy(
     assert 'git commit --no-edit' in door
     assert 'git merge --abort' in door
     assert git_out(work, 'rev-parse', 'MERGE_HEAD') == pending, 'the half-done merge is reported, never discarded'
+
+
+def _lock(sha: str) -> str:
+    url = 'https://github.com/o/lab-commons?branch=integrate%2Fmain'
+    return f'[[package]]\nname = "lab-commons"\nsource = {{ git = "{url}#{sha}" }}\n'
+
+
+def test_a_sync_relock_says_each_pin_it_moved_and_why_integration_does_not_carry_it() -> None:
+    """2026-12-01 (a consumer's PR already 0 behind integration): sync left a relock commit and said only its names.
+
+    The line names each sibling's old and new commit, the manifest lines it changed, that integration does not
+    carry the commit, why it is there (PR-HEAD-IS-CURRENT) and the door that drops it.
+    PLANTED CONTROL: a sibling that did not move is not named.
+    """
+    before = _lock('a' * 40) + _lock('c' * 40).replace('lab-commons', 'stays')
+    after = _lock('b' * 40) + _lock('c' * 40).replace('lab-commons', 'stays')
+    said = forgesync.relock_said(before, after, ('-  "old-line",',))
+    assert 'lab-commons aaaaaaaa -> bbbbbbbb' in said
+    assert 'stays' not in said
+    assert 'pyproject.toml -  "old-line",' in said
+    assert 'integration does not carry it' in said
+    assert 'PR-HEAD-IS-CURRENT' in said
+    assert 'git reset --keep HEAD~1' in said
