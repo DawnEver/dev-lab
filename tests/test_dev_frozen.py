@@ -297,3 +297,30 @@ def test_shell_judge_refuses_writes_onto_frozen_paths(repo: Path, command: str, 
 def test_deny_row_asks_the_judge() -> None:
     assert USER_FROZEN_FILES['asks'] == 'dev_lab.dev.frozen'
     assert USER_FROZEN_FILES['id'] == frozen.RULE_ID
+
+
+def _admit(cwd: Path, command: str) -> int:
+    payload = {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(cwd)}
+    return frozen.main(['--admit'], stdin=io.BytesIO(json.dumps(payload).encode()), stdout=io.BytesIO())
+
+
+def test_a_path_is_judged_only_by_the_freeze_of_the_repo_holding_it(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A session in A (freezing the file) edited B's same-named file (no freeze in B): A's freeze refused it.
+
+    The line's `cd B` moved the write into B: a relative target resolves against the dir its segment runs in, and a
+    repo with no freeze.toml has no frozen files. PLANTED CONTROL: the same edit landing in A is refused.
+    """
+    other = tmp_path_factory.mktemp('other')
+    _git(other, 'init', '-q')
+    (other / '.vscode').mkdir()
+    (other / _SETTINGS).write_bytes(_BYTES)
+    edit = f'sed -i "s/a/b/" {_SETTINGS}'
+    assert _admit(repo, f'cd {other.as_posix()} && {edit}') == 0
+    assert _admit(repo, f'cd "{other.as_posix()}"; {edit}') == 0
+    assert _admit(repo, f'{edit.replace(_SETTINGS, (other / _SETTINGS).as_posix())}') == 0
+    assert _admit(other, edit) == 0
+    assert _admit(repo, edit) == 1
+    assert _admit(other, f'cd {repo.as_posix()} && {edit}') == 1
+    assert _admit(repo, f'cd {other.as_posix()} && cd {repo.as_posix()} && {edit}') == 1

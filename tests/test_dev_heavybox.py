@@ -136,9 +136,9 @@ def test_a_native_dependency_sync_holds_the_build_cost_and_a_pure_one_none() -> 
 
     One cdylib built by maturin links no test binaries: it declares its own, smaller cost.
     """
-    assert heavybox.build_cost(native=True, repo='') == dict(heavybox.BUILD_COST)
+    assert heavybox.build_cost(native=True, repo='', source='s') == dict(heavybox.BUILD_COST)
     assert heavybox.BUILD_COST['mem_gb'] < heavybox.CARGO_COST['mem_gb']
-    assert heavybox.build_cost(native=False, repo='') == {}
+    assert heavybox.build_cost(native=False, repo='', source='s') == {}
 
 
 @pytest.fixture
@@ -147,14 +147,43 @@ def learned_here(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setattr(learned, 'directory', lambda: tmp_path / 'learned')
 
 
+V1 = 'https://g/v1.git'
+
+
+def _built(tmp_path: Path, source: str, end: ProcessEnd) -> str | None:
+    outcome = tmp_path / 'build.json'
+    record(['--outcome', str(outcome)], end)
+    return heavybox.learn_build(V1, outcome, source)
+
+
 @pytest.mark.usefixtures('outside_a_claim', 'learned_here')
-def test_a_native_build_claims_its_measured_peak_and_the_declared_estimate_until_one_exists() -> None:
+def test_a_native_build_claims_its_measured_peak_and_the_declared_estimate_until_one_exists(tmp_path: Path) -> None:
     """v1 #442 item 4: the claim is the box's record of this repo's builds, the declared 4 GB only before one."""
-    assert heavybox.build_cost(native=True, repo='https://g/v1.git')['mem_gb'] == heavybox.BUILD_MEM_GB
-    learned.record_run('https://g/v1.git', heavybox.BUILD_PRODUCER, (), learned.Run(2.0, 60.0, 30.0), ended='exit')
-    measured = heavybox.build_cost(native=True, repo='https://g/v1.git')
-    assert measured['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM, abs=1e-9)
-    assert heavybox.build_cost(native=True, repo='https://g/other.git')['mem_gb'] == heavybox.BUILD_MEM_GB
+    assert heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb'] == heavybox.BUILD_MEM_GB
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', 6 * GB, 60.0, 30.0, 'fake', 'k', None))
+    cold = heavybox.build_cost(native=True, repo=V1, source='b')
+    assert cold['mem_gb'] == pytest.approx(6.0 * learned.BOX_HEADROOM, abs=1e-9)
+    assert heavybox.build_cost(native=True, repo='https://g/other.git', source='a')['mem_gb'] == heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_warm_runs_tiny_peak_never_lowers_the_claim_of_a_changed_source(tmp_path: Path) -> None:
+    """v1 forge #1 73371: a warm no-rebuild run taught 0.134 GiB and a real cold rebuild was killed past it.
+
+    The same source re-run claims its own measure; a changed source claims at least the cold floor.
+    """
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', int(0.1 * GB), 1.0, 1.0, 'fake', 'k', None))
+    same = heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb']
+    assert same == pytest.approx(0.1 * learned.BOX_HEADROOM, abs=1e-3)
+    assert heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb'] >= heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_build_killed_at_its_claim_retries_at_least_the_cold_floor(tmp_path: Path) -> None:
+    """v1 forge #1 73445: the retry after a memory kill repeated the same tiny claim three times."""
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', int(0.1 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert _built(tmp_path, 'a', ProcessEnd(-1, 'memory', int(0.2 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb'] >= heavybox.BUILD_MEM_GB
 
 
 @pytest.mark.usefixtures('outside_a_claim', 'learned_here')
@@ -165,8 +194,8 @@ def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) 
     assert argv[-3:] == ['--', 'uv', 'sync']
     assert argv[argv.index('--queue-s') + 1] == f'{heavybox.BUILD_WAIT_S:g}'
     record(argv, ProcessEnd(0, 'exit', 3 * GB, 120.0, 60.0, 'fake', 'k', None))
-    assert heavybox.learn_build('https://g/v1.git', outcome) is None
-    ran = learned.run_of('https://g/v1.git', heavybox.BUILD_PRODUCER, ())
+    assert heavybox.learn_build('https://g/v1.git', outcome, 'a') is None
+    ran = learned.run_of('https://g/v1.git', heavybox.BUILD_PRODUCER, ('a',))
     assert ran is not None
     assert ran.peak_mem_gb == pytest.approx(3.0, abs=1e-9)
 
@@ -175,13 +204,13 @@ def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) 
 def test_a_native_build_the_box_did_not_admit_or_killed_is_named(tmp_path: Path) -> None:
     outcome = tmp_path / 'build.json'
     record(['--outcome', str(outcome)], Refused('dep build: not admitted -- lacking mem_gb (4 asked, 3 free)'))
-    why = heavybox.learn_build('https://g/v1.git', outcome)
+    why = heavybox.learn_build('https://g/v1.git', outcome, 'a')
     assert why is not None
     assert f'{heavybox.BUILD_WAIT_S:.0f} s' in why
     assert 'lacking mem_gb' in why
     assert 'python -m lab_commons.box claims' in why
     record(['--outcome', str(outcome)], ProcessEnd(-1, 'memory', 4 * GB, 1.0, 1.0, 'fake', 'k', None))
-    killed = heavybox.learn_build('https://g/v1.git', outcome)
+    killed = heavybox.learn_build('https://g/v1.git', outcome, 'a')
     assert killed is not None
     assert 'memory' in killed
     assert 'next sync' in killed

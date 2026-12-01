@@ -9,11 +9,12 @@ from __future__ import annotations
 
 import re
 import shlex
+from pathlib import Path
 from typing import Final
 
 from dev_lab.dev._frozen_python import python_targets
 
-__all__ = ['shell_targets']
+__all__ = ['shell_targets', 'shell_writes']
 
 _SEGMENTS: Final = re.compile(r'&&|\|\||[;|\n]')
 _REMOVERS: Final = frozenset({'mv', 'rm', 'touch', 'tee', 'truncate', 'Move-Item', 'Remove-Item', 'New-Item'})
@@ -66,3 +67,32 @@ def shell_targets(command: str) -> list[str]:
         if rest:
             found.extend(_verb_targets(rest))
     return [*found, *python_targets(command)]
+
+
+def shell_writes(command: str, cwd: Path) -> list[Path]:
+    """The ABSOLUTE paths *command* writes when run from *cwd*: a relative target resolves in its segment's dir.
+
+    A ``cd X`` / ``pushd X`` segment moves the dir every later segment runs in (2026-12-01: ``cd B && sed -i ...
+    layout.toml`` from a session in A was judged by A's freeze, though the file is B's). An interpreter line's
+    targets resolve in the dir the leading ``cd`` segments leave.
+    """
+    here = cwd
+    start: Path | None = None
+    found: list[Path] = []
+    for segment in _SEGMENTS.split(command):
+        try:
+            words = [w.strip('"\'') for w in shlex.split(segment, posix=False)]
+        except ValueError:
+            continue
+        match words:
+            case [('cd' | 'pushd' | 'Set-Location'), where]:
+                here = here / Path(where).expanduser()
+                continue
+            case _:
+                pass
+        start = here if start is None else start
+        targets, rest = _redirects(words)
+        if rest:
+            targets += _verb_targets(rest)
+        found += [here / Path(t).expanduser() for t in targets]
+    return [*found, *((start or here) / Path(t).expanduser() for t in python_targets(command))]

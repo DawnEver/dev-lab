@@ -509,11 +509,11 @@ const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toL
  */
 /** The ONE resolver (dev-lab #641): installed beside this engine; in the package, one directory up. Loaded only
  * when a remedy names an interpreter, so a missing copy never stops a decision: the remedy names its door. */
-const MISSING_RESOLVER = 'venv_resolver.js is missing beside deny-commands.js -- run: python -m dev_lab.dev.agent_guard --install';
+const MISSING_RESOLVER = 'venv_resolver.cjs is missing beside deny-commands.cjs -- run: python -m dev_lab.dev.agent_guard --install';
 let resolver;
 function theResolver() {
   if (resolver === undefined) {
-    const file = [__dirname, path.dirname(__dirname)].map((dir) => path.join(dir, 'venv_resolver.js')).find(fs.existsSync);
+    const file = [__dirname, path.dirname(__dirname)].map((dir) => path.join(dir, 'venv_resolver.cjs')).find(fs.existsSync);
     resolver = file ? require(file) : null;
   }
   if (!resolver) throw new Error(MISSING_RESOLVER);

@@ -88,17 +88,22 @@ BUILD_WALL_S: Final = 30 * 60
 BUILD_PRODUCER: Final = 'dep:native-build'
 
 
-def build_cost(*, native: bool, repo: str) -> dict[str, float]:
+def build_cost(*, native: bool, repo: str, source: str) -> dict[str, float]:
     """The cores and memory a dependency sync's build of *native* code claims; nothing for a pure-Python one.
 
-    The memory is the box's measure of *repo*'s last build times :data:`~lab_commons.compute.learned.BOX_HEADROOM`,
-    :data:`BUILD_MEM_GB` until one exists. Nothing inside a claim already holding this tree (never counted twice).
+    *source* is the native inputs' identity (:func:`dev_lab.dev.buildidentity.identity`): a re-run of a source the box
+    measured claims that measure times :data:`~lab_commons.compute.learned.BOX_HEADROOM`; any other is a COLD build
+    and claims at least :data:`BUILD_MEM_GB` -- a warm run's tiny peak never prices a rebuild (v1 forge #1 73371).
+    Nothing inside a claim already holding this tree (never counted twice).
     """
     if not native or inside_a_claim():
         return {}
-    ran = learned.run_of(repo, BUILD_PRODUCER, ()) if repo else None
-    mem_gb = BUILD_MEM_GB if ran is None else round(ran.peak_mem_gb * learned.BOX_HEADROOM, 3)
-    return {**BUILD_COST, 'mem_gb': mem_gb}
+    warm = learned.run_of(repo, BUILD_PRODUCER, (source,)) if repo else None
+    if warm is not None:
+        return {**BUILD_COST, 'mem_gb': round(warm.peak_mem_gb * learned.BOX_HEADROOM, 3)}
+    cold = learned.run_of(repo, BUILD_PRODUCER, ()) if repo else None
+    floor = 0.0 if cold is None else round(cold.peak_mem_gb * learned.BOX_HEADROOM, 3)
+    return {**BUILD_COST, 'mem_gb': max(BUILD_MEM_GB, floor)}
 
 
 def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outcome: Path) -> list[str]:
@@ -107,8 +112,12 @@ def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outc
     return command(argv, cost, BUILD_WALL_S, BUILD_WAIT_S, key=f'dep:{root}', what=what, outcome=outcome)
 
 
-def learn_build(repo: str, record: Path) -> str | None:
-    """Keep what the box measured of the build recorded at *record*; why it did not build, or ``None``."""
+def learn_build(repo: str, record: Path, source: str) -> str | None:
+    """Keep what the box measured of the build of *source* recorded at *record*; why it did not build, or ``None``.
+
+    The first build of a *source* is the repo's cold measure too. A memory kill is learned at no less than the cold
+    floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445).
+    """
     ended = read_ended(record)
     if isinstance(ended, Refused):
         return (
@@ -118,8 +127,14 @@ def learn_build(repo: str, record: Path) -> str | None:
     if not isinstance(ended, ProcessEnd):
         return f'the box crashed: it left no record at {record} of how the native build ended'
     if ended.peak_mem_bytes > 0 and repo:
-        run = learned.Run(ended.peak_mem_bytes / GB, ended.cpu_s, max(ended.wall_s, 1e-3))
-        learned.record_run(repo, BUILD_PRODUCER, (), run, ended=ended.reason)
+        killed = ended.reason == 'memory'  # died at its claim: the retry claims at least the cold floor, never the same
+        peak_gb = max(ended.peak_mem_bytes / GB, BUILD_MEM_GB / learned.BOX_HEADROOM if killed else 0.0)
+        run = learned.Run(peak_gb, ended.cpu_s, max(ended.wall_s, 1e-3))
+        cold = learned.run_of(repo, BUILD_PRODUCER, ())
+        new = learned.run_of(repo, BUILD_PRODUCER, (source,)) is None
+        if killed or (new and (cold is None or peak_gb > cold.peak_mem_gb)):
+            learned.record_run(repo, BUILD_PRODUCER, (), run, ended=ended.reason)
+        learned.record_run(repo, BUILD_PRODUCER, (source,), run, ended=ended.reason)
     if ended.reason == 'memory':
         return (
             f'the box killed the native build at its memory claim ({ended.peak_mem_bytes / GB:.1f} GB): the next '

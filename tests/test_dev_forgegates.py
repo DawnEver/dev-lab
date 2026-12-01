@@ -174,3 +174,20 @@ def test_breakglass_on_a_contracts_tier_head_needs_a_review_at_it(tmp_path: Path
     assert CONTRACT in wall.cause
     forge.add_review(number, login='reviewer', state='APPROVED', commit=HEAD)
     assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == []
+
+
+def test_breakglass_lifts_a_draft_the_ready_judge_would_refuse(tmp_path: Path) -> None:
+    """User ruling 2026-12-01: break-glass lands a draft whose head is behind; the forge cannot merge a draft."""
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    forge = StateForge()
+    number = _draft(forge)
+    send = _Send()
+    assert (
+        merge_main(
+            [str(number), '--reason', 'lag window'], cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send
+        )
+        == 0
+    )
+    assert not forge.pr_view(number).draft
+    assert [request['pr'] for request in send.sent] == [number]
