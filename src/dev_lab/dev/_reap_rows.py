@@ -44,8 +44,13 @@ ORPHANS: Final = (
     _row('usage-record', r'-m ai_lab\.usage record ', 5 * _HOOK_S),
     _row('node-hook', r'[\\/](?:py|deny-commands|hud-hook|claude-hook|codex-hook|agy-hook)\.m?js\b', _HOOK_S),
     # Any family module run by a family venv's interpreter, a RETIRED ``.venvs/<name>`` included (2026-12-01: one
-    # hung hook from an old checkout's retired venv was read as a live run and blocked every git change).
-    _row('family-module', r'[\\/]\.venvs?[\\/]\S*python[\w.]*"?\s+-m (?:dev_lab|lab_commons|ai_lab)\.', 10 * _HOOK_S),
+    # hung hook from an old checkout's retired venv was read as a live run and blocked every git change). A forge
+    # watch is detached on purpose and holds its venv open: its orphan is live work, never a leak.
+    _row(
+        'family-module',
+        r'[\\/]\.venvs?[\\/]\S*python[\w.]*"?\s+-m (?:dev_lab|lab_commons|ai_lab)\.(?!dev\.forge watch\b)',
+        10 * _HOOK_S,
+    ),
     _row('scratch-monitor', r'[\\/]scratch[\\/]\S*\.(?:sh|py)\b', _HOOK_S),
 )
 

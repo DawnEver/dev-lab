@@ -32,6 +32,13 @@ def test_a_hung_hook_from_a_retired_venv_with_a_dead_parent_is_reaped(tmp_path: 
     assert _find([_p(10, 999, _WALLS)], tmp_path) == [10]
 
 
+def test_a_detached_forge_watch_is_live_work_not_a_leak(tmp_path: Path) -> None:
+    """A forge watch outlives its launcher on purpose and holds its venv open: never reaped, never discounted."""
+    watch = _p(15, 999, f'{_OLD_VENV} -m dev_lab.dev.forge watch --session abc --stream')
+    assert _find([watch], tmp_path) == []
+    assert not reap.family_orphan({15: watch}, watch)
+
+
 def test_a_live_parented_hook_and_a_foreign_orphan_are_spared(tmp_path: Path) -> None:
     census = [_p(20, 2, _SHELL, age=9000.0), _p(21, 20, _WALLS), _p(30, 999, 'C:/x/editor.exe --serve')]
     assert _find(census, tmp_path) == []

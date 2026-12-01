@@ -28,7 +28,7 @@ import tempfile
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
@@ -144,8 +144,9 @@ def _table(path: Path) -> dict[str, Any]:
 
 def _maturin_builds(root: Path) -> list[Path]:
     """Each directory a sync of *root* runs maturin in: *root* and its ``[tool.uv.sources]`` path projects."""
-    sources = _table(root / 'pyproject.toml').get('tool', {}).get('uv', {}).get('sources', {})
-    paths = [root, *(root / one['path'] for one in sources.values() if isinstance(one, dict) and 'path' in one)]
+    sources: dict[str, Any] = _table(root / 'pyproject.toml').get('tool', {}).get('uv', {}).get('sources', {})
+    declared = [cast('dict[str, Any]', one).get('path') for one in sources.values() if isinstance(one, dict)]
+    paths = [root, *(root / path for path in declared if isinstance(path, str))]
     return [
         one for one in paths if _table(one / 'pyproject.toml').get('build-system', {}).get('build-backend') == 'maturin'
     ]
