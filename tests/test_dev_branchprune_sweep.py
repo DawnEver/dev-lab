@@ -15,7 +15,8 @@ from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev.branchdelete import DELETED_EVENT, sweep
+from dev_lab.dev.branchdelete import DELETED_EVENT
+from dev_lab.dev.branchsweep import NAMED, sweep
 from dev_lab.dev.forge import fetch_origin
 
 SESSION = 'session_aaaabbbbcccc'
@@ -158,3 +159,28 @@ def test_an_open_pr_whose_one_commit_only_relocks_is_neither_closed_nor_deleted(
     assert _on_origin(work, 'pr/relock')
     assert any('pr/relock' in line and 'uv.lock' in line for line in said), said
     assert alarms == []
+
+
+def test_planted_landed_branch_is_deleted_and_an_idle_unlanded_one_is_named_not_deleted(tmp_path: Path) -> None:
+    """#442 item 1: the sweep deletes a landed ``pr/`` head and NAMES an idle PR-less unlanded one with its owner."""
+    work = _repo(tmp_path)
+    tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/pr/demo/landed')
+    advance(work, 'pr/demo/unlanded', 'u.txt', 'u\n')
+    advance(work, 'pr/demo/fresh', 'f.txt', 'f\n')
+    hours = {'pr/demo/unlanded': 30.0, 'pr/demo/fresh': 2.0}
+    said: list[str] = []
+    alarms: list[object] = []
+    code = sweep(
+        work, client=StateForge(), session=SESSION, fetch=fetch_origin, say=said.append, alarm=alarms.append,
+        idle=hours.get,
+    )  # fmt: skip
+    assert code == 0, said
+    assert not _on_origin(work, 'pr/demo/landed'), 'the planted landed branch is deleted'
+    assert _on_origin(work, 'pr/demo/unlanded'), 'an unlanded branch is never deleted'
+    assert _on_origin(work, 'pr/demo/fresh')
+    named = [line for line in said if line.startswith('named ')]
+    assert len(named) == 1, said
+    assert named[0].startswith(NAMED.split('{')[0] + 'pr/demo/unlanded: idle 30 h, no open PR, owner task demo (')
+    assert 'u.txt' in named[0], 'the reason names the unlanded content'
+    assert [getattr(one, 'kind', None) for one in alarms] == ['pruned', 'stale-branch']

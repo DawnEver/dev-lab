@@ -59,13 +59,23 @@ def landing(root: Path, pr: PullRequest) -> str:
 
 
 def close_pr(
-    client: Client, pr: PullRequest, *, head: str, merged_by: str, session: str, say: Callable[[str], None]
+    client: Client,
+    pr: PullRequest,
+    *,
+    head: str,
+    merged_by: str,
+    session: str,
+    say: Callable[[str], None],
+    via: int | None = None,
 ) -> str:
     """Close *pr*, whose *head* landed on its base (*merged_by*: the commit or content holding it), commenting once.
 
+    *via* names the PR that carried it there (a train's): the comment then opens "landed via #N".
+
     ``''`` when the forge's answer holds it closed; else the refusal naming the state it answered and the door.
     """
-    text = f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
+    landed = f'landed via #{via}' if via else 'landed'
+    text = f'{landed}: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
     comment_upsert(client, pr.number, kind=Marker.LANDED, key=head, text=text)
     answer = client.call('PATCH', f'{client.repo}/pulls/{pr.number}', {'state': 'closed'})
     if (state := cast('dict[str, object]', answer).get('state') if isinstance(answer, dict) else None) != 'closed':
@@ -88,10 +98,12 @@ def close_landed(
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
     summarize: bool = False,
+    via: int | None = None,
 ) -> int:
     """Close every open PR (or those *numbers*) whose head is on its base; 1 when a named PR was refused.
 
     *summarize* (the verb's) ends with one line naming what closed, or ``none landed``; the serve tick stays quiet.
+    *via*: the PR that landed them (a train's), named in each close comment.
     """
     fetch(root)
     opened = pr_list(client)
@@ -104,7 +116,9 @@ def close_landed(
             if numbers:
                 refused.append(f'#{pr.number}: refused -- head {_head_sha(root, pr)[:12]} is not on {pr.base}')
             continue
-        if unclosed := close_pr(client, pr, head=_head_sha(root, pr), merged_by=merged_by, session=session, say=say):
+        if unclosed := close_pr(
+            client, pr, head=_head_sha(root, pr), merged_by=merged_by, session=session, say=say, via=via
+        ):
             refused.append(unclosed)
             continue
         closed.append(pr.number)

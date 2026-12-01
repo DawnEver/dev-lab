@@ -40,9 +40,10 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 
 from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hours
-from dev_lab.dev.branchdelete import MERGE_OR_DISCARD, serve_sweep
+from dev_lab.dev.branchdelete import MERGE_OR_DISCARD
 from dev_lab.dev.branchprune import serve_prune
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
+from dev_lab.dev.branchsweep import serve_sweep
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, landed, would_discard
 from dev_lab.dev.forge import Forge, fetch_origin, forge_from_remote

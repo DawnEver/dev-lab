@@ -14,8 +14,10 @@ import pytest
 from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
 
-from dev_lab.dev.forgetrain import Train, TrainRefused, main, train_build, train_show, train_tree
+from dev_lab.dev.forgetrain import main
 from dev_lab.dev.mergeresolution import judge
+from dev_lab.dev.trainbuild import Train, TrainRefused, train_build, train_show, train_tree
+from dev_lab.dev.trainnative import CargoCounts, NativeSeam, cargo_counts
 
 _FREEZE = "[tool.dev_lab.freeze]\nrepo = 'demo'\n"
 _TRAIN = "[tool.dev_lab.train]\nrecords = 'schema/records.toml'\nfrozen_tests = ['tests/runtime']\n"
@@ -38,6 +40,14 @@ def _ran_none(_command: Sequence[str], _cwd: Path) -> int:
     return 0
 
 
+#: The native rebuild is the build-identity lane's seam (tests/test_dev_trainnative.py); none here.
+_NO_NATIVE = NativeSeam(identity=lambda _tree: None, installed=lambda _tree: None, rebuild=lambda _tree: 0)
+
+
+def _cargo_ok(_command: Sequence[str], _cwd: Path) -> tuple[int, str]:
+    return 0, ''
+
+
 def _build(
     work: Path,
     members: list[tuple[int, str]],
@@ -46,6 +56,7 @@ def _build(
     frozen_batch: bool = False,
     check: Callable[[Path], None] = _no_receipt_check,
     run: Callable[[Sequence[str], Path], int] = _ran_none,
+    cargo: Callable[[Sequence[str], Path], tuple[int, str]] = _cargo_ok,
 ) -> Train:
     return train_build(
         work,
@@ -57,6 +68,8 @@ def _build(
         run=run,
         make=_make,
         check=check,
+        cargo=lambda tree: cargo_counts(tree, run=cargo),
+        native=_NO_NATIVE,
     )
 
 
@@ -98,6 +111,27 @@ def test_undeclared_conflict_refused_with_grounds(tmp_path: Path) -> None:
     assert '#445 conflicts in mesh.toml with no declared resolution' in said
     assert 'Door: --resolve mesh.toml=<class>:<why>' in said
     assert 'newer-structure' in said, 'the refusal names the classes (GROUNDS)'
+
+
+def test_a_conflict_reports_the_largest_clean_set_and_each_conflicting_pair(tmp_path: Path) -> None:
+    """#442 item 1: ``git merge-tree`` probes the members; the refusal names the largest clean set and every pair."""
+    _, work = clone_pair(tmp_path)
+    advance(work, 'pr/demo/a', 'mesh.toml', 'a\n')
+    advance(work, 'pr/demo/b', 'mesh.toml', 'b\n')
+    advance(work, 'pr/demo/c', 'c.txt', 'c\n')
+    advance(work, 'pr/demo/d', 'base.txt', 'changed\n')
+    run_git(work, 'checkout', '-q', '-B', 'seed', 'origin/integrate/main')
+    (work / 'base.txt').write_text('moved on\n', encoding='utf-8')
+    run_git(work, 'commit', '-q', '--no-verify', '-am', 'integration moves')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', 'HEAD:integrate/main')
+    run_git(work, 'fetch', '-q', 'origin')
+    members = [(441, 'pr/demo/a'), (445, 'pr/demo/b'), (446, 'pr/demo/c'), (447, 'pr/demo/d')]
+    with pytest.raises(TrainRefused) as refused:
+        _build(work, members)
+    said = str(refused.value)
+    assert 'largest clean set: #441 #446 (2 of 4 merge cleanly)' in said, said
+    assert '#441 x #445: mesh.toml' in said
+    assert '#447 x origin/integrate/main: base.txt' in said
     tree = train_tree(work, 't1')
     with pytest.raises(subprocess.CalledProcessError):
         git_out(tree, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD')
@@ -169,24 +203,40 @@ def test_record_without_producer_declaration_refused(tmp_path: Path) -> None:
     assert 'Door: add [record.solve_result] producers' in said
 
 
-def test_frozen_batch_without_workspace_cargo_refused(tmp_path: Path) -> None:
+_TESTED = 'test result: ok. 7 passed; 0 failed; 2 ignored; 0 measured\ntest result: ok. 3 passed; 0 failed; 0 ignored'
+_LINTED = 'src/lib.rs:3:5: warning: unused variable\nsrc/a.rs:1:1: error: bad\nwarning: `x` generated 1 warning'
+
+
+def _gate(gated: list[list[str]]) -> Callable[[Sequence[str], Path], int]:
+    def run(command: Sequence[str], _cwd: Path) -> int:
+        gated.append(list(command))
+        return 0
+
+    return run
+
+
+def test_cargo_runs_on_the_train_head_and_its_counts_are_recorded(tmp_path: Path) -> None:
     records = '[record.solve_result]\nproducers = ["tests/p"]\nconsumers = ["tests/c"]\n'
     work = _frozen_repo(tmp_path, records)
     ran: list[tuple[list[str], Path]] = []
     cargo_fails = [True]
 
-    def run(command: Sequence[str], cwd: Path) -> int:
+    def cargo(command: Sequence[str], cwd: Path) -> tuple[int, str]:
         ran.append((list(command), cwd))
-        return 1 if cargo_fails[0] and 'cargo' in Path(command[0]).name else 0
+        if command[1] == 'clippy':
+            return 0, _LINTED
+        return (101, 'test result: FAILED. 1 passed; 1 failed; 0 ignored') if cargo_fails[0] else (0, _TESTED)
 
-    with pytest.raises(TrainRefused, match=r'test --workspace` failed .* \(D327\)'):
-        _build(work, [(441, 'pr/demo/a')], frozen_batch=True, run=run)
+    gated: list[list[str]] = []
+    with pytest.raises(TrainRefused, match=r'`cargo test --workspace` exited 101'):
+        _build(work, [(441, 'pr/demo/a')], frozen_batch=True, cargo=cargo, run=_gate(gated))
     assert ran[0][1] == train_tree(work, 't1') / 'rust', 'the workspace cargo runs where its manifest is'
-    ran.clear()
+    assert not gated, 'a failing cargo test stops the train before the gate'
     cargo_fails[0] = False
-    _build(work, [(441, 'pr/demo/a')], frozen_batch=True, run=run)
-    verify = ran[-1][0]
-    assert verify[-4:] == ['--', 'tests/c', 'tests/p', 'tests/runtime'], 'producers, consumers and declared tests run'
+    found = _build(work, [(441, 'pr/demo/a')], frozen_batch=True, cargo=cargo, run=_gate(gated))
+    assert found.cargo == CargoCounts(passed=10, failed=0, ignored=2, warnings=1, errors=1), 'read back from the note'
+    assert train_show(work, 't1').cargo == found.cargo
+    assert gated[-1][-4:] == ['--', 'tests/c', 'tests/p', 'tests/runtime'], 'producers, consumers and declared tests'
 
 
 def test_cli_refuses_naming_the_door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

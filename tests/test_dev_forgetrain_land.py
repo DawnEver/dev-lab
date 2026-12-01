@@ -14,7 +14,10 @@ import pytest
 from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
 
-from dev_lab.dev.forgetrain import LandDoors, TrainRefused, land, main, train_body, train_build, train_show, train_tree
+from dev_lab.dev.forgetrain import LandDoors, land, main, reclaim_local, train_body
+from dev_lab.dev.trainbuild import Train, TrainRefused, train_build, train_show, train_tree
+from dev_lab.dev.venvcurrent import link_env
+from dev_lab.dev.venvpointer import POINTER
 
 
 def _make(root: Path, name: str, branch: str, base: str) -> str:
@@ -59,8 +62,12 @@ class _Forge:
                 run_git(tree, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/integrate/main')
             return 'merged' if self.lands else 'pending: checks'
 
-        def close(numbers: Sequence[int]) -> int:
-            self.calls.append(('close', tuple(numbers)))
+        def close(numbers: Sequence[int], via: int) -> int:
+            self.calls.append(('close', (*numbers, via)))
+            return 0
+
+        def reclaim(train: Train, head: str) -> int:
+            self.calls.append(('reclaim', (train.name, head)))
             return 0
 
         def delete(branches: Sequence[str]) -> int:
@@ -78,6 +85,7 @@ class _Forge:
             close_landed=close,
             delete=delete,
             prune_merged=prune_merged,
+            reclaim=reclaim,
         )
 
     def named(self, verb: str) -> list[object]:
@@ -94,8 +102,8 @@ def test_land_deletes_member_branches_after_close(tmp_path: Path) -> None:
     assert '#41' in title
     assert '#45' in title
     assert body == expected
-    assert [name for name, _ in forge.calls] == ['push', 'open', 'merge', 'close', 'delete']
-    assert forge.named('close') == [(41, 45)]
+    assert [name for name, _ in forge.calls] == ['push', 'open', 'merge', 'close', 'delete', 'reclaim']
+    assert forge.named('close') == [(41, 45, 99)], 'each member closes "landed via #99", the train PR'
     assert forge.named('delete') == [('pr/demo/a', 'pr/demo/b', 'pr/demo/train-t1')]
     assert git_out(work, 'rev-parse', 'origin/integrate/main') == git_out(train_tree(work, 't1'), 'rev-parse', 'HEAD')
 
@@ -121,6 +129,7 @@ def test_land_keeps_branches_where_prune_merged_is_not_declared(tmp_path: Path) 
     assert land(work, 't1', forge.doors(prune_merged=False), say=forge.said.append) == 0
     assert not forge.named('delete')
     assert any('prune_merged = true (D324)' in line for line in forge.said)
+    assert forge.named('reclaim'), 'the local tree is reclaimed even where origin branches are kept'
 
 
 def test_land_refuses_an_unbuilt_train_naming_the_build(tmp_path: Path) -> None:
@@ -138,3 +147,36 @@ def test_breakglass_needs_its_reason(tmp_path: Path, capsys: pytest.CaptureFixtu
     forge = _Forge(work)
     assert main(['land', 't1', '--breakglass', '--reason', 'outage'], cwd=work, doors=forge.doors()) == 0
     assert forge.named('merge') == [(99, 'outage')]
+
+
+def test_reclaim_local_removes_the_landed_tree_and_its_branch(tmp_path: Path) -> None:
+    """The worktrees door takes the landed train's tree; its local branch goes pinned at the landed head."""
+    work = _built(tmp_path)
+    train = train_show(work, 't1')
+    head = git_out(train.tree, 'rev-parse', 'HEAD')
+    said: list[str] = []
+    assert reclaim_local(work, train, head, say=said.append) == 0, said
+    assert not train.tree.exists()
+    assert not git_out(work, 'branch', '--list', train.branch), said
+
+
+def test_reclaim_local_keeps_a_branch_that_moved(tmp_path: Path) -> None:
+    work = _built(tmp_path)
+    train = train_show(work, 't1')
+    said: list[str] = []
+    assert reclaim_local(work, train, git_out(work, 'rev-parse', 'origin/main'), say=said.append) == 1
+    assert git_out(work, 'branch', '--list', train.branch), 'a branch not at the landed head is never deleted'
+    assert any('no longer points at the landed head' in line for line in said), said
+
+
+def test_reclaim_local_unlinks_a_reused_venv_and_never_touches_the_donor(tmp_path: Path) -> None:
+    work = _built(tmp_path)
+    train = train_show(work, 't1')
+    env = tmp_path / 'donor-env'
+    (env / 'kept.txt').parent.mkdir()
+    (env / 'kept.txt').write_text('donor\n', encoding='utf-8')
+    link_env(train.tree / POINTER, env)
+    said: list[str] = []
+    assert reclaim_local(work, train, git_out(train.tree, 'rev-parse', 'HEAD'), say=said.append) == 0, said
+    assert not train.tree.exists()
+    assert (env / 'kept.txt').read_text(encoding='utf-8') == 'donor\n', 'the donor environment is untouched'

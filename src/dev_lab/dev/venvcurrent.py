@@ -64,12 +64,14 @@ __all__ = [
     'building',
     'exclusive_build',
     'fresh',
+    'link_env',
     'migrate',
     'pending_migration',
     'publish',
     'reclaim',
     'reclaimed',
     'target',
+    'unlink_env',
 ]
 
 #: Suffix of the marker BESIDE an environment being built (``.venvs/<name>.building``): never reclaimed. Beside,
@@ -155,7 +157,8 @@ def publish(root: Path, env: Path, *, census: Census = processes) -> str:
     return f'{link} -> {env}'
 
 
-def _link(link: Path, env: Path) -> None:
+def link_env(link: Path, env: Path) -> None:
+    """Make *link* point at the environment *env*: a junction on Windows, a symlink elsewhere."""
     if sys.platform == 'win32':
         _winapi.CreateJunction(str(env), str(link))
     else:
@@ -166,23 +169,24 @@ def _swap(link: Path, env: Path, *, tries: int = 200) -> None:
     """Point *link* at *env*: a temp link first, then the one short step that replaces *link* (module docstring)."""
     temporary = link.with_name(f'{link.name}.{os.getpid()}.tmp')
     if is_link(temporary):
-        _unlink(temporary)
-    _link(temporary, env)
+        unlink_env(temporary)
+    link_env(temporary, env)
     for attempt in range(tries):
         try:
             if sys.platform == 'win32' and is_link(link):
-                _unlink(link)  # Windows replaces no directory atomically: removal and rename, the gap measured
+                unlink_env(link)  # Windows replaces no directory atomically: removal and rename, the gap measured
             temporary.replace(link)
         except PermissionError:
             if attempt == tries - 1:
-                _unlink(temporary)
+                unlink_env(temporary)
                 raise
             time.sleep(0.01)
         else:
             return
 
 
-def _unlink(link: Path) -> None:
+def unlink_env(link: Path) -> None:
+    """Remove the link *link*, never what it points at."""
     link.unlink() if link.is_symlink() else link.rmdir()
 
 

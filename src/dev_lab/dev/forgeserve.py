@@ -20,7 +20,7 @@ run the storage retention pass, every tick (:mod:`dev_lab.dev.retention`; still 
 lease (:func:`dev_lab.dev.forgepoller.polls`; measured 2026-10-24, every host polling every repo
 pegged the forge), every step reading through ONE pass memo (:class:`~dev_lab.dev.forgememo.ReadMemo`) --
 close open PRs whose head is on their base (:func:`dev_lab.dev.prlanded.serve_close_landed`),
-delete every origin branch integration now contains (:func:`dev_lab.dev.branchdelete.serve_sweep`), prune merged
+delete every origin branch integration now contains (:func:`dev_lab.dev.branchsweep.serve_sweep`), prune merged
 idle origin branches (idempotent) (:func:`dev_lab.dev.branchprune.serve_prune`),
 prune the records home -- dead shas' records, unit results over budget -- once per interval
 (:func:`dev_lab.dev.forgerecords.serve_prune`)

@@ -148,6 +148,10 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgetask',  # the forge task verbs, split from forgecli to keep it under the module bound
     'pradmit',
     'prlanded',
+    'trainbuild',  # ORIGINAL: the merge train's build, split from forgetrain at the module-size band (#442, 2026-11-30)
+    'trainnative',  # ORIGINAL: the train's reused lock-identical venv, native rebuild and cargo counts (#442 item 1)
+    'trainprobe',  # ORIGINAL: the train's merge-tree probe for the largest clean set (#442 item 1)
+    'branchsweep',  # ORIGINAL: LANDED-BRANCHES-SWEPT, split from branchdelete; names idle PR-less branches (#442)
     'prcontinue',
     'forgepages',  # ORIGINAL: split from forgework: a listing read page by page (2026-11-15)
     'forgefeed',  # ORIGINAL: one machine hearer reads declared repos' updated issues into task inboxes (D79, D81)

@@ -26,8 +26,8 @@ content (:func:`~dev_lab.dev.deletejudge.landed`), so a branch an ``-s ours`` me
   the delete of an unmerged no-PR ephemeral head).
 
 THE SERVE TICK'S DELETION IS DATA: the opt-in is a reviewed edit of the repo's ``[tool.dev_lab.branchset]``.
-AN AGENT'S DELETION, THE USER'S DISCARD and THE LANDED SWEEP live in :mod:`dev_lab.dev.branchdelete`
-(LOSSLESS-DELETE, ``discard <branch> --approved "<words>"``, LANDED-BRANCHES-SWEPT); this module keeps their command
+AN AGENT'S DELETION and THE USER'S DISCARD live in :mod:`dev_lab.dev.branchdelete` (LOSSLESS-DELETE, ``discard
+<branch> --approved "<words>"``), THE LANDED SWEEP in :mod:`dev_lab.dev.branchsweep`; this module keeps their command
 line (``delete``, ``discard``, ``tag``, ``task``, ``sweep``).
 
 
@@ -57,8 +57,9 @@ from lab_commons.log import emit
 
 from dev_lab.dev._branch_tags import delete_contained_tags
 from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hours
-from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_task, discard, sweep
+from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_task, discard
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
+from dev_lab.dev.branchsweep import sweep
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, landed, would_discard
 from dev_lab.dev.forge import fetch_origin

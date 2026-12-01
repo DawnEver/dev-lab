@@ -14,7 +14,8 @@ from _branch_repos import advance, clone_pair, commit
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev.branchdelete import delete, sweep
+from dev_lab.dev.branchdelete import delete
+from dev_lab.dev.branchsweep import sweep
 from dev_lab.dev.forge import fetch_origin
 
 _MANIFEST = """[project]
