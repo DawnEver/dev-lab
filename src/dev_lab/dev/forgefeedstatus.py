@@ -50,6 +50,7 @@ __all__ = [
     'beat_path',
     'deaf',
     'foreign_env',
+    'hearer_faults',
     'hearer_retired',
     'lock_path',
     'running',
@@ -225,6 +226,9 @@ def _hearer(now: float) -> list[str]:
     held = cast('dict[str, object]', read_json(lock_path()))
     beat: dict[str, object] = read_json(beat_path())
     tick = beat.get('at')
+    faults = beat.get('faults')
+    rows = [str(f) for f in cast('list[object]', faults)] if isinstance(faults, list) else []
+    skipped = [f'  last tick skipped a row the forge cannot answer -- {fault}' for fault in rows]
     ago = f'last tick {now - float(tick):.0f} s ago' if isinstance(tick, int | float) else 'no tick recorded'
     if alive(held):
         python = str(held.get('python') or '(interpreter not recorded)')
@@ -233,8 +237,8 @@ def _hearer(now: float) -> list[str]:
         said = f'hearer: running, pid {held["pid"]} ({python}), {ago}, {heard} repos heard'
         if cause := stale():
             said += f' -- STALE: {cause}; restart it on the current code: {start_door()}'
-        return [said]
-    return [f'hearer: NOT running ({ago}); start it: {start_door()}']
+        return [said, *skipped]
+    return [f'hearer: NOT running ({ago}); start it: {start_door()}', *skipped]
 
 
 def _subscribed(slug: str, clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> list[str]:
@@ -257,8 +261,8 @@ def _iso(at: float) -> str:
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
 
 
-def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
-    """Why *session* would not hear, each with its door; ``[]`` when it hears."""
+def hearer_faults(now: float) -> list[tuple[str, str]]:
+    """Why no CURRENT, ticking hearer serves this machine, each with its door; ``[]`` when one does."""
     found: list[tuple[str, str]] = []
     if not running():
         found.append(('no hearer runs on this machine', start_door()))
@@ -271,6 +275,12 @@ def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
             holder = cast('dict[str, object]', read_json(lock_path()))
             door = f'stop pid {holder.get("pid")}, then {start_door()}'
             found.append((f'the hearer has not ticked since {_iso(at)}', door))
+    return found
+
+
+def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
+    """Why *session* would not hear, each with its door; ``[]`` when it hears."""
+    found = hearer_faults(now)
     subs = sessionfeed.subscriptions(session)
     if not (subs.tasks or subs.threads or sessionprs.open_rows(session)):
         door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug> | <forge>/<o>/<r>#<n>'

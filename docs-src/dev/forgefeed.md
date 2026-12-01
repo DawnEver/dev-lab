@@ -24,6 +24,10 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **Routed to its owning role.** An issue whose title names its owner -- `[integrator-tracked] ... (owner toolchain,
   ...)` -- or whose body carries an `owner: <role>` line belongs to the task of that name, so every session of the
   role hears it without a subscribe (`forgethreads.OWNER`).
+- **A repo's forum, heard by every session in it.** A repo declares its all-seats threads (a queue, a coordination
+  issue) in its own pyproject, `[tool.dev_lab.forum] threads = [1, 13]`; SessionStart subscribes the session to
+  them by the checkout's origin, no task binding needed, and warns with the door while one is still unheard (hearer
+  down, stale or not ticking; the repository under no `[repos]` entry): `dev_lab.dev.forumthreads`.
 - **Heard at the next prompt.** Each change lands in its task's queue (`python -m dev_lab.dev.forgefeed
   task-pending <slug>` lists it); every session whose checkout is on a head `pr/<slug>/<feature>` of the task reads
   it once, through its own cursor. A cursor is per session and persisted under the machine home: an event

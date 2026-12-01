@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.dev import sessionprs
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgepulls import pr_by_head, pr_list
+from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, status_list
 from dev_lab.dev.platformparts import BASE
 from dev_lab.dev.producer import Owner, owner_of
@@ -128,17 +128,28 @@ def _say_once(session: str, line: str, say: Callable[[str], None], seen: set[str
 
 
 def poll_session(
-    session: str, *, clients: Callable[[Forge], Client], say: Callable[[str], None], seen: set[str]
+    session: str,
+    *,
+    clients: Callable[[Forge], Client],
+    say: Callable[[str], None],
+    seen: set[str],
+    faults: list[str] | None = None,
 ) -> int:
     """ONE read of every open or pending PR of *session*, saying each change not in *seen*; how many are still open.
 
-    The session watch and the machine forge hearer (:mod:`dev_lab.dev.forgefeed`) both poll through it.
+    The session watch and the machine forge hearer (:mod:`dev_lab.dev.forgefeed`) both poll through it. A row the
+    forge cannot answer -- unreadable, or a listing that does not hold its PR (:class:`ListingIncomplete`) -- is
+    isolated to that row: said once to the session, appended to *faults* (row, branch, the error), and read again
+    next poll; it never stops the other rows.
     """
     live = 0
     for row in (*sessionprs.open_rows(session), *sessionprs.pending_rows(session)):
         try:
             live += _poll(session, row, clients(row.forge), say, seen)
-        except (ForgeCallFailed, ValueError) as failed:
+        except (ForgeCallFailed, ListingIncomplete, ValueError) as failed:
             live += 1  # an unreadable PR is still open: read again next poll
-            _say_once(session, f'{row.key} unreadable: {failed}'.splitlines()[0], say, seen)
+            first = str(failed).splitlines()[0] if str(failed) else type(failed).__name__
+            _say_once(session, f'{row.key} unreadable: {first}', say, seen)
+            if faults is not None:
+                faults.append(f'session {session} row {row.key} branch {row.branch}: {type(failed).__name__}: {first}')
     return live
