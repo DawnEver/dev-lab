@@ -131,6 +131,15 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ),
     ),
     (
+        # RUSTUP HAS NO TOOLCHAIN TO RUN. Measured 2026-11-30 (a consumer): a fresh-worktree `dep --bootstrap` failed in
+        # maturin's `cargo metadata` on every attempt -- rustup had `stable` installed and no default in a non-login
+        # process, and the repo declared no rust-toolchain.toml. Above the build row: uv reports it as a failed
+        # build, whose remedy ("fix the error") names no door.
+        'toolchain-unchosen',
+        False,
+        ('no default is configured', 'no default toolchain is configured', 'no default toolchain configured'),
+    ),
+    (
         # A BUILD STEP FAILED -- a compiler error, a build backend that exited non-zero. Measured 2026-11-26 (v1 #1):
         # a C compile error was retried 3x as "transient"; the same sources compile the same way every attempt.
         'build-failed',
@@ -267,6 +276,11 @@ REMEDIES: Final[dict[str, str]] = {
     'resolution-failed': (
         'the resolver proved the requirements unsatisfiable on this platform -- move the requirement or the pin it '
         'names (`<venv python> -m dev_lab.dev.dep --lock-upgrade <tree>`), never retry it'
+    ),
+    'toolchain-unchosen': (
+        'rustup has toolchains and no default in this process, and nothing chose one -- declare it in the repo '
+        '(`python -m dev_lab.dev.rusttoolchain render --repo <checkout>` writes the family rust-toolchain.toml; '
+        'commit it), or give this host a default: `rustup default stable`'
     ),
     'build-failed': 'a build step failed the same way it will fail again -- fix the error the build output names',
     'ref-absent': 'the ref named does not exist there -- check the spelling with `git ls-remote <remote>`',

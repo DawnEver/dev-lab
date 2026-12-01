@@ -13,6 +13,9 @@ than skipped.
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -20,13 +23,13 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from _box_fake import quiet
-from lab_commons.box import BOX_ENV, GB, Capacity, NotAdmitted, hold, not_admitted
+from _box_fake import quiet, record
+from lab_commons.box import BOX_ENV, GB, Capacity, NotAdmitted, ProcessEnd, Refused, hold, not_admitted
 from lab_commons.census import Process
 from lab_commons.compute.model import Demand
 
+from dev_lab.dev import _dep_build, heavybox, liverun
 from dev_lab.dev import dep as dep_module
-from dev_lab.dev import heavybox, liverun
 from dev_lab.dev._dep_pip import Mode, Version, has_pip, pip_argv
 from dev_lab.dev.dep import (
     NO_ANCHORS_DECLARED,
@@ -35,7 +38,7 @@ from dev_lab.dev.dep import (
     current_env_key,
     mutate,
 )
-from dev_lab.dev.envseat import EnvironmentSeat
+from dev_lab.dev.envseat import SEAT_WALL_S, EnvironmentSeat
 
 _REQS: Final = ('example-package==1.2.3',)
 
@@ -259,9 +262,104 @@ def test_a_dry_run_checks_everything_and_mutates_nothing(tmp_path: Path) -> None
     assert 'would install' in report.render()
 
 
-def test_a_dry_run_still_refuses_a_held_environment() -> None:
-    with EnvironmentSeat(sys.prefix, 'gate:lane').held(), pytest.raises(HeldEnvironmentError):
-        mutate(_REQS, port=Port(name='repo'), run=_Run(), dry_run=True)
+def test_a_dry_run_names_a_held_environment_in_its_plan_and_refuses_nothing() -> None:
+    """A plan is not a run: the holder that would refuse the real change is a line of it. PLANTED: the real one."""
+    run = _Run()
+    with EnvironmentSeat(sys.prefix, 'gate:lane').held():
+        report = mutate(_REQS, port=Port(name='repo', key=_keys('same')), run=run, dry_run=True)
+        assert 'gate:lane' in report.render()
+        assert 'would install' in report.render()
+        with pytest.raises(HeldEnvironmentError):
+            mutate(_REQS, port=Port(name='repo', key=_keys('same')), run=run)
+    assert run.calls == []
+    free = mutate(_REQS, port=Port(name='repo', key=_keys('same')), run=run, dry_run=True)
+    assert 'WOULD BE REFUSED' not in free.render(), 'PLANTED CONTROL: a free environment plans with no such line'
+
+
+def test_a_dry_run_makes_no_claim_on_the_box(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Measured 2026-12-01: ``--bootstrap --dry-run`` asked the ledger for a native build's memory and exited 1.
+
+    The seat here refuses EVERY claim, as a box with no free memory does: a dry run never asks, so it still plans.
+    PLANTED CONTROL: the real change asks, and is refused.
+    """
+
+    @contextmanager
+    def full(_self: EnvironmentSeat) -> Iterator[None]:
+        msg = 'dep:x: not admitted -- lacking mem_gb (8 asked, 1.7 free)'
+        raise NotAdmitted(msg)
+        yield
+
+    monkeypatch.setattr(EnvironmentSeat, 'held', full)
+    run = _Run()
+    report = mutate(_REQS, port=Port(name='x', key=_keys('same')), run=run, dry_run=True)
+    assert report.returncode is None
+    assert 'would install' in report.render()
+    with pytest.raises(HeldEnvironmentError, match='lacking mem_gb'):
+        mutate(_REQS, port=Port(name='x', key=_keys('same')), run=run)
+    assert run.calls == []
+
+
+_DEAD_HOLDER = (
+    'import os, sys\n'
+    'from dev_lab.dev.envseat import EnvironmentSeat\n'
+    'with EnvironmentSeat(sys.argv[1], "dep:a-bootstrap-that-died").held():\n'
+    '    os._exit(0)\n'
+)
+
+
+def test_a_seat_whose_holder_died_is_reclaimed_at_the_next_admission() -> None:
+    """A lease ends with its process: a holder killed inside its seat leaves a row a day ahead, and it blocks nothing.
+
+    The ledger (``lab_commons.box``) reaps a row whose pid is gone at the next admission; this pins that the
+    dependency door rides on it. PLANTED CONTROL: a LIVE holder refuses
+    (``test_a_run_holding_this_environment_refuses_and_names_the_holder_and_the_remedy``).
+    """
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+    subprocess.run([sys.executable, '-c', _DEAD_HOLDER, sys.prefix], check=True, env=env, timeout=120)
+    run = _Run()
+    report = mutate(_REQS, port=Port(name='repo', key=_keys('same')), run=run)
+    assert report.returncode == 0
+    assert len(run.calls) == 1
+    assert not EnvironmentSeat.holders(sys.prefix)
+
+
+def test_a_native_change_holds_a_bare_seat_and_its_build_is_a_bounded_box_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """THE LEASE A WAITER READS. The build's cores and memory rode on the seat's claim, whose wall is a day.
+
+    Measured 2026-12-01 by a consumer: four bootstraps queued in turn, each refused naming a bootstrap that "holds 4
+    until" a day ahead -- a LIVE holder printed with the seat's ceiling. The seat now asks no core and no memory
+    (two native changes of two environments never contend for it), and the build is its own box run, which ends
+    with its process and declares the build's wall, not a day.
+    """
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    seen: list[tuple[int, int]] = []
+    boxed: list[tuple[str, ...]] = []
+
+    class _Built(_Run):
+        def __call__(self, argv: list[str], **kwargs: object) -> _Run:
+            boxed.append(tuple(argv))
+            seen.extend((one.cpu, one.mem_bytes) for one in EnvironmentSeat.holders(sys.prefix))
+            record(argv, ProcessEnd(0, 'exit', 0, 0.0, 0.0, 'fake', 'k', None))
+            return super().__call__(argv, **kwargs)
+
+    report = dep_module._change(
+        ['uv', 'sync'],
+        port=Port(name='x', key=_keys('same')),
+        prefix=sys.prefix,
+        python=None,
+        run=_Built(),
+        dry_run=False,
+        cwd=Path.cwd(),
+    )
+    assert report.returncode == 0
+    assert seen == [(0, 0)], 'the seat held cores or memory: a second native change would queue behind it'
+    assert boxed[0][boxed[0].index('--wall') + 1] == str(heavybox.BUILD_WALL_S)
+    assert heavybox.BUILD_WALL_S < SEAT_WALL_S
 
 
 def test_a_failed_command_still_checks_whether_the_environment_moved(tmp_path: Path) -> None:
@@ -339,29 +437,78 @@ def test_a_watch_holding_the_environment_is_named_with_its_stop_and_rearm(monkey
 
 def test_a_queued_refusal_names_the_bound_it_waited_and_the_door(monkeypatch: pytest.MonkeyPatch) -> None:
     """LIVE 2026-11-29 (v1 #1, host G): a sync's native build refused on short memory named neither bound nor door."""
-    waits: list[float] = []
+    boxed: list[tuple[str, ...]] = []
 
-    @contextmanager
-    def queued(self: EnvironmentSeat) -> Iterator[None]:
-        waits.append(self.wait_s)
-        msg = 'dep:x: not admitted -- no room within the queue limit -- lacking mem_gb (4 asked, 3 free)'
-        raise NotAdmitted(msg)
-        yield
+    class _Queued(_Run):
+        def __call__(self, argv: list[str], **kwargs: object) -> _Run:
+            boxed.append(tuple(argv))
+            record(argv, Refused('dep build: not admitted -- no room -- lacking mem_gb (4 asked, 3 free)'))
+            return super().__call__(argv, **kwargs)
 
-    monkeypatch.setattr(EnvironmentSeat, 'held', queued)
-    monkeypatch.setattr(dep_module.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
-    monkeypatch.setattr(dep_module.heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
     with pytest.raises(HeldEnvironmentError) as caught:
         dep_module._change(
             ['uv', 'sync'],
             port=Port(name='x'),
             prefix=sys.prefix,
             python=None,
-            run=_Run(),
+            run=_Queued(),
             dry_run=False,
             cwd=Path.cwd(),
         )
     message = str(caught.value)
-    assert waits == [heavybox.BUILD_WAIT_S]
+    assert boxed
+    assert boxed[0][boxed[0].index('--queue-s') + 1] == f'{heavybox.BUILD_WAIT_S:g}'
+    assert boxed[0][-3:] == ('--', 'uv', 'sync')
     assert f'{heavybox.BUILD_WAIT_S:.0f} s' in message
+    assert 'lacking mem_gb' in message
     assert 'python -m lab_commons.box claims' in message
+
+
+def test_the_build_is_boxed_by_the_declared_platforms_and_the_interpreter_is_never_relabelled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whether a build is boxed is decided by ``heavybox.UNENFORCED_PLATFORMS``, which a test may set; never by ``sys``.
+
+    Measured 2026-12-01 on the forge's Linux part: three tests set ``sys.platform`` to ``win32`` through a module's
+    ``sys`` (the ONE interpreter-wide module), and the next ``shutil.which`` took the Windows path and died on a
+    ``_winapi`` that is ``None`` there. Both sides are driven here on whatever OS runs this, and ``sys.platform`` is
+    read back unchanged; ``shutil.which`` still answers.
+    """
+    here = sys.platform
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset({here}))
+    unboxed = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert (unboxed.argv, unboxed.record) == (['uv', 'sync'], None)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())
+    boxed = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert boxed.record is not None
+    assert boxed.argv[-3:] == ['--', 'uv', 'sync']
+    assert sys.platform == here
+    assert shutil.which(Path(sys.executable).name, path=str(Path(sys.executable).parent))
+
+
+def test_no_dependency_door_test_relabels_the_interpreters_platform() -> None:
+    """PLANTED on this OS too: the spelling that broke Linux is absent from the tests of the door it broke."""
+    spelled = 'sys, ' + "'platform'"
+    for name in ('test_dev_dep.py', 'test_dev_dep_target.py', 'test_dev_dep_local.py'):
+        text = (Path(__file__).parent / name).read_text(encoding='utf-8')
+        assert spelled not in text, f'{name} sets sys.platform: patch heavybox.UNENFORCED_PLATFORMS instead'
+
+
+def test_a_sync_that_rebuilds_no_native_asks_no_build_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #1 65300: a sync whose native inputs did not move was refused for an 8 GB build claim; it asks none."""
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    idle = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd(), builds=False)
+    assert (idle.argv, idle.record) == (['uv', 'sync'], None)
+    built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd(), builds=True)
+    assert built.record is not None
+    assert '--queue-s' in built.argv

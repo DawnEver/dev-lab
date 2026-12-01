@@ -22,7 +22,7 @@ from dev_lab.dev.jsrun import node_path
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 
-LAUNCHER = Path(dep.__file__).with_name('agent_launcher.js')
+LAUNCHER = Path(dep.__file__).with_name('agent_launcher.cjs')
 TAIL = VENV_LAYOUTS[os.name][1:]
 
 
@@ -359,3 +359,18 @@ def test_planted_a_held_lock_whose_recorded_pid_runs_names_it_as_running(tmp_pat
     assert 'running' in said, said
     assert 'NOT running' not in said, said
     assert 'stoprun --pid 4141' in said
+
+
+def test_a_stopped_build_is_reclaimed_and_a_held_one_kept(tmp_path: Path) -> None:
+    """v1 #1 65743: a stopped build's ``.building`` environment is reclaimed by the next dep build, not left behind."""
+    home = tmp_path / venvpointer.HOME
+    stopped, holding = home / 'stopped', home / 'held'
+    for env in (stopped, holding):
+        (env / 'Lib').mkdir(parents=True)
+        env.with_name(env.name + venvcurrent.BUILDING).write_text('', encoding='utf-8')
+    holder = Process(9, 0, str(holding / 'python.exe'), 'python', 60.0, str(holding))
+    lines = venvcurrent.reclaim_stopped(tmp_path, census=lambda: [holder])
+    assert not stopped.exists()
+    assert not stopped.with_name('stopped' + venvcurrent.BUILDING).exists()
+    assert holding.is_dir()
+    assert any(line.startswith('kept') and 'held' in line for line in lines)
