@@ -167,12 +167,12 @@ def test_backfill_picks_the_status_less_first_parent_commits_since_the_date_newe
     assert statusless(repo, [c3, c2, merge, c1], lambda sha: status_list(forge, sha), limit=9) == [c3, merge, c1]
     argv = ['--since', '2026-11-29', '--limit', '2', '--dry-run']
     assert forgebackfill.main(argv, cwd=repo, fetch=lambda _root: None, client=lambda _root: forge) == 0
-    named = capsys.readouterr().out.split('newest first: ')[1].split()
+    named = capsys.readouterr().out.split('newest first: ')[1].splitlines()[0].split()
     assert named == [c3, merge]
     every = forgebackfill.main(['--since', '2026-11-29', '--limit', '9', '--dry-run'], cwd=repo,
                                fetch=lambda _root: None, client=lambda _root: forge)  # fmt: skip
     assert every == 0
-    named = capsys.readouterr().out.split('newest first: ')[1].split()
+    named = capsys.readouterr().out.split('newest first: ')[1].splitlines()[0].split()
     assert named == [c3, merge, c1]
 
 
