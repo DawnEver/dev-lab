@@ -16,7 +16,7 @@ import json
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import _dep_local, buildidentity
-from dev_lab.dev.venvfollow import env_key
+from dev_lab.dev.venvfollow import ENV_STAMP, env_key
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -35,6 +35,7 @@ def _built(root: Path, extras: Sequence[str]) -> dict[str, object]:
 def remember(prefix: Path, root: Path, extras: Sequence[str], natives: dict[str, str]) -> None:
     """Record in the environment at *prefix* that it was built from *root*'s inputs with *extras* and *natives*."""
     buildidentity.stamp(prefix, natives)
+    (prefix / ENV_STAMP).write_text(env_key(root), encoding='utf-8')  # venvfollow: this env IS current for the key
     (prefix / RECORD).write_text(json.dumps(_built(root, extras), sort_keys=True), encoding='utf-8')
 
 

@@ -16,7 +16,9 @@ def parser(description: str) -> argparse.ArgumentParser:
     targets.add_argument('--bootstrap', type=Path)
     targets.add_argument('--root', type=Path)
     targets.add_argument('--lock-upgrade', nargs='?', const=Path(), type=Path, metavar='ROOT')
-    parser.add_argument('--sync', action='store_true')
+    parser.add_argument(
+        '--sync', nargs='?', const=True, default=False, type=Path, metavar='ROOT', help='sync ROOT (or --root)'
+    )
     extras = parser.add_mutually_exclusive_group()
     extras.add_argument('--with', dest='extras', action='append', metavar='EXTRA', help='add this extra on demand')
     extras.add_argument('--full', action='store_true', help='every extra: CI, HPC and the integrator train gate')

@@ -128,12 +128,14 @@ def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str
     stale: list[str] = []
     for _name, dist, root, native in _editables(distributions):
         if native and (built := _installed_identity(dist)) != (tree := identity(root)):
-            stale.append(f'{dist.metadata["Name"]} (installed {built}, tree {tree} at {root})')
+            where = getattr(dist, '_path', None) or dist.metadata['Name']
+            stale.append(f'{dist.metadata["Name"]} at {where} (installed {built}, tree {tree} at {root})')
     if not stale:
         return None
     return (
         f'verify: refused -- the installed native build is not the tree`s: {"; ".join(stale)}. A run here would judge '
-        f'a binary of other inputs. Door: {sys.executable} -m dev_lab.dev.dep --sync (it rebuilds and stamps it).'
+        f'a binary of other inputs. Door: {sys.executable} -m dev_lab.dev.dep --sync (or --bootstrap <checkout>): '
+        'it rebuilds and stamps it.'
     )
 
 

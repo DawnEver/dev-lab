@@ -65,3 +65,21 @@ def test_an_overlaid_environment_is_never_reused(planted: tuple[Path, Path]) -> 
     _dep_reuse.remember(live, root, ('dev',), {})
     (live / _dep_local.STAMP_FILE).write_text('{}', encoding='utf-8')
     assert _dep_reuse.reused(root, live, ('dev',), local=(), rebuild=False) is None
+
+
+def test_a_recorded_build_is_current_for_venvfollow(planted: tuple[Path, Path]) -> None:
+    """v1 #1 65743: a branch switch at the same key rebuilt beside a complete env; dep's build stamps the key."""
+    from dev_lab.dev.venvfollow import ENV_STAMP, env_key  # noqa: PLC0415 -- this one test's subject
+
+    root, live = planted
+    _dep_reuse.remember(live, root, ('dev',), {})
+    assert (live / ENV_STAMP).read_text(encoding='utf-8') == env_key(root)
+
+
+def test_sync_takes_its_checkout_like_bootstrap() -> None:
+    """v1 #1 65813: `dep --sync <dir>` was an argparse error naming no door; the directory is its target."""
+    from dev_lab.dev import _dep_cli  # noqa: PLC0415 -- this one test's subject
+
+    args = _dep_cli.parser('').parse_args(['--sync', 'some/checkout'])
+    assert args.sync == Path('some/checkout')
+    assert _dep_cli.parser('').parse_args(['--sync']).sync is True

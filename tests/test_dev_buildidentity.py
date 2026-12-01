@@ -161,3 +161,21 @@ def test_verify_refuses_a_stale_native_before_it_runs_anything(
     )
     assert verify.main(['--', 'tests/test_dev_buildidentity.py']) == verify.ProducerExit.USAGE
     assert 'planted stale native' in capsys.readouterr().err
+
+
+def test_a_well_formed_prior_build_of_the_same_version_newer_mtime_is_still_refused(tmp_path: Path) -> None:
+    """v1 #1 65843 negative control: same version and env line, a NEWER mtime than the tree -- refused all the same.
+
+    The refusal names where the stale build is installed, both identities, and the sync and bootstrap doors.
+    """
+    root = _repo(tmp_path)
+    crate = root / 'rust' / 'pybind' / 'native'
+    site = _site(tmp_path, 'native', crate, buildidentity.identity(root / 'rust'))
+    (crate / 'lib.rs').write_text('fn moved() {}\n', encoding='utf-8')
+    stamp = site / 'native-0.0.0.dist-info' / buildidentity.STAMP
+    os.utime(stamp, (4_000_000_000, 4_000_000_000))
+    why = buildidentity.refusal(_dists(site))
+    assert why is not None
+    assert str(site / 'native-0.0.0.dist-info') in why
+    assert '--sync' in why
+    assert '--bootstrap' in why

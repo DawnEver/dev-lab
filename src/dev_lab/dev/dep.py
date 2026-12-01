@@ -310,6 +310,8 @@ def main(
     """
     parser = _dep_cli.parser(__doc__ or '')
     args = parser.parse_args(argv)
+    if isinstance(args.sync, Path):  # `--sync <checkout>` names its target as --bootstrap does
+        args.root = args.root or args.sync
     locking = args.lock_upgrade is not None
     if why := _dep_cli.argv_error(args, locking=locking):
         parser.error(why)
