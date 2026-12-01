@@ -83,3 +83,23 @@ def test_sync_takes_its_checkout_like_bootstrap() -> None:
     args = _dep_cli.parser('').parse_args(['--sync', 'some/checkout'])
     assert args.sync == Path('some/checkout')
     assert _dep_cli.parser('').parse_args(['--sync']).sync is True
+
+
+def test_a_stopped_build_is_reclaimed_and_a_held_one_kept(tmp_path: Path) -> None:
+    """v1 #1 65743: a stopped build's ``.building`` environment is reclaimed by the next dep build, not left behind."""
+    from lab_commons.census import Process  # noqa: PLC0415 -- this one test's subjects
+
+    from dev_lab.dev import venvcurrent  # noqa: PLC0415
+    from dev_lab.dev.venvpointer import HOME  # noqa: PLC0415
+
+    home = tmp_path / HOME
+    stopped, held = home / 'stopped', home / 'held'
+    for env in (stopped, held):
+        (env / 'Lib').mkdir(parents=True)
+        env.with_name(env.name + venvcurrent.BUILDING).write_text('', encoding='utf-8')
+    holder = Process(9, 0, str(held / 'python.exe'), 'python', 60.0, str(held))
+    lines = venvcurrent.reclaim_stopped(tmp_path, census=lambda: [holder])
+    assert not stopped.exists()
+    assert not stopped.with_name('stopped' + venvcurrent.BUILDING).exists()
+    assert held.is_dir()
+    assert any(line.startswith('kept') and 'held' in line for line in lines)
