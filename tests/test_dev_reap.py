@@ -122,3 +122,19 @@ def test_a_box_holder_whose_parent_is_dead_or_recycled_is_listed_and_kept_for_ap
     assert all(hit.row is reap.BOX_HOLDER and not hit.orphan for hit in found), 'stopped only on --apply'
     assert 'holds a box claim' in found[0].why
     assert _find(census, tmp_path) == [], 'not a box holder: not a finding'
+
+
+def test_a_detached_root_younger_than_its_own_timeout_bound_is_live_work(tmp_path: Path) -> None:
+    """Inside its declared ``timeout N`` bound a detached root is no orphan; past it, or with no bound, it is.
+
+    A consumer: the harness detaches ``timeout 50m bash scratch/.../train.sh`` on purpose, so its parent is dead
+    seconds after it starts.
+    """
+    train = f'{_SHELL} /d/repo/scratch/fit/train.sh'
+    fresh = _p(70, 999, f'timeout 50m bash {train}', age=120.0)
+    past = _p(71, 999, f'timeout.exe 50m bash {train}', age=3100.0)
+    unbounded = _p(72, 999, f'bash {train}', age=120.0)
+    assert _find([fresh, past, unbounded], tmp_path) == [71, 72]
+    assert reap.declared_bound('timeout 90 bash x.sh') == 90.0
+    assert reap.declared_bound('"C:/bin/timeout.exe" --kill-after=5 2h bash x.sh') == 7200.0
+    assert reap.declared_bound('bash x.sh') is None
