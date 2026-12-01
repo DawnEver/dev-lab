@@ -283,13 +283,19 @@ READ_BUDGET_S: Final = 45.0
 WRITE_BUDGET_S: Final = 180.0
 
 
-def _stopped(args: argparse.Namespace, stopped: Exception) -> int:
+def _stopped(args: argparse.Namespace, stopped: BaseException) -> int:
     """Say why the verb stopped and return 1; a ``pr create`` that opened nothing also names its door.
 
     An answer that is no record (a ``KeyError``/``TypeError``/``ValueError`` reading it) is said only for
-    ``pr create``; on any other verb it is raised as it was.
+    ``pr create``; on any other verb it is raised as it was. A ``SystemExit`` of 0 under ``pr create`` is a
+    refusal too: measured 2026-12-01 (a consumer, Gitea), the verb exited 0 with no output and no PR, and exit 0
+    is the one code a caller reads as "opened".
     """
     creating = (args.noun, args.verb) == ('pr', 'create')
+    if isinstance(stopped, SystemExit):
+        if not creating or stopped.code not in {0, None}:
+            raise stopped
+        stopped = RuntimeError(f'a step under the verb ended it with exit {stopped.code} and said nothing')
     answered = isinstance(stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete))
     if not answered and not creating:
         raise stopped
@@ -329,8 +335,8 @@ def issue_and_pr(
         emit(refused, err=True)
         walls.refused_text(root, refused, reason=f'forge {args.noun} {args.verb}')
         return 1
-    client = client_for(root, env=env, transport=transport)
     try:
+        client = client_for(root, env=env, transport=transport)
         if (args.noun, args.verb) == ('pr', 'create') and (
             said := forgetask.head_advice(args.head, root)
             + pradmit.create_advice(root, client, head=args.head, base=args.base)
@@ -343,11 +349,13 @@ def issue_and_pr(
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
                 emit(f'[forge] {pushwatch.heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED
-    except (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, KeyError, TypeError, ValueError) as stopped:
+    except (
+        ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, KeyError, TypeError, ValueError, SystemExit,
+    ) as stopped:  # fmt: skip
         return _stopped(args, stopped)
+    _show(args, result)  # the opened PR is printed before any later step can end the process
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
-    _show(args, result)
     if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
         emit(forgedraft.opened_line(result))  # the exact next step for a draft, on stdout (D53)
     if (args.noun, args.verb) == ('pr', 'create') and (
