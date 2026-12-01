@@ -21,7 +21,8 @@ def _pass(tmp_path: Path, usage: Usage | None) -> tuple[object, list[str]]:
 
     done = serve_pass(
         tmp_path, cluster=True, home=tmp_path, account=tmp_path / 'lab', lock=tmp_path / 'r.lock', table={},
-        usage=lambda: usage, live=set, say=lambda _: None, run=lambda *_a, **_k: None, now=NOW, planner=planner,
+        usage=lambda: usage, live=lambda *_: (set(), []), say=lambda _: None, run=lambda *_a, **_k: None, now=NOW,
+        planner=planner,
         only_over=True,
     )  # fmt: skip
     return done, planned

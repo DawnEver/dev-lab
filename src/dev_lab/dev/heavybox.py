@@ -5,11 +5,12 @@ once. Pytest already queues through the box (:mod:`dev_lab.dev.verifybox`); a ca
 compiles the workspace on every core it finds, so it takes the SAME claim -- :func:`lab_commons.box.command` at
 :data:`CARGO_COST` within :data:`CARGO_WALL_S` -- and runs its ``-j`` at the cores it declared (declared == used).
 ``cargo fmt`` reads sources only and is :data:`LIGHT`: never boxed. A native build a dependency sync runs (maturin
-through ``uv sync``) runs in the box at its OWN cost (:func:`build_cost`, :func:`build_boxed`): one cdylib links no
-test binaries, so it asks what the box MEASURED of this repo's last build (its peak times the box headroom, learned
-by :func:`learn_build`), the declared :data:`BUILD_COST` only until one exists -- never the test link's 8 GB -- and
-WAITS up to :data:`BUILD_WAIT_S` in the queue rather than failing on a box that is briefly short (live 2026-11-29,
-v1 #1 host G: a sync's relock asked 8 GB of a box with 6.2 free and was refused after the 60 s of a targeted
+through ``uv sync``) runs in the box at its OWN cost (:func:`build_cost`, :func:`build_boxed`, :func:`build_env`):
+one cdylib links no test binaries, so it asks what the box MEASURED of this repo's last build (its peak times the
+box headroom, learned by :func:`learn_build`), the declared :data:`BUILD_COST` only until one exists -- never the
+test link's 8 GB -- on :data:`SYNC_JOBS` cores, and WAITS up to :data:`BUILD_WAIT_S` in the queue rather than
+failing on a box that is briefly short (live 2026-11-29, v1 #1 host G: a sync's relock asked 8 GB of a box with
+6.2 free and was refused after the 60 s of a targeted
 measure). A wait past the bound ends in a refusal naming it and what holds the room.
 
 A run that cannot be admitted within its queue ceiling ends with the box's own refusal, which names every holder of
@@ -41,11 +42,13 @@ __all__ = [
     'CARGO_WALL_S',
     'LIGHT',
     'MEASURE_WAIT_S',
+    'SYNC_JOBS',
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
     'boxed',
     'build_boxed',
     'build_cost',
+    'build_env',
     'jobs',
     'learn_build',
     'refused',
@@ -72,11 +75,17 @@ def jobs() -> int:
 CARGO_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': CARGO_MEM_GB}
 
 
+#: The cores a dependency sync's native build declares and runs: ONE crate (maturin through ``uv sync``), not a
+#: workspace's test binaries (2026-12-01: the full 8 GB ask
+#: never admitted on a box with 5.2 GB free, so a stale native module could not be rebuilt).
+SYNC_JOBS: Final = min(2, jobs())
+
+
 #: The memory a dependency sync's native build declares, in GB: rustc and the link of ONE release cdylib (maturin),
 #: no test binaries. The declared estimate, claimed until the box has measured one of the repo's builds.
 BUILD_MEM_GB: Final = 4.0
-#: A dependency sync's native-build claim on the box: the cargo cores, the build's own memory.
-BUILD_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': BUILD_MEM_GB}
+#: A dependency sync's native-build claim on the box: :data:`SYNC_JOBS` cores, the build's own memory.
+BUILD_COST: Final[dict[str, float]] = {'cpu': SYNC_JOBS, 'mem_gb': BUILD_MEM_GB}
 #: The ceiling on a native dependency sync's wait in the box queue, in seconds: a box briefly short of memory is
 #: waited out, a box held past it is refused with this bound named.
 BUILD_WAIT_S: Final = 900.0
@@ -145,6 +154,11 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
             f'the box cut the native build at its {BUILD_WALL_S} s wall ({ended.reason}); a stuck build, see its output'
         )
     return None
+
+
+def build_env(cost: dict[str, float]) -> dict[str, str]:
+    """The environment that makes a sync's native build run at the cores *cost* declared (declared == used)."""
+    return {'CARGO_BUILD_JOBS': str(int(cost['cpu']))} if cost else {}
 
 
 def boxed(

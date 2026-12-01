@@ -72,6 +72,7 @@ from dev_lab.dev.forgefeedstatus import (
     beat_path,
     current_hearer,
     deaf,
+    hearer_retired,
     lock_path,
     running,
     stable_python,
@@ -87,7 +88,7 @@ from dev_lab.dev.forgethreads import (
     read_json,
     route,
 )
-from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at, env_superseded
+from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at
 from dev_lab.dev.sessionpoll import poll_session
 from dev_lab.ops.consent.door import endpoint_send
 
@@ -275,15 +276,20 @@ def run(
     clients: Callable[[Forge], Client],
     every_s: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
-    yielding: Callable[[], str] = env_superseded,
+    yielding: Callable[[], str] = hearer_retired,
 ) -> int:
-    """Hold the machine lock and poll until the venv is wanted (:data:`YIELDED`); 1 when another watcher runs."""
+    """Hold the machine lock and poll until the venv is wanted (:data:`YIELDED`); 1 when another watcher runs.
+
+    By default a tick yields when a newer environment is published beside this one, or when this interpreter is not
+    the current tool environment's (:func:`~dev_lab.dev.forgefeedstatus.hearer_retired`): the cause and its door are
+    said on stderr, and a retired venv never keeps the machine's hearer.
+    """
     period = tick_s() if every_s is None else every_s
     duty_every = branchpolicy.prune_duty_s()
     with held() as mine:
         if not mine:
             return 1
-        while not yielding():
+        while not (why := yielding()):
             try:
                 poll_once(clients=clients)
             except Exception as died:
@@ -293,6 +299,7 @@ def run(
             with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
                 forgewaves.refresh(endpoint_send)
             sleep(period)
+        emit(why, err=True)
         return YIELDED
 
 

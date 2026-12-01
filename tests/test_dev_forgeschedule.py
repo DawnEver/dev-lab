@@ -203,7 +203,7 @@ def test_a_served_ref_no_class_names_is_a_pr_head_so_its_moved_tip_supersedes_it
         '[project]\nname = "x"\n[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', encoding='utf-8'
     )
     assert coalesced(tmp_path, 'pr/post-milestone-followups')
-    assert coalesced(tmp_path, 'integrate/main')
+    assert not coalesced(tmp_path, 'integrate/main')  # every integration commit is its own verdict (D395)
     assert not coalesced(tmp_path, 'lane/a-lane')
 
 

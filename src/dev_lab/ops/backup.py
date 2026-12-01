@@ -57,7 +57,7 @@ class BackupRefused(RuntimeError):
     """The backup was refused or failed; the message names what and why."""
 
 
-def _checked(argv: list[str], **kwargs: object) -> None:
+def _checked(argv: list[str], **kwargs: Any) -> None:  # noqa: ANN401 -- subprocess keywords, passed through
     done = _door.run(argv, check=False, timeout=6 * 3600, **kwargs)
     if done.returncode != 0:
         msg = f'{argv[0]} ... {argv[-1]} exited {done.returncode}'

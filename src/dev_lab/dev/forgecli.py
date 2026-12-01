@@ -40,6 +40,7 @@ from dev_lab.dev import (
     branchnotices,
     forgeadmission,
     forgeauth,
+    forgebackfill,
     forgebreakglass,
     forgeci,
     forgedeadline,
@@ -71,6 +72,7 @@ from dev_lab.dev import (
     forgesync,
     forgetakeover,
     forgetask,
+    forgetaskplan,
     forgetick,
     forgetidy,
     forgetrain,
@@ -119,6 +121,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'serve': lambda argv: servelock.locked(argv, forgeserve.main),
     'tick': forgetick.main,
     'queue': forgequeue.main,
+    'task': forgetaskplan.task_main,
     'sync': forgesync.main,
     'integration': forgeintegration.main,
     'merge': forgemergeready.main,
@@ -131,11 +134,18 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'tidy': forgetidy.main,
     'hosts': forgehosts.main,
     'request': forgepublish.main,
+    'backfill': forgebackfill.main,
     'cancel-stuck': forgestuck.main,
     'train': forgetrain.main,
     'try': forgetry.main,
     'watch': forgewatch.main,
 }
+
+
+def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
+    """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
+    return [*prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
+
 
 #: The ``pr`` verbs owned by a door module of their own; every other ``pr`` verb is the issue/PR door's.
 PR_VERBS: dict[str, Callable[[list[str]], int]] = {
@@ -143,7 +153,7 @@ PR_VERBS: dict[str, Callable[[list[str]], int]] = {
     'close-landed': prlanded.main,
     'close-superseded': prsuperseded.main,
     'continue': prcontinue.main,
-    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=prcurrent.ready_refusals, gates=ready_walls),
+    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=_ready_refusals, gates=ready_walls),
     'draft': lambda argv: forgedraft.main(['draft', *argv], judge=prcurrent.ready_refusals),
     'hold': lambda argv: forgehold.main(['hold', *argv]),
     'release': lambda argv: forgehold.main(['release', *argv]),

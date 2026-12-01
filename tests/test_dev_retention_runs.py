@@ -170,12 +170,36 @@ def test_a_recorded_run_closes_its_tree_at_the_next_tick_not_after_min_age(tmp_p
     assert doomed['passed'].idle_hours == 0.25, 'only a re-run starting before removal keeps a recorded tree'
 
 
-def test_an_undecided_env_rule_names_each_unprovable_reference(tmp_path: Path) -> None:
+def test_a_live_run_whose_state_names_no_builds_keeps_every_env(tmp_path: Path) -> None:
+    """Measured 2026-12-01 20:22Z: envs are KEYED and REUSED, so a run in prep may be running on an env built days ago.
+
+    Retention took a live run's no-builds state as referencing nothing and deleted ``envs/<key>`` under every prep
+    reusing it: each in-flight head was released ``no part log=<root>/envs/<key>.log class=environment``.
+    """
     run = _run(tmp_path, 'old', NOW - timedelta(days=2), done=False)
     (run / 'base' / 'state.json').write_text(json.dumps({'sha': 'old', 'repo': 'r'}), encoding='utf-8')
-    (tmp_path / 'lab' / 'envs' / 'e9').mkdir(parents=True)
-    notes = _plan(tmp_path, POLICY, live=frozenset({'old'})).notes
-    assert any('decided nothing' in n and 'in-flight run old (its state names no builds)' in n for n in notes), notes
+    env = tmp_path / 'lab' / 'envs' / 'e9'
+    env.mkdir(parents=True)
+    _at(env, NOW - timedelta(days=2))
+    for live, occupied in ((frozenset({'old'}), frozenset()), (frozenset(), frozenset({'old'}))):
+        plan = _plan(tmp_path, POLICY, live=live, occupied=occupied)
+        assert 'envs/e9' not in _rules(plan, tmp_path), 'its prep may be reusing it: an unprovable reference'
+        assert any('decided nothing' in n and 'in-flight run old (its state names no builds)' in n for n in plan.notes)
+
+
+def test_a_recent_but_unproven_run_whose_state_names_no_builds_references_nothing(tmp_path: Path) -> None:
+    """Measured 2026-12-01: two stale no-builds states kept every env. Neither live nor queued, they hold nothing."""
+    run = _run(tmp_path, 'old', NOW - timedelta(hours=1), done=False)
+    (run / 'base' / 'state.json').write_text(json.dumps({'sha': 'old', 'repo': 'r'}), encoding='utf-8')
+    _at(run / 'base' / 'state.json', NOW - timedelta(hours=1))
+    for name, when in (('e9', NOW - timedelta(days=2)), ('young', NOW)):
+        env = tmp_path / 'lab' / 'envs' / name
+        env.mkdir(parents=True)
+        _at(env, when)
+    plan = _plan(tmp_path, POLICY)
+    rules = _rules(plan, tmp_path)
+    assert rules['envs/e9'] == 'env-unreferenced'
+    assert 'envs/young' not in rules, 'PLANTED CONTROL: an env younger than min_age may be the one it builds'
 
 
 def test_a_pass_says_why_its_runs_are_kept(tmp_path: Path) -> None:

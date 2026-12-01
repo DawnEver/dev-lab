@@ -24,9 +24,13 @@ derived from what each is FOR, not from what happens to name it:
   was built with them, plus the newest recorded run's per repo -- the next commit of that repo most likely
   shares its key, and a rebuild costs minutes. ``env-unreferenced``/``native-unreferenced``/
   ``cargo-unreferenced`` otherwise. An in-flight sha whose builds cannot be read (a job-file job in a tree no
-  run state names reads its env from the ``.lab-ci/env.sh`` it sources; an older state, an unreadable
-  ``env.sh`` or an unreadable queue) makes these rules decide nothing: an unprovable
-  reference is a reference. uv HARDLINKS each env's files to ``UV_CACHE_DIR`` (``UV_LINK_MODE=hardlink``,
+  run state names reads its env from the ``.lab-ci/env.sh`` it sources; an unreadable ``env.sh`` or an
+  unreadable queue) makes these rules decide nothing: an unprovable reference is a reference. So does a run STATE
+  naming no builds while its run file is live or a job of it is queued: its prep has not named them yet, and envs
+  are KEYED and REUSED, so the env it runs on may be days old (measured 2026-12-01 20:22Z: deleted under every
+  in-flight prep, each head released ``no part log=<root>/envs/<key>.log class=environment``). Neither live nor
+  queued, such a state references nothing (measured 2026-12-01: two stale ones kept every env of an account).
+  uv HARDLINKS each env's files to ``UV_CACHE_DIR`` (``UV_LINK_MODE=hardlink``,
   :mod:`lab_commons.hpc.shell`), so an env's own inodes are its directories and the files uv writes; the
   rest go only once ``uv cache prune`` drops the cache entry too.
 
@@ -322,6 +326,7 @@ def cluster_plan(
     occupied: Iterable[str] | None = (),
     checkouts: Iterable[Path] = (),
     family: Mapping[str, Any] | None = None,
+    stale_run_files: Iterable[Path] = (),
 ) -> Plan:
     """The plan for one cluster account: its declared *root* by the rules above, then its home's slurm outputs.
 
@@ -333,6 +338,8 @@ def cluster_plan(
 
     *occupied* is ``retentionqueue.slurm_occupied``: those trees are in flight; ``None`` (unreadable) keeps every tree.
     *checkouts* are the served checkouts, whose rust toolchain pins are kept (:mod:`.retentionrust`).
+    *stale_run_files* are the ``forge-runs/`` files the queue proves dead (``retentionqueue.live_run_files``): each
+    goes, ``run-file-stale``; *live* holds only the shas of the live ones.
     """
     ci, sources = root, set(sources)
     flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
@@ -343,6 +350,7 @@ def cluster_plan(
     retired = {path.name for path, state, _ in runs(ci) if path.name not in flying and current is not None
                and state.get('repo') and remote_key(str(state['repo'])) not in current}  # fmt: skip
     doomed: list[Doomed] = [Doomed(ci / 'runs' / sha, 'run-repo-retired') for sha in sorted(retired)]
+    doomed += [Doomed(path, 'run-file-stale') for path in stale_run_files]
     states = [one for one in runs(ci) if one[0].name not in retired]
     kept |= retired  # gone whole above: no rule below judges a part of it
     packed -= retired
@@ -384,7 +392,7 @@ def cluster_plan(
         young = timedelta(seconds=policy.min_age)  # a submission being written is in flight
         doomed += [Doomed(job, 'job-not-in-flight') for job in _entries(ci / 'jobs')
                    if job.name not in flying and _age(job, now) >= young]  # fmt: skip
-    needed = _needed_builds(ci, states, flying, occupied)
+    needed = _needed_builds(ci, states, flying, occupied, proven=set(live) | set(occupied or ()))
     doomed += _unreferenced_builds(ci, [builds for _, builds in needed], now, policy)
     doomed += _collect_over_budget(ci / 'cache' / 'collect', policy, now)
     doomed += [Doomed(p, 'pack-not-in-flight') for p in _entries(ci / 'cache' / 'packs') if p.stem not in flying]
@@ -457,16 +465,23 @@ def _sourced_builds(tree: Path) -> object:
 
 
 def _needed_builds(
-    ci: Path, states: list[tuple[Path, dict[str, Any], datetime]], flying: set[str], occupied: Iterable[str] | None
+    ci: Path,
+    states: list[tuple[Path, dict[str, Any], datetime]],
+    flying: set[str],
+    occupied: Iterable[str] | None,
+    *,
+    proven: set[str],
 ) -> list[tuple[str, object]]:
     """``(who, builds)`` of each in-flight run and each repo's newest recorded run naming any; ``None`` unread.
 
-    A job in a tree no run state names reads the ``env.sh`` it sources; an unreadable queue reads nothing. *who*
-    names the reference and the proof it would need, so an undecided rule says why (:func:`_undecided`).
+    A job in a tree no run state names reads the ``env.sh`` it sources; an unreadable queue reads nothing. A state
+    naming no builds is unread while its sha is *proven* in flight (a live run file, a queued job): its prep may run
+    on any existing env. *who* names the reference and the proof it would need, so an undecided rule says why
+    (:func:`_undecided`).
     """
     by_sha = {path.name: state for path, state, _ in states}
     needed: list[tuple[str, object]] = [
-        (f'in-flight run {sha} (its state names no builds)', by_sha[sha].get('builds'))
+        (f'in-flight run {sha} (its state names no builds)', by_sha[sha].get('builds', None if sha in proven else {}))
         for sha in sorted(flying) if sha in by_sha
     ]  # fmt: skip
     needed += [

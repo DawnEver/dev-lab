@@ -85,6 +85,7 @@ with importing(entry=__name__ == '__main__'):
         buildidentity,
         depneeds,
         devdeclared,
+        heavybox,
         toolchain,
         venvcurrent,
         venvfollow,
@@ -278,6 +279,8 @@ def _change(
         list(argv), cwd, builds=builds
     )  # a native build runs in the box at its measured cost; a seat asks none
     try:
+        if environment is not None and build.record is not None:
+            environment.update(heavybox.build_env(heavybox.BUILD_COST))  # cargo runs at the cores it claimed
         with EnvironmentSeat(prefix, f'dep:{port.name}').held():
             if users := executing_from(prefix, census=census):
                 raise HeldEnvironmentError(env_in_use(port.name, prefix, users))
@@ -390,12 +393,7 @@ def _run(
         overlay = _dep_local.step(
             root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
         )
-    except (
-        _dep_project.OtherUvRefused,
-        _dep_project.ForeignEnvRefused,
-        _dep_project.UnfitEnvRefused,
-        _dep_local.OverlayRefused,
-    ) as exc:
+    except (*_dep_project.REFUSALS, _dep_local.OverlayRefused) as exc:
         emit(f'REFUSED: {exc}')
         publish_built(root, prefix, live, ok=False, census=census)
         return 1

@@ -34,6 +34,9 @@ ASSUME_WIRED: Final = 'dev_lab_assume_wired'
 WRITE_VERBS: Final = ('commit', 'merge', 'push', 'cherry-pick', 'rebase')
 HAZARD: Final = 'its declared git hook stages are not live, so this verb would run none of the family checks.'
 
+#: A line's separators, CAPTURED: an ``&&`` chain gates a verb on the segment before it, nothing else does.
+_SEGMENTS: Final = re.compile(r'(&&|\|\||[;|\n])')
+_INSTALLER: Final = 'dev_lab.dev.hook_install'
 _GIT: Final = re.compile(r'(?:.*[/\\])?git(?:\.exe)?', re.IGNORECASE)
 _NETVERB: Final = 'dev_lab.dev.netverb'
 
@@ -47,8 +50,9 @@ def refusal(tree: Path, python: str) -> str:
     """
     where = tree.as_posix()
     return (
-        f'{RULE_ID}: {where} -- {HAZARD} Wire it: `{python} -m dev_lab.dev.hook_install --repo {where} --install` '
-        f'(any interpreter that imports dev_lab; it builds no environment), and run the verb again.\n'
+        f'{RULE_ID}: {where} -- {HAZARD} Run this door, then the verb again (or lead the same line with it and '
+        '&&); any interpreter that imports dev_lab runs it, and it builds no environment:\n'
+        f'{python} -m dev_lab.dev.hook_install --repo {where} --install\n'
         'details: docs-src/dev/refusals.md#hooks-are-wired (dev-lab)'
     )
 
@@ -78,18 +82,44 @@ def _netverb_git(words: list[str], base: Path) -> tuple[str, Path] | None:
     return _git_verb(rest, base)
 
 
+def _installed_tree(words: list[str], base: Path) -> Path | None:
+    """The tree a ``python -m dev_lab.dev.hook_install [--repo R] --install`` line wires; else ``None``."""
+    if _INSTALLER not in words or '--install' not in words:
+        return None
+    at = words.index('--repo') + 1 if '--repo' in words else 0
+    return (base / words[at]) if 0 < at < len(words) else base
+
+
+def _same(one: Path, other: Path) -> bool:
+    return one.resolve() == other.resolve()
+
+
 def write_targets(command: str, cwd: Path) -> list[Path]:
     """Every directory a history-writing git verb on *command* runs in.
 
     The segment's directory is :func:`~dev_lab.dev._writeroots_shell.command_segments`' (a ``cd`` chain, inside a
-    bounded ``bash -c`` too); git's ``-C`` and netverb's ``--cwd``/``--repo`` then move it.
+    bounded ``bash -c`` too); git's ``-C`` and netverb's ``--cwd``/``--repo`` then move it. A tree the line wires
+    FIRST -- the door ``hook_install --install`` whose success gates the verb through an unbroken ``&&`` chain -- is
+    wired by the time the verb runs, so the verb there is not a target (v1 #1 comments 60738/59598). A ``;``, ``||``
+    or pipe breaks the chain: the verb then runs whether or not the door succeeded.
     """
     found: list[Path] = []
-    for words, where in command_segments(command):
-        here = cwd / where
-        verb = _git_verb(words, here) or _netverb_git(words, here)
-        if verb is not None and verb[0] in WRITE_VERBS:
-            found.append(verb[1])
+    wired: list[Path] = []
+    where = ''
+    parts = _SEGMENTS.split(command) if _INSTALLER in command else [command]
+    for at in range(0, len(parts), 2):
+        if at and parts[at - 1] != '&&':
+            wired = []
+        segments = command_segments(parts[at] + '\n:', where)
+        where = segments[-1][1]
+        for words, seg_where in segments[:-1]:
+            here = cwd / seg_where
+            if (tree := _installed_tree(words, here)) is not None:
+                wired.append(tree)
+                continue
+            verb = _git_verb(words, here) or _netverb_git(words, here)
+            if verb is not None and verb[0] in WRITE_VERBS and not any(_same(verb[1], tree) for tree in wired):
+                found.append(verb[1])
     return found
 
 

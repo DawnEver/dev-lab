@@ -214,3 +214,12 @@ def test_declared_login_reads_the_account_layer_and_answers_empty_when_it_cannot
     assert look.declared_login(grant) == 'u1@login2'
     monkeypatch.setattr(look, 'layer_target', lambda _g, _src: 'u1: refused -- no layer')
     assert look.declared_login(grant) == ''
+
+
+def test_runs_shows_each_runs_ages_repo_record_and_the_run_files_and_queue() -> None:
+    """Measured 2026-12-01: a verification account kept 926 k files of one retired repo's run and no read said why."""
+    line = look.command_of('runs', '', ROOT)
+    for read in (f'{ROOT}/runs/', 'state.json', 'f repo', 'record', '.lab-ci', 'forge-runs', 'job_ids',
+                 'squeue --me'):  # fmt: skip
+        assert read in line
+    assert not _WRITES.search(line)

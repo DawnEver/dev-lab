@@ -156,11 +156,12 @@ def open_session(dest: str, hours: float, code: str, *, ssh: tuple[str, ...] = (
         msg = f'{dest} already has a held session; close it first'
         raise HoldRefused(msg)
     argv = [sys.executable, '-m', 'dev_lab.dev._sshholder', dest, '--hours', str(hours), '--ssh', json.dumps(ssh)]
-    pipes = {'stdin': subprocess.PIPE, 'stdout': subprocess.PIPE, 'stderr': subprocess.DEVNULL}
+    pipes: dict[str, Any] = {'stdin': subprocess.PIPE, 'stdout': subprocess.PIPE, 'stderr': subprocess.DEVNULL}
+    # outlive: a held session outlives its opener -- its own session (POSIX), out of the door's kill job (Windows)
     if sys.platform != 'win32':
-        child = _door.popen(argv, start_new_session=True, **pipes)
+        child = _door.popen(argv, outlive=True, **pipes)
     else:
-        child = _door.popen(argv, creationflags=0x08000000 | 0x00000200, **pipes)  # no window, own group
+        child = _door.popen(argv, outlive=True, creationflags=0x08000000 | 0x00000200, **pipes)  # no window, own group
     started = time.monotonic()
     child.stdin.write(code.encode('utf-8') + b'\n')
     child.stdin.close()

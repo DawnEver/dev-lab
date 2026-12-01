@@ -34,7 +34,7 @@ A DRAFT NEVER STALLS SILENTLY -- a session that has not read this rule would not
 READY IS EARNED (user ruling 2026-11-07): :func:`mark_ready` refuses, naming which condition failed, unless the
 PR head is CURRENT -- it contains integration's tip and its lock is fresh against the floated siblings' heads
 (:func:`dev_lab.dev.prcurrent.ready_refusals`, the one judgment the pre-push row reads too). There is no override.
-The head's test statuses are NOT a condition: a draft runs nothing (D53), so ready is what starts the tests, and the
+The head's test statuses are NOT a condition: a draft is tested like any head (D395) yet never ready by them, and the
 merge gate already requires them to pass.
 
 READY IS A FORGE CALL (user ruling 2026-11-13): it judges the pushed head as origin holds it, never the checkout it

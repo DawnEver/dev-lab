@@ -359,3 +359,108 @@ def test_a_path_is_judged_only_by_the_freeze_of_the_repo_holding_it(
     assert _admit(edit, repo) == 1
     assert _admit(f'cd {repo.as_posix()} && {edit}', other) == 1
     assert _admit(f'cd {other.as_posix()} && cd {repo.as_posix()} && {edit}', repo) == 1
+
+
+# ---- per-row freezing (v1-migration D401): a rows-mode directory, judged row by row against the user's rulings ----
+
+_SCHEMA = 'schema'
+_RULED = '[enum.Kind]  # RULED D90\nwords = ["a", "b"]\n'
+_JOURNAL = (
+    "- 2026-12-01 D401: (user) the frozen schema moves to per-row freezing by each row's own ruling status\n"
+    '- 2026-12-01 D402: agent proposal: rename the kind table\n'
+)
+
+
+@pytest.fixture
+def rows_repo(repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """*repo* with ``schema`` frozen per row, committed on a task branch whose ledger journals D401 (user), D402."""
+    (repo / _SCHEMA).mkdir()
+    (repo / _SCHEMA / 'case.toml').write_text(_RULED, encoding='utf-8')
+    _git(repo, 'add', '.')
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') + f'"{_SCHEMA}" = {{ mode = "rows" }}\n'
+    (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    want = frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes())
+    (repo / frozen.RECEIPT_FILE).write_bytes(_credential(want))
+    _git(repo, 'add', '.')
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'chore: freeze')
+    _git(repo, 'switch', '-qc', 'pr/v1-migration/rows')
+    ledger = tmp_path_factory.mktemp('ledger')
+    (ledger / 'v1-migration').mkdir()
+    (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\nauthority: user\n---\n', encoding='utf-8')
+    (ledger / 'v1-migration' / 'JOURNAL.md').write_text(_JOURNAL, encoding='utf-8')
+    monkeypatch.setattr('dev_lab.dev.taskledger.ledger', lambda: ledger)
+    monkeypatch.chdir(repo)
+    return repo
+
+
+def _message_refusal(root: Path, message: str) -> str:
+    (root / 'MSG').write_text(message, encoding='utf-8')
+    out = io.BytesIO()
+    code = frozen.main(['commit-msg', str(root / 'MSG')], stdout=out)
+    said = out.getvalue().decode('utf-8')
+    assert (code == 1) == bool(said)
+    return said
+
+
+def _stage_schema(root: Path, text: str) -> None:
+    (root / _SCHEMA / 'case.toml').write_text(text, encoding='utf-8')
+    _git(root, 'add', _SCHEMA)
+
+
+def test_rows_mode_parses_and_is_not_a_whole_tree_freeze(rows_repo: Path) -> None:
+    freeze = frozen.parse((rows_repo / frozen.FREEZE_FILE).read_text(encoding='utf-8'))
+    assert freeze.rows == frozenset({_SCHEMA})
+    assert _SCHEMA not in frozen.frozen_paths(rows_repo)
+    assert frozen.refuse_write(rows_repo / _SCHEMA / 'case.toml') is None
+
+
+def test_a_proposed_row_added_passes(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED + '\n[enum.Other]  # PROPOSED\nwords = ["c"]\n')
+    assert _message_refusal(rows_repo, 'feat: add a proposed row\n') == ''
+    assert _commit_refusal(rows_repo, pytest.MonkeyPatch()) == ''
+    frozen.check(rows_repo)
+
+
+def test_a_ruled_row_changed_without_a_citation_is_refused_naming_it(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    said = _message_refusal(rows_repo, 'feat: change a ruled row\n')
+    assert 'schema/case.toml [enum.Kind]' in said
+    assert 'RULED D90' in said
+    assert 'User-Ruling: D' in said
+    with pytest.raises(AssertionError, match=r'\[enum\.Kind\]'):
+        frozen.check(rows_repo)
+
+
+def test_a_ruled_row_deleted_without_a_citation_is_refused(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, '')
+    assert 'schema/case.toml [enum.Kind]' in _message_refusal(rows_repo, 'feat: drop it\n')
+
+
+def test_a_ruled_row_changed_under_a_user_ruling_passes(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    assert _message_refusal(rows_repo, 'feat: change a ruled row\n\nUser-Ruling: D401\n') == ''
+    assert _message_refusal(rows_repo, 'feat: change a ruled row\n\nUser-Ruling: v1-migration/D401\n') == ''
+
+
+def test_promotion_to_ruled_without_a_citation_is_refused(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED + '\n[enum.Other]\ndecided_by = "D401"\nwords = ["c"]\n')
+    assert 'schema/case.toml [enum.Other]' in _message_refusal(rows_repo, 'feat: promote\n')
+    assert _message_refusal(rows_repo, 'feat: promote\n\nUser-Ruling: D401\n') == ''
+
+
+def test_citing_a_journal_row_that_is_not_a_user_ruling_is_refused(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    said = _message_refusal(rows_repo, 'feat: change a ruled row\n\nUser-Ruling: D402\n')
+    assert 'D402' in said
+    assert 'not a user ruling' in said
+    assert 'no decision D999' in _message_refusal(rows_repo, 'feat: x\n\nUser-Ruling: D999\n')
+
+
+def test_a_rows_path_that_does_not_parse_is_refused_at_pre_commit(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, '[enum.Kind\n')
+    assert 'schema/case.toml' in _commit_refusal(rows_repo, pytest.MonkeyPatch())
+
+
+def test_a_whole_file_entry_behaves_as_before_beside_rows(rows_repo: Path) -> None:
+    _change_settings(rows_repo)
+    assert 'its blob changed' in _commit_refusal(rows_repo, pytest.MonkeyPatch())

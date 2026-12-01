@@ -96,6 +96,32 @@ def test_an_env_being_built_is_not_reclaimed_and_a_failed_build_is_dropped(tmp_p
     assert not building.with_name(building.name + venvcurrent.BUILDING).exists()
 
 
+def test_an_unpublished_checkout_reclaims_its_stale_builds_and_names_what_it_keeps(tmp_path) -> None:
+    """A plain ``.venv`` is the live env, so other builds are stale; the current key's newest and a held one stay."""
+    root = tmp_path / 'main'
+    root.mkdir()
+    (root / 'uv.lock').write_text('lock', encoding='utf-8')
+    (root / venvpointer.POINTER).mkdir()
+    key = venvcurrent.fresh(root).name.split('-', 1)[0]
+    for marker in (root / venvpointer.HOME).glob('*' + venvcurrent.BUILDING):
+        marker.unlink()
+    home = root / venvpointer.HOME
+    names = (f'{key}-20261101T000000Z', f'{key}-20261102T000000Z', 'otherkey0000-20261103T000000Z', 'held-1')
+    for name in names:
+        (home / name).mkdir()
+    held_env = home / 'held-1'
+    table = (Process(7, 0, str(held_env / 'Scripts' / 'python.exe'), 'python', 3600.0, str(tmp_path)),)
+    lines = venvcurrent.reclaim(root, census=lambda: table)
+    assert not (home / names[0]).exists()
+    assert not (home / names[2]).exists()
+    assert (home / names[1]).is_dir(), 'the newest build of the current env key is the one a publish takes'
+    assert held_env.is_dir()
+    assert (root / venvpointer.POINTER).is_dir(), 'the plain live env is never touched'
+    text = '\n'.join(lines)
+    assert f'kept     {home / names[1]}  (newest build of the current env key {key}' in text
+    assert f'kept     {held_env}  (1 holder(s)' in text
+
+
 def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_measured_gap(tmp_path) -> None:
     """A reader sees the old env or the new one; on Windows, at most the measured gap.
 

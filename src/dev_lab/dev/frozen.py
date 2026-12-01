@@ -10,6 +10,14 @@ mandatory, :data:`FREEZE_FILE` at the root, mapping a file to its git BLOB id an
     ".vscode/settings.json" = "<blob id>"
     "docs-src/guide" = "<tree id>"
     "freeze.toml" = "self"
+    "src/pkg/schema" = { mode = "rows" }
+
+A ``{ mode = "rows" }`` directory freezes no tree: each TOML row under it is frozen by its own ruling status (user
+ruling v1-migration D401, :mod:`dev_lab.dev._frozen_rows`). A RULED row changes, and a row is promoted to RULED, only
+under a ``User-Ruling: D<n>`` commit trailer citing the user's journaled words -- that ruling is the consent, no
+receipt; a PROPOSED row is judged by its parse only. The ``commit-msg`` row ``frozen-rows`` judges the citations
+against the task journal; the always-on check requires them present (a CI host may hold no ledger). Switching a path
+to rows mode is itself a change of :data:`FREEZE_FILE`, approved by its receipt like any other.
 
 THE APPROVAL IS THE USER'S CONSENT CODE, not who typed the file. The agent may draft :data:`FREEZE_FILE`; it takes
 effect only beside :data:`RECEIPT_FILE`, a credential the consent issuer (:mod:`dev_lab.ops.consent`) signed for the
@@ -42,10 +50,12 @@ import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, BinaryIO, Final
+from subprocess import CalledProcessError
+from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
 from lab_commons.launch import run
 
+from dev_lab.dev import _frozen_rows
 from dev_lab.dev._frozen_shell import shell_targets
 from dev_lab.dev.family import declared_table
 
@@ -94,9 +104,13 @@ REMEDY: Final = (
 
 @dataclass(frozen=True, slots=True)
 class Freeze:
-    """The declaration: frozen path -> git object id (file: blob, directory: tree, itself: :data:`SELF`)."""
+    """The declaration: frozen path -> git object id (file: blob, directory: tree, itself: :data:`SELF`).
+
+    *rows*: the directories frozen per row (``{ mode = "rows" }``), judged by :mod:`dev_lab.dev._frozen_rows`.
+    """
 
     frozen: Mapping[str, str]
+    rows: frozenset[str] = frozenset()
 
 
 def _python() -> str:
@@ -116,9 +130,14 @@ def parse(text: str) -> Freeze:
     if unknown := sorted(set(data) - {'frozen'}):
         msg = f'{FREEZE_FILE} holds only [frozen], not {unknown}'
         raise ValueError(msg)
-    frozen = data.get('frozen')
-    if not isinstance(frozen, dict) or not all(isinstance(v, str) for v in frozen.values()):
-        msg = f'{FREEZE_FILE}: `[frozen]` must map repo-relative paths to git object ids, not {frozen!r}'
+    raw = data.get('frozen')
+    table: dict[str, object] = (
+        {str(k): v for k, v in cast('dict[object, object]', raw).items()} if isinstance(raw, dict) else {}
+    )
+    rows = frozenset(p for p, v in table.items() if v == {'mode': _frozen_rows.MODE})
+    frozen = {p: v for p, v in table.items() if isinstance(v, str)}
+    if bad := sorted(set(table) - rows - set(frozen)):
+        msg = f'{FREEZE_FILE}: [frozen] {bad} map to neither a git object id nor {{ mode = "{_frozen_rows.MODE}" }}'
         raise ValueError(msg)
     if bad := sorted(p for p, oid in frozen.items() if p != FREEZE_FILE and not _OID.fullmatch(oid)):
         msg = f'{FREEZE_FILE}: [frozen] {bad} carry no lowercase git object id'
@@ -126,7 +145,7 @@ def parse(text: str) -> Freeze:
     if frozen.get(FREEZE_FILE) != SELF:
         msg = f'{FREEZE_FILE} must freeze itself: `"{FREEZE_FILE}" = "{SELF}"` under [frozen]'
         raise ValueError(msg)
-    return Freeze(dict(frozen))
+    return Freeze(frozen, rows)
 
 
 def judge(freeze: Freeze, object_id: Callable[[str], tuple[str, str] | None]) -> list[str]:
@@ -236,6 +255,99 @@ def _staged(root: Path, path: str) -> bytes | None:
     return _git(root, 'show', f':{path}') if index_object(root, path) else None
 
 
+def _staged_freeze(root: Path) -> Freeze | None:
+    text = _staged(root, FREEZE_FILE)
+    try:
+        return parse(text.decode('utf-8')) if text is not None else None
+    except ValueError:
+        return None
+
+
+def _rows_parse(root: Path, freeze: Freeze) -> list[str]:
+    """Every staged TOML file under a rows-mode path that does not parse: the pre-commit judgment of rows."""
+    if not freeze.rows:
+        return []
+    listed = _git(root, '-c', 'core.quotepath=off', 'ls-files', '-z', '--', *sorted(freeze.rows)).decode('utf-8')
+    paths = [p for p in listed.split('\0') if p.endswith('.toml')]
+    found = (_frozen_rows.parse_problem(p, _git(root, 'show', f':{p}').decode('utf-8')) for p in paths)
+    return [p for p in found if p]
+
+
+#: git's empty tree: the base of a checkout with no commit.
+_EMPTY_TREE: Final = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+
+def _base(root: Path) -> str:
+    """Where *root*'s change began: ``merge-base(HEAD, origin/<integration>)``, else ``HEAD``, else the empty tree."""
+    from dev_lab.dev.checkoutfollow import integration  # noqa: PLC0415 -- only a rows judgment pays for it
+
+    try:
+        name = integration(root)
+    except CalledProcessError:  # no origin declaration to read: the change is judged since HEAD
+        name = None
+    tries = [['rev-parse', '--verify', '-q', 'HEAD']]
+    if name is not None:
+        tries.insert(0, ['merge-base', 'HEAD', f'refs/remotes/origin/{name}'])
+    for args in tries:
+        if (found := _git_or_none(root, *args)) is not None:
+            return found.decode().strip()
+    return _EMPTY_TREE
+
+
+def _git_or_none(root: Path, *args: str) -> bytes | None:
+    try:
+        return _git(root, *args)
+    except RuntimeError:
+        return None
+
+
+def _at(root: Path, ref: str, path: str) -> str | None:
+    """*path*'s text at *ref* (``''``: the index); ``None`` when absent there."""
+    found = _git_or_none(root, 'show', f'{ref}:{path}')
+    return None if found is None else found.decode('utf-8')
+
+
+def _row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
+    """The row changes in *root*'s index since :func:`_base` that lack a user ruling.
+
+    *message*: the commit's own message, whose citations (with those of ``base..HEAD``) are judged against the task
+    journal; ``None`` (the always-on check, where a host may hold no ledger) requires a citation present only.
+    """
+    if not freeze.rows:
+        return []
+    base = _base(root)
+    names = _git(root, '-c', 'core.quotepath=off', 'diff', '--cached', '--name-only', '-z', base, '--', *freeze.rows)
+    needs = [
+        need
+        for path in sorted(p for p in names.decode('utf-8').split('\0') if p.endswith('.toml'))
+        for need in _frozen_rows.row_changes(path, _at(root, base, path), _at(root, '', path))
+    ]
+    if not needs:
+        return []
+    log = b'' if base == _EMPTY_TREE else _git(root, 'log', '--format=%B%x00', f'{base}..HEAD')
+    cites = _frozen_rows.citations([message or '', *log.decode('utf-8').split('\0')])
+    if not cites:
+        return needs
+    if message is None:
+        return []
+    from dev_lab.dev import taskledger  # noqa: PLC0415 -- only a citing commit pays for the ledger
+
+    task = taskledger.task_of(root)
+
+    def journal(slug: str) -> str:
+        return (taskledger.ledger() / slug / 'JOURNAL.md').read_text(encoding='utf-8')
+
+    return _frozen_rows.citation_problems(cites, taskledger.slug_of(task) if task else None, journal)
+
+
+def _rows_refusal(problems: list[str]) -> str:
+    return (
+        f'{RULE_ID}: {"; ".join(problems)} -- a RULED row of a rows-mode path changes, and a row is promoted to '
+        f'RULED, only under a user ruling (v1-migration D401). Door: {_frozen_rows.DOOR}.\n'
+        'details: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
+    )
+
+
 def _problems(root: Path) -> list[str]:
     """The violations in *root*'s index: what a commit would carry, and what a CI checkout carries."""
     if not declared(root):
@@ -249,13 +361,17 @@ def _problems(root: Path) -> list[str]:
     except ValueError as exc:
         return [str(exc)]
     receipt = _staged(root, RECEIPT_FILE)
-    return receipt_problems(repo, text, receipt, _issuer_key()) + judge(freeze, lambda p: index_object(root, p))
+    found = receipt_problems(repo, text, receipt, _issuer_key()) + judge(freeze, lambda p: index_object(root, p))
+    return found + _rows_parse(root, freeze)
 
 
 def check(root: Path) -> None:
-    """The always-on family check: raise naming every violation in *root*'s index."""
+    """The always-on family check: raise naming every violation in *root*'s index, rows judged since the base."""
     if problems := _problems(root):
         raise AssertionError(_refusal('; '.join(problems)))
+    freeze = _staged_freeze(root) if declared(root) else None
+    if freeze is not None and (problems := _row_problems(root, freeze, None)):
+        raise AssertionError(_rows_refusal(problems))
 
 
 def _frozen_of(path: Path) -> tuple[Path, Freeze] | None:
@@ -360,14 +476,16 @@ def _receipt(root: Path, credential: Path) -> list[str]:
 
 
 def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout: BinaryIO | None = None) -> int:
-    """``commit``: refuse the staged index. ``request``: write the consent request for the drafted freeze file.
+    """``commit``: refuse the staged index; ``commit-msg <file>``: judge the rows changed since the base.
+
+    ``request``: write the consent request for the drafted freeze file.
 
     ``receipt <credential.json>``: place a granted credential as the receipt. ``--admit``: judge a shell hook payload
     on stdin. A refusal exits 1 with its reason on stdout.
     """
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.frozen', description=main.__doc__)
-    parser.add_argument('mode', nargs='?', choices=('commit', 'request', 'receipt'))
-    parser.add_argument('credential', nargs='?', type=Path)
+    parser.add_argument('mode', nargs='?', choices=('commit', 'commit-msg', 'request', 'receipt'))
+    parser.add_argument('file', nargs='?', type=Path, help='receipt: the credential; commit-msg: the message file')
     parser.add_argument('--admit', action='store_true')
     args = parser.parse_args(argv)
     out = stdout or sys.stdout.buffer
@@ -383,11 +501,17 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
         reason = _refusal('; '.join(problems)) if problems else None
     elif args.mode == 'request':
         out.write(_request(Path.cwd(), datetime.now(UTC)).encode('utf-8') + b'\n')
-    elif args.mode == 'receipt' and args.credential is not None:
-        problems = _receipt(Path.cwd(), args.credential)
+    elif args.mode == 'commit-msg' and args.file is not None:
+        root = Path.cwd()
+        freeze = _staged_freeze(root) if declared(root) else None
+        message = args.file.read_text(encoding='utf-8')
+        problems = _row_problems(root, freeze, message) if freeze is not None else []
+        reason = _rows_refusal(problems) if problems else None
+    elif args.mode == 'receipt' and args.file is not None:
+        problems = _receipt(Path.cwd(), args.file)
         reason = _refusal('; '.join(problems)) if problems else None
     else:
-        parser.error('name a mode: commit, request, receipt <credential.json>, or --admit')
+        parser.error('name a mode: commit, commit-msg <message file>, request, receipt <credential.json>, or --admit')
     if reason is None:
         return 0
     out.write(reason.encode('utf-8') + b'\n')
