@@ -89,6 +89,7 @@ with importing(entry=__name__ == '__main__'):
         toolchain,
         venvcurrent,
         venvfollow,
+        venvprune,
         worktreeseeds,
     )
     from dev_lab.dev._dep_aftersync import after_sync, retire_anchors
@@ -342,6 +343,12 @@ def _unbuildable(root: Path, environment: dict[str, str], *, dry_run: bool) -> s
     return None if gap is None else gap.line()
 
 
+def _floor_after(root: Path, census: Census) -> None:
+    """After a sync: the build itself may have crossed the disk floor, so sweep again; say what still holds it."""
+    if short := venvprune.make_room(root, census=census):
+        emit(f'[dep] {short}')
+
+
 def _prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str, str]) -> str:
     """A bootstrap's first step: seed the worktree, name every host gap, fetch a missing Python; why not, or ``''``."""
     for line in worktreeseeds.seed(root):
@@ -366,7 +373,11 @@ def _run(
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
     environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
-    if why := init_submodules(root, dry_run=args.dry_run) or _unbuildable(root, environment, dry_run=args.dry_run):
+    if why := (
+        init_submodules(root, dry_run=args.dry_run)
+        or _unbuildable(root, environment, dry_run=args.dry_run)
+        or (None if args.dry_run else venvprune.make_room(root, census=census))  # under the floor: sweep, re-measure
+    ):
         emit(f'REFUSED: {why}')
         return 1
     bootstrapping = args.bootstrap is not None and not args.dry_run
@@ -422,6 +433,8 @@ def _run(
         venvfollow.stamp(root, venvfollow.env_key(root))
     _dep_project.name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
     synced = not args.dry_run and not result.returncode
+    if synced:
+        _floor_after(root, census)
     return result.returncode or (after_sync(root, python, run=run, relocked=locking) if synced else 0) or stale
 
 
