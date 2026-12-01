@@ -14,6 +14,7 @@ from typing import Final
 
 import lab_commons.launch as _door
 from lab_commons.hpc.builds import Builds, cargo_target, key_of, read_builds
+from lab_commons.hpc.shell import UV_CACHE_LOCK_FD
 from lab_commons.log import emit
 
 from dev_lab.dev import boxmigrate, venvcurrent, venvpointer
@@ -24,7 +25,19 @@ from dev_lab.dev.hpcaccount.checks import LOGIN_MARK, login_files, login_line
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal, deployed, merge_crontab
 from dev_lab.dev.hpcaccount.spec import Deployment, Repo, checkout_of, uv_cache
 
-__all__ = ['STAMP', 'Step', 'Tools', 'build', 'crontab', 'declared', 'env_key', 'login', 'prune_uv', 'update']
+__all__ = [
+    'STAMP',
+    'Step',
+    'Tools',
+    'build',
+    'crontab',
+    'declared',
+    'env_key',
+    'login',
+    'prune_uv',
+    'sharing_cache',
+    'update',
+]
 
 #: The stamp in a live environment naming the key it was built for (:func:`env_key`): written last, by the build.
 STAMP: Final = '.lab-deploy-env'
@@ -84,6 +97,17 @@ class Step:
         for line in self.output.strip().splitlines()[-20:]:
             emit(f'    | {line}')
         return done.returncode
+
+
+def sharing_cache(script: str) -> str:
+    """*script* run holding the account's ONE uv cache lock (``$UV_CACHE_DIR.lock``) SHARED, as every run's build does.
+
+    The lock is :mod:`lab_commons.hpc.shell`'s (:data:`~lab_commons.hpc.shell.UV_CACHE_LOCK_FD`): builds share it,
+    a prune takes it exclusive or skips (:func:`prune_uv`). Measured 2026-12-01 (20:15-20:30Z, ``deploy-fleet``):
+    the deploy's prep jobs installed and pruned the cache no run's build could see, beside in-flight env builds.
+    """
+    fd = UV_CACHE_LOCK_FD
+    return f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -s {fd}\n{script}'
 
 
 def _key(step: Step, checkout: Path, paths: Sequence[str], *recipe: str) -> str:
@@ -175,7 +199,9 @@ def _beside(step: Step, name: str, checkout: Path, install: str, env: dict[str, 
     for attempt in range(2):
         beside = venvcurrent.fresh(checkout)
         env['UV_PROJECT_ENVIRONMENT'] = str(beside)
-        if not (rc := step.change(f'{name}: {install}', [*step.tools.sh, install], cwd=checkout, env=env)):
+        if not (
+            rc := step.change(f'{name}: {install}', [*step.tools.sh, sharing_cache(install)], cwd=checkout, env=env)
+        ):
             return beside
         venvcurrent.abandon(beside)
         for path in selfclean.uv_temporaries(cache):
@@ -189,9 +215,18 @@ def _beside(step: Step, name: str, checkout: Path, install: str, env: dict[str, 
 
 
 def prune_uv(step: Step, spec: Deployment) -> int:
-    """``uv cache prune`` of the account's ONE cache after the venvs: what no env links any more goes now."""
-    cache = str(uv_cache(spec.root))
-    step.change(f'uv cache prune --cache-dir {cache}', [*step.tools.uv, 'cache', 'prune', '--cache-dir', cache])
+    """``uv cache prune`` of the account's ONE cache after the venvs: what no env links any more goes now.
+
+    Only under the cache lock held EXCLUSIVE without waiting (:func:`sharing_cache`): while any build -- a run's
+    env, another deploy's -- holds it shared, the prune is skipped, never racing that build's extraction.
+    """
+    cache, fd = uv_cache(spec.root), UV_CACHE_LOCK_FD
+    prune = shlex.join([*step.tools.uv, 'cache', 'prune', '--cache-dir', str(cache)])
+    script = (
+        f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -xn {fd} || '
+        f'{{ echo "a build holds $UV_CACHE_DIR.lock: not pruned, retention prunes later"; exit 0; }}; {prune}'
+    )
+    step.change(f'uv cache prune --cache-dir {cache}', [*step.tools.sh, script], env={'UV_CACHE_DIR': str(cache)})
     return 0  # a prune that failed frees nothing; retention prunes again
 
 
@@ -203,7 +238,8 @@ def _native(step: Step, root: str, checkout: Path, builds: Builds, env: dict[str
     if _stamped(stamp, key):
         emit(f'  {checkout.name}: native build current (key {key[:12]})')
         return 0
-    script = f'mkdir -p "$CARGO_TARGET_DIR" && exec 8> "$CARGO_TARGET_DIR.lock" && flock 8 && {builds.native_build}'
+    native = f'mkdir -p "$CARGO_TARGET_DIR" && exec 8> "$CARGO_TARGET_DIR.lock" && flock 8 && {builds.native_build}'
+    script = sharing_cache(native)
     env |= {'LAB_CI_NATIVE': str(out), 'CARGO_TARGET_DIR': str(Path(root) / cargo_target(key))}
     if rc := step.change(
         f'{checkout.name}: native {builds.native_build}', [*step.tools.sh, script], cwd=checkout, env=env
