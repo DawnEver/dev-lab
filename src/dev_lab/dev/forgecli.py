@@ -92,7 +92,7 @@ from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
 from dev_lab.dev.forgefeedstatus import unheard_notice
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
-from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
 from dev_lab.dev.native_session import current, session_of
 
@@ -209,9 +209,21 @@ def _dispatch(
 
 
 def _pulls(client: Client, args: argparse.Namespace) -> tuple[PullRequest, ...]:
-    """The first *args.limit* pulls in *args.state* (every page read), only those from *args.head* when it is named."""
-    listed = pr_list(client, state=args.state)
-    return tuple(pull for pull in listed if args.head in {None, pull.head})[: args.limit]
+    """EVERY pull in *args.state* (every page read), only those from *args.head* when it is named.
+
+    ``--limit N`` shows the first N and SAYS what it left out; as data (``--json``) a cut list is refused.
+    MEASURED 2026-12-01 (a consumer, 57 open): the default cut the list at 30 without a word, and a merge
+    train's member list was built from the short read.
+    """
+    listed = tuple(pull for pull in pr_list(client, state=args.state) if args.head in {None, pull.head})
+    if args.limit is None or len(listed) <= args.limit:
+        return listed
+    said = f'pr list: {args.limit} of {len(listed)} {args.state} pull requests'
+    if args.json:
+        msg = f'{said} would be listed -- a list read as data is whole: drop --limit (every one is the default)'
+        raise ListingIncomplete(msg)
+    emit(f'[forge] {said} shown; drop --limit (or raise it to {len(listed)}) to show the rest', err=True)
+    return listed[: args.limit]
 
 
 def _relabeled(client: Client, args: argparse.Namespace) -> Issue:
@@ -278,7 +290,7 @@ def _stopped(args: argparse.Namespace, stopped: Exception) -> int:
     ``pr create``; on any other verb it is raised as it was.
     """
     creating = (args.noun, args.verb) == ('pr', 'create')
-    answered = isinstance(stopped, (ForgeCallFailed, BudgetSpent, LabelMissing))
+    answered = isinstance(stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete))
     if not answered and not creating:
         raise stopped
     if answered:
@@ -331,7 +343,7 @@ def issue_and_pr(
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
                 emit(f'[forge] {pushwatch.heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED
-    except (ForgeCallFailed, BudgetSpent, LabelMissing, KeyError, TypeError, ValueError) as stopped:
+    except (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, KeyError, TypeError, ValueError) as stopped:
         return _stopped(args, stopped)
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
