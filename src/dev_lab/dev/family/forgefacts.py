@@ -20,6 +20,7 @@ from dev_lab.dev.family.origin import Snapshot
 from dev_lab.dev.famtests.onboarding import OnboardingViolation, assert_the_forge_takes_pull_requests
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeprotect import INTEGRATION, TRUNK
+from dev_lab.dev.forgepulls import ListingIncomplete, pages
 from dev_lab.dev.forgework import Client
 
 __all__ = ['ClientFacts', 'contexts_of']
@@ -49,6 +50,18 @@ class ClientFacts:
         except ForgeCallFailed as why:
             self.unread.append(f'{what} ({why})'.splitlines()[0])
             return None
+
+    def open_pulls(self) -> list[dict[str, object]]:
+        """EVERY open pull request, page by page; a refusal or an unfinished listing is named in ``unread``.
+
+        One default page is the forge's newest 30: the OLDEST open pull, the fact read from this list, is the
+        first row a short read loses.
+        """
+        try:
+            return pages(self.client, f'{self.client.repo}/pulls', {'state': 'open'})
+        except (ForgeCallFailed, ListingIncomplete) as why:
+            self.unread.append(f'pulls ({why})'.splitlines()[0])
+            return []
 
     def _secrets(self) -> frozenset[str]:
         """The repo's secret names; a refusal is named in ``unread`` and reads as none held."""
@@ -94,8 +107,7 @@ class ClientFacts:
         except OnboardingViolation:
             pulls = False
         missing = tuple(branch for branch in (trunk, integration) if not self._exists(branch))
-        opened = self._get('/pulls?state=open', 'pulls')
-        ages = [(int(p['number']), datetime.fromisoformat(str(p['created_at']))) for p in opened or ()]
+        ages = [(int(str(p['number'])), datetime.fromisoformat(str(p['created_at']))) for p in self.open_pulls()]
         contexts = self._contexts({INTEGRATION: integration, TRUNK: trunk})
         return Facts(pulls, missing, self._drift(held), self._secrets(),
                      min(ages, key=lambda pair: pair[1]) if ages else None, tuple(self.unread), contexts,

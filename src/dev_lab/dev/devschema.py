@@ -54,8 +54,9 @@ RETIRED_KEYS: Final = {
         'credential (dev_lab.dev.hpcaccount.session)'
     ),
 }
-#: One vendor install's keys.
-VENDOR: Final = {'seats': int, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
+#: One vendor install's keys. ``seats`` (a positive int or "unlimited") is parsed by lab-commons ``seat_count`` in
+#: :func:`dev_lab.ops.configcheck.vendor_seat_defects`, not here: this module is on the hook path, the box is not.
+VENDOR: Final = {'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
 #: Every ``[dev]`` key and its type; ``vendors`` and ``forges`` are tables of named entries.
 SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,

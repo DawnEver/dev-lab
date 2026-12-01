@@ -40,7 +40,7 @@ PROVENANCE: Final[dict[str, tuple[str, ...]]] = {
     # registry and `hook_adoption` rendered it into the engine's JSON, while the engine itself was
     # consumer-a' file alone -- so a repo could render a correct `deny-rules.json` and be left with an
     # inert declaration that reads as a guard.
-    'agenthooks': ('supersedes', '.claude/hooks/deny-commands.js'),
+    'agenthooks': ('supersedes', '.claude/hooks/deny-commands.cjs'),
     # `githooks` SUPERSEDES the copies, and the drift is the measurement rather than the argument:
     # `bump-version.sh` existed in consumer-a and in consumer-b, and the two had diverged in ONE
     # direction for months, every fix landing in whichever copy its author's defect hit. ONE path is

@@ -22,6 +22,7 @@ from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, HPC_REVIEWED, carry, seats_family
 from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold
 from lab_commons.compute import learned
+from lab_commons.compute.measured import OOM_GROWTH
 from lab_commons.compute.model import Candidate, Ranked, Resources, Supply
 from lab_commons.compute.presence import Evidence, Presence
 from lab_commons.config import CONFIG_ENV
@@ -1292,7 +1293,7 @@ def test_a_killed_part_is_reclaimed_at_a_grown_figure(monkeypatch, tmp_path: Pat
     first = _forgeproduce_box.box_claim(item, BOX, root=tmp_path)['mem_gb']
     _killed_for_memory(monkeypatch, tmp_path)
     again = _forgeproduce_box.box_claim(item, BOX, root=tmp_path)['mem_gb']
-    assert again == min(first * learned.OOM_GROWTH * learned.BOX_HEADROOM, BOX.mem_bytes / GB) > first
+    assert again == min(first * OOM_GROWTH * learned.BOX_HEADROOM, BOX.mem_bytes / GB) > first
 
 
 def test_a_part_the_box_refused_learns_nothing(monkeypatch, tmp_path: Path) -> None:
@@ -1805,3 +1806,19 @@ def test_an_os_row_reaching_the_producer_is_read_as_its_part(monkeypatch, tmp_pa
 def _hpc_repo(monkeypatch: pytest.MonkeyPatch) -> None:
     """These repos are served by an HPC executor: the family binds tests, merge and prune there (planted)."""
     carry(monkeypatch, HPC_REVIEWED)
+
+
+def test_a_cluster_tick_runs_retention_before_it_claims_when_over_pressure_and_always_after(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The quota guard: before any claim the pass runs gated on the pressure line; the routine pass ends every tick."""
+    calls: list[tuple[bool, int]] = []
+    ticks: list[dict] = []
+
+    def retain(_root: Path, **kw: object) -> None:
+        calls.append((bool(kw.get('only_over')), len(ticks)))
+
+    _serve(monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm, retain=retain, ticks=ticks)
+    assert calls[0] == (True, 0), 'the gated pass runs before the first claim round'
+    assert calls[-1][0] is False, 'the routine pass ends the tick'
+    assert calls[-1][1] >= 1

@@ -272,7 +272,7 @@ HINT: the hazard is minutes, not harm.
 ## COMMIT-HOOKS-RUN
 
 - **Why it is refused.** A commit hook that refuses is a wall, and `git commit --no-verify`/`-n` or a `-c core.hooksPath=` pointing git at no hooks routes around it: the cause stays, and the next commit meets it again (`every-wall-teaches`, ruling 2026-11-13; [feedback.md](feedback.md)). Every agent is refused, not only a subagent (`SUBAGENT-NO-PUSH` already refuses that skip there).
-- **The exit.** Commit with the hooks and fix the cause the refusing hook names. A worktree whose hooks cannot run because it has no venv gets one: `python -m dev_lab.dev.dep --bootstrap <worktree>`. A hook that refused without naming its cause or door is a gap: close it, or record it (`python -m dev_lab.dev.walls close --rule <hook id> --by <issue>`).
+- **The exit.** Commit with the hooks and fix the cause the refusing hook names. A worktree with no venv of its own runs every `kit_only` row on a borrowed interpreter; when the refusal names a row that runs only in its own venv, it gets one: `python -m dev_lab.dev.dep --bootstrap <worktree>` (a tree that builds native code queues there for the box's build claim, and a refusal names the holder). A hook that refused without naming its cause or door is a gap: close it, or record it (`python -m dev_lab.dev.walls close --rule <hook id> --by <issue>`).
 
 ## CONSENT-CODE-FROM-THE-USER
 
@@ -288,7 +288,7 @@ HINT: the hazard is minutes, not harm.
 ## HOOKS-ARE-WIRED
 
 - **Why it is refused.** A checkout whose declared git hook stages have no live shim runs none of them: every commit, merge and push from it skips the family's commit, merge-audit and pre-push checks while the tree reads as guarded. Measured in v1 (FAM-14, 2026-11-27): under `extensions.worktreeConfig` each `git worktree add` starts with no `core.hooksPath`, and every lane committed, merged and pushed unchecked. The agent guard's row matches `git commit|merge|push|cherry-pick|rebase` (typed, behind `-C`, after `cd`, or forwarded by `netverb`) and asks `python -m dev_lab.dev.hook_install --admit`, which refuses only when the tree the verb runs in is unwired (`dev_lab.dev._hook_admit`).
-- **The exit.** Wire the tree the refusal names: `{python} -m dev_lab.dev.dep --bootstrap <tree>`, then `{python} -m dev_lab.dev.hook_install --repo <tree> --install`, and run the verb again.
+- **The exit.** Wire the tree the refusal names: `{python} -m dev_lab.dev.hook_install --repo <tree> --install`, and run the verb again. Any interpreter that imports `dev_lab` runs it (the main checkout's, a sibling's): it writes the shims into the git dir, builds no environment and takes no claim on the box. A wired tree with no venv of its own still pushes committed work: a judged stage whose every row is `kit_only` runs on the interpreter the shim borrowed.
 
 ## ZERO-CORE-CHANGE
 
@@ -401,7 +401,7 @@ HINT: the hazard is minutes, not harm.
 
 ## BREAK-GLASS-NEEDS-EVIDENCE
 
-- **Why it is refused.** break-glass skips the merge FLOW, never the evidence (audit 2026-11-30: 55 break-glass merges since 11-29 carried no verdict). In every repo `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`).
+- **Why it is refused.** Break-glass is the door that bypasses tests (user ruling 2026-11-30), so this gate is OPT-IN: only a repo declaring `breakglass_evidence = true` in `[tool.dev_lab.ready]` refuses. There, `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`).
 - **The exit.** Post the evidence on this head (`verify --post`) or let a part pass at it, get the contracts review at it when the refusal names one, then rerun `python -m dev_lab.dev.forge pr breakglass <N> --reason "..."`.
 
 ## Cross-repo refusals

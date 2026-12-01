@@ -92,7 +92,7 @@ AUTODOORS: Final = Renderer(
 RUST_TOOLCHAIN: Final = Renderer('rusttoolchain', ('dev_lab.dev.rusttoolchain', 'render'), present_only=True)
 
 
-#: The family Python's two keys of pyproject.toml (requires-python, ruff target-version); the rest is untouched.
+#: The family Python's one key of pyproject.toml (requires-python); a ruff target-version is removed.
 PYTHON_TOOLCHAIN: Final = Renderer('pythontoolchain', ('dev_lab.dev.pythontoolchain', 'render'))
 
 
@@ -145,8 +145,8 @@ PROJECT_FILES: Final[dict[str, ProjectFile]] = {
             'claudesettings RENDERED: hooks, door allow rows, MPLBACKEND=Agg, plus [tool.dev_lab.claude]',
             CLAUDE_SETTINGS,
         ),
-        _g('.claude/hooks/deny-commands.js', 'agent_guard install: the shipped engine, byte for byte', AGENT_GUARD),
-        _g('.claude/hooks/venv_resolver.js', 'agent_guard install: the one environment resolver', AGENT_GUARD),
+        _g('.claude/hooks/deny-commands.cjs', 'agent_guard install: the shipped engine, byte for byte', AGENT_GUARD),
+        _g('.claude/hooks/venv_resolver.cjs', 'agent_guard install: the one environment resolver', AGENT_GUARD),
         _g('.claude/hooks/deny-rules.json', 'hook_adoption: the deny registry plus the repo remedies', HOOK_ADOPTION),
         _g('.codex/rules/family-doors.rules', 'autodoors --write: the family doors plus the repo`s', AUTODOORS),
         _g('.codex/rules/family-denies.rules', 'autodoors --write: the deny registry as Codex rules', AUTODOORS),
