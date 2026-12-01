@@ -113,6 +113,30 @@ def test_the_tree_judged_is_the_one_the_verb_runs_in(repo: Path, tmp_path: Path)
     assert _hook_admit.payload_refusal(_payload('git commit -m x', wired), hook_install.unwired, 'py') is None
 
 
+@pytest.mark.parametrize(
+    'shape',
+    [
+        "timeout 50m bash -c 'cd {tree} && git push origin HEAD'",
+        'cd {tree} && timeout 5m bash -c "git commit -m x"',
+        'python -m dev_lab.dev.netverb --repo {tree} -- git push',
+    ],
+)
+def test_the_tree_judged_is_reached_through_a_bounded_shell(repo: Path, tmp_path: Path, shape: str) -> None:
+    """#1199: a ``cd`` inside a bounded ``bash -c`` (BACKGROUND-SHELL-IS-BOUNDED's form) and ``--repo`` name the tree.
+
+    PLANTED CONTROL both ways: an unwired target from a wired session refuses, the reverse admits.
+    """
+    wired = tmp_path / 'wired'
+    wired.mkdir()
+    subprocess.run([_GIT, 'init', '-q', str(wired)], check=True, capture_output=True)
+    (wired / 'pyproject.toml').write_text(_LAYER, encoding='utf-8')
+    hook_install.install(wired)
+    into_unwired = _payload(shape.format(tree=repo.as_posix()), wired)
+    assert _hook_admit.payload_refusal(into_unwired, hook_install.unwired, 'py') is not None
+    into_wired = _payload(shape.format(tree=wired.as_posix()), repo)
+    assert _hook_admit.payload_refusal(into_wired, hook_install.unwired, 'py') is None
+
+
 @pytest.mark.parametrize('command', ['git status', 'git log -n 3', 'git fetch origin', 'echo git commit'])
 def test_a_verb_that_writes_no_history_is_never_judged(repo: Path, command: str) -> None:
     assert _hook_admit.payload_refusal(_payload(command, repo), hook_install.unwired, 'py') is None
