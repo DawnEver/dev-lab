@@ -35,8 +35,9 @@ re-render; never hand-edit a rendered file.
   narrows rows under `[[tool.dev_lab.hooks.<stage>]]` in `pyproject.toml` (the same `id` merges key by key,
   a new `id` appends). Keys: `id`, `run` (argv; a leading `python` is the repo venv's interpreter),
   `files`/`exclude` (regexes over repo paths), `pass_files`, `always_run`, `env`, `refs` (pre-push only),
-  `advisory` (the row only speaks: shown, never a refusal), `isolate` (a subprocess even for `python -m`) and
-  `bootstraps`. Stages: `pre-commit`, `commit-msg`, `post-commit`, `pre-push`, `post-merge`, `post-checkout`; a check
+  `advisory` (the row only speaks: shown, never a refusal), `isolate` (a subprocess even for `python -m`),
+  `bootstraps` and `kit_only` (the row needs the kit alone, so it runs for a checkout with no venv of its own).
+  Stages: `pre-commit`, `commit-msg`, `post-commit`, `pre-push`, `post-merge`, `post-checkout`; a check
   runs at ONE of them. `uv`/`uvx` as `run[0]` is refused.
 - **One runner**: `python -m dev_lab.dev.githooks run <stage> [git args]`. At commit it selects among the
   STAGED paths and fails a hook that rewrites the working tree; at commit-msg it appends the message file; at

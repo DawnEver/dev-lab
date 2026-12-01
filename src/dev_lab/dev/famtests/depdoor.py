@@ -48,7 +48,8 @@ and drives the REAL ``mutate``. Without it, the property arm passes on a door th
 all -- which is the state every repo in this family was in until 2026-09-17, reading green throughout.
 
 NOTHING HERE INSTALLS ANYTHING. Every call is either ``dry_run=True`` or is handed :class:`Ran`, a
-stand-in for :func:`subprocess.run` that records its argv and installs nothing.
+stand-in for :func:`subprocess.run` that records its argv and installs nothing. The two seat arms are handed
+:class:`Ran`: a dry run claims no seat, so it refuses none (a held environment is a line of its plan).
 """
 
 from __future__ import annotations
@@ -221,7 +222,7 @@ def assert_the_door_refuses_while_a_verdict_is_in_flight(
     port = Port(name=repo_name, anchor_paths=verdict_anchors)
     try:
         with EnvironmentSeat(sys.prefix, holder).held():
-            mutate(A_REQUIREMENT, port=port, dry_run=True, census=no_other_process)
+            mutate(A_REQUIREMENT, port=port, run=Ran(), census=no_other_process)
     except HeldEnvironmentError as refusal:
         text = str(refusal)
     else:
@@ -267,7 +268,7 @@ def assert_a_verdict_in_another_environment_does_not_refuse(
             mutate(
                 A_REQUIREMENT,
                 port=Port(name=repo_name, anchor_paths=verdict_anchors),
-                dry_run=True,
+                run=Ran(),
                 census=no_other_process,
             )
     except HeldEnvironmentError as refusal:
