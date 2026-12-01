@@ -10,10 +10,11 @@ import contextlib
 import dataclasses
 import datetime as dt
 import json
+import re
 import time
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons import home as _home
 from lab_commons.config import section
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'LABEL',
+    'OWNER',
     'OWN_WINDOW_S',
     'PAGE',
     'Thread',
@@ -43,6 +45,9 @@ __all__ = [
 
 #: The label prefix that subscribes a thread to a task: ``task:<slug>``.
 LABEL: Final = 'task:'
+#: The role an issue names as its owner -- ``(owner <role>, ...)`` in its title or an ``owner: <role>`` body line
+#: (v1 #13's owner table) -- routes it to the task of that name, whose sessions hear it without a subscribe.
+OWNER: Final = re.compile(r'\(owner\s+([A-Za-z0-9][\w.-]*)|^[ \t]*owner:[ \t]*([A-Za-z0-9][\w.-]*)', re.MULTILINE)
 #: Issues per page; a shorter page is the last.
 PAGE: Final = 50
 
@@ -63,7 +68,7 @@ def read_json(path: Path) -> dict:
 
 @dataclasses.dataclass(frozen=True)
 class Thread:
-    """One changed issue or PR: its repository, number, kind, title, when it last changed, and its labels."""
+    """One changed issue or PR: its repository, number, kind, title, when it last changed, labels, and owner role."""
 
     forge: Forge
     number: int
@@ -71,6 +76,7 @@ class Thread:
     title: str
     updated: str
     labels: tuple[str, ...] = ()
+    owner: str = ''
 
     @property
     def key(self) -> str:
@@ -80,12 +86,21 @@ class Thread:
 
 def _thread(forge: Forge, raw: dict) -> Thread | None:
     """One issue or PR of *forge* from its ``issues`` listing row, labels inline."""
-    number = raw.get('number')
+    row = cast('dict[str, object]', raw)
+    number = row.get('number')
     if not isinstance(number, int):
         return None
-    kind = 'pull' if raw.get('pull_request') else 'issue'
+    kind = 'pull' if row.get('pull_request') else 'issue'
     labels = tuple(str(one.get('name') or '') for one in raw.get('labels') or () if isinstance(one, dict))
-    return Thread(forge, number, kind, str(raw.get('title') or ''), str(raw.get('updated_at') or ''), labels)
+    title = str(row.get('title') or '')
+    owner = _owner(title) or _owner(str(row.get('body') or ''))
+    return Thread(forge, number, kind, title, str(row.get('updated_at') or ''), labels, owner)
+
+
+def _owner(text: str) -> str:
+    """The owner role *text* names (:data:`OWNER`), lowercased as a task slug; ``''`` when it names none."""
+    found = OWNER.search(text)
+    return next(group for group in found.groups() if group).lower() if found else ''
 
 
 def _cursor_path(forge: Forge) -> Path:
@@ -186,9 +201,10 @@ def is_own(thread: Thread, own: dict[str, list[tuple[float, str]]], session: str
 
 
 def route(thread: Thread, labels: tuple[str, ...], pr_tasks: dict[str, set[str]]) -> set[str]:
-    """The tasks *thread* belongs to: its ``task:<slug>`` labels and the tasks whose sessions opened it."""
+    """The tasks *thread* belongs to: its ``task:<slug>`` labels, its owner role, the tasks whose sessions opened it."""
     named = {label[len(LABEL) :] for label in labels if label.startswith(LABEL) and len(label) > len(LABEL)}
-    return named | pr_tasks.get(thread.key, set())
+    owned: set[str] = {thread.owner} if thread.owner else set()
+    return named | owned | pr_tasks.get(thread.key, set())
 
 
 #: ``[forgefeed]`` keys retired by the 2026-11-25 ruling (the value carries its unit), refused with their new line.
