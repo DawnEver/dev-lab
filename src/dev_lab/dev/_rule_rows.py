@@ -244,8 +244,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'SHARED-CHECKOUT',
         (
             'A box holds a SHARED, possibly concurrent checkout: there is NO single-agent mode, the remote IS '
-            'the only shared medium, pushing is the obligation rather than the last step of landing, and a '
-            'verdict cannot be delegated to someone who cannot see the code.'
+            'the only shared medium, pushing is the obligation rather than the last step of landing (a sync plus a '
+            'normal (non-force) push to a seat-owned branch proceeds by default and never waits for approval, '
+            'while marking a PR ready and merging stay separate decisions), and a verdict cannot be delegated to '
+            'someone who cannot see the code.'
         ),
         (
             # THE SHARED MECHANISM FIRST, and that ordering is the correction of 2026-09-16: the

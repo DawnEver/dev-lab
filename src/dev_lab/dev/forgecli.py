@@ -1,8 +1,8 @@
 """``python -m dev_lab.dev.forge <noun> <verb>`` -- the one noun dispatch over the ``forge*`` doors.
 
 ``status`` for commit statuses, ``issue claim|status|comments|comments-since|comment-view|view --comments``
-for derived issue state and comment reads, ``auth`` for the token, ``protect plan|check|apply`` for the declared
-branch protection,
+for derived issue state and comment reads (a bare ``issue view N`` prints the thread too), ``auth`` for the token,
+``protect plan|check|apply`` for the declared branch protection,
 ``publish`` for the status outbox, ``records`` for
 run records, ``run show <sha>`` for what a cluster run published (each round's losses, the final
 failing ids), ``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
@@ -40,6 +40,7 @@ from dev_lab.dev import (
     branchnotices,
     forgeadmission,
     forgeauth,
+    forgebackfill,
     forgebreakglass,
     forgeci,
     forgedeadline,
@@ -71,11 +72,14 @@ from dev_lab.dev import (
     forgesync,
     forgetakeover,
     forgetask,
+    forgetaskplan,
     forgetick,
     forgetidy,
+    forgetrain,
     forgetry,
     forgewatch,
     issuekind,
+    issuetracked,
     metrics,
     pradmit,
     prcontinue,
@@ -95,6 +99,7 @@ from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.native_session import current, session_of
 
 if TYPE_CHECKING:
@@ -116,6 +121,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'serve': lambda argv: servelock.locked(argv, forgeserve.main),
     'tick': forgetick.main,
     'queue': forgequeue.main,
+    'task': forgetaskplan.task_main,
     'sync': forgesync.main,
     'integration': forgeintegration.main,
     'merge': forgemergeready.main,
@@ -128,10 +134,18 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'tidy': forgetidy.main,
     'hosts': forgehosts.main,
     'request': forgepublish.main,
+    'backfill': forgebackfill.main,
     'cancel-stuck': forgestuck.main,
+    'train': forgetrain.main,
     'try': forgetry.main,
     'watch': forgewatch.main,
 }
+
+
+def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
+    """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
+    return [*prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
+
 
 #: The ``pr`` verbs owned by a door module of their own; every other ``pr`` verb is the issue/PR door's.
 PR_VERBS: dict[str, Callable[[list[str]], int]] = {
@@ -139,7 +153,7 @@ PR_VERBS: dict[str, Callable[[list[str]], int]] = {
     'close-landed': prlanded.main,
     'close-superseded': prsuperseded.main,
     'continue': prcontinue.main,
-    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=prcurrent.ready_refusals, gates=ready_walls),
+    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=_ready_refusals, gates=ready_walls),
     'draft': lambda argv: forgedraft.main(['draft', *argv], judge=prcurrent.ready_refusals),
     'hold': lambda argv: forgehold.main(['hold', *argv]),
     'release': lambda argv: forgehold.main(['release', *argv]),
@@ -190,9 +204,11 @@ def _dispatch(
     verbs: dict[tuple[str, str], Callable[[], Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]]] = {
         ('issue', 'list'): lambda: client.issue_list(state=args.state, limit=args.limit, labels=args.label),
         ('issue', 'view'): lambda: client.issue_view(args.number),
-        ('issue', 'create'): lambda: issuekind.create(client, args.title, args.body, args.kind, args.label),
+        ('issue', 'create'): lambda: _created(client, args),
         ('issue', 'comment'): lambda: client.issue_comment(args.number, args.body),
-        ('issue', 'close'): lambda: client.issue_close(args.number),
+        ('issue', 'close'): lambda: issuetracked.close(
+            client, root, args.number, args.verified, load_policy(root).integration
+        ),
         ('issue', 'label'): lambda: _relabeled(client, args),
         ('pr', 'create'): lambda: client.pr_create(
             args.title, _declared_body(args), head=args.head, base=args.base, draft=not args.ready
@@ -228,8 +244,20 @@ def _pulls(client: Client, args: argparse.Namespace) -> tuple[PullRequest, ...]:
     return listed[: args.limit]
 
 
+def _created(client: Client, args: argparse.Namespace) -> Issue:
+    """Open the issue; one labeled :data:`~dev_lab.dev.issuetracked.TRACKED` only when its body is a plan."""
+    if issuetracked.TRACKED in args.label and (said := issuetracked.plan_refusal('the issue', args.body)):
+        raise issuetracked.TrackedRefused(said)
+    return issuekind.create(client, args.title, args.body, args.kind, args.label)
+
+
 def _relabeled(client: Client, args: argparse.Namespace) -> Issue:
-    """Relabel issue *args.number* (:func:`~dev_lab.dev.forgelabels.relabel`) and show it as it now stands."""
+    """Relabel issue *args.number* (:func:`~dev_lab.dev.forgelabels.relabel`) and show it as it now stands.
+
+    Adding :data:`~dev_lab.dev.issuetracked.TRACKED` is refused unless the body is a plan.
+    """
+    if issuetracked.TRACKED in args.add:
+        issuetracked.tracking(client, args.number)
     relabel(client, args.number, add=args.add, remove=args.remove)
     return client.issue_view(args.number)
 
@@ -298,7 +326,9 @@ def _stopped(args: argparse.Namespace, stopped: BaseException) -> int:
         if not creating or stopped.code not in {0, None}:
             raise stopped
         stopped = RuntimeError(f'a step under the verb ended it with exit {stopped.code} and said nothing')
-    answered = isinstance(stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete))
+    answered = isinstance(
+        stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, issuetracked.TrackedRefused)
+    )
     if not answered and not creating:
         raise stopped
     if answered:
@@ -347,6 +377,8 @@ def issue_and_pr(
             emit('\n'.join(f'[forge] {line}' for line in lines), err=True)
             args.body = '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])
         result = _dispatch(client, args, root)
+        viewed = (args.noun, args.verb) == ('issue', 'view') and not args.json
+        thread = forgeissue.issue_comments(client, args.number) if viewed else ()
         if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
@@ -356,6 +388,8 @@ def issue_and_pr(
     ) as stopped:  # fmt: skip
         return _stopped(args, stopped)
     _show(args, result)  # the opened PR is printed before any later step can end the process
+    if thread:
+        emit('\n\n'.join(map(forgeissue.shown, thread)))
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
     if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):

@@ -21,6 +21,9 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   names tasks and threads (e.g. a coordination issue addressed to its role); a PR it authored is heard without
   subscribing. A session on `main`, `integrate/main` or a review worktree hears as well as one on `pr/<slug>/<x>`;
   the first prompt subscribes a session to the task its branch names. Every event lands in the session's inbox.
+- **Routed to its owning role.** An issue whose title names its owner -- `[integrator-tracked] ... (owner toolchain,
+  ...)` -- or whose body carries an `owner: <role>` line belongs to the task of that name, so every session of the
+  role hears it without a subscribe (`forgethreads.OWNER`).
 - **Heard at the next prompt.** Each change lands in its task's queue (`python -m dev_lab.dev.forgefeed
   task-pending <slug>` lists it); every session whose checkout is on a head `pr/<slug>/<feature>` of the task reads
   it once, through its own cursor. A cursor is per session and persisted under the machine home: an event
@@ -32,7 +35,9 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **An idle session is woken (D319).** The session's inbox is its one harness-neutral queue. `python -m
   dev_lab.dev.forgefeed await --session <id> [--timeout <duration>]` blocks until it holds an event, prints it as a
   prompt and exits (else names its re-arm line at the bound); run in the background, its exit re-enters the idle
-  session. The session-start hook names the running harness's adapter and its arm line (`dev_lab.dev.sessionwake`).
+  session. Under each changed thread it prints every comment the session has not read (author, time, first lines)
+  and moves the session's read receipt past them (`dev_lab.dev.sessionreceipt`). A sleep loop over the forge is
+  refused with this door (`SLEEP-POLL`). The session-start hook names the running harness's adapter and its arm line (`dev_lab.dev.sessionwake`).
   Claude Code re-invokes a session with a GOAL when such a command exits, so the Stop hook (`sessionwake stop`) holds a
   session whose transcript records an unmet goal and no live await for its own id, once, naming the exact arm line;
   a session without a goal is never held. The Codex and agy surfaces live in the bridge (cc-config).

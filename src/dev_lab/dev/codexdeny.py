@@ -74,6 +74,7 @@ GAPS: Final[dict[str, str]] = {
     'MACHINE-FILE-IS-RENDERED': 'judged on where a write lands (anywhere on the line); a prefix sees only argv[0]',
     'HOOKS-ARE-WIRED': 'judged on whether the tree the verb runs in has live hook shims; a prefix reads no tree',
     'BACKGROUND-SHELL-IS-BOUNDED': 'a property of a background call, which Codex execpolicy does not see',
+    'SLEEP-POLL': 'judged on a sleep and a forge read anywhere on one line; a prefix sees only argv[0]',
     'TRACKED-CITES-NO-EPHEMERAL': 'judged on what the journal line cites against the repo; a prefix reads neither',
     'SUBAGENT-NO-PUSH': 'scoped to subagents; Codex execpolicy has no agent scope',
     'MAIN-ONLY-DOOR': 'scoped to subagents; Codex execpolicy has no agent scope',

@@ -390,12 +390,7 @@ def _run(
         overlay = _dep_local.step(
             root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
         )
-    except (
-        _dep_project.OtherUvRefused,
-        _dep_project.ForeignEnvRefused,
-        _dep_project.UnfitEnvRefused,
-        _dep_local.OverlayRefused,
-    ) as exc:
+    except (*_dep_project.REFUSALS, _dep_local.OverlayRefused) as exc:
         emit(f'REFUSED: {exc}')
         publish_built(root, prefix, live, ok=False, census=census)
         return 1

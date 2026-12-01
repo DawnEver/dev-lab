@@ -45,8 +45,8 @@
 # dev_lab.dev.pradmit, never a refusal). THE 2026-11-07 RULING reverses P3's "no local behind bound or lock
 # freshness": agents kept pushing stale pr/* heads, and the forge's integration alarm and lock freshness status came
 # after the harm. So the `pr-current` row (PR-HEAD-IS-CURRENT, dev_lab.dev.prcurrent) names a pr/* push whose
-# tip lacks origin/<integration> (fetched afresh) or whose lock pins a floated sibling past the lag window
-# (dev_lab.dev.locklag.within_window, the one window lock/lag reads), naming `forge sync`. Since dev-lab #661 the
+# tip lacks origin/<integration> (fetched afresh) or whose lock is not integration's blob without a declared
+# dependency change (prcurrent.lock_differs; a pin's lag is integration's, 2026-11-30), naming `forge sync`. Since dev-lab #661 the
 # forge's `pr-current` is an ALARM, never a merge gate, so the row WARNS and never refuses; `forge pr ready` reads the
 # same judgment. A finding the forge cannot see (an untracked stray file) is a post-commit hint.
 
@@ -233,9 +233,10 @@ kit_only = true
 always_run = true
 
 # PR-HEAD-IS-CURRENT (dev_lab.dev.prcurrent, user ruling 2026-11-07; a TIME window 2026-11-15): a pr/* head lacks
-# no origin/<integration> landing older than locklag.LAG_WINDOW, its lock pins no floated sibling past that window,
-# and the pushing venv holds what that lock pins (else these hooks ran a stale kit); the remedy is `forge sync` (for
-# the kit, the bootstrap door). A WARNING, never a refusal (`advisory`): the forge posts the same judgment as the
+# no origin/<integration> landing older than locklag.LAG_WINDOW, its lock is the blob origin/<integration> holds
+# (or the branch declares its own dependency change), and the pushing venv holds what that lock pins (else these
+# hooks ran a stale kit); the remedy is `forge sync`, which merges and never relocks a child (for the kit, the
+# bootstrap door). A WARNING, never a refusal (`advisory`): the forge posts the same judgment as the
 # `pr-current` status on every PR head, an ALARM the merge never waits on (dev_lab.dev.forgeheadgate, W5 dev-lab#644,
 # #661): mergeability is the trial merge at merge time, and a push refused on it would be a gate that does not exist.
 [[pre-push]]

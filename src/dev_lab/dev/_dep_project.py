@@ -3,11 +3,12 @@
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons import extras
@@ -193,16 +194,35 @@ def env_fits(root: Path, python: str) -> bool:
     return not spec or version is None or _fits(version, spec)
 
 
-def bootstrap_python(root: Path, *, running: tuple[int, ...] = tuple(sys.version_info[:3])) -> str:
-    """The interpreter a first environment of *root* is built with: the caller when it fits, else the target's spec.
+def bootstrap_python(root: Path, *, running: tuple[int, ...] = tuple(sys.version_info[:3]), uv: str = 'uv') -> str:
+    """The interpreter a first environment of *root* is built with: the caller when it fits, else an installed fit.
 
     MEASURED 2026-11-24: a repo requiring 3.13 was bootstrapped from a 3.12 caller and ``uv sync --python
-    <caller>`` refused it. The TARGET declares what it runs on: a caller fitting its ``requires-python`` (or a repo
-    declaring none) builds under the caller, as before; otherwise uv is handed the specifier and finds a fitting
-    interpreter (:func:`fetch_python` fetched one first where the host had none).
+    <caller>`` refused it; MEASURED 2026-11-30 (v1 #442): a 3.13.15 caller met a ``==3.14.*`` target. The TARGET
+    declares what it runs on: a caller fitting its ``requires-python`` (or a repo declaring none) builds under the
+    caller; otherwise the interpreter uv finds installed for that spec (:func:`fetch_python` fetched one first where
+    the host had none) -- a concrete path, never the caller. With none installed it refuses naming both versions.
     """
     spec = requires_python(root)
-    return sys.executable if not spec or _fits(running, spec) else spec
+    if not spec or _fits(running, spec):
+        return sys.executable
+    if found := installed_python(uv, spec):
+        return found
+    have = '.'.join(map(str, running))
+    msg = (
+        f'NO-FITTING-PYTHON: the caller runs Python {have}, but {root} declares requires-python {spec}, and uv '
+        f'finds no installed interpreter fitting it. Install one, then rerun the bootstrap:\n'
+        f'{sys.executable} -m dev_lab.dev.netverb -- {uv} python install "{spec}"'
+    )
+    raise NoFittingPythonRefused(msg)
+
+
+class NoFittingPythonRefused(ValueError):
+    """A bootstrap needs an interpreter fitting the target's ``requires-python`` and none is installed."""
+
+
+#: Every refusal of this module the dependency door says and exits on (:mod:`dev_lab.dev.dep`).
+REFUSALS = (OtherUvRefused, ForeignEnvRefused, UnfitEnvRefused, NoFittingPythonRefused)
 
 
 def fetch_python(root: Path, *, run: Callable[..., Any], environment: dict[str, str] | None) -> str:
@@ -213,7 +233,7 @@ def fetch_python(root: Path, *, run: Callable[..., Any], environment: dict[str, 
     door (:func:`~dev_lab.dev._dep_network.run_change`); a fetch that fails answers why, with the door to rerun.
     """
     spec, uv = requires_python(root), shutil.which('uv')
-    if not spec or uv is None or _found(uv, spec):
+    if not spec or uv is None or installed_python(uv, spec):
         return ''
     emit(f'[dep] no interpreter on this host fits {root} (requires-python {spec}): uv fetches one')
     if run_change([uv, 'python', 'install', spec], run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment):
@@ -224,17 +244,20 @@ def fetch_python(root: Path, *, run: Callable[..., Any], environment: dict[str, 
     return ''
 
 
-def _found(uv: str, spec: str) -> bool:
-    """Whether *uv* finds an installed interpreter fitting *spec* (a local read, no download)."""
-    done = _door.run(
-        [uv, 'python', 'find', '--no-python-downloads', spec],
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        check=False,
-        timeout=60,
+def installed_python(uv: str, spec: str) -> str:
+    """The path of an installed interpreter *uv* finds fitting *spec* (a local read, no download); ``''`` if none."""
+    done = cast(
+        'subprocess.CompletedProcess[str]',
+        _door.run(
+            [uv, 'python', 'find', '--no-python-downloads', spec],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            check=False,
+            timeout=60,
+        ),
     )
-    return done.returncode == 0
+    return done.stdout.strip() if done.returncode == 0 else ''
 
 
 #: One requires-python clause: an operator and a dotted release, optionally ``.*``.
@@ -285,7 +308,7 @@ def uv_command(root: Path, python: str, selected: Sequence[str], *, frozen: bool
         msg = 'bootstrap/sync requires uv on PATH'
         raise FileNotFoundError(msg)
     built = Path(python).is_file() and env_fits(root, python)
-    interpreter = bootstrap_python(root) if frozen and not built else own_interpreter(root, python)
+    interpreter = bootstrap_python(root, uv=uv) if frozen and not built else own_interpreter(root, python)
     command = [uv, 'sync', '--project', str(root), '--python', interpreter]
     command.append('--compile-bytecode')  # D24: the first hook after a relock never compiles its imports
     for extra in selected:

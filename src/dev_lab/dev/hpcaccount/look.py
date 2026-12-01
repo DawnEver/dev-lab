@@ -107,6 +107,7 @@ READS: Final = {
     'job': "one Slurm job's sacct rows and the tail of its log (job <id|name>)",
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
+    'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
 }
 #: The reads that take an argument: ``stuck`` and ``inventory`` a home-relative path of such names.
 _TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name'}
@@ -123,6 +124,7 @@ EMPTY: Final = {
     'job': 'sacct knows no such job and no log of its kind exists under <root>',
     'modules': 'no module matches',
     'where': 'module load printed nothing',
+    'runs': 'the account holds no run, no run file and no queued job',
 }
 _TIMEOUT_S: Final = 120.0
 
@@ -219,6 +221,7 @@ def command_of(what: str, repo: str, root: str) -> str:
         ),
         'log': f'tail -n {LOG_LINES} {shlex.quote(f"{root}/serve/{TICK_LOG}")}',
         'crontab': 'crontab -l 2>&1',
+        'runs': runs_command(root),
         'failed': (
             'sacct -X -n -P -u "$(id -un)" -S now-24hours '
             '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,NodeList 2>&1 '
@@ -237,6 +240,37 @@ def command_of(what: str, repo: str, root: str) -> str:
             'lsattr "$f" 2>&1; getfacl -p "$f" 2>&1 | head -12'
         ),
     }[what]
+
+
+def runs_command(root: str) -> str:
+    """Each ``runs/<sha>``: newest state and tree ages in hours, recorded or not, its repo; each run file; the queue.
+
+    Measured 2026-12-01: a verification account kept 926 k files of one retired repo's run, retention called it in
+    flight, and no read could say by which clause (state, tree, run file or job).
+    """
+    r = shlex.quote(root)
+    age = (
+        'a() { m=$(stat -c %Y "$@" 2>/dev/null | sort -n | tail -n 1); '
+        '[ -n "$m" ] && echo $(((now - m) / 3600))h || echo -; }'
+    )
+    field = r"""f() { tr -d '\n ' < "$2" 2>/dev/null | grep -o "\"$1\":[^,}]*" | head -n 1 | cut -d: -f2-; }"""
+    return (
+        f'now=$(date +%s); {age}; {field}; echo "== runs: sha state_age tree_age recorded repo builds"; '
+        f'for d in {r}/runs/*/; do [ -d "$d" ] || continue; s=$(basename "$d"); rec=no; repo=; b=; '
+        r'for st in "$d"*/state.json; do [ -e "$st" ] || continue; grep -qs "\"record\"" "$st" && rec=yes; '
+        r'[ -n "$repo" ] || repo=$(f repo "$st"); '
+        r'b="$b$(tr -d "\n " < "$st" | grep -o "\"builds\":{[^}]*}")"; done; '
+        r'echo "$s $(a "$d"*/state.json) $(a "$d"tree "$d"tree/.lab-ci "$d"tree/.lab-ci/*) '
+        r'$rec${repo:-(none)}$b"; done; '
+        r'echo "== run files (forge-runs): name age phase job_ids"; '
+        r'for g in $(find "$HOME" -maxdepth 3 -type d -name forge-runs 2>/dev/null); do echo "== in $g"; '
+        r'for j in "$g"/*.json; do '
+        r'[ -e "$j" ] || continue; echo "$(basename "$j") $(a "$j") $(f phase "$j") '
+        r'$(tr -d "\n " < "$j" | grep -o "\"job_ids\":\[[^]]*")"; done; done; '
+        f'for k in envs native jobs artifacts cache/git cache/packs cache/cargo; do echo "== {root}/$k"; '
+        f'ls -1 {r}/$k 2>/dev/null; done; '
+        r'echo "== queue"; squeue --me -h -o "%i %j %T %Z" 2>&1'
+    )
 
 
 def job_command(job: str, root: str) -> str:

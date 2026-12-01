@@ -168,8 +168,8 @@ def decide(root: Path, client: Client, policy: Policy, sha: str) -> Promotion:
         return Promotion('refused', found, (str(why),))
     optional = optional_parts(derived(statuses), optional_needs_from(pyproject_at(root, found)))
     waived = (unproduced_waived(root, found, statuses) | off | optional) - required
-    policy = verdict_policy_at(root, found)
-    parts = standing(statuses, head=found, scope=FULL, waived=waived, required=required, policy=policy)
+    verdict = verdict_policy_at(root, found)
+    parts = standing(statuses, head=found, scope=FULL, waived=waived, required=required, policy=verdict)
     if parts.result is not Conclusion.PASS:
         why = f'the parts of {found[:12]} stand {parts.result.name}'
         return Promotion('refused', found, (why, *parts.problems, EMERGENCY.replace('<sha>', found)))
@@ -268,7 +268,9 @@ def main(
 
     ``pending <sha>``: exit 0 answered, 2 refused (no declaration at *sha*), 1 on a failure.
     """
-    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.integrate', description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        prog='python -m dev_lab.dev.integrate', description=(__doc__ or '').splitlines()[0]
+    )
     verbs = parser.add_subparsers(dest='verb', required=True)
     promoting = verbs.add_parser('promote')
     promoting.add_argument('--newest', action='store_true', help='promote the newest first parent that passes')

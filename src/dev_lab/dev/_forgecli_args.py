@@ -15,7 +15,7 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, privatemarkers
+from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
@@ -54,6 +54,16 @@ def _verb(group: argparse._SubParsersAction, name: str, said: str | None = None)
     return sub
 
 
+def _issue_number(sub: argparse.ArgumentParser, verb: str) -> None:
+    """``issue view|close N``; a close also takes the verification line CLOSE-ON-VERIFIED-ORIGIN reads."""
+    sub.add_argument('number', type=int)
+    if verb == 'close':
+        sub.add_argument(
+            '--verified', default=None,
+            help=f'a {issuetracked.TRACKED} issue closes only with `{issuetracked.LINE_FORMAT}`',
+        )  # fmt: skip
+
+
 def pr_verbs(names: Iterable[str]) -> str:
     """One line per verb of *names*, ``<verb>  <meaning>`` from :data:`PR_MEANINGS`."""
     return '\n'.join(f'  {name:<17} {PR_MEANINGS[name]}' for name in names)
@@ -85,7 +95,7 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument('--limit', type=int, default=30)
     listing.add_argument('--label', action='append', default=[], help='only issues carrying it (repeatable)')
     for name in ('view', 'close'):
-        _verb(issue, name).add_argument('number', type=int)
+        _issue_number(_verb(issue, name), name)
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
     create.add_argument('--body', default='')
