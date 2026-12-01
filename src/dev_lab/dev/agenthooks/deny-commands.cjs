@@ -12,7 +12,8 @@
  * when the payload carries a non-empty `agent_id`. `severity: 'hint'` never denies: the call runs and the
  * reason reaches the agent as `additionalContext` -- unless a refusing rule also fires, which wins. `pattern` (JS regex source) denies a
  * command it matches, unless `allow` (regex source) also matches -- the sanctioned spelling.
- * `reason` is the rewrite hint shown to the agent; `{root}` in it expands to the tool call's cwd, and `{python}`
+ * `reason` is the rewrite hint shown to the agent; `{root}` in it expands to the PRIMARY checkout of the repository
+ * the command targets (the parent of its git common dir; the cwd when none is found), and `{python}`
  * (or a door's `<venv python>`) to the target checkout's interpreter by ABSOLUTE path. `asks` names the Python
  * module that judges a call the pattern only prefilters (A ROW WHOSE JUDGE IS A MODULE, below).
  *
@@ -613,9 +614,21 @@ function doorPython(checkout) {
   }
 }
 
-/** `text` with `{root}` as the cwd and the interpreter tokens as `checkout`'s absolute interpreter. */
+/** The primary checkout holding `checkout` -- the parent of its git common dir -- or null. MEASURED in a consumer
+ * (2026-12-01): `{root}` was the cwd, so a session opened in an older sibling repo, or inside a linked worktree, was
+ * told to move a worktree under the wrong repo's path, or nested inside the worktree itself. */
+function primaryCheckout(checkout) {
+  try {
+    const gitDir = checkout && commonGitDir(checkout);
+    return gitDir ? path.dirname(gitDir).replace(/\\/g, '/') : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `text` with `{root}` as `checkout`'s primary checkout (else the cwd) and the interpreter tokens as its interpreter. */
 function expand(text, checkout) {
-  let out = String(text).replaceAll('{root}', root);
+  let out = String(text).replaceAll('{root}', primaryCheckout(checkout) || root);
   if (out.includes('{door}')) out = out.replaceAll('{door}', doorPython(checkout));
   if (!checkout || !/\{python\}|<venv python>/.test(out)) return out;
   let python;
