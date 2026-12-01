@@ -177,6 +177,28 @@ def test_the_githooks_runners_pre_push_refusal_is_not_retried_and_reports_the_ho
     assert 'Remedy: merge into main' in report.remedy
 
 
+_RULE_DOOR_REFUSAL = (
+    'SESSION-COMMITS-UNDER-ITS-TASK: integrate/main names a task the task ledger does not hold open: closed.\n'
+    'Door: python -m dev_lab.dev.task open <slug>.\n'
+    '[githooks] pre-push: 1 hook(s) failed: task-bound\n'
+    "error: failed to push some refs to 'origin'\n"
+)
+
+
+def test_a_hook_refusal_in_the_rule_and_door_shape_reaches_the_remedy(tmp_path: Path) -> None:
+    """A hook writing `<RULE>: cause` and `Door: ...` is quoted in the remedy, with the refusing hook's id.
+
+    MEASURED in a consumer (2026-12-01): a lease delete was refused that way and the remedy read only "read the
+    output and fix what was refused" -- with no output, no cause and no door.
+    """
+    argv, _counter = _child(tmp_path, fails=99, message=_RULE_DOOR_REFUSAL, stream='stderr')
+    report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
+    assert report.diagnosis is Diagnosis.HOOK_REFUSED
+    assert 'SESSION-COMMITS-UNDER-ITS-TASK: integrate/main names a task' in report.remedy
+    assert 'Door: python -m dev_lab.dev.task open' in report.remedy
+    assert 'failed: task-bound' in report.remedy
+
+
 def test_a_command_that_succeeds_is_not_retried_at_all(tmp_path: Path) -> None:
     """The cheapest direction, and the one a broken loop breaks first."""
     clock = _Clock()

@@ -35,6 +35,7 @@ from lab_commons.log import emit
 from dev_lab.dev import taskledger
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.native_session import session_of
+from dev_lab.dev.refspec import PushedRef, pushed_refs
 from dev_lab.dev.taskledger import slug_of
 
 __all__ = [
@@ -90,11 +91,16 @@ def _off_task(root: Path) -> str | None:
     return None
 
 
-def refusal(root: Path, *, env: Mapping[str, str]) -> str | None:
+def refusal(root: Path, *, env: Mapping[str, str], pushed: Sequence[PushedRef] = ()) -> str | None:
     """Why an agent's push (or ``forge sync`` commit) in *root* is refused, or ``None``.
 
     Judged only in a required repo, for a native agent session: *root*'s branch names no task open in the ledger.
+    A push whose every ref line (*pushed*) is a deletion publishes no work, so no task is asked of it -- a consumer
+    measured ``branchprune delete`` of a landed branch refused here from integrate/main (2026-12-01); the
+    ``lossless-delete`` row judges a deletion.
     """
+    if pushed and all(ref.deleted for ref in pushed):
+        return None
     try:
         judged = required(root) and bool(session_of(env))
     except ValueError as unread:
@@ -169,10 +175,14 @@ def watch_argv(words: Sequence[str], client: Callable[[], _PrHeads]) -> list[str
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """The ``task-bound`` hook row: exit 1 with :func:`refusal`'s line, else 0."""
-    del argv
+    """The ``task-bound`` hook row: exit 1 with :func:`refusal`'s line, else 0.
+
+    At pre-push (no message-file argument) git's ref lines arrive on stdin; at commit-msg the message file is *argv*.
+    """
+    words = sys.argv[1:] if argv is None else argv
+    lines = sys.stdin.read().splitlines() if not words and sys.stdin is not None and not sys.stdin.isatty() else []
     root = Path.cwd()
-    if (refused := refusal(root, env=os.environ)) is not None:
+    if (refused := refusal(root, env=os.environ, pushed=pushed_refs(lines))) is not None:
         emit(refused, err=True)
         return 1
     return 0
