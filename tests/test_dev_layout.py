@@ -485,6 +485,10 @@ _CLOSED = f"""[layout]
 """
 #: One file of every family kind's every sub-shape, each a format its writer writes.
 _FAMILY_FILES = (
+    'ci/0123456789ab-tests_base-1.log',  # forgeci: a job's whole log
+    'ci/0123456789ab-verify-log-base-1-2/verify-20261125T000000Z.log',  # forgeci: an unpacked artifact
+    'ci/0123456789ab-verify-log-base-1-2/verify-20261125T000000Z.outcomes/parallel/cells-gw0.jsonl',
+    'ci/0123456789ab-measurement-1-1/receipt.json',
     'verify/verify-20261125T000000Z.log',
     'verify/verify-20261125T000000Z.outcome.json',
     'verify/verify-20261125T000000Z.outcomes/parallel/cells-gw0.jsonl',
@@ -515,8 +519,12 @@ def test_a_family_kind_admits_only_its_own_formats_and_shapes_PLANTED(tmp_path) 
     _plant(root, 'output/logs/26/11/25/verify/plot.png')
     _plant(root, 'output/logs/26/11/25/verify/stray/x.log')
     _plant(root, 'output/logs/26/11/25/parts/loose.gz')
+    _plant(root, 'output/logs/26/11/25/ci/job.py')
+    _plant(root, 'output/logs/26/11/25/ci/artifact/deep/x.log')
     found = layout_violations(root)[1]
     assert [line.split(':', 1)[0] for line in found] == [
+        'output/logs/26/11/25/ci/artifact/deep/',
+        'output/logs/26/11/25/ci/job.py',
         'output/logs/26/11/25/parts/loose.gz',
         'output/logs/26/11/25/verify/plot.png',
         'output/logs/26/11/25/verify/stray/',
@@ -568,19 +576,20 @@ def test_a_repo_glob_row_cannot_widen_a_family_kind(tmp_path) -> None:
     ], found
 
 
-def test_a_family_kinds_declared_data_is_not_refused_as_output_code(tmp_path: Path) -> None:
-    """2026-11-26: every layout was refused because the family ``salvage`` kind admits ``.bundle``/``.diff``.
+@pytest.mark.parametrize('name', ['work.bundle', 'work.diff', 'work.patch'])
+def test_a_backup_in_the_salvage_kind_is_refused_and_its_record_is_not(tmp_path: Path, name: str) -> None:
+    """#1039 (user ruling A, 2026-11-27): salvaged work is branches; the ``salvage`` kind holds a ``.json`` record.
 
-    The output-code refusal judges what a REPO declares; a family kind's suffixes are data dev-lab owns
-    (``datedlog.FAMILY_KINDS``). PLANTED CONTROLS: a repo row allowing ``.py`` under output/ is still refused, and
-    a ``.py`` planted in the salvage tree is still a violation.
+    No family kind is an exemption from NO-BACKUP-COPIES. PLANTED CONTROLS: the record is admitted, a bundle,
+    diff or patch beside it is refused by that rule, and a repo row allowing ``.py`` under output/ is still refused.
     """
     root = _checkout(tmp_path)
-    assert '.bundle' in declared_layout(root).rows['output/logs/[0-9][0-9]/[0-9][0-9]/[0-9][0-9]/salvage/*/*/*']
-    _plant(root, 'output/logs/26/11/26/salvage/u/r/c/work.bundle')
+    _plant(root, 'output/logs/26/11/27/salvage/20261127T000000Z-u1+src.json')
     assert layout_violations(root)[1] == []
-    _plant(root, 'output/logs/26/11/26/salvage/u/r/c/work.py')
-    assert any('work.py' in one for one in layout_violations(root)[1])
+    _plant(root, f'output/logs/26/11/27/salvage/{name}')
+    found = layout_violations(root)[1]
+    assert [line.split(':', 1)[0] for line in found] == [f'output/logs/26/11/27/salvage/{name}'], found
+    assert 'NO-BACKUP-COPIES' in found[0]
     coded = _TABLE.replace("'output/logs' = []", "'output/logs' = ['.py']")
     with pytest.raises(LayoutNotDeclared, match='never holds'):
         declared_layout(_checkout(tmp_path / 'coded', coded))

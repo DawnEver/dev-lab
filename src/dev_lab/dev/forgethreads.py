@@ -10,14 +10,17 @@ import contextlib
 import dataclasses
 import datetime as dt
 import json
+import re
 import time
 from http import HTTPStatus
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons import home as _home
 from lab_commons.config import section
 from lab_commons.quantity import Renamed, parse, refuse_renamed
+
+from dev_lab.dev import native_session
 
 if TYPE_CHECKING:
     from dev_lab.dev.forge import Forge
@@ -25,6 +28,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'LABEL',
+    'OWNER',
     'OWN_WINDOW_S',
     'PAGE',
     'Thread',
@@ -41,6 +45,9 @@ __all__ = [
 
 #: The label prefix that subscribes a thread to a task: ``task:<slug>``.
 LABEL: Final = 'task:'
+#: The role an issue names as its owner -- ``(owner <role>, ...)`` in its title or an ``owner: <role>`` body line
+#: (v1 #13's owner table) -- routes it to the task of that name, whose sessions hear it without a subscribe.
+OWNER: Final = re.compile(r'\(owner\s+([A-Za-z0-9][\w.-]*)|^[ \t]*owner:[ \t]*([A-Za-z0-9][\w.-]*)', re.MULTILINE)
 #: Issues per page; a shorter page is the last.
 PAGE: Final = 50
 
@@ -54,14 +61,14 @@ def read_json(path: Path) -> dict:
     """*path*'s JSON object, or ``{}`` when it is missing, unreadable or not an object."""
     try:
         found = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
     return found if isinstance(found, dict) else {}
 
 
 @dataclasses.dataclass(frozen=True)
 class Thread:
-    """One changed issue or PR: its repository, number, kind, title, when it last changed, and its labels."""
+    """One changed issue or PR: its repository, number, kind, title, when it last changed, labels, and owner role."""
 
     forge: Forge
     number: int
@@ -69,6 +76,7 @@ class Thread:
     title: str
     updated: str
     labels: tuple[str, ...] = ()
+    owner: str = ''
 
     @property
     def key(self) -> str:
@@ -78,12 +86,21 @@ class Thread:
 
 def _thread(forge: Forge, raw: dict) -> Thread | None:
     """One issue or PR of *forge* from its ``issues`` listing row, labels inline."""
-    number = raw.get('number')
+    row = cast('dict[str, object]', raw)
+    number = row.get('number')
     if not isinstance(number, int):
         return None
-    kind = 'pull' if raw.get('pull_request') else 'issue'
+    kind = 'pull' if row.get('pull_request') else 'issue'
     labels = tuple(str(one.get('name') or '') for one in raw.get('labels') or () if isinstance(one, dict))
-    return Thread(forge, number, kind, str(raw.get('title') or ''), str(raw.get('updated_at') or ''), labels)
+    title = str(row.get('title') or '')
+    owner = _owner(title) or _owner(str(row.get('body') or ''))
+    return Thread(forge, number, kind, title, str(row.get('updated_at') or ''), labels, owner)
+
+
+def _owner(text: str) -> str:
+    """The owner role *text* names (:data:`OWNER`), lowercased as a task slug; ``''`` when it names none."""
+    found = OWNER.search(text)
+    return next(group for group in found.groups() if group).lower() if found else ''
 
 
 def _cursor_path(forge: Forge) -> Path:
@@ -129,7 +146,7 @@ def read_feed(client: Client) -> list[Thread]:
     return threads
 
 
-#: A thread changed within this many seconds of this machine's own comment on it is that comment, not news.
+#: A thread changed within this many seconds of a session's own comment on it is that comment: no news to THAT session.
 OWN_WINDOW_S: Final = 5.0
 
 
@@ -137,16 +154,29 @@ def _own_path() -> Path:
     return feed_dir() / 'own-comments.jsonl'
 
 
-def record_own(key: str, at: float | None = None) -> None:
-    """Remember that this machine commented on thread *key* at *at* (the one comment door calls it)."""
+def _posting_session() -> str:
+    """The native id of the harness session posting; ``''`` outside one or when ambiguous."""
+    try:
+        return native_session.session_of()
+    except ValueError:
+        return ''
+
+
+def record_own(key: str, at: float | None = None, *, session: str | None = None) -> None:
+    """Remember that *session* (the running one by default) commented on thread *key* at *at* (the comment door).
+
+    Per SESSION, not per machine: several sessions on one workstation coordinate through the forge, so one's
+    comment is news to every other session listening to the thread.
+    """
+    who = _posting_session() if session is None else session
     _own_path().parent.mkdir(parents=True, exist_ok=True)
     with _own_path().open('a', encoding='utf-8') as out:
-        out.write(json.dumps({'key': key, 'at': time.time() if at is None else at}) + '\n')
+        out.write(json.dumps({'key': key, 'at': time.time() if at is None else at, 'session': who}) + '\n')
 
 
-def own() -> dict[str, list[float]]:
-    """Thread key -> the times this machine commented on it (:func:`record_own`)."""
-    found: dict[str, list[float]] = {}
+def own() -> dict[str, list[tuple[float, str]]]:
+    """Thread key -> ``(time, posting session)`` of each own comment on it (:func:`record_own`)."""
+    found: dict[str, list[tuple[float, str]]] = {}
     try:
         lines = _own_path().read_text(encoding='utf-8').splitlines()
     except OSError:
@@ -154,12 +184,12 @@ def own() -> dict[str, list[float]]:
     for raw in lines:
         with contextlib.suppress(ValueError, KeyError, TypeError):
             row = json.loads(raw)
-            found.setdefault(str(row['key']), []).append(float(row['at']))
+            found.setdefault(str(row['key']), []).append((float(row['at']), str(row['session'])))
     return found
 
 
-def is_own(thread: Thread, own: dict[str, list[float]]) -> bool:
-    """Whether *thread*'s newest change is this machine's own comment: within :data:`OWN_WINDOW_S` of one."""
+def is_own(thread: Thread, own: dict[str, list[tuple[float, str]]], session: str) -> bool:
+    """Whether *thread*'s newest change is *session*'s own comment: within :data:`OWN_WINDOW_S` of one it posted."""
     stamps = own.get(thread.key)
     if not stamps or not thread.updated:
         return False
@@ -167,13 +197,14 @@ def is_own(thread: Thread, own: dict[str, list[float]]) -> bool:
         changed = dt.datetime.fromisoformat(thread.updated).timestamp()
     except ValueError:
         return False
-    return any(abs(changed - at) <= OWN_WINDOW_S for at in stamps)
+    return any(who == session and abs(changed - at) <= OWN_WINDOW_S for at, who in stamps)
 
 
 def route(thread: Thread, labels: tuple[str, ...], pr_tasks: dict[str, set[str]]) -> set[str]:
-    """The tasks *thread* belongs to: its ``task:<slug>`` labels and the tasks whose sessions opened it."""
+    """The tasks *thread* belongs to: its ``task:<slug>`` labels, its owner role, the tasks whose sessions opened it."""
     named = {label[len(LABEL) :] for label in labels if label.startswith(LABEL) and len(label) > len(LABEL)}
-    return named | pr_tasks.get(thread.key, set())
+    owned: set[str] = {thread.owner} if thread.owner else set()
+    return named | owned | pr_tasks.get(thread.key, set())
 
 
 #: ``[forgefeed]`` keys retired by the 2026-11-25 ruling (the value carries its unit), refused with their new line.

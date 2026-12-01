@@ -25,6 +25,14 @@ Gitea renders no promoter: the host's ``dev_lab.ops`` promote role owns it.
 
 THE BRANCHES ARE THE REPO'S DECLARATION: :data:`INTEGRATION_PLACEHOLDER` in any string renders as the repo's
 ``[tool.dev_lab.integrator] integration`` (user ruling 2026-11-12: a one-branch repo merges into ``main``).
+THE INTERPRETER IS THE FAMILY'S: :data:`PYTHON_PLACEHOLDER` renders as
+:data:`dev_lab.dev.pythontoolchain.RUNNER_SYNC_FLAGS` (user ruling 2026-11-27), so no workflow types a Python version;
+:data:`MACOS_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.MACOS_PROVISION`, the step installing the macOS
+interpreter; :data:`VENV_PLACEHOLDER` as :data:`~dev_lab.dev.pythontoolchain.FAMILY_VENV`, the venv a bare runner's
+door installs into, made on the family interpreter -- a venv on the runner's own ``python3`` is refused at render
+(:func:`refuse_ambient_venv`). A job that syncs is refused at render unless that step precedes its first sync and
+every sync carries the flags (:func:`refuse_foreign_python`, dev-lab #1105): a macOS part runs on the interpreter
+its setup installed.
 
 SHARED STEPS ARE DECLARED ONCE. The top-level ``_steps`` table (the base's, the repo's ``[tool.dev_lab.ci._steps]``
 merged over it) names step lists; a step ``{ use-steps = "<name>" }`` in any job is replaced by that list at render,
@@ -41,8 +49,9 @@ it works for; neither is rendered. A job renders only where the repo's roles bin
 (:func:`role_jobs`); a step may name its own ``role`` (the sweep inside the promote job) and renders only where that
 role is on ``ci``. A kept job that ``needs`` a job whose role is elsewhere is refused by name: that mix of executors
 has no workflow. A workflow left with no job is not rendered, so a repo with no role on ``ci`` renders none at all.
-Every rendered workflow carries the repo's kinds as :data:`~dev_lab.dev.roles.ROLES_ENV`, so a job -- which holds no
-family layer -- reads the same binding the render did.
+Every role-bound rendered workflow carries the repo's kinds as :data:`~dev_lab.dev.roles.ROLES_ENV`, so a job -- which
+holds no family layer -- reads the same binding the render did. The wheels workflows (:mod:`dev_lab.dev.nativewheels`)
+are bound to no role -- built on Actions everywhere -- and carry none.
 
 THE JUDGE NEEDS NO WORKFLOW (D77): where ``review`` is bound to a ``host`` (a judge), that host fetches each head and
 prepares its bundle itself (:func:`~dev_lab.dev.reviewbundle.fetched`), so nothing is rendered for it; the forge
@@ -59,6 +68,11 @@ A HOSTED PART (a setup, secrets or both) gets its own job, cut from the matrix `
 (:func:`dev_lab.dev.hostedjobs.hosted_jobs`): the one place a repo's
 ``[tool.dev_lab.parts] hosted`` declaration reaches a workflow.
 
+NATIVE WHEELS ARE OPT-IN: a repo's ``[tool.dev_lab.native] wheels`` adds :data:`~dev_lab.dev.nativewheels.WORKFLOW`,
+its ``[tool.dev_lab.native.vendor]`` rows :data:`~dev_lab.dev.nativewheels.VENDOR_WORKFLOW`
+(:mod:`dev_lab.dev.nativewheels`), and its promote job dispatches the wheels on the trunk it promoted; a repo
+without them renders none.
+
 THE REVIEW TOOLING IS PINNED ONCE, BY LOCKS: the ``door`` steps install the dev-lab commit the BASE's ``uv.lock`` pins
 (dev-lab #18), and the ``method`` steps the ai-lab commit THAT dev-lab's lock pins (its ``review`` group) --
 never a floating branch, and never the PR head's own lock (F-76c85dbc4b77).
@@ -71,7 +85,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import re
 import tomllib
 from pathlib import Path
 from typing import Any, Final, cast
@@ -79,8 +92,16 @@ from typing import Any, Final, cast
 from lab_commons import extras
 from lab_commons.log import emit
 
-from dev_lab.dev import hostedjobs, hostedparts
+from dev_lab.dev import hostedjobs, hostedparts, nativewheels
 from dev_lab.dev._forgebackends import BACKENDS, JUDGE_HOST, backend_for, require_producer
+from dev_lab.dev.ciworkflowrefusals import (
+    MACOS_PLACEHOLDER,
+    PYTHON_PLACEHOLDER,
+    VENV_PLACEHOLDER,
+    refuse_ambient_venv,
+    refuse_everything,
+    refuse_foreign_python,
+)
 from dev_lab.dev.ciworkflowshape import (
     BASE_PATH,
     FORGE_KEY,
@@ -96,29 +117,34 @@ from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, policy_from
 from dev_lab.dev.nightlycron import scheduled
+from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS
 from dev_lab.dev.roles import HOST, REVIEW, ROLES_ENV, Roles, roles_at
 from dev_lab.dev.verifybox import wall_of
 
 __all__ = [
     'BY_FORGE',
     'EXTRAS_PLACEHOLDER',
+    'GATES',
     'INTEGRATION_PLACEHOLDER',
     'LIGHT',
+    'MACOS_PLACEHOLDER',
     'PART_MARGIN_MIN',
     'PART_TIMEOUT_PLACEHOLDER',
+    'PYTHON_PLACEHOLDER',
     'RENDERED_BY',
     'RENDER_COMMAND',
     'RETIRED_WORKFLOWS',
     'RUNNERS',
     'SHARED',
     'STAMP',
+    'VENV_PLACEHOLDER',
     'declared_forge',
     'declared_paths',
     'drift',
     'follow_checks',
+    'light_gates',
     'part_timeout_minutes',
     'placed',
-    'refuse_everything',
     'render',
     'repo_forge',
     'runner_labels',
@@ -134,6 +160,9 @@ SHARED: Final = '_steps'
 RUNNERS: Final = '_runners'
 #: The label of the small-memory runner every job that holds no review method nor key runs on.
 LIGHT: Final = 'light'
+
+#: The Gitea workflow running a PR head's environment-free gates on the :data:`LIGHT` runner (user ruling 2026-11-27).
+GATES: Final = 'gates.yml'
 
 #: In any base or layer string, the repo's declared integration branch (``[tool.dev_lab.integrator]``), at render.
 INTEGRATION_PLACEHOLDER: Final = '@integration@'
@@ -223,6 +252,11 @@ def declared_paths(root: Path) -> frozenset[str]:
     forge = repo_forge(root)
     _, tables = _declared(root)
     names = base_names(forge) | {name for name, table in tables.items() if isinstance(table, dict)}
+    text, origin = _declared(root)[0], str(root / 'pyproject.toml')
+    if nativewheels.wheels_workflow(text, origin) is not None:
+        names.add(nativewheels.WORKFLOW)
+    if nativewheels.vendor_workflow(text, origin) is not None:
+        names.add(nativewheels.VENDOR_WORKFLOW)
     return frozenset((WORKFLOW_DIRS[forge] / name).as_posix() for name in names)
 
 
@@ -245,6 +279,7 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
         why = '; '.join(f'{name}: {RETIRED_WORKFLOWS[name]}' for name in stale)
         msg = f'{origin}: [tool.dev_lab.ci] declares a retired workflow -- {why}; delete the table and its file'
         raise ValueError(msg)
+    hosted_on = forge
     for name in base_names(forge):
         declared.setdefault(name, {})
     shared = merge(base.get(SHARED, {}), declared.pop(SHARED, {}))
@@ -270,8 +305,33 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
             raise ValueError(msg)
         rendered = cast('dict[str, Any]', _named(workflow, integration, timeout, extras_words))
         refuse_everything(rendered, f'[tool.dev_lab.ci."{name}"]')
+        refuse_foreign_python(rendered, f'[tool.dev_lab.ci."{name}"]')
+        refuse_ambient_venv(rendered, f'[tool.dev_lab.ci."{name}"]')
         out[name] = (WORKFLOW_DIRS[forge], rendered)
-    return follow_checks(out)
+    for name, wheels in (
+        (nativewheels.WORKFLOW, nativewheels.wheels_workflow(text, origin)),
+        (nativewheels.VENDOR_WORKFLOW, nativewheels.vendor_workflow(text, origin)),
+    ):
+        if wheels is None:
+            continue
+        if hosted_on != 'github':
+            msg = (
+                f'{origin}: [tool.dev_lab.native] renders {name} on GitHub Actions only (no macOS or Windows '
+                f'runner on {hosted_on}) -- build the wheels from a GitHub mirror, or drop the declaration'
+            )
+            raise ValueError(msg)
+        out[name] = (WORKFLOW_DIRS['github'], wheels)
+    return follow_checks(_dispatching(out, text, origin))
+
+
+def _dispatching(
+    rendered: dict[str, tuple[Path, dict[str, Any]]], text: str, origin: str
+) -> dict[str, tuple[Path, dict[str, Any]]]:
+    """*rendered* with ci.yml's promote job dispatching the wheels: its token push of the trunk starts none."""
+    if 'ci.yml' not in rendered:
+        return rendered
+    where, ci = rendered['ci.yml']
+    return {**rendered, 'ci.yml': (where, nativewheels.dispatched(ci, text, origin))}
 
 
 def follow_checks(rendered: dict[str, tuple[Path, dict[str, Any]]]) -> dict[str, tuple[Path, dict[str, Any]]]:
@@ -314,15 +374,19 @@ def part_timeout_minutes(wall_s: int) -> int:
 
 
 def _named(value: object, integration: str, timeout: int, extras_words: str = '') -> object:
-    """*value* with its placeholders rendered (integration branch, part timeout, declared extras). PURE.
+    """*value* with its placeholders rendered (integration branch, part timeout, declared extras, Python). PURE.
 
     :data:`INTEGRATION_PLACEHOLDER` in every string becomes *integration*, :data:`EXTRAS_PLACEHOLDER` the
-    *extras_words*; a string that IS :data:`PART_TIMEOUT_PLACEHOLDER` becomes the int *timeout*.
+    *extras_words*, :data:`PYTHON_PLACEHOLDER` the family :data:`RUNNER_SYNC_FLAGS`, :data:`VENV_PLACEHOLDER`
+    :data:`FAMILY_VENV`, :data:`MACOS_PLACEHOLDER` :data:`MACOS_PROVISION`; a string that IS
+    :data:`PART_TIMEOUT_PLACEHOLDER` becomes the int *timeout*.
     """
     if value == PART_TIMEOUT_PLACEHOLDER:
         return timeout
     if isinstance(value, str):
-        return value.replace(INTEGRATION_PLACEHOLDER, integration).replace(EXTRAS_PLACEHOLDER, extras_words)
+        named = value.replace(INTEGRATION_PLACEHOLDER, integration).replace(EXTRAS_PLACEHOLDER, extras_words)
+        named = named.replace(PYTHON_PLACEHOLDER, RUNNER_SYNC_FLAGS).replace(VENV_PLACEHOLDER, FAMILY_VENV)
+        return named.replace(MACOS_PLACEHOLDER, MACOS_PROVISION)
     if isinstance(value, dict):
         return {key: _named(item, integration, timeout, extras_words) for key, item in value.items()}
     if isinstance(value, list):
@@ -330,25 +394,14 @@ def _named(value: object, integration: str, timeout: int, extras_words: str = ''
     return value
 
 
-#: A sync line installing every extra -- the over-install the per-need declaration ends (user, 2026-11-20).
-_EVERYTHING: Final = re.compile(r'\buv sync\b[^\n]*(--all-extras|--extra[ =]all\b)')
+def light_gates(root: Path) -> bool:
+    """Whether *root*'s Gitea Actions light runner posts its PR heads' fast gates: :data:`GATES` renders for it.
 
-
-def refuse_everything(workflow: object, origin: str) -> None:
-    """ALL-EXTRAS-REFUSED: no rendered step syncs every extra; the repo declares extras and needs instead."""
-    if isinstance(workflow, str):
-        if _EVERYTHING.search(workflow):
-            msg = (
-                f'{origin}: ALL-EXTRAS-REFUSED -- {workflow!r} syncs every extra; declare [tool.dev_lab.dep] extras '
-                '(every environment) and needs (need -> extra), and sync the part with `depneeds flags`'
-            )
-            raise ValueError(msg)
-    elif isinstance(workflow, dict):
-        for item in workflow.values():
-            refuse_everything(item, origin)
-    elif isinstance(workflow, list):
-        for item in workflow:
-            refuse_everything(item, origin)
+    Then the security scan and the head gates are that workflow's, never the HPC serve tick's
+    (:func:`dev_lab.dev.forgeservesteps.prompt`). A GitHub repo, or a Gitea one whose ``merge`` role is not on ``ci``,
+    renders no :data:`GATES`.
+    """
+    return repo_forge(root) == 'gitea' and GATES in _placed(root)
 
 
 def workflows(root: Path) -> dict[str, dict[str, Any]]:

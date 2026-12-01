@@ -25,6 +25,12 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgework',
     'forgeclient',  # the one place a forge Client is built, split from forgework (module-size band)
     'forgestatus',
+    # ORIGINAL: 2026-11-27, a status description longer than its forge stores continues, never cut.
+    'statuscontinuation',
+    # ORIGINAL: 2026-11-28, the hosted CI job log reader (#990) and the native wheel job render; no consumer had either.
+    'forgeci',
+    'forgecirefusal',  # the refusal and its door, split from forgeci at the module-size band (2026-11-29)
+    'nativewheeljobs',
     'forgeoutbox',
     'forgelabels',
     'forgepublish',
@@ -110,10 +116,12 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgeapp',  # a GitHub App as a forge identity (the judge's), new here
     'forgereview_gate',  # the one review gate every merge door reads, split from forgereview_declared
     'forgereview_identity',  # who reviews: the forge's status, never a head's author, new here
+    'forgereview_independent',  # an author's own session never approves its head, new here
     'forgerunshow',  # a cluster run's findings published on the forge, new here
     'forgedraft',  # a PR opens as a draft until its author marks it ready (D53), new here
     'forgehold',  # a PR held from the merge tick by a label where its draft is refused, new here
     'forgeorphan',  # MERGE-OR-DELETE executed: an orphaned PR is labeled to the integrator (2026-11-15)
+    'forgebackfill',  # every integration commit without its parts is queued by name (D395), new here
     'forgebacklog',  # a ready head unreviewed past the bound pages once, new here
     'forgebreakglass',
     'forgeauthnotice',  # the session-start token check: a refused forge token heard before an agent complains
@@ -146,6 +154,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgefeed',  # ORIGINAL: one machine hearer reads declared repos' updated issues into task inboxes (D79, D81)
     'forgethreads',  # the threads read, cursor and own comments, split from forgefeed (module-size band)
     'forgefeedstatus',  # the hearer's liveness, stable interpreter and a task's subscription (v1 #2)
+    'sessionfeed',  # ORIGINAL: what each session hears -- tasks, threads, its PRs -- whatever its branch (D319)
+    'sessionwake',  # ORIGINAL: an idle session woken from its one queue, one adapter per harness (D319)
     'forgewaves',  # ORIGINAL: an unacknowledged break-glass wave reaches each session once (ruling 2026-11-19)
     'prsuperseded',
     # ORIGINAL: a stale pr/* head was caught only after the push, by the forge's alarm (2026-11-07).
@@ -163,4 +173,14 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgesecretnames',
     'producerpriority',  # below-normal producer process priority, split from forgeproduce (2026-11-26)
     'hostsissue',  # the hosts issue (identity, lookup, opening), split from forgehosts (2026-11-26)
+    'hostedsetup',  # ORIGINAL: 2026-11-27, a hosted part's setup posts its own failure class (dev-lab#998)
+    'issuetracked',  # ORIGINAL: 2026-11-30, an integrator-tracked issue's plan and verified close (v1 #13 59279)
+    'forgegates',  # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
+    'issueclaim',  # leased issue claims and the queue render, split from forgeissue (2026-11-30)
+    'issuecomments',  # issue comment reads, split from forgeissue (2026-11-30)
+    'forgetaskplan',  # a tracked task's plan, scope and verified closure, split from forgeissue (2026-11-30)
+    'forgedeadline',  # ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
+    'forgegittimeout',  # ORIGINAL: 2026-11-30, a git timeout under a forge verb is retried, then named
+    'retentionfailed',  # ORIGINAL: 2026-11-30, a failed run's tree kept the ruled 30 days (v1 #1 61252)
+    'retentionqueue',  # ORIGINAL: 2026-12-01, the queue half of retention's in-flight rule, split from retentionplan
 )

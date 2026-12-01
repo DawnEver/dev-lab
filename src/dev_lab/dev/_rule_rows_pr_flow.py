@@ -7,13 +7,19 @@ from __future__ import annotations
 
 ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
-        'ONE-SESSION-ONE-PR',
+        'ONE-BRANCH-ONE-OWNER',
         (
-            'A development agent focused on one task (`LAB_SESSION`, stamped as a `Lab-Session:` trailer) gathers '
-            'its work on one open PR per repo; `forge pr create` never refuses, it tells a second PR of the same '
-            'session which open PR the work belongs on, on stderr and as an `Admission:` line in the PR body.'
+            # Why: user design 2026-11-29 (multi-session part C): ownership is per branch, never per session.
+            'One branch, one PR, one owner at a time: THE CLAIM IS THE BRANCH. `python -m dev_lab.dev.task start '
+            '<slug>/<feature>` pushes `pr/<slug>/<feature>` as a NEW ref (never forced; the forge refusing an '
+            'existing ref is the atomic claim, naming holder and time), then makes its worktree and draft PR. The '
+            'owner is the tip`s `Lab-Session: <agent>:<native id>` trailer, the lease its time (no heartbeat); '
+            '`start --take` takes over a branch with no push for `[tasks] takeover_after` (default 2 h) in its '
+            'worktree when held here, else after `[tasks] remote_takeover_after` (default twice that), by '
+            'fast-forward. A session may hold several PRs, one per branch; the Stop row asks a dirty or unpushed '
+            'task branch to push.'
         ),
-        ('tests/test_dev_labsession.py', 'tests/test_dev_pradmit.py', 'tests/test_dev_forgework.py'),
+        ('tests/test_dev_taskclaim.py', 'tests/test_dev_labsession.py', 'tests/test_dev_pradmit.py'),
     ),
     (
         'NO-STACKED-PRS',
@@ -39,6 +45,52 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'tests/test_dev_ciworkflows.py',
             'tests/test_dev_forgetick.py',
         ),
+    ),
+    (
+        'ONE-PR-PER-TASK',
+        (
+            # Why: v1 ruling D322 (#442): one task, one PR; a second PR splits its review and its evidence.
+            'A task has ONE open PR: on a repo declaring `[tool.dev_lab.ready] one_pr_per_task = true`, `forge pr '
+            'ready <N>` is refused while another open PR references the same issue (`Refs #N` or a closing verb), '
+            'naming that PR and its branch to push to instead (`forgegates`).'
+        ),
+        ('tests/test_dev_forgegates.py',),
+    ),
+    (
+        'EVIDENCE-AT-HEAD',
+        (
+            # Why: v1 ruling D320 (#442): the author's own run is the merge evidence, bound to the sha it ran on.
+            'A PR is marked ready only with its evidence at its head: on a repo declaring `[tool.dev_lab.ready] '
+            'evidence_at_head = true`, `forge pr ready <N>` is refused unless the head sha carries a `success` '
+            "commit status under `evidence/` or its body carries the author's passing `VERDICT` line, plus a cargo "
+            'test or clippy summary line when the diff touches Rust (D394) (`forgegates`).'
+        ),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
+    ),
+    (
+        'D323-REVIEWER',
+        (
+            # Why: v1 rulings D323 and D335 (2) (#442): a contracts-tier change is reviewed BEFORE merge, only it.
+            'A contracts-tier head is reviewed before it merges: on a repo declaring `[tool.dev_lab.ready] '
+            'reviewer_at_head = true`, a head changing a guarded path (a frozen path, a declared IR schema, a '
+            'contracts tree: `forgereview_independent.guarded`, read from the declarations -- or exactly the globs '
+            'of `[tool.dev_lab.ready] substantive` where a repo declares them, D394) is refused at `forge pr '
+            'ready` and waits in the merge decision until a forge review APPROVED that exact head; any other head is '
+            'free of it (`forgegates`).'
+        ),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
+    ),
+    (
+        'BREAK-GLASS-NEEDS-EVIDENCE',
+        (
+            # Why: audit 2026-11-30 (v1 #442); OPT-IN because break-glass bypasses tests (user ruling 2026-11-30).
+            'Break-glass bypasses tests unless a repo opts in: declaring `breakglass_evidence = true` in '
+            '`[tool.dev_lab.ready]` refuses `forge pr breakglass <N>`, sending nothing, unless the head carries a '
+            '`success` verdict (an `evidence/` status or a `tests/<part>`; '
+            'the review is none) and, when it changes a guarded path, a forge review approving that head '
+            '(`forgegates`).'
+        ),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgebreakglass.py'),
     ),
     (
         'FORGE-DOORS-ARE-CONSENT',

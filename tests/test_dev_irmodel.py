@@ -3,20 +3,18 @@
 from __future__ import annotations
 
 import math
-import shutil
 from pathlib import Path
 
+import _ir_fixture_repo
 import pytest
 
 from dev_lab.dev._ir_errors import IRSchemaError
 from dev_lab.dev.ircheck import load
 
-FIXTURE = Path(__file__).parent / 'data' / 'ir_schema' / 'repo'
-
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
-    return Path(shutil.copytree(FIXTURE, tmp_path / 'repo'))
+    return _ir_fixture_repo.build(tmp_path / 'repo')
 
 
 def test_the_fixture_repo_loads_every_module_record_and_quantity(repo: Path) -> None:
@@ -30,7 +28,7 @@ def test_the_fixture_repo_loads_every_module_record_and_quantity(repo: Path) -> 
     batch = ir.modules['samples'].records['Batch']
     widgets = batch.field('widgets')
     assert (widgets.type.kind, widgets.type.item.kind, widgets.type.item.target) == ('list', 'record', 'widgets.Widget')
-    assert widgets.unique_by == 'id'
+    assert widgets.unique_by == ('id',)
     assert ir.modules['samples'].dims == {'n': (1, None)}
     assert ir.quantities['sound_pressure'].db == (2e-5, 20)
     assert ir.quantities['force'].dimension == (1, 1, -2, 0, 0, 0, 0)

@@ -3,7 +3,7 @@
 THE GAP THIS CLOSES, MEASURED 2026-09-17. :mod:`dev_lab.dev.hooks` authors the deny REGISTRY and
 :mod:`dev_lab.dev.hook_adoption` renders it into the engine's own JSON -- its docstring even
 carries the wiring recipe -- but the ENGINE the recipe points at lived in exactly ONE repo
-(``consumer-a/.claude/hooks/deny-commands.js``, wired by a ``PreToolUse`` matcher in that
+(``consumer-a/.claude/hooks/deny-commands.cjs``, wired by a ``PreToolUse`` matcher in that
 repo's ``.claude/settings.json``). A ``find`` over the installed ``lab_commons`` returned no ``.js``
 at all. So a repo could render a perfectly correct ``deny-rules.json`` and be left with AN INERT
 DECLARATION THAT READS AS A GUARD -- precisely the defect the registry exists to remove, arriving
@@ -51,6 +51,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev._hook_admit import ASSUME_WIRED
 from dev_lab.dev.jsrun import node_path
 
 __all__ = [
@@ -69,7 +70,7 @@ __all__ = [
 ]
 
 #: Every shipped engine is JavaScript; the suffix is what :data:`ENGINES` is derived through.
-ENGINE_SUFFIX: Final = '.js'
+ENGINE_SUFFIX: Final = '.cjs'
 
 #: The provenance line every shipped engine carries, and the ONE string an installed copy is
 #: recognized by. Its absence in an occupied slot means somebody else's engine is there -- a
@@ -138,6 +139,7 @@ def run_engine(
     agent_id: str | None = None,
     hint: bool = False,
     live_run: bool = True,
+    assume_wired: bool = False,
     metrics_root: Path | None = None,
     background: bool = False,
 ) -> str | None:
@@ -161,7 +163,7 @@ def run_engine(
     agree today because somebody reinstalled, not because they cannot differ.
 
     Args:
-        engine: the ``deny-commands.js`` to run -- a consumer's installed copy, or
+        engine: the ``deny-commands.cjs`` to run -- a consumer's installed copy, or
             :func:`engine_path` for the one this wheel ships. Say which; never guess.
         command: the Bash command line the agent asked for.
         rules: the ``deny-rules.json`` to judge it against.
@@ -174,6 +176,10 @@ def run_engine(
             PROBE of which rule owns a shape passes ``False``: the probing suite is itself a run in the
             checkout it probes, so the state row would answer for every shape it covers (a downstream cutover,
             2026-10-25). The payload key carrying it is one the tool never sends, so no agent command can.
+        assume_wired: take every tree a history-writing verb targets as hook-wired, so ``HOOKS-ARE-WIRED`` judges
+            nothing. A shape PROBE passes ``True``: wiring is the probing box's state, and a hosted checkout
+            declares stages it never installs (dev-lab fa9d6f2b). The payload key carrying it
+            (:data:`dev_lab.dev._hook_admit.ASSUME_WIRED`) is one the tool never sends.
         background: send the call as ``run_in_background``, as the tool does for a background shell; a
             ``when: 'background'`` row binds only then.
         metrics_root: the checkout a refusal of this probe is logged in; ``None`` logs none. A probe is a
@@ -200,6 +206,7 @@ def run_engine(
         'cwd': str(cwd) if cwd is not None else '',
         **({'agent_id': agent_id} if agent_id is not None else {}),
         **({} if live_run else {LIVE_RUN_ABSENT: True}),
+        **({ASSUME_WIRED: True} if assume_wired else {}),
         METRICS_ROOT: str(metrics_root) if metrics_root is not None else '',
     }
     done = _door.run(
@@ -236,7 +243,7 @@ def decide(
 
     THE SUBJECT IS THE WHEEL, AND THAT IS THE ONLY QUESTION THIS ANSWERS: *does the engine this
     family ships refuse this shape?* A body asking about a CHECKOUT wants :func:`run_engine` with
-    that checkout's own ``.claude/hooks/deny-commands.js`` -- the installed copy drifts, and the
+    that checkout's own ``.claude/hooks/deny-commands.cjs`` -- the installed copy drifts, and the
     measurement is in :func:`run_engine`. A shipped NAME is what makes a call read as a family
     question; a PATH is what makes it read as a repo question.
 

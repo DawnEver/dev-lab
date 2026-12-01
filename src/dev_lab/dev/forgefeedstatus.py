@@ -5,28 +5,35 @@
 * THE LOCK AND THE BEAT. The hearer holds ``lock.json`` (pid, creation stamp, interpreter) and writes
   ``beat.json`` after every tick, both under :func:`~dev_lab.dev.forgethreads.feed_dir`. A recycled pid reads as
   gone (:func:`alive`).
-* A STABLE INTERPRETER. The hearer outlives every session, so it runs from the MAIN checkout's current environment
-  (:func:`stable_python`) -- never a linked worktree's, which is republished or pruned under it (v1 #2: a hearer
-  started from ``.claude/worktrees/<lane>/.venv`` died with that lane's environment).
+* A DECLARED STABLE INTERPRETER. The hearer outlives every session, so it runs from the dev-lab TOOL environment:
+  the current environment of the checkout the machine file declares as ``[repos] dev-lab`` (:func:`stable_python`)
+  -- never the caller's tree, whose main may be an empty root with no pyproject (D319) or on any branch, and never a
+  linked worktree's, which is republished or pruned under it (v1 #2).
 * THE DOOR. Whatever cannot start it names :func:`start_door`; a label write that subscribes a task while no hearer
   runs says so (:func:`unheard_notice`).
-* ``forgefeed status [<slug>]`` (:func:`status`): the hearer (pid, interpreter, last tick) and the task's
-  subscription -- the open issues labeled ``task:<slug>`` in each declared repository -- and its kept events.
+* ``forgefeed status [<slug>]`` (:func:`status`): the hearer (pid, interpreter, last tick), then EACH SESSION by
+  name -- whether it hears, since when, else why not and the door (:func:`deaf`, D319) -- then the task's
+  subscription -- the open issues labeled ``task:<slug>`` in each declared repository -- and its kept events. The
+  session-start hook says the same :func:`deaf` reasons, so no session starts silently deaf.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import signal
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
+from lab_commons.config import section
 from lab_commons.liveness import still_the_same_process
 
-from dev_lab.dev.backgroundrun import repo_main
+from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import LABEL, feed_dir, read_json
+from dev_lab.dev.forgewatch import env_superseded
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import current
 
@@ -41,9 +48,13 @@ __all__ = [
     'NoStableInterpreter',
     'alive',
     'beat_path',
+    'deaf',
+    'foreign_env',
+    'hearer_retired',
     'lock_path',
     'running',
     'stable_python',
+    'stale',
     'start_door',
     'status',
     'unheard_notice',
@@ -51,6 +62,8 @@ __all__ = [
 
 #: The rule the hearer serves.
 RULE: Final = 'TASK-HEARS-ITS-FORGE-EVENTS'
+#: The ``[repos]`` key of the checkout whose environment is the hearer's declared tool environment.
+TOOL_REPO: Final = 'dev-lab'
 #: How many open issues one repository lists for a subscription.
 _LISTED: Final = 100
 
@@ -73,7 +86,7 @@ def alive(held_by: Mapping[str, object]) -> bool:
     """Whether the process *held_by* names (pid and creation stamp) still runs; a recycled pid is gone."""
     try:
         return bool(still_the_same_process(int(str(held_by['pid'])), held_by.get('created')))
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return False
 
 
@@ -82,55 +95,134 @@ def running() -> bool:
     return alive(read_json(lock_path()))
 
 
-def stable_python(root: Path) -> tuple[Path, Path]:
-    """``(main checkout, interpreter)`` the hearer runs in: the CURRENT environment of *root*'s MAIN checkout.
+def stale() -> str:
+    """Why the live hearer runs OLD code: its interpreter is not the declared tool environment's current one; ``''``.
 
-    Found from any tree of the repository; never a linked worktree's environment.
+    A hearer outlives every environment update; one started before a publish keeps the code it loaded, so it hears
+    nothing a newer version added (live test 2026-11-30: a hearer from an 11-27 environment ignored every session
+    subscription). ``''`` when none runs or no tool environment is declared (that is :func:`deaf`'s own cause).
+    """
+    held = cast('dict[str, object]', read_json(lock_path()))
+    if not alive(held):
+        return ''
+    try:
+        python = stable_python()[1]
+    except NoStableInterpreter:
+        return ''
+    running_from = str(held.get('python') or '')
+    with contextlib.suppress(OSError):
+        if running_from and Path(running_from).resolve() == python.resolve():
+            return ''
+    return (
+        f'the hearer (pid {held.get("pid")}) runs stale code from {running_from or "an unrecorded interpreter"}, '
+        f'not the current tool environment {python}'
+    )
+
+
+def hearer_retired() -> str:
+    """Why THIS hearer stops now: its venv is superseded, or it is not the current tool environment's; ``''``."""
+    return env_superseded() or foreign_env(sys.executable)
+
+
+def foreign_env(python: str) -> str:
+    """Why a hearer running from *python* must stop: it is not the current tool environment's interpreter; ``''``.
+
+    MEASURED 2026-11-30 (v1 #442): a hearer launched by an older dev-lab pinned in a consumer's venv ran from that
+    checkout's retired ``.venvs/<name>`` while status expected dev-lab's current env, so every session was deaf. The
+    hearer asks this on every tick and exits on a cause, naming the door that starts it from the current env.
+    """
+    try:
+        current_python = stable_python()[1]
+    except NoStableInterpreter as missing:
+        return str(missing)
+    with contextlib.suppress(OSError):
+        if Path(python).resolve() == current_python.resolve():
+            return ''
+    return (
+        f'{RULE}: this hearer runs from {python}, not the current tool environment {current_python}; it exits so '
+        f'the current one can hear. door: {current_python} -m dev_lab.dev.forgefeed start'
+    )
+
+
+#: How long :func:`current_hearer` waits for a stale hearer it stopped to be gone.
+_STOP_WAIT_S: Final = 10.0
+
+
+def current_hearer() -> bool:
+    """Whether a hearer on CURRENT code runs; a :func:`stale` one is this machine's own daemon -- stopped here.
+
+    The designed upgrade path: the stale hearer is ended (bounded wait) so ``start`` takes its lock over, never a
+    second hearer beside it.
+    """
+    if not running():
+        return False
+    if not stale():
+        return True
+    holder = cast('dict[str, object]', read_json(lock_path()))
+    _stop_hearer(int(str(holder['pid'])))
+    return False
+
+
+def _stop_hearer(pid: int) -> None:
+    """End this machine's own stale hearer and wait (bounded) until it is gone; its lock is then taken over."""
+    with contextlib.suppress(OSError):
+        os.kill(pid, signal.SIGTERM)  # TerminateProcess on Windows
+    deadline = time.monotonic() + _STOP_WAIT_S
+    while running() and time.monotonic() < deadline:
+        time.sleep(0.2)
+
+
+def stable_python(repos: Mapping[str, object] | None = None) -> tuple[Path, Path]:
+    """``(tool checkout, interpreter)`` the hearer runs in: the CURRENT environment of ``[repos] dev-lab``.
+
+    *repos* is the machine file's ``[repos]`` (read when ``None``). Independent of the caller's tree and its branch.
 
     Raises:
-        NoStableInterpreter: *root* is in no git checkout, or its main checkout has no environment.
+        NoStableInterpreter: no ``[repos] dev-lab`` is declared, or its checkout has no environment.
 
     """
-    main = repo_main(root)
-    if main is None:
+    declared = cast('Mapping[str, object]', section('repos') or {}) if repos is None else repos
+    if not declared.get(TOOL_REPO):
         msg = (
-            f'{RULE}: {root} is in no git checkout, so no main checkout holds a stable interpreter for the hearer; '
-            'start it from a main checkout: <its python> -m dev_lab.dev.forgefeed start'
+            f'{RULE}: the machine file declares no [repos] {TOOL_REPO}, so no stable tool environment holds the '
+            f'hearer; declare the dev-lab checkout there, bootstrap it (python -m dev_lab.dev.dep --bootstrap '
+            '<that checkout>), then start the hearer: <its python> -m dev_lab.dev.forgefeed start'
         )
         raise NoStableInterpreter(msg)
-    python = current(main).joinpath(*VENV_LAYOUTS[os.name][1:])
+    tool = Path(str(declared[TOOL_REPO]))
+    python = current(tool).joinpath(*VENV_LAYOUTS[os.name][1:])
     if not python.is_file():
         msg = (
-            f'{RULE}: the main checkout {main} has no environment ({python} is missing), and the hearer never runs '
-            f'from a worktree venv; bootstrap it (python -m dev_lab.dev.dep --bootstrap {main}), then start the '
-            f'hearer: {python} -m dev_lab.dev.forgefeed start'
+            f'{RULE}: the dev-lab tool checkout {tool} ([repos] {TOOL_REPO}) has no environment ({python} is '
+            f'missing), and the hearer never runs from a session tree; bootstrap it (python -m dev_lab.dev.dep '
+            f'--bootstrap {tool}), then start the hearer: {python} -m dev_lab.dev.forgefeed start'
         )
         raise NoStableInterpreter(msg)
-    return main, python
+    return tool, python
 
 
-def start_door(root: Path) -> str:
-    """The command that starts the hearer for *root*'s machine, from its stable interpreter."""
+def start_door() -> str:
+    """The command that starts the machine's hearer, from its declared tool interpreter."""
     try:
-        python = str(stable_python(root)[1])
+        python = str(stable_python()[1])
     except NoStableInterpreter:
-        python = '<main checkout python>'
+        python = '<[repos] dev-lab python>'
     return f'{python} -m dev_lab.dev.forgefeed start'
 
 
-def unheard_notice(root: Path, labels: Iterable[str]) -> str | None:
+def unheard_notice(labels: Iterable[str]) -> str | None:
     """The line a ``task:<slug>`` label write says while no hearer runs; ``None`` when one runs or none subscribes."""
     tasks = sorted({label for label in labels if label.startswith(LABEL) and len(label) > len(LABEL)})
     if not tasks or running():
         return None
     return (
         f'{RULE}: no hearer runs on this machine, so {", ".join(tasks)} is labeled but not heard; '
-        f'start it: {start_door(root)}'
+        f'start it: {start_door()}'
     )
 
 
-def _hearer(root: Path, now: float) -> list[str]:
-    held: dict[str, object] = read_json(lock_path())
+def _hearer(now: float) -> list[str]:
+    held = cast('dict[str, object]', read_json(lock_path()))
     beat: dict[str, object] = read_json(beat_path())
     tick = beat.get('at')
     ago = f'last tick {now - float(tick):.0f} s ago' if isinstance(tick, int | float) else 'no tick recorded'
@@ -138,8 +230,11 @@ def _hearer(root: Path, now: float) -> list[str]:
         python = str(held.get('python') or '(interpreter not recorded)')
         hosts = beat.get('hosts')
         heard = len(cast('list[object]', hosts)) if isinstance(hosts, list) else 0
-        return [f'hearer: running, pid {held["pid"]} ({python}), {ago}, {heard} repos heard']
-    return [f'hearer: NOT running ({ago}); start it: {start_door(root)}']
+        said = f'hearer: running, pid {held["pid"]} ({python}), {ago}, {heard} repos heard'
+        if cause := stale():
+            said += f' -- STALE: {cause}; restart it on the current code: {start_door()}'
+        return [said]
+    return [f'hearer: NOT running ({ago}); start it: {start_door()}']
 
 
 def _subscribed(slug: str, clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> list[str]:
@@ -158,8 +253,47 @@ def _subscribed(slug: str, clients: Callable[[Forge], Client], forges: Iterable[
     return [f'task {slug}: {found} open thread(s) labeled {label}', *lines]
 
 
+def _iso(at: float) -> str:
+    return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
+
+
+def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
+    """Why *session* would not hear, each with its door; ``[]`` when it hears."""
+    found: list[tuple[str, str]] = []
+    if not running():
+        found.append(('no hearer runs on this machine', start_door()))
+    elif cause := stale():
+        found.append((cause, start_door()))
+    else:
+        beat = cast('dict[str, object]', read_json(beat_path()))
+        at, fresh = beat.get('at'), beat.get('fresh_s')
+        if isinstance(at, int | float) and isinstance(fresh, int | float) and now - at > fresh:
+            holder = cast('dict[str, object]', read_json(lock_path()))
+            door = f'stop pid {holder.get("pid")}, then {start_door()}'
+            found.append((f'the hearer has not ticked since {_iso(at)}', door))
+    subs = sessionfeed.subscriptions(session)
+    if not (subs.tasks or subs.threads or sessionprs.open_rows(session)):
+        door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug> | <forge>/<o>/<r>#<n>'
+        found.append(('subscribed to nothing and no open PR', door))
+    return found
+
+
+def _sessions(now: float) -> list[str]:
+    lines: list[str] = []
+    for session in sorted(set(sessionfeed.subscribers()) | set(_forgefeed_inbox.sessions())):
+        if why := deaf(session, now=now):
+            lines.append(f'session {session}: DEAF -- ' + ' | '.join(f'{cause}; door: {door}' for cause, door in why))
+            continue
+        subs, rows = sessionfeed.subscriptions(session), sessionprs.open_rows(session)
+        since = subs.since or min(row.at for row in rows)
+        heard = [f'tasks {", ".join(sorted(subs.tasks))}'] if subs.tasks else []
+        heard += [f'threads {", ".join(sorted(subs.threads))}'] if subs.threads else []
+        heard += [f'{len(rows)} open PR(s)'] if rows else []
+        lines.append(f'session {session}: hears since {_iso(since)} ({"; ".join(heard)})')
+    return lines or ['sessions: none subscribed and none with a PR on this machine']
+
+
 def status(
-    root: Path,
     slug: str | None,
     *,
     clients: Callable[[Forge], Client],
@@ -168,7 +302,8 @@ def status(
     now: float | None = None,
 ) -> list[str]:
     """``forgefeed status [<slug>]``: the hearer's liveness, then -- given a task -- its subscription and queue."""
-    lines = _hearer(root, time.time() if now is None else now)
+    clock = time.time() if now is None else now
+    lines = [*_hearer(clock), *_sessions(clock)]
     if slug is None:
         return [*lines, 'task: none named and this checkout works on none; ask: forgefeed status <slug>']
     lines += _subscribed(slug, clients, forges)

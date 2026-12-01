@@ -1,6 +1,6 @@
 """Check a config-source repository OFF its hosts: the CI of the repository ``[ops.config] source`` names.
 
-Five checks, each generic (the repository's own facts arrive as the files it holds):
+Seven checks, each generic (the repository's own facts arrive as the files it holds):
 
 - a HOST file is a server's (``[ops]``), a development machine's (``[dev]``, :mod:`dev_lab.dev.devhost`,
   checked with the family file: a restated family key is refused; the machine tables it renders are open, but
@@ -21,6 +21,15 @@ Five checks, each generic (the repository's own facts arrive as the files it hol
   and the binding are one fact, the binding its source;
 - no development machine's host file declares a route (ssh jump, host key, endpoint) to another one
   (:func:`check_routes`, MACHINES-MEET-ONLY-THROUGH-THE-FORGE): they meet only through the forge;
+- a forge's ``write`` account covers every ``[ops.forge] repos`` entry or withholds it BY NAME (:func:`write_gaps`):
+  agents push, open PRs and read the CI that gates them through it, and a repo it does not hold may refuse it
+  that CI's logs;
+- a fact is declared once, a restatement refused (hosts-config #44): an account's ``[deploy] repos`` row naming a
+  ``[family_repos]`` row takes its url and ref from it (:func:`dev_lab.dev.accounthost.resolved_repos`), and a
+  forge login's ``repos`` equal to the forge's set less its ``withheld`` is refused at load
+  (:class:`dev_lab.ops.giteaadmin.Forge`);
+- a GitHub repo is tested by GitHub Actions alone (:mod:`dev_lab.dev.githubtests`, GITHUB-TESTS-ON-ACTIONS): a
+  ``tests`` binding off ``"ci"`` for one, or an account's ``[deploy] repos`` row that would serve one, is refused;
 - a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configdoor.boundary`): merging it
   grants nothing, applying it still needs the user's ``ops.config`` consent, so the PR is labeled :data:`LABEL`.
 
@@ -34,12 +43,23 @@ import re
 import tomllib
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 from urllib.parse import urlsplit
 
+from lab_commons.box.machine import seat_count
 from lab_commons.log import emit
 
-from dev_lab.dev import accounthost, devschema, devservers, oraclegc, rolecheck, roles, testcost, writeroots
+from dev_lab.dev import (
+    accounthost,
+    devschema,
+    devservers,
+    githubtests,
+    oraclegc,
+    rolecheck,
+    roles,
+    testcost,
+    writeallow,
+)
 from dev_lab.dev.machineroutes import route_defects
 from dev_lab.ops import clientkeys
 from dev_lab.ops import config as opsconfig
@@ -56,6 +76,8 @@ __all__ = [
     'check_routes',
     'main',
     'needs_consent',
+    'vendor_seat_defects',
+    'write_gaps',
 ]
 
 #: Tables a machine holds for itself; the family layer never carries them.
@@ -87,6 +109,25 @@ def _undeclared(table: Mapping[str, Any], schema: Mapping[str, Any], prefix: str
             yield from _undeclared(value, schema[key], f'{prefix}{key}.')
 
 
+def vendor_seat_defects(dev: object, where: str = '[dev]') -> list[str]:
+    """Defects of every ``[dev.vendors.<name>] seats`` under *dev*: a positive int or "unlimited", by ``seat_count``.
+
+    Judged here and not in :mod:`dev_lab.dev.devschema`, which the hook path imports and the box may not ride on.
+    ``seats = 0`` is a ruled "none here" (ruling 2026-11-12): it renders no capability row; the tool stays withheld.
+    """
+    vendors: Any = cast('dict[str, Any]', dev).get('vendors') if isinstance(dev, dict) else None
+    rows = cast('dict[str, Any]', vendors) if isinstance(vendors, dict) else {}
+    found: list[str] = []
+    for name, vendor in rows.items():
+        seats: Any = cast('dict[str, Any]', vendor).get('seats', 0) if isinstance(vendor, dict) else 0
+        if seats != 0:
+            try:
+                seat_count(name, seats)
+            except ValueError as bad:
+                found.append(f'{where}.vendors.{name}.seats: {bad}')
+    return found
+
+
 def check_host(path: Path, family: Path | None = None) -> list[str]:
     """Defects of a host file as the live door would load it, judged by structure alone, plus undeclared keys."""
     try:
@@ -95,9 +136,10 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
         return [f'{path.name}: {bad}']
     shared = tomllib.loads(family.read_text(encoding='utf-8')) if family is not None else {}
     table = parsed.get('writeroots', {})
-    allow = [f'{path.name}: {line}' for line in writeroots.allow_defects(table.get('allow', []))] if table else []
+    allow = [f'{path.name}: {line}' for line in writeallow.allow_defects(table.get('allow', []))] if table else []
     if accounthost.is_account(parsed):
-        return allow + [f'{path.name}: {line}' for line in accounthost.check(path, parsed, shared)]
+        found = allow + [f'{path.name}: {line}' for line in accounthost.check(path, parsed, shared)]
+        return found + [f'{path.name}: {line}' for line in githubtests.account_refusals(path.stem, parsed, shared)]
     found = allow + rolecheck.host_refusals(path.name, parsed)
     found += [f'{path.name}: [{name}] is a family fact ({why}); it lives in family.toml'
               for name, why in FAMILY_ONLY.items() if name in parsed]  # fmt: skip
@@ -106,6 +148,7 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
                      f'declare a machine key as [dev] {clientkeys.DEV_KEY} in its own host file')  # fmt: skip
     if 'dev' in parsed:
         found += [f'{path.name}: {line}' for line in devschema.check(parsed, shared)]
+        found += [f'{path.name}: {line}' for line in vendor_seat_defects(parsed['dev'])]
         found += [f'{path.name}: {line}' for line in testcost.budget_defects(parsed.get(testcost.BUDGET_TABLE, {}))]
         if 'ssh' in parsed:
             found += [f'{path.name}: {line}' for line in devschema.ssh_defects(parsed['ssh'])]
@@ -115,6 +158,7 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
         except (ValueError, TypeError, KeyError) as bad:
             return [*found, f'{path.name}: {bad}']
         found += [f'{path.name}: {line}' for line in _forge_repos(parsed.get('ops', {}), shared)]
+        found += [f'{path.name}: {line}' for line in write_gaps(parsed.get('ops', {}).get('forge', {}))]
     schema = {
         **DEFAULTS,
         'ops': {},
@@ -171,6 +215,41 @@ def _forge_repos(ops: Mapping[str, Any], family: Mapping[str, Any]) -> list[str]
     return found
 
 
+def write_gaps(forge: Mapping[str, Any]) -> list[str]:
+    """Each ``write`` account of ``[ops.forge]`` that omits a forge repo without withholding it by name.
+
+    A write account is one agents work through: it pushes, opens PRs and reads the CI that gates them on every
+    forge repo, and only a repo it holds as a collaborator gives it the Actions unit (a team-only reach may not).
+    So its ``repos`` (absent: the forge's set) must cover ``[ops.forge] repos``, except the repos its ``withheld``
+    names -- the explicit exclusion. A withheld repo the account holds, or one the forge lacks, is refused too.
+    """
+    shared, found = _names(forge.get('repos')), list[str]()
+    accounts: Mapping[str, Any] = forge.get('accounts') or {}
+    for login, row in accounts.items():
+        if not isinstance(row, Mapping) or cast('Mapping[str, Any]', row).get('role') != 'write':
+            continue
+        declared = cast('Mapping[str, Any]', row)
+        withheld = _names(declared.get('withheld'))
+        held = set(_names(declared['repos'])) if 'repos' in declared else set(shared) - set(withheld)
+        where = f'[ops.forge.accounts.{login}]'
+        if stray := sorted(set(withheld) - set(shared)):
+            found.append(f'{where} withheld names {stray}, no [ops.forge] repos entry')
+        if granted := sorted(set(withheld) & held):
+            found.append(f'{where} withheld names {granted}, which its repos grant: drop one')
+        if missing := [repo for repo in shared if repo not in held and repo not in withheld]:
+            whole = held | set(missing) == set(shared)
+            add = 'drop its repos line (it then holds the whole set)' if whole else f'add {missing} to its repos'
+            named = ', '.join(f'"{repo}"' for repo in missing)
+            found.append(f'{where} repos omits {missing}: a write account works on, and reads the CI of, every '
+                         f'[ops.forge] repo -- {add}, or exclude by name: withheld = [{named}]')  # fmt: skip
+    return found
+
+
+def _names(value: object) -> list[str]:
+    """A TOML list of repo names as strings; anything else holds none."""
+    return [str(item) for item in cast('list[object]', value)] if isinstance(value, list) else []
+
+
 def _leaves(table: Mapping[str, Any], prefix: str = '') -> Iterator[tuple[str, Any]]:
     for key, value in table.items():
         dotted = f'{prefix}{key}'
@@ -193,6 +272,10 @@ def check_family(path: Path) -> list[str]:
     except tomllib.TOMLDecodeError as bad:
         return [f'{path.name}: not TOML: {bad}']
     found = [f'{path.name}: {line}' for line in devschema.check_family(parsed)]
+    dev = parsed.get('dev', {})
+    seats = vendor_seat_defects(dev) + vendor_seat_defects(dev.get('default'), '[dev].default')
+    found += [f'{path.name}: {line}' for line in seats]
+    found += [f'{path.name}: {line}' for line in githubtests.family_refusals(parsed)]
     servers = parsed.get('dev', {}).get(devservers.KEY)
     if servers is not None and not devservers.defects(servers):  # a malformed one is devschema's line above
         try:

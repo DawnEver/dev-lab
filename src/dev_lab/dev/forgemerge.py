@@ -4,9 +4,11 @@ User ruling 2026-10-19: every change is a short-lived branch returning by a PR t
 which takes ONLY server-side merges. THE TEST PARTS GATE THAT MERGE (user ruling 2026-11-04, superseding
 2026-10-29's "parts never gate", after dev-lab#78 merged with ``tests/base`` FAILED and reddened integration): every
 part the head needs stands PASS (:func:`dev_lab.dev.platformparts.standing`, the reading promotion uses at scope full
-in :func:`dev_lab.dev.integrate.promote`); absent or pending waits, FAIL refuses -- every HOSTED part: a hand part
-(:func:`~dev_lab.dev.forgemergewaits.hand_parts`, user ruling 2026-11-10) is named and tested later, never waited
-on. Opted into by declaring ``[tool.dev_lab.integrator] pr_merges_since = "<sha>"``; from then on the integration
+in :func:`dev_lab.dev.integrate.promote`); absent or pending waits, FAIL refuses -- every GATING part (``base``,
+``cargo``, a pull request's hosted parts, and the parts of each OS ``[tool.dev_lab.integrator] merge_systems`` names,
+Windows by default: user ruling 2026-11-27, :func:`~dev_lab.dev.forgemergewaits.gates`): a hand part
+(:func:`~dev_lab.dev.forgemergewaits.hand_parts`, user ruling 2026-11-10) is named and tested later, never waited on.
+Opted into by declaring ``[tool.dev_lab.integrator] pr_merges_since = "<sha>"``; from then on the integration
 tick (:func:`dev_lab.dev.forgeintegration.tick`) asks :func:`decide` of each open PR into integration and, when
 nothing is missing, asks the forge to merge it (:func:`dev_lab.dev.forgemergecall.merge`). A client push adding a
 commit to the branch is refused at pre-push (:mod:`dev_lab.dev.sessionbranch`, P5).
@@ -33,7 +35,9 @@ A PR IS MERGED WHEN, and only when, read from the object store and the forge (a 
 checks standing ``success`` (:func:`~dev_lab.dev.forgemergewaits.checks_wait`) IN PLACE of the first, fourth and
 fifth conditions, which a serve host posts):
 
-* its head's HOSTED test parts all stand PASS (:func:`~dev_lab.dev.forgemergewaits.parts_wait`); a hand part is
+* its head's GATING test parts all stand PASS (:func:`~dev_lab.dev.forgemergewaits.parts_wait`): ``tests/base``,
+  ``tests/cargo``, its hosted parts, and ``tests/windows`` and ``tests/base@windows`` under the family's default
+  ``merge_systems``; a hand part is
   named, never waited on (:func:`~dev_lab.dev.forgemergewaits.hand_parts`, user ruling 2026-11-10);
 * its review is ADVISORY and never a condition (user rulings 2026-11-11/12, both forges): the review still runs at
   the PR's first merge-ready head (:mod:`dev_lab.dev.reviewturn`) and posts its comment and ``tests/review``; a head
@@ -46,8 +50,8 @@ fifth conditions, which a serve host posts):
   findings, ``error`` is a scan that gave no answer, and both wait;
 * its head's push-row GATES stand ``success`` (:func:`dev_lab.dev.forgeheadgate.gates_wait`: ``session-branch``,
   user ruling 2026-11-07) -- the same judge the pre-push row calls, posted by the forge, so a consumer's stale hook
-  never disarms it; absent, ``error`` or ``failure`` waits. ``pr-current`` and ``lock/lag`` are ALARMS, never waited
-  on (W5, dev-lab#644): a stale head is judged by the trial merge below, at merge time;
+  never disarms it; absent, ``error`` or ``failure`` waits. ``pr-current``, ``lock/lag`` and ``hooks-wired`` are
+  ALARMS, never waited on (W5, dev-lab#644): a stale head is judged by the trial merge below, at merge time;
 * its head merges into ``origin/<integration>`` with no conflict (it contains integration, or the
   three-way merge is clean -- :func:`dev_lab.dev.trialmerge.trial`);
 * the merge commit the forge will write passes the merge audit
@@ -81,12 +85,14 @@ from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import WAITING
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgegates import merge_walls
 from dev_lab.dev.forgeheadgate import alarms_said
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgemergewaits import hand_note, off_record, recorded_as_ran, red_checks, status_waits
 from dev_lab.dev.forgemessages import MESSAGES_NOT_DECLARED, message_row, message_wait
 from dev_lab.dev.forgereview_declared import load_review
 from dev_lab.dev.forgereview_gate import review_gate
+from dev_lab.dev.forgereview_independent import independence
 from dev_lab.dev.forgestatus import fingerprints_at, status_list
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
@@ -170,8 +176,8 @@ def decide(
     as ran (RED-INTEGRATION-MERGES); every other red still waits, named with that door.
     """
     hosted = _hosted(root)
-    unrecorded = off_record(statuses, record, hosted=hosted)
-    statuses = recorded_as_ran(statuses, record, hosted=hosted)
+    unrecorded = off_record(statuses, record, systems=policy.merge_systems, hosted=hosted)
+    statuses = recorded_as_ran(statuses, record, systems=policy.merge_systems, hosted=hosted)
     into = policy.integration
     base = f'refs/remotes/origin/{into}'
     message = merge_message(branch, number, policy)
@@ -221,8 +227,10 @@ def decide(
         f'file and push the redone branch'
         for sha, problems in undeclared
     ]
-    waiting = len(missing) == len(waits) and not red_checks(statuses, hosted=hosted)  # the review is never in missing
-    return Decision(tuple(missing), message, unreviewed, waived, _notes(root, statuses, hosted), waiting)
+    # the review is never in missing
+    waiting = len(missing) == len(waits) and not red_checks(statuses, systems=policy.merge_systems, hosted=hosted)
+    notes = _notes(root, statuses, systems=policy.merge_systems, hosted=hosted)
+    return Decision(tuple(missing), message, unreviewed, waived, notes, waiting)
 
 
 def _hosted(root: Path) -> frozenset[str]:
@@ -231,12 +239,14 @@ def _hosted(root: Path) -> frozenset[str]:
     return pull_request_parts(pyproject.read_text(encoding='utf-8')) if pyproject.is_file() else frozenset()
 
 
-def _notes(root: Path, statuses: Sequence[CommitStatus], hosted: frozenset[str]) -> tuple[str, ...]:
+def _notes(
+    root: Path, statuses: Sequence[CommitStatus], *, systems: Sequence[str], hosted: frozenset[str]
+) -> tuple[str, ...]:
     """What the decision says without waiting on it: an undeclared message row, the hand parts and the alarms."""
     unjudged = () if message_row(root) is not None else (MESSAGES_NOT_DECLARED,)
     alarmed = alarms_said(statuses)
     alarm = f'alarms, never a merge condition: {alarmed}' if alarmed else None
-    return (*unjudged, *filter(None, [hand_note(statuses, hosted=hosted), alarm]))
+    return (*unjudged, *filter(None, [hand_note(statuses, systems=systems, hosted=hosted), alarm]))
 
 
 def external(client: Client, pull: PullRequest) -> bool:
@@ -299,9 +309,13 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         others = (hidden, *others)
     if external(client, pull):  # INTERNAL-ONLY (2026-11-05): never merged by the forge, whatever else is green
         others = (EXTERNAL, *others)
+    independent = independence(root, client, number, base=f'refs/remotes/origin/{policy.integration}', head=head)
+    others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
+    others = (*map(str, merge_walls(root, client, pull)), *others)  # D323-REVIEWER: contracts tier only (D335 (2))
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too
         others = (HELD.format(n=number), *others)
     waiting = found.waiting and len(others) == len(found.others)
-    return Decision(others, found.message, found.review, found.unreviewed, found.notes, waiting)
+    notes = (*found.notes, *independent.notes)
+    return Decision(others, found.message, found.review, found.unreviewed, notes, waiting)

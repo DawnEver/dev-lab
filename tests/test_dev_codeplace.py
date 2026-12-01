@@ -222,3 +222,22 @@ def test_a_malformed_retired_row_is_REFUSED(tmp_path, body) -> None:
     _declare(tmp_path, body)
     with pytest.raises(PlacementNotDeclared, match='retired'):
         declared_placement(tmp_path)
+
+
+#: A second repo declaring a crate source directory as a [layout] row and NO code_roots (a consumer's shape).
+_ROWS_ONLY = (
+    '[layout]\n"." = [".toml"]\n"src" = []\n"tests" = []\n"scratch" = []\n".claude" = []\n'
+    '"docs-src" = []\n"output" = []\n"rust" = []\n"rust/crates" = []\n"rust/crates/models" = []\n'
+    '"rust/crates/models/geometry" = ["Cargo.toml"]\n"rust/crates/models/geometry/src" = [".rs"]\n'
+)
+
+
+def test_a_file_in_another_repo_is_judged_by_that_repos_layout_rows(tmp_path) -> None:
+    """A source file the target repo's own [layout] rows admit is placed, though no code_roots names its root."""
+    session, other = tmp_path / 'session', tmp_path / 'other'
+    session.mkdir()
+    other.mkdir()
+    _declare(session, 'code_roots = []\n')
+    _declare(other, _ROWS_ONLY)
+    assert refuse_write(other / 'rust/crates/models/geometry/src/lib.rs') is None
+    assert refuse_write(other / 'rust/stray.rs') is not None, 'a directory no row admits for .rs is still refused'

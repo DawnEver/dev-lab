@@ -1,6 +1,6 @@
 """HOLD: keep a PR out of the merge tick on every forge, whatever the caller's permissions.
 
-``forge pr draft <N>`` is the stronger move (a draft runs nothing, D53), but GitHub refuses it to a caller without
+``forge pr draft <N>`` is the stronger move (a draft is never merged, D53), but GitHub refuses it to a caller without
 the right to convert a PR (2026-11-17: "<owner> does not have permission to convert the pull request to draft"), and
 a green PR it could not hold was merged by the tick. A HOLD is the :data:`HOLD_LABEL` label on the PR, set and
 cleared through the forge door (:meth:`~dev_lab.dev.forgework.Client.call`, journaled and retried): a label write

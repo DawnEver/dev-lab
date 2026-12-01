@@ -29,6 +29,7 @@ from __future__ import annotations
 from typing import Final
 
 from dev_lab.dev._policy_door import ACTORS, MAIN, SUBAGENT, USER, Door, module_argv
+from dev_lab.dev._ready_approval import approval_refusals
 from dev_lab.dev.remotedoors import REMOTE_DOORS
 
 #: The row shape (:class:`Door`, the actors) lives in :mod:`dev_lab.dev._policy_door`; this module is its one
@@ -129,6 +130,9 @@ POLICY: Final[tuple[Door, ...]] = (
     Door(module_argv('sshhold', 'close'), MAIN, 'Ending a held login session.'),
     Door(module_argv('sshhold', 'status'), SUBAGENT, 'Read-only: the held login sessions and time left.'),
     Door(_forge('status', 'list'), SUBAGENT, 'Read-only: the commit statuses the forge holds for one commit.'),
+    Door(_forge('ci', 'logs'), SUBAGENT, "Read-only: a CI run's jobs and the bounded log of the selected ones."),
+    Door(_forge('ci', 'artifact'), SUBAGENT, "Read-only: a CI run's artifacts, unpacked under the output dir."),
+    Door(_forge('pr', 'list'), SUBAGENT, 'Read-only: the pull requests in one state, optionally of one head branch.'),
     Door(
         _forge('run', 'show'),
         SUBAGENT,
@@ -163,12 +167,14 @@ POLICY: Final[tuple[Door, ...]] = (
         MAIN,
         'Marking a draft pull request ready for review once its pushed head is current, from any checkout.',
         _FORGE_WRITE,
+        guard=approval_refusals,
     ),
     Door(
         _forge('pr', 'draft'),
         MAIN,
         'Returning a pull request to draft, so nothing reviews or merges it.',
         _FORGE_WRITE,
+        guard=approval_refusals,
     ),
     Door(
         _forge('pr', 'hold'),
@@ -199,6 +205,13 @@ POLICY: Final[tuple[Door, ...]] = (
         MAIN,
         'Opening the continuation pull request of a branch whose pull request already merged and '
         'whose tip moved past it (LANDED-BRANCH-CONTINUES).',
+        _FORGE_WRITE,
+    ),
+    Door(
+        _forge('pr', 'retarget'),
+        MAIN,
+        'Moving a pull request onto the integration branch or a declared branch, its reason commented first '
+        '(PRS-TARGET-INTEGRATION).',
         _FORGE_WRITE,
     ),
     Door(

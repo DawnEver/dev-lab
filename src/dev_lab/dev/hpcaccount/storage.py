@@ -21,7 +21,8 @@ grant's own login hosts (never an agent's own ssh -- HPC-THROUGH-THE-DOOR):
 
 A verification account needs this session's integrator role, exactly as every verb (HPC-ACCESS-BY-ROLE, through
 :func:`~dev_lab.dev.hpcaccount.division.reached_machine`). An account whose login hosts do not answer is refused in
-one line naming the door: the cluster is reached only from its site network (join it, or its VPN, and re-run).
+one line naming its door: the runner's own (over a VPN, :func:`lab_commons.hpc.reach.unreachable` names the VPN and
+the direct hosts).
 Exit 2 when any account was refused.
 """
 
@@ -38,16 +39,17 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
-from lab_commons.hpc.cluster import Runner, Unreachable
+from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
 from lab_commons.hpc.layout import ROOT_VAR
 from lab_commons.log import emit
 
 from dev_lab.dev import accountsweep, quotawatch
 from dev_lab.dev.diskusage import MMLSQUOTA, parse_mmlsquota, parse_quota
+from dev_lab.dev.hpcaccount.cronline import MARK
 from dev_lab.dev.hpcaccount.division import division_of, reached_machine
 from dev_lab.dev.hpcaccount.fleet import Target, declared_target, in_checkout, repo_dir
-from dev_lab.dev.hpcaccount.spec import KIT, MARK
+from dev_lab.dev.hpcaccount.spec import KIT
 from dev_lab.dev.hpcaccount.transport import grant_runner, host_runner
 from dev_lab.dev.oldcopies import STRAYS_IN_HOME, STRAYS_IN_ROOT
 from dev_lab.dev.retentionrust import RULE_REGISTRY
@@ -58,7 +60,6 @@ __all__ = [
     'CENSUS_DEEP',
     'QUOTA',
     'SWEEP_SOURCE',
-    'UNREACHABLE',
     'census_rows',
     'retention_command',
     'retention_fleet',
@@ -89,10 +90,6 @@ QUOTA: Final = (
 USAGE: Final = (
     '( for tool in ' + ' '.join(MMLSQUOTA) + '; do command -v "$tool" >/dev/null 2>&1 && '
     '{ "$tool" 2>/dev/null; exit 0; }; done; quota -w 2>/dev/null; true )'
-)
-#: The remedy of a cluster whose login hosts do not answer: it is reached only from its own network.
-UNREACHABLE: Final = (
-    'no login host answered -- the cluster is reached only from its site network: join it (or its VPN), then re-run'
 )
 
 #: The level below the home's own entries.
@@ -171,15 +168,19 @@ def ticks_command() -> str:
     return f"crontab -l 2>/dev/null | grep -c -F '{MARK}' || true"
 
 
-def retention_command(target: Target, *, apply: bool) -> str:
+def retention_command(grant: Grant, target: Target, *, apply: bool) -> str:
     """The shell line that runs the account's own retention over its declared root: a dry run unless *apply*.
 
     THE ROOT IS PASSED, never left to the login file (as the cron line passes it): a deploy that could not finish
     wrote no ``export LAB_ROOT``, and an account whose quota is full cannot finish a deploy -- so the one verb that
     frees space would need the deploy that needs space (measured 2026-11-22, a deadlock).
+
+    IN THE GRANT'S ``setup``, as its ticks and deploy run: outside it Slurm may be off PATH, the queue unreadable, and
+    an unreadable queue keeps every unfinished tree (:data:`~dev_lab.dev.retentionqueue.UNREAD_QUEUE`).
     """
     retention = in_checkout(target, ['-m', 'dev_lab.dev.retention', '--cluster', *(['--apply'] if apply else [])])
-    return f'export {ROOT_VAR}={shlex.quote(target.root)} && {retention}'
+    line = f'export {ROOT_VAR}={shlex.quote(target.root)} && {retention}'
+    return f'( {" && ".join([*grant.setup, line])} )' if grant.setup else line
 
 
 #: The oldest interpreter the streamed rules run on (``from __future__ import annotations``, ``:=``).
@@ -256,7 +257,7 @@ def _one(grant: Grant, shell: Runner, pin: Pin, *, apply: bool, census: bool, se
     lines.extend(shell(streamed_rules_command(target, apply=apply), SWEEP_SOURCE).rstrip().splitlines())
     lines.append(f"{grant.user}: retention {mode}, the account kit's own rules")
     try:
-        lines.extend(shell(retention_command(target, apply=apply), None).rstrip().splitlines())
+        lines.extend(shell(retention_command(grant, target, apply=apply), None).rstrip().splitlines())
     except RuntimeError as broken:  # a kit that cannot run is named; the caller's rules above already ran
         return False, [*lines, f"{grant.user}: refused -- the kit's own retention did not run: {broken}"]
     return True, lines
@@ -289,8 +290,6 @@ def retention_fleet(
             )
         except subprocess.TimeoutExpired as slow:
             ok, lines = False, [f'{user}: refused -- {_too_slow(slow)}']
-        except Unreachable:
-            ok, lines = False, [f'{user}: refused -- {UNREACHABLE}']
         except (RuntimeError, OSError, ValueError, IndexError, tomllib.TOMLDecodeError) as failed:
             ok, lines = False, [f'{user}: refused -- {failed}']
         for line in lines:

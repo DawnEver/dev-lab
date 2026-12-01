@@ -4,6 +4,13 @@ Split from :mod:`dev_lab.dev.devhost` at the module-size band (2026-11-20) so th
 (:mod:`dev_lab.dev.forgecredential`, :mod:`dev_lab.dev.devcredential`) read a machine's declaration without the
 render. It owns ``OWN_TABLE``, the machine file's record of the host and clone it was rendered from. A host
 with no host file falls back to the family's default profile (:mod:`dev_lab.dev.devprofile`).
+
+It also derives, in ONE place, the environment of every uv this machine runs (:func:`uv_env`). A workstation whose
+user profile is a mounted profile disk cannot hold uv's default cache: a venv rebuild there fails with os error 1224
+(a file with a user-mapped section open). Its host file declares ``[dev] uv_cache`` (an absolute path on a local
+disk), rendered as the machine file's ``[devhost] uv_cache``; :mod:`dev_lab.dev.dep` and :mod:`dev_lab.dev.netverb`
+run uv with ``UV_CACHE_DIR`` set to it. Undeclared, the environment is handed on untouched (uv's default). An HPC
+account's cache is its own (:func:`dev_lab.dev.hpcaccount.spec.uv_cache`).
 """
 
 from __future__ import annotations
@@ -17,10 +24,29 @@ from lab_commons import config as machineconfig
 
 from dev_lab.dev import devprofile
 
-__all__ = ['OWN_TABLE', 'declared', 'declared_by', 'layered', 'merge', 'this_machine']
+__all__ = [
+    'OWN_TABLE',
+    'UV_CACHE',
+    'UV_CACHE_ENV',
+    'UvCacheRefused',
+    'declared',
+    'declared_by',
+    'layered',
+    'merge',
+    'this_machine',
+    'uv_env',
+]
 
 #: The render's own table in a machine file: which host and clone it came from.
 OWN_TABLE: Final = 'devhost'
+#: The host file's ``[dev]`` key naming this machine's uv cache, rendered under :data:`OWN_TABLE`.
+UV_CACHE: Final = 'uv_cache'
+#: The variable uv reads its cache location from.
+UV_CACHE_ENV: Final = 'UV_CACHE_DIR'
+
+
+class UvCacheRefused(ValueError):
+    """The declared uv cache is not an absolute path whose parent exists."""
 
 
 def _read(path: Path) -> dict[str, Any]:
@@ -74,3 +100,23 @@ def this_machine(host_config: Path | None = None) -> dict[str, Any]:
     if host_config is not None:
         return declared(host_config, host_config.parent.parent / 'family.toml')
     return declared_by(machineconfig.machine().get(OWN_TABLE, {}))
+
+
+def uv_env(base: Mapping[str, str], *, door: str, live: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """*base* with ``UV_CACHE_DIR`` set to the declared uv cache; *base* unchanged when none is declared.
+
+    *live* is a machine file's tables (default: this machine's); *door* names the caller in a refusal.
+    """
+    table: Mapping[str, Any] = (machineconfig.machine() if live is None else live).get(OWN_TABLE) or {}
+    declared_cache: object = table.get(UV_CACHE)
+    if declared_cache is None:
+        return dict(base)
+    path = Path(str(declared_cache))
+    if not path.is_absolute() or not path.parent.is_dir():
+        msg = (
+            f'{door}: [dev] {UV_CACHE} = {declared_cache!r} (machine file [{OWN_TABLE}] {UV_CACHE}) is not an absolute '
+            'path whose parent exists; declare an absolute path on a local disk in the host file and re-render the '
+            'machine file'
+        )
+        raise UvCacheRefused(msg)
+    return {**base, UV_CACHE_ENV: str(path)}

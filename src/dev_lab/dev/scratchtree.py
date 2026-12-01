@@ -1,30 +1,40 @@
-"""Throwaway comparison trees: ``worktrees --scratch`` makes one DISPOSABLE, ``--discard`` removes it now.
+"""Trees the worktree door makes: ``--add`` a lane, ``--scratch`` a DISPOSABLE one, ``--discard`` removes it now.
 
 Split from :mod:`dev_lab.dev.reclaim`, which keeps the disposable declaration (:mod:`dev_lab.dev.disposable`)
 because its reclaim pass judges such a tree too.
+
+EVERY TREE THIS DOOR MAKES IS WIRED (HOOKS-ARE-WIRED, v1 FAM-14 2026-11-27): under ``extensions.worktreeConfig`` a
+``git worktree add`` starts with no ``core.hooksPath`` of its own, so each lane committed, merged and pushed with zero
+family stages. :func:`lane` adds the branch, bootstraps the tree's venv and installs its hooks; :func:`scratch`
+installs the hooks of its detached tree. A tree the door could not wire is reported ``FAILED`` by name.
 """
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dev_lab.dev.checkout import git_out, locked_trees, worktrees
+import lab_commons.launch as _door
+
+from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
+from dev_lab.dev.hook_install import HookInstallError, install
 from dev_lab.dev.reclaim import (
     _LIVE,
     _removed,
-    _scrap_unsaved,
     declared_generated,
     occupancy,
     repository_at,
+    scrap_unsaved,
 )
+from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.worktreeplace import home as worktree_home
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-__all__ = ['discard', 'scratch']
+__all__ = ['bootstrap', 'discard', 'lane', 'scratch']
 
 
 def _scratch_path(root: Path, name: str, home: Path | None, door: str) -> tuple[Path, Path] | str:
@@ -39,9 +49,12 @@ def _scratch_path(root: Path, name: str, home: Path | None, door: str) -> tuple[
             f"refused: {name!r} is not one plain directory name -- give the tree's bare name under the worktree "
             f'home: {door.format(bare)}'
         )
-    trees = worktrees(root)
-    if not trees:
-        return f'refused: git cannot read the worktrees of {root} -- run from the repository or pass --root <checkout>'
+    trees = worktrees_or_why(root)
+    if isinstance(trees, str) or not trees:
+        return (
+            f'refused: git cannot read the worktrees of {root} ({trees or "no worktree listed"}) -- run from the '
+            f'repository or pass --root <checkout>'
+        )
     main = trees[0][0].resolve()
     return main, (main / home if home is not None else worktree_home(main)) / name
 
@@ -66,7 +79,80 @@ def scratch(root: Path, name: str, sha: str, *, home: Path | None = None) -> str
     if not commit or declared is None:
         return f'FAILED   {tree} was made but not declared disposable; it is an ordinary lease'
     declared.write_text(commit + '\n', encoding='utf-8')
-    return f'made     {tree}  [detached {commit[:12]}, disposable]'
+    if unwired := _wire(tree):
+        return unwired
+    return f'made     {tree}  [detached {commit[:12]}, disposable, hooks wired]'
+
+
+def _wire(tree: Path) -> str:
+    """Install *tree*'s hook shims; ``''`` when it is protected, else the ``FAILED`` line naming why."""
+    try:
+        install(tree)
+    except (HookInstallError, subprocess.SubprocessError, OSError) as why:
+        return f'FAILED   {tree} was made but its hooks are not wired: {why}'
+    return ''
+
+
+#: Seconds ``git worktree add`` may take: it checks out the whole tree, measured past 120 s on a loaded box
+#: (2026-11-30), where the 30 s bound of a ref read killed it mid-checkout.
+ADD_TIMEOUT_S = 900
+
+
+def _has_branch(main: Path, branch: str) -> bool:
+    return git_answer(main, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}')[0] is not None
+
+
+def _rolled_back(main: Path, tree: Path, branch: str) -> str:
+    """Undo a ``worktree add -b`` that failed part way; the clause saying nothing is left, or what still stands.
+
+    Its registration (locked ``initializing`` or not), its directory and the branch it created all go.
+    """
+    git_answer(main, 'worktree', 'remove', '--force', '--force', str(tree))
+    if tree.exists():
+        _removed(tree)
+    git_answer(main, 'worktree', 'prune')
+    if _has_branch(main, branch):
+        git_answer(main, 'branch', '-D', branch)
+    left = [f'tree {tree}'] * tree.exists() + [f'branch {branch}'] * _has_branch(main, branch)
+    return f'; left standing: {", ".join(left)}' if left else '; rolled back, nothing left'
+
+
+#: Seconds a lane's venv bootstrap may take: a cold one resolves and installs the whole lock.
+BOOTSTRAP_TIMEOUT_S = 1800
+
+
+def bootstrap(tree: Path) -> int:
+    """The tree's own venv, through the family door: ``<this python> -m dev_lab.dev.dep --bootstrap <tree>``."""
+    argv = [running_interpreter(), '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)]
+    done: subprocess.CompletedProcess[bytes] = _door.run(argv, cwd=tree, check=False, timeout=BOOTSTRAP_TIMEOUT_S)
+    return 0 if done.returncode == 0 else 1
+
+
+def lane(
+    root: Path, name: str, branch: str, base: str, *, home: Path | None = None, venv: Callable[[Path], int] = bootstrap
+) -> str:
+    """Make the lane ``<home>/<name>`` on a NEW *branch* cut from *base*, bootstrap its venv and wire its hooks.
+
+    One line: ``made ...``, ``refused: ...`` (nothing made), or ``FAILED ...`` (the tree stands, named unwired).
+    """
+    place = _scratch_path(root, name, home, '--add {} <branch> <base>')
+    if isinstance(place, str):
+        return place
+    main, tree = place
+    if tree.exists():
+        return f'refused: {tree} already exists'
+    if _has_branch(main, branch):
+        return f'refused: branch {branch} already exists -- pick a new name or remove it first'
+    added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
+    if added is None:
+        return f'refused: {why}{_rolled_back(main, tree, branch)}'
+    if (exited := venv(tree)) != 0:
+        return (
+            f'FAILED   {tree} was made but its venv was not: the bootstrap exited {exited}; run '
+            f'`{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}` then '
+            f'`{running_interpreter()} -m dev_lab.dev.hook_install --repo {tree} --install`'
+        )
+    return _wire(tree) or f'made     {tree}  [{branch} from {base}, venv bootstrapped, hooks wired]'
 
 
 def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callable[[Path], bool] | None = None) -> str:
@@ -98,7 +184,7 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
             f'detached tree holding nothing unlanded goes by: --remove {name}'
         )
         or ('locked (git worktree unlock first)' if tree in locked else '')
-        or _scrap_unsaved(tree, base, declared_generated(main))
+        or scrap_unsaved(tree, base, declared_generated(main))
         or (_LIVE if (occupied or occupancy())(tree) else '')
     )
     if reason:

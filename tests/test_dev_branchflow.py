@@ -21,6 +21,7 @@ from dev_lab.dev.forgelanes import OWNER_CLOSED, open_lanes
 from dev_lab.dev.forgepulls import Marker, comment_upsert, marker
 from dev_lab.dev.forgerecords import RECORDS_TAG, attach, listing
 from dev_lab.dev.lanepolicy import Policy, load_policy
+from dev_lab.dev.native_session import harness_keys
 from dev_lab.dev.relock import RelockFailed
 from dev_lab.dev.trialmerge import merged_at, trial
 
@@ -415,7 +416,7 @@ _BRIDGE = 'session_015BVi5YEVzxDoc8t7EkKMds'
 
 
 def _no_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    for name in (labsession.ENV, labsession.CLAUDE_ENV):
+    for name in (*harness_keys(), labsession.CLAUDE_ENV):
         monkeypatch.delenv(name, raising=False)
 
 
@@ -425,12 +426,14 @@ def test_the_syncs_own_commits_carry_the_sessions_trailers(tmp_path: Path, monke
     The commit-msg hook stamps ``Lab-Session`` only where it is installed; the sync stamps both trailers itself.
     PLANTED CONTROL: with no session in the environment, neither commit carries one.
     """
-    monkeypatch.setenv(labsession.ENV, _SESSION)
+    _no_session(monkeypatch)
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', _SESSION)
     monkeypatch.setenv(labsession.CLAUDE_ENV, _BRIDGE)
     work = _child(tmp_path)
     forgesync.sync(work, POLICY)
     merge = git_out(work, 'log', '-1', '--format=%(trailers)')
-    assert f'Lab-Session: {_SESSION}' in merge
+    assert f'Lab-Session: claude:{_SESSION}' in merge
+    assert 'Lab-Host' not in merge, 'the machine stays in the hashed Forge-Host'
     assert f'Claude-Session: https://claude.ai/code/{_BRIDGE}' in merge
 
     def door(root: Path) -> tuple[str, ...]:
@@ -441,7 +444,7 @@ def test_the_syncs_own_commits_carry_the_sessions_trailers(tmp_path: Path, monke
     forgesync.relock(work, door=door, render=lambda _root: (), data=lambda _root: ())
     relocked = git_out(work, 'log', '-1', '--format=%(trailers)')
     assert f'Claude-Session: https://claude.ai/code/{_BRIDGE}' in relocked
-    assert f'Lab-Session: {_SESSION}' in relocked
+    assert f'Lab-Session: claude:{_SESSION}' in relocked
 
 
 def test_planted_control_a_sync_outside_a_session_stamps_no_trailer(
@@ -509,3 +512,26 @@ def test_a_sync_refuses_a_half_done_merge_naming_it_and_the_remedy(
     assert 'git commit --no-edit' in door
     assert 'git merge --abort' in door
     assert git_out(work, 'rev-parse', 'MERGE_HEAD') == pending, 'the half-done merge is reported, never discarded'
+
+
+def _lock(sha: str) -> str:
+    url = 'https://github.com/o/lab-commons?branch=integrate%2Fmain'
+    return f'[[package]]\nname = "lab-commons"\nsource = {{ git = "{url}#{sha}" }}\n'
+
+
+def test_a_sync_relock_says_each_pin_it_moved_and_why_integration_does_not_carry_it() -> None:
+    """2026-12-01 (a consumer's PR already 0 behind integration): sync left a relock commit and said only its names.
+
+    The line names each sibling's old and new commit, the manifest lines it changed, that integration does not
+    carry the commit, why it is there (PR-HEAD-IS-CURRENT) and the door that drops it.
+    PLANTED CONTROL: a sibling that did not move is not named.
+    """
+    before = _lock('a' * 40) + _lock('c' * 40).replace('lab-commons', 'stays')
+    after = _lock('b' * 40) + _lock('c' * 40).replace('lab-commons', 'stays')
+    said = forgesync.relock_said(before, after, ('-  "old-line",',))
+    assert 'lab-commons aaaaaaaa -> bbbbbbbb' in said
+    assert 'stays' not in said
+    assert 'pyproject.toml -  "old-line",' in said
+    assert 'integration does not carry it' in said
+    assert 'PR-HEAD-IS-CURRENT' in said
+    assert 'git reset --keep HEAD~1' in said

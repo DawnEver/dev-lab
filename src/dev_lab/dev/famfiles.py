@@ -30,6 +30,7 @@ license, its architecture, its release history) is owned, and the row says which
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import re
 import sys
 import tomllib
@@ -40,6 +41,7 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev._famconfig_rows import ORDERED_SECTIONS
 from dev_lab.dev._famfiles_registry import (
     CIWORKFLOWS,
     OWNED,
@@ -51,6 +53,7 @@ from dev_lab.dev._famfiles_registry import (
     Renderer,
     render_table,
 )
+from dev_lab.dev.codeplace import PlacementNotDeclared, placement_table
 from dev_lab.dev.famconfig import BASES, INSTALLED, RENDERED, ForkedDelta, artifact_base, inspect_file, render
 from dev_lab.dev.repodeltas import load_deltas
 from dev_lab.dev.trackedrender import Kit, RenderRefused, guard_render, interpreter_kit
@@ -72,6 +75,7 @@ __all__ = [
     'render_all',
     'render_argv',
     'render_repo',
+    'repo_base',
     'undeclared_inputs',
 ]
 
@@ -226,6 +230,48 @@ def delta_base(artifact: str) -> Base:
     return artifact_base(artifact)
 
 
+#: What a file of a COMPILED EXTENSION is, as a ``[layout]`` row allows it (#1120).
+EXTENSION_SUFFIXES: Final = frozenset({'.pyd', '.so'})
+#: The debug symbols a native extension build leaves beside the extension: MSVC's ``.pdb`` (``maturin develop
+#: --release`` on Windows) and the macOS ``.dSYM`` bundle -- regenerable, so ignored where an extension is placed.
+NATIVE_DEBUG_GLOBS: Final = ('*.pdb', '*.dSYM/')
+
+
+def native_debug_lines(root: Path) -> tuple[str, ...]:
+    """The ignore lines for the debug symbols beside every compiled extension *root*'s ``[layout]`` places.
+
+    DERIVED from the layout rows that allow an :data:`EXTENSION_SUFFIXES` file, never a hand-written delta line:
+    a checkout with no such row (or no layout) gets none.
+    """
+    try:
+        table = (placement_table(root) or {}).get('layout')
+    except PlacementNotDeclared:
+        return ()
+    if not isinstance(table, dict):
+        return ()
+    out: set[str] = set()
+    for pattern, value in table.items():
+        allows = value.get('allow', []) if isinstance(value, dict) else value
+        if isinstance(allows, list) and EXTENSION_SUFFIXES & set(allows):
+            prefix = '' if pattern.strip('/') == '.' else f'/{pattern.strip("/")}'
+            out.update(f'{prefix}/{glob}' for glob in NATIVE_DEBUG_GLOBS)
+    return tuple(sorted(out))
+
+
+def repo_base(artifact: str, root: Path) -> Base:
+    """:func:`delta_base` as *root* renders it: the ``.gitignore`` base gains :func:`native_debug_lines`.
+
+    The derived lines join the sorted, order-free part of the base, ahead of its ordered closing section.
+    """
+    base = delta_base(artifact)
+    extra = native_debug_lines(root) if artifact == '.gitignore' else ()
+    if not extra:
+        return base
+    ordered = len(ORDERED_SECTIONS.get(artifact, ()))
+    head, tail = base.lines[: len(base.lines) - ordered], base.lines[len(base.lines) - ordered :]
+    return dataclasses.replace(base, lines=(*sorted({*head, *extra}), *tail))
+
+
 def render_all(root: Path, deltas: Mapping[str, Delta], *, write: bool) -> tuple[str, ...]:
     """Every RENDERED base this repo declares, re-rendered into *root*; one line per artifact, what happened.
 
@@ -234,7 +280,7 @@ def render_all(root: Path, deltas: Mapping[str, Delta], *, write: bool) -> tuple
     """
     out: list[str] = []
     for artifact in sorted(deltas):
-        base = delta_base(artifact)
+        base = repo_base(artifact, root)
         path = root / artifact
         report = inspect_file(path, base, deltas[artifact])
         if report.status == INSTALLED:

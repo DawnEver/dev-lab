@@ -31,11 +31,13 @@ from typing import Any, Final
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import sessionprs
+from dev_lab.dev import sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgework import Client
+from dev_lab.dev.forgedraft import mark_ready
+from dev_lab.dev.forgegates import Wall, breakglass_walls
+from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, Send, endpoint_send, reached
@@ -191,6 +193,15 @@ def promote_trunk(
     return _answer(send, config, {'action': 'promote', 'repo': repo, 'sha': sha, 'reason': reason})
 
 
+def _no_judge(_root: Path, _client: Client, _pull: PullRequest) -> Sequence[str]:
+    return ()
+
+
+def lift_draft(client: Client, number: int, root: Path) -> PullRequest:
+    """Mark draft PR *number* ready reading no ready judge: break-glass is the door past PR-HEAD-IS-CURRENT too."""
+    return mark_ready(client, number, root=root, judge=_no_judge)
+
+
 def merge_main(
     argv: Sequence[str] | None = None,
     *,
@@ -198,8 +209,13 @@ def merge_main(
     client: Client | None = None,
     table: Mapping[str, Any] | None = None,
     send: Send = endpoint_send,
+    gates: Callable[[Path, Client, PullRequest], Sequence[Wall]] = breakglass_walls,
 ) -> int:
-    """``pr breakglass <N> --reason R``: merge inside the open wave; exit 0 merged or was, 2 refused, 1 unreachable."""
+    """``pr breakglass <N> --reason R``: merge inside the open wave; exit 0 merged or was, 2 refused, 1 unreachable.
+
+    An open PR meets *gates* first (BREAK-GLASS-NEEDS-EVIDENCE, :func:`dev_lab.dev.forgegates.breakglass_walls`):
+    each refusal is shown and recorded, and nothing is sent.
+    """
     parser = argparse.ArgumentParser(
         prog='python -m dev_lab.dev.forge pr breakglass', description='merge PR N inside the open break-glass wave'
     )
@@ -209,7 +225,8 @@ def merge_main(
     if (config := _endpoint(table)) is None:
         return 2
     root = Path.cwd() if cwd is None else cwd
-    pull = (client or client_for(root)).pr_view(args.number)
+    client = client or client_for(root)
+    pull = client.pr_view(args.number)
     repo = forge_from_remote(root).identity  # host/owner/name: never typed, never ambiguous across forges
     if pull.merged:  # the wave sweep (or anyone) landed it: done, nothing to merge, never a refusal
         emit(f'[breakglass] {repo}#{pull.number} is already merged as {pull.merge_sha or "(no merge sha reported)"}')
@@ -222,6 +239,14 @@ def merge_main(
             err=True,
         )
         return 2
+    if refusals := gates(root, client, pull):
+        for wall in refusals:
+            emit(wall.text(), err=True)
+            walls.refused_text(root, wall.text(), reason='forge pr breakglass', rule=wall.rule)
+        return 2
+    if pull.draft:  # the forge cannot merge a draft, and the ready judge is a gate break-glass exists to pass
+        pull = lift_draft(client, pull.number, root)
+        emit(f'[breakglass] {repo}#{pull.number} was a draft: marked ready by break-glass, no ready judge read')
     emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at {pull.head_sha}')
     request = {'action': 'merge', 'repo': repo, 'pr': pull.number, 'head': pull.head_sha, 'reason': args.reason}
     code = _answer(send, config, request)

@@ -105,6 +105,9 @@ _ENFORCED = {
         guard('tests/test_dev_reportplace.py'),
     ),
     'MACHINES-MEET-ONLY-THROUGH-THE-FORGE': (guard('tests/test_dev_machineroutes.py'),),
+    'GITHUB-TESTS-ON-ACTIONS': (guard('tests/test_dev_githubtests.py'), guard('tests/test_dev_roles.py')),
+    # User ruling 2026-11-27: one cron poller per HPC account; every crontab door refuses a second, naming it.
+    'ONE-LOGIN-POLLER': (guard('tests/test_hpc_one_login_poller.py'),),
     # ENFORCED rather than declared absent, and the distinction is worth the line. This repo declares
     # no floating requirement -- it IS the kit -- so the cheap reading is "no subject here". But the
     # guard does not merely sit in this tree: it READS this manifest and these door files, so the day
@@ -202,10 +205,20 @@ _ENFORCED = {
     # User ruling 2026-11-11 (consumer-a D51/D52): no reader keeps an old schema alive.
     'FORMATS-MIGRATE-ONCE': (guard('tests/test_arch_formats_migrate_once.py'),),
     # Incident 2026-10-21: 28 open consumer-a PRs, one session spread over several, one stalled base holding a dozen.
-    'ONE-SESSION-ONE-PR': (guard('tests/test_dev_labsession.py'), guard('tests/test_dev_pradmit.py')),
+    'ONE-BRANCH-ONE-OWNER': (guard('tests/test_dev_taskclaim.py'), guard('tests/test_dev_pradmit.py')),
     'NO-STACKED-PRS': (guard('tests/test_dev_pradmit.py'),),
+    # User directive 2026-11-30 (v1 #13 59279): the integrator plans and decides; a tracked issue closes on origin.
+    'INTEGRATOR-PLANS-AND-DECIDES': (guard('tests/test_dev_issuetracked.py'),),
+    'PRIOR-DECISIONS-FIRST': (guard('tests/test_dev_issuetracked.py'),),
+    'ONE-TASK-ONE-OWNER-FAN-OUT': (guard('tests/test_dev_issuetracked.py'),),
+    'CLOSE-ON-VERIFIED-ORIGIN': (guard('tests/test_dev_issuetracked.py'),),
     # User ruling 2026-11-01 (D53): an author's unfinished heads each spent a review round.
     'DRAFT-UNTIL-READY': (guard('tests/test_dev_forgedraft.py'),),
+    # v1 #442 (D320, D322, D323, D335 (2)): the ready and break-glass gates; audit 2026-11-30, 55 unverdicted merges.
+    'ONE-PR-PER-TASK': (guard('tests/test_dev_forgegates.py'),),
+    'EVIDENCE-AT-HEAD': (guard('tests/test_dev_forgegates.py'),),
+    'D323-REVIEWER': (guard('tests/test_dev_forgegates.py'),),
+    'BREAK-GLASS-NEEDS-EVIDENCE': (guard('tests/test_dev_forgegates.py'),),
     # User directive 2026-11-04: the classifier refused `forge pr ready` and the user ran it by hand.
     'FORGE-DOORS-ARE-CONSENT': (guard('tests/test_dev_autodoors.py'), guard('tests/test_dev_hooks.py')),
     # Incident 2026-10-27: a hand-rolled Remove-Item -Recurse over a worktree list deleted a main checkout.

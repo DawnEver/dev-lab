@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import os
 import signal
+import sys
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -39,7 +40,7 @@ def cmdline(pid: int) -> tuple[str, int | None]:
     try:
         words = (proc / 'cmdline').read_bytes().split(b'\0')
         uid = (proc / 'status').read_text(encoding='utf-8').split('Uid:', 1)[1].split()[0]
-    except (OSError, IndexError):
+    except OSError, IndexError:
         return '', None
     return ' '.join(word.decode('utf-8', 'replace') for word in words if word), int(uid)
 
@@ -62,6 +63,14 @@ def _judged(holder: tickholder.Holder, now: datetime, read: Callable[[int], tupl
     return ''
 
 
+def _account() -> int:
+    """The POSIX uid of this process, which a tick's holder is judged against; Windows has none."""
+    if sys.platform == 'win32':
+        msg = 'tick-stop judges a tick by its POSIX account, and Windows has none: run it on the host that ticks'
+        raise OSError(msg)
+    return os.getuid()
+
+
 def stop_here(
     root: Path,
     repo: str = '',
@@ -73,11 +82,15 @@ def stop_here(
     say: Callable[[str], None] = emit,
 ) -> int:
     """Stop every tick under *root*/serve (only *repo*'s when given) older than its wall; 2 when any was refused."""
-    records = sorted((root / 'serve').glob(f'{repo or "*"}.lock.holder'))
+    records = [
+        record
+        for record in sorted((root / 'serve').glob('*.lock.holder'))
+        if not repo or ((holder := tickholder.read(record)) is not None and repo in holder.repo.split())
+    ]
     if not records:
         say(f'tick-stop: no tick holds a lock under {root}/serve' + (f' for {repo}' if repo else ''))
         return 0
-    me = os.getuid() if uid is None else uid  # type: ignore[attr-defined,unused-ignore]  # a POSIX account
+    me = _account() if uid is None else uid
     refused = 0
     for record in records:
         holder = tickholder.read(record)

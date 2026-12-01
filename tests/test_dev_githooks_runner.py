@@ -214,6 +214,33 @@ def test_a_hook_that_rewrites_the_working_tree_fails_the_commit(repo: Path) -> N
     assert run_stage('pre-commit', root=repo, hooks=(fmt,), runner=rewrite) == 1
 
 
+def _ruff_format_row() -> Hook:
+    run = ('python', '-m', 'ruff', 'format', '--force-exclude')
+    return Hook(stage='pre-commit', id='ruff-format', run=run, files=r'\.py$', pass_files=True, isolate=True)
+
+
+def test_a_formatter_rewrite_names_the_paths_the_cause_and_the_door(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#6998: ruff format rewriting a staged file aborts the commit naming the paths, the cause and the door."""
+    (repo / 'bad.py').write_text('x=1\n', encoding='utf-8')
+    _git(repo, 'add', 'bad.py')
+    assert run_stage('pre-commit', root=repo, hooks=(_ruff_format_row(),)) == 1
+    err = capsys.readouterr().err
+    assert 'commit aborted: bad.py changed by pre-commit row ruff-format; git add bad.py and commit again' in err
+    assert walls.has_remedy(err)
+
+
+def test_an_already_formatted_file_passes_the_formatter_silently(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """PLANTED CONTROL: a formatted staged file is not rewritten, so the stage passes and says nothing."""
+    (repo / 'good.py').write_text('x = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'good.py')
+    assert run_stage('pre-commit', root=repo, hooks=(_ruff_format_row(),)) == 0
+    assert capsys.readouterr().err == ''
+
+
 def test_the_commit_msg_stage_appends_the_message_file(repo: Path) -> None:
     seen = _Recorder()
     hook = Hook(stage='commit-msg', id='cz', run=('cz', 'check', '--commit-msg-file'))

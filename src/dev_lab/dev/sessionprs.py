@@ -77,9 +77,6 @@ __all__ = [
 #: The rule this record serves (``dev_lab.dev.rules``).
 RULE: Final = 'TASK-HEARS-ITS-FORGE-EVENTS'
 
-#: The directory, under the machine home, holding one record per session.
-SESSIONS: Final = 'sessions'
-
 
 @dataclass(frozen=True)
 class Row:
@@ -104,7 +101,7 @@ class Row:
 
 
 def _path(session: str) -> Path | None:
-    return _home.home() / SESSIONS / f'{session}.json' if native_session.valid(session) else None
+    return _home.home() / native_session.SESSIONS / f'{session}.json' if native_session.valid(session) else None
 
 
 def _row(raw: dict) -> Row | None:
@@ -114,7 +111,7 @@ def _row(raw: dict) -> Row | None:
         return Row(forge, str(raw.get('branch') or ''), int(raw.get('number') or 0), str(raw.get('sha') or ''),
                    float(raw.get('at') or 0.0), str(raw.get('done') or ''), acks,
                    str(raw.get('reason') or ''))  # fmt: skip
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return None
 
 
@@ -123,7 +120,7 @@ def rows(session: str) -> dict[str, Row]:
     path = _path(session)
     try:
         table = json.loads(path.read_text(encoding='utf-8')) if path is not None else {}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
     found = (_row(raw) for raw in table.values() if isinstance(raw, dict)) if isinstance(table, dict) else ()
     return {row.key: row for row in found if row is not None}
@@ -207,7 +204,8 @@ def ended(forge: Forge, number: int, done: str = 'merged') -> tuple[str, ...]:
     The door that merges calls this, so the record says the state the moment it changes -- the session that
     opened the PR need not be the one that merged it, so every record on this machine is read.
     """
-    found = sorted((_home.home() / SESSIONS).glob('*.json')) if (_home.home() / SESSIONS).is_dir() else []
+    root = _home.home() / native_session.SESSIONS
+    found = sorted(root.glob('*.json')) if root.is_dir() else []
     closed: list[str] = []
     for session in (path.stem for path in found if native_session.valid(path.stem)):
         row = rows(session).get(Row(forge, number=number).key)
@@ -271,7 +269,7 @@ def record_pushed(
     try:
         policy = load_policy(root)
         targets = {policy.integration, policy.trunk}
-    except (OSError, ValueError):  # no declaration: no branch is known to be a target, so every one is recorded
+    except OSError, ValueError:  # no declaration: no branch is known to be a target, so every one is recorded
         targets = set()
     refs = [ref for ref in pushed_refs(lines) if ref.branch and not ref.deleted and str(ref.branch) not in targets]
     what = 'push of ' + ' '.join(str(ref.branch) for ref in refs)
@@ -296,7 +294,7 @@ def heard(session: str) -> set[str]:
     path = _heard_path(session)
     try:
         found = json.loads(path.read_text(encoding='utf-8')) if path is not None else []
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return set()
     return {str(line) for line in found} if isinstance(found, list) else set()
 
@@ -337,7 +335,7 @@ def watching(session: str) -> bool:
     try:
         held = json.loads(marker.read_text(encoding='utf-8')) if marker is not None else None
         return isinstance(held, dict) and still_the_same_process(int(held['pid']), held.get('created'))
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return False
 
 

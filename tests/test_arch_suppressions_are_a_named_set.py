@@ -78,6 +78,16 @@ _CLAIMPASS_DOUBLE: Final = (
 
 ALLOWED: Final[dict[Site, str]] = {
     (
+        'tests/_ir_fixture_repo.py',
+        'E501',
+        '# ruff: noqa: E501 -- the embedded files are byte-for-byte inputs; their lines keep their own length.',
+    ): 'the fake IR repo the tests write out is embedded byte-for-byte: wrapping a line would change the input',
+    (
+        'tests/_ownerdag_v1.py',
+        'E501',
+        '# ruff: noqa: E501 -- the embedded files are byte-for-byte inputs; their lines keep their own length.',
+    ): 'the ownerdag v1 draft the tests read is embedded byte-for-byte: wrapping a line would change the input',
+    (
         'tests/_forge_state.py',
         'PLR0911',
         'def _shape(self, route: str) -> tuple[str, str]:',
@@ -200,6 +210,24 @@ ALLOWED: Final[dict[Site, str]] = {
         'arg-type',
         'run(pdoc_argv(modules, out_dir, **options), cwd=root)',
     ): 'pdoc_argv takes `**options: object` so any caller option reaches it; run() is typed on str',
+    (
+        'src/dev_lab/dev/_dep_aftersync.py',
+        'PLC0415',
+        'from dev_lab.dev.famfiles import RENDER_COMMAND',
+    ): 'every sync and bootstrap imports this module, and famfiles pulls every renderer (4 s, measured '
+    '2026-12-01); only a relock re-renders, so the render door is read where the relock runs',
+    (
+        'src/dev_lab/dev/forgedeadline.py',
+        'SLF001',
+        'emit(refusal(argv, deadline_s, sys._current_frames().get(main)), err=True, flush=True)',
+    ): 'the deadline names the phase a blocked main thread is in, and the interpreter offers that stack to '
+    'another thread only as sys._current_frames (documented in the sys module; no public spelling exists)',
+    (
+        'src/dev_lab/dev/netverb.py',
+        'PLC0415',
+        'from dev_lab.dev.hook_install import unwired',
+    ): 'netverb is imported by light doors (merge.yml runs forge and branchprune beside lab-commons only), and '
+    'hook_install pulls the hook table (packaging) and the reports (tomlkit); only a push through the CLI reads it',
     (
         'src/dev_lab/dev/storage.py',
         'PLC0415',
@@ -523,13 +551,13 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/branchnotices.py',
         'BLE001',
-        'except (Exception, SystemExit):',
+        'except Exception, SystemExit:',
     ): 'the hook entry point: whatever the report raises, including argparse SystemExit on a bad flag, the '
     'hook exits 0, because a notice must never fail a git verb (test_main_exits_zero_whatever_happens)',
     (
         'src/dev_lab/dev/branchnotices.py',
         'S110',
-        'except (Exception, SystemExit):',
+        'except Exception, SystemExit:',
     ): 'the same entry point: nothing is printed on failure because the hook line is informational only',
     (
         'src/dev_lab/dev/forgenotice.py',
@@ -674,15 +702,10 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev import tickholder',
     ): 'the hpcaccount package imports no verb at import time; the tick verb loads its own',
     (
-        'src/dev_lab/dev/hpcaccount/tickstop.py',
-        'attr-defined',
-        'me = os.getuid() if uid is None else uid',
-    ): 'os.getuid is POSIX-only: mypy on Windows lacks it, on POSIX the ignore is unused',
-    (
-        'src/dev_lab/dev/hpcaccount/tickstop.py',
-        'unused-ignore',
-        'me = os.getuid() if uid is None else uid',
-    ): 'the other half of the same platform split (see attr-defined above)',
+        'tests/test_dev_accountsweep.py',
+        'PLC0415',
+        'import _winapi',
+    ): 'Windows-only module, imported after the POSIX branch raised, so the checker reads _link alike on every OS',
     (
         'src/dev_lab/dev/task.py',
         'C901',
@@ -819,8 +842,13 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_ir_runtime.py',
         'SLF001',
-        "specs = cast('type[_Fielded]', cls)._ir_fields",
-    ): "the runtime reads the generated records' field table through the private protocol it defines",
+        "return cast('type[Fielded]', cls)._ir_fields",
+    ): "fields_of: the one reader of the generated records' field table, through the protocol the runtime defines",
+    (
+        'src/dev_lab/dev/_ir_runtime.py',
+        'SLF001',
+        "return cast('Fielded', record)._ir_values()",
+    ): "values_of: the one reader of the generated records' values, through the protocol the runtime defines",
     (
         'src/dev_lab/dev/heavyguard.py',
         'PLC0415',
@@ -871,16 +899,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'SLF001',
         '_merge(dims, value._ir_dims, path, type(value).__name__)',
     ): "the runtime owns the generated records' dims slot it merges",
-    (
-        'src/dev_lab/dev/_ir_runtime.py',
-        'SLF001',
-        'for spec, value in zip(cls._ir_fields, record._ir_values(), strict=True):',
-    ): "the runtime validates through the generated records' private protocol it defines",
-    (
-        'src/dev_lab/dev/_ir_runtime.py',
-        'SLF001',
-        'for spec, value in zip(type(record)._ir_fields, record._ir_values(), strict=True)',
-    ): "the runtime walks the generated records' private protocol it defines",
     (
         'src/dev_lab/dev/_ir_runtime.py',
         'SLF001',
@@ -984,6 +1002,51 @@ ALLOWED: Final[dict[Site, str]] = {
         'arg-type',
         'why = ClaimPass._beyond_test_budget(host, part)',
     ): _CLAIMPASS_DOUBLE,
+    (
+        'src/dev_lab/dev/_task_io.py',
+        'PLC0415',
+        'from dev_lab.dev.taskpublish import publish',
+    ): 'taskpublish imports GIT and git from _task_io, so a top-level import would be a cycle',
+    (
+        'src/dev_lab/dev/taskpublish.py',
+        'PLC0415',
+        'from dev_lab.dev.netverb import run_network_verb',
+    ): 'the network retry loop loads only when a ledger write landed and must be pushed',
+    (
+        'src/dev_lab/dev/hpcaccount/__init__.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.tick import prep_build',
+    ): 'the package imports no verb: tick imports the package, so a top-level import would be a cycle',
+    (
+        'src/dev_lab/dev/hpcaccount/division.py',
+        'PLC0415',
+        'from lab_commons.hpc.reach import TABLE',
+    ): 'every kit import must work on a lab-commons below the reach floor; only the reach question loads it',
+    (
+        'src/dev_lab/dev/hpcaccount/transport.py',
+        'PLC0415',
+        'from lab_commons.hpc.reach import require as declared',
+    ): 'same: the reach declaration loads only when a transport opens, never on a kit import',
+    (
+        'src/dev_lab/dev/hpcaccount/spec.py',
+        'PLC0415',
+        'from dev_lab.dev.githubtests import on_github',
+    ): 'githubtests imports this module (accounthost), so a top-level import would be a cycle',
+    (
+        'src/dev_lab/dev/ircheck.py',
+        'PLR0911',
+        'def _fits(ir: IR, ref: TypeRef, value: object) -> bool:',
+    ): 'one return per IR type kind: a dispatch, split further it only scatters the table',
+    (
+        'src/dev_lab/dev/irrustpy.py',
+        'PLR0911',
+        'def _write(ir: IR, f: Field, ref: TypeRef, var: str) -> str:',
+    ): 'one return per IR type kind: a dispatch, split further it only scatters the table',
+    (
+        'src/dev_lab/dev/irmodel.py',
+        'PLR2004',
+        "if 'one_of' in row and len(named['one_of']) < 2:",
+    ): '"one of" needs two to choose from: the 2 is the definition, not a tunable',
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

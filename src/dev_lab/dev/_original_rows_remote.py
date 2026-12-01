@@ -26,6 +26,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forget',
     # ORIGINAL: 2026-11-14, an account's quota, tick lines and own retention read from the workstation.
     'storage',
+    # ORIGINAL: 2026-11-30, a 'lacking files' refusal names who holds the account's files (v1 #1 61252).
+    'retentionheld',
     # ORIGINAL: user ruling 2026-11-12, an agent places a minted forge token on a key-only account.
     'credential',
     # ORIGINAL: user ruling 2026-11-22, an account's login keys derived from hosts-config [dev] client_keys and hpc.
@@ -69,6 +71,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'fleetguard',
     # ORIGINAL: 2026-11-21, the machine file's [hpc] slice (grants, login hosts), split from spec at the size band.
     'grantslice',
+    # ORIGINAL: 2026-11-28, an account's one marked cron line, merged and checked, split from spec at the size band.
+    'cronline',
     'spec',
     'steps',
     'tick',
@@ -81,6 +85,9 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     # ORIGINAL: the integrator as a session role, verified offline from its consent credential (2026-11-12).
     'session',
     'storagecheck',  # ORIGINAL: 2026-11-23, hpcaccount storage-check re-proves a placed secret on its host
+    # ORIGINAL: 2026-11-27, a served repo's environment is built in a Slurm prep job, never on the login node.
+    'prep',
+    'prepretry',  # ORIGINAL: 2026-11-28, hpcaccount prep-retry, the door to a failed environment prep job
     'tickstop',  # ORIGINAL: 2026-11-23, hpcaccount tick-status and tick-stop, the door to a hung cluster tick
     # ORIGINAL: 2026-11-25, hpcaccount inventory and archive: a path's results archived to the run store, verified.
     'inventory',
@@ -88,5 +95,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'archivestream',
     'femm',  # ORIGINAL: 2026-11-25, the account deploy builds and installs the pinned FEMM 5
     'salvageread',  # ORIGINAL: 2026-11-25, salvage's read of an account's unpushed git work
-    'salvagefetch',  # ORIGINAL: 2026-11-25, one salvaged bundle fetched into a local repo
+    'salvagerepo',  # the repo side of hpcaccount salvage, split from hpcaccount.salvage by concept (2026-11-27)
+    'planrunsources',  # the preflight's forge reads, split from planrunpreflight by concept (2026-11-27)
 )

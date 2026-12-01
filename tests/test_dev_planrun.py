@@ -64,6 +64,10 @@ class FakeHost:
         self.carried: list[str] = []
         self.stdins: list[tuple[str, bytes | None]] = []
         self.down = ''  # a host whose session dropped: every command raises with this reason
+        self.upgrade_probe: tuple[str, int] = (
+            '3.14.0\nrebuilds\n',
+            0,
+        )  # planrunupgrade.PROBE: an installed upgrade that rebuilds
 
     def run(self, command: str, stdin: bytes | None = None) -> tuple[str, int]:
         if self.down:
@@ -89,7 +93,7 @@ class FakeHost:
             if registers:
                 self.ledger.add(json.loads(carried)['id'])
             return output, status
-        return '', 0
+        return self.upgrade_probe if words[1:2] == ['-c'] else ('', 0)
 
     def put(self, path: str, text: str) -> None:
         self.files[path] = text
@@ -176,7 +180,7 @@ def test_a_subject_the_host_derives_differently_is_blocked() -> None:
     host.subjects['config'] = 'c' * 64
     green, lines = planrunpreflight.preflight(PLAN, STEPS, lambda _dest: host)
     assert not green
-    assert 'derives subject cccccccccccc, the plan grants aaaaaaaaaaaa' in lines[1]
+    assert f'derives subject {"c" * 64}, the plan grants {"a" * 64}' in lines[1]  # full subjects (#1064)
 
 
 def test_the_door_check_names_the_credential_flag_the_run_will_pass() -> None:

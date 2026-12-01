@@ -26,7 +26,7 @@ THE INSTALLED ENGINE IS DRIVEN, NOT THE SHIPPED ONE, and the distinction is the 
 :func:`dev_lab.dev.agenthooks.decide` names a SHIPPED engine and so runs the copy inside this
 interpreter's ``lab_commons``, which answers *"does the engine we ship refuse this"*. That is a fact
 about the wheel. This module asks *"does the guard installed IN THIS CHECKOUT refuse this"*, so it
-runs ``<root>/.claude/hooks/deny-commands.js`` against ``<root>/.claude/hooks/deny-rules.json`` --
+runs ``<root>/.claude/hooks/deny-commands.cjs`` against ``<root>/.claude/hooks/deny-rules.json`` --
 the two files the agent's tool will actually execute. :func:`assert_the_guard_is_live` is what makes
 that pair trustworthy: it reads the provenance stamp, so a hand-copied engine in the same slot
 reports FOREIGN rather than installed.
@@ -114,7 +114,7 @@ def assert_node_is_available() -> None:
     """
     if shutil.which('node') is None:
         _refuse(
-            "no `node` on PATH -- so nothing executes any repo's `.claude/hooks/deny-commands.js` and every "
+            "no `node` on PATH -- so nothing executes any repo's `.claude/hooks/deny-commands.cjs` and every "
             'checkout on this box refuses nothing, whatever its files report. Install node, or say '
             'somewhere a reader looks that this box is unguarded.'
         )
@@ -126,8 +126,10 @@ def decision_for(*, root: Path, command: str) -> str | None:
     The engine and the rules are the repo's own files rather than the ones in this wheel -- see the
     module docstring for why that is the question. The engine fails OPEN by construction, so an
     unparsable payload or a broken rule shows up as ``None``, which is the truthful answer: nothing
-    was refused. It judges the SHAPE: ``when: 'live-run'`` rows see no live run, because the suite asking
-    is itself one in *root* (``run_engine(live_run=False)``).
+    was refused. It judges the SHAPE, never the state of the box it runs on: ``when: 'live-run'`` rows see
+    no live run, because the suite asking is itself one in *root* (``run_engine(live_run=False)``), and
+    ``HOOKS-ARE-WIRED`` sees a wired tree, because a hosted checkout declares hook stages it never installs
+    (``run_engine(assume_wired=True)``; dev-lab fa9d6f2b).
 
     Raises:
         GuardNotLive: the engine or the rules file is missing, so the command met no guard at all.
@@ -137,7 +139,7 @@ def decision_for(*, root: Path, command: str) -> str | None:
     for path in (engine, rules):
         if not path.is_file():
             _refuse(f'{path} is not there, so nothing in {root} judged {command!r}')
-    return run_engine(engine, command, rules, cwd=root, live_run=False)
+    return run_engine(engine, command, rules, cwd=root, live_run=False, assume_wired=True)
 
 
 def shipped_rules(*, root: Path) -> frozenset[str]:

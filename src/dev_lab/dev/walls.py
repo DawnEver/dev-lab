@@ -15,7 +15,10 @@ that does not is a mechanism gap. A gap nobody records is met again next session
 * ``walls stop`` -- the ``Stop``/``SubagentStop`` hook: while this session's ledger holds a wall with no remedy
   that no ``walls close`` line answers, the stop is refused ONCE, naming the walls and the gap loop;
 * ``walls close --rule R --by <sha|issue|path>`` -- the gap is closed (a row, a remedy, a test committed) or
-  recorded (an issue, a memory task); the line names which.
+  recorded (an issue, a memory task); the line names which;
+* :func:`standby` -- the forge door's record of a standby this session posted (:mod:`dev_lab.dev.standby`): while
+  the latest is newer than the checkout's last commit, the session is at rest and ``walls stop`` neither blocks nor
+  nags (STANDBY-IS-RESTING, v1 ruling D218).
 
 A line never holds the command: only a sha256 prefix of it (:data:`DIGEST_CHARS`), because a refused command is
 exactly the one that may carry a token. It keeps the refusal's CAUSE line instead (:func:`cause_line`: the first line
@@ -31,14 +34,18 @@ import hashlib
 import json
 import os
 import re
+import shutil
+import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, TextIO
 
+from lab_commons import launch
 from lab_commons.log import emit
 
 from dev_lab.dev import metrics
+from dev_lab.dev._walls_outcome import Outcome, outcome
 from dev_lab.dev.datedlog import date_parts
 from dev_lab.dev.disclosure import DETAILS_PREFIX
 from dev_lab.dev.native_session import session_of
@@ -63,7 +70,9 @@ __all__ = [
     'record',
     'refused',
     'refused_text',
+    'resting',
     'rule_of',
+    'standby',
 ]
 
 RULE: Final = 'WALLS-ARE-RECORDED'
@@ -76,8 +85,10 @@ UNNAMED: Final = 'UNNAMED'
 _HARNESS: Final = re.compile(
     r"(?i)permission to use \S+ (?:has been|was) denied|doesn't want to proceed|tool use was rejected"
 )
-#: A door's own refusal line, ``box: refused -- ...``: the door is the word before the colon.
-_DOOR: Final = re.compile(r'(?im)^\s*([a-z][\w.-]*):\s+(?:refused|denied|blocked)\b')
+#: A door's own refusal line, ``box: refused -- ...``: the door is the word before the colon. ONE LINE: the
+#: whitespace is horizontal, so ``Raises:`` followed by an indented ``Refused: ...`` on the next line (a
+#: docstring in a source listing, measured on a consumer 2026-12-01 as UNNAMED-RAISES) is two lines, no door.
+_DOOR: Final = re.compile(r'(?im)^[ \t]*([a-z][\w.-]*):[ \t]+(?:refused|denied|blocked)\b')
 #: Hex characters of a command's sha256 kept on a line: enough to tell two commands apart, never the command.
 DIGEST_CHARS: Final = 16
 #: A tool's error text that is a REFUSAL rather than an ordinary failure.
@@ -85,9 +96,11 @@ _DENIAL: Final = re.compile(r'(?i)\b(?:hook error|denied|refused|blocked|not per
 #: A refusal line as the deny engine and the refusal printers emit one: ``<RULE-ID>: ...`` at the start of a line,
 #: after the harness's ``<Event>:<Tool> hook error:`` prefix if any. An id anywhere else is tool OUTPUT (a grep hit,
 #: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall.
-_RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:\s*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
+_RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
 #: The harness's first line of a failed shell call, before the program's own text.
 _EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
+#: The git hook runner's own refusal line (:mod:`dev_lab.dev.githooks.runner`), at a line start.
+_GITHOOKS: Final = re.compile(r'(?m)^\[githooks\] [\w-]+: refused\b')
 #: The harness's own wrapper of a hook's refusal: a refusal whatever its body names.
 _HOOK_ERROR: Final = re.compile(r'(?m)^\w+:\w+ hook error:')
 #: A refusal that names a door has at least its cause line and its door line.
@@ -95,9 +108,11 @@ _CAUSE_AND_DOOR: Final = 2
 #: The engine's header when a command targets another checkout: context, not the cause or the door.
 _TARGET_HEADER: Final = re.compile(r'^\[targets .*\]$')
 #: A hook's refusal line naming its rule, ``[REFUSED: ]<RULE-ID>: ...``: the rule a hook row's wall is recorded as.
-_HOOK_RULE_LINE: Final = re.compile(r'(?m)^\s*(?:REFUSED:\s*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
+_HOOK_RULE_LINE: Final = re.compile(r'(?m)^[ \t]*(?:REFUSED:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
 #: The longest cause line kept; a refusal's cause is one sentence, a longer line is output.
 CAUSE_CHARS: Final = 240
+#: The most the stop hook waits on git for the last commit's time (HOOK-UNDER-FIVE-SECONDS).
+_GIT_TIMEOUT_S: Final = 3.0
 #: Masked in a cause line: address-shaped and token-shaped runs (crude by design: a precise redactor misses).
 _ADDRESS: Final = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
 #: A token carries a digit and a lower-case letter; an upper-case RULE-ID of any length is never one.
@@ -248,6 +263,32 @@ def close(root: Path, *, rule: str, by: str, session: str | None = None) -> Path
     return _append(root, {'ts': _now(), 'session': _session(session), 'rule': rule, 'closed_by': by.strip()})
 
 
+def standby(root: Path, *, issue: str, session: str | None = None) -> Path:
+    """Record that *session* posted a standby on *issue* (its URL) now; the ledger file."""
+    return _append(root, {'ts': _now(), 'session': _session(session), 'standby': issue})
+
+
+def _last_commit(cwd: Path) -> datetime | None:
+    """The committer time of *cwd*'s HEAD, or ``None`` when no commit is readable."""
+    try:
+        done = launch.run(
+            [shutil.which('git') or 'git', '-C', str(cwd), 'log', '-1', '--format=%cI'],
+            capture_output=True, text=True, encoding='utf-8', check=False, timeout=_GIT_TIMEOUT_S,
+        )  # fmt: skip
+        return datetime.fromisoformat(done.stdout.strip()) if done.returncode == 0 and done.stdout.strip() else None
+    except OSError, subprocess.TimeoutExpired, ValueError:
+        return None
+
+
+def resting(root: Path, session: str) -> bool:
+    """Whether *session*'s latest posted standby is newer than the last commit at *root* (STANDBY-IS-RESTING)."""
+    posted = [str(line['ts']) for line in _read(root, session) if line.get('session') == session and 'standby' in line]
+    if not posted:
+        return False
+    commit = _last_commit(root)
+    return commit is None or datetime.fromisoformat(max(posted)) > commit
+
+
 def _dirs(path: Path) -> list[Path]:
     try:
         return sorted(Path(entry.path) for entry in os.scandir(path) if entry.is_dir())
@@ -293,16 +334,6 @@ def open_walls(root: Path, session: str) -> tuple[str, ...]:
     return tuple(still)
 
 
-def _error_text(payload: dict) -> str:
-    said = payload.get('error')
-    if isinstance(said, str):
-        return said
-    response = payload.get('tool_response')
-    if isinstance(response, dict):
-        return str(response.get('stderr') or '')
-    return response if isinstance(response, str) else ''
-
-
 def _leads_with_rule(text: str) -> bool:
     """Whether *text*'s first line, past the harness's ``Exit code N``, is a rule line: a refusal leads its text.
 
@@ -319,26 +350,48 @@ def _is_refusal(text: str) -> bool:
     return _leads_with_rule(text) or any(pattern.search(text) for pattern in (_HOOK_ERROR, _HARNESS, _DOOR))
 
 
+def _is_family_refusal(text: str) -> bool:
+    """Whether *text* carries a STRUCTURED family refusal: a leading rule line, or a ``[githooks] <stage>: refused``.
+
+    The only reading of a call whose outcome is UNKNOWN (:mod:`dev_lab.dev._walls_outcome`): no heuristic pattern.
+    """
+    return _leads_with_rule(text) or bool(_GITHOOKS.search(text))
+
+
+def _family_lines(text: str) -> str:
+    """*text* with a family refusal's lines restored, its ``details:`` pointer at a line start.
+
+    A harness that escapes newlines or runs the pointer into the line before it (a Write-tool denial, #997) hid it.
+    """
+    return re.sub(r'[ \t]+(?=' + re.escape(DETAILS_PREFIX) + r')', '\n', text.replace('\\n', '\n'))
+
+
 def _post_tool(payload: dict) -> None:
-    text = _error_text(payload)
-    if not _is_refusal(text) or any(line.startswith(DETAILS_PREFIX) for line in text.splitlines()):
+    """Record a door-less refusal in the call's outcome: every pattern on FAILED, the structured ones on UNKNOWN."""
+    ended, texts = outcome(payload)
+    judge = _is_refusal if ended is Outcome.FAILED else _is_family_refusal
+    for text in map(_family_lines, texts):
+        if not judge(text) or any(line.lstrip().startswith(DETAILS_PREFIX) for line in text.splitlines()):
+            continue
+        record(
+            Path(payload.get('cwd') or Path.cwd()),
+            rule=rule_of(text),
+            remedy=False,
+            command=str((payload.get('tool_input') or {}).get('command') or ''),
+            cause=text,
+            session=str(payload.get('session_id') or ''),
+        )
         return
-    command = (payload.get('tool_input') or {}).get('command') or ''
-    record(
-        Path(payload.get('cwd') or Path.cwd()),
-        rule=rule_of(text),
-        remedy=False,
-        command=str(command),
-        cause=text,
-        session=str(payload.get('session_id') or ''),
-    )
 
 
 def _stop(payload: dict) -> dict[str, str] | None:
     if payload.get('stop_hook_active'):
         return None
     session = str(payload.get('session_id') or '')
-    found = open_walls(Path(payload.get('cwd') or Path.cwd()), session)
+    root = Path(payload.get('cwd') or Path.cwd())
+    if resting(root, session):
+        return None  # STANDBY-IS-RESTING: a posted standby newer than the last commit is a resting state
+    found = open_walls(root, session)
     if not found:
         return None
     return {

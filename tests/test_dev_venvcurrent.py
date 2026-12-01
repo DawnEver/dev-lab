@@ -22,7 +22,7 @@ from dev_lab.dev.jsrun import node_path
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 
-LAUNCHER = Path(dep.__file__).with_name('agent_launcher.js')
+LAUNCHER = Path(dep.__file__).with_name('agent_launcher.cjs')
 TAIL = VENV_LAYOUTS[os.name][1:]
 
 
@@ -145,20 +145,64 @@ def test_a_reader_rereads_a_pointer_missing_mid_swap_and_believes_a_lasting_miss
     assert venvpointer.named(root) is None, 'PLANTED CONTROL: a miss that outlives the rereads is real'
 
 
-def test_a_plain_venv_moves_aside_on_publish_and_a_held_one_refuses_by_name(tmp_path) -> None:
+def test_a_plain_venv_a_live_process_runs_from_moves_aside_on_publish_and_the_holder_lives(tmp_path) -> None:
     root = tmp_path / 'main'
     plain = root / venvpointer.POINTER
     venv.EnvBuilder(with_pip=False).create(plain)
     assert venvpointer.current(root) == plain.resolve(), 'never published: the plain .venv is current'
     new = root / venvpointer.HOME / 'new'
     new.mkdir(parents=True)
-    holder = Process(1, 0, str(plain.joinpath(*TAIL)), 'python -m app run', 60.0, str(tmp_path))
-    with pytest.raises(venvcurrent.PublishRefused, match='stop them and re-run'):
-        venvcurrent.publish(root, new, census=lambda: [holder])
-    assert venvpointer.named(root) is None, 'PLANTED CONTROL: held, nothing was published'
-    assert venvcurrent.publish(root, new, census=list).endswith(str(new))
-    assert venvpointer.named(root) == new.resolve(), '.venv now links to the published env'
-    assert [p.name.startswith('legacy-') for p in (root / venvpointer.HOME).iterdir()].count(True) == 1
+    sleeper = 'import sys, time; print("up", flush=True); time.sleep(60)'
+    holder = subprocess.Popen(
+        [str(plain.joinpath(*TAIL)), '-c', sleeper], stdout=subprocess.PIPE, text=True, encoding='utf-8'
+    )
+    try:
+        assert holder.stdout is not None
+        assert holder.stdout.readline().strip() == 'up'
+        assert venvcurrent.removal_holders(plain, census=processes), 'PLANTED CONTROL: the census sees the holder'
+        assert venvcurrent.publish(root, new).endswith(str(new)), 'a held plain .venv never refuses the publish'
+        assert venvpointer.named(root) == new.resolve(), '.venv now links to the published env'
+        (legacy,) = (p for p in (root / venvpointer.HOME).iterdir() if p.name.startswith('legacy-'))
+        assert holder.poll() is None, 'the holder keeps running from the moved-aside environment'
+        (kept,) = venvcurrent.reclaim(root)
+        assert kept.startswith('kept'), 'held, the moved-aside environment is not reclaimed'
+        assert legacy.is_dir()
+    finally:
+        holder.kill()
+        holder.wait()
+
+
+def test_a_plain_venv_that_cannot_move_refuses_naming_the_cause(tmp_path, monkeypatch) -> None:
+    root = tmp_path / 'main'
+    venv.EnvBuilder(with_pip=False).create(root / venvpointer.POINTER)
+    new = root / venvpointer.HOME / 'new'
+    new.mkdir(parents=True)
+
+    def denied(self: Path, _target: Path) -> None:
+        raise PermissionError(13, 'Access is denied', str(self))
+
+    monkeypatch.setattr(Path, 'replace', denied)
+    with pytest.raises(venvcurrent.PublishRefused, match=r'could not move into .*Access is denied'):
+        venvcurrent.publish(root, new, census=list)
+    monkeypatch.undo()
+    assert venvpointer.named(root) is None, 'PLANTED CONTROL: unmoved, nothing was published'
+
+
+def test_an_environment_that_does_not_exist_is_refused_naming_the_rebuild(tmp_path) -> None:
+    """A build reporting success with no environment is refused on every OS, before anything moves.
+
+    Measured 2026-11-27: it was a bare FileNotFoundError on Windows (the junction) and a dangling symlink on POSIX.
+    PLANTED CONTROL: the same environment, once it exists, publishes.
+    """
+    root = tmp_path / 'main'
+    missing = root / venvpointer.HOME / 'never-built'
+    with pytest.raises(venvcurrent.PublishRefused, match='left no environment there') as refused:
+        venvcurrent.publish(root, missing, census=list)
+    assert f'\n{sys.executable} -m dev_lab.dev.dep --bootstrap {root}' in str(refused.value), 'the door, own line'
+    assert not (root / venvpointer.POINTER).exists(), 'nothing was linked'
+    missing.mkdir(parents=True)
+    assert venvcurrent.publish(root, missing, census=list).endswith(str(missing))
+    assert venvpointer.named(root) == missing.resolve()
 
 
 def test_the_retired_pointer_file_is_migrated_once(tmp_path) -> None:
@@ -315,3 +359,18 @@ def test_planted_a_held_lock_whose_recorded_pid_runs_names_it_as_running(tmp_pat
     assert 'running' in said, said
     assert 'NOT running' not in said, said
     assert 'stoprun --pid 4141' in said
+
+
+def test_a_stopped_build_is_reclaimed_and_a_held_one_kept(tmp_path: Path) -> None:
+    """v1 #1 65743: a stopped build's ``.building`` environment is reclaimed by the next dep build, not left behind."""
+    home = tmp_path / venvpointer.HOME
+    stopped, holding = home / 'stopped', home / 'held'
+    for env in (stopped, holding):
+        (env / 'Lib').mkdir(parents=True)
+        env.with_name(env.name + venvcurrent.BUILDING).write_text('', encoding='utf-8')
+    holder = Process(9, 0, str(holding / 'python.exe'), 'python', 60.0, str(holding))
+    lines = venvcurrent.reclaim_stopped(tmp_path, census=lambda: [holder])
+    assert not stopped.exists()
+    assert not stopped.with_name('stopped' + venvcurrent.BUILDING).exists()
+    assert holding.is_dir()
+    assert any(line.startswith('kept') and 'held' in line for line in lines)

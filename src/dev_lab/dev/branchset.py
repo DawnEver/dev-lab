@@ -62,6 +62,8 @@ __all__ = [
     'FAMILY_EPHEMERAL',
     'FAMILY_TASK_HEADS',
     'ORIGIN_DOOR',
+    'TABLE',
+    'UNIT_RENAMED',
     'BranchSet',
     'BranchSetKeyRetired',
     'BranchSetNotDeclared',
@@ -77,12 +79,12 @@ __all__ = [
     'merge_candidates',
 ]
 
-_TABLE = '[tool.dev_lab.branchset]'
+TABLE = '[tool.dev_lab.branchset]'
 _KEYS = frozenset({'trunk', 'sessions', 'ephemeral', 'prune_merged', 'max_idle', 'max_ahead', 'task_heads'})
 #: RETIRED-NAMES-REGISTERED: a key this module renamed, refused by name with its replacement (D46, 2026-11-19).
 _RENAMED: Final = {'grace_hours': 'renamed max_idle (one idle bound for prune and STALE, D46)'}
 #: Unit-suffixed keys retired by the 2026-11-25 ruling (a value carries its unit), refused with their new line.
-_UNIT_RENAMED: Final = {'max_idle_hours': Renamed('max_idle', 'h')}
+UNIT_RENAMED: Final = {'max_idle_hours': Renamed('max_idle', 'h')}
 #: The idle bound when undeclared, in seconds.
 DEFAULT_MAX_IDLE: Final = 24 * 3600.0
 
@@ -210,36 +212,36 @@ def branchset_from(text: str, manifest: str) -> BranchSet:
     trunk = table.get('trunk') if isinstance(table, dict) else None
     sessions = table.get('sessions', []) if isinstance(table, dict) else None
     if not isinstance(trunk, str) or not trunk:
-        msg = f'{manifest} declares no {_TABLE} trunk; name it -- a guessed trunk reads every checkout clean'
+        msg = f'{manifest} declares no {TABLE} trunk; name it -- a guessed trunk reads every checkout clean'
         raise BranchSetNotDeclared(msg)
     if not isinstance(sessions, list) or not all(isinstance(name, str) and name for name in sessions):
-        msg = f'{_TABLE} sessions in {manifest} is {sessions!r}; it must be a list of branch names'
+        msg = f'{TABLE} sessions in {manifest} is {sessions!r}; it must be a list of branch names'
         raise BranchSetNotDeclared(msg)
     try:
-        refuse_renamed(f'{_TABLE} in {manifest}:', table, _UNIT_RENAMED)
+        refuse_renamed(f'{TABLE} in {manifest}:', table, UNIT_RENAMED)
     except QuantityRefused as retired_unit:
         raise BranchSetKeyRetired(str(retired_unit)) from retired_unit
     if retired := [
         f'{key} is retired: {RETIRED[f"branchset.{key}"]}' for key in table if f'branchset.{key}' in RETIRED
     ] + [f'{key} is retired: {_RENAMED[key]}' for key in table if key in _RENAMED]:
-        msg = f'{_TABLE} in {manifest}: ' + '; '.join(retired)
+        msg = f'{TABLE} in {manifest}: ' + '; '.join(retired)
         raise BranchSetKeyRetired(msg)
     unknown = sorted(set(table) - _KEYS)
     if unknown:
         msg = (
-            f'your kit is older than this checkout: {_TABLE} in {manifest} has key(s) {unknown} this '
+            f'your kit is older than this checkout: {TABLE} in {manifest} has key(s) {unknown} this '
             f'installed lab-commons does not know (it knows {sorted(_KEYS)}); rebuild the venv '
             f'({running_interpreter()} -m dev_lab.dev.dep --bootstrap <checkout>)'
         )
         raise KitOlderThanCheckout(msg)
     ephemeral = table.get('ephemeral', list(FAMILY_EPHEMERAL))
     if not isinstance(ephemeral, list) or not all(isinstance(glob, str) and glob for glob in ephemeral):
-        msg = f'{_TABLE} ephemeral in {manifest} is {ephemeral!r}; it must be a list of branch globs (pr/*)'
+        msg = f'{TABLE} ephemeral in {manifest} is {ephemeral!r}; it must be a list of branch globs (pr/*)'
         raise BranchSetNotDeclared(msg)
     heads = table.get('task_heads', FAMILY_TASK_HEADS)
     if not isinstance(heads, str) or (heads and (not heads.endswith(_TASK_TAIL) or heads == _TASK_TAIL)):
         msg = (
-            f'{_TABLE} task_heads in {manifest} is {heads!r}; it must be <namespace>{_TASK_TAIL} '
+            f'{TABLE} task_heads in {manifest} is {heads!r}; it must be <namespace>{_TASK_TAIL} '
             f"(the default {FAMILY_TASK_HEADS!r}), or '' to judge no task head"
         )
         raise BranchSetNotDeclared(msg)
@@ -258,21 +260,21 @@ def branchset_from(text: str, manifest: str) -> BranchSet:
 def _bounds(table: dict, manifest: str) -> tuple[bool, float, int | None]:
     """``prune_merged``, ``max_idle`` (seconds) and ``max_ahead`` of *table*, each refused by name when malformed."""
     if not isinstance(prune := table.get('prune_merged', False), bool):
-        msg = f'{_TABLE} prune_merged in {manifest} is {prune!r}; it must be true or false'
+        msg = f'{TABLE} prune_merged in {manifest} is {prune!r}; it must be true or false'
         raise BranchSetNotDeclared(msg)
     idle = DEFAULT_MAX_IDLE
     if 'max_idle' in table:
         try:
-            idle = parse(f'{_TABLE} in {manifest}: max_idle', table['max_idle'], 'duration')
+            idle = parse(f'{TABLE} in {manifest}: max_idle', table['max_idle'], 'duration')
         except QuantityRefused as bad:
             raise BranchSetNotDeclared(str(bad)) from bad
         if idle < 0:
-            msg = f'{_TABLE} max_idle in {manifest} is {table["max_idle"]!r}; it must be a non-negative duration'
+            msg = f'{TABLE} max_idle in {manifest} is {table["max_idle"]!r}; it must be a non-negative duration'
             raise BranchSetNotDeclared(msg)
     if (ahead := table.get('max_ahead')) is not None and (
         isinstance(ahead, bool) or not isinstance(ahead, int) or ahead < 0
     ):
-        msg = f'{_TABLE} max_ahead in {manifest} is {ahead!r}; it must be a non-negative whole number of commits'
+        msg = f'{TABLE} max_ahead in {manifest} is {ahead!r}; it must be a non-negative whole number of commits'
         raise BranchSetNotDeclared(msg)
     return prune, float(idle), ahead
 
@@ -423,10 +425,9 @@ def main(argv: list[str] | None = None) -> int:
     rows = merge_candidates(root, declared_branchset(root))
     if rows is None:
         emit(f'git could not read the branches of {root}; an unread repo is not a clean one')
-        return 2
-    for row in rows:
+    for row in rows or ():
         emit(f'{"delete" if row.deletable else "merge "}  {row.where:<7} {row.name}')
-    return 0
+    return 2 if rows is None else 0
 
 
 if __name__ == '__main__':

@@ -52,7 +52,7 @@ import tomllib
 from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from types import ModuleType
-from typing import Final, TextIO
+from typing import Any, Final, TextIO
 
 from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
@@ -188,7 +188,7 @@ class PlacementNotDeclared(LookupError):
     """A repo's ``layout.toml`` is absent, unreadable or not the declared shape, or the retired table remains."""
 
 
-def placement_table(root: Path) -> dict | None:
+def placement_table(root: Path) -> dict[str, Any] | None:
     """*root*'s :data:`LAYOUT_FILE` as a table; ``None`` when the checkout has none.
 
     Raises:
@@ -198,7 +198,7 @@ def placement_table(root: Path) -> dict | None:
     """
     try:
         manifest = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
-    except (OSError, tomllib.TOMLDecodeError):
+    except OSError, tomllib.TOMLDecodeError:
         manifest = {}
     if declared_table(manifest, 'placement') is not None:
         msg = (
@@ -341,6 +341,8 @@ def refuse_write(path: Path) -> str | None:
     pruned = tuple(f'{p.strip("/")}/' for p in placement.pruned_paths)
     if PRUNED_NAMES.intersection(rel.split('/')[:-1]) or rel.startswith(pruned) or admits(rel, placement.code_roots):
         return None
+    if _rows_admit(root, rel):
+        return None
     homes = ', '.join(f'{kind} -> {home}' for kind, home in FAMILY_HOMES.items())
     return (
         f'CODE-IN-CODE-ROOTS: {rel} is a code file outside every declared code root '
@@ -352,6 +354,19 @@ def refuse_write(path: Path) -> str | None:
 def _layout() -> ModuleType:
     """:mod:`dev_lab.dev.layout` (DECLARED-LAYOUT) reads this module`s family map, so it loads when the hook runs."""
     return importlib.import_module('dev_lab.dev.layout')
+
+
+def _rows_admit(root: Path, rel: str) -> bool:
+    """Whether *root*'s OWN ``[layout]`` rows admit *rel* (its directory's row allows its format).
+
+    A repo that places code by rows alone (a crate's ``src`` row allowing ``.rs``, no ``code_roots``) has declared
+    it; the hint judges a file by the declarations of the repo holding it, never another checkout's.
+    """
+    table = importlib.import_module('dev_lab.dev._layout_table')
+    try:
+        return bool(table.declares(rel, table.declared_layout(root)))
+    except table.LayoutNotDeclared:
+        return False
 
 
 def _layout_vendor() -> ModuleType:

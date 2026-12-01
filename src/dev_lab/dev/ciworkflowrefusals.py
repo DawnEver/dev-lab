@@ -1,0 +1,81 @@
+"""What a rendered CI workflow may not do, refused at render -- split from ciworkflows at the module-size band.
+
+ALL-EXTRAS-REFUSED (a sync of every extra), MACOS-INTERPRETER (a sync onto an interpreter nobody provisioned) and
+AMBIENT-PYTHON (a venv on the runner's own ``python3``), with the placeholders their doors name.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Final
+
+from dev_lab.dev.pythontoolchain import MACOS_PROVISION, RUNNER_SYNC_FLAGS, UV_BOOT, ambient_venvs
+
+__all__ = [
+    'MACOS_PLACEHOLDER',
+    'PYTHON_PLACEHOLDER',
+    'VENV_PLACEHOLDER',
+    'refuse_ambient_venv',
+    'refuse_everything',
+    'refuse_foreign_python',
+]
+
+#: In any base or layer string, the family interpreter's sync flags (:data:`RUNNER_SYNC_FLAGS`), at render.
+PYTHON_PLACEHOLDER: Final = '@python@'
+#: In any base or layer string, the command installing the macOS interpreter (:data:`MACOS_PROVISION`), at render.
+MACOS_PLACEHOLDER: Final = '@macos-python@'
+#: In any base or layer string, the command prefix making a venv on the family interpreter (:data:`FAMILY_VENV`).
+VENV_PLACEHOLDER: Final = '@family-venv@'
+
+#: A sync line installing every extra -- the over-install the per-need declaration ends (user, 2026-11-20).
+_EVERYTHING: Final = re.compile(r'\buv sync\b[^\n]*(--all-extras|--extra[ =]all\b)')
+
+
+def refuse_everything(workflow: object, origin: str) -> None:
+    """ALL-EXTRAS-REFUSED: no rendered step syncs every extra; the repo declares extras and needs instead."""
+    if isinstance(workflow, str):
+        if _EVERYTHING.search(workflow):
+            msg = (
+                f'{origin}: ALL-EXTRAS-REFUSED -- {workflow!r} syncs every extra; declare [tool.dev_lab.dep] extras '
+                '(every environment) and needs (need -> extra), and sync the part with `depneeds flags`'
+            )
+            raise ValueError(msg)
+    elif isinstance(workflow, dict):
+        for item in workflow.values():
+            refuse_everything(item, origin)
+    elif isinstance(workflow, list):
+        for item in workflow:
+            refuse_everything(item, origin)
+
+
+def refuse_foreign_python(workflow: dict[str, Any], origin: str) -> None:
+    """MACOS-INTERPRETER (dev-lab #1105): every job that syncs installs the macOS interpreter first and syncs onto it.
+
+    A job's first ``uv sync`` must follow a step running :data:`MACOS_PROVISION`, and every sync must carry
+    :data:`RUNNER_SYNC_FLAGS`; otherwise a macOS runner would sync onto an interpreter nobody provisioned.
+    """
+    for job_name, job in workflow.get('jobs', {}).items():
+        runs = [str(step.get('run', '')) for step in job.get('steps', [])]
+        syncs = [at for at, run in enumerate(runs) if 'uv sync' in run]
+        door = f"use `{PYTHON_PLACEHOLDER}` and `{MACOS_PLACEHOLDER}` (the base's `setup` steps)"
+        if syncs and not any(MACOS_PROVISION in run for run in runs[: syncs[0]]):
+            msg = f'{origin} job {job_name}: MACOS-INTERPRETER -- no step installs it before it syncs; {door}'
+            raise ValueError(msg)
+        if bad := [runs[at] for at in syncs if RUNNER_SYNC_FLAGS not in runs[at]]:
+            msg = f'{origin} job {job_name}: MACOS-INTERPRETER -- {bad[0]!r} syncs without the family flags; {door}'
+            raise ValueError(msg)
+
+
+def refuse_ambient_venv(workflow: dict[str, Any], origin: str) -> None:
+    """AMBIENT-PYTHON: no rendered step makes a venv on the runner's own ``python3``, whose minor is the host's.
+
+    A data repo's check door did (2026-11-29): its light runner's ``python3`` was older than dev-lab's
+    ``requires-python``, so installing dev-lab failed every PR in seconds. :data:`VENV_PLACEHOLDER` is the door.
+    """
+    if bad := ambient_venvs(workflow):
+        msg = (
+            f"{origin}: AMBIENT-PYTHON -- {bad[0].strip()!r} makes a venv on the runner's python3; write "
+            f'`{VENV_PLACEHOLDER} "<dir>"` (the family Python, pythontoolchain.FAMILY_VENV) and run uv as '
+            f'{UV_BOOT}'
+        )
+        raise ValueError(msg)

@@ -37,6 +37,8 @@ ONE protocol over the transport this machine declares it can reach the forge by 
 ``[devhost] forge_reach``; undeclared is ssh) -- :func:`ssh_send` to the table's ``endpoint``, or
 :func:`dev_lab.ops.httpsclient.https_send` to its ``https`` URL, signed by the same client key. It lives here so the
 consent client imports no ``dev_lab.dev`` client module (the former ``ops.consent -> dev.forgebreakglass`` cycle).
+:func:`ssh_send` presents a live issuer-signed certificate for the endpoint's account (:func:`live_certificate`)
+with ``-o CertificateFile=`` when this machine holds one (``dev_lab.ops.sshca``, #1058).
 """
 
 from __future__ import annotations
@@ -59,6 +61,7 @@ from dev_lab.ops.consent.actions import ACTIONS, read_answer
 from dev_lab.ops.consent.credential import FIELDS, ConsentRefused
 from dev_lab.ops.consent.plan import Plan, not_registered, unregistered
 from dev_lab.ops.httpsclient import https_send
+from dev_lab.ops.sshca import CertRefused, admits
 from dev_lab.ops.totp import write_private
 
 __all__ = [
@@ -111,7 +114,7 @@ ISSUER_UPGRADE: Final = (
 PREFLIGHT_FRESH_S: Final = 24 * 3600.0
 #: How long a recorded green of the SAME plan digest admits a code given IN ADVANCE to ``sshhold open --plan``
 #: (ruling 2026-11-23: the ~11 s re-run spent a chat-delivered code's 30 s window). Short, so the green is still the
-#: plan's state; older, the door refuses before the code (2026-11-26), naming the plan preflight.
+#: plan's state; older, the door re-runs the preflight itself and sends the code only on green (#1064).
 CODE_PREFLIGHT_FRESH_S: Final = 300.0
 #: How long a lone request's green preflight admits the code the user gives for it, sent first with no re-run: the
 #: same 24 h, for the same reason (it was 300 s: a code given five minutes after the ask was refused, and lost).
@@ -136,15 +139,44 @@ def ssh_send(table: Mapping[str, Any], request: dict[str, Any]) -> tuple[int, st
     """
     identity = str(table['identity']) if table.get('identity') else None
     endpoint, line = str(table['endpoint']), json.dumps(request) + '\n'
+    cert = live_certificate(endpoint.partition('@')[0])
+    certificate = None if cert is None else str(cert)
     if table.get('known_hosts'):
-        return remote.piped(endpoint, line, identity=identity, known_hosts=str(table['known_hosts']), timeout_s=180)
+        return remote.piped(endpoint, line, identity=identity, known_hosts=str(table['known_hosts']), timeout_s=180,
+                            certificate=certificate)  # fmt: skip
     declared = section('ssh').get('host_keys')
     try:
         return remote.declared_piped(
-            endpoint, line, identity=identity, timeout_s=180, host_keys=declared if isinstance(declared, dict) else {}
+            endpoint,
+            line,
+            identity=identity,
+            timeout_s=180,
+            host_keys=declared if isinstance(declared, dict) else {},
+            certificate=certificate,
         )
     except remote.HostKeyUndeclared as refused:
         return 255, str(refused)
+
+
+#: The suffix of a certificate this machine keeps (``<credential id>-cert.pub``, beside the credential).
+CERT_SUFFIX: Final = '-cert.pub'
+
+
+def live_certificate(account: str, *, home: Path | None = None, now: float | None = None) -> Path | None:
+    """The newest kept certificate naming *account* that is live now (:func:`dev_lab.ops.sshca.admits`); else none.
+
+    An expired one is skipped, never deleted here: the keys still open the account during N-1, and at N the issuer's
+    next certificate replaces it.
+    """
+    clock = time.time() if now is None else now
+    live: list[Path] = []
+    for path in Path(state_dir(home)).glob(f'*{CERT_SUFFIX}'):
+        try:
+            admits(path.read_text(encoding='utf-8'), ca_public=None, account=account, now=clock)
+        except CertRefused, OSError:
+            continue
+        live.append(path)
+    return max(live, key=lambda path: path.stat().st_mtime, default=None)
 
 
 def reach(live: Mapping[str, Any] | None = None) -> tuple[str, ...]:
@@ -211,7 +243,7 @@ def installed_commit() -> str:
     try:
         text = importlib.metadata.distribution('dev-lab').read_text('direct_url.json')
         return str(json.loads(text or '{}').get('vcs_info', {}).get('commit_id', ''))
-    except (importlib.metadata.PackageNotFoundError, ValueError, AttributeError):
+    except importlib.metadata.PackageNotFoundError, ValueError, AttributeError:
         return ''
 
 
@@ -341,7 +373,7 @@ def preflighted_steps(plan: Plan, *, home: Path | None = None) -> Path | None:
     """The steps file *plan*'s last green preflight ran with; ``None`` when none is recorded or the file is gone."""
     try:
         named = json.loads(_stamp(plan.digest, home).read_text(encoding='utf-8')).get('steps')
-    except (OSError, ValueError, AttributeError):
+    except OSError, ValueError, AttributeError:
         return None
     return Path(named) if isinstance(named, str) and Path(named).is_file() else None
 
@@ -418,7 +450,7 @@ def record_receipt(request: Mapping[str, Any], *, home: Path | None = None, now:
 def _age(path: Path, clock: float) -> float | None:
     try:
         return clock - float(json.loads(path.read_text(encoding='utf-8'))['at'])
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return None
 
 
@@ -452,7 +484,7 @@ def require_receipt(request: Mapping[str, Any], *, home: Path | None = None, now
 def _params(path: Path) -> object:
     try:
         return json.loads(path.read_text(encoding='utf-8')).get('params') or {}
-    except (OSError, ValueError, AttributeError):
+    except OSError, ValueError, AttributeError:
         return None
 
 

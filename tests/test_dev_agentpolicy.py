@@ -8,6 +8,8 @@ import re
 import pytest
 
 from dev_lab.dev._deny_subagent_row import PUBLISHING_MODULES
+from dev_lab.dev._policy_door import REVIEW_STATE_VERBS
+from dev_lab.dev._ready_approval import approval_refusals
 from dev_lab.dev.agentpolicy import MAIN, POLICY, SUBAGENT, USER, Door, exits_of, module_verbs
 from dev_lab.dev.autodoors import claude_rows
 from dev_lab.dev.automode import INTENTS, spelled_commands
@@ -40,8 +42,8 @@ def test_the_forge_write_remedy_names_every_door_it_is_the_exit_of() -> None:
     """The defect the table ends: the hand-copied remedy said `pr create|close`, omitting ready, draft (and close)."""
     exits = exits_of('FORGE-WRITE-VIA-CLI', 'dev_lab.dev.forge')
     assert (
-        exits
-        == 'issue create|comment|close|label, pr create|ready|draft|hold|release|close|edit|continue, review carry'
+        exits == 'issue create|comment|close|label, pr create|ready|draft|hold|release|close|edit|continue|retarget, '
+        'review carry'
     )
     assert exits in _RULES['FORGE-WRITE-VIA-CLI'].remedy
 
@@ -177,3 +179,22 @@ def test_a_subagent_reads_the_held_sessions_but_never_runs_on_one() -> None:
     assert _door(('python', '-m', 'dev_lab.dev.sshhold', 'status')).actor == SUBAGENT
     assert not re.match(pattern, f'{INTERPRETERS[0]} -m dev_lab.dev.sshhold status')
     assert re.match(pattern, f'{INTERPRETERS[0]} -m dev_lab.dev.sshhold run u@h "uptime"')
+
+
+def test_d299_the_review_state_rows_render_only_with_their_before_merge_guard() -> None:
+    """D299: the ``pr ready``/``pr draft`` allow rows land TOGETHER with the guard ``pr ready`` applies.
+
+    PLANTED CONTROL: the same door without its guard is refused at construction, so its row cannot render alone.
+    """
+    guarded = {door.argv: door for door in POLICY if door.argv in REVIEW_STATE_VERBS}
+    assert set(guarded) == set(REVIEW_STATE_VERBS)
+    assert {door.guard for door in guarded.values()} == {approval_refusals}
+    rows = claude_rows(())
+    for door in guarded.values():
+        assert set(door.allow_lines) <= set(rows), f'{door.argv}: the granted row is rendered'
+        with pytest.raises(ValueError, match='D299'):
+            Door(door.argv, door.actor, door.intent, door.deny)
+    assert Door((*_FORGE_PR, 'view'), MAIN, 'x').guard is None, 'control: only review-state doors need a guard'
+
+
+_FORGE_PR = ('python', '-m', 'dev_lab.dev.forge', 'pr')

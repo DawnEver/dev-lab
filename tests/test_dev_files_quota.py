@@ -78,8 +78,10 @@ def test_a_supply_that_states_no_files_refuses_a_files_demand() -> None:
 
 
 def test_a_measured_file_cost_replaces_the_prior() -> None:
-    learned.record_run(REPO, learned.SLURM, (), learned.Run(0.0, 1.0, 1.0, files=1200.0), ended=learned.EXITED)
-    assert learned.cluster_demand(REPO)(frozenset())['files'] == 1200.0
+    run = learned.Run(0.0, 1.0, 1.0, tree_files=1200.0, env_files=40_000.0)
+    learned.record_run(REPO, learned.SLURM, (), run, ended=learned.EXITED)
+    assert learned.cluster_demand(REPO)(frozenset())['files'] == 41_200.0
+    assert learned.cluster_demand(REPO)(frozenset(), env_ready=True)['files'] == 1200.0
     assert learned.box_demand(REPO, frozenset(), cpu=1, mem_gb=1)['files'] == 0.0, 'a box part has no file quota'
 
 
@@ -133,7 +135,8 @@ def test_serve_pass_puts_the_named_alarm_on_the_outcome(tmp_path: Path) -> None:
     done = retention.serve_pass(
         Path(), cluster=True, home=tmp_path, account=tmp_path / 'lab',
         lock=tmp_path / 'retention.lock', table={'uv_prune': False},
-        usage=lambda: parse_mmlsquota(AT_FILE_LIMIT), live=set, say=lambda _: None, run=lambda *_a, **_k: None,
+        usage=lambda: parse_mmlsquota(AT_FILE_LIMIT), live=lambda *_: (set(), []), say=lambda _: None,
+        run=lambda *_a, **_k: None,
         now=NOW, planner=lambda *_a, **_k: Plan(()),
     )  # fmt: skip
     assert done is not None

@@ -162,10 +162,15 @@ def test_the_main_checkout_and_an_unknown_name_are_refused(work: Path) -> None:
     assert work.is_dir()
 
 
-def test_the_door_removes_through_the_cli(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def _settle(work: Path) -> None:
+    """Age every linked tree's HEAD and reflog past the live-session window."""
     old = time.time() - 2 * 3600
-    for index in (work / '.git' / 'worktrees').glob('*/index'):
-        os.utime(index, (old, old))
+    for head in (work / '.git' / 'worktrees').glob('*/**/HEAD'):
+        os.utime(head, (old, old))
+
+
+def test_the_door_removes_through_the_cli(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _settle(work)
     assert main(['--root', str(work), '--remove', 'loose']) == 0
     assert 'removed' in capsys.readouterr().out
     assert not _tree(work, 'loose').exists()
@@ -214,6 +219,55 @@ def test_a_submodule_at_another_commit_names_its_checkout_door_not_discard(work:
     assert 'branchset --discard' in line
 
 
+def test_a_submodule_never_checked_out_is_nothing_of_the_tree_own(work: Path, tmp_path: Path) -> None:
+    """D280 (6), 2026-11-29: a submodule never initialized, its directory absent, read as ``another commit``.
+
+    ``git status`` showed `` D <path>`` and the door named ``submodule update --checkout`` -- which cannot run on a
+    submodule never cloned -- refusing a tree holding nothing of its own. Not checked out is no work: the tree
+    goes. PLANTED CONTROL: a tracked edit beside it still refuses, naming the edit and never the submodule.
+    """
+    (tmp_path / 'sub').mkdir()
+    sub = plant_checkout(tmp_path / 'sub', trunk='main').work
+    _run(work, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(sub), 'vendored')
+    _run(work, 'commit', '-q', '-m', 'vendor')
+    tree = _tree(work, 'lane')
+    _run(tree, 'merge', '-q', '--ff-only', 'main')
+    (tree / 'vendored').rmdir()  # never initialized: git left it empty; the observed tree had it absent
+    (tree / '.gitignore').write_text('edited\n', encoding='utf-8')
+    removed, line = remove(work, 'lane', census=_idle, quiet_s=0)
+    assert not removed
+    assert 'branchset --discard' in line, line
+    assert 'vendored' not in line, line
+    _run(tree, 'checkout', '--', '.gitignore')
+    removed, line = remove(work, 'lane', census=_idle, quiet_s=0)
+    assert removed, line
+    assert not tree.exists()
+
+
+def test_a_checked_out_submodule_with_work_still_keeps_the_tree(work: Path, tmp_path: Path) -> None:
+    """CONTROL for D280 (6): a checked-out submodule holding an edit or an untracked file keeps the tree, naming it.
+
+    The untracked file was invisible (``ls-files --others`` stops at a gitlink) and the tree went with it.
+    """
+    (tmp_path / 'sub').mkdir()
+    sub = plant_checkout(tmp_path / 'sub', trunk='main').work
+    _run(work, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(sub), 'vendored')
+    _run(work, 'commit', '-q', '-m', 'vendor')
+    tree = _tree(work, 'lane')
+    _run(tree, 'merge', '-q', '--ff-only', 'main')
+    _run(tree, '-c', 'protocol.file.allow=always', 'submodule', 'update', '-q', '--init')
+    (tree / 'vendored' / 'base.txt').write_text('edited\n', encoding='utf-8')
+    removed, line = remove(work, 'lane', census=_idle, quiet_s=0)
+    assert not removed, line
+    assert 'vendored' in line, line
+    _run(tree / 'vendored', 'checkout', '--', 'base.txt')
+    (tree / 'vendored' / 'notes.txt').write_text('mine\n', encoding='utf-8')
+    removed, line = remove(work, 'lane', census=_idle, quiet_s=0)
+    assert not removed, line
+    assert 'vendored/notes.txt' in line, line
+    assert tree.is_dir()
+
+
 def test_a_just_used_tree_is_refused_naming_the_quiet_wait(work: Path) -> None:
     """O46 (2026-11-19): the door refused a tree used minutes before; the refusal says how long to wait.
 
@@ -221,8 +275,67 @@ def test_a_just_used_tree_is_refused_naming_the_quiet_wait(work: Path) -> None:
     """
     ok, line = remove(work, 'loose', census=_idle)
     assert not ok
-    assert 'index changed' in line, line
-    assert 're-run once it has been quiet 60 min' in line, line
+    assert 'live session: its HEAD moved' in line, line
+    assert 're-run once it has been quiet 60 min (about' in line, line
     assert _tree(work, 'loose').exists()
     ok, line = remove(work, 'loose', census=_idle, quiet_s=0)
     assert ok, line
+
+
+def test_a_read_that_refreshes_the_index_is_no_live_session(work: Path) -> None:
+    """dev-lab#1125: ``git status`` rewrote the index stat cache and the guard called the reader a live session.
+
+    PLANTED CONTROL: the same tree after a checkout (its HEAD moved) is a live session again.
+    """
+    _settle(work)
+    tree = _tree(work, 'lane')
+    _run(tree, 'status')
+    (tree / 'base.txt').touch()
+    _run(tree, 'status')  # a stat change: git status rewrites the index
+    ok, line = remove(work, 'lane', census=_idle)
+    assert ok, line
+    _run(_tree(work, 'loose'), 'switch', '-q', '-c', 'moved')
+    ok, line = remove(work, 'loose', census=_idle)
+    assert not ok
+    assert 'live session' in line, line
+
+
+def test_an_approved_detached_tree_holding_untracked_work_is_discarded(work: Path) -> None:
+    """dev-lab#1123: a detached tree has no branch for ``branchset --discard``; ``--approved`` is its door.
+
+    PLANTED CONTROLS: unapproved it is refused naming this door; approved, a live process or a commit no ref holds
+    still refuses.
+    """
+    tree = _tree(work, 'loose')
+    (tree / 'later.txt').write_text('only here', encoding='utf-8')
+    ok, line = remove(work, 'loose', census=_idle, quiet_s=0)
+    assert not ok
+    assert 'worktrees --remove loose --approved' in line, line
+    session = Process(77, 1, 'C:/node/node.exe', 'node claude', 600.0, str(tree))
+    ok, line = remove(work, 'loose', approved='drop it', census=lambda: (session,), quiet_s=0)
+    assert (ok, 'pid 77' in line) == (False, True), line
+    ok, line = remove(work, 'loose', approved='the user: drop loose', census=_idle, quiet_s=0)
+    assert ok, line
+    assert line.startswith('discarded'), line
+    assert 'approved: "the user: drop loose"' in line, line
+    assert not tree.exists()
+
+
+def test_an_approved_detached_commit_no_ref_holds_is_refused_naming_salvage(work: Path) -> None:
+    """PLANTED CONTROL: approval never discards a commit only the detached HEAD holds; salvage is named."""
+    tree = _tree(work, 'loose')
+    (tree / 'new.txt').write_text('committed detached', encoding='utf-8')
+    _run(tree, 'add', 'new.txt')
+    _run(tree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'detached work')
+    ok, line = remove(work, 'loose', approved='drop it', census=_idle, quiet_s=0)
+    assert not ok
+    assert 'worktrees --salvage loose' in line, line
+    assert tree.is_dir()
+
+
+def test_the_approved_door_runs_through_the_cli(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _settle(work)
+    (_tree(work, 'loose') / 'later.txt').write_text('only here', encoding='utf-8')
+    assert main(['--root', str(work), '--remove', 'loose', '--approved', 'the user: drop it']) == 0
+    assert 'discarded' in capsys.readouterr().out
+    assert not _tree(work, 'loose').exists()

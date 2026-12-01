@@ -19,6 +19,10 @@
 #   isolate     run as its own subprocess. A `python -m <module>` row otherwise runs IN the runner's interpreter
 #               (one interpreter per stage); any other `run` is always a subprocess.
 #   bootstraps  it creates the checkout's own venv, so it runs on whichever interpreter the shim found.
+#   kit_only    it judges git, the forge and tracked text with the kit alone (no tool or package of the
+#               checkout's own venv): a judged stage whose every row is one runs on a borrowed interpreter, so a
+#               wired checkout with no venv of its own still pushes committed work. EVERY base row of a judged
+#               stage is one; a row a repo adds is not until it says so.
 #   rule        the rule a failure of the row is recorded as when its output names none (a tool row: "RUFF").
 #   remedy      the door a failure names: the runner prints `<rule>: ...` and `Door: <remedy> [paths]` after the
 #               row's own output, so a tool that prints only findings still names its door (walls, #842).
@@ -41,8 +45,8 @@
 # dev_lab.dev.pradmit, never a refusal). THE 2026-11-07 RULING reverses P3's "no local behind bound or lock
 # freshness": agents kept pushing stale pr/* heads, and the forge's integration alarm and lock freshness status came
 # after the harm. So the `pr-current` row (PR-HEAD-IS-CURRENT, dev_lab.dev.prcurrent) names a pr/* push whose
-# tip lacks origin/<integration> (fetched afresh) or whose lock pins a floated sibling past the lag window
-# (dev_lab.dev.locklag.within_window, the one window lock/lag reads), naming `forge sync`. Since dev-lab #661 the
+# tip lacks origin/<integration> (fetched afresh) or whose lock is not integration's blob without a declared
+# dependency change (prcurrent.lock_differs; a pin's lag is integration's, 2026-11-30), naming `forge sync`. Since dev-lab #661 the
 # forge's `pr-current` is an ALARM, never a merge gate, so the row WARNS and never refuses; `forge pr ready` reads the
 # same judgment. A finding the forge cannot see (an untracked stray file) is a post-commit hint.
 
@@ -52,6 +56,7 @@
 [[pre-commit]]
 id = "filechecks"
 run = ["python", "-m", "dev_lab.dev.filechecks", "all"]
+kit_only = true
 pass_files = true
 
 # USER-FROZEN-FILES (dev_lab.dev.frozen, user ruling 2026-11-24): in a repo declaring [tool.dev_lab.freeze], a
@@ -60,6 +65,7 @@ pass_files = true
 [[pre-commit]]
 id = "frozen-files"
 run = ["python", "-m", "dev_lab.dev.frozen", "commit"]
+kit_only = true
 always_run = true
 
 # NATIVE-FIRST (dev_lab.dev.nativefirst, user ruling 2026-11-25): in a repo declaring [tool.dev_lab.native], a staged
@@ -68,6 +74,7 @@ always_run = true
 [[pre-commit]]
 id = "native-first"
 run = ["python", "-m", "dev_lab.dev.nativefirst"]
+kit_only = true
 files = '\.py$'
 pass_files = true
 
@@ -75,12 +82,14 @@ pass_files = true
 [[commit-msg]]
 id = "conventional-commit"
 run = ["python", "-m", "dev_lab.dev.commitmsg", "--commit-msg-file"]
+kit_only = true
 
 # PRIVATE-MARKERS on the message, judged BEFORE the commit exists: the pre-push scan of the same message refuses
 # a commit amend may no longer reword (GIT-COMMIT-AMEND), so the marker is caught while the reword is free.
 [[commit-msg]]
 id = "private-markers-message"
 run = ["python", "-m", "dev_lab.dev.privatemarkers", "--commit-msg-file"]
+kit_only = true
 
 # Warns on a malformed `Refs #N` / `Closes #N` / `Fixes #N` and never blocks (dev_lab.dev.issueref): `advisory`, so
 # the warning is shown although the row passes.
@@ -89,10 +98,12 @@ run = ["python", "-m", "dev_lab.dev.privatemarkers", "--commit-msg-file"]
 [[commit-msg]]
 id = "baseline-rewrite-quoted"
 run = ["python", "-m", "dev_lab.dev.baselines", "check-message"]
+kit_only = true
 
 [[commit-msg]]
 id = "issue-ref"
 run = ["python", "-m", "dev_lab.dev.issueref"]
+kit_only = true
 advisory = true
 
 # The origin host a `[priority] hosts` entry matches, as a `Forge-Host:` trailer (dev_lab.dev.forgeorigin).
@@ -100,24 +111,29 @@ advisory = true
 [[commit-msg]]
 id = "forge-host"
 run = ["python", "-m", "dev_lab.dev.forgeorigin"]
+kit_only = true
 
-# ONE-SESSION-ONE-PR's identity: the launcher's LAB_SESSION as a `Lab-Session:` trailer, replacing any the
-# agent wrote; a commit without it (agent or human) passes unstamped and is not judged (dev_lab.dev.labsession).
+# ONE-BRANCH-ONE-OWNER's identity: the native harness session as `Lab-Session: <agent>:<native id>` (the machine stays
+# in the hashed `Forge-Host:`, never a raw name), replacing any the agent wrote; a commit without one (a human's) passes unstamped and is not judged
+# (dev_lab.dev.labsession).
 [[commit-msg]]
 id = "lab-session"
 run = ["python", "-m", "dev_lab.dev.labsession"]
+kit_only = true
 
 # MERGE-DEVIATIONS-NAMED, checked when the merge is committed (dev_lab.dev.mergeaudit). It stays local: the
 # remedy is a trailer IN the merge commit, and a pushed merge cannot be amended, so a forge-side red has no exit.
 [[commit-msg]]
 id = "merge-audit"
 run = ["python", "-m", "dev_lab.dev.mergeaudit"]
+kit_only = true
 
 # MERGE-RESOLUTION-DECLARED, beside it (dev_lab.dev.mergeresolution): every file the parents conflict on is
 # declared once in the merge commit as `<path>: <class> -- <why>`; the conflicted set is recomputed, never read.
 [[commit-msg]]
 id = "merge-resolution"
 run = ["python", "-m", "dev_lab.dev.mergeresolution"]
+kit_only = true
 
 # SESSION-COMMITS-UNDER-ITS-TASK (dev_lab.dev.taskgate, user ruling 2026-11-14): in a repo declaring
 # [tool.dev_lab.task] required = true, an agent session pushes only from a branch pr/<task>/<feature> of a task
@@ -127,11 +143,13 @@ run = ["python", "-m", "dev_lab.dev.mergeresolution"]
 [[commit-msg]]
 id = "task-bound-commit"
 run = ["python", "-m", "dev_lab.dev.taskgate"]
+kit_only = true
 always_run = true
 
 [[pre-push]]
 id = "task-bound"
 run = ["python", "-m", "dev_lab.dev.taskgate"]
+kit_only = true
 always_run = true
 
 # MEMORY-SHAPE, the change half (dev_lab.dev.memoryadds): a push may only ADD under **/.claude/memory/**, judged net
@@ -140,6 +158,7 @@ always_run = true
 [[pre-push]]
 id = "memory-adds"
 run = ["python", "-m", "dev_lab.dev.memoryadds"]
+kit_only = true
 always_run = true
 
 # ZERO-CORE-CHANGE (dev_lab.dev.corechange, user ruling 2026-11-24): in a repo declaring [tool.dev_lab.layers], a
@@ -149,6 +168,7 @@ always_run = true
 [[pre-push]]
 id = "zero-core-change"
 run = ["python", "-m", "dev_lab.dev.corechange"]
+kit_only = true
 always_run = true
 
 # ENV-IS-READ-ONCE, the ledger half (dev_lab.dev.envreads, family policy 2026-11-25): a pushed head adding a path to
@@ -157,6 +177,7 @@ always_run = true
 [[pre-push]]
 id = "env-pending-shrinks"
 run = ["python", "-m", "dev_lab.dev.envreads"]
+kit_only = true
 always_run = true
 
 # The session-branch invariants at push, local reads only (dev_lab.dev.sessionbranch): a declared session branch
@@ -168,6 +189,7 @@ always_run = true
 [[pre-push]]
 id = "session-branch"
 run = ["python", "-m", "dev_lab.dev.sessionbranch"]
+kit_only = true
 always_run = true
 
 # BASE-HOLDS-THE-MILESTONE and VERSION-TAG-NEEDS-APPROVAL (dev_lab.dev.milestonebase, user ruling 2026-11-13): a
@@ -178,6 +200,7 @@ always_run = true
 [[pre-push]]
 id = "milestone-base"
 run = ["python", "-m", "dev_lab.dev.milestonebase"]
+kit_only = true
 always_run = true
 
 # NO-PUSH-ONTO-A-CLOSED-PR (dev_lab.dev.closedpush): a branch whose PR into the integration branch the forge
@@ -186,6 +209,7 @@ always_run = true
 [[pre-push]]
 id = "closed-pr"
 run = ["python", "-m", "dev_lab.dev.closedpush"]
+kit_only = true
 always_run = true
 
 # LOSSLESS-DELETE at push (dev_lab.dev.pushdelete, toolchain O22): EVERY branch a push deletes, however the push was
@@ -197,28 +221,32 @@ always_run = true
 [[pre-push]]
 id = "lossless-delete"
 run = ["python", "-m", "dev_lab.dev.pushdelete"]
+kit_only = true
 always_run = true
 
 # PR-HEAD-IS-CURRENT (dev_lab.dev.prcurrent, user ruling 2026-11-07; a TIME window 2026-11-15): a pr/* head lacks
-# no origin/<integration> landing older than locklag.LAG_WINDOW, its lock pins no floated sibling past that window,
-# and the pushing venv holds what that lock pins (else these hooks ran a stale kit); the remedy is `forge sync` (for
-# the kit, the bootstrap door). A WARNING, never a refusal (`advisory`): the forge posts the same judgment as the
+# no origin/<integration> landing older than locklag.LAG_WINDOW, its lock is the blob origin/<integration> holds
+# (or the branch declares its own dependency change), and the pushing venv holds what that lock pins (else these
+# hooks ran a stale kit); the remedy is `forge sync`, which merges and never relocks a child (for the kit, the
+# bootstrap door). A WARNING, never a refusal (`advisory`): the forge posts the same judgment as the
 # `pr-current` status on every PR head, an ALARM the merge never waits on (dev_lab.dev.forgeheadgate, W5 dev-lab#644,
 # #661): mergeability is the trial merge at merge time, and a push refused on it would be a gate that does not exist.
 [[pre-push]]
 id = "pr-current"
 run = ["python", "-m", "dev_lab.dev.prcurrent"]
+kit_only = true
 always_run = true
 refs = '^refs/heads/pr/'
 advisory = true
 
 # FORGE NOTICES WHERE A SESSION ACTS ON ITS PR (user ruling 2026-10-21): a pr/* push prints that PR's open notices
-# for this LAB_SESSION (dev_lab.dev.branchnotices: one reader, cached 60 s, short deadline, read-only, silent when
+# for this session (dev_lab.dev.branchnotices: one reader, cached 60 s, short deadline, read-only, silent when
 # none, exit 0 always; `advisory`, so what it prints is shown). The PUSH is where a session acts on its PR -- a commit
 # is local, and the PR has not seen it -- and git's ref lines name exactly the pr/* heads it publishes.
 [[pre-push]]
 id = "pr-notices"
 run = ["python", "-m", "dev_lab.dev.branchnotices"]
+kit_only = true
 always_run = true
 refs = '^refs/heads/pr/'
 advisory = true
@@ -229,6 +257,7 @@ advisory = true
 [[pre-push]]
 id = "session-prs"
 run = ["python", "-m", "dev_lab.dev.sessionprs", "--push"]
+kit_only = true
 always_run = true
 refs = '^refs/heads/'
 

@@ -300,7 +300,7 @@ def test_the_reviewer_inherits_no_forge_token_and_the_doors_git_carries_it(tmp_p
     gits: list[dict[str, str] | None] = []
     real = blobfetch._door.run
 
-    def spy(argv: Sequence[str], **kw: object) -> subprocess.CompletedProcess[Any]:
+    def spy(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:  # noqa: ANN401 -- subprocess keywords, passed through
         if argv[0] == 'git':
             gits.append(kw.get('env'))
         return real(argv, **kw)

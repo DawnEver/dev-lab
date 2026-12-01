@@ -20,6 +20,9 @@ A SUBJECT DERIVED HERE IS STILL ASKED OF A REACHED HOST (incident 2026-11-22: a 
 ``green (subject derived here)`` while its host could not render the protection at all -- no family layer for its
 roles -- and the granted step was refused at run). The host's ``--subject`` runs the rendering its apply runs, so a
 host that cannot derive it BLOCKS; an unreached host's is listed unchecked, as its door is.
+
+AN UPGRADE ITS HOST CANNOT CARRY OUT BLOCKS (2026-11-29: a code spent on an install uv refused): a reached host's
+installed upgrade is asked whether it reaches the granted commit (:mod:`dev_lab.dev.planrunupgrade`).
 """
 
 from __future__ import annotations
@@ -34,11 +37,11 @@ from typing import Any, Final
 
 from lab_commons.config import section
 
-from dev_lab.dev import devhost, devsource, forgesecrets, sshholdprobe, sshholdwire
+from dev_lab.dev import devhost, devsource, forgesecrets, planrunupgrade, sshholdprobe, sshholdwire
 from dev_lab.dev import remote as ssh_remote
-from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.planremote import Remote
+from dev_lab.dev.planrunsources import declared_at, listed_at, text_at
 from dev_lab.dev.planrunsteps import (
     CONFIG_ACTION,
     LOCAL_VERBS,
@@ -50,7 +53,7 @@ from dev_lab.dev.planrunsteps import (
     ops_command,
     step_stdin,
 )
-from dev_lab.dev.reviewgate import DeclarationUnread, file_at, manifest_at
+from dev_lab.dev.reviewgate import DeclarationUnread
 from dev_lab.ops import configdoor, forgeprotection
 from dev_lab.ops.consent.actions import ACTIONS, read_answer
 from dev_lab.ops.consent.client import TABLE
@@ -59,6 +62,7 @@ from dev_lab.ops.consent.door import PREFLIGHT_FRESH_S, endpoint_send, subject_r
 from dev_lab.ops.consent.plan import Plan, not_registered, unregistered
 from dev_lab.ops.forgerequests import ACCOUNT_ACTION, REVOKE_ACTION
 from dev_lab.ops.giteaadmin import ForgeRefused
+from dev_lab.ops.upgrade import ACTION as UPGRADE_ACTION
 
 __all__ = [
     'BLOCKED',
@@ -69,13 +73,10 @@ __all__ = [
     'Readers',
     'SourceReader',
     'config_subject',
-    'declared_at',
     'host_ready',
     'issuer_subject',
-    'listed_at',
     'preflight',
     'protect_target',
-    'text_at',
 ]
 
 #: ``(forge host, owner/name, ref)`` -> the repo's ``pyproject.toml`` text at the ref, read here.
@@ -137,30 +138,6 @@ def _no_stdin(step: Step) -> str | None:
     if step.stdin_task is not None and not forgesecrets.stored_bundle(step.stdin_task):
         return f'no stored bundle for task {step.stdin_task} here: `forge secrets store --task {step.stdin_task}`'
     return None
-
-
-def declared_at(forge: str, repo: str, ref: str) -> str:
-    """*repo*'s ``pyproject.toml`` at *ref* on *forge*, read here through the forge client (never a working tree)."""
-    return manifest_at(client_for(Path.cwd(), url=f'https://{forge}/{repo}.git'), ref)
-
-
-def listed_at(source: str, where: str, ref: str) -> list[str]:
-    """The file names directly in directory *where* at *ref* of the forge repo at *source*, read here."""
-    client = client_for(Path.cwd(), url=source)
-    try:
-        answer: Any = client.call('GET', f'{client.repo}/contents/{where}?ref={ref}')
-    except ForgeCallFailed as failed:
-        msg = f'{where}/ at {ref} cannot be listed: {failed}'
-        raise DeclarationUnread(msg) from failed
-    if not isinstance(answer, list):
-        msg = f'{where} at {ref} is not a directory'
-        raise DeclarationUnread(msg)
-    return [str(entry['name']) for entry in answer if isinstance(entry, dict) and entry.get('type') == 'file']
-
-
-def text_at(source: str, path: str, ref: str) -> str:
-    """*path* at *ref* of the forge repo at *source* (an https clone URL), read here through the forge client."""
-    return file_at(client_for(Path.cwd(), url=source), path, ref)
 
 
 def protect_target(argv: Sequence[str]) -> tuple[str, str]:
@@ -239,25 +216,28 @@ def _derived_here(granted: str, step: Step, readers: Readers) -> tuple[str, bool
     except UNREAD as unread:
         return f'BLOCKED -- the subject cannot be derived here ({unread})', True
     if derived != granted:
-        return f'BLOCKED -- derived here {derived[:12]} from {where}, the plan grants {granted[:12]}', True
+        return f'BLOCKED -- derived here {derived} from {where}, the plan grants {granted}', True
     return 'green (subject derived here)', False
 
 
 def _unsettled(plan: Plan, steps: Steps, index: int, readers: Readers) -> str | None:
-    """A blocker when an unreached host's config step assumes its live ``[ops.config]`` already declares the family.
+    """A blocker when an unreached host's config step needs its live ``[ops.config]`` to declare the family already.
 
-    That holds when no earlier step on that host grants the subject a host without the family derives.
-
-    Such a host fetches the host file alone (:func:`configdoor.unsettled_subject`), so the plan would stop at run,
-    after its code is spent. The door is the two-step plan: a ``config apply`` with no ``config_host`` granting that
-    subject first (it installs the family declaration), then this step.
+    Such a host fetches the host file alone (:func:`configdoor.unsettled_subject`), so a live table without the family
+    derives another subject and the plan would stop at run, after its code is spent. Nothing here can SEE the live
+    table, so it is never guessed (issue #1064: a host whose table already declared the family was blocked, and a
+    first apply demanded that it could never use): the issuer's read-only ``subject`` verb is asked first, and the
+    step blocks only when no earlier step on that host grants the no-family subject and the host does not answer the
+    granted one. The door is then the two-step plan: a ``config apply`` with no ``config_host`` granting that subject
+    first (it installs the family declaration), then this step.
     """
     step = steps.steps[index]
+    granted = plan.grants[index]['subject']
     try:
         first = configdoor.unsettled_subject(readers.config_source(), devhost.host_file(step.config_host), readers.text)
     except (*UNREAD, configdoor.ConfigRefused) as unread:
         return f'BLOCKED -- the subject a host without the family derives cannot be read here ({unread})'
-    if first is None or first == plan.grants[index]['subject']:
+    if first is None or first == granted:
         return None
     earlier = [
         plan.grants[i]['subject'] for i in range(index)
@@ -265,10 +245,17 @@ def _unsettled(plan: Plan, steps: Steps, index: int, readers: Readers) -> str | 
     ]  # fmt: skip
     if first in earlier:
         return None
+    try:
+        live, _ = readers.issued(step.dest, CONFIG_ACTION, list(step.argv))
+    except (ConsentRefused, OSError) as unread:
+        live = f'unread ({unread})'
+    if live == granted:
+        return None
     return (
-        f'BLOCKED -- the candidate declares an [ops.config] family; a host whose live table does not yet declares it '
-        f'derives {first[:12]}, not {plan.grants[index]["subject"][:12]}: plan two config applies on {step.dest} -- '
-        f'first one with no config_host granting {first[:12]}, then this one -- or hold a session so the host is read'
+        f'BLOCKED -- the candidate declares an [ops.config] family and the host does not answer the granted subject '
+        f'(the issuer read: {live}); a host whose live table does not yet declare it derives {first}, not {granted}: '
+        f'plan two config applies on {step.dest} -- first one with no config_host granting {first}, then this one -- '
+        f'or hold a session so the host is read'
     )
 
 
@@ -302,6 +289,17 @@ def _stands(refusal: str | None, plan: Plan, steps: Steps, index: int) -> Checke
     )
 
 
+def _rederived_by(plan: Plan, steps: Steps, index: int) -> int | None:
+    """The last earlier host step on step *index*'s host that changes what it derives (1-based), if any.
+
+    Both subject paths read it -- asked of a reached host and read through the issuer for an unreached one -- so a
+    subject that differs before such a step waits for it (``after step N``) on either path.
+    """
+    dest = steps.steps[index].dest
+    here = [i for i in range(index) if not steps.steps[i].local and steps.steps[i].dest == dest]
+    return next((i + 1 for i in reversed(here) if _rederives(plan.grants[i]['action'])), None)
+
+
 def _read_unreached(plan: Plan, steps: Steps, index: int, readers: Readers) -> Checked:
     """The verdict of a step on an unreached host whose subject only that host derives: read, no code."""
     grant, step = plan.grants[index], steps.steps[index]
@@ -312,7 +310,10 @@ def _read_unreached(plan: Plan, steps: Steps, index: int, readers: Readers) -> C
     except (ConsentRefused, OSError) as unread:
         return f"BLOCKED -- its host is unreachable and its subject is the host's to derive ({unread})", True, ''
     if derived != grant['subject']:
-        why = f'the host derives subject {derived[:12]}, the plan grants {grant["subject"][:12]} (read)'
+        if after := _rederived_by(plan, steps, index):  # the host as it stands, before that step changes it
+            verdict = f'after step {after} (subject read as the host stands: {derived}; derived once it applied)'
+            return verdict, False, f'its subject, derived once step {after} applied'
+        why = f'the host derives subject {derived}, the plan grants {grant["subject"]} (read)'
         return f'BLOCKED -- {why}', True, ''
     return _stands(refusal, plan, steps, index) or ('green (subject read from the host, no code)', False, '')
 
@@ -324,8 +325,7 @@ def _host_check(plan: Plan, steps: Steps, index: int, remote: Remote, readers: R
         return f'BLOCKED -- {missing}', True, ''
     placeholder = f'{REMOTE_DIR}/preflight.json'
     said, status = remote.run(ops_command(step, [*step.argv, '--credential', placeholder], sudo='sudo -n -l'))
-    here = [i for i in range(index) if not steps.steps[i].local and steps.steps[i].dest == step.dest]
-    after = next((i + 1 for i in reversed(here) if _rederives(plan.grants[i]['action'])), None)
+    after = _rederived_by(plan, steps, index)
     changed = plan.grants[after - 1]['action'] if after else ''
     if status:
         if after and _derivable(step):
@@ -354,9 +354,17 @@ def _asked_of_host(plan: Plan, steps: Steps, index: int, remote: Remote, after: 
                 f'its subject, derived once step {after} applied{now}')  # fmt: skip
     if status or derived != granted:
         why = (f'the host could not derive the subject ({derived})' if status else
-               f'the host derives subject {derived[:12]}, the plan grants {granted[:12]}')  # fmt: skip
+               f'the host derives subject {derived}, the plan grants {granted}')  # fmt: skip
         return f'BLOCKED -- {why}', True, ''
-    return _stands(refusal, plan, steps, index) or ('green', False, '')
+    return _stands(refusal, plan, steps, index) or _carried(plan.grants[index]['action'], step, granted, remote)
+
+
+def _carried(action: str, step: Step, granted: str, remote: Remote) -> Checked:
+    """Green, unless *action* is an upgrade its host's INSTALLED upgrade cannot carry out (:mod:`.planrunupgrade`)."""
+    if action != UPGRADE_ACTION:
+        return 'green', False, ''
+    blocker, unchecked = planrunupgrade.doomed(step, granted, remote)
+    return (blocker, True, '') if blocker else ('green', False, unchecked)
 
 
 #: What no preflight can ask of a host it did not reach, whichever way the step's subject was checked.

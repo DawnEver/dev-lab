@@ -55,7 +55,7 @@ from __future__ import annotations
 
 from lab_commons.hpc.retired import RETIRED
 
-from dev_lab.dev._deny_background_row import BACKGROUND_BOUNDED
+from dev_lab.dev._deny_background_row import BACKGROUND_BOUNDED, SLEEP_POLL
 from dev_lab.dev._deny_cicron_row import CI_CRON_NEEDS_CONSENT
 from dev_lab.dev._deny_commithooks_row import COMMIT_HOOKS_RUN
 from dev_lab.dev._deny_consent_row import CONSENT_CODE_FROM_THE_USER
@@ -64,6 +64,7 @@ from dev_lab.dev._deny_familyrepo_row import FAMILY_REPO_IS_CHECKED_OUT
 from dev_lab.dev._deny_forge_rows import FORGE_WRITE_ROWS, VENV_PYTHONS
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev._deny_grep_row import RECURSIVE_GREP
+from dev_lab.dev._deny_hookswired_row import HOOKS_ARE_WIRED
 from dev_lab.dev._deny_hpc_row import HPC_THROUGH_THE_DOOR
 from dev_lab.dev._deny_interpreter_row import BARE_INTERPRETER, BARE_PYTHON
 from dev_lab.dev._deny_journal_row import JOURNAL_CITES
@@ -118,6 +119,7 @@ NETWORK_VERB_PATTERN = (
 DENY_ROWS: tuple[dict[str, object], ...] = (
     LIVE_RUN,
     BACKGROUND_BOUNDED,
+    SLEEP_POLL,
     JOURNAL_CITES,
     LEDGER_WRITES_THROUGH_ITS_DOOR,
     SUBAGENT_NO_PUSH,
@@ -212,16 +214,29 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     },
     {
         'id': 'ARCHIVE-IS-NO-STORE',
-        'pattern': r'\bgit(?:\s+-C\s+\S+)*\s+bundle\s+create\b',
+        # Any global option before the verb (`-C <dir>` quoted or not, `-c k=v`, `--git-dir=...`) (#1118);
+        # `verify`, `list-heads` and `unbundle` only read a bundle, so they pass.
+        'pattern': r"""\bgit(?:\s+(?:-[Cc]\s+(?:"[^"]*"|'[^']*'|\S+)|--[\w-]+(?:=\S+)?))*\s+bundle\s+create\b""",
         'matches': 'command',
         'hazard': 'a bundle parks unlanded work where nobody reads it again (ONLY-VERSION-TAGS).',
         'remedy': (
-            'Unlanded work is merged or discarded (MERGE-OR-DELETE): merge it through a PR, or on the user words '
-            '`branchprune discard <branch> --approved "<their words>"`; never `git merge -s ours`'
+            'Unlanded work is merged or discarded (MERGE-OR-DELETE): merge it through a PR, or show the user what '
+            'dropping it discards and, only on their words, `branchprune discard <branch> --approved "<their words>"`; '
+            'never `git merge -s ours`'
         ),
         'needs': None,
-        'refuses': ('git bundle create ../x.bundle origin/pr/a', 'git -C ../lab bundle create out.bundle --all'),
-        'permits': ('git bundle verify x.bundle', 'git commit -m "bundle create notes"'),
+        'refuses': (
+            'git bundle create ../x.bundle origin/pr/a',
+            'git -C ../lab bundle create out.bundle --all',
+            'git bundle create output/logs/x.bundle --branches --glob=refs/salvage',
+            'git -c core.quotepath=off bundle create x.bundle --all',
+        ),
+        'permits': (
+            'git bundle verify x.bundle',
+            'git bundle list-heads x.bundle',
+            'git bundle unbundle x.bundle',
+            'git commit -m "bundle create notes"',
+        ),
     },
     {
         'id': 'GIT-RESET',
@@ -394,4 +409,7 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     CI_CRON_NEEDS_CONSENT,
     HPC_THROUGH_THE_DOOR,
     REMOTE_WRITE,
+    # LAST: it prefilters every history-writing git verb, so a row naming the specific harm (a force, an amend)
+    # refuses first, by its own name; this one is asked only of a line no other row refused.
+    HOOKS_ARE_WIRED,
 )

@@ -9,7 +9,8 @@ forge verbs every agent vendor shares, so this one reader serves each of them:
 
 Nowhere else: no session-start or resume check and no per-turn poll in any vendor's harness (user ruling
 2026-10-21). It reads the notices :mod:`dev_lab.dev.forgenotice` keeps in the PR's integration comment, keeps those
-addressed to the session (``LAB_SESSION``, :mod:`dev_lab.dev.labsession`) and not acked, and prints them.
+addressed to the session (its ``Lab-Session`` identity, :func:`dev_lab.dev.native_session.current`) and not
+acked, and prints them.
 There is no per-turn poll anywhere: a session gone idle is the integrator's (``forgenotice.escalated``).
 
 READ-ONLY AND NEVER IN THE VERB'S WAY. The answer is cached on disk for :data:`CACHE` per (session, repo, branch),
@@ -22,7 +23,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import os
 import sys
 import tempfile
 import threading
@@ -34,7 +34,7 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 
 from dev_lab.dev.forgenotice import integration_comment, read
-from dev_lab.dev.labsession import ENV
+from dev_lab.dev.native_session import current
 from dev_lab.dev.refspec import pushed_refs
 
 if TYPE_CHECKING:
@@ -84,7 +84,7 @@ def lines_for(
         cached = json.loads(file.read_text(encoding='utf-8'))
         if clock() - float(cached['at']) < CACHE_S:
             return list(cached['lines'])
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         pass  # no cache yet, or an unreadable one: ask the forge
     found: list[list[str]] = []
 
@@ -144,9 +144,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
         root = Path(args.root) if args.root else Path.cwd()
         stdin = '' if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
-        if text := report(root, pushed(stdin.splitlines()), os.environ.get(ENV, '')):
+        if text := report(root, pushed(stdin.splitlines()), current()):
             emit(text, err=True)
-    except (Exception, SystemExit):  # noqa: BLE001, S110 -- a notice must never fail a git verb
+    except Exception, SystemExit:  # noqa: BLE001, S110 -- a notice must never fail a git verb
         pass
     return 0
 

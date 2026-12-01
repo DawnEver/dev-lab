@@ -82,8 +82,9 @@ from dev_lab.dev._machinefile import dumps, merged
 from dev_lab.dev.backedup import backups_dir, replace_backed_up
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.devdeclared import OWN_TABLE, declared, declared_by, layered, merge
-from dev_lab.dev.devschema import CHANNELS_TABLE, fill_remedy, hpc_reach, unfilled
+from dev_lab.dev.devschema import CHANNELS_TABLE, hpc_reach
 from dev_lab.dev.hpcaccount.grantslice import Unreadable, read_machine
+from dev_lab.dev.vendorhome import fill_remedy, unfilled
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = ['LOCAL_DOOR', 'RENDER_DOOR', 'drift', 'host_file', 'local_set', 'main', 'notice', 'render']
@@ -109,6 +110,28 @@ def _sources(clone: Path, host: str) -> tuple[Path, Path]:
     return clone / 'family.toml', clone / host_file(host)
 
 
+def _reach_of(name: str, parsed: Mapping[str, Any], family: Mapping[str, Any]) -> dict[str, str]:
+    """A parsed host file's ``[dev] hpc_reach``; an account reaches its own grant's cluster directly (it runs there)."""
+    if accounthost.is_account(parsed):
+        cluster = (accounthost.grant_of(name, family) or {}).get('cluster')
+        return {cluster: 'direct'} if cluster else {}
+    return dict(parsed.get('dev', {}).get('hpc_reach', {}))
+
+
+def cluster_reach(clone: Path, own: Mapping[str, str], family: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+    """The machine file's ``[hpc.cluster_reach]``: per cluster *own* names, how it is reached, and the direct hosts.
+
+    The direct hosts are every host file declaring the cluster ``direct``. Read by
+    :func:`lab_commons.hpc.reach.require` before every ssh to a login host (user ruling 2026-11-27).
+    """
+    hosts = {path.stem: _read(path) for path in sorted((clone / 'hosts').glob('*.toml'))}
+    direct = {name: _reach_of(name, parsed, family) for name, parsed in hosts.items() if 'dev' in parsed}
+    return {
+        cluster: {'reach': by, 'direct': [name for name, reach in direct.items() if reach.get(cluster) == 'direct']}
+        for cluster, by in own.items()
+    }
+
+
 def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     """The machine file for *host*: family ⊕ host (``[dev]`` aside) ⊕ the *live* file's local-only tables."""
     family_file, host_file = _sources(clone, host)
@@ -119,12 +142,17 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     seats = {name: {'seats': vendor['seats']} for name, vendor in vendors.items() if vendor.get('seats')}
     layered = merge(layered, {'capabilities': seats} if seats else {})
     layered = merge(layered, {'hpc': {'reach': hpc_reach(parsed.get('dev', {}))}} if 'hpc' in layered else {})
+    reach = cluster_reach(clone, _reach_of(host, parsed, family), family) if 'hpc' in layered else {}
+    layered = merge(layered, {'hpc': {'cluster_reach': reach}} if reach else {})
     layered = merge(layered, accounthost.derived(host, family) if accounthost.is_account(parsed) else {})
+    if accounthost.is_account(parsed) and 'repos' in parsed['deploy']:  # each row naming a family repo, whole
+        layered = merge(layered, {'deploy': {'repos': accounthost.resolved_repos(parsed['deploy'], family)}})
     if not accounthost.is_account(parsed):
         dev = declared(host_file, family_file)
         layered = merge(layered, devprofile.bridge_tables(dev, live))
         layered = merge(layered, {OWN_TABLE: {'hooks': dev['hooks']}} if 'hooks' in dev else {})
         layered = merge(layered, {OWN_TABLE: {'forge_reach': dev['forge_reach']}} if 'forge_reach' in dev else {})
+        layered = merge(layered, {OWN_TABLE: {'uv_cache': dev['uv_cache']}} if 'uv_cache' in dev else {})
         if (
             not unmanaged and devservers.joins(dev) and (servers := dev.get(devservers.KEY))
         ):  # a registered workstation operates them all
@@ -218,7 +246,7 @@ def notice(live: Mapping[str, Any] | None = None) -> str | None:
     """One SessionStart line when the machine file drifted from its render; else ``None`` (or not a render)."""
     try:
         found = drift(machineconfig.machine() if live is None else live)
-    except (OSError, tomllib.TOMLDecodeError):
+    except OSError, tomllib.TOMLDecodeError:
         return None
     first = [line for line in found if line.startswith('install home not filled')]
     rest = [line for line in found if line not in first]

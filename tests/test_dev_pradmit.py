@@ -1,8 +1,9 @@
-"""ONE-SESSION-ONE-PR and NO-STACKED-PRS ADVISE, driven on a REAL repository with real ``origin/*`` refs.
+"""NO-STACKED-PRS ADVISES, driven on a REAL repository with real ``origin/*`` refs.
 
-PLANTED CONTROLS on each side: a second head of the same session is told the first head's branch, a head of
-another session hears nothing; a head holding another open head's unmerged commit is told it is stacked, the
-same commit once in integration is not a stack. Nothing here refuses (user ruling 2026-10-25).
+A second head of the SAME session hears nothing: ownership is per branch (ONE-BRANCH-ONE-OWNER, user design
+2026-11-29), and its planted control is the stacked head below, which is told. A head holding another open
+head's unmerged commit is told it is stacked, the same commit once in integration is not a stack.
+Nothing here refuses (user ruling 2026-10-25).
 """
 
 from __future__ import annotations
@@ -59,13 +60,11 @@ def _open(number: int, branch: str, sha: str) -> PullRequest:
     return PullRequest(number, branch, 'open', '', f'u/{number}', 'a', branch, 'integrate/main', head_sha=sha)
 
 
-def test_a_second_head_of_one_session_is_told_the_first(repo: Path) -> None:
+def test_a_second_head_of_one_session_on_another_branch_hears_nothing(repo: Path) -> None:
+    """One session, two branches, two PRs: no advice (the retired one-PR-per-session admission said one here)."""
     first = _head(repo, 'pr/first', ('feat: a', 'session-one'))
     second = _head(repo, 'pr/second', ('feat: b', 'session-one'))
-    (said,) = pradmit.advice(repo, head=second, tip=_TIP, others=[_open(7, 'pr/first', first)])
-    assert '#7' in said
-    assert 'pr/first' in said
-    assert 'session-one' in said
+    assert pradmit.advice(repo, head=second, tip=_TIP, others=[_open(7, 'pr/first', first)]) == ()
 
 
 def test_a_head_of_another_session_hears_nothing(repo: Path) -> None:
@@ -112,14 +111,15 @@ def test_the_head_itself_is_never_its_own_other(repo: Path) -> None:
 
 
 def test_create_advice_reads_the_forges_open_prs(repo: Path, monkeypatch) -> None:
-    first = _head(repo, 'pr/first', ('feat: a', 'session-one'))
-    _head(repo, 'pr/second', ('feat: b', 'session-one'))
-    listed = [_open(7, 'pr/first', first)]
+    _head(repo, 'pr/first', ('feat: a', 'session-one'))
+    _head(repo, 'pr/stacked', ('feat: b', 'session-two'), start='pr/first')
+    grown = _head(repo, 'pr/first', ('feat: a2', 'session-one'), start='pr/first')
+    listed = [_open(7, 'pr/first', grown)]
     monkeypatch.setattr(pradmit, 'pr_list', lambda _client: listed)
-    (said,) = pradmit.create_advice(repo, object(), head='pr/second', base='integrate/main')
+    (said,) = pradmit.create_advice(repo, object(), head='pr/stacked', base='integrate/main')
     assert 'pr/first' in said
     listed[:] = []  # PLANTED CONTROL: with no other open PR the same head hears nothing
-    assert pradmit.create_advice(repo, object(), head='pr/second', base='integrate/main') == ()
+    assert pradmit.create_advice(repo, object(), head='pr/stacked', base='integrate/main') == ()
 
 
 def test_an_open_head_not_fetched_is_named_unjudged_and_never_refuses(repo: Path, monkeypatch) -> None:

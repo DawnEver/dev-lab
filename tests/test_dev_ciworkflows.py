@@ -19,12 +19,12 @@ import urllib.error
 import urllib.request
 from email.message import Message
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 import pytest
 from _roles_fixtures import CI_REPO, EVERY_CI, carry
 
-from dev_lab.dev import ciworkflows, ciworkflowshape
+from dev_lab.dev import ciworkflowrefusals, ciworkflows, ciworkflowshape
 from dev_lab.dev.ciworkflows import (
     RENDER_COMMAND,
     RUNNERS,
@@ -42,6 +42,7 @@ from dev_lab.dev.forgedraft import READY_ONLY
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.jobparts import PULL_REQUEST_SYSTEMS, systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
+from dev_lab.dev.pythontoolchain import FAMILY_VENV, MACOS_PROVISION, RUNNER_SYNC_FLAGS, ambient_venvs, family_venv
 from dev_lab.dev.taskkeys import REVIEW_TASK, secret_name
 
 #: A repo declares no placement: the roles are the kinds the test carries (_roles_fixtures; EVERY_CI by default).
@@ -56,7 +57,7 @@ _NO_MEASURE = "inputs.measurement_paths == '' && inputs.measurement_sha == ''"
 _JUDGE_REVIEW = '[tool.dev_lab.review]\njudge_login = "judge"\n'
 
 _GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review-again.yml'}
-_GITEA_BASE = {'review.yml', 'merge.yml'}
+_GITEA_BASE = {'review.yml', 'merge.yml', 'gates.yml'}
 
 
 def _hosted(root: Path, url: str = 'https://github.com/o/r.git') -> Path:
@@ -74,7 +75,9 @@ def test_this_repo_s_workflows_are_exactly_their_render(monkeypatch: pytest.Monk
     # dev-lab is a judge repo (user ruling 2026-11-10): the base set less the review-again workflow, whose one job
     # reviews on the runner (its role, review, is bound to a host); the judge prepares its own bundle (D77).
     carry(monkeypatch, CI_REPO)
-    assert set(workflows(_ROOT)) == _GITHUB_BASE - {'review-again.yml'}, 'a floor: an empty table drifts from nothing'
+    # Its [tool.dev_lab.native.vendor] rows add the vendored-wheels workflow (FAM-16).
+    expected = (_GITHUB_BASE - {'review-again.yml'}) | {'vendor-wheels.yml'}
+    assert set(workflows(_ROOT)) == expected, 'a floor: an empty table drifts from nothing'
     assert drift(_ROOT) == []
 
 
@@ -308,7 +311,7 @@ def test_a_dispatch_naming_a_pr_is_that_pr_s_run(tmp_path: Path) -> None:
         assert _evaluated(own, 'workflow_dispatch', smoke=True, pr='') is False, f'PLANTED CONTROL: {name}'
         assert _evaluated(own, 'push') is False, f'PLANTED CONTROL: {name}'
     told = {
-        name: [step['run'] for step in jobs[name]['steps'] if '--pr' in step.get('run', '')]
+        name: [step['run'] for step in jobs[name]['steps'] if '--pr ' in step.get('run', '')]
         for name in ('security', 'head-gates', 'merge-ready')
     }
     assert {name: ['--pr "$PR_NUMBER"' in run for run in runs] for name, runs in told.items()} == {
@@ -569,13 +572,49 @@ def test_a_hosted_setup_runs_before_the_tests_and_only_a_secret_withholds_the_pu
     ), 'PLANTED CONTROL: a secret keeps it full-run only'
     produce = _produce_step(linux)
     setup = linux['steps'][linux['steps'].index(produce) - 1]
-    assert setup == {'name': 'Set up tests/linux', 'run': 'sudo apt-get install -y xvfb'}
+    assert setup == {'name': 'Set up tests/linux', 'run': 'uv run --no-sync python -m dev_lab.dev.hostedsetup linux'}, (
+        'the declared setup runs through its door, which posts a failure under its own class (dev-lab#998)'
+    )
     assert produce['run'].endswith('jobparts produce linux')
     assert not any('env' in step or 'credential' in step.get('run', '') for step in linux['steps']), 'no key store'
     runs = [step.get('run', '') for step in live['steps']]
-    assert runs.index('make x') < next(i for i, run in enumerate(runs) if run.endswith('jobparts produce live'))
+    assert runs.index('uv run --no-sync python -m dev_lab.dev.hostedsetup live') < next(
+        i for i, run in enumerate(runs) if run.endswith('jobparts produce live')
+    )
     assert _forgets_keys(live)
     assert {'part-linux', 'part-live'} <= set(jobs['absent-parts']['needs'])
+
+
+_CACHED_HOSTED = """
+[tool.lab_commons.tests]
+resources = ["corpus", "linux"]
+
+[tool.dev_lab.parts.hosted]
+linux = { setup = "x" }
+corpus = { setup = "fetch", cache = { path = "output/cache/corpus", key = "corpus.lock" } }
+
+[tool.dev_lab.ci."ci.yml"]
+"""
+
+
+def test_a_declared_cache_renders_one_cache_step_keyed_on_its_file_just_before_the_setup(tmp_path: Path) -> None:
+    """dev-lab#998: a hosted part's pinned downloads are cached across runs, keyed on the file pinning them.
+
+    PLANTED CONTROL: ``linux`` declares no cache and its job has no cache step.
+    """
+    (tmp_path / 'pyproject.toml').write_text(ACTIONS_REPO + _CACHED_HOSTED, encoding='utf-8')
+    jobs = workflows(tmp_path)['ci.yml']['jobs']
+    steps = jobs['part-corpus']['steps']
+    setup = next(i for i, step in enumerate(steps) if step.get('name') == 'Set up tests/corpus')
+    assert steps[setup - 1] == {
+        'name': 'Restore the tests/corpus download cache',
+        'uses': 'actions/cache@v4',
+        'with': {'path': 'output/cache/corpus', 'key': "corpus-${{ runner.os }}-${{ hashFiles('corpus.lock') }}"},
+    }
+    assert [step for step in steps if 'actions/cache' in step.get('uses', '')] == [steps[setup - 1]], 'one step'
+    assert not any('actions/cache' in step.get('uses', '') for step in jobs['part-linux']['steps']), (
+        'PLANTED CONTROL: no cache declared, no cache step'
+    )
 
 
 def _forgets_keys(job: dict[str, Any]) -> bool:
@@ -1225,7 +1264,7 @@ def test_gitea_renders_no_promoter_because_the_host_s_ops_promote_role_owns_gite
     whose host deliberately does not promote it. GitHub keeps its promote job inside ci.yml.
     PLANTED CONTROL: the GitHub base still promotes.
     """
-    assert base_names('gitea') == {'review.yml', 'merge.yml'}
+    assert base_names('gitea') == {'review.yml', 'merge.yml', 'gates.yml'}
     gitea = _hosted(tmp_path / 'gitea', 'https://gitea.example/o/r.git')
     for name, workflow in workflows(gitea).items():
         assert 'integrate promote' not in render(workflow), name
@@ -1553,16 +1592,17 @@ def test_both_merge_jobs_sync_through_the_repo_s_setup(tmp_path: Path) -> None:
     """
     base = _base_ci(tmp_path)['jobs']
     for job in ('merge-ready', 'merge-rejudge'):
-        assert any(step.get('run') == 'uv sync --frozen' for step in base[job]['steps']), job
+        assert any(step.get('run') == f'uv sync --frozen {RUNNER_SYNC_FLAGS}' for step in base[job]['steps']), job
     (tmp_path / 'pyproject.toml').write_text(
         ACTIONS_REPO + '[tool.dev_lab.ci."ci.yml"]\n[tool.dev_lab.ci._steps]\n'
-        'setup = [{ name = "Sync the environment", run = "uv sync --frozen --extra dev" }]\n',
+        'setup = [{ name = "Brew", run = "@macos-python@" },'
+        ' { name = "Sync the environment", run = "uv sync --frozen @python@ --extra dev" }]\n',
         encoding='utf-8',
     )
     narrowed = workflows(tmp_path)['ci.yml']['jobs']
     for job in ('merge-ready', 'merge-rejudge'):
         runs = [str(step.get('run', '')) for step in narrowed[job]['steps']]
-        assert 'uv sync --frozen --extra dev' in runs, job
+        assert f'uv sync --frozen {RUNNER_SYNC_FLAGS} --extra dev' in runs, job
         assert not any('--all-extras' in run for run in runs), job
 
 
@@ -1665,11 +1705,14 @@ def test_every_job_syncs_only_the_declared_extras_and_a_part_adds_its_own_needs(
     (tmp_path / 'pyproject.toml').write_text(ACTIONS_REPO + _EXTRAS, encoding='utf-8')
     flow = workflows(tmp_path)['ci.yml']
     runs = _sync_runs(flow)
-    assert 'uv sync --frozen --extra dev' in runs
+    assert f'uv sync --frozen {RUNNER_SYNC_FLAGS} --extra dev' in runs
     assert not any('--all-extras' in run for run in runs)
     part = [step['run'] for step in flow['jobs']['part']['steps'] if step.get('name') == "Sync the part's extras"]
     assert part == [
-        'uv sync --frozen $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part "${{ matrix.part }}")'
+        (
+            f'uv sync --frozen {RUNNER_SYNC_FLAGS} '
+            '$(uv run --no-sync python -m dev_lab.dev.depneeds flags --part "${{ matrix.part }}")'
+        )
     ]
 
 
@@ -1683,7 +1726,79 @@ def test_a_repo_with_optional_dependencies_and_no_declared_extras_is_refused_at_
 def test_a_layer_syncing_every_extra_is_refused_by_name() -> None:
     """ALL-EXTRAS-REFUSED, with its planted control: a narrowed sync passes the same walk."""
     with pytest.raises(ValueError, match='ALL-EXTRAS-REFUSED'):
-        ciworkflows.refuse_everything({'steps': [{'run': 'uv sync --frozen --all-extras'}]}, 'x')
+        ciworkflowrefusals.refuse_everything({'steps': [{'run': 'uv sync --frozen --all-extras'}]}, 'x')
     with pytest.raises(ValueError, match='ALL-EXTRAS-REFUSED'):
-        ciworkflows.refuse_everything(['uv sync --extra all'], 'x')
-    ciworkflows.refuse_everything({'steps': [{'run': 'uv sync --frozen --extra dev'}]}, 'x')
+        ciworkflowrefusals.refuse_everything(['uv sync --extra all'], 'x')
+    ciworkflowrefusals.refuse_everything({'steps': [{'run': 'uv sync --frozen --extra dev'}]}, 'x')
+
+
+def test_every_syncing_job_provisions_the_macos_interpreter_before_it_syncs(tmp_path: Path) -> None:
+    """dev-lab #1105: a part on macOS runs on Homebrew's Python and its Tk, installed in the same job, before any sync.
+
+    The rendered sync names that interpreter on macOS and the uv-managed one elsewhere (:data:`RUNNER_SYNC_FLAGS`).
+    """
+    _hosted(tmp_path)
+    for name, flow in workflows(tmp_path).items():
+        for job_name, job in flow.get('jobs', {}).items():
+            runs = [step.get('run', '') for step in job.get('steps', [])]
+            syncs = [at for at, run in enumerate(runs) if 'uv sync' in run]
+            if syncs:
+                assert MACOS_PROVISION in runs[: syncs[0]], (name, job_name)
+                assert all(RUNNER_SYNC_FLAGS in runs[at] for at in syncs), (name, job_name)
+
+
+@pytest.mark.parametrize(
+    ('setup', 'said'),
+    [
+        ('[{ name = "Sync", run = "uv sync --frozen @python@" }]', 'before it syncs'),
+        (
+            '[{ name = "Brew", run = "@macos-python@" }, { name = "Sync", run = "uv sync --frozen --python 3.14" }]',
+            'syncs without',
+        ),
+    ],
+)
+def test_a_job_whose_macos_interpreter_is_not_the_provisioned_one_is_refused_at_render(
+    tmp_path: Path, setup: str, said: str
+) -> None:
+    """PLANTED CONTROL for the arm above (dev-lab #1105): no provisioning, or a typed interpreter, renders nothing."""
+    (tmp_path / 'pyproject.toml').write_text(
+        ACTIONS_REPO + f'[tool.dev_lab.ci."ci.yml"]\n[tool.dev_lab.ci._steps]\nsetup = {setup}\n', encoding='utf-8'
+    )
+    with pytest.raises(ValueError, match=f'MACOS-INTERPRETER.*{said}'):
+        workflows(tmp_path)
+
+
+#: A data repo's check job as it was declared (2026-11-29): a venv on the light runner's own python3.
+_AMBIENT_CHECK: Final = (
+    '[tool.dev_lab.ci."check.yml"]\nforge = "gitea"\nname = "check"\n'
+    '[tool.dev_lab.ci."check.yml".jobs.check]\nrole = "tests"\nruns-on = "light"\n'
+    'steps = [{{ name = "Install the check door", run = \'{venv} "$RUNNER_TEMP/door"\' }}]\n'
+)
+
+
+def test_every_rendered_venv_runs_the_family_python(tmp_path: Path) -> None:
+    """AMBIENT-PYTHON: every base workflow, on either forge, makes its venvs on the family interpreter."""
+    for forge, url in (('github', 'https://github.com/o/r.git'), ('gitea', 'https://gitea.example/o/r.git')):
+        root = _hosted(tmp_path / forge, url)
+        for name, flow in workflows(root).items():
+            assert ambient_venvs(flow) == [], (forge, name)
+    (tmp_path / 'review').mkdir()
+    runs = [step.get('run', '') for step in _gitea_review(tmp_path / 'review')['jobs']['review']['steps']]
+    assert sum(FAMILY_VENV in run for run in runs) == 2, 'the door and the method'
+
+
+def test_a_venv_on_the_runner_s_python3_is_refused_at_render_and_the_placeholder_renders_the_family_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PLANTED CONTROL for the arm above, in the data repo's own shape; then a moved version moves the render."""
+    _hosted(tmp_path, 'https://gitea.example/o/r.git')
+    manifest = tmp_path / 'pyproject.toml'
+    manifest.write_text(_AMBIENT_CHECK.format(venv='python3 -I -m venv'), encoding='utf-8')
+    with pytest.raises(ValueError, match=r'AMBIENT-PYTHON.*@family-venv@'):
+        workflows(tmp_path)
+    manifest.write_text(_AMBIENT_CHECK.format(venv=ciworkflowrefusals.VENV_PLACEHOLDER), encoding='utf-8')
+    (step,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
+    assert step['run'] == FAMILY_VENV + ' "$RUNNER_TEMP/door"'
+    monkeypatch.setattr(ciworkflows, 'FAMILY_VENV', family_venv('3.99'))
+    (moved,) = workflows(tmp_path)['check.yml']['jobs']['check']['steps']
+    assert '--python 3.99' in moved['run']

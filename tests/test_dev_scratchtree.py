@@ -15,14 +15,21 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
+from dev_lab.dev import scratchtree as door
 from dev_lab.dev.disposable import disposable_base
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
+from dev_lab.dev.hook_install import unwired
 from dev_lab.dev.reclaim import reclaim
-from dev_lab.dev.scratchtree import discard, scratch
+from dev_lab.dev.scratchtree import discard, lane, scratch
 from dev_lab.dev.worktrees import main
 
 _GIT = shutil.which('git') or 'git'
 _FILE_PROTOCOL = ('-c', 'protocol.file.allow=always')
+_DECLARES_A_STAGE = (
+    '[[tool.dev_lab.hooks.pre-push]]\nid = "admission"\nrun = ["python", "-m", "x"]\nalways_run = true\n'
+)
 
 
 def _run(cwd: Path, *args: str) -> str:
@@ -122,8 +129,8 @@ def test_reclaim_takes_a_quiet_disposable_tree_it_would_keep_as_not_landed(tmp_p
     for name in ('base', 'plain'):
         (home / name / 'probe.log').write_text('scratch', encoding='utf-8')
     old = time.time() - 2 * 3600
-    for index in (work / '.git' / 'worktrees').glob('*/index'):
-        os.utime(index, (old, old))
+    for head in (work / '.git' / 'worktrees').glob('*/**/HEAD'):
+        os.utime(head, (old, old))
     lines = reclaim(work, ('origin/main',), occupied=_free, runtimes={})
     assert lines is not None
     assert any(line.startswith('removed') and 'base' in line for line in lines), lines
@@ -159,3 +166,74 @@ def test_each_refusal_names_its_one_cause_and_its_door(tmp_path: Path) -> None:
     assert _refused(undeclared, 'not declared disposable'), undeclared
     assert '--remove plain' in undeclared, undeclared
     assert (tree / '.git').is_file()
+
+
+def test_a_tree_the_door_makes_is_wired_and_a_raw_git_worktree_add_is_not(tmp_path: Path) -> None:
+    """HOOKS-ARE-WIRED (v1 FAM-14). PLANTED CONTROL: the same repo's raw ``git worktree add`` stands unwired."""
+    work = _repo(tmp_path)
+    (work / 'pyproject.toml').write_text(_DECLARES_A_STAGE, encoding='utf-8')  # a repo with no table is not judged
+    _run(work, 'add', 'pyproject.toml')
+    _run(work, 'commit', '-q', '-m', 'declare a hook stage')
+    raw = work / '.claude' / 'worktrees' / 'raw'
+    _run(work, 'worktree', 'add', '-q', '--detach', str(raw), 'HEAD')
+    # v1's state (FAM-14): under extensions.worktreeConfig the linked tree's OWN hooks dir is the one git reads, empty.
+    _run(raw, 'config', 'extensions.worktreeConfig', 'true')
+    _run(raw, 'config', '--worktree', 'core.hooksPath', (raw / '.git-hooks-none').as_posix())
+    assert unwired(raw), 'the planted control reads wired: this check cannot say no'
+
+    assert scratch(work, 'base', 'HEAD').startswith('made'), 'the scratch door made its tree'
+    assert not unwired(work / '.claude' / 'worktrees' / 'base')
+
+    bootstrapped: list[Path] = []
+    made = lane(work, 'fam-lane', 'pr/x/fam-lane', 'HEAD', venv=lambda tree: bootstrapped.append(tree) or 0)
+    tree = work / '.claude' / 'worktrees' / 'fam-lane'
+    assert made.startswith('made'), made
+    assert bootstrapped == [tree]
+    assert not unwired(tree)
+    assert _run(tree, 'branch', '--show-current').strip() == 'pr/x/fam-lane'
+
+
+def test_a_lane_whose_bootstrap_fails_is_named_failed_with_both_doors(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    made = lane(work, 'nolane', 'pr/x/nolane', 'HEAD', venv=lambda _: 3)
+    assert made.startswith('FAILED'), made
+    assert 'exited 3' in made
+    assert '-m dev_lab.dev.dep --bootstrap' in made
+    assert '-m dev_lab.dev.hook_install --repo' in made
+    assert lane(work, 'nolane', 'pr/x/other', 'HEAD', venv=lambda _: 0).startswith('refused'), 'it stands; not remade'
+
+
+def test_a_lane_git_refuses_quotes_git_and_leaves_no_branch(tmp_path: Path) -> None:
+    """Incident 2026-11-30: ``--add`` said only ``git worktree add -b ... failed``; the refusal now quotes git."""
+    work = _repo(tmp_path)
+    made = lane(work, 'nobase', 'pr/x/nobase', 'no-such-base', venv=lambda _: 0)
+    assert _refused(made, 'no-such-base'), made
+    assert 'invalid reference' in made, made
+    assert not _run(work, 'branch', '--list', 'pr/x/nobase').strip()
+    assert not (work / '.claude' / 'worktrees' / 'nobase').exists()
+
+
+def test_a_lane_add_cut_short_rolls_back_its_branch_lock_and_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Incident 2026-11-30: a 30 s bound killed ``git worktree add`` mid-checkout on a slow box.
+
+    It left the branch and a tree locked ``initializing``. Cut short at any point, the door leaves no half state.
+    """
+    work = _repo(tmp_path)
+    monkeypatch.setattr(door, 'ADD_TIMEOUT_S', 0.001)
+    made = lane(work, 'cut', 'pr/x/cut', 'HEAD', venv=lambda _: 0)
+    assert _refused(made, 'did not answer within'), made
+    tree = work / '.claude' / 'worktrees' / 'cut'
+    assert not _run(work, 'branch', '--list', 'pr/x/cut').strip(), 'the branch it created is rolled back'
+    assert tree.as_posix() not in {Path(p).as_posix() for p in _registered(work)}
+    assert not tree.exists()
+    assert not (work / '.git' / 'worktrees' / 'cut').exists(), 'no lock or admin directory is left'
+
+
+def test_a_lane_never_deletes_a_branch_it_did_not_create(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    _run(work, 'branch', 'pr/x/held')
+    made = lane(work, 'held', 'pr/x/held', 'HEAD', venv=lambda _: 0)
+    assert _refused(made, 'already exists'), made
+    assert _run(work, 'branch', '--list', 'pr/x/held').strip()

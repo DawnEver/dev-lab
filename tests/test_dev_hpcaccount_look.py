@@ -6,12 +6,17 @@ Measured 2026-11-23: a hung tick on a key-only account could not be seen at all.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from types import SimpleNamespace
+from typing import TypedDict
 
 import pytest
+from lab_commons.hpc.cluster import Runner
+from lab_commons.hpc.grants import Grant
 
 from dev_lab.dev.hpcaccount import look
 from dev_lab.dev.hpcaccount.fleet import Target
+from dev_lab.dev.hpcaccount.storage import Pin
 
 ROOT = '/scratch/u1/lab'
 
@@ -19,7 +24,7 @@ ROOT = '/scratch/u1/lab'
 @pytest.mark.parametrize(('what', 'repo', 'wanted'), [
     ('processes', '', 'ps -u "$(id -un)"'),
     ('ticks', '', f'cd {ROOT}/serve'),
-    ('log', 'alpha', f'tail -n {look.LOG_LINES} {ROOT}/serve/alpha.log'),
+    ('log', '', f'tail -n {look.LOG_LINES} {ROOT}/serve/tick.log'),
     ('crontab', '', 'crontab -l'),
     ('stuck', 'ci/experiments/x', 'p="$HOME"/ci/experiments/x'),
 ])  # fmt: skip
@@ -28,8 +33,8 @@ def test_each_read_is_a_fixed_line(what: str, repo: str, wanted: str) -> None:
 
 
 @pytest.mark.parametrize(('what', 'repo'), [
-    ('rm', ''), ('run', ''), ('kill', ''), ('crontab -r', ''), ('log', '../../.ssh/authorized_keys'),
-    ('log', 'a;rm -rf ~'), ('log', ''), ('ticks', 'alpha'), ('stuck', ''), ('stuck', '../etc'),
+    ('rm', ''), ('run', ''), ('kill', ''), ('crontab -r', ''), ('log', 'alpha'),
+    ('log', 'a;rm -rf ~'), ('ticks', 'alpha'), ('stuck', ''), ('stuck', '../etc'),
     ('stuck', 'ci/../../x'), ('stuck', '/etc'), ('stuck', 'ci/$(rm -rf ~)'), ('stuck', 'a b'),
 ])  # fmt: skip
 def test_a_write_shaped_request_is_refused_naming_the_reads(what: str, repo: str) -> None:
@@ -37,8 +42,19 @@ def test_a_write_shaped_request_is_refused_naming_the_reads(what: str, repo: str
         look.command_of(what, repo, ROOT)
 
 
-def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> dict[str, object]:
+class _Fleet(TypedDict):
+    connect: Callable[..., Runner]
+    pin: Pin
+
+
+def _unreached(_grant: object, **_kw: object) -> Runner:
+    """A connect the refusal under test must never reach."""
+    raise AssertionError
+
+
+def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
     grant = SimpleNamespace(user='u1')
+    monkeypatch.setattr(look, 'declared_login', lambda _g: '')
     monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
     monkeypatch.setattr(look, 'declared_target', lambda _g, _shell: Target('login1', ROOT))
 
@@ -46,7 +62,7 @@ def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> dict[str, object]
         ran.append(command)
         return '== alpha.lock\n{"pid": 4242}\n'
 
-    return {'connect': lambda _g: runner, 'pin': lambda _g, _host: runner}
+    return {'connect': lambda _g, **_kw: runner, 'pin': lambda _g, _host: runner}
 
 
 def test_a_read_returns_what_the_account_printed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -70,3 +86,140 @@ def test_stuck_reads_owner_mode_attrs_acls_and_every_ancestor() -> None:
     for read in ('id', 'stat -f', 'ls -ld "$d"', 'lsattr -d "$d"', '%u', '! -perm -u+w', 'getfacl'):
         assert read in line
     assert not re.search(r'(?<![\w-])(rm|chmod|chown|mv|setfacl|truncate)\b| > |>>', line)
+
+
+_WRITES = re.compile(r'(?<![\w-])(rm|chmod|chown|mv|setfacl|truncate|crontab|module (purge|save|unload))\b| > |>>')
+
+
+def test_modules_sends_exactly_the_module_query_and_lists_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    listing = '/opt/modulefiles/apps:\nansys/2023R2\nansys/2024R1\n\n'
+    fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or listing
+    assert look.look('u1', 'modules', 'ansys', say=said.append, **fleet) == 0
+    assert ran == [look.modules_command('ansys')]
+    assert 'module -t avail ansys' in ran[0]
+    assert 'module -t spider ansys' in ran[0]
+    assert not _WRITES.search(ran[0])
+    assert said == ['u1@login1: modules ansys', 'ansys/2023R2', 'ansys/2024R1']
+
+
+def test_where_loads_in_its_own_shell_and_reads_the_path() -> None:
+    line = look.command_of('where', 'ansys/2024R1 ansysedt', ROOT)
+    for read in ('module load ansys/2024R1', 'module -t list', 'command -v ansysedt', 'readlink -f'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+def test_planted_control_the_write_pattern_catches_a_write() -> None:
+    assert _WRITES.search('module purge; rm -rf x')
+
+
+@pytest.mark.parametrize(('what', 'arg'), [
+    ('modules', 'a;rm -rf ~'), ('modules', '../x'), ('modules', '$(id)'), ('where', 'ansys'),
+    ('where', 'ansys a;b'), ('where', 'a`id` ansysedt'), ('where', ''),
+])  # fmt: skip
+def test_a_shell_shaped_module_request_is_refused(what: str, arg: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of(what, arg, ROOT)
+
+
+def test_a_stale_kit_schema_refusal_names_its_door(monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[str] = []
+
+    def stale(_users: object) -> object:
+        msg = "[hpc] has unknown keys ['cluster_reach']; known: ['accounts']"
+        raise ValueError(msg)
+
+    monkeypatch.setattr(look, 'reached_machine', stale)
+    assert look.look('u1', 'modules', say=said.append, connect=_unreached) == 2
+    assert 'dev_lab.dev.dep --sync' in said[0]
+    assert 'cluster_reach' in said[0]
+
+
+def test_planted_control_an_ordinary_refusal_names_no_kit_door(monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[str] = []
+
+    def other(_users: object) -> object:
+        msg = 'no such account'
+        raise LookupError(msg)
+
+    monkeypatch.setattr(look, 'reached_machine', other)
+    assert look.look('u1', 'modules', say=said.append, connect=_unreached) == 2
+    assert 'dep --sync' not in said[0]
+
+
+@pytest.mark.parametrize('job', ['4242', 'envprep-0123456789ab', 'run-v1-cargo'])
+def test_job_reads_its_sacct_row_and_the_log_its_kind_writes(job: str) -> None:
+    line = look.command_of('job', job, ROOT)
+    for read in ('sacct', 'State', 'ExitCode', f'{ROOT}/jobs/envprep/', 'prep.log', f'{ROOT}/serve/', 'results.jsonl'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+def test_failed_lists_the_last_day_of_jobs_failed_first() -> None:
+    line = look.command_of('failed', '', ROOT)
+    for read in ('sacct', 'now-24hours', 'State', 'TotalCPU', 'AllocCPUS'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize('job', ['', '4242;rm -rf ~', '../x', 'a b', '$(id)'])
+def test_a_shell_shaped_job_is_refused(job: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of('job', job, ROOT)
+
+
+@pytest.mark.parametrize('what', ['log', 'ticks', 'failed'])
+def test_an_empty_read_says_why_it_is_empty(monkeypatch: pytest.MonkeyPatch, what: str) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or ''
+    assert look.look('u1', what, say=said.append, **fleet) == 0
+    assert said[-1].startswith(f'look: u1: {what} printed nothing -- ')
+    assert said[-1].removeprefix(f'look: u1: {what} printed nothing -- ') == look.EMPTY[what]
+
+
+def test_every_read_names_why_it_could_be_empty() -> None:
+    assert set(look.EMPTY) == set(look.READS)
+
+
+def test_the_read_reaches_the_accounts_declared_login_host_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-01 (a consumer's look on a research account declared on login02): the read led with login01.
+
+    The grant's host order put login01 first, whose host key this machine had never been given, and ssh refused
+    there before the account's own host was tried. The account layer's ``[deploy] host`` leads the connect.
+    PLANTED CONTROL: an account whose layer cannot be read keeps the grant's order (no ``first``).
+    """
+    ran: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    firsts: list[object] = []
+    fleet['connect'] = lambda _g, **kw: firsts.append(kw.get('first')) or (lambda _c, _s: '')
+    monkeypatch.setattr(look, 'declared_login', lambda _g: 'u1@login2')
+    assert look.look('u1', 'ticks', say=lambda _line: None, **fleet) == 0
+    monkeypatch.setattr(look, 'declared_login', lambda _g: '')
+    assert look.look('u1', 'ticks', say=lambda _line: None, **fleet) == 0
+    assert firsts == ['u1@login2', None]
+
+
+def test_declared_login_reads_the_account_layer_and_answers_empty_when_it_cannot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grant = Grant(user='u1', hosts=('login1', 'login2'), slurm_account='acct')
+    monkeypatch.setattr(look, 'config_source_of', lambda _live: 'src')
+    monkeypatch.setattr(look.machineconfig, 'machine', dict)
+    monkeypatch.setattr(look, 'layer_target', lambda _g, _src: Target('login2', ROOT))
+    assert look.declared_login(grant) == 'u1@login2'
+    monkeypatch.setattr(look, 'layer_target', lambda _g, _src: 'u1: refused -- no layer')
+    assert look.declared_login(grant) == ''
+
+
+def test_runs_shows_each_runs_ages_repo_record_and_the_run_files_and_queue() -> None:
+    """Measured 2026-12-01: a verification account kept 926 k files of one retired repo's run and no read said why."""
+    line = look.command_of('runs', '', ROOT)
+    for read in (f'{ROOT}/runs/', 'state.json', 'f repo', 'record', '.lab-ci', 'forge-runs', 'job_ids',
+                 'squeue --me'):  # fmt: skip
+        assert read in line
+    assert not _WRITES.search(line)

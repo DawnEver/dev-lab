@@ -82,10 +82,13 @@ def pytest_collection_modifyitems(session: pytest.Session, config: pytest.Config
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_call(item: pytest.Item) -> None:
-    """A need declared on *item* and missing on this host FAILS it by name (:func:`dev_lab.dev.needs.judge`).
+    """A need of *item* missing on this host is named (:func:`dev_lab.dev.needs.judge`): failed when produced.
 
-    In the CALL phase, so the outcome is ``failed`` -- a red of the test, not a setup error of its fixtures.
+    In the CALL phase, so a produced run's outcome is ``failed`` -- a red of the test, not a setup error of its
+    fixtures; a measure's is a named skip, NOT RUNNABLE HERE.
     """
-    if item.get_closest_marker('needs') is not None:
-        module = importlib.import_module('dev_lab.dev.needs')
-        module.judge(item, root=item.config.rootpath, host=module.Host.this())
+    module = importlib.import_module('dev_lab.dev.needs')
+    if module.declared(item, root=item.config.rootpath):
+        host = module.Host.this()
+        producing = bool(host.environ.get(importlib.import_module('dev_lab.dev.producer').PRODUCING_VAR))
+        module.judge(item, root=item.config.rootpath, host=host, producing=producing)

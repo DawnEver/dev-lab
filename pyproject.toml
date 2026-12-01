@@ -5,7 +5,9 @@ description = "The family development system: forge, hooks, gate, verify. Depend
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Mingyang Bao" }]
-requires-python = ">=3.12"
+# The family Python (dev_lab.dev.pythontoolchain), rendered here as in every family repo; the ceiling is the
+# one-interpreter ruling of 2026-11-27, not a resolver bound.
+requires-python = ">=3.14,<3.15"
 # dev-lab IS the development system, so what lab-commons shipped as its `dev` extra is this package's base
 # install: the lab-commons runtime it is built on (logging, paths, config, units for the duration/quantity
 # parsers) plus the tools it DRIVES as executables (pytest, ruff, `cz check` for the base commit-msg hook).
@@ -97,6 +99,12 @@ build-backend = "hatchling.build"
 source = "vcs"
 fallback-version = "0.0.0"
 
+# Only a version tag (v<digits>...) names a version: the repo also carries release tags that are not versions
+# (`vendor-<dist>-<rev12>` from nativewheels, `run-records`), and a bare `git describe` picked
+# `vendor-triangle-595b43eb6682` and failed every build of dev-lab from git (2026-11-28).
+[tool.hatch.version.raw-options]
+git_describe_command = ["git", "describe", "--dirty", "--tags", "--long", "--match", "v[0-9]*"]
+
 [tool.hatch.build.hooks.vcs]
 version-file = "src/dev_lab/__version__.py"
 template = "__version__ = version = \"{version}\"\n__version_tuple__ = version_tuple = {version_tuple}\n"
@@ -174,17 +182,20 @@ remedy = "ruff format"
 [[tool.dev_lab.hooks.pre-commit]]
 id = "private-markers"
 run = ["python", "-m", "dev_lab.dev.privatemarkers"]
+kit_only = true
 pass_files = true
 
 # PRIVATE-MARKERS at push time: a commit message is published with the push, and no file scan reads it.
 [[tool.dev_lab.hooks.pre-push]]
 id = "private-markers-messages"
 run = ["python", "-m", "dev_lab.dev.privatemarkers", "--push"]
+kit_only = true
 always_run = true
 
 [[tool.dev_lab.hooks.pre-push]]
 id = "pushgate"
 run = ["python", "-m", "dev_lab.dev.pushgate", "--trunk-ref", "refs/heads/main"]
+kit_only = true
 always_run = true
 
 [tool.dev_lab.branchset]
@@ -208,6 +219,13 @@ BARE-TEST-INVOCATION = "<venv python> -m dev_lab.dev.verify -- <paths>  (the mea
 PUSH-NO-VERIFY = "push without skipping the hook; no hook runs a test, and the forge produces the part"
 NETWORK-VERB = "<venv python> -m dev_lab.dev.netverb -- <git push|fetch|pull|clone|ls-remote|submodule update ...  or  uv lock|add|remove ...>  (retries 3x, then reports a diagnosis); an environment change is <venv python> -m dev_lab.dev.dep --sync (installs the committed lock) and a lock change <venv python> -m dev_lab.dev.dep --lock-upgrade . [--upgrade-package NAME], both retrying inside"
 
+# VENDORED WHEELS (FAM-16, dev_lab.dev.nativewheels): a third-party pin that only builds from source, built here
+# by Actions for the family Python on every OS, so no consumer needs a compiler. v1's [[tool.uv.index]] "vendor-triangle"
+# reads the release vendor-triangle-595b43eb6682; a new rev is a new release, never a replaced wheel.
+[tool.dev_lab.native.vendor.triangle]
+git = "https://github.com/drufat/triangle"
+rev = "595b43eb6682992a0b1012b9671bf860c0e6ae56"
+
 [tool.dev_lab.render]
 # What the family renderers read from this repo (dev_lab.dev._famfiles_registry.RENDERERS); a relock re-runs each one due.
 deltas = "tests/_famconfig_delta.py"
@@ -225,14 +243,6 @@ markers = [
 [tool.ruff]
 line-length = 120
 cache-dir = "output/cache/ruff"
-# py312 AND NOT py313, against the consumers' identical py313 -- this is the one scalar where the
-# kit must differ, and the evidence is `requires-python = ">=3.12"` eleven lines above. This repo
-# SHIPS A WHEEL to the family; a py313 target lets the UP group rewrite shipped code into syntax a
-# 3.12 interpreter cannot parse, and the 3.12 half of this repo's own declared support would break
-# at import rather than at lint. Two of the three consumers ALSO declare `>=3.12` while targeting
-# py313, so their scalar is the one that disagrees with its own metadata; only consumer-a
-# (`>=3.13,<3.14`) has earned it. This repo's venv is CPython 3.12.14.
-target-version = "py312"
 
 [tool.ruff.format]
 quote-style = "single"
@@ -337,7 +347,7 @@ typeCheckingMode = "basic"
 
 # TYPES-RATCHET (dev_lab.dev.typecheck): pyright errors per owner, only ever lowered (measured 2026-11-25).
 [tool.dev_lab.typecheck]
-errors = {dev = 4196, dev_lab = 2, ops = 551, supervise = 192, tests = 1098}
+errors = {dev = 3112, dev_lab = 2, ops = 489, supervise = 171, tests = 1083}
 
 [tool.coverage.html]
 # Every tool cache and report under output/ (user ruling 2026-11-24): never htmlcov/ at the root.
@@ -355,14 +365,10 @@ declared = [
 [tool.dev_lab.env]
 entry = ["src/dev_lab/dev/harness.py"]
 pending = [
-    "src/dev_lab/dev/_task_io.py",
-    "src/dev_lab/dev/branchnotices.py",
-    "src/dev_lab/dev/branchprune.py",
     "src/dev_lab/dev/commandpart.py",
     "src/dev_lab/dev/datadeps.py",
     "src/dev_lab/dev/doorcensus.py",
     "src/dev_lab/dev/durations.py",
-    "src/dev_lab/dev/forgecli.py",
     "src/dev_lab/dev/forgeclient.py",
     "src/dev_lab/dev/forgecred.py",
     "src/dev_lab/dev/forgeoutbox.py",
@@ -370,7 +376,6 @@ pending = [
     "src/dev_lab/dev/forgequeue.py",
     "src/dev_lab/dev/forgereview_bundle.py",
     "src/dev_lab/dev/forgereview_claim.py",
-    "src/dev_lab/dev/forgereview_identity.py",
     "src/dev_lab/dev/forgesync.py",
     "src/dev_lab/dev/forgetry.py",
     "src/dev_lab/dev/gitdirs.py",
@@ -382,16 +387,13 @@ pending = [
     "src/dev_lab/dev/jobparts.py",
     "src/dev_lab/dev/labsession.py",
     "src/dev_lab/dev/machinehome.py",
-    "src/dev_lab/dev/metrics.py",
     "src/dev_lab/dev/milestonebase.py",
     "src/dev_lab/dev/msyspath.py",
     "src/dev_lab/dev/native_session.py",
     "src/dev_lab/dev/netverb.py",
     "src/dev_lab/dev/privatemarkers.py",
-    "src/dev_lab/dev/prlanded.py",
     "src/dev_lab/dev/producer.py",
     "src/dev_lab/dev/profile.py",
-    "src/dev_lab/dev/prsuperseded.py",
     "src/dev_lab/dev/relock.py",
     "src/dev_lab/dev/reviewbudget.py",
     "src/dev_lab/dev/reviewcode.py",

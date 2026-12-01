@@ -12,7 +12,7 @@ any of the other three would have been an INERT DECLARATION THAT READS AS A GUAR
 THREE PARTS, AND ALL THREE MUST BE LIVE. Any one of them missing makes the other two decorative, and
 each fails in its own way, so each is reported by name rather than collapsed into one boolean:
 
-``engine``   ``.claude/hooks/deny-commands.js`` -- installed from :mod:`dev_lab.dev.agenthooks`
+``engine``   ``.claude/hooks/deny-commands.cjs`` -- installed from :mod:`dev_lab.dev.agenthooks`
              and recognized by its stamp, so a drifted copy is a finding rather than a fork.
 ``rules``    ``.claude/hooks/deny-rules.json`` -- the repo's OWN rendered declaration. This module
              never writes it: which rules a repo can honestly ship is
@@ -95,9 +95,9 @@ GUARDED: Final = 'guarded'
 UNGUARDED: Final = 'unguarded'
 NOTHING_DECLARED: Final = 'nothing-declared'
 
-_LAUNCHER_SHIPPED: Final = Path(__file__).resolve().with_name('agent_launcher.js')
+_LAUNCHER_SHIPPED: Final = Path(__file__).resolve().with_name('agent_launcher.cjs')
 #: The one environment resolver the launcher and the engine require, installed beside each (dev-lab #641).
-_RESOLVER: Final = 'venv_resolver.js'
+_RESOLVER: Final = 'venv_resolver.cjs'
 
 
 def launcher_source() -> str:
@@ -216,7 +216,7 @@ def _inspect_engine(path: Path) -> tuple[str, str]:
 
 def _inspect_rules(path: Path) -> tuple[str, str]:
     if not path.exists():
-        return ABSENT, f'no {RULES_REL} -- render one with dev_lab.dev.hook_adoption.render'
+        return ABSENT, f'no {RULES_REL} (not installed) - render: -m dev_lab.dev.hook_adoption --repo {path.parents[2]}'
     try:
         rows = json.loads(path.read_text(encoding='utf-8'))
     except json.JSONDecodeError as error:

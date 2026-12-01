@@ -68,6 +68,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'BUNDLE_FIELD',
+    'CONTRACTS',
     'DEFAULT_CLAIM_STALE',
     'DEFAULT_QUIET',
     'EMPTY_COMMAND_FIX',
@@ -141,8 +142,10 @@ FAMILY_BUNDLE: Final = (
 #: runtime (``ai_lab``, built from the lock) is not one: no host declares it.
 FAMILY_RUNTIMES: Final = runtime_names((*FAMILY_COMMAND, *FAMILY_BUNDLE)) - DERIVED_RUNTIMES.keys()
 
+#: Where a repo keeps its contracts: read strictly, and reviewed from another host (:mod:`forgereview_independent`).
+CONTRACTS: Final = '**/contracts/**'
 #: The family's default lens globs: what refuses or declares is read strictly, prose lightly.
-STRICT: Final = ('**/hooks/**', '**/rules/**', 'tests/architecture/**', '**/contracts/**')
+STRICT: Final = ('**/hooks/**', '**/rules/**', 'tests/architecture/**', CONTRACTS)
 LIGHT: Final = ('docs-src/**', '**/.claude/memory/**', '**/*.md')
 
 #: How old a claim may grow before another host may take the head over (its claimant presumed dead): above the

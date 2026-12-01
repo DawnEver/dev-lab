@@ -1,0 +1,158 @@
+"""D319 #3: an event reaches a session whose turn ended, as a prompt, whatever harness runs it.
+
+One neutral delivery queue per session (its inbox); each harness reaches it through its adapter. Each test plants the
+case its check must say no to.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pytest
+
+from dev_lab.dev import _forgefeed_inbox, forgefeed, native_session, sessionwake
+from dev_lab.dev.forgeissue import IssueComment
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+def test_an_idle_sessions_await_returns_the_event_as_a_prompt_and_consumes_it(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) == 2:
+            _forgefeed_inbox.deliver('s1', 'forge#4 (pr) changed: review asked')
+
+    clock = iter(float(n) for n in range(100))
+    found = sessionwake.await_events('s1', timeout_s=60, poll_s=1, sleep=sleep, clock=lambda: next(clock))
+    assert [event.line for event in found] == ['forge#4 (pr) changed: review asked']
+    assert len(slept) == 2, 'returned on the poll after the event landed'
+    payload = json.dumps({'session_id': 's1'})
+    assert forgefeed.main(['inbox'], stdin=io.StringIO(payload)) == 0
+    assert capsys.readouterr().out == '', 'consumed: the next prompt does not repeat it'
+
+
+def test_an_await_with_nothing_ends_at_its_bound_naming_how_to_re_arm(capsys: pytest.CaptureFixture[str]) -> None:
+    clock = iter(float(n) for n in range(0, 1000, 10))
+    found = sessionwake.await_events('s2', timeout_s=30, poll_s=10, sleep=lambda _s: None, clock=lambda: next(clock))
+    assert found == [], 'PLANTED CONTROL: nothing delivered, nothing said as news'
+    _forgefeed_inbox.deliver('s2', 'forge#5 changed')
+    assert forgefeed.main(['await', '--session', 's2', '--timeout', '1 s']) == 0
+    said = capsys.readouterr().out
+    assert sessionwake.RULE in said
+    assert 'forge#5 changed' in said
+    assert forgefeed.main(['await', '--session', 's2', '--timeout', '1 s']) == 0
+    assert 'forgefeed await' in capsys.readouterr().out, 'a timeout names the re-arm door'
+
+
+def test_every_declared_harness_has_a_wake_adapter_naming_its_surface() -> None:
+    harnesses = {row['agent'] for row in native_session._catalog()['harnesses']}
+    assert set(sessionwake.ADAPTERS) == harnesses
+    for agent, adapter in sessionwake.ADAPTERS.items():
+        assert adapter.surface, f'{agent}: names the harness surface that wakes an idle session'
+        assert 'forgefeed' in adapter.arm('sess-1'), f'{agent}: its arm line reaches the one queue'
+    with pytest.raises(KeyError):
+        sessionwake.ADAPTERS['nobody']  # PLANTED CONTROL: an undeclared harness has no adapter
+
+
+def test_the_session_start_hook_arms_the_wake_for_the_running_harness(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(forgefeed, 'ensure', lambda: False)
+    monkeypatch.setenv('CODEX_THREAD_ID', 'thread-0001')
+    assert forgefeed.main(['session-start'], stdin=io.StringIO('{}')) == 0
+    said = capsys.readouterr().out
+    assert 'forgefeed await --session thread-0001' in said
+    assert sessionwake.ADAPTERS['codex'].surface in said
+
+
+_SID = '0b1c2d3e-0000-4000-8000-000000000001'
+
+
+def _transcript(tmp_path: Path, met: tuple[bool, ...] = ()) -> str:
+    """A Claude Code transcript whose goal_status attachments say *met* in order."""
+    lines = [json.dumps({'type': 'user', 'message': {'content': 'hi'}})]
+    lines += [json.dumps({'type': 'attachment', 'attachment': {'type': 'goal_status', 'met': m}}) for m in met]
+    path = tmp_path / 't.jsonl'
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return str(path)
+
+
+def _await_proc(session: str) -> dict[int, tuple[int, str]]:
+    return {42: (1, f'python.exe -m dev_lab.dev.forgefeed await --session {session} --timeout 30m')}
+
+
+def test_a_goal_session_with_no_await_is_told_the_exact_await_line(tmp_path: Path) -> None:
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    reason = sessionwake.stop_check(payload, table=dict)
+    assert reason is not None
+    assert sessionwake.await_line(_SID) in reason
+    assert sessionwake.stop_check(payload, table=lambda: _await_proc(_SID)) is None, 'armed: silent'
+    other = _await_proc('0b1c2d3e-0000-4000-8000-000000000002')
+    assert sessionwake.stop_check(payload, table=lambda: other) is not None, "another session's await does not count"
+
+
+def test_no_goal_a_met_goal_or_a_second_stop_is_never_held(tmp_path: Path) -> None:
+    none = {'session_id': _SID, 'transcript_path': _transcript(tmp_path)}
+    assert sessionwake.stop_check(none, table=dict) is None, 'PLANTED CONTROL: no goal, never held'
+    met = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False, True))}
+    assert sessionwake.stop_check(met, table=dict) is None, 'the last goal_status rules'
+    again = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,)), 'stop_hook_active': True}
+    assert sessionwake.stop_check(again, table=dict) is None
+    assert sessionwake.stop_check({'session_id': _SID, 'transcript_path': str(tmp_path / 'gone')}, table=dict) is None
+
+
+def test_the_stop_hook_blocks_with_the_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(sessionwake.proctable, 'process_table', dict)
+    payload = json.dumps({'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))})
+    assert sessionwake.main(['stop'], stdin=io.StringIO(payload)) == 0
+    said = json.loads(capsys.readouterr().out)
+    assert said['decision'] == 'block'
+    assert sessionwake.await_line(_SID) in said['reason']
+
+
+def test_await_prints_every_new_comment_on_a_changed_thread_and_moves_the_read_receipt(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #442: ``await`` said only "changed at"; the session had to read each thread by hand to learn what was said."""
+    key = 'forge.example/o/r#5'
+    thread = [
+        IssueComment(5, 11, 'alice', 'first\nsecond\nthird\nfourth', '2026-11-30T10:00:00Z'),
+        IssueComment(5, 12, 'bob', 'ok', '2026-11-30T10:05:00Z'),
+    ]
+    asked: list[str | None] = []
+
+    def reader(named: str) -> Callable[[str | None], list[IssueComment]]:
+        assert named == key
+
+        def read(since: str | None) -> list[IssueComment]:
+            asked.append(since)
+            return [one for one in thread if since is None or one.created >= since]
+
+        return read
+
+    monkeypatch.setattr(forgefeed, '_reader', reader)
+    _forgefeed_inbox.deliver('s9', f'{key} (issue) changed at 2026-11-30T10:05:00Z: t', thread=key)
+    _forgefeed_inbox.deliver('s9', 'forge#4 (pr) status: green')  # PLANTED CONTROL: no thread, no comment read
+    assert forgefeed.main(['await', '--session', 's9', '--timeout', '1 s']) == 0
+    out = capsys.readouterr().out
+    assert out.index('changed at') < out.index('alice 2026-11-30T10:00:00Z') < out.index('third') < out.index('bob')
+    assert 'fourth' not in out, 'the first lines of each comment, not its whole body'
+    assert asked == [None]
+    thread.append(IssueComment(5, 13, 'carol', 'new', '2026-11-30T11:00:00Z'))
+    _forgefeed_inbox.deliver('s9', f'{key} (issue) changed at 2026-11-30T11:00:00Z: t', thread=key)
+    assert forgefeed.main(['await', '--session', 's9', '--timeout', '1 s']) == 0
+    out = capsys.readouterr().out
+    assert 'carol' in out
+    assert 'alice' not in out, 'the receipt moved: a comment read once is not shown again'
+    assert 'bob' not in out, 'PLANTED CONTROL: the comment AT the receipt time is not shown twice'
+    assert asked[-1] == '2026-11-30T10:05:00Z'

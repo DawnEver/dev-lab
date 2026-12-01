@@ -51,7 +51,15 @@ from lab_commons.log import emit
 
 from dev_lab.dev import metrics, venvpointer, walls
 from dev_lab.dev.githooks import fitting, inprocess
-from dev_lab.dev.githooks._gitread import PushLine, git, parse_push_lines, pushed_paths, staged_paths, worktree_diff
+from dev_lab.dev.githooks._gitread import (
+    PushLine,
+    git,
+    parse_push_lines,
+    pushed_paths,
+    rewritten_paths,
+    staged_paths,
+    worktree_diff,
+)
 from dev_lab.dev.githooks.gitfailure import git_failed
 from dev_lab.dev.githooks.table import ADVISORY, STAGES, Hook, hook_table
 
@@ -167,9 +175,17 @@ def _run_hook(
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
-        rewrote = f'[githooks] pre-commit {hook.id}: it changed the working tree; review, stage, commit again'
-        return code or 1, f'{output}{rewrote}\n', after
+        return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after))}\n', after
     return code, output, tree
+
+
+def rewrote_lines(hook: Hook, paths: Sequence[str]) -> str:
+    """A pre-commit row rewrote *paths*: the commit was NOT made, and the door is staging them (#6998)."""
+    named = ' '.join(paths) or 'the working tree'
+    return (
+        f'{hook.wall_rule()}: commit aborted: {named} changed by pre-commit row {hook.id}; '
+        f'git add {named} and commit again\n  Door: git add {named}, review the change, and commit again'
+    )
 
 
 def _note(line: str) -> None:
@@ -183,9 +199,11 @@ def _selected(
 ) -> tuple[Hook, ...] | None:
     """The hooks of *stage* to run -- none for a pre-push with no ref line; ``None`` when *stage* is refused.
 
-    Under a BORROWED interpreter (the shim found no venv of this checkout's own that imports dev_lab) every row
-    would run in the wrong environment, so a judged stage is REFUSED naming the bootstrap door, and an advisory
-    stage runs only its ``bootstraps`` rows -- the ones that create the missing venv (dev-lab #639).
+    Under a BORROWED interpreter (the shim found no venv of this checkout's own that imports dev_lab) a row of
+    the checkout's own environment would run in the wrong one. A judged stage whose every row is ``kit_only`` runs
+    whole (a push of committed work needs no environment build); one holding any other row is REFUSED naming those
+    rows and the bootstrap door, and an advisory stage runs only its ``bootstraps`` rows -- the ones that create the
+    missing venv (dev-lab #639).
 
     Git's protocol: a push whose every ref is already up to date (a retry after an attempt that
     landed) still runs pre-push, with no ref line. It publishes nothing, so nothing is judged.
@@ -195,6 +213,10 @@ def _selected(
         return ()
     chosen = tuple(hook_table(root).get(stage, ()) if hooks is None else hooks)
     if not borrowed:
+        return chosen
+    needing = [hook.id for hook in chosen if not (hook.kit_only or hook.bootstraps)]
+    if stage not in ADVISORY and not needing:
+        _note(f'[githooks] {stage}: no venv of its own -- every row is kit-only and runs on {sys.executable}')
         return chosen
     python = fitting.bootstrap_interpreter(root)
     door = (
@@ -214,8 +236,10 @@ def _selected(
             else 'has no venv of its own that imports dev_lab (missing or half-built)'
         )
         emit(
-            f'[githooks] {stage}: refused -- {root.as_posix()} {cause}, and its rows run only there. '
-            f'Bootstrap it: {door}',
+            f'[githooks] {stage}: refused -- {root.as_posix()} {cause}, and {", ".join(needing)} run only there '
+            f'(a kit_only row runs on any interpreter that imports dev_lab). Bootstrap it: {door} -- a tree that '
+            "builds native code queues there for the box's build claim, and a refusal names the holder: "
+            're-issue when that holder ends.',
             err=True,
         )
         return None

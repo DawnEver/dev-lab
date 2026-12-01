@@ -107,11 +107,15 @@ def test_a_host_derived_subject_on_an_unreached_host_goes_green_without_any_code
 
 
 def test_a_read_subject_the_host_derives_differently_still_blocks(issuer: Issuer) -> None:
+    """PLANTED: the fake issuer derives another subject; the step blocks naming both, whole (issue #1074)."""
+    other = 'e' * 40
+    wire = Wire(issuer, other)
     green, lines = planrunpreflight.preflight(
-        _plan(), planrunsteps.Steps((UPGRADE,)), lambda _d: Unreached(), readers=_readers(Wire(issuer, 'e' * 40))
+        _plan(), planrunsteps.Steps((UPGRADE,)), lambda _d: Unreached(), readers=_readers(wire)
     )
     assert not green
-    assert any('derives subject eeeeeeeeeeee, the plan grants cccccccccccc (read)' in line for line in lines), lines
+    assert any(f'derives subject {other}, the plan grants {TIP} (read)' in line for line in lines), lines
+    assert [request['verb'] for request in wire.sent] == ['subject']  # read through the fake issuer only
 
 
 def test_the_issuer_reads_only_its_own_hosts_subject(issuer: Issuer) -> None:
@@ -228,3 +232,28 @@ def test_once_the_read_preflight_is_green_the_plan_takes_exactly_one_code(
     assert opened, said
     assert codes == [given, given]  # ONE code, verified once by the issuer and once by the host
     assert not any('NOT opened' in line for line in said)
+
+
+def test_a_read_subject_after_a_rederiving_step_on_its_host_waits_for_that_step(issuer: Issuer) -> None:
+    """A rederiving step, then a step read on the same unreached host: the second waits for the first.
+
+    2026-11-29, a config apply then an account ensure: the read subject is the host's as it stands, before the
+    apply changes what it derives -- so it is ``after step 1``, checked at run, never a block. PLANTED control:
+    the same differing read with no earlier rederiving step blocks (the test above).
+    """
+    later = 'e' * 40
+    wire = Wire(issuer)
+    plan = parsed(
+        {
+            'hosts': [HOST],
+            'grants': [
+                {'host': HOST, 'action': 'ops.upgrade', 'subject': TIP},
+                {'host': HOST, 'action': 'ops.upgrade', 'subject': later},
+            ],
+        }
+    )
+    green, lines = planrunpreflight.preflight(
+        plan, planrunsteps.Steps((UPGRADE, UPGRADE)), lambda _d: Unreached(), readers=_readers(wire)
+    )
+    assert green, lines
+    assert any(line.startswith('step 2') and 'after step 1' in line for line in lines), lines

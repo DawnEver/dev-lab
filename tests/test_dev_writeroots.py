@@ -19,15 +19,15 @@ import pytest
 from lab_commons.storage import Storage
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import writeroots
+from dev_lab.dev import walls, writeroots
 from dev_lab.dev._deny_writeroots_row import WRITES_STAY_IN_THE_TREE
 from dev_lab.dev._writeroots_shell import shell_targets
 from dev_lab.dev.codeplace import main
 from dev_lab.dev.famtests import tempprefix
+from dev_lab.dev.writeallow import allow_defects
 from dev_lab.dev.writeroots import (
     Allowance,
     Root,
-    allow_defects,
     allowed_roots,
     excluded_paths,
     judge,
@@ -248,6 +248,39 @@ def test_the_shell_targets_are_every_place_a_line_writes(command: str, targets: 
     assert shell_targets(command.removeprefix('CONTROL: ')) == targets
 
 
+@pytest.mark.parametrize(
+    'command',
+    [
+        'x=$(git -C $w branch --show-current 2>/dev/null)',
+        'git merge-base --is-ancestor a b 2>/dev/null && echo y',
+        'foo 2>/dev/null; bar',
+        'foo 2>/dev/null || bar',
+        '(cmd >/dev/null)',
+        '(cmd>NUL)',
+        'x=$(cmd 2>NUL); echo $x',
+        'echo "$(git -C "$w" branch 2>/dev/null)"',
+        'x=`cmd 2>/dev/null`; echo $x',
+        '`cmd >NUL`',
+        'x=$(echo `cmd 2>/dev/null`)',
+    ],
+)
+def test_a_discard_is_never_a_write_target_wherever_it_closes(family: dict[str, Path], command: str) -> None:
+    """#1122: ``/dev/null``/``NUL`` before ``)``, a backtick, ``;``, ``&&`` or ``||`` writes nothing."""
+    assert judge(_payload(command, family['repo']), allowed=_fallback(family), admitted=()) is None, command
+
+
+@pytest.mark.parametrize('command', ['echo x > C:/elsewhere/f', 'x=`cmd > C:/elsewhere/f`', '(cmd > C:/elsewhere/f)'])
+def test_planted_control_a_real_out_of_tree_redirect_still_refuses_with_a_door(
+    family: dict[str, Path], command: str
+) -> None:
+    """The control for the discard test above: an out-of-tree target in the same shapes refuses and names a door."""
+    reason = judge(_payload(command, family['repo']), allowed=_fallback(family), admitted=())
+    assert reason is not None, command
+    assert 'elsewhere/f' in reason
+    assert writeroots.REMEDY in reason
+    assert 'scratch/f' in reason
+
+
 @pytest.mark.parametrize('target', ['D:/var/x.txt', 'C:\\tmp\\out.csv'])
 def test_a_drive_spelled_target_is_absolute_on_every_os(tmp_path: Path, target: str) -> None:
     """A drive letter names a root outside the call's cwd even where the OS has no drives (CI's POSIX runner)."""
@@ -357,3 +390,79 @@ def test_the_job_temp_is_no_door(tmp_path: Path) -> None:
     job = tmp_path / 'jobs' / 'abc'
     found = excluded_paths((), machine={}, env={'CLAUDE_JOB_DIR': str(job)})
     assert job / 'tmp' not in found
+
+
+@pytest.mark.parametrize(
+    'command',
+    [
+        'echo x > {temp}/ledger.txt',  # #1070 shape 1: the system temp dir
+        'f=$(mktemp); echo x > "$f"',  # a computed variable: truly unplaceable
+        'echo x > $NO_SUCH_VARIABLE_1070/a.txt',  # a variable no one holds
+    ],
+)
+def test_every_refusal_names_its_door_on_a_line_of_its_own(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """EVERY-WALL-TEACHES (#1070, #997): the ledger records ``has_remedy`` of the text, which needs a door LINE."""
+    monkeypatch.delenv('NO_SUCH_VARIABLE_1070', raising=False)
+    monkeypatch.delenv('f', raising=False)
+    line = command.format(temp=family['temp'].as_posix())
+    reason = judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=())
+    assert reason is not None, line
+    assert walls.has_remedy(reason), reason
+    assert (family['repo'] / 'scratch').as_posix() + '/' in reason
+    # Planted control: the same cause with its door dropped is door-less, so the assertion above can say no.
+    assert not walls.has_remedy('\n'.join(one for one in reason.splitlines() if 'scratch/' not in one))
+
+
+def test_the_temp_refusal_names_the_literal_scratch_path(family: dict[str, Path]) -> None:
+    reason = refuse_outside_tree(
+        family['temp'] / 'ledger.txt', allowed=_fallback(family), admitted=(), checkout=family['repo']
+    )
+    assert reason is not None
+    assert (family['repo'] / 'scratch' / 'ledger.txt').as_posix() in reason
+
+
+def test_a_variable_assigned_in_the_same_line_is_placed(family: dict[str, Path]) -> None:
+    """#1070 shape 2: ``f=...; ... "$f"`` -- the line itself holds ``f``; inside the tree admitted, outside refused."""
+    inside = judge(_payload('f=scratch/out.txt; echo x > "$f"', family['repo']), allowed=_fallback(family), admitted=())
+    assert inside is None
+    outside = f'f={family["temp"].as_posix()}/out.txt; echo x > "$f"'
+    reason = judge(_payload(outside, family['repo']), allowed=_fallback(family), admitted=())
+    assert reason is not None
+    assert 'is outside every writable root' in reason
+
+
+def test_a_variable_only_read_is_no_target() -> None:
+    """#1070 shape 2, second half: ``grep X "$f"`` reads ``$f``; only writes are targets."""
+    line = (
+        'f=$(ls -t $(find output -name "*.jsonl" 2>/dev/null | head -5) 2>/dev/null | head -1); grep W "$f" | tail -3'
+    )
+    assert shell_targets(line) == []
+
+
+def test_the_shared_settings_file_is_refused_naming_its_own_door(family: dict[str, Path], tmp_path: Path) -> None:
+    """The shared settings are a synced file with a door of their own: the refusal names it, the roots stay narrow."""
+    config, synced, cc_config = tmp_path / 'cfg', tmp_path / 'synced', tmp_path / 'cc-config'
+    config.mkdir()
+    synced.mkdir()
+    real = synced / 'claude_env_settings.json'
+    real.write_text('{}\n', encoding='utf-8')
+    link = config / 'claude_env_settings.json'
+    try:
+        link.symlink_to(real)
+    except OSError:  # a host without symlink rights: the link spelling alone is still judged
+        link = real
+        config = synced
+    door = f'node {(cc_config / "scripts/settings/settings.mjs").as_posix()}'
+    repos = {'claude-code-config': cc_config}
+    for target in (link, real):
+        reason = refuse_outside_tree(target, allowed=_fallback(family), admitted=(), config=config, repos=repos)
+        assert reason is not None, target
+        assert reason.startswith('WRITES-STAY-IN-THE-TREE: ')
+        assert f'{door} get|set|add|remove|replace' in reason
+        assert "only on the user's explicit request" in reason
+        assert 'scratch' not in reason
+    other = refuse_outside_tree(synced / 'o.json', allowed=_fallback(family), admitted=(), config=config, repos=repos)
+    assert other is not None
+    assert 'settings.mjs' not in other

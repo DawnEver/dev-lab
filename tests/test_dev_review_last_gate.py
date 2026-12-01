@@ -25,7 +25,6 @@ from dev_lab.dev.forgereview_command import Runner
 from dev_lab.dev.forgereview_job import review_run
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.forgework import ACTIONS_BOT
-from dev_lab.dev.labsession import ENV as SESSION_ENV
 from dev_lab.dev.platformparts import REVIEW_CONTEXT
 from dev_lab.dev.reviewturn import REVIEW_DUE_SAID, REVIEW_LABEL, review_turn
 
@@ -43,7 +42,6 @@ _PARTS = 'scope=full ran=3 hands=-'
 @pytest.fixture(autouse=True)
 def _outside_actions(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv('GITEA_ACTIONS', raising=False)
-    monkeypatch.delenv(SESSION_ENV, raising=False)  # the forge reviews, never this session
 
 
 def _pr(tmp_path: Path, *, parts: str = 'success') -> tuple[Path, StateForge, int, str]:

@@ -330,11 +330,13 @@ derived = [{ branch = "pr/relock", producer = "dev_lab.dev.relock" }]
 ```
 
 The base row `pr-current` (`dev_lab.dev.prcurrent`, user ruling 2026-11-07) WARNS on a `pr/*` push whose tip
-lacks `origin/<integration>` (fetched afresh; a failed fetch is named) or whose lock lags a floated sibling's
-head, naming `forge sync`, and never refuses it (`advisory = true`, dev-lab #661): on the forge `pr-current` is an
+lacks `origin/<integration>` (fetched afresh; a failed fetch is named) or whose `uv.lock` is not the one
+`origin/<integration>` holds, naming `forge sync`, and never refuses it (`advisory = true`, dev-lab #661): on the forge `pr-current` is an
 ALARM, never a merge condition (W5, dev-lab#644; the trial merge at merge time decides). `forge pr ready` refuses on
 the same judgment of the pushed head -- never on the local tree, so it works from any checkout (user ruling
-2026-11-13).
+2026-11-13). A head holding integration's lock is current however old its pins are: lock lag is the integration
+branch's, fixed by the one relock pull request, and `forge sync` on a child merges and commits no relock
+([PR-HEAD-IS-CURRENT](refusals.md#pr-head-is-current)).
 
 Before `pr_merges_since` stands, INTEGRATION-IS-MERGES-ONLY holds instead: a new first-parent commit on the
 integration branch after `merges_only_since` that is not a two-parent merge with a `Merged-Branch:` trailer
@@ -362,7 +364,7 @@ The NO-PUSH-ONTO-A-CLOSED-PR refusal names steps 1 and 2 (`dev_lab.dev.closedpus
 integration.
 
 ```
-python -m dev_lab.dev.forge sync                       # merge integration (and watched refs) if clean, then relock
+python -m dev_lab.dev.forge sync                       # merge integration (and watched refs) if clean; relocks only on pr/relock
 python -m dev_lab.dev.forge sync --watch origin/<ref>  # opt in to one more upstream; --unwatch, --list
 ```
 
@@ -380,15 +382,20 @@ python -m dev_lab.dev.forge sync --watch origin/<ref>  # opt in to one more upst
 `PRS-TARGET-INTEGRATION`: every pull request targets integration; one opened against the trunk is retargeted
 with a comment saying why. Each child carries one PR at most.
 
-`ONE-SESSION-ONE-PR`: a launcher (`ccc`, `ccds`, `codc`; cc-config `scripts/shared/machine.mjs`) issues one
-`LAB_SESSION` per session, inherited by every child. The `lab-session` commit-msg row writes it as a
-`Lab-Session:` trailer (`dev_lab.dev.labsession`). A commit without `LAB_SESSION` is never refused, agent or
-human (user ruling 2026-10-21): it carries no trailer and the rule does not judge it, so a path no launcher
-starts (the VS Code Claude extension, the codex desktop app, `codc` attached to a shared app-server) keeps
-committing. Only a session that has an id is judged. `Claude-Session:` is prose nothing reads. The rule is the guidance of a
-development agent focused on ONE task: it gathers all of its work on one PR. A PR never blocks the flow (user
-ruling 2026-10-25): `forge pr create` always opens the PR, and for a head that shares a session with another open
-head it names that head's branch, on stderr and as an `Admission:` line in the PR body (`dev_lab.dev.pradmit`).
+`ONE-BRANCH-ONE-OWNER` (user design 2026-11-29): one branch, one PR, one owner at a time -- the claim IS the
+branch (`python -m dev_lab.dev.task start [--take] <slug>/<feature>`, `dev_lab.dev.taskclaim`). Its owner is the
+tip commit's `Lab-Session` trailer and its lease the tip's time, with no heartbeat; a takeover waits
+`[tasks] takeover_after` (default 2 h) for a branch held on this machine, in that machine's worktree, and
+`[tasks] remote_takeover_after` (default twice that) for one held elsewhere. A session's identity is its native
+harness session with its agent, `<agent>:<native id>` (`dev_lab.dev.native_session`, declared once in
+`native_session.json`), inherited by every child. The `lab-session` commit-msg row writes it as a `Lab-Session:`
+trailer (the machine stays in the hashed `Forge-Host:`) (`dev_lab.dev.labsession`);
+`python -m dev_lab.dev.native_session whoami` prints it with its derived display name
+`<machine> · <agent> · <6-hex suffix>`. A commit without a native session is never refused (user ruling
+2026-10-21): a human's shell carries no trailer and the rule does not judge it; an ambiguous or invalid native
+identity is refused by name. `Claude-Session:` is prose nothing reads. A session may hold several PRs, one per
+branch it claimed; at the end of a turn the Stop row reminds a task branch with uncommitted or unpushed work to
+push, so another session can take it over. A PR never blocks the flow (user ruling 2026-10-25).
 
 `NO-STACKED-PRS`: `forge pr create` tells a head holding a commit of another open PR's head that integration does
 not hold (`trialmerge.shares_unmerged`) that it is stacked and lands only after that PR, and opens it anyway.

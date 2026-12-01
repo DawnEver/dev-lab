@@ -95,7 +95,7 @@ def test_a_shim_runs_the_stage_through_the_checkout_venv() -> None:
     assert SHIM_MARKER in text
     assert '"$(_current_env "$top")/Scripts/python.exe"' in text
     assert '"$(_current_env "$main")/bin/python"' in text
-    assert shell_function() in text, 'the one resolver, rendered from venv_resolver.js'
+    assert shell_function() in text, 'the one resolver, rendered from venv_resolver.cjs'
     assert '-m dev_lab.dev.githooks run pre-push "$@"' in text
 
 
@@ -276,6 +276,20 @@ def test_a_venv_less_commit_is_refused_naming_the_bootstrap_door(repo: Path) -> 
     assert done.returncode != 0, done.stderr
     assert 'dev_lab.dev.dep --bootstrap' in done.stderr
     assert 'no_such_repo_module' not in done.stderr
+    assert 'repo-only run only there' in done.stderr
+
+
+def test_a_venv_less_commit_of_kit_rows_alone_is_judged_on_the_recorded_interpreter(repo: Path) -> None:
+    """Measured 2026-12-01: a worktree with no venv of its own could not commit while the box refused its build.
+
+    The base rows judge git and text with the kit alone (``kit_only``), so the recorded interpreter runs them and
+    the commit is made. PLANTED CONTROL: ``test_a_venv_less_commit_is_refused_naming_the_bootstrap_door`` -- the
+    same commit with a row of the repo's own environment is refused, naming that row.
+    """
+    _install_with(repo, sys.executable)
+    done = _commit(repo)
+    assert done.returncode == 0, done.stderr
+    assert 'refused' not in done.stderr
 
 
 def test_a_half_built_venv_is_passed_over_and_the_commit_refused_naming_the_door(repo: Path) -> None:
@@ -284,6 +298,7 @@ def test_a_half_built_venv_is_passed_over_and_the_commit_refused_naming_the_door
     #825: the probe's own line is printed inside the refusal, never replaced by a guess; the half-built venv is never
     exec'd into a bare crash, so the error appears once, in the refusal line.
     """
+    (repo / 'pyproject.toml').write_text(_REPO_ROW, encoding='utf-8')
     venv = repo / '.venv' / 'bin'
     venv.mkdir(parents=True)
     fake = venv / 'python'
@@ -482,3 +497,12 @@ def test_rewire_never_overwrites_a_foreign_hook_and_never_raises(repo: Path) -> 
     said = hook_install.rewire(repo)
     assert 'not reinstalled' in said
     assert (directory / 'pre-push').read_text(encoding='utf-8') == '#!/bin/sh\necho mine\n'
+
+
+def test_a_hooks_path_into_the_work_tree_is_refused_naming_the_unset(repo: Path) -> None:
+    # A retired `core.hooksPath = .githooks` (a repo's pre-family hooks) would land every shim in the work
+    # tree as untracked files; the install refuses and names the remedy rather than writing there.
+    subprocess.run([_GIT, '-C', str(repo), 'config', 'core.hooksPath', '.githooks'], check=True, capture_output=True)
+    with pytest.raises(HookInstallError, match=r'config --unset core\.hooksPath'):
+        install(repo)
+    assert not (repo / '.githooks').exists(), 'a refused install writes nothing'

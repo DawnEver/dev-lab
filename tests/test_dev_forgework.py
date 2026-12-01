@@ -29,7 +29,8 @@ from _forge_fake import credential_env, serve
 from _forge_fake import make_repo as _repo
 from _forge_fake import run_git as _run
 
-from dev_lab.dev import branchnotices, forge, forgecred, pradmit
+from dev_lab.dev import branchnotices, forge, forgecred, pradmit, walls
+from dev_lab.dev.family.forgefacts import ClientFacts
 from dev_lab.dev.forge import Forge, NoCredential
 from dev_lab.dev.forgeclaim import forge_now
 from dev_lab.dev.forgecli import issue_and_pr
@@ -182,6 +183,86 @@ def test_pr_create_and_view(server, forge, host, root, auth) -> None:
         assert (drafted['title'], drafted['draft']) == ('a fix', True)
     else:
         assert (drafted['title'], 'draft' in drafted) == ('WIP: a fix', False), 'Gitea 1.27 has no draft field'
+
+
+@pytest.mark.parametrize(
+    ('forge', 'root'),
+    [(Forge('forge.example.org', 'o', 'r'), '/api/v1/repos/o/r'), (Forge('github.com', 'o', 'r'), '/repos/o/r')],
+)
+def test_pr_list_prints_open_pulls_filters_by_head_and_an_empty_listing_prints_nothing(
+    server, forge, root, tmp_path: Path, capsys
+) -> None:
+    """``forge pr list`` (#1076): every page read, ``--head`` keeps only that branch's pulls.
+
+    PLANTED CONTROLS: the other head's pull is absent under ``--head``; a full first page forces page 2;
+    an empty listing prints nothing and still exits 0.
+    """
+    remote = 'https://github.com/o/r.git' if forge.host == 'github.com' else 'https://forge.example.org/o/r.git'
+    repo, env = _repo(tmp_path, remote), credential_env(tmp_path)
+    size = 'per_page' if forge.host == 'github.com' else 'limit'
+    full = [{**_PR, 'number': 100 + n, 'head': {'ref': f'lane/{n}'}} for n in range(50)]
+    _answer('GET', f'{root}/pulls?state=open&{size}=50&page=1', (200, full))
+    _answer('GET', f'{root}/pulls?state=open&{size}=50&page=2', (200, [_PR]))
+
+    def listed(*argv: str) -> list[dict]:
+        assert issue_and_pr(['pr', 'list', *argv, '--json'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+        return json.loads(capsys.readouterr().out)
+
+    every = listed('--limit', '100')
+    assert [one['number'] for one in every] == [9, *range(100, 150)], 'both pages, lowest number first'
+    assert [(one['number'], one['head'], one['base']) for one in listed('--head', 'feature')] == [
+        (9, 'feature', 'main')
+    ]
+    assert issue_and_pr(['pr', 'list', '--head', 'feature'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+    assert capsys.readouterr().out.strip() == '#9 [open] feature -> main  a fix  https://x/o/r/pulls/9'
+    assert issue_and_pr(['pr', 'list', '--head', 'nobody'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+    assert capsys.readouterr().out == ''
+    _answer('GET', f'{root}/pulls?state=closed&{size}=50&page=1', (200, []))
+    assert issue_and_pr(['pr', 'list', '--state', 'closed'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+    assert capsys.readouterr().out == ''
+
+
+@pytest.mark.parametrize(
+    ('forge', 'root'),
+    [(Forge('forge.example.org', 'o', 'r'), '/api/v1/repos/o/r'), (Forge('github.com', 'o', 'r'), '/repos/o/r')],
+)
+def test_pr_list_shows_every_open_pull_or_says_what_it_cut_and_never_hands_data_a_short_list(
+    server, forge, root, tmp_path: Path, capsys
+) -> None:
+    """MEASURED 2026-12-01 (57 open on a consumer): ``pr list`` cut at a default of 30 and said nothing.
+
+    A planted forge holds 57 open pulls, more than one page. The default lists all 57, on both forges; ``--limit 30``
+    shows 30 and says ``30 of 57``; the same cut read as data (``--json``) is refused and prints no list.
+    PLANTED CONTROL: a ``--limit`` that cuts nothing is silent and whole, as data too.
+    """
+    remote = 'https://github.com/o/r.git' if forge.host == 'github.com' else 'https://forge.example.org/o/r.git'
+    repo, env = _repo(tmp_path, remote), credential_env(tmp_path)
+    size = 'per_page' if forge.host == 'github.com' else 'limit'
+    held = [{**_PR, 'number': 100 + n, 'head': {'ref': f'lane/{n}'}} for n in range(57)]
+    _answer('GET', f'{root}/pulls?state=open&{size}=50&page=1', (200, held[:50]))
+    _answer('GET', f'{root}/pulls?state=open&{size}=50&page=2', (200, held[50:]))
+
+    def run(*argv: str) -> tuple[int, str, str]:
+        code = issue_and_pr(['pr', 'list', *argv], cwd=repo, env=env, transport=_Loopback(server))
+        said = capsys.readouterr()
+        return code, said.out, said.err
+
+    code, out, err = run('--json')
+    assert (code, err) == (0, '')
+    assert [one['number'] for one in json.loads(out)] == list(range(100, 157)), 'every open pull, both pages'
+    code, out, err = run()
+    assert (code, len(out.splitlines()), err) == (0, 57, '')
+    code, out, err = run('--limit', '30')
+    assert (code, len(out.splitlines())) == (0, 30)
+    assert '[forge] pr list: 30 of 57 open pull requests shown' in err
+    assert '--limit' in err, 'the line names the flag that shows the rest'
+    code, out, err = run('--limit', '30', '--json')
+    assert (code, out) == (1, ''), 'a cut list is never handed over as data'
+    assert 'pr list: 30 of 57 open pull requests would be listed' in err
+    code, out, err = run('--limit', '57', '--json')
+    assert (code, err, len(json.loads(out))) == (0, '', 57)
+    facts = ClientFacts(Client(forge, 'tok', transport=_Loopback(server)))
+    assert (len(facts.open_pulls()), facts.unread) == (57, []), 'the family watch reads every open pull too'
 
 
 def test_github_requests_carry_the_headers_its_api_demands(server) -> None:
@@ -474,6 +555,22 @@ def test_the_cli_prints_the_normalized_result_as_json(server, tmp_path: Path, ca
     assert json.loads(capsys.readouterr().out)['number'] == 7
 
 
+def test_issue_view_prints_the_thread_each_comment_with_author_and_time(server, tmp_path: Path, capsys) -> None:
+    """v1 #442: a bare ``issue view N`` showed only the title line; the comments are what a reader came for."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    _answer('GET', '/api/v1/repos/o/r/issues/7', (200, _ISSUE))
+    raw = [
+        {'id': n, 'body': f'note {n}', 'user': {'login': who}, 'created_at': f'2026-11-30T1{n}:00:00Z'}
+        for n, who in ((1, 'alice'), (2, 'bob'))
+    ]
+    _answer('GET', '/api/v1/repos/o/r/issues/7/comments', (200, raw))
+    env = credential_env(tmp_path)
+    assert issue_and_pr(['issue', 'view', '7'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+    out = capsys.readouterr().out
+    assert out.index('#7 [open] a bug') < out.index('#1 alice 2026-11-30T11:00:00Z') < out.index('note 1')
+    assert out.index('note 1') < out.index('#2 bob 2026-11-30T12:00:00Z') < out.index('note 2')
+
+
 def test_the_cli_stamps_from_the_environment(server, tmp_path: Path, capsys) -> None:
     repo = _repo(tmp_path, 'https://f.example/o/r.git', branch='lane')
     _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 1, 'body': 'b', 'html_url': 'u'}))
@@ -483,6 +580,18 @@ def test_the_cli_stamps_from_the_environment(server, tmp_path: Path, capsys) -> 
     )
     assert _Recorder.received[-1]['body'] == {'body': '[g · claude · lane]\n\nhello'}
     assert 'u' in capsys.readouterr().out
+
+
+def test_a_standby_comment_this_session_posts_is_recorded_for_the_stop_hook(server, tmp_path: Path) -> None:
+    """STANDBY-IS-RESTING: the forge door records this session's standby post; an ordinary comment records none."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git', branch='lane')
+    env = credential_env(tmp_path) | {'CLAUDE_CODE_SESSION_ID': 'session-standby'}
+    for body in ('just progress', 'standby: queue empty -- waiting on the integrator'):
+        _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 1, 'body': body, 'html_url': 'u7'}))
+        assert (
+            issue_and_pr(['issue', 'comment', '7', '--body', body], cwd=repo, env=env, transport=_Loopback(server)) == 0
+        )
+        assert walls.resting(repo, 'session-standby') is body.startswith('standby:')
 
 
 def test_the_cli_reports_a_refusal_and_exits_nonzero(server, tmp_path: Path, capsys) -> None:
@@ -575,10 +684,10 @@ def test_download_refuses_an_endless_redirect(server) -> None:
 
 
 def test_pr_create_never_refuses_and_records_its_advice_on_the_pr(server, tmp_path: Path, capsys, monkeypatch) -> None:
-    """ONE-SESSION-ONE-PR / NO-STACKED-PRS advise, never block. PLANTED CONTROL: no advice adds nothing."""
+    """NO-STACKED-PRS advises, never block. PLANTED CONTROL: no advice adds nothing."""
     repo = _repo(tmp_path, 'https://f.example/o/r.git')
     argv = ['pr', 'create', '--title', 't', '--body', 'b', '--head', 'pr/b', '--base', 'integrate/main']
-    line = 'session s also has open PR #7 (pr/a) (ONE-SESSION-ONE-PR)'
+    line = 'stacked on open PR #7 (pr/a) (NO-STACKED-PRS)'
     for said, expected in (((line,), True), ((), False)):
         monkeypatch.setattr(pradmit, 'create_advice', lambda *_a, said=said, **_k: said)
         _answer('POST', '/api/v1/repos/o/r/pulls', (201, _PR))
@@ -591,7 +700,7 @@ def test_pr_create_prints_the_heads_open_notices_for_this_session(server, tmp_pa
     """FORGE NOTICES at ``pr create`` (branchnotices). PLANTED CONTROL: no notice, nothing printed; exit 0 both."""
     repo = _repo(tmp_path, 'https://f.example/o/r.git')
     argv = ['pr', 'create', '--title', 't', '--head', 'pr/b', '--base', 'integrate/main']
-    env = credential_env(tmp_path) | {'LAB_SESSION': 's1'}
+    env = credential_env(tmp_path) | {'CLAUDE_CODE_SESSION_ID': 's1'}
     asked: list[tuple[list[str], str]] = []
     monkeypatch.setattr(pradmit, 'create_advice', lambda *_a, **_k: ())
     monkeypatch.setattr(
@@ -599,7 +708,7 @@ def test_pr_create_prints_the_heads_open_notices_for_this_session(server, tmp_pa
     )
     _answer('POST', '/api/v1/repos/o/r/pulls', (201, _PR))
     assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0
-    assert asked == [(['pr/b'], 's1')]
+    assert asked == [(['pr/b'], 'claude:s1')]
     assert 'NOTICE-LINE' in capsys.readouterr().err
     monkeypatch.setattr(branchnotices, 'report', lambda *_a, **_k: '')
     assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0
@@ -838,3 +947,50 @@ def test_an_absolute_path_keeps_its_query_string(server) -> None:
         == []
     )
     assert _Recorder.received[-1]['path'] == '/api/v1/repos/o/r/pulls?state=open&limit=5'
+
+
+_HEAD_INVALID = {'message': 'Validation Failed', 'errors': [{'field': 'head', 'code': 'invalid'}]}
+
+
+@pytest.mark.parametrize('answer', [(422, _HEAD_INVALID), (201, '')], ids=['head-invalid', 'empty-answer'])
+def test_a_pr_create_that_opened_nothing_names_its_cause_and_door(
+    server, tmp_path: Path, capsys, monkeypatch, answer: tuple[int, object]
+) -> None:
+    """EVERY-WALL-TEACHES (v1 #1): a create that opened nothing says REFUSED, its cause and door, and exits 1."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    monkeypatch.setattr(pradmit, 'create_advice', lambda *_a, **_k: ())
+    _answer('POST', '/api/v1/repos/o/r/pulls', answer)
+    argv = ['pr', 'create', '--title', 't', '--body', 'b', '--head', 'pr/unpushed', '--base', 'integrate/main']
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    err = capsys.readouterr().err
+    assert 'pr create REFUSED -- no PR was opened from pr/unpushed into integrate/main' in err
+    assert 'git push origin pr/unpushed' in err
+
+
+_WORDS = '[WS5 · codex · main] \u540c\u610f\u4e22\u5f03\u8fd917\u4e2a\u5206\u652f'  # CJK, escaped
+
+
+def test_a_comment_from_a_utf8_body_file_arrives_byte_exact(server, tmp_path: Path) -> None:
+    """v1 #1 57502: comment headers arrived with ' · ' as U+FFFD; the file door carries every character."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git', branch='lane')
+    words = tmp_path / 'body.md'
+    words.write_bytes(_WORDS.encode('utf-8'))
+    _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 1, 'body': 'b', 'html_url': 'u'}))
+    argv = ['issue', 'comment', '7', '--body-file', str(words)]
+    env = credential_env(tmp_path) | {'HARNESS_MACHINE': 'g', 'HARNESS_AGENT': 'claude'}
+    assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0
+    assert _Recorder.received[-1]['body'] == {'body': f'[g · claude · lane]\n\n{_WORDS}'}
+
+
+@pytest.mark.parametrize('damaged', ['[WS5 \ufffd codex \ufffd main] hi', 'lone \udcb7 byte'])
+def test_a_body_a_console_damaged_is_refused_naming_the_file_door_and_never_sent(
+    server, tmp_path: Path, capsys, damaged: str
+) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    sent = len(_Recorder.received)
+    argv = ['issue', 'comment', '7', '--body', damaged]
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    err = capsys.readouterr().err
+    assert 'damaged in transit' in err
+    assert '--body-file' in err
+    assert not [r for r in _Recorder.received[sent:] if r.get('body')], 'nothing was posted'

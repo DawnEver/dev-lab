@@ -10,8 +10,12 @@ rename -- measured 2026-11-20 at a 5-8 ms gap for a remove-and-create, with proc
 and through the link itself; a reader in that gap finds no ``.venv`` and names the bootstrap door. A running process
 keeps the environment it started from (every resolver answers ``.venv`` RESOLVED); every new launch takes the new one.
 
-A plain ``.venv`` directory (a checkout never published) is its own environment until a publish: it moves into
-``.venvs/`` first, once nothing executes from it, else the publish is refused by name. The retired pointer file
+A plain ``.venv`` directory (a checkout never published) is its own environment until a publish moves it into
+``.venvs/legacy-<stamp>`` -- EVEN WHILE PROCESSES RUN FROM IT, so the one-time migration never needs a live session
+stopped. Measured 2026-11-29 on Windows 11: a plain venv a sleeping ``python.exe`` ran from renamed away, a junction
+took its name, and the holder ran on (its later imports resolve through ``.venv``, as a holder launched through
+the link does); the moved environment is reclaimed once free. Only a move the OS refuses refuses the publish, naming
+its cause. The retired pointer file
 ``.venv-current`` is migrated ONCE (:func:`migrate`, FORMATS-MIGRATE-ONCE): ``.venv`` is linked to the environment
 it names, and the file is removed. Every reclaim and every follow (:mod:`dev_lab.dev.venvfollow`) retries it.
 
@@ -40,6 +44,7 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.census import processes
+from lab_commons.log import emit
 
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.liverun import Census, describe, label, occupants, removal_holders
@@ -64,6 +69,7 @@ __all__ = [
     'pending_migration',
     'publish',
     'reclaim',
+    'reclaim_stopped',
     'reclaimed',
     'target',
 ]
@@ -77,6 +83,8 @@ BUILD_WALL_S: Final = 6 * 3600.0
 BUILD_LOCK: Final = 'build.lock'
 #: Byte 0 is the locked region; the holder's ``<pid> <start>`` line follows it, readable while it is held.
 _HOLDER_AT: Final = 1
+#: Prefix of a plain ``.venv`` moved into :data:`HOME` by a publish (:func:`_set_aside`).
+LEGACY: Final = 'legacy-'
 #: Suffix of an environment moved aside for removal: never resolvable; a removal that failed is retried next time.
 RECLAIMING: Final = '.reclaiming'
 
@@ -105,7 +113,12 @@ def fresh(root: Path) -> Path:
 
 
 def target(root: Path, base: str, live: Path, *, side_by_side: bool) -> tuple[Path, str]:
-    """The environment a ``dep`` run changes and its interpreter: a sync builds a :func:`fresh` one beside *live*."""
+    """The environment a ``dep`` run changes and its interpreter: a sync builds a :func:`fresh` one beside *live*.
+
+    A build first reclaims what a stopped one left (:func:`reclaim_stopped`), saying so.
+    """
+    for line in reclaim_stopped(root) if side_by_side else ():
+        emit(line)
     prefix = fresh(root) if side_by_side else live
     return prefix, str(prefix.joinpath(*Path(base).relative_to(live).parts))
 
@@ -127,10 +140,18 @@ class PublishRefused(OSError):
 def publish(root: Path, env: Path, *, census: Census = processes) -> str:
     """Make *env* current: swap :data:`POINTER` to link to it; one line saying so.
 
-    A plain ``.venv`` directory moves into :data:`HOME` first (:func:`_set_aside`); held, the publish is refused
-    by name and *env* stays built, unpublished.
+    A plain ``.venv`` directory moves into :data:`HOME` first (:func:`_set_aside`), held or not; a move the OS
+    refuses refuses the publish by name and *env* stays built, unpublished. An *env* that does not exist is refused
+    before anything moves: a pointer to nothing is no environment (measured 2026-11-27: Windows raised a bare
+    ``FileNotFoundError`` making the junction, while POSIX published a dangling symlink).
     """
     root, env = Path(root), Path(env)
+    if not env.is_dir():
+        msg = (
+            f'{env} cannot be published: the build reported success and left no environment there. Rebuild it:\n'
+            f'{sys.executable} -m dev_lab.dev.dep --bootstrap {root}'
+        )
+        raise PublishRefused(msg)
     link = root / POINTER
     if link.is_dir() and not is_link(link) and (why := _set_aside(root, census=census)):
         msg = f'{env} built but not published: {why}'
@@ -173,17 +194,16 @@ def _unlink(link: Path) -> None:
 
 
 def _set_aside(root: Path, *, census: Census) -> str:
-    """Move a plain ``.venv`` directory into :data:`HOME` once nothing executes from it; why not, else ``''``."""
+    """Move a plain ``.venv`` directory into :data:`HOME`, held or not (module docstring); why not, else ``''``."""
     plain = root / POINTER
-    if users := removal_holders(plain, census=census):
-        held = f'{len(users)} process(es) run from it ({label(users[0])})'
-        return f'{plain} is a plain environment {held}; stop them and re-run'
-    aside = root / HOME / f'legacy-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
+    aside = root / HOME / f'{LEGACY}{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     try:
         aside.parent.mkdir(parents=True, exist_ok=True)
         plain.replace(aside)
     except OSError as exc:
-        return f'{plain} could not move into {HOME}: {exc}'
+        users = removal_holders(plain, census=census)
+        held = f'; {len(users)} process(es) run from it ({label(users[0])}): stop them and re-run' if users else ''
+        return f'{plain} could not move into {HOME}: {exc}{held}'
     return ''
 
 
@@ -224,8 +244,8 @@ def building(env: Path) -> bool:
 def reclaimed(env: Path) -> str:
     """Remove *env*, MOVED ASIDE first.
 
-    Windows refuses to rename a directory a process runs from, so a holder the census missed keeps its environment
-    whole instead of losing half its files to a removal that stopped at its interpreter.
+    A removal stopped at a holder's locked interpreter would leave half an environment; moved aside first, a holder
+    the census missed keeps a whole one under the reclaiming name, never resolvable.
     """
     aside = env if env.name.endswith(RECLAIMING) else env.with_name(env.name + RECLAIMING)
     try:
@@ -262,10 +282,31 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     for env in sorted(home.iterdir()):
         if not env.is_dir() or env.name == live.name or building(env):
             continue
-        if users := removal_holders(env, census=lambda: table):
+        # The census keeps a process's LAUNCH path: a moved-aside plain env's holders still read ROOT/.venv/...
+        sites = (env, root / POINTER) if env.name.startswith(LEGACY) else (env,)
+        if users := tuple(u for site in sites for u in removal_holders(site, census=lambda: table)):
             lines.append(f'kept     {env}  ({len(users)} holder(s): {label(users[0])})')
             continue
         lines.append(reclaimed(env))
+    return tuple(lines)
+
+
+def reclaim_stopped(root: Path, *, census: Census = processes) -> tuple[str, ...]:
+    """Reclaim every environment of *root* a STOPPED build left marked :data:`BUILDING`; a line per environment.
+
+    Called by ``dep`` inside :func:`exclusive_build`: one builder per worktree holds that lock, so a marker found
+    then belongs to a build that is gone (v1 #1 65743: a stopped 4 GB half-build stayed until a manual prune). An
+    environment something still executes from is kept and named.
+    """
+    home = Path(root) / HOME
+    lines: list[str] = []
+    for marker in sorted(home.glob(f'*{BUILDING}')) if home.is_dir() else ():
+        env = marker.with_name(marker.name.removesuffix(BUILDING))
+        if users := removal_holders(env, census=census):
+            lines.append(f'kept     {env}  (a stopped build; {len(users)} holder(s): {label(users[0])})')
+            continue
+        lines.append(reclaimed(env) if env.is_dir() else f'reclaimed {marker} (its build left no environment)')
+        marker.unlink(missing_ok=True)
     return tuple(lines)
 
 
@@ -283,7 +324,7 @@ def _holder(lock: Path, *, census: Census) -> str:
         with lock.open('rb') as handle:
             handle.seek(_HOLDER_AT)
             pid, _, start = handle.read().decode('utf-8').strip().partition(' ')
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         pid, start = '', ''
     if not pid.isdigit():
         return f'another run holds {lock} (its pid is not yet written); wait for it'

@@ -9,8 +9,8 @@ row ``REMOTE-WRITE-THROUGH-A-DOOR``, which names those two doors; read-only ssh 
 
 from __future__ import annotations
 
+import base64
 import os
-import shlex
 import subprocess
 import tempfile
 from collections.abc import Mapping, Sequence
@@ -27,11 +27,13 @@ __all__ = [
     'HOST_KEY_RULE',
     'HOST_KEY_UNFILLED',
     'HostKeyUndeclared',
+    'certificate_options',
     'declared_known_hosts',
     'declared_piped',
     'detached',
     'host_key_line',
     'host_key_options',
+    'login_argv',
     'named',
     'piped',
     'run',
@@ -92,11 +94,23 @@ def host_key_line(target: str, declared: Mapping[str, object]) -> str:
     raise HostKeyUndeclared(msg)
 
 
-def named(target: str, said: str) -> str:
-    """*said*, ssh's own words about *target*, with a host-key mismatch named: the rule, the declaration, the fill."""
+def named(target: str, said: str, *, declared: bool | None = None) -> str:
+    """*said*, ssh's own words about *target*, with a host-key refusal named: the rule, the declaration, the fill.
+
+    *declared* says whether ssh checked a declared key (``None``: read this machine's ``[ssh] host_keys``). An
+    undeclared host refused by this machine's own known_hosts is named as undeclared, never as a mismatch.
+    """
     if _MISMATCH not in said:
         return said
     host = _host(target)
+    if declared is None:
+        keys = section('ssh').get('host_keys')
+        declared = isinstance(keys, dict) and host in keys
+    if not declared:
+        return (
+            f"{said}\n{HOST_KEY_RULE}: the ssh host key of {host} is not declared, and this machine's known_hosts "
+            f'does not hold the key it presented; never accept it unverified: {_fill(host)}'
+        )
     return (
         f'{said}\n{HOST_KEY_RULE}: {host} presented a host key that is not the declared one -- the declaration is '
         f'wrong or this is not {host}; check it, never accept the presented key: {_fill(host)}'
@@ -146,14 +160,19 @@ def host_key_options(
 
 
 def ssh_argv(
-    target: str, command: str, *, batch: bool, host_keys: Mapping[str, object] | None = None, required: bool = False
-) -> list[str]:
+    target: str, command: str, *, batch: bool, host_keys: Mapping[str, object] | None = None, required: bool = False,
+    certificate: str | None = None,
+) -> list[str]:  # fmt: skip
     """The ssh argv running *command* (a POSIX shell line) as a login shell on *target* (``user@host``).
 
     *batch* true never prompts (a key-only account: a cluster); false allocates a terminal for an account whose
     login asks a second factor (a server's ops account: key AND a one-time code typed by the user).
 
     The host key is checked as :func:`host_key_options` says, *host_keys* and *required* passed through.
+    *certificate* is an issuer-signed ssh user certificate presented explicitly (:func:`certificate_options`).
+
+    The command travels base64-encoded (:func:`login_argv`): the elements ssh sends hold no quote, so a native argv
+    re-split by an MSYS ssh (Git's, on Windows) cannot re-cut a deeply quoted line (measured 2026-11-27).
 
     Raises:
         HostKeyUndeclared: as :func:`host_key_options`; nothing was started.
@@ -162,10 +181,32 @@ def ssh_argv(
     hosts = host_key_options(target, host_keys, required=required)
     mode = ['-o', 'BatchMode=yes'] if batch else ['-t']
     timeout = ['-o', f'ConnectTimeout={CONNECT_TIMEOUT_S}']
-    return ['ssh', *mode, *timeout, *hosts, target, f'bash -lc {shlex.quote(command)}']
+    return ['ssh', *mode, *timeout, *hosts, *certificate_options(certificate), target, *login_argv(command)]
 
 
-def detached(argv: Sequence[str], log: IO[Any]) -> object:
+def certificate_options(certificate: str | None) -> list[str]:
+    """The ssh options presenting *certificate* (``-o CertificateFile=``); none without one (``dev_lab.ops.sshca``)."""
+    return ['-o', f'CertificateFile={certificate}'] if certificate else []
+
+
+#: The longest base64 piece one argv element carries; an element holds no space, so the MSYS cut never applies.
+CHUNK: Final = 4096
+
+
+def login_argv(command: str) -> list[str]:
+    """*command* as ssh's trailing elements: no quote, and no element both spaced and long.
+
+    Git's MSYS ssh re-splits a native command line, dropping quotes, and cuts an element that holds a space at
+    8186 characters (measured 2026-11-27: the deploy line lost its closing ``)"`` and died with ``unexpected EOF``).
+    So the command travels base64-encoded in space-free pieces ``printf %s`` rejoins (ssh joins the elements with
+    spaces), into a temporary file the login shell runs: the command keeps its own stdin and its exit status.
+    """
+    encoded = base64.b64encode(command.encode('utf-8')).decode('ascii')
+    pieces = [encoded[at : at + CHUNK] for at in range(0, len(encoded), CHUNK)] or ['']
+    return ['f=$(mktemp) && printf %s', *pieces, '| base64 -d > $f && bash -l $f; rc=$?; rm -f $f; exit $rc']
+
+
+def detached(argv: Sequence[str], log: IO[Any]) -> subprocess.Popen[Any]:
     """Start *argv* detached from this session, everything it prints into *log*; returns the process."""
     # The door adds CREATE_NO_WINDOW; DETACHED_PROCESS would leave the windowless console the serve child inherits.
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
@@ -185,8 +226,9 @@ def run(argv: Sequence[str], *, timeout_s: float) -> int:
 
 
 def piped(
-    target: str, line: str, *, identity: str | None, timeout_s: float, known_hosts: str | None = None
-) -> tuple[int, str]:
+    target: str, line: str, *, identity: str | None, timeout_s: float, known_hosts: str | None = None,
+    certificate: str | None = None,
+) -> tuple[int, str]:  # fmt: skip
     """Send *line* on stdin to *target*'s forced command over ``ssh -T`` (key-only, never prompts).
 
     ``(exit status, its answer)``; the remote account's forced command decides what runs, never the caller.
@@ -195,20 +237,22 @@ def piped(
     stderr too, because its reason (``refused: ...``) is written there.
 
     *known_hosts* is the file the target's host key is checked against, strictly (a root door on a host whose root
-    keeps no ``~/.ssh``); ``None`` leaves ssh's own default.
+    keeps no ``~/.ssh``); ``None`` leaves ssh's own default. *certificate* is presented as :func:`ssh_argv` does.
     """
     key = ['-i', identity] if identity else []
     hosts = ['-o', f'UserKnownHostsFile={known_hosts}', '-o', 'StrictHostKeyChecking=yes'] if known_hosts else []
-    argv = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', f'ConnectTimeout={CONNECT_TIMEOUT_S}', *key, *hosts, target]
+    argv = ['ssh', '-T', '-o', 'BatchMode=yes', '-o', f'ConnectTimeout={CONNECT_TIMEOUT_S}', *key,
+            *certificate_options(certificate), *hosts, target]  # fmt: skip
     done = _door.run(argv, input=line, capture_output=True, text=True, encoding='utf-8', check=False, timeout=timeout_s)
     if done.returncode == 0:
         return 0, done.stdout.strip()
-    return done.returncode, named(target, (done.stdout + done.stderr).strip())
+    return done.returncode, named(target, (done.stdout + done.stderr).strip(), declared=bool(known_hosts) or None)
 
 
 def declared_piped(
-    target: str, line: str, *, identity: str | None, timeout_s: float, host_keys: Mapping[str, object]
-) -> tuple[int, str]:
+    target: str, line: str, *, identity: str | None, timeout_s: float, host_keys: Mapping[str, object],
+    certificate: str | None = None,
+) -> tuple[int, str]:  # fmt: skip
     """:func:`piped` to *target*, its host key checked strictly against the DECLARED one in *host_keys*.
 
     The known_hosts ssh reads is built from the declaration for this one call and holds nothing else, so a key ssh
@@ -222,4 +266,5 @@ def declared_piped(
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}known-hosts-') as tmp:
         known = Path(tmp) / 'known_hosts'
         known.write_text(entry + '\n', encoding='utf-8')
-        return piped(target, line, identity=identity, timeout_s=timeout_s, known_hosts=str(known))
+        return piped(target, line, identity=identity, timeout_s=timeout_s, known_hosts=str(known),
+                     certificate=certificate)  # fmt: skip

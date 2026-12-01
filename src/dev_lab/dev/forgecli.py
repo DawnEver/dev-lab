@@ -1,8 +1,8 @@
 """``python -m dev_lab.dev.forge <noun> <verb>`` -- the one noun dispatch over the ``forge*`` doors.
 
 ``status`` for commit statuses, ``issue claim|status|comments|comments-since|comment-view|view --comments``
-for derived issue state and comment reads, ``auth`` for the token, ``protect plan|check|apply`` for the declared
-branch protection,
+for derived issue state and comment reads (a bare ``issue view N`` prints the thread too), ``auth`` for the token,
+``protect plan|check|apply`` for the declared branch protection,
 ``publish`` for the status outbox, ``records`` for
 run records, ``run show <sha>`` for what a cluster run published (each round's losses, the final
 failing ids), ``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
@@ -12,6 +12,7 @@ for the branch flow, ``tidy`` for declared issue hygiene, ``hosts retire HOST`` 
 ``pr close-landed [N...]`` to close landed PRs, ``pr close-superseded N... --by <M|sha>``
 to close salvaged ones (neither deletes a branch),
 ``cancel-stuck <sha>`` for the forge's own stuck tasks, ``watch <sha>`` to follow a verdict read-only,
+``ci logs|artifact <sha|pr:N|run:ID>`` to read a CI run's job logs and artifacts (read-only),
 ``notices`` for a session's PR notices, ``review again <pr>`` to have a PR reviewed again,
 ``review takeover|plan <sha>`` for a session's advisory review, ``security release <pr> --why`` for a head's new
 security exemptions, ``headgate run --pr <N>`` for a PR head's gate statuses, ``secrets sync --task <task>`` for
@@ -25,7 +26,6 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import json
-import os
 import sys
 import time
 from collections.abc import Mapping
@@ -38,9 +38,14 @@ from lab_commons.log import emit
 from dev_lab.dev import (
     _forgecli_args,
     branchnotices,
+    forgeadmission,
     forgeauth,
+    forgebackfill,
     forgebreakglass,
+    forgeci,
+    forgedeadline,
     forgedraft,
+    forgegittimeout,
     forgeheadgate,
     forgehold,
     forgehosts,
@@ -67,11 +72,14 @@ from dev_lab.dev import (
     forgesync,
     forgetakeover,
     forgetask,
+    forgetaskplan,
     forgetick,
     forgetidy,
+    forgetrain,
     forgetry,
     forgewatch,
     issuekind,
+    issuetracked,
     metrics,
     pradmit,
     prcontinue,
@@ -80,15 +88,19 @@ from dev_lab.dev import (
     prsuperseded,
     pushwatch,
     servelock,
+    standby,
     walls,
 )
 from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
 from dev_lab.dev.forgefeedstatus import unheard_notice
+from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
+from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
-from dev_lab.dev.labsession import ENV
+from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.native_session import current, session_of
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -96,8 +108,10 @@ if TYPE_CHECKING:
 __all__ = ['ISSUE_VERBS', 'NOUNS', 'PR_VERBS', 'issue_and_pr', 'main']
 
 NOUNS: dict[str, Callable[[list[str]], int]] = {
+    'admission': forgeadmission.main,
     'auth': forgeauth.main,
     'breakglass': forgebreakglass.wave_main,
+    'ci': forgeci.main,
     'status': forgestatus.main,
     'protect': forgeprotect.main,
     'publish': forgeoutbox.main,
@@ -107,6 +121,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'serve': lambda argv: servelock.locked(argv, forgeserve.main),
     'tick': forgetick.main,
     'queue': forgequeue.main,
+    'task': forgetaskplan.task_main,
     'sync': forgesync.main,
     'integration': forgeintegration.main,
     'merge': forgemergeready.main,
@@ -119,10 +134,18 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'tidy': forgetidy.main,
     'hosts': forgehosts.main,
     'request': forgepublish.main,
+    'backfill': forgebackfill.main,
     'cancel-stuck': forgestuck.main,
+    'train': forgetrain.main,
     'try': forgetry.main,
     'watch': forgewatch.main,
 }
+
+
+def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
+    """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
+    return [*prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
+
 
 #: The ``pr`` verbs owned by a door module of their own; every other ``pr`` verb is the issue/PR door's.
 PR_VERBS: dict[str, Callable[[list[str]], int]] = {
@@ -130,7 +153,7 @@ PR_VERBS: dict[str, Callable[[list[str]], int]] = {
     'close-landed': prlanded.main,
     'close-superseded': prsuperseded.main,
     'continue': prcontinue.main,
-    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=prcurrent.ready_refusals),
+    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=_ready_refusals, gates=ready_walls),
     'draft': lambda argv: forgedraft.main(['draft', *argv], judge=prcurrent.ready_refusals),
     'hold': lambda argv: forgehold.main(['hold', *argv]),
     'release': lambda argv: forgehold.main(['release', *argv]),
@@ -140,16 +163,22 @@ PR_VERBS: dict[str, Callable[[list[str]], int]] = {
 ISSUE_VERBS = frozenset({'claim', 'status', 'comments', 'comments-since', 'comment-view'})
 
 
-def main(argv: Sequence[str]) -> int:
-    """Route *argv* to the door owning its noun; returns that door's exit code, a hand verb's success logged."""
-    code = _route(list(argv))
+def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -> int:
+    """Route *argv* to the door owning its noun; returns that door's exit code, a hand verb's success logged.
+
+    The verb ends within *deadline_s* (:mod:`dev_lab.dev.forgedeadline`), naming the phase it was stopped in.
+    """
+    code = forgedeadline.bounded(
+        lambda: forgegittimeout.bounded(lambda: _route(list(argv))), argv, deadline_s=deadline_s
+    )
     if code == 0:
         metrics.hand_action(Path.cwd(), argv)
     return code
 
 
 def _route(args: list[str]) -> int:
-    if args[:1] and (retired := refusal('forge', args[0])):
+    unknown = _forgecli_args.unknown_pr_verb(args[1:2]) if args[:1] == ['pr'] else None
+    if args[:1] and (retired := refusal('forge', args[0]) or unknown):
         emit(retired, err=True)
         return 2
     if args[:1] and args[0] in NOUNS:
@@ -171,17 +200,20 @@ def _threaded(args: Sequence[str]) -> bool:
 
 def _dispatch(
     client: Client, args: argparse.Namespace, root: Path
-) -> Issue | PullRequest | Comment | tuple[Issue, ...]:
-    verbs: dict[tuple[str, str], Callable[[], Issue | PullRequest | Comment | tuple[Issue, ...]]] = {
+) -> Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]:
+    verbs: dict[tuple[str, str], Callable[[], Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]]] = {
         ('issue', 'list'): lambda: client.issue_list(state=args.state, limit=args.limit, labels=args.label),
         ('issue', 'view'): lambda: client.issue_view(args.number),
-        ('issue', 'create'): lambda: issuekind.create(client, args.title, args.body, args.kind, args.label),
+        ('issue', 'create'): lambda: _created(client, args),
         ('issue', 'comment'): lambda: client.issue_comment(args.number, args.body),
-        ('issue', 'close'): lambda: client.issue_close(args.number),
+        ('issue', 'close'): lambda: issuetracked.close(
+            client, root, args.number, args.verified, load_policy(root).integration
+        ),
         ('issue', 'label'): lambda: _relabeled(client, args),
         ('pr', 'create'): lambda: client.pr_create(
             args.title, _declared_body(args), head=args.head, base=args.base, draft=not args.ready
         ),
+        ('pr', 'list'): lambda: _pulls(client, args),
         ('pr', 'view'): lambda: client.pr_view(args.number),
         ('pr', 'close'): lambda: forgepr.pr_close(client, args.number, args.reason),
         ('pr', 'retarget'): lambda: forgepr.pr_retarget(
@@ -194,8 +226,38 @@ def _dispatch(
     return verbs[args.noun, args.verb]()
 
 
+def _pulls(client: Client, args: argparse.Namespace) -> tuple[PullRequest, ...]:
+    """EVERY pull in *args.state* (every page read), only those from *args.head* when it is named.
+
+    ``--limit N`` shows the first N and SAYS what it left out; as data (``--json``) a cut list is refused.
+    MEASURED 2026-12-01 (a consumer, 57 open): the default cut the list at 30 without a word, and a merge
+    train's member list was built from the short read.
+    """
+    listed = tuple(pull for pull in pr_list(client, state=args.state) if args.head in {None, pull.head})
+    if args.limit is None or len(listed) <= args.limit:
+        return listed
+    said = f'pr list: {args.limit} of {len(listed)} {args.state} pull requests'
+    if args.json:
+        msg = f'{said} would be listed -- a list read as data is whole: drop --limit (every one is the default)'
+        raise ListingIncomplete(msg)
+    emit(f'[forge] {said} shown; drop --limit (or raise it to {len(listed)}) to show the rest', err=True)
+    return listed[: args.limit]
+
+
+def _created(client: Client, args: argparse.Namespace) -> Issue:
+    """Open the issue; one labeled :data:`~dev_lab.dev.issuetracked.TRACKED` only when its body is a plan."""
+    if issuetracked.TRACKED in args.label and (said := issuetracked.plan_refusal('the issue', args.body)):
+        raise issuetracked.TrackedRefused(said)
+    return issuekind.create(client, args.title, args.body, args.kind, args.label)
+
+
 def _relabeled(client: Client, args: argparse.Namespace) -> Issue:
-    """Relabel issue *args.number* (:func:`~dev_lab.dev.forgelabels.relabel`) and show it as it now stands."""
+    """Relabel issue *args.number* (:func:`~dev_lab.dev.forgelabels.relabel`) and show it as it now stands.
+
+    Adding :data:`~dev_lab.dev.issuetracked.TRACKED` is refused unless the body is a plan.
+    """
+    if issuetracked.TRACKED in args.add:
+        issuetracked.tracking(client, args.number)
     relabel(client, args.number, add=args.add, remove=args.remove)
     return client.issue_view(args.number)
 
@@ -207,7 +269,7 @@ def _labels(args: argparse.Namespace) -> Sequence[str]:
     return args.label if args.verb in {'list', 'create'} else ()
 
 
-def _show(args: argparse.Namespace, result: Issue | PullRequest | Comment | tuple[Issue, ...], root: Path) -> None:
+def _show(args: argparse.Namespace, result: Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]) -> None:
     """Print *result* (JSON with ``--json``); an issue verb that subscribed a task nobody hears says so."""
     items = result if isinstance(result, tuple) else (result,)
     if args.json:
@@ -216,8 +278,14 @@ def _show(args: argparse.Namespace, result: Issue | PullRequest | Comment | tupl
     else:
         for item in items:
             emit(_render(item))
-    if args.noun == 'issue' and (said := unheard_notice(root, _labels(args))):
+    if args.noun == 'issue' and (said := unheard_notice(_labels(args))):
         emit(f'[forge] {said}', err=True)  # TASK-HEARS-ITS-FORGE-EVENTS: a subscription nobody hears is said
+
+
+def _record_standby(args: argparse.Namespace, result: object, root: Path, env: Mapping[str, str] | None) -> None:
+    """A standby comment this session posted is recorded for the stop hook (STANDBY-IS-RESTING)."""
+    if isinstance(result, Comment) and standby.posted(args.body) and (who := session_of(env)):
+        walls.standby(root, issue=result.url, session=who)
 
 
 def _declared_body(args: argparse.Namespace) -> str:
@@ -230,6 +298,8 @@ def _declared_body(args: argparse.Namespace) -> str:
 def _render(item: Issue | PullRequest | Comment) -> str:
     if isinstance(item, Comment):
         return item.url
+    if isinstance(item, PullRequest):
+        return f'#{item.number} [{item.state}] {item.head} -> {item.base}  {item.title}  {item.url}'
     return f'#{item.number} [{item.state}] {item.title}  {item.url}'
 
 
@@ -237,10 +307,41 @@ def _render(item: Issue | PullRequest | Comment) -> str:
 #: v1 #2: reads hung 90-120 s without a word -- three 30 s socket timeouts and two backoffs, the retry loop's whole
 #: bound, while the forge did not answer. Past the budget the verb ends, naming what each attempt measured.
 READ_BUDGET_S: Final = 45.0
+#: The whole time any other issue/PR verb -- a WRITE: ``pr create`` with its admission reads before the POST and
+#: its auto-merge after, ``pr edit``, ``retarget``, ``close`` -- may wait on the forge. Measured 2026-12-01: the
+#: read budget left the writes out, so a create waited on every 30 s socket and every retry with no sum.
+WRITE_BUDGET_S: Final = 180.0
+
+
+def _stopped(args: argparse.Namespace, stopped: BaseException) -> int:
+    """Say why the verb stopped and return 1; a ``pr create`` that opened nothing also names its door.
+
+    An answer that is no record (a ``KeyError``/``TypeError``/``ValueError`` reading it) is said only for
+    ``pr create``; on any other verb it is raised as it was. A ``SystemExit`` of 0 under ``pr create`` is a
+    refusal too: measured 2026-12-01 (a consumer, Gitea), the verb exited 0 with no output and no PR, and exit 0
+    is the one code a caller reads as "opened".
+    """
+    creating = (args.noun, args.verb) == ('pr', 'create')
+    if isinstance(stopped, SystemExit):
+        if not creating or stopped.code not in {0, None}:
+            raise stopped
+        stopped = RuntimeError(f'a step under the verb ended it with exit {stopped.code} and said nothing')
+    answered = isinstance(
+        stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, issuetracked.TrackedRefused)
+    )
+    if not answered and not creating:
+        raise stopped
+    if answered:
+        emit(f'[forge] {stopped}', err=True)
+    if isinstance(stopped, ForgeCallFailed) and stopped.report.attempts:
+        emit(stopped.report.attempts[-1].output, err=True)
+    if creating:
+        emit(forgepr.create_refused(args.head, args.base, stopped), err=True)
+    return 1
 
 
 def _budgeted(noun: str, verb: str) -> bool:
-    return noun == 'issue' or (noun, verb) == ('pr', 'view')
+    return noun == 'issue' or (noun, verb) in {('pr', 'view'), ('pr', 'list')}
 
 
 def issue_and_pr(
@@ -250,22 +351,24 @@ def issue_and_pr(
     env: Mapping[str, str] | None = None,
     transport: Transport = forge_transport,
     budget_s: float = READ_BUDGET_S,
+    write_budget_s: float = WRITE_BUDGET_S,
 ) -> int:
     """``python -m dev_lab.dev.forge issue|pr <verb> ...`` (:mod:`forgework`); exit 1 with netverb's remedy.
 
-    An issue verb and ``pr view`` end within *budget_s* (:data:`READ_BUDGET_S`), naming the cause.
+    An issue verb, ``pr view`` and ``pr list`` end within *budget_s* (:data:`READ_BUDGET_S`), naming the cause;
+    every other verb's forge waits end within *write_budget_s* (:data:`WRITE_BUDGET_S`).
     """
     parser = _forgecli_args.parser()
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
-    if _budgeted(args.noun, args.verb):
-        transport = within(transport, time.monotonic() + budget_s, f'forge {args.noun} {args.verb}', budget_s)
+    budget = budget_s if _budgeted(args.noun, args.verb) else write_budget_s
+    transport = within(transport, time.monotonic() + budget, f'forge {args.noun} {args.verb}', budget)
     if (refused := _forgecli_args.refused(parser, args, root, env, transport)) is not None:
         emit(refused, err=True)
         walls.refused_text(root, refused, reason=f'forge {args.noun} {args.verb}')
         return 1
-    client = client_for(root, env=env, transport=transport)
     try:
+        client = client_for(root, env=env, transport=transport)
         if (args.noun, args.verb) == ('pr', 'create') and (
             said := forgetask.head_advice(args.head, root)
             + pradmit.create_advice(root, client, head=args.head, base=args.base)
@@ -274,25 +377,25 @@ def issue_and_pr(
             emit('\n'.join(f'[forge] {line}' for line in lines), err=True)
             args.body = '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])
         result = _dispatch(client, args, root)
+        viewed = (args.noun, args.verb) == ('issue', 'view') and not args.json
+        thread = forgeissue.issue_comments(client, args.number) if viewed else ()
         if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
                 emit(f'[forge] {pushwatch.heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED
-    except ForgeCallFailed as failed:
-        emit(f'[forge] {failed}', err=True)
-        emit(failed.report.attempts[-1].output, err=True)
-        return 1
-    except (BudgetSpent, LabelMissing) as stopped:
-        emit(f'[forge] {stopped}', err=True)
-        return 1
+    except (
+        ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, KeyError, TypeError, ValueError, SystemExit,
+    ) as stopped:  # fmt: skip
+        return _stopped(args, stopped)
+    _show(args, result)  # the opened PR is printed before any later step can end the process
+    if thread:
+        emit('\n\n'.join(map(forgeissue.shown, thread)))
     forgetask.record(args, result, root)
-    _show(args, result, root)
+    _record_standby(args, result, root, env)
     if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
         emit(forgedraft.opened_line(result))  # the exact next step for a draft, on stdout (D53)
     if (args.noun, args.verb) == ('pr', 'create') and (
-        said := branchnotices.report(
-            root, [args.head], (os.environ if env is None else env).get(ENV, ''), client=client
-        )
+        said := branchnotices.report(root, [args.head], current(env), client=client)
     ):
         emit(said, err=True)
     return 0

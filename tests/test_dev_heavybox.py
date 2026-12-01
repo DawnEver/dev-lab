@@ -1,0 +1,221 @@
+"""HEAVY NATIVE WORK TAKES THE BOX (part E, 2026-11-29): a cargo build claims a declared cost; a light one does not."""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+from lab_commons.box import GB, Capacity, ProcessEnd, Refused, hold
+from lab_commons.box.ledger import BOX_ENV, INSIDE_ENV
+from lab_commons.compute import learned
+
+from dev_lab.dev import cargostep, heavybox
+from tests._box_fake import ended, quiet, record
+
+_CARGO_TEST = ['cargo', 'test', '--manifest-path', 'Cargo.toml', '--workspace', '--locked']
+
+
+@pytest.fixture
+def outside_a_claim(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A session's own shell: no enclosing claim, an enforced platform, a ledger of the test's own."""
+    monkeypatch.delenv(INSIDE_ENV, raising=False)
+    monkeypatch.setenv(BOX_ENV, str(tmp_path / 'box.sqlite'))
+    monkeypatch.setattr(sys, 'platform', 'win32')
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+def test_a_cargo_build_runs_through_the_box_at_its_declared_cost(tmp_path: Path) -> None:
+    outcome = tmp_path / 'outcome.json'
+    spelled, kept = heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=outcome)
+    cores = str(heavybox.jobs())
+    assert kept == outcome
+    assert spelled[1:4] == ['-m', 'lab_commons.box', 'run']
+    assert spelled[spelled.index('--cpu') + 1] == cores
+    assert spelled[spelled.index('--mem-gb') + 1] == f'{heavybox.CARGO_MEM_GB:g}'
+    assert spelled[spelled.index('--wall') + 1] == str(heavybox.CARGO_WALL_S)
+    assert spelled[spelled.index('--what') + 1].startswith('cargo test:')
+    child = spelled[spelled.index('--') + 1 :]
+    assert child == ['cargo', 'test', '-j', cores, *_CARGO_TEST[2:]]  # declared == used
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+def test_a_light_cargo_command_is_never_boxed(tmp_path: Path) -> None:
+    """PLANTED CONTROL: ``cargo fmt`` compiles nothing, so it claims nothing and runs as spelled."""
+    fmt = cargostep.argv('cargo', 'Cargo.toml', 'fmt')
+    assert heavybox.boxed(fmt, 'fmt', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json') == (fmt, None)
+
+
+def test_a_tree_the_box_already_holds_is_not_boxed_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: True)
+    assert heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json') == (
+        _CARGO_TEST,
+        None,
+    )
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+def test_the_cargo_step_spawns_the_box_and_a_refusal_names_the_holder(tmp_path: Path) -> None:
+    """Through the real verify step: the box argv is what runs, and the box's refusal is a truncation by name."""
+    seen: list[list[str]] = []
+
+    def tee(answer: ProcessEnd | Refused) -> Callable[..., int]:
+        def run(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+            del cwd, handle
+            seen.append(argv)
+            record(argv, answer)
+            return 0
+
+        return run
+
+    green = cargostep.step(tmp_path, 'Cargo.toml', 'test', handle=io.StringIO(), tee=tee(ended(0)), cargo='cargo')
+    assert '--outcome' in seen[0]
+    assert (green.reported, green.truncated) == ((green.name,), ())
+    holder = Refused('cargo test: no room -- cargo test:/other/session (pid 7) holds 4 until 2026-11-29T18:00:00')
+    held = cargostep.step(tmp_path, 'Cargo.toml', 'test', handle=io.StringIO(), tee=tee(holder), cargo='cargo')
+    assert held.reported == ()
+    assert 'cargo test:/other/session (pid 7)' in held.truncated[0]
+
+
+#: Another session's cargo build: holds the cargo cost on the box of *argv[1]*'s size until its stdin closes.
+_FIRST_SESSION = """
+import json, sys
+from lab_commons.box import Capacity, hold
+from tests._box_fake import quiet
+from dev_lab.dev import heavybox
+size = Capacity(**json.loads(sys.argv[1]))
+with hold(heavybox.CARGO_COST, 600, 'cargo test:/session/one', 0, key='one', capacity=size, read=quiet(size)):
+    print('held', flush=True)
+    sys.stdin.read()
+"""
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+@pytest.mark.parametrize('builds', [1, 2], ids=['room-for-one', 'room-for-two'])
+def test_a_second_heavy_claim_queues_naming_the_first(builds: int) -> None:
+    """Two sessions' cargo builds on one box: the second waits out its queue ceiling and names the first's run.
+
+    PLANTED CONTROL: on a box with room for both, the second is admitted -- the cost decides, not the asking.
+    """
+    cpu, mem_gb = heavybox.CARGO_COST['cpu'], heavybox.CARGO_COST['mem_gb']
+    size = Capacity(cpu=builds * cpu, mem_bytes=int((builds + 0.5) * mem_gb * GB), seats={})
+    spelled = json.dumps({'cpu': size.cpu, 'mem_bytes': size.mem_bytes, 'seats': {}})
+    with subprocess.Popen(
+        [sys.executable, '-c', _FIRST_SESSION, spelled],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        encoding='utf-8',
+        cwd=Path(__file__).resolve().parents[1],
+    ) as first:
+        assert first.stdout is not None
+        assert first.stdin is not None
+        assert first.stdout.readline().strip() == 'held'
+        second = hold(
+            heavybox.CARGO_COST, 60, 'cargo test:/session/two', 0.2, key='two', capacity=size, read=quiet(size)
+        )
+        try:
+            with second:
+                why_refused = ''
+        except Refused as refused:
+            why_refused = str(refused)
+        first.stdin.close()
+    if builds == 1:
+        assert 'cargo test:/session/one' in why_refused
+    else:
+        assert not why_refused
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+def test_a_native_dependency_sync_holds_the_build_cost_and_a_pure_one_none() -> None:
+    """LIVE 2026-11-29 (v1 #1, host G): a relock's sync asked the 8 GB of a cargo TEST link and was refused at once.
+
+    One cdylib built by maturin links no test binaries: it declares its own, smaller cost.
+    """
+    assert heavybox.build_cost(native=True, repo='', source='s') == dict(heavybox.BUILD_COST)
+    assert heavybox.BUILD_COST['mem_gb'] < heavybox.CARGO_COST['mem_gb']
+    assert heavybox.build_cost(native=False, repo='', source='s') == {}
+
+
+@pytest.fixture
+def learned_here(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A learned table of the test's own."""
+    monkeypatch.setattr(learned, 'directory', lambda: tmp_path / 'learned')
+
+
+V1 = 'https://g/v1.git'
+
+
+def _built(tmp_path: Path, source: str, end: ProcessEnd) -> str | None:
+    outcome = tmp_path / 'build.json'
+    record(['--outcome', str(outcome)], end)
+    return heavybox.learn_build(V1, outcome, source)
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_native_build_claims_its_measured_peak_and_the_declared_estimate_until_one_exists(tmp_path: Path) -> None:
+    """v1 #442 item 4: the claim is the box's record of this repo's builds, the declared 4 GB only before one."""
+    assert heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb'] == heavybox.BUILD_MEM_GB
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', 6 * GB, 60.0, 30.0, 'fake', 'k', None))
+    cold = heavybox.build_cost(native=True, repo=V1, source='b')
+    assert cold['mem_gb'] == pytest.approx(6.0 * learned.BOX_HEADROOM, abs=1e-9)
+    assert heavybox.build_cost(native=True, repo='https://g/other.git', source='a')['mem_gb'] == heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_warm_runs_tiny_peak_never_lowers_the_claim_of_a_changed_source(tmp_path: Path) -> None:
+    """v1 forge #1 73371: a warm no-rebuild run taught 0.134 GiB and a real cold rebuild was killed past it.
+
+    The same source re-run claims its own measure; a changed source claims at least the cold floor.
+    """
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', int(0.1 * GB), 1.0, 1.0, 'fake', 'k', None))
+    same = heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb']
+    assert same == pytest.approx(0.1 * learned.BOX_HEADROOM, abs=1e-3)
+    assert heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb'] >= heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_build_killed_at_its_claim_retries_at_least_the_cold_floor(tmp_path: Path) -> None:
+    """v1 forge #1 73445: the retry after a memory kill repeated the same tiny claim three times."""
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', int(0.1 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert _built(tmp_path, 'a', ProcessEnd(-1, 'memory', int(0.2 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb'] >= heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) -> None:
+    """The build is admitted within BUILD_WAIT_S and measured; the measure is what the next claim reads."""
+    outcome = tmp_path / 'build.json'
+    argv = heavybox.build_boxed(['uv', 'sync'], {'cpu': 2, 'mem_gb': 4.0}, root=tmp_path, outcome=outcome)
+    assert argv[-3:] == ['--', 'uv', 'sync']
+    assert argv[argv.index('--queue-s') + 1] == f'{heavybox.BUILD_WAIT_S:g}'
+    record(argv, ProcessEnd(0, 'exit', 3 * GB, 120.0, 60.0, 'fake', 'k', None))
+    assert heavybox.learn_build('https://g/v1.git', outcome, 'a') is None
+    ran = learned.run_of('https://g/v1.git', heavybox.BUILD_PRODUCER, ('a',))
+    assert ran is not None
+    assert ran.peak_mem_gb == pytest.approx(3.0, abs=1e-9)
+
+
+@pytest.mark.usefixtures('learned_here')
+def test_a_native_build_the_box_did_not_admit_or_killed_is_named(tmp_path: Path) -> None:
+    outcome = tmp_path / 'build.json'
+    record(['--outcome', str(outcome)], Refused('dep build: not admitted -- lacking mem_gb (4 asked, 3 free)'))
+    why = heavybox.learn_build('https://g/v1.git', outcome, 'a')
+    assert why is not None
+    assert f'{heavybox.BUILD_WAIT_S:.0f} s' in why
+    assert 'lacking mem_gb' in why
+    assert 'python -m lab_commons.box claims' in why
+    record(['--outcome', str(outcome)], ProcessEnd(-1, 'memory', 4 * GB, 1.0, 1.0, 'fake', 'k', None))
+    killed = heavybox.learn_build('https://g/v1.git', outcome, 'a')
+    assert killed is not None
+    assert 'memory' in killed
+    assert 'next sync' in killed
+
+
+def test_a_native_dependency_sync_waits_a_bounded_time_in_the_queue() -> None:
+    """Short memory is a wait, not an instant refusal: longer than a targeted measure's, and finite."""
+    assert heavybox.MEASURE_WAIT_S < heavybox.BUILD_WAIT_S <= heavybox.WAIT_S

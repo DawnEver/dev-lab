@@ -11,7 +11,7 @@ The location is spelled once: `dev_lab.dev.worktreeplace.WORKTREES_REL`.
 
 | mechanism | where | what it refuses |
 |---|---|---|
-| PREVENT | deny row `WORKTREES-STAY-INSIDE` in `dev_lab.dev._deny_rows`, rendered into every repo's `.claude/hooks/deny-rules.json` | `git [-C <dir>] worktree add` / `worktree move` / `git clone` whose target is not `.../.claude/worktrees/<name>`; any `..`; a clone with no explicit target. Admitted (`admits: family-sibling-clone`, judged on the filesystem by `deny-commands.js`): ONE clone of a family repo into the siblings root |
+| PREVENT | deny row `WORKTREES-STAY-INSIDE` in `dev_lab.dev._deny_rows`, rendered into every repo's `.claude/hooks/deny-rules.json` | `git [-C <dir>] worktree add` / `worktree move` / `git clone` whose target is not `.../.claude/worktrees/<name>`; any `..`; a clone with no explicit target. Admitted (`admits: family-sibling-clone`, judged on the filesystem by `deny-commands.cjs`): ONE clone of a family repo into the siblings root |
 | DETECT | `dev_lab.dev.famtests.worktreeplace.assert_every_worktree_stays_inside(root=...)` | any `git worktree list --porcelain` entry (main checkout excepted) not inside `<main>/.claude/worktrees/`; the red names the `git worktree move` that fixes it |
 | IGNORE | the family `.gitignore` base's Claude section: `**/.claude/**` with only the shared directories re-included | a worktree showing up as untracked content of its own repository |
 
@@ -61,6 +61,20 @@ trees outran an agent's 50-minute shell. The exact
 criteria are in [auto mode runs the doors](auto-doors.md).
 
 
+## A lane tree, wired
+
+`git worktree add` alone leaves a tree with no hook stages of its own (under `extensions.worktreeConfig`), and
+every commit, merge or push from it is refused by HOOKS-ARE-WIRED ([refusals](refusals.md#hooks-are-wired)). The
+door makes the tree, bootstraps its venv and installs its hooks in one act:
+
+```text
+<venv python> -m dev_lab.dev.worktrees --add <name> <branch> <base>   # e.g. fam-14 pr/toolchain/fam-14 origin/integrate/main
+```
+
+A tree it made but could not bootstrap or wire is reported `FAILED`, naming the two commands that finish it.
+`--scratch` below wires its tree too.
+
+
 ## A throwaway comparison tree
 
 A tree made only to compare against (a base sha to diff tests on) is never landed, so reclaim would keep it as
@@ -83,5 +97,10 @@ still refuses an undeclared tree, a main checkout, a lock, a tracked change, a H
 tree on a branch or detached -- never the raw git removal, which `RECURSIVE-DELETE` refuses. It refuses a tree
 holding unlanded work (a tracked change or an untracked, not-ignored file, named with its doors), a detached
 commit no ref contains, a holding process, a live session and the main checkout; otherwise it removes it, its
-run outputs with it. A branch the tree held
+run outputs with it. With `--approved "<the user words>"` it discards the unlanded work too (the door for a
+DETACHED tree, which has no branch for `branchset --discard`; dev-lab#1123); a process and an unheld commit still
+refuse. A live session is a HEAD moved within the hour, never an index a read refreshed (dev-lab#1125). A branch the tree held
 stays for `branchset --apply`. D31 retired the flag that saved a tree's work aside; it is refused by name.
+A submodule the tree never checked out (its directory absent or empty, its gitlink unchanged in HEAD and the
+index: `git status` shows ` D <path>`) holds nothing of the tree's own, so it never keeps a tree (D280 (6),
+`dev_lab.dev.checkout.never_checked_out`); a submodule checked out at ANOTHER commit still names its checkout door.

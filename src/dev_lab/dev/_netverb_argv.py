@@ -54,14 +54,14 @@ _VALUED: Final = {
 _PROGRAMS: Final = {'git': GIT_NETWORK_VERBS, 'uv': UV_NETWORK_VERBS, 'cargo': CARGO_NETWORK_VERBS}
 
 
-def _program(word: str) -> str:
+def program_of(word: str) -> str:
     """``C:/x/uv.EXE`` -> ``uv``: the program a path names, case- and suffix-free."""
     return PurePath(word.replace('\\', '/')).name.lower().removesuffix('.exe')
 
 
 def is_network_verb(argv: Sequence[str]) -> bool:
     """Whether *argv* talks to a remote -- the ONE predicate the door, ``dep`` and the arch scan read."""
-    program = _program(argv[0]) if argv else ''
+    program = program_of(argv[0]) if argv else ''
     verbs = _PROGRAMS.get(program)
     if verbs is None or (program == 'uv' and '--offline' in argv):
         return False  # `uv ... --offline` reads only the cache (2026-11-26: `uv pip compile --offline` was hinted)
@@ -124,7 +124,7 @@ def _no_followed_tags(words: list[str]) -> list[str]:
     ref lines -- so the door decides: a tag goes only when the push names it (a refspec, ``--tags``),
     and a ``--follow-tags`` typed after the verb still wins, git reading its options in order.
     """
-    if not words or _program(words[0]) != 'git':
+    if not words or program_of(words[0]) != 'git':
         return words
     index = 1
     while index < len(words) and words[index].startswith('-'):

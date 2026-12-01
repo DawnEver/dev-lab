@@ -34,7 +34,7 @@ A DRAFT NEVER STALLS SILENTLY -- a session that has not read this rule would not
 READY IS EARNED (user ruling 2026-11-07): :func:`mark_ready` refuses, naming which condition failed, unless the
 PR head is CURRENT -- it contains integration's tip and its lock is fresh against the floated siblings' heads
 (:func:`dev_lab.dev.prcurrent.ready_refusals`, the one judgment the pre-push row reads too). There is no override.
-The head's test statuses are NOT a condition: a draft runs nothing (D53), so ready is what starts the tests, and the
+The head's test statuses are NOT a condition: a draft is tested like any head (D395) yet never ready by them, and the
 merge gate already requires them to pass.
 
 READY IS A FORGE CALL (user ruling 2026-11-13): it judges the pushed head as origin holds it, never the checkout it
@@ -59,7 +59,9 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev import walls
 from dev_lab.dev._forge_records import WIP_PREFIXES, draft_title, ready_title
+from dev_lab.dev._ready_approval import approval_refusals
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm, pull_context
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
@@ -71,6 +73,7 @@ from dev_lab.dev.forgework import GITHUB
 from dev_lab.dev.labsession import sessions
 
 if TYPE_CHECKING:
+    from dev_lab.dev.forgegates import Wall
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
@@ -124,18 +127,34 @@ def _graphql(client: Client, number: int, mutation: str) -> None:
 #: Why a PR may not be marked ready, one line per failed condition (:func:`dev_lab.dev.prcurrent.ready_refusals`).
 Judge = Callable[['Path', 'Client', 'PullRequest'], Sequence[str]]
 
+#: The declared gates' refusals as walls: :func:`dev_lab.dev.forgegates.ready_walls`, passed by every door that readies.
+Gates = Callable[['Path', 'Client', 'PullRequest'], Sequence['Wall']]
+
+
+def _no_gates(_root: Path, _client: Client, _pull: PullRequest) -> Sequence[Wall]:
+    return ()
+
 
 class NotReady(ValueError):
-    """``pr ready`` refused: the conditions that failed, one per line."""
+    """``pr ready`` refused: the conditions that failed; the gates' own refusals also as :class:`Wall` s."""
+
+    def __init__(self, message: str, gates: Sequence[Wall] = ()) -> None:
+        """*message* names every failed condition; *gates* are the walls among them, each shown and recorded."""
+        super().__init__(message)
+        self.gates = tuple(gates)
 
 
-def mark_ready(client: Client, number: int, *, root: Path, judge: Judge) -> PullRequest:
+def mark_ready(client: Client, number: int, *, root: Path, judge: Judge, gates: Gates = _no_gates) -> PullRequest:
     """Mark PR *number* ready for review once *judge* finds nothing; RAISES :class:`NotReady` naming what failed.
 
-    The PR as the forge holds it now. *judge* is read on the PR as the forge holds it before the move.
+    The PR as the forge holds it now. *judge* is read on the PR as the forge holds it before the move, and so is
+    D299's before-merge guard (:func:`dev_lab.dev._ready_approval.approval_refusals`) and the declared ready gates
+    *gates* (:func:`dev_lab.dev.forgegates.ready_walls`), on every path that readies.
     """
-    if found := judge(root, client, client.pr_view(number)):
-        raise NotReady('; '.join(found))
+    before = client.pr_view(number)
+    walled = gates(root, client, before)
+    if found := [*judge(root, client, before), *approval_refusals(root, client, before), *map(str, walled)]:
+        raise NotReady('; '.join(found), walled)
     if client.backend is GITHUB:
         _graphql(client, number, _READY)
     else:
@@ -154,7 +173,7 @@ def mark_draft(client: Client, number: int) -> PullRequest:
     return client.pr_view(number)
 
 
-def ready_when_current(root: Path, client: Client, base: str, *, judge: Judge) -> list[str]:
+def ready_when_current(root: Path, client: Client, base: str, *, judge: Judge, gates: Gates = _no_gates) -> list[str]:
     """Mark ready every open draft into *base* whose body declares :data:`READY_WHEN` and whose head *judge* passes.
 
     One line per PR acted on or still held, for the serve to say; a draft without the line is never touched.
@@ -164,7 +183,7 @@ def ready_when_current(root: Path, client: Client, base: str, *, judge: Judge) -
         if pull.base != base or not pull.draft or READY_WHEN not in pull.body.splitlines():
             continue
         try:
-            mark_ready(client, pull.number, root=root, judge=judge)
+            mark_ready(client, pull.number, root=root, judge=judge, gates=gates)
         except NotReady as held:
             lines.append(f'#{pull.number} stays a DRAFT until current: {held}')
             continue
@@ -212,7 +231,14 @@ def alarms(root: Path, client: Client, base: str, repo: str, *, now: datetime) -
     return out
 
 
-def main(argv: Sequence[str], *, judge: Judge, cwd: Path | None = None, client: Client | None = None) -> int:
+def main(
+    argv: Sequence[str],
+    *,
+    judge: Judge,
+    gates: Gates = _no_gates,
+    cwd: Path | None = None,
+    client: Client | None = None,
+) -> int:
     """``forge pr ready <N>`` / ``forge pr draft <N>``: exit 0 moved, 1 refused (by *judge* or the forge)."""
     parser = argparse.ArgumentParser(prog='dev_lab.dev.forge pr', description=__doc__.splitlines()[0])
     parser.add_argument('verb', choices=('ready', 'draft'))
@@ -222,7 +248,7 @@ def main(argv: Sequence[str], *, judge: Judge, cwd: Path | None = None, client: 
     try:
         client = client or client_for(root)
         if args.verb == 'ready':
-            pull = mark_ready(client, args.number, root=root, judge=judge)
+            pull = mark_ready(client, args.number, root=root, judge=judge, gates=gates)
         else:
             pull = mark_draft(client, args.number)
     except (ForgeCallFailed, ValueError, OSError, subprocess.SubprocessError) as refused:
@@ -234,6 +260,9 @@ def main(argv: Sequence[str], *, judge: Judge, cwd: Path | None = None, client: 
             else f'; hold it from the merge tick instead: `{HOLD_DOOR.format(n=args.number)}`'
         )
         emit(f'#{args.number} {stays}: pr {args.verb} refused: {said}{door}')
+        for gate in refused.gates if isinstance(refused, NotReady) else ():
+            emit(gate.text(), err=True)
+            walls.refused_text(root, gate.text(), reason=f'forge pr {args.verb}', rule=gate.rule)
         return 1
     emit(f'#{pull.number} is {"a DRAFT" if pull.draft else "ready for review"}: {pull.title}')
     return 0

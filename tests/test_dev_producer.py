@@ -9,6 +9,7 @@ from _box_fake import ended
 from lab_commons.box import Refused
 
 from dev_lab.dev import verify
+from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT
 from dev_lab.dev.producer import (
     PRODUCING_VAR,
     RETRYABLE,
@@ -110,6 +111,7 @@ def test_every_owner_class_of_contract_6_is_one_enum() -> None:
         'network',
         'status-publishing',
         'part-refusal',
+        'setup',
     }
 
 
@@ -151,7 +153,7 @@ def test_the_class_field_is_read_tolerantly_and_survives_the_cut() -> None:
     assert owner_of('error', 'class=bogus') is None
     assert owner_of('error', 'subclass=code') is None, 'PLANTED: a longer key is not the field'
     long = owned(Owner.ENVIRONMENT, 'x' * 500)
-    assert len(long) == 140
+    assert len(long) == DESCRIPTION_LIMIT, 'cut to what ONE status says whole'
     assert owner_of('error', long) is Owner.ENVIRONMENT
 
 

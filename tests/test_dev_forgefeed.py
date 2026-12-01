@@ -17,7 +17,7 @@ import pytest
 from _forge_state import FORGE, StateForge
 from _task_ledger import on_branch, open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionprs
+from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionfeed, sessionprs
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgestatus import status_post
 
@@ -84,12 +84,12 @@ def test_the_watcher_is_a_singleton_and_a_dead_holders_lock_is_taken_over(monkey
 
 def test_start_detaches_only_when_no_watcher_runs(monkeypatch: pytest.MonkeyPatch, tmp_path: os.PathLike) -> None:
     started: list[list[str]] = []
-    monkeypatch.setattr(forgefeed, 'stable_python', lambda root: (Path(root), Path(root) / 'python'))
+    monkeypatch.setattr(forgefeed, 'stable_python', lambda: (Path(tmp_path), Path(tmp_path) / 'python'))
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda _root, args, **_k: started.append(args))
-    assert forgefeed.ensure(tmp_path)
+    assert forgefeed.ensure()
     assert started == [['-m', 'dev_lab.dev.forgefeed', 'run']]
     with forgefeed.held():
-        assert not forgefeed.ensure(tmp_path), 'PLANTED CONTROL: a running watcher is not started twice'
+        assert not forgefeed.ensure(), 'PLANTED CONTROL: a running watcher is not started twice'
     assert len(started) == 1
 
 
@@ -188,6 +188,20 @@ def test_a_labeled_thread_reaches_its_tasks_sessions_and_an_unlabeled_one_reache
     assert _forgefeed_inbox.take_task_unread('s2', 'beta') == [], 'PLANTED CONTROL: an unnamed task hears nothing'
 
 
+def test_an_owner_named_issue_reaches_its_roles_sessions_without_a_subscribe() -> None:
+    """v1 #442: ``[integrator-tracked] ... (owner toolchain, ...)`` carried no label: the owning role never heard it."""
+    sessionfeed.subscribe('s7', tasks=('toolchain',))
+    tracked = _row(5, '2026-11-30T10:00:00Z') | {'title': '[integrator-tracked] HARNESS (owner toolchain, one task)'}
+    by_body = _row(6, '2026-11-30T10:01:00Z') | {'body': 'plan\nowner: Toolchain\n'}
+    prose = _row(7, '2026-11-30T10:02:00Z') | {'title': 'the owner toolchain asked', 'body': 'the owner: of it'}
+    _hear(RepoForge([tracked, by_body, prose]))
+    said = _forgefeed_inbox.take_unread('s7')
+    assert any('#5 ' in line for line in said), 'the title names the owner'
+    assert any('#6 ' in line for line in said), 'an owner: body line names it too'
+    assert not any('#7 ' in line for line in said), 'PLANTED CONTROL: prose naming an owner routes nowhere'
+    assert _forgefeed_inbox.take_unread('s8') == [], 'PLANTED CONTROL: a session of no such role hears nothing'
+
+
 def test_the_cursor_resumes_per_repository_and_a_thread_at_the_cursor_is_not_heard_twice() -> None:
     forge = RepoForge([_row(3, '2026-11-18T10:00:00Z', ('task:alpha',))])
     _hear(forge)
@@ -212,13 +226,23 @@ def test_a_304_to_the_stored_etag_costs_nothing() -> None:
     assert any('#5 ' in line for line in _alpha()), 'PLANTED CONTROL: a new version is read'
 
 
-def test_this_machines_own_comment_is_not_news() -> None:
-    forgethreads.record_own(f'{Forge(HOST, "o", "r").identity}#3', at=1_794_996_000.0)  # 2026-11-18T10:00:00Z
-    rows = [_row(3, '2026-11-18T10:00:02Z', ('task:alpha',)), _row(4, '2026-11-18T10:00:02Z', ('task:alpha',))]
-    _hear(RepoForge(rows))
-    said = _alpha()
-    assert not any('#3 ' in line for line in said), 'its own comment is skipped'
-    assert any('#4 ' in line for line in said), 'PLANTED CONTROL: another thread changed at the same time is news'
+def test_a_comment_is_an_echo_only_to_the_session_that_posted_it() -> None:
+    """Several sessions on one workstation coordinate through the forge: one's comment is another's news."""
+    thread = f'{Forge(HOST, "o", "r").identity}#3'
+    for session in ('s-poster', 's-peer'):
+        sessionfeed.subscribe(session, threads=(thread,))
+    forgethreads.record_own(thread, at=1_794_996_000.0, session='s-poster')  # 2026-11-18T10:00:00Z
+    _hear(RepoForge([_row(3, '2026-11-18T10:00:02Z')]))
+    assert _forgefeed_inbox.take_unread('s-poster') == [], 'PLANTED CONTROL: its own words are never news to it'
+    assert [line.split(' ')[0] for line in _forgefeed_inbox.take_unread('s-peer')] == [thread], (
+        'another session on the same machine hears the comment'
+    )
+
+
+def test_the_comment_door_records_the_posting_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(forgethreads.native_session, 'session_of', lambda: 's-poster')
+    forgethreads.record_own('k#1', at=5.0)
+    assert forgethreads.own() == {'k#1': [(5.0, 's-poster')]}
 
 
 def test_every_session_on_a_tasks_branch_hears_its_events_once(

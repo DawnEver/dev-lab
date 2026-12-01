@@ -44,7 +44,11 @@ __all__ = [
 
 #: The permission a reader is granted.
 READ: Final = 'read'
-#: Each declared machine-account role and the narrowest Gitea collaborator permission that serves it. A review
+#: Each declared machine-account role and the narrowest Gitea collaborator permission that serves it. A
+#: collaborator's permission holds on EVERY unit of the repo, Actions included, so a held repo's CI is readable; a
+#: repo reached only through an org team holds that team's units, and one without ``repo.actions`` refuses the
+#: Actions API ("user should have specific read permission") -- why configcheck refuses a write account that omits
+#: a forge repo (:func:`dev_lab.ops.configcheck.write_gaps`). A review
 #: posts a pull review and a commit status; Gitea routes ``POST /repos/{o}/{r}/statuses/{sha}`` behind
 #: ``reqRepoWriter(unit.TypeCode)``, so a reviewer is a WRITE collaborator and its token's scopes are its limit. A
 #: break-glass merger merges past branch protection, which Gitea allows only a REPOSITORY admin -- never org or site.
@@ -67,7 +71,8 @@ class Forge:
     ``user`` run the Gitea CLI as the Gitea user. ``accounts`` declares each machine account,
     ``{login: {role, repos}}`` with a role of :data:`ROLE_GRANTS`; a ``read`` login may hold ``read:*`` scopes only, a
     ``breakglass`` login :data:`BREAKGLASS_SCOPES` only. ``repos`` is the forge's repository set, stated ONCE: a
-    login that names no ``repos`` holds exactly it, and one that restates it is refused (it lives here once);
+    login that names no ``repos`` holds exactly it less the repos its ``withheld`` names, and one that restates it
+    is refused (it lives here once);
     ``email_domain`` the address a made account gets; ``log`` the audit (who, what -- never a token).
     """
 
@@ -82,19 +87,28 @@ class Forge:
     log: str = '/var/log/dev-lab-ops/forge.jsonl'
 
     def __post_init__(self) -> None:
-        """Refuse a login restating ``repos``; give each login that names none the forge's set."""
-        shared = sorted(set(self.repos))
-        restated = sorted(login for login, row in self.accounts.items()
-                          if shared and 'repos' in row and sorted(set(row['repos'])) == shared)  # fmt: skip
+        """Refuse a login whose ``repos`` is what it holds without the line: the forge's set less its ``withheld``."""
+        restated = sorted(
+            login
+            for login, row in self.accounts.items()
+            if self.repos and 'repos' in row and sorted(set(row['repos'])) == sorted(self.held_by(row))
+        )
         if restated:
-            msg = f'[ops.forge.accounts] {", ".join(restated)} restates [ops.forge] repos; drop its repos'
+            named = '; '.join(f'[ops.forge.accounts.{login}] repos restates [ops.forge] repos less its withheld'
+                              for login in restated)  # fmt: skip
+            msg = f'{named}: drop its repos line, the login then holds exactly that set (hosts-config #44)'
             raise ValueError(msg)
 
     @property
     def holdings(self) -> Mapping[str, Mapping[str, Any]]:
-        """Each login's row with its ``repos``: its own, else the forge's set (``accounts`` stays as declared)."""
-        return {login: row if 'repos' in row else {**row, 'repos': list(self.repos)}
+        """Each login's row with its ``repos``: its own, else the forge's set less its ``withheld`` (as declared)."""
+        return {login: row if 'repos' in row else {**row, 'repos': self.held_by(row)}
                 for login, row in self.accounts.items()}  # fmt: skip
+
+    def held_by(self, row: Mapping[str, Any]) -> list[str]:
+        """The forge's set less the repos *row*'s ``withheld`` names: what a login naming no ``repos`` holds."""
+        withheld: list[str] = list(row.get('withheld', []))
+        return [repo for repo in self.repos if repo not in withheld]
 
 
 class ForgeRefused(ValueError):

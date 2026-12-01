@@ -8,7 +8,7 @@ user ruling 2026-11-13). This page is the one description of the loop; the princ
 
 | layer | where it refuses | its door is written in |
 |---|---|---|
-| deny rows | `PreToolUse`: `.claude/hooks/deny-commands.js` judges each shell call | the row's `remedy` ([refusals.md](refusals.md)) |
+| deny rows | `PreToolUse`: `.claude/hooks/deny-commands.cjs` judges each shell call | the row's `remedy` ([refusals.md](refusals.md)) |
 | door refusals | a family door (`python -m dev_lab.dev.<door>`) refusing its own misuse | the door's message |
 | preflight | git hooks at `pre-commit`, `commit-msg`, `pre-push` (`dev_lab.dev.githooks.runner`) | the failed hook's own output |
 | stop hooks | `Stop`/`SubagentStop`: hand-back, pushed heads, scratch, walls | the block's reason |
@@ -42,6 +42,8 @@ A gap found late is closed at the earliest layer that could have caught it.
    If it cannot be closed now, record it as a task in the Gitea tasks repo or an issue on the repo`s tracker.
 4. Record the closure: `python -m dev_lab.dev.walls close --rule <rule> --by <sha|issue|path>`.
 5. Otherwise the `Stop` hook (`walls stop`) refuses the turn once, naming the open walls and this loop.
+6. A session at rest is the exception: a comment it posted through `forge issue comment` with a line starting
+   `standby:` (`dev_lab.dev.standby.MARKER`), newer than its checkout's last commit, lets it stop (v1 ruling D218).
 
 ## A subagent's hand-back
 

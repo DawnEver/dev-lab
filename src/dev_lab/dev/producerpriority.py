@@ -9,7 +9,7 @@ import contextlib
 import os
 import subprocess
 import sys
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -28,10 +28,18 @@ def below_normal[P](spawn: Callable[..., P], argv: list[str], **kwargs: object) 
     renice the OS refuses (a parent already nicer, a child already gone) leaves it where it is.
     """
     if sys.platform == 'win32':
-        flags = int(kwargs.pop('creationflags', 0) or 0) | subprocess.BELOW_NORMAL_PRIORITY_CLASS
+        flags = cast('int', kwargs.pop('creationflags', 0) or 0) | subprocess.BELOW_NORMAL_PRIORITY_CLASS
         return spawn(argv, creationflags=flags, **kwargs)
     proc = spawn(argv, **kwargs)
-    if isinstance(proc, subprocess.Popen):
-        with contextlib.suppress(OSError):
-            os.setpriority(os.PRIO_PROCESS, proc.pid, BELOW_NORMAL_NICE)
+    _renice(proc)
     return proc
+
+
+def _renice(proc: object) -> None:
+    """Renice *proc* to BELOW-NORMAL when it is a real child; a refused renice leaves it where it is."""
+    if sys.platform == 'win32':  # BELOW_NORMAL_PRIORITY_CLASS set it at creation
+        return
+    if not isinstance(proc, subprocess.Popen):
+        return
+    with contextlib.suppress(OSError):
+        os.setpriority(os.PRIO_PROCESS, cast('subprocess.Popen[bytes]', proc).pid, BELOW_NORMAL_NICE)

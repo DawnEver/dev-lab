@@ -29,6 +29,7 @@ from dev_lab.dev.famfiles import (
     render_all,
     render_argv,
     render_repo,
+    repo_base,
 )
 from dev_lab.dev.famtests.famfiles import (
     assert_every_managed_file_is_rendered,
@@ -127,6 +128,29 @@ def test_a_rendered_file_is_lf_on_every_os(tmp_path: Path) -> None:
         assert b'\r\n' not in (tmp_path / name).read_bytes(), name
 
 
+_EXTENSION_LAYOUT: Final = "[layout]\n'.' = ['.toml']\n'src/pkg' = ['.py', '.pyd', '.so', '.pdb']\n"
+_PURE_LAYOUT: Final = "[layout]\n'.' = ['.toml']\n'src/pkg' = ['.py']\n"
+
+
+def test_a_declared_extension_directory_ignores_its_native_debug_symbols(tmp_path: Path) -> None:
+    """PLANTED (#1120): a layout row placing a compiled extension renders the .pdb / .dSYM it builds as ignored."""
+    (tmp_path / 'layout.toml').write_text(_EXTENSION_LAYOUT, encoding='utf-8')
+    render_all(tmp_path, {'.gitignore': DELTAS['.gitignore']}, write=True)
+    lines = (tmp_path / '.gitignore').read_text(encoding='utf-8').splitlines()
+    assert {'/src/pkg/*.pdb', '/src/pkg/*.dSYM/'} <= set(lines)
+    assert '.gitignore: current' in render_all(tmp_path, {'.gitignore': DELTAS['.gitignore']}, write=False)
+    assert '/src/pkg/*.pdb' in repo_base('.gitignore', tmp_path).lines
+
+
+def test_a_layout_with_no_compiled_extension_renders_no_debug_symbol_line(tmp_path: Path) -> None:
+    """CONTROL (#1120): no .pyd/.so placement, no .pdb / .dSYM line -- the lines are derived, not constant."""
+    (tmp_path / 'layout.toml').write_text(_PURE_LAYOUT, encoding='utf-8')
+    render_all(tmp_path, {'.gitignore': DELTAS['.gitignore']}, write=True)
+    text = (tmp_path / '.gitignore').read_text(encoding='utf-8')
+    assert '.pdb' not in text
+    assert '.dSYM' not in text
+
+
 def test_famfiles_writes_the_agents_section_and_keeps_the_repo_text(tmp_path: Path) -> None:
     """The family section is spliced between its markers; the repo's own text around it is kept.
 
@@ -146,7 +170,7 @@ def test_famfiles_writes_the_agents_section_and_keeps_the_repo_text(tmp_path: Pa
 
 
 #: Retired 2026-11-24 (user ruling): no family row, no renderer, no requirement -- each refused by name.
-#: `.claude/rules/principles.md`: 5e474fa1 retired its render; 2026-11-25 a consumer still tracked it, stale.
+#: The principles page: 5e474fa1 retired its render; 2026-11-25 a consumer still tracked it, stale.
 _RETIRED: Final = ('.claude/rem.json', '.claude/rules/principles.md', '.rgignore', 'ruff.toml')
 
 
@@ -218,8 +242,8 @@ def test_the_renderers_are_derived_from_the_generated_rows() -> None:
     those rows and from nowhere else.
     """
     assert {renderer.name for renderer in RENDERERS} == {
-        'agent_guard', 'autodoors', 'ciworkflows', 'claudesettings', 'famfiles', 'hook_adoption', 'rusttoolchain',
-        'vscodesettings',
+        'agent_guard', 'autodoors', 'ciworkflows', 'claudesettings', 'famfiles', 'hook_adoption', 'pythontoolchain',
+        'rusttoolchain', 'vscodesettings',
     }  # fmt: skip
     unrendered = {row.path for row in PROJECT_FILES.values() if row.generated and row.renderer is None}
     assert unrendered == {'uv.lock'}, 'the lock is the door`s, every other generated file names its renderer'
@@ -297,9 +321,10 @@ def test_the_one_door_runs_every_due_renderer_with_its_declared_inputs(tmp_path:
     ran: list[list[str]] = []
     lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or 0)
     assert [line.split(':')[0] for line in lines if line.endswith(': rendered')] == [
-        'famfiles', 'claudesettings', 'agent_guard', 'hook_adoption', 'autodoors', 'vscodesettings', 'ciworkflows',
+        'famfiles', 'pythontoolchain', 'claudesettings', 'agent_guard', 'hook_adoption', 'autodoors',
+        'vscodesettings', 'ciworkflows',
     ]  # fmt: skip
-    assert ran[3][-2:] == ['--adoption', 'scripts/deny_rules.py']
+    assert ran[4][-2:] == ['--adoption', 'scripts/deny_rules.py']
     (hooks / 'deny-rules.json').unlink()
     _declare(tmp_path, 'deltas = "d.py"\n')
     assert f'hook_adoption: skipped -- {_NO_ADOPTION}' in render_repo(tmp_path, 'py', lambda _argv, _root: 0)

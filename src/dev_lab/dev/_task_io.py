@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
-import os
 import re
 import shutil
 import time
@@ -17,8 +16,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
-from dev_lab.dev.labsession import ENV
+from dev_lab.dev.native_session import current
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -103,7 +103,7 @@ def checkout_branches(cwd: Path) -> Branches:
         msg = f'{Path(cwd).as_posix()} is no git checkout.\nDoor: run task close from the checkout holding pr/<slug>/*'
         raise TaskRefused(msg)
     root = Path(top.strip())
-    return TaskBranches(root, client=client_for(root), session=os.environ.get(ENV, ''), fetch=fetch_origin)
+    return TaskBranches(root, client=client_for(root), session=current(), fetch=fetch_origin)
 
 
 def today() -> str:
@@ -116,6 +116,7 @@ def git(root: Path, *args: str) -> tuple[int, str]:
 
 
 def commit(root: Path, message: str, *paths: str) -> None:
+    """Commit *paths* in the ledger at *root*, then publish it (:mod:`dev_lab.dev.taskpublish`); never fatal."""
     # A path already moved by `git mv` is on neither disk nor index: `add` would refuse it; `commit` records it.
     present = [p for p in paths if (root / p).exists()]
     status, said = git(root, 'add', '-A', '--', *present) if present else (0, '')
@@ -127,6 +128,10 @@ def commit(root: Path, message: str, *paths: str) -> None:
             f'Door: git -C {root.as_posix()} commit -m "{message}" -- {" ".join(paths)}'
         )
         raise TaskRefused(msg)
+    from dev_lab.dev.taskpublish import publish  # noqa: PLC0415 -- it reads GIT and git from here
+
+    if failed := publish(root):
+        emit(failed, err=True)
 
 
 @contextlib.contextmanager

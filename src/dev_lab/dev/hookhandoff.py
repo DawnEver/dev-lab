@@ -33,7 +33,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons.liveness import creation_stamp, still_the_same_process
 
@@ -83,19 +83,27 @@ def state_dir(cwd: Path) -> Path:
     return git_dir(cwd) or Path(tempfile.gettempdir()) / 'dev-lab-hooks'
 
 
+def _json_object(text: str) -> dict[str, Any] | None:
+    """*text* parsed as one JSON object (its keys are strings by JSON's grammar); ``None`` when torn or not one."""
+    try:
+        found: object = json.loads(text)
+    except ValueError:
+        return None
+    return cast('dict[str, Any]', found) if isinstance(found, dict) else None
+
+
 def _read_json(path: Path) -> dict[str, Any] | None:
     try:
-        found = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError):
+        return _json_object(path.read_text(encoding='utf-8'))
+    except OSError:
         return None
-    return found if isinstance(found, dict) else None
 
 
 def _alive(held: object) -> bool:
     """Whether *held* (``{'pid', 'created'}``) names a live process; a recycled pid, or anything torn, does not."""
     try:
         return isinstance(held, dict) and still_the_same_process(int(held['pid']), held.get('created'))
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return False
 
 
@@ -177,7 +185,11 @@ def _orphans(queue: Path) -> bool:
     """Adopt every record whose writer died (a torn one is dropped); whether a live writer's record remains."""
     live = False
     for record in sorted(queue.glob(f'*{PENDING}')):
-        body = _read_json(record)
+        try:
+            text = record.read_text(encoding='utf-8')
+        except OSError:  # gone, or (Windows) delete-pending as its writer settles it: not torn, not ours
+            continue
+        body = _json_object(text)
         if body is not None and _alive(body.get('writer')):
             live = True
         elif body is not None:

@@ -6,32 +6,86 @@ Read by :func:`dev_lab.dev.forgecli.issue_and_pr` before any forge call.
 from __future__ import annotations
 
 import argparse
-from collections.abc import Callable, Mapping
+import re
+import sys
+import threading
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import Final, TextIO
 
 from lab_commons.log import emit
 
-from dev_lab.dev import forgedraft, forgepr, privatemarkers
+from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
 from dev_lab.dev.forge import Transport
-from dev_lab.dev.issuekind import KINDS
+from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
-__all__ = ['parser', 'refused']
+__all__ = ['PR_MEANINGS', 'STDIN_WAIT_S', 'parser', 'pr_verbs', 'refused', 'stdin_bytes', 'unknown_pr_verb']
 
 
-def _verb(group: argparse._SubParsersAction, name: str) -> argparse.ArgumentParser:
-    sub = group.add_parser(name)
+#: The help of every ``--body-file``: the door for text a console cannot carry through argv.
+_BODY_FILE = 'the body from this UTF-8 file (- is stdin): every character arrives, whatever the console code page'
+#: What a channel that could not carry the text leaves of it: U+FFFD, or a lone surrogate (an undecodable byte).
+_LOST = re.compile(r'[\ufffd\ud800-\udfff]')
+#: EVERY ``forge pr`` verb and what it does: the one table the parser, ``pr --help``, the dispatcher
+#: (:mod:`dev_lab.dev.forgecli`) and an unknown verb's refusal read. A verb with no row here does not exist.
+PR_MEANINGS: Final = {
+    'list': 'list pull requests (--state, --head, --limit)',
+    'view': 'show one pull request',
+    'create': 'open a pull request: a DRAFT unless --ready',
+    'edit': 'replace the body from a file, or append lines to it',
+    'retarget': 'move a pull request to another declared base, with the reason',
+    'close': 'close a pull request with a reason (no branch is deleted)',
+    'ready': 'mark a DRAFT ready for review and merge',
+    'draft': 'turn a READY pull request back into a draft: nothing reviews or merges it',
+    'hold': 'keep a pull request out of the merge tick (where the forge refuses a draft)',
+    'release': 'release a held pull request to the merge tick',
+    'continue': 'open the continuation of a merged pull request whose branch was pushed again',
+    'breakglass': 'merge a pull request inside an open break-glass wave, with the reason',
+    'close-landed': 'close open pull requests whose head already reached its base',
+    'close-superseded': 'close pull requests whose content was salvaged elsewhere (--by)',
+}
+#: The longest a ``--body-file -`` waits for stdin to reach its end, in seconds.
+STDIN_WAIT_S: Final = 10.0
+
+
+def _verb(group: argparse._SubParsersAction, name: str, said: str | None = None) -> argparse.ArgumentParser:
+    sub = group.add_parser(name, help=said)
     sub.add_argument('--json', action='store_true', help='print the normalized result as JSON')
     return sub
 
 
+def _issue_number(sub: argparse.ArgumentParser, verb: str) -> None:
+    """``issue view|close N``; a close also takes the verification line CLOSE-ON-VERIFIED-ORIGIN reads."""
+    sub.add_argument('number', type=int)
+    if verb == 'close':
+        sub.add_argument(
+            '--verified', default=None,
+            help=f'a {issuetracked.TRACKED} issue closes only with `{issuetracked.LINE_FORMAT}`',
+        )  # fmt: skip
+
+
+def pr_verbs(names: Iterable[str]) -> str:
+    """One line per verb of *names*, ``<verb>  <meaning>`` from :data:`PR_MEANINGS`."""
+    return '\n'.join(f'  {name:<17} {PR_MEANINGS[name]}' for name in names)
+
+
+def unknown_pr_verb(words: Sequence[str]) -> str | None:
+    """The refusal for ``forge pr <word>`` naming no verb: every verb with its meaning; ``None`` for a verb."""
+    if not words or words[0].startswith('-') or words[0] in PR_MEANINGS:
+        return None
+    return f'[forge] pr {words[0]} is not a verb; the `forge pr` verbs are:\n{pr_verbs(PR_MEANINGS)}'
+
+
 def parser() -> argparse.ArgumentParser:
+    """The issue/PR verbs; ``pr --help`` names EVERY ``pr`` verb, a door module's included."""
     built = argparse.ArgumentParser(
         prog='dev_lab.dev.forge',
         description='issue and PR verbs on the forge',
         epilog=(
             'also: pr breakglass N --reason R, breakglass open|close|ack|status, pr close-landed [N...], '
             'pr close-superseded N... --by <M|sha|ref>, '
-            'issue claim|status N, label create --name N --color C, status post|list SHA; token: auth login|status'
+            'issue claim|status N, label create --name N --color C, status post|list SHA, '
+            'ci logs|artifact <sha|pr:N|run:ID> (read a CI run); token: auth login|status'
         ),
     )
     nouns = built.add_subparsers(dest='noun', required=True)
@@ -41,11 +95,12 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument('--limit', type=int, default=30)
     listing.add_argument('--label', action='append', default=[], help='only issues carrying it (repeatable)')
     for name in ('view', 'close'):
-        _verb(issue, name).add_argument('number', type=int)
+        _issue_number(_verb(issue, name), name)
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
     create.add_argument('--body', default='')
-    create.add_argument('--kind', required=True, choices=KINDS, help='an issue is a need, defect or decision')
+    create.add_argument('--body-file', help=_BODY_FILE)
+    create.add_argument('--kind', required=True, choices=KINDS, help=KIND_HELP)
     create.add_argument('--label', action='append', default=[], help='also label it; a missing one is created')
     label = _verb(issue, 'label')
     label.add_argument('number', type=int)
@@ -53,28 +108,42 @@ def parser() -> argparse.ArgumentParser:
     label.add_argument('--remove', nargs='+', default=[], help='labels to take off it')
     comment = _verb(issue, 'comment')
     comment.add_argument('number', type=int)
-    comment.add_argument('--body', required=True)
-    pr = nouns.add_parser('pr').add_subparsers(dest='verb', required=True)
-    _verb(pr, 'view').add_argument('number', type=int)
-    closing = _verb(pr, 'close')
+    comment.add_argument('--body', default='')
+    comment.add_argument('--body-file', help=_BODY_FILE)
+    pr = nouns.add_parser(
+        'pr',
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog='every `forge pr` verb (`pr <verb> --help` for its arguments):\n' + pr_verbs(PR_MEANINGS),
+    ).add_subparsers(dest='verb', required=True, metavar='{' + ','.join(PR_MEANINGS) + '}')
+    pulls = _verb(pr, 'list', PR_MEANINGS['list'])
+    pulls.add_argument('--state', choices=('open', 'closed', 'all'), default='open')
+    pulls.add_argument(
+        '--limit', type=int, default=None,
+        help='show only the first N; the default is EVERY one. A cut list says how many it left out, and '
+        '--json, read as data, refuses a cut list',
+    )  # fmt: skip
+    pulls.add_argument('--head', help='only pulls from this branch')
+    _verb(pr, 'view', PR_MEANINGS['view']).add_argument('number', type=int)
+    closing = _verb(pr, 'close', PR_MEANINGS['close'])
     closing.add_argument('number', type=int)
     closing.add_argument(
         '--reason', required=True, help='why; posted as a comment before the close (no branch deleted)'
     )
-    editing = _verb(pr, 'edit')
+    editing = _verb(pr, 'edit', PR_MEANINGS['edit'])
     editing.add_argument('number', type=int)
     edits = editing.add_mutually_exclusive_group(required=True)
     edits.add_argument('--body-file', help='replace the body with this UTF-8 file')
     edits.add_argument(
         '--append-line', action='append', default=[], help='add this line after the current body (repeatable)'
     )
-    moving = _verb(pr, 'retarget')
+    moving = _verb(pr, 'retarget', PR_MEANINGS['retarget'])
     moving.add_argument('number', type=int)
     moving.add_argument('--base', required=True, help='the integration branch or a declared branch; nothing else')
     moving.add_argument('--reason', required=True, help='why; posted as a comment before the move')
-    opened = _verb(pr, 'create')
+    opened = _verb(pr, 'create', PR_MEANINGS['create'])
     opened.add_argument('--title', required=True)
     opened.add_argument('--body', default='')
+    opened.add_argument('--body-file', help=_BODY_FILE)
     opened.add_argument('--head', required=True)
     opened.add_argument('--base', required=True)
     opened.add_argument(
@@ -111,6 +180,8 @@ def refused(
     if (published := _PUBLISHED_TEXT.get((args.noun, args.verb))) is None:
         return None
     what, texts = published
+    if said := _body_read(args) or _lost(what, texts(args)):
+        return said
     private, why = privatemarkers.repo_is_private(root, env=env, transport=transport)
     if private:
         return None
@@ -130,3 +201,58 @@ _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace],
     ('issue', 'comment'): ('comment body', lambda a: (a.body,)),
     ('issue', 'label'): ('label names', lambda a: (*a.add, *a.remove)),
 }
+
+
+#: The verbs whose ``--body-file`` loads into ``--body``; ``pr edit`` has no ``--body`` and reads its file itself.
+_BODY_FROM_FILE = frozenset({('pr', 'create'), ('issue', 'create'), ('issue', 'comment')})
+
+
+def stdin_bytes(stream: TextIO | None = None, wait_s: float = STDIN_WAIT_S) -> bytes:
+    """All of stdin, or :class:`TimeoutError` naming the cause and the door: a terminal, or no end in *wait_s*.
+
+    MEASURED 2026-12-01: a ``--body-file -`` in a background shell, whose stdin never reaches its end, waited for
+    ever and the verb created nothing. The read runs beside the verb, so a stream that never ends is left behind.
+    """
+    stream = stream or sys.stdin
+    door = 'write the body to a UTF-8 file and pass --body-file <path>, or pipe it: `... | forge ... --body-file -`'
+    if stream is None or stream.isatty():
+        msg = f'reads stdin, and stdin is a terminal (or closed) with nothing piped in -- {door}'
+        raise TimeoutError(msg)
+    read: list[bytes] = []
+    reader = threading.Thread(target=lambda: read.append(stream.buffer.read()), daemon=True)
+    reader.start()
+    reader.join(wait_s)
+    if not read:
+        msg = f'reads stdin, which did not reach its end within {wait_s:g} s (nothing closed it) -- {door}'
+        raise TimeoutError(msg)
+    return read[0]
+
+
+def _body_read(args: argparse.Namespace) -> str | None:
+    """Load ``--body-file`` (UTF-8, strict) into ``args.body``; the refusal when it cannot be, or no comment body."""
+    if (args.noun, args.verb) not in _BODY_FROM_FILE:
+        return None
+    if named := args.body_file:
+        if args.body:
+            return f'[forge] {args.noun} {args.verb}: give --body or --body-file, not both'
+        try:
+            raw = stdin_bytes() if named == '-' else Path(named).read_bytes()
+            args.body = raw.decode('utf-8')
+        except TimeoutError as waited:
+            return f'[forge] {args.noun} {args.verb}: --body-file - {waited}'
+        except (OSError, UnicodeDecodeError) as unread:
+            return f'[forge] {args.noun} {args.verb}: --body-file {named} cannot be read as UTF-8 ({unread})'
+    if (args.noun, args.verb) == ('issue', 'comment') and not args.body.strip():
+        return '[forge] issue comment: a body is required (--body "<text>" or --body-file <utf-8 file>)'
+    return None
+
+
+def _lost(what: str, texts: Iterable[str]) -> str | None:
+    """The refusal of a *what* a console already damaged (U+FFFD, a lone surrogate): a record is never sent lossy."""
+    if not any(_LOST.search(text) for text in texts):
+        return None
+    return (
+        f'[forge] the {what} was damaged in transit (U+FFFD or an undecodable byte: a console code page could not '
+        'carry a character such as " · " or CJK through argv), so it is not sent. Door: write the text to a UTF-8 '
+        'file and pass --body-file <path> (or - for stdin)'
+    )

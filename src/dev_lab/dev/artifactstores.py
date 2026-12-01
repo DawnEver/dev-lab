@@ -253,12 +253,13 @@ def scratch_dir(near: Path | None = None) -> Path:
 
 
 def _posix_mode(path: Path) -> int:
+    """*path*'s POSIX permission bits; 0 on Windows, which keeps none an rclone config could leak through."""
+    if os.name == 'nt':
+        return 0
     return stat.S_IMODE(path.stat().st_mode)
 
 
-def check_rclone_config(
-    path: Path, *, repo: Path, mode_of: Callable[[Path], int] | None = _posix_mode if os.name != 'nt' else None
-) -> None:
+def check_rclone_config(path: Path, *, repo: Path, mode_of: Callable[[Path], int] | None = _posix_mode) -> None:
     """Refuse an rclone config inside *repo*, or readable by anyone but its owner (*mode_of* None: no POSIX modes)."""
     resolved, top = path.resolve(), repo.resolve()
     if resolved == top or top in resolved.parents:

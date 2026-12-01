@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import fnmatch
 import subprocess
-import time
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -37,6 +36,7 @@ from dev_lab.dev.checkout import (
     git_bytes,
     git_out,
     locked_trees,
+    never_checked_out,
     orphan_directories,
     split_drifted,
     unmerged_changes,
@@ -47,6 +47,7 @@ from dev_lab.dev.disposable import disposable_base, unheld_head
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgereview_runtimes import host_runtimes
 from dev_lab.dev.liverun import Census, removal_holders
+from dev_lab.dev.livesession import LIVE_SESSION, live_session
 
 __all__ = [
     'QUIET_S',
@@ -54,7 +55,6 @@ __all__ = [
     'Lease',
     'blockers',
     'declared_generated',
-    'index_age_s',
     'orphan_reason',
     'reclaim',
     'reclaimable',
@@ -68,7 +68,7 @@ __all__ = [
 
 #: How many paths a kept line names before it counts the rest.
 _SHOWN: Final = 5
-#: A tree whose index moved this recently is a LIVE SESSION (it staged, committed or checked out): never reclaimed.
+#: A tree whose HEAD moved this recently is a LIVE SESSION (it committed or checked out): never reclaimed.
 QUIET_S: Final = 3600.0
 
 
@@ -95,22 +95,16 @@ def blockers(tree: Path, generated: tuple[str, ...] = ()) -> tuple[str, ...] | N
     What git IGNORES (``.venv``, caches, builds) goes with the tree, its run outputs moved home first
     (:func:`reclaim`); untracked, not-ignored files are work and keep it (D31, 2026-11-17).
     Ruling 2026-10-27: a change that is only CR/LF at line ends (``--ignore-cr-at-eol``: line-ending churn of a
-    checkout) or only to a path matching a *generated* glob is not work either.
+    checkout) or only to a path matching a *generated* glob is not work either, nor a submodule the tree never
+    checked out (:func:`dev_lab.dev.checkout.never_checked_out`, D280 (6)).
     """
     out = git_out(tree, 'diff', 'HEAD', '--ignore-cr-at-eol', '--no-renames', '--numstat', '-z')
     if out is None:
         return None
-    paths = (row.split('\t', 2)[-1] for row in out.split('\0') if row.strip())
-    return tuple(p for p in paths if not any(fnmatch.fnmatchcase(p, glob) for glob in generated))
-
-
-def index_age_s(tree: Path) -> float | None:
-    """Seconds since *tree*'s index last changed; ``None`` when it has none to read."""
-    index = (git_out(tree, 'rev-parse', '--path-format=absolute', '--git-path', 'index') or '').strip()
-    try:
-        return time.time() - Path(index).stat().st_mtime if index else None
-    except OSError:
-        return None
+    rows = (row.split('\t', 2)[-1] for row in out.split('\0') if row.strip())
+    paths = tuple(p for p in rows if not any(fnmatch.fnmatchcase(p, glob) for glob in generated))
+    absent = never_checked_out(tree, paths)
+    return tuple(p for p in paths if p not in absent)
 
 
 def repository_at(root: Path, path: Path) -> str:
@@ -159,7 +153,7 @@ def _patch_ids(root: Path, patch: bytes) -> frozenset[str]:
             [_GIT, 'patch-id', '--stable'], cwd=root, input=patch, capture_output=True, check=False,
             timeout=_GIT_TIMEOUT_S,
         )  # fmt: skip
-    except (OSError, subprocess.TimeoutExpired):
+    except OSError, subprocess.TimeoutExpired:
         return frozenset()
     text = done.stdout.decode('utf-8', 'replace') if done.returncode == 0 else ''
     return frozenset(line.split()[0] for line in text.splitlines() if line.strip())
@@ -206,7 +200,8 @@ class _Judge:
 #: The doors of a tree holding unlanded work (D31): it is merged, or the user discards it -- never parked.
 UNLANDED_DOORS: Final = (
     'commit it on its branch and land it through a PR; or the user discards it: '
-    'python -m dev_lab.dev.branchset --discard <branch> --approved "<the user words>"'
+    'python -m dev_lab.dev.branchset --discard <branch> --approved "<the user words>" '
+    '(a detached tree: python -m dev_lab.dev.worktrees --remove <name> --approved "<the user words>")'
 )
 
 
@@ -214,11 +209,21 @@ def untracked_work(tree: Path, generated: tuple[str, ...] = ()) -> tuple[str, ..
     """Every UNTRACKED, NOT-IGNORED file of *tree* outside the *generated* globs; ``None`` when git cannot say.
 
     What ``.gitignore`` names (a ``.venv``, caches, run outputs) is regenerable; anything else untracked is work.
+    A checked-out submodule's own untracked files count too (``<submodule>/<file>``): ``ls-files --others`` stops
+    at a gitlink and ``diff HEAD`` never shows them, so a tree holding only those read as empty (D280 (6) control).
     """
     out = git_out(tree, 'ls-files', '--others', '--exclude-standard', '-z')
-    if out is None:
+    staged = git_out(tree, 'ls-files', '--stage', '-z')
+    if out is None or staged is None:
         return None
-    return tuple(p for p in out.split('\0') if p and not any(fnmatch.fnmatchcase(p, g) for g in generated))
+    found = [p for p in out.split('\0') if p]
+    for sub in (row.split('\t', 1)[1] for row in staged.split('\0') if row.startswith('160000 ')):
+        if (tree / sub / '.git').exists():
+            inner = untracked_work(tree / sub)
+            if inner is None:
+                return None
+            found += (f'{sub}/{p}' for p in inner)
+    return tuple(p for p in found if not any(fnmatch.fnmatchcase(p, g) for g in generated))
 
 
 def unlanded_work(tree: Path, generated: tuple[str, ...] = ()) -> str:
@@ -233,7 +238,7 @@ def unlanded_work(tree: Path, generated: tuple[str, ...] = ()) -> str:
     return f'untracked work -- {UNLANDED_DOORS}: {_shown(loose)}' if loose else ''
 
 
-def _scrap_unsaved(tree: Path, base: str, generated: tuple[str, ...]) -> str:
+def scrap_unsaved(tree: Path, base: str, generated: tuple[str, ...]) -> str:
     """Why disposable *tree* holds work: a tracked change or a HEAD no ref holds; untracked files are scratch."""
     blocking = blockers(tree, generated) if tree.is_dir() else None
     if blocking:
@@ -246,12 +251,11 @@ def _tree_reason(tree: Path, branch: str, judge: _Judge, *, locked: bool) -> str
     if locked:
         return 'locked (git worktree unlock first)'
     base = disposable_base(tree)
-    unsaved = _scrap_unsaved(tree, base, judge.generated) if base else unlanded_work(tree, judge.generated)
+    unsaved = scrap_unsaved(tree, base, judge.generated) if base else unlanded_work(tree, judge.generated)
     if unsaved and (base or not unsaved.startswith('untracked')):
         return unsaved
-    age = index_age_s(tree)
-    if age is not None and age < judge.quiet_s:
-        return f'index changed {age / 60:.0f} min ago -- a live session'
+    if live := live_session(tree, judge.quiet_s):
+        return live
     if not base and not _landed(tree, branch, holders):
         return f'not landed -- its content is on none of {", ".join(holders)}'
     return unsaved
@@ -316,7 +320,8 @@ def reclaimable(
     * not ``git worktree lock``-ed;
     * no TRACKED change, staged or not (:func:`blockers`), and no untracked NOT-IGNORED file
       (:func:`untracked_work`) -- ignored files, CR/LF-only changes and declared generated paths never block;
-    * QUIET: its index unchanged for *quiet_s* seconds (a session that stages, commits or checks out is live);
+    * QUIET: its HEAD unmoved for *quiet_s* seconds (:func:`dev_lab.dev.livesession.moved_age_s`: a commit or
+      checkout is live, a read is not);
     * LANDED: its HEAD's content is on one of *holders* (``git cherry`` empty -- content, not ancestry), or
       its branch's origin ref is gone and its whole change is one commit's change on a holder (squash merge);
     * NOT A RUNTIME: no ``[runtimes.<name>]`` value of *runtimes* (default this host's machine file,
@@ -382,8 +387,8 @@ def _restored(aside: Path, tree: Path, gitfile: bytes | None) -> str:
 
 def _kind(reason: str) -> str:
     """The stable head of a kept *reason*: the key the summary line counts it under."""
-    if reason.startswith('index changed'):
-        return 'live session'
+    if reason.startswith(LIVE_SESSION):
+        return LIVE_SESSION
     return reason.split(' -- ', 1)[0].split(' (', 1)[0].split(':', 1)[0].split(';', 1)[0].strip()
 
 
@@ -401,13 +406,13 @@ def removed_approved(root: Path, tree: Path, *, quiet_s: float = QUIET_S) -> str
     """Remove ONE linked worktree a user approved discarding, unlanded work included; ``''`` when gone, else why not.
 
     The approval replaces only the landed-and-clean judgment: the main checkout or a repository, a live session
-    (an index changed within *quiet_s*) still refuse, and the delete is
+    (a HEAD moved within *quiet_s*, :func:`dev_lab.dev.livesession.live_session`) still refuse, and the delete is
     the same all-or-nothing :func:`_removed`.
     """
     if refused := repository_at(root, tree):
         return refused
-    if (age := index_age_s(tree)) is not None and age < quiet_s:
-        return f'index changed {age / 60:.0f} min ago -- a live session'
+    if live := live_session(tree, quiet_s):
+        return live
     if refused := _removed(tree):
         return refused.replace('{label}', str(tree))
     git_out(root, 'worktree', 'prune')

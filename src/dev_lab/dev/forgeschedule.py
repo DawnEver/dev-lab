@@ -11,7 +11,11 @@ claimer takes the feasible candidate with the highest SCORE, value per cost (wei
 EVERY HOST SERVES EVERY CLASS, from this one queue: ORDER is the rank, FIT is the admission
 (:func:`lab_commons.compute.admission.admit`); a host's ``[priority]`` orders, and claims nothing
 (:mod:`lab_commons.compute.priority`). A candidate's class comes from where it is: the declared
-integration branch is ``integration``, the head of an open PR into it ``pr``, an issue carrying the
+integration branch is ``integration`` -- EVERY first-parent commit of it, not only its tip (D395, user ruling
+2026-12-01: every verdict comes from the serve hosts, break-glass merges included): its last
+:data:`INTEGRATION_HISTORY` commits and every sha an open :data:`BACKFILL_LABEL` issue names
+(:mod:`dev_lab.dev.forgebackfill`) --, the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never
+readiness), an issue carrying the
 request label ``request``, and any other origin branch the class ONE ORDERED RULE names
 (``classes_by_ref``, first match); a branch no pattern matches is not served.
 
@@ -41,8 +45,9 @@ Every duration is a quantity string (:mod:`lab_commons.quantity`); the loader ma
 :class:`~lab_commons.compute.model.Schedule`'s hour fields, and a retired unit-suffixed key (``prior_cost_h``,
 ``starve_after_hours``, ...) is refused with its new line (user ruling 2026-11-25).
 
-ONE RUN PER REF AND PART (D6, user ruling 2026-10-17). A ref of a ``coalesce`` class has at most one run
-of a part in flight across the fleet; its current tip waits behind that run
+ONE RUN PER REF AND PART (D6, user ruling 2026-10-17). The integration branch is NEVER coalesced, whatever a
+``coalesce`` declaration says (D395): each of its commits is its own verdict. A ref of a ``coalesce`` class has
+at most one run of a part in flight across the fleet; its current tip waits behind that run
 (:mod:`dev_lab.dev.forgecoalesce`) and is tested next as one batch -- its holder withdraws that
 run's pending tasks for the tip at its next tick and lets its started ones drain (NEWEST-HEAD-ONLY, user ruling
 2026-10-22, :mod:`dev_lab.dev.forgerun`). An
@@ -61,6 +66,7 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
+import re
 import subprocess
 import tomllib
 import urllib.parse
@@ -84,6 +90,7 @@ from lab_commons.hpc.needsets import scarce_parts, vocabulary_at
 from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
+from dev_lab.dev import cargostep
 from dev_lab.dev._forgeschedule_requests import issue_labels, request_candidates
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
@@ -98,19 +105,23 @@ from dev_lab.dev.forgerequest import (
 )
 from dev_lab.dev.forgescope import scope_of
 from dev_lab.dev.forgestatus import CARRIED_FROM
-from dev_lab.dev.forgework import Client, is_pull
+from dev_lab.dev.forgework import GITEA, Client, is_pull
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
 from dev_lab.dev.roles import HPC, TESTS, roles_at
 
 __all__ = [
+    'BACKFILL_LABEL',
+    'INTEGRATION_HISTORY',
     'NOT_ADMITTED',
     'NO_HOST',
     'NO_ROOM',
     'OVER_BUDGET',
+    'backfilled',
     'candidates',
     'coalesced',
+    'first_parents',
     'held',
     'host_weights',
     'labeled_issues',
@@ -130,6 +141,12 @@ NOT_ADMITTED: Final = 'not admitted'
 NO_ROOM: Final = 'no room'
 
 _TRACKING: Final = 'refs/remotes/origin/'
+#: How many first-parent commits of the integration tip the serve offers each tick (D395): a break-glass wave lands
+#: several merges between two ticks, and each needs its own verdict. Older ones are asked for by backfill.
+INTEGRATION_HISTORY: Final = 32
+#: The label of an issue naming integration commits to queue, one 40-hex sha a line (:mod:`dev_lab.dev.forgebackfill`).
+BACKFILL_LABEL: Final = 'backfill'
+_FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
 
 
 def load_schedule(root: Path) -> Schedule:
@@ -165,6 +182,8 @@ def load_schedule(root: Path) -> Schedule:
         replaces = key == 'classes_by_ref' or not isinstance(current, Mapping)
         merged[key] = given if replaces else {**current, **given}
     schedule = dataclasses.replace(default, **merged)
+    # D395 (user ruling 2026-12-01): every integration commit gets its own verdict, so integration never coalesces.
+    schedule = dataclasses.replace(schedule, coalesce=tuple(one for one in schedule.coalesce if one != INTEGRATION))
     undeclared = sorted(set(schedule.classes_by_ref.values()) - set(schedule.classes))
     if undeclared:
         msg = (
@@ -216,6 +235,8 @@ def over_budget(root: Path, wanted: Candidate, schedule: Schedule, usage: Mappin
 def coalesced(root: Path, ref: str) -> bool:
     """Whether *ref* is of a ``coalesce`` class in *root*'s schedule, classed as :func:`_part_refs` serves it.
 
+    The integration branch never is (:func:`load_schedule`, D395): each of its commits is tested.
+
     The integration branch; else a ``classes_by_ref`` child class; else an open PR head -- the serve runs no other
     ref, so a served ref no pattern names is a PR (``pr/*``). The candidate's kind and this classing must agree, or
     :func:`dev_lab.dev.forgecoalesce.behind` holds a newer tip behind a run that never stands down for it.
@@ -236,6 +257,19 @@ def ref_usage(root: Path, ref: str, used: Mapping[str, float]) -> float:
         return 0.0
     shas = _git(root, 'rev-list', '-n', '100', f'{_TRACKING}{ref}').split()
     return sum(used.get(sha[:12], 0.0) for sha in shas)
+
+
+def first_parents(root: Path, ref: str, *, since: str = '', count: int = 0) -> list[str]:
+    """*ref*'s first-parent commits on ``origin`` as last fetched, NEWEST FIRST: since *since*, at most *count*."""
+    bounds = ([f'--since={since}'] if since else []) + (['-n', str(count)] if count else [])
+    return _git(root, 'rev-list', '--first-parent', *bounds, f'{_TRACKING}{ref}').split()
+
+
+def backfilled(client: Client) -> tuple[str, ...]:
+    """Every sha an open :data:`BACKFILL_LABEL` issue names, in issue order, each once."""
+    bodies = (str(raw.get('body') or '') for raw in labeled_issues(client, BACKFILL_LABEL))
+    named = (line.strip().lower() for body in bodies for line in body.splitlines())
+    return tuple(dict.fromkeys(line for line in named if _FULL_SHA.fullmatch(line)))
 
 
 def _git(root: Path, *args: str) -> str:
@@ -294,22 +328,29 @@ def _part_refs(
 ) -> list[tuple[str, str, str, tuple[str, ...], int, str]]:
     """``(ref, newest sha, class, labels, PR number, PR author)`` of every served ref (module docstring)."""
     tips = _tips(root)
-    refs = (
-        [(policy.integration, tips[policy.integration], INTEGRATION, (), 0, '')] if policy.integration in tips else []
-    )
-    drafts = set()
+    refs: list[tuple[str, str, str, tuple[str, ...], int, str]] = [
+        (policy.integration, sha, INTEGRATION, (), 0, '') for sha in _integration_shas(root, client, policy, say)
+    ]
+    # A draft is served as any PR (D395 overrides D53 for queuing): it gets a verdict, never readiness.
     for pull in optional('open pull requests', lambda: pr_list(client), say):
         sha = tips.get(pull.head, pull.head_sha)
-        if pull.draft:  # a draft runs nothing, under no class (D53, user ruling 2026-11-05)
-            drafts.add(pull.head)
-        elif pull.base == policy.integration and pull.head != policy.integration and sha:
+        if pull.base == policy.integration and pull.head != policy.integration and sha:
             refs.append((pull.head, sha, PR, pull.labels, pull.number, pull.author))
-    served = {ref for ref, *_ in refs} | drafts
+    served = {ref for ref, *_ in refs}
     for branch, sha in sorted(tips.items()):
         kind = schedule.class_of(branch)
         if kind is not None and branch not in served and branch not in {policy.integration, policy.trunk}:
             refs.append((branch, sha, kind, (), 0, ''))
     return refs
+
+
+def _integration_shas(root: Path, client: Client, policy: Policy, say: Callable[[str], None]) -> list[str]:
+    """The integration commits served (D395): the last :data:`INTEGRATION_HISTORY`, then every backfilled one."""
+    recent = first_parents(root, policy.integration, count=INTEGRATION_HISTORY)
+    if not recent:
+        return []
+    asked = optional('backfill issues', lambda: backfilled(client), say)
+    return list(dict.fromkeys([*recent, *asked]))
 
 
 def _requests(
@@ -362,6 +403,9 @@ def candidates(
     A PR's origin is its author; any other head's is the
     login the forge resolves for its commit (:func:`~dev_lab.dev.forgeorigin.head_login`), ``''`` when none.
 
+    On Gitea a commit tracking a Cargo workspace also needs :data:`~dev_lab.dev.cargostep.PART` (:func:`_with_cargo`):
+    no Actions job derives it there (user ruling 2026-11-27).
+
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
     """
@@ -372,7 +416,7 @@ def candidates(
     served = _part_refs(root, client, schedule, policy, say=say)
     prefetch(sha for _, sha, *_ in served)
     for ref, sha, kind, labels, number, pr_author in served:
-        needed = parts(sha)
+        needed = _with_cargo(root, client, sha, parts(sha))
         if kind == PR:
             skipped = waived(sha)
             needed = [part for part in needed if part not in skipped]
@@ -402,11 +446,22 @@ def candidates(
     return tuple(one for one in found if (one.ref, one.sha, one.platform) in reached or _ref_served(root, one, say))
 
 
+def _with_cargo(root: Path, client: Client, sha: str, needed: Sequence[str]) -> list[str]:
+    """*needed*, plus the cargo part when *client* is Gitea and commit *sha* tracks a Cargo workspace.
+
+    GitHub's Actions matrix derives it (:func:`dev_lab.dev.jobparts.matrix`); on Gitea nothing else would, and
+    :func:`dev_lab.dev.platformparts.derived` only grows through posted hands (user ruling 2026-11-27).
+    """
+    if client.backend is not GITEA or cargostep.PART in needed or not cargostep.workspaces_at(root, sha):
+        return list(needed)
+    return [*needed, cargostep.PART]
+
+
 def _scarce(root: Path, sha: str) -> frozenset[str]:
     """The scarce resources commit *sha* declares (:mod:`dev_lab.dev.forgescarce`); none when unreadable."""
     try:
         return frozenset(vocabulary_at(root, sha).scarce)
-    except (ValueError, OSError, subprocess.SubprocessError):
+    except ValueError, OSError, subprocess.SubprocessError:
         return frozenset()
 
 
