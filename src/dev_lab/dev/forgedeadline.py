@@ -115,6 +115,7 @@ def bounded(
 
     def fire() -> None:
         emit(refusal(argv, deadline_s, sys._current_frames().get(main)), err=True, flush=True)  # noqa: SLF001
+        sys.stdout.flush()  # os._exit drops buffered output: what the verb already printed (a PR opened) is kept
         stop(1)
 
     timer = threading.Timer(deadline_s, fire)
