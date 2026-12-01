@@ -8,6 +8,8 @@ and no network is involved (the module is fetch-free by contract).
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -296,10 +298,7 @@ def test_the_module_door_runs_main_and_never_exits_silently() -> None:
 
     PLANTED: a call missing its id must reach the parser and be refused (exit 2, the usage on stderr).
     """
-    import subprocess  # noqa: PLC0415 -- only this test runs the module as a program
-    import sys  # noqa: PLC0415
-
     argv = [sys.executable, '-m', 'dev_lab.dev.forgeissue', 'comment-view']
-    done = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=120)
+    done = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', check=False, timeout=120)
     assert done.returncode == 2, done.stderr
     assert 'comment-view' in done.stderr
