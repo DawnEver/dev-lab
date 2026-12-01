@@ -127,3 +127,62 @@ def test_the_counts_are_reported_before_and_after(tmp_path: Path) -> None:
     assert any(line.startswith('[retention] would delete tree-packed: 1 paths') for line in lines)
     freed = 1_900_000 - done.freed_files
     assert f'[retention] usage files 1900000/2000000 (95.0%) -> {freed} ({freed / 2_000_000:.1%})' in lines
+
+
+def _job(home: Path, sha: str, when: datetime) -> Path:
+    job = home / 'lab' / 'jobs' / sha / 'run1'
+    job.mkdir(parents=True)
+    (job / 'job.sh').write_text('#!/bin/sh', encoding='utf-8')
+    for path in (job / 'job.sh', job, job.parent):
+        _at(path, when)
+    return job.parent
+
+
+def test_a_job_directory_goes_once_its_sha_is_not_in_flight(tmp_path: Path) -> None:
+    _job(tmp_path, 'done', NOW - timedelta(days=2))
+    _job(tmp_path, 'queued', NOW - timedelta(days=2))
+    _job(tmp_path, 'young', NOW - timedelta(minutes=5))
+    rules = _rules(_plan(tmp_path, POLICY, occupied=frozenset({'queued'})), tmp_path)
+    assert rules['jobs/done'] == 'job-not-in-flight'
+    assert 'jobs/queued' not in rules, 'a queued job submits from it'
+    assert 'jobs/young' not in rules, 'a submission being written is in flight'
+
+
+def test_an_unreadable_queue_deletes_no_job_directory(tmp_path: Path) -> None:
+    _job(tmp_path, 'done', NOW - timedelta(days=2))
+    assert 'jobs/done' not in _rules(_plan(tmp_path, POLICY, occupied=None), tmp_path)
+
+
+def test_a_recorded_run_closes_its_tree_at_the_next_tick_not_after_min_age(tmp_path: Path) -> None:
+    """A verdict-only tree never lingers as loose files: once recorded it goes (or packs) on the tick that sees it."""
+    _run(tmp_path, 'passed', NOW - timedelta(minutes=30))  # recorded half an hour ago, its job ended
+    _run(tmp_path, 'n1', NOW - timedelta(minutes=1), failed=True)
+    _run(tmp_path, 'failed', NOW - timedelta(minutes=30), failed=True)
+    _run(tmp_path, 'running', NOW - timedelta(minutes=5), done=False)  # PLANTED CONTROL: unrecorded and young
+    _run(tmp_path, 'rerun', NOW - timedelta(minutes=5))  # recorded, but a live run file names it again
+    plan = _plan(tmp_path, POLICY, live=frozenset({'rerun'}))
+    rules = _rules(plan, tmp_path)
+    assert rules['runs/passed/tree'] == 'tree-not-in-flight'
+    assert rules['runs/failed/tree'] == 'tree-packed'
+    assert 'runs/running/tree' not in rules, 'an unrecorded young run is in flight'
+    assert 'runs/rerun/tree' not in rules, 'a live run file keeps a recorded sha in flight'
+    doomed = {d.path.parent.name: d for d in plan.doomed if d.path.name == 'tree'}
+    assert doomed['passed'].idle_hours == 0.25, 'only a re-run starting before removal keeps a recorded tree'
+
+
+def test_an_undecided_env_rule_names_each_unprovable_reference(tmp_path: Path) -> None:
+    run = _run(tmp_path, 'old', NOW - timedelta(days=2), done=False)
+    (run / 'base' / 'state.json').write_text(json.dumps({'sha': 'old', 'repo': 'r'}), encoding='utf-8')
+    (tmp_path / 'lab' / 'envs' / 'e9').mkdir(parents=True)
+    notes = _plan(tmp_path, POLICY, live=frozenset({'old'})).notes
+    assert any('decided nothing' in n and 'in-flight run old (its state names no builds)' in n for n in notes), notes
+
+
+def test_a_pass_says_why_its_runs_are_kept(tmp_path: Path) -> None:
+    _run(tmp_path, 'q', NOW - timedelta(days=2))
+    _run(tmp_path, 'f', NOW - timedelta(days=2), failed=True)
+    (note,) = [n for n in _plan(tmp_path, POLICY, occupied=frozenset({'q'})).notes if n.startswith('runs kept')]
+    assert note == (
+        'runs kept: 1 of 2 in flight (live run file 0, queued or running job 1, active within min_age 0); '
+        '1 failed within failed_keep'
+    )
