@@ -30,7 +30,7 @@ import tomllib
 from collections.abc import Callable, Sequence
 from importlib import metadata
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from lab_commons import extras
 from lab_commons.hpc.needsets import BASE
@@ -128,9 +128,10 @@ def full_extras(root: Path) -> tuple[str, ...]:
     """
     manifest = _manifest(root)
     variants = {extra for need, extra in declared_needs(root).items() if need in HOST_NEEDS.values()}
-    project = manifest.get('project', {})
-    available: dict[str, object] = project.get('optional-dependencies', {}) if isinstance(project, dict) else {}
-    return tuple(str(extra) for extra in available if extra not in variants)
+    project = cast('dict[str, object]', manifest.get('project') or {})
+    optional = project.get('optional-dependencies')
+    available = [str(name) for name in cast('dict[str, object]', optional)] if isinstance(optional, dict) else []
+    return tuple(extra for extra in available if extra not in variants)
 
 
 def requested(root: Path, extras: Sequence[str] | None, *, full: bool) -> tuple[str, ...] | None:
