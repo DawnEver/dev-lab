@@ -12,7 +12,7 @@ the refs DO decide, so a person never sets it: :func:`land_named` sets it when `
 names the issue (``Task: #N`` or a closing reference), then closes the issue with the landing line -- unless it is
 integrator-tracked, which stays open until its verified close.
 
-``forge task state N <state> [--blocked "<what>"]`` is the door (:func:`dev_lab.dev.forgeissue.task_main`).
+``forge task state N <state> [--blocked "<what>"]`` is the door (:func:`dev_lab.dev.forgetaskplan.task_main`).
 """
 
 from __future__ import annotations

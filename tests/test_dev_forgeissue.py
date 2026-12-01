@@ -24,26 +24,17 @@ from dev_lab.dev.forgeissue import (
     IN_PROGRESS,
     READY,
     TODO,
-    Claim,
-    ClaimRefused,
-    IssueComment,
     Lane,
-    TaskPlan,
-    claim,
-    claims_of,
-    comments_since,
     derive,
-    holder,
-    issue_comments,
     issue_status,
     lanes_for,
     main,
-    plan_task,
-    scope_refusals,
-    verify,
 )
 from dev_lab.dev.forgestatus import CommitStatus
+from dev_lab.dev.forgetaskplan import TaskPlan, plan_task, scope_refusals, verify
 from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
+from dev_lab.dev.issueclaim import Claim, ClaimRefused, claim, claims_of, holder
+from dev_lab.dev.issuecomments import IssueComment, comments_since, issue_comments
 from dev_lab.dev.issuetracked import TRACKED, TrackedRefused, close
 
 
@@ -139,21 +130,22 @@ def test_issue_status_derives_ready_from_a_green_gate_and_reports_conflicting_cl
     assert state.conflict, 'two unstamped claims naming two branches are a conflict for the human'
 
 
-def test_claim_comments_claim_branch_with_the_provenance_stamp(server, tmp_path: Path) -> None:
-    repo = make_repo(tmp_path, 'https://forge.example.org/o/r.git', branch='feat/x')
+def test_claim_comments_claim_branch_with_the_provenance_stamp(server) -> None:
     answer('POST', f'{_ROOT}/issues/7/comments', (201, {'id': 5, 'body': 'b', 'html_url': 'c5'}))
     stamped = client(_FORGE, Loopback(server), stamp='[host-a · codex · feat/x]')
-    claim(stamped, repo, 7, now=_NOW, read=lambda _c, _n: ())
+    claim(stamped, 7, branch='feat/x', now=_NOW, read=lambda _c, _n: ())
     said = '[host-a · codex · feat/x]\n\nclaim feat/x until=2026-12-01T18:00:00Z'
     assert Recorder.received[-1]['body'] == {'body': said}
 
 
-def test_a_detached_claim_with_no_branch_is_refused(tmp_path: Path) -> None:
+def test_a_detached_claim_with_no_branch_is_refused(server, tmp_path: Path, capsys) -> None:
     repo = make_repo(tmp_path, 'https://forge.example.org/o/r.git', branch='main')
     _commit(repo, 'a')
     run_git(repo, 'checkout', '-q', '--detach')
     with pytest.raises(ValueError, match='names a branch'):
-        claim(client(_FORGE, Loopback.__new__(Loopback)), repo, 7)
+        claim(client(_FORGE, Loopback.__new__(Loopback)), 7, branch=None)
+    assert main(['claim', '7'], cwd=repo, env=credential_env(tmp_path), transport=Loopback(server)) == 2
+    assert 'names a branch' in capsys.readouterr().err
 
 
 def test_the_cli_prints_status_as_json(server, tmp_path: Path, capsys) -> None:
@@ -390,24 +382,24 @@ def test_plan_file_round_trips_through_the_issue_body_and_amends_in_place(tmp_pa
     assert 'Scope: src/a/**' in tracker.edited[9]
 
 
-def test_second_claim_within_lease_refused_naming_holder_and_expiry(tmp_path: Path) -> None:
+def test_second_claim_within_lease_refused_naming_holder_and_expiry() -> None:
     tracker = _Tracker(_STAMP_W)
     tracker.say(432, _STAMP_G, 'claim pr/t/a until=2026-12-01T12:00:00Z', _NOW - timedelta(hours=1))
     with pytest.raises(ClaimRefused, match=r'claimed by \[box-g · agent-1 .* until 2026-12-01T12:00:00Z.*Door'):
-        claim(cast('Client', tracker), tmp_path, 432, branch='pr/t/b', now=_NOW, read=tracker.read)
+        claim(cast('Client', tracker), 432, branch='pr/t/b', now=_NOW, read=tracker.read)
     assert len(tracker.comments[432]) == 1  # refused before posting
 
 
-def test_an_expired_lease_is_reclaimable_and_the_holder_renews(tmp_path: Path) -> None:
+def test_an_expired_lease_is_reclaimable_and_the_holder_renews() -> None:
     tracker = _Tracker(_STAMP_W)
     tracker.say(432, _STAMP_G, 'claim pr/t/a until=2026-12-01T05:00:00Z', _NOW - timedelta(hours=7))
     client = cast('Client', tracker)
-    claim(client, tmp_path, 432, branch='pr/t/b', lease=timedelta(hours=2), now=_NOW, read=tracker.read)
+    claim(client, 432, branch='pr/t/b', lease=timedelta(hours=2), now=_NOW, read=tracker.read)
     held = holder(tracker.read(None, 432))
     assert held is not None
     assert held.branch == 'pr/t/b'
     assert held.until == '2026-12-01T08:00:00Z'
-    claim(client, tmp_path, 432, branch='pr/t/b', now=_NOW, read=tracker.read)  # the holder renews
+    claim(client, 432, branch='pr/t/b', now=_NOW, read=tracker.read)  # the holder renews
     renewed = holder(tracker.read(None, 432))
     assert renewed is not None
     assert renewed.until == '2026-12-01T18:00:00Z'
