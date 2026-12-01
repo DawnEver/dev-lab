@@ -41,9 +41,9 @@ from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import heavybox
+from dev_lab.dev import buildidentity, heavybox
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.platformparts import part_context, record_directory
+from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
 from dev_lab.dev.reports import StepReport
 
@@ -237,20 +237,35 @@ def step(
     return _boxed_tee(root, name, argv(cargo, manifest, command), command, handle=handle, tee=tee)
 
 
+def _origin(root: Path) -> str:
+    """*root*'s origin, the key its cargo steps are learned under; ``''`` (nothing learned) when it has none."""
+    try:
+        return origin_url(root)
+    except OSError, ValueError:
+        return ''
+
+
 def _boxed_tee(
     root: Path, name: str, child: list[str], label: str, *, handle: IO[str], tee: Callable[..., int]
 ) -> StepReport:
     """THE one way a verify cargo step runs: *child* through the Box (:func:`heavybox.boxed`), teed into *handle*.
 
     v1 #1 (2026-12-01): the targeted crate step teed ``cargo test`` straight to the host and escaped the Box
-    (``tests/test_arch_every_cargo_step_is_boxed.py``). A Box refusal truncates the step by name.
+    (``tests/test_arch_every_cargo_step_is_boxed.py``). It claims the measured price of its crate
+    (:func:`heavybox.cargo_cost`) and teaches the box what it ran at; a Box refusal truncates the step by name.
     """
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
+        repo, crate = _origin(root), child[child.index('--manifest-path') + 1]
+        source = buildidentity.identity((root / crate).parent)
+        cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
+        outcome = Path(scratch) / 'outcome.json'
         run, record = heavybox.boxed(
-            child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=Path(scratch) / 'outcome.json'
+            child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost
         )
         code = tee(run, cwd=root, handle=handle)
         cut = heavybox.refused(record)
+        if record is not None:
+            heavybox.learn_cargo(repo, record, crate, source)
     if cut:
         return StepReport(name=name, truncated=tuple(f'{name}: {why}' for why in cut))
     return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
