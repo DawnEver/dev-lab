@@ -5,7 +5,7 @@ once. Pytest already queues through the box (:mod:`dev_lab.dev.verifybox`); a ca
 compiles the workspace on every core it finds, so it takes the SAME claim -- :func:`lab_commons.box.command` at
 :data:`CARGO_COST` within :data:`CARGO_WALL_S` -- and runs its ``-j`` at the cores it declared (declared == used).
 ``cargo fmt`` reads sources only and is :data:`LIGHT`: never boxed. A native build a dependency sync runs (maturin
-through ``uv sync``) holds the same cost beside its environment seat (:func:`build_cost`).
+through ``uv sync``) holds a one-crate cost beside its environment seat (:func:`build_cost`, :func:`build_env`).
 
 A run that cannot be admitted within its queue ceiling ends with the box's own refusal, which names every holder of
 what it lacks (``verify:<owner> (pid N) holds 4 until ...``): :func:`refused` turns that record into the step's
@@ -30,10 +30,12 @@ __all__ = [
     'CARGO_WALL_S',
     'LIGHT',
     'MEASURE_WAIT_S',
+    'SYNC_JOBS',
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
     'boxed',
     'build_cost',
+    'build_env',
     'jobs',
     'refused',
 ]
@@ -59,12 +61,26 @@ def jobs() -> int:
 CARGO_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': CARGO_MEM_GB}
 
 
-def build_cost(*, native: bool) -> dict[str, float]:
-    """The cores and memory a dependency sync holds beside its seat: :data:`CARGO_COST` when it builds *native* code.
+#: The cores a dependency sync's native build declares and runs: ONE crate (maturin through ``uv sync``), not a
+#: workspace's test binaries, priced at :data:`CARGO_COST`'s memory per core (2026-12-01: the full 8 GB ask
+#: never admitted on a box with 5.2 GB free, so a stale native module could not be rebuilt).
+SYNC_JOBS: Final = min(2, jobs())
 
-    Nothing for a pure-Python sync, and nothing inside a claim already holding this tree (never counted twice).
+
+def build_cost(*, native: bool) -> dict[str, float]:
+    """The cores and memory a dependency sync holds beside its seat when it builds *native* code.
+
+    :data:`SYNC_JOBS` cores at the cargo memory per core; nothing for a pure-Python sync, and nothing inside a claim
+    already holding this tree (never counted twice). The box kills a build past it, naming the overrun.
     """
-    return dict(CARGO_COST) if native and not inside_a_claim() else {}
+    if not native or inside_a_claim():
+        return {}
+    return {'cpu': SYNC_JOBS, 'mem_gb': SYNC_JOBS * CARGO_MEM_GB / CARGO_CPUS}
+
+
+def build_env(cost: dict[str, float]) -> dict[str, str]:
+    """The environment that makes a sync's native build run at the cores *cost* declared (declared == used)."""
+    return {'CARGO_BUILD_JOBS': str(int(cost['cpu']))} if cost else {}
 
 
 def boxed(

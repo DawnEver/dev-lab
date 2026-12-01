@@ -42,6 +42,21 @@ def test_a_cargo_build_runs_through_the_box_at_its_declared_cost(tmp_path: Path)
     assert child == ['cargo', 'test', '-j', cores, *_CARGO_TEST[2:]]  # declared == used
 
 
+def test_a_native_sync_declares_one_crate_build_at_the_cores_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dep sync's maturin build is ONE crate, not a workspace's test binaries (2026-12-01: 8 GB asked, 5.2 free).
+
+    It claims :data:`heavybox.SYNC_JOBS` cores at the cargo per-core memory, and runs cargo at exactly those cores.
+    """
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    cost = heavybox.build_cost(native=True)
+    per_core = heavybox.CARGO_MEM_GB / heavybox.CARGO_CPUS
+    assert cost == {'cpu': heavybox.SYNC_JOBS, 'mem_gb': heavybox.SYNC_JOBS * per_core}
+    assert cost['mem_gb'] < 5.2, 'admitted on the box this wall was measured on'
+    assert heavybox.build_env(cost) == {'CARGO_BUILD_JOBS': str(heavybox.SYNC_JOBS)}  # declared == used
+    assert heavybox.build_cost(native=False) == {}
+    assert heavybox.build_env({}) == {}, 'PLANTED CONTROL: a pure-Python sync bounds nothing'
+
+
 @pytest.mark.usefixtures('outside_a_claim')
 def test_a_light_cargo_command_is_never_boxed(tmp_path: Path) -> None:
     """PLANTED CONTROL: ``cargo fmt`` compiles nothing, so it claims nothing and runs as spelled."""
@@ -127,9 +142,3 @@ def test_a_second_heavy_claim_queues_naming_the_first(builds: int) -> None:
         assert 'cargo test:/session/one' in why_refused
     else:
         assert not why_refused
-
-
-@pytest.mark.usefixtures('outside_a_claim')
-def test_a_native_dependency_sync_holds_the_cargo_cost_and_a_pure_one_none() -> None:
-    assert heavybox.build_cost(native=True) == dict(heavybox.CARGO_COST)
-    assert heavybox.build_cost(native=False) == {}
