@@ -22,7 +22,7 @@ from dev_lab.dev.jsrun import node_path
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 
-LAUNCHER = Path(dep.__file__).with_name('agent_launcher.js')
+LAUNCHER = Path(dep.__file__).with_name('agent_launcher.cjs')
 TAIL = VENV_LAYOUTS[os.name][1:]
 
 

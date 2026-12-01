@@ -363,7 +363,7 @@ def ssh_holder_dest(one: Process) -> str | None:
     return found[1] if found else None
 
 
-#: A hook process: a ``dev_lab`` module started by a session hook (``agent_launcher.js``), alive for one tool call.
+#: A hook process: a ``dev_lab`` module started by a session hook (``agent_launcher.cjs``), alive for one tool call.
 _HOOK: Final = re.compile(r'agent_launcher\.js|-m\s+dev_lab\.[\w.]+\s+hook\b')
 
 

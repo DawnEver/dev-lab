@@ -533,7 +533,7 @@ def test_rerender_runs_every_due_renderer_with_the_trees_interpreter_and_names_a
     """PLANTED CONTROL: a tree with no generated file runs nothing, so it needs no interpreter at all."""
     assert not any(line.endswith(': rendered') for line in rerender(tmp_path, run=lambda _argv, _tree: 1))
     (tmp_path / '.claude' / 'hooks').mkdir(parents=True)
-    (tmp_path / '.claude' / 'hooks' / 'deny-commands.js').write_text('x\n', encoding='utf-8')
+    (tmp_path / '.claude' / 'hooks' / 'deny-commands.cjs').write_text('x\n', encoding='utf-8')
     python = tmp_path / '.venv' / 'bin' / 'python'
     python.parent.mkdir(parents=True)
     python.write_text('', encoding='utf-8')

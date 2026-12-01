@@ -31,7 +31,7 @@ def test_the_built_wheel_installs_the_same_identity_catalog_beside_its_launcher(
     with zipfile.ZipFile(wheel) as archive:
         assert archive.read('dev_lab/dev/native_session.json') == expected
         assert 'dev_lab/dev/native_session.py' in archive.namelist()
-        assert 'dev_lab/dev/agent_launcher.js' in archive.namelist()
+        assert 'dev_lab/dev/agent_launcher.cjs' in archive.namelist()
         archive.extractall(unpacked)
     code = (
         'import pathlib, sys\n'
