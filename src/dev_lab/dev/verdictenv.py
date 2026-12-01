@@ -30,8 +30,11 @@ from typing import TYPE_CHECKING, Any
 import lab_commons.launch as _door
 from lab_commons.envkey import env_key, env_manifest
 
+from dev_lab.dev.buildidentity import keyed_lines
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
+    from importlib.metadata import Distribution
     from pathlib import Path
 
 __all__ = [
@@ -67,11 +70,19 @@ def _project(root: Path) -> str:
     return _normalized(name) if isinstance(name, str) else ''
 
 
-def verdict_manifest(root: Path, manifest: Iterable[str] | None = None) -> tuple[str, ...]:
-    """*manifest* (default: this interpreter's) without the line of *root*'s own project."""
+def verdict_manifest(
+    root: Path, manifest: Iterable[str] | None = None, distributions: Iterable[Distribution] | None = None
+) -> tuple[str, ...]:
+    """*manifest* (default: this interpreter's) without the line of *root*'s own project.
+
+    Read live (no *manifest*), or over the *distributions* it was read from, every editable path install's line
+    names its BUILD (:func:`dev_lab.dev.buildidentity.keyed_lines`), never its fixed version.
+    """
     own = _project(root)
     lines = env_manifest() if manifest is None else tuple(manifest)
-    return tuple(line for line in lines if not own or _normalized(line.partition('==')[0]) != own)
+    built = {} if manifest is not None and distributions is None else keyed_lines(distributions, skip=own)
+    named = ((_normalized(line.partition('==')[0]), line) for line in lines)
+    return tuple(built.get(name, line) for name, line in named if not own or name != own)
 
 
 def verdict_env(root: Path) -> str:

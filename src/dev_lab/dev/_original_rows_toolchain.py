@@ -27,4 +27,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     # ORIGINAL: the lock PIN moved from a pre-push row into the repo's own forge-judged suite (2026-10-24).
     'lockpin',
     'uvfollow',  # uv follows the version its pin needs, through the route it was installed by, new here
+    # ORIGINAL: a native path dependency synced by name and version kept a stale build (v1 #1 67154, 2026-12-01).
+    'buildidentity',
 )

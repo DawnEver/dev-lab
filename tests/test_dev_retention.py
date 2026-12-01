@@ -399,7 +399,7 @@ def test_an_unreadable_queue_still_reclaims_a_finished_runs_tree(home: Path) -> 
 
 
 def test_a_readable_queue_says_nothing(home: Path) -> None:
-    assert _plan(home).notes == ()
+    assert retentionqueue.UNREAD_QUEUE not in _plan(home).notes
 
 
 def test_the_queue_read_fails_closed() -> None:

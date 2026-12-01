@@ -46,7 +46,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final
 
 from lab_commons.launch import run
 
-from dev_lab.dev._frozen_shell import shell_targets
+from dev_lab.dev._frozen_shell import shell_targets, shell_writes
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -331,9 +331,8 @@ def _shell_refusal(payload: Mapping[str, object]) -> str | None:
     if not isinstance(tool_input, dict):
         return None
     cwd = Path(str(payload.get('cwd') or Path.cwd()))
-    for token in shell_targets(str(tool_input.get('command', ''))):
-        target = Path(token).expanduser()
-        if reason := refuse_write(target if target.is_absolute() else cwd / target):
+    for target in shell_writes(str(tool_input.get('command', '')), cwd):
+        if reason := refuse_write(target):
             return reason
     return None
 
