@@ -45,7 +45,7 @@ from lab_commons import launch
 from lab_commons.log import emit
 
 from dev_lab.dev import metrics
-from dev_lab.dev._walls_outcome import error_text
+from dev_lab.dev._walls_outcome import Outcome, outcome
 from dev_lab.dev.datedlog import date_parts
 from dev_lab.dev.disclosure import DETAILS_PREFIX
 from dev_lab.dev.native_session import session_of
@@ -99,6 +99,8 @@ _DENIAL: Final = re.compile(r'(?i)\b(?:hook error|denied|refused|blocked|not per
 _RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
 #: The harness's first line of a failed shell call, before the program's own text.
 _EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
+#: The git hook runner's own refusal line (:mod:`dev_lab.dev.githooks.runner`), at a line start.
+_GITHOOKS: Final = re.compile(r'(?m)^\[githooks\] [\w-]+: refused\b')
 #: The harness's own wrapper of a hook's refusal: a refusal whatever its body names.
 _HOOK_ERROR: Final = re.compile(r'(?m)^\w+:\w+ hook error:')
 #: A refusal that names a door has at least its cause line and its door line.
@@ -348,6 +350,14 @@ def _is_refusal(text: str) -> bool:
     return _leads_with_rule(text) or any(pattern.search(text) for pattern in (_HOOK_ERROR, _HARNESS, _DOOR))
 
 
+def _is_family_refusal(text: str) -> bool:
+    """Whether *text* carries a STRUCTURED family refusal: a leading rule line, or a ``[githooks] <stage>: refused``.
+
+    The only reading of a call whose outcome is UNKNOWN (:mod:`dev_lab.dev._walls_outcome`): no heuristic pattern.
+    """
+    return _leads_with_rule(text) or bool(_GITHOOKS.search(text))
+
+
 def _family_lines(text: str) -> str:
     """*text* with a family refusal's lines restored, its ``details:`` pointer at a line start.
 
@@ -357,18 +367,21 @@ def _family_lines(text: str) -> str:
 
 
 def _post_tool(payload: dict) -> None:
-    text = _family_lines(error_text(payload))
-    if not _is_refusal(text) or any(line.lstrip().startswith(DETAILS_PREFIX) for line in text.splitlines()):
+    """Record a door-less refusal in the call's outcome: every pattern on FAILED, the structured ones on UNKNOWN."""
+    ended, texts = outcome(payload)
+    judge = _is_refusal if ended is Outcome.FAILED else _is_family_refusal
+    for text in map(_family_lines, texts):
+        if not judge(text) or any(line.lstrip().startswith(DETAILS_PREFIX) for line in text.splitlines()):
+            continue
+        record(
+            Path(payload.get('cwd') or Path.cwd()),
+            rule=rule_of(text),
+            remedy=False,
+            command=str((payload.get('tool_input') or {}).get('command') or ''),
+            cause=text,
+            session=str(payload.get('session_id') or ''),
+        )
         return
-    command = (payload.get('tool_input') or {}).get('command') or ''
-    record(
-        Path(payload.get('cwd') or Path.cwd()),
-        rule=rule_of(text),
-        remedy=False,
-        command=str(command),
-        cause=text,
-        session=str(payload.get('session_id') or ''),
-    )
 
 
 def _stop(payload: dict) -> dict[str, str] | None:
