@@ -52,6 +52,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
 __all__ = [
     'EVENT', 'LEFT_BEHIND', 'UV_TMP', 'VENV', 'candidates', 'crontab', 'main', 'owner', 'processes', 'referenced',
@@ -134,6 +135,16 @@ def referenced(path: Path, *, home: Path, root: Path, cron: str | None, live: li
     return 'a live process still uses it: ' + ', '.join(f'pid {one["pid"]}' for one in using) if using else ''
 
 
+def _building(env: Path, suffix: str, wall_s: float) -> str:
+    """Why *env* is kept as a build in flight (its marker younger than the wall), else ``''``."""
+    try:
+        age = time.time() - env.with_name(env.name + suffix).stat().st_mtime
+    except OSError:
+        return ''
+    live = age < wall_s
+    return 'it is being built (its build marker is live): a deploy publishes it next' if live else ''
+
+
 def candidates(spec: dict, home: Path, root: Path, live: list[dict] | None) -> list[tuple[Path, str, str]]:
     """Every ``(path, rule, why it is kept whatever references it)`` the caller's rules judge on this account."""
     old = [home / p for p in spec['strays_in_home']] + [root / p for p in spec['strays_in_root']]
@@ -141,7 +152,11 @@ def candidates(spec: dict, home: Path, root: Path, live: list[dict] | None) -> l
     found = [(path, LEFT_BEHIND, '') for path in old]
     for envs in sorted((root / 'repos').glob(f'*/{spec["envs"]}')):
         current = _real(envs.parent / spec['pointer'])
-        found += [(env, VENV, '') for env in sorted(envs.iterdir()) if env.is_dir() and _real(env) != current]
+        found += [
+            (env, VENV, _building(env, cast('str', spec['building']), cast('float', spec['build_wall_s'])))
+            for env in sorted(envs.iterdir())
+            if env.is_dir() and _real(env) != current
+        ]
     installing = live is None or any(Path(one['exe']).name == 'uv' for one in live)
     busy = 'a uv process is running: its cache is in use' if installing else ''
     found += [(tmp, UV_TMP, busy) for tmp in sorted((root / 'cache' / 'uv').glob('.tmp*'))]

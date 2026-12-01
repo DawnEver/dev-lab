@@ -227,6 +227,10 @@ def test_an_environment_that_does_not_exist_is_refused_naming_the_rebuild(tmp_pa
     assert f'\n{sys.executable} -m dev_lab.dev.dep --bootstrap {root}' in str(refused.value), 'the door, own line'
     assert not (root / venvpointer.POINTER).exists(), 'nothing was linked'
     missing.mkdir(parents=True)
+    with pytest.raises(venvcurrent.PublishRefused, match='holds no interpreter'):
+        venvcurrent.publish(root, missing, census=list)  # measured 2026-12-01: an empty dir published, ticks 127
+    assert not (root / venvpointer.POINTER).exists(), 'a directory without its interpreter is not published'
+    venv.EnvBuilder(with_pip=False).create(missing)
     assert venvcurrent.publish(root, missing, census=list).endswith(str(missing))
     assert venvpointer.named(root) == missing.resolve()
 

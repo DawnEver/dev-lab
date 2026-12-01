@@ -318,8 +318,10 @@ def first_install(grant: Grant, target: Target) -> str:
 
     A key-only account has no door for a first install (raw ssh is refused), and every later step runs the kit's
     venv python. So, only when that interpreter is missing: uv into ``~/.local/bin`` unless one is on PATH, each
-    declared repo cloned at its ref where its checkout is absent, then ``uv sync --frozen`` in the kit -- uv's install
-    and the sync in ONE Slurm job, waited for (:func:`in_job`), never on the login node (ONE-LOGIN-POLLER).
+    declared repo cloned at its ref where its checkout is absent, then ``uv sync --frozen`` in the kit (a ``.venv``
+    link to an environment without its interpreter dropped first, so the sync builds a whole ``.venv`` rather than
+    through the stale link -- ezztz 2026-12-01) -- uv's install and the sync in ONE Slurm job,
+    waited for (:func:`in_job`), never on the login node (ONE-LOGIN-POLLER).
     """
     root = PurePosixPath(paths_of_root(target.root).root) / 'repos'
     kit = root / KIT
@@ -331,7 +333,9 @@ def first_install(grant: Grant, target: Target) -> str:
     synced = ' && '.join([
         f'export PATH="$HOME/.local/bin:$PATH" UV_CACHE_DIR={_cache(target)}',
         f'{{ command -v uv >/dev/null || curl -LsSf {UV_INSTALLER} | env UV_NO_MODIFY_PATH=1 sh; }}',
-        f'cd {kit}', f'uv sync --frozen {SYNC_FLAGS}',
+        f'cd {kit}',
+        '{ [ ! -L .venv ] || rm -f .venv; }',
+        f'uv sync --frozen {SYNC_FLAGS}',
     ])  # fmt: skip
     steps = [
         f'echo "[first-install] {grant.user}: no kit venv in {kit}"',
