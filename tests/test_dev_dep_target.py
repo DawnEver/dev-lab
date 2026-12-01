@@ -17,7 +17,7 @@ import pytest
 from _venv_fake import uv_child
 from lab_commons.box import Refused
 
-from dev_lab.dev import _dep_project, dep, venvcurrent, venvpointer
+from dev_lab.dev import _dep_project, _dep_reuse, dep, venvcurrent, venvpointer
 from dev_lab.dev.envseat import EnvironmentSeat
 
 
@@ -153,6 +153,7 @@ def test_real_bootstrap_B_runs_while_A_has_a_verdict_and_B_syncs_beside_its_own(
     python = first / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
     assert python.is_file()
     capsys.readouterr()
+    (first / _dep_reuse.RECORD).unlink()  # an environment of unrecorded inputs: the sync rebuilds, never reuses
     with _live_verdict(tmp_path, monkeypatch, python=str(python)):
         assert dep.main(['--root', str(root), '--sync'], cwd=tmp_path) == 0
         assert first.is_dir(), 'PLANTED CONTROL: the environment the verdict runs from is kept'
@@ -611,6 +612,7 @@ def test_every_sync_compiles_bytecode_so_the_first_hook_after_a_relock_is_warm(t
     syncs = [call for call in calls if call[1] == 'sync']
     assert syncs
     assert all('--compile-bytecode' in call for call in syncs)
+    (venvpointer.current(tmp_path) / _dep_reuse.RECORD).unlink(missing_ok=True)  # unrecorded: the sync builds
     assert dep.main(['--root', str(tmp_path), '--sync'], cwd=tmp_path, run=run) == 0
     syncs = [call for call in calls if call[1] == 'sync']
     assert len(syncs) >= 2

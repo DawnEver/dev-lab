@@ -19,7 +19,6 @@ venv or a cargo target by them. So:
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import sys
 from collections.abc import Sequence
@@ -146,7 +145,9 @@ def move(tree: Path, *, declared: _storage.Storage | None = None) -> str:
     if published is not None:
         venvcurrent.publish(Path(tree), target / published)
         (target / published / RECORD).unlink(missing_ok=True)  # its shims name the old path: the next sync rebuilds
-    return f'moved: {link} -> {target}; run {sys.executable} -m dev_lab.dev.dep --sync to rebuild its entry points'
+    return (
+        f'moved: {link} -> {target}; its entry points name the old path: `{sys.executable} -m dev_lab.dev.dep --sync`'
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -162,7 +163,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             emit(f'REFUSED: {why}', err=True)
             return 1
         return 0
-    for line in report(args.root, uv_cache=uv_env(dict(os.environ), door='venvplace').get('UV_CACHE_DIR')):
+    for line in report(args.root, uv_cache=uv_env({}, door='venvplace').get('UV_CACHE_DIR')):
         emit(line)
     return 0
 
