@@ -761,8 +761,41 @@ def test_the_lock_door_runs_the_trees_own_interpreter_not_the_callers(monkeypatc
     assert argv[1:] == ['-m', 'dev_lab.dev.dep', '--lock-upgrade', str(tmp_path), '--upgrade-package=dev-lab']
 
 
-def test_planted_control_a_tree_without_an_environment_runs_the_door_from_the_caller(monkeypatch, tmp_path) -> None:
-    assert _ran_door(monkeypatch, tmp_path)[0] == sys.executable
+def test_a_tree_without_an_environment_is_bootstrapped_first_then_the_door_runs_its_own(monkeypatch, tmp_path) -> None:
+    """A fresh relock worktree has no environment: the caller bootstraps it, then the door runs the tree's own.
+
+    2026-12-01 (a consumer's verification account, every serve tick): the door ran ``--lock-upgrade`` from the
+    caller's kit interpreter, which SYNC-OWNS-ITS-ENV refuses -- the relock of integration never ran. The door the
+    refusal names (``dep --bootstrap <tree>``) is taken by the relock itself.
+    """
+    seen: list[list[str]] = []
+
+    def fake(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        if '--bootstrap' in argv:
+            python = tmp_path / '.venv' / 'bin' / 'python'
+            python.parent.mkdir(parents=True, exist_ok=True)
+            python.write_text('', encoding='utf-8')
+        return subprocess.CompletedProcess(argv, 0, '', '')
+
+    monkeypatch.setattr(relock._door, 'run', fake)
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: str(tmp_path / 'uv.exe'))
+    assert relock.door_upgrade(tmp_path, ('dev-lab',)) == 0
+    assert seen[0] == [sys.executable, '-m', 'dev_lab.dev.dep', '--bootstrap', str(tmp_path)]
+    assert Path(seen[1][0]) == tmp_path / '.venv' / 'bin' / 'python'
+    assert seen[1][1:4] == ['-m', 'dev_lab.dev.dep', '--lock-upgrade']
+
+
+def test_planted_control_a_failed_bootstrap_fails_the_door_without_a_foreign_lock_upgrade(
+    monkeypatch, tmp_path
+) -> None:
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        relock._door, 'run', lambda argv, **_k: seen.append(argv) or subprocess.CompletedProcess(argv, 3, '', '')
+    )
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: str(tmp_path / 'uv.exe'))
+    assert relock.door_upgrade(tmp_path) == 3
+    assert len(seen) == 1, 'no --lock-upgrade under the caller after a failed bootstrap'
 
 
 def test_the_door_finds_the_pinned_writer_first_on_path_whatever_kit_the_tree_runs(monkeypatch, tmp_path) -> None:
