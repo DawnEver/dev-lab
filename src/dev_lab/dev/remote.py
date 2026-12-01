@@ -94,11 +94,23 @@ def host_key_line(target: str, declared: Mapping[str, object]) -> str:
     raise HostKeyUndeclared(msg)
 
 
-def named(target: str, said: str) -> str:
-    """*said*, ssh's own words about *target*, with a host-key mismatch named: the rule, the declaration, the fill."""
+def named(target: str, said: str, *, declared: bool | None = None) -> str:
+    """*said*, ssh's own words about *target*, with a host-key refusal named: the rule, the declaration, the fill.
+
+    *declared* says whether ssh checked a declared key (``None``: read this machine's ``[ssh] host_keys``). An
+    undeclared host refused by this machine's own known_hosts is named as undeclared, never as a mismatch.
+    """
     if _MISMATCH not in said:
         return said
     host = _host(target)
+    if declared is None:
+        keys = section('ssh').get('host_keys')
+        declared = isinstance(keys, dict) and host in keys
+    if not declared:
+        return (
+            f"{said}\n{HOST_KEY_RULE}: the ssh host key of {host} is not declared, and this machine's known_hosts "
+            f'does not hold the key it presented; never accept it unverified: {_fill(host)}'
+        )
     return (
         f'{said}\n{HOST_KEY_RULE}: {host} presented a host key that is not the declared one -- the declaration is '
         f'wrong or this is not {host}; check it, never accept the presented key: {_fill(host)}'
@@ -234,7 +246,7 @@ def piped(
     done = _door.run(argv, input=line, capture_output=True, text=True, encoding='utf-8', check=False, timeout=timeout_s)
     if done.returncode == 0:
         return 0, done.stdout.strip()
-    return done.returncode, named(target, (done.stdout + done.stderr).strip())
+    return done.returncode, named(target, (done.stdout + done.stderr).strip(), declared=bool(known_hosts) or None)
 
 
 def declared_piped(

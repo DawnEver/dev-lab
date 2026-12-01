@@ -2,7 +2,7 @@
 // Launcher shipped by dev-lab: dev_lab.dev.agent_guard (a repo's own launcher at this path is kept).
 //
 // A bare `python` in a hook resolves through PATH, and on Windows that is the Microsoft Store
-// alias. The interpreter is the project's own current environment (venv_resolver.js), or the main checkout's when a linked
+// alias. The interpreter is the project's own current environment (venv_resolver.cjs), or the main checkout's when a linked
 // worktree has none. No interpreter: one line on stderr and exit 0 -- a hook that cannot run
 // must not block the session it was meant to inform.
 //
@@ -18,14 +18,14 @@
 // decision -- passed through, exit 2 blocked every prompt and looped every Stop. It becomes one line naming the fix
 // and exit 0, whether or not the venv is behind its lock. A deliberate refusal (exit 2 naming its rule) still blocks.
 //
-// ONE RESOLVER (dev-lab #641): the environment is venv_resolver.js's, installed beside this launcher. An upgrade
+// ONE RESOLVER (dev-lab #641): the environment is venv_resolver.cjs's, installed beside this launcher. An upgrade
 // publishes a new environment beside the live one, so a launch never waits for one and nothing is replayed here.
 'use strict';
 const { spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { interpreter } = require('./venv_resolver.js');
+const { interpreter } = require('./venv_resolver.cjs');
 
 // Facts are shared with Python and installed unchanged beside this launcher.
 function nativeSession(env) {

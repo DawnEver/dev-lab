@@ -15,8 +15,9 @@ from typing import Final
 import pytest
 from _forge_fake import git_out, run_git
 from lab_commons.hpc.slurm import parse_workdirs
+from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import retention, retentionplan
+from dev_lab.dev import retention, retentionheld, retentionqueue
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota
 from dev_lab.dev.retention import apply, serve_pass
 from dev_lab.dev.retentionplan import (
@@ -26,10 +27,10 @@ from dev_lab.dev.retentionplan import (
     cluster_plan,
     in_flight,
     load_policy,
-    occupied_shas,
     runs,
     workstation_plan,
 )
+from dev_lab.dev.retentionqueue import occupied_shas
 
 NOW = datetime(2026, 10, 13, 12, tzinfo=UTC)
 OLD = NOW - timedelta(days=10)
@@ -383,14 +384,22 @@ def test_a_tree_a_slurm_job_runs_in_is_kept_under_every_rule(home: Path) -> None
     assert not (home / 'lab' / 'runs' / 'a4' / 'tree').exists(), 'PLANTED CONTROL: pressure still prunes the rest'
 
 
-def test_an_unreadable_queue_deletes_no_tree(home: Path) -> None:
-    plan = cluster_plan(home, POLICY, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES, occupied=None)
-    near = Usage(used=95 * 10**9, limit=100 * 10**9, files=None, files_limit=None)
-    apply(plan, POLICY, usage=near, dry_run=False, say=lambda _: None, run=_no_run)
-    trees = home / 'lab' / 'runs'
-    assert {t.name for t in trees.iterdir()} >= {'a1', 'a2', 'a3', 'a4', 'a5', 'g1', 'orphan'}
-    assert not (home / 'lab' / 'runs' / 'a1' / 'base').exists(), 'PLANTED CONTROL: the run rules still decide runs'
-    assert not any(d.rule.endswith('-unreferenced') or d.rule == 'tree-not-in-flight' for d in plan.doomed)
+def test_an_unreadable_queue_still_reclaims_a_finished_runs_tree(home: Path) -> None:
+    # measured 2026-11-30 on a verification account: 965,753 files under runs/, the dry run selected no tree --
+    # an unreadable queue kept EVERY tree, though a recorded run's parts all ended and no job can work in its tree
+    _run(home, 'live1', 'e1', OLD)  # recorded, yet named by a live run file: in flight
+    plan = cluster_plan(home, POLICY, root=home / 'lab', now=NOW, live={'f1', 'live1'}, repo='r', sources=SOURCES,
+                        occupied=None)  # fmt: skip
+    trees = {d.path.parent.name for d in plan.doomed if d.rule == 'tree-not-in-flight'}
+    assert trees == {'a1', 'a2', 'a3', 'a4', 'a5', 'b1'}, 'every finished, idle, not-live run'
+    assert not trees & {'f1', 'g1', 'orphan', 'building', 'live1'}, 'unfinished or stateless trees stay unprovable'
+    assert all(d.idle_hours is not None for d in plan.doomed if d.rule == 'tree-not-in-flight'), 're-read at removal'
+    assert not any(d.rule.endswith('-unreferenced') for d in plan.doomed), 'builds stay unprovable'
+    assert any('queue' in note and 'squeue' in note for note in plan.notes), 'the wall names its cause'
+
+
+def test_a_readable_queue_says_nothing(home: Path) -> None:
+    assert retentionqueue.UNREAD_QUEUE not in _plan(home).notes
 
 
 def test_the_queue_read_fails_closed() -> None:
@@ -400,10 +409,10 @@ def test_the_queue_read_fails_closed() -> None:
     def answer(code: int, out: str) -> Callable[..., object]:
         return lambda *_, **__: subprocess.CompletedProcess([], code, out, '')
 
-    assert retentionplan.slurm_occupied(run=broken) is None, 'no squeue: unprovable'
-    assert retentionplan.slurm_occupied(run=answer(1, '')) is None, 'squeue failed: unprovable'
-    assert retentionplan.slurm_occupied(run=answer(0, SQUEUE)) == {'orphan', 'a3'}
-    assert retentionplan.slurm_occupied(run=answer(0, '')) == set(), 'an empty queue occupies nothing'
+    assert retentionqueue.slurm_occupied(run=broken) is None, 'no squeue: unprovable'
+    assert retentionqueue.slurm_occupied(run=answer(1, '')) is None, 'squeue failed: unprovable'
+    assert retentionqueue.slurm_occupied(run=answer(0, SQUEUE)) == {'orphan', 'a3'}
+    assert retentionqueue.slurm_occupied(run=answer(0, '')) == set(), 'an empty queue occupies nothing'
 
 
 TAG: Final = '20261015-055638-r0'
@@ -578,3 +587,41 @@ def test_a_tree_touched_between_plan_and_remove_is_kept_and_an_idle_one_goes(hom
     kept = [json.loads(line) for line in lines if 'kept' in json.loads(line)]
     assert kept == [{'event': retention.EVENT, 'path': str(home / 'lab' / 'runs' / 'a1' / 'tree'),
                      'rule': 'tree-not-in-flight', 'kept': 'became active'}]  # fmt: skip
+
+
+def _failed_run(home: Path, sha: str, when: datetime) -> None:
+    """A recorded run of this repo whose one cell was REJECTED: a FAIL, whose tree is kept for diagnosis."""
+    _run(home, sha, 'e1', when)
+    path = home / 'lab' / 'runs' / sha / 'base' / 'state.json'
+    state = json.loads(path.read_text(encoding='utf-8'))
+    rejected = Cell(Status.REJECTED, reason=Reason('assertion', 'expected 1, got 2')).to_plain()
+    state['record'] = {'cells': {'tests/test_a.py::t': rejected}}
+    path.write_text(json.dumps(state), encoding='utf-8')
+    _touch(path, when)
+
+
+def test_a_failed_runs_tree_and_state_stay_for_the_ruled_window_then_go(tmp_path: Path) -> None:
+    """A passed run's tree goes once its part finished; a FAILED one's stays ``failed_keep`` (30 days) to diagnose."""
+    _failed_run(tmp_path, 'bad', NOW - timedelta(days=10))
+    _run(tmp_path, 'good', 'e1', NOW - timedelta(days=10))
+    _failed_run(tmp_path, 'stale', NOW - timedelta(days=31))
+    plan = cluster_plan(tmp_path, Policy(), root=tmp_path / 'lab', now=NOW, live=(), repo='r', sources=())
+    gone = {d.path.relative_to(tmp_path / 'lab').as_posix(): d.rule for d in plan.doomed}
+    assert 'runs/bad/tree' not in gone, 'a failed tree is kept within the window'
+    assert 'runs/bad/base' not in gone, 'its record too: it is what says the tree failed'
+    assert gone['runs/good/tree'] == 'tree-not-in-flight', 'PLANTED CONTROL: a passed, finished tree goes'
+    assert gone['runs/stale/tree'] == 'tree-not-in-flight', 'past the window a failed tree goes too'
+    assert Policy().failed_keep == 30 * 86400.0
+
+
+def test_a_files_refusal_names_who_holds_the_accounts_files(tmp_path: Path) -> None:
+    """v1 #1 61252: ``lacking files`` alone left the reader guessing: the holders are counted, largest first."""
+    root = tmp_path / 'lab'
+    for sha, count in (('a' * 40, 3), ('b' * 40, 1)):
+        for i in range(count):
+            _touch(root / 'runs' / sha / 'tree' / f'f{i}', OLD)
+    for i in range(5):
+        _touch(root / 'envs' / 'k1' / f'f{i}', OLD)
+    said = retentionheld.files_held(root)
+    assert said.startswith('held by envs/k1 6 files, runs/aaaaaaaaaaaa 5 files, runs/bbbbbbbbbbbb 3 files'), said
+    assert retentionheld.files_held(tmp_path / 'none') == 'held by nothing under the account root'

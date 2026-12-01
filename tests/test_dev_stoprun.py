@@ -101,23 +101,43 @@ def test_dry_run_names_the_signature_that_matched_and_kills_nothing() -> None:
     assert stop(30, table, dry_run=True)[0] == 3
 
 
-def test_a_declared_signature_stops_a_planted_tree_and_spares_a_bystander(tmp_path: Path) -> None:
-    parent_src = (
-        'import subprocess, sys, time; '
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); time.sleep(120)"
+def _announcing_sleeper(tmp_path: Path) -> tuple[Path, Path]:
+    """A script that writes its own pid to a file, then sleeps; ``(script, pid file)``.
+
+    The DEEPEST process of a planted tree announces itself, so a census is taken only once the whole tree exists:
+    on Windows a venv's ``sys.executable`` is a launcher whose real interpreter is a second, later process (the
+    windows runner: 'additional processes below the recorded parent identities: [8204]', and ``assert 3 == 0``).
+    """
+    announced = tmp_path / 'sleeper.pid'
+    script = tmp_path / 'sleeper.py'
+    script.write_text(
+        'import os, pathlib, time\n'
+        f'p = pathlib.Path({str(announced.with_suffix(".tmp"))!r})\n'
+        'p.write_text(str(os.getpid()))\n'
+        f'p.replace({str(announced)!r})\n'
+        'time.sleep(120)\n',
+        encoding='utf-8',
     )
+    return script, announced
+
+
+def _await(path: Path, seconds: float = 20) -> None:
+    deadline = time.monotonic() + seconds
+    while not path.is_file() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert path.is_file(), f'{path.name} never announced itself'
+
+
+def test_a_declared_signature_stops_a_planted_tree_and_spares_a_bystander(tmp_path: Path) -> None:
+    sleeper, announced = _announcing_sleeper(tmp_path)
+    parent_src = f'import subprocess, sys, time; subprocess.Popen([sys.executable, {str(sleeper)!r}]); time.sleep(120)'
     planted = subprocess.Popen([sys.executable, '-c', parent_src, 'jcwrap'])
     bystander = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'jcwrap-not'])
     try:
-        children: list[int] = []
+        _await(announced)
         table = process_table()
-        for _ in range(100):
-            table = process_table()
-            children = [p for p, (ppid, *_) in table.items() if ppid == planted.pid]
-            if children:
-                break
-            time.sleep(0.1)
-        assert children
+        children = [p for p in subtree(table, planted.pid) if p != planted.pid]
+        assert int(announced.read_text(encoding='utf-8')) in children, 'the census holds the whole planted tree'
         assert stop(planted.pid, table, dry_run=False)[0] == 3
         signatures = declared_signatures(_declare(tmp_path, r'["\\sjcwrap$"]'))
         assert stop(bystander.pid, table, dry_run=False, signatures=signatures)[0] == 3
@@ -706,11 +726,12 @@ def test_a_controller_that_did_not_stop_does_not_license_stopping_its_children()
 
 
 def test_the_real_approved_python_controller_and_child_stop_without_stopping_a_bystander(tmp_path) -> None:
+    sleeper, announced = _announcing_sleeper(tmp_path)
     script = tmp_path / 'controller.py'
     receipt = tmp_path / 'pids.json'
     script.write_text(
         'import json, os, pathlib, subprocess, sys, time\n'
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        f'child = subprocess.Popen([sys.executable, {str(sleeper)!r}])\n'
         f'p = pathlib.Path({str(receipt.with_suffix(".tmp"))!r})\n'
         'p.write_text(json.dumps([os.getpid(), child.pid]))\n'
         f'p.replace({str(receipt)!r})\n'
@@ -725,6 +746,7 @@ def test_the_real_approved_python_controller_and_child_stop_without_stopping_a_b
         while not receipt.is_file() and time.monotonic() < deadline:
             time.sleep(0.05)
         controller, child = json.loads(receipt.read_text())
+        _await(announced)  # the child's own interpreter (a launcher's second process) exists before the census
         child_created = creation_stamp(child)
         table = process_table()
         created = creation_stamp(controller)
