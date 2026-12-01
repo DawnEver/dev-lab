@@ -17,9 +17,10 @@ hosted famtest). The tool never sends the key, so no agent command can.
 from __future__ import annotations
 
 import re
-import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
+
+from dev_lab.dev._writeroots_shell import command_segments
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -33,7 +34,6 @@ ASSUME_WIRED: Final = 'dev_lab_assume_wired'
 WRITE_VERBS: Final = ('commit', 'merge', 'push', 'cherry-pick', 'rebase')
 HAZARD: Final = 'its declared git hook stages are not live, so this verb would run none of the family checks.'
 
-_SEGMENTS: Final = re.compile(r'&&|\|\||[;|\n]')
 _GIT: Final = re.compile(r'(?:.*[/\\])?git(?:\.exe)?', re.IGNORECASE)
 _NETVERB: Final = 'dev_lab.dev.netverb'
 
@@ -51,13 +51,6 @@ def refusal(tree: Path, python: str) -> str:
         f'(any interpreter that imports dev_lab; it builds no environment), and run the verb again.\n'
         'details: docs-src/dev/refusals.md#hooks-are-wired (dev-lab)'
     )
-
-
-def _words(segment: str) -> list[str]:
-    try:
-        return [word.strip('"\'') for word in shlex.split(segment, posix=False)]
-    except ValueError:
-        return []
 
 
 def _git_verb(words: list[str], base: Path) -> tuple[str, Path] | None:
@@ -78,7 +71,7 @@ def _netverb_git(words: list[str], base: Path) -> tuple[str, Path] | None:
         return None
     rest = words[words.index(_NETVERB) + 1 :]
     while rest and rest[0] != 'git' and not _GIT.fullmatch(rest[0]):
-        if rest[0] == '--cwd' and len(rest) > 1:
+        if rest[0] in {'--cwd', '--repo'} and len(rest) > 1:
             base = base / rest[1]
             rest = rest[1:]
         rest = rest[1:]
@@ -86,14 +79,14 @@ def _netverb_git(words: list[str], base: Path) -> tuple[str, Path] | None:
 
 
 def write_targets(command: str, cwd: Path) -> list[Path]:
-    """Every directory a history-writing git verb on *command* runs in: ``cd``, ``-C`` and netverb's ``--cwd`` read."""
-    here = cwd
+    """Every directory a history-writing git verb on *command* runs in.
+
+    The segment's directory is :func:`~dev_lab.dev._writeroots_shell.command_segments`' (a ``cd`` chain, inside a
+    bounded ``bash -c`` too); git's ``-C`` and netverb's ``--cwd``/``--repo`` then move it.
+    """
     found: list[Path] = []
-    for segment in _SEGMENTS.split(command):
-        words = _words(segment.strip())
-        if words[:1] in (['cd'], ['pushd']) and len(words) > 1:
-            here = here / words[1]
-            continue
+    for words, where in command_segments(command):
+        here = cwd / where
         verb = _git_verb(words, here) or _netverb_git(words, here)
         if verb is not None and verb[0] in WRITE_VERBS:
             found.append(verb[1])

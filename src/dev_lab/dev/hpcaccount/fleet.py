@@ -139,8 +139,10 @@ def layer_target(grant: Grant, source: ConfigSource) -> Target | str:
     Read on THIS workstation, never from the account: its rendered machine file may be stale, and the deploy renders
     this layer over it (:func:`render_command`). The layer's declared repos ride along for a first install.
     """
-    path = source.clone / host_file(account_host(grant))
+    path, family_file = source.clone / host_file(account_host(grant)), source.clone / 'family.toml'
     deploy = tomllib.loads(path.read_text(encoding='utf-8')).get('deploy', {})
+    family = tomllib.loads(family_file.read_text(encoding='utf-8')) if family_file.is_file() else {}
+    deploy = {**deploy, 'repos': accounthost.resolved_repos(deploy, family)}  # a row naming a family repo, whole
     return _checked(grant, deploy, str(path), 'declare it there')
 
 

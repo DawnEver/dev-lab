@@ -740,3 +740,19 @@ def test_a_kit_venv_on_another_minor_is_refused_by_name_never_run() -> None:
     assert f'runs Python {VERSION}' in off.stderr
     assert 'requires 3.99' in off.stderr
     assert 'deploy-fleet' in off.stderr
+
+
+def test_a_layer_row_naming_a_family_repo_takes_its_remote_and_branch(tmp_path: Path) -> None:
+    """A layer's ``[deploy] repos`` row names a ``[family_repos]`` row; the first install clones the family's.
+
+    PLANTED CONTROL: before the family row resolved it, a row without url and ref rode along as nothing.
+    """
+    grant = Grant(user='alice', hosts=_HOSTS, slurm_account='acct', cluster_name='c1', role='research')
+    layer = '[deploy]\nhost = "login02.example"\nroot = "/r/src"\nrepos = [{ name = "kit" }]\n'
+    source = _source(tmp_path, users=('alice',), deploy={'alice': layer})
+    family = source.clone / 'family.toml'
+    row = '[family_repos]\nkit = { remote = "https://forge.example/team/kit.git", branch = "integrate/main" }\n'
+    family.write_text(family.read_text(encoding='utf-8') + row, encoding='utf-8')
+    target = layer_target(grant, source)
+    assert isinstance(target, Target)
+    assert target.repos == (('kit', 'https://forge.example/team/kit.git', 'integrate/main'),)
