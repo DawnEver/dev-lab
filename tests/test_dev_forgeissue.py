@@ -289,3 +289,17 @@ def test_a_forge_that_pages_lists_every_page_once(server) -> None:
     answer('GET', f'{_ROOT}/issues/5/comments', (200, rows[:50]), (200, rows[50:100]), (200, rows[100:]))
     found = issue_comments(client(_FORGE, Loopback(server)), 5)
     assert [c.id for c in found] == [100 + n for n in range(120)]
+
+
+def test_the_module_door_runs_main_and_never_exits_silently() -> None:
+    """``python -m dev_lab.dev.forgeissue comment-view <id>`` printed nothing and exited 0: the module had no entry.
+
+    PLANTED: a call missing its id must reach the parser and be refused (exit 2, the usage on stderr).
+    """
+    import subprocess  # noqa: PLC0415 -- only this test runs the module as a program
+    import sys  # noqa: PLC0415
+
+    argv = [sys.executable, '-m', 'dev_lab.dev.forgeissue', 'comment-view']
+    done = subprocess.run(argv, capture_output=True, text=True, check=False, timeout=120)
+    assert done.returncode == 2, done.stderr
+    assert 'comment-view' in done.stderr
