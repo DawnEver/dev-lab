@@ -12,11 +12,12 @@ derived from what each is FOR, not from what happens to name it:
   run's finished shards from them (:func:`lab_commons.hpc.records.held_cells`). So a tree is kept exactly
   while its sha is IN FLIGHT, by any repo's run -- ``tree-not-in-flight`` otherwise, once its parts finished --
   or, when a recorded part of it concluded FAIL, for ``failed_keep`` (ruled 30 days) to diagnose, its state with
-  it (:mod:`dev_lab.dev.retentionfailed`); a tree holds only a commit the cache keeps, so no reclaim loses
-  work. Before an
-  unrecorded run's tree goes its round's stream is KEPT as one file beside its state
-  (:func:`lab_commons.hpc.records.stream_sources`). A run kept in the retired many-file shape
-  (``runs/<sha>/streams/<tag>.txt``) is upgraded into that one file, ``streams-upgraded``.
+  it (:mod:`dev_lab.dev.retentionfailed`). A file is the binding resource, so within that window only the newest
+  ``runs_keep`` failed runs of each part keep a live tree; an older one is PACKED into one ``runs/<sha>/tree.tar``
+  (``tree-packed``, never while in flight) and the tar goes with the window (``tree-not-in-flight``); a tree holds
+  only a commit the cache keeps, so no reclaim loses work. Before an unrecorded run's tree goes its round's stream is
+  KEPT as one file beside its state (:func:`lab_commons.hpc.records.stream_sources`). A run kept in the retired
+  many-file shape (``runs/<sha>/streams/<tag>.txt``) is upgraded into that one file, ``streams-upgraded``.
   A re-run of the sha re-adds the tree from the bare cache (its env lives apart, keyed). Keeping the newest
   tree per branch would save one checkout at the price of ~22 k files; it does not.
 * An ENV (``envs/<key>``), a NATIVE build and its ``cache/cargo/<key>`` are kept while an in-flight run
@@ -136,6 +137,7 @@ class Policy:
     refuse: float = 0.95  # the refuse-new-work line: no deploy build, tick refresh or claim at or past it
     target: float = 0.70
     collect_files: int = 16
+    runs_keep: int = 2  # the newest failed runs per part whose tree stays live; older cited trees are packed
     unit_results: int = 256
 
 
@@ -160,6 +162,7 @@ class Doomed:
     keep: tuple[tuple[Path, Path], ...] = ()  # (round stream, kept file): kept before the path goes
     idle_hours: float | None = None  # re-checked at removal: touched within it, the path is kept (became active)
     if_empty: bool = False  # removed only if empty at removal: a sha's directory once its parts and tree went
+    pack: bool = False  # packed into ONE ``<path>.tar`` beside it, then removed: a cited tree costs one file
 
 
 @dataclass(frozen=True)
@@ -190,9 +193,22 @@ def _trees(root: Path) -> list[Path]:
     return [run / 'tree' for run in _entries(root / 'runs') if (run / 'tree').is_dir()]
 
 
+#: A cited run's tree packed into one file (:class:`Doomed` ``pack``), judged with the tree, not as a part.
+PACKED: Final = 'tree.tar'
+
+
 def _parts(run: Path) -> list[Path]:
-    """A sha's run state, ``runs/<sha>/<part>``: everything but its test tree, which the tree rule judges."""
-    return [p for p in _entries(run) if p.name != 'tree']
+    """A sha's run state, ``runs/<sha>/<part>``: all but its tree, live or packed (the tree rule's)."""
+    return [p for p in _entries(run) if p.name not in {'tree', PACKED}]
+
+
+def _newest_per_part(ci: Path, shas: set[str], keep: int) -> set[str]:
+    """The newest *keep* of *shas* per part (``runs/<sha>/<part>/state.json`` mtime): their trees stay live."""
+    by_part: dict[str, list[tuple[float, str]]] = {}
+    for sha in shas:
+        for state in (ci / 'runs' / sha).glob('*/state.json'):
+            by_part.setdefault(state.parent.name, []).append((state.stat().st_mtime, sha))
+    return {sha for runs_of in by_part.values() for _, sha in sorted(runs_of, reverse=True)[:keep]}
 
 
 def runs(ci: Path) -> list[tuple[Path, dict[str, Any], datetime]]:
@@ -267,7 +283,9 @@ def cluster_plan(
     """
     ci, sources = root, set(sources)
     flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
-    kept = flying | failed_shas(ci, timedelta(seconds=policy.failed_keep), now=now)  # a failed tree stays
+    failed = failed_shas(ci, timedelta(seconds=policy.failed_keep), now=now)  # cited by its FAIL: its tree stays
+    kept = flying | failed
+    packed = failed - flying - _newest_per_part(ci, failed, policy.runs_keep)
     states = runs(ci)
     doomed: list[Doomed] = []
     harder: list[tuple[datetime, str]] = []
@@ -297,6 +315,11 @@ def cluster_plan(
         for tree in _trees(ci)
         if tree.parent.name not in kept and (occupied is not None or tree.parent.name in finished)
     ]
+    # a failed run is recorded, so finished: no job works in its tree, whatever the queue says
+    doomed += [Doomed(tree, 'tree-packed', pack=True, idle_hours=policy.min_age / _HOUR)
+               for tree in _trees(ci) if tree.parent.name in packed]  # fmt: skip
+    doomed += [Doomed(run / PACKED, 'tree-not-in-flight') for run in _entries(ci / 'runs')
+               if (run / PACKED).is_file() and run.name not in kept]  # fmt: skip
     doomed += _retired_kept_streams(ci, states)
     if occupied is not None:
         doomed += _dead_artifacts(ci / 'artifacts', flying)
