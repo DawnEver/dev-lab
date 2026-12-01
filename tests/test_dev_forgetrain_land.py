@@ -120,7 +120,7 @@ def test_land_waits_while_the_pr_is_not_merged(tmp_path: Path) -> None:
     forge = _Forge(work, lands=False)
     assert land(work, 't1', forge.doors(), say=forge.said.append) == 3
     assert not forge.named('close'), 'nothing is closed or deleted before the train is on integration'
-    assert any('re-run train land t1 once it merges' in line for line in forge.said)
+    assert any('nothing closed; re-run' in line for line in forge.said)
 
 
 def test_land_keeps_branches_where_prune_merged_is_not_declared(tmp_path: Path) -> None:
@@ -180,3 +180,24 @@ def test_reclaim_local_unlinks_a_reused_venv_and_never_touches_the_donor(tmp_pat
     assert reclaim_local(work, train, git_out(train.tree, 'rev-parse', 'HEAD'), say=said.append) == 0, said
     assert not train.tree.exists()
     assert (env / 'kept.txt').read_text(encoding='utf-8') == 'donor\n', 'the donor environment is untouched'
+
+
+def test_an_empty_train_pr_number_is_refused_and_closes_nothing(tmp_path: Path) -> None:
+    """v1 #1 66050: the train parsed an EMPTY PR number and closed its members before the merge ran."""
+    work = _built(tmp_path)
+    forge = _Forge(work)
+    doors = forge.doors()
+    planted = LandDoors(**{**doors.__dict__, 'open_pr': lambda *_a: None})  # type: ignore[arg-type]
+    with pytest.raises(TrainRefused, match='named no train PR number'):
+        land(work, 't1', planted, say=forge.said.append)
+    assert not forge.named('merge')
+    assert not forge.named('close')
+
+
+def test_a_failed_landing_closes_no_member(tmp_path: Path) -> None:
+    work = _built(tmp_path)
+    forge = _Forge(work, lands=False)
+    assert land(work, 't1', forge.doors(), say=forge.said.append) == 3
+    assert forge.named('merge'), 'the landing was asked'
+    assert not forge.named('close'), 'no member closes unless its head is an ancestor of origin integration'
+    assert not forge.named('delete')

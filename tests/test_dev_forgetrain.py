@@ -7,6 +7,7 @@ receipt check and the D327 gate's runner are the injected seams, so no venv is b
 from __future__ import annotations
 
 import subprocess
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from _forge_fake import git_out, run_git
 
 from dev_lab.dev.forgetrain import main
 from dev_lab.dev.mergeresolution import judge
-from dev_lab.dev.trainbuild import Train, TrainRefused, train_build, train_show, train_tree
+from dev_lab.dev.trainbuild import Train, TrainRefused, gate_run, train_build, train_show, train_tree
 from dev_lab.dev.trainnative import CargoCounts, NativeSeam, cargo_counts
 
 _FREEZE = "[tool.dev_lab.freeze]\nrepo = 'demo'\n"
@@ -245,3 +246,12 @@ def test_cli_refuses_naming_the_door(tmp_path: Path, capsys: pytest.CaptureFixtu
     assert 'Door: python -m dev_lab.dev.forge train build absent' in capsys.readouterr().err
     assert main(['build', 't1', '--task', 'demo', '--pr', '7=pr/demo/x', '--resolve', 'f=bogus:y'], cwd=work) == 2
     assert 'with a class of' in capsys.readouterr().err
+
+
+def test_the_gate_imports_the_train_trees_own_module_not_the_donors(tmp_path: Path) -> None:
+    """A reused venv's editable install is its donor's: the gate puts the train tree's ``src`` first."""
+    tree = tmp_path / 'train'
+    (tree / 'src').mkdir(parents=True)
+    (tree / 'src' / 'trainmod.py').write_text('WHERE = "train"\n', encoding='utf-8')
+    probe = 'import trainmod, sys; sys.exit(0 if trainmod.WHERE == "train" else 1)'
+    assert gate_run([sys.executable, '-c', probe], tree) == 0

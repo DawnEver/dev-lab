@@ -153,6 +153,9 @@ def land(root: Path, name: str, doors: LandDoors, *, reason: str = '', say: Call
     if not train.members:
         msg = f'train {name} holds no member merge. Door: python -m dev_lab.dev.forge train build {name} ...'
         raise TrainRefused(msg)
+    if bad := [one.branch for one in train.members if one.number <= 0]:
+        msg = f'train {name}: {", ".join(bad)} carry no PR number; nothing was closed. Door: rebuild with --pr N'
+        raise TrainRefused(msg)
     if rev(train.tree, 'MERGE_HEAD') is not None:
         msg = f'train {name} has a member merge in progress in {train.tree}: finish it with the same train build'
         raise TrainRefused(msg)
@@ -164,10 +167,17 @@ def land(root: Path, name: str, doors: LandDoors, *, reason: str = '', say: Call
     if number is None:
         title = f'chore(merge): train {name} (' + ' '.join(f'#{one.number}' for one in train.members) + ')'
         number = doors.open_pr(train.branch, train.integration, title, train_body(train))
+    if not isinstance(number, int) or number <= 0:
+        msg = (
+            f'train {name}: the forge named no train PR number ({number!r}); nothing was merged or closed. Door: re-run'
+        )
+        raise TrainRefused(msg)
     say(f'[train] #{number}: {doors.merge(number, reason)}')
     doors.fetch(train.tree)
-    if not contains(train.tree, f'origin/{train.integration}', head):
-        say(f'[train] #{number} is not on {train.integration} yet: re-run train land {name} once it merges')
+    on = f'origin/{train.integration}'
+    late = [f'#{m.number}' for m in train.members if not contains(train.tree, on, m.head)]
+    if late or not contains(train.tree, on, head):
+        say(f'[train] #{number} is not on {on} yet ({" ".join(late) or "the train head"}): nothing closed; re-run')
         return 3
     unclosed = doors.close_landed([one.number for one in train.members], number)
     undeleted = 0

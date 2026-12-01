@@ -41,6 +41,7 @@ from lab_commons.log import emit
 from dev_lab.dev import frozen
 from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.harness import child_env
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.mergeresolution import CLASSES, conflicted
 from dev_lab.dev.scratchtree import lane
@@ -65,12 +66,14 @@ __all__ = [
     'Member',
     'Train',
     'TrainRefused',
+    'gate_run',
     'parse_resolution',
     'train_build',
     'train_guard',
     'train_lane',
     'train_show',
     'train_tree',
+    'tree_first',
 ]
 
 #: The subject of a member's merge into a train: the train's members are READ BACK from it (:func:`train_show`).
@@ -113,15 +116,23 @@ class Train:
     cargo: CargoCounts | None = None
 
 
-def _launch(command: Sequence[str], cwd: Path, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+def _launch(
+    command: Sequence[str], cwd: Path, stdin: str | None = None, env: Mapping[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
     """Run *command* in *cwd* through the process door, its output captured as text."""
     return _door.run(
-        list(command), cwd=cwd, input=stdin, capture_output=True, text=True, encoding='utf-8', errors='replace'
+        list(command), cwd=cwd, input=stdin, capture_output=True, text=True, encoding='utf-8', errors='replace', env=env
     )
 
 
-def _gate_run(command: Sequence[str], cwd: Path) -> int:
-    done = _launch(command, cwd)
+def tree_first(tree: Path) -> dict[str, str]:
+    """The environment importing *tree*'s OWN ``src`` first (a reused venv's editable install is its donor's)."""
+    return child_env({'PYTHONPATH': str(tree / 'src')})
+
+
+def gate_run(command: Sequence[str], cwd: Path) -> int:
+    """Run a gate *command* in the train tree *cwd*, the tree's own ``src`` first on the import path; its exit."""
+    done = _launch(command, cwd, env=tree_first(cwd))
     if done.returncode:
         emit(done.stdout + done.stderr, err=True)
     return done.returncode
@@ -307,7 +318,7 @@ def train_build(
     task: str,
     resolutions: Mapping[str, str],
     frozen_batch: bool = False,
-    run: Callable[[Sequence[str], Path], int] = _gate_run,
+    run: Callable[[Sequence[str], Path], int] = gate_run,
     make: Callable[[Path, str, str, str], str] | None = None,
     check: Callable[[Path], None] = frozen.check,
     native: NativeSeam | None = None,
