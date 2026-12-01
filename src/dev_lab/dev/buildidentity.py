@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 _Editable = tuple[str, metadata.Distribution, Path, bool]
 
@@ -179,7 +180,14 @@ def installed(prefix: Path) -> dict[str, str]:
 
 
 def _info(dist: metadata.Distribution) -> Path:
-    """Where *dist*'s ``.dist-info`` directory is: ``<site>/<name>-<version>.dist-info``."""
+    """Where *dist*'s ``.dist-info`` directory is: the one it was read from.
+
+    Installers NORMALIZE its name (``pkg_native-0.1.0.dist-info`` for ``pkg-native``), so it is never
+    rebuilt from the metadata name.
+    """
+    read_from = getattr(dist, '_path', None)
+    if isinstance(read_from, Path):
+        return read_from
     return Path(str(dist.locate_file(''))) / f'{dist.metadata["Name"]}-{dist.version}.dist-info'
 
 
@@ -208,12 +216,25 @@ def reinstall(live: Path, natives: dict[str, str]) -> list[str]:
 
 
 def stamped(then: Callable[[], int], prefix: Path, natives: dict[str, str]) -> Callable[[], int]:
-    """*then*, followed -- when it succeeds -- by stamping *natives* into *prefix*, in the same seat."""
+    """*then*, followed -- when it succeeds -- by stamping *natives* into *prefix*, in the same seat.
+
+    A declared native the stamp could not land on (absent from *prefix*, or its ``.dist-info`` unfound) fails the
+    run naming it: a sync never publishes an environment verify would refuse as stale (v1 forge #1 76090).
+    """
 
     def run() -> int:
         code = then()
-        if not code:
-            stamp(prefix, natives)
+        if code:
+            return code
+        stamp(prefix, natives)
+        carried = installed(prefix)
+        if missed := sorted(name for name, built in natives.items() if carried.get(name) != built):
+            emit(
+                f'REFUSED: dep: the declared native(s) {", ".join(missed)} are not installed stamped in {prefix} '
+                'after the sync, so verify would refuse this environment as stale; it is not published. Check the '
+                '[tool.uv.sources] path and the build log above, then rerun dep --sync.'
+            )
+            return 1
         return code
 
     return run
