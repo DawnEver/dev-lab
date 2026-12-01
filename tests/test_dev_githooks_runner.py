@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -51,7 +52,9 @@ class _Recorder:
         self.calls: list[tuple[list[str], str | None]] = []
         self.code = code
 
-    def __call__(self, argv: list[str], cwd: Path, stdin: str | None, env: dict | None = None) -> tuple[int, str]:
+    def __call__(
+        self, argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str] | None = None
+    ) -> tuple[int, str]:
         self.calls.append((argv, stdin))
         self.env = env
         return self.code, f'output of {argv[0]}\n'
@@ -846,3 +849,39 @@ def test_a_pre_push_stage_walks_each_pushed_range_once_however_many_hooks_read_i
     hooks = tuple(Hook(stage='pre-push', id=f'py{n}', run=('tool',), files=r'\.py$') for n in range(3))
     assert run_stage('pre-push', ['origin', 'url'], root=repo, stdin=stdin, hooks=hooks, runner=lambda *_: (0, '')) == 0
     assert len(walks) == 1
+
+
+def _merging(repo: Path, *, clean: bool) -> None:
+    """*repo* mid-merge (``--no-commit``) of a side branch: a clean merge, or one whose resolution is hand-edited."""
+    (repo / 'a.txt').write_text('1\n2\n3\n4\n5\n6\n', encoding='utf-8')
+    _git(repo, 'add', 'a.txt')
+    _git(repo, 'commit', '-qm', 'base', '--no-verify')
+    _git(repo, 'checkout', '-qb', 'side')
+    (repo / 'a.txt').write_text('one\n2\n3\n4\n5\n6\n', encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'side', '--no-verify')
+    _git(repo, 'checkout', '-q', 'main')
+    (repo / 'a.txt').write_text('1\n2\n3\n4\n5\nsix\n', encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'main', '--no-verify')
+    _git(repo, 'merge', '-q', '--no-commit', '--no-ff', 'side')
+    if not clean:
+        (repo / 'b.py').write_text('x = 1\n', encoding='utf-8')
+        _git(repo, 'add', 'b.py')
+
+
+@pytest.mark.parametrize('merge', ['clean', 'hand-edited'])
+def test_a_clean_merge_skips_the_rows_its_parents_content_already_decided(repo: Path, merge: str) -> None:
+    """v1 D394: a clean merge's hooks took ~4 min judging content its parents already held.
+
+    Clean is the index tree equal to ``git merge-tree --write-tree`` of the parents. PLANTED CONTROL: a hand edit
+    beyond the merged trees runs every row.
+    """
+    clean = merge == 'clean'
+    _merging(repo, clean=clean)
+    seen = _Recorder()
+    content = Hook(stage='pre-commit', id='content', run=('tool',), always_run=True)
+    assert run_stage('pre-commit', [], root=repo, hooks=(content,), runner=seen) == 0
+    staged = Hook(stage='commit-msg', id='staged', run=('staged',), skip_clean_merge=True)
+    message = Hook(stage='commit-msg', id='message', run=('message',))
+    assert run_stage('commit-msg', ['.git/MERGE_MSG'], root=repo, hooks=(staged, message), runner=seen) == 0
+    ran = [argv[0] for argv, _ in seen.calls]
+    assert ran == (['message'] if clean else ['tool', 'staged', 'message'])

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 __all__ = [
     'ZERO_SHA',
     'PushLine',
+    'clean_merge',
     'git',
     'parse_push_lines',
     'pushed_paths',
@@ -100,6 +102,24 @@ def _merge_heads(root: Path) -> tuple[str, ...]:
     path = Path(git(root, 'rev-parse', '--git-path', 'MERGE_HEAD').strip())
     path = path if path.is_absolute() else root / path
     return tuple(path.read_text(encoding='utf-8').split()) if path.is_file() else ()
+
+
+def clean_merge(root: Path) -> bool:
+    """The commit in progress is a CLEAN merge: one merged head, and the index tree is git's own merge of the two.
+
+    ``git merge-tree --write-tree HEAD <head>`` writes the tree a conflict-free merge yields (exit 1 on a conflict);
+    the index tree equal to it carries no resolution and no hand edit, only content its parents already held. An
+    octopus, a conflict or git failing to answer is not clean, so every row runs.
+    """
+    heads = _merge_heads(root)
+    if len(heads) != 1:
+        return False
+    try:
+        written = git(root, 'merge-tree', '--write-tree', 'HEAD', heads[0]).split()
+        merged = written[0] if written else ''
+        return merged == git(root, 'write-tree').strip()
+    except subprocess.CalledProcessError:
+        return False
 
 
 def pushed_paths(

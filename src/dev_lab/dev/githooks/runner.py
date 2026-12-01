@@ -53,6 +53,7 @@ from dev_lab.dev import metrics, venvpointer, walls
 from dev_lab.dev.githooks import fitting, inprocess
 from dev_lab.dev.githooks._gitread import (
     PushLine,
+    clean_merge,
     git,
     parse_push_lines,
     pushed_paths,
@@ -309,6 +310,23 @@ def run_stage(
         return 1
 
 
+def _past_clean_merge(stage: str, root: Path, hooks: Sequence[Hook]) -> list[Hook]:
+    """*hooks* less, at a CLEAN merge (:func:`clean_merge`), the rows judging only what a commit writes -- said.
+
+    A clean merge writes only what its parents held: every pre-commit row, and a commit-msg row declaring
+    ``skip_clean_merge``, would judge content already judged on each side (v1 D394: ~4 min per merge commit).
+    """
+    if stage not in {'pre-commit', 'commit-msg'} or not clean_merge(root):
+        return list(hooks)
+    kept: list[Hook] = []
+    for hook in hooks:
+        if stage == 'pre-commit' or hook.skip_clean_merge:
+            _note(f'[githooks] {stage} {hook.id}: skipped -- a clean merge writes only what its parents held')
+        else:
+            kept.append(hook)
+    return kept
+
+
 def _run_stage(
     stage: str,
     git_args: Sequence[str],
@@ -331,7 +349,7 @@ def _run_stage(
     failed: dict[str, str] = {}
     declared: dict[str, str] = {}
     walked: dict[PushLine, tuple[str, ...]] = {}
-    for hook in selected_hooks:
+    for hook in _past_clean_merge(stage, root, selected_hooks):
         lines = push
         if hook.refs is not None:
             lines = tuple(line for line in push if not line.deleted and re.search(hook.refs, line.remote_ref))
