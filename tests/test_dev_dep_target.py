@@ -14,10 +14,11 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _box_fake import record
 from _venv_fake import uv_child
 from lab_commons.box import Refused
 
-from dev_lab.dev import _dep_project, dep, venvcurrent, venvpointer
+from dev_lab.dev import _dep_build, _dep_project, dep, heavybox, venvcurrent, venvpointer
 from dev_lab.dev.envseat import EnvironmentSeat
 
 
@@ -117,6 +118,39 @@ def test_bootstrap_defaults_to_the_declared_full_extra_set_and_named_worktree(tm
     assert venvpointer.current(root).parent == root / venvpointer.HOME
     assert 'VIRTUAL_ENV' not in options['env']
     assert not any('venv' in argv for argv, _ in calls), 'uv sync owns creation; do not overwrite a venv'
+
+
+def test_a_bootstrap_dry_run_exits_zero_with_its_plan_on_a_box_that_admits_nothing(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """The door's own CLI on a native tree (its build claims cores and memory on the box) while the box is full.
+
+    PLANTED CONTROL: the same command without ``--dry-run`` asks the box, is not admitted, and exits 1.
+    """
+    root = tmp_path / 'lane'
+    root.mkdir()
+    (root / 'pyproject.toml').write_text('[project]\nname="example"\nversion="0"\n', encoding='utf-8')
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('rust',))
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
+    asked = []
+
+    def run(argv, **kwargs: object) -> SimpleNamespace:
+        if '--outcome' in argv:
+            asked.append(tuple(argv))
+            record(argv, Refused('dep build: not admitted -- lacking mem_gb (4 asked, 1.7 free)'))
+        return uv_child(argv, kwargs)
+
+    assert dep.main(['--bootstrap', str(root), '--dry-run'], run=run, cwd=tmp_path) == 0
+    assert asked == [], 'a dry run asked the box for a claim'
+    said = capsys.readouterr()
+    assert 'would install' in said.out + said.err
+    assert dep.main(['--bootstrap', str(root)], run=run, cwd=tmp_path) == 1
+    assert asked, 'the real build asks the box'
+    assert asked[0][asked[0].index('--mem-gb') + 1] == f'{heavybox.BUILD_MEM_GB:g}'
+    assert 'lacking mem_gb' in ''.join(capsys.readouterr())
 
 
 def test_mutation_holds_the_same_environment_seat_until_the_child_finishes(tmp_path, monkeypatch) -> None:
@@ -446,8 +480,9 @@ def test_lock_upgrade_rewrites_the_lock_at_the_newest_then_builds_exactly_it(tmp
     )
     calls, run = _recording()
     assert dep.main(['--lock-upgrade', str(tmp_path)], cwd=tmp_path, run=run) == 0
-    lock, sync, render = calls
+    lock, sync, render, rerender = calls
     assert render[1:4] == ('-m', 'dev_lab.dev.automode', 'write')
+    assert rerender[1:3] == ('-m', 'dev_lab.dev.famfiles'), 'a relock re-renders the family files'
     assert lock[1:3] == ('lock', '--upgrade')
     assert str(tmp_path) in lock
     assert sync[1] == 'sync'
@@ -580,7 +615,7 @@ def test_a_lock_upgrade_naming_packages_moves_only_them(tmp_path) -> None:
     )
     calls, run = _recording()
     assert dep.main(['--lock-upgrade', str(tmp_path), '--upgrade-package=peer'], cwd=tmp_path, run=run) == 0
-    lock, sync, _ = calls
+    lock, sync, *_ = calls
     assert lock[1:4] == ('lock', '--upgrade-package', 'peer')
     assert '--upgrade' not in lock
     assert '--frozen' in sync

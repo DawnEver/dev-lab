@@ -39,11 +39,16 @@ _NETVERB: Final = 'dev_lab.dev.netverb'
 
 
 def refusal(tree: Path, python: str) -> str:
-    """The refusal for an unwired *tree*: its cause and its door, both commands spelled with *python*."""
+    """The refusal for an unwired *tree*: its cause and its door, spelled with *python*.
+
+    The door is the hook install alone, from the interpreter at hand: wiring writes shims into the git dir and needs
+    no environment of *tree* (measured 2026-12-01: a second checkout's wiring queued behind a native build's memory
+    claim, so committed work could not be pushed from it).
+    """
     where = tree.as_posix()
     return (
-        f'{RULE_ID}: {where} -- {HAZARD} Wire it: `{python} -m dev_lab.dev.dep --bootstrap {where}` then '
-        f'`{python} -m dev_lab.dev.hook_install --repo {where} --install`, and run the verb again.\n'
+        f'{RULE_ID}: {where} -- {HAZARD} Wire it: `{python} -m dev_lab.dev.hook_install --repo {where} --install` '
+        f'(any interpreter that imports dev_lab; it builds no environment), and run the verb again.\n'
         'details: docs-src/dev/refusals.md#hooks-are-wired (dev-lab)'
     )
 

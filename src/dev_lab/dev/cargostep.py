@@ -192,8 +192,15 @@ def crate_step(
 
 
 def items(root: Path, sha: str) -> list[dict[str, str]]:
-    """The array items of commit *sha*'s cargo part: one per workspace and :data:`COMMANDS` entry, cheapest first."""
-    return [{'manifest': one, 'command': command} for one in workspaces_at(root, sha) for command in COMMANDS]
+    """The array items of commit *sha*'s cargo part: one per workspace and :data:`COMMANDS` entry, cheapest first.
+
+    Each names its cell id as ``node`` -- the key ``lab_commons.hpc`` reads a collected entry item by.
+    """
+    return [
+        {'manifest': one, 'command': command, 'node': node(one, command)}
+        for one in workspaces_at(root, sha)
+        for command in COMMANDS
+    ]
 
 
 def run_item(item: dict[str, str]) -> dict[str, object]:

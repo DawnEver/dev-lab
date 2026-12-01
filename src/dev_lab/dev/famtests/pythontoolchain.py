@@ -1,9 +1,9 @@
 """THE FAMILY PYTHON, as the body every consumer runs: what its manifest declares and its workflows render is ours.
 
 User ruling 2026-11-27 (dev-lab #1045): one interpreter, declared once in :mod:`dev_lab.dev.pythontoolchain`. The
-judgment is that module's :func:`~dev_lab.dev.pythontoolchain.drift` -- ``[project] requires-python`` and ``[tool.ruff]
-target-version`` are the family's, and every ``uv sync`` a rendered workflow runs names the family interpreter --
-so this body adds a remedy and nothing else. A consumer calls::
+judgment is that module's :func:`~dev_lab.dev.pythontoolchain.drift` -- ``[project] requires-python`` is the
+family's and declared once (no ``[tool.ruff] target-version`` restating it), and every ``uv sync`` a rendered
+workflow runs names the family interpreter -- so this body adds a remedy and nothing else. A consumer calls::
 
     from dev_lab.dev.famtests.pythontoolchain import assert_the_family_python
 
