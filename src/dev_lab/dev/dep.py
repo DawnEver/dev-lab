@@ -80,6 +80,7 @@ with importing(entry=__name__ == '__main__'):
     from dev_lab.dev import (
         _dep_cli,
         _dep_local,
+        _dep_plan,
         _dep_project,
         cargostep,
         depneeds,
@@ -230,13 +231,14 @@ def mutate(
     the enum member that implies it.
 
     A dry run performs every CHECK and no mutation -- including no retirement, because a dry run that
-    deleted an anchor would have mutated the very thing it reports on.
+    deleted an anchor would have mutated the very thing it reports on -- and takes no claim on the box: a held
+    environment is a line of its plan (:mod:`dev_lab.dev._dep_plan`), never a refusal.
 
     Raises:
         ValueError: *requirements* is empty. A bare ``pip install`` names nothing to change, so
             there is no change whose safety this could be deciding.
         HeldEnvironmentError: a run holds the target environment's seat, or any live process executes
-            from it; the refusal names it.
+            from it; the refusal names it. Never from a dry run.
 
     """
     if not requirements:
@@ -273,6 +275,11 @@ def _snapshot(python: str | None) -> tuple[str, str]:
     return str(prefix), str(key)
 
 
+def _key(port: Port, target: str | None) -> str:
+    """The key of the environment *target* runs in (this interpreter's for ``None``); a missing one has none."""
+    return port.env_key(target) if target is None or Path(target).is_file() else 'missing-environment'
+
+
 def _change(
     argv: Sequence[str],
     *,
@@ -292,33 +299,29 @@ def _change(
 
     With *base* the change builds a NEW environment beside the live one whose interpreter *base* is (dev-lab #632):
     the key before is the live one's, and a build that failed is never published, so the key did not move.
+    A dry run CLAIMS NOTHING on the box -- no seat, no cores, no memory: its plan names what would refuse the run.
     """
     gaps: list[str] = []
-    declared = port.anchors()
-    if declared is None:
+    if (declared := port.anchors()) is None:
         gaps.append(NO_ANCHORS_DECLARED)
+    if dry_run:
+        users = executing_from(prefix, census=census)
+        gaps.extend(_dep_plan.blockers(prefix, env_in_use(port.name, prefix, users) if users else ''))
+        return Report(port.name, prefix, tuple(argv), None, _key(port, base or python), None, (), tuple(gaps))
     try:
         cost = heavybox.build_cost(native=cwd is not None and bool(cargostep.tracked_workspaces(cwd)))
         wait_s = heavybox.MEASURE_WAIT_S if cost else 0.0  # a native build queues behind heavy work; a seat never
         with EnvironmentSeat(prefix, f'dep:{port.name}', wait_s=wait_s, cost=cost).held():
-
-            def key(target: str | None = python) -> str:
-                if target is not None and not Path(target).is_file():
-                    return 'missing-environment'
-                return port.env_key(target)
-
             if users := executing_from(prefix, census=census):
                 raise HeldEnvironmentError(env_in_use(port.name, prefix, users))
-            before = key(base or python)
+            before = _key(port, base or python)
             returncode = None
-            if dry_run:
-                return Report(port.name, prefix, tuple(argv), None, before, None, (), tuple(gaps))
             try:
                 returncode = run_change(argv, run=run, timeout=timeout, cwd=cwd, environment=environment)
                 if not returncode and then is not None:
                     returncode = then()  # in the SAME seat: nothing runs between the sync and what lands on it
             finally:
-                after = before if base is not None and returncode != 0 else key()
+                after = before if base is not None and returncode != 0 else _key(port, python)
                 retired = retire_anchors(declared) if declared and after != before else ()
             return Report(port.name, prefix, tuple(argv), returncode, before, after, retired, tuple(gaps))
     except Refused as exc:

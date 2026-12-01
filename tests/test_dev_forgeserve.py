@@ -22,6 +22,7 @@ from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, HPC_REVIEWED, carry, seats_family
 from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold
 from lab_commons.compute import learned
+from lab_commons.compute.measured import OOM_GROWTH
 from lab_commons.compute.model import Candidate, Ranked, Resources, Supply
 from lab_commons.compute.presence import Evidence, Presence
 from lab_commons.config import CONFIG_ENV
@@ -1292,7 +1293,7 @@ def test_a_killed_part_is_reclaimed_at_a_grown_figure(monkeypatch, tmp_path: Pat
     first = _forgeproduce_box.box_claim(item, BOX, root=tmp_path)['mem_gb']
     _killed_for_memory(monkeypatch, tmp_path)
     again = _forgeproduce_box.box_claim(item, BOX, root=tmp_path)['mem_gb']
-    assert again == min(first * learned.OOM_GROWTH * learned.BOX_HEADROOM, BOX.mem_bytes / GB) > first
+    assert again == min(first * OOM_GROWTH * learned.BOX_HEADROOM, BOX.mem_bytes / GB) > first
 
 
 def test_a_part_the_box_refused_learns_nothing(monkeypatch, tmp_path: Path) -> None:
