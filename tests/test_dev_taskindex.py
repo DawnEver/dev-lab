@@ -8,9 +8,9 @@ from typing import TYPE_CHECKING, cast
 import pytest
 
 from dev_lab.dev import taskindex
-from dev_lab.dev.forgeissue import IssueComment
 from dev_lab.dev.forgepulls import Marker
 from dev_lab.dev.forgework import Issue
+from dev_lab.dev.issuecomments import IssueComment
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
