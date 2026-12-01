@@ -1,0 +1,151 @@
+"""``forge admission``: a PR's gates computed from its diff, its body and its conflict flag -- one status, in place."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from _forge_state import StateForge
+
+from dev_lab.dev.forgeadmission import CONTEXT, main
+from dev_lab.dev.forgegates import (
+    ADMISSIBLE,
+    CONFLICT,
+    EVIDENCE,
+    NEEDS_EVIDENCE,
+    NEEDS_REVIEW,
+    REVIEWER,
+    admission,
+    ready_walls,
+    substantive,
+)
+from dev_lab.dev.forgestatus import status_list
+
+#: The a product repo's declared substantive globs (ruling D394): a fixture, never a dev-lab default.
+V1 = (
+    'src/pkg/contracts/schema/**',
+    'data/cases/**',
+    'src/pkg/contracts/vocabulary/**',
+    'src/pkg/cli/verbs.toml',
+    'freeze.toml',
+    'layout.toml',
+    'dependencies.toml',
+)
+VERDICT = 'VERDICT result=PASS tree=sha256:ab env=k log=sha256:cd@12 selector=tests/unit'
+CARGO = 'test result: ok. 41 passed; 0 failed; 0 ignored'
+HEAD = 'b' * 40
+
+
+def test_a_test_only_diff_needs_no_review() -> None:
+    got = admission(('tests/unit/test_x.py', 'docs-src/x.md'), VERDICT, conflict=False, substantive=V1)
+    assert not got.review_required
+    assert got.review_paths == ()
+    assert got.verdict == ADMISSIBLE
+
+
+def test_a_schema_diff_needs_review_naming_its_paths() -> None:
+    schema = 'src/pkg/contracts/schema/mesh.toml'
+    got = admission((schema, 'tests/unit/test_x.py', 'freeze.toml'), VERDICT, conflict=False, substantive=V1)
+    assert got.review_paths == (schema, 'freeze.toml')
+    assert got.verdict == NEEDS_REVIEW
+    assert schema in got.describe()
+    approved = admission((schema,), VERDICT, conflict=False, substantive=V1, reviewed=True)
+    assert approved.review_required
+    assert approved.verdict == ADMISSIBLE
+
+
+def test_a_body_without_a_verdict_line_needs_evidence() -> None:
+    got = admission(('src/pkg/x.py',), 'VERDICT pending, trust me', conflict=False, substantive=V1)
+    assert got.evidence_missing == ('a VERDICT line (the targeted verify output) in the PR body',)
+    assert got.verdict == NEEDS_EVIDENCE
+
+
+def test_a_rust_diff_without_a_cargo_line_needs_evidence() -> None:
+    paths = ('rust/crates/a/src/lib.rs',)
+    got = admission(paths, VERDICT, conflict=False, substantive=V1)
+    assert got.verdict == NEEDS_EVIDENCE
+    assert 'cargo' in got.evidence_missing[0]
+    assert admission(paths, f'{VERDICT}\n{CARGO}', conflict=False, substantive=V1).verdict == ADMISSIBLE
+    clippy = 'Finished `dev` profile [unoptimized] target(s) in 3.1s (cargo clippy)'
+    assert admission(('rust/Cargo.toml',), f'{VERDICT}\n{clippy}', conflict=False, substantive=V1).evidence_present
+
+
+def test_a_conflict_sends_the_pr_back_before_anything_else() -> None:
+    got = admission(('freeze.toml',), '', conflict=True, substantive=V1)
+    assert got.conflict
+    assert got.verdict == CONFLICT
+
+
+def test_behind_but_clean_is_admissible() -> None:
+    """Behind is not an input at all: only a textual conflict blocks (D394 (3))."""
+    assert admission(('src/pkg/x.py',), VERDICT, conflict=False, substantive=V1).verdict == ADMISSIBLE
+
+
+def test_substantive_reads_the_declared_globs(tmp_path: Path) -> None:
+    assert substantive(tmp_path) == ()
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.ready]\nsubstantive = ["data/**"]\n', encoding='utf-8')
+    assert substantive(tmp_path) == ('data/**',)
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.ready]\nsubstantive = "data/**"\n', encoding='utf-8')
+    with pytest.raises(ValueError, match='substantive'):
+        substantive(tmp_path)
+
+
+def _repo(root: Path) -> Path:
+    globs = ', '.join(f'"{g}"' for g in V1)
+    (root / 'pyproject.toml').write_text(f'[tool.dev_lab.ready]\nsubstantive = [{globs}]\n', encoding='utf-8')
+    return root
+
+
+def test_the_ready_gates_read_the_body_verdict_and_the_declared_globs(tmp_path: Path) -> None:
+    """EVIDENCE-AT-HEAD accepts the body's VERDICT line; D323-REVIEWER fires on exactly the declared globs."""
+    forge = StateForge()
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text(
+        (root / 'pyproject.toml').read_text(encoding='utf-8') + 'evidence_at_head = true\nreviewer_at_head = true\n',
+        encoding='utf-8',
+    )
+    number = forge.add_pull('pr/v1/x', 'integrate/main', body='no evidence', sha=HEAD)
+    forge.files[number] = ['src/pkg/contracts/x.py', 'tests/unit/test_x.py']
+    assert [w.rule for w in ready_walls(root, forge, forge.pr_view(number))] == [EVIDENCE]
+    forge.pulls[number]['body'] = VERDICT
+    assert ready_walls(root, forge, forge.pr_view(number)) == [], 'a contracts tree outside the globs is free'
+    forge.files[number] = ['data/cases/a.toml']
+    (wall,) = ready_walls(root, forge, forge.pr_view(number))
+    assert wall.rule == REVIEWER
+    assert 'data/cases/a.toml' in wall.cause
+
+
+def test_the_verb_posts_one_admission_status_updated_in_place(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge = StateForge()
+    root = _repo(tmp_path)
+    number = forge.add_pull('pr/v1/x', 'integrate/main', body='no evidence', sha=HEAD)
+    forge.files[number] = ['data/cases/a.toml']
+    assert main([str(number)], cwd=root, client=forge) == 0
+    (said,) = [s for s in status_list(forge, HEAD) if s.context == CONTEXT]
+    assert said.state == 'pending'
+    assert 'data/cases/a.toml' in said.description
+    assert 'VERDICT' in said.description
+    posts = len(forge.asked)
+    assert main([str(number)], cwd=root, client=forge) == 0
+    assert not any(a.startswith('POST') for a in forge.asked[posts:]), 'an unchanged record posts nothing'
+    forge.pulls[number]['body'] = VERDICT
+    forge.add_review(number, login='reviewer', state='APPROVED', commit=HEAD)
+    assert main([str(number)], cwd=root, client=forge) == 0
+    (said,) = [s for s in status_list(forge, HEAD) if s.context == CONTEXT]
+    assert said.state == 'success'
+    capsys.readouterr()
+
+
+def test_the_verb_reads_the_conflict_flag_and_dry_run_posts_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge = StateForge()
+    root = _repo(tmp_path)
+    number = forge.add_pull('pr/v1/x', 'integrate/main', body=VERDICT, sha=HEAD)
+    forge.files[number] = ['tests/unit/test_x.py']
+    forge.pulls[number]['mergeable'] = False
+    assert main([str(number), '--dry-run'], cwd=root, client=forge) == 0
+    assert 'verdict=conflict' in capsys.readouterr().out
+    assert [s for s in status_list(forge, HEAD) if s.context == CONTEXT] == []

@@ -38,6 +38,7 @@ from lab_commons.log import emit
 from dev_lab.dev import (
     _forgecli_args,
     branchnotices,
+    forgeadmission,
     forgeauth,
     forgebreakglass,
     forgeci,
@@ -102,6 +103,7 @@ if TYPE_CHECKING:
 __all__ = ['ISSUE_VERBS', 'NOUNS', 'PR_VERBS', 'issue_and_pr', 'main']
 
 NOUNS: dict[str, Callable[[list[str]], int]] = {
+    'admission': forgeadmission.main,
     'auth': forgeauth.main,
     'breakglass': forgebreakglass.wave_main,
     'ci': forgeci.main,
