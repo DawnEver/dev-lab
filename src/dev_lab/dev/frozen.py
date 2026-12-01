@@ -282,20 +282,41 @@ _EMPTY_TREE: Final = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
 
 
 def _base(root: Path) -> str:
-    """Where *root*'s change began: ``merge-base(HEAD, origin/<integration>)``, else ``HEAD``, else the empty tree."""
+    """Where *root*'s change began, the side whose rows are taken as already judged.
+
+    A merge in progress (``MERGE_HEAD``) begins at its INTEGRATION parent -- the parent that is, or is an ancestor
+    of, ``origin/<integration>`` -- so rows integration already landed (and judged) pass and only the rows the branch
+    itself changes are judged. Otherwise ``merge-base(HEAD, origin/<integration>)``, else ``HEAD``, else the empty
+    tree.
+    """
     from dev_lab.dev.checkoutfollow import integration  # noqa: PLC0415 -- only a rows judgment pays for it
 
     try:
         name = integration(root)
     except CalledProcessError:  # no origin declaration to read: the change is judged since HEAD
         name = None
+    upstream = f'refs/remotes/origin/{name}' if name is not None else None
+    if upstream is not None and (merging := _git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')):
+        for parent in (merging.decode().strip(), 'HEAD'):
+            if _git_or_none(root, 'merge-base', '--is-ancestor', parent, upstream) is not None:
+                return _git(root, 'rev-parse', parent).decode().strip()
     tries = [['rev-parse', '--verify', '-q', 'HEAD']]
-    if name is not None:
-        tries.insert(0, ['merge-base', 'HEAD', f'refs/remotes/origin/{name}'])
+    if upstream is not None:
+        tries.insert(0, ['merge-base', 'HEAD', upstream])
     for args in tries:
         if (found := _git_or_none(root, *args)) is not None:
             return found.decode().strip()
     return _EMPTY_TREE
+
+
+def _branch_log(root: Path, base: str) -> bytes:
+    """The messages of the commits this change carries past *base*: both parents' side of a merge in progress."""
+    if base == _EMPTY_TREE:
+        return b''
+    tips = ['HEAD']
+    if (merging := _git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')) is not None:
+        tips.append(merging.decode().strip())
+    return _git(root, 'log', '--format=%B%x00', *tips, f'^{base}')
 
 
 def _git_or_none(root: Path, *args: str) -> bytes | None:
@@ -328,7 +349,7 @@ def _row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
     ]
     if not needs:
         return []
-    log = b'' if base == _EMPTY_TREE else _git(root, 'log', '--format=%B%x00', f'{base}..HEAD')
+    log = _branch_log(root, base)
     cites = _frozen_rows.citations([message or '', *log.decode('utf-8').split('\0')])
     if not cites:
         return needs
@@ -339,7 +360,10 @@ def _row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
     task = taskledger.task_of(root)
 
     def journal(slug: str) -> str:
-        return (taskledger.ledger() / slug / 'JOURNAL.md').read_text(encoding='utf-8')
+        # The ledger checkout may lag its upstream: a ruling landed there counts too (its last-fetched tip).
+        local = (taskledger.ledger() / slug / 'JOURNAL.md').read_text(encoding='utf-8')
+        upstream = _git_or_none(taskledger.ledger(), 'show', f'@{{u}}:{slug}/JOURNAL.md')
+        return local if upstream is None else f'{local}\n{upstream.decode("utf-8")}'
 
     return _frozen_rows.citation_problems(cites, taskledger.slug_of(task) if task else None, journal)
 

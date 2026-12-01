@@ -476,3 +476,84 @@ def test_a_freeze_file_in_a_newer_format_names_the_rebootstrap_door(
     said = _commit_refusal(repo, monkeypatch)
     assert 'dev_lab.dev.dep --bootstrap' in said
     assert frozen.UNREADABLE in said
+
+
+NL = chr(10)
+_PROMOTED = _RULED + '\n[enum.Other]  # RULED D401\nwords = ["c"]\n'
+
+
+def _commit(root: Path, message: str) -> None:
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', message)
+
+
+@pytest.fixture
+def stale_branch(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A branch cut before integration (``integ``, mirrored at ``origin/integ``) landed a RULED promotion."""
+    monkeypatch.setattr('dev_lab.dev.checkoutfollow.integration', lambda _root: 'integ')
+    _git(rows_repo, 'switch', '-qc', 'integ')
+    _stage_schema(rows_repo, _PROMOTED)
+    _commit(rows_repo, 'feat: promote\n\nUser-Ruling: D401')
+    _git(rows_repo, 'update-ref', 'refs/remotes/origin/integ', 'integ')
+    _git(rows_repo, 'switch', '-q', 'pr/v1-migration/rows')
+    (rows_repo / 'other.txt').write_text('branch work\n', encoding='utf-8')
+    _git(rows_repo, 'add', 'other.txt')
+    _commit(rows_repo, 'feat: branch work')
+    return rows_repo
+
+
+def test_merging_integrations_landed_promotion_into_a_stale_branch_passes(stale_branch: Path) -> None:
+    _git(stale_branch, 'merge', '-q', '--no-commit', '--no-ff', 'origin/integ')
+    assert _message_refusal(stale_branch, "Merge branch 'main' into pr/v1-migration/rows\n") == ''
+
+
+def test_a_merge_whose_branch_itself_flips_a_ruled_row_is_still_refused(stale_branch: Path) -> None:
+    """PLANTED CONTROL: the branch's own change to a RULED row is judged against the integration parent."""
+    _git(stale_branch, 'merge', '-q', '--no-commit', '--no-ff', 'origin/integ')
+    _stage_schema(stale_branch, _PROMOTED.replace('"b"', '"z"'))
+    assert 'schema/case.toml [enum.Kind]' in _message_refusal(stale_branch, 'Merge main\n')
+
+
+def test_a_refused_citation_names_both_accepted_trailer_forms(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    said = _message_refusal(rows_repo, 'feat: x\n\nUser-Ruling: v1-migration/D402\n')
+    assert 'not a user ruling' in said
+    assert 'User-Ruling: D<n>' in said
+    assert 'User-Ruling: <task>/D<n>' in said
+
+
+def test_merging_integrations_landed_demotion_into_a_branch_cut_after_the_promotion_passes(
+    stale_branch: Path,
+) -> None:
+    """Integration demotes the RULED row it promoted; a branch cut after the promotion merges that demotion."""
+    _git(stale_branch, 'merge', '-q', 'origin/integ')
+    _git(stale_branch, 'switch', '-q', 'integ')
+    _stage_schema(stale_branch, _RULED + NL + '[enum.Other]  # PROPOSED' + NL + 'words = ["c"]' + NL)
+    _commit(stale_branch, 'chore: demote' + NL + NL + 'User-Ruling: D401')
+    _git(stale_branch, 'update-ref', 'refs/remotes/origin/integ', 'integ')
+    _git(stale_branch, 'switch', '-q', 'pr/v1-migration/rows')
+    _git(stale_branch, 'merge', '-q', '--no-commit', '--no-ff', 'origin/integ')
+    assert _message_refusal(stale_branch, 'Merge integ' + NL) == ''
+
+
+def test_a_ruling_journaled_only_upstream_in_the_ledger_is_found(
+    rows_repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger checkout lags its upstream: a ruling landed there is read from the upstream ref, not missed."""
+    ledger = tmp_path_factory.mktemp('ledger-git')
+    (ledger / 'v1-migration').mkdir()
+    journal = ledger / 'v1-migration' / 'JOURNAL.md'
+    (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\nauthority: user\n---\n', encoding='utf-8')
+    journal.write_text(_JOURNAL, encoding='utf-8')
+    _git(ledger, 'init', '-q')
+    _git(ledger, 'add', '.')
+    _commit(ledger, 'journal')
+    journal.write_text(_JOURNAL + '- 2026-12-01 D403: (user) rename the kind words' + NL, encoding='utf-8')
+    _git(ledger, 'add', '.')
+    _commit(ledger, 'upstream ruling')
+    _git(ledger, 'remote', 'add', 'origin', '.')
+    _git(ledger, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _git(ledger, 'reset', '-q', '--hard', 'HEAD~1')
+    _git(ledger, 'branch', '-q', '--set-upstream-to=origin/main')
+    monkeypatch.setattr('dev_lab.dev.taskledger.ledger', lambda: ledger)
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    assert _message_refusal(rows_repo, 'feat: x' + NL + NL + 'User-Ruling: D403' + NL) == ''
