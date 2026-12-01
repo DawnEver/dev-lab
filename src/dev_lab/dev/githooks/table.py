@@ -68,10 +68,14 @@ class Hook:
     pass_files: bool = False
     always_run: bool = False
     refs: str | None = None
-    env: dict[str, str] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict[str, str])
     #: It CREATES the checkout's own venv, so it runs on whichever dev_lab interpreter the shim found: a checkout
     #: with no venv is the case it exists for (2026-11-13: a new worktree's hooks all skipped, the venv never came).
     bootstraps: bool = False
+    #: It judges git, the forge and tracked text with the kit alone -- no tool or package the checkout's own
+    #: environment installs -- so a judged stage whose every row is one runs on whichever dev_lab interpreter the
+    #: shim found (2026-12-01: committed work could not be pushed from a wired worktree with no venv of its own).
+    kit_only: bool = False
     #: Run as its own subprocess even when it is a ``python -m`` row the runner would run in process.
     isolate: bool = False
     #: It only SPEAKS (a notice, a warning): its output is shown whatever its exit, which never fails the stage.
