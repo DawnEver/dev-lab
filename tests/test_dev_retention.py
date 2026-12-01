@@ -17,7 +17,7 @@ from _forge_fake import git_out, run_git
 from lab_commons.hpc.slurm import parse_workdirs
 from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import retention, retentionplan
+from dev_lab.dev import retention, retentionheld, retentionplan
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota
 from dev_lab.dev.retention import apply, serve_pass
 from dev_lab.dev.retentionplan import (
@@ -622,6 +622,6 @@ def test_a_files_refusal_names_who_holds_the_accounts_files(tmp_path: Path) -> N
             _touch(root / 'runs' / sha / 'tree' / f'f{i}', OLD)
     for i in range(5):
         _touch(root / 'envs' / 'k1' / f'f{i}', OLD)
-    said = retentionplan.files_held(root)
+    said = retentionheld.files_held(root)
     assert said.startswith('held by envs/k1 6 files, runs/aaaaaaaaaaaa 5 files, runs/bbbbbbbbbbbb 3 files'), said
-    assert retentionplan.files_held(tmp_path / 'none') == 'held by nothing under the account root'
+    assert retentionheld.files_held(tmp_path / 'none') == 'held by nothing under the account root'

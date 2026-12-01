@@ -19,7 +19,29 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['declared_bases', 'edit_text', 'pr_close', 'pr_edit', 'pr_retarget', 'retarget_children', 'retarget_refusal']
+__all__ = [
+    'create_refused',
+    'declared_bases',
+    'edit_text',
+    'pr_close',
+    'pr_edit',
+    'pr_retarget',
+    'retarget_children',
+    'retarget_refusal',
+]
+
+
+def create_refused(head: str, base: str, cause: object) -> str:
+    """The ONE line a ``pr create`` that opened nothing says: its cause and its door (EVERY-WALL-TEACHES).
+
+    A head the forge does not hold (GitHub's 422 ``head invalid``, Gitea's 404/422) is the common cause, so the door
+    names the push before the retry.
+    """
+    reason = ' '.join(str(cause).split()) or type(cause).__name__
+    return (
+        f'[forge] pr create REFUSED -- no PR was opened from {head} into {base}: {reason}. Door: push the head '
+        f'(python -m dev_lab.dev.netverb -- git push origin {head}), check the base exists, then re-run pr create'
+    )
 
 
 def pr_close(client: Client, number: int, reason: str) -> PullRequest:

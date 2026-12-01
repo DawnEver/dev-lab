@@ -478,6 +478,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.retention` -- the storage retention pass serve runs every tick, and its quota alarm.
 * :mod:`dev_lab.dev.retentionplan` -- what retention deletes: a tree or env once nothing in flight needs it.
 * :mod:`dev_lab.dev.retentionrust` -- the rust rules of retention: unpinned toolchains and stale extracted crates.
+* :mod:`dev_lab.dev.retentionheld` -- who holds a cluster account's files, named beside a ``lacking files`` refusal.
+* :mod:`dev_lab.dev.retentionfailed` -- which failed runs keep their tree and state: the ruled 30-day window.
 * :mod:`dev_lab.dev.diskusage` -- an account's quota (`mmlsquota`) or a disk's usage, and what one path holds.
 * :mod:`dev_lab.dev.artifacts` -- the artifact store: declared outputs packed once, the backend
   chosen by size, one shared library whose every writer cleans only its own runs.
@@ -569,6 +571,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.labsession` -- the native session stamped as ``Lab-Session: <agent>:<native id>`` at commit-msg.
 * :mod:`dev_lab.dev.pradmit` -- PR advice: NO-STACKED-PRS told at ``pr create``, never a refusal.
 * :mod:`dev_lab.dev.forgedraft` -- DRAFT-UNTIL-READY: ``pr create`` opens a draft; ``pr ready|draft <N>``; idle alarm.
+* :mod:`dev_lab.dev.forgegates` -- the ready and break-glass gates: one PR per task, evidence and D323 review at head.
 * :mod:`dev_lab.dev.forgehold` -- HOLD: ``pr hold|release <N>``, a label the merge tick honors (draft refused).
 * :mod:`dev_lab.dev.forgeorphan` -- an open PR still 24 h with no live owner is labeled ``owner:integrator``.
 * :mod:`dev_lab.dev.forgebacklog` -- REVIEW-BACKLOG: a ready head unreviewed past ``backlog`` pages once.

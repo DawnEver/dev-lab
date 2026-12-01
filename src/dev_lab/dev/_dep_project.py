@@ -80,6 +80,15 @@ def target_root(root: Path | None, cwd: Path) -> Path:
     return target
 
 
+def target_or_refused(root: Path | None, cwd: Path | None) -> Path | None:
+    """:func:`target_root` (*cwd* defaulting to the process's), or ``None`` once refused as ONE ``REFUSED:`` line."""
+    try:
+        return target_root(root, cwd or Path.cwd())
+    except ValueError as exc:
+        emit(f'REFUSED: {exc}')
+        return None
+
+
 class OtherUvRefused(RuntimeError):
     """The uv on PATH is not the one :func:`~dev_lab.dev.lockcheck.uv_version` pins, and this would write a lock."""
 

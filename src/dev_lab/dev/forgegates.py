@@ -1,0 +1,211 @@
+"""The gates a PR head meets before ``forge pr ready`` and ``forge pr breakglass`` (v1 #442, D320, D322, D323, D335).
+
+Each refusal is a :class:`Wall`: its rule, its cause and its door, printed with its ``details:`` section of
+``docs-src/dev/refusals.md`` and recorded through :func:`dev_lab.dev.walls.refused_text` by the door that refused.
+
+THE READY GATES, each turned on by a repo in ``[tool.dev_lab.ready]`` (the table D299's ``approval_at_head`` lives
+in, :mod:`dev_lab.dev._ready_approval`); an undeclared repo is never asked:
+
+* ``one_pr_per_task = true`` -- ``ONE-PR-PER-TASK`` (D322): the task is the issue the PR body references
+  (``Refs #N``, or a closing verb, :data:`dev_lab.dev.issueref.REF_VERBS`); a ready is refused while another open PR
+  references the same issue. A body referencing none names no task and is not judged here.
+* ``evidence_at_head = true`` -- ``EVIDENCE-AT-HEAD`` (D320): a ready is refused unless the head carries a
+  ``success`` commit status under :data:`~dev_lab.dev.forgecontexts.EVIDENCE_PREFIX` -- the author's own run,
+  posted on the head sha.
+* ``reviewer_at_head = true`` -- ``D323-REVIEWER``, CONTRACTS TIER ONLY (D335 (2)): a head changing a path the
+  repo declares guarded (:func:`dev_lab.dev.forgereview_independent.guarded`: a frozen path, a declared IR schema,
+  a contracts tree -- derived from the declarations, never listed here) is refused unless a forge review APPROVED
+  that exact head (the review's ``commit_id``). The merge decision reads the same gate
+  (:func:`dev_lab.dev.forgemerge.judged`), so a ready PR whose head moved past its review waits.
+
+THE BREAK-GLASS GATE, OPT-IN (``breakglass_evidence = true``, ``BREAK-GLASS-NEEDS-EVIDENCE``): break-glass is the
+door that bypasses tests (user ruling 2026-11-30), so by default it asks for nothing. A repo that declares the key
+refuses ``forge pr breakglass N`` unless the head carries a ``success`` verdict -- an evidence status or a test part
+(``tests/<part>``; the review is no verdict) -- and, when it changes a guarded path, a forge review approving it.
+
+The changed paths and the reviews are read from the forge (``pulls/N/files``, ``pulls/N/reviews``), never the
+checkout, so both doors work from any checkout of the repo.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+from dev_lab.dev.disclosure import details_for
+from dev_lab.dev.family import declared_table
+from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
+from dev_lab.dev.forgepulls import pages, pr_list
+from dev_lab.dev.forgereview_independent import guarded
+from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.issueref import REF_VERBS
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from dev_lab.dev.forgework import Client, PullRequest
+
+__all__ = [
+    'BREAKGLASS',
+    'EVIDENCE',
+    'ONE_PR',
+    'REVIEWER',
+    'Wall',
+    'breakglass_walls',
+    'changed_paths',
+    'declares',
+    'merge_walls',
+    'ready_walls',
+    'reviewed_at',
+]
+
+ONE_PR: Final = 'ONE-PR-PER-TASK'
+EVIDENCE: Final = 'EVIDENCE-AT-HEAD'
+REVIEWER: Final = 'D323-REVIEWER'
+BREAKGLASS: Final = 'BREAK-GLASS-NEEDS-EVIDENCE'
+
+#: ``[tool.dev_lab.<TABLE>]`` holds the keys turning each ready gate on.
+TABLE: Final = 'ready'
+_KEYS: Final = {
+    ONE_PR: 'one_pr_per_task',
+    EVIDENCE: 'evidence_at_head',
+    REVIEWER: 'reviewer_at_head',
+    BREAKGLASS: 'breakglass_evidence',
+}
+
+_TASK_REF: Final = re.compile(rf'\b(?:{"|".join(REF_VERBS)})\s+#(\d+)\b', re.IGNORECASE)
+_APPROVED: Final = 'APPROVED'
+
+
+@dataclass(frozen=True)
+class Wall:
+    """One refusal: the *rule* it is, its *cause* and its *door* (what to run or do instead)."""
+
+    rule: str
+    cause: str
+    door: str
+
+    def __str__(self) -> str:
+        """One line: rule, cause and door (what a ``NotReady`` and the merge decision say)."""
+        return f'{self.rule}: {self.cause} -- door: {self.door}'
+
+    def text(self) -> str:
+        """The refusal as shown and recorded: cause, door, and the ``details:`` section."""
+        return f'{self.rule}: {self.cause}\n{self.door}\n{details_for(self.rule)}'
+
+
+def declares(root: Path, rule: str) -> bool:
+    """Whether *root*'s ``pyproject.toml`` turns ready gate *rule* on; a missing file declares nothing.
+
+    Raises:
+        ValueError: the key holds anything but a boolean (a planted ``"yes"`` is refused, never read as true).
+
+    """
+    path = root / 'pyproject.toml'
+    if not path.is_file():
+        return False
+    table: dict[str, object] = declared_table(tomllib.loads(path.read_text(encoding='utf-8')), TABLE) or {}
+    value = table.get(_KEYS[rule], False)
+    if value is True or value is False:
+        return value
+    msg = f'[tool.dev_lab.{TABLE}] {_KEYS[rule]} = {value!r}: declare true or false'
+    raise ValueError(msg)
+
+
+def _tasks(body: str) -> frozenset[int]:
+    return frozenset(int(found) for found in _TASK_REF.findall(body))
+
+
+def changed_paths(client: Client, number: int) -> tuple[str, ...]:
+    """The paths PR *number* changes, as the forge lists them (every page)."""
+    return tuple(one['filename'] for one in pages(client, f'{client.repo}/pulls/{number}/files', {}))
+
+
+def reviewed_at(client: Client, pull: PullRequest) -> bool:
+    """Whether a forge review APPROVED *pull*'s current head (its ``commit_id``); one at an older head counts not."""
+    listed = pages(client, f'{client.repo}/pulls/{pull.number}/reviews', {})
+    return any(one.get('state') == _APPROVED and one.get('commit_id') == pull.head_sha for one in listed)
+
+
+def _one_pr(client: Client, pull: PullRequest) -> list[Wall]:
+    mine = _tasks(pull.body)
+    if not mine:
+        return []
+    walls: list[Wall] = []
+    for other in pr_list(client):
+        if other.number != pull.number and (shared := sorted(mine & _tasks(other.body))):
+            task = ', '.join(f'#{n}' for n in shared)
+            walls.append(Wall(
+                ONE_PR,
+                f'{task} already has PR #{other.number} open ({other.head}); one PR per task (D322)',
+                f'push this work to {other.head}, the branch of #{other.number}, and close #{pull.number}',
+            ))  # fmt: skip
+    return walls
+
+
+def _evidence(client: Client, pull: PullRequest) -> list[Wall]:
+    statuses = status_list(client, pull.head_sha)
+    if any(one.context.startswith(EVIDENCE_PREFIX) and one.state == 'success' for one in statuses):
+        return []
+    held = [f'{one.context}={one.state}' for one in statuses if one.context.startswith(EVIDENCE_PREFIX)]
+    seen = f' (it carries {", ".join(held)})' if held else ''
+    return [Wall(
+        EVIDENCE,
+        f'head {pull.head_sha[:12]} carries no success {EVIDENCE_PREFIX}* status{seen}: no evidence at it (D320)',
+        f'run the evidence on this head and post it (verify --post), then rerun python -m dev_lab.dev.forge pr ready '
+        f'{pull.number}',
+    )]  # fmt: skip
+
+
+def _reviewer(root: Path, client: Client, pull: PullRequest, rule: str) -> list[Wall]:
+    touched = guarded(root, changed_paths(client, pull.number))
+    if not touched or reviewed_at(client, pull):
+        return []
+    return [Wall(
+        rule,
+        f'head {pull.head_sha[:12]} changes contracts-tier {", ".join(touched)} and no forge review approved it at '
+        'this head (D323)',
+        f'request a review from the contracts reviewer; it approves #{pull.number} on the forge at '
+        f'{pull.head_sha[:12]}, then rerun',
+    )]  # fmt: skip
+
+
+def ready_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
+    """Why *pull* may not be marked ready under the gates *root* declares; empty when none refuses."""
+    walls: list[Wall] = []
+    if declares(root, ONE_PR):
+        walls += _one_pr(client, pull)
+    if declares(root, EVIDENCE):
+        walls += _evidence(client, pull)
+    walls += merge_walls(root, client, pull)
+    return walls
+
+
+def merge_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
+    """Why *pull*'s head may not merge under D323, when *root* declares it: a contracts-tier head with no review."""
+    return _reviewer(root, client, pull, REVIEWER) if declares(root, REVIEWER) else []
+
+
+def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
+    def counts(context: str) -> bool:
+        return context.startswith(EVIDENCE_PREFIX) or (context.startswith(CONTEXT_PREFIX) and context not in NOT_PARTS)
+
+    if any(counts(one.context) and one.state == 'success' for one in status_list(client, pull.head_sha)):
+        return []
+    return [Wall(
+        BREAKGLASS,
+        f'head {pull.head_sha[:12]} carries no success verdict ({EVIDENCE_PREFIX}* or a {CONTEXT_PREFIX}<part>): '
+        'break-glass skips the merge flow, never the evidence',
+        f'post the evidence on this head (verify --post) or let a part pass at it, then rerun python -m '
+        f'dev_lab.dev.forge pr breakglass {pull.number} --reason "..."',
+    )]  # fmt: skip
+
+
+def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
+    """Why *pull* may not merge by break-glass, when *root* declares the gate: no verdict, or no contracts review."""
+    if not declares(root, BREAKGLASS):
+        return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
+    return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]

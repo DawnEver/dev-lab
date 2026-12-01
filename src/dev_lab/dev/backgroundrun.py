@@ -13,20 +13,21 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
+from lab_commons.liveness import creation_stamp, still_the_same_process
 
 from dev_lab.dev.checkout import git_out, worktrees
 from dev_lab.dev.venvpointer import current_interpreter
 
-__all__ = ['RECLAIM_LOCK', 'STALE_LOCK_S', 'common_dir', 'detach_argv', 'held', 'main_checkout', 'repo_main']
+__all__ = ['RECLAIM_LOCK', 'STALE_LOCK_S', 'common_dir', 'detach_argv', 'held', 'holder', 'main_checkout', 'repo_main']
 
 #: The per-repo reclaim lock: the reclaim and an approved branch delete serialize on it.
 RECLAIM_LOCK: Final = 'dev-lab-reclaim.lock'
-#: A lock this old belongs to a run that died; the next run takes it over.
+#: A lock this old belongs to a run that died, whatever its record says; the next run takes it over.
 STALE_LOCK_S: Final = 6 * 3600.0
 #: Windows: no console window, its own process group, out of the hook runner's job (``subprocess`` names).
 _DETACHED: Final = 0x08000000 | 0x00000200
@@ -55,13 +56,34 @@ def common_dir(root: Path) -> Path:
     return Path((out or '').strip() or root / '.git')
 
 
+def holder(lock: Path) -> str | None:
+    """Who holds *lock* -- ``'pid <n> since <time>'`` -- or ``None`` when no LIVE process does.
+
+    The record is ``<pid> <creation stamp>``; a holder whose pid is gone, or whose pid now names a different process
+    (:func:`lab_commons.liveness.still_the_same_process`), holds nothing. A record that cannot be read yet (a holder
+    between its create and its write) cannot disprove a holder, so it is held.
+    """
+    try:
+        since = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(lock.stat().st_mtime))
+        words = lock.read_bytes().decode('ascii', 'replace').split()
+    except OSError:
+        return None if not lock.exists() else 'an unreadable record'
+    match words:
+        case [pid, *created] if pid.isdigit() and all(c.isdigit() for c in created[:1]):
+            stamp = int(created[0]) if created else None
+            return f'pid {pid} since {since}' if still_the_same_process(int(pid), stamp) else None
+        case _:
+            return f'an unwritten record since {since}'
+
+
 @contextlib.contextmanager
 def held(
     root: Path, *, name: str = RECLAIM_LOCK, stale_s: float = STALE_LOCK_S, at: Path | None = None
-) -> Iterator[bool]:
-    """Hold *root*'s lock *name* for the block; yields ``False`` (and holds nothing) when another run has it.
+) -> Generator[bool]:
+    """Hold *root*'s lock *name* for the block; yields ``False`` (and holds nothing) while a LIVE run has it.
 
-    *at* is the lock file itself, for a lock that belongs to one checkout rather than to the repository.
+    *at* is the lock file itself, for a lock that belongs to one checkout rather than to the repository. A lock whose
+    recorded holder is dead (:func:`holder`) or older than *stale_s* is a crashed run's and is taken over.
     """
     lock = at or common_dir(root) / name
     for _ in range(2):
@@ -69,12 +91,12 @@ def held(
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
         except FileExistsError:
             with contextlib.suppress(OSError):
-                if time.time() - lock.stat().st_mtime > stale_s:
+                if time.time() - lock.stat().st_mtime > stale_s or holder(lock) is None:
                     lock.unlink()
                     continue
             yield False
             return
-        os.write(fd, f'{os.getpid()}\n'.encode())
+        os.write(fd, f'{os.getpid()} {creation_stamp(os.getpid()) or ""}\n'.encode())
         os.close(fd)
         try:
             yield True

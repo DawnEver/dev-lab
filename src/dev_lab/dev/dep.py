@@ -66,7 +66,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from dev_lab.dev.commonsfloor import importing
+from dev_lab.dev.commonsfloor import importing, refused
 from dev_lab.dev.harness import child_env
 
 with importing(entry=__name__ == '__main__'):
@@ -342,15 +342,17 @@ def main(
     locking = args.lock_upgrade is not None
     if why := _dep_cli.argv_error(args, locking=locking):
         parser.error(why)
-    root = _dep_project.target_root(args.bootstrap or args.lock_upgrade or args.root, cwd or Path.cwd())
+    if (root := _dep_project.target_or_refused(args.bootstrap or args.lock_upgrade or args.root, cwd)) is None:
+        return 2
     try:
         if args.dry_run:
             return _run(args, root, locking=locking, run=run, census=census)
         with venvcurrent.exclusive_build(root, census=census):
             return _run(args, root, locking=locking, run=run, census=census)
-    except (venvcurrent.BuildBusy, devdeclared.UvCacheRefused) as exc:
-        emit(f'REFUSED: {exc}')
-        return 1
+    except Exception as exc:  # a known refusal, or a kit that cannot read the family file (commonsfloor)
+        if (code := refused(exc, root, (venvcurrent.BuildBusy, devdeclared.UvCacheRefused), say=emit)) is None:
+            raise
+        return code
 
 
 def _prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str, str]) -> str:

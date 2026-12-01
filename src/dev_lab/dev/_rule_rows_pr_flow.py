@@ -47,6 +47,50 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ),
     ),
     (
+        'ONE-PR-PER-TASK',
+        (
+            # Why: v1 ruling D322 (#442): one task, one PR; a second PR splits its review and its evidence.
+            'A task has ONE open PR: on a repo declaring `[tool.dev_lab.ready] one_pr_per_task = true`, `forge pr '
+            'ready <N>` is refused while another open PR references the same issue (`Refs #N` or a closing verb), '
+            'naming that PR and its branch to push to instead (`forgegates`).'
+        ),
+        ('tests/test_dev_forgegates.py',),
+    ),
+    (
+        'EVIDENCE-AT-HEAD',
+        (
+            # Why: v1 ruling D320 (#442): the author's own run is the merge evidence, bound to the sha it ran on.
+            'A PR is marked ready only with its evidence at its head: on a repo declaring `[tool.dev_lab.ready] '
+            'evidence_at_head = true`, `forge pr ready <N>` is refused unless the head sha carries a `success` '
+            'commit status under `evidence/` (`forgegates`).'
+        ),
+        ('tests/test_dev_forgegates.py',),
+    ),
+    (
+        'D323-REVIEWER',
+        (
+            # Why: v1 rulings D323 and D335 (2) (#442): a contracts-tier change is reviewed BEFORE merge, only it.
+            'A contracts-tier head is reviewed before it merges: on a repo declaring `[tool.dev_lab.ready] '
+            'reviewer_at_head = true`, a head changing a guarded path (a frozen path, a declared IR schema, a '
+            'contracts tree: `forgereview_independent.guarded`, read from the declarations) is refused at `forge pr '
+            'ready` and waits in the merge decision until a forge review APPROVED that exact head; any other head is '
+            'free of it (`forgegates`).'
+        ),
+        ('tests/test_dev_forgegates.py',),
+    ),
+    (
+        'BREAK-GLASS-NEEDS-EVIDENCE',
+        (
+            # Why: audit 2026-11-30 (v1 #442); OPT-IN because break-glass bypasses tests (user ruling 2026-11-30).
+            'Break-glass bypasses tests unless a repo opts in: declaring `breakglass_evidence = true` in '
+            '`[tool.dev_lab.ready]` refuses `forge pr breakglass <N>`, sending nothing, unless the head carries a '
+            '`success` verdict (an `evidence/` status or a `tests/<part>`; '
+            'the review is none) and, when it changes a guarded path, a forge review approving that head '
+            '(`forgegates`).'
+        ),
+        ('tests/test_dev_forgegates.py', 'tests/test_dev_forgebreakglass.py'),
+    ),
+    (
         'FORGE-DOORS-ARE-CONSENT',
         (
             'The forge PR lifecycle verbs (`forge pr create|ready|draft|close-landed|close-superseded`) are checked '

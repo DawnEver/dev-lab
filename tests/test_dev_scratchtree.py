@@ -15,6 +15,9 @@ import subprocess
 import time
 from pathlib import Path
 
+import pytest
+
+from dev_lab.dev import scratchtree as door
 from dev_lab.dev.disposable import disposable_base
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
 from dev_lab.dev.hook_install import unwired
@@ -198,3 +201,39 @@ def test_a_lane_whose_bootstrap_fails_is_named_failed_with_both_doors(tmp_path: 
     assert '-m dev_lab.dev.dep --bootstrap' in made
     assert '-m dev_lab.dev.hook_install --repo' in made
     assert lane(work, 'nolane', 'pr/x/other', 'HEAD', venv=lambda _: 0).startswith('refused'), 'it stands; not remade'
+
+
+def test_a_lane_git_refuses_quotes_git_and_leaves_no_branch(tmp_path: Path) -> None:
+    """Incident 2026-11-30: ``--add`` said only ``git worktree add -b ... failed``; the refusal now quotes git."""
+    work = _repo(tmp_path)
+    made = lane(work, 'nobase', 'pr/x/nobase', 'no-such-base', venv=lambda _: 0)
+    assert _refused(made, 'no-such-base'), made
+    assert 'invalid reference' in made, made
+    assert not _run(work, 'branch', '--list', 'pr/x/nobase').strip()
+    assert not (work / '.claude' / 'worktrees' / 'nobase').exists()
+
+
+def test_a_lane_add_cut_short_rolls_back_its_branch_lock_and_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Incident 2026-11-30: a 30 s bound killed ``git worktree add`` mid-checkout on a slow box.
+
+    It left the branch and a tree locked ``initializing``. Cut short at any point, the door leaves no half state.
+    """
+    work = _repo(tmp_path)
+    monkeypatch.setattr(door, 'ADD_TIMEOUT_S', 0.001)
+    made = lane(work, 'cut', 'pr/x/cut', 'HEAD', venv=lambda _: 0)
+    assert _refused(made, 'did not answer within'), made
+    tree = work / '.claude' / 'worktrees' / 'cut'
+    assert not _run(work, 'branch', '--list', 'pr/x/cut').strip(), 'the branch it created is rolled back'
+    assert tree.as_posix() not in {Path(p).as_posix() for p in _registered(work)}
+    assert not tree.exists()
+    assert not (work / '.git' / 'worktrees' / 'cut').exists(), 'no lock or admin directory is left'
+
+
+def test_a_lane_never_deletes_a_branch_it_did_not_create(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    _run(work, 'branch', 'pr/x/held')
+    made = lane(work, 'held', 'pr/x/held', 'HEAD', venv=lambda _: 0)
+    assert _refused(made, 'already exists'), made
+    assert _run(work, 'branch', '--list', 'pr/x/held').strip()
