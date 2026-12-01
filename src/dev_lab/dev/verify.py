@@ -49,7 +49,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, ownerdag, passthrough, verifiedby
+from dev_lab.dev import buildidentity, cargostep, depneeds, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev.changeselect import changed_paths, select
@@ -220,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ValueError as why:
         refused = refused or f'verify: refused -- {why}'
-    refused = refused or _needs_refusal(root, parsed.part)
+    refused = refused or _env_refusal(root, parsed.part)
     refused = refused or scan_refusal(root)  # DECLARED-LAYOUT / NO-BACKUP-COPIES: the incremental scan, every run
     # IR-STALE-GENERATED / IR-VERSION-NOT-BUMPED (dev.irschema); OWNER-DAG / NO-DETOUR, when declared
     refused = refused or stale_refusal(root) or ownerdag.refusal(root) or passthrough.refusal(root)
@@ -321,12 +321,16 @@ def _post_cited(root: Path, log: str, posted: tuple[str, ...], *, part: str, pro
         emit(post_cited(root, log, posted, head=head_sha(root), dirt=status_paths(root), part=part))
 
 
-def _needs_refusal(root: Path, part: str) -> str | None:
-    """A part whose need maps to an extra this environment lacks, refused with its sync door (D78)."""
+def _env_refusal(root: Path, part: str) -> str | None:
+    """The environment unfit to judge, refused with its sync door.
+
+    A native built from other inputs than the tree's (:mod:`dev_lab.dev.buildidentity`), so neither the run cache
+    nor pytest ever judges a stale binary; or a part whose need maps to an extra it lacks (D78).
+    """
     if not part:
-        return None
+        return buildidentity.refusal()
     try:
-        return depneeds.missing_for_part(root, part)
+        return buildidentity.refusal() or depneeds.missing_for_part(root, part)
     except ValueError as why:
         return f'verify: refused -- {why}'
 
