@@ -1,4 +1,4 @@
-"""The PIN is the forge's alone (user rulings 2026-10-17, 2026-10-22, 2026-10-24); sibling freshness is prcurrent's.
+"""The PIN is the forge's alone (user rulings 2026-10-17, 2026-10-22, 2026-10-24); sibling freshness is the relock's.
 
 The repo's own suite judges the checked-out commit's PIN on the forge (:mod:`dev_lab.dev.famtests.lockpin`): it
 commits ``uv.lock`` and holds nothing below the newest unreasoned. No pre-push row reads the PIN.

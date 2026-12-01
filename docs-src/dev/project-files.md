@@ -57,8 +57,8 @@ re-render; never hand-edit a rendered file.
   own time with `nightly = "<5-field cron>"` in that table (D63), and a malformed cron is refused by name. GitHub
   starts a scheduled run ~6-8 h late (measured 2026-11-18, `.claude/memory/2026/11/18/`).
 - **A relock re-renders.** Every generated row of `_famfiles_registry.PROJECT_FILES` names its renderer, and
-  `_famfiles_registry.RENDERERS` is read off those rows. After a relock moves the lock, `forge sync` and the forge relock
-  run each renderer whose file the tree holds, with the tree's re-synced `.venv`, and commit the output with the
+  `_famfiles_registry.RENDERERS` is read off those rows. After a relock moves the lock, the relock
+  (`forge sync` on `pr/relock`, the forge relock) runs each renderer whose file the tree holds, with the tree's re-synced `.venv`, and commits the output with the
   lock (`relock.rerender`); a failing renderer restores the tree and refuses. What a renderer reads from the repo
   is declared under `[tool.dev_lab.render]`: `deltas` (the famfiles delta module), `adoption` (the module
   declaring the deny-rules `ADOPTION`) and `shell_doors` (the autodoors shell doors).
