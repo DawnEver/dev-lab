@@ -18,7 +18,7 @@ from typing import Final
 
 from dev_lab.dev.agent_wiring import BACKGROUND_BOUND_S
 
-__all__ = ['HOOK_ROWS', 'IDLE_SESSION', 'ORPHANS', 'Signature']
+__all__ = ['BOX_HOLDER', 'HOOK_ROWS', 'IDLE_SESSION', 'ORPHANS', 'Signature']
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +44,13 @@ ORPHANS: Final = (
     _row('usage-record', r'-m ai_lab\.usage record ', 5 * _HOOK_S),
     _row('node-hook', r'[\\/](?:py|deny-commands|hud-hook|claude-hook|codex-hook|agy-hook)\.m?js\b', _HOOK_S),
     # Any family module run by a family venv's interpreter, a RETIRED ``.venvs/<name>`` included (2026-12-01: one
-    # hung hook from an old checkout's retired venv was read as a live run and blocked every git change).
-    _row('family-module', r'[\\/]\.venvs?[\\/]\S*python[\w.]*"?\s+-m (?:dev_lab|lab_commons|ai_lab)\.', 10 * _HOOK_S),
+    # hung hook from an old checkout's retired venv was read as a live run and blocked every git change). A forge
+    # watch is detached on purpose and holds its venv open: its orphan is live work, never a leak.
+    _row(
+        'family-module',
+        r'[\\/]\.venvs?[\\/]\S*python[\w.]*"?\s+-m (?:dev_lab|lab_commons|ai_lab)\.(?!dev\.forge watch\b)',
+        10 * _HOOK_S,
+    ),
     _row('scratch-monitor', r'[\\/]scratch[\\/]\S*\.(?:sh|py)\b', _HOOK_S),
 )
 
@@ -56,3 +61,7 @@ HOOK_ROWS: Final = tuple(row for row in ORPHANS if row.name != 'scratch-monitor'
 
 #: An agent session root resumed by a handoff (``claude --resume <id>``): idle when its transcript is this old.
 IDLE_SESSION: Final = _row('idle-session', r'\bclaude(?:\.exe)?"?\s(?:.*\s)?--resume[ =](\S+)', 6 * 3600.0)
+
+#: A box claim holder whose parent is dead or recycled (dev-lab #1222): judged by the ledger, not a command line, so
+#: its pattern matches anything; listed at once, stopped only on ``--apply`` -- the ledger stops one past its bound.
+BOX_HOLDER: Final = _row('box-holder', r'', 0.0)

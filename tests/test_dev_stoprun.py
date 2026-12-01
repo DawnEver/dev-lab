@@ -1035,3 +1035,70 @@ def test_a_venv_build_and_its_follow_are_runs_the_build_lock_wall_may_name() -> 
     assert identify('python.exe -m dev_lab.dev.dep --bootstrap D:/r/.claude/worktrees/w')
     assert identify('python.exe -m dev_lab.dev.venvfollow --root D:/r/.claude/worktrees/w')
     assert not identify('python.exe -m dev_lab.dev.depcites'), 'PLANTED CONTROL: a sibling module is no build'
+
+
+def test_the_orphans_of_a_dead_root_are_found_by_its_pid() -> None:
+    """dev-lab #1222: the agent's record names the root it started; the root died and its children did not."""
+    table = {31: (30, 'python -m app case sweep a'), 32: (30, 'python -m app case sweep b'), 33: (31, 'worker')}
+    born = {31: 200, 32: 201, 33: 300}.get
+    killed: list[int] = []
+    code, lines = stop(30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born=born)
+    assert code == 0, lines
+    assert sorted(killed) == [31, 32, 33]
+    assert killed.index(33) < killed.index(31), 'children first'
+
+
+def test_the_orphans_of_a_recycled_root_are_found_by_start_time_and_the_new_holder_is_spared() -> None:
+    """The root's pid now names a YOUNGER unrelated process: only the children born before it are the old root's."""
+    table = {30: (1, 'notepad.exe'), 31: (30, 'python -m app case sweep a'), 34: (30, 'notepad child')}
+    born = {30: 500, 31: 200, 34: 600, 1: 1}.get
+    killed: list[int] = []
+    code, lines = stop(30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born=born)
+    assert code == 0, lines
+    assert killed == [31]
+    assert any('recycled' in line for line in lines)
+
+
+def test_an_orphan_of_another_checkout_is_refused(tmp_path: Path) -> None:
+    table = {31: (30, 'python -m app case sweep a')}
+    killed: list[int] = []
+    code, lines = stop(
+        30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born={31: 200}.get,
+        checkout=tmp_path / 'mine', cwds={31: str(tmp_path / 'other')},
+    )  # fmt: skip
+    assert code == 3, lines
+    assert killed == []
+
+
+@pytest.mark.windows  # POSIX hands an orphan to init: its dead parent is not recorded
+def test_a_real_root_killed_by_its_timeout_leaves_orphans_stoprun_finds() -> None:
+    """The repro with real processes: a root that forks two sleepers and is killed alone, as ``timeout`` does."""
+    sleeper = 'import time; time.sleep(120)'
+    real = getattr(sys, '_base_executable', sys.executable)  # not a venv shim: its pid would not be the root's
+    spawn = (
+        'import subprocess, sys, time; d = subprocess.DEVNULL; '
+        f'[subprocess.Popen([sys.executable, "-c", "{sleeper}"], stdin=d, stdout=d, stderr=d) for _ in range(2)]; '
+        'time.sleep(120)'
+    )
+    root = subprocess.Popen([real, '-c', spawn])
+    kids: list[int] = []
+    try:
+        for _ in range(100):
+            kids = [p for p, (pp, *_) in process_table().items() if pp == root.pid]
+            if len(kids) == 2:
+                break
+            time.sleep(0.1)
+        assert len(kids) == 2
+        root.kill()
+        root.wait(timeout=30)
+        code, lines = stop(root.pid, process_table(), dry_run=False, claimed=_none_claimed)
+        assert code == 0, lines
+        for _ in range(100):
+            if not any(pid_alive(kid) for kid in kids):
+                break
+            time.sleep(0.1)
+        assert not any(pid_alive(kid) for kid in kids)
+    finally:
+        for kid in kids:
+            with contextlib.suppress(OSError):
+                os.kill(kid, signal.SIGTERM)
