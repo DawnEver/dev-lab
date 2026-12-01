@@ -37,10 +37,13 @@ derived from what each is FOR, not from what happens to name it:
 IN FLIGHT IS ONE FUNCTION, :func:`in_flight`, and every rule that keeps something for being in flight
 reads it: a sha a live run file names (``forge-runs/``), a sha a queued or running Slurm job of this
 account works under (``squeue --me -o %Z`` at or under ``runs/<sha>/tree`` or ``jobs/<sha>``,
-:func:`occupied_shas`), or a sha ACTIVE within ``min_age`` -- its run state, its tree, its artifact,
+:mod:`dev_lab.dev.retentionqueue`), or a sha ACTIVE within ``min_age`` -- its run state, its tree, its artifact,
 or a stream directory under ``.lab-ci`` touched (being built, or a round ended and not yet gathered). An unreadable
-queue (``None``) keeps every tree. NOT "no record yet": measured 2026-10-15 on the served accounts, 9 run
-states in 10 had no record -- runs SUPERSEDED by a newer commit or released, which nobody will ever gather --
+queue (``None``) keeps every tree but a FINISHED run's (every part recorded: no job of it is left to work there),
+and says so in :attr:`Plan.notes` (measured 2026-11-30: a verification account's dry run, its kit retention
+started outside the account's declared setup, selected no tree of 965,753 files under ``runs``). NOT "no record
+yet": measured 2026-10-15 on the served accounts, 9 run states in 10 had no record -- runs SUPERSEDED by a
+newer commit or released, which nobody will ever gather --
 and that clause kept 79 trees of 81 and every env.
 
 THE COLLECT CACHE (``collect/``, :mod:`lab_commons.hpc.collect`) is one ``<key>.json`` per collection key,
@@ -77,22 +80,20 @@ import dataclasses
 import json
 import re
 import shutil
-import subprocess
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
-import lab_commons.launch as _door
 from lab_commons.hpc.layout import ROOT
 from lab_commons.hpc.records import stream_sources
 from lab_commons.hpc.retired import refuse_retired_keys
-from lab_commons.hpc.slurm import WORKDIRS_COMMAND, parse_workdirs
 
 from dev_lab.dev import retentionrust as _rust
 from dev_lab.dev.forgecarry import read_by
 from dev_lab.dev.retentionfailed import failed_shas
+from dev_lab.dev.retentionqueue import UNREAD_QUEUE
 from dev_lab.dev.storage import worktrees_root
 from dev_lab.dev.tablequantity import quantity, values
 
@@ -105,9 +106,7 @@ __all__ = [
     'idle_for',
     'in_flight',
     'load_policy',
-    'occupied_shas',
     'runs',
-    'slurm_occupied',
     'workstation_plan',
 ]
 
@@ -170,6 +169,7 @@ class Plan:
     doomed: tuple[Doomed, ...]
     harder: tuple[Doomed, ...] = ()
     commands: tuple[tuple[str, ...], ...] = ()
+    notes: tuple[str, ...] = ()  # why a rule decided less than it could, each naming its cause
 
 
 def _age(path: Path, now: datetime) -> timedelta:
@@ -246,29 +246,6 @@ def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[s
     return {sha for tip in set(tips) for sha in read_by(root, tip, shas)}
 
 
-def occupied_shas(workdirs: Iterable[str]) -> set[str]:
-    """The ``<sha>`` of every ``runs/<sha>/tree`` or ``jobs/<sha>`` a Slurm job's workdir is or lies under."""
-    shas = set()
-    for workdir in workdirs:
-        parts = workdir.split('/')  # Slurm's paths are POSIX
-        for i in range(len(parts) - 1):
-            if (parts[i] == 'jobs' and parts[i + 1]) or (
-                parts[i] == 'runs' and parts[i + 1] and parts[i + 2 : i + 3] == ['tree']
-            ):
-                shas.add(parts[i + 1])
-    return shas
-
-
-def slurm_occupied(run: Callable[..., Any] = _door.run) -> set[str] | None:
-    """:func:`occupied_shas` of this account's queued and running jobs; ``None`` when the queue is unreadable."""
-    try:
-        done = run(list(WORKDIRS_COMMAND), capture_output=True, text=True, encoding='utf-8', errors='replace',
-                   check=False, timeout=60)  # fmt: skip
-    except OSError, subprocess.SubprocessError:
-        return None
-    return occupied_shas(parse_workdirs(done.stdout)) if done.returncode == 0 else None
-
-
 def cluster_plan(
     home: Path,
     policy: Policy,
@@ -285,7 +262,7 @@ def cluster_plan(
 
     *home* is the login's home (slurm outputs, toolchains, uv's retired default cache); *root* the account layout.
 
-    *occupied* is :func:`slurm_occupied`: those trees are in flight; ``None`` (unreadable) keeps every tree.
+    *occupied* is ``retentionqueue.slurm_occupied``: those trees are in flight; ``None`` (unreadable) keeps every tree.
     *checkouts* are the served checkouts, whose rust toolchain pins are kept (:mod:`.retentionrust`).
     """
     ci, sources = root, set(sources)
@@ -307,18 +284,19 @@ def cluster_plan(
             harder.append((when, sha))
         else:
             doomed += [Doomed(part, 'run-not-a-carry-source') for part in _parts(path)]
-    if occupied is not None:
-        unrecorded = {path.name: state for path, state, _ in states if 'record' not in state}
-        doomed += [
-            Doomed(
-                tree,
-                'tree-not-in-flight',
-                keep=_kept_streams(ci, tree.parent.name, unrecorded.get(tree.parent.name)),
-                idle_hours=policy.min_age / _HOUR,
-            )
-            for tree in _trees(ci)
-            if tree.parent.name not in kept
-        ]
+    unrecorded = {path.name: state for path, state, _ in states if 'record' not in state}
+    # a recorded run's parts all ended, so no job of it works in its tree: an unreadable queue keeps only the rest
+    finished = {path.name for path, state, _ in states if 'record' in state}
+    doomed += [
+        Doomed(
+            tree,
+            'tree-not-in-flight',
+            keep=_kept_streams(ci, tree.parent.name, unrecorded.get(tree.parent.name)),
+            idle_hours=policy.min_age / _HOUR,
+        )
+        for tree in _trees(ci)
+        if tree.parent.name not in kept and (occupied is not None or tree.parent.name in finished)
+    ]
     doomed += _retired_kept_streams(ci, states)
     if occupied is not None:
         doomed += _dead_artifacts(ci / 'artifacts', flying)
@@ -334,7 +312,8 @@ def cluster_plan(
     doomed += [Doomed(run, 'run-emptied', if_empty=True) for run in _entries(ci / 'runs')
                if run.is_dir() and set(_entries(run)) <= going]  # fmt: skip
     doomed = [d for d in doomed if d.path.exists() or d.path.is_symlink()]
-    return Plan(tuple(doomed), hard, tuple(commands))
+    notes = () if occupied is not None else (UNREAD_QUEUE,)
+    return Plan(tuple(doomed), hard, tuple(commands), notes)
 
 
 def _dead_artifacts(store: Path, flying: set[str]) -> list[Doomed]:

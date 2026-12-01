@@ -17,7 +17,7 @@ from _forge_fake import git_out, run_git
 from lab_commons.hpc.slurm import parse_workdirs
 from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import retention, retentionheld, retentionplan
+from dev_lab.dev import retention, retentionheld, retentionqueue
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota
 from dev_lab.dev.retention import apply, serve_pass
 from dev_lab.dev.retentionplan import (
@@ -27,10 +27,10 @@ from dev_lab.dev.retentionplan import (
     cluster_plan,
     in_flight,
     load_policy,
-    occupied_shas,
     runs,
     workstation_plan,
 )
+from dev_lab.dev.retentionqueue import occupied_shas
 
 NOW = datetime(2026, 10, 13, 12, tzinfo=UTC)
 OLD = NOW - timedelta(days=10)
@@ -384,14 +384,22 @@ def test_a_tree_a_slurm_job_runs_in_is_kept_under_every_rule(home: Path) -> None
     assert not (home / 'lab' / 'runs' / 'a4' / 'tree').exists(), 'PLANTED CONTROL: pressure still prunes the rest'
 
 
-def test_an_unreadable_queue_deletes_no_tree(home: Path) -> None:
-    plan = cluster_plan(home, POLICY, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES, occupied=None)
-    near = Usage(used=95 * 10**9, limit=100 * 10**9, files=None, files_limit=None)
-    apply(plan, POLICY, usage=near, dry_run=False, say=lambda _: None, run=_no_run)
-    trees = home / 'lab' / 'runs'
-    assert {t.name for t in trees.iterdir()} >= {'a1', 'a2', 'a3', 'a4', 'a5', 'g1', 'orphan'}
-    assert not (home / 'lab' / 'runs' / 'a1' / 'base').exists(), 'PLANTED CONTROL: the run rules still decide runs'
-    assert not any(d.rule.endswith('-unreferenced') or d.rule == 'tree-not-in-flight' for d in plan.doomed)
+def test_an_unreadable_queue_still_reclaims_a_finished_runs_tree(home: Path) -> None:
+    # measured 2026-11-30 on a verification account: 965,753 files under runs/, the dry run selected no tree --
+    # an unreadable queue kept EVERY tree, though a recorded run's parts all ended and no job can work in its tree
+    _run(home, 'live1', 'e1', OLD)  # recorded, yet named by a live run file: in flight
+    plan = cluster_plan(home, POLICY, root=home / 'lab', now=NOW, live={'f1', 'live1'}, repo='r', sources=SOURCES,
+                        occupied=None)  # fmt: skip
+    trees = {d.path.parent.name for d in plan.doomed if d.rule == 'tree-not-in-flight'}
+    assert trees == {'a1', 'a2', 'a3', 'a4', 'a5', 'b1'}, 'every finished, idle, not-live run'
+    assert not trees & {'f1', 'g1', 'orphan', 'building', 'live1'}, 'unfinished or stateless trees stay unprovable'
+    assert all(d.idle_hours is not None for d in plan.doomed if d.rule == 'tree-not-in-flight'), 're-read at removal'
+    assert not any(d.rule.endswith('-unreferenced') for d in plan.doomed), 'builds stay unprovable'
+    assert any('queue' in note and 'squeue' in note for note in plan.notes), 'the wall names its cause'
+
+
+def test_a_readable_queue_says_nothing(home: Path) -> None:
+    assert _plan(home).notes == ()
 
 
 def test_the_queue_read_fails_closed() -> None:
@@ -401,10 +409,10 @@ def test_the_queue_read_fails_closed() -> None:
     def answer(code: int, out: str) -> Callable[..., object]:
         return lambda *_, **__: subprocess.CompletedProcess([], code, out, '')
 
-    assert retentionplan.slurm_occupied(run=broken) is None, 'no squeue: unprovable'
-    assert retentionplan.slurm_occupied(run=answer(1, '')) is None, 'squeue failed: unprovable'
-    assert retentionplan.slurm_occupied(run=answer(0, SQUEUE)) == {'orphan', 'a3'}
-    assert retentionplan.slurm_occupied(run=answer(0, '')) == set(), 'an empty queue occupies nothing'
+    assert retentionqueue.slurm_occupied(run=broken) is None, 'no squeue: unprovable'
+    assert retentionqueue.slurm_occupied(run=answer(1, '')) is None, 'squeue failed: unprovable'
+    assert retentionqueue.slurm_occupied(run=answer(0, SQUEUE)) == {'orphan', 'a3'}
+    assert retentionqueue.slurm_occupied(run=answer(0, '')) == set(), 'an empty queue occupies nothing'
 
 
 TAG: Final = '20261015-055638-r0'

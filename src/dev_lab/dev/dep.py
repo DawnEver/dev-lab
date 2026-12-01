@@ -82,18 +82,18 @@ with importing(entry=__name__ == '__main__'):
         _dep_local,
         _dep_plan,
         _dep_project,
-        cargostep,
         depneeds,
         devdeclared,
-        heavybox,
         toolchain,
         venvcurrent,
         worktreeseeds,
     )
     from dev_lab.dev._dep_aftersync import after_sync, retire_anchors
+    from dev_lab.dev._dep_build import NativeBuild
     from dev_lab.dev._dep_network import CHILD_WALL_S, init_submodules, run_change
     from dev_lab.dev._dep_pip import Mode, Version, pip_argv
     from dev_lab.dev._dep_publish import publish_built
+    from dev_lab.dev._dep_report import Report
     from dev_lab.dev.envseat import EnvironmentSeat
     from dev_lab.dev.liverun import Census, env_in_use, executing_from
 
@@ -152,12 +152,13 @@ def current_env_key() -> str:
     return env_key(env_manifest())
 
 
-def _held_refusal(name: str, refused: Refused, prefix: str) -> HeldEnvironmentError:
+def _held_refusal(name: str, refused: Refused, prefix: str, wait_s: float) -> HeldEnvironmentError:
     """H1, PREVENTED: the seat was not granted; the refusal names who holds it, or the queue ahead when nobody does."""
     if not EnvironmentSeat.holders(prefix):
         return HeldEnvironmentError(
-            f'{name}: {refused}. Nothing holds this environment: the box queue is ahead of it. Re-issue when it '
-            f'drains; nothing else is required.'
+            f'{name}: {refused}. Nothing holds this environment: the box queue is ahead of it after waiting '
+            f'{wait_s:.0f} s (its bound). `python -m lab_commons.box claims` names what holds the room; re-issue '
+            f'when it drains; nothing else is required.'
         )
     return HeldEnvironmentError(
         f'{name}: a verdict is running in this environment ({refused}). Its env_key is '
@@ -165,44 +166,6 @@ def _held_refusal(name: str, refused: Refused, prefix: str) -> HeldEnvironmentEr
         f'an environment it never tested. Wait for that run to finish and re-issue; nothing else is '
         f'required.'
     )
-
-
-@dataclass(frozen=True, slots=True)
-class Report:
-    """What the door did, in the terms the invariant is stated in -- and what it could not check."""
-
-    repo: str
-    prefix: str
-    argv: tuple[str, ...]
-    returncode: int | None
-    before: str
-    after: str | None
-    retired: tuple[str, ...]
-    gaps: tuple[str, ...]
-
-    @property
-    def moved(self) -> bool:
-        """Did the environment change? ``False`` for a dry run, which changed nothing by construction."""
-        return self.after is not None and self.after != self.before
-
-    def render(self) -> str:
-        """The lines a caller prints. Every gap is rendered, because a silent skip is a vacuous green."""
-        if len(self.argv) > 1 and self.argv[1] == 'lock':
-            verb = 'would resolve' if self.returncode is None else 'resolved'
-        else:
-            verb = 'would install' if self.returncode is None else 'installed'
-        lines = [
-            f'{self.repo}: {verb} into {self.prefix}',
-            f'  command: {" ".join(self.argv)}',
-            f'  env_key: {self.before} -> {self.after or "(unchanged: nothing ran)"}',
-        ]
-        if self.returncode not in (None, 0):
-            lines.append(f'  the command FAILED with exit code {self.returncode}; the checks below still ran')
-        lines.extend(f'  retired {path} -- env_key has moved' for path in self.retired)
-        if self.moved and not self.retired:
-            lines.append('  env_key moved and no anchor existed to retire')
-        lines.extend(f'  {gap}' for gap in self.gaps)
-        return '\n'.join(lines)
 
 
 def mutate(
@@ -308,16 +271,20 @@ def _change(
         users = executing_from(prefix, census=census)
         gaps.extend(_dep_plan.blockers(prefix, env_in_use(port.name, prefix, users) if users else ''))
         return Report(port.name, prefix, tuple(argv), None, _key(port, base or python), None, (), tuple(gaps))
+    build = NativeBuild.of(list(argv), cwd)  # a native build runs in the box at its measured cost; a seat asks none
     try:
-        cost = heavybox.build_cost(native=cwd is not None and bool(cargostep.tracked_workspaces(cwd)))
-        wait_s = heavybox.MEASURE_WAIT_S if cost else 0.0  # a native build queues behind heavy work; a seat never
-        with EnvironmentSeat(prefix, f'dep:{port.name}', wait_s=wait_s, cost=cost).held():
+        with EnvironmentSeat(prefix, f'dep:{port.name}').held():
             if users := executing_from(prefix, census=census):
                 raise HeldEnvironmentError(env_in_use(port.name, prefix, users))
             before = _key(port, base or python)
             returncode = None
             try:
-                returncode = run_change(argv, run=run, timeout=timeout, cwd=cwd, environment=environment)
+                returncode = run_change(
+                    build.argv, verb=argv, run=run, timeout=timeout, cwd=cwd, environment=environment
+                )
+                if why := build.refusal():
+                    why = f'{port.name}: {why}'
+                    raise HeldEnvironmentError(why)
                 if not returncode and then is not None:
                     returncode = then()  # in the SAME seat: nothing runs between the sync and what lands on it
             finally:
@@ -325,7 +292,7 @@ def _change(
                 retired = retire_anchors(declared) if declared and after != before else ()
             return Report(port.name, prefix, tuple(argv), returncode, before, after, retired, tuple(gaps))
     except Refused as exc:
-        raise _held_refusal(port.name, exc, prefix) from exc
+        raise _held_refusal(port.name, exc, prefix, 0.0) from exc
 
 
 def main(
@@ -438,7 +405,7 @@ def _run(
     stale = publish_built(root, prefix, live, ok=not result.returncode, census=census)
     _name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
     synced = not args.dry_run and not result.returncode
-    return result.returncode or (after_sync(root, python, run=run) if synced else 0) or stale
+    return result.returncode or (after_sync(root, python, run=run, relocked=locking) if synced else 0) or stale
 
 
 def _name_a_stale_lock(
