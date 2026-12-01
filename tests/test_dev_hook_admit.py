@@ -44,13 +44,38 @@ def _payload(command: str, cwd: Path) -> dict[str, object]:
 
 @pytest.mark.parametrize('command', _LINES)
 def test_an_unwired_checkout_is_refused_by_name_for_each_verb(repo: Path, command: str) -> None:
-    """PLANTED CONTROL: nothing installed -- every history-writing verb is refused, naming both doors."""
+    """PLANTED CONTROL: nothing installed -- every history-writing verb is refused, naming the wiring door.
+
+    The door is the hook install alone, run from the interpreter at hand -- never an environment build of the
+    target, which queued a second checkout's wiring behind a native build's memory claim.
+    """
     said = _hook_admit.payload_refusal(_payload(command, repo), hook_install.unwired, 'py')
     assert said is not None
     assert said.startswith(f'{_hook_admit.RULE_ID}: {repo.resolve().as_posix()}')
-    assert f'py -m dev_lab.dev.dep --bootstrap {repo.resolve().as_posix()}' in said
-    assert '-m dev_lab.dev.hook_install --repo' in said
-    assert '--install' in said
+    assert 'dep --bootstrap' not in said
+    assert f'py -m dev_lab.dev.hook_install --repo {repo.resolve().as_posix()} --install' in said
+
+
+def test_the_door_wires_a_tree_from_this_interpreter_building_nothing_and_claiming_nothing(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured 2026-12-01: the door began with an environment build, and a busy box refused its 8 GB claim.
+
+    The door run here is the one the refusal prints, on a tree with no environment: it leaves the tree wired, with
+    no environment made and no row on the box ledger, and the refused verb is then admitted.
+    """
+    ledger = tmp_path / 'resources'
+    monkeypatch.setenv('LAB_COMMONS_RESOURCE_DIR', str(ledger))
+    payload = _payload('git push origin HEAD', repo)
+    said = _hook_admit.payload_refusal(payload, hook_install.unwired, 'py')
+    assert said is not None
+    door = said.split('`')[1].split()
+    assert door[:3] == ['py', '-m', 'dev_lab.dev.hook_install']
+    assert hook_install.report_installation(door[3:]) == 0
+    assert _hook_admit.payload_refusal(payload, hook_install.unwired, 'py') is None
+    assert not [path for path in repo.iterdir() if path.name.startswith('.venv')], 'the door built an environment'
+    assert not ledger.exists() or not any(ledger.rglob('*')), 'the door wrote to the box ledger'
+    assert 'dep --bootstrap' not in str(_deny_hookswired_row.HOOKS_ARE_WIRED['remedy'])
 
 
 @pytest.mark.parametrize('command', _LINES)
@@ -148,6 +173,6 @@ def test_the_refusal_prints_the_runnable_door_on_its_own_line(repo: Path) -> Non
     said = _hook_admit.payload_refusal(_payload('git merge x', repo), hook_install.unwired, 'py')
     assert said is not None
     where = repo.resolve().as_posix()
-    door = f'py -m dev_lab.dev.dep --bootstrap {where} && py -m dev_lab.dev.hook_install --repo {where} --install'
+    door = f'py -m dev_lab.dev.hook_install --repo {where} --install'
     assert door in said.splitlines()
     assert walls.has_remedy(said)
