@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from lab_commons.box import GB, Capacity, ProcessEnd, Refused, hold
 from lab_commons.box.ledger import BOX_ENV, INSIDE_ENV
+from lab_commons.compute import learned
 
 from dev_lab.dev import cargostep, heavybox
 from tests._box_fake import ended, quiet, record
@@ -130,6 +131,62 @@ def test_a_second_heavy_claim_queues_naming_the_first(builds: int) -> None:
 
 
 @pytest.mark.usefixtures('outside_a_claim')
-def test_a_native_dependency_sync_holds_the_cargo_cost_and_a_pure_one_none() -> None:
-    assert heavybox.build_cost(native=True) == dict(heavybox.CARGO_COST)
-    assert heavybox.build_cost(native=False) == {}
+def test_a_native_dependency_sync_holds_the_build_cost_and_a_pure_one_none() -> None:
+    """LIVE 2026-11-29 (v1 #1, host G): a relock's sync asked the 8 GB of a cargo TEST link and was refused at once.
+
+    One cdylib built by maturin links no test binaries: it declares its own, smaller cost.
+    """
+    assert heavybox.build_cost(native=True, repo='') == dict(heavybox.BUILD_COST)
+    assert heavybox.BUILD_COST['mem_gb'] < heavybox.CARGO_COST['mem_gb']
+    assert heavybox.build_cost(native=False, repo='') == {}
+
+
+@pytest.fixture
+def learned_here(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A learned table of the test's own."""
+    monkeypatch.setattr(learned, 'directory', lambda: tmp_path / 'learned')
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_native_build_claims_its_measured_peak_and_the_declared_estimate_until_one_exists() -> None:
+    """v1 #442 item 4: the claim is the box's record of this repo's builds, the declared 4 GB only before one."""
+    assert heavybox.build_cost(native=True, repo='https://g/v1.git')['mem_gb'] == heavybox.BUILD_MEM_GB
+    learned.record_run('https://g/v1.git', heavybox.BUILD_PRODUCER, (), learned.Run(2.0, 60.0, 30.0), ended='exit')
+    measured = heavybox.build_cost(native=True, repo='https://g/v1.git')
+    assert measured['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM)
+    assert heavybox.build_cost(native=True, repo='https://g/other.git')['mem_gb'] == heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) -> None:
+    """The build is admitted within BUILD_WAIT_S and measured; the measure is what the next claim reads."""
+    outcome = tmp_path / 'build.json'
+    argv = heavybox.build_boxed(['uv', 'sync'], {'cpu': 2, 'mem_gb': 4.0}, root=tmp_path, outcome=outcome)
+    assert argv[-3:] == ['--', 'uv', 'sync']
+    assert argv[argv.index('--queue-s') + 1] == f'{heavybox.BUILD_WAIT_S:g}'
+    record(argv, ProcessEnd(0, 'exit', 3 * GB, 120.0, 60.0, 'fake', 'k', None))
+    assert heavybox.learn_build('https://g/v1.git', outcome) is None
+    ran = learned.run_of('https://g/v1.git', heavybox.BUILD_PRODUCER, ())
+    assert ran is not None
+    assert ran.peak_mem_gb == pytest.approx(3.0)
+
+
+@pytest.mark.usefixtures('learned_here')
+def test_a_native_build_the_box_did_not_admit_or_killed_is_named(tmp_path: Path) -> None:
+    outcome = tmp_path / 'build.json'
+    record(['--outcome', str(outcome)], Refused('dep build: not admitted -- lacking mem_gb (4 asked, 3 free)'))
+    why = heavybox.learn_build('https://g/v1.git', outcome)
+    assert why is not None
+    assert f'{heavybox.BUILD_WAIT_S:.0f} s' in why
+    assert 'lacking mem_gb' in why
+    assert 'python -m lab_commons.box claims' in why
+    record(['--outcome', str(outcome)], ProcessEnd(-1, 'memory', 4 * GB, 1.0, 1.0, 'fake', 'k', None))
+    killed = heavybox.learn_build('https://g/v1.git', outcome)
+    assert killed is not None
+    assert 'memory' in killed
+    assert 'next sync' in killed
+
+
+def test_a_native_dependency_sync_waits_a_bounded_time_in_the_queue() -> None:
+    """Short memory is a wait, not an instant refusal: longer than a targeted measure's, and finite."""
+    assert heavybox.MEASURE_WAIT_S < heavybox.BUILD_WAIT_S <= heavybox.WAIT_S

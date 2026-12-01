@@ -13,6 +13,8 @@ than skipped.
 from __future__ import annotations
 
 import importlib.util
+import os
+import subprocess
 import sys
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -20,13 +22,13 @@ from pathlib import Path
 from typing import Final
 
 import pytest
-from _box_fake import quiet
-from lab_commons.box import BOX_ENV, GB, Capacity, NotAdmitted, hold, not_admitted
+from _box_fake import quiet, record
+from lab_commons.box import BOX_ENV, GB, Capacity, NotAdmitted, Refused, hold, not_admitted
 from lab_commons.census import Process
 from lab_commons.compute.model import Demand
 
+from dev_lab.dev import _dep_build, heavybox, liverun
 from dev_lab.dev import dep as dep_module
-from dev_lab.dev import liverun
 from dev_lab.dev._dep_pip import Mode, Version, has_pip, pip_argv
 from dev_lab.dev.dep import (
     NO_ANCHORS_DECLARED,
@@ -296,6 +298,30 @@ def test_a_dry_run_makes_no_claim_on_the_box(monkeypatch: pytest.MonkeyPatch) ->
     assert run.calls == []
 
 
+_DEAD_HOLDER = (
+    'import os, sys\n'
+    'from dev_lab.dev.envseat import EnvironmentSeat\n'
+    'with EnvironmentSeat(sys.argv[1], "dep:a-bootstrap-that-died").held():\n'
+    '    os._exit(0)\n'
+)
+
+
+def test_a_seat_whose_holder_died_is_reclaimed_at_the_next_admission() -> None:
+    """A lease ends with its process: a holder killed inside its seat leaves a row a day ahead, and it blocks nothing.
+
+    The ledger (``lab_commons.box``) reaps a row whose pid is gone at the next admission; this pins that the
+    dependency door rides on it. PLANTED CONTROL: a LIVE holder refuses
+    (``test_a_run_holding_this_environment_refuses_and_names_the_holder_and_the_remedy``).
+    """
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+    subprocess.run([sys.executable, '-c', _DEAD_HOLDER, sys.prefix], check=True, env=env, timeout=120)
+    run = _Run()
+    report = mutate(_REQS, port=Port(name='repo', key=_keys('same')), run=run)
+    assert report.returncode == 0
+    assert len(run.calls) == 1
+    assert not EnvironmentSeat.holders(sys.prefix)
+
+
 def test_a_failed_command_still_checks_whether_the_environment_moved(tmp_path: Path) -> None:
     """A non-zero pip is not a promise that nothing changed, and the door does not make one."""
     anchors = _anchors(tmp_path, 'gate.verdict')
@@ -367,3 +393,49 @@ def test_a_watch_holding_the_environment_is_named_with_its_stop_and_rearm(monkey
     with pytest.raises(HeldEnvironmentError) as plain:
         mutate(_REQS, port=Port(name='x'), run=_Run(), census=lambda: [watch, runner])
     assert 're-arm' not in str(plain.value)
+
+
+def test_a_queued_refusal_names_the_bound_it_waited_and_the_door(monkeypatch: pytest.MonkeyPatch) -> None:
+    """LIVE 2026-11-29 (v1 #1, host G): a sync's native build refused on short memory named neither bound nor door."""
+    boxed: list[tuple[str, ...]] = []
+
+    class _Queued(_Run):
+        def __call__(self, argv: list[str], **kwargs: object) -> _Run:
+            boxed.append(tuple(argv))
+            record(argv, Refused('dep build: not admitted -- no room -- lacking mem_gb (4 asked, 3 free)'))
+            return super().__call__(argv, **kwargs)
+
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(_dep_build.sys, 'platform', 'win32')
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    with pytest.raises(HeldEnvironmentError) as caught:
+        dep_module._change(
+            ['uv', 'sync'],
+            port=Port(name='x'),
+            prefix=sys.prefix,
+            python=None,
+            run=_Queued(),
+            dry_run=False,
+            cwd=Path.cwd(),
+        )
+    message = str(caught.value)
+    assert boxed
+    assert boxed[0][boxed[0].index('--queue-s') + 1] == f'{heavybox.BUILD_WAIT_S:g}'
+    assert boxed[0][-3:] == ('--', 'uv', 'sync')
+    assert f'{heavybox.BUILD_WAIT_S:.0f} s' in message
+    assert 'lacking mem_gb' in message
+    assert 'python -m lab_commons.box claims' in message
+
+
+def test_a_sync_that_rebuilds_no_native_asks_no_build_claim(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #1 65300: a sync whose native inputs did not move was refused for an 8 GB build claim; it asks none."""
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(_dep_build.sys, 'platform', 'win32')
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    idle = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd(), builds=False)
+    assert (idle.argv, idle.record) == (['uv', 'sync'], None)
+    built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd(), builds=True)
+    assert built.record is not None
+    assert '--queue-s' in built.argv
