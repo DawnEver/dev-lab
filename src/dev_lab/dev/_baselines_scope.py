@@ -1,6 +1,6 @@
-"""Which tracked test data H2 refuses: the run store is PRIVATE, so only a private repo is sent there.
+"""Which tracked test data H2 refuses: the object store is PRIVATE, so only a private repo is sent there.
 
-User ruling 2026-11-30: a public repo never depends on the family's private run store. Its tracked synthetic
+User ruling 2026-11-30: a public repo never depends on the family's private object store. Its tracked synthetic
 fixtures (render goldens, sample report formats, anonymised dumps) stay in git -- but each is scanned for a
 private marker (:mod:`dev_lab.dev.privatemarkers`), since a public fixture naming a private host is still wrong.
 
@@ -40,7 +40,7 @@ def data_refusals(
     if private or why:
         unread = f' (visibility unread: {why}; H2 applies)' if why else ''
         return [
-            f'{path}: a tracked data file under tests/ -- move it to the run store with {door} put '
+            f'{path}: a tracked data file under tests/ -- move it to the object store with {door} put '
             f'and delete it{unread}'
             for path in paths
         ]

@@ -72,7 +72,6 @@ from dev_lab.dev.forgerecords import attach, listing
 from dev_lab.dev.forgerequest import UNIT, Declared, UndeclaredRequest
 from dev_lab.dev.forgeschedule import load_schedule
 from dev_lab.dev.forgework import Client
-from dev_lab.dev.storage import StoreUnreached, run_objects
 
 __all__ = [
     'GRAVE',
@@ -383,8 +382,9 @@ def offering_for(repo: Path, sha: str) -> Offer:
 def shared_tier(repo: Path) -> ForgeResults:
     """The shared tier a run of *repo* reads and posts to: its forge's results, a post held offline under *repo*.
 
-    A downstream repo reaches it through an entry point and never builds a forge client; it pairs it with
-    :func:`dev_lab.dev.storage.run_objects` (``ResultStore(root, shared_tier(repo), objects=run_objects(repo))``).
+    A downstream repo reaches it through an entry point and never builds a forge client
+    (``ResultStore(root, shared_tier(repo))``). A result over the tier's limit stays local (``TooLarge``): run output
+    is never uploaded anywhere else (user ruling 2026-11-30).
     """
     return ForgeResults(client_for(repo), pending=pending_dir(repo))
 
@@ -401,11 +401,6 @@ def main(
     parser.add_argument('paths', nargs='+', help='the Job request paths: unit=, bundle=, size=, needs=')
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
-    try:
-        objects = run_objects(root)  # the family's [storage] runs; undeclared: an oversize result stays local
-    except StoreUnreached as refused:
-        emit(f'[unit] refused: {refused}', err=True)
-        return 2
     built = client_for(root) if client is None else client
     units = config_path().parent / 'units' if store is None else store
     try:
@@ -421,7 +416,7 @@ def main(
             return 2
         here = environment_here(root) if unit.engine.environment else None
         executor = LocalExecutor(
-            ResultStore(units, ForgeResults(built, pending=pending_dir(root)), objects=objects),
+            ResultStore(units, ForgeResults(built, pending=pending_dir(root))),
             units / 'journal',
             present=presence_check(here, cached()),
         )

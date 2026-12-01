@@ -1,30 +1,34 @@
-"""``python -m dev_lab.dev.oraclegc report`` -- which objects of the family's run store no lock names (ruling D86).
+"""``python -m dev_lab.dev.oraclegc report [--delete --confirm TOKEN]`` -- what the store holds that no lock names.
 
-The run store (``[storage] runs``, :func:`dev_lab.dev.storage.run_objects`) is content-addressed and write-once: an
-object lives under ``<prefix>/<sha[:2]>/<sha>``, and a repo names the objects it needs by sha256 in a committed lock
-file (:data:`LOCK_NAMES`). The GC ROOTS are every lock on EVERY branch of EVERY family repo (``[repos]`` of the machine
-file): a branch nobody has merged yet still needs its objects.
+The family's ONE remote store (``[storage] objects``, :func:`dev_lab.dev.storage.lock_objects`) holds lock-named
+objects only, at ``sha256/<hex>``, under a total cap (``[storage] objects_cap``; user rulings 2026-11-30, D386 U1).
+A repo names the objects it needs by sha256 in a committed lock file (:data:`LOCK_NAMES`). The GC ROOTS are every
+lock on EVERY branch and EVERY ``archive/*`` tag of EVERY family repo (``[repos]`` of the machine file; D86, D44):
+a branch nobody has merged yet, and a tag that archives a finished migration, still need their objects.
 
-This lane is REPORT-ONLY: there is no delete verb. ``report`` writes, under
-``<output>/<yy>/<mm>/<dd>/oraclegc/``, the objects no root names (size and age), the sha256s a lock names that the
-store does not hold, and totals. A later ``--apply`` is a separate user ruling.
+``report`` lists the WHOLE store -- every key, whatever its prefix, because every byte counts against the cap --
+and writes, under ``<output>/<yy>/<mm>/<dd>/oraclegc/``: the measured total against the cap, the objects and bytes
+under each top-level prefix (and how much of each no lock names), the lock-named objects kept outside
+``sha256/``, the sha256s a lock names that the store does not hold, and EXACTLY the keys ``--delete`` would
+delete, with the confirmation token of that list. It never deletes.
+
+``report --delete --confirm TOKEN`` deletes exactly that list (:mod:`dev_lab.dev._oraclegc_sweep`). Without
+``--confirm`` it is refused; with a token that is not the CURRENT list's (the store or a lock moved since the report
+that printed it) it is refused and a fresh report is written. A key carrying a lock-named sha256 -- under any
+prefix -- is never deleted.
 
 WHICH FILES NAME ROOTS. By default only :data:`LOCK_NAMES`, read whole. A repo whose objects are named by a field
-in other tracked files declares them in its own pyproject, read at EACH branch tip (:data:`OWN_TABLE`, e.g.
-``roots = [{ glob = "cases/**/*.toml", key = "sha256" }]``). A repo that cannot declare (a frozen pre-v1
-repo whose goldens and material cards carry ``sha256 = "..."`` until v1's migration re-homes them under D86) is
-declared for it in :data:`FAMILY_TABLE` of the FAMILY file (the config source's ``family.toml``), which every machine
-file layers under it (:func:`lab_commons.config.section`); ``configcheck`` checks it there and refuses it in a host
-file. Not a host file or a local table: a root set that differs per machine would make one box's garbage another
-box's live object. Not dev-lab's pyproject: a member's name is a
-private fact a tracked public file does not hold. A malformed pattern is :class:`PatternRefused`.
+in other tracked files declares them in its own pyproject, read at EACH ref (:data:`OWN_TABLE`, e.g.
+``roots = [{ glob = "cases/**/*.toml", key = "sha256" }]``). A repo that cannot declare (a frozen one) is declared
+for it in :data:`FAMILY_TABLE` of the FAMILY file (the config source's ``family.toml``), which every machine file
+layers under it (:func:`lab_commons.config.section`); ``configcheck`` checks it there and refuses it in a host file.
+Not a host file or a local table: a root set that differs per machine would make one box's garbage another box's
+live object. Not dev-lab's pyproject: a member's name is a private fact a tracked public file does not hold. A
+malformed pattern is :class:`PatternRefused`.
 
-``--apply`` (deleting what the report lists) does not exist and is not to be added on this module's say: it is
-gated on the user's ruling after the D86 re-homing, once the frozen repos' field-named roots live in locks.
-
-A PARTIAL ROOT SET IS REFUSED, never reported: a repo whose branches cannot be listed, or whose branch tip is not in
-the local checkout, would make every object only it names look like garbage. :class:`RootsUnread` names each such
-repo and its remedy, and no report is written.
+A PARTIAL ROOT SET IS REFUSED, never reported: a repo whose refs cannot be listed, or whose tip is not in the local
+checkout, would make every object only it names look like garbage. :class:`RootsUnread` names each such repo and
+its remedy, and no report is written -- so nothing can be deleted on it either.
 """
 
 from __future__ import annotations
@@ -34,7 +38,7 @@ import re
 import subprocess
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
@@ -45,10 +49,9 @@ from lab_commons.config import section
 from lab_commons.home import repos
 from lab_commons.log import emit
 
-from dev_lab.dev.artifactstores import RcloneStore
+from dev_lab.dev import _oraclegc_sweep as _sweep
 from dev_lab.dev.datedlog import dated_log, declared_output
 from dev_lab.dev.netverb import run_network_verb
-from dev_lab.dev.storage import run_objects
 
 __all__ = [
     'FAMILY_TABLE',
@@ -56,34 +59,33 @@ __all__ = [
     'OWN_TABLE',
     'Forge',
     'GitForge',
+    'Held',
     'Missing',
     'Pattern',
     'PatternRefused',
     'Report',
     'RootsUnread',
     'Store',
-    'Stored',
-    'Unreferenced',
     'collect_roots',
     'family_patterns',
     'main',
     'patterns_of',
-    'render',
     'report',
 ]
 
-#: The basenames of the files that name run-store objects by sha256, at any depth of a tree.
-LOCK_NAMES: Final = ('references.lock',)
+#: The basenames of the files that name objects by sha256, at any depth of a tree: a case's references, and the
+#: test and migration baselines (``tests/baselines.lock``, ``migration/baselines.lock``).
+LOCK_NAMES: Final = ('references.lock', 'baselines.lock')
 #: The report's kind: its leaf directory under the dated output tree.
 KIND: Final = 'oraclegc'
 
-#: A stored object's key: ``<sha[:2]>/<sha>``, two segments.
-_SHARDED: Final = 2
 _SHA256: Final = re.compile(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])')
-_HEAD: Final = re.compile(r'^([0-9a-f]{40})\trefs/heads/(\S+)$', re.MULTILINE)
+#: A root ref: every branch head, and every ``archive/*`` tag (peeled or not: either names the archived tree).
+_REF: Final = re.compile(r'^([0-9a-f]{40})\trefs/(?:heads/(\S+)|(tags/archive/\S+))$', re.MULTILINE)
+_REFSPECS: Final = ('refs/heads/*', 'refs/tags/archive/*')
 _GIT: Final = 'git'
 _KEY: Final = re.compile(r'[A-Za-z_][A-Za-z0-9_-]*')
-#: Where a repo declares its own root patterns, in its pyproject at each branch tip.
+#: Where a repo declares its own root patterns, in its pyproject at each ref.
 OWN_TABLE: Final = '[tool.dev_lab.oraclegc] roots'
 #: Where the family declares them for a repo that cannot (a frozen one): the family file, rendered into every
 #: machine file.
@@ -116,32 +118,37 @@ def _keyed(key: str) -> re.Pattern[str]:
 
 
 class Forge(Protocol):
-    """Where a repo's branches are read: branch name -> tip sha, every branch the forge holds."""
+    """Where a repo's root refs are read: ref name -> tip sha, every branch and ``archive/*`` tag it holds."""
 
-    def heads(self, name: str, checkout: Path) -> Mapping[str, str]:
-        """Every branch of *name* on its forge; raises :class:`RootsUnread` when it cannot be listed."""
+    def refs(self, name: str, checkout: Path) -> Mapping[str, str]:
+        """Every root ref of *name* on its forge; raises :class:`RootsUnread` when they cannot be listed."""
         ...
 
 
 class Store(Protocol):
-    """The run store's listing: ``rclone lsjson -R`` rows (``Path``, ``Size``, ``ModTime``) under its prefix."""
+    """The object store, whole: its listing, and the one verb that removes keys from it."""
 
     def files(self) -> list[dict[str, Any]]:
-        """Every file under the object prefix, paths relative to it."""
+        """``rclone lsjson -R`` rows (``Path``, ``Size``, ``ModTime``) of EVERY file, paths from the store root."""
+        ...
+
+    def delete(self, keys: Sequence[str], record: Path) -> None:
+        """Delete exactly *keys* (written to *record*, the list the transport is handed)."""
         ...
 
 
 @dataclass(frozen=True)
 class GitForge:
-    """The forge as ``git ls-remote --heads origin``, through the network-verb door."""
+    """The forge as ``git ls-remote origin`` of the branch heads and archive tags, through the network-verb door."""
 
     run: Callable[..., Any] | None = None
 
-    def heads(self, name: str, checkout: Path) -> Mapping[str, str]:
-        """The heads ``origin`` advertises; a refusal or an empty answer is :class:`RootsUnread`."""
-        argv = [_GIT, '-C', str(checkout), 'ls-remote', '--heads', 'origin']
+    def refs(self, name: str, checkout: Path) -> Mapping[str, str]:
+        """The heads and ``archive/*`` tags ``origin`` advertises; a refusal or an empty answer is unread."""
+        argv = [_GIT, '-C', str(checkout), 'ls-remote', 'origin', *_REFSPECS]
         done = run_network_verb(argv) if self.run is None else run_network_verb(argv, run=self.run)
-        found = {branch: sha for sha, branch in _HEAD.findall(done.attempts[-1].output if done.attempts else '')}
+        said = done.attempts[-1].output if done.attempts else ''
+        found = {head or tag: sha for sha, head, tag in _REF.findall(said)}
         if not done.ok or not found:
             msg = f'{name}: the forge listed no branches ({done.remedy})'
             raise RootsUnread(msg)
@@ -149,20 +156,18 @@ class GitForge:
 
 
 @dataclass(frozen=True)
-class Stored:
-    """One object the store holds."""
+class Held:
+    """One file the store holds: its *key* from the store root, and the lock-named sha256s the key carries."""
 
-    sha256: str
+    key: str
     bytes: int
     modified: datetime
+    named: tuple[str, ...] = ()
 
-
-@dataclass(frozen=True)
-class Unreferenced:
-    """An object no lock names, with its age at the report's instant."""
-
-    stored: Stored
-    age_days: float
+    @property
+    def prefix(self) -> str:
+        """The key's first segment (``sha256``, ``results``, ...); a file at the root is its own prefix."""
+        return self.key.split('/', 1)[0]
 
 
 @dataclass(frozen=True)
@@ -178,12 +183,14 @@ class Report:
     """What the store holds against what the family names."""
 
     repos: tuple[str, ...]
-    branches: int
-    stored: tuple[Stored, ...]
-    referenced: int
-    unreferenced: tuple[Unreferenced, ...]
+    refs: int
+    held: tuple[Held, ...]
     missing: tuple[Missing, ...]
-    foreign: tuple[str, ...] = field(default=())
+
+    @property
+    def unnamed(self) -> tuple[Held, ...]:
+        """Every file whose key carries no lock-named sha256: what ``--delete`` deletes, and nothing else."""
+        return tuple(item for item in self.held if not item.named)
 
 
 def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -245,7 +252,7 @@ def _roots_at(
     if listed.returncode != 0:
         msg = (
             f'{name}: {sha[:12]} is not in the local checkout ({listed.stderr.strip()[-200:]}) -- '
-            f'python -m dev_lab.dev.netverb -- git -C {checkout} fetch origin'
+            f'python -m dev_lab.dev.netverb -- git -C {checkout} fetch origin --tags'
         )
         raise RootsUnread(msg)
     paths = listed.stdout.splitlines()
@@ -271,7 +278,7 @@ def collect_roots(
     names: Sequence[str] = LOCK_NAMES,
     family: Mapping[str, Sequence[Pattern]] | None = None,
 ) -> tuple[dict[str, list[str]], int]:
-    """Every sha256 any root file names on any branch of any repo -> where; and how many branches were read.
+    """Every sha256 any root file names on any root ref of any repo -> where; and how many refs were read.
 
     Raises:
         RootsUnread: naming EVERY repo that could not be read (or declares a malformed pattern), after trying all.
@@ -280,34 +287,32 @@ def collect_roots(
     family = {} if family is None else family
     roots: dict[str, list[str]] = {}
     unread: list[str] = []
-    branches = 0
+    count = 0
     for name, checkout in sorted(repos.items()):
         try:
-            heads = forge.heads(name, checkout)
-            for branch, sha in sorted(heads.items()):
+            refs = forge.refs(name, checkout)
+            for ref, sha in sorted(refs.items()):
                 for path, named in _roots_at(name, checkout, sha, names, family.get(name, ())).items():
                     for sha256 in named:
-                        roots.setdefault(sha256, []).append(f'{name}:{branch}:{path}')
-            branches += len(heads)
+                        roots.setdefault(sha256, []).append(f'{name}:{ref}:{path}')
+            count += len(refs)
         except RootsUnread as cause:
             unread.append(str(cause))
     if unread:
         msg = 'the root set would be partial, so no report was written:\n  ' + '\n  '.join(unread)
         raise RootsUnread(msg)
-    return roots, branches
+    return roots, count
 
 
-def _listed(rows: Iterable[Mapping[str, Any]]) -> tuple[list[Stored], list[str]]:
-    stored: list[Stored] = []
-    foreign: list[str] = []
-    for row in rows:
-        parts = PurePosixPath(row['Path']).parts
-        if len(parts) == _SHARDED and _SHA256.fullmatch(parts[1]) and parts[0] == parts[1][:2]:
-            when = datetime.fromisoformat(str(row['ModTime']))
-            stored.append(Stored(parts[1], int(row['Size']), when))
-        else:
-            foreign.append(row['Path'])
-    return stored, foreign
+def _held(rows: Iterable[Mapping[str, Any]], roots: Mapping[str, object]) -> tuple[Held, ...]:
+    """Each listed file with the lock-named sha256s its key carries, at ANY depth and under ANY prefix."""
+    return tuple(
+        Held(
+            str(row['Path']), int(row['Size']), datetime.fromisoformat(str(row['ModTime'])),
+            tuple(sha for sha in dict.fromkeys(_SHA256.findall(str(row['Path']))) if sha in roots),
+        )
+        for row in sorted(rows, key=lambda row: str(row['Path']))
+    )  # fmt: skip
 
 
 def report(
@@ -315,94 +320,64 @@ def report(
     forge: Forge,
     store: Store,
     *,
-    now: datetime,
     names: Sequence[str] = LOCK_NAMES,
     family: Mapping[str, Sequence[Pattern]] | None = None,
 ) -> Report:
-    """The roots first (a partial set raises before the store is asked), then the store against them."""
-    roots, branches = collect_roots(repos, forge, names=names, family=family)
-    stored, foreign = _listed(store.files())
-    held = {item.sha256 for item in stored}
-    unreferenced = tuple(
-        Unreferenced(item, (now - item.modified).total_seconds() / 86400)
-        for item in sorted(stored, key=lambda s: s.modified)
-        if item.sha256 not in roots
-    )
-    missing = tuple(Missing(sha, tuple(where)) for sha, where in sorted(roots.items()) if sha not in held)
-    return Report(tuple(sorted(repos)), branches, tuple(stored), len(held & roots.keys()), unreferenced, missing,
-                  tuple(sorted(foreign)))  # fmt: skip
+    """The roots first (a partial set raises before the store is asked), then the whole store against them."""
+    roots, refs = collect_roots(repos, forge, names=names, family=family)
+    held = _held(store.files(), roots)
+    there = {sha for item in held for sha in item.named}
+    missing = tuple(Missing(sha, tuple(where)) for sha, where in sorted(roots.items()) if sha not in there)
+    return Report(tuple(sorted(repos)), refs, held, missing)
 
 
-def _mib(size: int) -> str:
-    return f'{size / (1 << 20):.1f} MiB'
-
-
-def render(found: Report, *, now: datetime) -> str:
-    """The report as Markdown."""
-    loose = sum(item.stored.bytes for item in found.unreferenced)
-    lines = [
-        f'# Oracle GC report (report-only) -- {now:%Y-%m-%dT%H:%M:%SZ}',
-        '',
-        f'- roots: {len(found.repos)} repos ({", ".join(found.repos)}), {found.branches} branches',
-        f'- stored: {len(found.stored)} objects, {_mib(sum(item.bytes for item in found.stored))}',
-        f'- referenced and held: {found.referenced}',
-        f'- unreferenced: {len(found.unreferenced)} objects, {_mib(loose)}',
-        f'- referenced but missing: {len(found.missing)}',
-        f'- not an object key: {len(found.foreign)}',
-        '',
-        '## Unreferenced objects',
-        '',
-        '| sha256 | bytes | age (days) |',
-        '|---|---:|---:|',
-        *(f'| `{u.stored.sha256}` | {u.stored.bytes} | {u.age_days:.1f} |' for u in found.unreferenced),
-        '',
-        '## Referenced but missing',
-        '',
-        '| sha256 | named by |',
-        '|---|---|',
-        *(f'| `{m.sha256}` | {"<br>".join(m.named_by)} |' for m in found.missing),
-        '',
-        '## Not an object key',
-        '',
-        *(f'- `{path}`' for path in found.foreign),
-    ]
-    return '\n'.join(lines) + '\n'
-
-
-@dataclass(frozen=True)
-class _RunStore:
-    """The declared run store's listing, through :class:`~dev_lab.dev.artifactstores.RcloneStore`."""
-
-    tree: Path
-
-    def files(self) -> list[dict[str, Any]]:
-        objects = run_objects(self.tree)
-        if objects is None:
-            msg = 'the family declares no run store ([storage] runs): there is nothing to collect'
-            raise SystemExit(msg)
-        return RcloneStore(objects.remote, objects.prefix, objects.rclone).files(objects.prefix)
-
-
-def main(argv: Sequence[str] | None = None) -> int:
-    """``report [--lock NAME ...]``: write the report; exit 1 naming the unread repos when the roots are partial."""
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    family_repos: Mapping[str, Path] | None = None,
+    forge: Forge | None = None,
+    store: Store | None = None,
+    cap: int | None = None,
+    tree: Path | None = None,
+) -> int:
+    """``report [--lock NAME ...] [--delete --confirm TOKEN]``; exit 0 done, 1 roots partial, 2 refused."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.oraclegc', description=(__doc__ or '').splitlines()[0])
     verbs = parser.add_subparsers(dest='verb', required=True)
-    verb = verbs.add_parser('report', help='write the report-only GC report; never deletes')
+    verb = verbs.add_parser('report', help='write the report; deletes only with --delete --confirm TOKEN')
     verb.add_argument('--lock', action='append', help=f'a lock basename (default {", ".join(LOCK_NAMES)})')
+    verb.add_argument('--delete', action='store_true', help='delete exactly what the report lists as unnamed')
+    verb.add_argument('--confirm', default='', metavar='TOKEN', help='the token the report prints for that list')
     args = parser.parse_args(argv)
-    tree = Path.cwd()
+    if args.confirm and not args.delete:
+        parser.error('--confirm belongs to --delete')
+    tree = Path.cwd() if tree is None else tree
     now = datetime.now(UTC)
     try:
-        family = family_patterns(section('oraclegc'))
+        if store is None:
+            bucket = _sweep.Bucket.declared(tree)
+            store, cap = bucket, bucket.objects.cap
         found = report(
-            repos(), GitForge(), _RunStore(tree), now=now, names=tuple(args.lock or LOCK_NAMES), family=family
-        )
+            repos() if family_repos is None else family_repos, GitForge() if forge is None else forge, store,
+            names=tuple(args.lock or LOCK_NAMES), family=family_patterns(section('oraclegc')),
+        )  # fmt: skip
     except RootsUnread as cause:
         emit(f'REFUSED: {cause}', err=True)
         return 1
+    except _sweep.Refused as cause:
+        emit(f'REFUSED: {cause}', err=True)
+        return 2
     out = dated_log(tree, f'report-{now:%H%M%S}.md', base=declared_output(tree), kind=KIND)
-    out.write_text(render(found, now=now), encoding='utf-8')
-    emit(str(out))
+    out.write_text(_sweep.render(found, now=now, cap=cap), encoding='utf-8')
+    for line in (*_sweep.summary(found, cap=cap), str(out)):
+        emit(line)
+    if not args.delete:
+        return 0
+    try:
+        count = _sweep.delete(found, store, args.confirm, record=out.with_name(f'deleted-{now:%H%M%S}.txt'))
+    except _sweep.Refused as refused:
+        emit(f'REFUSED: {refused} -- the list and its token are in {out}', err=True)
+        return 2
+    emit(f'deleted {count} object(s) no lock names; the list is {out.with_name(f"deleted-{now:%H%M%S}.txt")}')
     return 0
 
 

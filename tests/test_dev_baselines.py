@@ -1,10 +1,11 @@
-"""BASELINES LIVE IN THE RUN STORE (H2, 2026-11-24): the repo keeps one lock, a rewrite quotes its numbers."""
+"""BASELINES LIVE IN THE OBJECT STORE (H2, 2026-11-24): the repo keeps one lock, a rewrite quotes its numbers."""
 
 from __future__ import annotations
 
 import hashlib
 import shutil
 import subprocess
+from collections.abc import Collection
 from pathlib import Path
 
 import pytest
@@ -16,20 +17,27 @@ _GIT = shutil.which('git') or 'git'
 
 
 class _Store:
-    """A planted content-addressed store: the same put/get contract as the run store's."""
+    """A planted store with the upload door's contract: only what the lock names, of a stored class, under a cap."""
 
     name = 'planted'
 
-    def __init__(self, where: Path) -> None:
-        self.where = where
+    def __init__(self, where: Path, *, cap: int = 1 << 20) -> None:
+        self.where, self.cap = where, cap
         self.where.mkdir(parents=True, exist_ok=True)
 
-    def put(self, path: Path) -> str:
+    def put(self, path: Path, *, lock: Collection[str], kind: str) -> str:
         sha = hashlib.sha256(path.read_bytes()).hexdigest()
+        if kind not in {'reference', 'raw-input'} or sha not in lock:
+            msg = f'ORACLE-SCOPE: {path.name} as {kind!r}'
+            raise baselines.ObjectRefused(msg)
+        if path.stat().st_size > self.cap:
+            msg = f'ORACLE-CAPACITY: {path.name}'
+            raise baselines.ObjectRefused(msg)
         shutil.copyfile(path, self.where / sha)
         return sha
 
-    def get(self, sha256: str, dest: Path) -> Path:
+    def get(self, sha256: str, dest: Path, *, lock: Collection[str]) -> Path:
+        assert sha256 in lock, 'only a lock-named object is read'
         dest.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(self.where / sha256, dest)
         return dest
@@ -68,7 +76,9 @@ def test_put_then_get_reads_through_the_local_cache(tmp_path: Path) -> None:
     source.write_text('1,2\n', encoding='utf-8')
     root = tmp_path / 'repo'
     root.mkdir()
-    row = baselines.put(root, source, name='torque', test='t', command='c', source_sha='s' * 40, store=store)
+    row = baselines.put(
+        root, source, name='torque', test='t', command='c', source_sha='s' * 40, kind='reference', store=store
+    )
     assert baselines.read_lock(root / baselines.LOCK) == [row]
     got = baselines.get(root, 'torque', store=store)
     assert got == root / 'output' / 'cache' / 'planted' / 'baselines' / row.sha256
@@ -84,11 +94,66 @@ def test_a_cached_file_that_no_longer_hashes_is_refetched_never_served(tmp_path:
     source.write_text('1,2\n', encoding='utf-8')
     root = tmp_path / 'repo'
     root.mkdir()
-    row = baselines.put(root, source, name='torque', test='t', command='c', source_sha='s' * 40, store=store)
+    row = baselines.put(
+        root, source, name='torque', test='t', command='c', source_sha='s' * 40, kind='reference', store=store
+    )
     cached = baselines.get(root, 'torque', store=store)
     cached.write_text('9,9\n', encoding='utf-8')
     assert baselines.get(root, 'torque', store=store).read_text(encoding='utf-8') == '1,2\n'
     assert row.sha256 == hashlib.sha256(source.read_bytes()).hexdigest()
+
+
+def _put(root: Path, source: Path, store: _Store, *, kind: str = 'reference', name: str = 'torque') -> Row:
+    return baselines.put(root, source, name=name, test='t', command='c', source_sha='s' * 40, kind=kind, store=store)
+
+
+def test_the_lock_row_is_written_before_the_upload_so_the_door_sees_the_object_named(tmp_path: Path) -> None:
+    """One step (D153): the planted store refuses a sha256 its lock argument does not name, and this put lands."""
+    store, root = _Store(tmp_path / 'oracle'), tmp_path / 'repo'
+    source = tmp_path / 'torque.csv'
+    source.write_text('1,2\n', encoding='utf-8')
+    row = _put(root, source, store)
+    assert (store.where / row.sha256).is_file()
+
+
+@pytest.mark.parametrize(
+    ('kind', 'cap', 'refusal'),
+    [('regenerable', 1 << 20, 'ORACLE-SCOPE'), ('reference', 1, 'ORACLE-CAPACITY')],
+    ids=['a-class-never-stored', 'over-the-cap'],
+)
+def test_a_refused_upload_leaves_the_lock_as_it_was(tmp_path: Path, kind: str, cap: int, refusal: str) -> None:
+    """ORACLE-SCOPE and ORACLE-CAPACITY reach the caller, and no lock row names an object that never went up.
+
+    PLANTED CONTROL: the row locked before stays, byte for byte; with no lock before, none is left.
+    """
+    store, root = _Store(tmp_path / 'oracle', cap=cap), tmp_path / 'repo'
+    source = tmp_path / 'new.csv'
+    source.write_text('3,4\n', encoding='utf-8')
+    with pytest.raises(baselines.ObjectRefused, match=refusal):
+        _put(root, source, store, kind=kind, name='new')
+    assert not (root / baselines.LOCK).exists()
+    kept = tmp_path / 'kept.csv'
+    kept.write_text('k', encoding='utf-8')
+    _put(root, kept, _Store(tmp_path / 'oracle'), name='kept')
+    before = (root / baselines.LOCK).read_bytes()
+    with pytest.raises(baselines.ObjectRefused, match=refusal):
+        _put(root, source, store, kind=kind, name='new')
+    assert (root / baselines.LOCK).read_bytes() == before
+    assert list(store.where.iterdir()) == [store.where / hashlib.sha256(b'k').hexdigest()]
+
+
+def test_the_door_refuses_by_name_and_exits_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``put --kind regenerable`` through ``main``: the store's own refusal is printed, never a traceback."""
+    source = tmp_path / 'log.txt'
+    source.write_text('x', encoding='utf-8')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(baselines, 'object_store', lambda _root: _Store(tmp_path / 'oracle'))
+    argv = ['put', str(source), '--name', 'log', '--test', 't', '--command', 'c', '--source-sha', 's' * 40]
+    assert baselines.main([*argv, '--kind', 'regenerable']) == 1
+    assert 'baselines: refused -- ORACLE-SCOPE: log.txt' in capsys.readouterr().err
+    assert baselines.main([*argv, '--kind', 'raw-input']) == 0
 
 
 def test_an_unknown_baseline_is_refused_naming_the_lock(tmp_path: Path) -> None:
@@ -158,7 +223,7 @@ def test_verify_refuses_an_unquoted_rewrite_and_passes_a_quoted_one(
     _git(tmp_path, 'add', 'tests/golden.csv')
     assert baselines.main(['verify']) == 1
     assert (
-        f'tests/golden.csv: a tracked data file under tests/ -- move it to the run store with {baselines.DOOR} put'
+        f'tests/golden.csv: a tracked data file under tests/ -- move it to the object store with {baselines.DOOR} put'
         in (capsys.readouterr().err)
     )
 
@@ -270,7 +335,7 @@ def test_h2_refuses_tracked_test_data_only_in_a_private_repo(
     _tracked_fixture(tmp_path, '1\n')
     assert baselines.refusals(tmp_path, visibility=lambda _root: (True, '')) == [
         (
-            f'tests/golden.csv: a tracked data file under tests/ -- move it to the run store with {baselines.DOOR} '
+            f'tests/golden.csv: a tracked data file under tests/ -- move it to the object store with {baselines.DOOR} '
             'put and delete it'
         )
     ]

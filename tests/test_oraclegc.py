@@ -1,20 +1,24 @@
-"""The oracle GC report: every branch of every repo is a root; a partial root set aborts by name."""
+"""The oracle GC: every branch and archive tag is a root; the whole store is listed; a delete is bound to its list."""
 
 from __future__ import annotations
 
+import json
 import subprocess
-from collections.abc import Callable, Mapping
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from dev_lab.dev import _oraclegc_sweep as sweep
 from dev_lab.dev import oraclegc
-from dev_lab.dev.oraclegc import RootsUnread, render, report
+from dev_lab.dev.oraclegc import RootsUnread, report
 
 NOW = datetime(2026, 11, 25, tzinfo=UTC)
-KEPT, LOOSE, ABSENT, MAIN = ('a' * 64), ('b' * 64), ('c' * 64), ('d' * 64)
+KEPT, LOOSE, ABSENT, MAIN, OLD = ('a' * 64), ('b' * 64), ('c' * 64), ('d' * 64), ('f' * 64)
+CAP = 4000
 
 
 def _git(root: Path, *args: str) -> str:
@@ -34,7 +38,7 @@ def _commit(root: Path, files: Mapping[str, str]) -> str:
 
 @pytest.fixture
 def repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
-    """A repo whose default branch names MAIN and ABSENT, and whose side branch alone names KEPT."""
+    """Default branch: MAIN and ABSENT. Side branch alone: KEPT. An archive tag alone: OLD (a migration baseline)."""
     root = tmp_path / 'alpha'
     root.mkdir()
     _git(root, 'init', '-q')
@@ -43,107 +47,249 @@ def repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     )
     side = _commit(root, {'cases/y/references.lock': f'{{"sha256": "{KEPT}"}}\n', 'uv.lock': f'hash = "{LOOSE}"\n'})
     _git(root, 'reset', '-q', '--hard', main)
-    return root, {'main': main, 'pr/side': side}
+    archived = _commit(root, {'migration/baselines.lock': f'{{"name": "old", "sha256": "{OLD}"}}\n'})
+    _git(root, 'reset', '-q', '--hard', main)
+    return root, {'main': main, 'pr/side': side, 'tags/archive/v1-migration': archived}
 
 
 class FakeForge:
-    def __init__(self, heads: Mapping[str, Mapping[str, str]], refuse: frozenset[str] = frozenset()) -> None:
-        """Heads per repo; *refuse* names repos whose listing fails."""
-        self._heads, self._refuse = heads, refuse
+    def __init__(self, refs: Mapping[str, Mapping[str, str]], refuse: frozenset[str] = frozenset()) -> None:
+        """Root refs per repo; *refuse* names repos whose listing fails."""
+        self._refs, self._refuse = refs, refuse
 
-    def heads(self, name: str, checkout: Path) -> Mapping[str, str]:
+    def refs(self, name: str, checkout: Path) -> Mapping[str, str]:
         if name in self._refuse:
             msg = f'{name}: the forge listed no branches (refused)'
             raise RootsUnread(msg)
-        return self._heads[name]
+        return self._refs[name]
 
 
 class FakeStore:
     def __init__(self, rows: list[dict[str, Any]]) -> None:
-        """The lsjson rows the store answers."""
-        self.rows, self.asked = rows, 0
+        """The lsjson rows the store answers; a delete removes exactly the keys it is handed."""
+        self.rows, self.asked, self.deleted = list(rows), 0, []
 
     def files(self) -> list[dict[str, Any]]:
         self.asked += 1
         return self.rows
 
+    def delete(self, keys: Sequence[str], record: Path) -> None:
+        self.deleted.append((list(keys), record))
+        self.rows = [row for row in self.rows if row['Path'] not in set(keys)]
 
-def _row(sha: str, size: int, days: int) -> dict[str, Any]:
-    return {'Path': f'{sha[:2]}/{sha}', 'Size': size, 'ModTime': (NOW - timedelta(days=days)).isoformat()}
+
+def _row(key: str, size: int, days: int = 1) -> dict[str, Any]:
+    return {'Path': key, 'Size': size, 'ModTime': (NOW - timedelta(days=days)).isoformat()}
 
 
-STORE = [_row(KEPT, 10, 3), _row(LOOSE, 2048, 40), _row(MAIN, 7, 1), {'Path': 'stray.txt', 'Size': 1,
-         'ModTime': NOW.isoformat()}]  # fmt: skip
+#: KEPT and MAIN where the one namespace puts them; OLD still in the retired sharded layout; LOOSE named by no lock;
+#: two run outputs under results/; one stray file at the root.
+STORE = [
+    _row(f'sha256/{KEPT}', 10, 3),
+    _row(f'sha256/{MAIN}', 7),
+    _row(f'results/{OLD[:2]}/{OLD}', 5),
+    _row(f'sha256/{LOOSE}', 2048, 40),
+    _row('results/run-1/out.bin', 3000),
+    _row('results/run-1/log.txt', 100),
+    _row('stray.txt', 1),
+]
+DOOMED = ['results/run-1/log.txt', 'results/run-1/out.bin', f'sha256/{LOOSE}', 'stray.txt']
+
+
+def _found(repo: tuple[Path, dict[str, str]], store: FakeStore | None = None) -> oraclegc.Report:
+    root, refs = repo
+    return report({'alpha': root}, FakeForge({'alpha': refs}), store or FakeStore(STORE))
 
 
 def test_an_object_named_only_on_a_non_default_branch_is_kept(repo: tuple[Path, dict[str, str]]) -> None:
-    root, heads = repo
-    found = report({'alpha': root}, FakeForge({'alpha': heads}), FakeStore(STORE), now=NOW)
-    assert KEPT not in {u.stored.sha256 for u in found.unreferenced}
-    assert found.referenced == 2  # KEPT and MAIN
-    assert found.branches == 2
+    found = _found(repo)
+    assert f'sha256/{KEPT}' not in {item.key for item in found.unnamed}
+    assert found.refs == 3
 
 
-def test_an_unnamed_object_is_reported_with_size_and_age(repo: tuple[Path, dict[str, str]]) -> None:
-    """LOOSE's sha256 sits in a uv.lock, which is not a lock naming objects: it is still unreferenced."""
-    root, heads = repo
-    found = report({'alpha': root}, FakeForge({'alpha': heads}), FakeStore(STORE), now=NOW)
-    assert [(u.stored.sha256, u.stored.bytes, round(u.age_days)) for u in found.unreferenced] == [(LOOSE, 2048, 40)]
-    assert found.foreign == ('stray.txt',)
-    text = render(found, now=NOW)
-    assert LOOSE in text
-    assert '- unreferenced: 1 objects' in text
+def test_an_object_named_only_by_an_archive_tag_is_kept(repo: tuple[Path, dict[str, str]]) -> None:
+    """D44: an archived migration baseline is never collected. PLANTED CONTROL: without the tag it is unnamed."""
+    root, refs = repo
+    assert f'results/{OLD[:2]}/{OLD}' not in {item.key for item in _found(repo).unnamed}
+    heads = {name: sha for name, sha in refs.items() if not name.startswith('tags/')}
+    untagged = report({'alpha': root}, FakeForge({'alpha': heads}), FakeStore(STORE))
+    assert f'results/{OLD[:2]}/{OLD}' in {item.key for item in untagged.unnamed}
+
+
+def test_what_no_lock_names_is_listed_whatever_its_prefix(repo: tuple[Path, dict[str, str]]) -> None:
+    """LOOSE's sha256 sits in a uv.lock, which names no objects; run output under results/ is named by nothing."""
+    found = _found(repo)
+    assert sorted(item.key for item in found.unnamed) == DOOMED
+    assert [(item.key, item.named) for item in sweep.misplaced(found)] == [(f'results/{OLD[:2]}/{OLD}', (OLD,))]
+
+
+def test_the_report_gives_sizes_per_prefix_against_the_cap(repo: tuple[Path, dict[str, str]]) -> None:
+    found = _found(repo)
+    assert sweep.by_prefix(found) == [
+        ('results', 3, 3105, 2, 3100),
+        ('sha256', 3, 2065, 1, 2048),
+        ('stray.txt', 1, 1, 1, 1),
+    ]
+    said = sweep.summary(found, cap=CAP)
+    assert 'stored: 7 objects, 5171 bytes (0.00 GiB); cap 4000 bytes (0.00 GiB), OVER it' in said
+    assert '  results/: 3 objects, 3105 bytes (0.00 GiB); no lock names 2 of them, 3100 bytes (0.00 GiB)' in said
+    assert 'named by no lock: 4 objects, 5149 bytes (0.00 GiB)' in said
+    assert 'lock-named and held: 3 (outside sha256/: 1)' in said
+    text = sweep.render(found, now=NOW, cap=CAP)
+    listed = text.split('```')[1].strip().splitlines()
+    assert [line.split('\t')[0] for line in listed] == DOOMED, 'the report lists exactly what --delete would delete'
+    assert f'--delete --confirm {sweep.token(found)}' in text
 
 
 def test_a_lock_naming_a_missing_object_is_reported(repo: tuple[Path, dict[str, str]]) -> None:
-    root, heads = repo
-    found = report({'alpha': root}, FakeForge({'alpha': heads}), FakeStore(STORE), now=NOW)
-    assert [(m.sha256, m.named_by) for m in found.missing] == [
-        (ABSENT, ('alpha:main:cases/x/references.lock', 'alpha:pr/side:cases/x/references.lock'))
+    assert [(m.sha256, m.named_by) for m in _found(repo).missing] == [
+        (
+            ABSENT,
+            (
+                'alpha:main:cases/x/references.lock',
+                'alpha:pr/side:cases/x/references.lock',
+                'alpha:tags/archive/v1-migration:cases/x/references.lock',
+            ),
+        )
     ]
 
 
 def test_an_unreadable_repo_aborts_by_name_before_the_store_is_asked(
     repo: tuple[Path, dict[str, str]], tmp_path: Path
 ) -> None:
-    root, heads = repo
+    root, refs = repo
     store = FakeStore(STORE)
-    forge = FakeForge({'alpha': heads, 'beta': {}}, refuse=frozenset({'beta'}))
+    forge = FakeForge({'alpha': refs, 'beta': {}}, refuse=frozenset({'beta'}))
     with pytest.raises(RootsUnread, match='beta'):
-        report({'alpha': root, 'beta': tmp_path / 'beta'}, forge, store, now=NOW)
+        report({'alpha': root, 'beta': tmp_path / 'beta'}, forge, store)
     assert store.asked == 0
 
 
-def test_a_branch_tip_absent_locally_aborts_naming_the_fetch(repo: tuple[Path, dict[str, str]]) -> None:
-    root, heads = repo
-    forge = FakeForge({'alpha': {**heads, 'pr/unfetched': 'e' * 40}})
-    with pytest.raises(RootsUnread, match=r'alpha: eeeeeeeeeeee is not in the local checkout.*fetch origin'):
-        report({'alpha': root}, forge, FakeStore(STORE), now=NOW)
+def test_a_tip_absent_locally_aborts_naming_the_fetch(repo: tuple[Path, dict[str, str]]) -> None:
+    root, refs = repo
+    forge = FakeForge({'alpha': {**refs, 'pr/unfetched': 'e' * 40}})
+    with pytest.raises(RootsUnread, match=r'alpha: eeeeeeeeeeee is not in the local checkout.*fetch origin --tags'):
+        report({'alpha': root}, forge, FakeStore(STORE))
 
 
-def test_the_git_forge_reads_heads_and_refuses_an_empty_answer() -> None:
+def test_the_git_forge_reads_heads_and_archive_tags_and_refuses_an_empty_answer() -> None:
     def answering(stdout: str, code: int = 0) -> Callable[..., subprocess.CompletedProcess[str]]:
         def run(argv: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-            assert argv[-3:] == ['ls-remote', '--heads', 'origin']
+            assert argv[-4:] == ['ls-remote', 'origin', 'refs/heads/*', 'refs/tags/archive/*']
             return subprocess.CompletedProcess(argv, code, stdout, '')
 
         return run
 
-    sha = '1' * 40
-    heads = oraclegc.GitForge(run=answering(f'{sha}\trefs/heads/pr/x\n')).heads('alpha', Path())
-    assert heads == {'pr/x': sha}
+    sha, tag = '1' * 40, '2' * 40
+    said = f'{sha}\trefs/heads/pr/x\n{tag}\trefs/tags/archive/v1-migration\n{sha}\trefs/tags/v9\n'
+    assert oraclegc.GitForge(run=answering(said)).refs('alpha', Path()) == {
+        'pr/x': sha,
+        'tags/archive/v1-migration': tag,
+    }
     with pytest.raises(RootsUnread, match='alpha: the forge listed no branches'):
-        oraclegc.GitForge(run=answering('fatal: repository not found\n', 128)).heads('alpha', Path())
+        oraclegc.GitForge(run=answering('fatal: repository not found\n', 128)).refs('alpha', Path())
 
 
-def test_there_is_no_delete_verb() -> None:
+def _main(
+    repo: tuple[Path, dict[str, str]], store: FakeStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *argv: str
+) -> int:
+    root, refs = repo
+    tree = tmp_path / 'tree'
+    tree.mkdir(exist_ok=True)
+    (tree / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noutput = "output/logs"\n', encoding='utf-8')
+    monkeypatch.setattr(oraclegc, 'section', lambda _name: {})
+    return oraclegc.main(
+        ['report', *argv], family_repos={'alpha': root}, forge=FakeForge({'alpha': refs}), store=store, cap=CAP,
+        tree=tree,
+    )  # fmt: skip
+
+
+def test_the_report_alone_deletes_nothing(
+    repo: tuple[Path, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    store = FakeStore(STORE)
+    assert _main(repo, store, tmp_path, monkeypatch) == 0
+    assert store.deleted == []
+    said = capsys.readouterr().out
+    assert 'named by no lock: 4 objects' in said
+    (written,) = (tmp_path / 'tree').rglob('report-*.md')
+    assert said.strip().splitlines()[-1] == str(written)
+
+
+def test_delete_without_a_confirmation_token_is_refused_and_deletes_nothing(
+    repo: tuple[Path, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    store = FakeStore(STORE)
+    assert _main(repo, store, tmp_path, monkeypatch, '--delete') == 2
+    assert store.deleted == []
+    refused = capsys.readouterr().err
+    assert 'REFUSED: --delete needs --confirm <token>: it would delete 4 object(s), 5149 bytes' in refused
+    assert sweep.token(_found(repo)) not in refused, 'the token is read off the list, never handed out by the refusal'
+    (written,) = (tmp_path / 'tree').rglob('report-*.md')
+    assert str(written) in refused, 'the door: the report holding the list and its token'
+
+
+@pytest.mark.parametrize('confirm', ['0' * 16, 'yes', 'DELETE'])
+def test_delete_with_a_token_that_is_not_the_current_list_s_is_refused(
+    repo: tuple[Path, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, confirm: str
+) -> None:
+    store = FakeStore(STORE)
+    assert _main(repo, store, tmp_path, monkeypatch, '--delete', '--confirm', confirm) == 2
+    assert store.deleted == []
+
+
+def test_a_token_goes_stale_when_the_store_moves(
+    repo: tuple[Path, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The token names ONE list: an object arriving after the report was read is not deleted on that reading."""
+    token = sweep.token(_found(repo))
+    store = FakeStore([*STORE, _row('results/run-2/new.bin', 9)])
+    assert _main(repo, store, tmp_path, monkeypatch, '--delete', '--confirm', token) == 2
+    assert store.deleted == []
+
+
+def test_a_confirmed_delete_removes_exactly_the_list_and_never_a_lock_named_sha(
+    repo: tuple[Path, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Acceptance: a lock-named object and an archive-tag-named one both survive gc, the retired layout included."""
+    store = FakeStore(STORE)
+    token = sweep.token(_found(repo))
+    assert _main(repo, store, tmp_path, monkeypatch, '--delete', '--confirm', token) == 0
+    ((keys, record),) = store.deleted
+    assert sorted(keys) == DOOMED
+    assert record.name.startswith('deleted-')
+    assert sorted(row['Path'] for row in store.rows) == sorted(
+        [f'sha256/{KEPT}', f'sha256/{MAIN}', f'results/{OLD[:2]}/{OLD}']
+    )
+    assert _found(repo, store).unnamed == ()
+
+
+def test_confirm_without_delete_is_a_usage_error(
+    repo: tuple[Path, dict[str, str]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     with pytest.raises(SystemExit):
-        oraclegc.main(['delete'])
-    assert {'delete', 'apply', 'prune'}.isdisjoint(oraclegc.__all__), 'the public surface names no delete'
+        _main(repo, FakeStore(STORE), tmp_path, monkeypatch, '--confirm', 'x')
+
+
+def test_the_bucket_hands_rclone_exactly_the_keys_by_file_never_a_pattern(tmp_path: Path) -> None:
+    log, script = tmp_path / 'argv.jsonl', tmp_path / 'rclone.py'
+    script.write_text(
+        f"import json, sys\nopen({str(log)!r}, 'a').write(json.dumps(sys.argv[1:]) + '\\n')\n",
+        encoding='utf-8',
+    )
+    bucket = sweep.Bucket(sweep.RcloneObjects('bucket:vault', (sys.executable, str(script)), CAP))
+    record = tmp_path / 'deleted.txt'
+    bucket.delete(['results/a b.bin', 'stray.txt'], record)
+    assert [json.loads(line) for line in log.read_text().splitlines()] == [
+        ['delete', '--files-from-raw', str(record), 'bucket:vault']
+    ]
+    assert record.read_text(encoding='utf-8') == 'results/a b.bin\nstray.txt\n'
 
 
 GOLDEN = 'e' * 64
-SAMPLES = [_row(GOLDEN, 5, 2)]
+SAMPLES = [_row(f'sha256/{GOLDEN}', 5, 2)]
 FIELD = oraclegc.Pattern('cases/**/*.toml', 'sha256')
 
 
@@ -158,27 +304,26 @@ def frozen(tmp_path: Path) -> tuple[Path, dict[str, str]]:
 
 
 def test_a_field_named_golden_is_kept_when_the_family_declares_it(frozen: tuple[Path, dict[str, str]]) -> None:
-    root, heads = frozen
-    found = report({'frozen': root}, FakeForge({'frozen': heads}), FakeStore(SAMPLES), now=NOW,
-                   family={'frozen': (FIELD,)})  # fmt: skip
-    assert found.unreferenced == ()
-    assert found.referenced == 1
+    root, refs = frozen
+    found = report({'frozen': root}, FakeForge({'frozen': refs}), FakeStore(SAMPLES), family={'frozen': (FIELD,)})
+    assert found.unnamed == ()
+    assert sweep.misplaced(found) == ()
 
 
 def test_a_field_named_golden_is_reported_when_undeclared(frozen: tuple[Path, dict[str, str]]) -> None:
-    root, heads = frozen
-    found = report({'frozen': root}, FakeForge({'frozen': heads}), FakeStore(SAMPLES), now=NOW)
-    assert [u.stored.sha256 for u in found.unreferenced] == [GOLDEN]
+    root, refs = frozen
+    found = report({'frozen': root}, FakeForge({'frozen': refs}), FakeStore(SAMPLES))
+    assert [item.key for item in found.unnamed] == [f'sha256/{GOLDEN}']
 
 
-def test_a_repo_declares_its_own_roots_per_branch(tmp_path: Path) -> None:
+def test_a_repo_declares_its_own_roots_per_ref(tmp_path: Path) -> None:
     root = tmp_path / 'own'
     root.mkdir()
     _git(root, 'init', '-q')
     own = '[tool.dev_lab.oraclegc]\nroots = [{ glob = "**/*.toml", key = "golden" }]\n'
     sha = _commit(root, {'pyproject.toml': own, 'golden.toml': f'golden = "{GOLDEN}"\n'})
-    found = report({'own': root}, FakeForge({'own': {'pr/x': sha}}), FakeStore(SAMPLES), now=NOW)
-    assert found.unreferenced == ()
+    found = report({'own': root}, FakeForge({'own': {'pr/x': sha}}), FakeStore(SAMPLES))
+    assert found.unnamed == ()
 
 
 @pytest.mark.parametrize(
@@ -203,7 +348,7 @@ def test_a_malformed_own_declaration_aborts_the_report_by_name(tmp_path: Path) -
     sha = _commit(root, {'pyproject.toml': '[tool.dev_lab.oraclegc]\nroots = [{ glob = "*.toml" }]\n'})
     store = FakeStore(SAMPLES)
     with pytest.raises(RootsUnread, match=r'bad@.*\[tool.dev_lab.oraclegc\] roots'):
-        report({'bad': root}, FakeForge({'bad': {'main': sha}}), store, now=NOW)
+        report({'bad': root}, FakeForge({'bad': {'main': sha}}), store)
     assert store.asked == 0
 
 
