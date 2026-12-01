@@ -1,0 +1,103 @@
+"""A queued PR head catches up with integration before its merge (v1 D394): clean merges and locks, never code."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from _ops_fixtures import git
+
+from dev_lab.dev.prcatchup import CatchUpError, catch_up
+
+_HEAD = 'pr/t/feature'
+_INTEGRATION = 'integrate/main'
+
+
+def _commit(work: Path, files: dict[str, str], message: str) -> str:
+    for name, text in files.items():
+        (work / name).write_text(text, encoding='utf-8')
+        git(work, 'add', name)
+    git(work, 'commit', '-qm', message, '--no-verify')
+    return git(work, 'rev-parse', 'HEAD')
+
+
+@pytest.fixture
+def clone(tmp_path: Path) -> Path:
+    """A clone of a bare origin holding integration and the PR head, cut from one base."""
+    bare = tmp_path / 'origin.git'
+    git(tmp_path, 'init', '-q', '--bare', str(bare))
+    work = tmp_path / 'work'
+    git(tmp_path, 'clone', '-q', str(bare), str(work))
+    for key, value in (('user.email', 't@t'), ('user.name', 't'), ('core.autocrlf', 'false')):
+        git(work, 'config', key, value)
+    git(work, 'checkout', '-qb', _INTEGRATION)
+    _commit(work, {'a.py': '1\n2\n3\n4\n5\n', 'uv.lock': 'v1\n'}, 'base')
+    git(work, 'push', '-q', 'origin', _INTEGRATION)
+    git(work, 'checkout', '-qb', 'scratch-head')
+    return work
+
+
+def _diverge(work: Path, head: dict[str, str], integration: dict[str, str]) -> str:
+    """The PR head with *head* pushed, integration moved by *integration*; the head's sha. HEAD left detached."""
+    sha = _commit(work, head, 'feat: head')
+    git(work, 'push', '-q', 'origin', f'{sha}:refs/heads/{_HEAD}')
+    git(work, 'checkout', '-q', _INTEGRATION)
+    _commit(work, integration, 'feat: integration')
+    git(work, 'push', '-q', 'origin', _INTEGRATION)
+    git(work, 'checkout', '-q', '--detach')
+    git(work, 'branch', '-D', 'scratch-head')
+    return sha
+
+
+def _fetch(work: Path) -> None:
+    git(work, 'fetch', '-q', 'origin')
+
+
+def _origin_head(work: Path) -> str:
+    return git(work, 'ls-remote', 'origin', f'refs/heads/{_HEAD}').split()[0]
+
+
+def test_a_clean_head_gets_integration_merged_in_and_pushed(clone: Path) -> None:
+    head = _diverge(clone, {'a.py': 'one\n2\n3\n4\n5\n'}, {'a.py': '1\n2\n3\n4\nfive\n'})
+    done = catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
+    assert done.conflicts == ()
+    assert done.sha != head
+    assert git(clone, 'rev-list', '--parents', '-n1', done.sha).split()[1:] == [
+        head,
+        git(clone, 'rev-parse', f'origin/{_INTEGRATION}'),
+    ]
+    assert git(clone, 'show', f'{done.sha}:a.py') == 'one\n2\n3\n4\nfive'
+    assert _origin_head(clone) == done.sha, 'the caught-up head is what origin holds'
+
+
+def test_a_lock_conflict_takes_integration_s_side_and_declares_it(clone: Path) -> None:
+    head = _diverge(clone, {'uv.lock': 'head\n', 'b.py': 'x\n'}, {'uv.lock': 'integration\n'})
+    done = catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
+    assert done.conflicts == ()
+    assert done.taken == ('uv.lock',)
+    assert git(clone, 'show', f'{done.sha}:uv.lock') == 'integration'
+    assert git(clone, 'show', f'{done.sha}:b.py') == 'x', "the head's own work is kept"
+    assert 'uv.lock: one-source --' in git(clone, 'log', '-1', '--format=%B', done.sha)
+
+
+def test_a_code_conflict_commits_and_pushes_nothing_and_names_its_paths(clone: Path) -> None:
+    """PLANTED CONTROL beside the lock case: the same conflict on code is the owner's to resolve."""
+    head = _diverge(clone, {'a.py': 'head\n'}, {'a.py': 'integration\n'})
+    done = catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
+    assert (done.sha, done.conflicts) == (head, ('a.py',))
+    assert _origin_head(clone) == head
+
+
+def test_a_head_already_holding_integration_is_left_as_it_is(clone: Path) -> None:
+    sha = _commit(clone, {'b.py': 'x\n'}, 'feat: head')
+    git(clone, 'push', '-q', 'origin', f'{sha}:refs/heads/{_HEAD}')
+    assert catch_up(clone, _HEAD, sha, _INTEGRATION, fetch=_fetch).sha == sha
+
+
+def test_a_head_checked_out_in_a_worktree_is_refused_by_name(clone: Path) -> None:
+    head = _diverge(clone, {'a.py': 'one\n2\n3\n4\n5\n'}, {'a.py': '1\n2\n3\n4\nfive\n'})
+    git(clone, 'branch', _HEAD, head)
+    git(clone, 'checkout', '-q', _HEAD)
+    with pytest.raises(CatchUpError, match='checked out'):
+        catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
+    assert _origin_head(clone) == head

@@ -24,6 +24,9 @@
 #               wired checkout with no venv of its own still pushes committed work. EVERY base row of a judged
 #               stage is one; a row a repo adds is not until it says so.
 #   rule        the rule a failure of the row is recorded as when its output names none (a tool row: "RUFF").
+#   skip_clean_merge  commit-msg only: the row judges what the commit writes, never its message, so a CLEAN merge
+#               (its tree equal to `git merge-tree --write-tree` of its parents) skips it. A clean merge skips every
+#               pre-commit row: that stage judges only the staged content, which the parents already held (v1 D394).
 #   remedy      the door a failure names: the runner prints `<rule>: ...` and `Door: <remedy> [paths]` after the
 #               row's own output, so a tool that prints only findings still names its door (walls, #842).
 #
@@ -99,6 +102,7 @@ kit_only = true
 id = "baseline-rewrite-quoted"
 run = ["python", "-m", "dev_lab.dev.baselines", "check-message"]
 kit_only = true
+skip_clean_merge = true
 
 # USER-FROZEN-FILES per row (dev_lab.dev.frozen, user ruling v1-migration D401): under a `{ mode = "rows" }` path, a
 # RULED row changed or deleted, or a row promoted to RULED, since merge-base(HEAD, origin/<integration>) needs a
@@ -107,6 +111,7 @@ kit_only = true
 id = "frozen-rows"
 run = ["python", "-m", "dev_lab.dev.frozen", "commit-msg"]
 kit_only = true
+skip_clean_merge = true
 
 [[commit-msg]]
 id = "issue-ref"
@@ -142,6 +147,7 @@ kit_only = true
 id = "merge-resolution"
 run = ["python", "-m", "dev_lab.dev.mergeresolution"]
 kit_only = true
+skip_clean_merge = true
 
 # SESSION-COMMITS-UNDER-ITS-TASK (dev_lab.dev.taskgate, user ruling 2026-11-14): in a repo declaring
 # [tool.dev_lab.task] required = true, an agent session pushes only from a branch pr/<task>/<feature> of a task
