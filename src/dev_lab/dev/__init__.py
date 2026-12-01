@@ -817,6 +817,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.venvpath` -- the one place that spells a venv interpreter: concrete to run, globbed to track.
 * :mod:`dev_lab.dev.venvpointer` -- which environment a new launch takes: the twin of ``venv_resolver.js``.
 * :mod:`dev_lab.dev.venvcurrent` -- an environment is built beside, published by pointer, reclaimed when unheld.
+* :mod:`dev_lab.dev.lanextras` -- the extras a lane needs, DERIVED from the tests its change reaches (v1 #13 65208).
 * :mod:`dev_lab.dev.venvplace` -- ``[storage] roots`` venvs and build honored: ``.venvs`` linked to the declared home,
   cargo built into the declared target; reports the uv cache volume and moves an in-tree ``.venvs`` (``--move``).
 * :mod:`dev_lab.dev.durations` -- what every test COST, as a ledger the runner merges rather than

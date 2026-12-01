@@ -36,7 +36,7 @@ from lab_commons import extras
 from lab_commons.hpc.needsets import BASE
 from lab_commons.log import emit
 
-from dev_lab.dev import taskledger
+from dev_lab.dev import lanextras, taskledger
 from dev_lab.dev.devdeclared import HOST_NEEDS, host_needs
 from dev_lab.dev.partrows import needs_of_row
 
@@ -135,8 +135,17 @@ def full_extras(root: Path) -> tuple[str, ...]:
 
 
 def requested(root: Path, extras: Sequence[str] | None, *, full: bool) -> tuple[str, ...] | None:
-    """The extras a ``dep`` run asks beyond the declared ones: ``--full``, else ``--with``, else the task's needs."""
-    return full_extras(root) if full else (tuple(extras) if extras else task_extras(root))
+    """The extras a ``dep`` run asks beyond the declared ones: ``--full``; else ``--with``; else DERIVED.
+
+    Derived (v1 #13 65208) is what the lane's touched tests need (:func:`dev_lab.dev.lanextras.derived`), plus the
+    task's declared needs as an additive override; nothing derived is ``None`` (the declared extras alone).
+    """
+    if full:
+        return full_extras(root)
+    if extras:
+        return tuple(extras)
+    chosen = tuple(dict.fromkeys([*lanextras.derived(root), *(task_extras(root) or ())]))
+    return chosen or None
 
 
 def flags(root: Path, part: str, *, full: bool = False) -> str:
