@@ -82,9 +82,11 @@ from lab_commons.liveness import CreationClock, creation_stamp
 from lab_commons.log import emit
 from lab_commons.proc import pid_alive
 
+from dev_lab.dev._reap_rows import ORPHANS as REAP_ROWS
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.gitdirs import checkout_of, run_owner, same_owner
 from dev_lab.dev.proctable import INIT, Proc, process_cwds, process_table, subtree, unstoppable, whose
+from dev_lab.dev.reap import DOOR as REAP_DOOR
 from dev_lab.dev.servelock import note_stopped
 from dev_lab.dev.stopapproved import ApprovedRun, stop_approved
 from dev_lab.dev.stopsignatures import (
@@ -123,7 +125,7 @@ def _orphan_refusal(
 ) -> str | None:
     """Why *pid* is NOT a stoppable orphan, or ``None`` when it is (the module docstring's three conditions)."""
     cmdline = table[pid][1]
-    if not orphan_role(cmdline, orphans):
+    if not orphan_role(cmdline, orphans) and not any(row.pattern.search(cmdline) for row in REAP_ROWS):
         builtin = ', '.join(repr(sig.pattern) for sig in BUILTIN_ORPHANS)
         return f'no orphan signature either (built-in {builtin} or {TABLE} orphans)'
     ppid = table[pid][0]
@@ -142,7 +144,8 @@ def _orphan_refusal(
 
 #: The exit every refusal ends with: the two ways forward, never a bare "refused".
 EXIT: Final = (
-    'exit: ask the user to stop it, or -- when it is a run of this repo -- declare its command line as a regex in '
+    f'exit: a leaked family process or an idle session tree is stopped by the reap door, {REAP_DOOR}; else '
+    'ask the user to stop it, or -- when it is a run of this repo -- declare its command line as a regex in '
     '`{table} signatures = [...]` of {manifest}'
 )
 
@@ -170,7 +173,10 @@ def owner_refusal(pid: int, table: Mapping[int, Proc], cwds: Mapping[int, str | 
     return [
         f'refused: {pid} is not a run of this checkout -- its owner is {named}, the caller is {run_owner(checkout)}',
         f'what: {table[pid][1][:200]!r}',
-        'exit: ask the user to stop it; a run of another checkout is never stopped from here',
+        (
+            f'exit: a leaked family process: {REAP_DOOR}; else ask the user to stop it -- a run of another checkout '
+            'is never stopped from here'
+        ),
     ]
 
 
