@@ -150,6 +150,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'prlanded',
     'trainbuild',  # ORIGINAL: the merge train's build, split from forgetrain at the module-size band (#442, 2026-11-30)
     'trainnative',  # ORIGINAL: the train's reused lock-identical venv, native rebuild and cargo counts (#442 item 1)
+    'trainstack',  # ORIGINAL: the train's stacking guard (v1 #1 67469, 67561)
+    'trainlock',  # ORIGINAL: the train's pid lock and forge train stop (v1 #1 67251)
     'trainprobe',  # ORIGINAL: the train's merge-tree probe for the largest clean set (#442 item 1)
     'branchsweep',  # ORIGINAL: LANDED-BRANCHES-SWEPT, split from branchdelete; names idle PR-less branches (#442)
     'prcontinue',

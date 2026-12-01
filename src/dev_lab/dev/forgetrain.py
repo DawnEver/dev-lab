@@ -37,7 +37,9 @@ from dev_lab.dev.forgework import Client
 from dev_lab.dev.native_session import current
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.prlanded import close_landed
-from dev_lab.dev.trainbuild import Train, TrainRefused, parse_resolution, train_build, train_show
+from dev_lab.dev.trainbuild import Train, TrainRefused, parse_resolution, train_build, train_show, train_tree
+from dev_lab.dev.trainlock import TrainBusy, hold, stop
+from dev_lab.dev.trainstack import OpenPull
 from dev_lab.dev.trialmerge import contains, rev
 from dev_lab.dev.venvcurrent import unlink_env
 from dev_lab.dev.venvpointer import POINTER, is_link
@@ -69,16 +71,38 @@ def _members(root: Path, specs: Sequence[str], head_of: Callable[[int], str] | N
     return found
 
 
+def _open_pulls(root: Path) -> list[OpenPull]:
+    """Every open PR of the forge as the stacking guard reads it: number, head commit, description."""
+    return [
+        OpenPull(pr.number, pr.head_sha or rev(root, f'origin/{pr.head}') or '', pr.body)
+        for pr in pr_list(client_for(root))
+    ]
+
+
+def _left(root: Path, name: str) -> str:
+    """The state a stopped train left: its merged members and any member merge in progress."""
+    try:
+        train = train_show(root, name)
+    except TrainRefused:
+        return f'train {name}: no worktree; nothing was merged'
+    merged = ' '.join(f'#{one.number}' for one in train.members) or 'none'
+    pending = rev(train.tree, 'MERGE_HEAD')
+    tail = f'; a member merge of {pending[:12]} is IN PROGRESS in {train.tree}' if pending else ''
+    return f'train {name}: merged {merged}{tail}. Door: re-run the same train build to resume'
+
+
 def main(
     argv: Sequence[str],
     *,
     cwd: Path | None = None,
     head_of: Callable[[int], str] | None = None,
     doors: LandDoors | None = None,
+    pulls: Sequence[OpenPull] | None = None,
 ) -> int:
-    """``forge train build <name> --task T --pr N [--pr N=<branch>]... [--resolve P=C:W]... [--frozen]`` | ``show``.
+    """``forge train build|show|stop``: ``build <name> --task T --pr N[=<branch>]... [--resolve P=C:W]... [--frozen]``.
 
-    Exit 0 built (or shown), 2 refused naming the door; ``land`` exits as :func:`land`.
+    Exit 0 built (or shown, or stopped), 2 refused naming the door; ``land`` exits as :func:`land`. *pulls* (the
+    open PRs the stacking guard reads) defaults to the forge's listing.
     """
     if list(argv[:1]) == ['land']:
         return _land_main(argv, cwd=cwd, doors=doors)
@@ -91,16 +115,24 @@ def main(
     building.add_argument('--resolve', action='append', default=[], help='<path>=<class>:<why> for a conflicted file')
     building.add_argument('--frozen', action='store_true', help='a frozen batch: run the D327 gate on the train head')
     verbs.add_parser('show', help='the train as its worktree holds it').add_argument('name')
+    verbs.add_parser('stop', help='kill the running train`s process tree and say the state it left')
     args = parser.parse_args(list(argv))
     root = Path.cwd() if cwd is None else cwd
     try:
+        if args.verb == 'stop':
+            return stop(root, say=emit, state=lambda name: _left(root, name))
         if args.verb == 'show':
             emit(_render_train(train_show(root, args.name)))
             return 0
         resolutions = dict(parse_resolution(one) for one in args.resolve)
         members = _members(root, args.pr, head_of)
-        found = train_build(root, args.name, members, task=args.task, resolutions=resolutions, frozen_batch=args.frozen)
-    except TrainRefused as refused:
+        listed = _open_pulls(root) if pulls is None else pulls
+        with hold(root, args.name, train_tree(root, args.name)):
+            found = train_build(
+                root, args.name, members, task=args.task, resolutions=resolutions, frozen_batch=args.frozen,
+                pulls=listed,
+            )  # fmt: skip
+    except (TrainRefused, TrainBusy) as refused:
         emit(f'[train] REFUSED: {refused}', err=True)
         return 2
     emit(_render_train(found))
@@ -260,8 +292,9 @@ def _land_main(argv: Sequence[str], *, cwd: Path | None = None, doors: LandDoors
         emit('[train] REFUSED: --breakglass and --reason "<why>" go together', err=True)
         return 2
     try:
-        return land(root, args.name, doors or land_doors(root, client_for(root)), reason=args.reason.strip())
-    except TrainRefused as refused:
+        with hold(root, args.name, train_tree(root, args.name)):
+            return land(root, args.name, doors or land_doors(root, client_for(root)), reason=args.reason.strip())
+    except (TrainRefused, TrainBusy) as refused:
         emit(f'[train] REFUSED: {refused}', err=True)
         return 2
     except (ForgeCallFailed, OSError) as failed:

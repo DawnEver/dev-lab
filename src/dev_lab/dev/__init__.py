@@ -519,6 +519,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   landing closes each member "landed via #N", deletes the heads on origin and reclaims the local tree.
 * :mod:`dev_lab.dev.trainbuild` -- the train's build: worktree, merges, frozen guard, native and cargo, D327 gate.
 * :mod:`dev_lab.dev.trainnative` -- the train's reused lock-identical venv, native rebuild by build identity, cargo.
+* :mod:`dev_lab.dev.trainstack` -- the train's stacking guard: a member built on another open PR, refused by name.
+* :mod:`dev_lab.dev.trainlock` -- one train per repository under a pid lock; ``forge train stop`` kills its tree.
 * :mod:`dev_lab.dev.trainprobe` -- ``git merge-tree`` probe of a conflicted train: the largest clean set, each pair.
 * :mod:`dev_lab.dev.forgewait` -- a part's wait answered, bounded and seen: why a box does not admit it, until when.
 * :mod:`dev_lab.dev.forgecontexts` -- the status contexts under ``tests/``: the part prefix, and those never a part.

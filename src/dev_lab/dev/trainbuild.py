@@ -56,6 +56,7 @@ from dev_lab.dev.trainnative import (
     train_venv,
 )
 from dev_lab.dev.trainprobe import probe, render
+from dev_lab.dev.trainstack import OpenPull, guard
 from dev_lab.dev.trialmerge import contains, rev, touched, trial
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.worktreeplace import home as worktree_home
@@ -323,14 +324,16 @@ def train_build(
     check: Callable[[Path], None] = frozen.check,
     native: NativeSeam | None = None,
     cargo: Callable[[Path], tuple[CargoCounts | None, str]] = cargo_counts,
+    pulls: Sequence[OpenPull] = (),
 ) -> Train:
     """Compose train *name* from *members* ``(number, head branch)`` on origin's integration; re-run resumes it.
 
     Each member head is merged ``--no-ff`` in order (one already in the train is skipped); a conflicted file is merged
     only from its declared resolution, written in the merge-resolution grammar; then the frozen guard, the native
     rebuild by build identity, cargo test and clippy (counts recorded on the head) and, for a frozen batch, the D327
-    gate on the train head. *make* defaults to :func:`train_lane`. Raises :class:`TrainRefused` naming the cause and
-    its door.
+    gate on the train head. A member stacked on another open PR of *pulls* is refused first
+    (:mod:`dev_lab.dev.trainstack`). *make* defaults to :func:`train_lane`. Raises :class:`TrainRefused` naming the
+    cause and its door.
     """
     policy = load_policy(root)
     base = f'origin/{policy.integration}'
@@ -340,6 +343,9 @@ def train_build(
     if not tree.exists() and not (made := maker(root, tree.name, f'pr/{task}/train-{name}', base)).startswith('made'):
         raise TrainRefused(made)
     resolved = _resolve(tree, members)
+    if stacks := guard(tree, base, [(m.number, m.head) for m in resolved], pulls):
+        msg = f'train refused (stacking guard):\n{stacks}'
+        raise TrainRefused(msg)
     _finish_pending(tree, name, resolved, resolutions)
 
     def probed() -> str:
