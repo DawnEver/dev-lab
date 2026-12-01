@@ -63,6 +63,7 @@ __all__ = [
     'PublishRefused',
     'abandon',
     'building',
+    'env_key',
     'exclusive_build',
     'fresh',
     'migrate',
@@ -97,11 +98,7 @@ def fresh(root: Path) -> Path:
     The name is fixed BEFORE the build (a venv's entry-point shims embed its absolute path, so it cannot be renamed
     after). The lock digest says which resolution it holds; the stamp keeps two builds of one lock apart.
     """
-    digest = hashlib.sha256()
-    for name in ('uv.lock', 'pyproject.toml'):
-        path = Path(root) / name
-        digest.update(path.read_bytes() if path.is_file() else b'')
-    stem = f'{digest.hexdigest()[:12]}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
+    stem = f'{env_key(root)}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     home, n = Path(root) / HOME, 0
     env = home / stem
     while env.exists() or _marker(env).exists():
@@ -110,6 +107,15 @@ def fresh(root: Path) -> Path:
     home.mkdir(parents=True, exist_ok=True)
     _marker(env).write_text(str(os.getpid()), encoding='utf-8')
     return env
+
+
+def env_key(root: Path) -> str:
+    """The lock digest a build of *root* is named by: which resolution ``uv.lock`` and ``pyproject.toml`` hold now."""
+    digest = hashlib.sha256()
+    for name in ('uv.lock', 'pyproject.toml'):
+        path = Path(root) / name
+        digest.update(path.read_bytes() if path.is_file() else b'')
+    return digest.hexdigest()[:12]
 
 
 def target(root: Path, base: str, live: Path, *, side_by_side: bool) -> tuple[Path, str]:
@@ -262,7 +268,9 @@ def reclaim(root: Path, *, census: Census = processes, building_here: bool = Fal
 
     It reads the live pointer and then walks :data:`HOME`, so a build publishing between the two would lose its new
     environment as "not current": a reclaim runs under :func:`exclusive_build` and skips while a build holds it.
-    *building_here* is the build's own reclaim, already inside that lock.
+    *building_here* is the build's own reclaim, already inside that lock. A plain ``.venv`` (never published) is
+    itself current, so every build under :data:`HOME` is stale but the newest of the current :func:`env_key`, the
+    one a publish would take; it is kept by name.
     """
     if building_here:
         return _reclaim(Path(root), census=census)
@@ -276,11 +284,22 @@ def reclaim(root: Path, *, census: Census = processes, building_here: bool = Fal
 def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     lines = [line] if (line := migrate(root, census=census)) else []
     home, live = root / HOME, named(root)
-    if not home.is_dir() or live is None:
+    plain = live is None and (root / POINTER).is_dir() and not is_link(root / POINTER)
+    if not home.is_dir() or (live is None and not plain):
         return tuple(lines)
     table = tuple(census())
-    for env in sorted(home.iterdir()):
-        if not env.is_dir() or env.name == live.name or building(env):
+    envs = sorted(env for env in home.iterdir() if env.is_dir())
+    # A plain .venv is the live env (never published): the current key's newest build is the one a publish takes.
+    key = env_key(root)
+    spare = next((env for env in reversed(envs) if plain and env.name.startswith(f'{key}-')), None)
+    for env in envs:
+        if (live is not None and env.name == live.name) or building(env):
+            continue
+        if env == spare:
+            lines.append(
+                f'kept     {env}  (newest build of the current env key {key}; {root / POINTER} is a plain '
+                f'directory, so publish this build: dep --bootstrap {root})'
+            )
             continue
         # The census keeps a process's LAUNCH path: a moved-aside plain env's holders still read ROOT/.venv/...
         sites = (env, root / POINTER) if env.name.startswith(LEGACY) else (env,)
