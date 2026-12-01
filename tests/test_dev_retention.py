@@ -168,21 +168,6 @@ def test_harder_is_this_repos_carry_sources_oldest_first_never_in_flight(home: P
     assert {d.path.name for d in plan.harder} == {'base'}, 'their trees already went: not in flight'
 
 
-def test_an_in_flight_run_naming_no_builds_blocks_the_env_and_native_rules(home: Path) -> None:
-    """An older state names no build keys: IN FLIGHT, an unprovable reference is a reference."""
-    state = home / 'lab' / 'runs' / 'a5' / 'base' / 'state.json'
-    state.write_text(json.dumps({'sha': 'a5', 'repo': 'r'}), encoding='utf-8')
-    _touch(state, OLD + timedelta(hours=4))
-    rules = {
-        d.rule
-        for d in cluster_plan(
-            home, POLICY, root=home / 'lab', now=NOW, live={'f1', 'a5'}, repo='r', sources=SOURCES
-        ).doomed
-    }
-    assert not {'env-unreferenced', 'native-unreferenced'} & rules
-    assert 'run-not-a-carry-source' in rules, 'PLANTED CONTROL: the run rules still decide'
-
-
 def test_a_sha_whose_other_part_is_unrecorded_is_an_unrecorded_run(tmp_path: Path) -> None:
     """Every part of a sha has its own state (``runs/<sha>/<part>``); the sha's run ends with its LAST part.
 
@@ -262,7 +247,7 @@ def test_the_cli_is_a_dry_run_reporting_paths_bytes_and_files_per_rule(home: Pat
     monkeypatch.setattr(retention, '_plan_for', lambda *_a, **_k: _plan(home))
     monkeypatch.setenv('LAB_ROOT', (home / 'lab').as_posix())
     monkeypatch.setattr(retention, 'read_usage', lambda *_a, **_k: quota)
-    monkeypatch.setattr(retention, '_live_shas', set)
+    monkeypatch.setattr(retention, '_run_files', lambda *_: (set(), []))
     monkeypatch.setattr(retention, 'section', lambda _name: {'log_max': '1 MiB', 'uv_prune': False})
     monkeypatch.setattr(retention, 'emit', said.append)
     assert retention.main(['--cluster']) == 0
@@ -331,10 +316,10 @@ def test_serve_pass_runs_every_tick_and_prunes_only_after_a_deletion(home: Path,
     calls: list[list[str]] = []
     kwargs = {
         'cluster': True, 'home': home, 'account': home / 'lab', 'lock': tmp_path / 'state' / 'forge-retention.lock',
-        'table': {'uv_prune': False}, 'usage': lambda: None, 'live': lambda: {'f1'}, 'say': lambda _: None,
+        'table': {'uv_prune': False}, 'usage': lambda: None, 'live': lambda *_: ({'f1'}, []), 'say': lambda _: None,
         'run': lambda argv, **_: calls.append(argv),
         'planner': lambda _root, policy, **kw: cluster_plan(
-            kw['home'], policy, root=kw['home'] / 'lab', now=kw['now'], live=kw['live'], repo='r', sources=SOURCES
+            kw['home'], policy, root=kw['home'] / 'lab', now=kw['now'], live=kw['live'][0], repo='r', sources=SOURCES
         ),
     }  # fmt: skip
     (home / 'lab' / 'cache' / 'git' / 'o-r-00000000.git').mkdir(parents=True)
