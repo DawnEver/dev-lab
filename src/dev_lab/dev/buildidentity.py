@@ -20,13 +20,14 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Iterable
 from importlib import metadata
 from pathlib import Path
 from typing import Any, Final, cast
+
+import lab_commons.launch as _door
 
 _Editable = tuple[str, metadata.Distribution, Path, bool]
 
@@ -65,7 +66,7 @@ def inputs_root(source: Path) -> tuple[Path, bool]:
 
 
 def _tracked(root: Path) -> list[str] | None:
-    done = subprocess.run(
+    done = _door.run(
         [shutil.which('git') or 'git', '-C', str(root), 'ls-files', '-z', '--', '.'],
         capture_output=True,
         check=False,
@@ -131,7 +132,7 @@ def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str
     stale: list[str] = []
     for _name, dist, root, native in _editables(distributions):
         if native and (built := _installed_identity(dist)) != (tree := identity(root)):
-            where = getattr(dist, '_path', None) or dist.metadata['Name']
+            where = _info(dist)
             stale.append(f'{dist.metadata["Name"]} at {where} (installed {built}, tree {tree} at {root})')
     if not stale:
         return None
@@ -173,12 +174,16 @@ def installed(prefix: Path) -> dict[str, str]:
     }
 
 
+def _info(dist: metadata.Distribution) -> Path:
+    """Where *dist*'s ``.dist-info`` directory is: ``<site>/<name>-<version>.dist-info``."""
+    return Path(str(dist.locate_file(''))) / f'{dist.metadata["Name"]}-{dist.version}.dist-info'
+
+
 def stamp(prefix: Path, identities: dict[str, str]) -> None:
     """Write each identity of *identities* into its distribution's ``.dist-info`` in the environment at *prefix*."""
     for dist in metadata.distributions(path=_site(prefix)):
         built = identities.get(_normalized(dist.metadata['Name'] or ''))
-        info = getattr(dist, '_path', None)
-        if built is not None and isinstance(info, Path):
+        if built is not None and (info := _info(dist)).is_dir():
             (info / STAMP).write_text(built, encoding='utf-8')
 
 

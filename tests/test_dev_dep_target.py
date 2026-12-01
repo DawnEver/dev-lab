@@ -18,7 +18,7 @@ import pytest
 from _venv_fake import uv_child
 from lab_commons.box import Refused
 
-from dev_lab.dev import _dep_project, dep, venvcurrent, venvpointer
+from dev_lab.dev import _dep_project, dep, venvcurrent, venvfollow, venvpointer
 from dev_lab.dev.envseat import EnvironmentSeat
 
 
@@ -718,8 +718,6 @@ def test_a_built_environment_is_current_for_venvfollow_so_a_switch_rebuilds_noth
     dep's own build stamps the follow key, so an unchanged key with a complete environment is a no-op.
     PLANTED CONTROL: before any build the follow is due.
     """
-    from dev_lab.dev import venvfollow  # noqa: PLC0415 -- this one test's subject
-
     (tmp_path / 'pyproject.toml').write_text('[project]\nname="empty"\nversion="0"\n', encoding='utf-8')
     assert venvfollow.stale(tmp_path) is not None
     _calls, recorded = _recording()
