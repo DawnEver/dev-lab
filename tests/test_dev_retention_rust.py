@@ -1,4 +1,4 @@
-"""Retention keeps a rust toolchain only while something pins it, and drops extracted crate sources (2026-11-14).
+"""Retention keeps only the DECLARED rust toolchains, uninstalled by rustup while the queue is idle (2026-12-01).
 
 A cluster account held 135 k files in rustup toolchains no commit asked for; each is 45-65 k files.
 """
@@ -9,8 +9,11 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+import pytest
+
+from dev_lab.dev import retentionrust
 from dev_lab.dev.retentionplan import Plan, Policy, cluster_plan
-from dev_lab.dev.retentionrust import RULE_REGISTRY, RULE_TOOLCHAIN
+from dev_lab.dev.retentionrust import RULE_REGISTRY
 
 NOW = datetime(2026, 11, 14, 12, tzinfo=UTC)
 OLD = (NOW - timedelta(days=3)).timestamp()
@@ -45,49 +48,67 @@ def _rule(plan: Plan, rule: str) -> set[str]:
     return {d.path.name for d in plan.doomed if d.rule == rule}
 
 
-def _plan(home: Path, checkout: Path, *, occupied: set[str] | None = frozenset(), live: set[str] = frozenset()) -> Plan:
+def _plan(home: Path, *checkouts: Path, live: set[str] = frozenset(), idle: bool = True) -> Plan:
     return cluster_plan(
         home,
-        Policy(),
+        Policy(uv_prune=False),
         root=home / 'lab',
         now=NOW,
         live=live,
         repo='r',
         sources=(),
-        occupied=occupied,
-        checkouts=[checkout],
+        checkouts=list(checkouts),
+        idle=idle,
     )
 
 
-def test_a_toolchain_nothing_pins_goes_with_its_update_hash(tmp_path: Path) -> None:
+def _uninstalled(plan: Plan) -> set[str]:
+    rows = [argv for argv in plan.every if argv[1:3] == ('toolchain', 'uninstall')]
+    assert all(argv[0] == '/bin/rustup' for argv in rows), "rustup's own door, never a bare rm"
+    return {name for argv in rows for name in argv[3:]}
+
+
+@pytest.fixture(autouse=True)
+def _rustup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(retentionrust.shutil, 'which', lambda name: f'/bin/{name}')
+
+
+def test_only_the_declared_toolchain_stays_and_the_rest_are_uninstalled_by_rustup(tmp_path: Path) -> None:
+    """Measured 2026-12-01: ~/.rustup still held 135 k files -- the default beside the declared pin."""
     home, checkout = _account(tmp_path)
-    gone = _rule(_plan(home, checkout), RULE_TOOLCHAIN)
-    assert f'1.80.0-{TRIPLE}' in gone
-    assert f'nightly-2026-01-01-{TRIPLE}' in gone
-    hashes = {d.path.parent.name for d in _plan(home, checkout).doomed if d.rule == RULE_TOOLCHAIN}
-    assert hashes == {'toolchains', 'update-hashes'}
+    plan = _plan(home, checkout)
+    assert _uninstalled(plan) == {f'stable-{TRIPLE}', f'1.80.0-{TRIPLE}', f'nightly-2026-01-01-{TRIPLE}'}
+    assert f'1.83.0-{TRIPLE}' not in _uninstalled(plan), 'PLANTED CONTROL: the pin the checkout declares'
+    assert not [d for d in plan.doomed if 'rustup' in d.path.parts], 'nothing under ~/.rustup is removed by hand'
 
 
-def test_the_pinned_channel_and_the_default_are_kept(tmp_path: Path) -> None:
-    """Planted control: the served checkout's 1.83.0 and rustup's default stable survive."""
+def test_the_default_stays_while_a_served_rust_checkout_pins_nothing(tmp_path: Path) -> None:
     home, checkout = _account(tmp_path)
-    gone = _rule(_plan(home, checkout), RULE_TOOLCHAIN)
-    assert f'1.83.0-{TRIPLE}' not in gone
-    assert f'stable-{TRIPLE}' not in gone
+    unpinned = _file(tmp_path / 'repos' / 'plain' / 'rust' / 'Cargo.toml', '[workspace]\n').parent.parent
+    assert f'stable-{TRIPLE}' not in _uninstalled(_plan(home, checkout, unpinned))
+    python_only = _file(tmp_path / 'repos' / 'py' / 'pyproject.toml', '[project]\n').parent
+    assert f'stable-{TRIPLE}' in _uninstalled(_plan(home, checkout, python_only)), 'PLANTED CONTROL: no Rust built'
 
 
-def test_an_in_flight_tree_keeps_its_own_pin(tmp_path: Path) -> None:
+def test_a_live_run_files_tree_keeps_its_own_pin(tmp_path: Path) -> None:
     home, checkout = _account(tmp_path)
     tree = home / 'lab' / 'runs' / 'abc123' / 'tree'
     _file(tree / 'rust-toolchain.toml', '[toolchain]\nchannel = "1.80.0"\n')
-    gone = _rule(_plan(home, checkout, live={'abc123'}), RULE_TOOLCHAIN)
+    gone = _uninstalled(_plan(home, checkout, live={'abc123'}))
     assert f'1.80.0-{TRIPLE}' not in gone
     assert f'nightly-2026-01-01-{TRIPLE}' in gone
 
 
-def test_an_unreadable_queue_keeps_every_toolchain(tmp_path: Path) -> None:
+def test_nothing_is_uninstalled_while_a_job_is_queued_or_running_and_the_plan_says_so(tmp_path: Path) -> None:
     home, checkout = _account(tmp_path)
-    assert not _rule(_plan(home, checkout, occupied=None), RULE_TOOLCHAIN)
+    plan = _plan(home, checkout, idle=False)
+    assert not _uninstalled(plan)
+    assert any('no job of the account is queued or running' in note for note in plan.notes)
+
+
+def test_an_unreadable_pin_uninstalls_nothing(tmp_path: Path) -> None:
+    home, checkout = _account(tmp_path)
+    assert not _uninstalled(_plan(home, checkout, tmp_path / 'repos' / 'missing'))
 
 
 def test_extracted_sources_go_and_the_crate_cache_stays(tmp_path: Path) -> None:

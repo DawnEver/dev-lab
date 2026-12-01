@@ -344,6 +344,7 @@ def cluster_plan(
     family: Mapping[str, Any] | None = None,
     stale_run_files: Iterable[Path] = (),
     current_builds: Sequence[tuple[str, object]] = (),
+    idle: bool = False,
 ) -> Plan:
     """The plan for one cluster account: its declared *root* by the rules above, then its home's slurm outputs.
 
@@ -359,6 +360,8 @@ def cluster_plan(
     goes, ``run-file-stale``; *live* holds only the shas of the live ones.
     *current_builds* is ``(who, builds)`` per served repo: the ``{env, native}`` keys its next tick builds, ``None``
     when they cannot be computed (module docstring).
+    *idle* says the queue was read and holds no job of this account: only then does an undeclared toolchain go
+    (:mod:`.retentionrust`).
     """
     ci, sources = root, set(sources)
     flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
@@ -416,7 +419,8 @@ def cluster_plan(
     doomed += _collect_over_budget(ci / 'cache' / 'collect', policy, now)
     doomed += [Doomed(p, 'pack-not-in-flight') for p in _entries(ci / 'cache' / 'packs') if p.stem not in flying]
     doomed += _home_rules(home, ci, policy, now)
-    doomed += _rust_rules(home, ci, policy, now, flying=flying if occupied is not None else None, checkouts=checkouts)
+    doomed += _registry_rule(home, policy, now)
+    toolchains, toolchain_note = _toolchains(home, ci, live=set(live), checkouts=checkouts, idle=idle)
     hard = tuple(Doomed(part, 'quota-pressure') for _, sha in sorted(harder) for part in _parts(ci / 'runs' / sha))
     commands = [(_GIT, '--git-dir', str(c), 'worktree', 'prune') for c in _entries(ci / 'cache' / 'git') if c.is_dir()]
     commands += _uv(policy)
@@ -429,8 +433,11 @@ def cluster_plan(
         + _undecided(needed)
         + (() if current is not None else (NO_FAMILY,))
         + (_kept_note(states, flying, failed, live=set(live), occupied=set(occupied or ())),)
+        + toolchain_note
     )
-    return Plan(tuple(doomed), hard, tuple(commands), notes, _uv_cache(policy, ci / 'cache' / 'uv', now))
+    return Plan(
+        tuple(doomed), hard, tuple(commands), notes, (*_uv_cache(policy, ci / 'cache' / 'uv', now), *toolchains)
+    )
 
 
 def _dead_artifacts(store: Path, flying: set[str]) -> list[Doomed]:
@@ -583,15 +590,29 @@ def _home_rules(home: Path, root: Path, policy: Policy, now: datetime) -> list[D
     return out
 
 
-def _rust_rules(
-    home: Path, root: Path, policy: Policy, now: datetime, *, flying: set[str] | None, checkouts: Iterable[Path]
-) -> list[Doomed]:
-    """Unpinned toolchains and stale extracted crate sources (:mod:`.retentionrust`); an unreadable queue pins all."""
-    trees = [_tree(root, sha) for sha in sorted(flying or ()) if _tree(root, sha).is_dir()]
-    channels = None if flying is None else _rust.pinned_channels(home / '.rustup', [*trees, *checkouts])
-    doomed = [Doomed(p, _rust.RULE_TOOLCHAIN) for p in _rust.unpinned_toolchains(home / '.rustup', channels)]
+def _registry_rule(home: Path, policy: Policy, now: datetime) -> list[Doomed]:
+    """Stale extracted crate sources (:mod:`.retentionrust`)."""
     young = timedelta(seconds=policy.min_age)
-    return doomed + [Doomed(p, _rust.RULE_REGISTRY) for p in _rust.registry_sources(home / '.cargo', now, young)]
+    return [Doomed(p, _rust.RULE_REGISTRY) for p in _rust.registry_sources(home / '.cargo', now, young)]
+
+
+def _toolchains(
+    home: Path, root: Path, *, live: set[str], checkouts: Iterable[Path], idle: bool
+) -> tuple[tuple[tuple[str, ...], ...], tuple[str, ...]]:
+    """``rustup toolchain uninstall`` of every undeclared toolchain while the queue is idle, and why not otherwise."""
+    rustup = home / '.rustup'
+    trees = [_tree(root, sha) for sha in sorted(live) if _tree(root, sha).is_dir()]
+    names = _rust.unpinned_toolchains(rustup, _rust.declared_channels(rustup, [*checkouts, *trees]))
+    if not names:
+        return (), ()
+    if not idle:
+        why = f'toolchains {", ".join(names)} are declared by nothing; they go once no job of the account is queued'
+        return (), (f'{why} or running',)
+    command = _rust.uninstall_command(home, names)
+    if command is None:
+        why = f'toolchains {", ".join(names)} are declared by nothing, but no rustup is on PATH or in ~/.cargo/bin'
+        return (), (f'{why} to uninstall them',)
+    return (command,), ()
 
 
 def _uv(policy: Policy, *caches: Path) -> list[tuple[str, ...]]:

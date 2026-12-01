@@ -288,6 +288,7 @@ def _plan_for(
             checkouts=checkouts,
             family=section('family_repos'),
             current_builds=current_builds(checkouts),
+            idle=queued_ids() == set(),  # a toolchain goes only while no job of the account is queued or running
         )
     return workstation_plan([main_checkout(root)], policy, now=now)
 
