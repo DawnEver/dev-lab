@@ -17,9 +17,10 @@ hosted famtest). The tool never sends the key, so no agent command can.
 from __future__ import annotations
 
 import re
-import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
+
+from dev_lab.dev._writeroots_shell import command_segments
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -56,13 +57,6 @@ def refusal(tree: Path, python: str) -> str:
     )
 
 
-def _words(segment: str) -> list[str]:
-    try:
-        return [word.strip('"\'') for word in shlex.split(segment, posix=False)]
-    except ValueError:
-        return []
-
-
 def _git_verb(words: list[str], base: Path) -> tuple[str, Path] | None:
     """``(verb, dir)`` when *words* invoke git (``-C``/``-c`` options read); else ``None``."""
     if not words or not _GIT.fullmatch(words[0]):
@@ -81,7 +75,7 @@ def _netverb_git(words: list[str], base: Path) -> tuple[str, Path] | None:
         return None
     rest = words[words.index(_NETVERB) + 1 :]
     while rest and rest[0] != 'git' and not _GIT.fullmatch(rest[0]):
-        if rest[0] == '--cwd' and len(rest) > 1:
+        if rest[0] in {'--cwd', '--repo'} and len(rest) > 1:
             base = base / rest[1]
             rest = rest[1:]
         rest = rest[1:]
@@ -101,29 +95,31 @@ def _same(one: Path, other: Path) -> bool:
 
 
 def write_targets(command: str, cwd: Path) -> list[Path]:
-    """Every directory a history-writing git verb on *command* runs in: ``cd``, ``-C`` and netverb's ``--cwd`` read.
+    """Every directory a history-writing git verb on *command* runs in.
 
-    A tree the line wires FIRST -- the door ``hook_install --install`` whose success gates the verb through an
-    unbroken ``&&`` chain -- is wired by the time the verb runs, so the verb there is not a target (v1 #1 comments
-    60738/59598). A ``;``, ``||`` or pipe breaks the chain: the verb then runs whether or not the door succeeded.
+    The segment's directory is :func:`~dev_lab.dev._writeroots_shell.command_segments`' (a ``cd`` chain, inside a
+    bounded ``bash -c`` too); git's ``-C`` and netverb's ``--cwd``/``--repo`` then move it. A tree the line wires
+    FIRST -- the door ``hook_install --install`` whose success gates the verb through an unbroken ``&&`` chain -- is
+    wired by the time the verb runs, so the verb there is not a target (v1 #1 comments 60738/59598). A ``;``, ``||``
+    or pipe breaks the chain: the verb then runs whether or not the door succeeded.
     """
-    here = cwd
     found: list[Path] = []
     wired: list[Path] = []
-    parts = _SEGMENTS.split(command)
+    where = ''
+    parts = _SEGMENTS.split(command) if _INSTALLER in command else [command]
     for at in range(0, len(parts), 2):
         if at and parts[at - 1] != '&&':
             wired = []
-        words = _words(parts[at].strip())
-        if words[:1] in (['cd'], ['pushd']) and len(words) > 1:
-            here = here / words[1]
-            continue
-        if (tree := _installed_tree(words, here)) is not None:
-            wired.append(tree)
-            continue
-        verb = _git_verb(words, here) or _netverb_git(words, here)
-        if verb is not None and verb[0] in WRITE_VERBS and not any(_same(verb[1], tree) for tree in wired):
-            found.append(verb[1])
+        segments = command_segments(parts[at] + '\n:', where)
+        where = segments[-1][1]
+        for words, seg_where in segments[:-1]:
+            here = cwd / seg_where
+            if (tree := _installed_tree(words, here)) is not None:
+                wired.append(tree)
+                continue
+            verb = _git_verb(words, here) or _netverb_git(words, here)
+            if verb is not None and verb[0] in WRITE_VERBS and not any(_same(verb[1], tree) for tree in wired):
+                found.append(verb[1])
     return found
 
 

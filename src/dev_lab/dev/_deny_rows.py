@@ -55,7 +55,7 @@ from __future__ import annotations
 
 from lab_commons.hpc.retired import RETIRED
 
-from dev_lab.dev._deny_background_row import BACKGROUND_BOUNDED
+from dev_lab.dev._deny_background_row import BACKGROUND_BOUNDED, SLEEP_POLL
 from dev_lab.dev._deny_cicron_row import CI_CRON_NEEDS_CONSENT
 from dev_lab.dev._deny_commithooks_row import COMMIT_HOOKS_RUN
 from dev_lab.dev._deny_consent_row import CONSENT_CODE_FROM_THE_USER
@@ -119,6 +119,7 @@ NETWORK_VERB_PATTERN = (
 DENY_ROWS: tuple[dict[str, object], ...] = (
     LIVE_RUN,
     BACKGROUND_BOUNDED,
+    SLEEP_POLL,
     JOURNAL_CITES,
     LEDGER_WRITES_THROUGH_ITS_DOOR,
     SUBAGENT_NO_PUSH,

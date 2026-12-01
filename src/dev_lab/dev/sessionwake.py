@@ -6,6 +6,8 @@ start one. Each adapter (:data:`ADAPTERS`) names that surface and the line that 
 
 * THE NEUTRAL DOOR: ``python -m dev_lab.dev.forgefeed await --session <id>`` blocks until the queue holds an event,
   prints it as a prompt and exits (:func:`await_events`; bounded by ``--timeout``, then it names its re-arm line).
+  Under each changed thread it prints every comment the session has not read yet, and moves the session's read
+  receipt past them (:mod:`dev_lab.dev.sessionreceipt`, read through the reader :mod:`dev_lab.dev.forgefeed` gives).
   Every harness that re-enters an idle session when a background command exits wakes on it.
 * The session-start hook arms the running harness's adapter by naming its line (:func:`arm_notice`).
 * THE GOAL CHECK: a Claude Code session with an unmet goal is re-invoked when a background command exits, so its
@@ -94,10 +96,10 @@ def await_events(
     poll_s: float = POLL_S,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
-) -> list[str]:
+) -> list[_forgefeed_inbox.Event]:
     """Block until *session*'s queue holds an event; those events, consumed; ``[]`` at *timeout_s*."""
     deadline = clock() + timeout_s
-    while not (found := _forgefeed_inbox.take_unread(session)):
+    while not (found := _forgefeed_inbox.take_events(session)):
         if clock() >= deadline:
             return []
         sleep(poll_s)
@@ -160,8 +162,25 @@ def stop_check(
     )
 
 
-def cli(args: Sequence[str]) -> int:
-    """``await [--session <id>] [--timeout <duration>]``: the events as a prompt, or the re-arm line at the bound."""
+def _said(
+    session: str, events: Sequence[_forgefeed_inbox.Event], unread: Callable[[str, str], list[str]] | None
+) -> list[str]:
+    """Each event's line; under the first event on a thread, the comments *unread* says *session* has not read."""
+    lines: list[str] = []
+    asked: set[str] = set()
+    for event in events:
+        lines.append(event.line)
+        if unread is not None and event.thread and event.thread not in asked:
+            asked.add(event.thread)
+            lines += unread(session, event.thread)
+    return lines
+
+
+def cli(args: Sequence[str], *, unread: Callable[[str, str], list[str]] | None = None) -> int:
+    """``await [--session <id>] [--timeout <duration>]``: the events as a prompt, or the re-arm line at the bound.
+
+    *unread* (session, thread key) says the thread's comments the session has not read, moving its read receipt.
+    """
     words = list(args)
     session = timeout = ''
     while words:
@@ -178,7 +197,7 @@ def cli(args: Sequence[str]) -> int:
         return 1
     bound = parse('--timeout', timeout, 'duration', positive=True) if timeout else DEFAULT_TIMEOUT_S
     if found := await_events(session, timeout_s=bound):
-        emit(f"{RULE}: news on this session's task:\n" + '\n'.join(found))
+        emit(f"{RULE}: news on this session's task:\n" + '\n'.join(_said(session, found, unread)))
     else:
         emit(f'{RULE}: nothing in {bound:.0f} s; re-arm: {await_line(session)}')
     return 0

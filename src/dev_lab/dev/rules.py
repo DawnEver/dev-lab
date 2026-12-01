@@ -66,6 +66,7 @@ from dev_lab.dev._rule_rows_citations import ROWS as _ROWS_CITATIONS
 from dev_lab.dev._rule_rows_feedback import ROWS as _ROWS_FEEDBACK
 from dev_lab.dev._rule_rows_hooks import ROWS as _ROWS_HOOKS
 from dev_lab.dev._rule_rows_hosts import ROWS as _ROWS_HOSTS
+from dev_lab.dev._rule_rows_integrator import ROWS as _ROWS_INTEGRATOR
 from dev_lab.dev._rule_rows_layout import ROWS as _ROWS_LAYOUT
 from dev_lab.dev._rule_rows_machine import ROWS as _ROWS_MACHINE
 from dev_lab.dev._rule_rows_memory import ROWS as _ROWS_MEMORY
@@ -329,6 +330,7 @@ RULES: Final[tuple[Rule, ...]] = _build(
     + _ROWS_B
     + _ROWS_CITATIONS
     + _ROWS_PR_FLOW
+    + _ROWS_INTEGRATOR
     + _ROWS_FEEDBACK
     + _ROWS_BRANCHES
     + _ROWS_HOOKS
