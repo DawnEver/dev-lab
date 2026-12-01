@@ -8,6 +8,8 @@ READ AS SOURCE by `dev_lab.dev._provenance.provenance_rows`, never imported, so 
 literal. A name in both files is refused there: one module has one provenance.
 """
 
+from __future__ import annotations
+
 from typing import Final
 
 __all__ = ['ORIGINAL_MODULES']
@@ -53,7 +55,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'workstationverdict',
     'verdictstore',
     'verdictenv',
-    'buildidentity',
     'workstationrevoke',
     'test_outcomes',
     'serialpass',
