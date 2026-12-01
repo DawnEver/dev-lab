@@ -8,6 +8,7 @@ are each refused BY NAME; a valid selection runs the declared door over exactly 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import lab_commons.launch as door
 import pytest
@@ -124,7 +125,7 @@ def test_a_selection_reads_its_files_in_one_git_process_however_many_it_names(
     reads: list[list[str]] = []
     real = forgerequestpaths._door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         if 'cat-file' in argv or 'show' in argv:
             reads.append(list(argv))
         return real(argv, *args, **kwargs)
@@ -149,7 +150,7 @@ def test_a_selection_is_declared_from_one_git_child(repo: tuple[Path, str], monk
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
@@ -176,7 +177,7 @@ def test_the_same_selection_at_the_same_commit_is_read_once(
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
@@ -209,7 +210,7 @@ def test_every_request_of_a_queue_read_is_declared_from_one_git_child(
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
