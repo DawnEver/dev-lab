@@ -148,7 +148,7 @@ class LandDoors:
     #: The open PR whose head is the branch, or ``None``.
     pull_of: Callable[[str], int | None]
     #: Open a PR ``(head branch, base, title, body)``; its number.
-    open_pr: Callable[[str, str, str, str], int]
+    open_pr: Callable[[str, str, str, str], int | None]
     #: Ask the forge to merge PR N (a non-empty reason: inside the break-glass wave); the line it said.
     merge: Callable[[int, str], str]
     fetch: Callable[[Path], None]
@@ -199,7 +199,7 @@ def land(root: Path, name: str, doors: LandDoors, *, reason: str = '', say: Call
     if number is None:
         title = f'chore(merge): train {name} (' + ' '.join(f'#{one.number}' for one in train.members) + ')'
         number = doors.open_pr(train.branch, train.integration, title, train_body(train))
-    if not isinstance(number, int) or number <= 0:
+    if number is None or number <= 0:
         msg = (
             f'train {name}: the forge named no train PR number ({number!r}); nothing was merged or closed. Door: re-run'
         )

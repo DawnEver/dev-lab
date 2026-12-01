@@ -18,12 +18,12 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from lab_commons.proc import kill_process_tree, pid_alive
 
@@ -61,17 +61,20 @@ class Holder:
 def holder(root: Path) -> Holder | None:
     """The recorded lock, or ``None`` when no train holds it (or the record is unreadable)."""
     try:
-        raw = json.loads(lock_path(root).read_text(encoding='utf-8'))
+        raw: object = json.loads(lock_path(root).read_text(encoding='utf-8'))
     except OSError, ValueError:
         return None
-    pid = raw.get('pid') if isinstance(raw, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    record = cast('dict[str, object]', raw)
+    pid = record.get('pid')
     if not isinstance(pid, int):
         return None
-    return Holder(pid, str(raw.get('name', '')), str(raw.get('tree', '')))
+    return Holder(pid, str(record.get('name', '')), str(record.get('tree', '')))
 
 
 @contextmanager
-def hold(root: Path, name: str, tree: Path, *, pid: int | None = None) -> Iterator[None]:
+def hold(root: Path, name: str, tree: Path, *, pid: int | None = None) -> Generator[None]:
     """Run the body as THE train of the repository; :class:`TrainBusy` while a live train holds it."""
     path = lock_path(root)
     found = holder(root)
