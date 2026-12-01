@@ -135,7 +135,8 @@ def test_serve_pass_puts_the_named_alarm_on_the_outcome(tmp_path: Path) -> None:
     done = retention.serve_pass(
         Path(), cluster=True, home=tmp_path, account=tmp_path / 'lab',
         lock=tmp_path / 'retention.lock', table={'uv_prune': False},
-        usage=lambda: parse_mmlsquota(AT_FILE_LIMIT), live=set, say=lambda _: None, run=lambda *_a, **_k: None,
+        usage=lambda: parse_mmlsquota(AT_FILE_LIMIT), live=lambda *_: (set(), []), say=lambda _: None,
+        run=lambda *_a, **_k: None,
         now=NOW, planner=lambda *_a, **_k: Plan(()),
     )  # fmt: skip
     assert done is not None

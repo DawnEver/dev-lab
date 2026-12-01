@@ -24,9 +24,11 @@ derived from what each is FOR, not from what happens to name it:
   was built with them, plus the newest recorded run's per repo -- the next commit of that repo most likely
   shares its key, and a rebuild costs minutes. ``env-unreferenced``/``native-unreferenced``/
   ``cargo-unreferenced`` otherwise. An in-flight sha whose builds cannot be read (a job-file job in a tree no
-  run state names reads its env from the ``.lab-ci/env.sh`` it sources; an older state, an unreadable
-  ``env.sh`` or an unreadable queue) makes these rules decide nothing: an unprovable
-  reference is a reference. uv HARDLINKS each env's files to ``UV_CACHE_DIR`` (``UV_LINK_MODE=hardlink``,
+  run state names reads its env from the ``.lab-ci/env.sh`` it sources; an unreadable ``env.sh`` or an
+  unreadable queue) makes these rules decide nothing: an unprovable reference is a reference. A run STATE
+  naming no builds references nothing: its prep has not chosen them yet, and the env it builds is younger than
+  ``min_age`` (measured 2026-12-01: two such states kept every env of a cluster account).
+  uv HARDLINKS each env's files to ``UV_CACHE_DIR`` (``UV_LINK_MODE=hardlink``,
   :mod:`lab_commons.hpc.shell`), so an env's own inodes are its directories and the files uv writes; the
   rest go only once ``uv cache prune`` drops the cache entry too.
 
@@ -322,6 +324,7 @@ def cluster_plan(
     occupied: Iterable[str] | None = (),
     checkouts: Iterable[Path] = (),
     family: Mapping[str, Any] | None = None,
+    stale_run_files: Iterable[Path] = (),
 ) -> Plan:
     """The plan for one cluster account: its declared *root* by the rules above, then its home's slurm outputs.
 
@@ -333,6 +336,8 @@ def cluster_plan(
 
     *occupied* is ``retentionqueue.slurm_occupied``: those trees are in flight; ``None`` (unreadable) keeps every tree.
     *checkouts* are the served checkouts, whose rust toolchain pins are kept (:mod:`.retentionrust`).
+    *stale_run_files* are the ``forge-runs/`` files the queue proves dead (``retentionqueue.live_run_files``): each
+    goes, ``run-file-stale``; *live* holds only the shas of the live ones.
     """
     ci, sources = root, set(sources)
     flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
@@ -343,6 +348,7 @@ def cluster_plan(
     retired = {path.name for path, state, _ in runs(ci) if path.name not in flying and current is not None
                and state.get('repo') and remote_key(str(state['repo'])) not in current}  # fmt: skip
     doomed: list[Doomed] = [Doomed(ci / 'runs' / sha, 'run-repo-retired') for sha in sorted(retired)]
+    doomed += [Doomed(path, 'run-file-stale') for path in stale_run_files]
     states = [one for one in runs(ci) if one[0].name not in retired]
     kept |= retired  # gone whole above: no rule below judges a part of it
     packed -= retired
@@ -466,7 +472,7 @@ def _needed_builds(
     """
     by_sha = {path.name: state for path, state, _ in states}
     needed: list[tuple[str, object]] = [
-        (f'in-flight run {sha} (its state names no builds)', by_sha[sha].get('builds'))
+        (f'in-flight run {sha}', by_sha[sha].get('builds', {}))  # names none yet: its prep's env is young
         for sha in sorted(flying) if sha in by_sha
     ]  # fmt: skip
     needed += [

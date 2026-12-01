@@ -65,7 +65,7 @@ from dev_lab.dev.retentionplan import (
     runs,
     workstation_plan,
 )
-from dev_lab.dev.retentionqueue import slurm_occupied
+from dev_lab.dev.retentionqueue import live_run_files, queued_ids, slurm_occupied
 from dev_lab.dev.servelock import held
 
 __all__ = ['EVENT', 'ROOT_DOOR', 'Freed', 'apply', 'main', 'serve_pass', 'summary']
@@ -197,14 +197,9 @@ def summary(done: Freed, usage: Usage | None, *, applied: bool, policy: Policy |
     return lines + [f'[retention] {line}' for line in after]
 
 
-def _live_shas() -> set[str]:
-    shas = set()
-    for path in sorted(run_files().glob('*.json')) if run_files().is_dir() else ():
-        try:
-            shas.add(str(json.loads(path.read_text(encoding='utf-8'))['sha']))
-        except OSError, ValueError, KeyError, TypeError:
-            continue
-    return shas
+def _run_files(now: datetime, policy: Policy) -> tuple[set[str], list[Path]]:
+    """The live shas and the stale files of ``forge-runs/``, proven by the queue (:func:`live_run_files`)."""
+    return live_run_files(run_files(), queued=queued_ids(), now=now, bound=policy.min_age)
 
 
 def _origin_tips(root: Path) -> list[str]:
@@ -236,7 +231,14 @@ def _with_left_behind(plan: Plan, home: Path, account: Path, say: Callable[[str]
 
 
 def _plan_for(
-    root: Path, policy: Policy, *, cluster: bool, home: Path, account: Path, now: datetime, live: set[str]
+    root: Path,
+    policy: Policy,
+    *,
+    cluster: bool,
+    home: Path,
+    account: Path,
+    now: datetime,
+    live: tuple[set[str], list[Path]],
 ) -> Plan:
     if cluster:
         repo = origin_url(root)
@@ -249,7 +251,8 @@ def _plan_for(
             policy,
             root=account,
             now=now,
-            live=live,
+            live=live[0],
+            stale_run_files=live[1],
             repo=repo,
             sources=sources,
             occupied=occupied,
@@ -268,7 +271,7 @@ def serve_pass(
     lock: Path | None = None,
     table: Mapping[str, Any] | None = None,
     usage: Callable[[], Usage | None] | None = None,
-    live: Callable[[], set[str]] = _live_shas,
+    live: Callable[[datetime, Policy], tuple[set[str], list[Path]]] = _run_files,
     say: Callable[[str], None] = emit,
     run: Callable[..., Any] = _door.run,
     now: datetime | None = None,
@@ -293,7 +296,9 @@ def serve_pass(
     with held(lock) as mine:  # one deleter per account
         if not mine:
             return None
-        plan = (planner or _plan_for)(root, policy, cluster=cluster, home=home, account=account, now=now, live=live())
+        plan = (planner or _plan_for)(
+            root, policy, cluster=cluster, home=home, account=account, now=now, live=live(now, policy)
+        )
         for note in plan.notes:
             say(f'[retention] {note}')
         plan = _with_left_behind(plan, home, account, say) if cluster else plan
@@ -331,7 +336,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit(f'[retention] refused: {str(undeclared).partition(" -- ")[0]} -- {ROOT_DOOR}')
         return 2
     plan = _plan_for(
-        Path.cwd(), policy, cluster=args.cluster, home=home, account=account, now=now, live=_live_shas()
+        Path.cwd(), policy, cluster=args.cluster, home=home, account=account, now=now, live=_run_files(now, policy)
     )  # fmt: skip
     for note in plan.notes:
         emit(f'[retention] {note}')
