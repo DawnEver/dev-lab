@@ -217,6 +217,12 @@ ALLOWED: Final[dict[Site, str]] = {
     ): 'every sync and bootstrap imports this module, and famfiles pulls every renderer (4 s, measured '
     '2026-12-01); only a relock re-renders, so the render door is read where the relock runs',
     (
+        'src/dev_lab/dev/forgedeadline.py',
+        'SLF001',
+        'emit(refusal(argv, deadline_s, sys._current_frames().get(main)), err=True, flush=True)',
+    ): 'the deadline names the phase a blocked main thread is in, and the interpreter offers that stack to '
+    'another thread only as sys._current_frames (documented in the sys module; no public spelling exists)',
+    (
         'src/dev_lab/dev/netverb.py',
         'PLC0415',
         'from dev_lab.dev.hook_install import unwired',
