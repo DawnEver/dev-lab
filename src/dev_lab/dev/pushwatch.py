@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 import shlex
 import shutil
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -78,10 +79,13 @@ def pushed_ref(words: Sequence[str]) -> str | None:
 
 def pushed_sha(root: Path, ref: str) -> str | None:
     """The commit *ref* names in *root*, or ``None`` when it names none."""
-    done = _door.run(
-        [_GIT, '-C', str(root), 'rev-parse', '-q', '--verify', f'{ref}^{{commit}}'],
-        capture_output=True, text=True, encoding='utf-8', check=False,
-    )  # fmt: skip
+    try:
+        done = _door.run(
+            [_GIT, '-C', str(root), 'rev-parse', '-q', '--verify', f'{ref}^{{commit}}'],
+            capture_output=True, text=True, encoding='utf-8', check=False, timeout=30,
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:  # a courtesy line after the verb did its work: never a reason to rerun it
+        return None
     return done.stdout.strip() or None if done.returncode == 0 else None
 
 
