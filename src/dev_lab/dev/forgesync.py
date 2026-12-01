@@ -14,12 +14,16 @@ conflicts are reported BEFORE anything is merged, and if any ref would conflict 
 all -- the owner resolves by running the named ``git merge`` themself. The tree is never left half-merged
 by this command.
 
-THEN THE LOCK (user ruling 2026-11-07). A clean sync then relocks every floated sibling (dev-lab, lab-commons, ...)
-to its line's current head through the dependency door (:func:`relock_floating`) and commits
-the lock in the same sync (:func:`relock`) together with every generated file the new pin renders -- each
-renderer the repo's files call for (:data:`dev_lab.dev._famfiles_registry.RENDERERS`), run with the tree's re-synced
-environment (:func:`dev_lab.dev.relock.rerender`) -- so ONE push of the result is current for the ``pr-current``
-judgment (:mod:`dev_lab.dev.prcurrent`), which names a ``pr/*`` head that lacks integration's tip or lags a sibling.
+A CHILD TAKES INTEGRATION'S LOCK BY THE MERGE; ONLY THE RELOCK BRANCH RELOCKS. The user ruling of 2026-11-07 had
+every clean sync relock the floated siblings (dev-lab, lab-commons, ...) on the branch it ran on. Measured on a
+consumer, 2026-11-30: seven PR heads that already held their verdict each got a lock-only commit, each lock
+different from the one integration's relock landed, conflicting pairwise at train time. So a sync on a child merges
+and stops: the lock it ends with is integration's. The relock itself is kept whole for its one caller -- a sync ON
+:data:`~dev_lab.dev.relock.BRANCH`, integration's relock branch carried by hand: there the dependency door
+(:func:`relock_floating`) moves every floated sibling and data pin, and :func:`relock` commits the lock in the
+same sync with every generated file the new pin renders (:data:`dev_lab.dev._famfiles_registry.RENDERERS`, run
+with the tree's re-synced environment, :func:`dev_lab.dev.relock.rerender`). The forge's rolling relock
+(:func:`dev_lab.dev.relock.carry`) is the same branch, carried by the machine.
 
 THE OWNER'S CHECKOUT, THE OWNER'S PUSH. Run by the owner's agent in develop mode on a clean tree.
 It merges locally and stops: the owner runs their tests and pushes. It never pushes, and it refuses on
@@ -52,6 +56,7 @@ from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S, fetch_origin
 from dev_lab.dev.labsession import trailers
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.lockcheck import LOCK
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import RelockFailed, door_upgrade, rerender, siblings
 from dev_lab.dev.trialmerge import Trial, rev, trial
 
@@ -67,7 +72,7 @@ _ORIGIN: Final = 'origin/'
 
 #: The file a data pin's relock rewrites (:mod:`dev_lab.dev.datadeps`).
 PYPROJECT: Final = 'pyproject.toml'
-#: The subject of the commit a sync's relock lands as.
+#: The subject of the commit a relock-branch sync's relock lands as.
 RELOCK_TITLE: Final = 'build(deps): relock the floated siblings and data pins to their current heads'
 
 #: The registry row a sync of a ref outside the upstream set, or of no child branch, is refused under.
@@ -328,9 +333,9 @@ def _render(found: Plan) -> list[str]:
 def task_refusal(root: Path) -> str | None:
     """Why the task gate would refuse this session's commits in *root*, else ``None``.
 
-    :func:`dev_lab.dev.taskgate.refusal` decides it. A sync commits its merge and its relock, so it asks first: refused,
-    nothing is fetched, merged or relocked. In a consumer repo (2026-11-16) the relock commit used to be refused after
-    the tree had been rewritten, naming no door.
+    :func:`dev_lab.dev.taskgate.refusal` decides it. A sync commits its merge (and, on the relock branch, its relock),
+    so it asks first: refused, nothing is fetched, merged or relocked. In a consumer repo (2026-11-16) the relock
+    commit used to be refused after the tree had been rewritten, naming no door.
     """
     return taskgate.refusal(root, env=os.environ)
 
@@ -357,7 +362,10 @@ def main(
     fetch: Callable[[Path], None] = fetch_origin,
     door: Callable[[Path], Sequence[str]] = relock_floating,
 ) -> int:
-    """``forge sync [--watch REF | --unwatch REF | --list]``: merge, then relock; exit 2 on a refusal or a conflict."""
+    """``forge sync [--watch REF | --unwatch REF | --list]``: merge; exit 2 on a refusal or a conflict.
+
+    Only on the relock branch does a relock follow the merge (*door*); a child never gets one.
+    """
     parser = argparse.ArgumentParser(prog='dev_lab.dev.forge sync', description=__doc__.splitlines()[0])
     group = parser.add_mutually_exclusive_group()
     group.add_argument('--watch', metavar='REF', help='opt this branch in to also merge REF')
@@ -377,7 +385,7 @@ def main(
             return 0
         fetch(root)
         found, merged = sync(root, policy)
-        relocked = () if found.conflicting else relock(root, door=door)
+        relocked = relock(root, door=door) if branch == RELOCK_BRANCH and not found.conflicting else ()
     except (OSError, ValueError, subprocess.SubprocessError, datadeps.DataRefused) as exc:
         return _refuse(root, str(exc), reason='refused')
     for line in _render(found):
@@ -389,7 +397,7 @@ def main(
     if relocked:
         emit(f'[sync] relocked {", ".join(relocked)} to their current heads; committed {LOCK} with what it renders')
     if not merged and not relocked:
-        emit('[sync] up to date; nothing to merge or relock')
+        emit(f'[sync] up to date; nothing to merge{" or relock" if branch == RELOCK_BRANCH else ""}')
         return 0
     did = ', '.join([*(f'merged {ref}' for ref in merged), *(['relocked'] if relocked else [])])
     emit(f'[sync] {did}; now measure what you touched, then push {found.branch}; the forge produces its parts')

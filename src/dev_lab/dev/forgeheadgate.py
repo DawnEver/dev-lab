@@ -10,15 +10,15 @@ by :func:`dev_lab.dev.forgemerge.decide`); the hook stays as early feedback only
 * :data:`SESSION_BRANCH_CONTEXT` -- :func:`dev_lab.dev.sessionbranch.head_refusals`: the head is published as
   itself and admitted by the branch set its own commit declares (P2, P6). A GATE.
 * :data:`PR_CURRENT_CONTEXT` -- :func:`dev_lab.dev.prcurrent.head_refusals`: a ``pr/`` head holds
-  ``origin/<integration>``'s tip and a lock within the floated siblings' lag window. An ALARM (W5, dev-lab#644):
+  ``origin/<integration>``'s tip and integration's lock. An ALARM (W5, dev-lab#644):
   mergeability is the trial merge at merge time (:func:`dev_lab.dev.trialmerge.trial`), never a stale head's red.
 * :data:`LAG_CONTEXT` -- THE ONE LOCK STATUS: the head's ``uv.lock`` does not render from its own
   ``pyproject.toml`` (:func:`dev_lab.dev.lockcheck.unrendered`, in a detached worktree, once per sha), or pins a
   floated sibling past :data:`~dev_lab.dev.locklag.LAG_WINDOW` behind that sibling's line
-  (:func:`dev_lab.dev.locklag.floating_lag`). An ALARM, never a gate -- ``pr-current`` reads the same window on a
-  ``pr/`` head. A lock behind its siblings' heads but within the window is not a defect: A PR NEVER CHASES THE LOCK
-  (user ruling 2026-10-28); the forge's relock pull request carries it (:mod:`dev_lab.dev.relock`). A check that
-  cannot run is ``error`` with its diagnosis, never a pass.
+  (:func:`dev_lab.dev.locklag.floating_lag`). An ALARM, never a gate, and no condition of ``pr-current``
+  or of ``forge pr ready``. A lock behind its siblings' heads but within the window is not a defect: A PR NEVER
+  CHASES THE LOCK (user ruling 2026-10-28); the forge's relock pull request carries it (:mod:`dev_lab.dev.relock`).
+  A check that cannot run is ``error`` with its diagnosis, never a pass.
 * :data:`HOOKS_WIRED_CONTEXT` -- HOOKS-ARE-WIRED's server-side backstop (v1 FAM-14): each commit the head adds over
   ``origin/<integration>`` carries the ``Forge-Host`` trailer the ``forge-host`` commit-msg stage stamps
   (:data:`dev_lab.dev.labsession.ORIGIN_HOST`), so one without it was made where no family stage ran -- an unwired
