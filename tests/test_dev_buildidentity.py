@@ -201,3 +201,51 @@ def test_a_sync_over_moved_rust_rebuilds_the_native_and_its_key_moves(tmp_path: 
     assert buildidentity.stamped(lambda: 0, live, natives)() == 0
     assert buildidentity.native_suffix(live) != before
     assert buildidentity.refusal(_dists(live / 'Lib' / 'site-packages')) is None
+
+
+def _wheel_site(prefix: Path, source: Path) -> Path:
+    """*prefix* holding ``pkg-native`` the way uv/maturin install it: the ``.dist-info`` name is normalized."""
+    info = prefix / 'Lib' / 'site-packages' / 'pkg_native-0.0.0.dist-info'
+    info.mkdir(parents=True)
+    (info / 'METADATA').write_text('Metadata-Version: 2.1\nName: pkg-native\nVersion: 0.0.0\n', encoding='utf-8')
+    url = {'url': source.as_uri(), 'dir_info': {'editable': True}}
+    (info / 'direct_url.json').write_text(json.dumps(url), encoding='utf-8')
+    return info
+
+
+def test_a_sync_after_a_lock_move_stamps_the_native_in_the_new_environment(tmp_path: Path) -> None:
+    """v1 forge #1 76090: after a lock move the sync stamps the native in the new environment.
+
+    A merge moves uv.lock, `dep --sync` builds a side-by-side environment whose native is
+    installed from uv's cache (no rebuild asked: the live one's stamp matches); it must leave that native stamped,
+    under its normalized ``.dist-info`` name, so verify does not refuse the published environment as stale.
+    """
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text(
+        '[tool.uv.sources]\npkg-native = { path = "rust/pybind/native", editable = true }\n', encoding='utf-8'
+    )
+    (root / 'uv.lock').write_text('version = 1\n# moved by a merge\n', encoding='utf-8')  # the planted lock move
+    crate = root / 'rust' / 'pybind' / 'native'
+    natives = buildidentity.declared(root)
+    live = tmp_path / 'live'
+    (_wheel_site(live, crate) / buildidentity.STAMP).write_text(natives['pkg-native'], encoding='utf-8')
+    assert buildidentity.reinstall(live, natives) == []  # unmoved native inputs: no rebuild asked
+    fresh = tmp_path / 'fresh'
+    _wheel_site(fresh, crate)  # installed unstamped from the cache
+    assert buildidentity.stamped(lambda: 0, fresh, natives)() == 0
+    assert buildidentity.installed(fresh) == natives
+    assert buildidentity.refusal(_dists(fresh / 'Lib' / 'site-packages')) is None
+
+
+def test_a_sync_that_cannot_stamp_a_declared_native_refuses_to_publish_naming_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A declared native the sync left absent (or unstampable) fails the sync with its name, never exits 0."""
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text(
+        '[tool.uv.sources]\npkg-native = { path = "rust/pybind/native", editable = true }\n', encoding='utf-8'
+    )
+    fresh = tmp_path / 'fresh'
+    (fresh / 'Lib' / 'site-packages').mkdir(parents=True)  # the sync installed no native
+    assert buildidentity.stamped(lambda: 0, fresh, buildidentity.declared(root))() == 1
+    assert 'pkg-native' in capsys.readouterr().out
