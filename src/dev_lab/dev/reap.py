@@ -20,6 +20,8 @@ session running the reaper) and everything under them.
 The launch door (:mod:`lab_commons.launch`) makes a new leak rare; the reaper makes an old one, and what a POSIX
 ``SIGKILL`` leaves, visible. It runs at session start (``--session-start``: report, and stop the orphans, which are
 past budget by definition; an idle session is reported only) and is the remedy every ``stoprun`` refusal names.
+With ``--apply`` or ``--session-start`` it also clears the checkout's git index locks a killed hook left behind
+(:mod:`dev_lab.dev.indexlock`).
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ from lab_commons.census import Process, processes
 from lab_commons.log import emit
 from lab_commons.proc import kill_process_tree
 
+from dev_lab.dev import indexlock
 from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
 from dev_lab.dev.harness import context
 
@@ -228,6 +231,9 @@ def main(argv: list[str] | None = None) -> int:
     chosen = findings if args.apply else [hit for hit in findings if hit.orphan] if args.session_start else []
     for line in reap(chosen):
         emit(line)
+    if args.apply or args.session_start:
+        for line in indexlock.clear(Path.cwd()):
+            emit(f'reap: {line}')
     kept = len(findings) - len(chosen)
     if kept:
         emit(f'reap: {kept} listed and left running -- stop them with: python -m dev_lab.dev.reap --apply')
