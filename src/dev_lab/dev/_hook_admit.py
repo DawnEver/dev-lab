@@ -50,7 +50,7 @@ def refusal(tree: Path, python: str) -> str:
     where = tree.as_posix()
     return (
         f'{RULE_ID}: {where} -- {HAZARD} Run this door, then the verb again (or lead the same line with it and '
-        '`&&`); any interpreter that imports dev_lab runs it, and it builds no environment:\n'
+        '&&); any interpreter that imports dev_lab runs it, and it builds no environment:\n'
         f'{python} -m dev_lab.dev.hook_install --repo {where} --install\n'
         'details: docs-src/dev/refusals.md#hooks-are-wired (dev-lab)'
     )

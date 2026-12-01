@@ -69,7 +69,7 @@ def test_the_door_wires_a_tree_from_this_interpreter_building_nothing_and_claimi
     payload = _payload('git push origin HEAD', repo)
     said = _hook_admit.payload_refusal(payload, hook_install.unwired, 'py')
     assert said is not None
-    door = said.split('`')[1].split()
+    door = said.splitlines()[1].split()  # the door is a line of its own
     assert door[:3] == ['py', '-m', 'dev_lab.dev.hook_install']
     assert hook_install.report_installation(door[3:]) == 0
     assert _hook_admit.payload_refusal(payload, hook_install.unwired, 'py') is None
