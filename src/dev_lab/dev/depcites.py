@@ -24,6 +24,8 @@ import re
 import sys
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev.deptable import crate_key
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
@@ -73,8 +75,8 @@ def _rust(decl: Declared, name: str, crates: frozenset[str]) -> str | None:
         return None if _longest(decl.std, std, '::') else '[rust.std]'
     if not _CRATE.fullmatch(name):
         return None
-    known = {k.replace('-', '_') for k in (*decl.external, *crates)}
-    return None if name.replace('-', '_') in known else '[rust.external] or workspace crate'
+    known = {crate_key(k) for k in (*decl.external, *crates)}
+    return None if crate_key(name) in known else '[rust.external] or workspace crate'
 
 
 def problems(decl: Declared, crates: Iterable[str] = ()) -> list[str]:
