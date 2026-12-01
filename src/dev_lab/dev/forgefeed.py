@@ -57,11 +57,13 @@ from dev_lab.dev import (
     native_session,
     sessionfeed,
     sessionprs,
+    sessionreceipt,
     sessionwake,
     taskledger,
 )
 from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.forge import Forge, forge_from_remote
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgefeedstatus import (
     RULE,
     NoStableInterpreter,
@@ -69,11 +71,13 @@ from dev_lab.dev.forgefeedstatus import (
     beat_path,
     current_hearer,
     deaf,
+    hearer_retired,
     lock_path,
     running,
     stable_python,
     status,
 )
+from dev_lab.dev.forgeissue import issue_comments
 from dev_lab.dev.forgethreads import (
     Thread,
     declared_seconds,
@@ -83,13 +87,14 @@ from dev_lab.dev.forgethreads import (
     read_json,
     route,
 )
-from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at, env_superseded
+from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at
 from dev_lab.dev.sessionpoll import poll_session
 from dev_lab.ops.consent.door import endpoint_send
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
+    from dev_lab.dev.forgeissue import IssueComment
     from dev_lab.dev.forgework import Client
 
 __all__ = [
@@ -195,7 +200,7 @@ def _deliver_thread(
         _forgefeed_inbox.keep(slug, line)
     for session in sorted(sessionfeed.listeners(thread.key, tasks, subs)):
         if not is_own(thread, mine, session):
-            _forgefeed_inbox.deliver(session, line)
+            _forgefeed_inbox.deliver(session, line, thread=thread.key)
 
 
 def _checkouts() -> list[Path]:
@@ -262,20 +267,26 @@ def run(
     clients: Callable[[Forge], Client],
     every_s: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
-    yielding: Callable[[], str] = env_superseded,
+    yielding: Callable[[], str] = hearer_retired,
 ) -> int:
-    """Hold the machine lock and poll until the venv is wanted (:data:`YIELDED`); 1 when another watcher runs."""
+    """Hold the machine lock and poll until the venv is wanted (:data:`YIELDED`); 1 when another watcher runs.
+
+    By default a tick yields when a newer environment is published beside this one, or when this interpreter is not
+    the current tool environment's (:func:`~dev_lab.dev.forgefeedstatus.hearer_retired`): the cause and its door are
+    said on stderr, and a retired venv never keeps the machine's hearer.
+    """
     period = tick_s() if every_s is None else every_s
     duty_every = branchpolicy.prune_duty_s()
     with held() as mine:
         if not mine:
             return 1
-        while not yielding():
+        while not (why := yielding()):
             poll_once(clients=clients)
             branchpolicy.duty_once(clients=clients, now=time.time(), every_s=duty_every, checkouts=_checkouts())
             with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
                 forgewaves.refresh(endpoint_send)
             sleep(period)
+        emit(why, err=True)
         return YIELDED
 
 
@@ -363,6 +374,24 @@ def _running_session() -> str:
         return ''
 
 
+def _reader(key: str) -> Callable[[str | None], Sequence[IssueComment]]:
+    """How thread *key* (``<host>/<owner>/<repo>#<n>``) is read: its comments created at or after a time."""
+    where, number = key.rsplit('#', 1)
+    host, owner, repo = where.split('/', 2)
+    client = clients_at(Path.cwd())(Forge(host, owner, repo))
+    return lambda since: issue_comments(client, int(number), since=since)
+
+
+def _unread(session: str, key: str) -> list[str]:
+    """The comments on thread *key* *session* has not read, its receipt moved; a failed read is said with its cause."""
+    try:
+        return sessionreceipt.unread(session, key, _reader(key))
+    except (ForgeCallFailed, OSError, ValueError) as failed:
+        where, number = key.rsplit('#', 1)
+        door = f'python -m dev_lab.dev.forge issue view {number} in a checkout of {where}'
+        return [f'  (its comments were not read: {failed}; read them: {door})']
+
+
 def _subscribe(args: list[str]) -> int:
     """``subscribe [--session <id>] task:<slug>|<forge>#<n> ...``: what this session hears, by name."""
     named = args[:1] == ['--session'] and len(args) > 1
@@ -411,7 +440,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         case ['inbox', *_]:
             _inbox_hook(stdin or sys.stdin)
         case ['await', *words]:
-            return sessionwake.cli(words)
+            return sessionwake.cli(words, unread=_unread)
         case ['subscribe', *words]:
             return _subscribe(words)
         case ['task-pending', slug]:

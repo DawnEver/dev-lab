@@ -36,6 +36,7 @@ import dataclasses
 import json
 import shutil
 import sys
+import tarfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -62,9 +63,9 @@ from dev_lab.dev.retentionplan import (
     idle_for,
     load_policy,
     runs,
-    slurm_occupied,
     workstation_plan,
 )
+from dev_lab.dev.retentionqueue import live_run_files, queued_ids, slurm_occupied
 from dev_lab.dev.servelock import held
 
 __all__ = ['EVENT', 'ROOT_DOOR', 'Freed', 'apply', 'main', 'serve_pass', 'summary']
@@ -100,12 +101,22 @@ def _remove(doomed: Doomed) -> None:
         if text := kept_text(source):
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text(text, encoding='utf-8')
+    if doomed.pack:
+        _pack(doomed.path)
     if doomed.rotate:
         doomed.path.replace(doomed.path.with_name(doomed.path.name + '.1'))
     elif doomed.path.is_dir() and not doomed.path.is_symlink():
         remove_tree(doomed.path)
     else:
         doomed.path.unlink(missing_ok=True)
+
+
+def _pack(tree: Path) -> None:
+    """*tree* as ONE ``<tree>.tar`` beside it, written whole before it is renamed into place (then *tree* goes)."""
+    part = tree.with_name(f'{tree.name}.tar.part')
+    with tarfile.open(part, 'w') as tar:
+        tar.add(tree, arcname=tree.name)
+    part.replace(tree.with_name(f'{tree.name}.tar'))
 
 
 def _kept_active(doomed: Doomed, say: Callable[[str], None]) -> bool:
@@ -144,7 +155,7 @@ def apply(
         size, files = measure(doomed.path)
         if not dry_run:
             _remove(doomed)
-        files = 0 if doomed.rotate else files
+        files = 0 if doomed.rotate else files - 1 if doomed.pack else files  # a pack leaves its one tar
         freed[0], freed[1] = freed[0] + size, freed[1] + files
         paths, total, count = by_rule.get(doomed.rule, (0, 0, 0))
         by_rule[doomed.rule] = (paths + 1, total + size, count + files)
@@ -186,14 +197,9 @@ def summary(done: Freed, usage: Usage | None, *, applied: bool, policy: Policy |
     return lines + [f'[retention] {line}' for line in after]
 
 
-def _live_shas() -> set[str]:
-    shas = set()
-    for path in sorted(run_files().glob('*.json')) if run_files().is_dir() else ():
-        try:
-            shas.add(str(json.loads(path.read_text(encoding='utf-8'))['sha']))
-        except OSError, ValueError, KeyError, TypeError:
-            continue
-    return shas
+def _run_files(now: datetime, policy: Policy) -> tuple[set[str], list[Path]]:
+    """The live shas and the stale files of ``forge-runs/``, proven by the queue (:func:`live_run_files`)."""
+    return live_run_files(run_files(), queued=queued_ids(), now=now, bound=policy.min_age)
 
 
 def _origin_tips(root: Path) -> list[str]:
@@ -218,14 +224,21 @@ def _crontab(run: Callable[..., Any] = _door.run) -> str | None:
 
 def _with_left_behind(plan: Plan, home: Path, account: Path, say: Callable[[str], None]) -> Plan:
     """*plan* and the account's old copies (:mod:`dev_lab.dev.oldcopies`); a referenced one is kept and said."""
-    doomed, kept = oldcopies.plan(home, account, cwd=Path.cwd(), crontab=_crontab)
+    doomed, kept = oldcopies.plan(home, account, cwd=Path.cwd(), crontab=_crontab, family=section('family_repos'))
     for line in kept:
         say(line)
     return dataclasses.replace(plan, doomed=(*plan.doomed, *doomed))
 
 
 def _plan_for(
-    root: Path, policy: Policy, *, cluster: bool, home: Path, account: Path, now: datetime, live: set[str]
+    root: Path,
+    policy: Policy,
+    *,
+    cluster: bool,
+    home: Path,
+    account: Path,
+    now: datetime,
+    live: tuple[set[str], list[Path]],
 ) -> Plan:
     if cluster:
         repo = origin_url(root)
@@ -238,11 +251,13 @@ def _plan_for(
             policy,
             root=account,
             now=now,
-            live=live,
+            live=live[0],
+            stale_run_files=live[1],
             repo=repo,
             sources=sources,
             occupied=occupied,
             checkouts=checkouts,
+            family=section('family_repos'),
         )
     return workstation_plan([main_checkout(root)], policy, now=now)
 
@@ -256,13 +271,17 @@ def serve_pass(
     lock: Path | None = None,
     table: Mapping[str, Any] | None = None,
     usage: Callable[[], Usage | None] | None = None,
-    live: Callable[[], set[str]] = _live_shas,
+    live: Callable[[datetime, Policy], tuple[set[str], list[Path]]] = _run_files,
     say: Callable[[str], None] = emit,
     run: Callable[..., Any] = _door.run,
     now: datetime | None = None,
     planner: Callable[..., Plan] | None = None,
+    only_over: bool = False,
 ) -> Freed | None:
-    """One pass, every tick (module docstring): ``None`` only when another serve of the account holds it.
+    """One pass, every tick (module docstring): ``None`` when another serve of the account holds it.
+
+    *only_over* is the QUOTA GUARD's pass, run before a tick claims: ``None`` -- nothing planned -- unless the
+    measured usage is at the ``pressure`` line (an unread quota leaves it to the routine pass that ends the tick).
 
     *account* is the declared account root (:func:`lab_commons.hpc.layout.local_root` unless given).
     """
@@ -272,10 +291,16 @@ def serve_pass(
     policy = load_policy(section('retention') if table is None else table)
     now = datetime.now(UTC) if now is None else now
     measured = (usage or (lambda: read_usage(home if cluster else root, cluster=cluster)))()
+    if only_over and not quotawatch.judge(measured, policy).near:
+        return None
     with held(lock) as mine:  # one deleter per account
         if not mine:
             return None
-        plan = (planner or _plan_for)(root, policy, cluster=cluster, home=home, account=account, now=now, live=live())
+        plan = (planner or _plan_for)(
+            root, policy, cluster=cluster, home=home, account=account, now=now, live=live(now, policy)
+        )
+        for note in plan.notes:
+            say(f'[retention] {note}')
         plan = _with_left_behind(plan, home, account, say) if cluster else plan
         done = apply(plan, policy, usage=measured, dry_run=False, say=say, run=run)
     for line in quotawatch.lines(quotawatch.freed(measured, done.freed_bytes, done.freed_files), policy):
@@ -311,8 +336,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit(f'[retention] refused: {str(undeclared).partition(" -- ")[0]} -- {ROOT_DOOR}')
         return 2
     plan = _plan_for(
-        Path.cwd(), policy, cluster=args.cluster, home=home, account=account, now=now, live=_live_shas()
+        Path.cwd(), policy, cluster=args.cluster, home=home, account=account, now=now, live=_run_files(now, policy)
     )  # fmt: skip
+    for note in plan.notes:
+        emit(f'[retention] {note}')
     plan = _with_left_behind(plan, home, account, emit) if args.cluster else plan
     usage = read_usage(home if args.cluster else Path.cwd(), cluster=args.cluster)
     done = apply(plan, policy, usage=usage, dry_run=not args.apply, say=emit)

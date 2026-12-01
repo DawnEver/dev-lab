@@ -27,7 +27,7 @@ from dev_lab.dev.forgesync import relock_floating
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.lockcheck import UV_PIN
-from dev_lab.dev.locklag import LAG_WINDOW, Lag, _behind, floating_lag, hours, lag_of, within_window
+from dev_lab.dev.locklag import LAG_WINDOW, Lag, _behind, floating_lag, hours, lag_of
 from dev_lab.dev.relock import (
     BRANCH,
     DEFAULT_CADENCE,
@@ -230,10 +230,12 @@ def test_current_enough_is_the_one_time_window() -> None:
     PLANTED CONTROLS: a current pin passes; just inside passes however many landings it missed; just outside refuses
     naming the sibling, the landings, the hours and the window.
     """
-    assert within_window(_LOCK, behind=lambda _u, _b, _s: _CURRENT) == (), 'a current pin'
+    assert floating_lag(_LOCK, LAG_WINDOW, behind=lambda _u, _b, _s: _CURRENT) == (), 'a current pin'
     inside = Lag(200, LAG_WINDOW - _SECOND)
-    assert within_window(_LOCK, behind=lambda _u, _b, _s: inside) == (), 'just inside: a count does not decide'
-    (why,) = within_window(_LOCK, behind=lambda _u, _b, _s: Lag(1, LAG_WINDOW + _SECOND))
+    assert floating_lag(_LOCK, LAG_WINDOW, behind=lambda _u, _b, _s: inside) == (), (
+        'just inside: a count does not decide'
+    )
+    (why,) = floating_lag(_LOCK, LAG_WINDOW, behind=lambda _u, _b, _s: Lag(1, LAG_WINDOW + _SECOND))
     assert 'lab-commons 1 landings' in why
     assert f'(window {hours(LAG_WINDOW)})' in why
 
@@ -533,7 +535,7 @@ def test_rerender_runs_every_due_renderer_with_the_trees_interpreter_and_names_a
     """PLANTED CONTROL: a tree with no generated file runs nothing, so it needs no interpreter at all."""
     assert not any(line.endswith(': rendered') for line in rerender(tmp_path, run=lambda _argv, _tree: 1))
     (tmp_path / '.claude' / 'hooks').mkdir(parents=True)
-    (tmp_path / '.claude' / 'hooks' / 'deny-commands.js').write_text('x\n', encoding='utf-8')
+    (tmp_path / '.claude' / 'hooks' / 'deny-commands.cjs').write_text('x\n', encoding='utf-8')
     python = tmp_path / '.venv' / 'bin' / 'python'
     python.parent.mkdir(parents=True)
     python.write_text('', encoding='utf-8')
@@ -761,8 +763,41 @@ def test_the_lock_door_runs_the_trees_own_interpreter_not_the_callers(monkeypatc
     assert argv[1:] == ['-m', 'dev_lab.dev.dep', '--lock-upgrade', str(tmp_path), '--upgrade-package=dev-lab']
 
 
-def test_planted_control_a_tree_without_an_environment_runs_the_door_from_the_caller(monkeypatch, tmp_path) -> None:
-    assert _ran_door(monkeypatch, tmp_path)[0] == sys.executable
+def test_a_tree_without_an_environment_is_bootstrapped_first_then_the_door_runs_its_own(monkeypatch, tmp_path) -> None:
+    """A fresh relock worktree has no environment: the caller bootstraps it, then the door runs the tree's own.
+
+    2026-12-01 (a consumer's verification account, every serve tick): the door ran ``--lock-upgrade`` from the
+    caller's kit interpreter, which SYNC-OWNS-ITS-ENV refuses -- the relock of integration never ran. The door the
+    refusal names (``dep --bootstrap <tree>``) is taken by the relock itself.
+    """
+    seen: list[list[str]] = []
+
+    def fake(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        if '--bootstrap' in argv:
+            python = tmp_path / '.venv' / 'bin' / 'python'
+            python.parent.mkdir(parents=True, exist_ok=True)
+            python.write_text('', encoding='utf-8')
+        return subprocess.CompletedProcess(argv, 0, '', '')
+
+    monkeypatch.setattr(relock._door, 'run', fake)
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: str(tmp_path / 'uv.exe'))
+    assert relock.door_upgrade(tmp_path, ('dev-lab',)) == 0
+    assert seen[0] == [sys.executable, '-m', 'dev_lab.dev.dep', '--bootstrap', str(tmp_path)]
+    assert Path(seen[1][0]) == tmp_path / '.venv' / 'bin' / 'python'
+    assert seen[1][1:4] == ['-m', 'dev_lab.dev.dep', '--lock-upgrade']
+
+
+def test_planted_control_a_failed_bootstrap_fails_the_door_without_a_foreign_lock_upgrade(
+    monkeypatch, tmp_path
+) -> None:
+    seen: list[list[str]] = []
+    monkeypatch.setattr(
+        relock._door, 'run', lambda argv, **_k: seen.append(argv) or subprocess.CompletedProcess(argv, 3, '', '')
+    )
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: str(tmp_path / 'uv.exe'))
+    assert relock.door_upgrade(tmp_path) == 3
+    assert len(seen) == 1, 'no --lock-upgrade under the caller after a failed bootstrap'
 
 
 def test_the_door_finds_the_pinned_writer_first_on_path_whatever_kit_the_tree_runs(monkeypatch, tmp_path) -> None:

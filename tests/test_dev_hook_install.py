@@ -95,7 +95,7 @@ def test_a_shim_runs_the_stage_through_the_checkout_venv() -> None:
     assert SHIM_MARKER in text
     assert '"$(_current_env "$top")/Scripts/python.exe"' in text
     assert '"$(_current_env "$main")/bin/python"' in text
-    assert shell_function() in text, 'the one resolver, rendered from venv_resolver.js'
+    assert shell_function() in text, 'the one resolver, rendered from venv_resolver.cjs'
     assert '-m dev_lab.dev.githooks run pre-push "$@"' in text
 
 

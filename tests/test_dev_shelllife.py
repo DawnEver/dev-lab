@@ -50,3 +50,16 @@ def test_the_sweep_bound_is_the_grant_or_the_default() -> None:
     grants = _grants({_ID: ('x', 6 * 3600.0)})
     assert granted_bound(f"eval '{GRANT_VAR}={_ID} timeout 6h x'", _NOW, grants) == 6 * 3600.0
     assert granted_bound("eval 'timeout 6h x'", _NOW, grants) == 50 * 60.0
+
+
+def test_a_plain_timeout_line_that_forks_is_refused_naming_the_tree_door() -> None:
+    """dev-lab #1222: ``timeout`` kills only its child, so a ``&`` grandchild outlives the bound as an orphan."""
+    none = _grants({})
+    refused = admission("timeout 50m bash -c 'sleep 600 & sleep 600 & wait'", _NOW, none)
+    assert refused is not None
+    assert refused.startswith('BACKGROUND-SHELL-IS-BOUNDED:')
+    assert '<python> -m lab_commons.launch -- ' in refused
+    door = "timeout 50m .venv/Scripts/python.exe -m lab_commons.launch -- bash -c 'sleep 600 & sleep 600 & wait'"
+    assert admission(door, _NOW, none) is None
+    for joined in ('timeout 50m bash -c "a && b"', 'timeout 50m make > x.log 2>&1', 'timeout 50m make &> x.log'):
+        assert admission(joined, _NOW, none) is None, joined

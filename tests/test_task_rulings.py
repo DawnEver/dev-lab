@@ -1,0 +1,73 @@
+"""THE PRIOR-RULINGS READ (workflow design 4.1, M2): ``task rulings <topic>`` and the supersede link as DATA (M3).
+
+conftest gives each test its own machine home, so the ledger planted here is never the machine's.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from _task_ledger import open_task, plant_ledger
+
+from dev_lab.dev import task, taskjournal
+from dev_lab.dev._task_io import TaskRefused
+
+_DAY = '2026-11-30'
+_D78 = '- 2026-10-01 D78: Oracle storage: (1) one bucket per family (5) vendor results are kept forever'
+
+
+@pytest.fixture
+def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
+    for key in ('GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME'):
+        monkeypatch.setenv(key, 't')
+    for key in ('GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL'):
+        monkeypatch.setenv(key, 't@x')
+    root = plant_ledger()
+    open_task(root, 'v1-migration')
+    (root / 'v1-migration' / 'JOURNAL.md').write_text(
+        f'{_D78}\n- 2026-10-02 D79: the CLI help prints every verb\n', encoding='utf-8'
+    )
+    return root
+
+
+@pytest.mark.usefixtures('ledger')
+def test_superseded_row_marked_and_live_row_first() -> None:
+    """PLANTED: D78 (5) superseded by D332 (1); the live row comes first, the superseded item is named."""
+    line = task.decide('v1-migration', 'Oracle scope: (1) vendor results expire after 30 days', supersedes=('D78:5',),
+                       date=_DAY)  # fmt: skip
+    assert line.startswith('- 2026-11-30 D80 [supersedes D78:5]: Oracle scope')
+    said = task.rulings('v1-migration', ['oracle']).splitlines()
+    assert said[0].startswith('D80 (2026-11-30) LIVE [supersedes D78:5]:')
+    assert said[1].startswith('D78 (2026-10-01) item 5 SUPERSEDED by D80:')
+    assert not any('D79' in s for s in said), 'a row off the topic is not listed'
+
+
+@pytest.mark.usefixtures('ledger')
+def test_a_wholly_superseded_row_is_marked_and_dropped_by_live_only() -> None:
+    task.decide('v1-migration', 'the CLI help is one page per verb', supersedes=('D79',), date=_DAY)
+    said = task.rulings('v1-migration', ['help'])
+    assert 'D79 (2026-10-02) SUPERSEDED by D80:' in said
+    assert 'D79' not in task.rulings('v1-migration', ['help'], live_only=True)
+
+
+def test_a_declared_synonym_widens_the_topic(ledger: Path) -> None:
+    (ledger / 'v1-migration' / 'topics.toml').write_text('storage = ["bucket"]\n', encoding='utf-8')
+    (ledger / 'v1-migration' / 'JOURNAL.md').write_text('- 2026-10-01 D1: one bucket per family\n', encoding='utf-8')
+    assert task.rulings('v1-migration', ['storage']).startswith('D1 ')
+    assert task.rulings('v1-migration', ['pumpkin']).startswith('no ruling of v1-migration matches')
+
+
+def test_a_cited_id_that_does_not_exist_is_refused_naming_the_door(ledger: Path) -> None:
+    with pytest.raises(TaskRefused, match=r'D78:9 has no item 9.*Door: cite D78 or one of its items \(1\), \(5\)'):
+        task.decide('v1-migration', 'x', supersedes=('D78:9',), date=_DAY)
+    with pytest.raises(TaskRefused, match='D278 is no decision of v1-migration'):
+        task.decide('v1-migration', 'x', supersedes=('D278',), date=_DAY)
+    assert 'D80' not in (ledger / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
+
+
+def test_the_bracket_is_read_back_as_data() -> None:
+    journal = taskjournal.parse('- 2026-11-30 D2 [standing; supersedes D1:5, D0]: text\n')
+    assert journal.decisions == ((2, '2026-11-30', 'text'),)
+    assert journal.supersedes == {2: ('D1:5', 'D0')}
+    assert journal.standing == frozenset({2})

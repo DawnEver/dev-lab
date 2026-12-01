@@ -30,6 +30,7 @@ from _forge_fake import make_repo as _repo
 from _forge_fake import run_git as _run
 
 from dev_lab.dev import branchnotices, forge, forgecred, pradmit, walls
+from dev_lab.dev.family.forgefacts import ClientFacts
 from dev_lab.dev.forge import Forge, NoCredential
 from dev_lab.dev.forgeclaim import forge_now
 from dev_lab.dev.forgecli import issue_and_pr
@@ -219,6 +220,49 @@ def test_pr_list_prints_open_pulls_filters_by_head_and_an_empty_listing_prints_n
     _answer('GET', f'{root}/pulls?state=closed&{size}=50&page=1', (200, []))
     assert issue_and_pr(['pr', 'list', '--state', 'closed'], cwd=repo, env=env, transport=_Loopback(server)) == 0
     assert capsys.readouterr().out == ''
+
+
+@pytest.mark.parametrize(
+    ('forge', 'root'),
+    [(Forge('forge.example.org', 'o', 'r'), '/api/v1/repos/o/r'), (Forge('github.com', 'o', 'r'), '/repos/o/r')],
+)
+def test_pr_list_shows_every_open_pull_or_says_what_it_cut_and_never_hands_data_a_short_list(
+    server, forge, root, tmp_path: Path, capsys
+) -> None:
+    """MEASURED 2026-12-01 (57 open on a consumer): ``pr list`` cut at a default of 30 and said nothing.
+
+    A planted forge holds 57 open pulls, more than one page. The default lists all 57, on both forges; ``--limit 30``
+    shows 30 and says ``30 of 57``; the same cut read as data (``--json``) is refused and prints no list.
+    PLANTED CONTROL: a ``--limit`` that cuts nothing is silent and whole, as data too.
+    """
+    remote = 'https://github.com/o/r.git' if forge.host == 'github.com' else 'https://forge.example.org/o/r.git'
+    repo, env = _repo(tmp_path, remote), credential_env(tmp_path)
+    size = 'per_page' if forge.host == 'github.com' else 'limit'
+    held = [{**_PR, 'number': 100 + n, 'head': {'ref': f'lane/{n}'}} for n in range(57)]
+    _answer('GET', f'{root}/pulls?state=open&{size}=50&page=1', (200, held[:50]))
+    _answer('GET', f'{root}/pulls?state=open&{size}=50&page=2', (200, held[50:]))
+
+    def run(*argv: str) -> tuple[int, str, str]:
+        code = issue_and_pr(['pr', 'list', *argv], cwd=repo, env=env, transport=_Loopback(server))
+        said = capsys.readouterr()
+        return code, said.out, said.err
+
+    code, out, err = run('--json')
+    assert (code, err) == (0, '')
+    assert [one['number'] for one in json.loads(out)] == list(range(100, 157)), 'every open pull, both pages'
+    code, out, err = run()
+    assert (code, len(out.splitlines()), err) == (0, 57, '')
+    code, out, err = run('--limit', '30')
+    assert (code, len(out.splitlines())) == (0, 30)
+    assert '[forge] pr list: 30 of 57 open pull requests shown' in err
+    assert '--limit' in err, 'the line names the flag that shows the rest'
+    code, out, err = run('--limit', '30', '--json')
+    assert (code, out) == (1, ''), 'a cut list is never handed over as data'
+    assert 'pr list: 30 of 57 open pull requests would be listed' in err
+    code, out, err = run('--limit', '57', '--json')
+    assert (code, err, len(json.loads(out))) == (0, '', 57)
+    facts = ClientFacts(Client(forge, 'tok', transport=_Loopback(server)))
+    assert (len(facts.open_pulls()), facts.unread) == (57, []), 'the family watch reads every open pull too'
 
 
 def test_github_requests_carry_the_headers_its_api_demands(server) -> None:
@@ -509,6 +553,22 @@ def test_the_cli_prints_the_normalized_result_as_json(server, tmp_path: Path, ca
     code = issue_and_pr(['issue', 'view', '7', '--json'], cwd=repo, env=env, transport=_Loopback(server))
     assert code == 0
     assert json.loads(capsys.readouterr().out)['number'] == 7
+
+
+def test_issue_view_prints_the_thread_each_comment_with_author_and_time(server, tmp_path: Path, capsys) -> None:
+    """v1 #442: a bare ``issue view N`` showed only the title line; the comments are what a reader came for."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    _answer('GET', '/api/v1/repos/o/r/issues/7', (200, _ISSUE))
+    raw = [
+        {'id': n, 'body': f'note {n}', 'user': {'login': who}, 'created_at': f'2026-11-30T1{n}:00:00Z'}
+        for n, who in ((1, 'alice'), (2, 'bob'))
+    ]
+    _answer('GET', '/api/v1/repos/o/r/issues/7/comments', (200, raw))
+    env = credential_env(tmp_path)
+    assert issue_and_pr(['issue', 'view', '7'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+    out = capsys.readouterr().out
+    assert out.index('#7 [open] a bug') < out.index('#1 alice 2026-11-30T11:00:00Z') < out.index('note 1')
+    assert out.index('note 1') < out.index('#2 bob 2026-11-30T12:00:00Z') < out.index('note 2')
 
 
 def test_the_cli_stamps_from_the_environment(server, tmp_path: Path, capsys) -> None:

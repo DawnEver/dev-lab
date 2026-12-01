@@ -1,6 +1,6 @@
-"""PR-HEAD-IS-CURRENT (user ruling 2026-11-07): a pr/* head holds integration's tip and a fresh lock.
+"""PR-HEAD-IS-CURRENT (user ruling 2026-11-07): a pr/* head holds integration's tip and integration's lock.
 
-Real git (a bare origin and a clone); the network fetch and the lock resolution are planted seams. Every refusal
+Real git (a bare origin and a clone); the network fetch is a planted seam. Every refusal
 has its planted control: the same head, made current, passes.
 """
 
@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 from _forge_state import StateForge
 
-from dev_lab.dev.locklag import LAG_WINDOW, within_window
+from dev_lab.dev.locklag import LAG_WINDOW
 from dev_lab.dev.lockpins import Installed
 from dev_lab.dev.prcurrent import (
     RULE,
@@ -27,18 +27,18 @@ from dev_lab.dev.prcurrent import (
     head_refusals,
     judge,
     kit_stale,
-    lock_stale,
+    lock_differs,
     ready_refusals,
     refusals,
 )
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
+from dev_lab.dev.relock import SCOPE
 
 _GIT = shutil.which('git') or 'git'
 _DECL = (
     "[tool.dev_lab.branchset]\ntrunk = 'stable'\nsessions = ['int/line']\n\n"
     "[tool.dev_lab.integrator]\nintegration = 'int/line'\ntrunk = 'stable'\n"
 )
-_LAG = 'uv.lock is not the newest resolution: Update lab-commons v0.3.1 -> v0.3.2'
 _ZERO = '0' * 40
 #: When integration's landing the head lacks was committed: two days ago, far past the window.
 _OLD = int(time.time()) - 2 * 86_400
@@ -59,12 +59,13 @@ def _kit_current(_root: Path, _sha: str) -> str | None:
     return None
 
 
-def _fresh(_lock: str) -> tuple[str, ...]:
-    return ()
-
-
-def _lagging(_lock: str) -> tuple[str, ...]:
-    return (_LAG,)
+def _integration_relocks(work: Path, lock: str) -> None:
+    """``int/line`` lands *lock* on origin NOW (inside the window), then the clone is back on ``pr/x``."""
+    _git(work, 'checkout', '-B', 'int/line', 'origin/int/line')
+    (work / 'uv.lock').write_text(lock, encoding='utf-8')
+    _git(work, 'commit', '-am', 'build(deps): relock to the newest resolution')
+    _git(work, 'push', 'origin', 'int/line')
+    _git(work, 'checkout', 'pr/x')
 
 
 @pytest.fixture
@@ -93,13 +94,13 @@ def _line(work: Path, branch: str = 'pr/x', sha: str | None = None) -> str:
 
 
 def test_a_head_behind_integration_past_the_window_is_refused_naming_sync_and_once_synced_passes(repo: Path) -> None:
-    (why,) = refusals(repo, _line(repo), fetch=fetch_ref, read=_fresh, kit=_kit_current)
+    (why,) = refusals(repo, _line(repo), fetch=fetch_ref, kit=_kit_current)
     assert RULE in why
     assert 'lacks 1 landings (' in why
     assert f'of origin/int/line, past the window of {LAG_WINDOW.total_seconds() / 3600:.1f} h' in why
     assert SYNC in why
     _git(repo, 'merge', '--no-edit', 'origin/int/line')
-    assert refusals(repo, _line(repo), fetch=fetch_ref, read=_fresh, kit=_kit_current) == [], 'CONTROL: synced'
+    assert refusals(repo, _line(repo), fetch=fetch_ref, kit=_kit_current) == [], 'CONTROL: synced'
 
 
 def test_a_head_just_inside_the_time_window_passes_and_just_outside_is_refused(repo: Path) -> None:
@@ -137,40 +138,76 @@ def test_the_behind_check_reads_origin_afresh_never_a_stale_remote_ref(repo: Pat
 
 def test_a_failed_fetch_refuses_with_the_networks_reason(repo: Path) -> None:
     _git(repo, 'merge', '--no-edit', 'origin/int/line')
-    (why,) = refusals(
-        repo, _line(repo), fetch=lambda _root, _branch: 'forge unreachable', read=_fresh, kit=_kit_current
-    )
+    (why,) = refusals(repo, _line(repo), fetch=lambda _root, _branch: 'forge unreachable', kit=_kit_current)
     assert 'could not be fetched' in why
     assert 'forge unreachable' in why
 
 
-def test_a_lock_lagging_a_floated_head_is_refused_naming_sync_and_a_fresh_one_passes(repo: Path) -> None:
-    sha = _git(repo, 'rev-parse', 'HEAD')
-    why = lock_stale(repo, sha, read=_lagging)
-    assert why is not None
-    assert _LAG in why
+def test_a_lock_equal_to_integrations_is_current_however_old_its_pins(repo: Path, tmp_path: Path) -> None:
+    """Measured on a consumer, 2026-11-30: a head whose lock was integration's own blob was refused for pin lag.
+
+    Lock lag is integration's property (``lock/lag``, the rolling relock), never a per-PR condition: the lock here
+    pins a sibling whose line cannot even be fetched, and the head is current because the blob is integration's.
+    """
+    gone = (tmp_path / 'gone' / 'dev-lab.git').as_uri()
+    _integration_relocks(repo, _LOCK_PINNING_THE_KIT.replace('https://forge.example/t/dev-lab.git', gone))
+    _git(repo, 'merge', '--no-edit', 'origin/int/line')
+    head = _git(repo, 'rev-parse', 'HEAD')
+    assert _git(repo, 'rev-parse', f'{head}:uv.lock') == _git(repo, 'rev-parse', 'origin/int/line:uv.lock')
+    assert lock_differs(repo, head, 'int/line') is None
+    assert judge(repo, head, 'int/line') == []
+
+
+def test_a_lock_behind_integrations_is_refused_naming_the_merge_door_and_is_equal_once_merged(repo: Path) -> None:
+    """Integration relocked a moment ago -- inside the window, so BEHIND is silent -- and the head never moved it."""
+    _git(repo, 'merge', '--no-edit', 'origin/int/line')
+    _integration_relocks(repo, 'the relocked lock\n')
+    head = _git(repo, 'rev-parse', 'HEAD')
+    (why,) = judge(repo, head, 'int/line')
+    assert why.startswith(f"{RULE}: uv.lock of {head[:12]} differs from origin/int/line's; merge int/line (door: ")
     assert SYNC in why
-    assert lock_stale(repo, sha, read=_fresh) is None, 'PLANTED CONTROL'
+    assert 'own lock change' not in why
+    _git(repo, 'merge', '--no-edit', 'origin/int/line')
+    assert judge(repo, _git(repo, 'rev-parse', 'HEAD'), 'int/line') == [], 'CONTROL: merged, the lock is equal'
+
+
+def test_a_lock_the_branch_moved_itself_is_refused_unless_it_declares_the_dependency_change(repo: Path) -> None:
+    """A relock riding on a child is a second lock (seven of them on one train, 2026-11-30).
+
+    PLANTED CONTROLS: the same lock change passes beside a ``pyproject.toml`` change, and under the relock's own
+    ``Relock-Scope:`` trailer.
+    """
+    _git(repo, 'merge', '--no-edit', 'origin/int/line')
+    (repo / 'uv.lock').write_text('a private relock\n', encoding='utf-8')
+    _git(repo, 'commit', '-am', 'build(deps): relock on the child')
+    head = _git(repo, 'rev-parse', 'HEAD')
+    why = lock_differs(repo, head, 'int/line')
+    assert why is not None
+    assert "differs from origin/int/line's; merge int/line (door: " in why
+    assert "the branch's own lock change declares no dependency change" in why
+    assert 'pyproject.toml' in why
+    assert f'{SCOPE}:' in why
+    _git(repo, 'commit', '--allow-empty', '-m', 'build(deps): declare the relock', '-m', f'{SCOPE}: in-house')
+    assert lock_differs(repo, _git(repo, 'rev-parse', 'HEAD'), 'int/line') is None, 'CONTROL: the trailer'
+    _git(repo, 'reset', '-q', '--hard', head)
+    (repo / 'pyproject.toml').write_text(_DECL + "\n[project]\ndependencies = ['numpy']\n", encoding='utf-8')
+    _git(repo, 'commit', '-am', 'build(deps): add numpy')
+    assert lock_differs(repo, _git(repo, 'rev-parse', 'HEAD'), 'int/line') is None, 'CONTROL: the manifest'
 
 
 def test_the_lock_is_read_at_the_pushed_head_never_the_working_tree(repo: Path) -> None:
     """A later commit and an uncommitted edit move the lock; the reading is the pushed head's. PLANTED: no lock."""
+    _git(repo, 'merge', '--no-edit', 'origin/int/line')
     old = _git(repo, 'rev-parse', 'HEAD')
     (repo / 'uv.lock').write_text('newer lock\n', encoding='utf-8')
     _git(repo, 'commit', '-am', 'build: newer lock')
     (repo / 'uv.lock').write_text('dirty lock\n', encoding='utf-8')
-    seen: list[str] = []
-
-    def read(lock: str) -> tuple[str, ...]:
-        seen.append(lock)
-        return ()
-
-    assert lock_stale(repo, old, read=read) is None
-    assert seen == ['seed lock\n']
+    assert lock_differs(repo, old, 'int/line') is None
+    assert lock_differs(repo, _git(repo, 'rev-parse', 'HEAD'), 'int/line') is not None, 'CONTROL: the commit'
     _git(repo, 'checkout', '--', 'uv.lock')  # git rm refuses a file with uncommitted changes
     _git(repo, 'rm', '-q', 'uv.lock')
     _git(repo, 'commit', '-m', 'build: no lock')
-    assert lock_stale(repo, _git(repo, 'rev-parse', 'HEAD'), read=_lagging) is None, 'no lock: nothing floats'
+    assert lock_differs(repo, _git(repo, 'rev-parse', 'HEAD'), 'int/line') is not None, 'a dropped lock differs'
 
 
 def test_a_machine_branch_and_a_deletion_are_not_judged(repo: Path) -> None:
@@ -181,8 +218,9 @@ def test_a_machine_branch_and_a_deletion_are_not_judged(repo: Path) -> None:
     def stale_kit(_root: Path, _sha: str) -> str:
         return 'stale kit'
 
-    assert refusals(repo, machine + deletion, fetch=fetch_ref, read=_lagging, kit=stale_kit) == []
-    assert len(refusals(repo, _line(repo), fetch=fetch_ref, read=_lagging, kit=stale_kit)) == 3
+    _integration_relocks(repo, 'the relocked lock\n')
+    assert refusals(repo, machine + deletion, fetch=fetch_ref, kit=stale_kit) == []
+    assert len(refusals(repo, _line(repo), fetch=fetch_ref, kit=stale_kit)) == 3, 'the kit, BEHIND, the lock'
 
 
 def test_ready_judges_the_pushed_head_never_the_local_tree_and_passes_once_current(repo: Path) -> None:
@@ -191,24 +229,26 @@ def test_ready_judges_the_pushed_head_never_the_local_tree_and_passes_once_curre
     _git(repo, 'push', 'origin', 'pr/x')
     number = forge.add_pull('pr/x', 'int/line', title='WIP: x', sha=_git(repo, 'rev-parse', 'HEAD'))
     (repo / 'uv.lock').write_text('an unrelated local edit\n', encoding='utf-8')
-    (why,) = ready_refusals(repo, forge, forge.pr_view(number), read=_fresh)
+    (why,) = ready_refusals(repo, forge, forge.pr_view(number))
     assert 'past the window of' in why, 'a stale head still refuses'
     assert 'uncommitted' not in why
     _git(repo, 'checkout', '--', 'uv.lock')
     _git(repo, 'merge', '--no-edit', 'origin/int/line')
     _git(repo, 'push', 'origin', 'pr/x')
     forge.pulls[number]['head']['sha'] = _git(repo, 'rev-parse', 'HEAD')
-    (why,) = ready_refusals(repo, forge, forge.pr_view(number), read=_lagging)
-    assert _LAG in why
-    assert ready_refusals(repo, forge, forge.pr_view(number), read=_fresh) == [], 'PLANTED CONTROL'
+    assert ready_refusals(repo, forge, forge.pr_view(number)) == [], 'PLANTED CONTROL'
     (repo / 'uv.lock').write_text('an unrelated local edit\n', encoding='utf-8')
-    assert ready_refusals(repo, forge, forge.pr_view(number), read=_fresh) == [], 'a dirty checkout readies too'
+    assert ready_refusals(repo, forge, forge.pr_view(number)) == [], 'a dirty checkout readies too'
+    _git(repo, 'checkout', '--', 'uv.lock')
+    _integration_relocks(repo, 'the relocked lock\n')
+    (why,) = ready_refusals(repo, forge, forge.pr_view(number))
+    assert "differs from origin/int/line's; merge int/line (door: " in why
 
 
-def test_pr_current_reads_the_lock_lag_window_never_exact_heads() -> None:
-    """DECISION 14: one source for current enough -- the default lock reading IS ``lock/lag``'s window."""
-    for judged_by in (lock_stale, refusals, ready_refusals):
-        assert inspect.signature(judged_by).parameters['read'].default is within_window, judged_by.__name__
+def test_no_door_of_pr_current_reads_how_far_a_pin_lags_its_sibling() -> None:
+    """Lock lag is integration's (``lock/lag``, the rolling relock): no door here takes a lag reading."""
+    for judged_by in (lock_differs, judge, head_refusals, refusals, ready_refusals):
+        assert 'read' not in inspect.signature(judged_by).parameters, judged_by.__name__
 
 
 def test_pr_current_reads_the_one_lag_window_for_integration_too() -> None:
@@ -251,19 +291,7 @@ def test_the_kit_is_judged_once_per_push_and_never_on_an_unjudged_branch(repo: P
 
     _git(repo, 'merge', '--no-edit', 'origin/int/line')
     two = _line(repo) + _line(repo, 'pr/y')
-    assert refusals(repo, two, fetch=fetch_ref, read=_fresh, kit=kit) == ['stale kit']
+    assert refusals(repo, two, fetch=fetch_ref, kit=kit) == ['stale kit']
     assert len(seen) == 1
-    assert refusals(repo, _line(repo, RELOCK_BRANCH), fetch=fetch_ref, read=_fresh, kit=kit) == []
+    assert refusals(repo, _line(repo, RELOCK_BRANCH), fetch=fetch_ref, kit=kit) == []
     assert len(seen) == 1, 'CONTROL: a machine branch reads no kit'
-
-
-def test_an_unreadable_sibling_line_is_named_and_refuses_never_passes(repo: Path, tmp_path: Path) -> None:
-    """A sibling ref that cannot be fetched is named, with its fetch -- never silently current."""
-    gone = (tmp_path / 'gone' / 'dev-lab.git').as_uri()
-    lock = _LOCK_PINNING_THE_KIT.replace('https://forge.example/t/dev-lab.git', gone)
-    (repo / 'uv.lock').write_text(lock, encoding='utf-8')
-    _git(repo, 'commit', '-qam', 'build: lock the kit')
-    why = lock_stale(repo, _git(repo, 'rev-parse', 'HEAD'))
-    assert why is not None
-    assert 'dev-lab' in why
-    assert 'could not be fetched (`git fetch' in why

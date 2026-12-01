@@ -59,6 +59,7 @@ __all__ = [
     'Edge',
     'Grant',
     'Hop',
+    'crate_key',
     'declared',
     'edge_to',
     'hop',
@@ -127,6 +128,15 @@ class Declared:
     stdlib: Mapping[str, Grant]
     external: Mapping[str, Grant]
     std: Mapping[str, Grant]
+
+
+def crate_key(name: str) -> str:
+    """THE ONE SPELLING a crate or Cargo package name is compared under: Cargo reads ``-`` and ``_`` as one name.
+
+    A row, a holder, a manifest key and a cited name each go through this before any comparison, so
+    ``num-bigint`` and ``num_bigint`` are one crate wherever OWNER-DAG judges Rust.
+    """
+    return name.replace('-', '_')
 
 
 def _refuse(why: str) -> NoReturn:

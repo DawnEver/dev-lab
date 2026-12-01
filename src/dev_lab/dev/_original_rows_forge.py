@@ -121,6 +121,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgedraft',  # a PR opens as a draft until its author marks it ready (D53), new here
     'forgehold',  # a PR held from the merge tick by a label where its draft is refused, new here
     'forgeorphan',  # MERGE-OR-DELETE executed: an orphaned PR is labeled to the integrator (2026-11-15)
+    'forgebackfill',  # every integration commit without its parts is queued by name (D395), new here
     'forgebacklog',  # a ready head unreviewed past the bound pages once, new here
     'forgebreakglass',
     'forgeauthnotice',  # the session-start token check: a refused forge token heard before an agent complains
@@ -173,6 +174,10 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'producerpriority',  # below-normal producer process priority, split from forgeproduce (2026-11-26)
     'hostsissue',  # the hosts issue (identity, lookup, opening), split from forgehosts (2026-11-26)
     'hostedsetup',  # ORIGINAL: 2026-11-27, a hosted part's setup posts its own failure class (dev-lab#998)
+    'issuetracked',  # ORIGINAL: 2026-11-30, an integrator-tracked issue's plan and verified close (v1 #13 59279)
     'forgegates',  # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
+    'forgedeadline',  # ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
+    'forgegittimeout',  # ORIGINAL: 2026-11-30, a git timeout under a forge verb is retried, then named
     'retentionfailed',  # ORIGINAL: 2026-11-30, a failed run's tree kept the ruled 30 days (v1 #1 61252)
+    'retentionqueue',  # ORIGINAL: 2026-12-01, the queue half of retention's in-flight rule, split from retentionplan
 )

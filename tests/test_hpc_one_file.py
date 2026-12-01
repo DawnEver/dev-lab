@@ -33,10 +33,10 @@ from lab_commons.hpc.builds import Builds, read_builds
 from lab_commons.hpc.cluster import files_of, gather, render_script, run_home, submit
 from lab_commons.hpc.config import Cluster, Config, Cost, JobSpec, Limits, Policy
 from lab_commons.hpc.grants import Grant, Machine
-from lab_commons.hpc.jobs import gather_job
-from lab_commons.hpc.layout import NATIVE
+from lab_commons.hpc.jobs import built_config, gather_job
+from lab_commons.hpc.layout import NATIVE, UV_CACHE
 from lab_commons.hpc.plan import make_plan
-from lab_commons.hpc.shell import BUILD_FAILED, UV_CACHE, UV_PRUNE, RunSpec, build_script, cache_dir, facts
+from lab_commons.hpc.shell import BUILD_FAILED, UV_PRUNE, RunSpec, build_script, cache_dir, facts
 from lab_commons.hpc.slurm import parse_snapshot
 from lab_commons.hpc.tree import NotSubmitted
 from lab_commons.hpc.worker import RESULTS, TAIL_LINES, Rejected, append_event, close_shard, run_shard
@@ -224,8 +224,8 @@ def test_a_run_an_earlier_worker_wrote_still_gathers() -> None:
         0: [_ok(0, 0)],
         1: [_ok(1, 10)],
     }
-    assert files_of(Login({'find ': '57\nearlier\n'}), '~/r') == (57, True)
-    assert files_of(Login({'find ': '3\n'}), '~/r') == (3, False)
+    assert files_of(Login({'find ': '57\nearlier\n'}), '~/r') == (57, True, ())
+    assert files_of(Login({'find ': '3\n'}), '~/r') == (3, False, ())
 
 
 # -- phase 6: the file budget is data, judged at gather ---------------------------------------------------
@@ -278,11 +278,12 @@ def test_a_budget_below_one_file_is_refused() -> None:
 
 def test_the_task_script_keeps_its_output_node_local_and_closes_its_shard() -> None:
     config = Config(job=JobSpec(name='sweep', entry='m:f', sha=SHA, repo_url='https://x/r.git'))
-    script = render_script(_plan(), cli.built_config(config), f'"$LAB_ROOT"/jobs/{SHA}/sweep-t0')
-    assert '#SBATCH --output=/dev/null' in script
+    script = render_script(_plan(), built_config(config), f'"$LAB_ROOT"/jobs/{SHA}/sweep-t0')
+    assert '#SBATCH --output=slurm-%a.log' in script, 'Slurm keeps only its own notes, beside the shard'
     assert 'logs/' not in script, 'Slurm writes no per-task file on the shared home'
     assert 'LOG="${TMPDIR:-/tmp}/' in script
-    assert 'lab_commons.hpc.worker "$M" "$SLURM_ARRAY_TASK_ID" > "$LOG" 2>&1 || code=$?' in script
+    assert 'exec > "$LOG" 2>&1' in script, 'everything the task prints goes to the node-local log'
+    assert 'lab_commons.hpc.worker "$M" "$SLURM_ARRAY_TASK_ID" || code=$?' in script
     assert '--close "$M" "$SLURM_ARRAY_TASK_ID" "$code" "$LOG"' in script
     assert script.rstrip().endswith('exit "$code"')
     unpack = script.index('tar -xzf')
@@ -316,7 +317,7 @@ def test_the_artifact_format_is_a_declared_choice_and_the_image_is_refused_for_g
     with pytest.raises(ArtifactRefused, match='not a format'):
         require('zip')
     with pytest.raises(ArtifactRefused):
-        cli.built_config(Config(job=JobSpec(sha=SHA, repo_url='https://x/r.git', artifact=IMAGE)))
+        built_config(Config(job=JobSpec(sha=SHA, repo_url='https://x/r.git', artifact=IMAGE)))
 
 
 def test_the_artifact_build_leaves_one_file_and_copies_from_the_one_uv_cache() -> None:

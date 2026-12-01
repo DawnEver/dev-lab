@@ -334,7 +334,7 @@ def door_interpreter(executable: str | Path) -> str:
     often IS that spelling; but a door is read and run LATER, and the next bootstrap retires ``<id>`` while
     ``<root>/.venv`` keeps naming the current one. So an interpreter inside the env the pointer currently resolves to
     is re-spelled under the pointer; any other is returned absolute and unresolved. The JS twin is ``doorEnv`` in
-    ``agenthooks/deny-commands.js``; ``tests/test_dev_venv_resolver.py`` holds both to one string.
+    ``agenthooks/deny-commands.cjs``; ``tests/test_dev_venv_resolver.py`` holds both to one string.
     """
     exe = Path(executable).absolute()
     for env in exe.parents:

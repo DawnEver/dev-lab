@@ -1,35 +1,41 @@
-"""PR-HEAD-IS-CURRENT: a ``pr/*`` head holds integration's tip and a lock fresh against the floating heads.
+"""PR-HEAD-IS-CURRENT: a ``pr/*`` head holds integration's tip and integration's lock.
 
 User ruling 2026-11-07, reversing part of toolchain plan P3 (``githooks/base.toml``): agents kept pushing stale
-branches, and the forge's later ``integration`` alarm and lock freshness status came after the harm. So ONE
-judgment (:func:`judge`) refuses a head when either holds:
+branches, and the forge's later ``integration`` alarm came after the harm. So ONE judgment (:func:`judge`) refuses
+a head when either holds:
 
 * BEHIND -- the head lacks a first-parent landing of ``origin/<integration>`` (fetched afresh, that one ref) older
   than :data:`~dev_lab.dev.locklag.LAG_WINDOW` (:func:`~dev_lab.dev.locklag.lag_of`). A fetch that fails refuses
   with the network's reason, never passes unchecked. The window is the one ``lock/lag`` reads (DECISION 14): an
   exact-contains rule, measured 2026-11-15 on a repo landing a commit every few minutes, went stale on four heads in
-  a row before review could start, and review waits on this gate (REVIEW RUNS LAST, ADVISORY);
-* STALE -- the head's lock pins a floated sibling (dev-lab, lab-commons, ...) past the same window behind its line:
-  :func:`dev_lab.dev.locklag.within_window`, the ONE window the forge's ``lock/lag`` also reads (DECISION 14) --
-  exact heads made every landing stale every dependent PR. A sibling line that cannot be fetched is named with
-  its fetch and refuses.
+  a row before review could start, and review waits on this gate (REVIEW RUNS LAST, ADVISORY). The window is TIME,
+  not commits (user ruling 2026-11-15);
+* ANOTHER LOCK -- the head's lock is not the BLOB ``origin/<integration>`` holds (:func:`lock_differs`), and the
+  branch declares no dependency change of its own (:func:`declares`: a ``pyproject.toml`` in its diff from the
+  merge base, or a commit of its own under the relock's :data:`~dev_lab.dev.relock.SCOPE` trailer). A head holding
+  integration's lock is current HOWEVER OLD ITS PINS ARE.
 
-The window is TIME, not commits (user ruling 2026-11-15): a sibling landing 70+ commits a day expired a 20-commit
-window within hours, so stale pushes reached the forge and turned red later.
+LOCK LAG IS INTEGRATION'S, NEVER A PR'S (measured on a consumer, 2026-11-30). Until then this judgment refused a
+head whose lock pinned a floated sibling (dev-lab, lab-commons, ...) past the window, and named ``forge sync``, which
+relocked ON THE CHILD: seven PRs each carried a relock different from the one integration landed, on top of heads
+that already held their verdict, and a head whose lock was integration's own blob was still refused -- its author
+could only pass by diverging from integration. How far integration's lock lags is alarmed on integration
+(``lock/lag``, :mod:`dev_lab.dev.forgeheadgate`; :mod:`dev_lab.dev.drift`) and fixed there by ONE relock pull
+request (:mod:`dev_lab.dev.relock`); a child takes that lock by merging integration.
 
 THE PUSHING KIT (pre-push only, :func:`kit_stale`): the pushing interpreter's git-installed siblings must be the
 commits the pushed tip's lock pins (:mod:`dev_lab.dev.lockpins`, the one stale-environment judgment), else the
 hooks that just judged this push ran an older family kit; the remedy is the repo's bootstrap door. The forge
 judges its own environment, so this is no status.
 
-Both name the one remedy, :data:`SYNC` (``forge sync`` merges integration and relocks the floated siblings in the
-same sync, :mod:`dev_lab.dev.forgesync`). The judgment is read at three doors: the forge's ``pr-current`` status on
+Both name the one remedy, :data:`SYNC` (``forge sync`` merges integration, lock included, and commits no relock on
+a child, :mod:`dev_lab.dev.forgesync`). The judgment is read at three doors: the forge's ``pr-current`` status on
 every open PR head, an ALARM the merge never waits on (:mod:`dev_lab.dev.forgeheadgate`, W5 dev-lab#644: the
 trial merge at merge time decides mergeability), ``forge pr ready`` (:func:`ready_refusals`), and the
 ``pr-current`` pre-push row (:func:`main`, ``refs = '^refs/heads/pr/'``) -- a WARNING: the row is ``advisory``
 (dev-lab #661), because refusing a push on an alarm would be a merge gate that does not exist. The forge's own
 pushers' branches (:data:`dev_lab.dev.sessionbranch.MACHINE_BRANCHES`) are not judged (:func:`judged`): the relock
-IS what makes a lock fresh.
+branch IS where integration's lock moves.
 Integration is the pushed tip's ``[tool.dev_lab.integrator] integration``.
 """
 
@@ -50,9 +56,10 @@ from lab_commons.log import emit
 
 from dev_lab.dev.lanepolicy import policy_at
 from dev_lab.dev.lockcheck import LOCK
-from dev_lab.dev.locklag import LAG_WINDOW, Clock, hours, lag_of, within_window
+from dev_lab.dev.locklag import LAG_WINDOW, Clock, hours, lag_of
 from dev_lab.dev.lockpins import Installed, installed_git, mismatches, pinned_git, refusal, sync_door
 from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.relock import SCOPE
 from dev_lab.dev.sessionbranch import MACHINE_BRANCHES
 
 if TYPE_CHECKING:
@@ -65,11 +72,12 @@ __all__ = [
     'RULE',
     'SYNC',
     'behind',
+    'declares',
     'head_refusals',
     'judge',
     'judged',
     'kit_stale',
-    'lock_stale',
+    'lock_differs',
     'main',
     'ready_refusals',
     'refusals',
@@ -87,8 +95,8 @@ _FIELDS: Final = 4
 
 #: Fetches one ref of origin into *root*: ``None`` when it landed, else the network's reason.
 Fetch = Callable[[Path, str], str | None]
-#: Why lock text is not current enough, one sentence per sibling past the window (locklag.within_window).
-Read = Callable[[str], tuple[str, ...]]
+#: The file a branch declares a dependency change in; the lock only follows it.
+MANIFEST: Final = 'pyproject.toml'
 
 #: What every warning here ends with: this hook is early feedback, and the forge's status is an alarm, not a gate.
 EARLY: Final = (
@@ -146,13 +154,46 @@ def kit_stale(root: Path, sha: str, *, installed: Callable[[], Iterable[Installe
     return None if why is None else f'{RULE}: the pushing kit is stale: {why}'
 
 
-def lock_stale(root: Path, sha: str, *, read: Read = within_window) -> str | None:
-    """Why *sha*'s lock pins a floated sibling past the lag window, or ``None`` when it does not."""
-    shown = _git(root, 'show', f'{sha}:{LOCK}')
-    found = read(shown.stdout) if shown.returncode == 0 else ()  # no lock: nothing floats
-    if not found:
+def _blob(root: Path, rev: str) -> str:
+    """The blob *rev* holds as its lock; ``''`` when it holds none."""
+    found = _git(root, 'rev-parse', '--quiet', '--verify', f'{rev}:{LOCK}')
+    return found.stdout.strip() if found.returncode == 0 else ''
+
+
+def declares(root: Path, sha: str, tip: str) -> bool:
+    """Whether *sha*'s own work declares a dependency change against *tip*.
+
+    Its diff from their merge base touches a :data:`MANIFEST`, or a commit *tip* lacks carries the relock's
+    :data:`~dev_lab.dev.relock.SCOPE` trailer -- how a hand-carried relock says what it is.
+    """
+    changed = _git(root, 'diff', '--name-only', f'{tip}...{sha}').stdout.splitlines()
+    if any(Path(one).name == MANIFEST for one in changed):
+        return True
+    return bool(_git(root, 'log', f'--format=%(trailers:key={SCOPE},valueonly)', f'{tip}..{sha}').stdout.strip())
+
+
+def lock_differs(root: Path, sha: str, integration: str) -> str | None:
+    """Why *sha*'s lock is not ``origin/<integration>``'s blob, or ``None``: equal, or its own declared change.
+
+    Read off the ref :func:`behind` just fetched; where that ref is missing :func:`behind` has refused already.
+    A lock the branch never moved is behind integration's and is equal once integration is merged; one the branch
+    moved itself without declaring it (:func:`declares`) is named as that, with both ways out.
+    """
+    tip = f'refs/remotes/origin/{integration}'
+    if _git(root, 'rev-parse', '--quiet', '--verify', f'{tip}^{{commit}}').returncode != 0:
         return None
-    return f'{RULE}: the lock of {sha[:12]} is stale: {"; ".join(found)}; run `{SYNC}`, then push again'
+    ours = _blob(root, sha)
+    if ours == _blob(root, tip) or declares(root, sha, tip):
+        return None
+    why = f"{RULE}: {LOCK} of {sha[:12]} differs from origin/{integration}'s; merge {integration} (door: `{SYNC}`)"
+    base = _git(root, 'merge-base', sha, tip).stdout.strip()
+    if base and _blob(root, base) != ours:
+        why += (
+            f"; the branch's own lock change declares no dependency change (no {MANIFEST} in its diff, no "
+            f'`{SCOPE}:` trailer on its commits): revert it (`git log origin/{integration}..{sha[:12]} -- {LOCK}` '
+            'names it) or declare it'
+        )
+    return f'{why}, then push again'
 
 
 def judge(
@@ -161,11 +202,10 @@ def judge(
     integration: str,
     *,
     fetch: Fetch = fetch_ref,
-    read: Read = within_window,
     window: timedelta = LAG_WINDOW,
 ) -> list[str]:
-    """Every reason *sha* is not current against *integration*: BEHIND first, then STALE."""
-    reasons = (behind(root, sha, integration, fetch=fetch, window=window), lock_stale(root, sha, read=read))
+    """Every reason *sha* is not current against *integration*: BEHIND first, then ANOTHER LOCK."""
+    reasons = (behind(root, sha, integration, fetch=fetch, window=window), lock_differs(root, sha, integration))
     return [why for why in reasons if why]
 
 
@@ -176,7 +216,6 @@ def head_refusals(
     integration: str,
     *,
     fetch: Fetch = fetch_ref,
-    read: Read = within_window,
     window: timedelta = LAG_WINDOW,
 ) -> list[str]:
     """:func:`judge` on *branch* at *sha*; nothing where the rule does not apply (a machine branch, a non-``pr/``).
@@ -184,7 +223,7 @@ def head_refusals(
     The one entry both the pre-push row (:func:`refusals`) and the forge's status (:mod:`~dev_lab.dev.forgeheadgate`)
     call, so the two never disagree on which heads are judged.
     """
-    return judge(root, sha, integration, fetch=fetch, read=read, window=window) if judged(branch) else []
+    return judge(root, sha, integration, fetch=fetch, window=window) if judged(branch) else []
 
 
 def judged(branch: str) -> bool:
@@ -197,7 +236,6 @@ def refusals(
     lines: str,
     *,
     fetch: Fetch = fetch_ref,
-    read: Read = within_window,
     window: timedelta = LAG_WINDOW,
     kit: Callable[[Path, str], str | None] = kit_stale,
 ) -> list[str]:
@@ -221,7 +259,7 @@ def refusals(
         except (ValueError, OSError, subprocess.CalledProcessError) as exc:
             found.append(f'{RULE}: {fields[1][:12]} declares no readable integrator: {exc}')
             continue
-        found += head_refusals(root, fields[1], branch, integration, fetch=fetch, read=read, window=window)
+        found += head_refusals(root, fields[1], branch, integration, fetch=fetch, window=window)
     return found
 
 
@@ -231,20 +269,19 @@ def ready_refusals(
     pull: PullRequest,
     *,
     fetch: Fetch = fetch_ref,
-    read: Read = within_window,
     window: timedelta = LAG_WINDOW,
 ) -> list[str]:
     """Why PR *pull* may not be marked ready: :func:`judge` on its head as origin holds it -- never the local tree.
 
     Ready is a forge API call on a pushed head (user ruling 2026-11-13): the checkout it runs from -- a main checkout
     with an unrelated ``M uv.lock``, any worktree of the repo -- has no say, so no dirty-tree condition exists.
-    The required test statuses are NOT read (ruling 2026-11-07, D53): a draft runs nothing, so ready is the event
-    that starts the tests, and the merge gate (:mod:`dev_lab.dev.forgemerge`) already requires them to pass.
+    The required test statuses are NOT read (ruling 2026-11-07, D53): a draft is tested too (D395); ready is the event
+    that admits it to review, and the merge gate (:mod:`dev_lab.dev.forgemerge`) already requires them to pass.
     """
     del client  # the head is read off the PR record; the forge itself is not asked again
     if (why := fetch(root, pull.head)) is not None:
         return [f'{RULE}: the head {pull.head} could not be fetched: {why}']
-    return judge(root, pull.head_sha, pull.base, fetch=fetch, read=read, window=window)
+    return judge(root, pull.head_sha, pull.base, fetch=fetch, window=window)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

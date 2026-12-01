@@ -296,7 +296,7 @@ def tick(
     said: list[tuple[Child, Feedback]] = []
     children: list[Child] = []
     listed_open = pr_list(origin)
-    drafts = {pr.number for pr in listed_open if pr.draft}  # a draft runs nothing: no sync, no gate (D53)
+    drafts = {pr.number for pr in listed_open if pr.draft}  # a draft is never synced or gated (D53)
     for listed in listed_open:
         pr = _retarget(origin, listed, policy) if listed.base == policy.trunk else listed
         if pr is not listed:
