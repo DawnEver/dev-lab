@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.census import processes
+from lab_commons.log import emit
 
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.liverun import Census, describe, label, occupants, removal_holders
@@ -68,6 +69,7 @@ __all__ = [
     'pending_migration',
     'publish',
     'reclaim',
+    'reclaim_stopped',
     'reclaimed',
     'target',
 ]
@@ -111,7 +113,12 @@ def fresh(root: Path) -> Path:
 
 
 def target(root: Path, base: str, live: Path, *, side_by_side: bool) -> tuple[Path, str]:
-    """The environment a ``dep`` run changes and its interpreter: a sync builds a :func:`fresh` one beside *live*."""
+    """The environment a ``dep`` run changes and its interpreter: a sync builds a :func:`fresh` one beside *live*.
+
+    A build first reclaims what a stopped one left (:func:`reclaim_stopped`), saying so.
+    """
+    for line in reclaim_stopped(root) if side_by_side else ():
+        emit(line)
     prefix = fresh(root) if side_by_side else live
     return prefix, str(prefix.joinpath(*Path(base).relative_to(live).parts))
 
@@ -281,6 +288,25 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
             lines.append(f'kept     {env}  ({len(users)} holder(s): {label(users[0])})')
             continue
         lines.append(reclaimed(env))
+    return tuple(lines)
+
+
+def reclaim_stopped(root: Path, *, census: Census = processes) -> tuple[str, ...]:
+    """Reclaim every environment of *root* a STOPPED build left marked :data:`BUILDING`; a line per environment.
+
+    Called by ``dep`` inside :func:`exclusive_build`: one builder per worktree holds that lock, so a marker found
+    then belongs to a build that is gone (v1 #1 65743: a stopped 4 GB half-build stayed until a manual prune). An
+    environment something still executes from is kept and named.
+    """
+    home = Path(root) / HOME
+    lines: list[str] = []
+    for marker in sorted(home.glob(f'*{BUILDING}')) if home.is_dir() else ():
+        env = marker.with_name(marker.name.removesuffix(BUILDING))
+        if users := removal_holders(env, census=census):
+            lines.append(f'kept     {env}  (a stopped build; {len(users)} holder(s): {label(users[0])})')
+            continue
+        lines.append(reclaimed(env) if env.is_dir() else f'reclaimed {marker} (its build left no environment)')
+        marker.unlink(missing_ok=True)
     return tuple(lines)
 
 

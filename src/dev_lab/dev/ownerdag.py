@@ -36,6 +36,7 @@ Where it runs: the always-on family check (:func:`check`), every ``verify`` (:fu
 
 from __future__ import annotations
 
+import json
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -46,6 +47,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import depcites, deptable, pyfacts, rustdeps
 from dev_lab.dev._layout_table import Layout, LayoutNotDeclared, declared_layout, declares
+from dev_lab.dev._ownerdag_python import JSON_FLAG, elsewhere, runs_here
 from dev_lab.dev._ownerdag_tree import (
     PythonTree,
     native_stage,
@@ -370,9 +372,14 @@ def _report(found: list[str]) -> str:
     return '\n'.join([f'{RULE_ID}: {len(found)} refusal(s)', *found, f'door: {DOOR}', _DETAILS])
 
 
+def _judged_on_its_python(root: Path) -> list[str] | None:
+    """:func:`problems` over *root*, parsed by *root*'s own interpreter when the running one does not fit it."""
+    return judged(root, problems) if runs_here(root) else elsewhere(root, RULE_ID)
+
+
 def check(root: Path) -> None:
     """The always-on family check: raise naming every refusal in *root*'s tracked tree (when declared)."""
-    if found := judged(root, problems):
+    if found := _judged_on_its_python(root):
         raise AssertionError(_report(found))
 
 
@@ -380,18 +387,20 @@ def refusal(root: Path) -> str | None:
     """What ``verify`` refuses on; ``None`` when clean or undeclared (not judged)."""
     if not deptable.declared(root):
         return None
-    found = judged(root, problems)
+    found = _judged_on_its_python(root)
     return _report(found) if found else None
 
 
 def main(argv: list[str] | None = None, *, cwd: Path | None = None) -> int:
     """Judge the tracked tree; exit 1 on a refusal, 0 when clean or undeclared (and say which)."""
-    del argv
     root = cwd or Path.cwd()
+    if argv and argv[0] == JSON_FLAG:  # the run on the repo's own interpreter (_ownerdag_python)
+        emit(json.dumps(judged(root, problems)), flush=True)
+        return 0
     if not deptable.declared(root):
         emit(f'{RULE_ID}: {root.name} holds no {deptable.FILE}, so this repo is not judged (opt-in)', flush=True)
         return 0
-    if not (found := judged(root, problems)):
+    if not (found := _judged_on_its_python(root)):
         return 0
     emit(_report(found), flush=True)
     return 1

@@ -29,6 +29,7 @@ from typing import IO, Any, Final, Protocol
 
 from lab_commons.hpc.cluster import CONNECT_TIMEOUT, Runner, Unreachable, failover_runner, ssh_runner
 from lab_commons.hpc.grants import Grant
+from lab_commons.hpc.sshgate import Gate
 
 from dev_lab.dev import remote, sshholdrun, sshholdstate, sshholdwire
 from dev_lab.dev.sshholdwire import HoldRefused
@@ -84,9 +85,21 @@ def _held_runner(dest: str, timeout: float) -> Runner:
     return run
 
 
+class _KeyedGate(Gate):
+    """The host's shared-connection gate, plus its DECLARED host key checked strictly (SSH-HOST-KEY-DECLARED).
+
+    2026-12-01: hpcaccount's ssh read only this machine's known_hosts, so a host declared in the family's
+    ``[ssh.host_keys]`` was never checked against that key (:func:`dev_lab.dev.remote.host_key_options`).
+    """
+
+    def options(self) -> list[str]:
+        """The gate's options and the declared host key's (none for an undeclared host: ssh's default stands)."""
+        return [*super().options(), *remote.host_key_options(self.host)]
+
+
 def _ssh(dest: str, timeout: float) -> Runner:
     """Key-only ssh to *dest*; a second-factor refusal names the held-session door instead of the bare ssh error."""
-    plain = ssh_runner(dest, timeout)
+    plain = ssh_runner(dest, timeout, gate=_KeyedGate(dest))
 
     def run(command: str, stdin: str | None = None) -> str:
         try:
@@ -95,6 +108,8 @@ def _ssh(dest: str, timeout: float) -> Runner:
             if _SECOND_FACTOR in str(refused):
                 msg = f'{dest} asks a second factor and no session is held: ' + door(dest)
                 raise HoldRefused(msg) from refused
+            if (said := remote.named(dest, str(refused))) != str(refused):
+                raise RuntimeError(said) from refused
             raise
 
     return run

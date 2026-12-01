@@ -293,9 +293,24 @@ def test_the_retention_line_carries_the_declared_root_never_the_login_files() ->
     The remote retention then died "LAB_ROOT is unset ... run deploy-fleet": the verb that frees space needed the
     deploy that needs space. The line exports the root this verb already read from the account's declaration.
     """
-    line = storage.retention_command(Target('login01.example', '/shared/alice/my lab'), apply=True)
+    line = storage.retention_command(
+        Grant(user='alice', hosts=_HOSTS, slurm_account='acct'),
+        Target('login01.example', '/shared/alice/my lab'),
+        apply=True,
+    )
     assert line.startswith("export LAB_ROOT='/shared/alice/my lab' && cd ")
     assert line.endswith('-m dev_lab.dev.retention --cluster --apply')
+
+
+def test_the_kit_retention_runs_in_the_declared_setup_where_squeue_answers() -> None:
+    """Measured 2026-11-30: the kit's retention, run outside the account's ``setup``, kept every tree.
+
+    Its ticks and deploy run inside ``setup`` (Slurm on PATH); so does the retention this verb starts.
+    """
+    grant = Grant(user='alice', hosts=_HOSTS, slurm_account='acct', setup=('module load slurm',))
+    line = storage.retention_command(grant, Target('login01.example', '/shared/alice/lab'), apply=False)
+    assert line.startswith('( module load slurm && export LAB_ROOT=/shared/alice/lab && cd ')
+    assert line.endswith('-m dev_lab.dev.retention --cluster )')
 
 
 def _quota(functions: str) -> str:

@@ -26,7 +26,7 @@ THE INSTALLED ENGINE IS DRIVEN, NOT THE SHIPPED ONE, and the distinction is the 
 :func:`dev_lab.dev.agenthooks.decide` names a SHIPPED engine and so runs the copy inside this
 interpreter's ``lab_commons``, which answers *"does the engine we ship refuse this"*. That is a fact
 about the wheel. This module asks *"does the guard installed IN THIS CHECKOUT refuse this"*, so it
-runs ``<root>/.claude/hooks/deny-commands.js`` against ``<root>/.claude/hooks/deny-rules.json`` --
+runs ``<root>/.claude/hooks/deny-commands.cjs`` against ``<root>/.claude/hooks/deny-rules.json`` --
 the two files the agent's tool will actually execute. :func:`assert_the_guard_is_live` is what makes
 that pair trustworthy: it reads the provenance stamp, so a hand-copied engine in the same slot
 reports FOREIGN rather than installed.
@@ -114,7 +114,7 @@ def assert_node_is_available() -> None:
     """
     if shutil.which('node') is None:
         _refuse(
-            "no `node` on PATH -- so nothing executes any repo's `.claude/hooks/deny-commands.js` and every "
+            "no `node` on PATH -- so nothing executes any repo's `.claude/hooks/deny-commands.cjs` and every "
             'checkout on this box refuses nothing, whatever its files report. Install node, or say '
             'somewhere a reader looks that this box is unguarded.'
         )
