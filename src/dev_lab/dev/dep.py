@@ -82,10 +82,12 @@ with importing(entry=__name__ == '__main__'):
         _dep_local,
         _dep_plan,
         _dep_project,
+        buildidentity,
         depneeds,
         devdeclared,
         toolchain,
         venvcurrent,
+        venvfollow,
         worktreeseeds,
     )
     from dev_lab.dev._dep_aftersync import after_sync, retire_anchors
@@ -220,7 +222,7 @@ def mutate(
 def _snapshot(python: str | None) -> tuple[str, str]:
     """Read the target with stdlib only; an empty venv need not import lab_commons."""
     if python is None:
-        return sys.prefix, current_env_key()
+        return sys.prefix, current_env_key() + buildidentity.native_suffix(Path(sys.prefix))  # a rebuild moves it
     script = (
         'import json,runpy,sys; '
         'm=runpy.run_path(sys.argv[1]); '
@@ -235,7 +237,7 @@ def _snapshot(python: str | None) -> tuple[str, str]:
         timeout=60,
     )
     prefix, key = json.loads(completed.stdout)
-    return str(prefix), str(key)
+    return str(prefix), str(key) + buildidentity.native_suffix(Path(prefix))
 
 
 def _key(port: Port, target: str | None) -> str:
@@ -257,6 +259,7 @@ def _change(
     census: Census = processes,
     then: Callable[[], int] | None = None,
     base: str | None = None,
+    builds: bool = True,
 ) -> Report:
     """Hold the seat, refuse an environment any live process executes from, run *argv* (retried when it resolves).
 
@@ -271,7 +274,9 @@ def _change(
         users = executing_from(prefix, census=census)
         gaps.extend(_dep_plan.blockers(prefix, env_in_use(port.name, prefix, users) if users else ''))
         return Report(port.name, prefix, tuple(argv), None, _key(port, base or python), None, (), tuple(gaps))
-    build = NativeBuild.of(list(argv), cwd)  # a native build runs in the box at its measured cost; a seat asks none
+    build = NativeBuild.of(
+        list(argv), cwd, builds=builds
+    )  # a native build runs in the box at its measured cost; a seat asks none
     try:
         with EnvironmentSeat(prefix, f'dep:{port.name}').held():
             if users := executing_from(prefix, census=census):
@@ -325,6 +330,15 @@ def main(
         return code
 
 
+def _unbuildable(root: Path, environment: dict[str, str], *, dry_run: bool) -> str | None:
+    """Why *root*'s native build cannot start in *environment* (a rustup that can choose no toolchain), else ``None``.
+
+    Asked BEFORE the build: no attempt changes what rustup has no answer to, and maturin's traceback names no door.
+    """
+    gap = None if dry_run else toolchain.unchosen_toolchain(root, environment)
+    return None if gap is None else gap.line()
+
+
 def _prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str, str]) -> str:
     """A bootstrap's first step: seed the worktree, name every host gap, fetch a missing Python; why not, or ``''``."""
     for line in worktreeseeds.seed(root):
@@ -349,7 +363,7 @@ def _run(
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
     environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
-    if why := init_submodules(root, dry_run=args.dry_run):
+    if why := init_submodules(root, dry_run=args.dry_run) or _unbuildable(root, environment, dry_run=args.dry_run):
         emit(f'REFUSED: {why}')
         return 1
     bootstrapping = args.bootstrap is not None and not args.dry_run
@@ -371,6 +385,8 @@ def _run(
             selected,
             frozen=args.bootstrap is not None or locking,
         )
+        rebuilt = buildidentity.reinstall(live, natives := buildidentity.declared(root))  # stale natives rebuild
+        command += rebuilt
         overlay = _dep_local.step(
             root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
         )
@@ -396,27 +412,19 @@ def _run(
             cwd=root,
             environment=environment,
             census=census,
-            then=overlay,
+            then=buildidentity.stamped(overlay, prefix, natives),
+            builds=bool(rebuilt),  # unmoved native inputs ask no build claim
         )
     except HeldEnvironmentError as exc:
         emit(f'REFUSED: {exc}')
         return 1
     emit(result.render())
     stale = publish_built(root, prefix, live, ok=not result.returncode, census=census)
-    _name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
+    if not args.dry_run and not result.returncode:  # venvfollow: this env IS current for its inputs (v1 #1 67672)
+        venvfollow.stamp(root, venvfollow.env_key(root))
+    _dep_project.name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
     synced = not args.dry_run and not result.returncode
     return result.returncode or (after_sync(root, python, run=run, relocked=locking) if synced else 0) or stale
-
-
-def _name_a_stale_lock(
-    command: Sequence[str], root: Path, *, failed: bool, run: Callable[..., Any], environment: dict[str, str]
-) -> None:
-    """After a failed ``--locked`` sync: when *root*'s lock no longer matches its manifest, name the relock door."""
-    if not failed or '--locked' not in command:
-        return
-    check = _dep_project.lock_check_command(command)
-    if run_change(check, run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment):
-        emit(_dep_project.stale_lock_note(root))
 
 
 if __name__ == '__main__':

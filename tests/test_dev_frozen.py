@@ -337,3 +337,25 @@ def test_shell_judge_reads_the_freeze_of_the_repo_owning_an_absolute_path(repo: 
     nested = _plain_checkout(repo / '.claude' / 'worktrees' / 'x')
     assert _admit(f'rm {(nested / _SETTINGS).as_posix()}', repo) == 0
     assert _admit(f'rm {(repo / _SETTINGS).as_posix()}', nested) == 1
+
+
+def test_a_path_is_judged_only_by_the_freeze_of_the_repo_holding_it(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """A session in A (freezing the file) edited B's same-named file (no freeze in B): A's freeze refused it.
+
+    The line's `cd B` moved the write into B: a relative target resolves against the dir its segment runs in, and a
+    repo with no freeze.toml has no frozen files. PLANTED CONTROL: the same edit landing in A is refused.
+    """
+    other = tmp_path_factory.mktemp('other')
+    _git(other, 'init', '-q')
+    (other / '.vscode').mkdir()
+    (other / _SETTINGS).write_bytes(_BYTES)
+    edit = f'sed -i "s/a/b/" {_SETTINGS}'
+    assert _admit(f'cd {other.as_posix()} && {edit}', repo) == 0
+    assert _admit(f'cd "{other.as_posix()}"; {edit}', repo) == 0
+    assert _admit(f'{edit.replace(_SETTINGS, (other / _SETTINGS).as_posix())}', repo) == 0
+    assert _admit(edit, other) == 0
+    assert _admit(edit, repo) == 1
+    assert _admit(f'cd {repo.as_posix()} && {edit}', other) == 1
+    assert _admit(f'cd {other.as_posix()} && cd {repo.as_posix()} && {edit}', repo) == 1

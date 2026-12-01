@@ -8,17 +8,18 @@ import subprocess
 import sys
 import time
 import venv
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from _box_fake import record
 from _venv_fake import uv_child
 from lab_commons.box import Refused
 
-from dev_lab.dev import _dep_build, _dep_project, dep, heavybox, venvcurrent, venvpointer
+from dev_lab.dev import _dep_build, _dep_project, buildidentity, dep, heavybox, venvcurrent, venvfollow, venvpointer
 from dev_lab.dev.envseat import EnvironmentSeat
 
 
@@ -120,6 +121,58 @@ def test_bootstrap_defaults_to_the_declared_full_extra_set_and_named_worktree(tm
     assert not any('venv' in argv for argv, _ in calls), 'uv sync owns creation; do not overwrite a venv'
 
 
+def test_a_bootstrap_refuses_before_the_build_when_rustup_can_choose_no_toolchain(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A PLANTED rustup with a toolchain installed and NO DEFAULT, and a checkout declaring none: refused, named.
+
+    Measured 2026-11-30 (a consumer): the bootstrap ran, maturin's ``cargo metadata`` failed, and the seats exported
+    ``RUSTUP_TOOLCHAIN`` by hand. PLANTED CONTROL: the same checkout with the family ``rust-toolchain.toml``
+    bootstraps on the same rustup -- the door does not depend on a per-user default.
+    """
+    root = tmp_path / 'lane'
+    build = root / 'rust' / 'pybind' / 'native'
+    build.mkdir(parents=True)
+    (build / 'pyproject.toml').write_text(
+        '[project]\nname="native"\nversion="0"\n[build-system]\nrequires=["maturin"]\nbuild-backend="maturin"\n',
+        encoding='utf-8',
+    )
+    (root / 'pyproject.toml').write_text(
+        '[project]\nname="example"\nversion="0"\n'
+        '[tool.uv.sources]\nnative = { path = "rust/pybind/native", editable = true }\n',
+        encoding='utf-8',
+    )
+    planted = tmp_path / 'rustup-bin'
+    planted.mkdir()
+    for name in ('cargo', 'cargo.exe', 'rustup', 'rustup.exe'):
+        (planted / name).write_text('', encoding='utf-8')
+        (planted / name).chmod(0o755)
+    (tmp_path / 'rustup-home' / 'toolchains' / 'stable-x86_64-unknown-linux-gnu').mkdir(parents=True)
+    (tmp_path / 'rustup-home' / 'settings.toml').write_text('version = "12"\n[overrides]\n', encoding='utf-8')
+    monkeypatch.setenv('PATH', os.pathsep.join((str(planted), os.environ['PATH'])))
+    monkeypatch.setenv('RUSTUP_HOME', str(tmp_path / 'rustup-home'))
+    monkeypatch.delenv('RUSTUP_TOOLCHAIN', raising=False)
+    monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
+    calls = []
+
+    def run(argv, **kwargs: object) -> SimpleNamespace:
+        calls.append(tuple(argv))
+        return uv_child(argv, kwargs)
+
+    assert dep.main(['--bootstrap', str(root)], run=run, cwd=tmp_path) == 1
+    said = capsys.readouterr()
+    refusal = next(line for line in (said.out + said.err).splitlines() if line.startswith('REFUSED: '))
+    assert 'rust toolchain' in refusal
+    assert 'no default toolchain' in refusal, 'the cause'
+    assert 'dev_lab.dev.rusttoolchain render' in refusal, 'the door'
+    assert 'rustup default' in refusal, 'the other door'
+    assert not any('sync' in argv for argv in calls), 'refused BEFORE the build starts'
+
+    (root / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "1.100.0"\n', encoding='utf-8')
+    assert dep.main(['--bootstrap', str(root)], run=run, cwd=tmp_path) == 0
+    assert any('sync' in argv for argv in calls)
+
+
 def test_a_bootstrap_dry_run_exits_zero_with_its_plan_on_a_box_that_admits_nothing(
     tmp_path, monkeypatch, capsys
 ) -> None:
@@ -135,6 +188,7 @@ def test_a_bootstrap_dry_run_exits_zero_with_its_plan_on_a_box_that_admits_nothi
     monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here, whatever this OS is
     monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
     monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
+    monkeypatch.setattr(buildidentity, 'declared', lambda _root: {'native': 'moved'})  # never built: it builds
     asked = []
 
     def run(argv, **kwargs: object) -> SimpleNamespace:
@@ -151,6 +205,40 @@ def test_a_bootstrap_dry_run_exits_zero_with_its_plan_on_a_box_that_admits_nothi
     assert asked, 'the real build asks the box'
     assert asked[0][asked[0].index('--mem-gb') + 1] == f'{heavybox.BUILD_MEM_GB:g}'
     assert 'lacking mem_gb' in ''.join(capsys.readouterr())
+
+
+_EXAMPLE = '[project]\nname="example"\nversion="0"\n'
+
+
+def test_a_native_tree_whose_build_inputs_did_not_move_asks_no_build_claim(tmp_path, monkeypatch) -> None:
+    """A sync rebuilds a native only when its inputs moved (buildidentity); otherwise it asks the box nothing.
+
+    v1 #1 65300: a sync that built nothing was refused for a build claim on a box full of editors.
+    PLANTED CONTROL: the same tree with its inputs moved asks the box.
+    """
+    root = tmp_path / 'lane'
+    root.mkdir()
+    (root / 'pyproject.toml').write_text(_EXAMPLE, encoding='utf-8')
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('rust',))
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
+    monkeypatch.setattr(buildidentity, 'declared', lambda _root: {'native': 'same'})
+    monkeypatch.setattr(buildidentity, 'installed', lambda _prefix: {'native': 'same'})
+    asked = []
+
+    def run(argv, **kwargs: object) -> SimpleNamespace:
+        if '--outcome' in argv:
+            asked.append(tuple(argv))
+            record(argv, Refused('dep build: not admitted -- lacking mem_gb (4 asked, 1.7 free)'))
+        return uv_child(argv, kwargs)
+
+    assert dep.main(['--bootstrap', str(root)], run=run, cwd=tmp_path) == 0
+    assert asked == [], 'a sync over unmoved native inputs asked the box for a build claim'
+    monkeypatch.setattr(buildidentity, 'declared', lambda _root: {'native': 'moved'})
+    assert dep.main(['--bootstrap', str(root)], run=run, cwd=tmp_path) == 1
+    assert asked, 'moved native inputs build, and the build asks the box'
 
 
 def test_mutation_holds_the_same_environment_seat_until_the_child_finishes(tmp_path, monkeypatch) -> None:
@@ -706,3 +794,23 @@ def test_dep_main_refuses_another_primary_checkout_in_one_line_with_its_door(tmp
     assert len(lines) == 1, lines
     assert lines[0].startswith('REFUSED: '), lines
     assert f'cd {sibling} && {sys.executable} -m dev_lab.dev.dep --bootstrap {sibling}' in lines[0], lines
+
+
+def test_a_built_environment_is_current_for_venvfollow_so_a_switch_rebuilds_nothing(tmp_path) -> None:
+    """v1 #1 65743, 67672: `git switch` at the same commit started a full 4 GB rebuild beside a complete env.
+
+    dep's own build stamps the follow key, so an unchanged key with a complete environment is a no-op.
+    PLANTED CONTROL: before any build the follow is due.
+    """
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname="empty"\nversion="0"\n', encoding='utf-8')
+    assert venvfollow.stale(tmp_path) is not None
+    _calls, recorded = _recording()
+    run = cast('Callable[..., Any]', recorded)
+    assert dep.main(['--bootstrap', str(tmp_path)], cwd=tmp_path, run=run) == 0
+    assert (venvpointer.current(tmp_path) / venvfollow.ENV_STAMP).read_text(encoding='utf-8') == venvfollow.env_key(
+        tmp_path
+    )
+    python = venvfollow.venv_python(tmp_path)  # the fake uv writes no interpreter; a real build does
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    assert venvfollow.stale(tmp_path) is None

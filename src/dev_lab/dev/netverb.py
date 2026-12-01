@@ -127,6 +127,8 @@ class Diagnosis(StrEnum):
     USAGE_REFUSED = 'usage-refused'
     #: The resolver proved no solution (or no wheel fits): the index answered, and answers the same.
     RESOLUTION_FAILED = 'resolution-failed'
+    #: rustup could not choose a toolchain (none declared, no default): the same process is answered the same.
+    TOOLCHAIN_UNCHOSEN = 'toolchain-unchosen'
     #: A compile or build-backend step failed: the same sources fail the same way.
     BUILD_FAILED = 'build-failed'
     #: The named ref does not exist where it was asked for.

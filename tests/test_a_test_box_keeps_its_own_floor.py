@@ -15,7 +15,7 @@ from pathlib import Path
 
 import pytest
 from lab_commons.box import box_path
-from lab_commons.box.disk import verdict
+from lab_commons.box.disk import LEDGER, TREE, verdict
 from lab_commons.compute import floor
 from lab_commons.config import CONFIG_ENV
 from lab_commons.storage import FREE_FLOOR_DEFAULT, free_floor
@@ -28,7 +28,7 @@ _HOSTED_FREE = 30 * _GIB
 def _refusal(monkeypatch: pytest.MonkeyPatch) -> str | None:
     """What the box says of a test's volumes (its ledger's and its cwd's, as ``hold`` asks) with 30 GiB free."""
     monkeypatch.setattr(floor, 'free_bytes', lambda _volume: _HOSTED_FREE)
-    return verdict((box_path(), Path.cwd()), free_floor())[0]
+    return verdict({LEDGER: box_path(), TREE: Path.cwd()}, free_floor())[0]
 
 
 def test_a_test_hold_is_not_refused_on_a_host_whose_temp_volume_is_under_the_machine_default(
@@ -45,7 +45,7 @@ def test_a_test_that_declares_the_machine_default_is_refused_on_that_host(monkey
     machine.write_text(f'[storage]\nfree_floor = "{FREE_FLOOR_DEFAULT // _GIB} GiB"\n', encoding='utf-8')
     said = _refusal(monkeypatch)
     assert said is not None
-    assert 'below the floor 50.0 GiB' in said
+    assert 'short of the floor 50.000 GiB' in said
 
 
 def test_the_machine_file_is_beside_the_tests_tmp_path_which_starts_empty(tmp_path: Path) -> None:
