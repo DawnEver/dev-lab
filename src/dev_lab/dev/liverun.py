@@ -354,6 +354,18 @@ WATCH: Final = re.compile(r'-m\s+dev_lab.dev\.forge\s+watch\b')
 _SSH_HOLDER: Final = re.compile(r'-m\s+dev_lab\.dev\._sshholder\s+(\S+)')
 
 
+#: A session-bridge channel server (claude-code-config): a stdio child of one Claude session, run from
+#: ``<checkout>/claude_plugins/session-bridge/server.mjs``. Stopping it cuts that session off its Topic, so the door is
+#: claude-code-config's own update, which moves the checkout under it (the server serves from memory) and registers the
+#: runtime worktree for every next launch.
+_BRIDGE_SERVER: Final = re.compile(r'[\\/]claude_plugins[\\/]session-bridge[\\/]server\.mjs\b', re.IGNORECASE)
+
+
+def is_bridge_server(one: Process) -> bool:
+    """Whether *one* is a session-bridge channel server."""
+    return bool(_BRIDGE_SERVER.search(one.command_line or ''))
+
+
 def ssh_holder_dest(one: Process) -> str | None:
     """The destination *one* holds when it is an sshhold holder, else ``None``."""
     found = _SSH_HOLDER.search(one.command_line or '')
@@ -389,6 +401,8 @@ def label(one: Process) -> str:
         return 'a Claude session'
     if is_watch(one):
         return 'a forge watch'
+    if is_bridge_server(one):
+        return 'the session-bridge server'
     words = (one.command_line or one.executable or '?').split()
     program = Path(one.executable or words[0]).stem
     module = _MODULE.search(one.command_line or '')
@@ -405,7 +419,8 @@ def refusal(root: Path | str, runs: Sequence[Process]) -> str:
 
     A SESSION holder is worked around in another worktree, never offered to ``stoprun``: it is another
     agent's live work, not a run the refused agent owns. An sshhold holder is offered ``sshhold close``, the
-    door that ends it (``stoprun`` refuses a process with no run signature).
+    door that ends it (``stoprun`` refuses a process with no run signature). A tree held only by session-bridge
+    channel servers is offered claude-code-config's ``setup.js --update``: stopping one cuts a session off its Topic.
     """
     rule = rules_by_id(DENY_RULES)[RULE_ID]
     first, more = runs[0], len(runs) - 1
@@ -416,6 +431,11 @@ def refusal(root: Path | str, runs: Sequence[Process]) -> str:
         exit_text = (
             'Work in another worktree: git worktree add --detach .claude/worktrees/<name> <sha> '
             '(a session is not yours to stop).'
+        )
+    elif all(is_bridge_server(one) for one in runs if not is_session(one)):
+        exit_text = (
+            'Update it through its door, which moves the tree under the live server (no stop): '
+            f'node {Path(root).as_posix()}/scripts/setup/setup.js --update.'
         )
     else:
         dest = ssh_holder_dest(stoppable)
