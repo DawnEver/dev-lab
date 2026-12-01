@@ -459,6 +459,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgeprovides` -- what a host provides (machine-file ``[capabilities]``); no live host
   having a part's need-set is named.
 * :mod:`dev_lab.dev.issuekind` -- an issue is a need, defect or decision; routine notices live on the host card.
+* :mod:`dev_lab.dev.issuetracked` -- an integrator-tracked issue opens on a plan and closes on a sha on origin.
 * :mod:`dev_lab.dev.forgetidy` -- ``forge tidy``: issues never rot: finished, idle and retired-marker leftovers go.
 * :mod:`dev_lab.dev.forgerun` -- a cluster part as a resumable tick: on-disk run state advanced per serve call.
 * :mod:`dev_lab.dev.forgesupersede` -- NEWEST-HEAD-ONLY: a superseded or landed run drained, settled ``superseded by``.
@@ -521,6 +522,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.syncpins` -- a sync never rolls a lane back: each git pin carried to the side containing the other.
 * :mod:`dev_lab.dev.forgenotice` -- ``forge notices``: a red, conflicting or stalled PR head, told to its sessions.
 * :mod:`dev_lab.dev.forgetry` -- ``forge try <paths>``: named tests on a host with room now, or ``no room`` at once.
+* :mod:`dev_lab.dev.forgetrain` -- ``forge train build/show/land``: N member PRs merged into one train, landed as one.
 * :mod:`dev_lab.dev.forgewait` -- a part's wait answered, bounded and seen: why a box does not admit it, until when.
 * :mod:`dev_lab.dev.forgecontexts` -- the status contexts under ``tests/``: the part prefix, and those never a part.
 * :mod:`dev_lab.dev.forgesecurity` -- ``tests/security``, one status per head from a serve step; a merge condition.
@@ -588,6 +590,9 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.task` -- the task door: ``python -m dev_lab.dev.task``, the one writer of the task ledger.
 * :mod:`dev_lab.dev.taskclaim` -- ``task start``: the claim IS the pushed branch; and its takeover.
 * :mod:`dev_lab.dev.taskremind` -- the Stop row reminding a task branch with unpushed work to push.
+* :mod:`dev_lab.dev.machinehooks` -- the session checks run from the machine's dev-lab environment, not a checkout's.
+* :mod:`dev_lab.dev.sessioncheck` -- session start: the main checkout on its integration branch, the env fitting.
+* :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
 * :mod:`dev_lab.dev.taskjournal` -- a task's record read: TASK.md fields and the journal grammar, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
 * :mod:`dev_lab.dev.taskmigrate` -- the one-time move of a retired task store into the ledger; open tasks get issues.
@@ -670,8 +675,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.branchreview` -- the ONE review record per branch: its PRs, oldest first, and every carried
   finding's disposition; what a continuation's review is scoped by and carries (``forge review carry``).
 * :mod:`dev_lab.dev.prcurrent` -- PR-HEAD-IS-CURRENT: ``pr ready`` is refused, and a ``pr/*`` push warned, when the
-  head lacks an ``origin/<integration>`` landing older than the TIME lag window or its lock pins a floated sibling
-  past it (remedy ``forge sync``); the push is also warned when the pushing venv does not hold what that lock pins.
+  head lacks an ``origin/<integration>`` landing older than the TIME lag window or its lock is not integration's
+  (remedy ``forge sync``); the push is also warned when the pushing venv does not hold what that lock pins.
 * :mod:`dev_lab.dev.branchpolicy` -- BRANCH-POLICY-OBSERVED: an unlanded origin branch past ``max_ahead`` or
   ``max_idle`` keeps one stable-keyed integration issue, closed when it clears; ``prune_duty`` is the ``prune``
   role's one pass, run by its executor (an hpc tick, or the forge feed of the bound host).

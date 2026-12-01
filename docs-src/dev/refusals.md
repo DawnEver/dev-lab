@@ -352,7 +352,7 @@ HINT: the hazard is minutes, not harm.
 
 ## SYNC-STARTS-FROM-A-COMMIT
 
-- **Why it is refused.** a sync merges onto HEAD and commits the merge and its relock, so it starts from a commit: uncommitted tracked changes would ride into the merge commit, a half-done merge (`MERGE_HEAD` set, left by a killed commit, 2026-11-13) would be committed under the sync's message, and a path already staged would be swept into the relock commit (2026-11-07). Nothing is fetched, merged or relocked.
+- **Why it is refused.** a sync merges onto HEAD and commits the merge (and, on the relock branch only, its relock), so it starts from a commit: uncommitted tracked changes would ride into the merge commit, a half-done merge (`MERGE_HEAD` set, left by a killed commit, 2026-11-13) would be committed under the sync's message, and a path already staged would be swept into the relock commit (2026-11-07). Nothing is fetched, merged or relocked.
 - **The exit.** Commit the changes (`git add <paths>; git commit`); conclude a half-done merge with `git commit --no-edit` or drop it with `git merge --abort`; commit or unstage (`git restore --staged -- <paths>`) what the index holds. Then rerun forge sync.
 
 ## SYNC-STOPS-ON-A-CONFLICT
@@ -362,8 +362,13 @@ HINT: the hazard is minutes, not harm.
 
 ## SYNC-STEP-FAILED
 
-- **Why it is refused.** a step of the sync failed -- the fetch, a merge commit the commit hooks refused, or the relock (the dependency door, a renderer, the data pins, the relock commit). No step leaves a half-done state: an uncommitted merge is aborted and a failed relock restores every file it touched (user ruling 2026-11-07), so the next sync is not refused by a dirty tree. The cause line carries the step's own error.
+- **Why it is refused.** a step of the sync failed -- the fetch, a merge commit the commit hooks refused, or, on the relock branch (`pr/relock`, the only branch a sync relocks), the relock (the dependency door, a renderer, the data pins, the relock commit). No step leaves a half-done state: an uncommitted merge is aborted and a failed relock restores every file it touched (user ruling 2026-11-07), so the next sync is not refused by a dirty tree. The cause line carries the step's own error.
 - **The exit.** Fix what the cause line names (a merge commit that exited but left no pending merge names HEAD: `git log -1 <sha>`), then rerun forge sync.
+
+## PR-HEAD-IS-CURRENT
+
+- **Why it is refused.** `forge pr ready` (and, as a warning, the `pr-current` pre-push row and the forge's `pr-current` status; `dev_lab.dev.prcurrent`) reads the pushed `pr/*` head against `origin/<integration>`, fetched afresh. Two causes. BEHIND: the head lacks a first-parent landing of integration older than the lag window. ANOTHER LOCK: `uv.lock differs from <integration>'s` -- the head's `uv.lock` is not the blob integration holds, and the branch declares no dependency change of its own. A head whose `uv.lock` IS integration's blob is current however old its pins are: how far a lock lags its floated siblings (dev-lab, lab-commons, ...) is a property of the INTEGRATION branch, alarmed there (`lock/lag`) and fixed there by ONE relock pull request (`pr/relock`, `dev_lab.dev.relock`), never a per-PR condition (measured on a consumer 2026-11-30: a per-PR relock put a different lock on seven PRs, and a head holding integration's own lock was refused).
+- **The exit.** Merge integration: `python -m dev_lab.dev.forge sync`, then push. The sync merges integration (and the watched refs) and commits NO relock on a child, so a lock the branch never moved is integration's afterwards. Where the refusal adds `the branch's own lock change declares no dependency change`, the branch itself moved the lock: revert that commit (`git log origin/<integration>..<head> -- uv.lock` names it), or declare it -- a dependency change is declared by the `pyproject.toml` it edits, a hand-carried relock by a `Relock-Scope: <full|in-house>` trailer on its commit. A relock belongs on `pr/relock`: a `forge sync` there merges integration and then relocks.
 
 ## LOSSLESS-DELETE
 

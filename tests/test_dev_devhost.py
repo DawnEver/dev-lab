@@ -789,6 +789,28 @@ def test_report_prints_the_row_or_names_the_searched_paths(
     assert '[dev.vendors.solverx]' in capsys.readouterr().out
 
 
+def test_an_account_repo_row_renders_its_family_remote_and_branch(tmp_path: Path) -> None:
+    """A ``[deploy] repos`` row naming a ``[family_repos]`` row renders whole: the deploy reads url and ref (#44).
+
+    PLANTED CONTROL: the stated ``verify`` stays, and the row keeps its declared order.
+    """
+    clone = _account(tmp_path, ACCOUNT.replace(
+        'repos = [{ name = "dev-lab", url = "https://forge.example/o/dev-lab.git", ref = "integrate/main" }]',
+        'repos = [{ name = "dev-lab", verify = ["tests/*"] }]',
+    ))  # fmt: skip
+    family = clone / 'family.toml'
+    row = '\n[family_repos]\ndev-lab = { remote = "https://forge.example/o/dev-lab.git", branch = "integrate/main" }\n'
+    family.write_text(family.read_text(encoding='utf-8') + row, encoding='utf-8')
+    rendered = tomllib.loads(devhost.render(clone, 'c-u1', {}))
+    want = {
+        'name': 'dev-lab',
+        'url': 'https://forge.example/o/dev-lab.git',
+        'ref': 'integrate/main',
+        'verify': ['tests/*'],
+    }
+    assert rendered['deploy']['repos'] == [want]
+
+
 @pytest.mark.parametrize(
     ('seats', 'defect'),
     [

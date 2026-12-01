@@ -207,6 +207,11 @@ _ENFORCED = {
     # Incident 2026-10-21: 28 open consumer-a PRs, one session spread over several, one stalled base holding a dozen.
     'ONE-BRANCH-ONE-OWNER': (guard('tests/test_dev_taskclaim.py'), guard('tests/test_dev_pradmit.py')),
     'NO-STACKED-PRS': (guard('tests/test_dev_pradmit.py'),),
+    # User directive 2026-11-30 (v1 #13 59279): the integrator plans and decides; a tracked issue closes on origin.
+    'INTEGRATOR-PLANS-AND-DECIDES': (guard('tests/test_dev_issuetracked.py'),),
+    'PRIOR-DECISIONS-FIRST': (guard('tests/test_dev_issuetracked.py'),),
+    'ONE-TASK-ONE-OWNER-FAN-OUT': (guard('tests/test_dev_issuetracked.py'),),
+    'CLOSE-ON-VERIFIED-ORIGIN': (guard('tests/test_dev_issuetracked.py'),),
     # User ruling 2026-11-01 (D53): an author's unfinished heads each spent a review round.
     'DRAFT-UNTIL-READY': (guard('tests/test_dev_forgedraft.py'),),
     # v1 #442 (D320, D322, D323, D335 (2)): the ready and break-glass gates; audit 2026-11-30, 55 unverdicted merges.

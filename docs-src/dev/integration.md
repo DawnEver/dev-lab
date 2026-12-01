@@ -330,11 +330,13 @@ derived = [{ branch = "pr/relock", producer = "dev_lab.dev.relock" }]
 ```
 
 The base row `pr-current` (`dev_lab.dev.prcurrent`, user ruling 2026-11-07) WARNS on a `pr/*` push whose tip
-lacks `origin/<integration>` (fetched afresh; a failed fetch is named) or whose lock lags a floated sibling's
-head, naming `forge sync`, and never refuses it (`advisory = true`, dev-lab #661): on the forge `pr-current` is an
+lacks `origin/<integration>` (fetched afresh; a failed fetch is named) or whose `uv.lock` is not the one
+`origin/<integration>` holds, naming `forge sync`, and never refuses it (`advisory = true`, dev-lab #661): on the forge `pr-current` is an
 ALARM, never a merge condition (W5, dev-lab#644; the trial merge at merge time decides). `forge pr ready` refuses on
 the same judgment of the pushed head -- never on the local tree, so it works from any checkout (user ruling
-2026-11-13).
+2026-11-13). A head holding integration's lock is current however old its pins are: lock lag is the integration
+branch's, fixed by the one relock pull request, and `forge sync` on a child merges and commits no relock
+([PR-HEAD-IS-CURRENT](refusals.md#pr-head-is-current)).
 
 Before `pr_merges_since` stands, INTEGRATION-IS-MERGES-ONLY holds instead: a new first-parent commit on the
 integration branch after `merges_only_since` that is not a two-parent merge with a `Merged-Branch:` trailer
@@ -362,7 +364,7 @@ The NO-PUSH-ONTO-A-CLOSED-PR refusal names steps 1 and 2 (`dev_lab.dev.closedpus
 integration.
 
 ```
-python -m dev_lab.dev.forge sync                       # merge integration (and watched refs) if clean, then relock
+python -m dev_lab.dev.forge sync                       # merge integration (and watched refs) if clean; relocks only on pr/relock
 python -m dev_lab.dev.forge sync --watch origin/<ref>  # opt in to one more upstream; --unwatch, --list
 ```
 

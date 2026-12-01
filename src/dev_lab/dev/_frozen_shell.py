@@ -8,15 +8,14 @@ or removes are candidates, joined by the interpreter half (:func:`dev_lab.dev._f
 from __future__ import annotations
 
 import re
-import shlex
 from pathlib import Path
 from typing import Final
 
 from dev_lab.dev._frozen_python import python_targets
+from dev_lab.dev._writeroots_shell import command_segments
 
-__all__ = ['shell_targets', 'shell_writes']
+__all__ = ['shell_targets']
 
-_SEGMENTS: Final = re.compile(r'&&|\|\||[;|\n]')
 _REMOVERS: Final = frozenset({'mv', 'rm', 'touch', 'tee', 'truncate', 'Move-Item', 'Remove-Item', 'New-Item'})
 _SETTERS: Final = frozenset({'Set-Content', 'Out-File', 'Add-Content', 'Clear-Content'})
 
@@ -54,45 +53,23 @@ def _verb_targets(words: list[str]) -> list[str]:
     return []
 
 
-def shell_targets(command: str) -> list[str]:
-    """The paths *command* writes, moves or removes: redirect targets and the write verbs' operands."""
-    found: list[str] = []
-    for segment in _SEGMENTS.split(command):
-        try:
-            words = [w.strip('"\'') for w in shlex.split(segment, posix=False)]
-        except ValueError:
-            continue
-        targets, rest = _redirects(words)
-        found.extend(targets)
-        if rest:
-            found.extend(_verb_targets(rest))
-    return [*found, *python_targets(command)]
+def _git_dir(words: list[str], here: Path) -> tuple[list[str], Path]:
+    """*words* without git's ``-C <dir>`` options, and the directory they move *here* to."""
+    while words[:1] and words[0].rsplit('/', 1)[-1] == 'git' and words[1:2] == ['-C'] and words[2:3]:
+        here, words = here / words[2], ['git', *words[3:]]
+    return words, here
 
 
-def shell_writes(command: str, cwd: Path) -> list[Path]:
-    """The ABSOLUTE paths *command* writes when run from *cwd*: a relative target resolves in its segment's dir.
+def shell_targets(command: str, cwd: Path) -> list[Path]:
+    """The paths *command* writes, moves or removes, run from *cwd*: redirect targets and the write verbs' operands.
 
-    A ``cd X`` / ``pushd X`` segment moves the dir every later segment runs in (2026-12-01: ``cd B && sed -i ...
-    layout.toml`` from a session in A was judged by A's freeze, though the file is B's). An interpreter line's
-    targets resolve in the dir the leading ``cd`` segments leave.
+    Each is read from the directory its segment runs in (:func:`~dev_lab.dev._writeroots_shell.command_segments`:
+    a ``cd`` chain, inside a bounded ``bash -c`` too, then git's ``-C``), so the tree judged is the one the line
+    TARGETS (#1199). An interpreter's literals are read from *cwd*.
     """
-    here = cwd
-    start: Path | None = None
     found: list[Path] = []
-    for segment in _SEGMENTS.split(command):
-        try:
-            words = [w.strip('"\'') for w in shlex.split(segment, posix=False)]
-        except ValueError:
-            continue
-        match words:
-            case [('cd' | 'pushd' | 'Set-Location'), where]:
-                here = here / Path(where).expanduser()
-                continue
-            case _:
-                pass
-        start = here if start is None else start
+    for spelled, where in command_segments(command):
+        words, here = _git_dir(spelled, cwd / where)
         targets, rest = _redirects(words)
-        if rest:
-            targets += _verb_targets(rest)
-        found += [here / Path(t).expanduser() for t in targets]
-    return [*found, *((start or here) / Path(t).expanduser() for t in python_targets(command))]
+        found.extend(here / Path(token).expanduser() for token in [*targets, *(_verb_targets(rest) if rest else [])])
+    return [*found, *(cwd / Path(token).expanduser() for token in python_targets(command))]

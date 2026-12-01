@@ -37,14 +37,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
-import lab_commons.launch as _door
 from lab_commons.compute.model import Schedule
 from lab_commons.hpc.shell import FULL
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
+from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import discarded
-from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgeschedule import load_schedule
@@ -153,17 +152,7 @@ def ready_lanes(refs: Sequence[LaneRef], statuses: Mapping[str, Sequence[CommitS
 
 
 def _git(root: Path, *args: str) -> str:
-    done = _door.run(
-        [_GIT, *args],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        timeout=_GIT_TIMEOUT_S,
-        check=False,
-    )
-    return done.stdout if done.returncode == 0 else ''
+    return git_out(root, *args) or ''
 
 
 def _absorbed(root: Path, target: str, tip: str) -> bool:
@@ -178,7 +167,7 @@ def _absorbed(root: Path, target: str, tip: str) -> bool:
 def read_refs(root: Path, policy: Policy, schedule: Schedule) -> tuple[LaneRef, ...]:
     """The lanes *schedule* classes and the integration branch, from *root*'s remote-tracking refs. Fetches nothing."""
     listed = _git(root, 'for-each-ref', '--format=%(refname) %(objectname) %(committerdate:unix)', _TRACKING)
-    found = []
+    found: list[LaneRef] = []
     for line in listed.splitlines():
         ref, tip, at = line.split(' ')
         branch = ref.removeprefix(_TRACKING)
@@ -248,9 +237,10 @@ def main(
     if statuses is None:
         client = client_for(root)
 
-        def statuses(sha: str) -> Sequence[CommitStatus]:
+        def read(sha: str) -> Sequence[CommitStatus]:
             return status_list(client, sha)
 
+        statuses = read
     queue = derive(root, policy, load_schedule(root), statuses)
     emit(json.dumps(dataclasses.asdict(queue), indent=2) if args.json else _render(queue))
     return 0

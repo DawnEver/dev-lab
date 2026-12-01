@@ -27,7 +27,7 @@ from dev_lab.dev.forgesync import relock_floating
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.lockcheck import UV_PIN
-from dev_lab.dev.locklag import LAG_WINDOW, Lag, _behind, floating_lag, hours, lag_of, within_window
+from dev_lab.dev.locklag import LAG_WINDOW, Lag, _behind, floating_lag, hours, lag_of
 from dev_lab.dev.relock import (
     BRANCH,
     DEFAULT_CADENCE,
@@ -230,10 +230,12 @@ def test_current_enough_is_the_one_time_window() -> None:
     PLANTED CONTROLS: a current pin passes; just inside passes however many landings it missed; just outside refuses
     naming the sibling, the landings, the hours and the window.
     """
-    assert within_window(_LOCK, behind=lambda _u, _b, _s: _CURRENT) == (), 'a current pin'
+    assert floating_lag(_LOCK, LAG_WINDOW, behind=lambda _u, _b, _s: _CURRENT) == (), 'a current pin'
     inside = Lag(200, LAG_WINDOW - _SECOND)
-    assert within_window(_LOCK, behind=lambda _u, _b, _s: inside) == (), 'just inside: a count does not decide'
-    (why,) = within_window(_LOCK, behind=lambda _u, _b, _s: Lag(1, LAG_WINDOW + _SECOND))
+    assert floating_lag(_LOCK, LAG_WINDOW, behind=lambda _u, _b, _s: inside) == (), (
+        'just inside: a count does not decide'
+    )
+    (why,) = floating_lag(_LOCK, LAG_WINDOW, behind=lambda _u, _b, _s: Lag(1, LAG_WINDOW + _SECOND))
     assert 'lab-commons 1 landings' in why
     assert f'(window {hours(LAG_WINDOW)})' in why
 
