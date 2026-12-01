@@ -120,6 +120,58 @@ def test_bootstrap_defaults_to_the_declared_full_extra_set_and_named_worktree(tm
     assert not any('venv' in argv for argv, _ in calls), 'uv sync owns creation; do not overwrite a venv'
 
 
+def test_a_bootstrap_refuses_before_the_build_when_rustup_can_choose_no_toolchain(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """A PLANTED rustup with a toolchain installed and NO DEFAULT, and a checkout declaring none: refused, named.
+
+    Measured 2026-11-30 (a consumer): the bootstrap ran, maturin's ``cargo metadata`` failed, and the seats exported
+    ``RUSTUP_TOOLCHAIN`` by hand. PLANTED CONTROL: the same checkout with the family ``rust-toolchain.toml``
+    bootstraps on the same rustup -- the door does not depend on a per-user default.
+    """
+    root = tmp_path / 'lane'
+    build = root / 'rust' / 'pybind' / 'native'
+    build.mkdir(parents=True)
+    (build / 'pyproject.toml').write_text(
+        '[project]\nname="native"\nversion="0"\n[build-system]\nrequires=["maturin"]\nbuild-backend="maturin"\n',
+        encoding='utf-8',
+    )
+    (root / 'pyproject.toml').write_text(
+        '[project]\nname="example"\nversion="0"\n'
+        '[tool.uv.sources]\nnative = { path = "rust/pybind/native", editable = true }\n',
+        encoding='utf-8',
+    )
+    planted = tmp_path / 'rustup-bin'
+    planted.mkdir()
+    for name in ('cargo', 'cargo.exe', 'rustup', 'rustup.exe'):
+        (planted / name).write_text('', encoding='utf-8')
+        (planted / name).chmod(0o755)
+    (tmp_path / 'rustup-home' / 'toolchains' / 'stable-x86_64-unknown-linux-gnu').mkdir(parents=True)
+    (tmp_path / 'rustup-home' / 'settings.toml').write_text('version = "12"\n[overrides]\n', encoding='utf-8')
+    monkeypatch.setenv('PATH', os.pathsep.join((str(planted), os.environ['PATH'])))
+    monkeypatch.setenv('RUSTUP_HOME', str(tmp_path / 'rustup-home'))
+    monkeypatch.delenv('RUSTUP_TOOLCHAIN', raising=False)
+    monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
+    calls = []
+
+    def run(argv, **kwargs: object) -> SimpleNamespace:
+        calls.append(tuple(argv))
+        return uv_child(argv, kwargs)
+
+    assert dep.main(['--bootstrap', str(root)], run=run, cwd=tmp_path) == 1
+    said = capsys.readouterr()
+    refusal = next(line for line in (said.out + said.err).splitlines() if line.startswith('REFUSED: '))
+    assert 'rust toolchain' in refusal
+    assert 'no default toolchain' in refusal, 'the cause'
+    assert 'dev_lab.dev.rusttoolchain render' in refusal, 'the door'
+    assert 'rustup default' in refusal, 'the other door'
+    assert not any('sync' in argv for argv in calls), 'refused BEFORE the build starts'
+
+    (root / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "1.100.0"\n', encoding='utf-8')
+    assert dep.main(['--bootstrap', str(root)], run=run, cwd=tmp_path) == 0
+    assert any('sync' in argv for argv in calls)
+
+
 def test_a_bootstrap_dry_run_exits_zero_with_its_plan_on_a_box_that_admits_nothing(
     tmp_path, monkeypatch, capsys
 ) -> None:

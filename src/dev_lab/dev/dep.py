@@ -325,6 +325,15 @@ def main(
         return code
 
 
+def _unbuildable(root: Path, environment: dict[str, str], *, dry_run: bool) -> str | None:
+    """Why *root*'s native build cannot start in *environment* (a rustup that can choose no toolchain), else ``None``.
+
+    Asked BEFORE the build: no attempt changes what rustup has no answer to, and maturin's traceback names no door.
+    """
+    gap = None if dry_run else toolchain.unchosen_toolchain(root, environment)
+    return None if gap is None else gap.line()
+
+
 def _prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str, str]) -> str:
     """A bootstrap's first step: seed the worktree, name every host gap, fetch a missing Python; why not, or ``''``."""
     for line in worktreeseeds.seed(root):
@@ -349,7 +358,7 @@ def _run(
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
     environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
-    if why := init_submodules(root, dry_run=args.dry_run):
+    if why := init_submodules(root, dry_run=args.dry_run) or _unbuildable(root, environment, dry_run=args.dry_run):
         emit(f'REFUSED: {why}')
         return 1
     bootstrapping = args.bootstrap is not None and not args.dry_run
