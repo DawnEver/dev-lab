@@ -36,6 +36,7 @@ __all__ = [
     'BUILD_MEM_GB',
     'BUILD_PRODUCER',
     'BUILD_WAIT_S',
+    'BUILD_WALL_S',
     'CARGO_COST',
     'CARGO_WALL_S',
     'LIGHT',

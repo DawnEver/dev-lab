@@ -62,7 +62,7 @@ def _local_submodule_urls(root: Path) -> bool:
     The effective URL is the repo config's (``git submodule init`` copies it there, and a worktree shares
     it), so a ``.gitmodules`` naming the forge can still clone from ``<main>/.git/modules/...``.
     """
-    urls = []
+    urls: list[str] = []
     for source in (['config'], ['config', '-f', str(root / '.gitmodules')]):
         done = _door.run(
             [shutil.which('git') or 'git', '-C', str(root), *source, '--get-regexp', r'^submodule\..*\.url$'],

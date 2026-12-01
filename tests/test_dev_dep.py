@@ -23,7 +23,7 @@ from typing import Final
 
 import pytest
 from _box_fake import quiet, record
-from lab_commons.box import BOX_ENV, GB, Capacity, NotAdmitted, Refused, hold, not_admitted
+from lab_commons.box import BOX_ENV, GB, Capacity, NotAdmitted, ProcessEnd, Refused, hold, not_admitted
 from lab_commons.census import Process
 from lab_commons.compute.model import Demand
 
@@ -37,7 +37,7 @@ from dev_lab.dev.dep import (
     current_env_key,
     mutate,
 )
-from dev_lab.dev.envseat import EnvironmentSeat
+from dev_lab.dev.envseat import SEAT_WALL_S, EnvironmentSeat
 
 _REQS: Final = ('example-package==1.2.3',)
 
@@ -320,6 +320,45 @@ def test_a_seat_whose_holder_died_is_reclaimed_at_the_next_admission() -> None:
     assert report.returncode == 0
     assert len(run.calls) == 1
     assert not EnvironmentSeat.holders(sys.prefix)
+
+
+def test_a_native_change_holds_a_bare_seat_and_its_build_is_a_bounded_box_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """THE LEASE A WAITER READS. The build's cores and memory rode on the seat's claim, whose wall is a day.
+
+    Measured 2026-12-01 by a consumer: four bootstraps queued in turn, each refused naming a bootstrap that "holds 4
+    until" a day ahead -- a LIVE holder printed with the seat's ceiling. The seat now asks no core and no memory
+    (two native changes of two environments never contend for it), and the build is its own box run, which ends
+    with its process and declares the build's wall, not a day.
+    """
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(_dep_build.sys, 'platform', 'win32')
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    seen: list[tuple[int, int]] = []
+    boxed: list[tuple[str, ...]] = []
+
+    class _Built(_Run):
+        def __call__(self, argv: list[str], **kwargs: object) -> _Run:
+            boxed.append(tuple(argv))
+            seen.extend((one.cpu, one.mem_bytes) for one in EnvironmentSeat.holders(sys.prefix))
+            record(argv, ProcessEnd(0, 'exit', 0, 0.0, 0.0, 'fake', 'k', None))
+            return super().__call__(argv, **kwargs)
+
+    report = dep_module._change(
+        ['uv', 'sync'],
+        port=Port(name='x', key=_keys('same')),
+        prefix=sys.prefix,
+        python=None,
+        run=_Built(),
+        dry_run=False,
+        cwd=Path.cwd(),
+    )
+    assert report.returncode == 0
+    assert seen == [(0, 0)], 'the seat held cores or memory: a second native change would queue behind it'
+    assert boxed[0][boxed[0].index('--wall') + 1] == str(heavybox.BUILD_WALL_S)
+    assert heavybox.BUILD_WALL_S < SEAT_WALL_S
 
 
 def test_a_failed_command_still_checks_whether_the_environment_moved(tmp_path: Path) -> None:
