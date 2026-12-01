@@ -105,3 +105,20 @@ def test_the_live_run_guard_does_not_count_a_dead_parent_family_orphan(tmp_path:
 
 def test_every_stoprun_refusal_names_the_reap_door() -> None:
     assert reap.DOOR in stoprun.EXIT
+
+
+def test_a_box_holder_whose_parent_is_dead_or_recycled_is_listed_and_kept_for_apply(tmp_path: Path) -> None:
+    """dev-lab #1222: a forked run that outlived its shell matches no family signature, but it holds the box."""
+    sweep = 'C:/repo/.venv/Scripts/product.exe case sweep a'
+    census = [
+        _p(70, 999, sweep, age=600.0),  # its shell is dead
+        _p(71, 72, sweep, age=600.0),  # its shell's pid now names a younger process
+        _p(72, 2, 'C:/x/notepad.exe', age=5.0),
+        _p(73, 2, sweep, age=600.0),  # a live parent: somebody's running run
+        _p(2, 0, 'C:/x/explorer.exe', age=9000.0),
+    ]
+    found = reap.find(census, me=1, transcripts=tmp_path, now=time.time(), held={70, 71, 73})
+    assert sorted(hit.process.pid for hit in found) == [70, 71]
+    assert all(hit.row is reap.BOX_HOLDER and not hit.orphan for hit in found), 'stopped only on --apply'
+    assert 'holds a box claim' in found[0].why
+    assert _find(census, tmp_path) == [], 'not a box holder: not a finding'

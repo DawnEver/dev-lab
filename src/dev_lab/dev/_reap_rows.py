@@ -18,7 +18,7 @@ from typing import Final
 
 from dev_lab.dev.agent_wiring import BACKGROUND_BOUND_S
 
-__all__ = ['HOOK_ROWS', 'IDLE_SESSION', 'ORPHANS', 'Signature']
+__all__ = ['BOX_HOLDER', 'HOOK_ROWS', 'IDLE_SESSION', 'ORPHANS', 'Signature']
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,3 +61,7 @@ HOOK_ROWS: Final = tuple(row for row in ORPHANS if row.name != 'scratch-monitor'
 
 #: An agent session root resumed by a handoff (``claude --resume <id>``): idle when its transcript is this old.
 IDLE_SESSION: Final = _row('idle-session', r'\bclaude(?:\.exe)?"?\s(?:.*\s)?--resume[ =](\S+)', 6 * 3600.0)
+
+#: A box claim holder whose parent is dead or recycled (dev-lab #1222): judged by the ledger, not a command line, so
+#: its pattern matches anything; listed at once, stopped only on ``--apply`` -- the ledger stops one past its bound.
+BOX_HOLDER: Final = _row('box-holder', r'', 0.0)
