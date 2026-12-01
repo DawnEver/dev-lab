@@ -5,6 +5,9 @@ names every process one of the declared signatures (:mod:`dev_lab.dev._reap_rows
 
 * an ORPHAN -- a family hook, runner, ledger writer or monitor script whose parent is dead or recycled (the parent
   is gone from the census, or is younger than its child), older than its row's budget;
+* an ORPHANED BOX HOLDER -- any process holding a box claim (not a kept or external one, which outlive their launcher
+  by design) whose parent is dead or recycled: a run forked under ``timeout`` outlived its shell and holds the room
+  (dev-lab #1222). It matches no family signature, so it is listed, and stopped only with ``--apply``;
 * an IDLE SESSION -- an agent session root resumed by a handoff (``claude --resume <id>``) whose transcript
   (``~/.claude/projects/**/<id>.jsonl``) has not been written for the row's budget. A session whose transcript is
   live, or cannot be found, is never idle.
@@ -24,19 +27,23 @@ from __future__ import annotations
 import argparse
 import os
 import re
+import sqlite3
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
+from lab_commons.box.demand import Refused
+from lab_commons.box.ledger import holdings
 from lab_commons.census import Process, processes
 from lab_commons.log import emit
 from lab_commons.proc import kill_process_tree
 
-from dev_lab.dev._reap_rows import HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
+from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
+from dev_lab.dev.harness import context
 
-__all__ = ['DOOR', 'Finding', 'family_orphan', 'find', 'main', 'reap', 'transcript_age']
+__all__ = ['BOX_HOLDER', 'DOOR', 'Finding', 'family_orphan', 'find', 'main', 'reap', 'transcript_age']
 
 
 #: The door, as every refusal that sends a reader here spells it.
@@ -54,8 +61,8 @@ class Finding:
 
     @property
     def orphan(self) -> bool:
-        """Whether an orphan row matched (an idle session is reported, and stopped only on ``--apply``)."""
-        return self.row is not IDLE_SESSION
+        """Whether an orphan row matched (an idle session or a box holder is reported, stopped only on ``--apply``)."""
+        return self.row not in (IDLE_SESSION, BOX_HOLDER)
 
     def line(self) -> str:
         """The report line: pid, row, why, and the command line."""
@@ -109,6 +116,12 @@ def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature
     return Finding(one, row, f'{gone}, {one.age_s / 3600:.1f} h old (budget {row.budget_s:g} s)')
 
 
+def _box_holder(table: Mapping[int, Process], one: Process, held: Collection[int]) -> Finding | None:
+    if one.pid not in held or (gone := _parent_gone(table, one)) is None:
+        return None
+    return Finding(one, BOX_HOLDER, f'holds a box claim and {gone}')
+
+
 def _idle(one: Process, row: Signature, transcripts: Path, now: float) -> Finding | None:
     found = row.pattern.search(one.command_line)
     if found is None:
@@ -141,8 +154,12 @@ def find(
     idle: Signature = IDLE_SESSION,
     transcripts: Path,
     now: float,
+    held: Collection[int] = (),
 ) -> list[Finding]:
-    """Every leaked ROOT in *census*: no finding sits inside another's tree, and none inside *me*'s own tree."""
+    """Every leaked ROOT in *census*: no finding sits inside another's tree, and none inside *me*'s own tree.
+
+    *held* are the pids holding a box claim that may not outlive their launcher (:func:`_held`).
+    """
     table = {one.pid: one for one in census}
     chain = _ancestors(table, me)
     sessions = [pid for pid in chain if _is_session(table[pid])]
@@ -152,7 +169,7 @@ def find(
     for one in table.values():
         if one.pid in spared or one.pid in mine:
             continue
-        hit = _orphan(table, one, rows) or _idle(one, idle, transcripts, now)
+        hit = _orphan(table, one, rows) or _box_holder(table, one, held) or _idle(one, idle, transcripts, now)
         if hit is not None:
             found.append(hit)
     inner: set[int] = set()
@@ -167,8 +184,17 @@ def reap(findings: Iterable[Finding], *, kill: Callable[[int], frozenset[int]] =
             for hit in findings]  # fmt: skip
 
 
+def _held() -> set[int]:
+    """The pids holding a box claim that dies with its launcher: not kept (a handed-over vendor) and not external."""
+    try:
+        return {one.pid for one in holdings() if not one.kept and one.probe is None}
+    except (OSError, sqlite3.Error, Refused) as unread:
+        emit(f'reap: the box ledger could not be read, so no box holder was judged: {unread}', err=True)
+        return set()
+
+
 def _transcripts() -> Path:
-    return Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
+    return Path(context().claude_config_dir or Path.home() / '.claude') / 'projects'
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -181,7 +207,7 @@ def main(argv: list[str] | None = None) -> int:
     if not census:
         emit('reap: the process table could not be read; nothing was judged', err=True)
         return 0
-    findings = find(census, me=os.getpid(), transcripts=_transcripts(), now=time.time())
+    findings = find(census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=_held())
     for hit in findings:
         emit(hit.line())
     chosen = findings if args.apply else [hit for hit in findings if hit.orphan] if args.session_start else []
