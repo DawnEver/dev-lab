@@ -1939,7 +1939,7 @@ def test_an_incremental_run_submits_only_the_test_files_its_diff_reaches(
     """
     seen: list[Any] = []
     monkeypatch.setattr(forgeslurm, 'vocabulary_at', lambda _root, _sha: None)
-    monkeypatch.setattr(forgeslurm, 'builds_at', lambda _root, _sha, **_k: None)
+    monkeypatch.setattr(forgeslurm, 'seat_builds', lambda _root, _sha: None)
     monkeypatch.setattr(forgeslurm, 'submit_run', lambda spec, *_a, **_k: seen.append(spec) or {'rounds': []})
     monkeypatch.setattr(
         forgeslurm, 'reached_tests', lambda _root, ref, sha: reach if (ref, sha) == ('integ', SHA) else None
@@ -2073,7 +2073,7 @@ def test_the_submit_reports_the_prep_job_and_round_zero_is_planned_by_a_gather_w
     """``carry`` moved from ``submit_run`` to ``gather_run``. PLANTED CONTROL: a run with a round settles as before."""
     asked: dict[str, Any] = {}
     monkeypatch.setattr(forgeslurm, 'vocabulary_at', lambda _root, _sha: None)
-    monkeypatch.setattr(forgeslurm, 'builds_at', lambda _root, _sha, **_k: None)
+    monkeypatch.setattr(forgeslurm, 'seat_builds', lambda _root, _sha: None)
     monkeypatch.setattr(forgeslurm, 'scoped_files', lambda _root, _run: None)
     monkeypatch.setattr(
         forgeslurm, 'submit_run', lambda _spec, *_a, **kw: asked.update(kw) or {'rounds': [], 'prep_job': {'job_id': 9}}
