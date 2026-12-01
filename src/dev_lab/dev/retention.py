@@ -272,8 +272,12 @@ def serve_pass(
     run: Callable[..., Any] = _door.run,
     now: datetime | None = None,
     planner: Callable[..., Plan] | None = None,
+    only_over: bool = False,
 ) -> Freed | None:
-    """One pass, every tick (module docstring): ``None`` only when another serve of the account holds it.
+    """One pass, every tick (module docstring): ``None`` when another serve of the account holds it.
+
+    *only_over* is the QUOTA GUARD's pass, run before a tick claims: ``None`` -- nothing planned -- unless the
+    measured usage is at the ``pressure`` line (an unread quota leaves it to the routine pass that ends the tick).
 
     *account* is the declared account root (:func:`lab_commons.hpc.layout.local_root` unless given).
     """
@@ -283,6 +287,8 @@ def serve_pass(
     policy = load_policy(section('retention') if table is None else table)
     now = datetime.now(UTC) if now is None else now
     measured = (usage or (lambda: read_usage(home if cluster else root, cluster=cluster)))()
+    if only_over and not quotawatch.judge(measured, policy).near:
+        return None
     with held(lock) as mine:  # one deleter per account
         if not mine:
             return None
