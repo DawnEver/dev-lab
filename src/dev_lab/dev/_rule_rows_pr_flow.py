@@ -81,9 +81,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'BREAK-GLASS-NEEDS-EVIDENCE',
         (
-            # Why: audit 2026-11-30 (v1 #442): 55 break-glass merges since 11-29 carried no verdict at their head.
-            'Break-glass skips the merge flow, never the evidence: in every repo `forge pr breakglass <N>` is refused, '
-            'sending nothing, unless the head carries a `success` verdict (an `evidence/` status or a `tests/<part>`; '
+            # Why: audit 2026-11-30 (v1 #442); OPT-IN because break-glass bypasses tests (user ruling 2026-11-30).
+            'Break-glass bypasses tests unless a repo opts in: declaring `breakglass_evidence = true` in '
+            '`[tool.dev_lab.ready]` refuses `forge pr breakglass <N>`, sending nothing, unless the head carries a '
+            '`success` verdict (an `evidence/` status or a `tests/<part>`; '
             'the review is none) and, when it changes a guarded path, a forge review approving that head '
             '(`forgegates`).'
         ),

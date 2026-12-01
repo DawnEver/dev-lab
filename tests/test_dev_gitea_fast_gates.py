@@ -56,9 +56,12 @@ def test_a_commit_s_workspaces_are_read_from_git_at_that_commit(tmp_path: Path) 
     assert cargostep.workspaces_at(tmp_path, rust) == ('rust/Cargo.toml',)
     assert cargostep.workspaces_at(tmp_path, '0' * 40) == ()
     assert cargostep.items(tmp_path, rust) == [
-        {'manifest': 'rust/Cargo.toml', 'command': command} for command in cargostep.COMMANDS
+        {'manifest': 'rust/Cargo.toml', 'command': command, 'node': f'cargo {command} rust/Cargo.toml'}
+        for command in cargostep.COMMANDS
     ]
-    assert {'manifest': 'rust/Cargo.toml', 'command': 'doc'} in cargostep.items(tmp_path, rust)
+    # v1 #1 (62854): lab_commons.hpc keys every collected entry item by its 'node'; one without it killed the gather
+    expected = {'manifest': 'rust/Cargo.toml', 'command': 'doc', 'node': 'cargo doc rust/Cargo.toml'}
+    assert expected in cargostep.items(tmp_path, rust)
 
 
 @pytest.mark.parametrize(
@@ -87,7 +90,7 @@ def test_the_cluster_submits_the_cargo_part_with_its_own_entry_and_items(
     """
     seen: list[Any] = []
     monkeypatch.setattr(forgeslurm, 'vocabulary_at', lambda _root, _sha: None)
-    monkeypatch.setattr(forgeslurm, 'builds_at', lambda _root, _sha, **_k: None)
+    monkeypatch.setattr(forgeslurm, 'seat_builds', lambda _root, _sha: None)
     monkeypatch.setattr(forgeslurm, 'scoped_files', lambda _root, _run: None)
     # this kit's lab-commons predates RunSpec.entry/items (arch-part-entry): the spec's keywords are what is pinned
     monkeypatch.setattr(forgeslurm, 'RunSpec', lambda **kw: SimpleNamespace(**{'entry': '', 'items': '', **kw}))

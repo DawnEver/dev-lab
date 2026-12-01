@@ -15,7 +15,7 @@ from lab_commons.compute.learned import box_demand, request_demand
 from lab_commons.compute.model import REQUEST, Candidate, Supply
 from lab_commons.compute.presence import cached
 
-from dev_lab.dev.forgedemand import part_demand
+from dev_lab.dev.forgedemand import account_envs, env_standing, part_demand, seat_env_key
 from dev_lab.dev.forgerequest import declared_request
 from dev_lab.dev.platformparts import origin_url, parts_of
 
@@ -52,9 +52,11 @@ def demand_of(
     narrowed to the box's FREE *room* (this tick's supply; measured now when not given).
     """
     repo_url = origin_url(root)
-    if cluster:
-        asked = part_demand(repo_url, ceiling_gb=None)
-        return lambda _wanted, needed: asked(needed)
+    if cluster:  # a part asks its shared env's files only while that env is missing (v1 #1 61252)
+        asked, envs = part_demand(repo_url, ceiling_gb=None), account_envs()
+        return lambda wanted, needed: asked(
+            needed, env_ready=envs is not None and env_standing(envs, seat_env_key(root, wanted.sha))
+        )
     free = (room or box_now()).resources
 
     def sized(wanted: Candidate, needed: frozenset[str]) -> Mapping[str, float]:
