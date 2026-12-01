@@ -44,6 +44,12 @@ def test_a_young_run_file_before_its_submit_is_live_an_old_one_is_stale(tmp_path
     assert live_run_files(old.parent, queued=set(), now=NOW, bound=6 * 3600) == (set(), [old])
 
 
+def test_a_young_run_file_whose_prep_just_ended_is_live(tmp_path: Path) -> None:
+    """Its prep job left the queue; the next tick plans its round 0 from the prep's output: not stale yet."""
+    _file(tmp_path, SHA, 'submitted', ['8630632'], 0.5)
+    assert live_run_files(tmp_path, queued=set(), now=NOW, bound=6 * 3600) == ({SHA}, [])
+
+
 def test_an_unread_queue_keeps_every_run_file_live(tmp_path: Path) -> None:
     _file(tmp_path, SHA, 'submitted', ['1'], 150)
     assert live_run_files(tmp_path, queued=None, now=NOW, bound=6 * 3600) == ({SHA}, [])

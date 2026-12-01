@@ -6,7 +6,8 @@ queue that cannot be read proves nothing: :func:`slurm_occupied` answers ``None`
 finished run's tree, and :data:`UNREAD_QUEUE` is the line it says, naming the cause and the door.
 
 A RUN FILE (``forge-runs/``) IS LIVE ONLY WHILE THE QUEUE PROVES IT (:func:`live_run_files`): a job it names is
-queued or running, or it names none yet and is younger than the bound (a claim before its submit). Anything else is
+queued or running, or it is younger than the bound (a claim before its submit, a prep that just ended and waits for
+the next tick to plan its round -- measured 2026-12-01). Anything else is
 STALE -- its jobs ended and no tick will settle it (a retired repo's, measured 2026-12-01 on a verification account:
 150 h old, 32 jobs gone, holding a 926 k-file run "in flight") -- so it keeps nothing and goes itself.
 """
@@ -80,7 +81,7 @@ def live_run_files(store: Path, *, queued: set[str] | None, now: datetime, bound
         except OSError, ValueError, KeyError, TypeError, AttributeError:
             continue
         young = now.timestamp() - path.stat().st_mtime < bound
-        if queued is None or jobs & queued or (not jobs and young):
+        if queued is None or jobs & queued or young:
             live.add(sha)
         else:
             stale.append(path)
