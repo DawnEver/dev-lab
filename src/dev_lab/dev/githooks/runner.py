@@ -330,6 +330,7 @@ def _run_stage(
         paths, tree = staged_paths(root), worktree_diff(root)
     failed: dict[str, str] = {}
     declared: dict[str, str] = {}
+    walked: dict[PushLine, tuple[str, ...]] = {}
     for hook in selected_hooks:
         lines = push
         if hook.refs is not None:
@@ -338,7 +339,7 @@ def _run_stage(
                 _note(f'[githooks] {stage} {hook.id}: skipped -- no pushed ref matches {hook.refs!r}')
                 continue
         if stage == 'pre-push':
-            paths = pushed_paths(root, lines, git_args[0] if git_args else '')
+            paths = pushed_paths(root, lines, walked)
         chosen = [path for path in paths if hook.selects(path)]
         if stage != 'commit-msg' and not chosen and not hook.always_run:
             _note(f'[githooks] {stage} {hook.id}: skipped -- no path selected')

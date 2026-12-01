@@ -813,3 +813,36 @@ def test_a_borrowed_refusal_prints_the_real_import_error(
     assert "No module named 'lab_commons'" in said
     assert 'missing or half-built' not in said
     assert '-m dev_lab.dev.dep --bootstrap' in said
+
+
+def test_pushed_paths_skip_commits_a_remote_tracking_branch_holds_whatever_the_remote_is_named(repo: Path) -> None:
+    """v1 D394: a push to a URL matched no ``--remotes=<url>`` ref, so a new branch re-walked all merged history."""
+    (repo / 'old.py').write_text('x = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'old.py')
+    _git(repo, 'commit', '-qm', 'old', '--no-verify')
+    _git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    (repo / 'new.py').write_text('y = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'new.py')
+    _git(repo, 'commit', '-qm', 'new', '--no-verify')
+    head = _git(repo, 'rev-parse', 'HEAD').strip()
+    lines = parse_push_lines(f'refs/heads/main {head} refs/heads/pr/t/x {ZERO_SHA}\n')
+    assert _gitread.pushed_paths(repo, lines) == ('new.py',)
+
+
+def test_a_pre_push_stage_walks_each_pushed_range_once_however_many_hooks_read_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 D394: the walk ran once per hook; it is a fact of the push, read once per ref line."""
+    stdin = _push_line(repo, 'refs/heads/main')
+    walks: list[tuple[str, ...]] = []
+    real = _gitread.git
+
+    def counted(root: Path, *args: str) -> str:
+        if args[:1] == ('log',):
+            walks.append(args)
+        return real(root, *args)
+
+    monkeypatch.setattr(_gitread, 'git', counted)
+    hooks = tuple(Hook(stage='pre-push', id=f'py{n}', run=('tool',), files=r'\.py$') for n in range(3))
+    assert run_stage('pre-push', ['origin', 'url'], root=repo, stdin=stdin, hooks=hooks, runner=lambda *_: (0, '')) == 0
+    assert len(walks) == 1
