@@ -73,6 +73,7 @@ from dev_lab.dev import (
     forgetask,
     forgetick,
     forgetidy,
+    forgetrain,
     forgetry,
     forgewatch,
     issuekind,
@@ -129,6 +130,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'hosts': forgehosts.main,
     'request': forgepublish.main,
     'cancel-stuck': forgestuck.main,
+    'train': forgetrain.main,
     'try': forgetry.main,
     'watch': forgewatch.main,
 }
