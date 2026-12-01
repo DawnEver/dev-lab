@@ -182,17 +182,20 @@ remedy = "ruff format"
 [[tool.dev_lab.hooks.pre-commit]]
 id = "private-markers"
 run = ["python", "-m", "dev_lab.dev.privatemarkers"]
+kit_only = true
 pass_files = true
 
 # PRIVATE-MARKERS at push time: a commit message is published with the push, and no file scan reads it.
 [[tool.dev_lab.hooks.pre-push]]
 id = "private-markers-messages"
 run = ["python", "-m", "dev_lab.dev.privatemarkers", "--push"]
+kit_only = true
 always_run = true
 
 [[tool.dev_lab.hooks.pre-push]]
 id = "pushgate"
 run = ["python", "-m", "dev_lab.dev.pushgate", "--trunk-ref", "refs/heads/main"]
+kit_only = true
 always_run = true
 
 [tool.dev_lab.branchset]
@@ -240,8 +243,6 @@ markers = [
 [tool.ruff]
 line-length = 120
 cache-dir = "output/cache/ruff"
-# The family Python's syntax, rendered with requires-python by dev_lab.dev.pythontoolchain.
-target-version = "py314"
 
 [tool.ruff.format]
 quote-style = "single"
@@ -346,7 +347,7 @@ typeCheckingMode = "basic"
 
 # TYPES-RATCHET (dev_lab.dev.typecheck): pyright errors per owner, only ever lowered (measured 2026-11-25).
 [tool.dev_lab.typecheck]
-errors = {dev = 4049, dev_lab = 2, ops = 536, supervise = 189, tests = 1083}
+errors = {dev = 3115, dev_lab = 2, ops = 489, supervise = 171, tests = 1083}
 
 [tool.coverage.html]
 # Every tool cache and report under output/ (user ruling 2026-11-24): never htmlcov/ at the root.

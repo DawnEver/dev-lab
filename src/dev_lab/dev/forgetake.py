@@ -135,6 +135,10 @@ class ClaimPass:
     box: Box | None = None
     #: Why a cluster seat defers a candidate to the affined accounts (:mod:`dev_lab.dev.forgeaffinity`); '' claims.
     defer: Callable[[Candidate], str] = lambda _wanted: ''
+    #: Who holds a cluster account's files (:func:`dev_lab.dev.retentionheld.files_held`), counted once per pass and
+    #: only for a ``files`` refusal: ``lacking files`` alone read as a silent stall (v1 #1 61252).
+    files_held: Callable[[], str] = lambda: ''
+    _held: str | None = None
     ahead: list[tuple[str, Mapping[str, float]]] = dataclasses.field(default_factory=list)  # (key, demand) to protect
     over: dict[str, tuple[Candidate, Mapping[str, float], Outlook]] = dataclasses.field(default_factory=dict)
 
@@ -320,7 +324,10 @@ class ClaimPass:
         if verdict:
             return self._behind(wanted, demand)
         if self.box is None:
-            return f'{NOT_ADMITTED}: {verdict.why}'
+            if 'files' not in verdict.lacking:
+                return f'{NOT_ADMITTED}: {verdict.why}'
+            self._held = self.files_held() if self._held is None else self._held
+            return f'{NOT_ADMITTED}: {verdict.why}' + (f'; {self._held}' if self._held else '')
         seen = self.box.outlook(demand)
         if seen.over:
             self.over[wanted.key] = (wanted, demand, seen)

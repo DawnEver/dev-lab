@@ -1,5 +1,5 @@
 // WHICH ENVIRONMENT A NEW LAUNCH TAKES (dev-lab #641): the ONE rule, shipped once and required by every JS door.
-// Installed beside the hook launcher and the deny engine (dev_lab.dev.agent_guard); `node venv_resolver.js --shell`
+// Installed beside the hook launcher and the deny engine (dev_lab.dev.agent_guard); `node venv_resolver.cjs --shell`
 // renders the POSIX twin that githooks/with-venv.sh carries between its markers, and that the git hook shims and the
 // remote deploy lines embed (dev_lab.dev.venvpointer.shell_function reads it there). The Python twin is
 // dev_lab.dev.venvpointer.current; tests/test_dev_venv_resolver.py holds all three to one answer.
@@ -53,7 +53,7 @@ if (require.main === module) {
   if (verb === '--shell') process.stdout.write(`${shellFunction()}\n`);
   else if (verb === '--current' && root) process.stdout.write(`${currentEnv(root)}\n`);
   else {
-    process.stderr.write('usage: venv_resolver.js --shell | --current ROOT\n');
+    process.stderr.write('usage: venv_resolver.cjs --shell | --current ROOT\n');
     process.exit(2);
   }
 }

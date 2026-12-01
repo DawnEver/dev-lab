@@ -35,6 +35,7 @@ from dev_lab.dev import sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgeclient import client_for
+from dev_lab.dev.forgedraft import mark_ready
 from dev_lab.dev.forgegates import Wall, breakglass_walls
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.ops.consent.client import grant, preflight
@@ -192,6 +193,15 @@ def promote_trunk(
     return _answer(send, config, {'action': 'promote', 'repo': repo, 'sha': sha, 'reason': reason})
 
 
+def _no_judge(_root: Path, _client: Client, _pull: PullRequest) -> Sequence[str]:
+    return ()
+
+
+def lift_draft(client: Client, number: int, root: Path) -> PullRequest:
+    """Mark draft PR *number* ready reading no ready judge: break-glass is the door past PR-HEAD-IS-CURRENT too."""
+    return mark_ready(client, number, root=root, judge=_no_judge)
+
+
 def merge_main(
     argv: Sequence[str] | None = None,
     *,
@@ -234,6 +244,9 @@ def merge_main(
             emit(wall.text(), err=True)
             walls.refused_text(root, wall.text(), reason='forge pr breakglass', rule=wall.rule)
         return 2
+    if pull.draft:  # the forge cannot merge a draft, and the ready judge is a gate break-glass exists to pass
+        pull = lift_draft(client, pull.number, root)
+        emit(f'[breakglass] {repo}#{pull.number} was a draft: marked ready by break-glass, no ready judge read')
     emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at {pull.head_sha}')
     request = {'action': 'merge', 'repo': repo, 'pr': pull.number, 'head': pull.head_sha, 'reason': args.reason}
     code = _answer(send, config, request)

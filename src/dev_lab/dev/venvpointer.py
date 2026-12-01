@@ -5,7 +5,7 @@ junction, a POSIX symlink) to the published environment ``ROOT/.venvs/<name>``, 
 :func:`dev_lab.dev.venvcurrent.publish`; a plain ``.venv`` directory (a checkout never published) is its own
 environment. The retired pointer file ``.venv-current`` (:data:`RETIRED_POINTER`) is removed once by the migration.
 
-THE RULE is authored once, in the shipped ``venv_resolver.js`` (dev-lab #641): every JS door requires it, its
+THE RULE is authored once, in the shipped ``venv_resolver.cjs`` (dev-lab #641): every JS door requires it, its
 ``--shell`` rendering is the block ``githooks/with-venv.sh`` carries (:func:`shell_function` reads it there for the
 git hook shims and the remote deploy lines), and this module is its Python twin -- tests hold all three to one answer.
 Each answers the RESOLVED environment, so a launch holds the published directory, never the link, and a later swap
@@ -128,14 +128,14 @@ def current_interpreter(executable: str | Path | None = None) -> str:
     return str(candidate) if candidate.is_file() else str(python)
 
 
-#: The rendered POSIX twin's home and markers (``node venv_resolver.js --shell``).
+#: The rendered POSIX twin's home and markers (``node venv_resolver.cjs --shell``).
 _SHELL_HOME: Final = Path(__file__).with_name('githooks') / 'with-venv.sh'
-_BEGIN: Final = '# BEGIN venv_resolver.js --shell\n'
-_END: Final = '\n# END venv_resolver.js --shell'
+_BEGIN: Final = '# BEGIN venv_resolver.cjs --shell\n'
+_END: Final = '\n# END venv_resolver.cjs --shell'
 
 
 def shell_function() -> str:
-    """The one-line POSIX definition of ``_current_env ROOT``, as ``venv_resolver.js --shell`` renders it."""
+    """The one-line POSIX definition of ``_current_env ROOT``, as ``venv_resolver.cjs --shell`` renders it."""
     text = _SHELL_HOME.read_text(encoding='utf-8')
     return text[text.index(_BEGIN) + len(_BEGIN) : text.index(_END)]
 

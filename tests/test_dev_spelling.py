@@ -203,3 +203,21 @@ def test_a_domain_term_is_a_word(tmp_path: Path, line: str) -> None:
     assert _check(_repo(tmp_path / 'r', {'notes.md': f'{line}\n'})) == spelling.CLEAN
     misspelled = f'{line} and teh rest\n'  # spelling-ignore-line
     assert _check(_repo(tmp_path / 'n', {'notes.md': misspelled})) == spelling.FOUND
+
+
+# spelling-off
+def test_write_never_rewrites_code_and_names_the_door(tmp_path: Path) -> None:
+    """v1 #442 item 4: ``--write`` rewrote num-rational's ``numer`` to ``number`` and broke the build.
+
+    A finding in code may be a third-party API name, which only its owner can rename: it is refused, not fixed,
+    with the door ``spelling-ignore``; prose beside it is still fixed in place.
+    """
+    code = 'fn f(x: Ratio<i64>) -> i64 { *x.numer() }\n'
+    root = _repo(tmp_path / 'r', {'src/lib.rs': code, 'notes.md': 'the colour\n'})  # spelling-ignore-line
+    said = io.StringIO()
+    assert spelling.check(root, handle=said, write=True) == spelling.FOUND
+    assert (root / 'src' / 'lib.rs').read_text(encoding='utf-8') == code
+    assert (root / 'notes.md').read_text(encoding='utf-8') == 'the color\n'
+    assert 'src/lib.rs' in said.getvalue()
+    assert 'spelling-ignore' in said.getvalue()
+    # spelling-on
