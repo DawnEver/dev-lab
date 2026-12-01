@@ -16,6 +16,7 @@ from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forgebreakglass import merge_main, promote_trunk, wave_main
 from dev_lab.dev.forgecli import NOUNS, PR_VERBS
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.prcatchup import CatchUp
 from dev_lab.ops.consent import door as consent_door
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import ssh_send
@@ -229,3 +230,53 @@ def test_promote_trunk_sends_the_repo_sha_and_reason_and_no_credential(tmp_path:
     code = promote_trunk(tmp_path, 'a' * 40, 'CI is down', table={'endpoint': 'u@h'}, send=send)
     assert code == 0
     assert sent == [{'action': 'promote', 'repo': 'github.com/owner/alpha', 'sha': 'a' * 40, 'reason': 'CI is down'}]
+
+
+class _Queue:
+    """A fake forge holding open PRs 1, 2 and 3 on heads pr/t/one, pr/t/two, pr/t/three."""
+
+    def pr_view(self, number: int) -> PullRequest:
+        name = {1: 'one', 2: 'two', 3: 'three'}[number]
+        return PullRequest(
+            number, name, 'open', '', 'u', 'a', f'pr/t/{name}', 'integrate/main', head_sha=str(number) * 40
+        )
+
+
+def test_a_queue_catches_each_head_up_before_its_merge_and_stops_naming_a_code_conflict(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 D394: each landing made the next queued PR conflict; the queue merges integration into it first."""
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    send = _Recorder()
+    caught: list[tuple[str, str, tuple[str, ...]]] = []
+
+    def catch_up(root: Path, branch: str, head: str, base: str, *, one_source: tuple[str, ...]) -> CatchUp:
+        del root, base
+        caught.append((branch, head, one_source))
+        if branch == 'pr/t/two':
+            return CatchUp(head, conflicts=('src/a.py',))
+        return CatchUp('e' * 40)
+
+    code = merge_main(
+        ['1', '2', '3', '--reason', 'r', '--queue', '--one-source', 'types/*.json'],
+        cwd=tmp_path,
+        client=cast('Client', _Queue()),
+        table=_TABLE,
+        send=send,
+        gates=lambda *_: (),
+        catch_up=catch_up,
+    )
+    assert code == 2
+    assert [branch for branch, _, _ in caught] == ['pr/t/one', 'pr/t/two'], 'the queue stops at the conflict'
+    assert caught[0][2] == ('*.lock', 'types/*.json')
+    assert [(request['pr'], request['head']) for request in send.sent] == [(1, 'e' * 40)], 'merged at the new head'
+    said = capsys.readouterr().err
+    assert 'QUEUE-STOPS-ON-A-CODE-CONFLICT' in said
+    assert '#2' in said
+    assert 'src/a.py' in said
+
+
+def test_several_prs_without_a_queue_are_refused() -> None:
+    with pytest.raises(SystemExit):
+        merge_main(['1', '2', '--reason', 'r'], table=_TABLE, send=_Recorder())
