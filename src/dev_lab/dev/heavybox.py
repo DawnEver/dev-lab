@@ -13,6 +13,11 @@ failing on a box that is briefly short (live 2026-11-29, v1 #1 host G: a sync's 
 6.2 free and was refused after the 60 s of a targeted
 measure). A wait past the bound ends in a refusal naming it and what holds the room.
 
+A verify cargo step is priced the same way (:func:`cargo_cost`, :func:`learn_cargo`), keyed per crate manifest and
+its source identity: a known crate claims its learned peak times the box headroom, at least :data:`CARGO_FLOOR_GB`;
+an unknown one the declared cold :data:`CARGO_MEM_GB` (v1 forge #1 76467: the fixed 8 GB never admitted on a host
+whose unqueued use left less free, five tries over 50 min).
+
 A run that cannot be admitted within its queue ceiling ends with the box's own refusal, which names every holder of
 what it lacks (``verify:<owner> (pid N) holds 4 until ...``): :func:`refused` turns that record into the step's
 truncation, so the wait says what it waited for. No second lock: one ledger, one admission rule.
@@ -39,6 +44,9 @@ __all__ = [
     'BUILD_WAIT_S',
     'BUILD_WALL_S',
     'CARGO_COST',
+    'CARGO_FLOOR_GB',
+    'CARGO_MEM_GB',
+    'CARGO_PRODUCER',
     'CARGO_WALL_S',
     'LIGHT',
     'MEASURE_WAIT_S',
@@ -49,14 +57,17 @@ __all__ = [
     'build_boxed',
     'build_cost',
     'build_env',
+    'cargo_cost',
     'jobs',
     'learn_build',
+    'learn_cargo',
     'refused',
 ]
 
 #: The cores a cargo build declares, at most the host's: the ``-j`` it runs at.
 CARGO_CPUS: Final = 4
-#: The memory a cargo build declares, in GB: rustc and the linker of a workspace's test binaries.
+#: The memory a cargo build declares, in GB, until the box measured it (:func:`cargo_cost`): the COLD default of a
+#: crate it never ran -- rustc and the linker of a workspace's test binaries.
 CARGO_MEM_GB: Final = 8.0
 #: The wall a cargo command declares, in seconds: killed past it.
 CARGO_WALL_S: Final = 3600
@@ -71,8 +82,42 @@ def jobs() -> int:
     return max(1, min(CARGO_CPUS, os.cpu_count() or 1))
 
 
-#: A cargo build's declared claim on the box.
+#: A cargo build's declared claim on the box: what an unmeasured crate asks.
 CARGO_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': CARGO_MEM_GB}
+#: The least a measured cargo step claims, in GB: a warm run's tiny peak never prices a claim below it.
+CARGO_FLOOR_GB: Final = 1.0
+#: Under what the learned table keeps a cargo step's runs, keyed by its crate manifest (and source identity).
+CARGO_PRODUCER: Final = 'verify:cargo'
+
+
+def cargo_cost(*, repo: str, crate: str, source: str) -> dict[str, float]:
+    """The claim of a cargo step on *crate* (its manifest) at *source* (:func:`dev_lab.dev.buildidentity.identity`).
+
+    A re-run of a measured source claims that measure, any other source of a measured crate the crate's largest
+    (a rebuild) -- times :data:`~lab_commons.compute.learned.BOX_HEADROOM`, at least :data:`CARGO_FLOOR_GB`; a crate
+    never measured (or no *repo* to learn under) claims the declared :data:`CARGO_COST`.
+    """
+    known = (learned.run_of(repo, CARGO_PRODUCER, (crate, source)) or learned.run_of(repo, CARGO_PRODUCER, (crate,))
+             if repo else None)  # fmt: skip
+    if known is None:
+        return dict(CARGO_COST)
+    return {**CARGO_COST, 'mem_gb': max(CARGO_FLOOR_GB, round(known.peak_mem_gb * learned.BOX_HEADROOM, 3))}
+
+
+def learn_cargo(repo: str, record: Path, crate: str, source: str) -> None:
+    """Keep what the box measured of the cargo step on *crate* at *source* recorded at *record*, if it ran.
+
+    The crate's cold measure keeps its largest peak; a memory kill is learned at its peak (the claim it died at), so
+    the retry claims the headroom above it, never the same.
+    """
+    ended = read_ended(record)
+    if not repo or not isinstance(ended, ProcessEnd) or ended.peak_mem_bytes <= 0:
+        return
+    run = learned.Run(ended.peak_mem_bytes / GB, ended.cpu_s, max(ended.wall_s, 1e-3))
+    cold = learned.run_of(repo, CARGO_PRODUCER, (crate,))
+    if ended.reason == 'memory' or cold is None or run.peak_mem_gb > cold.peak_mem_gb:
+        learned.record_run(repo, CARGO_PRODUCER, (crate,), run, ended=ended.reason)
+    learned.record_run(repo, CARGO_PRODUCER, (crate, source), run, ended=ended.reason)
 
 
 #: The cores a dependency sync's native build declares and runs: ONE crate (maturin through ``uv sync``), not a
@@ -162,9 +207,15 @@ def build_env(cost: dict[str, float]) -> dict[str, str]:
 
 
 def boxed(
-    argv: Sequence[str], cargo_command: str, *, root: Path, queue_s: float, outcome: Path
+    argv: Sequence[str],
+    cargo_command: str,
+    *,
+    root: Path,
+    queue_s: float,
+    outcome: Path,
+    cost: dict[str, float] = CARGO_COST,
 ) -> tuple[list[str], Path | None]:
-    """*argv* (``cargo <cargo_command> ...``) run in the box at :data:`CARGO_COST`, and the record to read back.
+    """*argv* (``cargo <cargo_command> ...``) run in the box at *cost* (:func:`cargo_cost`), and the record to read.
 
     A :data:`LIGHT` command, a tree the box already holds, or an unenforced platform runs *argv* as is (record
     ``None``); otherwise ``-j`` is the declared cores and the box admits it within *queue_s* seconds.
@@ -174,7 +225,7 @@ def boxed(
     at = list(argv).index(cargo_command) + 1
     run = [*argv[:at], '-j', str(jobs()), *argv[at:]]
     what = f'cargo {cargo_command}:{run_owner(root)}'
-    return command(run, CARGO_COST, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
+    return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
 
 def refused(record: Path | None) -> tuple[str, ...]:
@@ -183,7 +234,8 @@ def refused(record: Path | None) -> tuple[str, ...]:
         return ()
     ended = read_ended(record)
     if isinstance(ended, Refused):
-        return (f'not run -- the box did not admit it: {ended}',)
+        door = '`python -m lab_commons.box claims` names what holds the room; re-issue when it drains'
+        return (f'not run -- the box did not admit it: {ended}; {door}',)
     if ended is None:
         return (f'the box crashed: it left no record at {record} of how cargo ended',)
     if ended.killed:

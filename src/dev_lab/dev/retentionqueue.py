@@ -1,7 +1,9 @@
 """WHAT THE SLURM QUEUE SAYS IS OCCUPIED -- the queue half of retention's in-flight rule, and what an unread one keeps.
 
-A queued or running job of this account works under ``runs/<sha>/tree`` or ``jobs/<sha>``
-(``squeue --me -o %Z``), so that sha's tree is in flight whatever its age (:mod:`dev_lab.dev.retentionplan`). A
+A queued or running job of this account works under ``runs/<sha>`` -- its ``tree``, or a part's ``prep`` directory
+``runs/<sha>/<part>/prep`` (measured 2026-12-01 on a verification account: every queued prep job worked there, none
+counted, so only its young state kept its env) -- or ``jobs/<sha>`` (``squeue --me -o %Z``), so that sha is in
+flight whatever its age (:mod:`dev_lab.dev.retentionplan`). A
 queue that cannot be read proves nothing: :func:`slurm_occupied` answers ``None``, the plan then reclaims only a
 finished run's tree, and :data:`UNREAD_QUEUE` is the line it says, naming the cause and the door.
 
@@ -31,14 +33,12 @@ QUEUED_IDS_COMMAND: Final = ('squeue', '--me', '-h', '-t', 'PENDING,RUNNING', '-
 
 
 def occupied_shas(workdirs: Iterable[str]) -> set[str]:
-    """The ``<sha>`` of every ``runs/<sha>/tree`` or ``jobs/<sha>`` a Slurm job's workdir is or lies under."""
+    """The ``<sha>`` of every ``runs/<sha>`` or ``jobs/<sha>`` a Slurm job's workdir lies under."""
     shas = set()
     for workdir in workdirs:
         parts = workdir.split('/')  # Slurm's paths are POSIX
         for i in range(len(parts) - 1):
-            if (parts[i] == 'jobs' and parts[i + 1]) or (
-                parts[i] == 'runs' and parts[i + 1] and parts[i + 2 : i + 3] == ['tree']
-            ):
+            if (parts[i] == 'jobs' and parts[i + 1]) or (parts[i] == 'runs' and parts[i + 1] and parts[i + 2 :]):
                 shas.add(parts[i + 1])
     return shas
 
