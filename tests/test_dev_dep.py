@@ -259,9 +259,41 @@ def test_a_dry_run_checks_everything_and_mutates_nothing(tmp_path: Path) -> None
     assert 'would install' in report.render()
 
 
-def test_a_dry_run_still_refuses_a_held_environment() -> None:
-    with EnvironmentSeat(sys.prefix, 'gate:lane').held(), pytest.raises(HeldEnvironmentError):
-        mutate(_REQS, port=Port(name='repo'), run=_Run(), dry_run=True)
+def test_a_dry_run_names_a_held_environment_in_its_plan_and_refuses_nothing() -> None:
+    """A plan is not a run: the holder that would refuse the real change is a line of it. PLANTED: the real one."""
+    run = _Run()
+    with EnvironmentSeat(sys.prefix, 'gate:lane').held():
+        report = mutate(_REQS, port=Port(name='repo', key=_keys('same')), run=run, dry_run=True)
+        assert 'gate:lane' in report.render()
+        assert 'would install' in report.render()
+        with pytest.raises(HeldEnvironmentError):
+            mutate(_REQS, port=Port(name='repo', key=_keys('same')), run=run)
+    assert run.calls == []
+    free = mutate(_REQS, port=Port(name='repo', key=_keys('same')), run=run, dry_run=True)
+    assert 'WOULD BE REFUSED' not in free.render(), 'PLANTED CONTROL: a free environment plans with no such line'
+
+
+def test_a_dry_run_makes_no_claim_on_the_box(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Measured 2026-12-01: ``--bootstrap --dry-run`` asked the ledger for a native build's memory and exited 1.
+
+    The seat here refuses EVERY claim, as a box with no free memory does: a dry run never asks, so it still plans.
+    PLANTED CONTROL: the real change asks, and is refused.
+    """
+
+    @contextmanager
+    def full(_self: EnvironmentSeat) -> Iterator[None]:
+        msg = 'dep:x: not admitted -- lacking mem_gb (8 asked, 1.7 free)'
+        raise NotAdmitted(msg)
+        yield
+
+    monkeypatch.setattr(EnvironmentSeat, 'held', full)
+    run = _Run()
+    report = mutate(_REQS, port=Port(name='x', key=_keys('same')), run=run, dry_run=True)
+    assert report.returncode is None
+    assert 'would install' in report.render()
+    with pytest.raises(HeldEnvironmentError, match='lacking mem_gb'):
+        mutate(_REQS, port=Port(name='x', key=_keys('same')), run=run)
+    assert run.calls == []
 
 
 def test_a_failed_command_still_checks_whether_the_environment_moved(tmp_path: Path) -> None:

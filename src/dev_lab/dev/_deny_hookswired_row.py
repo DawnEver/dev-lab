@@ -25,8 +25,8 @@ HOOKS_ARE_WIRED: dict[str, object] = {
     'matches': 'command',
     'asks': 'dev_lab.dev.hook_install',
     'hazard': HAZARD,
-    'remedy': '{python} -m dev_lab.dev.dep --bootstrap <tree>, then '
-    '{python} -m dev_lab.dev.hook_install --repo <tree> --install.',
+    'remedy': '{python} -m dev_lab.dev.hook_install --repo <tree> --install '
+    '(any interpreter that imports dev_lab; it builds no environment).',
     'needs': None,
     'refuses': (
         'git commit -m x',

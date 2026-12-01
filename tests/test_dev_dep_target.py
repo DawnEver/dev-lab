@@ -119,6 +119,44 @@ def test_bootstrap_defaults_to_the_declared_full_extra_set_and_named_worktree(tm
     assert not any('venv' in argv for argv, _ in calls), 'uv sync owns creation; do not overwrite a venv'
 
 
+def test_a_bootstrap_dry_run_exits_zero_with_its_plan_on_a_box_that_admits_nothing(
+    tmp_path, monkeypatch, capsys
+) -> None:
+    """The door's own CLI on a native tree (it would claim the build's cores and memory) while the box is full.
+
+    PLANTED CONTROL: the same command without ``--dry-run`` is refused by that box, exit 1.
+    """
+    root = tmp_path / 'lane'
+    root.mkdir()
+    (root / 'pyproject.toml').write_text('[project]\nname="example"\nversion="0"\n', encoding='utf-8')
+    asked = []
+
+    @contextmanager
+    def full(seat: EnvironmentSeat) -> Iterator[None]:
+        asked.append(dict(seat.cost))
+        msg = 'not admitted -- lacking mem_gb (8 asked, 1.7 free)'
+        raise Refused(msg)
+        yield
+
+    monkeypatch.setattr(EnvironmentSeat, 'held', full)
+    monkeypatch.setattr(dep.cargostep, 'tracked_workspaces', lambda _root: ('rust',))
+    monkeypatch.setattr(dep, 'current_env_key', lambda: 'stable')
+    calls = []
+
+    def run(argv, **kwargs: object) -> SimpleNamespace:
+        calls.append(tuple(argv))
+        return uv_child(argv, kwargs)
+
+    assert dep.main(['--bootstrap', str(root), '--dry-run'], run=run, cwd=tmp_path) == 0
+    assert asked == [], 'a dry run asked the box for a claim'
+    assert not any('sync' in argv for argv in calls)
+    said = capsys.readouterr()
+    assert 'would install' in said.out + said.err
+    assert dep.main(['--bootstrap', str(root)], run=run, cwd=tmp_path) == 1
+    assert asked
+    assert asked[0].get('mem_gb'), 'the real build asks for its memory'
+
+
 def test_mutation_holds_the_same_environment_seat_until_the_child_finishes(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv('LAB_COMMONS_RESOURCE_DIR', str(tmp_path / 'resources'))
     monkeypatch.setattr(dep, 'executing_from', lambda *_a, **_k: ())  # sibling suite workers share this venv
