@@ -14,7 +14,6 @@ the one path every integration commit is queued by.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -90,8 +89,7 @@ def main(
     root = Path.cwd() if cwd is None else cwd
     try:
         fetch(root)
-        given = dict(os.environ) if env is None else env
-        built = client(root) if client is not None else client_for(root, env=given, transport=transport)
+        built = client(root) if client is not None else client_for(root, env=env, transport=transport)
         integration = load_policy(root).integration
         # git reads a bare date as that day at the CURRENT clock time: the bound is the day's UTC midnight
         shas = first_parents(root, integration, since=f'{args.since.isoformat()}T00:00:00+00:00')
