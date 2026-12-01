@@ -35,6 +35,7 @@ from lab_commons.log import emit
 from lab_commons.proc import kill_process_tree
 
 from dev_lab.dev._reap_rows import HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
+from dev_lab.dev.harness import context
 
 __all__ = ['DOOR', 'Finding', 'family_orphan', 'find', 'main', 'reap', 'transcript_age']
 
@@ -168,7 +169,7 @@ def reap(findings: Iterable[Finding], *, kill: Callable[[int], frozenset[int]] =
 
 
 def _transcripts() -> Path:
-    return Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'projects'
+    return Path(context().claude_config_dir or Path.home() / '.claude') / 'projects'
 
 
 def main(argv: list[str] | None = None) -> int:
