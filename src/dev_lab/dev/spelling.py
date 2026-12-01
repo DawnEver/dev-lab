@@ -18,12 +18,15 @@ config's ``[files]`` excludes hold for the explicit file list too (``--force-exc
 rendered machine data are never checked nor written.
 
 Exit codes follow :func:`dev_lab.dev.reports.read_lint`: ``0`` clean, ``1`` findings (printed), ``2`` the
-checker did not run. ``--write`` lets typos fix every unambiguous finding in place.
+checker did not run. ``--write`` lets typos fix every unambiguous finding in place, except in CODE
+(:data:`CODE_SUFFIXES`): a finding there is reported and refused with the door ``spelling-ignore``
+(:data:`CODE_REFUSAL`), since a name in code may be a third-party API's.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import re
 import shutil
 import sys
@@ -39,6 +42,8 @@ from dev_lab.dev.lanepolicy import load_policy
 
 __all__ = [
     'CLEAN',
+    'CODE_REFUSAL',
+    'CODE_SUFFIXES',
     'CONFIG',
     'ERRORED',
     'FOUND',
@@ -71,6 +76,18 @@ _GIT: Final = shutil.which('git') or 'git'
 _TYPOS_FOUND: Final = 2
 #: How much of a file's head is read to call it binary: git's own heuristic, a NUL in the first 8000 bytes.
 _BINARY_HEAD: Final = 8000
+# spelling-off (the measured third-party name)
+#: Source files ``--write`` checks but never rewrites: a name in code may be a third-party API's (num-rational's
+#: ``numer``), which only its owner can rename, and a rewrite breaks the build.
+CODE_SUFFIXES: Final = frozenset({'.py', '.pyi', '.rs', '.js', '.mjs', '.ts', '.c', '.h', '.cpp', '.hpp', '.go'})
+#: What a finding in code under ``--write`` is refused with: its cause and its door.
+CODE_REFUSAL: Final = (
+    'spelling --write: the findings above are in code and were NOT rewritten (a third-party API name such as '
+    "num-rational's `numer` must keep its owner's spelling). Door: mark the line `spelling-ignore-line` (a block: "
+    '`spelling-off` ... `spelling-on`), or a family-wide name in typos.toml [default.extend-identifiers]; rename '
+    'your own name by hand.'
+)
+# spelling-on
 
 
 def checked(
@@ -173,6 +190,18 @@ def check_files(root: Path, files: Iterable[str], *, handle: IO[str], write: boo
         handle.write(f'typos is not installed in {sys.prefix}: {INSTALL_DOOR}\n')
         return ERRORED
     files = [path for path in files if not is_binary(root / path)]
+    code = [path for path in files if Path(path).suffix in CODE_SUFFIXES] if write else []
+    prose = [path for path in files if path not in code]
+    codes = [_typos(typos, root, prose, handle=handle, write=write)]
+    if code:
+        said = io.StringIO()
+        codes.append(_typos(typos, root, code, handle=said, write=False))
+        if found := said.getvalue():
+            handle.write(f'{found}{CODE_REFUSAL}\n')
+    return max(codes)
+
+
+def _typos(typos: Path, root: Path, files: list[str], *, handle: IO[str], write: bool) -> int:
     argv = [str(typos), '--config', str(CONFIG), '--force-exclude', '--format', 'brief', '--file-list', '-']
     done = _door.run(
         [*argv, *(('--write-changes',) * write)],

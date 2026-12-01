@@ -92,7 +92,7 @@ AUTODOORS: Final = Renderer(
 RUST_TOOLCHAIN: Final = Renderer('rusttoolchain', ('dev_lab.dev.rusttoolchain', 'render'), present_only=True)
 
 
-#: The family Python's two keys of pyproject.toml (requires-python, ruff target-version); the rest is untouched.
+#: The family Python's one key of pyproject.toml (requires-python); a ruff target-version is removed.
 PYTHON_TOOLCHAIN: Final = Renderer('pythontoolchain', ('dev_lab.dev.pythontoolchain', 'render'))
 
 
