@@ -464,3 +464,15 @@ def test_a_rows_path_that_does_not_parse_is_refused_at_pre_commit(rows_repo: Pat
 def test_a_whole_file_entry_behaves_as_before_beside_rows(rows_repo: Path) -> None:
     _change_settings(rows_repo)
     assert 'its blob changed' in _commit_refusal(rows_repo, pytest.MonkeyPatch())
+
+
+def test_a_freeze_file_in_a_newer_format_names_the_rebootstrap_door(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A consumer (#1): a venv older than its freeze.toml format died on parse inside ``git merge``, naming no door."""
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') + '"docs" = { mode = "a-later-format" }\n'
+    (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    _git(repo, 'add', frozen.FREEZE_FILE)
+    said = _commit_refusal(repo, monkeypatch)
+    assert 'dev_lab.dev.dep --bootstrap' in said
+    assert frozen.UNREADABLE in said

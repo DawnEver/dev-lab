@@ -101,6 +101,10 @@ REMEDY: Final = (
     f'`{{python}} -m dev_lab.dev.frozen receipt <credential.json>`; commit {FREEZE_FILE} with {RECEIPT_FILE}.'
 )
 
+#: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
+#: measured cause, so the door is the venv following the lock.
+UNREADABLE: Final = 'this environment cannot read it; if the file uses a newer format than its dev-lab knows'
+
 
 @dataclass(frozen=True, slots=True)
 class Freeze:
@@ -359,7 +363,8 @@ def _problems(root: Path) -> list[str]:
         repo = _repo(root)
         freeze = parse(text.decode('utf-8'))
     except ValueError as exc:
-        return [str(exc)]
+        door = f'{_python()} -m dev_lab.dev.dep --bootstrap {root}'
+        return [f'{exc} -- {UNREADABLE}, re-bootstrap the venv to the lock`s dev-lab first: {door}']
     receipt = _staged(root, RECEIPT_FILE)
     found = receipt_problems(repo, text, receipt, _issuer_key()) + judge(freeze, lambda p: index_object(root, p))
     return found + _rows_parse(root, freeze)
