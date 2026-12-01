@@ -134,6 +134,7 @@ def test_breakglass_without_a_verdict_at_head_is_refused_and_sends_nothing(
 ) -> None:
     git(tmp_path, 'init', '-q')
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    _opt_in(tmp_path)
     recorded: list[str] = []
     monkeypatch.setattr(walls, 'refused_text', lambda _root, _text, **kw: recorded.append(kw['rule']))
     forge = StateForge()
@@ -149,8 +150,21 @@ def test_breakglass_without_a_verdict_at_head_is_refused_and_sends_nothing(
     assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == []
 
 
+def _opt_in(root: Path) -> None:
+    (root / 'pyproject.toml').write_text('[tool.dev_lab.ready]\nbreakglass_evidence = true\n', encoding='utf-8')
+
+
+def test_breakglass_bypasses_tests_in_a_repo_that_does_not_opt_in(tmp_path: Path) -> None:
+    """User ruling 2026-11-30: break-glass is the door past tests; an undeclared repo asks no verdict, no review."""
+    forge = StateForge()
+    number = _draft(forge)
+    forge.files[number] = [CONTRACT]
+    assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == []
+
+
 def test_breakglass_on_a_contracts_tier_head_needs_a_review_at_it(tmp_path: Path) -> None:
-    """Every repo, undeclared too: the evidence alone does not carry a contracts-tier head past break-glass."""
+    """Opted in: the evidence alone does not carry a contracts-tier head past break-glass."""
+    _opt_in(tmp_path)
     forge = StateForge()
     number = _draft(forge)
     forge.files[number] = [CONTRACT]

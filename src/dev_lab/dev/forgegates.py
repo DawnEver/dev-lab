@@ -18,10 +18,10 @@ in, :mod:`dev_lab.dev._ready_approval`); an undeclared repo is never asked:
   that exact head (the review's ``commit_id``). The merge decision reads the same gate
   (:func:`dev_lab.dev.forgemerge.judged`), so a ready PR whose head moved past its review waits.
 
-THE BREAK-GLASS GATE, every repo (``BREAK-GLASS-NEEDS-EVIDENCE``; audit 2026-11-30: 55 merges since 11-29 carried no
-verdict): ``forge pr breakglass N`` is refused unless the head carries a ``success`` verdict -- an evidence status
-or a test part (``tests/<part>``; the review is no verdict) -- and, when it changes a guarded path, a forge review
-approving that head. Break-glass skips the merge FLOW, never the evidence.
+THE BREAK-GLASS GATE, OPT-IN (``breakglass_evidence = true``, ``BREAK-GLASS-NEEDS-EVIDENCE``): break-glass is the
+door that bypasses tests (user ruling 2026-11-30), so by default it asks for nothing. A repo that declares the key
+refuses ``forge pr breakglass N`` unless the head carries a ``success`` verdict -- an evidence status or a test part
+(``tests/<part>``; the review is no verdict) -- and, when it changes a guarded path, a forge review approving it.
 
 The changed paths and the reviews are read from the forge (``pulls/N/files``, ``pulls/N/reviews``), never the
 checkout, so both doors work from any checkout of the repo.
@@ -69,7 +69,12 @@ BREAKGLASS: Final = 'BREAK-GLASS-NEEDS-EVIDENCE'
 
 #: ``[tool.dev_lab.<TABLE>]`` holds the keys turning each ready gate on.
 TABLE: Final = 'ready'
-_KEYS: Final = {ONE_PR: 'one_pr_per_task', EVIDENCE: 'evidence_at_head', REVIEWER: 'reviewer_at_head'}
+_KEYS: Final = {
+    ONE_PR: 'one_pr_per_task',
+    EVIDENCE: 'evidence_at_head',
+    REVIEWER: 'reviewer_at_head',
+    BREAKGLASS: 'breakglass_evidence',
+}
 
 _TASK_REF: Final = re.compile(rf'\b(?:{"|".join(REF_VERBS)})\s+#(\d+)\b', re.IGNORECASE)
 _APPROVED: Final = 'APPROVED'
@@ -200,5 +205,7 @@ def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
 
 
 def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
-    """Why *pull* may not merge by break-glass: no verdict at its head, or a contracts-tier head with no review."""
+    """Why *pull* may not merge by break-glass, when *root* declares the gate: no verdict, or no contracts review."""
+    if not declares(root, BREAKGLASS):
+        return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
     return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
