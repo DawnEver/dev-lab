@@ -11,7 +11,7 @@ import sys
 import threading
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
-from typing import IO, Final
+from typing import Final, TextIO
 
 from lab_commons.log import emit
 
@@ -107,7 +107,11 @@ def parser() -> argparse.ArgumentParser:
     ).add_subparsers(dest='verb', required=True, metavar='{' + ','.join(PR_MEANINGS) + '}')
     pulls = _verb(pr, 'list', PR_MEANINGS['list'])
     pulls.add_argument('--state', choices=('open', 'closed', 'all'), default='open')
-    pulls.add_argument('--limit', type=int, default=30)
+    pulls.add_argument(
+        '--limit', type=int, default=None,
+        help='show only the first N; the default is EVERY one. A cut list says how many it left out, and '
+        '--json, read as data, refuses a cut list',
+    )  # fmt: skip
     pulls.add_argument('--head', help='only pulls from this branch')
     _verb(pr, 'view', PR_MEANINGS['view']).add_argument('number', type=int)
     closing = _verb(pr, 'close', PR_MEANINGS['close'])
@@ -193,16 +197,16 @@ _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace],
 _BODY_FROM_FILE = frozenset({('pr', 'create'), ('issue', 'create'), ('issue', 'comment')})
 
 
-def stdin_bytes(stream: IO[str] | None = None, wait_s: float = STDIN_WAIT_S) -> bytes:
+def stdin_bytes(stream: TextIO | None = None, wait_s: float = STDIN_WAIT_S) -> bytes:
     """All of stdin, or :class:`TimeoutError` naming the cause and the door: a terminal, or no end in *wait_s*.
 
     MEASURED 2026-12-01: a ``--body-file -`` in a background shell, whose stdin never reaches its end, waited for
     ever and the verb created nothing. The read runs beside the verb, so a stream that never ends is left behind.
     """
-    stream = sys.stdin if stream is None else stream
+    stream = stream or sys.stdin
     door = 'write the body to a UTF-8 file and pass --body-file <path>, or pipe it: `... | forge ... --body-file -`'
-    if stream.isatty():
-        msg = f'reads stdin, and stdin is a terminal with nothing piped in -- {door}'
+    if stream is None or stream.isatty():
+        msg = f'reads stdin, and stdin is a terminal (or closed) with nothing piped in -- {door}'
         raise TimeoutError(msg)
     read: list[bytes] = []
     reader = threading.Thread(target=lambda: read.append(stream.buffer.read()), daemon=True)
