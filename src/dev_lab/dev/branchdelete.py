@@ -30,6 +30,7 @@ their own names this door (:func:`second_root`).
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -60,6 +61,7 @@ __all__ = [
     'delete',
     'delete_task',
     'discard',
+    'hook_said',
     'landed',
     'origin_branches',
     'push_delete',
@@ -110,7 +112,28 @@ def push_delete(root: Path, branch: str, sha: str) -> str:
         cwd=root,
         timeout=300,
     )
-    return '' if report.ok else report.remedy
+    if report.ok:
+        return ''
+    said = hook_said(report.attempts[-1].output if report.attempts else '')
+    return f'{report.remedy}\n{said}' if said else report.remedy
+
+
+#: A line of a refusing row: its rule id (``RULE-ID: ...``), its door, or the runner's verdict.
+_RULE_LINE: Final = re.compile(r'^\s*(?:REFUSED: )?[A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+:|^\s*Door:|^\[githooks\]')
+
+
+def hook_said(output: str) -> str:
+    """What the push's hook said, for the door to print (v1 #1 69192/69204: the door showed only ``hook-refused``).
+
+    A CRASH is named with its traceback's last line (the first unindented line after it, before git's
+    own); else the refusing rows' rule and door lines.
+    """
+    lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+    start = next((at for at, line in enumerate(lines) if line.startswith('Traceback (most recent call last)')), None)
+    if start is not None:
+        tail = next((line for line in lines[start + 1 :] if not line.startswith(' ')), lines[-1])
+        return f'the pre-push hook CRASHED (not a refusal): {tail.strip()}'
+    return '\n'.join(line for line in lines if _RULE_LINE.search(line))
 
 
 def delete(

@@ -18,6 +18,7 @@ from _forge_state import StateForge
 from dev_lab.dev.branchdelete import DELETED_EVENT
 from dev_lab.dev.branchsweep import NAMED, sweep
 from dev_lab.dev.forge import fetch_origin
+from dev_lab.dev.forgealarm import Alarm
 
 SESSION = 'session_aaaabbbbcccc'
 
@@ -170,7 +171,7 @@ def test_planted_landed_branch_is_deleted_and_an_idle_unlanded_one_is_named_not_
     advance(work, 'pr/demo/fresh', 'f.txt', 'f\n')
     hours = {'pr/demo/unlanded': 30.0, 'pr/demo/fresh': 2.0}
     said: list[str] = []
-    alarms: list[object] = []
+    alarms: list[Alarm] = []
     code = sweep(
         work, client=StateForge(), session=SESSION, fetch=fetch_origin, say=said.append, alarm=alarms.append,
         idle=hours.get,
@@ -183,4 +184,4 @@ def test_planted_landed_branch_is_deleted_and_an_idle_unlanded_one_is_named_not_
     assert len(named) == 1, said
     assert named[0].startswith(NAMED.split('{')[0] + 'pr/demo/unlanded: idle 30 h, no open PR, owner task demo (')
     assert 'u.txt' in named[0], 'the reason names the unlanded content'
-    assert [getattr(one, 'kind', None) for one in alarms] == ['pruned', 'stale-branch']
+    assert [one.kind for one in alarms] == ['pruned', 'stale-branch']

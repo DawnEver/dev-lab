@@ -68,6 +68,10 @@ class Hook:
     pass_files: bool = False
     always_run: bool = False
     refs: str | None = None
+    #: pre-push only: it judges the COMMITS a push publishes, so a push whose every ref update is a deletion skips it
+    #: (2026-12-01, v1 #1 69192: the delete door's lease was refused by a commit row on a detached checkout); the
+    #: deletion's own judges -- ``lossless-delete``, ``session-branch`` -- carry no such mark and always run.
+    commits: bool = False
     env: dict[str, str] = field(default_factory=dict[str, str])
     #: It CREATES the checkout's own venv, so it runs on whichever dev_lab interpreter the shim found: a checkout
     #: with no venv is the case it exists for (2026-11-13: a new worktree's hooks all skipped, the venv never came).
@@ -105,9 +109,10 @@ def _check_selectors(stage: str, row: dict[str, Any], origin: str) -> None:
     if stage not in _PATH_STAGES and _PATH_KEYS & set(row):
         msg = f'{origin}: {stage} hook {row["id"]!r} selects paths, and {stage} hands a hook none'
         raise HookTableError(msg)
-    if stage != 'pre-push' and 'refs' in row:
-        msg = f'{origin}: {stage} hook {row["id"]!r} declares `refs`; only a push names refs'
-        raise HookTableError(msg)
+    for key in ('refs', 'commits'):
+        if stage != 'pre-push' and key in row:
+            msg = f'{origin}: {stage} hook {row["id"]!r} declares `{key}`; only a push names refs'
+            raise HookTableError(msg)
     for key in ('files', 'exclude', 'refs'):
         if key in row:
             try:

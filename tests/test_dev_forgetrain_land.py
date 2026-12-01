@@ -6,6 +6,7 @@ fakes whose ``merge`` lands by a plain push to the bare origin, so the landing c
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from collections.abc import Sequence
 from pathlib import Path
@@ -187,7 +188,7 @@ def test_an_empty_train_pr_number_is_refused_and_closes_nothing(tmp_path: Path) 
     work = _built(tmp_path)
     forge = _Forge(work)
     doors = forge.doors()
-    planted = LandDoors(**{**doors.__dict__, 'open_pr': lambda *_a: None})  # type: ignore[arg-type]
+    planted = dataclasses.replace(doors, open_pr=lambda *_a: None)
     with pytest.raises(TrainRefused, match='named no train PR number'):
         land(work, 't1', planted, say=forge.said.append)
     assert not forge.named('merge')

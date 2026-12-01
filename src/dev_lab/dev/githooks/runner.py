@@ -309,6 +309,23 @@ def run_stage(
         return 1
 
 
+def _push_lines(stage: str, hook: Hook, push: tuple[PushLine, ...]) -> tuple[PushLine, ...] | None:
+    """The ref lines *hook* reads, or ``None`` (said) when it is skipped.
+
+    Skipped: no pushed ref matches its ``refs``, or a deletion-only push reaches a row that judges commits.
+    """
+    if hook.commits and push and all(line.deleted for line in push):
+        _note(f'[githooks] {stage} {hook.id}: skipped -- every pushed ref is a deletion; it judges commits')
+        return None
+    if hook.refs is None:
+        return push
+    lines = tuple(line for line in push if not line.deleted and re.search(hook.refs, line.remote_ref))
+    if not lines:
+        _note(f'[githooks] {stage} {hook.id}: skipped -- no pushed ref matches {hook.refs!r}')
+        return None
+    return lines
+
+
 def _run_stage(
     stage: str,
     git_args: Sequence[str],
@@ -331,12 +348,9 @@ def _run_stage(
     failed: dict[str, str] = {}
     declared: dict[str, str] = {}
     for hook in selected_hooks:
-        lines = push
-        if hook.refs is not None:
-            lines = tuple(line for line in push if not line.deleted and re.search(hook.refs, line.remote_ref))
-            if not lines:
-                _note(f'[githooks] {stage} {hook.id}: skipped -- no pushed ref matches {hook.refs!r}')
-                continue
+        lines = _push_lines(stage, hook, push)
+        if lines is None:
+            continue
         if stage == 'pre-push':
             paths = pushed_paths(root, lines, git_args[0] if git_args else '')
         chosen = [path for path in paths if hook.selects(path)]

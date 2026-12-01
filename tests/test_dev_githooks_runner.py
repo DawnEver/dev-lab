@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -127,6 +128,7 @@ def test_a_repo_row_merges_over_a_base_row_by_id_and_appends_a_new_one() -> None
         ('pre-commit', {'id': 'x', 'run': ['uv', 'run', 'ruff']}, 'interpreter of its own'),
         ('commit-msg', {'id': 'x', 'run': ['a'], 'files': 'y'}, 'selects paths'),
         ('pre-commit', {'id': 'x', 'run': ['a'], 'refs': 'y'}, 'only a push names refs'),
+        ('pre-commit', {'id': 'x', 'run': ['a'], 'commits': True}, 'declares `commits`'),
         ('pre-commit', {'id': 'x', 'run': ['a'], 'files': '('}, 'invalid `files` regex'),
     ],
 )
@@ -601,6 +603,7 @@ def test_the_base_venv_follow_row_bootstraps_a_checkout_with_no_venv() -> None:
 #: A planted module: it records what it was started with, then exits with the code its first argument names.
 _PLANTED = """
 import json, os, sys
+from collections.abc import Mapping
 from pathlib import Path
 try:
     stdin = sys.stdin.read()
@@ -813,3 +816,30 @@ def test_a_borrowed_refusal_prints_the_real_import_error(
     assert "No module named 'lab_commons'" in said
     assert 'missing or half-built' not in said
     assert '-m dev_lab.dev.dep --bootstrap' in said
+
+
+def test_a_deletion_only_push_skips_the_rows_that_judge_commits_from_a_detached_checkout(repo: Path) -> None:
+    """v1 #1 69192: the delete door's lease from a DETACHED checkout was refused by a commit row.
+
+    A push whose every ref update is a deletion skips each ``commits`` row; a deletion judge (no mark) still runs, and
+    a MIXED push (a deletion beside a branch update) is judged by the commit rows as before.
+    """
+    update = _push_line(repo, 'refs/heads/pr/demo/next')
+    _git(repo, 'checkout', '-q', '--detach')
+    old = _git(repo, 'rev-parse', 'HEAD').strip()
+    deletion = f'(delete) {ZERO_SHA} refs/heads/pr/demo/landed {old}\n'
+    commit_row, delete_row = _Recorder(code=1), _Recorder(code=0)
+
+    def run(argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str]) -> tuple[int, str]:
+        return (commit_row if argv[0] == 'commits' else delete_row)(argv, cwd, stdin, dict(env))
+
+    rows = (
+        Hook(stage='pre-push', id='task-bound', run=('commits',), always_run=True, commits=True),
+        Hook(stage='pre-push', id='lossless-delete', run=('deletes',), always_run=True),
+    )
+    assert run_stage('pre-push', ['origin', 'url'], root=repo, stdin=deletion, hooks=rows, runner=run) == 0
+    assert commit_row.calls == [], 'a deletion-only push publishes no commit to judge'
+    assert len(delete_row.calls) == 1, 'the deletion is still judged'
+    mixed = deletion + update
+    assert run_stage('pre-push', ['origin', 'url'], root=repo, stdin=mixed, hooks=rows, runner=run) == 1
+    assert len(commit_row.calls) == 1, 'a mixed push is judged by the commit rows'

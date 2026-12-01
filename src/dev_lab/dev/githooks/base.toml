@@ -12,6 +12,8 @@
 #   pass_files  append the selected paths to `run` (pre-commit and pre-push stages).
 #   always_run  run even when no path is selected.
 #   env         a table of environment variables the command runs with (a script's repo facts).
+#   commits     pre-push only: the row judges pushed COMMITS, so a push whose every ref update is a deletion
+#               skips it (the delete door's lease); a row judging deletions (lossless-delete, session-branch) has none.
 #   refs        pre-push only: regex over the pushed REMOTE refs; the hook runs only for matching
 #               refs and reads only their lines on stdin.
 #   advisory    the row only SPEAKS (a warning, a notice): its output is shown whatever its exit, and no exit of
@@ -148,6 +150,7 @@ always_run = true
 
 [[pre-push]]
 id = "task-bound"
+commits = true
 run = ["python", "-m", "dev_lab.dev.taskgate"]
 kit_only = true
 always_run = true
@@ -157,6 +160,7 @@ always_run = true
 # publication, and every route a commit can take (a merge, a rebase, a commit made with the hook off) reaches it.
 [[pre-push]]
 id = "memory-adds"
+commits = true
 run = ["python", "-m", "dev_lab.dev.memoryadds"]
 kit_only = true
 always_run = true
@@ -167,6 +171,7 @@ always_run = true
 # with origin/<integration>, so a split across pushes is one set. Opt-in; an undeclared repo is said to be not judged.
 [[pre-push]]
 id = "zero-core-change"
+commits = true
 run = ["python", "-m", "dev_lab.dev.corechange"]
 kit_only = true
 always_run = true
@@ -176,6 +181,7 @@ always_run = true
 # adoption (a base with no table), and from there the list only shrinks. The always-on family check is the tree half.
 [[pre-push]]
 id = "env-pending-shrinks"
+commits = true
 run = ["python", "-m", "dev_lab.dev.envreads"]
 kit_only = true
 always_run = true
@@ -199,6 +205,7 @@ always_run = true
 # and a dev tag only as .dev0 (hatch-vcs refuses .devN, N != 0). Local reads only.
 [[pre-push]]
 id = "milestone-base"
+commits = true
 run = ["python", "-m", "dev_lab.dev.milestonebase"]
 kit_only = true
 always_run = true
@@ -208,6 +215,7 @@ always_run = true
 # the forge opens its continuation (dev_lab.dev.prcontinue). An unreadable forge refuses.
 [[pre-push]]
 id = "closed-pr"
+commits = true
 run = ["python", "-m", "dev_lab.dev.closedpush"]
 kit_only = true
 always_run = true
