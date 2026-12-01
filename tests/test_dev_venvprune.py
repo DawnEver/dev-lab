@@ -149,3 +149,32 @@ def test_a_dead_builder_in_a_linked_checkout_is_reclaimed_not_kept_as_being_buil
     assert venvprune.main(['--apply', str(root)], census=tuple) == 0
     assert not env.exists()
     assert (root / HOME / 'a-20261101T000000Z').is_dir()
+
+
+def test_a_build_under_the_disk_floor_reclaims_superseded_envs_itself_then_proceeds(tmp_path: Path) -> None:
+    """User ruling: the floor wall's door was a manual ``venvprune --apply`` the harness denies; dep sweeps itself."""
+    root = _checkout(
+        tmp_path / 'repo',
+        'a-20261101T000000Z',
+        'a-20261102T000000Z',
+        'a-20261103T000000Z',
+        current='a-20261102T000000Z',
+    )
+    gone = root / HOME / 'a-20261101T000000Z'
+    floor = iter(('D: has 46.9 GiB free, below the floor 50.0 GiB', None))
+    said = venvprune.make_room(root, census=list, short=lambda _r: next(floor), family=lambda _r: tmp_path)
+    assert said is None, 'the floor holds after the sweep: the sync proceeds'
+    assert not gone.exists()
+    assert (root / HOME / 'a-20261102T000000Z').is_dir(), 'the current environment is never touched'
+
+
+def test_a_build_still_short_after_the_sweep_names_what_holds_the_space(tmp_path: Path) -> None:
+    root = _checkout(tmp_path / 'repo', 'a-20261101T000000Z', 'a-20261102T000000Z', 'a-20261103T000000Z',
+                     current='a-20261103T000000Z')  # fmt: skip
+    held = root / HOME / 'a-20261101T000000Z'
+    table = (Process(7, 0, str(held / 'Scripts' / 'python.exe'), 'python -m app', 3600.0, str(tmp_path)),)
+    said = venvprune.make_room(root, census=lambda: table, short=lambda _r: 'short', family=lambda _r: tmp_path)
+    assert said is not None
+    assert held.is_dir(), 'a live process runs from it'
+    assert str(held) in said
+    assert venvprune.make_room(root, census=list, short=lambda _r: None) is None, 'above the floor: nothing swept'

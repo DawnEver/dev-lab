@@ -44,7 +44,7 @@ from typing import Final, TextIO
 from lab_commons import launch
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics
+from dev_lab.dev import indexlock, metrics
 from dev_lab.dev._walls_outcome import Outcome, outcome
 from dev_lab.dev.datedlog import date_parts
 from dev_lab.dev.disclosure import DETAILS_PREFIX
@@ -369,6 +369,8 @@ def _family_lines(text: str) -> str:
 def _post_tool(payload: dict) -> None:
     """Record a door-less refusal in the call's outcome: every pattern on FAILED, the structured ones on UNKNOWN."""
     ended, texts = outcome(payload)
+    if door := next((said for text in texts if (said := indexlock.remedy(text))), ''):
+        emit(door)
     judge = _is_refusal if ended is Outcome.FAILED else _is_family_refusal
     for text in map(_family_lines, texts):
         if not judge(text) or any(line.lstrip().startswith(DETAILS_PREFIX) for line in text.splitlines()):
