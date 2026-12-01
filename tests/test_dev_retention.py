@@ -17,7 +17,7 @@ from _forge_fake import git_out, run_git
 from lab_commons.hpc.slurm import parse_workdirs
 from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import retention, retentionheld, retentionplan
+from dev_lab.dev import retention, retentionheld, retentionqueue
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota
 from dev_lab.dev.retention import apply, serve_pass
 from dev_lab.dev.retentionplan import (
@@ -27,10 +27,10 @@ from dev_lab.dev.retentionplan import (
     cluster_plan,
     in_flight,
     load_policy,
-    occupied_shas,
     runs,
     workstation_plan,
 )
+from dev_lab.dev.retentionqueue import occupied_shas
 
 NOW = datetime(2026, 10, 13, 12, tzinfo=UTC)
 OLD = NOW - timedelta(days=10)
@@ -409,10 +409,10 @@ def test_the_queue_read_fails_closed() -> None:
     def answer(code: int, out: str) -> Callable[..., object]:
         return lambda *_, **__: subprocess.CompletedProcess([], code, out, '')
 
-    assert retentionplan.slurm_occupied(run=broken) is None, 'no squeue: unprovable'
-    assert retentionplan.slurm_occupied(run=answer(1, '')) is None, 'squeue failed: unprovable'
-    assert retentionplan.slurm_occupied(run=answer(0, SQUEUE)) == {'orphan', 'a3'}
-    assert retentionplan.slurm_occupied(run=answer(0, '')) == set(), 'an empty queue occupies nothing'
+    assert retentionqueue.slurm_occupied(run=broken) is None, 'no squeue: unprovable'
+    assert retentionqueue.slurm_occupied(run=answer(1, '')) is None, 'squeue failed: unprovable'
+    assert retentionqueue.slurm_occupied(run=answer(0, SQUEUE)) == {'orphan', 'a3'}
+    assert retentionqueue.slurm_occupied(run=answer(0, '')) == set(), 'an empty queue occupies nothing'
 
 
 TAG: Final = '20261015-055638-r0'

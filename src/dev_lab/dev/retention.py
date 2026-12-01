@@ -62,9 +62,9 @@ from dev_lab.dev.retentionplan import (
     idle_for,
     load_policy,
     runs,
-    slurm_occupied,
     workstation_plan,
 )
+from dev_lab.dev.retentionqueue import slurm_occupied
 from dev_lab.dev.servelock import held
 
 __all__ = ['EVENT', 'ROOT_DOOR', 'Freed', 'apply', 'main', 'serve_pass', 'summary']

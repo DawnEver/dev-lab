@@ -176,7 +176,7 @@ def retention_command(grant: Grant, target: Target, *, apply: bool) -> str:
     frees space would need the deploy that needs space (measured 2026-11-22, a deadlock).
 
     IN THE GRANT'S ``setup``, as its ticks and deploy run: outside it Slurm may be off PATH, the queue unreadable, and
-    an unreadable queue keeps every unfinished tree (:data:`~dev_lab.dev.retentionplan.UNREAD_QUEUE`).
+    an unreadable queue keeps every unfinished tree (:data:`~dev_lab.dev.retentionqueue.UNREAD_QUEUE`).
     """
     retention = in_checkout(target, ['-m', 'dev_lab.dev.retention', '--cluster', *(['--apply'] if apply else [])])
     line = f'export {ROOT_VAR}={shlex.quote(target.root)} && {retention}'
