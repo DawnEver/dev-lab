@@ -216,7 +216,7 @@ def _inspect_engine(path: Path) -> tuple[str, str]:
 
 def _inspect_rules(path: Path) -> tuple[str, str]:
     if not path.exists():
-        return ABSENT, f'no {RULES_REL} -- render one with python -m dev_lab.dev.hook_adoption --repo <repo>'
+        return ABSENT, f'no {RULES_REL} (not installed) - render: -m dev_lab.dev.hook_adoption --repo {path.parents[2]}'
     try:
         rows = json.loads(path.read_text(encoding='utf-8'))
     except json.JSONDecodeError as error:
@@ -487,12 +487,6 @@ def report_guard(argv: list[str] | None = None) -> int:
         f'refuses nothing, and every agent command so far went through it; a FOREIGN one may well refuse '
         f'things, but it is enforcing a file nobody in this family can vouch for.\n'
         f'  Install with:  {running_interpreter()} -m dev_lab.dev.agent_guard --install --repo {report.repo}'
-        + (
-            f'\n  The install never writes the rules; render them with:  {running_interpreter()} '
-            f'-m dev_lab.dev.hook_adoption --repo {report.repo}'
-            if report.by_part['rules'].status != INSTALLED
-            else ''
-        )
     )
     return 1
 
