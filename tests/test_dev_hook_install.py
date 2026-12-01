@@ -491,3 +491,21 @@ def test_a_hooks_path_into_the_work_tree_is_refused_naming_the_unset(repo: Path)
     with pytest.raises(HookInstallError, match=r'config --unset core\.hooksPath'):
         install(repo)
     assert not (repo / '.githooks').exists(), 'a refused install writes nothing'
+
+
+def test_a_git_that_does_not_answer_is_a_named_wall_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Live 2026-11-30: `git config --worktree core.hooksPath` timed out and the install died with a traceback."""
+    import subprocess  # noqa: PLC0415 -- this one test's subject
+
+    def stuck(argv: list[str], **_kwargs: object) -> object:
+        raise subprocess.TimeoutExpired(argv, 60)
+
+    monkeypatch.setattr(hook_install._door, 'run', stuck)
+    with pytest.raises(hook_install.HookInstallError) as caught:
+        hook_install._git(tmp_path, 'config', '--worktree', 'core.hooksPath', 'x')
+    said = str(caught.value)
+    assert 'did not answer within' in said
+    assert '-m dev_lab.dev.hook_install' in said
+    assert '--install' in said

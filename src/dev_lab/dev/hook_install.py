@@ -159,15 +159,24 @@ def hooks_dir(repo: Path) -> Path:
 
 
 def _git(repo: Path, *args: str) -> str:
-    return _door.run(
-        [_GIT, '-C', str(repo), *args],
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        check=True,
-        timeout=_GIT_TIMEOUT_S,
-    ).stdout.strip()
+    """The answer of git in *repo*; a git that does not answer in time is a named :class:`HookInstallError`."""
+    try:
+        return _door.run(
+            [_GIT, '-C', str(repo), *args],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            check=True,
+            timeout=_GIT_TIMEOUT_S,
+        ).stdout.strip()
+    except subprocess.TimeoutExpired as exc:
+        msg = (
+            f'`git {" ".join(args)}` in {repo} did not answer within {_GIT_TIMEOUT_S} s (live 2026-11-30: another git '
+            f'held the repository config). Nothing was changed; re-run `{sys.executable} -m dev_lab.dev.hook_install '
+            f'--repo {repo} --install` once that git finishes.'
+        )
+        raise HookInstallError(msg) from exc
 
 
 def _refuse_work_tree_hooks(repo: Path) -> None:
