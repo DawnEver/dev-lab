@@ -1,0 +1,210 @@
+"""NATIVE BUILD IDENTITY: an editable path dependency is named by a hash of its BUILD INPUTS, never its version.
+
+A path dependency built by maturin carries a fixed version (``<product>_native==0.0.0``), so two binaries built
+from two Rust trees shared one env key and the run cache cited a FAIL of a stale native (v1 #1 64287, after F7).
+The identity of a build is :func:`identity` of its inputs root (:func:`inputs_root`: the whole cargo workspace
+when the source sits in one, its ``Cargo.lock`` included): the TRACKED files' contents, dirty edits included --
+never an mtime (a touch is no change) and never a commit (the same inputs on another commit are the same build).
+
+A NATIVE build is fixed when it is built, so its identity is STAMPED into its ``.dist-info`` (:data:`STAMP`) by
+``dep`` (:func:`declared` read before the build, :func:`stamp` after it); a reinstall that dropped the stamp reads
+:data:`UNSTAMPED`. A pure-Python editable is imported live, so its identity is its tree's now. The env key carries
+both (:func:`keyed_lines`, read by :func:`dev_lab.dev.verdictenv.verdict_manifest`), so the run cache, keyed by it,
+never cites a run of another build; and :func:`refusal` stops ``verify`` while an installed native's stamp differs
+from its tree's identity, naming the door ``dep --sync``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+from collections.abc import Callable, Iterable
+from importlib import metadata
+from pathlib import Path
+from typing import Any, Final, cast
+
+_Editable = tuple[str, metadata.Distribution, Path, bool]
+
+
+__all__ = [
+    'STAMP', 'UNSTAMPED', 'declared', 'identity', 'inputs_root', 'installed', 'keyed_lines', 'native_suffix',
+    'refusal', 'reinstall', 'stamp', 'stamped',
+]  # fmt: skip
+
+#: The file in an editable native's ``.dist-info`` naming the identity of the inputs it was built from.
+STAMP: Final = 'BUILD_IDENTITY'
+#: The identity of a native nobody stamped: built outside ``dep``, or reinstalled since.
+UNSTAMPED: Final = 'unstamped'
+_CHARS: Final = 16
+#: Directories an untracked tree's walk never reads: build output and VCS state are no build input.
+_NOT_INPUTS: Final = frozenset({'target', '.git', '__pycache__'})
+
+
+def _normalized(name: str) -> str:
+    return re.sub(r'[-_.]+', '-', name).lower()
+
+
+def inputs_root(source: Path) -> tuple[Path, bool]:
+    """The directory *source* is built from, and whether that build is native (cargo).
+
+    The nearest ancestor (or *source* itself) whose ``Cargo.toml`` declares ``[workspace]``, stopping at the git
+    top; else *source* itself, native when it holds a ``Cargo.toml``.
+    """
+    for here in (source, *source.parents):
+        manifest = here / 'Cargo.toml'
+        if manifest.is_file() and '[workspace]' in manifest.read_text(encoding='utf-8'):
+            return here, True
+        if (here / '.git').exists():
+            break
+    return source, (source / 'Cargo.toml').is_file()
+
+
+def _tracked(root: Path) -> list[str] | None:
+    done = subprocess.run(
+        [shutil.which('git') or 'git', '-C', str(root), 'ls-files', '-z', '--', '.'],
+        capture_output=True,
+        check=False,
+        timeout=60,
+    )
+    return None if done.returncode else sorted(name for name in done.stdout.decode('utf-8').split('\0') if name)
+
+
+def identity(root: Path) -> str:
+    """The identity of the build inputs under *root*: its tracked files' paths and current contents.
+
+    Outside git, every file under *root* but build output (:data:`_NOT_INPUTS`).
+    """
+    names = _tracked(root)
+    if names is None:
+        names = sorted(
+            p.relative_to(root).as_posix()
+            for p in root.rglob('*')
+            if p.is_file() and not _NOT_INPUTS & set(p.relative_to(root).parts)
+        )
+    digest = hashlib.sha256()
+    for name in names:
+        path = root / name
+        content = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else 'deleted'
+        digest.update(f'{name}\0{content}\n'.encode())
+    return digest.hexdigest()[:_CHARS]
+
+
+def _source(dist: metadata.Distribution) -> Path | None:
+    """Where *dist* is installed editable from, or ``None`` when it is not an editable path install."""
+    try:
+        url = json.loads(dist.read_text('direct_url.json') or '{}')
+    except ValueError:
+        return None
+    if not url.get('dir_info', {}).get('editable') or not str(url.get('url', '')).startswith('file:'):
+        return None
+    return Path.from_uri(url['url'])
+
+
+def _editables(distributions: Iterable[metadata.Distribution] | None, skip: str = '') -> Iterable[_Editable]:
+    """``(normalized name, distribution, inputs root, native)`` of every editable path install but *skip*."""
+    for dist in metadata.distributions() if distributions is None else distributions:
+        name = _normalized(dist.metadata['Name'] or '')
+        if name and name != skip and (source := _source(dist)) is not None:
+            yield (name, dist, *inputs_root(source))
+
+
+def _installed_identity(dist: metadata.Distribution) -> str:
+    return (dist.read_text(STAMP) or '').strip() or UNSTAMPED
+
+
+def keyed_lines(distributions: Iterable[metadata.Distribution] | None = None, *, skip: str = '') -> dict[str, str]:
+    """``{normalized name: '<name>==<version>+build.<identity>'}`` of every editable path install but *skip*."""
+    lines: dict[str, str] = {}
+    for name, dist, root, native in _editables(distributions, skip):
+        built = _installed_identity(dist) if native else identity(root)
+        lines[name] = f'{dist.metadata["Name"]}=={dist.version}+build.{built}'
+    return lines
+
+
+def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str | None:
+    """Why this environment's natives cannot be judged (built from other inputs than the tree's); ``None`` when not."""
+    stale: list[str] = []
+    for _name, dist, root, native in _editables(distributions):
+        if native and (built := _installed_identity(dist)) != (tree := identity(root)):
+            where = getattr(dist, '_path', None) or dist.metadata['Name']
+            stale.append(f'{dist.metadata["Name"]} at {where} (installed {built}, tree {tree} at {root})')
+    if not stale:
+        return None
+    return (
+        f'verify: refused -- the installed native build is not the tree`s: {"; ".join(stale)}. A run here would judge '
+        f'a binary of other inputs. Door: {sys.executable} -m dev_lab.dev.dep --sync (or --bootstrap <checkout>): '
+        'it rebuilds and stamps it.'
+    )
+
+
+def declared(root: Path) -> dict[str, str]:
+    """``{normalized name: identity}`` of *root*'s declared editable NATIVE path sources (``[tool.uv.sources]``)."""
+    manifest = root / 'pyproject.toml'
+    if not manifest.is_file():
+        return {}
+    sources: dict[str, Any] = (
+        tomllib.loads(manifest.read_text(encoding='utf-8')).get('tool', {}).get('uv', {}).get('sources', {})
+    )
+    found: dict[str, str] = {}
+    for name, row in sources.items():
+        entry = cast('dict[str, Any]', row) if isinstance(row, dict) else {}
+        if entry.get('editable') and isinstance(path := entry.get('path'), str):
+            inputs, native = inputs_root(root / path)
+            if native:
+                found[_normalized(name)] = identity(inputs)
+    return found
+
+
+def _site(prefix: Path) -> list[str]:
+    return [str(p) for p in (prefix / 'Lib' / 'site-packages', *prefix.glob('lib/python*/site-packages'))]
+
+
+def installed(prefix: Path) -> dict[str, str]:
+    """``{normalized name: stamped identity}`` of the editable natives installed in the environment at *prefix*."""
+    return {
+        name: _installed_identity(dist)
+        for name, dist, _root, native in _editables(metadata.distributions(path=_site(prefix)))
+        if native
+    }
+
+
+def stamp(prefix: Path, identities: dict[str, str]) -> None:
+    """Write each identity of *identities* into its distribution's ``.dist-info`` in the environment at *prefix*."""
+    for dist in metadata.distributions(path=_site(prefix)):
+        built = identities.get(_normalized(dist.metadata['Name'] or ''))
+        info = getattr(dist, '_path', None)
+        if built is not None and isinstance(info, Path):
+            (info / STAMP).write_text(built, encoding='utf-8')
+
+
+def native_suffix(prefix: Path) -> str:
+    """What the natives stamped in the environment at *prefix* add to ``dep``'s key: a rebuild MOVES it."""
+    stamps = installed(prefix)
+    return ''.join(f'+native:{name}={built}' for name, built in sorted(stamps.items()))
+
+
+def reinstall(live: Path, natives: dict[str, str]) -> list[str]:
+    """The ``uv sync`` flags rebuilding each of *natives* whose inputs are not those *live*'s build carries.
+
+    uv rebuilds a path dependency only when its cache keys say so; a native stamped from other inputs than the
+    tree's is rebuilt by name, so a sync never reports "unchanged" over a stale native (v1 #1 67154).
+    """
+    carried = installed(live)
+    return [f'--reinstall-package={name}' for name, built in natives.items() if carried.get(name) != built]
+
+
+def stamped(then: Callable[[], int], prefix: Path, natives: dict[str, str]) -> Callable[[], int]:
+    """*then*, followed -- when it succeeds -- by stamping *natives* into *prefix*, in the same seat."""
+
+    def run() -> int:
+        code = then()
+        if not code:
+            stamp(prefix, natives)
+        return code
+
+    return run

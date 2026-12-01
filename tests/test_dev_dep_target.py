@@ -8,10 +8,11 @@ import subprocess
 import sys
 import time
 import venv
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from _venv_fake import uv_child
@@ -709,3 +710,25 @@ def test_dep_main_refuses_another_primary_checkout_in_one_line_with_its_door(tmp
     assert len(lines) == 1, lines
     assert lines[0].startswith('REFUSED: '), lines
     assert f'cd {sibling} && {sys.executable} -m dev_lab.dev.dep --bootstrap {sibling}' in lines[0], lines
+
+
+def test_a_built_environment_is_current_for_venvfollow_so_a_switch_rebuilds_nothing(tmp_path) -> None:
+    """v1 #1 65743, 67672: `git switch` at the same commit started a full 4 GB rebuild beside a complete env.
+
+    dep's own build stamps the follow key, so an unchanged key with a complete environment is a no-op.
+    PLANTED CONTROL: before any build the follow is due.
+    """
+    from dev_lab.dev import venvfollow  # noqa: PLC0415 -- this one test's subject
+
+    (tmp_path / 'pyproject.toml').write_text('[project]\nname="empty"\nversion="0"\n', encoding='utf-8')
+    assert venvfollow.stale(tmp_path) is not None
+    _calls, recorded = _recording()
+    run = cast('Callable[..., Any]', recorded)
+    assert dep.main(['--bootstrap', str(tmp_path)], cwd=tmp_path, run=run) == 0
+    assert (venvpointer.current(tmp_path) / venvfollow.ENV_STAMP).read_text(encoding='utf-8') == venvfollow.env_key(
+        tmp_path
+    )
+    python = venvfollow.venv_python(tmp_path)  # the fake uv writes no interpreter; a real build does
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
+    assert venvfollow.stale(tmp_path) is None

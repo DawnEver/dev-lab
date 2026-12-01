@@ -82,12 +82,14 @@ with importing(entry=__name__ == '__main__'):
         _dep_local,
         _dep_plan,
         _dep_project,
+        buildidentity,
         cargostep,
         depneeds,
         devdeclared,
         heavybox,
         toolchain,
         venvcurrent,
+        venvfollow,
         worktreeseeds,
     )
     from dev_lab.dev._dep_aftersync import after_sync, retire_anchors
@@ -257,7 +259,7 @@ def mutate(
 def _snapshot(python: str | None) -> tuple[str, str]:
     """Read the target with stdlib only; an empty venv need not import lab_commons."""
     if python is None:
-        return sys.prefix, current_env_key()
+        return sys.prefix, current_env_key() + buildidentity.native_suffix(Path(sys.prefix))  # a rebuild moves it
     script = (
         'import json,runpy,sys; '
         'm=runpy.run_path(sys.argv[1]); '
@@ -272,7 +274,7 @@ def _snapshot(python: str | None) -> tuple[str, str]:
         timeout=60,
     )
     prefix, key = json.loads(completed.stdout)
-    return str(prefix), str(key)
+    return str(prefix), str(key) + buildidentity.native_suffix(Path(prefix))
 
 
 def _key(port: Port, target: str | None) -> str:
@@ -404,6 +406,7 @@ def _run(
             selected,
             frozen=args.bootstrap is not None or locking,
         )
+        command += buildidentity.reinstall(live, natives := buildidentity.declared(root))  # stale natives rebuild
         overlay = _dep_local.step(
             root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
         )
@@ -429,27 +432,18 @@ def _run(
             cwd=root,
             environment=environment,
             census=census,
-            then=overlay,
+            then=buildidentity.stamped(overlay, prefix, natives),
         )
     except HeldEnvironmentError as exc:
         emit(f'REFUSED: {exc}')
         return 1
     emit(result.render())
     stale = publish_built(root, prefix, live, ok=not result.returncode, census=census)
-    _name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
+    if not args.dry_run and not result.returncode:  # venvfollow: this env IS current for its inputs (v1 #1 67672)
+        venvfollow.stamp(root, venvfollow.env_key(root))
+    _dep_project.name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
     synced = not args.dry_run and not result.returncode
     return result.returncode or (after_sync(root, python, run=run) if synced else 0) or stale
-
-
-def _name_a_stale_lock(
-    command: Sequence[str], root: Path, *, failed: bool, run: Callable[..., Any], environment: dict[str, str]
-) -> None:
-    """After a failed ``--locked`` sync: when *root*'s lock no longer matches its manifest, name the relock door."""
-    if not failed or '--locked' not in command:
-        return
-    check = _dep_project.lock_check_command(command)
-    if run_change(check, run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment):
-        emit(_dep_project.stale_lock_note(root))
 
 
 if __name__ == '__main__':
