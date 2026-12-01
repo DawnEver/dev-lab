@@ -424,3 +424,68 @@ def test_a_door_line_is_one_line_never_two(tmp_path: Path) -> None:
     one_line = {**payload, 'error': 'Exit code 1\nraises: refused -- the write is outside every writable root'}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(one_line))) == 0
     assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-RAISES']
+
+
+#: CONSTRUCTED from the Codex adapter's code (no recorded payload exists: the bridge persists no hook input). The
+#: bridge hands a host ``PostToolUse`` on as the canonical ``PostToolUse`` with the host's fields kept, so a shell call
+#: that exited non-zero carries no top-level ``error``: its status is nested in the response, beside its output.
+def _codex(command: str, exit_code: int, output: str, root: Path) -> dict[str, object]:
+    return {
+        'session_id': SESSION,
+        'thread_id': SESSION,
+        'cwd': str(root),
+        'hook_event_name': 'PostToolUse',
+        'tool_name': 'Bash',
+        'tool_input': {'command': command},
+        'tool_response': {'output': output, 'metadata': {'exit_code': exit_code, 'duration_seconds': 0.4}},
+    }
+
+
+def test_a_codex_shaped_call_that_exited_non_zero_is_a_failure_and_its_door_less_refusal_is_recorded(
+    tmp_path: Path,
+) -> None:
+    """The event name says "PostToolUse"; the nested exit status says FAILED, and that is what is classified."""
+    failed = _codex('python -m some.door', 1, 'box: refused -- no room within the queue limit\n', tmp_path)
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(failed))) == 0
+    assert [(line['rule'], line['remedy_present']) for line in _lines(tmp_path)] == [('UNNAMED-BOX', False)]
+
+
+@pytest.mark.parametrize('where', ['nested', 'response', 'top', 'text'])
+def test_a_non_zero_exit_status_is_read_wherever_the_harness_puts_it(tmp_path: Path, where: str) -> None:
+    said = 'box: refused -- no room within the queue limit'
+    payload = _codex('python -m some.door', 0, said, tmp_path)
+    payload['tool_response'] = {
+        'nested': {'output': said, 'metadata': {'exit_code': 3}},
+        'response': {'stdout': '', 'stderr': said, 'exitCode': 3},
+        'top': {'stdout': said},
+        'text': json.dumps({'output': said, 'metadata': {'exit_code': 3}}),
+    }[where]
+    if where == 'top':
+        payload['exit_code'] = 3
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-BOX']
+
+
+@pytest.mark.parametrize('printed', [_SHOWN_SOURCE, _MERGE_TREE, _NETVERB, _SOURCE_COMMENT, _RAISES_THEN_REFUSED])
+def test_a_codex_shaped_call_that_exited_zero_is_a_success_whatever_it_printed(tmp_path: Path, printed: str) -> None:
+    """An explicit exit 0 is a success on any event name: a source listing full of refusal words is output.
+
+    PLANTED CONTROL: the same payload with no event name and no status still reads only its stderr, as before.
+    """
+    for payload in (
+        _codex('git show HEAD', 0, printed, tmp_path),
+        {**_codex('git show HEAD', 0, printed, tmp_path), 'hook_event_name': ''},
+        {
+            **_codex('git show HEAD', 0, '', tmp_path),
+            'tool_response': {'stdout': '', 'stderr': printed, 'exit_code': 0},
+        },
+    ):
+        assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+        assert not walls.ledger(tmp_path).exists()
+    unsaid = {
+        'session_id': SESSION,
+        'cwd': str(tmp_path),
+        'tool_response': {'stdout': '', 'stderr': 'box: refused -- x'},
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(unsaid))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-BOX']

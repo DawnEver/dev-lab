@@ -45,6 +45,7 @@ from lab_commons import launch
 from lab_commons.log import emit
 
 from dev_lab.dev import metrics
+from dev_lab.dev._walls_outcome import error_text
 from dev_lab.dev.datedlog import date_parts
 from dev_lab.dev.disclosure import DETAILS_PREFIX
 from dev_lab.dev.native_session import session_of
@@ -84,8 +85,6 @@ UNNAMED: Final = 'UNNAMED'
 _HARNESS: Final = re.compile(
     r"(?i)permission to use \S+ (?:has been|was) denied|doesn't want to proceed|tool use was rejected"
 )
-#: The hook event of a tool call that SUCCEEDED; a failed call arrives as ``PostToolUseFailure`` with its error.
-SUCCEEDED: Final = 'PostToolUse'
 #: A door's own refusal line, ``box: refused -- ...``: the door is the word before the colon. ONE LINE: the
 #: whitespace is horizontal, so ``Raises:`` followed by an indented ``Refused: ...`` on the next line (a
 #: docstring in a source listing, measured on a consumer 2026-12-01 as UNNAMED-RAISES) is two lines, no door.
@@ -333,23 +332,6 @@ def open_walls(root: Path, session: str) -> tuple[str, ...]:
     return tuple(still)
 
 
-def _error_text(payload: dict) -> str:
-    """The text of a tool OUTCOME that can be a refusal: a denial envelope's error, else a response's stderr.
-
-    The outcome is classified before any line is read: a successful tool's text output -- a ``Get-Content`` of a
-    source file whose docstring talks about refusals (v1 #1 comment 60309) -- is what the tool printed, never a
-    refusal, so it yields nothing to inspect. Nor is the stderr of a tool that SUCCEEDED (a ``PostToolUse`` event with
-    no error): git and the retry door narrate there, and a quoted refusal in that narration refused nothing.
-    """
-    said = payload.get('error')
-    if isinstance(said, str):
-        return said
-    if payload.get('hook_event_name') == SUCCEEDED:
-        return ''
-    response = payload.get('tool_response')
-    return str(response.get('stderr') or '') if isinstance(response, dict) else ''
-
-
 def _leads_with_rule(text: str) -> bool:
     """Whether *text*'s first line, past the harness's ``Exit code N``, is a rule line: a refusal leads its text.
 
@@ -375,7 +357,7 @@ def _family_lines(text: str) -> str:
 
 
 def _post_tool(payload: dict) -> None:
-    text = _family_lines(_error_text(payload))
+    text = _family_lines(error_text(payload))
     if not _is_refusal(text) or any(line.lstrip().startswith(DETAILS_PREFIX) for line in text.splitlines()):
         return
     command = (payload.get('tool_input') or {}).get('command') or ''
