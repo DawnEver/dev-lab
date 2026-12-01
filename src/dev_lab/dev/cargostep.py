@@ -187,8 +187,9 @@ def crate_step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    code = tee([cargo, 'test', '--manifest-path', manifest, '--locked'], cwd=root, handle=handle)
-    return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
+    return _boxed_tee(
+        root, name, [cargo, 'test', '--manifest-path', manifest, '--locked'], 'test', handle=handle, tee=tee
+    )
 
 
 def items(root: Path, sha: str) -> list[dict[str, str]]:
@@ -233,11 +234,21 @@ def step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
+    return _boxed_tee(root, name, argv(cargo, manifest, command), command, handle=handle, tee=tee)
+
+
+def _boxed_tee(
+    root: Path, name: str, child: list[str], label: str, *, handle: IO[str], tee: Callable[..., int]
+) -> StepReport:
+    """THE one way a verify cargo step runs: *child* through the Box (:func:`heavybox.boxed`), teed into *handle*.
+
+    v1 #1 (2026-12-01): the targeted crate step teed ``cargo test`` straight to the host and escaped the Box
+    (``tests/test_arch_every_cargo_step_is_boxed.py``). A Box refusal truncates the step by name.
+    """
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         run, record = heavybox.boxed(
-            argv(cargo, manifest, command), command, root=root, queue_s=heavybox.MEASURE_WAIT_S,
-            outcome=Path(scratch) / 'outcome.json',
-        )  # fmt: skip
+            child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=Path(scratch) / 'outcome.json'
+        )
         code = tee(run, cwd=root, handle=handle)
         cut = heavybox.refused(record)
     if cut:
