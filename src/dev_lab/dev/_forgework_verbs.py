@@ -7,7 +7,10 @@ is :mod:`dev_lab.dev.forgework`.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+import hashlib
+import urllib.parse
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any, Final
 
 from dev_lab.dev import sessionprs
 from dev_lab.dev._forge_journal import LOOKBACK, Durable, Probe, since
@@ -22,7 +25,41 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forge import Forge
 
-__all__ = ['Verbs']
+__all__ = ['ATTACH_MAX_BYTES', 'GITHUB_NO_ATTACH', 'AttachRefused', 'Attached', 'Verbs', 'bounded']
+
+#: This door's bound on one comment attachment: the whole file is read into memory and sent in one request. The
+#: forge's own ``[attachment] MAX_SIZE`` and ``ALLOWED_TYPES`` may refuse less; its refusal is quoted as it came.
+ATTACH_MAX_BYTES: Final = 100 * 1024 * 1024
+#: GitHub has no REST endpoint that attaches a file to a comment (its web editor's upload is not an API).
+GITHUB_NO_ATTACH: Final = (
+    'GitHub has no REST API that attaches a file to a comment, so nothing was posted. Door: commit the file and '
+    'link its blob URL in the body, or attach it to a release (python -m dev_lab.dev.forge records put <name>) '
+    'and link that'
+)
+
+
+class AttachRefused(ValueError):
+    """An attachment this door will not send: its cause and door are the message."""
+
+
+def bounded(name: str, content: bytes) -> None:
+    """Raise :class:`AttachRefused` when *content* is past :data:`ATTACH_MAX_BYTES`, naming its size and door."""
+    if len(content) > ATTACH_MAX_BYTES:
+        msg = (
+            f'{name} is {len(content)} bytes, past the attachment bound of {ATTACH_MAX_BYTES} bytes. '
+            'Door: split or compress it, or commit it and link its blob URL'
+        )
+        raise AttachRefused(msg)
+
+
+@dataclass(frozen=True)
+class Attached:
+    """One file attached to a comment: its name, where it downloads from, its size and sha256."""
+
+    name: str
+    url: str
+    size: int
+    sha256: str
 
 
 def _recent(door: Verbs, collection: str) -> str:
@@ -49,6 +86,12 @@ class Verbs:
             self, method: str, path: str, body: Mapping[str, Any] | None = None, durable: Durable | None = None
         ) -> Any:  # noqa: ANN401 -- JSON
             """One REST call: :meth:`dev_lab.dev.forgework.Client.call`."""
+            ...
+
+        def upload(
+            self, path: str, *, field: str, filename: str, content: bytes, durable: Durable | None = None
+        ) -> Any:  # noqa: ANN401 -- JSON
+            """One multipart POST: :meth:`dev_lab.dev.forgework.Client.upload`."""
             ...
 
     @property
@@ -82,6 +125,21 @@ class Verbs:
         posted = comment_of(self.call('POST', path, payload, Durable(probe=probe)))
         record_own(f'{self.forge.identity}#{number}')  # TASK-HEARS-ITS-FORGE-EVENTS: own words are never news
         return posted
+
+    def comment_attach(self, comment: int, name: str, content: bytes) -> Attached:
+        """Attach *content* as *name* to comment *comment* (Gitea's comment assets API).
+
+        Raises:
+            AttachRefused: on GitHub (:data:`GITHUB_NO_ATTACH`), or past :data:`ATTACH_MAX_BYTES`.
+
+        """
+        if self.backend is GITHUB:
+            raise AttachRefused(GITHUB_NO_ATTACH)
+        bounded(name, content)
+        path = f'{self.repo}/issues/comments/{comment}/assets?name={urllib.parse.quote(name)}'
+        raw = self.upload(path, field='attachment', filename=name, content=content)
+        url = str(raw.get('browser_download_url') or '')
+        return Attached(str(raw.get('name') or name), url, len(content), hashlib.sha256(content).hexdigest())
 
     def issue_edit(self, number: int, body: str) -> Issue:
         """Replace an issue's body; the body is state, so no provenance line is added."""

@@ -98,7 +98,7 @@ from dev_lab.dev.forgefeedstatus import unheard_notice
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
-from dev_lab.dev.forgework import Client, Comment, Issue, PullRequest
+from dev_lab.dev.forgework import GITHUB, GITHUB_NO_ATTACH, AttachRefused, Client, Comment, Issue, PullRequest, bounded
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.native_session import current, session_of
 
@@ -205,7 +205,7 @@ def _dispatch(
         ('issue', 'list'): lambda: client.issue_list(state=args.state, limit=args.limit, labels=args.label),
         ('issue', 'view'): lambda: client.issue_view(args.number),
         ('issue', 'create'): lambda: _created(client, args),
-        ('issue', 'comment'): lambda: client.issue_comment(args.number, args.body),
+        ('issue', 'comment'): lambda: _commented(client, args),
         ('issue', 'close'): lambda: issuetracked.close(
             client, root, args.number, args.verified, load_policy(root).integration
         ),
@@ -224,6 +224,29 @@ def _dispatch(
         ),
     }
     return verbs[args.noun, args.verb]()
+
+
+def _commented(client: Client, args: argparse.Namespace) -> Comment:
+    """Post the comment, then attach each ``--attach`` file to it, printing its link, size and sha256.
+
+    Every file is read and bounded BEFORE the post, and GitHub (no attachment API) is refused there too, so a refusal
+    leaves no half-made comment.
+    """
+    if args.attach and client.backend is GITHUB:
+        raise AttachRefused(GITHUB_NO_ATTACH)
+    files: list[tuple[str, bytes]] = []
+    for named in args.attach:
+        try:
+            files.append((Path(named).name, Path(named).read_bytes()))
+        except OSError as unread:
+            msg = f'--attach {named} cannot be read ({unread}), so nothing was posted. Door: name a readable file'
+            raise AttachRefused(msg) from None
+        bounded(*files[-1])
+    posted = client.issue_comment(args.number, args.body)
+    for name, content in files:
+        done = client.comment_attach(posted.id, name, content)
+        emit(f'attached {done.name} {done.url} sha256={done.sha256} bytes={done.size}', err=args.json)
+    return posted
 
 
 def _pulls(client: Client, args: argparse.Namespace) -> tuple[PullRequest, ...]:
@@ -327,7 +350,8 @@ def _stopped(args: argparse.Namespace, stopped: BaseException) -> int:
             raise stopped
         stopped = RuntimeError(f'a step under the verb ended it with exit {stopped.code} and said nothing')
     answered = isinstance(
-        stopped, (ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, issuetracked.TrackedRefused)
+        stopped,
+        (ForgeCallFailed, AttachRefused, BudgetSpent, LabelMissing, ListingIncomplete, issuetracked.TrackedRefused),
     )
     if not answered and not creating:
         raise stopped

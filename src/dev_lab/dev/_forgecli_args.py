@@ -17,6 +17,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
 from dev_lab.dev.forge import Transport
+from dev_lab.dev.forgework import ATTACH_MAX_BYTES
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
 __all__ = ['PR_MEANINGS', 'STDIN_WAIT_S', 'parser', 'pr_verbs', 'refused', 'stdin_bytes', 'unknown_pr_verb']
@@ -110,6 +111,14 @@ def parser() -> argparse.ArgumentParser:
     comment.add_argument('number', type=int)
     comment.add_argument('--body', default='')
     comment.add_argument('--body-file', help=_BODY_FILE)
+    comment.add_argument(
+        '--attach',
+        nargs='+',
+        default=[],
+        metavar='PATH',
+        help=f'files attached to the comment (Gitea; at most {ATTACH_MAX_BYTES >> 20} MiB each); '
+        'each prints its link and sha256',
+    )
     pr = nouns.add_parser(
         'pr',
         formatter_class=argparse.RawDescriptionHelpFormatter,

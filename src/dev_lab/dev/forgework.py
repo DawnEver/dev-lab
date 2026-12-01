@@ -62,7 +62,7 @@ from dev_lab.dev._forgebackends import (
     backend_for,
 )
 from dev_lab.dev._forgework_kept import KeptReads
-from dev_lab.dev._forgework_verbs import Verbs
+from dev_lab.dev._forgework_verbs import ATTACH_MAX_BYTES, GITHUB_NO_ATTACH, Attached, AttachRefused, Verbs, bounded
 from dev_lab.dev.forge import (
     Forge,
     Transport,
@@ -85,16 +85,21 @@ from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 __all__ = [
     'ACTIONS_BOT',
+    'ATTACH_MAX_BYTES',
     'GITEA',
     'GITEA_ACTIONS_LOGIN',
     'GITHUB',
     'GITHUB_HOST',
+    'GITHUB_NO_ATTACH',
+    'AttachRefused',
+    'Attached',
     'Backend',
     'Client',
     'Comment',
     'Issue',
     'PullRequest',
     'backend_for',
+    'bounded',
     'comment_of',
     'is_pull',
     'pull_of',
