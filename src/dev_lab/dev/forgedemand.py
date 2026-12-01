@@ -20,12 +20,16 @@ from __future__ import annotations
 
 import gzip
 import json
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.compute import learned
 from lab_commons.compute.measured import HEAVY_SHARE
 from lab_commons.compute.model import Demand
+from lab_commons.hpc.builds import Builds, builds_at
+from lab_commons.hpc.layout import RootUndeclared, local_root
+from lab_commons.hpc.prep import INSTALLED
 from lab_commons.log import emit
 
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -35,11 +39,9 @@ from dev_lab.dev.forgerecords import listing
 from dev_lab.dev.platformparts import origin_url
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from dev_lab.dev.forgework import Client
 
-__all__ = ['LIMIT', 'part_demand', 'refresh', 'refresh_checkout']
+__all__ = ['LIMIT', 'account_envs', 'env_standing', 'part_demand', 'refresh', 'refresh_checkout', 'seat_builds']
 
 #: The most records one call downloads.
 LIMIT: Final = 20
@@ -80,7 +82,37 @@ def refresh_checkout(root: Path, *, limit: int = LIMIT) -> int:
     return refresh(repo, client, limit=limit)
 
 
-def part_demand(repo_url: str, *, ceiling_gb: float | None) -> Callable[[frozenset[str]], Demand]:
+def seat_builds(root: Path, sha: str) -> Builds:
+    """The builds a cluster seat runs *sha* with -- the ONE call its submit and its file demand both key from."""
+    return builds_at(root, sha, python='')
+
+
+def account_envs() -> Path | None:
+    """``<root>/envs`` of the account this runs on; ``None`` off an account (no ``LAB_ROOT``): nothing stands."""
+    try:
+        return Path(local_root().root) / 'envs'
+    except RootUndeclared:
+        return None
+
+
+def seat_env_key(root: Path, sha: str) -> str:
+    """*sha*'s env key on a seat; ``''`` when the commit declares no build or git cannot read it (nothing stands)."""
+    try:
+        return seat_builds(root, sha).env_key
+    except ValueError, OSError, subprocess.CalledProcessError:
+        return ''
+
+
+def env_standing(envs: Path, key: str) -> bool:
+    """Whether the env of *key* stands built and stamped under the account's *envs* (``<root>/envs``).
+
+    Every run of one key shares that env (:func:`lab_commons.hpc.shell.build_script`), so a part whose env stands
+    asks only its own tree's files (v1 #1 61252). An unstamped env is a build in progress or a failed one: missing.
+    """
+    return bool(key) and (envs / key / INSTALLED).is_file()
+
+
+def part_demand(repo_url: str, *, ceiling_gb: float | None) -> learned.ClusterAsk:
     """``needs -> Demand`` a cluster part claims: ``cluster_demand``, its ``mem_gb`` held to the heavy bar.
 
     The bar is ``HEAVY_SHARE`` of *ceiling_gb* (``None``: no ceiling, nothing held).
@@ -96,8 +128,8 @@ def part_demand(repo_url: str, *, ceiling_gb: float | None) -> Callable[[frozens
         return asked
     bar = HEAVY_SHARE * ceiling_gb
 
-    def ask(needs: frozenset[str]) -> Demand:
-        demand = asked(needs)
+    def ask(needs: frozenset[str], /, *, env_ready: bool = False) -> Demand:
+        demand = asked(needs, env_ready=env_ready)
         return Demand({**demand, 'mem_gb': min(demand['mem_gb'], bar)})
 
     return ask

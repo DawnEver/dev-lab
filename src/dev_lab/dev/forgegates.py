@@ -18,10 +18,18 @@ in, :mod:`dev_lab.dev._ready_approval`); an undeclared repo is never asked:
   that exact head (the review's ``commit_id``). The merge decision reads the same gate
   (:func:`dev_lab.dev.forgemerge.judged`), so a ready PR whose head moved past its review waits.
 
-THE BREAK-GLASS GATE, every repo (``BREAK-GLASS-NEEDS-EVIDENCE``; audit 2026-11-30: 55 merges since 11-29 carried no
-verdict): ``forge pr breakglass N`` is refused unless the head carries a ``success`` verdict -- an evidence status
-or a test part (``tests/<part>``; the review is no verdict) -- and, when it changes a guarded path, a forge review
-approving that head. Break-glass skips the merge FLOW, never the evidence.
+THE BREAK-GLASS GATE, OPT-IN (``breakglass_evidence = true``, ``BREAK-GLASS-NEEDS-EVIDENCE``): break-glass is the
+door that bypasses tests (user ruling 2026-11-30), so by default it asks for nothing. A repo that declares the key
+refuses ``forge pr breakglass N`` unless the head carries a ``success`` verdict -- an evidence status or a test part
+(``tests/<part>``; the review is no verdict) -- and, when it changes a guarded path, a forge review approving it.
+
+ADMISSION (v1 ruling D394, :func:`admission`): what a PR needs, computed from its diff rather than decided by each
+seat. Evidence is the author's local verification in the PR BODY -- a passing ``VERDICT`` line (the targeted verify's
+stamp, :data:`dev_lab.dev.logref.MARKER`), plus a cargo test or clippy summary line when the diff touches Rust. A
+review is required only where the diff touches a path matching ``[tool.dev_lab.ready] substantive`` (globs the repo
+declares; dev-lab hard-codes none). Behind never blocks; only a textual conflict with the target sends a PR back.
+``EVIDENCE-AT-HEAD`` accepts that body evidence beside an ``evidence/*`` status, and a repo declaring ``substantive``
+has ``D323-REVIEWER`` fire on those globs instead of the derived guarded set. ``forge admission`` posts the record.
 
 The changed paths and the reviews are read from the forge (``pulls/N/files``, ``pulls/N/reviews``), never the
 checkout, so both doors work from any checkout of the repo.
@@ -32,8 +40,8 @@ from __future__ import annotations
 import re
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Final, cast
 
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
@@ -42,6 +50,7 @@ from dev_lab.dev.forgepulls import pages, pr_list
 from dev_lab.dev.forgereview_independent import guarded
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.issueref import REF_VERBS
+from dev_lab.dev.logref import MARKER
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -49,17 +58,24 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
+    'ADMISSIBLE',
     'BREAKGLASS',
+    'CONFLICT',
     'EVIDENCE',
+    'NEEDS_EVIDENCE',
+    'NEEDS_REVIEW',
     'ONE_PR',
     'REVIEWER',
+    'Admission',
     'Wall',
+    'admission',
     'breakglass_walls',
     'changed_paths',
     'declares',
     'merge_walls',
     'ready_walls',
     'reviewed_at',
+    'substantive',
 ]
 
 ONE_PR: Final = 'ONE-PR-PER-TASK'
@@ -69,10 +85,108 @@ BREAKGLASS: Final = 'BREAK-GLASS-NEEDS-EVIDENCE'
 
 #: ``[tool.dev_lab.<TABLE>]`` holds the keys turning each ready gate on.
 TABLE: Final = 'ready'
-_KEYS: Final = {ONE_PR: 'one_pr_per_task', EVIDENCE: 'evidence_at_head', REVIEWER: 'reviewer_at_head'}
+_KEYS: Final = {
+    ONE_PR: 'one_pr_per_task',
+    EVIDENCE: 'evidence_at_head',
+    REVIEWER: 'reviewer_at_head',
+    BREAKGLASS: 'breakglass_evidence',
+}
 
 _TASK_REF: Final = re.compile(rf'\b(?:{"|".join(REF_VERBS)})\s+#(\d+)\b', re.IGNORECASE)
 _APPROVED: Final = 'APPROVED'
+
+#: The four admission verdicts, in the order one shadows the next: a conflict first, then evidence, then review.
+ADMISSIBLE: Final = 'admissible'
+NEEDS_REVIEW: Final = 'needs-review'
+NEEDS_EVIDENCE: Final = 'needs-evidence'
+CONFLICT: Final = 'conflict'
+_SUBSTANTIVE: Final = 'substantive'
+#: A passing verify stamp: ``VERDICT result=PASS tree=... selector=...`` (:func:`dev_lab.dev.logref.stamp_line`).
+_VERDICT_LINE: Final = re.compile(
+    '^' + re.escape(MARKER) + r'result=pass\b.*\btree=\S+.*\bselector=', re.IGNORECASE | re.MULTILINE
+)
+#: A cargo summary: libtest's ``test result: ok.`` or a clippy run that finished.
+_CARGO_LINE: Final = re.compile(
+    r'^.*(?:test result: ok\.|clippy.*Finished|Finished.*clippy).*$', re.IGNORECASE | re.MULTILINE
+)
+_NO_VERDICT: Final = 'a VERDICT line (the targeted verify output) in the PR body'
+_NO_CARGO: Final = 'a cargo test or clippy summary line in the PR body (the diff touches Rust)'
+
+
+@dataclass(frozen=True)
+class Admission:
+    """What one PR head needs before it may merge, from its diff, its body and its conflict flag (D394)."""
+
+    review_paths: tuple[str, ...]
+    reviewed: bool
+    evidence_missing: tuple[str, ...]
+    conflict: bool
+
+    @property
+    def review_required(self) -> bool:
+        """Whether the diff touches a declared substantive path."""
+        return bool(self.review_paths)
+
+    @property
+    def evidence_present(self) -> bool:
+        """Whether the body carries every evidence line the diff asks for."""
+        return not self.evidence_missing
+
+    @property
+    def verdict(self) -> str:
+        """One of :data:`CONFLICT`, :data:`NEEDS_EVIDENCE`, :data:`NEEDS_REVIEW`, :data:`ADMISSIBLE`."""
+        if self.conflict:
+            return CONFLICT
+        if self.evidence_missing:
+            return NEEDS_EVIDENCE
+        return NEEDS_REVIEW if self.review_required and not self.reviewed else ADMISSIBLE
+
+    def describe(self) -> str:
+        """One line naming exactly what is missing, or that nothing is."""
+        missing = ['a textual merge conflict with the target: sync it'] if self.conflict else []
+        missing += [f'missing {one}' for one in self.evidence_missing]
+        if self.review_required and not self.reviewed:
+            missing.append(f'a review approving this head (substantive: {", ".join(self.review_paths)})')
+        return f'{self.verdict}: ' + ('; '.join(missing) if missing else 'nothing missing')
+
+
+def _rust(path: str) -> bool:
+    return path.endswith('.rs') or PurePosixPath(path).name in {'Cargo.toml', 'Cargo.lock'}
+
+
+def admission(
+    paths: Sequence[str], body: str, *, conflict: bool, substantive: Sequence[str], reviewed: bool = False
+) -> Admission:
+    """The :class:`Admission` of a head changing *paths* with PR *body*; *reviewed*: approved at this head."""
+    review = tuple(p for p in paths if any(PurePosixPath(p).full_match(glob) for glob in substantive))
+    missing = [] if _VERDICT_LINE.search(body) else [_NO_VERDICT]
+    if any(_rust(p) for p in paths) and not _CARGO_LINE.search(body):
+        missing.append(_NO_CARGO)
+    return Admission(review, reviewed, tuple(missing), conflict)
+
+
+def _table(root: Path) -> dict[str, object]:
+    path = root / 'pyproject.toml'
+    if not path.is_file():
+        return {}
+    return declared_table(tomllib.loads(path.read_text(encoding='utf-8')), TABLE) or {}
+
+
+def substantive(root: Path) -> tuple[str, ...]:
+    """``[tool.dev_lab.ready] substantive``: the globs whose change needs a review; empty when undeclared.
+
+    Raises:
+        ValueError: the key holds anything but a list of strings.
+
+    """
+    value = _table(root).get(_SUBSTANTIVE, [])
+    globs = (
+        tuple(one for one in cast('list[object]', value) if isinstance(one, str)) if isinstance(value, list) else None
+    )
+    if globs is not None and len(globs) == len(cast('list[object]', value)):
+        return globs
+    msg = f'[tool.dev_lab.{TABLE}] {_SUBSTANTIVE} = {value!r}: declare a list of path globs'
+    raise ValueError(msg)
 
 
 @dataclass(frozen=True)
@@ -99,11 +213,7 @@ def declares(root: Path, rule: str) -> bool:
         ValueError: the key holds anything but a boolean (a planted ``"yes"`` is refused, never read as true).
 
     """
-    path = root / 'pyproject.toml'
-    if not path.is_file():
-        return False
-    table: dict[str, object] = declared_table(tomllib.loads(path.read_text(encoding='utf-8')), TABLE) or {}
-    value = table.get(_KEYS[rule], False)
+    value = _table(root).get(_KEYS[rule], False)
     if value is True or value is False:
         return value
     msg = f'[tool.dev_lab.{TABLE}] {_KEYS[rule]} = {value!r}: declare true or false'
@@ -145,6 +255,8 @@ def _evidence(client: Client, pull: PullRequest) -> list[Wall]:
     statuses = status_list(client, pull.head_sha)
     if any(one.context.startswith(EVIDENCE_PREFIX) and one.state == 'success' for one in statuses):
         return []
+    if admission(changed_paths(client, pull.number), pull.body, conflict=False, substantive=()).evidence_present:
+        return []  # the author's local VERDICT line (and cargo line, on a Rust diff) in the body (D394)
     held = [f'{one.context}={one.state}' for one in statuses if one.context.startswith(EVIDENCE_PREFIX)]
     seen = f' (it carries {", ".join(held)})' if held else ''
     return [Wall(
@@ -156,7 +268,9 @@ def _evidence(client: Client, pull: PullRequest) -> list[Wall]:
 
 
 def _reviewer(root: Path, client: Client, pull: PullRequest, rule: str) -> list[Wall]:
-    touched = guarded(root, changed_paths(client, pull.number))
+    paths = changed_paths(client, pull.number)
+    globs = substantive(root)
+    touched = admission(paths, '', conflict=False, substantive=globs).review_paths if globs else guarded(root, paths)
     if not touched or reviewed_at(client, pull):
         return []
     return [Wall(
@@ -200,5 +314,7 @@ def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
 
 
 def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
-    """Why *pull* may not merge by break-glass: no verdict at its head, or a contracts-tier head with no review."""
+    """Why *pull* may not merge by break-glass, when *root* declares the gate: no verdict, or no contracts review."""
+    if not declares(root, BREAKGLASS):
+        return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
     return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]

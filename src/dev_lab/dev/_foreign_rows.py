@@ -128,7 +128,7 @@ EVICTED: Final[dict[str, str]] = {
         'that travel with the readings above.'
     ),
     'src/dev_lab/dev/agent_wiring.py::path': (
-        'THE THREE `.claude/` PATHS, AND THEY ARE IN THE MACHINERY. `deny-commands.js`, '
+        'THE THREE `.claude/` PATHS, AND THEY ARE IN THE MACHINERY. `deny-commands.cjs`, '
         '`deny-rules.json` and `settings.json` resolve in all three consumers and in NEITHER this '
         'checkout -- the guard hardcodes a layout it cannot itself exhibit. The three names become '
         'an argument, which both consumers` placement rosters name `agent_guard` against, so the '
@@ -181,7 +181,7 @@ SYNTHETIC: Final[dict[str, str]] = {
         'the control writes into a tmp repo and convicts; they name no file in any checkout.'
     ),
     'src/dev_lab/dev/claudelayout.py::path': (
-        'CLAUDE_ENTRIES, the closed `.claude/` inventory (`hooks/deny-commands.js` and its siblings): the '
+        'CLAUDE_ENTRIES, the closed `.claude/` inventory (`hooks/deny-commands.cjs` and its siblings): the '
         'family-managed names every adopting checkout holds; they name no file of a particular sibling.'
     ),
     'src/dev_lab/dev/_famfiles_registry.py::path': (

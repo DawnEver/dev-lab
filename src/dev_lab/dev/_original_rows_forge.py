@@ -178,4 +178,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'issueclaim',  # leased issue claims and the queue render, split from forgeissue (2026-11-30)
     'issuecomments',  # issue comment reads, split from forgeissue (2026-11-30)
     'forgetaskplan',  # a tracked task's plan, scope and verified closure, split from forgeissue (2026-11-30)
+    'forgedeadline',  # ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
+    'forgegittimeout',  # ORIGINAL: 2026-11-30, a git timeout under a forge verb is retried, then named
+    'retentionfailed',  # ORIGINAL: 2026-11-30, a failed run's tree kept the ruled 30 days (v1 #1 61252)
+    'retentionqueue',  # ORIGINAL: 2026-12-01, the queue half of retention's in-flight rule, split from retentionplan
 )

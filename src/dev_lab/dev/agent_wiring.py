@@ -63,7 +63,7 @@ __all__ = [
 #: other boxes, so an absolute ``site-packages`` path in the hook command would be true on exactly
 #: one machine. These are the spellings consumer-a already uses, so the one repo that was
 #: guarded before this module existed verifies as installed rather than as a variant.
-ENGINE_REL: Final = '.claude/hooks/deny-commands.js'
+ENGINE_REL: Final = '.claude/hooks/deny-commands.cjs'
 RULES_REL: Final = '.claude/hooks/deny-rules.json'
 SETTINGS_REL: Final = '.claude/settings.json'
 
@@ -71,7 +71,7 @@ SETTINGS_REL: Final = '.claude/settings.json'
 #: per platform (and the main checkout's from a linked worktree). A hook spelling ``.venv`` inline drifts
 #: from it -- a downstream repo pins that (``test_no_hook_spells_its_own_interpreter``). A repo's own launcher at
 #: this path is kept: the install writes it only where none is.
-LAUNCHER_REL: Final = '.claude/hooks/py.js'
+LAUNCHER_REL: Final = '.claude/hooks/py.cjs'
 
 #: The hook command line, DERIVED from the two paths above rather than spelled twice -- the lesson
 #: :data:`dev_lab.dev._hook_shim.INSTALL_COMMAND` records: a restatement of a path is a place

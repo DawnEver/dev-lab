@@ -412,3 +412,14 @@ def lock_upgrade(
         moved = uvrelease.release(pin_file(root), required)
         pin_uv(root, required, {key: digest for key, (_asset, digest) in moved.assets.items()})
     return code
+
+
+def name_a_stale_lock(
+    command: Sequence[str], root: Path, *, failed: bool, run: Callable[..., Any], environment: dict[str, str]
+) -> None:
+    """After a failed ``--locked`` sync: when *root*'s lock no longer matches its manifest, name the relock door."""
+    if not failed or '--locked' not in command:
+        return
+    check = lock_check_command(command)
+    if run_change(check, run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment):
+        emit(stale_lock_note(root))

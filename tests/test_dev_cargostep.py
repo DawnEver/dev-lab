@@ -180,14 +180,19 @@ def test_a_selected_crate_runs_cargo_test_through_the_verify_native_steps(tmp_pa
     """The targeted verify path: a crate's ``cargo test`` runs, red by name; a ``.py``-only selection runs none."""
     seen: list[list[str]] = []
 
+    boxes: list[list[str]] = []
+
     def tee(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
         del cwd, handle
-        seen.append(argv)
-        return 101
+        boxes.append(argv)
+        return _boxed(lambda child: seen.append(child) or 101)(argv)
 
     crate = 'rust/crates/a/Cargo.toml'
     red = cargostep.crate_step(tmp_path, crate, handle=io.StringIO(), tee=tee, cargo='cargo')
-    assert seen == [['cargo', 'test', '--manifest-path', crate, '--locked']]
+    assert [child[:2] + child[4:] if child[2:3] == ['-j'] else child for child in seen] == [
+        ['cargo', 'test', '--manifest-path', crate, '--locked']
+    ], 'the Box may only add its job bound'
+    assert '--outcome' in boxes[0], 'v1 #1: the targeted crate run goes through the Box, as the workspace step does'
     assert (red.name, red.failures) == (f'cargo test {crate}', (f'cargo test {crate}',))
     missing = cargostep.crate_step(tmp_path, crate, handle=io.StringIO(), tee=tee, cargo=None)
     assert 'no cargo on this host' in missing.truncated[0]
@@ -197,4 +202,4 @@ def test_a_selected_crate_runs_cargo_test_through_the_verify_native_steps(tmp_pa
     assert seen == []
     stepped = native_steps(tmp_path, (), (), (crate,), handle=io.StringIO(), cargo=False, tee=tee)
     assert [one.name for one in stepped] == [f'cargo test {crate}']
-    assert [argv[1:] for argv in seen] == [['test', '--manifest-path', crate, '--locked']]
+    assert [argv[-3:] for argv in seen] == [['--manifest-path', crate, '--locked']]

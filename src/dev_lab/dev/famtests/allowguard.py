@@ -37,7 +37,7 @@ contradictions over zero probed rows is not agreement -- it is an unasked questi
 
 THE SUBJECT IS THE CONSUMER'S OWN ENGINE, and that had to be decided rather than inherited. Until
 2026-09-17 this body drove the copy inside the installed wheel while its sibling
-:mod:`dev_lab.dev.famtests.agentguard` drove ``<root>/.claude/hooks/deny-commands.js``; one
+:mod:`dev_lab.dev.famtests.agentguard` drove ``<root>/.claude/hooks/deny-commands.cjs``; one
 consumer adopted four of the five bodies and refused this one over that contradiction instead of
 weakening its arm, which was the right call. :func:`contradictions` now takes the engine as a PATH --
 the family's one spelling for *whose copy* -- defaulting to the one beside the rules it was handed,
@@ -161,13 +161,13 @@ def contradictions(settings: Path, rules: Path, *, cwd: Path, engine: Path | Non
     """Every allow row in *settings* whose own promise *rules* refuses, and what it was asked.
 
     The engine is DRIVEN through :func:`dev_lab.dev.agenthooks.run_engine` -- a real
-    ``deny-commands.js`` under ``node``, on the real payload shape -- because comparing an allow glob
+    ``deny-commands.cjs`` under ``node``, on the real payload shape -- because comparing an allow glob
     against a deny regex by eye is the reasoning this measurement exists to replace.
 
     WHICH COPY IS THE SUBJECT, AND WHY THE DEFAULT IS THE CONSUMER'S. This body used to drive
     :func:`dev_lab.dev.agenthooks.decide`, which names a SHIPPED engine and therefore always
     judged the copy inside the installed wheel -- while :func:`dev_lab.dev.famtests.agentguard.decision_for`,
-    one module over in the same package, drove ``<root>/.claude/hooks/deny-commands.js``. Two bodies,
+    one module over in the same package, drove ``<root>/.claude/hooks/deny-commands.cjs``. Two bodies,
     opposite answers to *which file is the subject*, and a consumer refused to adopt this one for
     exactly that reason rather than weakening its own arm. The consumer was right, and not as a
     preference: measured 2026-09-17, the installed engines in three repos had drifted far enough to
@@ -183,7 +183,7 @@ def contradictions(settings: Path, rules: Path, *, cwd: Path, engine: Path | Non
         settings: the ``settings.json`` whose ``permissions.allow`` rows are the declaration.
         rules: the ``deny-rules.json`` those rows are judged against.
         cwd: the tool call's working directory, which the engine expands into ``{root}``.
-        engine: the ``deny-commands.js`` to run. Defaults to the one BESIDE *rules*
+        engine: the ``deny-commands.cjs`` to run. Defaults to the one BESIDE *rules*
             (:func:`dev_lab.dev.agent_guard.engine_beside`) -- the copy that repo really runs.
             Pass :func:`dev_lab.dev.agenthooks.engine_path` to ask about the wheel's instead.
 
