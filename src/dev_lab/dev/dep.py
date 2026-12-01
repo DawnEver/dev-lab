@@ -405,7 +405,7 @@ def _run(
     stale = publish_built(root, prefix, live, ok=not result.returncode, census=census)
     _name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
     synced = not args.dry_run and not result.returncode
-    return result.returncode or (after_sync(root, python, run=run) if synced else 0) or stale
+    return result.returncode or (after_sync(root, python, run=run, relocked=locking) if synced else 0) or stale
 
 
 def _name_a_stale_lock(
