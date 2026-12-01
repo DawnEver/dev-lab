@@ -125,8 +125,15 @@ def citation_problems(cites: Iterable[Citation], branch_task: str | None, journa
             problems.append(f'User-Ruling: {cite} -- the journal of task {slug} cannot be read: {exc}')
             continue
         if cite.n not in decisions:
-            problems.append(f'User-Ruling: {cite} -- task {slug} records no decision D{cite.n}')
+            problems.append(
+                f'User-Ruling: {cite} -- task {slug} records no decision D{cite.n}: journal the user words '
+                'first (or fetch the ledger if it landed upstream), or cite another task as `User-Ruling: <task>/D<n>`'
+            )
         elif not _USER.match(decisions[cite.n]):
             said = decisions[cite.n][:80]
-            problems.append(f'User-Ruling: {cite} is not a user ruling: {slug} D{cite.n} reads "{said}"')
+            problems.append(
+                f'User-Ruling: {cite} is not a user ruling: {slug} D{cite.n} reads "{said}" -- cite a journal row in '
+                "the user's own words (opening `(user ...)`, `user:` or `USER RULING`) as `User-Ruling: D<n>` on a "
+                'pr/<task>/... branch or `User-Ruling: <task>/D<n>` anywhere'
+            )
     return problems
