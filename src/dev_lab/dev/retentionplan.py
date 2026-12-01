@@ -10,7 +10,10 @@ derived from what each is FOR, not from what happens to name it:
   <lab_commons.hpc.gather.gather_run>` folds them into the record. Of its ~22 k files only the streams of the
   round in flight (``.lab-ci/<tag>.jsonl``, one file) are read after its jobs end: the carry takes a SUPERSEDED
   run's finished shards from them (:func:`lab_commons.hpc.records.held_cells`). So a tree is kept exactly
-  while its sha is IN FLIGHT, by any repo's run -- ``tree-not-in-flight`` otherwise -- and before an
+  while its sha is IN FLIGHT, by any repo's run -- ``tree-not-in-flight`` otherwise, once its parts finished --
+  or, when a recorded part of it concluded FAIL, for ``failed_keep`` (ruled 30 days) to diagnose, its state with
+  it (:mod:`dev_lab.dev.retentionfailed`); a tree holds only a commit the cache keeps, so no reclaim loses
+  work. Before an
   unrecorded run's tree goes its round's stream is KEPT as one file beside its state
   (:func:`lab_commons.hpc.records.stream_sources`). A run kept in the retired many-file shape
   (``runs/<sha>/streams/<tag>.txt``) is upgraded into that one file, ``streams-upgraded``.
@@ -89,6 +92,7 @@ from lab_commons.hpc.slurm import WORKDIRS_COMMAND, parse_workdirs
 
 from dev_lab.dev import retentionrust as _rust
 from dev_lab.dev.forgecarry import read_by
+from dev_lab.dev.retentionfailed import failed_shas
 from dev_lab.dev.storage import worktrees_root
 from dev_lab.dev.tablequantity import quantity, values
 
@@ -117,12 +121,15 @@ _GIT: Final = shutil.which('git') or 'git'
 class Policy:
     """The kit defaults; the machine file's ``[retention]`` overrides any key (module docstring).
 
-    ``min_age``, ``abandon`` and ``slurm_out`` are durations and ``log_max`` a size, each declared with its unit
+    ``failed_keep`` is how long a FAILED run's tree and state stay after its last touch, to diagnose (ruled 30 days).
+    ``min_age``, ``abandon``, ``failed_keep`` and ``slurm_out`` are durations and ``log_max`` a size, each declared
+    with its unit
     (``min_age = "6 h"``) and held here in seconds or bytes (:mod:`dev_lab.dev.tablequantity`).
     """
 
     min_age: float = quantity('duration', 6 * _HOUR, retired=('min_age_hours', 'h'))
     abandon: float = quantity('duration', 7 * _DAY, retired=('abandon_days', 'd'))
+    failed_keep: float = quantity('duration', 30 * _DAY)
     log_max: float = quantity('size', 20 * _MB, retired=('log_max_mb', 'MiB'))
     slurm_out: float = quantity('duration', 7 * _DAY, retired=('slurm_out_days', 'd'))
     uv_prune: bool = True
@@ -283,12 +290,13 @@ def cluster_plan(
     """
     ci, sources = root, set(sources)
     flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
+    kept = flying | failed_shas(ci, timedelta(seconds=policy.failed_keep), now=now)  # a failed tree stays
     states = runs(ci)
     doomed: list[Doomed] = []
     harder: list[tuple[datetime, str]] = []
     for path, state, when in states:
         sha = path.name
-        if sha in flying:
+        if sha in kept:
             continue
         if 'record' not in state:
             if now - when >= timedelta(seconds=policy.abandon):
@@ -309,7 +317,7 @@ def cluster_plan(
                 idle_hours=policy.min_age / _HOUR,
             )
             for tree in _trees(ci)
-            if tree.parent.name not in flying
+            if tree.parent.name not in kept
         ]
     doomed += _retired_kept_streams(ci, states)
     if occupied is not None:
