@@ -46,6 +46,7 @@ from dev_lab.dev import (
     forgeservesteps,
     forgeship,
     forgesubmit,
+    forgeyield,
     metrics,
     prlanded,
 )
@@ -320,6 +321,9 @@ class _Slurm:
     def withdraw(self, run: forgerunstate.Run) -> list[str]:
         self.withdrawn += run.job_ids
         return list(self.started)
+
+    def started_tasks(self, _run: forgerunstate.Run) -> forgerunstate.Draining:
+        return forgerunstate.Draining(0.0, tuple(forgerunstate.Started(one, 0.0, 3600.0) for one in self.started))
 
     def strays(self, _held: object) -> list[str]:
         return []
@@ -1845,3 +1849,36 @@ def test_a_queue_read_git_cannot_answer_is_said_and_the_later_poller_steps_still
     said: list[str] = []
     forgeservesteps.starved(tmp_path, 'o/r', cast(Any, None), (), say=said.append, alarm=lambda _one: None)
     assert any('starved parts were not raised' in line and 'ls-tree' in line for line in said), said
+
+
+@pytest.mark.parametrize('queued', [True, False], ids=['integration-queued', 'planted-control-running'])
+def test_a_queued_integration_run_holds_the_seats_claims_and_releases_its_pr_runs(
+    monkeypatch, tmp_path: Path, *, queued: bool
+) -> None:
+    """User ruling 2026-12-02 (:mod:`dev_lab.dev.forgeyield`), wired: the tick is handed *yields*, the PR run goes.
+
+    PLANTED CONTROL: the integration run already started -- nothing held, the PR run advances as before.
+    """
+    monkeypatch.setenv(CONFIG_ENV, str(tmp_path / 'home' / 'config.toml'))
+    forge = _Forge()
+    monkeypatch.setattr(forgerunpost, 'status_post', forge.post)
+    monkeypatch.setattr(forgerun, 'advance', lambda _root, run, **_k: run)
+    policy = SimpleNamespace(integration='integrate/main', trunk='main')
+    monkeypatch.setattr(forgeyield, 'load_policy', lambda _root: policy)
+    pr_sha = 'e' * 40
+    for sha, ref in ((SHA, 'integrate/main'), (pr_sha, 'pr/lane')):
+        forgerunstate.save(forgerunstate.Run('https://f/o/r.git', sha, ref, 'tests', str(tmp_path), ME.description(),
+                                             phase=forgerunstate.SUBMITTED, job_ids=(sha[:2],)))  # fmt: skip
+    slurm, seen = _Slurm(), {}
+    slurm.started = [] if queued else ['77_0']
+    report, _said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), forge, seat=SEAT,
+                                    cluster=lambda: slurm, seen=seen)  # fmt: skip
+    if queued:
+        assert callable(seen['yields'])
+        assert report.in_flight == (SHA,), 'the PR run is released, never advanced'
+        assert slurm.withdrawn == [pr_sha[:2]]
+        assert any(state == 'error' and 'yields to the integration run' in why for _, state, why in forge.posts)
+    else:
+        assert seen['yields'] is None
+        assert sorted(report.in_flight) == sorted([SHA, pr_sha])
+        assert slurm.withdrawn == []

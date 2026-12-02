@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from _box_fake import quiet
@@ -234,7 +235,7 @@ def _tick(repo: Path, server: ThreadingHTTPServer, **kwargs: object) -> forgetic
         seat=kwargs.pop('seat', None),
         fetch=lambda _root: None,
         host=kwargs.pop('host', 'windows'),
-        **kwargs,
+        **cast('dict[str, Any]', kwargs),
     )
 
 
@@ -1453,6 +1454,28 @@ def test_a_cluster_seat_claims_only_what_its_deploy_row_opens(
     assert bool(report.claimed) is claimed
     if not claimed:
         assert any(HELD in line and 'integrate/main' in line for line in report.lines)
+        assert not [r for r in Recorder.received if r['method'] == 'POST'], 'a held part posts nothing'
+
+
+@pytest.mark.parametrize('yielding', [True, False], ids=['integration-queued', 'planted-control'])
+def test_a_seat_whose_integration_run_is_queued_claims_nothing_its_yields_hold(
+    server, tmp_path: Path, *, yielding: bool
+) -> None:
+    """User ruling 2026-12-02: what :mod:`dev_lab.dev.forgeyield` holds is never claimed, and is named waiting.
+
+    PLANTED CONTROL: with nothing held (no integration run queued) the same part is claimed as before.
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _declare(repo, tips, '[tool.lab_commons.hpc]\n[tool.dev_lab.parts]\noutput = "output/logs"\n')
+    me = Claim('G', 'alice', LATER, 'ada/alice')
+    answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
+    answer('GET', f'{API}/statuses/{sha}', (200, []), (200, [_post(1, me)]))
+    answer('POST', f'{API}/statuses/{sha}', (201, {}))
+    yields = (lambda one: f'yields to the integration run 0123 ({one.ref})') if yielding else None
+    report = _tick(repo, server, seat=SEAT, host='linux', verify=('tests/*',), borrow=False, cards=[], yields=yields)
+    assert bool(report.claimed) is not yielding
+    if yielding:
+        assert any('yields to the integration run 0123' in line for line in report.lines), report.lines
         assert not [r for r in Recorder.received if r['method'] == 'POST'], 'a held part posts nothing'
 
 

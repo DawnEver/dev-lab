@@ -201,6 +201,7 @@ def tick(
     verify: Sequence[str] | None = None,
     borrow: bool | None = None,
     claims: str | None = None,
+    yields: Callable[[Candidate], str] | None = None,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
 
@@ -230,7 +231,9 @@ def tick(
     (:mod:`dev_lab.dev.forgeaffinity`). *borrow* is the user's unexpired ``verify->research`` opt-in (default: the
     allocation record on the forge, read only when a live affined card could defer something). *claims* narrows what
     a cluster seat claims (default: its ``[deploy]`` row's ``claims``, :func:`dev_lab.dev.forgeaffinity.claims_of`):
-    a held part is never considered here and waits, named (user ruling 2026-11-20).
+    a held part is never considered here and waits, named (user ruling 2026-11-20). *yields* is why this seat
+    claims no part while its integration run waits queued (:mod:`dev_lab.dev.forgeyield`, user ruling 2026-12-02);
+    a part it holds waits, named. ``None`` holds nothing.
     """
     lines = _status_flushed(root, client)
     fetch(root)
@@ -281,7 +284,8 @@ def tick(
     ranked = rank(found, {repo: schedule}, now, cost_h={repo: cost}, weights=weights,
         priority=lambda one: favored(one) or covers(mine, context_of(one)),
     )  # fmt: skip
-    ranked = tip_first(ranked, policy.integration)
+    # INTEGRATION PREEMPTS PR RUNS ON ITS SEAT (dev_lab.dev.forgeyield): what *yields* holds waits, named
+    ranked = opened(tip_first(ranked, policy.integration), yields or (lambda _one: ''), lines)
     if serve.hpc:  # A RETURNING VERIFY SEAT OPENS STEP BY STEP, THEN HPC ACCOUNT AFFINITY: a workstation is never gated
         held = holds(claims_of(config_path(), origin_url(root)) if claims is None else claims, policy.integration)
         ranked = opened(ranked, held, lines)
