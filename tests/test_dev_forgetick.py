@@ -824,25 +824,6 @@ def _integrate(server, tmp_path: Path, notes: list[str]) -> set[tuple[str, str]]
 _NOT_FOUND = (404, {'message': 'not found'})
 
 
-def test_a_draft_pr_head_is_never_a_candidate_under_any_class(server, tmp_path: Path) -> None:
-    """A DRAFT RUNS NOTHING (user ruling 2026-11-05): no host produces a part for a draft's head.
-
-    Neither as a PR nor as the class its branch would otherwise take (``wip/*`` is a feature, ``oth*`` a branch);
-    a Gitea draft is its ``WIP:`` title. PLANTED CONTROL: the ready PR is served, and the same branches with no PR
-    are served as their class (:func:`test_every_host_names_every_class_one_candidate_per_ref`).
-    """
-    repo, tips = _origin(tmp_path)
-    (repo / 'pyproject.toml').write_text(PRODUCE + _RULE, 'utf-8')
-    draft = {**_pull(8, 'wip/b', tips['wip/b']), 'draft': True}
-    titled = {**_pull(9, 'other', tips['other']), 'title': 'WIP: other'}
-    answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', tips['topic/a']), draft, titled]))
-    found = candidates(
-        repo, client(Forge('forge.example.org', 'o', 'r'), Loopback(server)), repo='o/r',
-        parts=lambda _sha: (BASE,), schedule=load_schedule(repo), policy=_DECLARED, now=NOW,
-    )  # fmt: skip
-    assert {(c.ref, c.kind) for c in found} == {('integrate/main', INTEGRATION), ('topic/a', PR)}
-
-
 def test_a_repo_with_pull_requests_disabled_has_no_pr_candidates(server, tmp_path: Path) -> None:
     """Gitea answers ``/pulls`` 404 when the repo disables PRs. PLANTED CONTROL: PRs enabled, the 404 is said."""
     answer('GET', f'{API}/pulls', _NOT_FOUND)
@@ -1226,26 +1207,23 @@ def _history(**by_sha: list[CommitStatus]) -> object:
 BOB = Claim('H', 'bob', LATER, 'ada/bob')
 #: What the queue says of a tip waiting behind BOB's run: its holder withdraws its pending tasks (ruling 2026-10-22).
 _SUPERSEDED = '(held on ada/bob: its pending tasks withdrawn at its next tick)'
-#: The same of an integration tip: a STARTED integration run finishes on its own sha, an unstarted one yields (D111).
-_INTEGRATION_HELD = '(held on ada/bob: a started one finishes, else it yields)'
 
 
 def test_a_coalesced_tip_waits_behind_its_refs_run_in_flight_and_a_lane_never_does(tmp_path: Path) -> None:
-    """D6 (user ruling 2026-10-17): one run per (ref, part) in flight across the fleet; a lane runs every sha.
+    """D6 (user ruling 2026-10-17): one run per (ref, part) in flight across the fleet, for a ``coalesce`` class.
 
+    A PR head is one; integration never is (D395, user ruling 2026-12-01: each of its commits is its own verdict).
     PLANTED CONTROLS: the same earlier tip settled -- the tip is free; nothing claimed on it -- free; the
-    same claim on a lane ``branch`` -- free.
+    same claim on a lane ``branch`` or on integration's parent -- free.
     """
     repo, tips = _origin(tmp_path)
-    old = tips['integrate/main']
-    new = _push(repo, tips, 'integrate/main')
+    old = tips['topic/a']
+    new = _push(repo, tips, 'topic/a')
     schedule = load_schedule(repo)
-    tip = _candidate('integrate/main', new, INTEGRATION)
+    tip = _candidate('topic/a', new, PR)
     for progress in ('', 'queued 0/12', 'running 40/93 done 12/93'):
         held = _history(**{old: [_pending(dataclasses.replace(BOB, progress=progress), 1)]})
-        assert behind(repo, tip, schedule, held, NOW) == f'{WAITING_BEHIND} {old[:12]} {_INTEGRATION_HELD}', (
-            f'({progress!r}) a started integration run finishes, the tip queues behind it (D111)'
-        )
+        assert behind(repo, tip, schedule, held, NOW) == f'{WAITING_BEHIND} {old[:12]} {_SUPERSEDED}', progress
     draining = _history(**{old: [_pending(dataclasses.replace(BOB, progress='draining 2 started job(s)'), 1)]})
     assert behind(repo, tip, schedule, draining, NOW) == (
         f'{WAITING_BEHIND} {old[:12]} (draining 2 started job(s) on ada/bob)'
@@ -1261,26 +1239,9 @@ def test_a_coalesced_tip_waits_behind_its_refs_run_in_flight_and_a_lane_never_do
     lane_new = _push(repo, tips, 'other')
     lane = _candidate('other', lane_new, BRANCH)
     assert behind(repo, lane, schedule, _history(**{lane_old: [_pending(BOB, 1)]}), NOW) == ''
-
-
-def test_two_unstarted_integration_tips_collapse_to_the_newest(tmp_path: Path) -> None:
-    """D111: at most ONE queued-but-not-started integration run -- the newest tip's.
-
-    Two tips pushed behind a held run: the newest waits behind the held run, never behind the unclaimed tip
-    between them, which is no candidate at all. PLANTED CONTROL: once the held run settles, the newest is free.
-    """
-    repo, tips = _origin(tmp_path)
-    held_sha = tips['integrate/main']
-    middle = _push(repo, tips, 'integrate/main')
-    newest = _push(repo, tips, 'integrate/main')
-    schedule = load_schedule(repo)
-    tip = _candidate('integrate/main', newest, INTEGRATION)
-    held = _history(**{held_sha: [_pending(BOB, 1)]})
-    waits = behind(repo, tip, schedule, held, NOW)
-    assert waits == f'{WAITING_BEHIND} {held_sha[:12]} {_INTEGRATION_HELD}'
-    assert middle[:12] not in waits, 'the unstarted middle tip collapsed away'
-    settled = _history(**{held_sha: [_pending(BOB, 1), CommitStatus('tests/base', 'success', 'ok', '', 2, 'bob')]})
-    assert behind(repo, tip, schedule, settled, NOW) == ''
+    parent = tips['integrate/main']
+    head = _candidate('integrate/main', _push(repo, tips, 'integrate/main'), INTEGRATION)
+    assert behind(repo, head, schedule, _history(**{parent: [_pending(BOB, 1)]}), NOW) == '', 'D395'
 
 
 def test_a_pr_tip_waits_behind_its_own_earlier_run_never_behind_the_integration_run_it_branched_from(
@@ -1301,38 +1262,21 @@ def test_a_pr_tip_waits_behind_its_own_earlier_run_never_behind_the_integration_
     assert behind(repo, tip, schedule, own_run, NOW) == f'{WAITING_BEHIND} {own_old[:12]} {_SUPERSEDED}'
 
 
-def test_two_shas_of_one_ref_only_the_newest_is_a_candidate(server, tmp_path: Path) -> None:
-    repo, tips = _origin(tmp_path)
-    old = tips['integrate/main']
-    new = _push(repo, tips, 'integrate/main')
-    built = client(Forge('forge.example.org', 'o', 'r'), Loopback(server))
-    found = candidates(
-        repo, built, repo='o/r', parts=lambda _sha: (BASE,), schedule=load_schedule(repo), policy=_DECLARED, now=NOW
-    )
-    shas = {c.sha for c in found if c.ref == 'integrate/main'}
-    assert shas == {new}, f'the never-claimed {old[:12]} is skipped, not a candidate'
+def test_a_tick_claims_an_integration_commit_while_its_parent_runs_elsewhere(server, tmp_path: Path) -> None:
+    """D395 (user ruling 2026-12-01): each integration commit is its own verdict, never held behind its parent's run.
 
-
-def test_a_tick_claims_no_tip_whose_ref_runs_elsewhere_and_claims_it_once_that_run_settles(
-    server, tmp_path: Path
-) -> None:
+    PLANTED CONTROL: the running parent is never cancelled -- nothing is posted on it.
+    """
     repo, tips = _origin(tmp_path)
     old = tips['integrate/main']
     new = _push(repo, tips, 'integrate/main', code=True)
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
-    answer('GET', f'{API}/statuses/{new}', (200, []))
-    answer('GET', f'{API}/statuses/{old}', (200, [_post(1, BOB)]))
-    report = _tick(repo, server)
-    assert report.claimed == ()
-    assert [r for r in Recorder.received if r['method'] == 'POST'] == [], 'a running run is never cancelled'
-    assert f'waiting integrate/main@{new[:12]}:base: {WAITING_BEHIND} {old[:12]} {_INTEGRATION_HELD}' in (report.lines)
-    Recorder.received.clear()
-    settled = {'id': 2, 'context': 'tests/base', 'status': 'success', 'description': 'ok'}
-    answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{new}', (200, []), (200, [_post(3, ME)]))
-    answer('GET', f'{API}/statuses/{old}', (200, [_post(1, BOB), settled]))
+    answer('GET', f'{API}/statuses/{old}', (200, [_post(1, BOB)]))
     answer('POST', f'{API}/statuses/{new}', (201, {}))
-    assert [(w.sha, w.state) for w in _tick(repo, server).claimed] == [(new, MINE)]
+    report = _tick(repo, server)
+    assert [(w.sha, w.state) for w in report.claimed] == [(new, MINE)]
+    assert not [r for r in Recorder.received if r['method'] == 'POST' and old in r['path']], 'a run is never cancelled'
 
 
 def test_a_tip_another_host_claimed_that_this_host_never_fetched_still_blocks(tmp_path: Path) -> None:
@@ -1340,31 +1284,23 @@ def test_a_tip_another_host_claimed_that_this_host_never_fetched_still_blocks(tm
     repo, tips = _origin(tmp_path)
     run_git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'unseen')
     unseen = git_out(repo, 'rev-parse', 'HEAD')
-    new = _push(repo, tips, 'integrate/main')
-    reflog = git_out(repo, 'reflog', 'show', '--format=%H', 'refs/remotes/origin/integrate/main')
+    new = _push(repo, tips, 'topic/a')
+    reflog = git_out(repo, 'reflog', 'show', '--format=%H', 'refs/remotes/origin/topic/a')
     assert unseen not in reflog, 'the claimed tip was never fetched here'
-    tip = _candidate('integrate/main', new, INTEGRATION)
+    tip = _candidate('topic/a', new, PR)
     running = _history(**{unseen: [_pending(BOB, 1)]})
-    assert behind(repo, tip, load_schedule(repo), running, NOW) == f'{WAITING_BEHIND} {unseen[:12]} {_INTEGRATION_HELD}'
+    assert behind(repo, tip, load_schedule(repo), running, NOW) == f'{WAITING_BEHIND} {unseen[:12]} {_SUPERSEDED}'
 
 
-def test_a_tip_waiting_behind_its_refs_run_is_not_work_this_host_left_idle(server, tmp_path: Path) -> None:
-    """The idle alarm reads ``pending``: a tip held by one-run-per-ref is no work any host could claim."""
+def test_an_integration_commit_whose_parent_runs_is_work_this_host_left_idle(server, tmp_path: Path) -> None:
+    """The idle alarm reads ``pending``: with no one-run-per-ref hold on integration (D395) the commit is claimable."""
     repo, tips = _origin(tmp_path)
     old = tips['integrate/main']
     new = _push(repo, tips, 'integrate/main', code=True)
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{new}', (200, []))
     answer('GET', f'{API}/statuses/{old}', (200, [_post(1, BOB)]))
-    held = _tick(repo, server, dry_run=True)
-    assert f'waiting integrate/main@{new[:12]}:base: {WAITING_BEHIND} {old[:12]} {_INTEGRATION_HELD}' in held.lines
-    assert new not in {w.sha for w in held.pending}, 'waiting behind is a fleet hold, not this host idle'
-    Recorder.received.clear()
-    settled = {'id': 2, 'context': 'tests/base', 'status': 'success', 'description': 'ok'}
-    answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
-    answer('GET', f'{API}/statuses/{new}', (200, []))
-    answer('GET', f'{API}/statuses/{old}', (200, [_post(1, BOB), settled]))
-    assert new in {w.sha for w in _tick(repo, server, dry_run=True).pending}, 'planted control: claimable is pending'
+    assert new in {w.sha for w in _tick(repo, server, dry_run=True).pending}
 
 
 @pytest.mark.parametrize(

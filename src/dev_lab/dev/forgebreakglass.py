@@ -3,8 +3,9 @@
 The client half of :mod:`dev_lab.ops.breakglass`. A WAVE opens on a ``breakglass.wave`` consent credential the USER
 granted. ``open --code <code> --hours H --max-merges N`` grants it AND opens in ONE call (the code lives one 30-second
 TOTP step, so a second command would spend its window) -- and ONLY after ``open --preflight --hours H --max-merges N``
-was green: it proves, with no code, that the consent issuer and this server answer (a host key never enrolled is named
-with its ``devhost enroll`` door) and writes the receipt the ``--code`` call needs
+was green: it proves, with no code, that the consent issuer and this server answer -- the server judging the
+bounds by the very ceilings ``open`` judges (``max_merges_max``, ``wave_ceiling``) -- (a host key never enrolled is
+named with its ``devhost enroll`` door) and writes the receipt the ``--code`` call needs
 (:func:`dev_lab.ops.consent.client.preflight`); on it ``--code`` sends the code FIRST, and without one for the same
 hours and max-merges it is refused unspent. ``open --credential <id>`` opens on one already granted
 (``python -m dev_lab.ops.consent grant <request.json>``) from the consent state directory. Inside the wave
@@ -98,8 +99,10 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
         )
         return 2
 
-    def server_answers() -> None:
-        status, said = reached(send, 'the break-glass server')(config, {'action': 'status'})
+    bounds = _wave_request(args.hours, args.max_merges)['params']
+
+    def server_answers() -> None:  # and judges the bounds by open's own ceilings, so --code never meets one
+        status, said = reached(send, 'the break-glass server')(config, {'action': 'status', 'params': bounds})
         if status != 0:
             msg = f'no code asked: the break-glass server answered {status}: {said}'
             raise ConsentRefused(msg)

@@ -135,7 +135,7 @@ def watch(
             return YIELDED
         for sha in shas:
             statuses = status_list(client, sha)
-            empty = _name_empty(sha, statuses, empty_said, clock())
+            empty = '' if statuses else _name_empty(sha, statuses, empty_said, clock())  # a poll reads one clock
             for line in [empty] if empty else _changes(sha, statuses, seen, stream=stream, keyed=len(shas) > 1):
                 say(line)
             if settled(statuses):

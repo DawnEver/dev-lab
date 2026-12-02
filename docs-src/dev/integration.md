@@ -100,6 +100,10 @@ auto_sync_quiet = "10 min"  # the default
 
 User ruling 2026-11-07: one PR's tests finish within an hour.
 
+- Integration verdicts are TIP-ONLY (user ruling 2026-12-02, replacing D395's every-first-parent-commit
+  scheduling of 2026-12-01): the serve offers only the integration branch's current tip, and an older integration
+  head is superseded like any coalesced ref's head (below). A tree already judged cites its stored PASS per
+  (tree, env key, part); no older head is backfilled.
 - The full suite runs only on the integration tip. Any other head's cluster part runs at `incremental` scope: only
   the test files whose footprint meets `git diff <merge-base> <head>` (`forgecarry.reached_tests`); the rest
   stands on the integration tip's verdict. A PR labeled `forge:full` runs the full suite.

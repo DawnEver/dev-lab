@@ -165,13 +165,20 @@ def test_failed_lists_the_last_day_of_jobs_failed_first() -> None:
     assert not _WRITES.search(line)
 
 
+def test_assoc_reads_this_users_account_partition_pairs() -> None:
+    line = look.command_of('assoc', '', ROOT)
+    for read in ('sacctmgr', 'show assoc', 'user="$(id -un)"', 'format=account,partition,qos'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
 @pytest.mark.parametrize('job', ['', '4242;rm -rf ~', '../x', 'a b', '$(id)'])
 def test_a_shell_shaped_job_is_refused(job: str) -> None:
     with pytest.raises(ValueError, match=r'^look: '):
         look.command_of('job', job, ROOT)
 
 
-@pytest.mark.parametrize('what', ['log', 'ticks', 'failed'])
+@pytest.mark.parametrize('what', ['log', 'ticks', 'failed', 'assoc'])
 def test_an_empty_read_says_why_it_is_empty(monkeypatch: pytest.MonkeyPatch, what: str) -> None:
     ran: list[str] = []
     said: list[str] = []

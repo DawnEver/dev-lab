@@ -290,6 +290,15 @@ def test_the_remote_refreshes_the_accounts_kit_before_it_deploys() -> None:
     assert 'tick dev-lab ;' in command or 'tick dev-lab;' in command, 'a refused tick never stops the deploy'
 
 
+def test_the_deploy_runs_unbuffered_so_its_log_keeps_order() -> None:
+    """``-u``: the remote deploy's stdout and stderr reach the account log in the order they were written.
+
+    Measured 2026-12-02: a traceback landed ABOVE the block-buffered stdout, so the log ended at the [prep] title.
+    """
+    command = deploy_command(_FLEET[0], Target('login02.example', '/r/src'), _SRC)
+    assert '-u -m dev_lab.dev.hpcaccount deploy' in command
+
+
 def test_the_refresh_runs_in_the_grants_environment() -> None:
     """A grant's ``setup`` (a module load the cluster's git needs) wraps the refresh, as it wraps the cron tick."""
     grant = Grant(user='alice', hosts=_HOSTS, slurm_account='acct', setup=('module load git-x',))

@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from _box_fake import TEST_MACHINE, ended, quiet, record
@@ -31,6 +32,7 @@ from lab_commons.hpc.shell import FULL
 
 from dev_lab.dev import (
     _forgeproduce_box,
+    _forgeserve_tidy,
     branchpolicy,
     forgeclaim,
     forgehosts,
@@ -1005,6 +1007,11 @@ def test_only_a_cluster_host_cleans_the_artifact_stores_and_a_failed_cleanup_ala
     monkeypatch, tmp_path: Path
 ) -> None:
     """PLANTED CONTROL: the same serve off a cluster (no seat) never cleans -- a workstation only reads."""
+
+    def due(_root: Path, **_kw: object) -> bool:  # its period is test_dev_forgeserve_tidy's
+        return True
+
+    monkeypatch.setattr(_forgeserve_tidy, 'tidy_due', due)
     cleaned: list[tuple[Path, str]] = []
 
     def tidy(root: Path, _client: object, *, account: str, say: object) -> tuple[str, ...]:
@@ -1822,3 +1829,19 @@ def test_a_cluster_tick_runs_retention_before_it_claims_when_over_pressure_and_a
     assert calls[0] == (True, 0), 'the gated pass runs before the first claim round'
     assert calls[-1][0] is False, 'the routine pass ends the tick'
     assert calls[-1][1] >= 1
+
+
+def test_a_queue_read_git_cannot_answer_is_said_and_the_later_poller_steps_still_run(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The starved pass says a git failure and returns: :func:`forgeservesteps.repo_wide` goes on to security."""
+
+    def broken(*_args: object, **_kwargs: object) -> object:
+        raise subprocess.CalledProcessError(128, ['git', 'ls-tree', 'f' * 40])
+
+    monkeypatch.setattr(forgeservesteps, 'load_schedule', lambda _root: None)
+    monkeypatch.setattr(forgeservesteps, 'forge_now', lambda _built: NOW)
+    monkeypatch.setattr(forgeservesteps, 'forge_queue', broken)
+    said: list[str] = []
+    forgeservesteps.starved(tmp_path, 'o/r', cast(Any, None), (), say=said.append, alarm=lambda _one: None)
+    assert any('starved parts were not raised' in line and 'ls-tree' in line for line in said), said

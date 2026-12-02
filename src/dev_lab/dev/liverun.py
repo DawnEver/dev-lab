@@ -67,7 +67,6 @@ from lab_commons.log import emit
 from dev_lab.dev import gitdirs
 from dev_lab.dev._deny_liverun_row import LIVE_RUN
 from dev_lab.dev.hooks import DENY_RULES, rules_by_id
-from dev_lab.dev.reap import DOOR as REAP_DOOR
 from dev_lab.dev.reap import family_orphan
 from dev_lab.dev.venvpath import PYTHON_SLOT, current_os_name, expand_interpreter, running_interpreter
 from dev_lab.dev.venvpointer import POINTER, RETIRED_POINTER
@@ -196,7 +195,7 @@ def _others(table: Sequence[Process], inside: Callable[[Process], bool], me: int
         and inside(one)
         and not kin(one)
         and not (SPAWN_WORKER.search(one.command_line) and one.ppid not in by_pid)
-        and not family_orphan(by_pid, one)  # leaked, not live: the reap door (REAP_DOOR) stops it
+        and not family_orphan(by_pid, one)  # leaked, not live: the reap door (dev_lab.dev.reap) stops it
         and (one.age_s is None or one.age_s >= RUN_FLOOR_S)
     )
 
@@ -427,12 +426,17 @@ def refusal(root: Path | str, runs: Sequence[Process]) -> str:
             if dest
             else f'stop your own run: {PYTHON_SLOT} -m dev_lab.dev.stoprun --pid {stoppable.pid}'
         )
-        exit_text = expand_interpreter(
-            f'Work in another worktree (git worktree add --detach .claude/worktrees/<name> <sha>), wait, or {door}.',
-            Path(root),
-            os_name=current_os_name(),
+        exit_text = (
+            f'Work in another worktree (git worktree add --detach .claude/worktrees/<name> <sha>), wait, or {door}.'
         )
-    return f'{clause}\n{exit_text} A leaked family process (dead parent): {REAP_DOOR}.\n{rule.details}'
+    # The reap door is named by root's interpreter as the other doors are: the running one's absolute path overran
+    # the line's budget (the Linux verdict on a03d4d14).
+    exit_text = expand_interpreter(
+        f'{exit_text} A leaked family process (dead parent): {PYTHON_SLOT} -m dev_lab.dev.reap.',
+        Path(root),
+        os_name=current_os_name(),
+    )
+    return f'{clause}\n{exit_text}\n{rule.details}'
 
 
 def env_in_use(name: str, prefix: str, users: Sequence[Process]) -> str:

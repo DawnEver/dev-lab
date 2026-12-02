@@ -21,6 +21,7 @@ import dataclasses
 import functools
 import json
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -219,11 +220,17 @@ def unadmitted(blocked: str) -> bool:
 
 
 def _refused(read: Callable[[], str]) -> str:
-    """What *read* says refuses a declaration; a reader older than the sha says so, and the sha waits."""
+    """What *read* says refuses a declaration; a reader older than the sha says so, and the sha waits.
+
+    A commit this clone has not fetched (a PR head the serve clone never pulled) waits naming the git call that could
+    not read it -- never raised: one unreadable head must not cost the whole queue read (Ada 2026-12-02).
+    """
     try:
         return read()
     except (UndeclaredRequest, OutdatedKit) as why:
         return str(why)
+    except subprocess.CalledProcessError as unread:
+        return f'its commit is not in this clone ({unread}) -- it waits for a fetch'
 
 
 def _standing(
