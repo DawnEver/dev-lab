@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'BACKGROUND_BOUND_S',
+    'CATALOG_REL',
     'DECLARED_TABLE',
     'DISPATCH_BUDGET_S',
     'DISPATCH_MODULE',
@@ -40,8 +41,10 @@ __all__ = [
     'GUARD_BUDGET_S',
     'HOOK_COMMAND',
     'HOOK_TIMEOUT_S',
+    'KIT_INSTALLED',
     'LAUNCHER_REL',
     'REINSTALL_COMMAND',
+    'RESOLVER_REL',
     'RULES_REL',
     'SETTINGS_REL',
     'SHELL_TOOLS',
@@ -72,6 +75,13 @@ SETTINGS_REL: Final = '.claude/settings.json'
 #: from it -- a downstream repo pins that (``test_no_hook_spells_its_own_interpreter``). A repo's own launcher at
 #: this path is kept: the install writes it only where none is.
 LAUNCHER_REL: Final = '.claude/hooks/py.cjs'
+#: The environment resolver the launcher and the engine require, installed beside each (dev-lab #641).
+RESOLVER_REL: Final = '.claude/hooks/venv_resolver.cjs'
+#: The native session catalog installed beside the launcher.
+CATALOG_REL: Final = '.claude/hooks/native_session.json'
+#: EVERY file the kit (agent_guard) installs into a consumer: their names are a KIT fact, so a consumer's layout check
+#: admits them by this set rather than by its own frozen layout.toml row -- a kit rename never reds a consumer.
+KIT_INSTALLED: Final = frozenset({ENGINE_REL, LAUNCHER_REL, RESOLVER_REL, CATALOG_REL})
 
 #: The hook command line, DERIVED from the two paths above rather than spelled twice -- the lesson
 #: :data:`dev_lab.dev._hook_shim.INSTALL_COMMAND` records: a restatement of a path is a place

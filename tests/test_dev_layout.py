@@ -18,6 +18,7 @@ import pytest
 
 from dev_lab.dev import _layout_table, codeplace, datedlog, floors, layout
 from dev_lab.dev._layout_table import REQUIRED, LayoutNotDeclared, declared_layout
+from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.codeplace import main
 from dev_lab.dev.famtests.layout import assert_layout_holds
 from dev_lab.dev.layout import layout_violations, refuse_layout, scan_refusal
@@ -655,3 +656,21 @@ def test_a_copy_deep_in_scratch_is_still_named_with_the_discard_door_of_its_entr
     assert refusal is not None
     assert 'scratch/hbprobe1/a/b/: NO-BACKUP-COPIES' in refusal
     assert 'python -m dev_lab.dev.scratch discard scratch/hbprobe1' in refusal
+
+
+def test_the_kit_installed_hook_files_pass_whatever_suffix_the_consumer_row_still_spells(tmp_path) -> None:
+    """A kit-installed .claude/hooks file passes whatever suffix the consumer's frozen row spells.
+
+    Their names are a KIT fact (agent_guard): a kit rename (.js -> .cjs) never reds a consumer's frozen layout.toml
+    row, while a non-kit file of a suffix the row does not allow is still refused.
+    """
+    hooks = "'.claude/hooks' = ['deny-commands.js', 'venv_resolver.js', 'py.js', 'deny-rules.json']\n"
+    root = _checkout(tmp_path, _TABLE + hooks)
+    assert any(rel.endswith('.cjs') for rel in KIT_INSTALLED)
+    for rel in KIT_INSTALLED:
+        _plant(root, rel)
+    assert layout_violations(root)[1] == []
+    _plant(root, '.claude/hooks/stray.cjs')
+    found = layout_violations(root)[1]
+    assert len(found) == 1, found
+    assert found[0].startswith('.claude/hooks/stray.cjs: .cjs is not allowed under .claude/hooks'), found
