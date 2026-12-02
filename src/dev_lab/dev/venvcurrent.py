@@ -35,7 +35,6 @@ holder. The holder writes its pid and start time into the lock file past the loc
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 import sys
 import time
@@ -50,10 +49,7 @@ from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.liverun import Census, describe, label, occupants, removal_holders
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
-from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, named
-
-if sys.platform == 'win32':
-    import _winapi
+from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, lock_digest, named, swap
 
 __all__ = [
     'BUILDING',
@@ -64,7 +60,6 @@ __all__ = [
     'PublishRefused',
     'abandon',
     'building',
-    'env_key',
     'exclusive_build',
     'fresh',
     'migrate',
@@ -99,7 +94,7 @@ def fresh(root: Path) -> Path:
     The name is fixed BEFORE the build (a venv's entry-point shims embed its absolute path, so it cannot be renamed
     after). The lock digest says which resolution it holds; the stamp keeps two builds of one lock apart.
     """
-    stem = f'{env_key(root)}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
+    stem = f'{lock_digest(root)}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     home, n = Path(root) / HOME, 0
     env = home / stem
     while env.exists() or _marker(env).exists():
@@ -108,15 +103,6 @@ def fresh(root: Path) -> Path:
     home.mkdir(parents=True, exist_ok=True)
     _marker(env).write_text(str(os.getpid()), encoding='utf-8')
     return env
-
-
-def env_key(root: Path) -> str:
-    """The lock digest a build of *root* is named by: which resolution ``uv.lock`` and ``pyproject.toml`` hold now."""
-    digest = hashlib.sha256()
-    for name in ('uv.lock', 'pyproject.toml'):
-        path = Path(root) / name
-        digest.update(path.read_bytes() if path.is_file() else b'')
-    return digest.hexdigest()[:12]
 
 
 def target(root: Path, base: str, live: Path, *, side_by_side: bool) -> tuple[Path, str]:
@@ -169,41 +155,10 @@ def publish(root: Path, env: Path, *, census: Census = processes) -> str:
     if link.is_dir() and not is_link(link) and (why := _set_aside(root, census=census)):
         msg = f'{env} built but not published: {why}'
         raise PublishRefused(msg)
-    _swap(link, env)
+    swap(link, env)
     _marker(env).unlink(missing_ok=True)
     (root / RETIRED_POINTER).unlink(missing_ok=True)
     return f'{link} -> {env}'
-
-
-def _link(link: Path, env: Path) -> None:
-    if sys.platform == 'win32':
-        _winapi.CreateJunction(str(env), str(link))
-    else:
-        link.symlink_to(env, target_is_directory=True)
-
-
-def _swap(link: Path, env: Path, *, tries: int = 200) -> None:
-    """Point *link* at *env*: a temp link first, then the one short step that replaces *link* (module docstring)."""
-    temporary = link.with_name(f'{link.name}.{os.getpid()}.tmp')
-    if is_link(temporary):
-        _unlink(temporary)
-    _link(temporary, env)
-    for attempt in range(tries):
-        try:
-            if sys.platform == 'win32' and is_link(link):
-                _unlink(link)  # Windows replaces no directory atomically: removal and rename, the gap measured
-            temporary.replace(link)
-        except PermissionError:
-            if attempt == tries - 1:
-                _unlink(temporary)
-                raise
-            time.sleep(0.01)
-        else:
-            return
-
-
-def _unlink(link: Path) -> None:
-    link.unlink() if link.is_symlink() else link.rmdir()
 
 
 def _set_aside(root: Path, *, census: Census) -> str:
@@ -297,7 +252,7 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     table = tuple(census())
     envs = sorted(env for env in home.iterdir() if env.is_dir())
     # A plain .venv is the live env (never published): the current key's newest build is the one a publish takes.
-    key = env_key(root)
+    key = lock_digest(root)
     spare = next((env for env in reversed(envs) if plain and env.name.startswith(f'{key}-')), None)
     for env in envs:
         if (live is not None and env.name == live.name) or building(env):

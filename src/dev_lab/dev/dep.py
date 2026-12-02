@@ -66,10 +66,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
+from dev_lab.dev import _dep_rescue
 from dev_lab.dev.commonsfloor import importing, refused
 from dev_lab.dev.harness import child_env
 
-with importing(entry=__name__ == '__main__'):
+
+def _rescue(missing: str) -> int | None:
+    """A sync or bootstrap whose lab-commons is stale rebuilds from the lock with plain uv (:mod:`._dep_rescue`)."""
+    root = _dep_rescue.rescue_argv(sys.argv[1:])
+    return None if root is None else _dep_rescue.rescue(root, missing)
+
+
+with importing(entry=__name__ == '__main__', rescue=_rescue):
     import lab_commons.launch as _door
     from lab_commons import envkey as envkey_module
     from lab_commons.box import Refused

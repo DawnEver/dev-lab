@@ -14,11 +14,15 @@ leaves it running where it started. Dependency-free so :mod:`dev_lab.dev.venvpat
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import time
 from pathlib import Path
 from typing import Final
+
+if sys.platform == 'win32':
+    import _winapi
 
 __all__ = [
     'HOME',
@@ -28,10 +32,12 @@ __all__ = [
     'current_interpreter',
     'env_checkout',
     'is_link',
+    'lock_digest',
     'named',
     'shell_function',
     'shell_interpreter',
     'superseded',
+    'swap',
 ]
 
 #: THE POINTER: a link to the current environment, or (never published) the environment itself.
@@ -147,3 +153,43 @@ def shell_interpreter(root: str) -> str:
     cron entry, an ``&&`` chain, ``flock``'s argv.
     """
     return f'"$({shell_function()}; _current_env {root})/bin/python"'
+
+
+def lock_digest(root: Path) -> str:
+    """The digest a build of *root* is named by: which resolution ``uv.lock`` and ``pyproject.toml`` hold now."""
+    digest = hashlib.sha256()
+    for name in ('uv.lock', 'pyproject.toml'):
+        path = Path(root) / name
+        digest.update(path.read_bytes() if path.is_file() else b'')
+    return digest.hexdigest()[:12]
+
+
+def _link(link: Path, env: Path) -> None:
+    if sys.platform == 'win32':
+        _winapi.CreateJunction(str(env), str(link))
+    else:
+        link.symlink_to(env, target_is_directory=True)
+
+
+def swap(link: Path, env: Path, *, tries: int = 200) -> None:
+    """Point *link* at *env*: a temp link first, then the one short step that replaces *link* (module docstring)."""
+    temporary = link.with_name(f'{link.name}.{os.getpid()}.tmp')
+    if is_link(temporary):
+        _unlink(temporary)
+    _link(temporary, env)
+    for attempt in range(tries):
+        try:
+            if sys.platform == 'win32' and is_link(link):
+                _unlink(link)  # Windows replaces no directory atomically: removal and rename, the gap measured
+            temporary.replace(link)
+        except PermissionError:
+            if attempt == tries - 1:
+                _unlink(temporary)
+                raise
+            time.sleep(0.01)
+        else:
+            return
+
+
+def _unlink(link: Path) -> None:
+    link.unlink() if link.is_symlink() else link.rmdir()
