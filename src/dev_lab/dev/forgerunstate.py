@@ -242,6 +242,10 @@ class Run:
     superseded_at: float = 0.0
     #: How many folded rounds this run has published to the forge (:mod:`dev_lab.dev.forgerunshow`).
     rounds_posted: int = 0
+    #: The integration run this run yields its seat to, draining (:mod:`dev_lab.dev.forgeyield`); ``''`` while not.
+    yielded_to: str = ''
+    #: When this integration run was first seen queued with no task started, on the cluster's clock; ``0.0`` else.
+    queued_at: float = 0.0
 
     @property
     def claim(self) -> Claim:
@@ -343,12 +347,13 @@ def _read(path: Path) -> Run:
             'that wrote it, or -- once `squeue --me` shows none of its jobs -- delete the file'
         )
         raise ForeignSchema(msg)
-    return Run(**{
+    values: dict[str, Any] = {
         **raw,
         'job_ids': tuple(raw['job_ids']),
         'outputs': tuple(raw.get('outputs', ())),
         'job_aliases': tuple(raw.get('job_aliases', ())),
-    })  # fmt: skip
+    }
+    return Run(**values)
 
 
 def live(repo_url: str, *, refused: Callable[[str], None] | None = None) -> tuple[Run, ...]:
