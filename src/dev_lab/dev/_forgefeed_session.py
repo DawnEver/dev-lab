@@ -1,0 +1,123 @@
+"""The forge hearer's session side: hook payloads, the checkout's task and forum, a thread's unread comments.
+
+What :mod:`dev_lab.dev.forgefeed`'s ``inbox``, ``subscribe``, ``await`` and ``session-start`` verbs read for ONE
+session; the hearer itself (lock, tick, beat) stays in :mod:`dev_lab.dev.forgefeed`.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING, TextIO, cast
+
+from lab_commons.log import emit
+
+from dev_lab.dev import (
+    _forgefeed_inbox,
+    forgewaves,
+    forumthreads,
+    native_session,
+    sessionfeed,
+    sessionreceipt,
+    taskledger,
+)
+from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgefeedstatus import RULE
+from dev_lab.dev.forgeissue import issue_comments
+from dev_lab.dev.forgewatch import clients_at
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
+
+    from dev_lab.dev.forgeissue import IssueComment
+
+
+def hook_payload(stdin: TextIO) -> dict[str, object]:
+    try:
+        found: object = json.load(stdin)
+    except ValueError:
+        return {}
+    return cast('dict[str, object]', found) if isinstance(found, dict) else {}
+
+
+def task_here(root: Path) -> str | None:
+    """The slug of the task *root*'s checkout works on (its branch), else ``None``."""
+    with contextlib.suppress(OSError, ValueError, LookupError):
+        task = taskledger.task_of(root)
+        if task is not None:
+            return taskledger.slug_of(task)
+    return None
+
+
+def forum_here(root: Path) -> tuple[str, ...]:
+    """The forum threads *root*'s checkout declares (:mod:`dev_lab.dev.forumthreads`); a bad declaration is said."""
+    try:
+        return forumthreads.declared(root)
+    except ValueError as refused:
+        emit(f'{RULE}: the forum is unheard -- {refused}; door: fix the declaration in the repo pyproject')
+    except (OSError, subprocess.CalledProcessError) as failed:
+        emit(f'{RULE}: the forum is unheard -- its origin is unreadable ({failed}); door: git remote -v')
+    return ()
+
+
+def inbox_hook(stdin: TextIO) -> None:
+    """The UserPromptSubmit hook: this session's unread events, once; its branch's task is subscribed on the way."""
+    payload = hook_payload(stdin)
+    session = str(payload.get('session_id') or '')
+    lines: list[str] = []
+    slug = task_here(Path(str(payload.get('cwd') or Path.cwd()))) if native_session.valid(session) else None
+    if slug is not None and slug not in sessionfeed.subscriptions(session).tasks:
+        lines += _forgefeed_inbox.take_task_unread(session, slug)  # heard before it subscribed
+        sessionfeed.subscribe(session, tasks=(slug,))
+    lines += _forgefeed_inbox.take_unread(session)
+    if native_session.valid(session):
+        lines += forgewaves.news(session)
+    if lines := list(dict.fromkeys(lines)):
+        said = f"{RULE}: news on this session's task:\n" + '\n'.join(lines)
+        emit(json.dumps({'hookSpecificOutput': {'hookEventName': 'UserPromptSubmit', 'additionalContext': said}}))
+
+
+def running_session() -> str:
+    """The native id of the harness session this process runs in; ``''`` outside one or when ambiguous."""
+    try:
+        return native_session.session_of()
+    except ValueError:
+        return ''
+
+
+def reader(key: str) -> Callable[[str | None], Sequence[IssueComment]]:
+    """How thread *key* (``<host>/<owner>/<repo>#<n>``) is read: its comments created at or after a time."""
+    where, number = key.rsplit('#', 1)
+    host, owner, repo = where.split('/', 2)
+    client = clients_at(Path.cwd())(Forge(host, owner, repo))
+    return lambda since: issue_comments(client, int(number), since=since)
+
+
+def unread(session: str, key: str) -> list[str]:
+    """The comments on thread *key* *session* has not read, its receipt moved; a failed read is said with its cause."""
+    try:
+        return sessionreceipt.unread(session, key, reader(key))
+    except (ForgeCallFailed, OSError, ValueError) as failed:
+        where, number = key.rsplit('#', 1)
+        door = f'python -m dev_lab.dev.forge issue view {number} in a checkout of {where}'
+        return [f'  (its comments were not read: {failed}; read them: {door})']
+
+
+def subscribe(args: list[str]) -> int:
+    """``subscribe [--session <id>] task:<slug>|<forge>#<n> ...``: what this session hears, by name."""
+    named = args[:1] == ['--session'] and len(args) > 1
+    session, words = (args[1], args[2:]) if named else (running_session(), args)
+    try:
+        tasks, threads = sessionfeed.parse(words)
+    except ValueError as refused:
+        emit(f'{RULE}: {refused}', err=True)
+        return 2
+    if not session or not words:
+        emit(f'{RULE}: no session to subscribe; run inside a harness or pass --session <native id>', err=True)
+        return 1
+    held = sessionfeed.subscribe(session, tasks=tasks, threads=threads)
+    emit(f'{session} hears tasks {sorted(held.tasks)} and threads {sorted(held.threads)}')
+    return 0

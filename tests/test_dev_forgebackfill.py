@@ -19,9 +19,10 @@ from lab_commons.compute.model import INTEGRATION, PR
 
 from dev_lab.dev import forgebackfill, forgeschedule
 from dev_lab.dev._forge_records import PullRequest
+from dev_lab.dev._forgeschedule_issues import BACKFILL_LABEL, backfilled
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgebackfill import statusless
-from dev_lab.dev.forgeschedule import BACKFILL_LABEL, _part_refs, backfilled, first_parents, load_schedule
+from dev_lab.dev.forgeschedule import _part_refs, first_parents, load_schedule
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
