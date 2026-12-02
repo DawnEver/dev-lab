@@ -36,6 +36,77 @@ def _owner() -> ModuleType:
     return importlib.import_module('dev_lab.dev.jobmeasure')
 
 
+@pytest.fixture
+def committed_rust(committed) -> tuple[Path, str, dict[str, str]]:
+    root, _, env = committed
+    files = {
+        'Cargo.toml': '[workspace]\nmembers = ["crates/probe"]\n',
+        'crates/probe/Cargo.toml': '[package]\nname = "probe"\nversion = "0.1.0"\n',
+        'crates/probe/src/lib.rs': 'pub fn fact() -> u32 { 2 }\n',
+        'crates/probe/tests/check.rs': '#[test]\nfn check() { assert_eq!(probe::fact(), 2); }\n',
+        'tests/orphan.rs': '#[test]\nfn outside_a_package() {}\n',
+    }
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8', newline='\n')
+    run_git(root, 'add', *files)
+    run_git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'rust test package')
+    sha = git_out(root, 'rev-parse', 'HEAD')
+    return root, sha, {**env, 'GITHUB_SHA': sha}
+
+
+def test_tracked_cargo_test_and_python_node_remain_exact_argv(committed_rust) -> None:
+    root, sha, env = committed_rust
+    rust = 'crates/probe/tests/check.rs'
+    assert _owner().validate(root, sha, json.dumps([rust]), env) == (rust,)
+    mixed = (rust, 'tests/test_a.py::test_a')
+    assert _owner().validate(root, sha, json.dumps(mixed), env) == mixed
+
+
+@pytest.mark.parametrize(
+    'selector',
+    [
+        'crates/probe/tests/check.rs::check',
+        'crates/probe/src/lib.rs',
+        'crates/probe/tests/missing.rs',
+        'tests/orphan.rs',
+        'crates/probe/tests/../tests/check.rs',
+        'crates/probe/tests/*.rs',
+        r'crates\probe\tests\check.rs',
+        'C:/crates/probe/tests/check.rs',
+    ],
+)
+def test_rust_paths_do_not_accept_nodes_or_escape_the_tracked_package(committed_rust, selector) -> None:
+    root, sha, env = committed_rust
+    with pytest.raises(ValueError, match='measurement'):
+        _owner().validate(root, sha, json.dumps([selector]), env)
+
+
+def test_the_cargo_owner_must_have_the_committed_bytes_even_before_the_dirt_check(committed_rust, monkeypatch) -> None:
+    root, sha, env = committed_rust
+    manifest = root / 'crates/probe/Cargo.toml'
+    manifest.write_text('[package]\nname = "changed"\nversion = "0.1.0"\n', encoding='utf-8', newline='\n')
+    owner = _owner()
+    monkeypatch.setattr(owner, 'status_paths', lambda _: ())
+    with pytest.raises(ValueError, match=r'measurement.*Cargo\.toml.*bytes'):
+        owner.validate(root, sha, '["crates/probe/tests/check.rs"]', env)
+
+
+@pytest.mark.parametrize('name', ['crates/probe/Cargo.toml', 'crates/probe/tests/check.rs'])
+def test_a_rust_selector_and_its_owner_must_resolve_inside_the_checkout(committed_rust, monkeypatch, name) -> None:
+    root, sha, env = committed_rust
+    original = Path.resolve
+    target = root / name
+
+    def escaped(path: Path, *, strict: bool = False) -> Path:
+        return root.parent / target.name if path == target else original(path, strict=strict)
+
+    monkeypatch.setattr(Path, 'resolve', escaped)
+    with pytest.raises(ValueError, match=r'measurement.*resolves outside the repository'):
+        _owner().validate(root, sha, '["crates/probe/tests/check.rs"]', env)
+
+
 def _measurement_upload() -> dict[str, Any]:
     job = workflows(Path(__file__).parents[1])['ci.yml']['jobs']['measurement']
     uploads = [step for step in job['steps'] if step.get('uses') == 'actions/upload-artifact@v4']
