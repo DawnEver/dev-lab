@@ -94,7 +94,6 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         buildidentity,
         depneeds,
         devdeclared,
-        heavybox,
         toolchain,
         venvcurrent,
         venvfollow,
@@ -289,8 +288,8 @@ def _change(
         list(argv), cwd, builds=builds
     )  # a native build runs in the box at its measured cost; a seat asks none
     try:
-        if environment is not None and build.record is not None:
-            environment.update(heavybox.build_env(heavybox.BUILD_COST))  # cargo runs at the cores it claimed
+        if build.jobs_env:  # cargo runs at the cores it claimed, even for a caller that handed no env (v1 #1278)
+            environment = {**(child_env() if environment is None else environment), **build.jobs_env}
         with EnvironmentSeat(prefix, f'dep:{port.name}').held():
             if users := executing_from(prefix, census=census):
                 raise HeldEnvironmentError(env_in_use(port.name, prefix, users))

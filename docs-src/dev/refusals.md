@@ -409,6 +409,21 @@ HINT: the hazard is minutes, not harm.
 - **Why it is refused.** Break-glass is the door that bypasses tests (user ruling 2026-11-30), so this gate is OPT-IN: only a repo declaring `breakglass_evidence = true` in `[tool.dev_lab.ready]` refuses. There, `forge pr breakglass <N>` sends nothing unless the head carries a `success` verdict -- an `evidence/` status or a `tests/<part>` (the review is none) -- and, when the head changes a guarded path (as D323-REVIEWER reads it), a forge review approving that head (`dev_lab.dev.forgegates.breakglass_walls`).
 - **The exit.** Post the evidence on this head (`verify --post`) or let a part pass at it, get the contracts review at it when the refusal names one, then rerun `python -m dev_lab.dev.forge pr breakglass <N> --reason "..."`.
 
+## LANDING-NEEDS-ADMISSION
+
+- **Why it is refused.** Landing is the forge's server-side merge alone (user ruling 2026-12-02), and both of its doors -- the merge decision and `forge pr breakglass N [--queue]` -- ask ONE gate (`dev_lab.dev.forgelanding.landing_walls`). Its first condition is the PR's admission (D394, `forge admission`): no textual conflict with the target, and the evidence the diff asks for in the PR body (a passing `VERDICT` line; a cargo line on a Rust diff). Break-glass waives the tests, never this.
+- **The exit.** Supply what the refusal names -- sync a conflict, put the verify `VERDICT` line (and cargo line) in the PR body -- push, and `python -m dev_lab.dev.forge admission <N>` says the record; the forge merges it on its next tick, or rerun break-glass.
+
+## LANDING-NEEDS-HPC-VERDICTS
+
+- **Why it is refused.** The forge merges a head only on its `tests/<part>` verdicts from the HPC (Ada) producers (user ruling 2026-12-02); every part standing PASS is the merge decision's own reading. A repo whose `tests` role the family binds to anything but an `hpc` executor has no producer yet, so the forge cannot judge it green and says so by the repo's name.
+- **The exit.** Land it by break-glass inside an open wave: `python -m dev_lab.dev.forge pr breakglass <N> --queue --reason "..."`. The forge merges it itself once the family binds the repo's `tests` to an hpc producer.
+
+## LANDING-NEEDS-REVIEW
+
+- **Why it is refused.** A head the admission classifies substantive (it touches a `[tool.dev_lab.ready] substantive` glob) lands by the forge only with a `success` `tests/review` commit status at that head (user ruling 2026-12-02). Break-glass waives the review as it waives the tests.
+- **The exit.** Have the review run at this head (it posts `tests/review`); the forge merges it on its next tick.
+
 ## Cross-repo refusals
 
 When a refused command targets a repo other than the session's (its cwd, `cd X &&`, `git -C X`), the engine in `dev_lab.dev.agenthooks` adds one header line. If the target repo declares a door for the rule in its pyproject `[tool.dev_lab.doors]`, the header names that door and the target repo's exit replaces the session's. When that door runs the target's own interpreter and that venv lacks dev_lab, the header says so and names the bootstrap first: `cd <target> && <session python> -m dev_lab.dev.dep --bootstrap <target>`. If it declares none and the rule's exit is a per-repo door (its row carries `needs`), the session's exit is never shown: a need whose family door reads no file of the target is sent to that door, printed with the session's interpreter (a network verb: `python -m dev_lab.dev.netverb -- git <verb>`; a raw kill: `python -m dev_lab.dev.stoprun --pid <pid>`); a bare test line names the target's own `<venv python> -m dev_lab.dev.verify -- <paths>` when that interpreter carries dev_lab, else the `[tool.dev_lab.doors]` row to declare. For any other rule the header says the target declares no door, and the refusal below it is the session repo's: any repo file it names belongs to the session repo and may not exist in the target.

@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.box import GB, ProcessEnd, Refused, command, holdings, inside_a_claim, read_ended
+from lab_commons.box.machine import own_reserve, reserve_table
 from lab_commons.compute import learned
+from lab_commons.config import section
 
 from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S
@@ -44,6 +46,8 @@ __all__ = [
     'BUILD_WAIT_S',
     'BUILD_WALL_S',
     'CARGO_COST',
+    'CARGO_CPUS',
+    'CARGO_FLOOR_CPUS',
     'CARGO_FLOOR_GB',
     'CARGO_MEM_GB',
     'CARGO_PRODUCER',
@@ -63,10 +67,13 @@ __all__ = [
     'learn_cargo',
     'memory_killed',
     'refused',
+    'usable_cpus',
 ]
 
-#: The cores a cargo build declares, at most the host's: the ``-j`` it runs at.
+#: The cores a cargo build NEEDS, at most the box's usable ones (:func:`jobs`): the ``-j`` it runs at.
 CARGO_CPUS: Final = 4
+#: The fewest cores a cargo build claims: a box whose margin leaves less still runs it on one.
+CARGO_FLOOR_CPUS: Final = 1
 #: The memory a cargo build declares, in GB, until the box measured it (:func:`cargo_cost`): the COLD default of a
 #: crate it never ran -- rustc and the linker of a workspace's test binaries.
 CARGO_MEM_GB: Final = 8.0
@@ -78,9 +85,22 @@ LIGHT: Final = frozenset({'fmt'})
 UNENFORCED_PLATFORMS: Final = frozenset({'darwin'})
 
 
+def usable_cpus() -> float:
+    """The cores the box can ever admit here: the host's less the machine file's ``[reserve]`` margin.
+
+    The box's own :class:`lab_commons.box.Capacity` cpu, read without measuring its seats.
+    """
+    cores = float(os.cpu_count() or 1)
+    return cores - own_reserve({'cpu': cores}, reserve_table(section('reserve')))['cpu']
+
+
 def jobs() -> int:
-    """The cores a cargo build declares and runs: :data:`CARGO_CPUS`, at most the host's."""
-    return max(1, min(CARGO_CPUS, os.cpu_count() or 1))
+    """The cores a cargo build declares and runs: :data:`CARGO_CPUS`, at most the box's :func:`usable_cpus`.
+
+    A claim above the usable cores is never admitted: a hosted runner's 4 cores less the box margin left 3, and every
+    cargo clippy was refused before it ran (v1 #1276). Never below :data:`CARGO_FLOOR_CPUS`.
+    """
+    return max(CARGO_FLOOR_CPUS, min(CARGO_CPUS, int(usable_cpus())))
 
 
 #: A cargo build's declared claim on the box: what an unmeasured crate asks.
@@ -219,12 +239,12 @@ def boxed(
     """*argv* (``cargo <cargo_command> ...``) run in the box at *cost* (:func:`cargo_cost`), and the record to read.
 
     A :data:`LIGHT` command, a tree the box already holds, or an unenforced platform runs *argv* as is (record
-    ``None``); otherwise ``-j`` is the declared cores and the box admits it within *queue_s* seconds.
+    ``None``); otherwise ``-j`` is *cost*'s cores -- the claim, never more (v1 #1278) -- admitted within *queue_s*.
     """
     if cargo_command in LIGHT or inside_a_claim() or sys.platform in UNENFORCED_PLATFORMS:
         return list(argv), None
     at = list(argv).index(cargo_command) + 1
-    run = [*argv[:at], '-j', str(jobs()), *argv[at:]]
+    run = [*argv[:at], '-j', str(int(cost['cpu'])), *argv[at:]]
     what = f'cargo {cargo_command}:{run_owner(root)}'
     return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 

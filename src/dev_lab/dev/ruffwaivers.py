@@ -26,7 +26,7 @@ from __future__ import annotations
 import tomllib
 from collections.abc import Iterable
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from dev_lab.dev.doorcensus import UnreadableRepo, door_text
 
@@ -76,7 +76,7 @@ class UndeclaredWaiverError(AssertionError):
     """A live waiver no row declares, or a declared row no live config needs -- both NAMED."""
 
 
-def ruff_config(root: Path, *, at_head: bool) -> dict:
+def ruff_config(root: Path, *, at_head: bool) -> dict[str, Any]:
     """Ruff's RESOLVED config for *root*, taking its own precedence rules.
 
     *at_head* reads the committed config; ``False`` reads the WORKING TREE, which is the right
@@ -96,7 +96,7 @@ def ruff_config(root: Path, *, at_head: bool) -> dict:
     return tomllib.loads(project).get('tool', {}).get('ruff', {})
 
 
-def _dig(config: dict, path: tuple[str, ...]) -> object:
+def _dig(config: dict[str, Any], path: tuple[str, ...]) -> object:
     """*config* walked down *path*, or ``None`` the moment a level is missing or is not a table."""
     node: object = config
     for key in path:
@@ -106,7 +106,7 @@ def _dig(config: dict, path: tuple[str, ...]) -> object:
     return node
 
 
-def waiver_entries(config: dict, kind: str) -> frozenset[str]:
+def waiver_entries(config: dict[str, Any], kind: str) -> frozenset[str]:
     """Every entry of *kind* in *config*, across ALL of ruff's spellings for it. PURE.
 
     A ``per-file-ignores`` entry is flattened to ``'<glob>::<code>'`` so both kinds compare as one

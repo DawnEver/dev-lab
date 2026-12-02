@@ -73,6 +73,7 @@ __all__ = [
     'breakglass_walls',
     'changed_paths',
     'declares',
+    'frozen_walls',
     'merge_walls',
     'ready_walls',
     'reviewed_at',
@@ -314,12 +315,20 @@ def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
     )]  # fmt: skip
 
 
-def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
-    """Why *pull* may not merge by break-glass: an unreceipted frozen change, else (opted in) no verdict or review."""
-    walls = [
+def frozen_walls(root: Path, pull: PullRequest) -> list[Wall]:
+    """USER-FROZEN-FILES of *pull*'s head: an unreceipted change to a frozen path (#1269); empty when none."""
+    return [
         Wall(frozen.RULE_ID, f'#{pull.number} head {pull.head_sha[:12]}: {"; ".join(found)}', breakglassfrozen.DOOR)
         for found in [breakglassfrozen.problems(root, pull.base, pull.head_sha)] if found
     ]  # fmt: skip
+
+
+def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
+    """Why *pull* may not merge by break-glass, when *root* opts in: no verdict, or no contracts review.
+
+    Admission and frozen files are the landing gate's, asked of break-glass too
+    (:func:`dev_lab.dev.forgelanding.landing_walls`).
+    """
     if not declares(root, BREAKGLASS):
-        return walls  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
-    return [*walls, *_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+        return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
+    return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
