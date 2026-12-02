@@ -151,8 +151,11 @@ class Box:
             submit=self.submit,
         )
 
-    def submit(self, checkout: Path, key: str, **kw: str) -> str:
-        self.jobs.append((checkout, key, kw['script']))
+    def submit(  # prep.submit's own signature: a caller missing a keyword fails here too
+        self, checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool = False
+    ) -> str:
+        del python, root, kit, retry
+        self.jobs.append((checkout, key, script))
         return f'submitted job {len(self.jobs)}'
 
     def prep(self, name: str) -> int:
