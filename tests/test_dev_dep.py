@@ -362,6 +362,36 @@ def test_a_native_change_holds_a_bare_seat_and_its_build_is_a_bounded_box_run(
     assert heavybox.BUILD_WALL_S < SEAT_WALL_S
 
 
+def test_a_boxed_native_build_runs_cargo_at_the_cores_it_claimed_whatever_env_it_was_handed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """v1 #1278: a build claimed 2 cores but cargo ran -j 24 under the cap, hoarding memory at ~1% CPU.
+
+    The claim's cores reach cargo (CARGO_BUILD_JOBS) even when the caller handed no environment.
+    """
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    envs: list[object] = []
+
+    class _Built(_Run):
+        def __call__(self, argv: list[str], **kwargs: object) -> _Run:
+            envs.append(kwargs.get('env'))
+            claimed = argv[argv.index('--cpu') + 1]
+            envs.append(claimed)
+            record(argv, ProcessEnd(0, 'exit', 0, 0.0, 0.0, 'fake', 'k', None))
+            return super().__call__(argv, **kwargs)
+
+    dep_module._change(
+        ['uv', 'sync'], port=Port(name='x', key=_keys('same')), prefix=sys.prefix, python=None, run=_Built(),
+        dry_run=False, cwd=Path.cwd(),
+    )  # fmt: skip
+    env, claimed = envs[0], envs[1]
+    assert isinstance(env, dict), 'no environment reached the build: cargo took every host core'
+    assert env['CARGO_BUILD_JOBS'] == str(int(float(str(claimed))))
+
+
 def test_a_failed_command_still_checks_whether_the_environment_moved(tmp_path: Path) -> None:
     """A non-zero pip is not a promise that nothing changed, and the door does not make one."""
     anchors = _anchors(tmp_path, 'gate.verdict')

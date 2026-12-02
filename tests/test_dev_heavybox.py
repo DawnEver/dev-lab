@@ -43,6 +43,32 @@ def test_a_cargo_build_runs_through_the_box_at_its_declared_cost(tmp_path: Path)
     assert child == ['cargo', 'test', '-j', cores, *_CARGO_TEST[2:]]  # declared == used
 
 
+def test_a_cargo_build_claims_no_more_cores_than_the_box_can_admit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hosted runner's 4 cores less the box margin are 3 usable: a 4-core claim was never admitted (v1 #1276).
+
+    The claim is the declared need capped at the box's USABLE cores (its capacity less ``[reserve]``), floored at one.
+    """
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 4)
+    monkeypatch.setattr(heavybox, 'section', lambda name: {'cpu_margin': 1} if name == 'reserve' else {})
+    assert heavybox.usable_cpus() == 3.0
+    assert heavybox.jobs() == 3, 'the GitHub runner: 4 cores, 3 usable'
+    monkeypatch.setattr(heavybox, 'section', lambda _name: {'cpu_margin': 0})
+    assert heavybox.jobs() == heavybox.CARGO_CPUS, 'PLANTED CONTROL: no margin, the declared need'
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 1)
+    monkeypatch.setattr(heavybox, 'section', lambda _name: {'cpu_margin': 1, 'cpu_margin_share': 0.5})
+    assert heavybox.jobs() == heavybox.CARGO_FLOOR_CPUS
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+def test_a_cargo_step_runs_at_exactly_the_cores_its_cost_claims(tmp_path: Path) -> None:
+    """v1 #1278: declared == used -- the ``-j`` is the claim's cpu, whatever cost the step was priced at."""
+    cost = {'cpu': 2, 'mem_gb': 3.0}
+    spelled, _ = heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json', cost=cost)
+    child = spelled[spelled.index('--') + 1 :]
+    assert spelled[spelled.index('--cpu') + 1] == '2'
+    assert child[child.index('-j') + 1] == '2'
+
+
 def test_a_native_sync_declares_one_crate_build_at_the_cores_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:
     """A dep sync's maturin build is ONE crate, not a workspace's test binaries (2026-12-01: 8 GB asked, 5.2 free).
 
