@@ -60,6 +60,7 @@ __all__ = [
     'building',
     'exclusive_build',
     'fresh',
+    'lock_digest',
     'migrate',
     'pending_migration',
     'publish',
@@ -81,6 +82,15 @@ _HOLDER_AT: Final = 1
 RECLAIMING: Final = '.reclaiming'
 
 
+def lock_digest(root: Path) -> str:
+    """The resolution *root* declares, as an environment's name starts with it: its lock and manifest, digested."""
+    digest = hashlib.sha256()
+    for name in ('uv.lock', 'pyproject.toml'):
+        path = Path(root) / name
+        digest.update(path.read_bytes() if path.is_file() else b'')
+    return digest.hexdigest()[:12]
+
+
 def fresh(root: Path) -> Path:
     """A new environment path for *root*, not yet created (uv builds it), marked :data:`BUILDING`.
 
@@ -89,11 +99,7 @@ def fresh(root: Path) -> Path:
     The name is fixed BEFORE the build (a venv's entry-point shims embed its absolute path, so it cannot be renamed
     after). The lock digest says which resolution it holds; the stamp keeps two builds of one lock apart.
     """
-    digest = hashlib.sha256()
-    for name in ('uv.lock', 'pyproject.toml'):
-        path = Path(root) / name
-        digest.update(path.read_bytes() if path.is_file() else b'')
-    stem = f'{digest.hexdigest()[:12]}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
+    stem = f'{lock_digest(root)}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     home, n = Path(root) / HOME, 0
     env = home / stem
     while env.exists() or _marker(env).exists():
