@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from _forge_fake import git_out, run_git
 
+from dev_lab.dev.cargostep import crate_paths
 from dev_lab.dev.ciworkflows import workflows
 from dev_lab.dev.ciworkflowshape import measurement_isolated
 from dev_lab.dev.datedlog import output_dir
@@ -62,8 +63,11 @@ def test_tracked_cargo_test_and_python_node_remain_exact_argv(committed_rust: Ch
     root, sha, env = committed_rust
     rust = 'crates/probe/tests/check.rs'
     assert _owner().validate(root, sha, json.dumps([rust]), env) == (rust,)
-    mixed = (rust, 'tests/test_a.py::test_a', 'crates/probe/src/lib.rs')
-    assert _owner().validate(root, sha, json.dumps(mixed), env) == mixed
+    node = 'tests/test_a.py::test_a'
+    mixed = (rust, node, 'crates/probe/src/lib.rs')
+    validated = _owner().validate(root, sha, json.dumps(mixed), env)
+    assert validated == mixed
+    assert crate_paths(root, validated) == ((node,), ('crates/probe/Cargo.toml',))
 
 
 @pytest.mark.parametrize(
