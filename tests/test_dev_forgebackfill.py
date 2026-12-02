@@ -179,3 +179,25 @@ def test_backfill_picks_the_status_less_first_parent_commits_since_the_date_newe
 def test_backfill_refuses_a_limit_that_queues_nothing(tmp_path, capsys) -> None:
     assert forgebackfill.main(['--since', '2026-11-29', '--limit', '0'], cwd=tmp_path) == 2
     assert '--limit 0 queues nothing' in capsys.readouterr().err
+
+
+def test_a_declared_train_ref_is_served_as_a_pr_head_for_its_cargo_part_alone(tmp_path, monkeypatch) -> None:
+    """A pushed train head matching ``[tool.dev_lab.forge] train_refs`` is queued like a PR head, cargo only.
+
+    The integrator's train runs its cargo parts on the fleet, its verdict read by ``forge watch <sha>``.
+    PLANTED CONTROLS: a ``pr/*`` branch the pattern does not name is not served; undeclared, no train is.
+    """
+    repo = _repo(tmp_path)
+    _publish(repo)
+    train = _commit(repo, 'train', '2026-11-30T12:00:00+00:00')
+    _git(repo, 'update-ref', 'refs/remotes/origin/pr/t/train-bh', train)
+    _git(repo, 'update-ref', 'refs/remotes/origin/pr/t/feature', train)
+    assert forgeschedule.train_refs(repo) == ()
+    assert not any(ref == 'pr/t/train-bh' for ref, *_ in _served(repo, monkeypatch))
+    (repo / 'pyproject.toml').write_text(
+        _PYPROJECT + '[tool.dev_lab.forge]\ntrain_refs = ["pr/*/train-*"]\n', encoding='utf-8'
+    )
+    assert forgeschedule.train_refs(repo) == ('pr/*/train-*',)
+    served = {(ref, sha, kind) for ref, sha, kind, *_ in _served(repo, monkeypatch)}
+    assert ('pr/t/train-bh', train, PR) in served
+    assert not any(ref == 'pr/t/feature' for ref, *_ in served)

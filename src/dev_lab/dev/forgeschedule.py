@@ -15,7 +15,9 @@ integration branch is ``integration`` -- EVERY first-parent commit of it, not on
 2026-12-01: every verdict comes from the serve hosts, break-glass merges included): its last
 :data:`INTEGRATION_HISTORY` commits and every sha an open :data:`BACKFILL_LABEL` issue names
 (:mod:`dev_lab.dev.forgebackfill`) --, the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never
-readiness), an issue carrying the
+readiness), a pushed branch a declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs:
+:func:`train_refs`) ``pr`` too, for its cargo part alone -- the integrator's train runs ``cargo test`` and clippy on the
+fleet, its verdict read by ``forge watch <sha>`` --, an issue carrying the
 request label ``request``, and any other origin branch the class ONE ORDERED RULE names
 (``classes_by_ref``, first match); a branch no pattern matches is not served.
 
@@ -73,7 +75,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.compute.model import (
@@ -131,6 +133,7 @@ __all__ = [
     'repo_name',
     'starved_alarms',
     'tip_of',
+    'train_refs',
 ]
 
 #: Why a candidate is not claimed -- the prefix of :attr:`Ranked.blocked`.
@@ -259,6 +262,27 @@ def ref_usage(root: Path, ref: str, used: Mapping[str, float]) -> float:
     return sum(used.get(sha[:12], 0.0) for sha in shas)
 
 
+def train_refs(root: Path) -> tuple[str, ...]:
+    """*root*'s ``[tool.dev_lab.forge] train_refs``: globs naming a pushed train branch served for cargo."""
+    manifest = root / 'pyproject.toml'
+    if not manifest.is_file():
+        return ()
+    with manifest.open('rb') as handle:
+        tool: dict[str, Any] = tomllib.load(handle).get('tool', {})
+    given: object = dict(dict(tool.get('dev_lab', {})).get('forge', {})).get('train_refs', [])
+    if not isinstance(given, list):
+        given = [given]
+    refs = tuple(one for one in cast('list[object]', given) if isinstance(one, str) and one)
+    if len(refs) != len(cast('list[object]', given)):
+        msg = f'[tool.dev_lab.forge] train_refs in {manifest} is {given!r}: give branch globs, e.g. ["pr/*/train-*"]'
+        raise ValueError(msg)
+    return refs
+
+
+def _is_train(ref: str, trains: Sequence[str]) -> bool:
+    return any(fnmatch.fnmatchcase(ref, one) for one in trains)
+
+
 def first_parents(root: Path, ref: str, *, since: str = '', count: int = 0) -> list[str]:
     """*ref*'s first-parent commits on ``origin`` as last fetched, NEWEST FIRST: since *since*, at most *count*."""
     bounds = ([f'--since={since}'] if since else []) + (['-n', str(count)] if count else [])
@@ -337,8 +361,9 @@ def _part_refs(
         if pull.base == policy.integration and pull.head != policy.integration and sha:
             refs.append((pull.head, sha, PR, pull.labels, pull.number, pull.author))
     served = {ref for ref, *_ in refs}
+    trains = train_refs(root)
     for branch, sha in sorted(tips.items()):
-        kind = schedule.class_of(branch)
+        kind = PR if _is_train(branch, trains) else schedule.class_of(branch)  # a PR-less train: a PR head for cargo
         if kind is not None and branch not in served and branch not in {policy.integration, policy.trunk}:
             refs.append((branch, sha, kind, (), 0, ''))
     return refs
@@ -415,8 +440,12 @@ def candidates(
     found, reached = [], set()
     served = _part_refs(root, client, schedule, policy, say=say)
     prefetch(sha for _, sha, *_ in served)
+    trains = train_refs(root)
     for ref, sha, kind, labels, number, pr_author in served:
-        needed = _with_cargo(root, client, sha, parts(sha))
+        if not number and _is_train(ref, trains):  # a PR-less train needs its cargo part alone
+            needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
+        else:
+            needed = _with_cargo(root, client, sha, parts(sha))
         if kind == PR:
             skipped = waived(sha)
             needed = [part for part in needed if part not in skipped]
