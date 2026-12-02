@@ -23,7 +23,7 @@ host alarms; it does not let jobs fail on a full quota in silence.
 
 A TREE IS RE-CHECKED IMMEDIATELY BEFORE IT GOES: a build may touch it (``.lab-ci``) between the plan and the
 removal, so :func:`apply` re-reads :func:`~dev_lab.dev.retentionplan.idle_for` against the plan's window
-(:attr:`~dev_lab.dev.retentionplan.Doomed.idle_hours`) and keeps a tree that turned active, one ``kept`` line.
+(:attr:`~dev_lab.dev._retention_paths.Doomed.idle_hours`) and keeps a tree that turned active, one ``kept`` line.
 
 EVERY DELETION IS ONE JSON LINE (path, bytes, files, rule), and ``python -m dev_lab.dev.retention``
 prints this host's plan without deleting anything.
@@ -51,13 +51,13 @@ from lab_commons.hpc.records import kept_text
 from lab_commons.log import emit
 
 from dev_lab.dev import oldcopies, quotawatch
+from dev_lab.dev._retention_paths import Doomed
 from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage, remove_tree
 from dev_lab.dev.familyroot import main_checkout
 from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgerunstate import directory as run_files
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.retentionplan import (
-    Doomed,
     Plan,
     Policy,
     carry_sources,
