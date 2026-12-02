@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from _box_fake import TEST_MACHINE, ended, quiet, record
@@ -1822,3 +1823,19 @@ def test_a_cluster_tick_runs_retention_before_it_claims_when_over_pressure_and_a
     assert calls[0] == (True, 0), 'the gated pass runs before the first claim round'
     assert calls[-1][0] is False, 'the routine pass ends the tick'
     assert calls[-1][1] >= 1
+
+
+def test_a_queue_read_git_cannot_answer_is_said_and_the_later_poller_steps_still_run(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The starved pass says a git failure and returns: :func:`forgeservesteps.repo_wide` goes on to security."""
+
+    def broken(*_args: object, **_kwargs: object) -> object:
+        raise subprocess.CalledProcessError(128, ['git', 'ls-tree', 'f' * 40])
+
+    monkeypatch.setattr(forgeservesteps, 'load_schedule', lambda _root: None)
+    monkeypatch.setattr(forgeservesteps, 'forge_now', lambda _built: NOW)
+    monkeypatch.setattr(forgeservesteps, 'forge_queue', broken)
+    said: list[str] = []
+    forgeservesteps.starved(tmp_path, 'o/r', cast(Any, None), (), say=said.append, alarm=lambda _one: None)
+    assert any('starved parts were not raised' in line and 'ls-tree' in line for line in said), said
