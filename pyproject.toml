@@ -224,6 +224,14 @@ BARE-TEST-INVOCATION = "<venv python> -m dev_lab.dev.verify -- <paths>  (the mea
 PUSH-NO-VERIFY = "push without skipping the hook; no hook runs a test, and the forge produces the part"
 NETWORK-VERB = "<venv python> -m dev_lab.dev.netverb -- <git push|fetch|pull|clone|ls-remote|submodule update ...  or  uv lock|add|remove ...>  (retries 3x, then reports a diagnosis); an environment change is <venv python> -m dev_lab.dev.dep --sync (installs the committed lock) and a lock change <venv python> -m dev_lab.dev.dep --lock-upgrade . [--upgrade-package NAME], both retrying inside"
 
+[tool.dev_lab.hook_adoption]
+# This repo's half of the deny registry (dev_lab.dev.hook_adoption), as data like every adopting repo: the kit's own
+# doors live in this tree. Rendered into .claude/hooks/deny-rules.json by agent_guard --install / famfiles (v1 #1195).
+remedies.BARE-TEST-INVOCATION = { kind = "verdict-entry-point", command = "{python} -m dev_lab.dev.verify -- <paths: a measurement, never a verdict; the forge produces the verdict after the push>", path = "src/dev_lab/dev/verify.py" }
+remedies.PUSH-NO-VERIFY = { kind = "verdict-entry-point", command = "{python} -m dev_lab.dev.verify -- <paths: a measurement, never a verdict; the forge produces the verdict after the push>", path = "src/dev_lab/dev/verify.py" }
+remedies.NETWORK-VERB = { kind = "retry-wrapper", command = "{python} -m dev_lab.dev.netverb -- git <push|fetch|pull|clone|ls-remote> <args>", allow = '\bdev_lab\.dev\.netverb\b', path = "src/dev_lab/dev/netverb.py" }
+remedies.RAW-PROCESS-KILL = { kind = "process-tree-killer", command = "{python} -m dev_lab.dev.stoprun --pid <root-pid; --dry-run first>", allow = '\bdev_lab\.dev\.stoprun\b', path = "src/dev_lab/dev/stoprun.py" }
+
 # VENDORED WHEELS (FAM-16, dev_lab.dev.nativewheels): a third-party pin that only builds from source, built here
 # by Actions for the family Python on every OS, so no consumer needs a compiler. v1's [[tool.uv.index]] "vendor-triangle"
 # reads the release vendor-triangle-595b43eb6682; a new rev is a new release, never a replaced wheel.
