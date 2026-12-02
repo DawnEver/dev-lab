@@ -15,7 +15,8 @@ to close salvaged ones (neither deletes a branch),
 ``cancel-stuck <sha>`` for the forge's own stuck tasks, ``watch <sha>`` to follow a verdict read-only,
 ``ci logs|artifact <sha|pr:N|run:ID>`` to read a CI run's job logs and artifacts (read-only),
 ``notices`` for a session's PR notices, ``review again <pr>`` to have a PR reviewed again,
-``review takeover|plan <sha>`` for a session's advisory review, ``security release <pr> --why`` for a head's new
+``review takeover|plan <sha>`` for a session's advisory review, ``review verdict|override|queue|lenses`` for
+the seat first review, ``security release <pr> --why`` for a head's new
 security exemptions, ``headgate run --pr <N>`` for a PR head's gate statuses, ``secrets sync --task <task>`` for
 a task's key bundle on every declared repo; anything else is the issue/PR door. The verbs
 live in the sibling modules, which import :mod:`forge`, so :mod:`forge` reaches this module only from its
@@ -45,6 +46,7 @@ from dev_lab.dev import (
     forgeci,
     forgedeadline,
     forgedraft,
+    forgefirstreview_cli,
     forgegittimeout,
     forgeheadgate,
     forgehold,
@@ -108,6 +110,8 @@ if TYPE_CHECKING:
 
 __all__ = ['ISSUE_VERBS', 'NOUNS', 'PR_VERBS', 'issue_and_pr', 'main']
 
+#: ``forge review``'s doors by verb; every other verb is :mod:`~dev_lab.dev.forgetakeover`'s.
+_REVIEW = {'judge': forgereview_bundle.main} | dict.fromkeys(forgefirstreview_cli.VERBS, forgefirstreview_cli.main)
 NOUNS: dict[str, Callable[[list[str]], int]] = {
     'admission': forgeadmission.main,
     'auth': forgeauth.main,
@@ -127,7 +131,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'integration': forgeintegration.main,
     'merge': forgemergeready.main,
     'notices': forgenotice.main,
-    'review': lambda argv: (forgereview_bundle.main if argv[:1] == ['judge'] else forgetakeover.main)(argv),
+    'review': lambda argv: _REVIEW.get(argv[0] if argv else '', forgetakeover.main)(argv),
     'secrets': forgesecrets.main,
     'label': forgelabel.main,
     'headgate': forgeheadgate.main,

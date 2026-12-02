@@ -1,0 +1,24 @@
+# THE FAMILY REVIEW LENSES (D445 (6)): the questions every first review reads a PR through.
+# Read by dev_lab.dev.reviewlenses: `forge review verdict --missed-lens` names one of these, or a line
+# `NEW LENS: <question> -- taught by #N` that `forge review lenses --new` collects for the owner to adopt here.
+# A consumer's own lenses stay in its docs-src/review.md.
+
+[[lens]]
+name = 'existing-mechanism-first'
+question = 'Does it reuse the mechanism that already owns this concern before building a new one?'
+
+[[lens]]
+name = 'no-second-path'
+question = 'Does it leave a second path or a fallback beside the one door, instead of moving every caller?'
+
+[[lens]]
+name = 'latest-ledger'
+question = 'Was it built against the latest ledger -- rulings, task state, decisions -- not a remembered one?'
+
+[[lens]]
+name = 'derive-never-declare'
+question = 'Does it derive each fact from its one source, or declare a copy that can drift?'
+
+[[lens]]
+name = 'one-implementation'
+question = 'Is there exactly one implementation of the behavior, with no twin in another owner or language?'

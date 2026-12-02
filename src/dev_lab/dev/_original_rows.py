@@ -21,6 +21,9 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'issuekind',  # an issue is a need: the kind door and the one notice migration (ruling 2026-11-14)
     'commitmsg',  # the in-kit message checker that replaced commitizen (ruling 2026-11-05)
     'producer',
+    'forgefirstreview',  # ORIGINAL: seat first review, any seat's verdict on a PR head (D441/D442, 2026-12-02)
+    'forgefirstreview_cli',  # ORIGINAL: forge review verdict|override|queue|lenses (D441/D442/D445)
+    'reviewlenses',  # ORIGINAL: the family review lens table, read by the verdict door (D445 (6))
     'forgewithdraw',  # ORIGINAL: forge run withdraw, a PR tip's own claims released retryable (ruling 2026-12-02)
     'failprint',  # a failure fingerprint: test id plus the subjects its failure names (finding D13, 2026-11-16)
     'roles',  # the forge roles each repo's work is bound to, read from the family layer (D73; replaced producers)
