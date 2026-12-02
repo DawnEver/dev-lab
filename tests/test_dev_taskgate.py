@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -88,6 +90,7 @@ def test_the_branch_is_the_whole_input(tmp_path: Path, ledger: Path, monkeypatch
     root = _repo(tmp_path, required=True)
     monkeypatch.chdir(root)
     monkeypatch.setenv(SESSION_ENV, _SESSION)
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(''))  # pre-push: git pipes its ref lines; none here
     assert taskgate.main([]) == 1, 'planted control: on main, the push is refused'
     _git(root, 'checkout', '-q', '-b', 'pr/toolchain/a')
     assert taskgate.main([]) == 0

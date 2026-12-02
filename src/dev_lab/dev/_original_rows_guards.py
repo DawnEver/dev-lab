@@ -21,4 +21,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'sessionlanes',  # ORIGINAL: 2026-11-30, a session's lanes left uncommitted or unpushed, reported at Stop
     'machinehooks',  # ORIGINAL: 2026-11-30, the trampoline running session checks from the machine's dev-lab env
     'ruletext',  # ORIGINAL: 2026-11-27, BARE-PYTHON in prose, a rule page's code span names its interpreter
+    'reap',  # ORIGINAL: 2026-12-01, the reap door for leaked family processes
+    'indexlock',  # ORIGINAL: 2026-12-01, a git index lock a killed hook left behind is cleared
 )
