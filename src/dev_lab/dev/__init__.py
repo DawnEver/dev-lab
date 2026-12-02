@@ -452,6 +452,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   renders, a CI-tested repo without its ``ci.yml``, a host ``[serve]`` off an HPC account, a required part nothing
   produces.
 * :mod:`dev_lab.dev.forgeschedule` -- ONE derived work queue: value per cost, aging, budgets, starvation.
+* :mod:`dev_lab.dev.forgebackfill` -- ``forge backfill``: integration commits with no verdict asked for on one issue.
 * :mod:`dev_lab.dev.forgequeue` -- ``forge queue``: queue, runs in flight, hosts and starvation, from the forge.
 * :mod:`dev_lab.dev.forgephases` -- where a forge read's time went: forge HTTP, git fetch, local git, compute.
 * :mod:`dev_lab.dev.forgehosts` -- one host card per serving host, edited in place on the forge.
@@ -748,6 +749,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.planremote` -- the hosts a plan runs on: the held session, else key-only ssh.
 * :mod:`dev_lab.dev.reap` -- the reaper: the family's leaked processes (orphaned hooks, idle sessions) found
   in one census and stopped with ``--apply``.
+* :mod:`dev_lab.dev.indexlock` -- a git ``index.lock`` no git process holds, past its bound, is cleared.
 * :mod:`dev_lab.dev.shellreaper` -- the agent background-shell sweep: a shell past its bound is stopped, children first.
 * :mod:`dev_lab.dev.shelllife` -- a background shell's bound: the default, or the user's grant, judged at launch.
 * :mod:`dev_lab.dev.spelling` -- US-SPELLING-IS-CHECKED: typos (en-us) over a tree, a verify lint step.

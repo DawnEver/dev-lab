@@ -1077,7 +1077,10 @@ def test_a_real_root_killed_by_its_timeout_leaves_orphans_stoprun_finds() -> Non
     finds and stops them; POSIX hands each orphan to init, so nothing names the root and stoprun refuses it as gone.
     """
     sleeper = 'import time; time.sleep(120)'
-    real = getattr(sys, '_base_executable', sys.executable)  # not a venv shim: its pid would not be the root's
+    # the base interpreter, not a venv shim: a shim's pid would not be the root's
+    base = Path(sys.base_prefix)
+    minor = f'python{sys.version_info[0]}.{sys.version_info[1]}'
+    real = str(base / 'python.exe' if os.name == 'nt' else base / 'bin' / minor)
     spawn = (
         'import subprocess, sys, time; d = subprocess.DEVNULL; '
         f'[subprocess.Popen([sys.executable, "-c", "{sleeper}"], stdin=d, stdout=d, stderr=d) for _ in range(2)]; '

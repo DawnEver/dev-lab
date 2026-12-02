@@ -148,6 +148,7 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
         [_GIT, '-C', str(root), 'rev-parse', '-q', '--verify', f'{ref}^{{commit}}'],
         capture_output=True,
         text=True,
+        encoding='utf-8',
         check=False,
         timeout=_GIT_TIMEOUT_S,
     ).stdout.strip()

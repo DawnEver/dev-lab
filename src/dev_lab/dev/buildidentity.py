@@ -183,11 +183,11 @@ def _info(dist: metadata.Distribution) -> Path:
     """Where *dist*'s ``.dist-info`` directory is: the one it was read from.
 
     Installers NORMALIZE its name (``pkg_native-0.1.0.dist-info`` for ``pkg-native``), so it is never
-    rebuilt from the metadata name.
+    rebuilt from the metadata name: its RECORD names the directory its own METADATA sits in.
     """
-    read_from = getattr(dist, '_path', None)
-    if isinstance(read_from, Path):
-        return read_from
+    for item in dist.files or ():
+        if item.name == 'METADATA' and item.parent.name.endswith('.dist-info'):
+            return Path(str(dist.locate_file(item))).parent
     return Path(str(dist.locate_file(''))) / f'{dist.metadata["Name"]}-{dist.version}.dist-info'
 
 

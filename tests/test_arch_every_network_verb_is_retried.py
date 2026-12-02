@@ -46,6 +46,8 @@ EXEMPT: Final[dict[str, str]] = {
     'through the same run-or-print Step, whose refusal the deploy reports per repo',
     'src/dev_lab/dev/hpcaccount/account.py': 'runs on the cluster host; its ls-remote is a read-access probe whose '
     'exit code IS the answer',
+    'src/dev_lab/dev/_dep_rescue.py': 'rebuilds a venv whose lab-commons cannot be imported; stdlib only by contract, '
+    'it cannot load netverb (which imports lab_commons), and a failed sync is reported with the pointer unchanged',
     'src/dev_lab/dev/codexdeny.py': 'its argv tuples are Codex prefixes it FORBIDS, rendered as data, never run',
 }
 

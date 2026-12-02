@@ -14,6 +14,8 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
+from lab_commons.log import emit
+
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import ADMISSIBLE, Admission, admission, changed_paths, reviewed_at, substantive
@@ -65,7 +67,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, client: 
         head, record = admitted(root, forge, args.pr)
         done = 'dry run' if args.dry_run else _post(forge, head, record)
     except (ForgeCallFailed, ValueError) as failed:
-        sys.stderr.write(f'[admission] refused: {failed}\n')
+        emit(f'[admission] refused: {failed}', err=True)
         return 2
-    sys.stdout.write(f'[admission] #{args.pr} at {head[:12]} ({done}): verdict={record.describe()}\n')
+    emit(f'[admission] #{args.pr} at {head[:12]} ({done}): verdict={record.describe()}')
     return 0

@@ -30,6 +30,10 @@ STANDALONE: dict[str, str] = {
         'judges a lab-commons that may be below the floor, so it imports only the stdlib (its module contract) and '
         'cannot load the door whose package it is judging'
     ),
+    'src/dev_lab/dev/_dep_rescue.py': (
+        'rebuilds a venv whose lab-commons cannot be imported, so it imports only the stdlib and stdlib-only dev '
+        'modules (its module contract) and cannot load the door from the package it is healing'
+    ),
 }
 #: The kit's source-module floor; MEASURED 2026-10-16 well above it.
 SOURCE_FLOOR = 100

@@ -76,6 +76,12 @@ _CLAIMPASS_DOUBLE: Final = (
     'starved): a test double, not a subclass the type checker sees'
 )
 
+_LAUNCH_KEYWORDS: Final = (
+    'a launcher pass-through: the keywords go on to lab_commons.launch.run/subprocess.run, whose own keywords are '
+    '**kwargs: Any (outlive: bool and the typed subprocess overloads); a narrower type is 61 pyright errors, measured '
+    '2026-12-02 (07736c1d)'
+)
+
 ALLOWED: Final[dict[Site, str]] = {
     (
         'tests/_ir_fixture_repo.py',
@@ -1047,6 +1053,92 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLR2004',
         "if 'one_of' in row and len(named['one_of']) < 2:",
     ): '"one of" needs two to choose from: the 2 is the definition, not a tunable',
+    (
+        'src/dev_lab/dev/forgesecrets.py',
+        'ANN401',
+        'def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'src/dev_lab/ops/backup.py',
+        'ANN401',
+        'def _checked(argv: list[str], **kwargs: Any) -> None:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_commandpart.py',
+        'ANN401',
+        'def run(argv: list[str], **kwargs: Any) -> object:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_forgecoalesce_resolves.py',
+        'ANN401',
+        'def counted(argv: list[str], *args: object, **kwargs: Any) -> object:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_forgerequest_paths.py',
+        'ANN401',
+        'def counted(argv: list[str], *args: object, **kwargs: Any) -> object:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_forgereview_run.py',
+        'ANN401',
+        'def spy(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_mergeaudit.py',
+        'ANN401',
+        'def guarded(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_mergeaudit.py',
+        'ANN401',
+        'def slow(argv: list[str], **kwargs: Any) -> None:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_mergeaudit.py',
+        'ANN401',
+        'def spy(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_forgeissue.py',
+        'ANN401',
+        'def _plan(**over: Any) -> TaskPlan:',
+    ): 'a TaskPlan field override: each keyword is replace()d onto a field of its own type (str or tuple[str, ...])',
+    (
+        'tests/test_dev_hpcaccount_fleet.py',
+        'PLC0415',
+        'import _winapi',
+    ): '_winapi exists only on Windows; imported on the branch that runs there',
+    (
+        'src/dev_lab/dev/venvprune.py',
+        'PLC0415',
+        'from lab_commons.box.disk import TREE, verdict',
+    ): (
+        'dep imports venvprune: a module-scope import of a lab-commons name a bump removed (TREE, 2026-12-02) '
+        'kills dep before it can sync (DEP-SURVIVES-A-STALE-COMMONS); only a build reads it'
+    ),
+    (
+        'src/dev_lab/dev/venvprune.py',
+        'PLC0415',
+        'from lab_commons.storage import free_floor',
+    ): 'same: dep stays importable against a stale lab-commons; only a build reads the floor',
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefeedstatus import stable_python',
+    ): (
+        'the SessionStart/Stop trampoline runs on every event under HOOK-UNDER-FIVE-SECONDS; the forge imports '
+        'load only to find the stable interpreter'
+    ),
+    (
+        'src/dev_lab/dev/taskauthority.py',
+        'PLC0415',
+        'from dev_lab.dev.native_session import machine_name',
+    ): 'same prompt hook: the machine file loads only for a decider check',
+    (
+        'src/dev_lab/dev/_frozen_rows.py',
+        'PLC0415',
+        'from dev_lab.dev.taskjournal import scan',
+    ): "frozen's rows run in the write hook's hot path; only a commit that cites a ruling pays for the journal",
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

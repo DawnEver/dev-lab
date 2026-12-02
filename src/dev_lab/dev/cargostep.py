@@ -259,25 +259,22 @@ def _boxed_tee(
     repo, crate = _origin(root), child[child.index('--manifest-path') + 1]
     source = buildidentity.identity((root / crate).parent)
 
-    def attempt() -> tuple[int, tuple[str, ...], float | None]:
-        """One boxed run: its exit, the box's cut, and the claim it was killed at (``None`` unless a memory kill)."""
+    code, cut = 0, ()
+    for retry in (False, True):  # a run killed AT its memory claim re-runs once at the claim the kill taught
         with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
             cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
             outcome = Path(scratch) / 'outcome.json'
             run, record = heavybox.boxed(
                 child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost
             )
-            code = tee(run, cwd=root, handle=handle)
+            code, cut = tee(run, cwd=root, handle=handle), ()
             if record is None:
-                return code, (), None
-            killed = cost['mem_gb'] if heavybox.memory_killed(record) else None
+                break
             heavybox.learn_cargo(repo, record, crate, source)
-            return code, heavybox.refused(record), killed
-
-    code, cut, killed_at = attempt()
-    if killed_at is not None and repo:
-        handle.write(f'{name}: killed at its {killed_at:g} GB claim; retrying once at the learned higher claim\n')
-        code, cut, _ = attempt()
+            cut = heavybox.refused(record)
+        if retry or not repo or not heavybox.memory_killed(record):
+            break
+        handle.write(f'{name}: killed at its {cost["mem_gb"]:g} GB claim; retrying once at the learned higher claim\n')
     if cut:
         return StepReport(name=name, truncated=tuple(f'{name}: {why}' for why in cut))
     return StepReport(name=name, reported=(name,), failures=(name,) if code else ())

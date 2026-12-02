@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
-from dev_lab.dev import task
+from dev_lab.dev import task, taskjournal
 from dev_lab.dev._task_broadcast import render
 from dev_lab.dev._task_io import TaskRefused
 
@@ -51,8 +51,6 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _generated(root: Path) -> str:
-    from dev_lab.dev import taskjournal  # noqa: PLC0415
-
     found = taskjournal.record(root / 'v1-migration')
     assert found is not None
     return render(found)

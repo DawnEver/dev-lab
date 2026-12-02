@@ -15,9 +15,9 @@ its own set (:data:`UNIT_SUFFIXES`) and scans only CONFIG surfaces:
 * every ``toml`` fenced block of a Markdown page, because a documented key is the one a reader copies
   (:func:`markdown_sites`);
 * every DECLARED SCHEMA in Python -- a module- or class-level constant named ``*KEYS`` or ``*SCHEMA``, or annotated
-  ``Final`` and holding a dict whose values are all types (``{'memory_gb': (int, float)}``): its string keys or
-  members are a table's keys; and a ``@dataclass`` whose docstring's first line names a ````[table]````, built from
-  that table, whose fields ARE its keys (:func:`schema_sites`).
+  ``Final`` and holding a dict whose values are all types (``{'memory_gb': (int, float)}``; an UPPER_CASE name is a
+  constant, never a type): its string keys or members are a table's keys; and a ``@dataclass`` whose docstring's
+  first line names a ````[table]````, built from that table, whose fields ARE its keys (:func:`schema_sites`).
 
 WHAT IS NOT SCANNED, named so an empty result is not read as a clean one: a key a reader takes by ``.get('...')``
 without declaring it in a schema constant (its retired spelling is then caught by that reader's own planted test),
@@ -170,7 +170,9 @@ def _is_type(node: ast.expr) -> bool:
         return bool(node.elts) and all(_is_type(e) for e in node.elts)
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
         return _is_type(node.left) and _is_type(node.right)
-    return isinstance(node, ast.Name | ast.Attribute)
+    if isinstance(node, ast.Name):
+        return not node.id.isupper()  # an UPPER_CASE name is a constant (``{'mem_gb': BUILD_MEM_GB}``), not a type
+    return isinstance(node, ast.Attribute)
 
 
 def _declared_keys(name: str, value: ast.expr, *, final: bool) -> Iterable[ast.expr]:

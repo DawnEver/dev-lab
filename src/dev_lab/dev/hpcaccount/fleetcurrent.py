@@ -14,12 +14,13 @@ temporary detached worktree of ``origin/<integration>``, bootstrapped by ``dep``
 from __future__ import annotations
 
 import os
-import subprocess
 import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
+
+import lab_commons.launch as _door
 
 from dev_lab.dev import venvfollow
 from dev_lab.dev.checkout import git_out
@@ -75,7 +76,7 @@ def at_integration(
     *,
     say: Callable[[str], None],
     fetch: Fetch = fetch_ref,
-    run: Callable[..., Any] = subprocess.run,
+    run: Callable[..., Any] = _door.run,
     integration_of: Integration = integration,
 ) -> int:
     """Deploy ``origin/<integration>`` from a temporary worktree: bootstrap it, run ``deploy-fleet *argv*``, remove."""
