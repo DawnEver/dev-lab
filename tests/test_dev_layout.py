@@ -691,3 +691,15 @@ def test_a_journalled_verdict_of_an_older_kit_is_never_replayed(tmp_path, monkey
     assert layout_violations(root, incremental=True)[1], 'PLANTED CONTROL: the old kit refused the .cjs files'
     monkeypatch.setattr(layout, 'KIT_INSTALLED', KIT_INSTALLED)
     assert layout_violations(root, incremental=True)[1] == []
+
+
+def test_an_undeclared_directory_alone_is_refused_under_declared_layout_only(tmp_path) -> None:
+    """v1 #1473: ".claude/hooks/ is not declared" was headed DECLARED-LAYOUT/NO-BACKUP-COPIES -- no copy was there."""
+    root = _checkout(tmp_path)
+    _plant(root, 'vendor-dump/x.log')
+    refusal = scan_refusal(root) or ''
+    assert refusal.startswith('DECLARED-LAYOUT: 1 violation(s)'), refusal
+    assert 'NO-BACKUP-COPIES' not in refusal
+    assert 'MERGE-OR-DELETE' not in refusal, 'the copy door is said only for a copy'
+    _plant(root, 'scratch/old/.git')  # PLANTED CONTROL: a copy beside it names both rules
+    assert (scan_refusal(root) or '').startswith('DECLARED-LAYOUT/NO-BACKUP-COPIES: 2 violation(s)')

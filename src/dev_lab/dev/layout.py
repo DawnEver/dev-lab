@@ -386,6 +386,8 @@ def scan_refusal(root: Path) -> str | None:
     """The incremental scan as a one-paragraph refusal for a run entry (``verify``, a tick); ``None`` when clean.
 
     A checkout declaring no layout has not adopted the rule and is not judged here (its famtest reds instead).
+    Its heading and doors name only the rules its violations break: an undeclared directory is DECLARED-LAYOUT
+    alone, never NO-BACKUP-COPIES (v1 #1473).
     """
     try:
         _, found = layout_violations(root, incremental=True)
@@ -395,10 +397,17 @@ def scan_refusal(root: Path) -> str | None:
         return None
     shown = '\n'.join(f'  {line}' for line in found[:_SHOWN])
     more = f'\n  ... and {len(found) - _SHOWN} more' if len(found) > _SHOWN else ''
+    copies = sum(f'{COPY_RULE_ID}:' in line for line in found)
+    placed = copies < len(found)
+    rules = '/'.join(rule for rule, broken in ((RULE_ID, placed), (COPY_RULE_ID, copies > 0)) if broken)
+    doors = [
+        *(['Move each file home or delete it'] if placed else []),
+        *([f'a copy or backup is merged or deleted ({COPY_DOOR})'] if copies else []),
+        *([f'a new directory or format is declared in {TABLE} first'] if placed else []),
+    ]
     return (
-        f'{RULE_ID}/{COPY_RULE_ID}: {len(found)} violation(s) in {root.as_posix()}:\n{shown}{more}\nMove each '
-        f'file home or delete it; a copy or backup is merged or deleted ({COPY_DOOR}); a new directory or format '
-        f'is declared in {TABLE} first.\n{details_for(RULE_ID)}'
+        f'{rules}: {len(found)} violation(s) in {root.as_posix()}:\n{shown}{more}\n{"; ".join(doors)}.\n'
+        f'{details_for(RULE_ID if placed else COPY_RULE_ID)}'
     )
 
 
