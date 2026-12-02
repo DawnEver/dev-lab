@@ -7,6 +7,7 @@ re-pinned freeze file with its receipt passes; a head touching nothing frozen pa
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import time
 import uuid
@@ -18,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from dev_lab.dev import breakglassfrozen, frozen
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.forgegates import breakglass_walls
+from dev_lab.ops.consent.credential import params_hash, sign
 
 _KEPT = 'layout.toml'
 _REPO = 'acme-repo'
@@ -29,13 +31,15 @@ def issuer(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(frozen, 'issuer_key', _ISSUER.public_key)
 
 
+_GIT = shutil.which('git') or 'git'
+
+
 def _git(root: Path, *args: str) -> str:
-    return subprocess.run(['git', *args], cwd=root, check=True, capture_output=True, text=True).stdout.strip()  # noqa: S607
+    done = subprocess.run([_GIT, *args], cwd=root, check=True, capture_output=True, text=True, encoding='utf-8')
+    return done.stdout.strip()
 
 
 def _credential(subject: str) -> bytes:
-    from dev_lab.ops.consent.credential import params_hash, sign  # noqa: PLC0415
-
     issued = time.time() - 86400
     fields = {
         'id': str(uuid.uuid4()), 'action': frozen.ACTION, 'subject': subject, 'params': {},

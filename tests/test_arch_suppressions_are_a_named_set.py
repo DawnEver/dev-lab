@@ -1145,6 +1145,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev import taskledger',
     ): 'same hot path: only a commit that cites a ruling pays for the ledger',
     (
+        'tests/test_dev_breakglassfrozen.py',
+        'arg-type',
+        '(wall,) = breakglass_walls(repo, object(), pull)',
+    ): 'PLANTED CONTROL: a bare object() as the client proves the frozen wall is judged before any forge call',
+    (
         'src/dev_lab/dev/_frozen_rows.py',
         'PLC0415',
         'from dev_lab.dev.taskjournal import scan',

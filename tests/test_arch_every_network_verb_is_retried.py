@@ -34,6 +34,8 @@ ROUTERS: Final = {'run_network_verb': 0, 'network': 2}
 EXEMPT: Final[dict[str, str]] = {
     'src/dev_lab/dev/_dep_project.py': 'builds the `uv sync`/`uv lock` argv _dep_network.run_change routes through '
     'run_network_verb by is_network_verb',
+    'src/dev_lab/dev/_dep_python.py': 'builds the `uv python install` argv _dep_network.run_change routes through '
+    'run_network_verb by is_network_verb (moved out of _dep_project by concept)',
     'src/dev_lab/dev/_dep_pip.py': 'pip_argv returns the uv pip argv _dep_network.run_change routes',
     'src/dev_lab/ops/configdoor.py': 'fetch hands its config-source clone argv to an injected runner whose default '
     '(ops.configverbs._git_with_env) routes through run_network_verb (injected so the tests run offline)',

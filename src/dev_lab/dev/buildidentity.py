@@ -182,13 +182,15 @@ def installed(prefix: Path) -> dict[str, str]:
 def _info(dist: metadata.Distribution) -> Path:
     """Where *dist*'s ``.dist-info`` directory is: the one it was read from.
 
-    Installers NORMALIZE its name (``pkg_native-0.1.0.dist-info`` for ``pkg-native``), so it is never
-    rebuilt from the metadata name: its RECORD names the directory its own METADATA sits in.
+    Installers NORMALIZE its name (``pkg_native-0.1.0.dist-info`` for ``pkg-native``, the wheel rule: each run of
+    ``-_.`` is one ``_``), so the normalized spelling is looked for first and the metadata name is the fallback.
     """
-    for item in dist.files or ():
-        if item.name == 'METADATA' and item.parent.name.endswith('.dist-info'):
-            return Path(str(dist.locate_file(item))).parent
-    return Path(str(dist.locate_file(''))) / f'{dist.metadata["Name"]}-{dist.version}.dist-info'
+    site, name = Path(str(dist.locate_file(''))), dist.metadata['Name']
+    wheel = re.sub(r'[-_.]+', '_', name)
+    for spelled in (wheel, wheel.lower(), name):
+        if (info := site / f'{spelled}-{dist.version}.dist-info').is_dir():
+            return info
+    return site / f'{name}-{dist.version}.dist-info'
 
 
 def stamp(prefix: Path, identities: dict[str, str]) -> None:
