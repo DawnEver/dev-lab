@@ -9,10 +9,11 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final
 
-__all__ = ['ACTIONS', 'Ack', 'Malformed', 'Merge', 'Open', 'Promote', 'Request', 'parse']
+__all__ = ['ACTIONS', 'Ack', 'Malformed', 'Merge', 'Open', 'Promote', 'Request', 'Status', 'parse']
 
 #: Every action the role answers.
 ACTIONS: Final = ('open', 'merge', 'promote', 'close', 'ack', 'status')
@@ -58,11 +59,18 @@ class Ack:
 
 
 @dataclass(frozen=True)
+class Status:
+    """``status``: optionally the wave bounds a preflight asks the ceilings to judge (``None`` = none)."""
+
+    params: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
 class Request:
-    """One parsed request: its action and that action's fields (``None`` for ``close`` / ``status``)."""
+    """One parsed request: its action and that action's fields (``None`` for ``close``)."""
 
     action: str
-    fields: Open | Merge | Promote | Ack | None
+    fields: Open | Merge | Promote | Ack | Status | None
 
 
 def _str(data: dict[str, Any], key: str, *, required: bool = True) -> str:
@@ -80,6 +88,49 @@ def _int(value: object, key: str) -> int:
     return value
 
 
+def _sha(data: dict[str, Any], key: str) -> str:
+    sha = _str(data, key)
+    if not _SHA.match(sha):
+        msg = f'{key} must be a full commit sha'
+        raise Malformed(msg)
+    return sha
+
+
+def _open(data: dict[str, Any]) -> Open:
+    credential = data.get('credential')
+    if not isinstance(credential, dict):
+        msg = 'credential must be the breakglass.wave consent credential (a JSON object)'
+        raise Malformed(msg)
+    return Open(credential)
+
+
+def _merge(data: dict[str, Any]) -> Merge:
+    head = _sha(data, 'head')
+    return Merge(_str(data, 'repo'), _int(data.get('pr'), 'pr'), head, _str(data, 'reason'))
+
+
+def _promote(data: dict[str, Any]) -> Promote:
+    return Promote(_str(data, 'repo'), _sha(data, 'sha'), _str(data, 'reason'))
+
+
+def _ack(data: dict[str, Any]) -> Ack:
+    return Ack(_str(data, 'id', required=False), _str(data, 'by', required=False) or 'unnamed')
+
+
+def _status(data: dict[str, Any]) -> Status:
+    params = data.get('params')
+    if params is not None and not isinstance(params, dict):
+        msg = 'params must be the wave bounds (a JSON object of hours, max_merges)'
+        raise Malformed(msg)
+    return Status(params)
+
+
+#: Each action's field reader; an action absent here (``close``) carries no fields.
+_READERS: Final[dict[str, Callable[[dict[str, Any]], Open | Merge | Promote | Ack | Status]]] = {
+    'open': _open, 'merge': _merge, 'promote': _promote, 'ack': _ack, 'status': _status,
+}  # fmt: skip
+
+
 def parse(line: str) -> Request:
     """The request on *line*; raises :class:`Malformed` naming the first bad field."""
     try:
@@ -91,24 +142,5 @@ def parse(line: str) -> Request:
         msg = f'action must be one of {"|".join(ACTIONS)}'
         raise Malformed(msg)
     action = data['action']
-    if action == 'open':
-        credential = data.get('credential')
-        if not isinstance(credential, dict):
-            msg = 'credential must be the breakglass.wave consent credential (a JSON object)'
-            raise Malformed(msg)
-        return Request(action, Open(credential))
-    if action == 'merge':
-        head = _str(data, 'head')
-        if not _SHA.match(head):
-            msg = 'head must be a full commit sha'
-            raise Malformed(msg)
-        return Request(action, Merge(_str(data, 'repo'), _int(data.get('pr'), 'pr'), head, _str(data, 'reason')))
-    if action == 'promote':
-        sha = _str(data, 'sha')
-        if not _SHA.match(sha):
-            msg = 'sha must be a full commit sha'
-            raise Malformed(msg)
-        return Request(action, Promote(_str(data, 'repo'), sha, _str(data, 'reason')))
-    if action == 'ack':
-        return Request(action, Ack(_str(data, 'id', required=False), _str(data, 'by', required=False) or 'unnamed'))
-    return Request(action, None)
+    read = _READERS.get(action)
+    return Request(action, None if read is None else read(data))
