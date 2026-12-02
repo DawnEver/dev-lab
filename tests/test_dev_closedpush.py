@@ -15,12 +15,13 @@ from _forge_state import StateForge
 from dev_lab.dev.closedpush import RULE, refusals
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgepulls import pr_by_head
+from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 _BASE = 'integrate/main'
 _SHA = 'a' * 40
 _OLD = 'b' * 40
+_PARTIAL = 'closed listing still full at its page bound'
 
 
 def _line(branch: str) -> str:
@@ -49,8 +50,10 @@ def test_a_closed_unmerged_prs_branch_is_refused_naming_the_remedy() -> None:
     assert len(found) == 1
     assert found[0].startswith(f'{RULE}:')
     assert 'closed' in found[0]
-    assert f'forge pr create --head pr/x --base {_BASE}' in found[0]
-    assert 'Door: push the commits to a new branch and open a PR from it' in found[0], found[0]
+    assert 'forge pr create --head pr/x ' not in found[0], 'never a new PR or a push onto the closed head (#1116)'
+    assert 'reopen' not in found[0].replace('never reopen', ''), found[0]
+    assert f'forge pr create --head <pr/task/new-feature> --base {_BASE}' in found[0], found[0]
+    assert 'opens a draft' in found[0], found[0]
     assert 'git push origin pr/x:<pr/task/new-feature>' in found[0], 'the door is spelled as a command (#1264)'
     assert f'merge-base --is-ancestor pr/x origin/{_BASE}' in found[0], 'an absorbed head names its ancestry check'
     assert 'git branch -m pr/x' in found[0], 'and its rename onto a fresh feature head (#674)'
@@ -122,13 +125,25 @@ def test_a_closed_pr_whose_head_branch_was_deleted_is_judged_on_the_pair_routes_
     assert 'closed unmerged' in found[0]
 
 
-def test_an_unreadable_forge_refusal_names_the_fresh_branch_door() -> None:
+def test_an_unreadable_forge_refusal_pushes_nothing_and_names_the_retry_door() -> None:
+    """v1 #1116: an incomplete lookup is no confirmed close -- nothing is pushed, the push retries through netverb."""
+
     def down() -> StateForge:
         raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 503, 'down', Diagnosis.FORGE_REFUSED),), 1))
 
     found = refusals(Path(), _line('pr/x'), integration=_BASE, client=down)
-    assert 'git push origin pr/x:<pr/task/new-feature>' in found[0], found[0]
-    assert 'forge pr create --head <pr/task/new-feature>' in found[0], found[0]
+    assert 'pr/task/new-feature' not in found[0], 'an unknown answer never sends the work elsewhere'
+    assert 'python -m dev_lab.dev.netverb git push origin pr/x' in found[0], found[0]
+
+
+def test_an_incomplete_listing_is_the_retry_refusal_not_a_crash() -> None:
+    def partial() -> StateForge:
+        raise ListingIncomplete(_PARTIAL)
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=partial)
+    assert len(found) == 1
+    assert 'ListingIncomplete' in found[0]
+    assert 'netverb git push origin pr/x' in found[0], found[0]
 
 
 def test_a_closed_pr_into_another_base_does_not_judge_the_branch() -> None:
