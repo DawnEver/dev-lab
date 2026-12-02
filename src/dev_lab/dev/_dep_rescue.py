@@ -27,6 +27,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
+from dev_lab.dev.harness import child_env
 from dev_lab.dev.venvpointer import HOME, POINTER, is_link, lock_digest, swap
 
 __all__ = ['RULE', 'rescue', 'rescue_argv']
@@ -72,7 +73,7 @@ def rescue(
         return 2
     env = root / HOME / f'{lock_digest(root)}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     env.parent.mkdir(parents=True, exist_ok=True)
-    child = {k: v for k, v in os.environ.items() if k != 'VIRTUAL_ENV'} | {'UV_PROJECT_ENVIRONMENT': str(env)}
+    child = child_env({'UV_PROJECT_ENVIRONMENT': str(env)}, drop=('VIRTUAL_ENV',))
     ran = run([uv, 'sync', '--frozen'], cwd=root, env=child, check=False)
     if ran.returncode or not env.joinpath(*_PYTHON).is_file():
         say(f'REFUSED: [{RULE}] `uv sync --frozen` into {env} failed (exit {ran.returncode}); {link} is unchanged.')
