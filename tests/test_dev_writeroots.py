@@ -402,7 +402,8 @@ def test_every_refusal_names_its_door_on_a_line_of_its_own(
     assert walls.has_remedy(reason), reason
     assert (family['repo'] / 'scratch').as_posix() + '/' in reason
     # Planted control: the same cause with its door dropped is door-less, so the assertion above can say no.
-    assert not walls.has_remedy('\n'.join(one for one in reason.splitlines() if 'scratch/' not in one))
+    doorless = (one for one in reason.splitlines() if 'scratch/' not in one and not one.startswith('Door:'))
+    assert not walls.has_remedy('\n'.join(doorless))
 
 
 def test_the_temp_refusal_names_the_literal_scratch_path(family: dict[str, Path]) -> None:
@@ -456,3 +457,23 @@ def test_the_shared_settings_file_is_refused_naming_its_own_door(family: dict[st
     other = refuse_outside_tree(synced / 'o.json', allowed=_fallback(family), admitted=(), config=config, repos=repos)
     assert other is not None
     assert 'settings.mjs' not in other
+
+
+@pytest.mark.parametrize(
+    ('line', 'cause'),
+    [
+        ('new=$(date +%s).log && mv OLD "$new"', 'assigned on this line from a computed value'),
+        ('mv OLD "$NO_SUCH_VARIABLE_1230/x"', 'neither this session nor a literal assignment on this line holds'),
+    ],
+)
+def test_an_unplaceable_variable_names_its_cause_and_the_literal_door(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, line: str, cause: str
+) -> None:
+    """#1230: the refusal said 'a variable this session does not hold' with 'No door' -- it names both now."""
+    monkeypatch.delenv('new', raising=False)
+    monkeypatch.delenv('NO_SUCH_VARIABLE_1230', raising=False)
+    reason = judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=())
+    assert reason is not None
+    assert cause in reason, reason
+    assert 'Door: spell the target as a literal path' in reason, reason
+    assert 'a same-line literal assignment' in reason, 'it says which assignments are resolved'
