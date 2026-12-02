@@ -98,6 +98,7 @@ from dev_lab.dev._layout_table import (
     row_for,
 )
 from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
+from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
 from dev_lab.dev.disclosure import details_for
 
@@ -212,7 +213,7 @@ def _row_verdict(rel_dir: str, name: str, layout: Layout) -> str | None:
     if row is None:
         return _undeclared(rel_dir)
     pattern, allows = row
-    if allowed(name, allows):
+    if allowed(name, allows) or f'{rel_dir}/{name}' in KIT_INSTALLED:  # a kit-installed file's name is the kit's
         return None
     return (
         f'{Path(name.lower()).suffix or name} is not allowed under {pattern} (allowed: {sorted(allows) or "nothing"})'
