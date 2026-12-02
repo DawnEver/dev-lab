@@ -31,6 +31,7 @@ from lab_commons.hpc.shell import FULL
 
 from dev_lab.dev import (
     _forgeproduce_box,
+    _forgeserve_tidy,
     branchpolicy,
     forgeclaim,
     forgehosts,
@@ -1005,6 +1006,7 @@ def test_only_a_cluster_host_cleans_the_artifact_stores_and_a_failed_cleanup_ala
     monkeypatch, tmp_path: Path
 ) -> None:
     """PLANTED CONTROL: the same serve off a cluster (no seat) never cleans -- a workstation only reads."""
+    monkeypatch.setattr(_forgeserve_tidy, 'tidy_due', lambda _root, **_kw: True)  # its period: test_dev_forgeserve_tidy
     cleaned: list[tuple[Path, str]] = []
 
     def tidy(root: Path, _client: object, *, account: str, say: object) -> tuple[str, ...]:

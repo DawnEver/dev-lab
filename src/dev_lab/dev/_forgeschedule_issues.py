@@ -1,11 +1,10 @@
-"""The forge issues the schedule reads: request and backfill issues by label, and the optional-listing rule.
+"""The forge issues the schedule reads: request issues by label, and the optional-listing rule.
 
 :mod:`dev_lab.dev.forgeschedule` turns these into candidates; this module only lists them.
 """
 
 from __future__ import annotations
 
-import re
 import urllib.parse
 from typing import TYPE_CHECKING, Any, Final
 
@@ -17,17 +16,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
     from dev_lab.dev.forgework import Client
-
-#: The label of an issue naming integration commits to queue, one 40-hex sha a line (:mod:`dev_lab.dev.forgebackfill`).
-BACKFILL_LABEL: Final = 'backfill'
-_FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
-
-
-def backfilled(client: Client) -> tuple[str, ...]:
-    """Every sha an open :data:`BACKFILL_LABEL` issue names, in issue order, each once."""
-    bodies = (str(raw.get('body') or '') for raw in labeled_issues(client, BACKFILL_LABEL))
-    named = (line.strip().lower() for body in bodies for line in body.splitlines())
-    return tuple(dict.fromkeys(line for line in named if _FULL_SHA.fullmatch(line)))
 
 
 def labeled_issues(client: Client, label: str) -> tuple[dict[str, Any], ...]:
