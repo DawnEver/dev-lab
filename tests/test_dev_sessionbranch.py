@@ -127,6 +127,31 @@ def test_a_branch_needs_no_checkout_to_be_published(repo: Path) -> None:
     assert done.returncode == 0, done.stderr
 
 
+def test_a_feature_pushed_under_another_pr_name_is_told_to_rename_to_that_name(repo: Path) -> None:
+    """v1 #1646: the remedy renamed the branch to the name it already had (old == new), a door to nowhere."""
+    _git(repo, 'checkout', '-b', 'pr/t/x-sync')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
+    done = _push(repo, 'HEAD:pr/t/x-pinn')
+    assert done.returncode != 0, done.stderr
+    assert 'PUBLISH-IS-THE-LOCAL-REF' in done.stderr
+    assert '`git branch -m pr/t/x-sync pr/t/x-pinn` then `push -u origin pr/t/x-pinn`' in done.stderr
+    assert 'git branch -m pr/t/x-sync pr/t/x-sync' not in done.stderr
+
+
+def test_a_target_name_held_by_another_worktree_names_that_worktree_and_its_door(repo: Path) -> None:
+    """v1 #1646: the rename cannot run while another worktree has the target checked out; the refusal says which."""
+    _git(repo, 'branch', 'pr/t/x-pinn')
+    holder = repo.parent / 'holder'
+    _git(repo, 'worktree', 'add', str(holder), 'pr/t/x-pinn')
+    _git(repo, 'checkout', '-b', 'pr/t/x-sync')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
+    done = _push(repo, 'HEAD:pr/t/x-pinn')
+    assert done.returncode != 0, done.stderr
+    assert 'pr/t/x-pinn is checked out in the worktree' in done.stderr
+    assert holder.name in done.stderr
+    assert 'dev_lab.dev.worktrees --remove holder' in done.stderr
+
+
 # --- P3 SESSION-HISTORY-ONLY-GROWS ------------------------------------------------------------------
 
 

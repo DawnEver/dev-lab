@@ -300,6 +300,33 @@ def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str]) -> list[
     return []
 
 
+def _holder(root: Path, branch: str) -> Path | None:
+    """The worktree of *root*'s repository that has *branch* checked out, or ``None``."""
+    tree: Path | None = None
+    for line in _git(root, 'worktree', 'list', '--porcelain').stdout.splitlines():
+        if line.startswith('worktree '):
+            tree = Path(line.removeprefix('worktree '))
+        elif line == f'branch {_HEADS}{branch}':
+            return tree
+    return None
+
+
+def _rename_to(root: Path, branch: str, target: str) -> str:
+    """The exit for *branch* pushed as *target*: rename it to *target* (v1 #1646: never to the name it has).
+
+    When another worktree has *target* checked out the rename cannot run, so that worktree and its door are named.
+    """
+    rename = f'rename it and push: `git branch -m {branch} {target}` then `push -u origin {target}`'
+    holder = _holder(root, target)
+    if holder is None or holder.resolve() == root.resolve():
+        return rename
+    return (
+        f'{target} is checked out in the worktree {holder}, so the rename cannot run: free the name with '
+        f'`python -m dev_lab.dev.worktrees --remove {holder.name}` (refused while it holds unlanded work: land or '
+        f'salvage that first), then {rename}'
+    )
+
+
 def _misnamed(root: Path, local: str, target: str) -> list[str]:
     """P2 for a branch no session declares: a local branch lands only as itself, a detached tip only on a machine's."""
     named = _local(root, local)
@@ -308,7 +335,7 @@ def _misnamed(root: Path, local: str, target: str) -> list[str]:
     if named.startswith(_HEADS):
         branch = named[len(_HEADS) :]
         own = f'push `git push origin {branch}`'
-        exit_text = rename_remedy(branch, _bound_slug()) if target.startswith('pr/') else own
+        exit_text = _rename_to(root, branch, target) if target.startswith('pr/') else own
         return [f'{P2}: the local branch {branch} is published only as {branch}, not {target}; {exit_text}']
     if target in MACHINE_BRANCHES:
         return []
