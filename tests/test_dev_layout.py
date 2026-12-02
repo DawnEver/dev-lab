@@ -701,5 +701,5 @@ def test_an_undeclared_directory_alone_is_refused_under_declared_layout_only(tmp
     assert refusal.startswith('DECLARED-LAYOUT: 1 violation(s)'), refusal
     assert 'NO-BACKUP-COPIES' not in refusal
     assert 'MERGE-OR-DELETE' not in refusal, 'the copy door is said only for a copy'
-    _plant(root, 'scratch/old/.git')  # PLANTED CONTROL: a copy beside it names both rules
+    _plant(root, 'scratch/old.patch')  # PLANTED CONTROL: a parked backup beside it names both rules
     assert (scan_refusal(root) or '').startswith('DECLARED-LAYOUT/NO-BACKUP-COPIES: 2 violation(s)')
