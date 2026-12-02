@@ -166,6 +166,8 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     layered = family_facts_stay_home(layered, shared, clone, door=RENDER_DOOR)
     # a local table never holds a family table: an older render's copy of one is dropped, not kept as local
     local = {k: v for k, v in live.items() if k not in layered and k not in shared and k != OWN_TABLE}
+    if accounthost.is_account(parsed):  # an account table is its layer's: a stale copy (a research [schedule]) drops
+        local = {k: v for k, v in local.items() if k not in accounthost.TABLES}
     own = {'host': host, 'source': clone.resolve().as_posix()}  # absolute: never the reader's CWD (#556)
     own |= {devprofile.UNMANAGED: host} if unmanaged else {}
     own = {OWN_TABLE: {**layered.pop(OWN_TABLE, {}), **own}}

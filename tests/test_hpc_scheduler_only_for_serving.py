@@ -4,7 +4,8 @@ User, 2026-11-20: "why would a research host need cron? clean it up and build a 
 to tick a verification account's queue. So:
 
 * the deploy builds its phases from the role (:func:`~dev_lab.dev.hpcaccount.deploy.phases_of`): a role that does
-  not serve has none of :data:`~dev_lab.dev.hpcaccount.deploy.SERVING_PHASES`;
+  not serve has none of :data:`~dev_lab.dev.hpcaccount.deploy.SERVING_PHASES`, and ends instead with ``uncron``,
+  which only REMOVES a marked line a former role left (user ruling 2026-12-02: a research account has no cron);
 * every place in ``hpcaccount`` that touches crontab is a NAMED serving door (:data:`_SCHEDULER_DOORS`), found by an
   AST scan with a floor, so a new crontab call outside them reds here.
 
@@ -27,6 +28,7 @@ _PACKAGE: Final = Path(deploy.__file__).parent
 _SCHEDULER_DOORS: Final = {
     ('deploy.py', '_cron'): 'the serving deploy phase (only phases_of(serves=True) holds it)',
     ('deploy.py', 'deploy'): '`deploy --remove`: the explicit door dropping our marked lines',
+    ('deploy.py', '_uncron'): 'a non-serving deploy: writes no line, only removes a marked one left behind',
     ('cipause.py', 'ci_pause'): 'ci-pause of a serving account (refused unless the machine file serves)',
     ('cipause.py', 'ci_resume'): 'ci-resume of a serving account',
     ('drift.py', 'account_drift'): 'reads crontab only behind its VERIFICATION gate',
@@ -64,7 +66,8 @@ def test_a_role_that_does_not_serve_has_no_scheduler_phase() -> None:
     research, verification = deploy.phases_of(serves=False), deploy.phases_of(serves=True)
     assert _serving_only(research, serves=False) == []
     assert set(verification) >= deploy.SERVING_PHASES
-    assert [name for name in verification if name not in deploy.SERVING_PHASES] == list(research), 'order kept'
+    kept = [name for name in verification if name not in deploy.SERVING_PHASES]
+    assert [*kept, deploy.UNCRON] == list(research), 'order kept; research ends removing any marked line'
     planted = (*research, 'cron')
     assert _serving_only(planted, serves=False) == ['cron'], 'PLANTED CONTROL: a research list carrying cron reds'
 

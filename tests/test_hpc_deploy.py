@@ -855,6 +855,19 @@ def test_a_tick_wall_that_is_no_positive_whole_minute_duration_is_refused(
         _cron_spec(f'\n[schedule]\ntick_wall = {wall}\n', tmp_path)
 
 
+def test_a_research_account_never_reads_a_stale_schedule(tmp_path: Path) -> None:
+    """User ruling 2026-12-02: a research account has no cron, so a stale [schedule] (even a retired key) is not read.
+
+    PLANTED CONTROL: the same table on a verification account is refused (the test below).
+    """
+    lab = deploy_spec.Repo(deploy_spec.KIT, f'{URL}/dev-lab.git', 'trunk')
+    base = deploy_spec.render(deploy_spec.Deployment('h', '/r/src', '3.13', (lab,), role=deploy_spec.RESEARCH))
+    spec = deploy_spec.load(_write(tmp_path / 'config.toml', base + '\n[schedule]\ntick_minutes = 15\n'))
+    assert spec is not None
+    assert spec.role == deploy_spec.RESEARCH
+    assert (spec.tick, spec.tick_wall) == (deploy_spec.DEFAULT_TICK, deploy_spec.DEFAULT_TICK_WALL)
+
+
 def test_the_retired_tick_keys_are_refused_with_their_new_line(tmp_path: Path) -> None:
     """FORMATS-MIGRATE-ONCE (user ruling 2026-11-25): the old keys are never read; the refusal is the migration."""
     with pytest.raises(ValueError, match=r'tick_minutes = 15 is retired.*write tick = "15 min"'):
@@ -1016,12 +1029,12 @@ def _marked(box: Box) -> set[str]:
     return _ticked_names(box.crontab.read_text(encoding='utf-8').splitlines() if box.crontab.exists() else [])
 
 
-def test_a_research_account_carries_no_serve_line_and_leaves_crontab_untouched(
+def test_a_research_deploy_installs_no_cron_and_removes_a_marked_line(
     box: Box, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """User ruling 2026-11-06: only a Forge Verification account serves; a research deploy never touches crontab.
+    """User rulings 2026-11-06 and 2026-12-02: only a Forge Verification account serves; a research account has NO cron.
 
-    A role switched away from verification drops its lines through the explicit door (``deploy --remove``).
+    Its deploy installs no marked line and REMOVES one a former role left, every other line kept.
     PLANTED CONTROL: verification writes them.
     """
     _write(box.crontab, '0 1 * * * echo mine\n')
@@ -1032,11 +1045,11 @@ def test_a_research_account_carries_no_serve_line_and_leaves_crontab_untouched(
     box.calls.unlink(missing_ok=True)
     assert box.run() == 0
     calls = box.logged()
-    assert 'crontab' not in calls
     assert 'hpcaccount tick' not in calls, 'a research account is never ticked'
     assert 'fetch -q origin' in calls, 'its checkouts are still kept for research'
-    assert box.run('--remove') == 0
     assert _marked(box) == set()
+    assert 'crontab: remove' in capsys.readouterr().out
+    assert box.run() == 0, 'a second research deploy finds nothing to remove'
     assert box.crontab.read_text(encoding='utf-8') == '0 1 * * * echo mine\n', 'every other line kept'
 
 
@@ -1103,7 +1116,11 @@ def test_a_role_beyond_the_defaults_needs_the_workstations_table(box: Box, capsy
     assert 'deploy-fleet' in capsys.readouterr().err
     box.calls.unlink(missing_ok=True)
     assert box.run(*_fleet('batch', serves=False, read_only=True)) == 0
-    assert 'crontab' not in box.logged(), 'its table says it does not serve: no scheduler step at all'
+    assert _marked(box) == set(), 'its table says it does not serve: the line its verification past left is removed'
+    box.calls.unlink(missing_ok=True)
+    assert box.run(*_fleet('batch', serves=False, read_only=True)) == 0
+    written = [line for line in box.logged().splitlines() if line.strip() == 'crontab -']
+    assert written == [], 'no line written, nothing left to remove'
 
 
 def test_a_serve_tick_on_a_research_account_refuses_naming_the_role(
@@ -1287,8 +1304,9 @@ def test_a_research_deploy_has_nothing_of_serving(
     assert box.run() == 0
     out = capsys.readouterr().out
     calls = box.logged()
-    assert 'crontab' not in calls
-    assert '[cron]' not in out
+    written = [line for line in calls.splitlines() if line.strip() == 'crontab -']
+    assert written == [], 'a forbidden crontab holds no line: nothing written'
+    assert 'none removed' in out, 'the refusal is said, never a deploy failure'
     assert '[tick]' not in out
     assert 'merge-tree' not in calls
     assert 'fetch -q origin' in calls, 'its checkouts are still kept for research'
