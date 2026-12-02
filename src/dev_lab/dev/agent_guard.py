@@ -45,6 +45,7 @@ from typing import Any, Final
 from lab_commons.log import emit
 
 from dev_lab.dev._agent_guard_copy import LAUNCHER_SHIPPED, copy_plan, resolvers_plan, text_bytes
+from dev_lab.dev._famfiles_registry import render_table
 from dev_lab.dev.agent_wiring import (
     CATALOG_REL,
     ENGINE_REL,
@@ -58,6 +59,8 @@ from dev_lab.dev.agent_wiring import (
     rows,
 )
 from dev_lab.dev.agenthooks import STAMP, engine_source
+from dev_lab.dev.hook_adoption import repo_rules
+from dev_lab.dev.hooks import DENY_RULES
 from dev_lab.dev.launcherplan import launcher_plan
 from dev_lab.dev.trackedrender import Kit, RenderRefused, check_render
 from dev_lab.dev.venvpath import running_interpreter
@@ -213,7 +216,11 @@ def _inspect_engine(path: Path) -> tuple[str, str]:
 
 def _inspect_rules(path: Path) -> tuple[str, str]:
     if not path.exists():
-        return ABSENT, f'no {RULES_REL} (not installed) - render: -m dev_lab.dev.hook_adoption --repo {path.parents[2]}'
+        return ABSENT, (
+            f'no {RULES_REL}, so none of the family rule(s) refuses anything here: '
+            f'{", ".join(rule.id for rule in DENY_RULES)} - render: -m dev_lab.dev.agent_guard --install (engine and '
+            f'rules together) or -m dev_lab.dev.hook_adoption --repo {path.parents[2]}'
+        )
     try:
         rows = json.loads(path.read_text(encoding='utf-8'))
     except json.JSONDecodeError as error:
@@ -373,6 +380,18 @@ def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
     resolvers, resolved = resolvers_plan({launcher.parent, engine.parent})
     writes |= resolvers
     actions += resolved
+
+    rules = repo / RULES_REL
+    if _inspect_rules(rules)[0] != INSTALLED:
+        manifest = repo / 'pyproject.toml'
+        adoption = render_table(manifest.read_text(encoding='utf-8') if manifest.is_file() else '').get('adoption')
+        try:
+            text, source = repo_rules(repo, Path(adoption) if isinstance(adoption, str) else None)
+        except SystemExit as undeclared:
+            actions.append(f'rules NOT rendered: {str(undeclared).splitlines()[0]}')
+        else:
+            writes[rules] = text_bytes(text)
+            actions.append(f'rules rendered from {source}: {rules}')
 
     settings_path = repo / SETTINGS_REL
     before: dict[str, Any] = {}

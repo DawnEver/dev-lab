@@ -80,6 +80,7 @@ __all__ = [
     'needing',
     'remedy_gaps',
     'render',
+    'repo_rules',
     'unremedied',
     'waived',
 ]
@@ -361,6 +362,32 @@ def _example_table() -> str:
     )
 
 
+def repo_rules(root: Path, adoption: Path | None = None) -> tuple[str, str]:
+    """*root*'s rendered rules file and where its adoption came from.
+
+    The adoption is *adoption* (a module path from *root*), else *root*'s ``[tool.dev_lab.hook_adoption]`` table.
+    RAISES :class:`SystemExit` naming the door when neither or both declare it -- what ``agent_guard --install``
+    renders with the engine and :func:`main` writes.
+    """
+    declared = _declared(root)
+    if adoption is not None and declared is not None:
+        msg = f'{root}: both --adoption {adoption.as_posix()} and [{ADOPTION_TABLE}] declare it -- keep one'
+        raise SystemExit(msg)
+    if adoption is not None:
+        module = runpy.run_path(str(root / adoption))
+        return render(module['ADOPTION'], local=module.get('LOCAL_RULES', ())), adoption.as_posix()
+    if declared is not None:
+        (table, local) = declared
+        return render(table, local=local), f'[{ADOPTION_TABLE}]'
+    msg = (
+        f'{root}: no adoption to render -- declare [{ADOPTION_TABLE}] in its pyproject.toml (remedies, '
+        'declared_absent, severities), or pass --adoption <module> declaring ADOPTION. '
+        f'Each rule below is answered by a remedy or declared absent; this table declares every one absent:\n'
+        f'{_example_table()}'
+    )
+    raise SystemExit(msg)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``[--adoption <module>] [--repo R]``: write R's rules file from its adoption.
 
@@ -374,26 +401,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--adoption', type=Path, help='a module declaring ADOPTION, from --repo; else the table')
     args = parser.parse_args(argv)
     root = args.repo.resolve()
-    declared = _declared(root)
-    if args.adoption is not None and declared is not None:
-        msg = f'{root}: both --adoption {args.adoption.as_posix()} and [{ADOPTION_TABLE}] declare it -- keep one'
-        raise SystemExit(msg)
-    if args.adoption is not None:
-        module = runpy.run_path(str(root / args.adoption))
-        adoption, local, source = module['ADOPTION'], module.get('LOCAL_RULES', ()), args.adoption.as_posix()
-    elif declared is not None:
-        (adoption, local), source = declared, f'[{ADOPTION_TABLE}]'
-    else:
-        msg = (
-            f'{root}: no adoption to render -- declare [{ADOPTION_TABLE}] in its pyproject.toml (remedies, '
-            'declared_absent, severities), or pass --adoption <module> declaring ADOPTION. '
-            f'Each rule below is answered by a remedy or declared absent; this table declares every one absent:\n'
-            f'{_example_table()}'
-        )
-        raise SystemExit(msg)
+    text, source = repo_rules(root, args.adoption)
     target = root / RULES_REL
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(render(adoption, local=local), encoding='utf-8')
+    target.write_text(text, encoding='utf-8')
     emit(f'[hook-adoption] wrote {RULES_REL} from {source}')
     return 0
 
