@@ -67,13 +67,13 @@ from pathlib import Path
 from typing import Any, Final
 
 from dev_lab.dev import _dep_rescue
-from dev_lab.dev.commonsfloor import importing, refused
+from dev_lab.dev.commonsfloor import floor_exit, importing, refused
 from dev_lab.dev.harness import child_env
 
 
-def _rescue(missing: str) -> int | None:
+def _rescue(missing: str, argv: Sequence[str] | None = None) -> int | None:
     """A sync or bootstrap whose lab-commons is stale rebuilds from the lock with plain uv (:mod:`._dep_rescue`)."""
-    root = _dep_rescue.rescue_argv(sys.argv[1:])
+    root = _dep_rescue.rescue_argv(sys.argv[1:] if argv is None else argv)
     return None if root is None else _dep_rescue.rescue(root, missing)
 
 
@@ -337,6 +337,10 @@ def main(
             return _run(args, root, locking=locking, run=run, census=census)
         with venvcurrent.exclusive_build(root, census=census):
             return _run(args, root, locking=locking, run=run, census=census)
+    except ImportError as missing:  # a lab-commons name imported INSIDE a function, past the load-time floor
+        if (code := floor_exit(missing, root, lambda what: _rescue(what, argv))) is None:
+            raise
+        return code
     except Exception as exc:  # a known refusal, or a kit that cannot read the family file (commonsfloor)
         if (code := refused(exc, root, (venvcurrent.BuildBusy, devdeclared.UvCacheRefused), say=emit)) is None:
             raise

@@ -49,6 +49,7 @@ from pathlib import Path
 __all__ = [
     'CommonsBelowFloor',
     'family_unreadable',
+    'floor_exit',
     'heal',
     'healthy_interpreter',
     'importing',
@@ -207,6 +208,32 @@ def _refusal(name: str, root: Path | None) -> str:
     )
 
 
+def floor_exit(
+    missing: ImportError, root: Path | None, rescue: Callable[[str], int | None] | None = None
+) -> int | None:
+    """The exit code for *missing* at an entry point, or ``None`` when it does not name lab_commons (a defect).
+
+    *rescue* (``dep``'s :func:`dev_lab.dev._dep_rescue.rescue`) heals it and answers its own code; when it is
+    absent or does not serve this run, the refusal goes to stderr and the code is 2. ONE reading of the failure for
+    an import at load (:func:`importing`) and one made inside a function, past it (``dep``'s ``main``).
+    """
+    if (what := _missing(missing)) is None:
+        return None
+    if rescue is not None and (code := rescue(what)) is not None:
+        return code
+    # lab_commons (and so its emit) is what is below the floor here: the bytes go to fd 2 in UTF-8, chosen here
+    os.write(2, f'{_refusal(what, root)}\n'.encode())
+    return 2
+
+
+def _missing(missing: ImportError) -> str | None:
+    """What of lab_commons *missing* reports absent -- the module, or the name with its message -- else ``None``."""
+    name = missing.name or ''
+    if name != 'lab_commons' and not name.startswith('lab_commons.'):
+        return None
+    return name if isinstance(missing, ModuleNotFoundError) else f'{name} ({missing})'
+
+
 @contextmanager
 def importing(
     root: Path | None = None, *, entry: bool = False, rescue: Callable[[str], int | None] | None = None
@@ -214,21 +241,13 @@ def importing(
     """Run imports; a lab_commons module or name missing is re-raised as :class:`CommonsBelowFloor` naming its door.
 
     With *entry* (the module runs as ``__main__``) the refusal is printed and the process exits 2, no traceback --
-    unless *rescue* (``dep``'s :func:`dev_lab.dev._dep_rescue.rescue`) heals it: given what is missing, it answers
-    the exit code, or ``None`` when it does not serve this run and the refusal stands.
+    unless *rescue* heals it (:func:`floor_exit`).
     """
     try:
         yield
     except ImportError as missing:
-        name = missing.name or ''
-        if name != 'lab_commons' and not name.startswith('lab_commons.'):
+        if (what := _missing(missing)) is None:
             raise
-        what = name if isinstance(missing, ModuleNotFoundError) else f'{name} ({missing})'
-        if entry and rescue is not None and (code := rescue(what)) is not None:
-            raise SystemExit(code) from missing
-        msg = _refusal(what, root)
         if entry:
-            # lab_commons (and so its emit) is what is below the floor here: the bytes go to fd 2 in UTF-8, chosen here
-            os.write(2, f'{msg}\n'.encode())
-            raise SystemExit(2) from missing
-        raise CommonsBelowFloor(msg, name=name) from missing
+            raise SystemExit(floor_exit(missing, root, rescue)) from missing
+        raise CommonsBelowFloor(_refusal(what, root), name=missing.name) from missing
