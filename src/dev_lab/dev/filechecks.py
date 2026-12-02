@@ -1,4 +1,4 @@
-"""The family's per-file commit checks -- standard library only, and they REPORT, never rewrite.
+"""The family's per-file commit checks -- the kit alone (no tool the checkout installs), and they REPORT, never rewrite.
 
 ``python -m dev_lab.dev.filechecks <check|all> [--skip CHECK]... [--exclude CHECK=REGEX]... [--max-kb N]
 <path>...`` -- ONE row of the hook base (``dev_lab/dev/githooks/base.toml``) runs ``all``: the paths are handed
@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import platform
 import re
 import shutil
 import sys
@@ -33,6 +34,8 @@ from typing import Final, NamedTuple
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
+
+from dev_lab.dev.githooks import fitting
 
 __all__ = ['ALL', 'CHECKS', 'DOORS', 'LARGE_DOOR', 'Check', 'main']
 
@@ -48,6 +51,7 @@ LARGE_DOOR: Final = (
 )
 
 _GIT: Final = shutil.which('git') or 'git'
+_PY_EXE: Final = Path(sys.executable).as_posix()
 _SNIFF: Final = 8192
 _DEBUG_MODULES: Final = frozenset({'pdb', 'ipdb', 'pudb', 'pdbpp', 'wdb', 'rpdb', 'pydevd', 'q'})
 
@@ -79,11 +83,33 @@ def _large(path: Path, data: bytes, args: argparse.Namespace) -> list[Finding]:
     return [f'{path}: {size_kb:.0f} KB exceeds {args.max_kb} KB -- {LARGE_DOOR}']
 
 
+def _target(root: Path) -> tuple[str, tuple[int, int] | None]:
+    """*root*'s ``requires-python`` (``''`` when undeclared) and its floor as ``(3, minor)``.
+
+    #1253: ``ast`` judges the Python the project declares, not whichever interpreter runs the hook: it parses at
+    the floor where that is older than the running Python, and a finding under an interpreter the project refuses
+    names the bootstrap door.
+    """
+    spec = fitting.requires_python(root) or ''
+    floors = [(3, int(minor)) for minor in re.findall(r'(?:>=|==|~=)\s*3\.(\d+)', spec)]
+    return spec, min(floors) if floors else None
+
+
 def _ast(path: Path, data: bytes, _args: argparse.Namespace) -> list[Finding]:
+    spec, floor = _target(Path.cwd())
+    older = floor if floor is not None and floor < sys.version_info[:2] else None
     try:
-        ast.parse(data, filename=str(path))
+        ast.parse(data, filename=str(path), feature_version=older)
     except SyntaxError as exc:
-        return [f'{path}:{exc.lineno}: does not parse as Python ({exc.msg})']
+        found = f'{path}:{exc.lineno}: does not parse as Python ({exc.msg})'
+        if fitting.fits(platform.python_version(), spec):
+            return [found]
+        refused = (
+            f'{found} -- but this check runs Python {platform.python_version()}, which the project refuses '
+            f'(requires-python {spec}): build its environment on a fitting interpreter with '
+            f'`{_PY_EXE} -m dev_lab.dev.dep --bootstrap {Path.cwd().as_posix()}`, then commit again'
+        )
+        return [refused]
     return []
 
 
@@ -196,9 +222,6 @@ CHECKS: Final[dict[str, Check]] = {
     'mixed-line-ending': Check(None, _mixed),
     'trailing-whitespace': Check(None, _trailing),
 }
-
-
-_PY_EXE: Final = Path(sys.executable).as_posix()
 
 
 def _rewrite(expr: str) -> str:

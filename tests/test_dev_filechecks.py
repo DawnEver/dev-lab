@@ -180,3 +180,26 @@ def test_the_large_file_door_names_where_the_data_goes(tmp_path: Path, capsys) -
     main(['large-files', '--max-kb', '2', str(path)])
     said = capsys.readouterr().out
     assert 'dev_lab.dev.baselines put' in said, said
+
+
+def test_an_ast_finding_under_an_interpreter_the_project_refuses_names_the_bootstrap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys
+) -> None:
+    """#1253: a 3.13 hook refused 3.14 syntax a ==3.14.* project requires; the finding named no door."""
+    (tmp_path / 'pyproject.toml').write_text('[project]\nrequires-python = ">=99.0"\n', encoding='utf-8')
+    (tmp_path / 'm.py').write_bytes(b'def f(:\n')
+    monkeypatch.chdir(tmp_path)
+    assert main(['ast', 'm.py']) == 1
+    said = capsys.readouterr().out
+    assert 'requires-python >=99.0' in said, said
+    assert '-m dev_lab.dev.dep --bootstrap' in said, said
+
+
+def test_ast_parses_at_the_floor_the_project_declares(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#1253: the check judges the project's target Python, not whichever interpreter runs it."""
+    (tmp_path / 'm.py').write_bytes(b'match x:\n    case 1:\n        pass\n')
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'pyproject.toml').write_text('[project]\nrequires-python = ">=3.9"\n', encoding='utf-8')
+    assert main(['ast', 'm.py']) == 1, 'match is 3.10 syntax: a >=3.9 project refuses it'
+    (tmp_path / 'pyproject.toml').write_text('[project]\nrequires-python = ">=3.10"\n', encoding='utf-8')
+    assert main(['ast', 'm.py']) == 0

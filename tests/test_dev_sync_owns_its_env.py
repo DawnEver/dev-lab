@@ -248,3 +248,28 @@ def test_a_bootstrap_builds_on_requires_python_and_reuses_only_a_matching_env(
     built_on = command[command.index('--python') + 1]
     assert built_on == (env if reused else _dep_project.bootstrap_python(root))
     assert built_on != env or reused, 'the 3.12 interpreter is never handed to uv'
+
+
+def test_a_failed_sync_on_an_unfit_python_names_the_fresh_bootstrap_door(tmp_path, capsys) -> None:
+    """#1253: `uv sync` failed as incompatible with requires-python, and the report named no door."""
+    root = _project(tmp_path / 'config')
+    (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = "==99.*"\n', encoding='utf-8')
+    unfit = str(_own_env(root, 'version_info = 3.13.9'))
+    command = ['uv', 'sync', '--project', str(root), '--python', unfit, '--frozen']
+    _dep_project.name_an_unfit_python(command, root, failed=True)
+    said = capsys.readouterr().out
+    assert 'ENV-FITS-ITS-PROJECT' in said, said
+    assert '3.13.9' in said, said
+    assert '==99.*' in said, said
+    assert '-m dev_lab.dev.dep --bootstrap' in said, 'the door: a new environment on a fitting interpreter'
+    assert 'uv python install' in said, 'and how to get a fitting interpreter where none is installed'
+
+
+def test_a_failed_sync_on_a_fitting_python_names_no_python_door(tmp_path, capsys) -> None:
+    """Planted control: a sync that failed for another reason is not blamed on its interpreter."""
+    root = _project(tmp_path / 'config')
+    (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = ">=3.13"\n', encoding='utf-8')
+    fit = str(_own_env(root, 'version_info = 3.13.9'))
+    _dep_project.name_an_unfit_python(['uv', 'sync', '--python', fit], root, failed=True)
+    _dep_project.name_an_unfit_python(['uv', 'sync', '--python', fit], root, failed=False)
+    assert capsys.readouterr().out == ''

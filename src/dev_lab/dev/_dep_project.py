@@ -437,6 +437,44 @@ def lock_upgrade(
     return code
 
 
+def name_an_unfit_python(command: Sequence[str], root: Path, *, failed: bool) -> None:
+    """After a failed sync: when its ``--python`` runs a Python *root*'s ``requires-python`` refuses, name the door.
+
+    dev-lab #1253: ``uv sync`` failed as "incompatible with the project's Python requirement" and the report named
+    no door. The door is a NEW environment built on a fitting interpreter (:func:`bootstrap_python`), and how to get
+    one where the host has none.
+    """
+    if not failed or '--python' not in command:
+        return
+    python = command[list(command).index('--python') + 1]
+    spec, version = requires_python(root), env_version(python) or _probed_version(python)
+    if not spec or version is None or release_fits(version, spec):
+        return
+    emit(
+        f'ENV-FITS-ITS-PROJECT: the sync ran on Python {".".join(map(str, version))} ({python}), which {root} '
+        f'refuses (requires-python {spec}).\nDoor: build a new environment on a fitting interpreter: '
+        f'{sys.executable} -m dev_lab.dev.dep --bootstrap {root} (where none is installed, first: '
+        f'{sys.executable} -m dev_lab.dev.netverb -- uv python install "{spec}")'
+    )
+
+
+def _probed_version(python: str) -> tuple[int, ...] | None:
+    """*python*'s release, asked of it; ``None`` when it does not answer."""
+    try:
+        done = _door.run(
+            [python, '-c', 'import sys; print(*sys.version_info[:3])'],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            check=False,
+            timeout=60,
+        )
+    except OSError, subprocess.SubprocessError:
+        return None
+    parts = str(done.stdout).split()
+    return tuple(int(part) for part in parts) if done.returncode == 0 and all(p.isdigit() for p in parts) else None
+
+
 def name_a_stale_lock(
     command: Sequence[str], root: Path, *, failed: bool, run: Callable[..., Any], environment: dict[str, str]
 ) -> None:
