@@ -359,8 +359,10 @@ def _restore(root: Path, touched: frozenset[tuple[bool, str]]) -> None:
         (root / path).unlink(missing_ok=True)
 
 
-def relock_said(before: str, after: str, manifest: Sequence[str]) -> str:
+def relock_said(before: str, after: str, manifest: Sequence[str], names: Sequence[str] = ()) -> str:
     """What a sync's relock commit moved -- each sibling old -> new, each manifest line -- and why it is there.
+
+    A move the lock's floated lines do not show is said by the *names* the door relocked, never as nothing.
 
     2026-12-01 (a consumer's PR already 0 behind integration): the sync left a commit integration does not carry
     and said only the sibling names, so the author could not tell what moved or whether to keep it.
@@ -372,8 +374,9 @@ def relock_said(before: str, after: str, manifest: Sequence[str]) -> str:
         if old.get(one.name, one.sha) != one.sha
     ]
     moves += [f'{PYPROJECT} {line}' for line in manifest]
+    said = '; '.join(moves) or ', '.join(names) or 'nothing named'
     return (
-        f'[sync] relocked {"; ".join(moves) or "nothing named"} and committed {LOCK}; integration does not carry it '
+        f'[sync] relocked {said} and committed {LOCK}; integration does not carry it '
         "yet. Why: a sync moves every floated sibling to its line's head (user ruling 2026-11-07) so the pushed head "
         "passes PR-HEAD-IS-CURRENT (dev_lab.dev.prcurrent). To keep integration's lock instead: git reset --keep "
         'HEAD~1 (PR-HEAD-IS-CURRENT then judges the lag window)'
@@ -456,7 +459,7 @@ def main(
     if relocked:
         manifest = _git(root, 'diff', '--unified=0', 'HEAD~1', 'HEAD', '--', PYPROJECT).stdout.splitlines()
         lines = [line for line in manifest if line[:1] in '+-' and line[:3] not in {'+++', '---'}]
-        emit(relock_said(locked, _git(root, 'show', f'HEAD:{LOCK}').stdout, lines))
+        emit(relock_said(locked, _git(root, 'show', f'HEAD:{LOCK}').stdout, lines, relocked))
     if not merged and not relocked:
         emit(f'[sync] up to date; nothing to merge{" or relock" if branch == RELOCK_BRANCH else ""}')
         return 0
