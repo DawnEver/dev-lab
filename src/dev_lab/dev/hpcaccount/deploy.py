@@ -85,7 +85,7 @@ from dev_lab.dev.hpcaccount import femm, headroom, prep
 from dev_lab.dev.hpcaccount.account import ApiCheck, RoleCheck, auth_check, credentials, grant, reader, role_of
 from dev_lab.dev.hpcaccount.checks import MERGE_TREE_GIT, merge_tree_refusal
 from dev_lab.dev.hpcaccount.cimark import paused_refusal
-from dev_lab.dev.hpcaccount.cronline import cron_lines
+from dev_lab.dev.hpcaccount.cronline import cron_lines, deployed
 from dev_lab.dev.hpcaccount.declaration import parser, resolve, store
 from dev_lab.dev.hpcaccount.deployhost import host_refusal
 from dev_lab.dev.hpcaccount.division import account_role
@@ -193,15 +193,17 @@ PHASES: Final = (
     'artifacts', 'femm', 'cron',
 )  # fmt: skip
 SERVING_PHASES: Final = frozenset({'serve-git', 'cron'})
+#: The last phase of a role that does not serve: no line written, a marked one a former role left removed.
+UNCRON: Final = 'uncron'
 
 
 def phases_of(*, serves: bool) -> tuple[str, ...]:
     """The deploy phases of a role that *serves* (its ``[hpc.roles]`` ``serves``), in order.
 
     A role that does not serve has none of :data:`SERVING_PHASES` -- no scheduler (user, 2026-11-20: a research host
-    needs no cron).
+    needs no cron) -- and ends with :data:`UNCRON`, removing a marked line left behind (user ruling 2026-12-02).
     """
-    return PHASES if serves else tuple(name for name in PHASES if name not in SERVING_PHASES)
+    return PHASES if serves else (*(name for name in PHASES if name not in SERVING_PHASES), UNCRON)
 
 
 def runs(step: Step) -> int:
@@ -238,6 +240,23 @@ def _cron(
     for line in lines:
         emit(f'  {line}')
     return rc
+
+
+def _uncron(step: Step, spec: Deployment) -> int:
+    """A non-serving account has NO cron (user ruling 2026-12-02): no line written, a marked one removed.
+
+    Only a crontab that READS and holds a line a deploy wrote is rewritten: a cluster that forbids crontab (Cirrus,
+    measured 2026-11-20) can hold no line, so its refusal is said and the deploy goes on.
+    """
+    emit(f'[cron] none on a {spec.role} account: any marked line a former role left is removed')
+    listed = step.read([*step.tools.crontab, '-l'])
+    if listed.returncode:
+        emit(f'  crontab -l exited {listed.returncode} ({listed.stderr.strip()}): no line can be there, none removed')
+        return 0
+    if not any(deployed(line) for line in listed.stdout.splitlines()):
+        emit('  crontab: no marked line')
+        return 0
+    return crontab(step, [])
 
 
 def _prep(step: Step, spec: Deployment, _home: Path, repo: Repo, submit: prep.Submit) -> int:
@@ -410,6 +429,7 @@ def deploy(
         'artifacts': lambda: _each(step, spec, home, artifacts, _artifacts, refused=refused),
         'femm': lambda: _femm(step, spec, path, submit),
         'cron': lambda: _cron(step, spec, home, refused, serves=serves, slurm=slurm, setup=setup),
+        UNCRON: lambda: _uncron(step, spec),
     }
     for name in phases_of(serves=serves):
         if rc := every[name]():

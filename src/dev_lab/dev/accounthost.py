@@ -22,7 +22,7 @@ from typing import Any, Final, cast
 
 from dev_lab.dev.devschema import app_tables
 from dev_lab.dev.hpcaccount.grantslice import granted_root
-from dev_lab.dev.hpcaccount.spec import parse
+from dev_lab.dev.hpcaccount.spec import parse, scheduled
 from dev_lab.dev.testcost import BUDGET_TABLE, budget_defects
 
 __all__ = ['TABLES', 'TABLES_DOOR', 'check', 'derived', 'grant_of', 'is_account', 'resolved_repos']
@@ -147,7 +147,7 @@ def check(path: Path, host: Mapping[str, Any], family: Mapping[str, Any]) -> lis
     grant = grant_of(name, family)
     if grant is None:
         found.append(f'{name} names no family grant: an account file is hosts/<cluster>-<user>.toml of a [[hpc.grant]]')
-    elif 'schedule' in host and grant.get('role') != 'verification':
+    elif 'schedule' in host and not scheduled(grant.get('role', '')):
         found.append(
             f'[schedule] on a {grant.get("role") or "role-less"} account: the tick period exists only for a serving '
             '(verification) account -- delete the table (SCHEDULER-ONLY-FOR-SERVING)'
