@@ -8,7 +8,7 @@
   (:data:`RESTATED_KEY`) is a second declaration (a consumer's T45 refused it), removed by the render and named by
   :func:`drift`;
 * every venv ``dep --bootstrap`` builds: it builds under the target's ``requires-python``, which only this
-  interpreter fits (:func:`dev_lab.dev._dep_project.bootstrap_python`);
+  interpreter fits (:func:`dev_lab.dev._dep_python.bootstrap_python`);
 * every ``uv sync`` a rendered CI workflow runs (``ci_base.toml``'s ``@python@``, :data:`RUNNER_SYNC_FLAGS`): ONE
   interpreter per OS, the one the job's setup provisions -- Homebrew's on macOS (:data:`MACOS_PROVISION`, with the
   system Tk a GUI capture needs, dev-lab #1105: uv's standalone build bundles Tk 8.6), uv-managed everywhere else;

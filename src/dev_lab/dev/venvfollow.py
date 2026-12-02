@@ -49,7 +49,7 @@ from lab_commons.census import processes
 from lab_commons.log import emit
 
 from dev_lab.dev import checkoutfollow, hook_install, liverun, venvcurrent, vscodesettings
-from dev_lab.dev._dep_project import NoFittingPythonRefused, bootstrap_python
+from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python
 from dev_lab.dev.backgroundrun import detach_argv, held, holder
 from dev_lab.dev.checkout import authority_for, git_out, worktrees
 from dev_lab.dev.lockpins import Installed, installed_git, sync_door
