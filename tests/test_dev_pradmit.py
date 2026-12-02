@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import pradmit
+from dev_lab.dev import pradmit, trialmerge
 from dev_lab.dev.forgework import PullRequest
 from dev_lab.dev.labsession import TRAILER
 from dev_lab.dev.trialmerge import shares_unmerged
@@ -139,3 +139,21 @@ def test_a_head_carrying_another_open_head_whole_is_told_it_lands_it(repo: Path)
     grown = _head(repo, 'pr/first', ('feat: a2', 'session-one'), start=first)
     (said,) = pradmit.advice(repo, head=carrier, tip=_TIP, others=[_open(7, 'pr/first', grown)])
     assert 'stacked' in said
+
+
+def test_advice_spawns_a_bounded_number_of_git_processes_however_many_prs_are_open(repo: Path, monkeypatch) -> None:
+    """#1196: one git walk per open PR (each seconds on a big Windows repo) ate the 900 s verb deadline.
+
+    The advice reads the unmerged subgraph of every open head in ONE walk, so the spawn count is flat in the
+    number of open PRs. PLANTED CONTROL: the stacked head among them is still told.
+    """
+    first = _head(repo, 'pr/first', ('feat: a', 'session-one'))
+    stacked = _head(repo, 'pr/stacked', ('feat: b', 'session-two'), start='pr/first')
+    others = [_open(7, 'pr/first', first)]
+    others += [_open(n, f'pr/o{n}', _head(repo, f'pr/o{n}', (f'feat: {n}', 's'))) for n in range(8, 28)]
+    spawned: list[tuple[str, ...]] = []
+    real = trialmerge._git
+    monkeypatch.setattr(trialmerge, '_git', lambda root, *args, **kw: spawned.append(args) or real(root, *args, **kw))
+    (said,) = pradmit.advice(repo, head=stacked, tip=_TIP, others=others)
+    assert '#7' in said
+    assert len(spawned) <= 2, spawned
