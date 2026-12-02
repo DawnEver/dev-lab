@@ -13,6 +13,7 @@ __all__ = ['ORIGINAL_MODULES']
 ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'evidencerefs',  # no consumer judged a recorded value's provenance in the output tree (dev-lab#843)
     'guardcollection',  # no guard judged whether a rule's test mechanism collects and runs (dev-lab#599)
+    'uvpin',  # no hook said an inherited UV_PYTHON the repo refuses; uv only warned (a consumer seat, 2026-12-01)
     'volumefloor',  # no hook said a checkout volume under the [storage] floor at session start (dev-lab#46)
     'heavyguard',  # ORIGINAL: 2026-11-26, NO-LOCAL-HEAVY, a repo's declared heavy entries refused on a workstation
     'writeallow',  # ORIGINAL: 2026-11-30, the [writeroots] allow spelling judge, split from writeroots

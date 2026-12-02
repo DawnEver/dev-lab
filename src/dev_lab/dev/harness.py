@@ -6,7 +6,7 @@ the agent harness's context is dev-lab's, and it is this module (``[tool.dev_lab
 may change a numeric result. Three doors, and no fourth:
 
 * :func:`context` -- the typed :class:`Harness` record of the facts dev-lab reads by NAME: which agent project
-  directory a hook runs for, which machine a forge claim names, who ran a door;
+  directory a hook runs for, which machine a forge claim names, who ran a door, which interpreter uv is told to use;
 * :func:`actions_run` -- the typed :class:`ActionsRun` record of the CI run a job executes in, which a status it
   posts links (``''`` outside a run, so the link is simply absent);
 * :func:`child_env` -- the environment a child process inherits, with overlays applied and keys dropped: passing
@@ -33,6 +33,7 @@ __all__ = [
     'PROJECT_DIR_ENV',
     'SUDO_USER_ENV',
     'USER_ENVS',
+    'UV_PYTHON_ENV',
     'ActionsRun',
     'Harness',
     'actions_run',
@@ -49,6 +50,8 @@ CODEX_HOME_ENV: Final = 'CODEX_HOME'
 MACHINE_ENV: Final = 'HARNESS_MACHINE'
 #: The account that ran a door under ``sudo``.
 SUDO_USER_ENV: Final = 'SUDO_USER'
+#: The interpreter request every uv this process starts inherits (:mod:`dev_lab.dev.uvpin` judges it).
+UV_PYTHON_ENV: Final = 'UV_PYTHON'
 #: The login name, as POSIX then Windows spell it.
 USER_ENVS: Final = ('USER', 'USERNAME')
 #: The GitHub Actions run a job executes in, as the runner names it: server, ``owner/repo``, run id.
@@ -86,6 +89,7 @@ class Harness:
     machine: str = ''
     user: str = ''
     sudo_user: str = ''
+    uv_python: str = ''
 
 
 def context(env: Mapping[str, str] | None = None) -> Harness:
@@ -98,6 +102,7 @@ def context(env: Mapping[str, str] | None = None) -> Harness:
         machine=env.get(MACHINE_ENV, '').strip(),
         user=next((value for name in USER_ENVS if (value := env.get(name, ''))), ''),
         sudo_user=env.get(SUDO_USER_ENV, ''),
+        uv_python=env.get(UV_PYTHON_ENV, '').strip(),
     )
 
 

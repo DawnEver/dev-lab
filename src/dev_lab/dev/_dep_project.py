@@ -191,7 +191,7 @@ def env_version(python: str) -> tuple[int, ...] | None:
 def env_fits(root: Path, python: str) -> bool:
     """Whether the environment of *python* fits *root*'s ``requires-python`` (an unread version is not refused)."""
     spec, version = requires_python(root), env_version(python)
-    return not spec or version is None or _fits(version, spec)
+    return not spec or version is None or release_fits(version, spec)
 
 
 def bootstrap_python(root: Path, *, running: tuple[int, ...] = tuple(sys.version_info[:3]), uv: str = 'uv') -> str:
@@ -204,7 +204,7 @@ def bootstrap_python(root: Path, *, running: tuple[int, ...] = tuple(sys.version
     the host had none) -- a concrete path, never the caller. With none installed it refuses naming both versions.
     """
     spec = requires_python(root)
-    if not spec or _fits(running, spec):
+    if not spec or release_fits(running, spec):
         return sys.executable
     if found := installed_python(uv, spec):
         return found
@@ -264,7 +264,7 @@ def installed_python(uv: str, spec: str) -> str:
 _CLAUSE: Final = re.compile(r'^(>=|<=|==|!=|~=|>|<)\s*(\d+(?:\.\d+)*(?:\.\*)?)$')
 
 
-def _fits(version: tuple[int, ...], spec: str) -> bool:
+def release_fits(version: tuple[int, ...], spec: str) -> bool:
     """Whether *version* satisfies every comma-separated PEP 440 clause of *spec* (release segments only)."""
     for clause in filter(None, (part.strip() for part in spec.split(','))):
         match = _CLAUSE.match(clause)

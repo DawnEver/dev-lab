@@ -335,6 +335,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   value records output-tree content as its evidence. Not re-exported below.
 * :mod:`dev_lab.dev.guardcollection` -- the zero-collection control: a rule's test mechanism that collects
   nothing or is skipped or xfailed whole is named. Not re-exported below.
+* :mod:`dev_lab.dev.uvpin` -- the session-start line for an inherited ``UV_PYTHON`` the checkout's requires-python
+  refuses, naming its two doors. Not re-exported below.
 * :mod:`dev_lab.dev.volumefloor` -- the session-start line for a checkout volume under its ``[storage]`` free-space
   floor, naming the reclaim door. Not re-exported below.
 * :mod:`dev_lab.dev.devdocs` -- the family's MECHANISM DOCS as DATA: one row per page under this
