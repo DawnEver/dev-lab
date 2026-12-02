@@ -2,7 +2,7 @@
 
 Split out of :mod:`dev_lab.dev.liverun` (MODULE-SIZE-ALARM): liverun decides whether a process is a live run of a tree;
 this module names the kinds every holder-facing message uses (``label``, ``describe``) and the forge readers a tree
-gate leaves out (``FORGE_HEARER``, ``WATCH``).
+gate leaves out (``FORGE_HEARER``, ``WATCH``) and the file viewers it does too (``is_viewer``).
 """
 
 from __future__ import annotations
@@ -16,13 +16,24 @@ if TYPE_CHECKING:
     from lab_commons.census import Process
 
 __all__ = [
-    'FORGE_HEARER', 'WATCH', 'describe', 'is_session', 'is_transient', 'is_watch', 'label', 'ssh_holder_dest',
+    'FORGE_HEARER', 'WATCH', 'describe', 'is_session', 'is_transient', 'is_viewer', 'is_watch', 'label',
+    'ssh_holder_dest',
 ]  # fmt: skip
 
 #: A ``forgefeed await`` (TASK-HEARS-ITS-FORGE-EVENTS): a pure forge READER a waiting session keeps armed. It
 #: writes nothing in the tree and reports on no tree, so it is no run of one (v1 #1509: counted as one, it blocked
 #: every sync, switch and merge of its seat while landing moved main every few minutes).
 FORGE_HEARER: Final = re.compile(r'-m\s+dev_lab\.dev\.forgefeed\s+await\b')
+
+#: A file VIEWER (``tail``, ``less``, ``more``, ``head``, ``cat``): it reads a file and executes none of the tree, so an
+#: edit cannot corrupt it and it is no run (v1, 2026-12-02: an orphaned ``tail -f`` of a scratch log locked a checkout
+#: against every git and venv verb for a day). It still OCCUPIES the tree: a removal waits for it.
+_VIEWER: Final = re.compile(r'^(?:tail|less|more|head|cat)(?:\.exe)?$', re.IGNORECASE)
+
+
+def is_viewer(one: Process) -> bool:
+    """Whether *one* is a file viewer, judged by its executable's name."""
+    return bool(_VIEWER.match(Path((one.executable or '').replace('\\', '/')).name))
 
 
 #: A holder that is a whole agent SESSION, not a run: an ai-lab session wrapper or the Claude CLI itself.
