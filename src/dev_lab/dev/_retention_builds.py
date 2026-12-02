@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from dev_lab.dev._retention_paths import Doomed, age, entries, run_tree
 
@@ -73,14 +73,15 @@ def unreferenced_builds(ci: Path, builds: list[object], now: datetime, policy: P
     """Env and native directories none of *builds* names; nothing when one of them names none."""
     if not all(isinstance(b, dict) for b in builds):
         return []
-    young, out = timedelta(seconds=policy.min_age), []
+    young = timedelta(seconds=policy.min_age)
+    out: list[Doomed] = []
     # ``cache/cargo/<native key>`` is lab_commons.hpc.builds.cargo_target, keyed like ``native/<key>``
     for kind, where, rule in (
         ('env', 'envs', 'env'),
         ('native', 'native', 'native'),
         ('native', 'cache/cargo', 'cargo'),
     ):
-        named = {b.get(kind) for b in builds if isinstance(b, dict)}
+        named = {cast('dict[str, object]', b).get(kind) for b in builds if isinstance(b, dict)}
         out += [
             Doomed(e, f'{rule}-unreferenced')
             for e in entries(ci / where)
