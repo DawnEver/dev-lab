@@ -151,8 +151,11 @@ class Box:
             submit=self.submit,
         )
 
-    def submit(self, checkout: Path, key: str, **kw: str) -> str:
-        self.jobs.append((checkout, key, kw['script']))
+    def submit(  # prep.submit's own signature: a caller missing a keyword fails here too
+        self, checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool = False
+    ) -> str:
+        del python, root, kit, retry
+        self.jobs.append((checkout, key, script))
         return f'submitted job {len(self.jobs)}'
 
     def prep(self, name: str) -> int:
@@ -359,10 +362,12 @@ def test_a_prep_job_sbatch_refused_refuses_that_repo_naming_why(
 
     asked = Box.submit
 
-    def submit(self: Box, checkout: Path, key: str, **kw: str) -> str:
+    def submit(  # Box.submit's own signature, forwarded
+        self: Box, checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool = False
+    ) -> str:
         if checkout.name == 'alpha':
             raise RuntimeError(said)
-        return asked(self, checkout, key, **kw)
+        return asked(self, checkout, key, python=python, root=root, script=script, kit=kit, retry=retry)
 
     monkeypatch.setattr(Box, 'submit', submit)
     assert box.run(*DECLARE) == 2
@@ -493,7 +498,9 @@ def test_a_missing_tool_is_installed_or_refused_by_name(
     monkeypatch.setattr(tick, 'declared', lambda _c: deploy_steps.Builds(install='uv sync', needs=('cargo',)))
     start = len(box.logged())
     assert box.prep('alpha') == 0
-    installs = [line for line in box.logged()[start:].splitlines() if line.startswith('sh curl')]
+    installs = [
+        line for line in box.logged()[start:].splitlines() if 'curl ' in line
+    ]  # behind the uv cache lock (14c4094f)
     assert len(installs) == 2
     assert 'UV_NO_MODIFY_PATH=1' in installs[0]
     assert '--no-modify-path' in installs[1]
