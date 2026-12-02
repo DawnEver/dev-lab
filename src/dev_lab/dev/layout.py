@@ -66,8 +66,9 @@ ONE TABLE, ONE PREDICATE, THREE CALLERS: the scan :func:`layout_violations`, the
 THE SCAN IS INCREMENTAL, so it is cheap enough for every ``verify``, every measure and every forge tick: a
 directory whose mtime is unchanged since the last scan (its entries are the same -- a create, delete or rename in
 it moves its mtime) reuses its recorded entries and verdict without being listed. The journal lives in the
-checkout's own git dir (``<git-dir>/dev-lab/layout-scan.json``), keyed by the declaration, so a changed table
-rescans everything. A copy is reported once and never descended into.
+checkout's own git dir (``<git-dir>/dev-lab/layout-scan.json``), keyed by the declaration AND the judge (the
+installed dev-lab and its kit-installed names), so a changed table or a refreshed kit rescans everything -- a
+verdict an older kit journalled is never replayed (v1 #891). A copy is reported once and never descended into.
 
 THE CLI: ``python -m dev_lab.dev.layout [--root DIR] [--full] [--floor N]`` prints every violation; exit 1 when
 any, 2 when the checkout declares no layout.
@@ -77,9 +78,11 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
+import hashlib
 import json
 import os
 import sys
+from importlib import metadata
 from pathlib import Path
 from typing import Final
 
@@ -235,6 +238,16 @@ def _dir_verdicts(rel_dir: str, files: list[str], layout: Layout) -> list[str]:
     return lines
 
 
+def _journal_key(layout: Layout) -> str:
+    """What a journalled verdict was judged by: the declaration, the installed dev-lab, and the kit's names."""
+    try:
+        judge_version = metadata.version('dev-lab')
+    except metadata.PackageNotFoundError:
+        judge_version = ''
+    text = json.dumps([layout.digest, judge_version, sorted(KIT_INSTALLED)])
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()
+
+
 def _journal_path(root: Path) -> Path | None:
     own = gitdirs.git_dir(root)
     return None if own is None else own.joinpath(*_JOURNAL)
@@ -317,7 +330,8 @@ def layout_violations(root: Path, layout: Layout | None = None, *, incremental: 
     """
     layout = declared_layout(root) if layout is None else layout
     journal = _journal_path(root) if incremental else None
-    before = _read_journal(journal, layout.digest)
+    key = _journal_key(layout)
+    before = _read_journal(journal, key)
     after: dict[str, list] = {}
     found: list[str] = []
     tops = 0
@@ -339,7 +353,7 @@ def layout_violations(root: Path, layout: Layout | None = None, *, incremental: 
         tops = len(subdirs) if rel_dir == '.' else tops
         stack += [c for name in subdirs if _descends(c := name if rel_dir == '.' else f'{rel_dir}/{name}', layout)]
     if incremental:
-        _write_journal(journal, layout.digest, after)
+        _write_journal(journal, key, after)
     return tops, sorted(found)
 
 
