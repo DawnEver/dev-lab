@@ -28,6 +28,9 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   (:func:`~dev_lab.dev.hpcaccount._fleet_kit.in_job`), a run job ``--output=/dev/null`` (its task log is node-local), so
   the ``results.jsonl`` of its newest run directory under ``<root>/jobs/*/``. Measured 2026-11-30: an integrator
   saw 90 of 201 jobs FAILED on a seat's card and no read could show one job's output;
+* ``assoc`` -- this user's Slurm associations (``sacctmgr show assoc``): account, partition, QOS -- which
+  account/partition pair ``sbatch`` accepts. Measured 2026-12-02: three research accounts' prep jobs were refused
+  "Invalid account or account/partition combination" and no read could show the pairs;
 * ``modules [<pattern>]`` -- the Lmod modules matching *pattern* (``module -t avail``, ``module -t spider`` when
   avail lists none), one ``name/version`` per line (:func:`module_rows`);
 * ``where <module> <tool>`` -- after ``module load <module>`` in the read's own shell (nothing persists): the
@@ -104,6 +107,7 @@ READS: Final = {
     'stuck': 'why entries under ~/<path> cannot be removed (stuck <path>)',
     'inventory': 'what ~/<path> holds: entries, and each git checkout pushed or not (inventory <path>)',
     'failed': "the account's Slurm jobs of the last 24 h, failed first",
+    'assoc': "this user's Slurm associations: account|partition|qos (sacctmgr)",
     'job': "one Slurm job's sacct rows and the tail of its log (job <id|name>)",
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
@@ -121,12 +125,15 @@ EMPTY: Final = {
     'stuck': 'the path printed nothing',
     'inventory': 'the path holds nothing',
     'failed': 'sacct lists no job of this user in the last 24 h',
+    'assoc': 'sacctmgr lists no association for this user: sbatch accepts no account here',
     'job': 'sacct knows no such job and no log of its kind exists under <root>',
     'modules': 'no module matches',
     'where': 'module load printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
 }
 _TIMEOUT_S: Final = 120.0
+#: The association read: one ``account|partition|qos`` row per pair (an empty partition: every partition).
+ASSOC_COMMAND: Final = 'sacctmgr -nP show assoc user="$(id -un)" format=account,partition,qos 2>&1'
 
 
 def home_path(path: str, what: str = 'path') -> str:
@@ -222,6 +229,7 @@ def command_of(what: str, repo: str, root: str) -> str:
         'log': f'tail -n {LOG_LINES} {shlex.quote(f"{root}/serve/{TICK_LOG}")}',
         'crontab': 'crontab -l 2>&1',
         'runs': runs_command(root),
+        'assoc': ASSOC_COMMAND,
         'failed': (
             'sacct -X -n -P -u "$(id -un)" -S now-24hours '
             '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,NodeList 2>&1 '
