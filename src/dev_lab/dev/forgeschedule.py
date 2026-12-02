@@ -364,6 +364,9 @@ def candidates(
         return ()
     found, reached = [], set()
     served = _part_refs(root, client, schedule, policy, say=say)
+    requested = optional(  # one page, read before the per-sha sweep: a spent budget still saw the requests (#1433)
+        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
+    )
     prefetch(sha for _, sha, *_ in served)
     trains = train_refs(root)
     for ref, sha, kind, labels, number, pr_author in served:
@@ -394,9 +397,7 @@ def candidates(
             )
             for platform in needed
         ]
-    found += optional(
-        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
-    )
+    found += requested
     return tuple(one for one in found if (one.ref, one.sha, one.platform) in reached or _ref_served(root, one, say))
 
 

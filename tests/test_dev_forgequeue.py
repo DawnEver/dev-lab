@@ -23,6 +23,7 @@ from lab_commons.hpc.shell import FULL
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import forgehosts, forgequeue, forgeschedule
+from dev_lab.dev.branchactivity import UNKNOWN
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgehosts import HostCard, card_owners, publish, read_cards
@@ -545,3 +546,12 @@ def test_a_candidate_whose_commit_this_clone_lacks_waits_named_never_raises() ->
     assert 'not in this clone' in said
     assert 'ls-tree' in said, 'the failing git call is named'
     assert forgequeue._refused(lambda: '') == ''
+
+
+def test_a_branch_whose_idle_time_is_unknown_renders_unknown() -> None:
+    """v1 #1433: a branch row with ``idle_h`` None (the forge could not date it) crashed the text view."""
+    branch = {'action': 'delete', 'ref': 'pr/x/y', 'sha': 'a' * 40, 'rule': 'over-ahead', 'idle_h': None}
+    lines = forgequeue.render(
+        {'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': [], 'starved': [], 'branches': [branch]}
+    )
+    assert any('pr/x/y' in line and line.endswith(f'idle {UNKNOWN}') for line in lines), lines
