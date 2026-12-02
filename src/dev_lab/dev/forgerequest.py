@@ -72,7 +72,15 @@ from dev_lab.dev._forgesource import (
     unserved,
 )
 from dev_lab.dev.family import declared_in, declared_table
-from dev_lab.dev.forgerequestpaths import NOT_A_PATH, blobs, path_refusal, placement, prefetch, test_roots
+from dev_lab.dev.forgerequestpaths import (
+    NOT_A_PATH,
+    blobs,
+    crate_manifests,
+    path_refusal,
+    placement,
+    prefetch,
+    test_roots,
+)
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.venvpath import running_interpreter
@@ -190,8 +198,13 @@ _PYPROJECT: Final = 'pyproject.toml'
 
 
 def _selection(paths: Sequence[str]) -> list[str]:
-    """What a test request at a sha reads: its declaration and each selected file a path can name."""
-    return [_PYPROJECT, *(path for path in paths if not NOT_A_PATH & set(path))]
+    """What a test request at a sha reads: its declaration, each named file, and the manifests owning a Rust one.
+
+    The manifests are :func:`~dev_lab.dev.forgerequestpaths.crate_manifests`.
+    """
+    named = [path for path in paths if not NOT_A_PATH & set(path)]
+    owners = dict.fromkeys(m for path in named for m in crate_manifests(path) if m not in named)
+    return [_PYPROJECT, *named, *owners]
 
 
 def prefetch_requests(root: Path, requests: Sequence[tuple[str, str, Sequence[str]]]) -> None:
@@ -209,7 +222,7 @@ def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
         msg = f'producer {TESTS!r} runs named test files: the body names `paths = ["tests/test_x.py", ...]`'
         raise UndeclaredRequest(msg)
     asked = _selection(paths)
-    selected = asked[1:]
+    selected = asked[1:]  # the named files and any owning manifests
     read = blobs(root, sha, asked)  # ONE git child for the declaration and the selection
     try:
         text = read.get(_PYPROJECT, b'').decode('utf-8')
