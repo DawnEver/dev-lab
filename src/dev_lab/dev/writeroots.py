@@ -346,6 +346,10 @@ def refuse_outside_tree(
     )
 
 
+#: A variable as a shell spells it in a path: ``${NAME}``, ``$env:NAME``, ``$NAME``, ``%NAME%``.
+_VARIABLE: Final = re.compile(r'\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%', flags=re.IGNORECASE)
+
+
 def place(target: str, cwd: str, base: Path, *, env: Mapping[str, str] | None = None) -> Path | None:
     """The path *target* names (relative to *cwd* as spelled, itself relative to *base*); ``None`` if unplaceable.
 
@@ -356,14 +360,11 @@ def place(target: str, cwd: str, base: Path, *, env: Mapping[str, str] | None = 
     folded = {key.casefold(): value for key, value in env.items()}
 
     def expand(text: str) -> str | None:
-        names = re.findall(r'\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%', text, flags=re.IGNORECASE)
+        names = _VARIABLE.findall(text)
         if any(''.join(one).casefold() not in folded for one in names):
             return None
-        text = re.sub(
-            r'\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%',
-            lambda m: folded[''.join(m.groups(default='')).casefold()].replace('\\', '/'),
-            text,
-            flags=re.IGNORECASE,
+        text = _VARIABLE.sub(
+            lambda m: folded[''.join(m.groups(default='')).casefold()].replace('\\', '/'), text
         ).replace('\\', '/')
         if os.name == 'nt':
             if text == '/tmp' or text.startswith('/tmp/'):  # noqa: S108 -- Git Bash's spelling, translated, never used
@@ -383,6 +384,16 @@ def place(target: str, cwd: str, base: Path, *, env: Mapping[str, str] | None = 
     return base / Path(where).expanduser() / path if where else base / path
 
 
+def _unheld(spelled: str, command: str, env: Mapping[str, str]) -> str:
+    """Why *spelled* is unplaceable: the first variable it names that *env* lacks, and whether *command* computes it."""
+    held = {key.casefold() for key in env}
+    names = [''.join(m.groups(default='')) for m in _VARIABLE.finditer(spelled)]
+    name = next((one for one in names if one.casefold() not in held), names[0] if names else '')
+    if re.search(rf'(?:^|[;&|\n]\s*){re.escape(name)}=', command):
+        return f'${name}, assigned on this line from a computed value that is not resolved'
+    return f'${name}, a variable neither this session nor a literal assignment on this line holds'
+
+
 def judge(
     payload: Mapping[str, Any], *, allowed: Allowance | None = None, admitted: Iterable[Path] | None = None
 ) -> str | None:
@@ -399,9 +410,10 @@ def judge(
             spelled = f'{cwd}/{target}' if cwd else target
             name = Path(target).name
             return (
-                f'{RULE_ID}: {spelled} names a variable this session does not hold, so no writable root can be '
-                f'shown to hold it.\n{_door("" if "$" in name or "%" in name else name, base)} '
-                f'Spell the target as a literal path.\n{details_for(RULE_ID)}'
+                f'{RULE_ID}: {spelled} names {_unheld(spelled, command, env)}, so no writable root can be shown to '
+                f'hold it.\nDoor: spell the target as a literal path (a same-line literal assignment `NAME=<literal>` '
+                f'is resolved before the write is judged; a computed one, `NAME=$(...)`, is not).\n'
+                f'{_door("" if "$" in name or "%" in name else name, base)}\n{details_for(RULE_ID)}'
             )
         if reason := refuse_outside_tree(path, allowed=allowed, admitted=admitted, checkout=base):
             return reason

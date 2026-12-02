@@ -885,3 +885,29 @@ def test_a_clean_merge_skips_the_rows_its_parents_content_already_decided(repo: 
     assert run_stage('commit-msg', ['.git/MERGE_MSG'], root=repo, hooks=(staged, message), runner=seen) == 0
     ran = [argv[0] for argv, _ in seen.calls]
     assert ran == (['message'] if clean else ['tool', 'staged', 'message'])
+
+
+@pytest.mark.parametrize(
+    ('run', 'door'),
+    [
+        (('ruff', 'check', '--force-exclude'), '-m ruff check --fix x.py'),
+        (('ruff', 'format', '--check'), '-m ruff format x.py'),
+    ],
+)
+def test_a_ruff_row_with_no_declared_remedy_still_names_its_door(
+    repo: Path, capsys: pytest.CaptureFixture[str], run: tuple[str, ...], door: str
+) -> None:
+    """#1240: a consumer's ruff row declared no remedy and ended on `1 hook(s) failed: ruff` -- no door."""
+    (repo / 'x.py').write_text('import os\n', encoding='utf-8')
+    _git(repo, 'add', 'x.py')
+
+    def fail(_argv: list[str], _cwd: Path, _stdin: str | None, _env: object) -> tuple[int, str]:
+        return 1, 'x.py:1:8: F401 `os` imported but unused'
+
+    row = Hook(stage='pre-commit', id='ruff', run=run, files=r'\.py$', pass_files=True)
+    assert run_stage('pre-commit', root=repo, hooks=(row,), runner=fail) == 1
+    said = capsys.readouterr().err
+    assert door in said, said
+    assert 'git add' in said, 'the fixed files are staged again'
+    if 'check' in run:
+        assert 'not auto-fixable' in said, 'it says which findings --fix cannot fix'

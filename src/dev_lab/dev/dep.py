@@ -440,6 +440,7 @@ def _run(
     if not args.dry_run and not result.returncode:  # venvfollow: this env IS current for its inputs (v1 #1 67672)
         venvfollow.stamp(root, venvfollow.env_key(root))
     _dep_project.name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
+    _dep_project.name_an_unfit_python(command, root, failed=bool(result.returncode))
     synced = not args.dry_run and not result.returncode
     if synced:
         _floor_after(root, census)
