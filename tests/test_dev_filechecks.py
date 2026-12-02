@@ -151,3 +151,32 @@ def test_a_check_name_or_regex_that_does_not_exist_is_refused(argv: list[str]) -
     with pytest.raises(SystemExit) as stop:
         main(argv)
     assert stop.value.code == 2
+
+
+@pytest.mark.parametrize('check', sorted(_DEFECTS))
+def test_every_finding_kind_ends_with_its_door(check: str, tmp_path: Path, capsys) -> None:
+    """EVERY-WALL-TEACHES (#1264): the findings print, then one door line per kind that had any."""
+    name, bad, _good = _DEFECTS[check]
+    path = tmp_path / name
+    path.write_bytes(bad)
+    assert main([check, str(path)]) == 1
+    last = capsys.readouterr().out.strip().splitlines()[-1]
+    assert last.startswith(f'[{check}] door: '), last
+
+
+def test_line_ending_and_eof_doors_name_a_normalize_command(tmp_path: Path, capsys) -> None:
+    for check in ('mixed-line-ending', 'end-of-file'):
+        name, bad, _good = _DEFECTS[check]
+        (tmp_path / name).write_bytes(bad)
+        main([check, str(tmp_path / name)])
+        said = capsys.readouterr().out
+        assert ' -c "import sys,pathlib;' in said, said
+        assert f'{(tmp_path / name).as_posix()}`' in said, 'the command names the failing path'
+
+
+def test_the_large_file_door_names_where_the_data_goes(tmp_path: Path, capsys) -> None:
+    path = tmp_path / 'big.bin'
+    path.write_bytes(b'x' * 3 * 1024)
+    main(['large-files', '--max-kb', '2', str(path)])
+    said = capsys.readouterr().out
+    assert 'dev_lab.dev.baselines put' in said, said

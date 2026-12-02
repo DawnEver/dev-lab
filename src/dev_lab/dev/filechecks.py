@@ -3,7 +3,8 @@
 ``python -m dev_lab.dev.filechecks <check|all> [--skip CHECK]... [--exclude CHECK=REGEX]... [--max-kb N]
 <path>...`` -- ONE row of the hook base (``dev_lab/dev/githooks/base.toml``) runs ``all``: the paths are handed
 over once and each file is read once, whatever the number of checks. Each finding prints as
-``[<check>] <path>[:<line>]: <what>``; the exit is 1 when any check found one.
+``[<check>] <path>[:<line>]: <what>``, and each check that found any ends with ONE ``[<check>] door: <remedy>`` line
+(:data:`DOORS`, the failing paths spelled in where the remedy is a command); the exit is 1 when any check found one.
 
 EACH CHECK STAYS ITS OWN, BY NAME. A check knows which paths it judges (:data:`CHECKS`: ``ast`` reads Python,
 ``json`` JSON); a repo skips one (``--skip``) or narrows one (``--exclude CHECK=REGEX``, re.search over the
@@ -33,13 +34,16 @@ from typing import Final, NamedTuple
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-__all__ = ['ALL', 'CHECKS', 'LARGE_DOOR', 'Check', 'main']
+__all__ = ['ALL', 'CHECKS', 'DOORS', 'LARGE_DOOR', 'Check', 'main']
 
 #: pre-commit-hooks' own default for the large-file check, kept so a repo's measured threshold holds.
 DEFAULT_MAX_KB: Final = 500
 #: What a large-file finding names: keep the file out, or narrow the check where the repo declares it.
 LARGE_DOOR: Final = (
-    'keep it out of git, or narrow the check in the repo pyproject: a [[tool.dev_lab.hooks.pre-commit]] row '
+    'keep it out of git -- recorded data a test compares against goes to the run store '
+    '(`python -m dev_lab.dev.baselines put <file> --name N --test T --command "<cmd>"`, one tests/baselines.lock '
+    'row; docs in dev_lab.dev.baselines) -- or narrow the check in the repo pyproject: a '
+    '[[tool.dev_lab.hooks.pre-commit]] row '
     'id = "filechecks" restating the base run with --exclude large-files=<path regex> or --max-kb N'
 )
 
@@ -194,6 +198,34 @@ CHECKS: Final[dict[str, Check]] = {
 }
 
 
+_PY_EXE: Final = Path(sys.executable).as_posix()
+
+
+def _rewrite(expr: str) -> str:
+    """A normalize command over the failing files (``{paths}``): *expr* maps a file's bytes ``b`` to fixed ones."""
+    return (
+        f'normalize with `{_PY_EXE} -c "import sys,pathlib;[(p:=pathlib.Path(f)).write_bytes((lambda b: {expr})'
+        '(p.read_bytes())) for f in sys.argv[1:]]" {paths}`, then git add them again'
+    )
+
+
+#: Each check's door, printed once after its findings; ``{paths}`` is the failing paths, space-separated.
+DOORS: Final[dict[str, str]] = {
+    'large-files': LARGE_DOOR,
+    'ast': 'fix the syntax at the named line; the file must parse under the Python the hook runs',
+    'case-conflict': 'rename one path so no two differ only in case (`git mv <old> <new>`), then commit again',
+    'json': 'fix the named JSON so it parses (`python -m json.tool <path>` shows the first error)',
+    'merge-conflict': 'resolve the conflict at the named line and delete every marker, then git add the file',
+    'toml': 'fix the named TOML so it parses (the finding names the line and column)',
+    'debug-statements': 'delete the named debugger import or breakpoint() call, then git add the file',
+    'end-of-file': _rewrite(r"b.rstrip(b'\r\n')+b'\n'") + ' (the file ends in exactly one newline)',
+    'mixed-line-ending': _rewrite(r"b.replace(b'\r\n',b'\n')")
+    + ' (LF is the family line ending: .gitattributes `* text=auto eol=lf`)',
+    'trailing-whitespace': 'strip the trailing spaces or tabs at the named lines (where they are data, as a TSV '
+    'column, narrow the check with --exclude trailing-whitespace=<path regex>), then git add the file',
+}
+
+
 def _name(text: str) -> str:
     if text not in CHECKS:
         msg = f'unknown check {text!r}; the checks are {sorted(CHECKS)}'
@@ -251,11 +283,14 @@ def _findings(args: argparse.Namespace) -> list[str]:
         else:
             found = [f for path in paths for f in judge(path, read.setdefault(path, path.read_bytes()), args)]
         out += [f'[{name}] {finding}' for finding in found]
+        if found:
+            failing = ' '.join(dict.fromkeys(p.as_posix() for p in paths if any(f.startswith(str(p)) for f in found)))
+            out.append(f'[{name}] door: {DOORS[name].replace("{paths}", failing or "<path>...")}')
     return out
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    """``0`` no finding, ``1`` at least one -- each printed as ``[<check>] <path>[:<line>]: <what>``."""
+    """``0`` no finding, ``1`` at least one -- each printed as ``[<check>] <path>[:<line>]: <what>``, then its door."""
     findings = _findings(_parse(sys.argv[1:] if argv is None else argv))
     for finding in findings:
         emit(finding)
