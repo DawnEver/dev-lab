@@ -48,7 +48,7 @@ import lab_commons.launch as _door
 from lab_commons.census import processes
 from lab_commons.log import emit
 
-from dev_lab.dev import checkoutfollow, hook_install, liverun, venvcurrent, vscodesettings
+from dev_lab.dev import checkoutfollow, hook_install, liverun, processkinds, venvcurrent, vscodesettings
 from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python
 from dev_lab.dev.backgroundrun import detach_argv, held, holder
 from dev_lab.dev.checkout import authority_for, git_out, worktrees
@@ -150,7 +150,7 @@ def busy(checkout: Path, *, census: Callable[[], Iterable[Process]] = processes)
     it and publishes that, so the one it runs from never moves.
     """
     runs = liverun.live_runs(checkout, census=census)
-    return liverun.describe(runs) if runs else ''
+    return processkinds.describe(runs) if runs else ''
 
 
 def missing_python(checkout: Path) -> str:

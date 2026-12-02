@@ -46,7 +46,8 @@ from lab_commons.census import processes
 from lab_commons.log import emit
 
 from dev_lab.dev.diskusage import remove_tree
-from dev_lab.dev.liverun import Census, describe, label, occupants, removal_holders
+from dev_lab.dev.liverun import Census, occupants, removal_holders
+from dev_lab.dev.processkinds import describe, label
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, lock_digest, named, swap
