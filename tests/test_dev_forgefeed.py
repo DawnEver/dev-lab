@@ -349,3 +349,21 @@ def test_start_says_started_once_the_spawned_hearer_ticks(
     monkeypatch.setattr(forgefeed, 'ensure', spawn_and_tick)
     assert forgefeed.main(['start']) == 0
     assert 'forgefeed: started' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('verb', ['subscribe', 'await', 'status', 'start', 'run', 'task-pending'])
+@pytest.mark.parametrize('flag', ['--help', '-h'])
+def test_help_on_each_subverb_prints_the_usage_and_exits_0(
+    verb: str, flag: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #1465: ``subscribe --help`` was refused as "--help is no subscription", with no command to run."""
+    assert forgefeed.main([verb, flag]) == 0
+    said = capsys.readouterr()
+    assert said.out.startswith('usage: python -m dev_lab.dev.forgefeed')
+    assert 'subscribe [--session <id>] task:<slug>' in said.out
+    assert said.err == ''
+
+
+def test_a_malformed_subscription_names_the_invocation(capsys: pytest.CaptureFixture[str]) -> None:
+    assert forgefeed.main(['subscribe', 'nonsense']) == 2
+    assert 'subscribe [--session <id>] task:<slug>' in capsys.readouterr().err
