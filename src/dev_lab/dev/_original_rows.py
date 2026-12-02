@@ -109,6 +109,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'artifactfolder',  # the folder store's verified publication
     'selection',
     'breakglass',
+    # ORIGINAL: break-glass met an unreceipted frozen change only after it landed, refusing every later commit.
+    'breakglassfrozen',
     'retention',
     'retentionplan',
     # ORIGINAL: no rule kept a rust toolchain by its pins; 135 k files per account sat in unpinned ones.

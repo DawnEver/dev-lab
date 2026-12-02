@@ -104,7 +104,7 @@ with pathlib.Path(sys.argv[1]).open('a') as f: f.write(sys.argv[2] + ' ' + ' '.j
 """
 
 #: The job's shell: logs as FAKE_LOGGER does, and a ``uv sync`` leaves its interpreter as uv does -- publish refuses an
-#: environment holding none (#1252). argv[1] is the interpreter's path inside an environment on this box.
+#: environment holding none (#1252), and runs (#1252's reds on Linux). argv[1] is its path inside an environment.
 FAKE_SH: Final = r"""
 import os, pathlib, sys
 with pathlib.Path(sys.argv[2]).open('a') as f: f.write(sys.argv[3] + ' ' + ' '.join(sys.argv[4:]) + '\n')
@@ -112,7 +112,8 @@ env = os.environ.get('UV_PROJECT_ENVIRONMENT')
 if env and 'uv sync' in ' '.join(sys.argv[4:]):
     python = pathlib.Path(env, sys.argv[1])
     python.parent.mkdir(parents=True, exist_ok=True)
-    python.touch()
+    python.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')  # runs and knows no verb: the migration skips
+    python.chmod(0o755)  # the deploy's box-ledger migration probes it: an empty file exec's as PermissionError
 """
 
 

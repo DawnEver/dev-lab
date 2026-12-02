@@ -16,11 +16,19 @@ from typing import Any, cast
 
 import pytest
 from _box_fake import record
-from _venv_fake import uv_child
+from _venv_fake import own_snapshot, uv_child
 from lab_commons.box import Refused
 
 from dev_lab.dev import _dep_build, _dep_project, buildidentity, dep, heavybox, venvcurrent, venvfollow, venvpointer
 from dev_lab.dev.envseat import EnvironmentSeat
+
+_REAL_SNAPSHOT = dep._snapshot  # the one test of the reading itself runs it
+
+
+@pytest.fixture(autouse=True)
+def _built_interpreters_run_in_their_own_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fake build's interpreter is never executed: ``dep`` reads it through :func:`_venv_fake.own_snapshot`."""
+    monkeypatch.setattr(dep, '_snapshot', own_snapshot)
 
 
 @contextmanager
@@ -484,7 +492,7 @@ def test_explicit_interpreters_with_one_resolved_binary_still_have_distinct_pref
         monkeypatch.setattr(
             subprocess, 'run', lambda *_a, **_k: SimpleNamespace(stdout=json.dumps([str(target), 'B-key']))
         )
-    prefix, _ = dep._snapshot(str(python))
+    prefix, _ = _REAL_SNAPSHOT(str(python))
     assert prefix == str(target)
 
 
@@ -540,13 +548,16 @@ def test_a_bootstrap_builds_exactly_the_lock_and_a_sync_installs_it_unmoved(tmp_
         return uv_child(argv, kwargs)
 
     assert dep.main(['--root', str(tmp_path), '--sync'], cwd=tmp_path, run=run) == 0
-    assert '--upgrade-package' not in calls[-2]
-    assert '--locked' in calls[-2]
-    assert '--frozen' not in calls[-2]
+    sync, probe, render = calls[-3:]
+    assert probe[1:4] == ('-m', 'lab_commons.box', '--help'), 'a sync migrates the box ledger the new env holds'
+    assert '--upgrade-package' not in sync
+    assert '--locked' in sync
+    assert '--frozen' not in sync
     assert dep.main(['--bootstrap', str(tmp_path)], cwd=tmp_path, run=run) == 0
-    assert '--frozen' in calls[-2]
-    assert calls[-1][1:4] == ('-m', 'dev_lab.dev.automode', 'write'), 'a sync renders the local auto-mode prose last'
-    assert '--upgrade-package' not in calls[-2]
+    sync, probe, render = calls[-3:]
+    assert '--frozen' in sync
+    assert render[1:4] == ('-m', 'dev_lab.dev.automode', 'write'), 'a sync renders the local auto-mode prose last'
+    assert '--upgrade-package' not in sync
 
 
 def _recording() -> tuple[list[tuple[str, ...]], object]:
@@ -568,7 +579,8 @@ def test_lock_upgrade_rewrites_the_lock_at_the_newest_then_builds_exactly_it(tmp
     )
     calls, run = _recording()
     assert dep.main(['--lock-upgrade', str(tmp_path)], cwd=tmp_path, run=run) == 0
-    lock, sync, render, rerender = calls
+    lock, sync, probe, render, rerender = calls
+    assert probe[1:4] == ('-m', 'lab_commons.box', '--help'), 'the box ledger migrates before the env runs'
     assert render[1:4] == ('-m', 'dev_lab.dev.automode', 'write')
     assert rerender[1:3] == ('-m', 'dev_lab.dev.famfiles'), 'a relock re-renders the family files'
     assert lock[1:3] == ('lock', '--upgrade')

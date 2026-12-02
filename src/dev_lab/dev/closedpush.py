@@ -28,7 +28,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
+from dev_lab.dev.forgepulls import pr_by_head
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.refspec import pushed_refs
 
@@ -42,7 +42,7 @@ RULE: Final = 'NO-PUSH-ONTO-A-CLOSED-PR'
 HOOK_ID: Final = 'closed-pr'
 
 _GIT: Final = shutil.which('git') or 'git'
-_UNREADABLE: Final = (ForgeCallFailed, ListingIncomplete, OSError, ValueError)
+_UNREADABLE: Final = (ForgeCallFailed, OSError, ValueError)
 
 
 def closed_unmerged(newest: PullRequest | None) -> PullRequest | None:
@@ -89,7 +89,9 @@ def refusals(
             (
                 f'{RULE}: the forge cannot be read ({type(failed).__name__}: {failed}), so whether '
                 f'{", ".join(branches)} was closed unmerged is unknown; a push needs the forge -- push again once it '
-                'answers'
+                'answers. Door: push the commits to a new branch and open a PR from it (`git push origin '
+                f'{branches[0]}:<pr/task/new-feature>`, then `python -m dev_lab.dev.forge pr create --head '
+                f'<pr/task/new-feature> --base {integration} --title ...`)'
             )
         ]
     return [

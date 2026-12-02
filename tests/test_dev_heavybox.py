@@ -25,7 +25,7 @@ def outside_a_claim(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A session's own shell: no enclosing claim, an enforced platform, a ledger of the test's own."""
     monkeypatch.delenv(INSIDE_ENV, raising=False)
     monkeypatch.setenv(BOX_ENV, str(tmp_path / 'box.sqlite'))
-    monkeypatch.setattr(sys, 'platform', 'win32')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here; sys.platform stays real
 
 
 @pytest.mark.usefixtures('outside_a_claim')

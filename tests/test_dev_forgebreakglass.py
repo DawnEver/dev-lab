@@ -280,3 +280,19 @@ def test_a_queue_catches_each_head_up_before_its_merge_and_stops_naming_a_code_c
 def test_several_prs_without_a_queue_are_refused() -> None:
     with pytest.raises(SystemExit):
         merge_main(['1', '2', '--reason', 'r'], table=_TABLE, send=_Recorder())
+
+
+def test_preflight_asks_the_server_to_judge_the_bounds(tmp_path: Path) -> None:
+    send, calls = _Recorder(), []
+
+    def preflight_(request: dict[str, Any], *, checks: list[Any], home: Path | None) -> Path:
+        del home
+        calls.append(request)
+        for check in checks:
+            check()
+        return tmp_path / 'receipt'
+
+    argv = ['open', '--preflight', '--hours', '24', '--max-merges', '150']
+    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, preflight_=preflight_) == 0
+    assert send.sent == [{'action': 'status', 'params': {'max_merges': 150, 'hours': 24.0}}]
+    assert calls[0]['params'] == send.sent[0]['params']  # the receipt's bounds are the bounds judged

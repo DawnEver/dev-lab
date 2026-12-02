@@ -9,6 +9,7 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import subprocess
 import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
@@ -114,7 +115,7 @@ def starved(
         found = starved_alarms([item for item in queue if unadmitted(item.blocked)], schedule, repo)
         for one in found:
             alarm(one)
-    except ForgeCallFailed as failed:
+    except (ForgeCallFailed, subprocess.CalledProcessError) as failed:
         say(f'[serve] the starved parts were not raised: {failed}')
 
 
