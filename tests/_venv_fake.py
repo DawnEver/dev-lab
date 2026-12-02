@@ -28,6 +28,15 @@ def linked_env(root: Path, name: str = 'x') -> Path:
     return env
 
 
+def own_snapshot(python: str | None) -> tuple[str, str]:
+    """``dep._snapshot`` read off a :func:`built_env`: its interpreter runs in its own environment.
+
+    The built interpreter is an empty file -- executing it is ``PermissionError`` on POSIX and ``WinError 193`` on
+    Windows -- so a test driving ``dep`` with a fake uv reads the target's prefix from the path, as a real one reports.
+    """
+    return str(Path(python or '').parent.parent), 'fake-env-key'
+
+
 def uv_child(argv: Sequence[str], kwargs: Mapping[str, object]) -> SimpleNamespace:
     """A uv child that succeeds as uv does: a ``sync`` creates the environment it is pointed at.
 

@@ -32,6 +32,8 @@ from typing import Any, Final, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev.venvpointer import HOME, POINTER
+
 _Editable = tuple[str, metadata.Distribution, Path, bool]
 
 
@@ -45,8 +47,9 @@ STAMP: Final = 'BUILD_IDENTITY'
 #: The identity of a native nobody stamped: built outside ``dep``, or reinstalled since.
 UNSTAMPED: Final = 'unstamped'
 _CHARS: Final = 16
-#: Directories an untracked tree's walk never reads: build output and VCS state are no build input.
-_NOT_INPUTS: Final = frozenset({'target', '.git', '__pycache__'})
+#: Directories an untracked tree's walk never reads: build output, VCS state and the checkout's environments are no
+#: build input (a sync's own environment -- its held ``build.lock`` among them -- moved the identity it builds by).
+_NOT_INPUTS: Final = frozenset({'target', '.git', '__pycache__', POINTER, HOME})
 
 
 def _normalized(name: str) -> str:

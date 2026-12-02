@@ -239,7 +239,8 @@ def pr_by_head(client: Client, head: str, base: str) -> PullRequest | None:
     (``GET /pulls/{base}/{head}``, 404 when none) answers the pair's OLDEST PR -- measured 2026-11-10, closed
     #6078 over open draft #6151 -- so it only says whether the pair has a PR; the open listing then finds an open
     one, and failing that the closed listing, most recently updated first, is read up to the pair's first entry.
-    Neither forge lists every closed PR.
+    When no listing holds it -- a PR whose head branch was deleted lists ``head.ref`` as ``refs/pull/<n>/head``
+    (v1 #1116, measured 2026-12-02 on #995) -- the pair route's own PR is the forge's answer.
     """
     if client.backend is GITHUB:
         query = {'state': 'all', 'head': f'{client.forge.owner}:{head}', 'base': base}
@@ -248,20 +249,22 @@ def pr_by_head(client: Client, head: str, base: str) -> PullRequest | None:
         return max((pull_of(raw) for raw in listed), key=lambda pull: (pull.state == 'open', pull.number), default=None)
     path = f'{client.repo}/pulls/{urllib.parse.quote(base, safe="")}/{urllib.parse.quote(head, safe="/")}'
     try:
-        client.call('GET', path)
+        paired = client.call('GET', path)
     except ForgeCallFailed as failed:
         if failed.report.attempts and failed.report.attempts[-1].returncode == _NOT_FOUND:
             return None
         raise
     opened = [pull for pull in pr_list(client) if _of_pair(pull, head, base)]
-    return max(opened, key=lambda pull: pull.number) if opened else _last_closed(client, head, base)
+    if opened:
+        return max(opened, key=lambda pull: pull.number)
+    return _last_closed(client, head, base) or pull_of(paired)
 
 
 def _of_pair(pull: PullRequest, head: str, base: str) -> bool:
     return pull.head == head and pull.base == base and not pull.fork
 
 
-def _last_closed(client: Client, head: str, base: str) -> PullRequest:
+def _last_closed(client: Client, head: str, base: str) -> PullRequest | None:
     """Gitea's most recently updated closed PR of *head* into *base*, read page by page up to its first entry."""
     for page in range(1, _PAGES + 1):
         params = {'state': 'closed', 'sort': 'recentupdate', client.backend.page_param: str(_PAGE), 'page': str(page)}
@@ -271,8 +274,7 @@ def _last_closed(client: Client, head: str, base: str) -> PullRequest:
                 return pull
         if len(listed) < _PAGE:
             break
-    msg = f'{client.repo}/pulls lists no closed PR of {head} into {base}, which its pair route answered'
-    raise ListingIncomplete(msg)
+    return None
 
 
 def pulls_off(client: Client, failed: ForgeCallFailed) -> bool:

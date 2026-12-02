@@ -272,7 +272,8 @@ def _boxed_tee(
                 break
             heavybox.learn_cargo(repo, record, crate, source)
             cut = heavybox.refused(record)
-        if retry or not repo or not heavybox.memory_killed(record):
+            killed = heavybox.memory_killed(record)  # read while the record exists: the scratch dir goes at exit
+        if retry or not repo or not killed:
             break
         handle.write(f'{name}: killed at its {cost["mem_gb"]:g} GB claim; retrying once at the learned higher claim\n')
     if cut:

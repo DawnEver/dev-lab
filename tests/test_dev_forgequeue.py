@@ -7,6 +7,7 @@ import http.client
 import json
 import re
 import socket
+import subprocess
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict
@@ -528,3 +529,19 @@ def test_an_in_flight_run_that_lost_ids_names_the_whole_command_that_reads_them(
     flying = lines[lines.index('in flight:') + 1 :][:2]
     assert flying[0].endswith(f'4649 ids lost over 3 rounds -- read them: python -m dev_lab.dev.forge run show {sha}')
     assert flying[1].endswith('running 1/1 done 0/1')
+
+
+def test_a_candidate_whose_commit_this_clone_lacks_waits_named_never_raises() -> None:
+    """A PR head the serve clone never fetched is a WAIT naming its cause, never a crash of the whole queue read.
+
+    Ada 2026-12-02: ``git ls-tree <pr head>`` exited 128 in the starved pass and the poller's later steps (security on
+    the integration head among them) never ran. PLANTED CONTROL: a readable declaration still answers as before.
+    """
+
+    def unfetched() -> str:
+        raise subprocess.CalledProcessError(128, ['git', 'ls-tree', 'f' * 40], stderr='fatal: not a tree object')
+
+    said = forgequeue._refused(unfetched)
+    assert 'not in this clone' in said
+    assert 'ls-tree' in said, 'the failing git call is named'
+    assert forgequeue._refused(lambda: '') == ''

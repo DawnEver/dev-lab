@@ -9,8 +9,8 @@ A session may hold several PRs at once, one per branch it claimed: ownership is 
 :mod:`dev_lab.dev.taskclaim`, user design 2026-11-29), so a second PR of the same session is no advice.
 
 NO-STACKED-PRS. A head holding a commit of another open head that integration does not hold is told it is
-stacked (:func:`dev_lab.dev.trialmerge.shares_unmerged`, the one owner of the stack question): one stalled base
-holds every PR stacked on it.
+stacked (a commit both hold that integration lacks, read for EVERY open PR in one walk,
+:func:`dev_lab.dev.trialmerge.unmerged`): one stalled base holds every PR stacked on it.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgework import PullRequest
-from dev_lab.dev.trialmerge import contains, rev, shares_unmerged
+from dev_lab.dev.trialmerge import present, reach, rev, unmerged
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -38,13 +38,16 @@ def _label(pull: PullRequest) -> str:
 
 def advice(root: Path, *, head: str, tip: str, others: Iterable[PullRequest]) -> tuple[str, ...]:
     """What *head* should know beside *others* (open heads) over integration *tip*; empty when nothing."""
+    others = [other for other in others if other.head_sha and other.head_sha != head]
+    graph = unmerged(root, [head, *(other.head_sha for other in others)], tip)  # one walk, however many PRs
+    mine = reach(graph, head)
     said: list[str] = []
     for other in others:
-        if not other.head_sha or other.head_sha == head or contains(root, tip, other.head_sha):
-            continue  # itself, or already in integration: nothing to tell
-        if contains(root, head, other.head_sha):
+        if other.head_sha not in graph:
+            continue  # already in integration: nothing to tell
+        if other.head_sha in mine:
             said.append(f'carries open PR {_label(other)} whole: landing this lands it')
-        elif shares_unmerged(root, head, other.head_sha, tip):
+        elif reach(graph, other.head_sha) & mine:  # a commit both hold that integration does not
             said.append(
                 f'stacked on open PR {_label(other)} (NO-STACKED-PRS): it holds commits integration does not; '
                 f'it lands only after {_label(other)}'
@@ -59,8 +62,9 @@ def create_advice(root: Path, client: Client, *, head: str, base: str) -> tuple[
     if rev(root, tip) is None or sha is None:
         return (f'origin/{base} or {head} is not here, so no stack was judged: fetch origin to see it',)
     others = [pull for pull in pr_list(client) if pull.head != head]
-    unseen = [_label(pull) for pull in others if pull.head_sha and rev(root, pull.head_sha) is None]
-    here = [pull for pull in others if not pull.head_sha or rev(root, pull.head_sha) is not None]
+    held = present(root, (pull.head_sha for pull in others if pull.head_sha))  # one git process for every head
+    unseen = [_label(pull) for pull in others if pull.head_sha and pull.head_sha not in held]
+    here = [pull for pull in others if not pull.head_sha or pull.head_sha in held]
     said = advice(root, head=sha, tip=tip, others=here)
     if unseen:
         said += (f'the heads of open PRs {", ".join(unseen)} are not here and were not judged: fetch origin',)

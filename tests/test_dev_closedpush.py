@@ -110,6 +110,27 @@ def test_the_pair_lookup_alone_answered_the_closed_pr_planted_control() -> None:
     assert forge.call('GET', f'{forge.repo}/pulls/integrate%2Fmain/pr/x')['number'] == closed
 
 
+def test_a_closed_pr_whose_head_branch_was_deleted_is_judged_on_the_pair_routes_answer() -> None:
+    """v1 #1116: gitea rewrote #995's head.ref to refs/pull/995/head (label kept the branch); no listing matched."""
+    forge = StateForge()
+    number = forge.add_pull('pr/x', _BASE)
+    _close(forge, number)
+    forge.pulls[number]['head'] |= {'ref': f'refs/pull/{number}/head', 'label': 'pr/x'}
+    found = _judged(forge, 'pr/x')
+    assert len(found) == 1
+    assert f'PR #{number}' in found[0]
+    assert 'closed unmerged' in found[0]
+
+
+def test_an_unreadable_forge_refusal_names_the_fresh_branch_door() -> None:
+    def down() -> StateForge:
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 503, 'down', Diagnosis.FORGE_REFUSED),), 1))
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=down)
+    assert 'git push origin pr/x:<pr/task/new-feature>' in found[0], found[0]
+    assert 'forge pr create --head <pr/task/new-feature>' in found[0], found[0]
+
+
 def test_a_closed_pr_into_another_base_does_not_judge_the_branch() -> None:
     forge = StateForge()
     _close(forge, forge.add_pull('pr/x', 'elsewhere'))
