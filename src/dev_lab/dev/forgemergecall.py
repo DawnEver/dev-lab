@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import urllib.parse
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from dev_lab.dev import forgepr, forgestatus, sessionprs
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -137,7 +137,7 @@ def _withheld(client: Client, landed: PullRequest, head: str) -> str | None:
         if _gone(unread):
             return f'head branch {branch} already gone'
         return f'{kept}: its tip could not be read ({unread}); delete it with branchprune once it can'
-    commit = found.get('commit') or {}
+    commit = cast('dict[str, str]', found.get('commit') or {})
     tip = commit.get('id') or commit.get('sha') or ''
     if tip != head:
         return f'{kept}: it moved to {tip[:12] or "an unread tip"} past the merged {head[:12]}; that work is unlanded'

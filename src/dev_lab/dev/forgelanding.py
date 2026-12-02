@@ -15,8 +15,9 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
 * :data:`REVIEW` -- an admission-substantive head (``[tool.dev_lab.ready] substantive``) carries a ``success``
   :data:`~dev_lab.dev.forgecontexts.REVIEW_CONTEXT` status.
 
-BREAK-GLASS (user waves, D395/D396) bypasses the tests and the review -- :data:`PRODUCER` and :data:`REVIEW` are not
-asked, its opt-in :func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission or the frozen check.
+BREAK-GLASS (user waves, D395/D396) bypasses the tests and the review -- :data:`PRODUCER`, :data:`REVIEW` and
+admission's body test-evidence clause are not asked, its opt-in :func:`~dev_lab.dev.forgegates.breakglass_walls` is
+-- and NEVER admission's merge-conflict clause or the frozen check.
 """
 
 from __future__ import annotations
@@ -44,14 +45,16 @@ REVIEW: Final = 'LANDING-NEEDS-REVIEW'
 def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: bool) -> list[Wall]:
     """Why *pull*'s head may not land under *root*'s declarations; empty when nothing refuses.
 
-    *breakglass*: the door is a user wave, which waives the tests and the review, never admission or frozen files.
+    *breakglass*: the door is a user wave, which waives the tests (the producer and the body's test evidence) and the
+    review, never a merge conflict or frozen files.
     """
     head, record = admitted(root, client, pull.number)
     walls: list[Wall] = []
-    if record.conflict or not record.evidence_present:
+    if record.conflict or (not breakglass and not record.evidence_present):
+        said = 'a textual merge conflict with the target: sync it' if breakglass else record.describe()
         walls.append(Wall(
             ADMISSION,
-            f'#{pull.number} head {head[:12]} is not admitted -- {record.describe()}',
+            f'#{pull.number} head {head[:12]} is not admitted -- {said}',
             f'supply what it names (sync a conflict; put the VERDICT line in the PR body), push; python -m '
             f'dev_lab.dev.forge admission {pull.number} says the record',
         ))  # fmt: skip
@@ -79,5 +82,5 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
 
 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
-    """:func:`landing_walls` as break-glass asks it: admission and frozen files, never the tests or the review."""
+    """:func:`landing_walls` as break-glass asks it: no conflict, no frozen change; never tests, evidence or review."""
     return landing_walls(root, client, pull, breakglass=True)

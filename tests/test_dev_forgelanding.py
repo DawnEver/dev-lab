@@ -7,7 +7,8 @@ from pathlib import Path
 import pytest
 from _forge_state import StateForge
 
-from dev_lab.dev import forgelanding
+from dev_lab.dev import forgebreakglass, forgelanding
+from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import REVIEW_CONTEXT
 from dev_lab.dev.forgelanding import ADMISSION, PRODUCER, REVIEW, breakglass_landing, landing_walls
 from dev_lab.dev.forgestatus import status_post
@@ -87,17 +88,45 @@ def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkey
     assert _rules(tmp_path, forge, number) == []
 
 
-def test_break_glass_waives_tests_and_review_but_never_admission(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """D395/D396: a wave lands past the tests and the review; admission still stands."""
+def test_break_glass_waives_tests_evidence_and_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D395/D396: a wave lands past the tests, the body's VERDICT line and the review."""
     _repo(tmp_path)
     _bound(monkeypatch, CI)
     forge = StateForge()
-    substantive = _pull(forge, paths=(SCHEMA,))
+    substantive = _pull(forge, body='', paths=(SCHEMA,))
     assert breakglass_landing(tmp_path, forge, forge.pr_view(substantive)) == []
-    unadmitted = _pull(forge, body='')
-    assert _rules(tmp_path, forge, unadmitted, breakglass=True) == [ADMISSION]
+
+
+def test_break_glass_never_waives_a_merge_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    number = _pull(forge, body='')
+    forge.pulls[number]['mergeable'] = False
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == ADMISSION
+    assert 'merge conflict' in wall.cause
+    assert 'VERDICT' not in wall.cause
+
+
+def test_a_break_glass_pr_without_a_verdict_line_still_lands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real door, not the gate alone: ``pr breakglass N`` sends the merge for a body with no VERDICT."""
+    _repo(tmp_path)
+    monkeypatch.setattr(forgelanding, 'breakglass_landing', breakglass_landing)  # undo conftest's stub
+    forge = StateForge()
+    number = _pull(forge, body='forge is down; no verdict here')
+    sent: list[dict[str, object]] = []
+
+    def send(_table: object, request: dict[str, object]) -> tuple[int, str]:
+        sent.append(request)
+        return 0, 'merged'
+
+    monkeypatch.setattr(forgebreakglass, 'forge_from_remote', lambda _root: Forge('forge', 'o', 'r'))
+    code = forgebreakglass.merge_main(
+        [str(number), '--reason', 'forge down'], cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send
+    )
+    assert code == 0
+    assert [one['pr'] for one in sent] == [number]
 
 
 def test_one_gate_refuses_every_missing_condition_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
