@@ -15,13 +15,13 @@ sync. ``forge pr breakglass N1 N2 ... --queue`` (:func:`dev_lab.dev.forgebreakgl
   the PR and its paths (:data:`STOPS_ON_A_CODE_CONFLICT`), its door a hand ``forge sync`` on that head.
 
 The push publishes the local branch of the head's own name (``PUBLISH-IS-THE-LOCAL-REF``): it is moved to the new
-commit, and refused by name when a worktree has it checked out or it holds commits origin's head lacks.
+commit -- through a fast-forward of the worktree that has it checked out, refused by name when that worktree is dirty
+-- and refused by name when it holds commits origin's head lacks.
 """
 
 from __future__ import annotations
 
 import fnmatch
-import os
 import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -30,6 +30,7 @@ from typing import Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev import harness
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.labsession import trailers
 from dev_lab.dev.netverb import run_network_verb
@@ -107,7 +108,7 @@ def _take(root: Path, tree: str, base: str, paths: Sequence[str]) -> str:
     """*tree* with each of *paths* as *base* holds it (absent there: removed), through a scratch index."""
     index = Path(_git(root, 'rev-parse', '--git-path', 'catchup.index').strip())
     index = index if index.is_absolute() else root / index
-    env = {**os.environ, 'GIT_INDEX_FILE': str(index)}
+    env = harness.child_env({'GIT_INDEX_FILE': str(index)})
     try:
         _git(root, 'read-tree', tree, env=env)
         for path in paths:
@@ -123,17 +124,26 @@ def _take(root: Path, tree: str, base: str, paths: Sequence[str]) -> str:
         index.unlink(missing_ok=True)
 
 
+def _checkout_of(root: Path, ref: str) -> Path | None:
+    """The worktree that has *ref* checked out, or None."""
+    path = None
+    for line in _git(root, 'worktree', 'list', '--porcelain').splitlines():
+        if line.startswith('worktree '):
+            path = Path(line.removeprefix('worktree '))
+        elif line == f'branch {ref}':
+            return path
+    return None
+
+
 def push_head(root: Path, branch: str, old: str, new: str) -> None:
     """Publish *new* as *branch*: the local branch of that name moved from *old* (origin's head) to it, then pushed.
 
-    Refused by name when a worktree has *branch* checked out (moving it would desync that checkout) or the local
+    When a worktree has *branch* checked out, that checkout is fast-forwarded to *new* (``git merge --ff-only``) so
+    ref and files move together; refused, naming the worktree, when it is dirty. Refused by name when the local
     branch holds commits *old* lacks (they would be published unasked).
     """
     ref = f'refs/heads/{branch}'
-    listed = _git(root, 'worktree', 'list', '--porcelain').splitlines()
-    if f'branch {ref}' in listed:
-        msg = f'{branch} is checked out in a worktree; door: run `forge sync` there and push, then re-queue'
-        raise CatchUpError(msg)
+    checkout = _checkout_of(root, ref)
     held = _door.run(
         [_GIT, '-C', str(root), 'rev-parse', '-q', '--verify', f'{ref}^{{commit}}'],
         capture_output=True,
@@ -150,7 +160,15 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
     ):
         msg = f'the local {branch} holds commits origin lacks; door: push or drop them, then re-queue'
         raise CatchUpError(msg)
-    _git(root, 'update-ref', ref, new)
+    if checkout is None:
+        _git(root, 'update-ref', ref, new)
+    elif _git(checkout, 'status', '--porcelain', '--untracked-files=no').strip():
+        msg = (
+            f'{branch} is checked out in the dirty worktree {checkout}; door: commit or drop its changes, then re-queue'
+        )
+        raise CatchUpError(msg)
+    else:
+        _git(checkout, 'merge', '--ff-only', '--quiet', new)
     report = run_network_verb([_GIT, 'push', '--quiet', 'origin', f'{ref}:{ref}'], cwd=root)
     if not report.ok:
         raise CatchUpError(report.remedy)
