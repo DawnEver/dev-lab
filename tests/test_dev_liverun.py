@@ -82,6 +82,15 @@ def test_a_serve_in_its_own_work_root_locks_the_venv_and_not_the_tree(tree: Path
     assert liverun.executing_from(tree / '.venv', census=lambda: [serve], me=1) == (serve,)
 
 
+def test_an_armed_forgefeed_await_is_not_a_run_of_the_tree_and_a_sweep_beside_it_still_is(tree: Path) -> None:
+    """PLANTED (v1 #1509): the armed TASK-HEARS-ITS-FORGE-EVENTS await only reads the forge; a sweep locks."""
+    python = _venv_python(tree)
+    hearer = _proc(6161, python, cmd=f'{python} -m dev_lab.dev.forgefeed await --task t')
+    sweep = _proc(4242, python)
+    assert liverun.live_runs(tree, census=lambda: [hearer], me=1) == ()
+    assert liverun.live_runs(tree, census=lambda: [hearer, sweep], me=1) == (sweep,)
+
+
 def test_a_log_tail_in_the_tree_is_not_a_reader_and_a_script_it_names_is(tree: Path) -> None:
     """Measured: day-old `tail -F output/...` processes sit with cwd in the checkout; they read only output/."""
     (tree / 'scratch').mkdir()

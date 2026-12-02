@@ -288,9 +288,22 @@ def reads_tree(one: Process, root: Path | str) -> bool:
     return any(in_tree(path, root) for path in _named_paths(one))
 
 
+#: A ``forgefeed await`` (TASK-HEARS-ITS-FORGE-EVENTS): a pure forge READER a waiting session keeps armed. It
+#: writes nothing in the tree and reports on no tree, so it is no run of one (v1 #1509: counted as one, it blocked
+#: every sync, switch and merge of its seat while landing moved main every few minutes).
+FORGE_HEARER: Final = re.compile(r'-m\s+dev_lab\.dev\.forgefeed\s+await\b')
+
+
 def live_runs(root: Path | str, *, census: Census = processes, me: int | None = None) -> tuple[Process, ...]:
-    """TREE LOCK: every run READING checkout *root* (:func:`reads_tree`) -- never one that only uses its venv."""
-    return _others(tuple(census()), lambda one: reads_tree(one, root), os.getpid() if me is None else me)
+    """TREE LOCK: every run READING checkout *root* (:func:`reads_tree`) -- never a venv user nor a hearer.
+
+    A process that only uses the venv, and an armed :data:`FORGE_HEARER`, read nothing of the tree.
+    """
+    return _others(
+        tuple(census()),
+        lambda one: not FORGE_HEARER.search(one.command_line or '') and reads_tree(one, root),
+        os.getpid() if me is None else me,
+    )
 
 
 def executing_from(prefix: Path | str, *, census: Census = processes, me: int | None = None) -> tuple[Process, ...]:
