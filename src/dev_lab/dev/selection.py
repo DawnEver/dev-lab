@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['census_scope', 'is_targeted', 'missing_paths']
+__all__ = ['census_scope', 'is_targeted', 'missing_paths', 'selected_paths']
 
 
 def is_targeted(root: Path, pytest_args: tuple[str, ...]) -> bool:
@@ -37,9 +37,14 @@ def missing_paths(root: Path, pytest_args: tuple[str, ...]) -> tuple[str, ...]:
     Without this a path present only on another branch selects nothing, the run reads as untargeted, and the
     refusal it meets is the full-suite rule -- naming the wrong cause.
     """
+    return tuple(path for path in selected_paths(pytest_args) if not (root / path).exists())
+
+
+def selected_paths(pytest_args: tuple[str, ...]) -> tuple[str, ...]:
+    """Each SELECTED path (a positional argument, its ``::`` node part dropped), in argv order, once."""
     values = {i + 1 for i, arg in enumerate(pytest_args) if arg in _VALUED_OPTIONS}
     paths = (arg.split('::')[0] for i, arg in enumerate(pytest_args) if i not in values and not arg.startswith('-'))
-    return tuple(dict.fromkeys(path for path in paths if not (root / path).exists()))
+    return tuple(dict.fromkeys(paths))
 
 
 #: The pytest options (with its plugins') whose next argument is their value, not a selection: ``verify --serial``
