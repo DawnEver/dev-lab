@@ -21,7 +21,6 @@ commit, and refused by name when a worktree has it checked out or it holds commi
 from __future__ import annotations
 
 import fnmatch
-import os
 import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -30,6 +29,7 @@ from typing import Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev import harness
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.labsession import trailers
 from dev_lab.dev.netverb import run_network_verb
@@ -107,7 +107,7 @@ def _take(root: Path, tree: str, base: str, paths: Sequence[str]) -> str:
     """*tree* with each of *paths* as *base* holds it (absent there: removed), through a scratch index."""
     index = Path(_git(root, 'rev-parse', '--git-path', 'catchup.index').strip())
     index = index if index.is_absolute() else root / index
-    env = {**os.environ, 'GIT_INDEX_FILE': str(index)}
+    env = harness.child_env({'GIT_INDEX_FILE': str(index)})
     try:
         _git(root, 'read-tree', tree, env=env)
         for path in paths:
