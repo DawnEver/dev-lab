@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _venv_fake import built_env
 from lab_commons.census import Process, processes
 
 from dev_lab.dev import dep, venvcurrent, venvpointer
@@ -132,7 +133,7 @@ def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_mea
     _project(root)
     names = ('a' * 40, 'b' * 40)
     for name in names:
-        (root / venvpointer.HOME / name).mkdir()
+        built_env(root / venvpointer.HOME / name)
     seen: set[str | None] = set()
     stop = threading.Event()
 
@@ -160,8 +161,7 @@ def test_a_reader_rereads_a_pointer_missing_mid_swap_and_believes_a_lasting_miss
     The first lookups see the pointer gone, as a reader racing the swap did; the reader must still answer the env.
     """
     root = tmp_path / 'main'
-    env = root / venvpointer.HOME / 'a'
-    env.mkdir(parents=True)
+    env = built_env(root / venvpointer.HOME / 'a')
     venvcurrent.publish(root, env, census=list)
     real = venvpointer.is_link
     misses = iter([False] * venvpointer.REREADS)
@@ -176,8 +176,7 @@ def test_a_plain_venv_a_live_process_runs_from_moves_aside_on_publish_and_the_ho
     plain = root / venvpointer.POINTER
     venv.EnvBuilder(with_pip=False).create(plain)
     assert venvpointer.current(root) == plain.resolve(), 'never published: the plain .venv is current'
-    new = root / venvpointer.HOME / 'new'
-    new.mkdir(parents=True)
+    new = built_env(root / venvpointer.HOME / 'new')
     sleeper = 'import sys, time; print("up", flush=True); time.sleep(60)'
     holder = subprocess.Popen(
         [str(plain.joinpath(*TAIL)), '-c', sleeper], stdout=subprocess.PIPE, text=True, encoding='utf-8'
@@ -201,8 +200,7 @@ def test_a_plain_venv_a_live_process_runs_from_moves_aside_on_publish_and_the_ho
 def test_a_plain_venv_that_cannot_move_refuses_naming_the_cause(tmp_path, monkeypatch) -> None:
     root = tmp_path / 'main'
     venv.EnvBuilder(with_pip=False).create(root / venvpointer.POINTER)
-    new = root / venvpointer.HOME / 'new'
-    new.mkdir(parents=True)
+    new = built_env(root / venvpointer.HOME / 'new')
 
     def denied(self: Path, _target: Path) -> None:
         raise PermissionError(13, 'Access is denied', str(self))
@@ -237,8 +235,7 @@ def test_an_environment_that_does_not_exist_is_refused_naming_the_rebuild(tmp_pa
 
 def test_the_retired_pointer_file_is_migrated_once(tmp_path) -> None:
     root = tmp_path / 'main'
-    env = root / venvpointer.HOME / 'named'
-    env.mkdir(parents=True)
+    env = built_env(root / venvpointer.HOME / 'named')
     (root / venvpointer.RETIRED_POINTER).write_text('named\n', encoding='utf-8')
     assert venvcurrent.pending_migration(root)
     assert 'migrated' in venvcurrent.migrate(root, census=list)

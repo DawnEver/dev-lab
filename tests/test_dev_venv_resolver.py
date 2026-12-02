@@ -41,7 +41,7 @@ def _linked(root: Path) -> None:
 
 def _dangling(root: Path) -> None:
     env = linked_env(root, 'gone')
-    env.rmdir()
+    shutil.rmtree(env)
 
 
 #: Each way a checkout can hold its pointer, and the environment the rule answers.
@@ -147,9 +147,7 @@ def test_a_printed_door_names_the_pointer_alike_in_python_and_in_the_hook(tmp_pa
     root = tmp_path / 'repo'
     (root / '.git').mkdir(parents=True)
     env = linked_env(root, 'x')
-    python = env.joinpath(*TAIL)
-    python.parent.mkdir(parents=True)
-    python.write_bytes(b'')
+    python = env.joinpath(*TAIL)  # linked_env leaves it built: publish refuses an env with no interpreter
     rules = root / '.claude' / 'hooks' / 'rules.json'
     rules.parent.mkdir(parents=True)
     rules.write_text(

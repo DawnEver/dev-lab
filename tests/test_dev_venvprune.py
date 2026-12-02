@@ -6,6 +6,7 @@ import os
 from collections.abc import Callable
 from pathlib import Path
 
+from _venv_fake import built_env
 from lab_commons.census import Process
 
 from dev_lab.dev import venvcurrent, venvprune
@@ -15,7 +16,7 @@ from dev_lab.dev.venvpointer import HOME
 
 def _checkout(root: Path, *names: str, current: str | None) -> Path:
     for name in names:
-        (root / HOME / name).mkdir(parents=True)
+        built_env(root / HOME / name)
         (root / HOME / name / 'payload').write_bytes(b'x' * 10)
     if current is not None:
         venvcurrent.publish(root, root / HOME / current, census=list)
