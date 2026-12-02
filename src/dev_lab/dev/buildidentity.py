@@ -13,11 +13,13 @@ A NATIVE build is fixed when it is built, so its identity is STAMPED into its ``
 A pure-Python editable is imported live and fixed by no build, so its line stays as it is -- hashing its tree on every
 key read cost a whole checkout per call (dev-lab #1212: a tree importing dev-lab editable timed its workers out).
 :func:`refusal` stops ``verify`` while an installed native's stamp differs from its tree's identity, naming the door
-``dep --sync``.
+``dep --sync``. A hosted CI job has no ``dep`` seat: its rendered ``uv sync`` runs through :func:`synced`
+(``python -m dev_lab.dev.buildidentity -- uv sync ...``), the reinstall and stamp ``dep --sync`` applies (v1 #1274).
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import json
 import re
@@ -32,14 +34,15 @@ from typing import Any, Final, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev.harness import child_env
 from dev_lab.dev.venvpointer import HOME, POINTER
 
 _Editable = tuple[str, metadata.Distribution, Path, bool]
 
 
 __all__ = [
-    'STAMP', 'UNSTAMPED', 'declared', 'identity', 'inputs_root', 'installed', 'keyed_lines', 'native_suffix',
-    'refusal', 'reinstall', 'stamp', 'stamped',
+    'STAMP', 'UNSTAMPED', 'declared', 'identity', 'inputs_root', 'installed', 'keyed_lines', 'main', 'native_suffix',
+    'refusal', 'reinstall', 'stamp', 'stamped', 'synced',
 ]  # fmt: skip
 
 #: The file in an editable native's ``.dist-info`` naming the identity of the inputs it was built from.
@@ -251,3 +254,35 @@ def stamped(then: Callable[[], int], prefix: Path, natives: dict[str, str]) -> C
         return code
 
     return run
+
+
+def synced(argv: list[str], *, root: Path, prefix: Path, run: Callable[[list[str]], int]) -> int:
+    """*argv* (a ``uv sync`` into *prefix*) rebuilding each stale declared native of *root*, then stamping them.
+
+    What ``dep --sync`` does to the natives (:func:`reinstall`, :func:`stamped`), for a seat with no ``dep``: a hosted
+    job's sync built the native from uv's cache, never stamped, and verify refused it (v1 #1274). A repo declaring no
+    native runs *argv* as is.
+    """
+    natives = declared(root)
+    return stamped(lambda: run([*argv, *reinstall(prefix, natives)]), prefix, natives)()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m dev_lab.dev.buildidentity -- uv sync ...``: :func:`synced` into this interpreter's environment."""
+    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.buildidentity', description=synced.__doc__)
+    parser.add_argument('sync', nargs=argparse.REMAINDER, help='-- then the uv sync argv the job runs')
+    sync = list(parser.parse_args(argv).sync)
+    sync = sync[1:] if sync[:1] == ['--'] else sync
+    if sync[1:2] != ['sync']:
+        parser.error('name the uv sync argv after --, e.g. -- uv sync --frozen')
+    root, prefix = Path.cwd(), Path(sys.prefix)
+    env = child_env({'UV_PROJECT_ENVIRONMENT': str(prefix)})
+
+    def run(command: list[str]) -> int:
+        return _door.run(command, cwd=root, env=env, check=False).returncode
+
+    return synced(sync, root=root, prefix=prefix, run=run)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
