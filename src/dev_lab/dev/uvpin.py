@@ -14,7 +14,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev._dep_project import release_fits, requires_python
+from dev_lab.dev._dep_python import release_fits, requires_python
 
 if TYPE_CHECKING:
     from pathlib import Path

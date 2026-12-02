@@ -90,6 +90,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         _dep_local,
         _dep_plan,
         _dep_project,
+        _dep_python,
         buildidentity,
         depneeds,
         devdeclared,
@@ -363,7 +364,7 @@ def _prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str
         emit(line)
     for gap in toolchain.diagnose(root):
         emit(gap.line())
-    return _dep_project.fetch_python(root, run=run, environment=environment)
+    return _dep_python.fetch_python(root, run=run, environment=environment)
 
 
 def _run(
@@ -440,7 +441,7 @@ def _run(
     if not args.dry_run and not result.returncode:  # venvfollow: this env IS current for its inputs (v1 #1 67672)
         venvfollow.stamp(root, venvfollow.env_key(root))
     _dep_project.name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
-    _dep_project.name_an_unfit_python(command, root, failed=bool(result.returncode))
+    _dep_python.name_an_unfit_python(command, root, failed=bool(result.returncode))
     synced = not args.dry_run and not result.returncode
     if synced:
         _floor_after(root, census)

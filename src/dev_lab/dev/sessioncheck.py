@@ -16,7 +16,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Final
 
-from dev_lab.dev._dep_project import env_fits, env_version, requires_python
+from dev_lab.dev._dep_python import env_fits, env_version, requires_python
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.venvfollow import venv_python

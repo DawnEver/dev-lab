@@ -37,7 +37,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,12 +44,12 @@ from typing import Any, Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev._agent_guard_copy import LAUNCHER_SHIPPED, copy_plan, resolvers_plan, text_bytes
 from dev_lab.dev.agent_wiring import (
     CATALOG_REL,
     ENGINE_REL,
     HOOK_COMMAND,
     LAUNCHER_REL,
-    RESOLVER_REL,
     RULES_REL,
     SETTINGS_REL,
     SHELL_TOOLS,
@@ -97,14 +96,10 @@ GUARDED: Final = 'guarded'
 UNGUARDED: Final = 'unguarded'
 NOTHING_DECLARED: Final = 'nothing-declared'
 
-_LAUNCHER_SHIPPED: Final = Path(__file__).resolve().with_name('agent_launcher.cjs')
-#: The one environment resolver the launcher and the engine require, installed beside each (dev-lab #641).
-_RESOLVER: Final = Path(RESOLVER_REL).name
-
 
 def launcher_source() -> str:
     """The shipped launcher's text."""
-    return _LAUNCHER_SHIPPED.read_text(encoding='utf-8')
+    return LAUNCHER_SHIPPED.read_text(encoding='utf-8')
 
 
 #: The parts, in the order a reader should fix them: an engine with no rules refuses nothing, and
@@ -346,37 +341,6 @@ def _drift_lines(settings: dict[str, Any], repo: Path) -> list[str]:
     return [f'the hook rows differ from the rendered wiring on {", ".join(drifted)}'] if drifted else []
 
 
-def _text(text: str) -> bytes:
-    """The bytes :meth:`Path.write_text` writes for *text*: UTF-8, every newline the platform's."""
-    return text.replace('\n', os.linesep).encode('utf-8')
-
-
-def _copy_plan(path: Path, shipped: Path) -> bytes | None:
-    """The bytes that write the shipped TEXT file *shipped* to *path*, or ``None`` when its text is there.
-
-    Compared as text: a checkout under ``core.autocrlf`` holds it in the ending git chose, which is no change.
-    """
-    text = shipped.read_text(encoding='utf-8')
-    if path.exists() and path.read_text(encoding='utf-8', errors='replace') == text:
-        return None
-    return _text(text)
-
-
-def _resolvers(dirs: set[Path]) -> tuple[dict[Path, bytes], list[str]]:
-    """The ONE environment resolver into each of *dirs*: the launcher and the engine both require it."""
-    writes: dict[Path, bytes] = {}
-    actions = []
-    for beside in sorted(dirs):
-        resolver = beside / _RESOLVER
-        write = _copy_plan(resolver, _LAUNCHER_SHIPPED.with_name(_RESOLVER))
-        if write is None:
-            actions.append(f'environment resolver already present: {resolver}')
-        else:
-            writes[resolver] = write
-            actions.append(f'environment resolver installed: {resolver}')
-    return writes, actions
-
-
 def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
     """Every file the install would write into *repo*, with its bytes, and the action line each one reports."""
     engine = repo / ENGINE_REL
@@ -389,24 +353,24 @@ def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
     if status == INSTALLED:
         actions.append(f'engine already current: {engine}')
     else:
-        writes[engine] = _text(engine_source())
+        writes[engine] = text_bytes(engine_source())
         actions.append(f'engine {"replaced" if status != ABSENT else "installed"}: {engine}')
 
     launcher = repo / LAUNCHER_REL
     write, action = launcher_plan(launcher, launcher_source())
     if write is not None:
-        writes[launcher] = _text(write)
+        writes[launcher] = text_bytes(write)
     actions.append(action)
 
     catalog = launcher.with_name(Path(CATALOG_REL).name)
-    write = _copy_plan(catalog, _LAUNCHER_SHIPPED.with_name(catalog.name))
+    write = copy_plan(catalog, LAUNCHER_SHIPPED.with_name(catalog.name))
     if write is None:
         actions.append(f'native session catalog already present: {catalog}')
     else:
         writes[catalog] = write
         actions.append(f'native session catalog installed: {catalog}')
 
-    resolvers, resolved = _resolvers({launcher.parent, engine.parent})
+    resolvers, resolved = resolvers_plan({launcher.parent, engine.parent})
     writes |= resolvers
     actions += resolved
 
@@ -418,7 +382,7 @@ def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
     if after == before:
         actions.append(f'wiring already present: {settings_path}')
     else:
-        writes[settings_path] = _text(json.dumps(after, indent=2) + '\n')
+        writes[settings_path] = text_bytes(json.dumps(after, indent=2) + '\n')
         actions.append(f'wiring {"updated" if before else "written"}: {settings_path}')
     return writes, actions
 
