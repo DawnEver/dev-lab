@@ -73,6 +73,15 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
+
+// ITS OWN DEADLINE (2026-12-01: guards the harness abandoned at its ceiling lived on for up to 26 h). The row passes it
+// as the second argument (dev_lab.dev.agent_wiring.HOOK_DEADLINE_S, below the harness ceiling): every child this
+// engine waits on is bounded by what is left of it, so the engine never outlives it waiting. A child killed at the
+// bound is the "could not answer" case each caller already handles. No deadline (a stale row): 15 s per child.
+const DEADLINE_MS = Number(process.argv[3]) * 1000;
+function left() {
+  return DEADLINE_MS > 0 ? Math.max(1, Math.round(DEADLINE_MS - process.uptime() * 1000)) : 15000;
+}
 const crypto = require('crypto');
 
 /** The tools whose `tool_input.command` the shell executes. */
@@ -688,7 +697,7 @@ function liveRunRefusal(target, sessionRoot, cwd) {
   if (!python) return '';
   const done = spawnSync(python, ['-m', 'dev_lab.dev.liverun', '--tree', target], {
     encoding: 'utf8',
-    timeout: 15000,
+    timeout: left(),
     windowsHide: true,
   });
   if (done.status === 0) return '';
@@ -718,7 +727,7 @@ function declaredRepoRefusal(command, sessionRoot) {
   const done = spawnSync(python, ['-m', 'dev_lab.dev.familyrepos', 'clone-check'], {
     input: command,
     encoding: 'utf8',
-    timeout: 15000,
+    timeout: left(),
     windowsHide: true,
   });
   const said = String(done.stdout || '').trim();
@@ -733,7 +742,7 @@ function lifetimeRefusal(cmd, sessionRoot) {
   const done = spawnSync(python, ['-m', 'dev_lab.dev.shelllife', '--admit'], {
     input: cmd,
     encoding: 'utf8',
-    timeout: 15000,
+    timeout: left(),
     windowsHide: true,
   });
   if (done.status === 0) return '';
@@ -760,7 +769,7 @@ function askedRefusal(module, sessionRoot) {
   const done = spawnSync(python, ['-m', module, '--admit'], {
     input: JSON.stringify(input),
     encoding: 'utf8',
-    timeout: 15000,
+    timeout: left(),
     windowsHide: true,
   });
   const said = String(done.stdout || '').trim();

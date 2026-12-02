@@ -31,7 +31,6 @@ RECLAIM_LOCK: Final = 'dev-lab-reclaim.lock'
 STALE_LOCK_S: Final = 6 * 3600.0
 #: Windows: no console window, its own process group, out of the hook runner's job (``subprocess`` names).
 _DETACHED: Final = 0x08000000 | 0x00000200
-_BREAKAWAY: Final = 0x01000000
 
 
 def main_checkout(cwd: Path) -> Path | None:
@@ -119,10 +118,10 @@ def detach_argv(root: Path, args: list[str], *, python: Path | None = None) -> b
     argv = [current_interpreter() if python is None else str(python), *args]
     quiet = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
     if sys.platform != 'win32':
-        _door.popen(argv, cwd=root, start_new_session=True, **quiet)
+        _door.popen(argv, cwd=root, outlive=True, **quiet)
         return True
     try:
-        _door.popen(argv, cwd=root, creationflags=_DETACHED | _BREAKAWAY, **quiet)
+        _door.popen(argv, cwd=root, creationflags=_DETACHED, outlive=True, **quiet)
     except OSError:  # the job forbids breakaway: still detached from the console and the process group
         _door.popen(argv, cwd=root, creationflags=_DETACHED, **quiet)
         return False

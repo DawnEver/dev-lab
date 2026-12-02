@@ -55,18 +55,18 @@ def test_a_run_left_inside_the_hooks_job_is_reported_as_not_outliving_it(
 
     PLANTED CONTROL: a breakaway the job allows outlives the hook.
     """
-    flags: list[int] = []
+    flags: list[bool] = []
 
-    def popen(_argv: list[str], *, creationflags: int = 0, **_k: object) -> None:
-        flags.append(creationflags)
-        if refuse and creationflags & backgroundrun._BREAKAWAY:
+    def popen(_argv: list[str], *, outlive: bool = False, **_k: object) -> None:
+        flags.append(outlive)
+        if refuse and outlive:
             raise PermissionError(5, 'Access is denied')
 
     monkeypatch.setattr(backgroundrun._door, 'popen', popen)
     monkeypatch.setattr(sys, 'platform', 'win32')
     refuse = True
     assert backgroundrun.detach_argv(tmp_path, ['-m', 'x']) is False
-    assert not flags[-1] & backgroundrun._BREAKAWAY, 'it still started, inside the job'
+    assert not flags[-1], 'it still started, inside the job'
     refuse = False
     assert backgroundrun.detach_argv(tmp_path, ['-m', 'x']) is True
 

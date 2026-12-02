@@ -204,7 +204,7 @@ def detached(argv: Sequence[str], log: IO[Any]) -> subprocess.Popen[Any]:
         stdout=log,
         stderr=subprocess.STDOUT,
         creationflags=flags,
-        start_new_session=os.name != 'nt',
+        outlive=True,
     )
 
 

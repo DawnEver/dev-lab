@@ -18,10 +18,18 @@
 // decision -- passed through, exit 2 blocked every prompt and looped every Stop. It becomes one line naming the fix
 // and exit 0, whether or not the venv is behind its lock. A deliberate refusal (exit 2 naming its rule) still blocks.
 //
+// ITS OWN DEADLINE, AND IT OWNS ITS CHILD (2026-12-01: hooks the harness abandoned at its ceiling lived on for up to
+// 26 h). The row passes `--deadline-s <s>` (dev_lab.dev.agent_wiring.HOOK_DEADLINE_S, below the harness ceiling).
+// Every wait here is bounded by what is left of it, and at the deadline the child's WHOLE tree is killed (taskkill /T
+// on Windows; on POSIX the child leads its own group), one line names why, and the launcher exits 0 -- the
+// non-blocking answer a harness kill gives, with nothing left behind. The Python child carries the same deadline on
+// its own, so a launcher killed hard still leaves a child that ends itself. A row without the flag is a stale render:
+// one line names the reinstall door and the hook runs unbounded.
+//
 // ONE RESOLVER (dev-lab #641): the environment is venv_resolver.js's, installed beside this launcher. An upgrade
 // publishes a new environment beside the live one, so a launch never waits for one and nothing is replayed here.
 'use strict';
-const { spawnSync, execFileSync } = require('child_process');
+const { spawn, spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -64,6 +72,16 @@ try {
   process.exit(1);
 }
 
+const deadlineAt = process.argv[2] === '--deadline-s' ? Number(process.argv[3]) * 1000 : null;
+const args = process.argv.slice(deadlineAt === null ? 2 : 4);
+if (deadlineAt === null || !(deadlineAt > 0)) {
+  process.stderr.write('[hook] this row names no --deadline-s: re-render it -- python -m dev_lab.dev.agent_guard --install\n');
+}
+// Milliseconds left before the deadline (counted from this process's start), at least 1; no deadline: 10 minutes.
+function left() {
+  return deadlineAt > 0 ? Math.max(1, Math.round(deadlineAt - process.uptime() * 1000)) : 600000;
+}
+
 // The main checkout is asked of git only when it is needed -- this checkout has no interpreter, or a fault names the
 // bootstrap door (HOOK-UNDER-FIVE-SECONDS, D24): a git start on every hook cost ~80 ms of the event's five seconds.
 const roots = [process.env.CLAUDE_PROJECT_DIR || process.cwd()];
@@ -73,6 +91,7 @@ function withMain() {
       cwd: roots[0],
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],
+      timeout: left(),
     }).trim();
     roots.push(path.dirname(common));
   } catch {}
@@ -81,17 +100,39 @@ function withMain() {
 
 const python = interpreter(roots[0]) || withMain().slice(1).map(interpreter).find(Boolean);
 if (!python) {
-  process.stderr.write(`[hook] skipped ${process.argv.slice(2).join(' ')}: no .venv interpreter\n`);
+  process.stderr.write(`[hook] skipped ${args.join(' ')}: no .venv interpreter\n`);
   process.exit(0);
 }
 
-const args = process.argv.slice(2);
-const run = spawnSync(python, args, { stdio: ['inherit', 'inherit', 'pipe'] });
-const stderr = run.stderr ? run.stderr.toString('utf8') : '';
-const fault = wiringFault(run.status, stderr);
+// Kill `child`'s whole tree: taskkill /T walks it on Windows; on POSIX it leads its own process group.
+function killTree(child) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true, timeout: 10000 });
+  } else {
+    try { process.kill(-child.pid, 'SIGKILL'); } catch {}
+  }
+}
+
+const child = spawn(python, args, { stdio: ['inherit', 'inherit', 'pipe'], detached: process.platform !== 'win32' });
+const chunks = [];
+child.stderr.on('data', (chunk) => chunks.push(chunk));
+for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { killTree(child); process.exit(0); });
+const timer = setTimeout(() => {
+  killTree(child);
+  process.stderr.write(`[hook] ${args.join(' ')} ended at its ${deadlineAt / 1000} s deadline (HOOK-UNDER-FIVE-SECONDS): ` +
+    'its tree was stopped; the call goes through as a harness timeout would let it\n');
+  process.exit(0);
+}, left());
+child.on('error', (failed) => settle(null, String(failed)));
+child.on('close', (status) => settle(status, Buffer.concat(chunks).toString('utf8')));
+
+function settle(status, stderr) {
+clearTimeout(timer);
+const fault = wiringFault(status, stderr);
 if (!fault) {
   process.stderr.write(stderr);
-  process.exit(run.status === null ? 1 : run.status);
+  process.exit(status === null ? 1 : status);
 }
 const main = (roots.length > 1 ? roots : withMain())[roots.length - 1];
 // VENV-CARRIES-DEV-LAB (2026-11-25): a venv with no dev_lab at all cannot run the bootstrap door it would be told to
@@ -119,6 +160,7 @@ process.stderr.write(
 );
 if (behind) recordWall(main, args, 'VENV-FOLLOWS-THE-LOCK');
 process.exit(0);
+}
 
 // Whether `python`'s environment has a dev-lab distribution installed at all (the question staleness() and the deny
 // engine's carriesDevLab ask); a probe that cannot answer counts as carrying it, so the older lines still speak.
@@ -126,7 +168,7 @@ function carriesDevLab(python) {
   const probe = spawnSync(python, [
     '-c',
     'import importlib.metadata as m, sys\ntry: m.distribution("dev-lab")\nexcept m.PackageNotFoundError: sys.exit(3)',
-  ]);
+  ], { timeout: left() });
   return probe.status !== 3;
 }
 
@@ -167,7 +209,7 @@ function staleness(python) {
       'except Exception: d = None',
       'print(json.loads(d).get("vcs_info", {}).get("commit_id", "") if d else "")',
     ].join('\n'),
-  ]);
+  ], { timeout: left() });
   const installed = probe.status === 0 ? probe.stdout.toString('utf8').trim() : '';
   return installed && installed !== locked ? { installed, locked } : null;
 }

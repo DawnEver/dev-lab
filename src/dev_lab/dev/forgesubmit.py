@@ -37,7 +37,7 @@ TO_SUBMIT: Final = frozenset({CLAIMED_PHASE, SUBMITTING})
 #: A submit lock this old belongs to a submit that died: a cold build plus collection is hours, never six.
 STALE_LOCK_S: Final = 6 * 3600.0
 #: Windows: no console window, its own process group, out of the parent's job (``subprocess`` names).
-_DETACHED: Final = 0x08000000 | 0x00000200 | 0x01000000
+_DETACHED: Final = 0x08000000 | 0x00000200
 
 
 def busy(run: Run, *, stale_s: float = STALE_LOCK_S) -> bool:
@@ -85,8 +85,8 @@ def detach(root: Path, run: Run, *, spawn: Callable[..., Any] = _door.popen) -> 
     The child inherits stdout and stderr (its lines land in the tick's log) and no other descriptor, so it
     never holds the tick's ``flock``.
     """
-    options: dict[str, Any] = {'creationflags': _DETACHED} if os.name == 'nt' else {'start_new_session': True}
-    child = spawn(detach_argv(run), cwd=root, stdin=subprocess.DEVNULL, close_fds=True, **options)
+    options: dict[str, Any] = {'creationflags': _DETACHED} if os.name == 'nt' else {}
+    child = spawn(detach_argv(run), cwd=root, stdin=subprocess.DEVNULL, close_fds=True, outlive=True, **options)
     return f'submit detached (pid {child.pid}): {name_of(run)}'
 
 

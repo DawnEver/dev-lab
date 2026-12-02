@@ -158,9 +158,9 @@ def open_session(dest: str, hours: float, code: str, *, ssh: tuple[str, ...] = (
     argv = [sys.executable, '-m', 'dev_lab.dev._sshholder', dest, '--hours', str(hours), '--ssh', json.dumps(ssh)]
     pipes = {'stdin': subprocess.PIPE, 'stdout': subprocess.PIPE, 'stderr': subprocess.DEVNULL}
     if sys.platform != 'win32':
-        child = _door.popen(argv, start_new_session=True, **pipes)
+        child = _door.popen(argv, outlive=True, **pipes)
     else:
-        child = _door.popen(argv, creationflags=0x08000000 | 0x00000200, **pipes)  # no window, own group
+        child = _door.popen(argv, creationflags=0x08000000 | 0x00000200, outlive=True, **pipes)  # no window, own group
     started = time.monotonic()
     child.stdin.write(code.encode('utf-8') + b'\n')
     child.stdin.close()
