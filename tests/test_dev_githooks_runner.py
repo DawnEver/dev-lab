@@ -86,6 +86,7 @@ def test_the_base_declares_the_family_stages_with_a_floor() -> None:
         'baseline-rewrite-quoted',
         'conventional-commit',
         'forge-host',
+        'frozen-rows',  # USER-FROZEN-FILES per row (D401): a RULED row's change needs a `User-Ruling:` trailer
         'issue-ref',
         'lab-session',
         'merge-audit',
@@ -717,8 +718,10 @@ def test_an_advisory_row_speaks_and_never_fails_the_stage(repo: Path, capsys, mo
 #: Owned by the task-gating lane, which judges a commit and a push apart; not this table test's to fold.
 _TWO_STAGES_OWNED_ELSEWHERE = frozenset({'dev_lab.dev.taskgate'})
 #: A tree moves by a merge OR a checkout (a rebase checks out); the check keeping untracked-now-ignored files
-#: must hear both, and git offers no one stage for the two.
-_TWO_STAGES_BY_NATURE = frozenset({'dev_lab.dev.keepignored'})
+#: must hear both, and git offers no one stage for the two. USER-FROZEN-FILES is two checks: a frozen file's bytes are
+#: refused at pre-commit, before the commit exists, while a RULED row's change (D401) is admitted only by the
+#: message's `User-Ruling:` trailer, which no stage before commit-msg can read.
+_TWO_STAGES_BY_NATURE = frozenset({'dev_lab.dev.keepignored', 'dev_lab.dev.frozen'})
 
 
 def _modules_at_two_stages(table: dict[str, tuple[Hook, ...]]) -> dict[str, list[str]]:
