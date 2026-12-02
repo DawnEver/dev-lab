@@ -23,6 +23,7 @@ from disk, so a checkout left behind serves stale rules to every session).
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import liverun
@@ -45,7 +46,7 @@ def integration(root: Path) -> str | None:
     for read in (lambda: load_policy(root), lambda: policy_at(root, UPSTREAM_DECLARATION)):
         try:
             return read().integration
-        except OSError, ValueError, RuntimeError:
+        except OSError, ValueError, RuntimeError, subprocess.SubprocessError:  # no upstream to read (no origin/HEAD)
             continue
     return None
 
