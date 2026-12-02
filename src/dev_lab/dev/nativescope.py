@@ -15,6 +15,8 @@ from __future__ import annotations
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
+from lab_commons.log import emit
+
 from dev_lab.dev import buildidentity
 from dev_lab.dev.footprint import EVERYTHING, IMPORT, Footprints
 from dev_lab.dev.selection import selected_paths
@@ -24,7 +26,7 @@ if TYPE_CHECKING:
     from importlib import metadata
     from pathlib import Path
 
-__all__ = ['import_names', 'refusal']
+__all__ = ['gate', 'import_names', 'refusal']
 
 
 def import_names(dist: metadata.Distribution) -> frozenset[str]:
@@ -79,3 +81,11 @@ def refusal(
             return why, None
     shown = ', '.join(sorted(names))
     return None, f'verify: the installed native build is stale, but the targeted tests do not import {shown}: run'
+
+
+def gate(root: Path, arguments: tuple[str, ...], *, targeted: bool) -> str | None:
+    """:func:`refusal` as verify asks it: the refusal, or ``None`` -- a let-through's one-line note said here."""
+    why, note = refusal(root, arguments, targeted=targeted)
+    if note:
+        emit(note)
+    return why
