@@ -26,6 +26,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forget',
     # ORIGINAL: 2026-11-14, an account's quota, tick lines and own retention read from the workstation.
     'storage',
+    # ORIGINAL: 2026-11-30, a 'lacking files' refusal names who holds the account's files (v1 #1 61252).
+    'retentionheld',
     # ORIGINAL: user ruling 2026-11-12, an agent places a minted forge token on a key-only account.
     'credential',
     # ORIGINAL: user ruling 2026-11-22, an account's login keys derived from hosts-config [dev] client_keys and hpc.
@@ -67,6 +69,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'fleet',
     # ORIGINAL: 2026-11-21, deploy-fleet's run-wide refusals, split from fleet at the module-size band.
     'fleetguard',
+    # ORIGINAL: 2026-12-02, DEPLOY-FROM-INTEGRATION: deploy-fleet refuses a checkout behind origin integration.
+    'fleetcurrent',
     # ORIGINAL: 2026-11-21, the machine file's [hpc] slice (grants, login hosts), split from spec at the size band.
     'grantslice',
     # ORIGINAL: 2026-11-28, an account's one marked cron line, merged and checked, split from spec at the size band.

@@ -3,13 +3,15 @@
 Measured 2026-11-14 on a serving cluster account: ``~/.rustup/toolchains`` held 135 k files (another account 757);
 one toolchain is 45-65 k files, so each toolchain no commit asks for is a quarter of a run's tree, kept forever.
 
-* A TOOLCHAIN (``~/.rustup/toolchains/<channel>-<host triple>``) is kept while something can build with it: the
-  ``rust-toolchain.toml`` channel of every tree :func:`dev_lab.dev.retentionplan.in_flight` keeps (the ONE
-  definition of in flight, never a second notion) and of every served checkout, plus rustup's own default (a tree
-  pinning nothing builds with it). ``toolchain-not-pinned`` otherwise -- the directory and its
-  ``update-hashes/<name>`` file, which is what ``rustup toolchain uninstall`` removes; done here so every file is
-  counted like the rest and no rustup binary has to be on the tick's PATH. A pin that cannot be read (an in-flight
-  sha with no tree, an unreadable queue) keeps every toolchain: an unprovable reference is a reference.
+* A TOOLCHAIN (``~/.rustup/toolchains/<channel>-<host triple>``) is kept only while it is DECLARED: the
+  ``rust-toolchain.toml`` channel of a served checkout (rendered from the family pin, :mod:`dev_lab.dev.rusttoolchain`)
+  or of a tree a LIVE run file names, plus rustup's default only while a served checkout building Rust pins none.
+  Measured 2026-12-01: a verification account still held 135 k files in ``~/.rustup`` -- the default and the trees of
+  runs merely active within ``min_age`` kept a second toolchain beside the declared one. Every other toolchain goes
+  through ``rustup toolchain uninstall`` (:func:`rustup_uninstall`), rustup's own door, and ONLY WHILE NO JOB OF THE
+  ACCOUNT IS QUEUED OR RUNNING (a job may be building with it, or installing beside it); the pass runs in the tick,
+  inside the account's declared setup. A pin that cannot be read, an unreadable queue or a busy one removes nothing,
+  and the plan says which.
 * EXTRACTED CRATE SOURCES (``~/.cargo/registry/src/<index>/<crate>``) are a cache of a cache: cargo re-extracts each
   from its ``registry/cache/<index>/<crate>.crate`` on the next build that needs it, with no network. They go as
   ``cargo-registry-src`` once untouched for ``min_age`` (a build extracting now keeps them); the ``.crate``
@@ -18,15 +20,15 @@ one toolchain is 45-65 k files, so each toolchain no commit asks for is a quarte
 
 from __future__ import annotations
 
+import shutil
 import tomllib
 from collections.abc import Iterable
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-__all__ = ['RULE_REGISTRY', 'RULE_TOOLCHAIN', 'pinned_channels', 'registry_sources', 'unpinned_toolchains']
+__all__ = ['RULE_REGISTRY', 'declared_channels', 'registry_sources', 'rustup_uninstall', 'unpinned_toolchains']
 
-RULE_TOOLCHAIN: Final = 'toolchain-not-pinned'
 RULE_REGISTRY: Final = 'cargo-registry-src'
 _PIN_FILES: Final = ('rust-toolchain.toml', 'rust-toolchain')
 
@@ -58,16 +60,20 @@ def _default(rustup: Path) -> str:
     return str(settings.get('default_toolchain', ''))
 
 
-def pinned_channels(rustup: Path, checkouts: Iterable[Path]) -> set[str] | None:
-    """Every channel *checkouts* pin plus rustup's default; ``None`` when one cannot be proved (keep everything)."""
-    channels = {_default(rustup)}
+def _builds_rust(checkout: Path) -> bool:
+    return (checkout / 'Cargo.toml').is_file() or any(checkout.glob('*/Cargo.toml'))
+
+
+def declared_channels(rustup: Path, checkouts: Iterable[Path]) -> set[str] | None:
+    """Every channel *checkouts* pin, plus rustup's default while one building Rust pins none; ``None`` unprovable."""
+    channels: set[str] = set()
     for checkout in checkouts:
         if not checkout.is_dir():
             return None
         channel = _channel(checkout)
         if channel is None:
             return None
-        channels.add(channel)
+        channels.add(channel or (_default(rustup) if _builds_rust(checkout) else ''))
     return {c for c in channels if c}
 
 
@@ -75,19 +81,21 @@ def _is_pinned(name: str, channels: set[str]) -> bool:
     return any(name == c or name.startswith(f'{c}-') for c in channels)
 
 
-def unpinned_toolchains(rustup: Path, channels: set[str] | None) -> list[Path]:
-    """Each installed toolchain no channel names, with its ``update-hashes`` file; nothing when *channels* is ``None``.
-
-    With no default and no pin at all nothing is proved either, so nothing goes.
-    """
-    if not channels:
-        return []
-    out: list[Path] = []
+def unpinned_toolchains(rustup: Path, channels: set[str] | None) -> list[str]:
+    """Each installed toolchain no channel names; none when *channels* is ``None`` or empty (nothing is proved)."""
     toolchains = rustup / 'toolchains'
-    for entry in sorted(toolchains.iterdir()) if toolchains.is_dir() else []:
-        if not _is_pinned(entry.name, channels):
-            out += [entry, rustup / 'update-hashes' / entry.name]
-    return [p for p in out if p.exists() or p.is_symlink()]
+    if not channels or not toolchains.is_dir():
+        return []
+    return [entry.name for entry in sorted(toolchains.iterdir()) if not _is_pinned(entry.name, channels)]
+
+
+def rustup_uninstall(home: Path, names: list[str]) -> tuple[str, ...] | None:
+    """``rustup toolchain uninstall <names>``; ``None`` when there is nothing to remove or no rustup to remove it."""
+    found = shutil.which('rustup')
+    rustup = found or (
+        str(home / '.cargo' / 'bin' / 'rustup') if (home / '.cargo' / 'bin' / 'rustup').is_file() else ''
+    )
+    return (rustup, 'toolchain', 'uninstall', *names) if names and rustup else None
 
 
 def registry_sources(cargo: Path, now: datetime, young: timedelta) -> list[Path]:

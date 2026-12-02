@@ -23,6 +23,10 @@ nothing is answered at the prompt (:func:`_unapproved`); a refusal names the req
 or no approval reached the row -- which is live only where the session repo's own ``.venv`` dev-lab carries it
 (:data:`_NOT_LIVE`).
 
+THE DECIDER SEAT (TASK-DECIDER-DECLARED, workflow design section 1): a task whose ``TASK.md`` declares
+``deciders: <machine or login@machine>, ...`` takes a decision only from such a seat (:func:`refuse_undeclared_decider`,
+:func:`seat`); a task declaring none takes it from any session on its branch.
+
 :func:`problem` is the detection: an id the history does not hold as granted and consumed is an error; no history at
 all (another machine) is only a warning.
 """
@@ -30,6 +34,7 @@ all (another machine) is only a warning.
 from __future__ import annotations
 
 import contextlib
+import getpass
 import hashlib
 import json
 import re
@@ -53,7 +58,9 @@ __all__ = [
     'key_of',
     'main',
     'problem',
+    'refuse_undeclared_decider',
     'request',
+    'seat',
     'store',
 ]
 
@@ -80,6 +87,36 @@ _NOT_LIVE: Final = (
 
 class AuthorityRefused(PermissionError):
     """No live, unspent grant of the user's for this verb and slug."""
+
+
+def seat() -> tuple[str, str]:
+    """Session seat: its machine (:func:`~dev_lab.dev.native_session.machine_name`) and ``login@machine``."""
+    from dev_lab.dev.native_session import machine_name  # noqa: PLC0415 -- the machine file, only for a decider check
+
+    machine = machine_name()
+    return machine, f'{getpass.getuser()}@{machine}'
+
+
+def refuse_undeclared_decider(slug: str, fields: dict[str, str], here: tuple[str, str]) -> None:
+    """Refuse a decision of *slug* from the seat *here* (machine, login@machine) its ``deciders`` field omits.
+
+    Seats compare case-insensitively; a task declaring no ``deciders`` refuses nobody.
+    """
+    declared = [d.strip() for d in fields.get('deciders', '').split(',') if d.strip()]
+    if not declared or {d.lower() for d in declared} & {h.lower() for h in here}:
+        return
+    queue = fields.get('queue', '')
+    where = (
+        f'#{queue} with python -m dev_lab.dev.forge issue comment {queue} "<question>"'
+        if queue
+        else 'the task\'s queue issue with python -m dev_lab.dev.forge issue comment <number> "<question>"'
+    )
+    msg = (
+        f'task decide refused: {slug} decisions are recorded by the declared decider seat ({", ".join(declared)}); '
+        f'you are {here[0]} (TASK-DECIDER-DECLARED). Door: post the question on {where} and continue with '
+        'PROPOSED (D266, D267)'
+    )
+    raise AuthorityRefused(msg)
 
 
 def key_of(ledger: Path) -> str:

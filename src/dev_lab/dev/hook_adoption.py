@@ -348,6 +348,19 @@ def assert_shippable(adoption: HookAdoption, tracked: Iterable[str], rules: Sequ
         raise UnremediedRule(msg)
 
 
+def _example_table() -> str:
+    """A pasteable ``[tool.dev_lab.hook_adoption]`` answering every rule a repo must (absent), one remedy shown."""
+    ids = ', '.join(f'"{rule_id}"' for rule_id in sorted(needing(DENY_RULES)))
+    return (
+        f'[{ADOPTION_TABLE}]\n'
+        f'declared_absent = [{ids}]\n'
+        '# move a rule from declared_absent to a remedy once its door exists, e.g.\n'
+        f'# [{ADOPTION_TABLE}.remedies.BARE-TEST-INVOCATION]\n'
+        '# kind = "verdict-entry-point"\n'
+        '# command = "{python} -m dev_lab.dev.verify"'
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``[--adoption <module>] [--repo R]``: write R's rules file from its adoption.
 
@@ -373,7 +386,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     else:
         msg = (
             f'{root}: no adoption to render -- declare [{ADOPTION_TABLE}] in its pyproject.toml (remedies, '
-            'declared_absent, severities), or pass --adoption <module> declaring ADOPTION'
+            'declared_absent, severities), or pass --adoption <module> declaring ADOPTION. '
+            f'Each rule below is answered by a remedy or declared absent; this table declares every one absent:\n'
+            f'{_example_table()}'
         )
         raise SystemExit(msg)
     target = root / RULES_REL

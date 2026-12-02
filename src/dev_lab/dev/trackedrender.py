@@ -1,6 +1,6 @@
 """A TRACKED RENDER IS THE CHECKOUT'S OWN KIT'S, AND NEVER A MAIN CHECKOUT'S (toolchain O14, 2026-11-17).
 
-THE INCIDENT. A consumer's MAIN checkout held a ``deny-commands.js`` and a ``settings.json`` differing from HEAD:
+THE INCIDENT. A consumer's MAIN checkout held a ``deny-commands.cjs`` and a ``settings.json`` differing from HEAD:
 ``agent_guard --install`` ran there from a dev-lab its lock does not pin, and the dirt made the fast-forward
 refresh refuse the checkout until it was 180 commits behind.
 

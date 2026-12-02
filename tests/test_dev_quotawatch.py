@@ -77,7 +77,7 @@ def test_the_serving_tick_states_usage_and_names_the_line_on_its_alarm(tmp_path:
     done = retention.serve_pass(
         Path(), cluster=True, home=tmp_path, account=tmp_path / 'lab',
         lock=tmp_path / 'retention.lock', table={'uv_prune': False},
-        usage=lambda: NEAR_FILES, live=set, say=said.append, run=lambda *_a, **_k: None,
+        usage=lambda: NEAR_FILES, live=lambda *_: (set(), []), say=said.append, run=lambda *_a, **_k: None,
         planner=lambda *_a, **_k: Plan(()),
     )  # fmt: skip
     assert done is not None
@@ -90,7 +90,7 @@ def test_planted_control_a_calm_tick_raises_no_alarm(tmp_path: Path) -> None:
     done = retention.serve_pass(
         Path(), cluster=True, home=tmp_path, account=tmp_path / 'lab',
         lock=tmp_path / 'retention.lock', table={'uv_prune': False},
-        usage=lambda: CALM, live=set, say=lambda _: None, run=lambda *_a, **_k: None,
+        usage=lambda: CALM, live=lambda *_: (set(), []), say=lambda _: None, run=lambda *_a, **_k: None,
         planner=lambda *_a, **_k: Plan(()),
     )  # fmt: skip
     assert done is not None

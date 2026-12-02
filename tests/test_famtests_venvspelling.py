@@ -117,7 +117,9 @@ SOURCE = Path(__file__).resolve().parent.parent / 'src'
 #: (826 - 701 = 125 outgrew the 40 margin).
 #: RE-TAKEN 2026-11-30 AT 868 (the 11-28..30 waves: heavybox, forgereview_independent, writeallow, branchsetmigrate):
 #: floor 843 (868 - 801 = 67 outgrew the 40 margin).
-FILE_FLOOR = 843
+#: RE-TAKEN 2026-12-02 AT 904 (the 12-01 break-glass waves on eadc755a): floor 879 (904 - 843 = 61 outgrew the 40
+#: margin).
+FILE_FLOOR = 879
 
 
 def _tree() -> dict[str, str]:

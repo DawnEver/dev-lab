@@ -208,3 +208,19 @@ def test_a_follow_that_cannot_leave_the_hooks_job_says_so(tmp_path: Path, monkey
     said = out.getvalue()
     assert said.count(venvfollow.DIES_WITH_THE_HOOK) == 1, said
     assert f'--root {root}' in said
+
+
+def test_a_host_with_no_fitting_python_is_refused_before_any_bootstrap_starts(tmp_path: Path) -> None:
+    """A host with no interpreter fitting the repo is refused before anything starts, naming the install door.
+
+    A consumer (#1): a 3.13 host met a repo needing 3.14; the follow named the wall, still started a bootstrap that
+    died and left ``.venvs/build.lock`` behind.
+    """
+    root = _checkout(tmp_path)
+    (root / 'pyproject.toml').write_text('[project]\nname = "r"\nrequires-python = ">=9.0"\n', encoding='utf-8')
+    boot = _Boot()
+    said = venvfollow.follow(root, bootstrap=boot, busy=lambda _r: '')
+    assert said.startswith(venvfollow.NO_PYTHON)
+    assert 'python install ">=9.0"' in said
+    assert boot.ran == []
+    assert not (root / '.venvs' / 'build.lock').exists()

@@ -67,6 +67,8 @@ from lab_commons.log import emit
 from dev_lab.dev import gitdirs
 from dev_lab.dev._deny_liverun_row import LIVE_RUN
 from dev_lab.dev.hooks import DENY_RULES, rules_by_id
+from dev_lab.dev.reap import DOOR as REAP_DOOR
+from dev_lab.dev.reap import family_orphan
 from dev_lab.dev.venvpath import PYTHON_SLOT, current_os_name, expand_interpreter, running_interpreter
 from dev_lab.dev.venvpointer import POINTER, RETIRED_POINTER
 
@@ -194,6 +196,7 @@ def _others(table: Sequence[Process], inside: Callable[[Process], bool], me: int
         and inside(one)
         and not kin(one)
         and not (SPAWN_WORKER.search(one.command_line) and one.ppid not in by_pid)
+        and not family_orphan(by_pid, one)  # leaked, not live: the reap door (REAP_DOOR) stops it
         and (one.age_s is None or one.age_s >= RUN_FLOOR_S)
     )
 
@@ -360,7 +363,7 @@ def ssh_holder_dest(one: Process) -> str | None:
     return found[1] if found else None
 
 
-#: A hook process: a ``dev_lab`` module started by a session hook (``agent_launcher.js``), alive for one tool call.
+#: A hook process: a ``dev_lab`` module started by a session hook (``agent_launcher.cjs``), alive for one tool call.
 _HOOK: Final = re.compile(r'agent_launcher\.js|-m\s+dev_lab\.[\w.]+\s+hook\b')
 
 
@@ -429,7 +432,7 @@ def refusal(root: Path | str, runs: Sequence[Process]) -> str:
             Path(root),
             os_name=current_os_name(),
         )
-    return f'{clause}\n{exit_text}\n{rule.details}'
+    return f'{clause}\n{exit_text} A leaked family process (dead parent): {REAP_DOOR}.\n{rule.details}'
 
 
 def env_in_use(name: str, prefix: str, users: Sequence[Process]) -> str:

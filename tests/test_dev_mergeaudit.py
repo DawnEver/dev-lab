@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -372,7 +373,7 @@ def test_a_blobless_clone_fetches_the_audited_blobs_before_reading_them(
     run = mergeaudit._door.run
     absent: list[str] = []
 
-    def guarded(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def guarded(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:  # noqa: ANN401 -- subprocess keywords, passed through
         if argv[3:5] == ['cat-file', '--batch']:
             check = subprocess.run(
                 [_GIT, '-C', str(clone), 'cat-file', '--batch-check'],
@@ -431,7 +432,7 @@ def test_a_hand_resolved_merge_in_a_blobless_clone_fetches_only_what_is_missing(
     run = mergeaudit._door.run
     wanted: list[str] = []
 
-    def spy(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def spy(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:  # noqa: ANN401 -- subprocess keywords, passed through
         if 'fetch' in argv:
             wanted.extend(argv)
         return run(argv, **kwargs)
@@ -456,7 +457,7 @@ def test_the_audit_reads_each_distinct_blob_once_with_a_timeout_scaled_to_their_
     head = _git(repo, 'rev-parse', 'HEAD')
     batches, real = [], mergeaudit._door.run
 
-    def spy(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def spy(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:  # noqa: ANN401 -- subprocess keywords, passed through
         if 'cat-file' in argv:
             batches.append((kwargs['input'].decode().split(), kwargs['timeout']))
         return real(argv, **kwargs)
@@ -472,7 +473,7 @@ def test_the_audit_reads_each_distinct_blob_once_with_a_timeout_scaled_to_their_
 def test_a_git_that_times_out_is_the_audits_refusal_naming_its_limit(
     repo: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    def slow(argv: list[str], **kwargs: object) -> None:
+    def slow(argv: list[str], **kwargs: Any) -> None:  # noqa: ANN401 -- subprocess keywords, passed through
         raise subprocess.TimeoutExpired(argv, kwargs['timeout'])
 
     monkeypatch.setattr(mergeaudit._door, 'run', slow)

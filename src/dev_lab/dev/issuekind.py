@@ -24,18 +24,35 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgerequesthost import DONE_LABEL
-from dev_lab.dev.forgeschedule import labeled_issues
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, Issue
 
-__all__ = ['KINDS', 'MOVED', 'RETIRED_PREFIXES', 'SETTLED', 'create', 'main', 'retire_notices']
+__all__ = [
+    'KINDS',
+    'KIND_HELP',
+    'KIND_MEANINGS',
+    'MOVED',
+    'RETIRED_PREFIXES',
+    'SETTLED',
+    'create',
+    'main',
+    'retire_notices',
+]
 
-#: The three kinds an issue may be; the label is ``kind:<kind>``.
-KINDS: Final = ('need', 'defect', 'decision')
+#: The three kinds an issue may be, each with what it means (``--kind``'s help); the label is ``kind:<kind>``.
+KIND_MEANINGS: Final = {
+    'need': 'work asked of someone: a capability, a change or a task to land',
+    'defect': 'something that is wrong now: a bug, a broken door, a wall that teaches nothing',
+    'decision': 'a question that needs, or records, a ruling by its owner',
+}
+KINDS: Final = tuple(KIND_MEANINGS)
+#: ``forge issue create --kind``'s help: every kind with its meaning, so the refusal of a missing one teaches.
+KIND_HELP: Final = 'what the issue is (required) -- ' + '; '.join(f'{k}: {m}' for k, m in KIND_MEANINGS.items())
 #: Titles of the alarms that were once kept as issues; their events now ride the host card.
 RETIRED_PREFIXES: Final = ('integration: ', 'starved: ')
 #: The comment a retired notice is closed with.

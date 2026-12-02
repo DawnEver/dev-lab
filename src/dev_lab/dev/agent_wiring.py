@@ -33,6 +33,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'BACKGROUND_BOUND_S',
+    'CATALOG_REL',
     'DECLARED_TABLE',
     'DISPATCH_BUDGET_S',
     'DISPATCH_MODULE',
@@ -40,8 +41,10 @@ __all__ = [
     'GUARD_BUDGET_S',
     'HOOK_COMMAND',
     'HOOK_TIMEOUT_S',
+    'KIT_INSTALLED',
     'LAUNCHER_REL',
     'REINSTALL_COMMAND',
+    'RESOLVER_REL',
     'RULES_REL',
     'SETTINGS_REL',
     'SHELL_TOOLS',
@@ -63,7 +66,7 @@ __all__ = [
 #: other boxes, so an absolute ``site-packages`` path in the hook command would be true on exactly
 #: one machine. These are the spellings consumer-a already uses, so the one repo that was
 #: guarded before this module existed verifies as installed rather than as a variant.
-ENGINE_REL: Final = '.claude/hooks/deny-commands.js'
+ENGINE_REL: Final = '.claude/hooks/deny-commands.cjs'
 RULES_REL: Final = '.claude/hooks/deny-rules.json'
 SETTINGS_REL: Final = '.claude/settings.json'
 
@@ -71,7 +74,14 @@ SETTINGS_REL: Final = '.claude/settings.json'
 #: per platform (and the main checkout's from a linked worktree). A hook spelling ``.venv`` inline drifts
 #: from it -- a downstream repo pins that (``test_no_hook_spells_its_own_interpreter``). A repo's own launcher at
 #: this path is kept: the install writes it only where none is.
-LAUNCHER_REL: Final = '.claude/hooks/py.js'
+LAUNCHER_REL: Final = '.claude/hooks/py.cjs'
+#: The environment resolver the launcher and the engine require, installed beside each (dev-lab #641).
+RESOLVER_REL: Final = '.claude/hooks/venv_resolver.cjs'
+#: The native session catalog installed beside the launcher.
+CATALOG_REL: Final = '.claude/hooks/native_session.json'
+#: EVERY file the kit (agent_guard) installs into a consumer: their names are a KIT fact, so a consumer's layout check
+#: admits them by this set rather than by its own frozen layout.toml row -- a kit rename never reds a consumer.
+KIT_INSTALLED: Final = frozenset({ENGINE_REL, LAUNCHER_REL, RESOLVER_REL, CATALOG_REL})
 
 #: The hook command line, DERIVED from the two paths above rather than spelled twice -- the lesson
 #: :data:`dev_lab.dev._hook_shim.INSTALL_COMMAND` records: a restatement of a path is a place
@@ -228,7 +238,8 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 #: session start). Session start: the ONE reclaim, the machine-file notice (once: drift cannot change within a turn),
 #: the venv follower, the forge-token notice, the classifier render, the PR watcher, the hard rules for a harness
 #: that does not load them itself (inline: they must be in the first context) and the retired-rem notice
-#: (REM-RETIRED: a repo's leftovers, a machine's install).
+#: (REM-RETIRED: a repo's leftovers, a machine's install). One row per event is the machine's own
+#: (:mod:`dev_lab.dev.machinehooks`): its checks run from the machine's dev-lab environment, not this checkout's kit.
 #: INLINE ONLY A GUARD OR A CHEAP READ (HOOK-UNDER-FIVE-SECONDS, D24; measured 2026-11-17: the prompt's two readers
 #: imported 0.5-0.8 s, the session start's rows took 10-20 s, the shell reaper 1-3 s). Every row reaching the
 #: network, git beyond one listing, a bootstrap, a process census, a render or a heavy import chain is ``detached``:
@@ -251,6 +262,7 @@ WIRING: Final = (
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
     Wire(('Stop',), 'dev_lab.dev.taskremind', ('stop',), detached=True),
+    Wire(('Stop',), 'dev_lab.dev.machinehooks', ('Stop',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.reclaimrun', ('--session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.devhost', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.venvfollow', ('--session-start',), detached=True),
@@ -258,6 +270,7 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.automode', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.forgefeed', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.machinehooks', ('SessionStart',), once=True, detached=True),
 )
 
 

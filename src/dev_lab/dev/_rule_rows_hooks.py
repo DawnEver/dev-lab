@@ -14,7 +14,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'network verb is hinted to the retry door (adoption severities raise it), alike in every adopting repo.'
         ),
         (
-            '.claude/hooks/deny-commands.js',
+            '.claude/hooks/deny-commands.cjs',
             '.claude/hooks/deny-rules.json',
             'tests/architecture/gate/test_agent_bash_guard.py',
         ),

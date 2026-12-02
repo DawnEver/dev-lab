@@ -41,9 +41,9 @@ from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import heavybox
+from dev_lab.dev import buildidentity, heavybox
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.platformparts import part_context, record_directory
+from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
 from dev_lab.dev.reports import StepReport
 
@@ -187,13 +187,21 @@ def crate_step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    code = tee([cargo, 'test', '--manifest-path', manifest, '--locked'], cwd=root, handle=handle)
-    return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
+    return _boxed_tee(
+        root, name, [cargo, 'test', '--manifest-path', manifest, '--locked'], 'test', handle=handle, tee=tee
+    )
 
 
 def items(root: Path, sha: str) -> list[dict[str, str]]:
-    """The array items of commit *sha*'s cargo part: one per workspace and :data:`COMMANDS` entry, cheapest first."""
-    return [{'manifest': one, 'command': command} for one in workspaces_at(root, sha) for command in COMMANDS]
+    """The array items of commit *sha*'s cargo part: one per workspace and :data:`COMMANDS` entry, cheapest first.
+
+    Each names its cell id as ``node`` -- the key ``lab_commons.hpc`` reads a collected entry item by.
+    """
+    return [
+        {'manifest': one, 'command': command, 'node': node(one, command)}
+        for one in workspaces_at(root, sha)
+        for command in COMMANDS
+    ]
 
 
 def run_item(item: dict[str, str]) -> dict[str, object]:
@@ -226,13 +234,47 @@ def step(
     if cargo is None or tee is None:
         why = f'{name}: no cargo on this host -- install the toolchain rust-toolchain.toml pins (rustup), then re-run'
         return StepReport(name=name, truncated=(why,))
-    with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
-        run, record = heavybox.boxed(
-            argv(cargo, manifest, command), command, root=root, queue_s=heavybox.MEASURE_WAIT_S,
-            outcome=Path(scratch) / 'outcome.json',
-        )  # fmt: skip
-        code = tee(run, cwd=root, handle=handle)
-        cut = heavybox.refused(record)
+    return _boxed_tee(root, name, argv(cargo, manifest, command), command, handle=handle, tee=tee)
+
+
+def _origin(root: Path) -> str:
+    """*root*'s origin, the key its cargo steps are learned under; ``''`` (nothing learned) when it has none."""
+    try:
+        return origin_url(root)
+    except OSError, ValueError:
+        return ''
+
+
+def _boxed_tee(
+    root: Path, name: str, child: list[str], label: str, *, handle: IO[str], tee: Callable[..., int]
+) -> StepReport:
+    """THE one way a verify cargo step runs: *child* through the Box (:func:`heavybox.boxed`), teed into *handle*.
+
+    v1 #1 (2026-12-01): the targeted crate step teed ``cargo test`` straight to the host and escaped the Box
+    (``tests/test_arch_every_cargo_step_is_boxed.py``). It claims the measured price of its crate
+    (:func:`heavybox.cargo_cost`) and teaches the box what it ran at; a Box refusal truncates the step by name.
+    A run the box killed AT ITS MEMORY CLAIM re-runs ONCE at the claim the kill taught (v1 #734: the kill left the
+    verdict inconclusive); a second kill is a need past the learned price, cut naming what holds memory.
+    """
+    repo, crate = _origin(root), child[child.index('--manifest-path') + 1]
+    source = buildidentity.identity((root / crate).parent)
+
+    code, cut = 0, ()
+    for retry in (False, True):  # a run killed AT its memory claim re-runs once at the claim the kill taught
+        with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
+            cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
+            outcome = Path(scratch) / 'outcome.json'
+            run, record = heavybox.boxed(
+                child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost
+            )
+            code, cut = tee(run, cwd=root, handle=handle), ()
+            if record is None:
+                break
+            heavybox.learn_cargo(repo, record, crate, source)
+            cut = heavybox.refused(record)
+        if retry or not repo or not heavybox.memory_killed(record):
+            break
+        handle.write(f'{name}: killed at its {cost["mem_gb"]:g} GB claim; retrying once at the learned higher claim\n')
     if cut:
         return StepReport(name=name, truncated=tuple(f'{name}: {why}' for why in cut))
     return StepReport(name=name, reported=(name,), failures=(name,) if code else ())

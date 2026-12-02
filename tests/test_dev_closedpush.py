@@ -50,7 +50,8 @@ def test_a_closed_unmerged_prs_branch_is_refused_naming_the_remedy() -> None:
     assert found[0].startswith(f'{RULE}:')
     assert 'closed' in found[0]
     assert f'forge pr create --head pr/x --base {_BASE}' in found[0]
-    assert 'new branch name' in found[0]
+    assert 'Door: push the commits to a new branch and open a PR from it' in found[0], found[0]
+    assert 'git push origin pr/x:<pr/task/new-feature>' in found[0], 'the door is spelled as a command (#1264)'
     assert f'merge-base --is-ancestor pr/x origin/{_BASE}' in found[0], 'an absorbed head names its ancestry check'
     assert 'git branch -m pr/x' in found[0], 'and its rename onto a fresh feature head (#674)'
 

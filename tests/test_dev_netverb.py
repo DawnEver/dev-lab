@@ -177,6 +177,28 @@ def test_the_githooks_runners_pre_push_refusal_is_not_retried_and_reports_the_ho
     assert 'Remedy: merge into main' in report.remedy
 
 
+_RULE_DOOR_REFUSAL = (
+    'SESSION-COMMITS-UNDER-ITS-TASK: integrate/main names a task the task ledger does not hold open: closed.\n'
+    'Door: python -m dev_lab.dev.task open <slug>.\n'
+    '[githooks] pre-push: 1 hook(s) failed: task-bound\n'
+    "error: failed to push some refs to 'origin'\n"
+)
+
+
+def test_a_hook_refusal_in_the_rule_and_door_shape_reaches_the_remedy(tmp_path: Path) -> None:
+    """A hook writing `<RULE>: cause` and `Door: ...` is quoted in the remedy, with the refusing hook's id.
+
+    MEASURED in a consumer (2026-12-01): a lease delete was refused that way and the remedy read only "read the
+    output and fix what was refused" -- with no output, no cause and no door.
+    """
+    argv, _counter = _child(tmp_path, fails=99, message=_RULE_DOOR_REFUSAL, stream='stderr')
+    report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
+    assert report.diagnosis is Diagnosis.HOOK_REFUSED
+    assert 'SESSION-COMMITS-UNDER-ITS-TASK: integrate/main names a task' in report.remedy
+    assert 'Door: python -m dev_lab.dev.task open' in report.remedy
+    assert 'failed: task-bound' in report.remedy
+
+
 def test_a_command_that_succeeds_is_not_retried_at_all(tmp_path: Path) -> None:
     """The cheapest direction, and the one a broken loop breaks first."""
     clock = _Clock()
@@ -707,6 +729,15 @@ _CERTAIN = (
     ),
     ('x.c(3): fatal error C1083: Cannot open include file\n  x Failed to build `x==1`', Diagnosis.BUILD_FAILED),
     ('error: could not compile `wdg` (lib) due to 2 previous errors', Diagnosis.BUILD_FAILED),
+    (
+        # 2026-11-30 (a consumer): maturin's `cargo metadata` under a rustup with no default, as uv reports it.
+        (
+            '  x Failed to build `native @ file:///c/rust/pybind/native`\n'
+            "error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, "
+            "and no default is configured.\nhelp: run 'rustup default stable' to download the latest stable release"
+        ),
+        Diagnosis.TOOLCHAIN_UNCHOSEN,
+    ),
     ("fatal: couldn't find remote ref refs/heads/nope", Diagnosis.REF_ABSENT),
     ('error: src refspec nope does not match any', Diagnosis.REF_ABSENT),
     ('git@forge: Permission denied (publickey).', Diagnosis.PERMISSION_REFUSED),
@@ -777,3 +808,22 @@ def test_a_push_from_an_unwired_checkout_is_refused_before_the_forge(
     assert main(['--cwd', str(repo), '--', 'git', 'push', 'origin', 'HEAD']) == 0
     assert ran[-1][:2] == ('git', 'push')
     assert ran[-1][-2:] == ('origin', 'HEAD')
+
+
+def test_a_rustup_with_no_default_is_answered_with_both_doors() -> None:
+    """The remedy names the cause and its doors, where the build row could only say "fix the error"."""
+    said = "error: rustup could not choose a version of cargo to run, because one wasn't specified explicitly, "
+    report = run_network_verb(
+        [
+            sys.executable,
+            '-c',
+            f'import sys; sys.stderr.write({said + "and no default is configured."!r}); sys.exit(1)',
+        ],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert report.attempt_count == 1, 'never retried: the same process is answered the same'
+    assert report.diagnosis is Diagnosis.TOOLCHAIN_UNCHOSEN
+    assert 'dev_lab.dev.rusttoolchain render' in report.remedy
+    assert 'rustup default' in report.remedy

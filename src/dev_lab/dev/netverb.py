@@ -127,6 +127,8 @@ class Diagnosis(StrEnum):
     USAGE_REFUSED = 'usage-refused'
     #: The resolver proved no solution (or no wheel fits): the index answered, and answers the same.
     RESOLUTION_FAILED = 'resolution-failed'
+    #: rustup could not choose a toolchain (none declared, no default): the same process is answered the same.
+    TOOLCHAIN_UNCHOSEN = 'toolchain-unchosen'
     #: A compile or build-backend step failed: the same sources fail the same way.
     BUILD_FAILED = 'build-failed'
     #: The named ref does not exist where it was asked for.
@@ -160,6 +162,11 @@ _RETRYABLE: Final[frozenset[str]] = frozenset(name for name, retryable, _ in ROW
 
 #: The requirement uv names when no interpreter fits: ``... Python requirement: `>=3.13``` or ``for Python >=3.13``.
 _REQUIRES: Final = re.compile(r'(?i)python(?: requirement:)? `?(?P<spec>[<>=!~][^`\s]*)')
+#: The lines a refusing hook speaks in: the githooks runner's ``REFUSED:``/``Remedy:``, a family row's
+#: ``<RULE-ID>: <cause>`` with ``Door:``, and the runner's ``[githooks] ... failed: <ids>`` naming who refused.
+_HOOK_LINE: Final = re.compile(r'^(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)')
+#: How many trailing lines of an unrecognized hook refusal are quoted, so the cause is never dropped.
+_HOOK_TAIL: Final = 6
 
 
 def is_retryable(diagnosis: Diagnosis) -> bool:
@@ -256,9 +263,14 @@ class Report:
         return Disposition.EXHAUSTED
 
     def _hook_says(self) -> str:
-        """The hook's own ``REFUSED:``/``Remedy:`` lines from the last attempt -- its remedy, not ours."""
-        lines = (line.strip() for line in self.attempts[-1].output.splitlines())
-        return ' '.join(line for line in lines if line.startswith(('REFUSED:', 'Remedy:')))
+        """The hook's own cause and door lines from the last attempt (:data:`_HOOK_LINE`) -- its remedy, not ours.
+
+        A refusal in no known shape is quoted by its last :data:`_HOOK_TAIL` lines: a consumer measured a lease
+        delete refused with only "read the output", and no output (2026-12-01).
+        """
+        lines = [line.strip() for line in self.attempts[-1].output.splitlines() if line.strip()]
+        said = [line for line in lines if _HOOK_LINE.match(line)]
+        return ' | '.join(said or lines[-_HOOK_TAIL:])
 
     @property
     def remedy(self) -> str:

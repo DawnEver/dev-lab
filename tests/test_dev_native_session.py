@@ -12,6 +12,7 @@ from _forge_state import FORGE
 from _task_ledger import on_branch, open_task, plant_ledger
 
 from dev_lab.dev import sessionprs, taskgate, walls
+from dev_lab.dev.refspec import pushed_refs
 
 _CODEX = 'CODEX_THREAD_ID'
 _CLAUDE = 'CLAUDE_CODE_SESSION_ID'
@@ -124,6 +125,20 @@ def test_the_required_task_gate_applies_to_codex_too(tmp_path: Path) -> None:
     assert refusal is not None
     assert taskgate.RULE in refusal
     assert '/task open' in refusal
+
+
+def test_a_push_that_only_deletes_publishes_no_work_so_the_task_gate_does_not_judge_it(tmp_path: Path) -> None:
+    """A deletion publishes nothing, so no task can be asked of it.
+
+    MEASURED in a consumer (2026-12-01): `branchprune delete` of a LANDED branch, run from integrate/main, was
+    refused by `task-bound`.
+    """
+    root = _required_on(tmp_path / 'repo', 'main')
+    zero, sha = '0' * 40, 'c' * 40
+    deletion = pushed_refs([f'(delete) {zero} refs/heads/pr/done/x {sha}'])
+    assert taskgate.refusal(root, env={_CODEX: _ID}, pushed=deletion) is None
+    publishing = pushed_refs([f'refs/heads/main {sha} refs/heads/main {zero}'])
+    assert taskgate.refusal(root, env={_CODEX: _ID}, pushed=deletion + publishing) is not None
 
 
 def test_a_task_branch_admits_the_native_codex_session(tmp_path: Path) -> None:

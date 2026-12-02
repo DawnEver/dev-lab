@@ -20,7 +20,7 @@ run the storage retention pass, every tick (:mod:`dev_lab.dev.retention`; still 
 lease (:func:`dev_lab.dev.forgepoller.polls`; measured 2026-10-24, every host polling every repo
 pegged the forge), every step reading through ONE pass memo (:class:`~dev_lab.dev.forgememo.ReadMemo`) --
 close open PRs whose head is on their base (:func:`dev_lab.dev.prlanded.serve_close_landed`),
-delete every origin branch integration now contains (:func:`dev_lab.dev.branchdelete.serve_sweep`), prune merged
+delete every origin branch integration now contains (:func:`dev_lab.dev._branch_sweep.serve_sweep`), prune merged
 idle origin branches (idempotent) (:func:`dev_lab.dev.branchprune.serve_prune`),
 prune the records home -- dead shas' records, unit results over budget -- once per interval
 (:func:`dev_lab.dev.forgerecords.serve_prune`)
@@ -157,6 +157,7 @@ from dev_lab.dev.forgeservesteps import (
     demote_unreachable,
     every_host,
     exit_on_sigterm,
+    guard_quota,
     host_failure,
     pressed,
     repo_wide,
@@ -237,6 +238,7 @@ def serve(
 
     table, capable, priority, serves, verify, role = declaration(repo, seat, table, withhold=withheld)  # refused: named
     tools = {name: one.row() for name, one in inventory(capable, present(root)).items()}
+    guard_quota(root, repo, retain, seat=seat, who=card_host(machine, seat), say=say, alarm=alarm)
     slurm, standing, why = standing_of(cluster) if seat is not None else (None, None, '')
     if slurm is not None:
         cancel_strays(slurm, repo, seat, alarm)

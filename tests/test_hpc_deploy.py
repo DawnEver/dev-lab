@@ -7,6 +7,7 @@ box: it logs its argv to ``calls.log`` and keeps its state in files under the te
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
 import sys
@@ -32,6 +33,7 @@ from dev_lab.dev.hpcaccount.declaration import declaration, parser
 from dev_lab.dev.hpcaccount.grantslice import grant_slice
 from dev_lab.dev.hpcaccount.steps import Tools
 from dev_lab.dev.roles import ROLES_ENV
+from dev_lab.dev.venvpath import VENV_LAYOUTS
 
 URL: Final = 'https://forge.example/team'
 LAB: Final = ('--repo', f'dev-lab={URL}/dev-lab.git@trunk')
@@ -48,6 +50,8 @@ DECLARE: Final = (
     '--host', 'login02', *LAB, '--repo', f'alpha={URL}/alpha.git@trunk', '--repo', f'beta={URL}/beta.git@trunk', *GRANT
 )  # fmt: skip
 SACCT: Final = 'acct-free|cpu=96,mem=360G\nacct-free|cpu=96,mem=360G\n'
+
+TAIL: Final = '/'.join(VENV_LAYOUTS[os.name][1:])
 
 FAKE_CRONTAB: Final = r"""
 import os, pathlib, sys
@@ -97,6 +101,18 @@ sys.stdout.write(os.environ.get(sys.argv[1], ''))
 FAKE_LOGGER: Final = r"""
 import pathlib, sys
 with pathlib.Path(sys.argv[1]).open('a') as f: f.write(sys.argv[2] + ' ' + ' '.join(sys.argv[3:]) + '\n')
+"""
+
+#: The job's shell: logs as FAKE_LOGGER does, and a ``uv sync`` leaves its interpreter as uv does -- publish refuses an
+#: environment holding none (#1252). argv[1] is the interpreter's path inside an environment on this box.
+FAKE_SH: Final = r"""
+import os, pathlib, sys
+with pathlib.Path(sys.argv[2]).open('a') as f: f.write(sys.argv[3] + ' ' + ' '.join(sys.argv[4:]) + '\n')
+env = os.environ.get('UV_PROJECT_ENVIRONMENT')
+if env and 'uv sync' in ' '.join(sys.argv[4:]):
+    python = pathlib.Path(env, sys.argv[1])
+    python.parent.mkdir(parents=True, exist_ok=True)
+    python.touch()
 """
 
 
@@ -185,7 +201,7 @@ def box(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Box:
         git=(sys.executable, str(_write(tmp_path / 'git.py', FAKE_GIT)), str(calls)),
         crontab=(sys.executable, str(_write(tmp_path / 'crontab.py', FAKE_CRONTAB)), str(crontab)),
         uv=(sys.executable, logger, str(calls), 'uv'),
-        sh=(sys.executable, logger, str(calls), 'sh'),
+        sh=(sys.executable, str(_write(tmp_path / 'sh.py', FAKE_SH)), TAIL, str(calls), 'sh'),
         id=(sys.executable, answer, 'FAKE_ID', str(calls), 'id'),
         sacctmgr=(sys.executable, answer, 'FAKE_SACCT', str(calls), 'sacctmgr'),
     )

@@ -1,0 +1,102 @@
+"""RECORD AND BROADCAST IN ONE STEP (workflow design 4.2, M4): ``task decide --broadcast``; the forge is a fake."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from _task_ledger import open_task, plant_ledger
+
+from dev_lab.dev import task, taskjournal
+from dev_lab.dev._task_broadcast import render
+from dev_lab.dev._task_io import TaskRefused
+
+_DAY = '2026-11-30'
+
+
+class _Forge:
+    def __init__(self, body: str = '', *, down: bool = False) -> None:
+        self.body, self.down = body, down
+        self.comments: list[tuple[int, str]] = []
+        self.edits: list[int] = []
+
+    def view(self, number: int) -> str:
+        del number
+        return self.body
+
+    def edit(self, number: int, body: str) -> None:
+        if self.down:
+            msg = 'forge unreachable'
+            raise OSError(msg)
+        self.edits.append(number)
+        self.body = body
+
+    def comment(self, number: int, body: str) -> None:
+        self.comments.append((number, body))
+
+
+@pytest.fixture
+def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
+    for key in ('GIT_AUTHOR_NAME', 'GIT_COMMITTER_NAME'):
+        monkeypatch.setenv(key, 't')
+    for key in ('GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL'):
+        monkeypatch.setenv(key, 't@x')
+    root = plant_ledger()
+    open_task(root, 'v1-migration', extra='broadcast: 10\n')
+    (root / 'v1-migration' / 'JOURNAL.md').write_text(
+        '- 2026-10-01 D1 [standing]: (1) one bucket (5) results kept forever\n- 2026-10-02 D2: not standing\n',
+        encoding='utf-8',
+    )
+    return root
+
+
+def _generated(root: Path) -> str:
+    found = taskjournal.record(root / 'v1-migration')
+    assert found is not None
+    return render(found)
+
+
+def test_decide_broadcast_appends_then_regenerates_10_body(ledger: Path) -> None:
+    forge = _Forge(_generated(ledger))
+    task.decide('v1-migration', 'results expire', supersedes=('D1:5',), standing=True, broadcast=forge, date=_DAY)
+    journal = (ledger / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert '- 2026-11-30 D3 [standing; supersedes D1:5]: results expire' in journal
+    assert forge.edits == [10]
+    assert '- D3 (2026-11-30): results expire' in forge.body
+    assert '- D1 (2026-10-01; item 5 superseded by D3): (1) one bucket' in forge.body
+    assert 'D2' not in forge.body, 'a row not tagged standing is no standing order'
+    assert forge.comments == [(10, 'D3: results expire (supersedes D1:5)')]
+
+
+def test_a_wholly_superseded_standing_row_is_dropped(ledger: Path) -> None:
+    forge = _Forge(_generated(ledger))
+    task.decide('v1-migration', 'one bucket per host', supersedes=('D1',), standing=True, broadcast=forge, date=_DAY)
+    assert '- D1 ' not in forge.body
+    assert '- D3 ' in forge.body
+
+
+def test_a_hand_edited_10_body_is_refused_before_anything_is_written(ledger: Path) -> None:
+    """PLANTED: a person edited #10's body; the decide refuses and writes no journal row."""
+    forge = _Forge(_generated(ledger).replace('one bucket', 'two buckets'))
+    with pytest.raises(TaskRefused, match=r'(?s)#10 body was edited by hand.*Door: .*--replace-hand-edit'):
+        task.decide('v1-migration', 'x', standing=True, broadcast=forge, date=_DAY)
+    assert 'D3' not in (ledger / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert forge.edits == []
+    task.decide('v1-migration', 'x', standing=True, broadcast=forge, replace_hand_edit=True, date=_DAY)
+    assert forge.edits == [10]
+
+
+def test_a_forge_outage_leaves_the_row_journaled_and_names_the_rebroadcast(ledger: Path) -> None:
+    forge = _Forge(_generated(ledger), down=True)
+    with pytest.raises(TaskRefused, match=r'(?s)D3 is journaled.*Door: python -m dev_lab.dev.task rulings --broadcast'):
+        task.decide('v1-migration', 'x', standing=True, broadcast=forge, date=_DAY)
+    assert 'D3 [standing]: x' in (ledger / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
+    forge.down = False
+    task.rebroadcast('v1-migration', broadcast=forge)
+    assert '- D3 (2026-11-30): x' in forge.body
+
+
+def test_a_task_naming_no_broadcast_issue_refuses_the_broadcast(ledger: Path) -> None:
+    (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\n---\n', encoding='utf-8')
+    with pytest.raises(TaskRefused, match=r'(?s)names no broadcast issue.*Door: add `broadcast: <issue number>`'):
+        task.decide('v1-migration', 'x', broadcast=_Forge(), date=_DAY)

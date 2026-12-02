@@ -136,14 +136,20 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'PR-HEAD-IS-CURRENT',
         (
             '`forge pr ready` refuses a `pr/*` head whose tip lacks a first-parent landing of `origin/<integration>` '
-            '(fetched afresh) older than the TIME window `locklag.LAG_WINDOW` (a failed fetch refuses with its '
-            'reason), whose lock pins a floated sibling past the lag window `lock/lag` reads '
-            '(`locklag.within_window`), or with uncommitted tracked changes. A `pr/*` push is WARNED at pre-push on '
-            'the same judgment and when the pushing venv lacks what that lock pins (`prcurrent.kit_stale`, naming '
-            'the bootstrap door): the forge status `pr-current` is an alarm, never a merge gate (dev-lab #661). Each '
-            'names `forge sync`, which merges integration and relocks the floated siblings (user ruling 2026-11-07).'
+            '(fetched afresh) older than `locklag.LAG_WINDOW` (a failed fetch refuses with its '
+            'reason), or whose `uv.lock` is not the blob `origin/<integration>` holds unless the branch declares '
+            'its own dependency change (`prcurrent.lock_differs`): lock lag is the integration branch`s, fixed there '
+            'by ONE relock PR, never per PR. A `pr/*` push is WARNED at pre-push on the same judgment '
+            'and on a stale pushing kit (`prcurrent.kit_stale`): the forge status `pr-current` is an alarm, never a '
+            'merge gate (dev-lab #661). Each names `forge sync`, which merges integration and relocks only on the '
+            'relock branch, never on a child.'
         ),
-        ('tests/test_dev_prcurrent.py', 'tests/test_dev_branchflow.py', 'tests/test_dev_forgedraft.py'),
+        (
+            'tests/test_dev_prcurrent.py',
+            'tests/test_dev_forgesync_relocks_only_the_relock_branch.py',
+            'tests/test_dev_branchflow.py',
+            'tests/test_dev_forgedraft.py',
+        ),
     ),
     (
         'BASE-HOLDS-THE-MILESTONE',

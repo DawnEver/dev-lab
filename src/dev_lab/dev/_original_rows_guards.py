@@ -13,8 +13,14 @@ __all__ = ['ORIGINAL_MODULES']
 ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'evidencerefs',  # no consumer judged a recorded value's provenance in the output tree (dev-lab#843)
     'guardcollection',  # no guard judged whether a rule's test mechanism collects and runs (dev-lab#599)
+    'uvpin',  # no hook said an inherited UV_PYTHON the repo refuses; uv only warned (a consumer seat, 2026-12-01)
     'volumefloor',  # no hook said a checkout volume under the [storage] floor at session start (dev-lab#46)
     'heavyguard',  # ORIGINAL: 2026-11-26, NO-LOCAL-HEAVY, a repo's declared heavy entries refused on a workstation
     'writeallow',  # ORIGINAL: 2026-11-30, the [writeroots] allow spelling judge, split from writeroots
+    'sessioncheck',  # ORIGINAL: 2026-11-30, MAIN-CHECKOUT-ON-INTEGRATION and the env fit, said at session start
+    'sessionlanes',  # ORIGINAL: 2026-11-30, a session's lanes left uncommitted or unpushed, reported at Stop
+    'machinehooks',  # ORIGINAL: 2026-11-30, the trampoline running session checks from the machine's dev-lab env
     'ruletext',  # ORIGINAL: 2026-11-27, BARE-PYTHON in prose, a rule page's code span names its interpreter
+    'reap',  # ORIGINAL: 2026-12-01, the reap door for leaked family processes
+    'indexlock',  # ORIGINAL: 2026-12-01, a git index lock a killed hook left behind is cleared
 )

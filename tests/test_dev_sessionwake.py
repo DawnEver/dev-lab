@@ -9,10 +9,15 @@ from __future__ import annotations
 import io
 import json
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, native_session, sessionwake
+from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, forgefeed, native_session, sessionwake
+from dev_lab.dev.forgeissue import IssueComment
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def test_an_idle_sessions_await_returns_the_event_as_a_prompt_and_consumes_it(
@@ -26,9 +31,8 @@ def test_an_idle_sessions_await_returns_the_event_as_a_prompt_and_consumes_it(
             _forgefeed_inbox.deliver('s1', 'forge#4 (pr) changed: review asked')
 
     clock = iter(float(n) for n in range(100))
-    assert sessionwake.await_events('s1', timeout_s=60, poll_s=1, sleep=sleep, clock=lambda: next(clock)) == [
-        'forge#4 (pr) changed: review asked'
-    ]
+    found = sessionwake.await_events('s1', timeout_s=60, poll_s=1, sleep=sleep, clock=lambda: next(clock))
+    assert [event.line for event in found] == ['forge#4 (pr) changed: review asked']
     assert len(slept) == 2, 'returned on the poll after the event landed'
     payload = json.dumps({'session_id': 's1'})
     assert forgefeed.main(['inbox'], stdin=io.StringIO(payload)) == 0
@@ -114,3 +118,41 @@ def test_the_stop_hook_blocks_with_the_reason(
     said = json.loads(capsys.readouterr().out)
     assert said['decision'] == 'block'
     assert sessionwake.await_line(_SID) in said['reason']
+
+
+def test_await_prints_every_new_comment_on_a_changed_thread_and_moves_the_read_receipt(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #442: ``await`` said only "changed at"; the session had to read each thread by hand to learn what was said."""
+    key = 'forge.example/o/r#5'
+    thread = [
+        IssueComment(5, 11, 'alice', 'first\nsecond\nthird\nfourth', '2026-11-30T10:00:00Z'),
+        IssueComment(5, 12, 'bob', 'ok', '2026-11-30T10:05:00Z'),
+    ]
+    asked: list[str | None] = []
+
+    def reader(named: str) -> Callable[[str | None], list[IssueComment]]:
+        assert named == key
+
+        def read(since: str | None) -> list[IssueComment]:
+            asked.append(since)
+            return [one for one in thread if since is None or one.created >= since]
+
+        return read
+
+    monkeypatch.setattr(_forgefeed_session, 'reader', reader)
+    _forgefeed_inbox.deliver('s9', f'{key} (issue) changed at 2026-11-30T10:05:00Z: t', thread=key)
+    _forgefeed_inbox.deliver('s9', 'forge#4 (pr) status: green')  # PLANTED CONTROL: no thread, no comment read
+    assert forgefeed.main(['await', '--session', 's9', '--timeout', '1 s']) == 0
+    out = capsys.readouterr().out
+    assert out.index('changed at') < out.index('alice 2026-11-30T10:00:00Z') < out.index('third') < out.index('bob')
+    assert 'fourth' not in out, 'the first lines of each comment, not its whole body'
+    assert asked == [None]
+    thread.append(IssueComment(5, 13, 'carol', 'new', '2026-11-30T11:00:00Z'))
+    _forgefeed_inbox.deliver('s9', f'{key} (issue) changed at 2026-11-30T11:00:00Z: t', thread=key)
+    assert forgefeed.main(['await', '--session', 's9', '--timeout', '1 s']) == 0
+    out = capsys.readouterr().out
+    assert 'carol' in out
+    assert 'alice' not in out, 'the receipt moved: a comment read once is not shown again'
+    assert 'bob' not in out, 'PLANTED CONTROL: the comment AT the receipt time is not shown twice'
+    assert asked[-1] == '2026-11-30T10:05:00Z'
