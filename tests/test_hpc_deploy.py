@@ -346,6 +346,32 @@ def test_the_deploy_builds_nothing_and_asks_each_prep_job_once(box: Box) -> None
     assert box.jobs == [], 'every environment is current: no job is asked'
 
 
+def test_a_prep_job_sbatch_refused_refuses_that_repo_naming_why(
+    box: Box, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EVERY-WALL-TEACHES: ``sbatch`` refusing the prep job refuses THAT repo with sbatch's words, the rest go on.
+
+    Measured 2026-12-02 (three research accounts): the job door's RuntimeError escaped the deploy as a traceback
+    whose block-buffered stdout landed after it, so the log ended at the [prep] title. PLANTED CONTROL: alpha alone
+    is refused; the others are still asked and the deploy reports the refusal at its end.
+    """
+    said = 'bash exited 1: sbatch: error: Batch job submission failed: Invalid account or account/partition'
+
+    asked = Box.submit
+
+    def submit(self: Box, checkout: Path, key: str, **kw: str) -> str:
+        if checkout.name == 'alpha':
+            raise RuntimeError(said)
+        return asked(self, checkout, key, **kw)
+
+    monkeypatch.setattr(Box, 'submit', submit)
+    assert box.run(*DECLARE) == 2
+    err = capsys.readouterr().err
+    assert f'alpha: its prep job could not be asked: {said}' in err
+    assert f'deploy refused alpha (not served, no crontab line): prep job not asked: {said}' in err
+    assert sorted(path.name for path, _key, _script in box.jobs) == ['beta', 'dev-lab']
+
+
 def test_a_changed_key_builds_beside_and_publishes_never_syncing_the_live_venv(box: Box) -> None:
     """W2: a build goes into a FRESH ``.venvs/<name>`` and only then becomes current; the live one is never touched.
 

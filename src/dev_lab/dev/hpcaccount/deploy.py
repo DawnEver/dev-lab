@@ -118,7 +118,7 @@ def _each(step: Step, spec: Deployment, home: Path, title: str, act: Callable[..
     for repo in _healthy(spec, refused):
         try:
             rc = act(step, spec, home, repo)
-        except REFUSALS as why:
+        except (*REFUSALS, PrepNotAsked) as why:
             _refuse(refused, repo, str(why))
             continue
         if rc:
@@ -259,6 +259,10 @@ def _uncron(step: Step, spec: Deployment) -> int:
     return crontab(step, [])
 
 
+class PrepNotAsked(RuntimeError):
+    """The job door could not ask *repo*'s prep job (``sbatch`` refused it, no grant can run it); says why."""
+
+
 def _prep(step: Step, spec: Deployment, _home: Path, repo: Repo, submit: prep.Submit) -> int:
     """Ask *repo*'s Slurm prep job when its environment is not built for its inputs; nothing is built here.
 
@@ -277,9 +281,14 @@ def _prep(step: Step, spec: Deployment, _home: Path, repo: Repo, submit: prep.Su
     if prep.prepared(checkout, key):
         emit(f'  {repo.name}: its environment is current (key {key[:12]})')
         return 0
-    said = submit(
-        checkout, key, python=spec.python, root=spec.root, script=prep.job_script(spec, repo), kit=prep.kit_of(spec)
-    )
+    try:
+        said = submit(
+            checkout, key, python=spec.python, root=spec.root, script=prep.job_script(spec, repo), kit=prep.kit_of(spec)
+        )
+    except (RuntimeError, ValueError) as broken:  # sbatch refused, no grant can, no job id: the door's own words
+        emit(f'  {repo.name}: its prep job could not be asked: {broken}', err=True)
+        msg = f'prep job not asked: {broken}'
+        raise PrepNotAsked(msg) from broken
     emit(f'  {repo.name}: not built for key {key[:12]}: {said}')
     return 0
 
