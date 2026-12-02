@@ -125,6 +125,8 @@ permissions = { contents = "read" }
 env = { MEASUREMENT_PATHS = "${{ inputs.measurement_paths }}", MEASUREMENT_SHA = "${{ inputs.measurement_sha }}", MEASUREMENT_PR = "${{ inputs.pr }}", MEASUREMENT_SMOKE = "${{ inputs.smoke }}" }
 steps = [
     { use-steps = "setup" },
+    # verify judges the natives as a part's does: rebuilt from the tree and stamped (buildidentity, v1 #1274).
+    { name = "Build and stamp the natives", run = "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen @python@@extras@" },
     { name = "Install the normal measurement hooks", run = "uv run --no-sync python -m dev_lab.dev.hook_install --repo . --install" },
     { id = "measurement", name = "Measure the exact requested selection", run = "uv run --no-sync python -m dev_lab.dev.jobmeasure" },
     { name = "Retain measurement evidence, including incomplete output", if = "${{ always() && steps.measurement.outputs.artifacts != '' }}", uses = "actions/upload-artifact@v4", with = { name = "measurement-${{ github.run_id }}-${{ github.run_attempt }}", path = "${{ steps.measurement.outputs.artifacts }}/receipt.json\n${{ steps.measurement.outputs.artifacts }}/stdout.log\n${{ steps.measurement.outputs.artifacts }}/verify.log", if-no-files-found = "warn" } },
@@ -163,7 +165,9 @@ steps = [
     { use-steps = "setup" },
     # THE PART'S OWN EXTRAS (user, 2026-11-20: most parts need no torch): the declared extras plus those its need-set
     # maps to, from the repo's one declaration (dev_lab.dev.depneeds flags -> lab_commons.extras); never all of them.
-    { name = "Sync the part's extras", shell = "bash", run = 'uv sync --frozen @python@ $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part "${{ matrix.part }}")' },
+    # Through buildidentity, dep --sync's native half: each stale declared native rebuilt from the tree and stamped,
+    # else verify refuses the environment (numerics-lab's root native, v1 #1274); a repo with none syncs as is.
+    { name = "Sync the part's extras", shell = "bash", run = 'uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen @python@ $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part "${{ matrix.part }}")' },
     { name = "Produce and post the part", run = "uv run --no-sync python -m dev_lab.dev.jobparts produce ${{ matrix.part }}" },
     # A red, hung or cancelled part kept no log, so its cause was unreadable (document-lab tests/windows, 2026-11-18):
     # the run's verify log is attached whatever ended the job (always(): a failure, a cancel, the job timeout).
