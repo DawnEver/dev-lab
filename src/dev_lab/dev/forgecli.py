@@ -219,7 +219,11 @@ def _dispatch(
             client, args.number, args.base, allowed=forgepr.declared_bases(root), reason=args.reason
         ),
         ('pr', 'edit'): lambda: forgepr.pr_edit(
-            client, args.number, body=forgepr.edit_text(args) if args.body_file else None, append=args.append_line
+            client,
+            args.number,
+            body=forgepr.edit_text(args) if args.body_file else None,
+            append=args.append_line,
+            title=args.title,
         ),
     }
     return verbs[args.noun, args.verb]()
