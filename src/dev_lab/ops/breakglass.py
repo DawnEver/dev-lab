@@ -47,8 +47,9 @@ One request is one JSON line with an ``action``:
   then. Nothing is posted: no passing status is ever fabricated;
 * ``close`` -- end the open wave; ``ack {id?, by}`` -- record who acknowledged an audit (the oldest unacknowledged
   when no id), no code;
-* ``status`` -- every wave's state; :meth:`Server.tick` (a timer) ends an expired wave and resends a summary no
-  channel delivered.
+* ``status {params?}`` -- every wave's state; with ``params`` (``hours``, ``max_merges``) it first judges them by
+  ``open``'s own ceilings, so ``forge breakglass open --preflight`` refuses a bound before any code is asked;
+  :meth:`Server.tick` (a timer) ends an expired wave and resends a summary no channel delivered.
 
 ALERTS (user rulings 2026-11-04, "one final acceptance is enough"): a wave sends ONE alert -- its summary (id, the
 opening key, the window, every merge with its full head and reason) when it ENDS, and only if it merged; opening, each
@@ -153,19 +154,28 @@ def merge_message(pr: int, integration: str, reason: str, wave: str) -> str:
     return f'chore(merge): break-glass #{pr} into {integration} (wave {wave})\n\n{BREAK_GLASS}: {reason}\n'
 
 
-def _granted(credential: dict[str, Any], role: Breakglass) -> tuple[float, int]:
-    """The window and merge cap the credential's params carry, refused outside the role's ceilings."""
-    params = credential.get('params')
+def _bounds(params: object, role: Breakglass) -> tuple[float, int]:
+    """The window and merge cap *params* carry, refused outside the role's ceilings.
+
+    The ONE bounds judge: ``open`` runs it on the credential's params before the use is registered, and ``status``
+    on a preflight's params before the user is asked for a code -- so a green preflight never meets a ceiling later.
+    """
     if not isinstance(params, dict) or set(params) != {'hours', 'max_merges'}:
         msg = 'the credential carries no breakglass.wave params (hours, max_merges)'
         raise BreakglassRefused(msg)
     hours, cap = params['hours'], params['max_merges']
     if isinstance(hours, bool) or not isinstance(hours, int | float) or not 0 < hours * 3600 <= role.wave_ceiling:
-        msg = f'{hours!r} h is outside the ceiling (0, wave_ceiling = {role.wave_ceiling / 3600:g} h]'
+        msg = (
+            f'{hours!r} h is outside the ceiling (0, wave_ceiling = {role.wave_ceiling / 3600:g} h]: '
+            'ask for fewer --hours'
+        )
         raise BreakglassRefused(msg)
     ceiling = role.max_merges_max or None
     if isinstance(cap, bool) or not isinstance(cap, int) or cap < 0 or (ceiling and not 0 < cap <= ceiling):
-        msg = f'{cap!r} merge(s) is outside the ceiling max_merges_max = {role.max_merges_max}'
+        msg = (
+            f'{cap!r} merge(s) is outside the ceiling max_merges_max = {role.max_merges_max}: '
+            'ask for fewer --max-merges'
+        )
         raise BreakglassRefused(msg)
     return float(hours), cap
 
@@ -283,7 +293,9 @@ class Server:
         if (held := self._current()) is not None:
             msg = f'wave {held.id} is open: use it, or close it first'
             raise BreakglassRefused(msg)
-        hours, cap = _granted(asked.credential, self.role)  # before the use is registered: a refusal spends nothing
+        hours, cap = _bounds(
+            asked.credential.get('params'), self.role
+        )  # before the use is registered: a refusal spends nothing
         try:
             granted = redeem(asked.credential, action='breakglass.wave', subject=None, key=self.consent_key,
                              register=self.register, now=self.now())  # fmt: skip
@@ -408,7 +420,9 @@ class Server:
         self._audit({'wave': found.id, 'outcome': 'acknowledged', 'by': found.acked_by})
         return f'wave {found.id} acknowledged by {found.acked_by}'
 
-    def _status(self, _asked: None) -> str:
+    def _status(self, asked: requests.Status | None) -> str:
+        if asked is not None and asked.params is not None:
+            _bounds(asked.params, self.role)  # a preflight: the ceilings open will judge, judged before any code
         self._current()
         listed = [f'wave {w.id}: {w.state(self.now())}, {len(w.merges)} merge(s)' for w in waves.held(self.state)]
         return '\n'.join(listed) or 'no wave'

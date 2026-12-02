@@ -1006,3 +1006,24 @@ def test_the_wave_ceiling_carries_its_unit(tmp_path: Path, extra: str, why: str)
     """User ruling 2026-11-25: a duration is declared with its unit; the unit-suffixed key is refused with its line."""
     with pytest.raises(ValueError, match=why):
         config(tmp_path, [], extra=extra)
+
+
+@pytest.mark.parametrize(
+    ('params', 'ceiling'),
+    [
+        ({'hours': 24, 'max_merges': 150}, 'max_merges_max = 10: ask for fewer --max-merges'),
+        ({'hours': 25, 'max_merges': 1}, r'wave_ceiling = 24 h]: ask for fewer --hours'),
+    ],
+)
+def test_a_preflight_status_refuses_a_bound_open_would_refuse(
+    roomy: Host, params: dict[str, float], ceiling: str
+) -> None:
+    with pytest.raises(BreakglassRefused, match=ceiling):
+        roomy.ask('status', params=params)
+    assert roomy.ask('status', params={'hours': 24, 'max_merges': 10}) == 'no wave'  # planted control: the ceilings
+    assert 'open for 24 h' in roomy.open(hours=24, max_merges=10)
+
+
+def test_status_params_must_be_an_object(host: Host) -> None:
+    with pytest.raises(BreakglassRefused, match='params must be'):
+        host.ask('status', params=[1])
