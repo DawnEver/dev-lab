@@ -83,7 +83,7 @@ FAMILY_KINDS: Final[dict[str, dict[str, frozenset[str]]]] = {
     'reclaim': {'.': frozenset({'.log'})},  # reclaimrun
     'reaper': {'.': frozenset({'.log'})},  # shellreaper
     'complexity': {'.': frozenset({'.jsonl'})},  # complexity: one owners.jsonl record per run
-    'oraclegc': {'.': frozenset({'.md'})},  # oraclegc report: one report per run
+    'oraclegc': {'.': frozenset({'.md', '.txt'})},  # oraclegc: one report per run; the key list of a delete
     'deploy-femm': {'.': frozenset({'.log'})},  # hpcaccount.femm: the FEMM build log
     # hpcaccount.salvage: one record per run; the work itself is salvage/<yyyymmdd>-<name> branches (#1039)
     'salvage': {'.': frozenset({'.json'})},

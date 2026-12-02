@@ -15,6 +15,11 @@ clean door (``lab_commons.hpc clean``), which deletes without asking whether any
   the release: a verified manifest, every part on the store at its size, the tree unchanged since. Without
   ``--apply`` the clean door's own dry run.
 
+REFUSED SINCE 2026-11-30 (:func:`run_store`). The run store these verbs sent to is retired: the family's one
+remote store holds only lock-named objects under a total cap (:mod:`lab_commons.objects`), and an account's tar
+parts are named by no lock. Both verbs refuse by name before any account is reached; where an account's results of
+record go instead is a user ruling this module waits on, and the account half below is kept for it.
+
 Before either, the account must reach the store's remote: ``storage check`` runs in the account's kit
 (:func:`~dev_lab.dev.hpcaccount.storagecheck.check_in_kit`), which renders the account's rclone config; the kit names
 its rclone. An undeclared store, or one the account does not reach, is refused naming the door that closes it.
@@ -36,10 +41,9 @@ from lab_commons.hpc import clean as _clean
 from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant, Machine
 from lab_commons.log import emit
-from lab_commons.objects import RCLONE_CONFIG
+from lab_commons.objects import RCLONE_CONFIG, SCOPE
 
 from dev_lab.dev.artifactstores import ArtifactRefused, check_key
-from dev_lab.dev.devhost import RENDER_DOOR
 from dev_lab.dev.hpcaccount import archivestream
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import Target, declared_target, in_checkout
@@ -79,17 +83,15 @@ def destination(runs: str, user: str, path: str, name: str = '') -> str:
 
 
 def run_store(declared: _storage.Storage | None = None) -> tuple[str, str]:
-    """The family's run store and its remote; undeclared is refused naming where it is declared."""
-    declared = _storage.declared() if declared is None else declared
-    if declared.runs is None or declared.runs_remote is None:
-        reached = sorted(remote.name for remote in declared.reach) or ['none reached here']
-        msg = (
-            'the family file declares no run store: add `runs = "<remote>:<path>"` under [storage] in the config '
-            f"source's family file (a remote it declares; reached here: {', '.join(reached)}), then re-render this "
-            f'machine: {RENDER_DOOR}'
-        )
-        raise Refused(msg)
-    return declared.runs, declared.runs_remote
+    """Always :class:`Refused`: there is no store an account archive may be sent to (user ruling 2026-11-30)."""
+    del declared
+    msg = (
+        f"{SCOPE}: an account archive is named by no lock, and the family's one remote store holds only lock-named "
+        'objects under its cap (lab_commons.objects; the run store is retired, user ruling 2026-11-30). Nothing '
+        "was sent or deleted: the results stay on the account. Where an account's results of record are kept "
+        'instead is the user`s ruling -- ask, do not upload them by another route'
+    )
+    raise Refused(msg)
 
 
 class _Account(NamedTuple):

@@ -9,11 +9,22 @@ through `dev_lab.dev.storage` (`kind_root`, `output_path`), so a writer, a clean
   per kind with a `{repo}` placeholder (the MAIN checkout's name, shared by its worktrees).
 - **Remotes**: the family file declares `[storage.remotes.<name>]` once, no secret; a machine declares
   `reach` and `secrets` (the directory `ops secret place` fills, one `<name>.toml` per remote).
-- **The run store**: the family file's `[storage] runs = "<remote>:<path>"` is where every run's result files
-  too large for the forge go. `dev_lab.dev.storage.run_objects(repo)` derives it, proves the reach
-  (`storage check`) and returns the store; undeclared it is `None` (an oversize result stays local, `TooLarge`);
-  declared but unreached is refused naming `secretplace enter|distribute --remote <name>`. The compute-unit
-  runner (`forgeunit`) takes no flag for it; a downstream repo pairs it with `forgeunit.shared_tier(repo)`.
+- **The object store**: the family file's `[storage] objects = "<remote>:<path>"` with
+  `objects_cap = "<n> GiB"` is the ONE remote store (user rulings 2026-11-30, D386 U1). It holds only an object a
+  committed lock names by sha256 (`references.lock`, `tests/baselines.lock`, `migration/baselines.lock`), at
+  `sha256/<hex>`, stored in this order: a case's slimmed vendor reference files and their conversion
+  (`reference`), then non-regenerable raw inputs while space remains (`raw-input`); anything regenerable is never
+  stored. `dev_lab.dev.storage.lock_objects(repo)` derives it, proves the reach (`storage check`) and returns the
+  store, whose `put(path, lock=..., kind=...)` is the one upload door: it refuses by name an object no lock names
+  or a class never stored (`ORACLE-SCOPE`) and an upload that would take the bucket's MEASURED total over the cap
+  (`ORACLE-CAPACITY`, stating measured, asked and cap). Undeclared it is `None`; declared but unreached is refused
+  naming `secretplace enter|distribute --remote <name>`.
+- **Run output is never uploaded**: there is no run store. A result over the forge's limit stays on the box that
+  made it (`TooLarge`), under the checkout's `output/`; `[storage] runs` is refused by name.
+- **What no lock names**: `python -m dev_lab.dev.oraclegc report` lists the whole store against every lock on every
+  branch and `archive/*` tag of every family repo -- the total against the cap, sizes per prefix, and exactly the
+  keys `--delete --confirm <token>` would delete (the token is a digest of that list, printed with it; without it,
+  or with another list's, the delete is refused). A key carrying a lock-named sha256 is never deleted.
 
 Doors, `python -m dev_lab.dev.storage ...`:
 

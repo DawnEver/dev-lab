@@ -44,12 +44,12 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'BASELINE-REWRITE-QUOTED',
         (
-            'A recorded baseline lives in the run store and its repo keeps one `tests/baselines.lock`; a commit '
+            'A recorded baseline lives in the object store and its repo keeps one `tests/baselines.lock`; a commit '
             'that REWRITES a locked baseline (its hash moves) quotes its old and new numbers in the message, one '
             '`baseline <name>: old <number> new <number>` line per name, refused at commit-msg and by '
             '`python -m dev_lab.dev.baselines verify --commit <sha>` (user ruling 2026-11-24, H2). The commit-msg row '
             'reaches every lock a repo declares in `[tool.dev_lab.baselines] locks` (globs; default the one lock). '
-            'The run store is private, so tracked test data under `tests/` is refused only in a PRIVATE repo; a '
+            'The object store is private, so tracked test data under `tests/` is refused only in a PRIVATE repo; a '
             'public one keeps its fixtures in git, scanned for private markers (user ruling 2026-11-30).'
         ),
         ('tests/test_dev_baselines.py',),

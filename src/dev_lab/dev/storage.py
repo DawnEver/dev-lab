@@ -10,8 +10,9 @@ module is dev-lab's ONE adapter onto it (:func:`kind_root`, :func:`output_path`)
   hand-edits an rclone config; the secret never reaches argv, a log or this module's output.
 * ``check <remote> [--to P]`` renders, then lists the remote's top level through the pinned rclone: the one proof a
   placed secret reaches it (rclone absent names :func:`dev_lab.dev.toolrelease.door`).
-* :func:`run_objects` is that proof for the family's run store (``[storage] runs``): it returns the
-  :class:`lab_commons.objects.RcloneObjects` every run's oversize results travel through, or refuses by name.
+* :func:`lock_objects` is that proof for the family's ONE store of lock-named objects (``[storage] objects``,
+  capped by ``objects_cap``): it returns the :class:`lab_commons.objects.RcloneObjects` whose ``put`` is the one
+  upload door, or refuses by name. Run output is never uploaded: there is no run store (user ruling 2026-11-30).
 * ``publish [--to P]`` writes the bound roots as JSON (:func:`publish`) for the agent-guard engine, which reads no
   TOML: a worktree under a bound ``worktrees`` root is admitted by WORKTREES-STAY-INSIDE only through it.
 * ``migrate <kind>`` moves the in-tree default of a bound kind to its bound root ONCE and leaves a marker; a
@@ -51,6 +52,7 @@ __all__ = [
     'check',
     'checkout_output_path',
     'kind_root',
+    'lock_objects',
     'main_of',
     'migrate',
     'output_path',
@@ -60,7 +62,6 @@ __all__ = [
     'render',
     'rendered',
     'roots_file',
-    'run_objects',
     'worktrees_root',
 ]
 
@@ -81,7 +82,7 @@ class StaleTree(RuntimeError):
 
 
 class StoreUnreached(_storage.StorageError):
-    """The family declares a run store this machine does not reach: the message names the store and its door."""
+    """The family declares an object store this machine does not reach: the message names it and its door."""
 
 
 def main_of(tree: Path) -> Path:
@@ -292,14 +293,14 @@ def check(
     return f'{remote}: reached ({len(done.stdout.splitlines())} top-level entr(y/ies)) through {written}'
 
 
-def run_objects(
+def lock_objects(
     repo: Path, *, declared: _storage.Storage | None = None, rclone: Sequence[str] = (), run: Run = _door.run,
     to: Path = _objects.RCLONE_CONFIG,
 ) -> _objects.RcloneObjects | None:  # fmt: skip
-    """The object store every run on this machine uses: the family's ``[storage] runs``, proven reached.
+    """The family's store of lock-named objects (``[storage] objects`` with its cap), proven reached.
 
     THE ONE CALL a dev-lab consumer needs: it hands its checkout (*repo*, which the rendered rclone config stays
-    outside) and never reads hosts-config. ``None`` when the family declares no run store.
+    outside) and never reads hosts-config. ``None`` when the family declares no object store.
 
     Raises:
         StoreUnreached: the store is declared but this machine does not reach it -- no reach, no placed secret, or
@@ -307,15 +308,15 @@ def run_objects(
 
     """
     declared = _storage.declared() if declared is None else declared
-    if declared.runs is None or declared.runs_remote is None:
+    if declared.objects is None or declared.objects_remote is None:
         return None
-    name = declared.runs_remote
+    name = declared.objects_remote
     try:
         check(name, repo=repo, to=to, declared=declared, run=run, rclone=rclone)
     except _storage.StorageError as cause:
         msg = (
-            f'the family declares run store {declared.runs!r} and this machine does not reach {name!r}: {cause} -- '
-            f'on a workstation `python -m dev_lab.ops.secretplace enter --remote {name}`, for an HPC account '
+            f'the family declares object store {declared.objects!r} and this machine does not reach {name!r}: {cause} '
+            f'-- on a workstation `python -m dev_lab.ops.secretplace enter --remote {name}`, for an HPC account '
             f'`python -m dev_lab.ops.secretplace distribute --remote {name}`; then '
             f'`python -m dev_lab.dev.storage check {name}`'
         )

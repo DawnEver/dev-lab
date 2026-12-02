@@ -241,7 +241,7 @@ RETIRED_SPELLINGS: Final = {
         (
             (
                 'a removed worktree is deleted with its output/ (reclaim, worktrees --remove); results of record '
-                'live in the run store'
+                'are lock-named objects in the object store'
             ),
             'NO-BACKUP-COPIES (user 2026-11-23): moving a tree outputs into the main checkout was a backup',
             'capability-dropped',

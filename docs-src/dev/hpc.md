@@ -144,6 +144,9 @@ store (`rclone hashsum sha256 --download`) and compared with the sha256 taken on
 manifest is verified, every part is on the store at its size and the tree is unchanged since (files, bytes, newest
 change). An undeclared `[storage] runs`, or an account that does not reach it (`secretplace distribute --remote
 <name>`, then `hpcaccount storage-check`), is refused by name (`dev_lab.dev.hpcaccount.archive`).
+SINCE 2026-11-30 BOTH VERBS REFUSE (`ORACLE-SCOPE`): the run store is retired, the one remote store holds only
+lock-named objects under its cap (`storage.md`), and an account's tar parts are named by no lock. Where an account's
+results of record are kept instead waits on the user's ruling.
 
 A learned row no run can supersede (an OOM-inflated `slurm|` peak, say) is forgotten on the accounts that hold it
 with `python -m dev_lab.dev.hpcaccount forget --repo <url> --row "slurm|" (--fleet | --account <user>...) [--dry-run]`:
