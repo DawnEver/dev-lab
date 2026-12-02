@@ -149,14 +149,22 @@ def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str
 
 
 def declared(root: Path) -> dict[str, str]:
-    """``{normalized name: identity}`` of *root*'s declared editable NATIVE path sources (``[tool.uv.sources]``)."""
+    """``{normalized name: identity}`` of *root*'s editable NATIVE path sources (``[tool.uv.sources]``).
+
+    The root project counts too when it is itself native (a root pyproject over a cargo workspace): uv installs it
+    editable, so :func:`refusal` judges it, and an unstamped root would refuse forever.
+    """
     manifest = root / 'pyproject.toml'
     if not manifest.is_file():
         return {}
-    sources: dict[str, Any] = (
-        tomllib.loads(manifest.read_text(encoding='utf-8')).get('tool', {}).get('uv', {}).get('sources', {})
-    )
+    doc = tomllib.loads(manifest.read_text(encoding='utf-8'))
+    uv: dict[str, Any] = doc.get('tool', {}).get('uv', {})
+    sources: dict[str, Any] = uv.get('sources', {})
     found: dict[str, str] = {}
+    if isinstance(own := doc.get('project', {}).get('name'), str) and uv.get('package', True) is not False:
+        inputs, native = inputs_root(root)
+        if native:
+            found[_normalized(own)] = identity(inputs)
     for name, row in sources.items():
         entry = cast('dict[str, Any]', row) if isinstance(row, dict) else {}
         if entry.get('editable') and isinstance(path := entry.get('path'), str):

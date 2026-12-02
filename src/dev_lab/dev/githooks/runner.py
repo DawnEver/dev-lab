@@ -225,7 +225,9 @@ def _selected(
         if python is not None
         else (
             f'no interpreter that imports dev_lab satisfies its requires-python {fitting.requires_python(root)!r} '
-            f'(this one is {platform.python_version()}): create a venv on a fitting Python with dev_lab, then run '
+            f'(this one is {platform.python_version()}): fetch a fitting Python with {sys.executable} -m '
+            f'dev_lab.dev.netverb -- uv python install "{fitting.requires_python(root)}", create a venv on it with '
+            'dev_lab, then run '
             f'<that python> -m dev_lab.dev.dep --bootstrap {root.as_posix()}'
         )
     )

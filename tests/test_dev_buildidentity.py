@@ -249,3 +249,32 @@ def test_a_sync_that_cannot_stamp_a_declared_native_refuses_to_publish_naming_it
     (fresh / 'Lib' / 'site-packages').mkdir(parents=True)  # the sync installed no native
     assert buildidentity.stamped(lambda: 0, fresh, buildidentity.declared(root))() == 1
     assert 'pkg-native' in capsys.readouterr().out
+
+
+def test_a_root_project_that_is_itself_native_is_declared_and_stamped(tmp_path: Path) -> None:
+    """A root pyproject over a cargo workspace (numerics-lab) is an editable native refusal judges, so it is stamped."""
+    root = tmp_path / 'repo'
+    (root / 'src').mkdir(parents=True)
+    (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["src"]\n', encoding='utf-8')
+    (root / 'src' / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
+    (root / 'pyproject.toml').write_text('[project]\nname = "Root_Lab"\nversion = "0.0.0"\n', encoding='utf-8')
+    _git(root, 'init', '-q')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')
+    declared = buildidentity.declared(root)
+    assert declared == {'root-lab': buildidentity.identity(root)}
+    prefix = tmp_path / 'env'
+    site = prefix / 'Lib' / 'site-packages'
+    site.parent.mkdir(parents=True)
+    _site(tmp_path, 'root_lab', root).rename(site)
+    assert buildidentity.refusal(_dists(site)) is not None  # unstamped: refused
+    buildidentity.stamp(prefix, declared)
+    assert buildidentity.refusal(_dists(site)) is None
+    (root / 'src' / 'lib.rs').write_text('fn b() {}\n', encoding='utf-8')
+    assert buildidentity.refusal(_dists(site)) is not None  # a genuinely stale root native still refuses
+
+
+def test_a_pure_python_root_project_is_not_declared(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text('[project]\nname = "pure"\nversion = "0.0.0"\n', encoding='utf-8')
+    assert buildidentity.declared(root) == {}
