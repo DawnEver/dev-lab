@@ -28,7 +28,7 @@ def test_a_held_green_pr_is_not_merged_and_the_reason_names_the_release_door(tmp
     assert f'python -m dev_lab.dev.forge pr release {number}' in description
     assert 'merged' not in said
     release(forge, number)
-    assert ready(work, forge, number).endswith('merged')
+    assert '; merged; head branch pr/x deleted' in ready(work, forge, number)
     assert [merged for merged, _ in forge.merges] == [number]
 
 
