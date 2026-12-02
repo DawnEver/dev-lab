@@ -46,9 +46,11 @@ from typing import Any, Final
 from lab_commons.log import emit
 
 from dev_lab.dev.agent_wiring import (
+    CATALOG_REL,
     ENGINE_REL,
     HOOK_COMMAND,
     LAUNCHER_REL,
+    RESOLVER_REL,
     RULES_REL,
     SETTINGS_REL,
     SHELL_TOOLS,
@@ -97,7 +99,7 @@ NOTHING_DECLARED: Final = 'nothing-declared'
 
 _LAUNCHER_SHIPPED: Final = Path(__file__).resolve().with_name('agent_launcher.cjs')
 #: The one environment resolver the launcher and the engine require, installed beside each (dev-lab #641).
-_RESOLVER: Final = 'venv_resolver.cjs'
+_RESOLVER: Final = Path(RESOLVER_REL).name
 
 
 def launcher_source() -> str:
@@ -396,7 +398,7 @@ def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
         writes[launcher] = _text(write)
     actions.append(action)
 
-    catalog = launcher.with_name('native_session.json')
+    catalog = launcher.with_name(Path(CATALOG_REL).name)
     write = _copy_plan(catalog, _LAUNCHER_SHIPPED.with_name(catalog.name))
     if write is None:
         actions.append(f'native session catalog already present: {catalog}')
