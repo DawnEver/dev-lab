@@ -37,7 +37,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskclaim, taskjournal, taskpublish
+from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskpublish
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -55,6 +55,7 @@ from dev_lab.dev._task_read import bound, listing, shown
 from dev_lab.dev._task_record import (
     ARCHIVE,
     append_line,
+    check_text,
     one_line,
     open_record,
     slug_of,
@@ -75,7 +76,13 @@ __all__ = [
 _SLUG_AND_GOAL: Final = 2
 #: Every verb: ``(verb, who, arguments, what it does)``; ``help`` prints it.
 VERBS: Final = (
-    ('open', 'user', '<slug> "<goal>"', "open a task and its task:<slug> issue (spends the user's /task open grant)"),
+    (
+        'open',
+        'user',
+        '<slug> "<goal>" [--seat <seat>]',
+        "open a task and its task:<slug> issue (spends the user's /task open grant)",
+    ),
+    ('seat', 'user', '<slug> <seat>', "change the task's seat (spends the user's /task seat grant)"),
     (
         'close',
         'user',
@@ -83,7 +90,13 @@ VERBS: Final = (
         'refused while a pr/<slug>/* head is unmerged; close its issue, archive, commit, prune its merged heads',
     ),
     ('start', 'agent', '[--take] <slug>/<feature>', 'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR'),
-    ('request', 'agent', '<open|close> <slug> ["<goal>"]', 'ask the user: they reply `approve <code>`'),
+    (
+        'request',
+        'agent',
+        'open <slug> "<goal>" [--seat <seat>] | close <slug>... | seat <slug> <seat> | batch <file.toml>',
+        'ask the user: ONE `approve <code>` grants every item',
+    ),
+    ('apply', 'agent', '<code>', 'apply an approved request: every item checked first, then each in order'),
     ('log', 'branch', '"<progress>"', 'a progress line'),
     (
         'decide',
@@ -109,18 +122,19 @@ VERBS: Final = (
 
 
 def open_task(
-    slug: str, goal: str, *, forge: Forge | None = None, date: str | None = None, dry_run: bool = False
-) -> Path:
+    slug: str, goal: str, *, seat: str = '', forge: Forge | None = None, date: str | None = None,
+    dry_run: bool = False,
+) -> Path:  # fmt: skip
     """Open task *slug*: spend the user's grant, open its issue, write TASK.md and the opened line, commit.
 
-    *dry_run* checks the slug, the goal and the grant, and reaches neither the forge nor the ledger.
+    *seat*, when given, is the TASK.md ``seat:`` field (:mod:`dev_lab.dev.taskbatch`). *dry_run* checks the slug, the
+    goal, the seat and the grant, and reaches neither the forge nor the ledger.
     """
     root, day = ledger(), date or today()
     slug_of(slug)
-    one_line(goal, 'the task goal')
-    if '"' in goal:
-        msg = 'the task goal holds no double quote'
-        raise TaskRefused(msg)
+    check_text(goal, 'the task goal')
+    if seat:
+        check_text(seat, 'the task seat')
     with locked(root):
         if (root / slug).exists():
             msg = f'task {slug} exists in the ledger {root.as_posix()}; a closed one is under {ARCHIVE}/'
@@ -132,7 +146,7 @@ def open_task(
         authority = taskauthority.consume(root, 'open', slug)
         issue = identity.open(slug, goal)
         (root / slug).mkdir()
-        (root / slug / 'TASK.md').write_text(task_head(slug, goal, authority, issue, day), encoding='utf-8')
+        (root / slug / 'TASK.md').write_text(task_head(slug, goal, authority, issue, day, seat=seat), encoding='utf-8')
         found = open_record(root, slug)
         append_line(found, 'opened', f'{goal} (authority {authority})', day)
         commit(root, f'chore(tasks): open {slug}', slug)
@@ -242,7 +256,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
     if verb == 'open':
         if len(words) < _SLUG_AND_GOAL:
             raise _usage(verb)
-        where = open_task(words[0], ' '.join(words[1:]), dry_run=dry)
+        where = open_task(words[0], ' '.join(words[1:]), seat=args.seat or '', dry_run=dry)
         if dry:
             return _dry(f'[task] would open {words[0]} at {where.as_posix()} (the grant is live)', dry=dry)
         return f'[task] opened {words[0]} at {where.as_posix()}; work on it on a branch pr/{words[0]}/<feature>'
@@ -254,15 +268,11 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if dry:
             return _dry(f'[task] would close {words[0]} and archive it to {where.as_posix()}', dry=dry)
         return f'[task] closed {words[0]}; archived to {where.as_posix()}'
-    if verb == 'request':
-        if len(words) < _SLUG_AND_GOAL or words[0] not in {'open', 'close'}:
-            raise _usage(verb)
-        if dry:
-            return _dry(f'[task] would record a request to {words[0]} {slug_of(words[1])}', dry=dry)
-        code = taskauthority.request(ledger(), words[0], slug_of(words[1]), ' '.join(words[2:]))
-        return (
-            f'[task] ask the user to reply `approve {code}`; then run python -m dev_lab.dev.task {words[0]} {words[1]}'
-        )
+    if verb in {'request', 'apply', 'seat'}:
+        try:
+            return _dry(taskbatch.run(verb, words, cwd=cwd, seat=args.seat or '', dry_run=dry), dry=dry)
+        except taskbatch.UsageError:
+            raise _usage(verb) from None
     if verb == 'start':
         if len(words) != 1:
             raise _usage(verb)
@@ -289,6 +299,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--journal-only')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
+    parser.add_argument('--seat')
     parser.add_argument('--supersedes', action='append')
     parser.add_argument('--standing', action='store_true')
     parser.add_argument('--broadcast', action='store_true')
