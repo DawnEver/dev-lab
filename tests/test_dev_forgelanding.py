@@ -60,9 +60,8 @@ def test_a_head_without_its_evidence_is_refused_naming_admission(
     assert f'forge admission {number}' in wall.door
 
 
-def test_a_repo_with_no_hpc_producer_is_refused_by_name_with_the_break_glass_door(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_gitea_repo_lands_only_on_hpc_verdicts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """User ruling 2026-12-02: a gitea repo lands only on the HPC verification accounts' tests/<part> verdicts."""
     _repo(tmp_path)
     _bound(monkeypatch, CI)
     forge = StateForge()
@@ -70,8 +69,23 @@ def test_a_repo_with_no_hpc_producer_is_refused_by_name_with_the_break_glass_doo
     (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
     assert wall.rule == PRODUCER
     assert 'o/r' in wall.cause
+    assert 'gitea' in wall.cause
     assert 'bound to ci' in wall.cause
+    assert 'hpc' in wall.cause
     assert f'pr breakglass {number} --queue' in wall.door
+
+
+def test_a_github_repo_lands_only_on_ci_verdicts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """User ruling 2026-12-02: a GitHub repo lands only on GitHub CI's verdicts -- its CI binding meets no wall."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    github = StateForge(Forge('github.com', 'o', 'r'))
+    assert _rules(tmp_path, github, _pull(github)) == []
+    _bound(monkeypatch, HPC)  # PLANTED CONTROL: an HPC binding on GitHub is the wrong producer, refused by name
+    (wall,) = landing_walls(tmp_path, github, github.pr_view(_pull(github)), breakglass=False)
+    assert wall.rule == PRODUCER
+    assert 'github' in wall.cause
+    assert 'bound to hpc' in wall.cause
 
 
 def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
