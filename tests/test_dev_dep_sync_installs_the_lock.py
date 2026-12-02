@@ -12,11 +12,18 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _venv_fake import built_env
 
 from dev_lab.dev import _dep_project, dep
 from dev_lab.dev.lockcheck import uv_version
 
 _LOCK = 'version = 1\n[[package]]\nname = "dev-lab"\nversion = "1"\nsource = { git = "https://x/dev-lab?rev=aaa" }\n'
+
+
+@pytest.fixture(autouse=True)
+def _built_env_is_read_not_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The fake sync's interpreter is an empty file: the env key reads it by path, never runs it."""
+    monkeypatch.setattr(dep, '_snapshot', lambda python: (str(Path(python).parent.parent), 'same-versions'))
 
 
 def _project(root: Path) -> bytes:
@@ -34,7 +41,7 @@ def _runner(calls: list[tuple[str, ...]], *, sync: int = 0, check: int = 0) -> C
         calls.append(tuple(argv))
         env = kwargs.get('env')
         if isinstance(env, dict) and argv[1] == 'sync' and env.get('UV_PROJECT_ENVIRONMENT'):
-            Path(env['UV_PROJECT_ENVIRONMENT']).mkdir(parents=True, exist_ok=True)  # what a real sync builds
+            built_env(Path(env['UV_PROJECT_ENVIRONMENT']))  # what a real sync builds: the env and its interpreter
         code = check if argv[1:3] == ['lock', '--check'] else sync if argv[1] == 'sync' else 0
         return SimpleNamespace(returncode=code, stdout='', stderr='')
 

@@ -1135,6 +1135,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.native_session import machine_name',
     ): 'same prompt hook: the machine file loads only for a decider check',
     (
+        'src/dev_lab/dev/_frozen_since.py',
+        'PLC0415',
+        'from dev_lab.dev.checkoutfollow import integration',
+    ): "frozen runs in the write hook's hot path; only a rows judgment pays for the integration lookup",
+    (
+        'src/dev_lab/dev/_frozen_since.py',
+        'PLC0415',
+        'from dev_lab.dev import taskledger',
+    ): 'same hot path: only a commit that cites a ruling pays for the ledger',
+    (
         'src/dev_lab/dev/_frozen_rows.py',
         'PLC0415',
         'from dev_lab.dev.taskjournal import scan',
