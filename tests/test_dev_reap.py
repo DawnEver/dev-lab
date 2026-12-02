@@ -100,7 +100,7 @@ def test_the_live_run_guard_does_not_count_a_dead_parent_family_orphan(tmp_path:
     live = Process(11, 999, str(exe), f'{exe} -m app case sweep cases/x', 7200.0, str(root))
     assert liverun.executing_from(root / '.venvs', census=lambda: [orphan], me=1) == ()
     assert liverun.executing_from(root / '.venvs', census=lambda: [orphan, live], me=1) == (live,)
-    assert reap.DOOR in liverun.refusal(root, [live])
+    assert '-m dev_lab.dev.reap.' in liverun.refusal(root, [live]), 'the reap door, named by the tree'
 
 
 def test_every_stoprun_refusal_names_the_reap_door() -> None:

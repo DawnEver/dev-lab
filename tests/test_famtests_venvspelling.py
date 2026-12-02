@@ -119,7 +119,9 @@ SOURCE = Path(__file__).resolve().parent.parent / 'src'
 #: floor 843 (868 - 801 = 67 outgrew the 40 margin).
 #: RE-TAKEN 2026-12-02 AT 904 (the 12-01 break-glass waves on eadc755a): floor 879 (904 - 843 = 61 outgrew the 40
 #: margin).
-FILE_FLOOR = 879
+#: RE-TAKEN 2026-12-02 AT 922 (the a03d4d14 waves: the module splits under the band, breakglassfrozen, forgebackfill):
+#: floor 897 (922 - 879 = 43 outgrew the 40 margin).
+FILE_FLOOR = 897
 
 
 def _tree() -> dict[str, str]:

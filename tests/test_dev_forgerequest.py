@@ -18,7 +18,16 @@ from lab_commons.box import Capacity
 from lab_commons.compute.learned import LOCAL, Run, run_of
 from lab_commons.compute.model import REQUEST, Demand, Resources, Supply
 from lab_commons.hpc.declared import OutdatedKit
-from test_dev_forgetick import API, LATER, PRODUCE, RETIRED_TABLE, _declare, _origin, _tick
+from test_dev_forgetick import (  # the autouse fixture applies here too: a request is judged beside one tip
+    API,
+    LATER,
+    PRODUCE,
+    RETIRED_TABLE,
+    _declare,
+    _integration_serves_its_tip,  # noqa: F401
+    _origin,
+    _tick,
+)
 
 from dev_lab.dev import _forgeproduce_box, forgeclaim, forgeproduce, forgerequesthost
 from dev_lab.dev._forgebackends import GITEA
