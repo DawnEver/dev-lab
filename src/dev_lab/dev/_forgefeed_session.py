@@ -10,7 +10,7 @@ import contextlib
 import json
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO, cast
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.log import emit
 
@@ -106,6 +106,9 @@ def unread(session: str, key: str) -> list[str]:
         return [f'  (its comments were not read: {failed}; read them: {door})']
 
 
+SUBSCRIBE_FORM: Final = 'subscribe [--session <id>] task:<slug>|<forge>/<owner>/<repo>#<n> ...'
+
+
 def subscribe(args: list[str]) -> int:
     """``subscribe [--session <id>] task:<slug>|<forge>#<n> ...``: what this session hears, by name."""
     named = args[:1] == ['--session'] and len(args) > 1
@@ -113,7 +116,7 @@ def subscribe(args: list[str]) -> int:
     try:
         tasks, threads = sessionfeed.parse(words)
     except ValueError as refused:
-        emit(f'{RULE}: {refused}', err=True)
+        emit(f'{RULE}: {refused}. Door: python -m dev_lab.dev.forgefeed {SUBSCRIBE_FORM}', err=True)
         return 2
     if not session or not words:
         emit(f'{RULE}: no session to subscribe; run inside a harness or pass --session <native id>', err=True)

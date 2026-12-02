@@ -23,9 +23,10 @@ from disk, so a checkout left behind serves stale rules to every session).
 
 from __future__ import annotations
 
+import subprocess
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev import liverun
+from dev_lab.dev import liverun, processkinds
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.lanepolicy import load_policy, policy_at
 from dev_lab.dev.prcurrent import fetch_ref
@@ -45,7 +46,7 @@ def integration(root: Path) -> str | None:
     for read in (lambda: load_policy(root), lambda: policy_at(root, UPSTREAM_DECLARATION)):
         try:
             return read().integration
-        except OSError, ValueError, RuntimeError:
+        except OSError, ValueError, RuntimeError, subprocess.SubprocessError:  # no upstream to read (no origin/HEAD)
             continue
     return None
 
@@ -130,7 +131,7 @@ def _move(root: Path, branch: str, name: str, tip: str) -> str | None:
 
 def holders(root: Path) -> str:
     """The live runs reading *root* (:func:`dev_lab.dev.liverun.live_runs`), one phrase; ``''`` when there are none."""
-    return '; '.join(line.strip() for line in liverun.describe(liverun.live_runs(root)).splitlines())
+    return '; '.join(line.strip() for line in processkinds.describe(liverun.live_runs(root)).splitlines())
 
 
 def obstacle(root: Path, *, busy: Callable[[Path], str] = holders) -> str:

@@ -5,7 +5,8 @@ for derived issue state and comment reads (a bare ``issue view N`` prints the th
 ``protect plan|check|apply`` for the declared branch protection,
 ``publish`` for the status outbox, ``records`` for
 run records, ``run show <sha>`` for what a cluster run published (each round's losses, the final
-failing ids), ``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
+failing ids), ``run supersede|withdraw --ref <ref>`` to settle or withdraw a ref's claims,
+``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
 for failure routing and ``serve`` for the whole harness sequence, ``sync`` / ``integration``
 for the branch flow, ``tidy`` for declared issue hygiene, ``hosts retire HOST`` to drop a host card,
 ``request <producer> --sha <sha>`` to publish a request,
@@ -219,7 +220,11 @@ def _dispatch(
             client, args.number, args.base, allowed=forgepr.declared_bases(root), reason=args.reason
         ),
         ('pr', 'edit'): lambda: forgepr.pr_edit(
-            client, args.number, body=forgepr.edit_text(args) if args.body_file else None, append=args.append_line
+            client,
+            args.number,
+            body=forgepr.edit_text(args) if args.body_file else None,
+            append=args.append_line,
+            title=args.title,
         ),
     }
     return verbs[args.noun, args.verb]()

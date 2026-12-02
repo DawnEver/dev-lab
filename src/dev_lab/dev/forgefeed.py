@@ -119,7 +119,7 @@ WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
-    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>]'
+    f' | {_forgefeed_session.SUBSCRIBE_FORM} | await [--session <id>] [--timeout <duration>]'
 )
 
 
@@ -359,6 +359,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """``run`` the hearer, ``start`` it, its ``status``, the ``session-start`` / ``inbox`` hook, or a task's events."""
     args = list(sys.argv[1:] if argv is None else argv)
     match args:
+        case _ if {'-h', '--help'} & set(args):  # help on any verb is the usage, never a target (v1 #1465)
+            emit(USAGE)
         case ['run']:
             return run(clients=clients_at(Path.cwd()))
         case ['start']:

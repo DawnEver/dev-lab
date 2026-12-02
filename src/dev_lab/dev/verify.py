@@ -328,13 +328,9 @@ def _env_refusal(root: Path, part: str, asked: tuple[str, ...], *, targeted: boo
     nor pytest ever judges a stale binary -- unless a targeted run's tests never import it
     (:mod:`dev_lab.dev.nativescope`, which names why); or a part whose need maps to an extra it lacks (D78).
     """
-    stale, note = nativescope.refusal(root, asked, targeted=targeted)
-    if note:
-        emit(note)
-    if not part:
-        return stale
+    stale = nativescope.gate(root, asked, targeted=targeted)
     try:
-        return stale or depneeds.missing_for_part(root, part)
+        return stale or (depneeds.missing_for_part(root, part) if part else None)
     except ValueError as why:
         return f'verify: refused -- {why}'
 

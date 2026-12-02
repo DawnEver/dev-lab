@@ -135,6 +135,10 @@ are too unqualified to survive being flattened into a namespace this wide.
   and as ``python -m dev_lab.dev.netverb -- git fetch origin`` for a shell caller -- so it is
   not re-exported below, exactly as ``verify`` is not: a package that imports its own entry point
   makes ``runpy`` warn the module was already in ``sys.modules``.
+* :mod:`dev_lab.dev.nativescope` - a TARGETED verify over a stale native build runs when none of the selected
+  tests' import closure reaches it, saying why; anything it cannot read keeps the refusal.
+* :mod:`dev_lab.dev.processkinds` - what a live process IS (a session, a hook, a forge reader, an ssh holder),
+  read from its command line: the labels every holder-facing message uses.
 * :mod:`dev_lab.dev.liverun` - TREE-HAS-A-LIVE-RUN: a checkout a live process READS (a Python interpreter
   working in it, or an argument naming a path in it, read off :mod:`lab_commons.census`) refuses
   Edit/Write (its ``hook``) and, through the deny engine's ``when: 'live-run'`` row, merges, checkouts and
@@ -553,7 +557,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.reviewgate` -- the ONE predicate of a reviewed head, for the merge and Break-Glass.
 * :mod:`dev_lab.dev.reviewturn` -- the review runs last and is advisory: the merge decision says a head waits or is due.
 * :mod:`dev_lab.dev.reviewgitauth` -- the review door's forge tokens, read from files, never from an environment.
-* :mod:`dev_lab.dev.forgerunshow` -- ``forge run show`` (what a cluster run published), ``forge run supersede``.
+* :mod:`dev_lab.dev.forgerunshow` -- ``forge run show`` (what a cluster run published), ``run supersede|withdraw``.
+* :mod:`dev_lab.dev.forgewithdraw` -- ``forge run withdraw``: a PR tip's claims released retryable, its tasks cancelled.
 * :mod:`dev_lab.dev.memoryadds` -- MEMORY-SHAPE's change half: memory is added to, never edited, deleted or moved
   but by the shapes it names (an approved redacting rename among them).
 * :mod:`dev_lab.dev.memoryentry` -- one memory entry's text: its shape, a merge's citations, non-narrative edits.

@@ -237,3 +237,17 @@ def test_a_lane_never_deletes_a_branch_it_did_not_create(tmp_path: Path) -> None
     made = lane(work, 'held', 'pr/x/held', 'HEAD', venv=lambda _: 0)
     assert _refused(made, 'already exists'), made
     assert _run(work, 'branch', '--list', 'pr/x/held').strip()
+
+
+def test_a_lane_from_a_main_checkout_off_its_integration_branch_is_refused_before_git_runs(tmp_path: Path) -> None:
+    """v1 #1187: ``--add`` made a lane while the main checkout sat on a wrong branch; the existing wall now gates it."""
+    work = _repo(tmp_path)
+    (work / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "main"\n', encoding='utf-8')
+    _run(work, 'checkout', '-q', '-b', 'pr/x/off')
+    branches, trees = _run(work, 'branch', '--list'), _registered(work)
+    made = lane(work, 'gated', 'pr/x/gated', 'absent-base', venv=lambda _: 0)
+    assert _refused(made, 'MAIN-CHECKOUT-ON-INTEGRATION'), made
+    assert f'git -C {work.as_posix()} switch main' in made, made
+    assert 'absent-base' not in made, 'refused before git is asked for the base'
+    assert _run(work, 'branch', '--list') == branches
+    assert _registered(work) == trees
