@@ -20,6 +20,7 @@ retired = [
 [layout]
 '.' = ['.md', '.toml', '.lock', '.gitattributes', '.gitignore', '.rgignore', 'license', 'makefile']
 '.claude' = ['.json']
+'.claude/hooks' = ['deny-commands.cjs', 'venv_resolver.cjs', 'py.cjs', 'deny-rules.json', 'native_session.json']  # the agent guard agent_guard --install renders; tracked like every adopting repo (v1 #1473)
 '.claude/memory' = ['.md']
 '.claude/memory/[0-9][0-9][0-9][0-9]' = ['.md']
 '.claude/memory/[0-9][0-9][0-9][0-9]/[0-9][0-9]' = ['.md']
