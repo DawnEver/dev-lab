@@ -299,7 +299,8 @@ def deploy_command(grant: Grant, target: Target, source: ConfigSource, division:
     succeeds deploys. The deploy is passed its declared ``[hpc]`` slice
     (:func:`~dev_lab.dev.hpcaccount.grantslice.grant_slice`); with *division*, also the role and its table.
     """
-    deploy = ['-m', 'dev_lab.dev.hpcaccount', 'deploy', '--grant-table', json.dumps(grant_slice(grant), sort_keys=True)]
+    deploy = ['-u', '-m', 'dev_lab.dev.hpcaccount', 'deploy']  # -u: stdout and stderr reach the log in order
+    deploy += ['--grant-table', json.dumps(grant_slice(grant), sort_keys=True)]
     if division is not None and (role := division.role_of(grant.user)):
         deploy += ['--fleet-role', role, '--role-table', json.dumps(dict(division.roles[role]), sort_keys=True)]
     refreshed = f'{first_install(grant, target)} && {refresh_kit(grant, target)}'
