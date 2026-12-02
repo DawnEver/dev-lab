@@ -203,12 +203,13 @@ def tidy_runs(
     seat: ClusterAccount | None,
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
+    spent: Callable[[], bool] = lambda: False,
 ) -> None:
-    """On a cluster -- one artifact writer -- clean its own account's runs each tick; a failure only alarms."""
+    """On a cluster -- one artifact writer -- clean its own account's runs until *spent*; a failure only alarms."""
     if seat is None:
         return
     try:
-        forgeship.tidy(root, client(root), account=seat.account, say=say)
+        forgeship.tidy(root, client(root), account=seat.account, say=say, spent=spent)
     except (OSError, ValueError) as why:
         alarm(Alarm(RUN, repo, 'the artifact cleanup failed', str(why)))
 
@@ -232,10 +233,12 @@ def retain_storage(
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
     only_over: bool = False,
+    spent: Callable[[], bool] | None = None,
 ) -> None:
-    """The retention pass (*only_over*: the pre-claim guard's); a failure, or usage still over pressure, alarms."""
+    """The retention pass (*only_over*: the guard's, *spent*: its bound); a failure, or still over pressure, alarms."""
+    extra: dict[str, object] = {'only_over': True} if only_over else {}
     try:
-        done = retain(root, cluster=cluster, say=say, **({'only_over': True} if only_over else {}))
+        done = retain(root, cluster=cluster, say=say, **extra, **({'spent': spent} if spent else {}))
     except (OSError, ValueError) as why:
         alarm(Alarm(RUN, repo, f'the storage retention pass failed on {who}', str(why)))
         return
