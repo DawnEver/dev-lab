@@ -267,18 +267,17 @@ def test_a_merged_pr_whose_head_branch_is_already_gone_is_merged(
 def test_a_head_branch_delete_refused_for_another_reason_still_surfaces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PLANTED CONTROL: a 422 that is not "already gone" raises from the merge call and is named by the door.
-
-    The door says it as merged, because the forge holds the PR merged.
-    """
+    """PLANTED CONTROL: a 422 that is not "already gone" is SAID in the merge line, never raised: the merge stands."""
     carry(monkeypatch, EVERY_CI)  # the job merges where merge is bound to ci
     work, forge, number, _head = _hub_pr(tmp_path)
     _refusing_deletes(forge, monkeypatch, 422, 'Reference update failed')
-    with pytest.raises(ForgeCallFailed, match='Reference update failed'):
-        forgemergecall.merge(forge, number, head=forge.pr_view(number).head_sha, message='t', delete_branch=True)
+    said = forgemergecall.merge(forge, number, head=forge.pr_view(number).head_sha, message='t', delete_branch=True)
+    assert 'head branch pr/x NOT deleted' in said
+    assert 'Reference update failed' in said
     forge.pulls[number] |= {'state': 'open', 'merged': False}
+    forge.merges.clear()
     line = ready(work, forge, number)
-    assert '; merged, but after it:' in line
+    assert '; merged; head branch pr/x NOT deleted' in line
     assert 'Reference update failed' in line
     assert 'NOT merged' not in line
 
