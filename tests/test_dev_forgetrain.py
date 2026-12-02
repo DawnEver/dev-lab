@@ -14,7 +14,8 @@ import pytest
 from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
 
-from dev_lab.dev.forgetrain import Train, TrainRefused, main, train_build, train_show, train_tree
+from dev_lab.dev._forgetrain_model import Train, TrainRefused, train_show, train_tree
+from dev_lab.dev.forgetrain import main, train_build
 from dev_lab.dev.mergeresolution import judge
 
 _FREEZE = "[tool.dev_lab.freeze]\nrepo = 'demo'\n"

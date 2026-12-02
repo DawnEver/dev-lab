@@ -6,8 +6,8 @@ that never got its parts -- landed by break-glass while no host served, say -- i
 the integration branch's first-parent commits since *date*, NEWEST FIRST (the tip's verdict covers the most
 content), keeps those lacking a ``tests/<part>`` status for some part the commit declares required
 (:func:`dev_lab.dev.platformparts.required_at`), takes ``--limit`` of them, and opens ONE issue labeled
-:data:`dev_lab.dev.forgeschedule.BACKFILL_LABEL` naming them, one sha a line. Every serve host reads the open
-backfill issues (:func:`dev_lab.dev.forgeschedule.backfilled`) and offers those shas as integration candidates,
+:data:`dev_lab.dev._forgeschedule_issues.BACKFILL_LABEL` naming them, one sha a line. Every serve host reads the open
+backfill issues (:func:`dev_lab.dev._forgeschedule_issues.backfilled`) and offers those shas as integration candidates,
 the one path every integration commit is queued by.
 """
 
@@ -23,11 +23,12 @@ from typing import Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev._forgeschedule_issues import BACKFILL_LABEL
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgelabels import add_label, ensure_labels
-from dev_lab.dev.forgeschedule import BACKFILL_LABEL, first_parents
+from dev_lab.dev.forgeschedule import first_parents
 from dev_lab.dev.forgestatus import CommitStatus, status_list
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy

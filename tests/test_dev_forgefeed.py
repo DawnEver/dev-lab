@@ -17,7 +17,16 @@ import pytest
 from _forge_state import FORGE, StateForge
 from _task_ledger import on_branch, open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionfeed, sessionpoll, sessionprs
+from dev_lab.dev import (
+    _forgefeed_hear,
+    _forgefeed_inbox,
+    forgefeed,
+    forgefeedstatus,
+    forgethreads,
+    sessionfeed,
+    sessionpoll,
+    sessionprs,
+)
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgepulls import ListingIncomplete
 from dev_lab.dev.forgestatus import status_post
@@ -166,7 +175,7 @@ def _alpha() -> list[str]:
 
 def _hear(*forges: RepoForge) -> tuple[str, ...]:
     by = {f.forge: f for f in forges}
-    return forgefeed.hear_feed(lambda f: by[f], list(by))
+    return _forgefeed_hear.hear_feed(lambda f: by[f], list(by))
 
 
 def test_one_read_per_repository_whatever_the_number_of_subscribed_issues() -> None:
