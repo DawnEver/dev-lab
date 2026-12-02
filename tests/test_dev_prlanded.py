@@ -16,7 +16,9 @@ from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
 from dev_lab.dev import prlanded
+from dev_lab.dev._forge_records import pull_of
 from dev_lab.dev.forge import fetch_origin
+from dev_lab.dev.forgework import PullRequest
 from dev_lab.dev.prlanded import EVENT, close_landed
 
 _MANIFEST = """[project]
@@ -140,3 +142,37 @@ def test_the_verb_says_an_unexpected_failure_by_name(tmp_path: Path, monkeypatch
     err = capsys.readouterr().err
     assert 'pr close-landed FAILED' in err
     assert "KeyError: 'number'" in err
+
+
+def _moved(work: Path, forge: StateForge, done: int) -> tuple[str, list[PullRequest]]:
+    """v1 #796: the listing still shows ``pr/done`` at its landed claim sha, but its head moved beyond it."""
+    stale = list(prlanded.pr_list(forge))
+    run_git(work, 'checkout', '-q', 'pr/done')
+    moved = advance(work, 'pr/done', 'more.txt', 'real work\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{moved}:refs/heads/pr/done')
+    forge.pulls[done]['head']['sha'] = moved
+    return moved, stale
+
+
+def test_a_pr_whose_current_head_moved_beyond_integration_is_refused_and_left_open(tmp_path: Path, monkeypatch) -> None:
+    work, forge, done, _, _ = _setup(tmp_path)
+    moved, stale = _moved(work, forge, done)
+    monkeypatch.setattr(prlanded, 'pr_list', lambda _c: stale)
+    code, said = _tick(work, forge, (done,))
+    assert code == 1
+    assert forge.pulls[done]['state'] == 'open', 'PLANTED: work integration lacks is never closed as landed'
+    assert not forge.comments[done]
+    line = next(one for one in said if f'#{done}' in one)
+    assert moved[:12] in line
+    assert 'integrate/main lacks' in line
+
+
+def test_close_pr_rereads_the_current_head_before_closing(tmp_path: Path) -> None:
+    work, forge, done, _, head = _setup(tmp_path)
+    _moved(work, forge, done)
+    pr = pull_of(forge.pulls[done] | {'head': {**forge.pulls[done]['head'], 'sha': head}})
+    said: list[str] = []
+    why = prlanded.close_pr(work, forge, pr, head=head, merged_by=head, session='s', say=said.append)
+    assert f'#{done}' in why
+    assert 'NOT closed' in why
+    assert forge.pulls[done]['state'] == 'open'

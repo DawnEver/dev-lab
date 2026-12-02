@@ -378,8 +378,11 @@ def sweep(
         if found.refused:
             say(found.refused)
             continue
-        if name in opened:
-            close_pr(client, opened[name], head=found.sha, merged_by=tip, session=session, say=say)
+        if name in opened and (
+            unclosed := close_pr(root, client, opened[name], head=found.sha, merged_by=tip, session=session, say=say)
+        ):
+            say(f'{name}: kept -- {unclosed}')
+            continue
         why = push(root, name, found.sha)
         if why:
             say(f'{name}: the delete failed: {why}')
