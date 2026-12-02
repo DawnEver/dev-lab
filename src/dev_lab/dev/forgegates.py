@@ -43,6 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, cast
 
+from dev_lab.dev import breakglassfrozen, frozen
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
@@ -314,7 +315,11 @@ def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
 
 
 def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
-    """Why *pull* may not merge by break-glass, when *root* declares the gate: no verdict, or no contracts review."""
+    """Why *pull* may not merge by break-glass: an unreceipted frozen change, else (opted in) no verdict or review."""
+    walls = [
+        Wall(frozen.RULE_ID, f'#{pull.number} head {pull.head_sha[:12]}: {"; ".join(found)}', breakglassfrozen.DOOR)
+        for found in [breakglassfrozen.problems(root, pull.base, pull.head_sha)] if found
+    ]  # fmt: skip
     if not declares(root, BREAKGLASS):
-        return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
-    return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+        return walls  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
+    return [*walls, *_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]

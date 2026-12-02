@@ -60,7 +60,7 @@ def _freeze(root: Path, **kwargs: object) -> None:
 @pytest.fixture(autouse=True)
 def issuer(monkeypatch: pytest.MonkeyPatch) -> None:
     """The declared issuer key is the test issuer's public half."""
-    monkeypatch.setattr(frozen, '_issuer_key', _ISSUER.public_key)
+    monkeypatch.setattr(frozen, 'issuer_key', _ISSUER.public_key)
 
 
 @pytest.fixture
@@ -180,7 +180,7 @@ def test_commit_refuses_a_receipt_for_another_action(repo: Path, monkeypatch: py
 
 
 def test_commit_refuses_when_no_issuer_key_is_declared(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(frozen, '_issuer_key', lambda: None)
+    monkeypatch.setattr(frozen, 'issuer_key', lambda: None)
     assert 'no consent issuer key is declared' in _commit_refusal(repo, monkeypatch)
 
 
