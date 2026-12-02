@@ -157,7 +157,7 @@ def test_on_gitea_the_merge_job_merges_a_ready_pr_only_where_merge_is_bound_to_c
     said = ready(work, forge, number)
     [(merged, body)] = forge.merges
     assert merged == number
-    assert (body['Do'], body['head_commit_id'], body['delete_branch_after_merge']) == ('merge', head, True)
+    assert (body['Do'], body['head_commit_id'], body['delete_branch_after_merge']) == ('merge', head, False)
     assert said.endswith('; merged')
 
 

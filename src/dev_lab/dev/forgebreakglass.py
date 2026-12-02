@@ -33,12 +33,12 @@ from typing import Any, Final
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import prcatchup, sessionprs, walls
+from dev_lab.dev import forgelanding, prcatchup, sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgedraft import mark_ready
-from dev_lab.dev.forgegates import Wall, breakglass_walls
+from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.consent.client import grant, preflight
@@ -212,12 +212,13 @@ def merge_main(
     client: Client | None = None,
     table: Mapping[str, Any] | None = None,
     send: Send = endpoint_send,
-    gates: Callable[[Path, Client, PullRequest], Sequence[Wall]] = breakglass_walls,
+    gates: Callable[[Path, Client, PullRequest], Sequence[Wall]] | None = None,
     catch_up: Callable[..., CatchUp] = prcatchup.catch_up,
 ) -> int:
     """``pr breakglass N [N...] --reason R [--queue]``: merge inside the open wave; exit 0 merged or was, 2 refused.
 
-    An open PR meets *gates* first (BREAK-GLASS-NEEDS-EVIDENCE, :func:`dev_lab.dev.forgegates.breakglass_walls`):
+    An open PR meets *gates* first -- the landing gate as break-glass asks it (admission and frozen files, never the
+    tests; :func:`dev_lab.dev.forgelanding.breakglass_landing`, when *gates* is not given), the same for ``--queue``:
     each refusal is shown and recorded, and nothing is sent. ``--queue`` merges the PRs in order, each head first
     caught up with integration (:mod:`dev_lab.dev.prcatchup`), so a landing never makes the next one conflict; the
     queue stops at the first PR that does not merge, naming it. 1 is unreachable.
@@ -241,7 +242,7 @@ def merge_main(
         return 2
     root = Path.cwd() if cwd is None else cwd
     client = client or client_for(root)
-    door = _Door(root, client, config, send, gates, args.reason)
+    door = _Door(root, client, config, send, gates or forgelanding.breakglass_landing, args.reason)
     for number in args.numbers:
         catching = _CatchUp(catch_up, (*prcatchup.ONE_SOURCE, *args.one_source)) if args.queue else None
         if code := door.merge(number, catching):

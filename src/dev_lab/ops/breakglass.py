@@ -313,12 +313,13 @@ class Server:
         forge.comment(pr, f'BREAK-GLASS merge (wave {held.id}) of {head[:12]} into {integration}, '
                           f'{_merged(tests)}. Reason: {reason}. Tests: {tests}')  # fmt: skip
         try:
-            forge.merge(pr, head=head, message=merge_message(pr, integration, reason, held.id))
+            deleted = forge.merge(pr, head=head, message=merge_message(pr, integration, reason, held.id))
         except MergeRefused as refused:  # its cause and door, said as a refusal, never a traceback
             raise BreakglassRefused(str(refused)) from refused
         held.merges.append(waves.Merge(repo, pr, head, reason, self.now(), self.key, tests))
         waves.save(self.state, held)
         said = f'{_merged(tests)} {repo}#{pr} at {head[:12]} into {integration} (wave {held.id})'
+        said += f'; {deleted}' if deleted else ''
         self._audit({'wave': held.id, 'outcome': 'merged', 'consent': held.consent, 'repo': repo, 'pr': pr,
                      'head': head, 'reason': reason, 'tests': tests})  # fmt: skip
         if held.full():
