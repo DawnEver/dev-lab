@@ -8,6 +8,7 @@ command talk to a remote" (:func:`is_network_verb`) and "what argv runs" (:func:
 from __future__ import annotations
 
 import re
+import sys
 from collections.abc import Sequence
 from pathlib import PurePath
 from typing import Final
@@ -19,6 +20,7 @@ __all__ = [
     'LOCAL_REPOSITORY',
     'UV_NETWORK_VERBS',
     'NotANetworkVerb',
+    'is_forge_write',
     'is_network_verb',
     'spelled',
 ]
@@ -52,11 +54,34 @@ _VALUED: Final = {
 }
 
 _PROGRAMS: Final = {'git': GIT_NETWORK_VERBS, 'uv': UV_NETWORK_VERBS, 'cargo': CARGO_NETWORK_VERBS}
+_FORGE_MODULE: Final = ('-m', 'dev_lab.dev.forge')
+_FORGE_READS: Final = frozenset({('issue', 'view'), ('issue', 'comments'), ('pr', 'view')})
+_FORGE_WRITES: Final = frozenset(
+    {
+        ('issue', 'comment'),
+        ('issue', 'create'),
+        ('issue', 'label'),
+        ('pr', 'create'),
+        ('pr', 'draft'),
+        ('pr', 'ready'),
+    }
+)
 
 
 def program_of(word: str) -> str:
     """``C:/x/uv.EXE`` -> ``uv``: the program a path names, case- and suffix-free."""
     return PurePath(word.replace('\\', '/')).name.lower().removesuffix('.exe')
+
+
+def _forge_action(argv: Sequence[str]) -> tuple[str, ...]:
+    if argv and re.fullmatch(r'python(?:3(?:\.\d+)?)?', program_of(argv[0])) and tuple(argv[1:3]) == _FORGE_MODULE:
+        return tuple(argv[3:5])
+    return ()
+
+
+def is_forge_write(argv: Sequence[str]) -> bool:
+    """These operations can have taken effect even when their response was lost."""
+    return _forge_action(argv) in _FORGE_WRITES
 
 
 def is_network_verb(argv: Sequence[str]) -> bool:
@@ -148,6 +173,8 @@ def spelled(command: Sequence[str]) -> list[str]:
     words = list(command)
     if words[:1] == ['--']:
         words = words[1:]
+    if _forge_action(words) in _FORGE_READS or is_forge_write(words):
+        return [sys.executable, *words[1:]]
     if words[:1] == ['git'] or is_network_verb(words):
         return _no_followed_tags(words)
     if is_network_verb(['git', *words]):
@@ -157,6 +184,7 @@ def spelled(command: Sequence[str]) -> list[str]:
         f'netverb: {first!r} is not a network verb -- spell it '
         f'`python -m dev_lab.dev.netverb -- git push ...` (or `-- {"|".join(GIT_NETWORK_VERBS)} ...`, '
         f'`-- uv {"|".join(v for v in UV_NETWORK_VERBS if v not in _SUBVERBS)}|pip install|python install ...`, '
-        f'`-- cargo {"|".join(CARGO_NETWORK_VERBS)} ...`)'
+        f'`-- cargo {"|".join(CARGO_NETWORK_VERBS)} ...`, or '
+        '`-- <venv python> -m dev_lab.dev.forge issue view ...` for issue reads)'
     )
     raise NotANetworkVerb(msg)

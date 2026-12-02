@@ -63,7 +63,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import devdeclared
 from dev_lab.dev._hook_admit import refusal, write_targets
-from dev_lab.dev._netverb_argv import NotANetworkVerb, program_of, spelled
+from dev_lab.dev._netverb_argv import NotANetworkVerb, is_forge_write, program_of, spelled
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.bounded import run_bounded
 from dev_lab.dev.pushwatch import heard_line, pushed_head
@@ -457,7 +457,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit(unwired_refusal, err=True)
         return 2
     report = run_network_verb(
-        command, attempts=args.attempts, backoff_s=args.backoff, timeout=args.timeout, cwd=args.cwd
+        command,
+        attempts=1 if is_forge_write(command) else args.attempts,
+        backoff_s=args.backoff,
+        timeout=args.timeout,
+        cwd=args.cwd,
     )
     # The narrative goes to stderr and the machine-readable report to stdout, which is the split a
     # shell caller branches on; a logger here would send a CLI's own output through a sink nobody

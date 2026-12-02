@@ -395,6 +395,29 @@ def test_the_entry_point_refuses_a_bad_spelling_without_a_traceback(capsys: pyte
     assert err.count('\n') == 1
 
 
+def test_forge_issue_read_reaches_the_real_cli(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(['--', sys.executable, '-m', 'dev_lab.dev.forge', 'issue', 'view', '--help']) == 0
+    assert 'issue view' in capsys.readouterr().err
+
+
+def test_forge_issue_write_is_dispatched_only_once(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(['--attempts', '3', '--', sys.executable, '-m', 'dev_lab.dev.forge', 'issue', 'comment']) == 2
+    err = capsys.readouterr().err
+    assert '[netverb] attempt 1/1:' in err
+    assert 'issue comment' in err
+
+
+def test_the_forge_door_runs_the_current_interpreter() -> None:
+    args = ['-m', 'dev_lab.dev.forge', 'issue', 'view', '426']
+    assert spelled(['--', '/venv/bin/python3.14', *args]) == [sys.executable, *args]
+
+
+@pytest.mark.parametrize('args', [('pr', 'breakglass'), ('auth', 'login'), ('protect', 'apply')])
+def test_forge_admin_commands_are_not_admitted(args: tuple[str, str]) -> None:
+    with pytest.raises(NotANetworkVerb):
+        spelled(['--', sys.executable, '-m', 'dev_lab.dev.forge', *args])
+
+
 def _pushing_repo(tmp_path: Path) -> tuple[Path, Path]:
     """A repo with one commit, a local bare origin, and a pre-push hook copying git's stdin to a file."""
     git = shutil.which('git') or 'git'
