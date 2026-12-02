@@ -278,3 +278,39 @@ def test_a_pure_python_root_project_is_not_declared(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     (root / 'pyproject.toml').write_text('[project]\nname = "pure"\nversion = "0.0.0"\n', encoding='utf-8')
     assert buildidentity.declared(root) == {}
+
+
+def test_a_hosted_sync_rebuilds_the_root_native_from_the_tree_and_stamps_it(tmp_path: Path) -> None:
+    """v1 #1274: a hosted part synced numerics-lab with bare ``uv sync`` and verify refused it as unstamped.
+
+    The rendered sync runs through :func:`buildidentity.synced`: the job's own ``uv sync`` argv plus the dep --sync
+    reinstall of each stale declared native, then the stamp -- so the job's environment is the tree's build.
+    """
+    root = tmp_path / 'repo'
+    (root / 'src').mkdir(parents=True)
+    (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["src"]\n', encoding='utf-8')
+    (root / 'src' / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
+    (root / 'pyproject.toml').write_text('[project]\nname = "root-lab"\nversion = "0.0.0"\n', encoding='utf-8')
+    _git(root, 'init', '-q')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')
+    prefix = tmp_path / 'env'
+    site = prefix / 'Lib' / 'site-packages'
+    site.parent.mkdir(parents=True)
+    _site(tmp_path, 'root_lab', root).rename(site)  # what the bare sync left: unstamped
+    ran: list[list[str]] = []
+
+    def run(argv: list[str]) -> int:
+        ran.append(argv)
+        return 0
+
+    sync = ['uv', 'sync', '--frozen', '--extra', 'dev']
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=run) == 0
+    assert ran == [[*sync, '--reinstall-package=root-lab']]
+    assert buildidentity.refusal(_dists(site)) is None
+    ran.clear()
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=run) == 0
+    assert ran == [sync], 'PLANTED CONTROL: a stamped native of the same inputs is not rebuilt'
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=lambda _argv: 2) == 2, (
+        'a failed sync stamps nothing'
+    )

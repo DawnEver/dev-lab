@@ -28,7 +28,7 @@ def test_a_held_green_pr_is_not_merged_and_the_reason_names_the_release_door(tmp
     assert f'python -m dev_lab.dev.forge pr release {number}' in description
     assert 'merged' not in said
     release(forge, number)
-    assert ready(work, forge, number).endswith('merged')
+    assert '; merged; head branch pr/x deleted' in ready(work, forge, number)
     assert [merged for merged, _ in forge.merges] == [number]
 
 
@@ -41,7 +41,7 @@ def test_on_gitea_the_merge_job_honors_the_hold_too(tmp_path: Path, monkeypatch:
     ready(work, forge, number)
     assert forge.merges == []
     release(forge, number)
-    assert ready(work, forge, number).endswith('; merged')
+    assert '; merged; head branch pr/x deleted' in ready(work, forge, number)
 
 
 def test_the_doors_say_the_state_and_the_release_door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

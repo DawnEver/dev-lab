@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from dev_lab.dev import buildidentity, cargostep, heavybox
@@ -38,6 +38,8 @@ class NativeBuild:
     repo: str
     record: Path | None
     source: str = ''
+    #: What makes cargo run at the cores the box claim declared (:func:`heavybox.build_env`); ``{}`` when unboxed.
+    jobs_env: dict[str, str] = field(default_factory=dict[str, str])
 
     @classmethod
     def of(cls, argv: list[str], cwd: Path | None, *, builds: bool = True) -> NativeBuild:
@@ -55,7 +57,8 @@ class NativeBuild:
             return cls(list(argv), repo, None, source)
         record = Path(tempfile.gettempdir()) / f'dep-build-{os.getpid()}.json'
         record.unlink(missing_ok=True)
-        return cls(heavybox.build_boxed(argv, cost, root=cwd, outcome=record), repo, record, source)
+        boxed = heavybox.build_boxed(argv, cost, root=cwd, outcome=record)
+        return cls(boxed, repo, record, source, heavybox.build_env(cost))
 
     def refusal(self) -> str | None:
         """After the run: learn what the box measured; why the build did not complete, or ``None``."""

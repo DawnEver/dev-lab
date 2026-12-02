@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from dev_lab.dev import breakglassfrozen, frozen
 from dev_lab.dev._forge_records import PullRequest
-from dev_lab.dev.forgegates import breakglass_walls
+from dev_lab.dev.forgegates import frozen_walls
 from dev_lab.ops.consent.credential import params_hash, sign
 
 _KEPT = 'layout.toml'
@@ -107,11 +107,11 @@ def test_an_undeclared_repo_is_unaffected(repo: Path) -> None:
     assert _problems(repo, _commit(repo, _KEPT, '[layout]\nnew = 1\n')) == []
 
 
-def test_breakglass_walls_refuse_it_naming_rule_paths_and_door(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_frozen_walls_refuse_it_naming_rule_paths_and_door(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     head = _commit(repo, _KEPT, '[layout]\nnew = 1\n')
     monkeypatch.setattr(breakglassfrozen, 'fetch_origin', lambda _root: None)
     pull = PullRequest(7, 'x', 'open', '', 'u', 'a', 'pr/x/y', 'main', head_sha=head)
-    (wall,) = breakglass_walls(repo, object(), pull)  # type: ignore[arg-type]
+    (wall,) = frozen_walls(repo, pull)
     assert wall.rule == frozen.RULE_ID
     assert _KEPT in wall.cause
     assert 'receipt' in wall.door
