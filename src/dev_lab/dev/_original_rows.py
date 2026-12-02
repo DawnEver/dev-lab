@@ -21,6 +21,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'issuekind',  # an issue is a need: the kind door and the one notice migration (ruling 2026-11-14)
     'commitmsg',  # the in-kit message checker that replaced commitizen (ruling 2026-11-05)
     'producer',
+    'forgewithdraw',  # ORIGINAL: forge run withdraw, a PR tip's own claims released retryable (ruling 2026-12-02)
     'failprint',  # a failure fingerprint: test id plus the subjects its failure names (finding D13, 2026-11-16)
     'roles',  # the forge roles each repo's work is bound to, read from the family layer (D73; replaced producers)
     'disposable',  # a throwaway worktree's lease: scratch and discard without a landing (split from reclaim)

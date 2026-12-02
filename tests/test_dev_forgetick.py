@@ -41,7 +41,7 @@ from lab_commons.hpc.config import Cost
 from lab_commons.hpc.needsets import BASE
 from lab_commons.hpc.retired import RETIRED
 
-from dev_lab.dev import _forgeproduce_box, _tick_demand, forgeproduce, forgerounds, forgetick
+from dev_lab.dev import _forgeproduce_box, _tick_demand, forgeproduce, forgerounds, forgeschedule, forgetick
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeaffinity import DEFERRED, HELD
 from dev_lab.dev.forgeclaim import (
@@ -1477,3 +1477,25 @@ def test_a_seat_whose_integration_run_is_queued_claims_nothing_its_yields_hold(
     if yielding:
         assert any('yields to the integration run 0123' in line for line in report.lines), report.lines
         assert not [r for r in Recorder.received if r['method'] == 'POST'], 'a held part posts nothing'
+
+
+def test_the_request_issues_are_read_before_the_per_ref_sweep(
+    server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 #1433: ``forge queue --json`` spent its 90 s budget in the per-ref sweep before the first request page.
+
+    The request listing is one page read, the sweep one read per sha: the cheap answer comes first, so a spent
+    budget still saw whether a request stands.
+    """
+    repo, _ = _origin(tmp_path)
+    (repo / 'pyproject.toml').write_text(PRODUCE + _RULE, 'utf-8')
+    order: list[str] = []
+    listed = forgeschedule.labeled_issues
+    monkeypatch.setattr(forgeschedule, 'labeled_issues', lambda *a: order.append('requests') or listed(*a))
+    built = client(Forge('forge.example.org', 'o', 'r'), Loopback(server))
+    candidates(
+        repo, built, repo='o/r', parts=lambda _sha: order.append('sweep') or (BASE,), schedule=load_schedule(repo),
+        policy=_DECLARED, now=NOW,
+    )  # fmt: skip
+    assert order[0] == 'requests', order
+    assert 'sweep' in order

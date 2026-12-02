@@ -39,6 +39,7 @@ from lab_commons.hpc.needsets import declared_at
 from lab_commons.log import emit
 
 from dev_lab.dev import forgerunshow, issueclaim
+from dev_lab.dev.branchactivity import UNKNOWN
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
@@ -297,6 +298,11 @@ def _flying(row: Mapping[str, Any]) -> str:
     return f'  {row["candidate"]}  {row["owner"]} ({row["login"]})  {progress}{door}'
 
 
+def _idle(hours: float | None) -> str:
+    """A branch's idle time; :data:`~dev_lab.dev.branchactivity.UNKNOWN` when the forge could not date it (#1433)."""
+    return UNKNOWN if hours is None else f'{hours:.0f} h'
+
+
 def render(view_: Mapping[str, Any]) -> list[str]:
     """The view as the lines a human reads."""
     lines = [f'forge time {view_["now"]}', '', 'queue (highest score first; * = a host orders it first):']
@@ -329,7 +335,7 @@ def render(view_: Mapping[str, Any]) -> list[str]:
         lines += [f'  {host} -- retire its card: {RETIRE} {host}' for host in view_['unbound']]
     lines += ['', 'origin branches (undeclared, idle past the grace):']
     lines += [
-        f'  {b["action"]:<9} {b["ref"]}  {b["sha"][:12]}  {b["rule"]}, idle {b["idle_h"]:.0f} h'
+        f'  {b["action"]:<9} {b["ref"]}  {b["sha"][:12]}  {b["rule"]}, idle {_idle(b["idle_h"])}'
         for b in view_.get('branches', ())
     ] or ['  (none)']
     lines += ['', 'starved:']
