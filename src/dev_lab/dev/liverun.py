@@ -67,6 +67,15 @@ from lab_commons.log import emit
 from dev_lab.dev import gitdirs
 from dev_lab.dev._deny_liverun_row import LIVE_RUN
 from dev_lab.dev.hooks import DENY_RULES, rules_by_id
+from dev_lab.dev.processkinds import (
+    FORGE_HEARER,
+    describe,
+    is_session,
+    is_transient,
+    is_watch,
+    label,
+    ssh_holder_dest,
+)
 from dev_lab.dev.reap import family_orphan
 from dev_lab.dev.venvpath import PYTHON_SLOT, current_os_name, expand_interpreter, running_interpreter
 from dev_lab.dev.venvpointer import POINTER, RETIRED_POINTER
@@ -76,12 +85,10 @@ __all__ = [
     'RULE_ID',
     'RUN_FLOOR_S',
     'SPAWN_WORKER',
-    'WATCH',
     'checkout_of',
     'env_in_use',
     'executing_from',
     'in_tree',
-    'is_transient',
     'live_runs',
     'main',
     'occupants',
@@ -289,8 +296,15 @@ def reads_tree(one: Process, root: Path | str) -> bool:
 
 
 def live_runs(root: Path | str, *, census: Census = processes, me: int | None = None) -> tuple[Process, ...]:
-    """TREE LOCK: every run READING checkout *root* (:func:`reads_tree`) -- never one that only uses its venv."""
-    return _others(tuple(census()), lambda one: reads_tree(one, root), os.getpid() if me is None else me)
+    """TREE LOCK: every run READING checkout *root* (:func:`reads_tree`) -- never a venv user nor a hearer.
+
+    A process that only uses the venv, and an armed :data:`FORGE_HEARER`, read nothing of the tree.
+    """
+    return _others(
+        tuple(census()),
+        lambda one: not FORGE_HEARER.search(one.command_line or '') and reads_tree(one, root),
+        os.getpid() if me is None else me,
+    )
 
 
 def executing_from(prefix: Path | str, *, census: Census = processes, me: int | None = None) -> tuple[Process, ...]:
@@ -340,66 +354,6 @@ def _launch_chain(table: Sequence[Process], me: int) -> set[int]:
         chain.add(parent.pid)
         at = parent.pid
     return chain
-
-
-#: A holder that is a whole agent SESSION, not a run: an ai-lab session wrapper or the Claude CLI itself.
-_SESSION: Final = re.compile(r'-m\s+ai_lab\.session\b|(?:^|[\\/\s"])claude(?:\.exe)?(?:"|\s|$)')
-_MODULE: Final = re.compile(r'\s-m\s+([\w.]+)')
-
-#: A ``forge watch``: a READER of the forge, yet its interpreter holds its venv's files open, so it still locks the
-#: venv. Its state lives on the forge, so stopping and re-arming it loses nothing: the refusal names both doors.
-WATCH: Final = re.compile(r'-m\s+dev_lab.dev\.forge\s+watch\b')
-
-
-#: An sshhold HOLDER (:mod:`dev_lab.dev._sshholder`): it carries no run signature, so ``stoprun`` refuses it; the
-#: session's own ``close`` verb ends it. Group 1 is the held destination.
-_SSH_HOLDER: Final = re.compile(r'-m\s+dev_lab\.dev\._sshholder\s+(\S+)')
-
-
-def ssh_holder_dest(one: Process) -> str | None:
-    """The destination *one* holds when it is an sshhold holder, else ``None``."""
-    found = _SSH_HOLDER.search(one.command_line or '')
-    return found[1] if found else None
-
-
-#: A hook process: a ``dev_lab`` module started by a session hook (``agent_launcher.cjs``), alive for one tool call.
-_HOOK: Final = re.compile(r'agent_launcher\.js|-m\s+dev_lab\.[\w.]+\s+hook\b')
-
-
-def is_transient(one: Process) -> bool:
-    """Whether *one* holds an environment only in passing: an agent session or a hook it launched.
-
-    Neither is a verdict, and neither is the refused agent's to stop -- so the door is a new environment published
-    beside theirs (``dep --bootstrap ROOT``), never closing them (dev-lab #632: an upgrade never closes a session).
-    """
-    return is_session(one) or bool(_HOOK.search(one.command_line or ''))
-
-
-def is_watch(one: Process) -> bool:
-    """Whether *one* is a ``forge watch``."""
-    return bool(WATCH.search(one.command_line or ''))
-
-
-def is_session(one: Process) -> bool:
-    """Whether *one* is an agent session: worked around by another agent, never stopped by it."""
-    return bool(_SESSION.search(one.command_line or one.executable or ''))
-
-
-def label(one: Process) -> str:
-    """A short name for *one*: ``a Claude session``, else the module it runs (``app``), else its program."""
-    if is_session(one):
-        return 'a Claude session'
-    if is_watch(one):
-        return 'a forge watch'
-    words = (one.command_line or one.executable or '?').split()
-    program = Path(one.executable or words[0]).stem
-    module = _MODULE.search(one.command_line or '')
-    return module[1] if module else program
-
-
-def describe(runs: Iterable[Process]) -> str:
-    """One line per holder: its pid and short label -- what the reader waits for, never its full command line."""
-    return '\n'.join(f'  live run: pid {one.pid} ({label(one)})' for one in runs)
 
 
 def refusal(root: Path | str, runs: Sequence[Process]) -> str:

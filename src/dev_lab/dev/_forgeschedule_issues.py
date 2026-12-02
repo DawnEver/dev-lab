@@ -27,7 +27,7 @@ def labeled_issues(client: Client, label: str) -> tuple[dict[str, Any], ...]:
     found: list[dict[str, Any]] = []
     page = 1
     while True:
-        listed = client.call('GET', f'{client.repo}/issues?{query}&page={page}') or []
+        listed: list[dict[str, Any]] = client.call('GET', f'{client.repo}/issues?{query}&page={page}') or []
         found += [raw for raw in listed if not is_pull(raw) and label in issue_labels(raw)]
         if len(listed) < ISSUE_PAGE:
             return tuple(found)

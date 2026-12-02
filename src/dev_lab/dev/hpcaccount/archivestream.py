@@ -34,7 +34,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import IO
+from typing import IO, Any
 
 __all__ = [
     'MANIFEST',
@@ -89,11 +89,11 @@ def tree_state(path: Path) -> dict[str, int]:
     return {'files': files, 'bytes': size, 'newest': newest}
 
 
-def _rclone(spec: dict, *args: str) -> list[str]:
+def _rclone(spec: dict[str, Any], *args: str) -> list[str]:
     return [*spec['rclone'], '--config', str(Path(spec['config']).expanduser()), *args]
 
 
-def _run(spec: dict, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+def _run(spec: dict[str, Any], *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(_rclone(spec, *args), input=stdin, capture_output=True, check=False)
 
 
@@ -102,7 +102,7 @@ def _said(done: subprocess.CompletedProcess[bytes]) -> str:
     return text[-1] if text else f'exit {done.returncode}'
 
 
-def read_manifest(spec: dict) -> dict | None:
+def read_manifest(spec: dict[str, Any]) -> dict[str, Any] | None:
     """The manifest at the destination, ``None`` when there is none."""
     listed = _run(spec, 'lsjson', spec['dest'])
     if listed.returncode != 0 or MANIFEST not in {e.get('Path') for e in json.loads(listed.stdout or b'[]')}:
@@ -124,7 +124,7 @@ def _pipe(pipe: IO[bytes] | None, what: str) -> IO[bytes]:
 class _Part:
     """One part on its way up: an ``rclone rcat`` fed while its sha256 is taken."""
 
-    def __init__(self, spec: dict, index: int) -> None:
+    def __init__(self, spec: dict[str, Any], index: int) -> None:
         self.name = part_name(index)
         self.hash = hashlib.sha256()
         self.bytes = 0
@@ -144,7 +144,7 @@ class _Part:
         return {'name': self.name, 'bytes': self.bytes, 'sha256': self.hash.hexdigest()}
 
 
-def upload(spec: dict, path: Path) -> tuple[list[dict[str, object]], str, int]:
+def upload(spec: dict[str, Any], path: Path) -> tuple[list[dict[str, object]], str, int]:
     """Send *path* as tar parts: the parts sent, the whole stream's sha256 and its bytes."""
     limit = int(spec['part_bytes'])
     tar = subprocess.Popen(
@@ -178,7 +178,7 @@ def upload(spec: dict, path: Path) -> tuple[list[dict[str, object]], str, int]:
     return parts, whole.hexdigest(), sent
 
 
-def verify(spec: dict, parts: list[dict[str, object]]) -> list[str]:
+def verify(spec: dict[str, Any], parts: list[dict[str, object]]) -> list[str]:
     """Read each part back from the store and record its sha256 there; what disagrees (empty: every part matched)."""
     listed = _run(spec, 'lsjson', spec['dest'])
     sizes = {e['Path']: e['Size'] for e in json.loads(listed.stdout or b'[]')} if listed.returncode == 0 else {}
@@ -196,7 +196,7 @@ def verify(spec: dict, parts: list[dict[str, object]]) -> list[str]:
     return wrong
 
 
-def _source(spec: dict) -> Path:
+def _source(spec: dict[str, Any]) -> Path:
     path = Path.home() / spec['path']
     if not path.is_dir():
         msg = f'{path} is not a directory on this account'
@@ -204,7 +204,7 @@ def _source(spec: dict) -> Path:
     return path
 
 
-def plan(spec: dict, say: Callable[[str], None]) -> dict[str, object]:
+def plan(spec: dict[str, Any], say: Callable[[str], None]) -> dict[str, object]:
     """What an archive would send and where; nothing is written."""
     path = _source(spec)
     state = tree_state(path)
@@ -219,7 +219,7 @@ def plan(spec: dict, say: Callable[[str], None]) -> dict[str, object]:
     return {'ok': True, 'verdict': 'planned', 'source': str(path), 'state': state}
 
 
-def archive(spec: dict, say: Callable[[str], None]) -> dict[str, object]:
+def archive(spec: dict[str, Any], say: Callable[[str], None]) -> dict[str, object]:
     """Upload, verify and write the manifest; an archive already there of the same tree is the archive."""
     path = _source(spec)
     state = tree_state(path)
@@ -258,7 +258,7 @@ def archive(spec: dict, say: Callable[[str], None]) -> dict[str, object]:
     return {'ok': True, 'verdict': 'archived', 'source': str(path), 'manifest': manifest}
 
 
-def release(spec: dict, say: Callable[[str], None]) -> dict[str, object]:
+def release(spec: dict[str, Any], say: Callable[[str], None]) -> dict[str, object]:
     """The clean door's precondition: a verified manifest, every part there at its size, the tree unchanged."""
     path = _source(spec)
     held = read_manifest(spec)

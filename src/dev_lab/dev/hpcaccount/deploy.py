@@ -325,7 +325,8 @@ def _femm(step: Step, spec: Deployment, path: Path, submit: prep.Submit) -> int:
         step.change(f'femm: its Slurm build job, into {final}', [])
         return 0
     script = f'cd {shlex.quote(str(kit))} && {shell_interpreter(".")} -m dev_lab.dev.hpcaccount femm-build'
-    emit(f'  femm: {submit(kit, f"femm-{final.name}", python=spec.python, root=spec.root, script=script)}')
+    said = submit(kit, f'femm-{final.name}', python=spec.python, root=spec.root, script=script, kit=prep.kit_of(spec))
+    emit(f'  femm: {said}')
     return 0
 
 

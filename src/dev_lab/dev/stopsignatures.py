@@ -15,7 +15,8 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.liveness import CreationClock, creation_stamp
 
 from dev_lab.dev.family import declared_table
-from dev_lab.dev.liverun import SPAWN_WORKER, WATCH
+from dev_lab.dev.liverun import SPAWN_WORKER
+from dev_lab.dev.processkinds import WATCH
 
 if TYPE_CHECKING:
     from collections.abc import Mapping

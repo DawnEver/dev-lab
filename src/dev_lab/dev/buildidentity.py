@@ -138,17 +138,23 @@ def keyed_lines(distributions: Iterable[metadata.Distribution] | None = None, *,
     }
 
 
-def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str | None:
-    """Why this environment's natives cannot be judged (built from other inputs than the tree's); ``None`` when not."""
-    stale: list[str] = []
+def stale(distributions: Iterable[metadata.Distribution] | None = None) -> list[tuple[metadata.Distribution, str]]:
+    """Each editable native built from other inputs than its tree's, with the line :func:`refusal` names it by."""
+    found: list[tuple[metadata.Distribution, str]] = []
     for _name, dist, root, native in _editables(distributions):
         if native and (built := _installed_identity(dist)) != (tree := identity(root)):
             where = _info(dist)
-            stale.append(f'{dist.metadata["Name"]} at {where} (installed {built}, tree {tree} at {root})')
-    if not stale:
+            found.append((dist, f'{dist.metadata["Name"]} at {where} (installed {built}, tree {tree} at {root})'))
+    return found
+
+
+def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str | None:
+    """Why this environment's natives cannot be judged (built from other inputs than the tree's); ``None`` when not."""
+    lines = [line for _dist, line in stale(distributions)]
+    if not lines:
         return None
     return (
-        f'verify: refused -- the installed native build is not the tree`s: {"; ".join(stale)}. A run here would judge '
+        f'verify: refused -- the installed native build is not the tree`s: {"; ".join(lines)}. A run here would judge '
         f'a binary of other inputs. Door: {sys.executable} -m dev_lab.dev.dep --sync (or --bootstrap <checkout>): '
         'it rebuilds and stamps it.'
     )

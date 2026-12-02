@@ -33,12 +33,13 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import itertools
 import json
 import shutil
 import subprocess
 import sys
 import tarfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -138,6 +139,11 @@ def _skipped(doomed: Doomed, *, dry_run: bool, say: Callable[[str], None]) -> bo
     return doomed.if_empty and (dry_run or any(doomed.path.iterdir()))
 
 
+def _until[T](spent: Callable[[], bool], items: Iterable[T]) -> Iterator[T]:
+    """*items* while *spent* answers false, asked before each one."""
+    return itertools.takewhile(lambda _item: not spent(), items)
+
+
 def apply(
     plan: Plan,
     policy: Policy,
@@ -146,8 +152,12 @@ def apply(
     dry_run: bool,
     say: Callable[[str], None],
     run: Callable[..., Any] = _door.run,
+    spent: Callable[[], bool] = lambda: False,
 ) -> Freed:
-    """Delete *plan*'s paths -- then its harder ones while *usage* is over ``pressure`` -- one JSON line each."""
+    """Delete *plan*'s paths -- then its harder ones while *usage* is over ``pressure`` -- one JSON line each.
+
+    Once *spent* answers true it stops between paths and between commands: the next pass plans the rest again.
+    """
     freed = [0, 0]
     by_rule: dict[str, tuple[int, int, int]] = {}
 
@@ -164,16 +174,16 @@ def apply(
         row = {'path': str(doomed.path), 'bytes': size, 'files': files, 'rule': doomed.rule, 'dry_run': dry_run}
         say(json.dumps({'event': EVENT, **row}))
 
-    for doomed in plan.doomed:
+    for doomed in _until(spent, plan.doomed):
         one(doomed)
     if usage is not None and usage.fraction(*freed) >= policy.pressure:
         files_bind = usage.binding(*freed) == 'files'  # then the sha holding most files first
-        for doomed in files_first(plan.harder, lambda d: d.path.parent) if files_bind else plan.harder:
+        for doomed in _until(spent, files_first(plan.harder, lambda d: d.path.parent) if files_bind else plan.harder):
             if usage.fraction(*freed) <= policy.target:
                 break
             one(doomed)
     # nothing went: nothing for git or the cache to forget -- but the uv cache bound runs every pass (plan.every)
-    for argv in (*(plan.commands if by_rule else ()), *plan.every):
+    for argv in _until(spent, (*(plan.commands if by_rule else ()), *plan.every)):
         say(json.dumps({'event': EVENT, 'command': list(argv), 'dry_run': dry_run}))
         if not dry_run:
             run(list(argv), capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
@@ -308,13 +318,15 @@ def serve_pass(
     now: datetime | None = None,
     planner: Callable[..., Plan] | None = None,
     only_over: bool = False,
+    spent: Callable[[], bool] = lambda: False,
 ) -> Freed | None:
     """One pass, every tick (module docstring): ``None`` when another serve of the account holds it.
 
     *only_over* is the QUOTA GUARD's pass, run before a tick claims: ``None`` -- nothing planned -- unless the
     measured usage is at the ``pressure`` line (an unread quota leaves it to the routine pass that ends the tick).
 
-    *account* is the declared account root (:func:`lab_commons.hpc.layout.local_root` unless given).
+    *account* is the declared account root (:func:`lab_commons.hpc.layout.local_root` unless given); *spent* bounds
+    the deletions (:func:`apply`).
     """
     home = Path.home() if home is None else home
     account = Path(local_root().root) if account is None and cluster else (account or root)
@@ -333,7 +345,7 @@ def serve_pass(
         for note in plan.notes:
             say(f'[retention] {note}')
         plan = _with_left_behind(plan, home, account, say) if cluster else plan
-        done = apply(plan, policy, usage=measured, dry_run=False, say=say, run=run)
+        done = apply(plan, policy, usage=measured, dry_run=False, say=say, run=run, spent=spent)
     for line in quotawatch.lines(quotawatch.freed(measured, done.freed_bytes, done.freed_files), policy):
         say(f'[retention] {line}')
     if done.over:

@@ -1014,8 +1014,8 @@ def test_only_a_cluster_host_cleans_the_artifact_stores_and_a_failed_cleanup_ala
     monkeypatch.setattr(_forgeserve_tidy, 'tidy_due', due)
     cleaned: list[tuple[Path, str]] = []
 
-    def tidy(root: Path, _client: object, *, account: str, say: object) -> tuple[str, ...]:
-        del say
+    def tidy(root: Path, _client: object, *, account: str, say: object, spent: object) -> tuple[str, ...]:
+        del say, spent
         cleaned.append((root, account))
         return ()
 
