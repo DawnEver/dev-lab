@@ -77,12 +77,14 @@ __all__ = [
     'declared',
     'frozen_paths',
     'index_object',
+    'issuer_key',
     'judge',
     'main',
     'parse',
     'pinned_files',
     'receipt_problems',
     'refuse_write',
+    'repo_name',
     'shell_targets',
     'subject',
 ]
@@ -175,7 +177,7 @@ def subject(repo: str, freeze_bytes: bytes) -> str:
     return f'{repo} {hashlib.sha256(freeze_bytes.replace(b"\r\n", b"\n")).hexdigest()}'
 
 
-def _issuer_key() -> Ed25519PublicKey | None:
+def issuer_key() -> Ed25519PublicKey | None:
     """The declared issuer key (:func:`dev_lab.ops.consent.client.public_key`); ``None`` when none is declared."""
     from dev_lab.ops.consent.client import public_key  # noqa: PLC0415 -- only a judged repo pays for the client
 
@@ -225,7 +227,8 @@ def declared(root: Path) -> bool:
     return data is not None and (not data or declared_table(data, _TABLE) is not None)
 
 
-def _repo(root: Path) -> str:
+def repo_name(root: Path) -> str:
+    """The repo name *root* declares in `[tool.dev_lab.freeze]`: half the consent subject; raises when unnamed."""
     table = declared_table(_manifest(root) or {}, _TABLE) or {}
     repo = table.get('repo')
     if not isinstance(repo, str) or not repo:
@@ -384,13 +387,13 @@ def _problems(root: Path) -> list[str]:
     if text is None:
         return [f'[tool.dev_lab.{_TABLE}] is declared but {FREEZE_FILE} is not tracked']
     try:
-        repo = _repo(root)
+        repo = repo_name(root)
         freeze = parse(text.decode('utf-8'))
     except ValueError as exc:
         door = f'{_python()} -m dev_lab.dev.dep --bootstrap {root}'
         return [f'{exc} -- {UNREADABLE}, re-bootstrap the venv to the lock`s dev-lab first: {door}']
     receipt = _staged(root, RECEIPT_FILE)
-    found = receipt_problems(repo, text, receipt, _issuer_key()) + judge(freeze, lambda p: index_object(root, p))
+    found = receipt_problems(repo, text, receipt, issuer_key()) + judge(freeze, lambda p: index_object(root, p))
     return found + _rows_parse(root, freeze)
 
 
@@ -483,7 +486,7 @@ def _request(root: Path, now: datetime) -> str:
     """Write the consent request approving *root*'s drafted freeze file; the line naming the grant."""
     text = (root / FREEZE_FILE).read_bytes()
     parse(text.decode('utf-8'))  # a malformed draft is refused before the user spends a code
-    want = subject(_repo(root), text)
+    want = subject(repo_name(root), text)
     where = root / 'output' / 'logs' / now.strftime('%y/%m/%d') / 'consent'
     where.mkdir(parents=True, exist_ok=True)
     request = where / f'freeze-{want.rsplit(" ", 1)[1][:12]}.json'
@@ -498,7 +501,7 @@ def _request(root: Path, now: datetime) -> str:
 def _receipt(root: Path, credential: Path) -> list[str]:
     """Place *credential* as *root*'s receipt once it approves the freeze file as it stands; the problems, else none."""
     data = credential.read_bytes()
-    problems = receipt_problems(_repo(root), (root / FREEZE_FILE).read_bytes(), data, _issuer_key())
+    problems = receipt_problems(repo_name(root), (root / FREEZE_FILE).read_bytes(), data, issuer_key())
     if not problems:
         (root / RECEIPT_FILE).write_bytes(data)
     return problems
