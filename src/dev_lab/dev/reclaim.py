@@ -435,8 +435,12 @@ def reclaim(
     limit: int | None = None,
     quiet_s: float = QUIET_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
+    say: Callable[[str], None] | None = None,
 ) -> tuple[str, ...] | None:
     """Remove every reclaimable lease; one line per lease, then a summary line. ``None``: unreadable.
+
+    *say* hears each line the moment it is decided, so a long run is never silent.
+
 
     A reclaimable lease is deleted WHOLE, its ``output/`` included -- regenerable logs and cache; nothing moves
     into the main checkout (NO-BACKUP-COPIES, user 2026-11-23: moving outputs home was a backup) -- and git's
@@ -462,6 +466,8 @@ def reclaim(
         else:
             line, verdict = _taken(root, lease.path, label)
         out.append(line)
+        if say:
+            say(line)
         if verdict in counts:
             counts[verdict] += 1
         else:
@@ -469,4 +475,7 @@ def reclaim(
     if apply:
         git_out(root, 'worktree', 'prune')
     shown = {verb: n for verb, n in counts.items() if n or verb in {'removed', 'prunable'}}
-    return (*out, _summary(shown, kept))
+    summary = _summary(shown, kept)
+    if say:
+        say(summary)
+    return (*out, summary)
