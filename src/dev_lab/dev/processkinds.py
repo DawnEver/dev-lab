@@ -1,0 +1,85 @@
+"""PROCESS KINDS: what a live process IS, read from its command line -- a session, a hook, a forge reader, a holder.
+
+Split out of :mod:`dev_lab.dev.liverun` (MODULE-SIZE-ALARM): liverun decides whether a process is a live run of a tree;
+this module names the kinds every holder-facing message uses (``label``, ``describe``) and the forge readers a tree
+gate leaves out (``FORGE_HEARER``, ``WATCH``).
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from pathlib import Path
+from typing import TYPE_CHECKING, Final
+
+if TYPE_CHECKING:
+    from lab_commons.census import Process
+
+__all__ = [
+    'FORGE_HEARER', 'WATCH', 'describe', 'is_session', 'is_transient', 'is_watch', 'label', 'ssh_holder_dest',
+]  # fmt: skip
+
+#: A ``forgefeed await`` (TASK-HEARS-ITS-FORGE-EVENTS): a pure forge READER a waiting session keeps armed. It
+#: writes nothing in the tree and reports on no tree, so it is no run of one (v1 #1509: counted as one, it blocked
+#: every sync, switch and merge of its seat while landing moved main every few minutes).
+FORGE_HEARER: Final = re.compile(r'-m\s+dev_lab\.dev\.forgefeed\s+await\b')
+
+
+#: A holder that is a whole agent SESSION, not a run: an ai-lab session wrapper or the Claude CLI itself.
+_SESSION: Final = re.compile(r'-m\s+ai_lab\.session\b|(?:^|[\\/\s"])claude(?:\.exe)?(?:"|\s|$)')
+_MODULE: Final = re.compile(r'\s-m\s+([\w.]+)')
+
+#: A ``forge watch``: a READER of the forge, yet its interpreter holds its venv's files open, so it still locks the
+#: venv. Its state lives on the forge, so stopping and re-arming it loses nothing: the refusal names both doors.
+WATCH: Final = re.compile(r'-m\s+dev_lab.dev\.forge\s+watch\b')
+
+
+#: An sshhold HOLDER (:mod:`dev_lab.dev._sshholder`): it carries no run signature, so ``stoprun`` refuses it; the
+#: session's own ``close`` verb ends it. Group 1 is the held destination.
+_SSH_HOLDER: Final = re.compile(r'-m\s+dev_lab\.dev\._sshholder\s+(\S+)')
+
+
+def ssh_holder_dest(one: Process) -> str | None:
+    """The destination *one* holds when it is an sshhold holder, else ``None``."""
+    found = _SSH_HOLDER.search(one.command_line or '')
+    return found[1] if found else None
+
+
+#: A hook process: a ``dev_lab`` module started by a session hook (``agent_launcher.cjs``), alive for one tool call.
+_HOOK: Final = re.compile(r'agent_launcher\.js|-m\s+dev_lab\.[\w.]+\s+hook\b')
+
+
+def is_transient(one: Process) -> bool:
+    """Whether *one* holds an environment only in passing: an agent session or a hook it launched.
+
+    Neither is a verdict, and neither is the refused agent's to stop -- so the door is a new environment published
+    beside theirs (``dep --bootstrap ROOT``), never closing them (dev-lab #632: an upgrade never closes a session).
+    """
+    return is_session(one) or bool(_HOOK.search(one.command_line or ''))
+
+
+def is_watch(one: Process) -> bool:
+    """Whether *one* is a ``forge watch``."""
+    return bool(WATCH.search(one.command_line or ''))
+
+
+def is_session(one: Process) -> bool:
+    """Whether *one* is an agent session: worked around by another agent, never stopped by it."""
+    return bool(_SESSION.search(one.command_line or one.executable or ''))
+
+
+def label(one: Process) -> str:
+    """A short name for *one*: ``a Claude session``, else the module it runs (``app``), else its program."""
+    if is_session(one):
+        return 'a Claude session'
+    if is_watch(one):
+        return 'a forge watch'
+    words = (one.command_line or one.executable or '?').split()
+    program = Path(one.executable or words[0]).stem
+    module = _MODULE.search(one.command_line or '')
+    return module[1] if module else program
+
+
+def describe(runs: Iterable[Process]) -> str:
+    """One line per holder: its pid and short label -- what the reader waits for, never its full command line."""
+    return '\n'.join(f'  live run: pid {one.pid} ({label(one)})' for one in runs)
