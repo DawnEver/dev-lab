@@ -255,6 +255,7 @@ def _serve(
     monkeypatch.setattr(
         forgeservesteps, 'orphans', lambda *_a, **_k: []
     )  # reads open PRs: tests/test_dev_forgeorphan.py
+    monkeypatch.setattr(forgeservesteps, 'unanswered_step', lambda *_a, **_k: None)  # tests/test_dev_issuesla.py
     monkeypatch.setattr(forgeservesteps, 'ready_when_current', lambda *_a, **_k: [])  # its own tests
     monkeypatch.setattr(forgeservesteps, 'integration_tick', lambda *_a, **_k: Ticked((), tuple(children)))
     monkeypatch.setattr(

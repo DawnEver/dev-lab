@@ -204,6 +204,7 @@ class Marker(StrEnum):
     LANDED = 'landed'  #: a landed PR's one closing comment, keyed by the head sha (:mod:`dev_lab.dev.prlanded`)
     POLLER = 'poller'  #: the hosts issue's one poller lease (:mod:`dev_lab.dev.forgepoller`)
     BRANCH_REVIEW = 'branch-review'  #: a branch's one review record issue, keyed by the branch (branchreview)
+    UNANSWERED = 'unanswered'  #: an unanswered issue's escalation, keyed by its step (:mod:`dev_lab.dev.issuesla`)
 
 
 def marker(kind: Marker, key: str = '') -> str:

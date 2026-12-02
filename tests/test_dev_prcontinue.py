@@ -117,7 +117,7 @@ def test_candidates_are_unlanded_branches_without_an_open_pr(tmp_path: Path) -> 
 
 def test_the_serve_pass_opens_continuations_before_anything_prunes(monkeypatch: pytest.MonkeyPatch) -> None:
     order: list[str] = []
-    for name in ('prune_duty', 'hygiene', 'starved', 'prompt', 'relock', 'drift_step'):  # fmt: skip
+    for name in ('prune_duty', 'hygiene', 'unanswered_step', 'starved', 'prompt', 'relock', 'drift_step'):  # fmt: skip
         monkeypatch.setattr(forgeservesteps, name, lambda *_a, _n=name, **_k: order.append(_n))
     monkeypatch.setattr(forgeservesteps, 'serve_continue_landed', lambda *_a, **_k: order.append('continue'))
     carry(monkeypatch, HPC_REPO)  # the hpc tick merges and prunes

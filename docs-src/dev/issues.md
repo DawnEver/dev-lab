@@ -85,6 +85,25 @@ work_max_idle = "14 d"       # close a WORK issue not updated for longer than th
 - lab-commons declares no table: it runs on the defaults. A downstream repo declares the table only to tune
   a value; the keys are refused by name when unknown.
 
+## An issue gets an answer
+
+`dev_lab.dev.issuesla`, declared once per repo (every key optional; the defaults shown):
+
+```toml
+[tool.dev_lab.issues]
+routes = { wall = "toolchain", question = "integrator" }   # label -> the role (task slug) that answers it
+sla = "2 h"           # unanswered this long: the owner is named again, once
+user_after = "24 h"   # unanswered this long: labeled owner:integrator for the user, once
+```
+
+- **Routed on open.** The hearer delivers a routed issue to the sessions subscribed to `task:<role>`
+  ([forgefeed](forgefeed.md)); an `owner: <role>` body line (an audit) wins over a label.
+- **Listed.** `python -m dev_lab.dev.forge issue unanswered [--older 30m] [--label wall,question] [--json]`: open
+  issues no comment answers but the filer's (login and provenance stamp), oldest first, with age and owner.
+- **Escalated** by the repo's poller each serve tick: past `sla` one comment names the owner (its change wakes the
+  owner's sessions); past `user_after` the label `owner:integrator` and one comment. Hidden markers make each step
+  once; each issue past its SLA is an `integration` alarm on the host card (`forge queue`).
+
 ## Labels the machinery reads
 
 | label | read by | effect |
@@ -93,6 +112,7 @@ work_max_idle = "14 d"       # close a WORK issue not updated for longer than th
 | `priority:<n>` | the scheduler | adds `n` |
 | `forge:request` | the scheduler | makes the issue a queued request (`producer = "<declared name>"` and `sha = "<40-hex>"` in its body) |
 | `request:done` | serve | a request whose producer exited 0; the host closes it as it labels it |
+| `wall`, `question` (declared routes) | the hearer, `issuesla` | routes the issue to its answering role |
 | `keep` | the artifact store | pins its sha's artifacts past retention ([artifacts](artifacts.md)) |
 
 No other label carries state.

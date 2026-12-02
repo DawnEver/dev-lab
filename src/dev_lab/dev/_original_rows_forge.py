@@ -177,6 +177,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgegates',  # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
     'issueclaim',  # leased issue claims and the queue render, split from forgeissue (2026-11-30)
     'issuecomments',  # issue comment reads, split from forgeissue (2026-11-30)
+    'issuesla',  # ORIGINAL: 2026-12-02, issue label routes, the unanswered list and its escalation (v1, 198 silent)
     'forgetaskplan',  # a tracked task's plan, scope and verified closure, split from forgeissue (2026-11-30)
     'forgedeadline',  # ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
     'forgegittimeout',  # ORIGINAL: 2026-11-30, a git timeout under a forge verb is retried, then named

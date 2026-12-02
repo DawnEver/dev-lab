@@ -3,7 +3,9 @@
 How a task hears the forge (docs-src/dev/forgefeed.md):
 
 * SUBSCRIPTION IS A LABEL. An issue or PR carrying the label ``task:<slug>`` belongs to task ``<slug>``; a PR a
-  session of the task opened or pushed (:mod:`dev_lab.dev.sessionprs`) belongs to it too. Nothing else subscribes.
+  session of the task opened or pushed (:mod:`dev_lab.dev.sessionprs`) belongs to it too; so does an issue whose label
+  the repo routes to a role (``[tool.dev_lab.issues] routes``, :mod:`dev_lab.dev.issuesla`: a new ``wall`` reaches
+  ``task:toolchain``) or whose body names its ``owner:``. Nothing else subscribes.
 * ONE READ PER REPOSITORY PER TICK. :func:`read_feed` asks each declared repository (the machine file's ``[repos]``)
   for its issues and PRs updated since that repository's persisted cursor
   (``/repos/<o>/<r>/issues?state=all&since=<cursor>``, the same on GitHub and Gitea; further pages only while full) --
@@ -57,6 +59,7 @@ from dev_lab.dev import (
     branchpolicy,
     forgewaves,
     forumthreads,
+    issuesla,
     native_session,
     sessionfeed,
     sessionprs,
@@ -86,7 +89,7 @@ from dev_lab.dev.sessionpoll import poll_session
 from dev_lab.ops.consent.door import endpoint_send
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Iterable, Iterator, Mapping
 
     from dev_lab.dev.forgework import Client
 
@@ -173,6 +176,19 @@ def _forges() -> list[Forge]:
     return forges
 
 
+def _routes() -> dict[str, Mapping[str, str]]:
+    """Each declared repository's label -> role routes (:mod:`dev_lab.dev.issuesla`); a bad declaration is said."""
+    found: dict[str, Mapping[str, str]] = {}
+    for path in _checkouts():
+        try:
+            found[forge_from_remote(path).identity] = issuesla.load(path).routes
+        except ValueError as refused:
+            emit(f'{RULE}: {path} routes no issue label -- {refused}; door: fix it in that repo pyproject', err=True)
+        except OSError, subprocess.CalledProcessError:
+            continue
+    return found
+
+
 def poll_once(
     *, clients: Callable[[Forge], Client], forges: Callable[[], Iterable[Forge]] | None = None, now: float | None = None
 ) -> tuple[str, ...]:
@@ -183,7 +199,11 @@ def poll_once(
     hearer (v1 #1 comment 62476).
     """
     started = time.time() if now is None else now
-    hosts = _forgefeed_hear.hear_feed(clients, (forges or _forges)())
+    declared = _routes()
+    default = issuesla.policy_of({}).routes
+    hosts = _forgefeed_hear.hear_feed(
+        clients, (forges or _forges)(), lambda forge: declared.get(forge.identity, default)
+    )
     covers: list[str] = []
     faults: list[str] = []
     for session in _forgefeed_inbox.sessions():

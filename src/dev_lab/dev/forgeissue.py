@@ -34,12 +34,14 @@ import re
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev import issuesla
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S, Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -242,12 +244,28 @@ def _parser() -> argparse.ArgumentParser:
     window.add_argument('--last', type=int, default=None, metavar='K', help='only the newest K comments')
     one = verbs.add_parser('comment-view', help='one comment by its id')
     one.add_argument('id', type=int)
-    for sub in (claiming, status, listing, wide, view, one):
+    silent = verbs.add_parser('unanswered', help='open issues nobody but the filer answered, oldest first')
+    silent.add_argument('--older', type=lease_of, default=timedelta(0), help='only those waiting this long: 30m, 2h')
+    silent.add_argument('--label', default='', help='only those carrying any of these labels: wall,question')
+    for sub in (claiming, status, listing, wide, view, one, silent):
         sub.add_argument('--json', action='store_true', help='print the normalized result as JSON')
     return parser
 
 
 type _Result = Comment | IssueState | IssueThread | IssueComment | tuple[IssueComment, ...]
+
+
+def _unanswered(client: Client, root: Path, args: argparse.Namespace) -> int:
+    """``unanswered``: the listing (:func:`dev_lab.dev.issuesla.unanswered`), oldest first, with its count."""
+    now = datetime.now(UTC)
+    labels = [one for one in args.label.split(',') if one]
+    found = issuesla.unanswered(client, issuesla.load(root), now=now, older=args.older, labels=labels)
+    if args.json:
+        rows = [dataclasses.asdict(one) | {'age_s': one.age(now).total_seconds()} for one in found]
+        emit(json.dumps(rows, indent=2, default=str))
+        return 0
+    emit('\n'.join([*(one.line(now) for one in found), f'{len(found)} unanswered issue(s)']))
+    return 0
 
 
 def _run(client: Client, root: Path, args: argparse.Namespace) -> _Result:
@@ -274,7 +292,7 @@ def main(
     """The ``forge issue`` verbs this module owns: derived state, claims and comment reads.
 
     ``claim|status|comments <N>`` | ``view <N> --comments [--since ISO|--last K]`` | ``comments-since <ISO>`` |
-    ``comment-view <id>``.
+    ``comment-view <id>`` | ``unanswered [--older 30m] [--label wall,question]``.
 
     Exit 1 on a forge failure, 2 on a refusal.
     """
@@ -282,6 +300,8 @@ def main(
     root = Path.cwd() if cwd is None else cwd
     client = client_for(root, env=env, transport=transport)
     try:
+        if args.verb == 'unanswered':
+            return _unanswered(client, root, args)
         result = _run(client, root, args)
     except ForgeCallFailed as failed:
         emit(f'[forge] {failed}', err=True)

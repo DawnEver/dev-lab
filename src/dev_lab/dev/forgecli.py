@@ -1,7 +1,8 @@
 """``python -m dev_lab.dev.forge <noun> <verb>`` -- the one noun dispatch over the ``forge*`` doors.
 
 ``status`` for commit statuses, ``issue claim|status|comments|comments-since|comment-view|view --comments``
-for derived issue state and comment reads (a bare ``issue view N`` prints the thread too), ``auth`` for the token,
+for derived issue state and comment reads (a bare ``issue view N`` prints the thread too), ``issue unanswered`` for
+the open issues nobody answered, ``auth`` for the token,
 ``protect plan|check|apply`` for the declared branch protection,
 ``publish`` for the status outbox, ``records`` for
 run records, ``run show <sha>`` for what a cluster run published (each round's losses, the final
@@ -159,7 +160,7 @@ PR_VERBS: dict[str, Callable[[list[str]], int]] = {
 }
 
 #: The ``issue`` verbs :mod:`forgeissue` owns; every other ``issue`` verb is the issue/PR door's.
-ISSUE_VERBS = frozenset({'claim', 'status', 'comments', 'comments-since', 'comment-view'})
+ISSUE_VERBS = frozenset({'claim', 'status', 'comments', 'comments-since', 'comment-view', 'unanswered'})
 
 
 def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -> int:

@@ -8,11 +8,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs, taskledger
+from dev_lab.dev import _forgefeed_inbox, issuesla, sessionfeed, sessionprs, taskledger
 from dev_lab.dev.forgethreads import Thread, is_own, own, read_feed, route
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable
+    from collections.abc import Callable, Iterable, Mapping
 
     from dev_lab.dev.forge import Forge
     from dev_lab.dev.forgework import Client
@@ -32,15 +32,22 @@ def open_pr_tasks() -> dict[str, set[str]]:
     return tasks
 
 
-def hear_feed(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> tuple[str, ...]:
-    """One read per declared repository; each changed thread to its tasks' queues and its sessions' inboxes."""
+def hear_feed(
+    clients: Callable[[Forge], Client],
+    forges: Iterable[Forge],
+    routes: Callable[[Forge], Mapping[str, str]] = lambda _forge: issuesla.policy_of({}).routes,
+) -> tuple[str, ...]:
+    """One read per declared repository; each changed thread to its tasks' queues and its sessions' inboxes.
+
+    *routes* is each repository's label -> role declaration (:mod:`dev_lab.dev.issuesla`).
+    """
     pr_tasks, mine, subs = open_pr_tasks(), own(), sessionfeed.subscribers()
     heard_repos: list[str] = []
     for forge in sorted(set(forges), key=lambda f: f.identity):
-        threads = read_feed(clients(forge))
+        threads, routed = read_feed(clients(forge)), routes(forge)
         heard_repos.append(forge.identity)
         for thread in threads:
-            deliver_thread(thread, route(thread, thread.labels, pr_tasks), subs, mine)
+            deliver_thread(thread, route(thread, thread.labels, pr_tasks, routed), subs, mine)
     return tuple(heard_repos)
 
 

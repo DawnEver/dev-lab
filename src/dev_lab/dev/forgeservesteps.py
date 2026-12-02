@@ -49,6 +49,7 @@ from dev_lab.dev.forgetidy import load_hygiene
 from dev_lab.dev.forgetidy import tidy as issue_tidy
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.integrator import observe
+from dev_lab.dev.issuesla import serve_step as unanswered_step
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.prcontinue import serve_continue_landed
@@ -312,7 +313,8 @@ def repo_wide(
     """The repo-wide passes only the elected poller runs (:func:`dev_lab.dev.forgepoller.polls`).
 
     In order: open the continuations of landed branches (:mod:`dev_lab.dev.prcontinue`) -- before anything prunes a
-    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, starve, prompt,
+    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the unanswered issues
+    (:mod:`dev_lab.dev.issuesla`), starve, prompt,
     relock, and the drift census (:mod:`dev_lab.dev.drift`) -- after the relock, so it reads what the relock left. The
     family watch is per machine, not here (:func:`family`). The prune duty is the ``prune`` role's, run here only
     where the family binds it to ``hpc`` (:mod:`dev_lab.dev.roles`, D70).
@@ -325,6 +327,7 @@ def repo_wide(
     else:
         prune_duty(root, client(root), repo, now=clock(), say=say, alarm=alarm)
     hygiene(root, client(root), say=say)
+    unanswered_step(root, client(root), repo, now=clock(), say=say, alarm=alarm)  # an issue gets an answer
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
     relock(root, repo, client(root), say=say, alarm=alarm)

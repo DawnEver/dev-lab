@@ -3,7 +3,7 @@
 A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-FORGE-EVENTS`, D79, D81).
 
 - **Subscribe with a label.** Put `task:<slug>` on an issue or PR. A PR a session of the task opened or pushed is
-  subscribed already. Nothing else subscribes.
+  subscribed already; so is an issue whose label the repo routes to a role (below). Nothing else subscribes.
 - **One read per repository.** One machine hearer, `python -m dev_lab.dev.forgefeed run` (started at session start),
   asks each repository the machine file declares under `[repos]` for its issues and PRs updated since that
   repository's saved cursor (`issues?state=all&since=`). Labels come with each row, so routing costs no further
@@ -23,7 +23,13 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   the first prompt subscribes a session to the task its branch names. Every event lands in the session's inbox.
 - **Routed to its owning role.** An issue whose title names its owner -- `[integrator-tracked] ... (owner toolchain,
   ...)` -- or whose body carries an `owner: <role>` line belongs to the task of that name, so every session of the
-  role hears it without a subscribe (`forgethreads.OWNER`).
+  role hears it without a subscribe (`forgethreads.OWNER`). A label the repo routes does the same on open:
+  `[tool.dev_lab.issues] routes` (default `{ wall = "toolchain", question = "integrator" }`) sends a new `wall` to
+  `task:toolchain` and a `question` to `task:integrator` -- the integrator session subscribes that task. An issue
+  still unanswered past its SLA is escalated ([issues](issues.md#an-issue-gets-an-answer)).
+- **A busy thread loses no event (v1 #1285).** The cursor deduplicates by thread identity at its second, never by
+  time alone, so a thread changed in the cursor's second after the read is heard; and a session's own comment hides
+  the thread from it only when it brought no other new comment (the comment count the listing carries).
 - **A repo's forum, heard by every session in it.** A repo declares its all-seats threads (a queue, a coordination
   issue) in its own pyproject, `[tool.dev_lab.forum] threads = [1, 13]`; SessionStart subscribes the session to
   them by the checkout's origin, no task binding needed, and warns with the door while one is still unheard (hearer
