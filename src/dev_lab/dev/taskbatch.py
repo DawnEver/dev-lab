@@ -1,0 +1,204 @@
+"""SEVERAL TASK DECISIONS UNDER ONE USER APPROVAL, and a task's SEAT (D426/D427, #1311): the request half of the door.
+
+``python -m dev_lab.dev.task request ...`` records ONE request listing every item (:func:`items_of`):
+``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, or ``batch
+<file.toml>`` holding ``[[open]] slug=.. goal=.. [seat=..]`` and ``[[close]] slug=..`` tables (:func:`parse_file`).
+The user's ONE ``approve <code>`` grants every item (:func:`dev_lab.dev.taskauthority.grant_from_prompt`), and
+``task apply <code>`` (:func:`apply`) applies them in order through the ordinary verbs, so each item lands as its own
+journal line and commit -- history reads exactly as N single requests.
+
+ALL OR NOTHING: every item is checked (:func:`check`) before the request is recorded and again, with each grant and
+each verb's own dry run, before the first item is applied; one invalid item refuses the whole batch, naming it.
+
+A task's seat is its TASK.md front-matter field ``seat: <seat>``, written by ``task open --seat`` and changed by
+``task seat <slug> <seat>`` (:func:`set_seat`), which spends the user's ``seat`` grant like open and close do. Who may
+approve is unchanged: only the user's own prompt grants.
+"""
+
+from __future__ import annotations
+
+import re
+import tomllib
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Final, NamedTuple, cast
+
+from dev_lab.dev import taskauthority
+from dev_lab.dev._task_io import Branches, Forge, TaskRefused, commit, locked
+from dev_lab.dev._task_record import append_line, check_text, open_record, slug_of
+from dev_lab.dev.taskledger import ledger
+
+__all__ = ['UsageError', 'apply', 'check', 'items_of', 'parse_file', 'run', 'set_seat']
+
+#: The fields each verb's item may carry, its slug first.
+_FIELDS: Final = {'open': ('slug', 'goal', 'seat'), 'close': ('slug',), 'seat': ('slug', 'seat')}
+#: The tables a batch file may hold.
+_TABLES: Final = ('open', 'close')
+_OPEN_ARGS: Final = 3
+_SEAT_ARGS: Final = 3
+
+
+class _Through(NamedTuple):
+    """What :func:`apply` hands each verb: journal date, forge, branch reader (``None``: the real ones)."""
+
+    date: str | None
+    forge: Forge | None
+    branches: Branches | None
+
+
+class UsageError(ValueError):
+    """The words do not form a request; the caller prints the verb's usage."""
+
+
+def _named(item: dict[str, str]) -> str:
+    return f'{item.get("verb")} {item.get("slug")}'
+
+
+def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
+    verb, slug = item.get('verb', ''), slug_of(item.get('slug', ''))
+    if slug in seen:
+        msg = f'task {slug} is named twice in one request'
+        raise TaskRefused(msg)
+    seen.add(slug)
+    if verb not in _FIELDS:
+        msg = f'the verb {verb!r} is none of {", ".join(_FIELDS)}'
+        raise TaskRefused(msg)
+    if extra := sorted(set(item) - {'verb', *_FIELDS[verb]}):
+        msg = f'{", ".join(extra)} is no field of a {verb} item (fields: {", ".join(_FIELDS[verb])})'
+        raise TaskRefused(msg)
+    if verb == 'open':
+        check_text(item.get('goal', ''), 'the task goal')
+        if (root / slug).exists():
+            msg = f'task {slug} exists in the ledger'
+            raise TaskRefused(msg)
+    else:
+        open_record(root, slug)
+    if verb == 'seat' or item.get('seat'):
+        check_text(item.get('seat', ''), 'the task seat')
+
+
+def check(root: Path, items: Sequence[dict[str, str]]) -> None:
+    """Refuse the WHOLE of *items*, naming the first invalid one, unless every item is valid in the ledger *root*."""
+    if not items:
+        msg = 'a request lists at least one item'
+        raise TaskRefused(msg)
+    seen: set[str] = set()
+    for n, item in enumerate(items, 1):
+        try:
+            _check_one(root, item, seen)
+        except TaskRefused as refused:
+            msg = f'item {n} ({_named(item)}) refused, so the whole batch is: {refused}'
+            raise TaskRefused(msg) from None
+
+
+def parse_file(path: Path) -> list[dict[str, str]]:
+    """The items of a batch file: its ``[[open]]`` and ``[[close]]`` tables, in the order the file states them."""
+    try:
+        table = tomllib.loads(path.read_text(encoding='utf-8'))
+    except (OSError, tomllib.TOMLDecodeError) as failed:
+        msg = f'the batch file {path.as_posix()} does not read as TOML: {failed}'
+        raise TaskRefused(msg) from None
+    if extra := sorted(set(table) - set(_TABLES)):
+        msg = f'the batch file holds {", ".join(extra)}; its tables are [[open]] and [[close]]'
+        raise TaskRefused(msg)
+    items: list[dict[str, str]] = []
+    for verb, rows in table.items():
+        listed = cast('list[object]', rows) if isinstance(rows, list) else []
+        tables = [cast('dict[str, object]', r) for r in listed if isinstance(r, dict)]
+        if not tables or len(tables) != len(listed):
+            msg = f'{verb} in the batch file is an array of tables: [[{verb}]]'
+            raise TaskRefused(msg)
+        items.extend({'verb': verb, **{k: str(v) for k, v in row.items()}} for row in tables)
+    return items
+
+
+def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
+    """The items ``request <words>`` asks for; :class:`UsageError` when the words form none."""
+    sub, rest = (words[0], list(words[1:])) if words else ('', [])
+    if sub == 'open' and len(words) >= _OPEN_ARGS:
+        return [{'verb': 'open', 'slug': rest[0], 'goal': ' '.join(rest[1:]), **({'seat': seat} if seat else {})}]
+    if sub == 'close' and rest and not seat:
+        return [{'verb': 'close', 'slug': slug} for slug in rest]
+    if sub == 'seat' and len(words) == _SEAT_ARGS:
+        return [{'verb': 'seat', 'slug': rest[0], 'seat': rest[1]}]
+    if sub == 'batch' and len(rest) == 1 and not seat:
+        return parse_file(Path(rest[0]))
+    raise UsageError(sub)
+
+
+def set_seat(slug: str, seat: str, *, date: str | None = None, dry_run: bool = False) -> str:
+    """Set task *slug*'s ``seat:`` field, spending the user's ``seat`` grant; the journal line written."""
+    root = ledger()
+    check_text(seat, 'the task seat')
+    with locked(root):
+        found = open_record(root, slug)
+        authority = taskauthority.consume(root, 'seat', slug, dry_run=dry_run)
+        line = append_line(found, 'progress', f'seat: {seat} (authority {authority})', date, dry_run=True)
+        if dry_run:
+            return line
+        head = found.dir / 'TASK.md'
+        text = head.read_text(encoding='utf-8')
+        front, sep, body = text.partition('\n---\n')
+        front = re.sub(r'(?m)^seat: .*\n?', '', front).rstrip('\n') + f'\nseat: {seat}'
+        head.write_text(front + sep + body, encoding='utf-8')
+        append_line(found, 'progress', f'seat: {seat} (authority {authority})', date)
+        commit(root, f'chore(tasks): seat {slug} {seat}', slug)
+    return line
+
+
+def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -> str:
+    from dev_lab.dev import task  # noqa: PLC0415 -- the door's verbs import this module
+
+    verb, slug, date = item['verb'], item['slug'], through.date
+    if verb == 'open':
+        where = task.open_task(slug, item['goal'], seat=item.get('seat', ''), date=date, forge=through.forge,
+                               dry_run=dry_run)  # fmt: skip
+        return f'[task] opened {slug} at {where.as_posix()}'
+    if verb == 'close':
+        where = task.close(slug, cwd=cwd, date=date, forge=through.forge, branches=through.branches, dry_run=dry_run)
+        return f'[task] closed {slug}; archived to {where.as_posix()}'
+    return f'[task] {set_seat(slug, item["seat"], date=date, dry_run=dry_run)}'
+
+
+def apply(
+    code: str, cwd: Path, *, date: str | None = None, forge: Forge | None = None, branches: Branches | None = None,
+    dry_run: bool = False,
+) -> list[str]:  # fmt: skip
+    """Apply every item of the approved request *code* in order, each checked (its grant too) before the first.
+
+    *date*, *forge* and *branches* reach :func:`dev_lab.dev.task.open_task` and ``close``.
+    """
+    root, through = ledger(), _Through(date, forge, branches)
+    items = taskauthority.requested(root, code)
+    check(root, items)
+    for n, item in enumerate(items, 1):
+        try:
+            _one(item, cwd, dry_run=True, through=through)
+        except (TaskRefused, taskauthority.AuthorityRefused) as refused:
+            msg = f'item {n} ({_named(item)}) of request {code} refused, so nothing is applied: {refused}'
+            raise TaskRefused(msg) from None
+    if dry_run:
+        return [f'[task] would {_named(i)}' for i in items]
+    return [_one(item, cwd, dry_run=False, through=through) for item in items]
+
+
+def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False) -> str:
+    """The CLI's ``request``, ``apply`` and ``seat`` verbs; :class:`UsageError` when the words do not fit."""
+    if verb == 'apply':
+        if len(words) != 1:
+            raise UsageError(verb)
+        return '\n'.join(apply(words[0], cwd, dry_run=dry_run))
+    if verb == 'seat':
+        if len(words) != _SEAT_ARGS - 1:
+            raise UsageError(verb)
+        return f'[task] {set_seat(words[0], words[1], dry_run=dry_run)}'
+    items = items_of(words, seat=seat)
+    check(ledger(), items)
+    listed = '\n'.join(f'  {_named(i)}' for i in items)
+    if dry_run:
+        return f'[task] would record one request for:\n{listed}'
+    code = taskauthority.request(ledger(), items)
+    return (
+        f'[task] one request for:\n{listed}\nAsk the user to reply `approve {code}`; then run '
+        f'python -m dev_lab.dev.task apply {code}'
+    )

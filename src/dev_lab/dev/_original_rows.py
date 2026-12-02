@@ -201,6 +201,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'taskremind',  # the claim's end-of-turn push reminder, a light Stop row (2026-11-29), new here
     'taskjournal',  # a task's record read: the journal grammar and the union-duplicate reader, new here
     'taskauthority',  # the user's grant to open/close a task, from their own prompt only, new here
+    'taskbatch',  # several task decisions under one user approval, and the seat field (D426/D427, #1311), new here
     'taskmigrate',  # the one-time move of a checkout's retired task store into the ledger, new here
     'taskpublish',  # ORIGINAL: 2026-11-27, the ledger pushes its own write (v1 FAM-15), new here
     # ORIGINAL: no door brought a main checkout to its branch tip losslessly; agents did it by hand.
