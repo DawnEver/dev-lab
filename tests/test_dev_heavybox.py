@@ -10,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from lab_commons.box import GB, Capacity, ProcessEnd, Refused, hold
+from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold
 from lab_commons.box.ledger import BOX_ENV, INSIDE_ENV
 from lab_commons.compute import learned
 
@@ -300,3 +300,54 @@ def test_the_crate_step_claims_the_learned_price_learns_its_run_and_names_what_h
     assert 'Code.exe x9 9 GB' in held.truncated[0]
     assert 'cargo test:/other (pid 7)' in held.truncated[0]
     assert 'python -m lab_commons.box claims' in held.truncated[0]
+
+
+def _answering(answers: list[ProcessEnd], asked: list[float]) -> Callable[..., int]:
+    """A tee standing in for the box: each run records the next of *answers* and its claim lands in *asked*."""
+
+    def run(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+        del cwd, handle
+        asked.append(float(argv[argv.index('--mem-gb') + 1]))
+        record(argv, answers.pop(0))
+        return 0
+
+    return run
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_crate_step_killed_at_its_claim_retries_once_at_the_learned_higher_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 #734 (2026-12-02): a memory kill left the targeted verdict inconclusive; the learned retry is automatic."""
+    monkeypatch.setattr(cargostep, 'origin_url', lambda _root: V1)
+    monkeypatch.setattr(cargostep.buildidentity, 'identity', lambda _root: 'src1')
+    asked: list[float] = []
+    killed = ProcessEnd(-1, 'memory', int(heavybox.CARGO_MEM_GB * GB), 60.0, 30.0, 'fake', 'k', None)
+    passed = ProcessEnd(0, 'exit', 9 * GB, 60.0, 30.0, 'fake', 'k', None)
+    step = cargostep.crate_step(
+        tmp_path, CRATE, handle=io.StringIO(), tee=_answering([killed, passed], asked), cargo='cargo'
+    )
+    assert len(asked) == 2
+    assert asked[1] >= heavybox.CARGO_MEM_GB * learned.BOX_HEADROOM, 'the retry claims the learned price above the kill'
+    assert not step.truncated
+    assert step.reported
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_crate_step_killed_twice_is_cut_once_naming_the_memory_holders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cargostep, 'origin_url', lambda _root: V1)
+    monkeypatch.setattr(cargostep.buildidentity, 'identity', lambda _root: 'src1')
+    other = Holding('verify:/other', 7, 4, 6 * GB, {}, 0.0)
+    monkeypatch.setattr(heavybox, 'holdings', lambda: [other])
+    asked: list[float] = []
+    kill = ProcessEnd(-1, 'memory', int(heavybox.CARGO_MEM_GB * GB), 60.0, 30.0, 'fake', 'k', None)
+    step = cargostep.crate_step(
+        tmp_path, CRATE, handle=io.StringIO(), tee=_answering([kill, kill, kill], asked), cargo='cargo'
+    )
+    assert len(asked) == 2, 'one retry, never a loop'
+    (why,) = step.truncated
+    assert 'memory' in why
+    assert 'verify:/other (pid 7) holds 6.0 GB' in why
+    assert 'python -m lab_commons.box claims' in why

@@ -31,7 +31,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from lab_commons.box import GB, ProcessEnd, Refused, command, inside_a_claim, read_ended
+from lab_commons.box import GB, ProcessEnd, Refused, command, holdings, inside_a_claim, read_ended
 from lab_commons.compute import learned
 
 from dev_lab.dev.gitdirs import run_owner
@@ -61,6 +61,7 @@ __all__ = [
     'jobs',
     'learn_build',
     'learn_cargo',
+    'memory_killed',
     'refused',
 ]
 
@@ -238,6 +239,25 @@ def refused(record: Path | None) -> tuple[str, ...]:
         return (f'not run -- the box did not admit it: {ended}; {door}',)
     if ended is None:
         return (f'the box crashed: it left no record at {record} of how cargo ended',)
+    if ended.reason == 'memory':
+        why = (
+            f'the box killed cargo at its declared memory claim (peak {ended.peak_mem_bytes / GB:.1f} GB); '
+            f'memory held now: {_memory_holders()}; `python -m lab_commons.box claims` names the '
+            f'room -- re-issue when it drains, the next run claims more (learned)'
+        )
+        return (why,)
     if ended.killed:
-        return (f'the box killed cargo past its declared memory or wall ({ended.reason})',)
+        return (f'the box cut cargo at its {CARGO_WALL_S} s wall ({ended.reason}); a stuck build, see its output',)
     return ()
+
+
+def memory_killed(record: Path) -> bool:
+    """Whether the box ended the run recorded at *record* AT its declared memory claim (a retry's cue)."""
+    ended = read_ended(record)
+    return isinstance(ended, ProcessEnd) and ended.reason == 'memory'
+
+
+def _memory_holders() -> str:
+    """Every live claim holding memory on the box, ``what (pid N) holds X GB``; ``nothing`` when none."""
+    held = [f'{one.what} (pid {one.pid}) holds {one.mem_bytes / GB:.1f} GB' for one in holdings() if one.mem_bytes]
+    return '; '.join(held) or 'nothing on the ledger'
