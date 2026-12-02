@@ -327,10 +327,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'absent from the directory the tool actually consults must FAIL LOUDLY rather than sit there '
             'reading as protection.'
         ),
-        (
-            'src/dev_lab/dev/hook_install.py',
-            'tests/test_dev_hook_install.py',
-        ),
+        ('src/dev_lab/dev/hook_install.py', 'tests/test_dev_hook_install.py'),
     ),
     (
         'INSTALL-DOOR-DELIVERS-THE-DECLARATION',

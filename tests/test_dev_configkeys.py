@@ -88,6 +88,7 @@ def test_a_declared_schema_constant_is_read() -> None:
         "_KEYS = frozenset({'trunk', 'max_idle_hours'})\n"
         "LIMITS: Final = {'memory_gb': 3}\n"  # a dict of numbers named neither KEYS nor SCHEMA: no schema
         "_ANSWER = {'wall_s': 1}\n"
+        "COST: Final = {'mem_gb': MEM}\n"  # values that are UPPER_CASE constants, not types: no schema
     )
     found = schema_sites(source, 'm.py')
     assert [s.key for s in found] == ["RESOURCES['memory_gb']", "_KEYS['max_idle_hours']"]

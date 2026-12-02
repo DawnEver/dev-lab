@@ -24,10 +24,10 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgerequesthost import DONE_LABEL
-from dev_lab.dev.forgeschedule import labeled_issues
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, Issue

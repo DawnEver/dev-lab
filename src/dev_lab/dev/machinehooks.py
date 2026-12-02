@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
 import lab_commons.launch as _door
+from lab_commons.log import emit
 
 from dev_lab.dev import sessioncheck, sessionlanes
 
@@ -66,7 +67,7 @@ def main(
     local = words[:1] == ['run']
     event = words[1 if local else 0] if len(words) > int(local) else ''
     if event not in EVENTS:
-        sys.stderr.write(f'usage: python -m dev_lab.dev.machinehooks [run] {{{"|".join(EVENTS)}}}\n')
+        emit(f'usage: python -m dev_lab.dev.machinehooks [run] {{{"|".join(EVENTS)}}}', err=True)
         return 0
     text = (stdin or sys.stdin).read()
     try:

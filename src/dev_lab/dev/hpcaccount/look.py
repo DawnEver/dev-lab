@@ -25,7 +25,7 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``job <id|name>`` -- one job's ``sacct`` rows, then the tail of the log ITS KIND writes, which is never
   ``slurm-%j.out``: an ``envprep-<key12>`` job ``<root>/jobs/envprep/<key12>/prep.log``
   (``lab_commons.hpc.prep``), a ``lab-<name>`` job ``<root>/serve/<name>-<id>.log``
-  (:func:`~dev_lab.dev.hpcaccount.fleet.in_job`), a run job ``--output=/dev/null`` (its task log is node-local), so
+  (:func:`~dev_lab.dev.hpcaccount._fleet_kit.in_job`), a run job ``--output=/dev/null`` (its task log is node-local), so
   the ``results.jsonl`` of its newest run directory under ``<root>/jobs/*/``. Measured 2026-11-30: an integrator
   saw 90 of 201 jobs FAILED on a seat's card and no read could show one job's output;
 * ``modules [<pattern>]`` -- the Lmod modules matching *pattern* (``module -t avail``, ``module -t spider`` when

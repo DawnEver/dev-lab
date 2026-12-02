@@ -91,6 +91,7 @@ from dev_lab.dev import (
     standby,
     walls,
 )
+from dev_lab.dev._forgecli_stop import stopped_said
 from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
@@ -336,34 +337,6 @@ READ_BUDGET_S: Final = 45.0
 WRITE_BUDGET_S: Final = 180.0
 
 
-def _stopped(args: argparse.Namespace, stopped: BaseException) -> int:
-    """Say why the verb stopped and return 1; a ``pr create`` that opened nothing also names its door.
-
-    An answer that is no record (a ``KeyError``/``TypeError``/``ValueError`` reading it) is said only for
-    ``pr create``; on any other verb it is raised as it was. A ``SystemExit`` of 0 under ``pr create`` is a
-    refusal too: measured 2026-12-01 (a consumer, Gitea), the verb exited 0 with no output and no PR, and exit 0
-    is the one code a caller reads as "opened".
-    """
-    creating = (args.noun, args.verb) == ('pr', 'create')
-    if isinstance(stopped, SystemExit):
-        if not creating or stopped.code not in {0, None}:
-            raise stopped
-        stopped = RuntimeError(f'a step under the verb ended it with exit {stopped.code} and said nothing')
-    answered = isinstance(
-        stopped,
-        (ForgeCallFailed, AttachRefused, BudgetSpent, LabelMissing, ListingIncomplete, issuetracked.TrackedRefused),
-    )
-    if not answered and not creating:
-        raise stopped
-    if answered:
-        emit(f'[forge] {stopped}', err=True)
-    if isinstance(stopped, ForgeCallFailed) and stopped.report.attempts:
-        emit(stopped.report.attempts[-1].output, err=True)
-    if creating:
-        emit(forgepr.create_refused(args.head, args.base, stopped), err=True)
-    return 1
-
-
 def _budgeted(noun: str, verb: str) -> bool:
     return noun == 'issue' or (noun, verb) in {('pr', 'view'), ('pr', 'list')}
 
@@ -410,7 +383,7 @@ def issue_and_pr(
     except (
         ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, KeyError, TypeError, ValueError, SystemExit,
     ) as stopped:  # fmt: skip
-        return _stopped(args, stopped)
+        return stopped_said(args, stopped)
     _show(args, result)  # the opened PR is printed before any later step can end the process
     if thread:
         emit('\n\n'.join(map(forgeissue.shown, thread)))

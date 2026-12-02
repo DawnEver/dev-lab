@@ -8,14 +8,26 @@ here, before it fills an account; a row naming no layout directory is stale and 
 
 from __future__ import annotations
 
+import ast
+from pathlib import Path
+
 from lab_commons.hpc import layout
 
 from dev_lab.dev.retentionplan import PRODUCERS
 
 
 def _directories() -> set[str]:
-    prefix = f'{layout.ROOT}/'
-    return {name for name, value in vars(layout).items() if isinstance(value, str) and value.startswith(prefix)}
+    """Every module-level name of the layout whose f-string opens with ``ROOT`` or a directory already under it."""
+    under = {'ROOT'}
+    found: set[str] = set()
+    for node in ast.parse(Path(layout.__file__).read_text(encoding='utf-8')).body:
+        if not (isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name)):
+            continue
+        head = node.value.values[0] if isinstance(node.value, ast.JoinedStr) and node.value.values else None
+        if isinstance(head, ast.FormattedValue) and isinstance(head.value, ast.Name) and head.value.id in under:
+            under.add(node.target.id)
+            found.add(node.target.id)
+    return found
 
 
 def test_every_account_directory_has_a_retention_row() -> None:

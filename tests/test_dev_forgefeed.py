@@ -17,10 +17,20 @@ import pytest
 from _forge_state import FORGE, StateForge
 from _task_ledger import on_branch, open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionfeed, sessionpoll, sessionprs
+from dev_lab.dev import (
+    _forgefeed_hear,
+    _forgefeed_inbox,
+    forgefeed,
+    forgefeedstatus,
+    forgethreads,
+    sessionfeed,
+    sessionpoll,
+    sessionprs,
+)
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgepulls import ListingIncomplete
 from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.forgework import Client, PullRequest
 
 SHA = 'a' * 40
 
@@ -166,7 +176,7 @@ def _alpha() -> list[str]:
 
 def _hear(*forges: RepoForge) -> tuple[str, ...]:
     by = {f.forge: f for f in forges}
-    return forgefeed.hear_feed(lambda f: by[f], list(by))
+    return _forgefeed_hear.hear_feed(lambda f: by[f], list(by))
 
 
 def test_one_read_per_repository_whatever_the_number_of_subscribed_issues() -> None:
@@ -295,11 +305,11 @@ def test_one_unlistable_row_is_reported_and_the_hearer_keeps_hearing_the_rest(
     status_post(forge, SHA, context='tests/base', state='failure', description='boom')
     real = sessionpoll.pull_of
 
-    def pull_of(session: str, row: sessionprs.Row, client: object) -> object:
+    def pull_of(session: str, row: sessionprs.Row, client: Client) -> tuple[sessionprs.Row, PullRequest | None]:
         if row.branch == 'pr/v1-migration/s1-runtime':
             msg = '/pulls lists no closed PR for pr/v1-migration/s1-runtime'
             raise ListingIncomplete(msg)
-        return real(session, row, client)  # type: ignore[arg-type]
+        return real(session, row, client)
 
     monkeypatch.setattr(sessionpoll, 'pull_of', pull_of)
     forgefeed.poll_once(clients=lambda _f: forge, now=100.0)

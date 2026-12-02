@@ -53,6 +53,7 @@ def test_a_sync_under_a_stale_commons_rebuilds_and_publishes(tmp_path: Path) -> 
         [sys.executable, '-m', 'dev_lab.dev.dep', '--root', str(root), '--sync'],
         capture_output=True,
         text=True,
+        encoding='utf-8',
         env=env,
         check=False,
         timeout=120,

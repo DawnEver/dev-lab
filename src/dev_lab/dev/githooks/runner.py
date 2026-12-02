@@ -61,6 +61,7 @@ from dev_lab.dev.githooks._gitread import (
     staged_paths,
     worktree_diff,
 )
+from dev_lab.dev.githooks._rowdoor import door_lines, known_door
 from dev_lab.dev.githooks.gitfailure import git_failed
 from dev_lab.dev.githooks.table import ADVISORY, STAGES, Hook, hook_table
 
@@ -68,7 +69,6 @@ __all__ = [
     'IMPORT_ERROR_ENV',
     'PUSH_URL_ENV',
     'borrowed_interpreter',
-    'door_lines',
     'in_process',
     'resolve',
     'run_stage',
@@ -370,7 +370,7 @@ def _run_stage(
             hook, argvs, root, hook_stdin, runner, env=_stage_env(stage, git_args, env), tree=tree
         )
         given = chosen if hook.pass_files else ()
-        if code and not hook.advisory and (hook.remedy or _known_door(hook, given)):
+        if code and not hook.advisory and (hook.remedy or known_door(hook, given)):
             output = f'{output.rstrip()}\n{door_lines(stage, hook, given)}\n'
         if _report(stage, hook, code, output):
             failed[hook.id] = output
@@ -387,30 +387,6 @@ def _stage_env(stage: str, git_args: Sequence[str], env: Mapping[str, str] | Non
     """*env*, plus at pre-push :data:`PUSH_URL_ENV`."""
     pushed = {PUSH_URL_ENV: git_args[1]} if stage == 'pre-push' and len(git_args) > 1 else {}
     return {**(env or {}), **pushed}
-
-
-def _known_door(hook: Hook, paths: Sequence[str]) -> str:
-    """The door of a family tool row that declares none (ruff check, ruff format), else ``''`` (#1240)."""
-    tool = hook.run[2:] if hook.run[:2] == ('python', '-m') else hook.run
-    python, named = Path(sys.executable).as_posix(), ' '.join(paths) or '<paths>'
-    if tool[:2] == ('ruff', 'check'):
-        return (
-            f'{python} -m ruff check --fix {named}; findings ruff prints without [*] are not auto-fixable -- fix '
-            f'those by hand at the named line; then git add {named} and commit again'
-        )
-    if tool[:2] == ('ruff', 'format'):
-        return f'{python} -m ruff format {named}, then git add {named} and commit again'
-    return ''
-
-
-def door_lines(stage: str, hook: Hook, paths: Sequence[str] = ()) -> str:
-    """A failed row's door: ``<RULE>: <stage> row <id> failed`` and ``Door: <remedy> [paths]`` (#842).
-
-    A family tool row declaring no ``remedy`` (a consumer's ruff row) names the tool's own door
-    (:func:`_known_door`, #1240); a row with neither prints none, and its wall is recorded doorless.
-    """
-    door = ' '.join([hook.remedy, *paths]) if hook.remedy else _known_door(hook, paths)
-    return f'{hook.wall_rule()}: {stage} row {hook.id} failed on the findings above\n  Door: {door}'
 
 
 def _log(

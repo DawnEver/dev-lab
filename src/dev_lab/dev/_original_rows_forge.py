@@ -184,7 +184,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'retentionfailed',  # ORIGINAL: 2026-11-30, a failed run's tree kept the ruled 30 days (v1 #1 61252)
     'retentionqueue',  # ORIGINAL: 2026-12-01, the queue half of retention's in-flight rule, split from retentionplan
     'forgeadmission',  # ORIGINAL: 2026-12-01, a PR's admission gates computed from its live diff (D394)
-    'forgetrain',  # ORIGINAL: 2026-11-30, forge train build/show/land -- N PRs composed into one branch
+    'forgetrain',  # ORIGINAL: 2026-11-30, forge train build, show and land -- N PRs composed into one branch
     'prcatchup',  # ORIGINAL: 2026-12-01, a queued break-glass head catches up with integration first (D394)
     'forumthreads',  # ORIGINAL: 2026-11-30, a repo's declared forum threads, heard at SessionStart
     'sessionreceipt',  # ORIGINAL: 2026-11-30, read receipts: the newest comment each session read (D314)

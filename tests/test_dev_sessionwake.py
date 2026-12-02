@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, native_session, sessionwake
+from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, forgefeed, native_session, sessionwake
 from dev_lab.dev.forgeissue import IssueComment
 
 if TYPE_CHECKING:
@@ -140,7 +140,7 @@ def test_await_prints_every_new_comment_on_a_changed_thread_and_moves_the_read_r
 
         return read
 
-    monkeypatch.setattr(forgefeed, '_reader', reader)
+    monkeypatch.setattr(_forgefeed_session, 'reader', reader)
     _forgefeed_inbox.deliver('s9', f'{key} (issue) changed at 2026-11-30T10:05:00Z: t', thread=key)
     _forgefeed_inbox.deliver('s9', 'forge#4 (pr) status: green')  # PLANTED CONTROL: no thread, no comment read
     assert forgefeed.main(['await', '--session', 's9', '--timeout', '1 s']) == 0

@@ -18,7 +18,9 @@ from dev_lab.dev.hpcaccount.fleetcurrent import AT_INTEGRATION, RULE, at_integra
 def _git(root: Path, *argv: str) -> str:
     git = shutil.which('git')
     assert git is not None
-    return subprocess.run([git, '-C', str(root), *argv], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(
+        [git, '-C', str(root), *argv], capture_output=True, text=True, encoding='utf-8', check=True
+    ).stdout.strip()
 
 
 def _repo(tmp_path: Path) -> tuple[Path, str, str]:

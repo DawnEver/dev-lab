@@ -68,10 +68,8 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
-import re
 import subprocess
 import tomllib
-import urllib.parse
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -93,12 +91,12 @@ from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
 from dev_lab.dev import cargostep
-from dev_lab.dev._forgeschedule_requests import issue_labels, request_candidates
+from dev_lab.dev._forgeschedule_issues import backfilled, labeled_issues, optional
+from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgealarm import STARVED, Alarm
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND
-from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeorigin import head_login, origin_host_of
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerequest import (
@@ -107,26 +105,23 @@ from dev_lab.dev.forgerequest import (
 )
 from dev_lab.dev.forgescope import scope_of
 from dev_lab.dev.forgestatus import CARRIED_FROM
-from dev_lab.dev.forgework import GITEA, Client, is_pull
+from dev_lab.dev.forgework import GITEA, Client
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
 from dev_lab.dev.roles import HPC, TESTS, roles_at
 
 __all__ = [
-    'BACKFILL_LABEL',
     'INTEGRATION_HISTORY',
     'NOT_ADMITTED',
     'NO_HOST',
     'NO_ROOM',
     'OVER_BUDGET',
-    'backfilled',
     'candidates',
     'coalesced',
     'first_parents',
     'held',
     'host_weights',
-    'labeled_issues',
     'load_schedule',
     'over_budget',
     'ref_usage',
@@ -147,9 +142,6 @@ _TRACKING: Final = 'refs/remotes/origin/'
 #: How many first-parent commits of the integration tip the serve offers each tick (D395): a break-glass wave lands
 #: several merges between two ticks, and each needs its own verdict. Older ones are asked for by backfill.
 INTEGRATION_HISTORY: Final = 32
-#: The label of an issue naming integration commits to queue, one 40-hex sha a line (:mod:`dev_lab.dev.forgebackfill`).
-BACKFILL_LABEL: Final = 'backfill'
-_FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
 
 
 def load_schedule(root: Path) -> Schedule:
@@ -289,13 +281,6 @@ def first_parents(root: Path, ref: str, *, since: str = '', count: int = 0) -> l
     return _git(root, 'rev-list', '--first-parent', *bounds, f'{_TRACKING}{ref}').split()
 
 
-def backfilled(client: Client) -> tuple[str, ...]:
-    """Every sha an open :data:`BACKFILL_LABEL` issue names, in issue order, each once."""
-    bodies = (str(raw.get('body') or '') for raw in labeled_issues(client, BACKFILL_LABEL))
-    named = (line.strip().lower() for body in bodies for line in body.splitlines())
-    return tuple(dict.fromkeys(line for line in named if _FULL_SHA.fullmatch(line)))
-
-
 def _git(root: Path, *args: str) -> str:
     done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
                      timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
@@ -310,41 +295,6 @@ def _when(root: Path, sha: str, fallback: datetime) -> datetime:
 def _tips(root: Path) -> dict[str, str]:
     listed = _git(root, 'for-each-ref', '--format=%(refname) %(objectname)', _TRACKING)
     return {ref.removeprefix(_TRACKING): sha for ref, sha in (line.split(' ') for line in listed.splitlines() if line)}
-
-
-def labeled_issues(client: Client, label: str) -> tuple[dict[str, Any], ...]:
-    """Open issues carrying *label*, raw (pull requests excluded) -- every page, one call shape on both forges.
-
-    A page shorter than :data:`ISSUE_PAGE` is the last: request #51 is as visible as request #1.
-    """
-    query = client.backend.list_query.format(state='open', limit=ISSUE_PAGE) + '&labels=' + urllib.parse.quote(label)
-    found: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        listed = client.call('GET', f'{client.repo}/issues?{query}&page={page}') or []
-        found += [raw for raw in listed if not is_pull(raw) and label in issue_labels(raw)]
-        if len(listed) < ISSUE_PAGE:
-            return tuple(found)
-        page += 1
-
-
-#: Issues read per page of :func:`labeled_issues`.
-ISSUE_PAGE: Final = 50
-
-
-def optional[T](what: str, listing: Callable[[], Sequence[T]], say: Callable[[str], None]) -> Sequence[T]:
-    """An OPTIONAL listing: one that fails is said and served as empty; a credential refusal still raises.
-
-    The integration head and the claims are ESSENTIAL -- without them nothing can be produced, so they
-    raise. Open PRs and request issues only ADD candidates: losing them must not cost the head its part.
-    """
-    try:
-        return listing()
-    except ForgeCallFailed as failed:
-        if failed.credential_refused:
-            raise
-        say(f'[serve] skipped the {what}: {failed}')
-        return ()
 
 
 def _part_refs(

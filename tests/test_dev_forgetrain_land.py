@@ -14,7 +14,9 @@ import pytest
 from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
 
-from dev_lab.dev.forgetrain import LandDoors, TrainRefused, land, main, train_body, train_build, train_show, train_tree
+from dev_lab.dev._forgetrain_land import LandDoors, land, train_body
+from dev_lab.dev._forgetrain_model import TrainRefused, train_show, train_tree
+from dev_lab.dev.forgetrain import main, train_build
 
 
 def _make(root: Path, name: str, branch: str, base: str) -> str:

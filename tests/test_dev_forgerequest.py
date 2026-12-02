@@ -22,6 +22,7 @@ from test_dev_forgetick import API, LATER, PRODUCE, RETIRED_TABLE, _declare, _or
 
 from dev_lab.dev import _forgeproduce_box, forgeclaim, forgeproduce, forgerequesthost
 from dev_lab.dev._forgebackends import GITEA
+from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev.forgeclaim import MINE, REFUSED_AT_COMMIT, Claim, Work
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import (
@@ -35,7 +36,7 @@ from dev_lab.dev.forgerequest import (
     unserved,
 )
 from dev_lab.dev.forgerequesthost import DONE_LABEL, UNADMITTED
-from dev_lab.dev.forgeschedule import NOT_ADMITTED, labeled_issues
+from dev_lab.dev.forgeschedule import NOT_ADMITTED
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.producer import Owner, owned
 
