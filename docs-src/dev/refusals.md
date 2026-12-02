@@ -69,7 +69,7 @@ HINT: a bare network verb loses only the retry; force, delete and no-verify push
 ## SLEEP-POLL
 
 - **Why it is refused.** a loop that sleeps and reads the forge (`sleep 60; forge issue view 9`, `while ...; do ...; sleep 30; done`, `until gh pr view ...; do sleep ...`) spends one read per lap for every session that runs it, hears an event up to a lap late, and wakes nobody once the turn ends (D285 (b), D319 (3)). ONE machine hearer already reads each repository once per tick and queues every changed thread for each session that listens to it. The row binds on a line that both sleeps (`sleep`, `Start-Sleep`) and reads the forge (the family door, `gh`, `tea`, a forge REST path); `forgefeed` itself is the door, never refused.
-- **The exit.** Wait on the hearer as a bounded background command: `timeout 30m {python} -m dev_lab.dev.forgefeed await --session <id> --timeout 25m`. It returns on the first event, printing every comment on each changed thread the session has not read (author, time, first lines) and moving the session's read receipt; at its bound it names the re-arm line. What a session hears is `forgefeed subscribe` (docs-src/dev/forgefeed.md).
+- **The exit.** Wait on the hearer as a bounded background command: `timeout 30m {python} -m dev_lab.dev.forgefeed await --session <id> --timeout "25 min"`. It returns on the first event, printing every comment on each changed thread the session has not read (author, time, first lines) and moving the session's read receipt; at its bound it names the re-arm line. What a session hears is `forgefeed subscribe` (docs-src/dev/forgefeed.md).
 
 ## HOOK-UNDER-FIVE-SECONDS
 
