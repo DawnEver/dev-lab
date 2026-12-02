@@ -29,6 +29,7 @@ from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgegates import Wall, breakglass_walls, frozen_walls
 from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
 
 if TYPE_CHECKING:
@@ -65,7 +66,9 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     if breakglass:
         return [*walls, *breakglass_walls(root, client, pull)]
     accepted = ACCEPTED.get(client.backend.name, HPC)
-    if (kind := roles_at(root).kind(TESTS)) != accepted:
+    # THE ONE DECLARED EXCEPTION (user ruling 2026-12-02): a manifest gated by its own merge_checks (the config repo,
+    # rulings 2026-11-12/-16) lands on those checks, which the merge decision reads in place of the test parts.
+    if not load_policy(root).merge_checks and (kind := roles_at(root).kind(TESTS)) != accepted:
         walls.append(Wall(
             PRODUCER,
             f'{client.forge.owner}/{client.forge.repo} on {client.backend.name} lands only on {accepted} '
