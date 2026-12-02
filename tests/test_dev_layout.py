@@ -674,3 +674,20 @@ def test_the_kit_installed_hook_files_pass_whatever_suffix_the_consumer_row_stil
     found = layout_violations(root)[1]
     assert len(found) == 1, found
     assert found[0].startswith('.claude/hooks/stray.cjs: .cjs is not allowed under .claude/hooks'), found
+
+
+def test_a_journalled_verdict_of_an_older_kit_is_never_replayed(tmp_path, monkeypatch) -> None:
+    """A verdict journalled by an older kit is rescanned once the kit changes (v1 #891, 2026-12-02).
+
+    A scan by the pre-#1262 kit journalled `.cjs is not allowed under .claude/hooks`; once the venv took the new
+    kit, the unchanged directory replayed that verdict, so one worktree refused and its sibling (never scanned by
+    the old kit) passed. The journal is keyed by the judge too, not only by the declaration.
+    """
+    hooks = "'.claude/hooks' = ['deny-commands.js', 'venv_resolver.js', 'py.js', 'deny-rules.json']\n"
+    root = _checkout(tmp_path, _TABLE + hooks)
+    for rel in KIT_INSTALLED:
+        _plant(root, rel)
+    monkeypatch.setattr(layout, 'KIT_INSTALLED', frozenset())
+    assert layout_violations(root, incremental=True)[1], 'PLANTED CONTROL: the old kit refused the .cjs files'
+    monkeypatch.setattr(layout, 'KIT_INSTALLED', KIT_INSTALLED)
+    assert layout_violations(root, incremental=True)[1] == []

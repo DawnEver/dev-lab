@@ -253,19 +253,31 @@ def _boxed_tee(
     v1 #1 (2026-12-01): the targeted crate step teed ``cargo test`` straight to the host and escaped the Box
     (``tests/test_arch_every_cargo_step_is_boxed.py``). It claims the measured price of its crate
     (:func:`heavybox.cargo_cost`) and teaches the box what it ran at; a Box refusal truncates the step by name.
+    A run the box killed AT ITS MEMORY CLAIM re-runs ONCE at the claim the kill taught (v1 #734: the kill left the
+    verdict inconclusive); a second kill is a need past the learned price, cut naming what holds memory.
     """
-    with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
-        repo, crate = _origin(root), child[child.index('--manifest-path') + 1]
-        source = buildidentity.identity((root / crate).parent)
-        cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
-        outcome = Path(scratch) / 'outcome.json'
-        run, record = heavybox.boxed(
-            child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost
-        )
-        code = tee(run, cwd=root, handle=handle)
-        cut = heavybox.refused(record)
-        if record is not None:
+    repo, crate = _origin(root), child[child.index('--manifest-path') + 1]
+    source = buildidentity.identity((root / crate).parent)
+
+    def attempt() -> tuple[int, tuple[str, ...], float | None]:
+        """One boxed run: its exit, the box's cut, and the claim it was killed at (``None`` unless a memory kill)."""
+        with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
+            cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
+            outcome = Path(scratch) / 'outcome.json'
+            run, record = heavybox.boxed(
+                child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost
+            )
+            code = tee(run, cwd=root, handle=handle)
+            if record is None:
+                return code, (), None
+            killed = cost['mem_gb'] if heavybox.memory_killed(record) else None
             heavybox.learn_cargo(repo, record, crate, source)
+            return code, heavybox.refused(record), killed
+
+    code, cut, killed_at = attempt()
+    if killed_at is not None and repo:
+        handle.write(f'{name}: killed at its {killed_at:g} GB claim; retrying once at the learned higher claim\n')
+        code, cut, _ = attempt()
     if cut:
         return StepReport(name=name, truncated=tuple(f'{name}: {why}' for why in cut))
     return StepReport(name=name, reported=(name,), failures=(name,) if code else ())
