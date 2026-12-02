@@ -24,7 +24,6 @@ from test_dev_forgetick import (  # the autouse fixture applies here too: a requ
     PRODUCE,
     RETIRED_TABLE,
     _declare,
-    _integration_serves_its_tip,  # noqa: F401
     _origin,
     _tick,
 )
