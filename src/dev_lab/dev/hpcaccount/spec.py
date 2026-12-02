@@ -165,7 +165,7 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
         raise ValueError(msg)
     try:
         role = _role(path, raw.get('role', ''))
-        schedule = table.get('schedule', {}) if scheduled(role) else {}
+        schedule: dict[str, Any] = table.get('schedule', {}) if scheduled(role) else {}
         return Deployment(
             host=raw['host'],
             root=_root(path, raw, root or granted_root(table.get('hpc'), table.get('devhost', {}).get('host', ''))),
@@ -366,7 +366,7 @@ def role_serves(spec: Deployment) -> bool:
 
 def served(spec: Deployment) -> frozenset[str]:
     """The repos this account serves (:func:`serves_here`); malformed roles are not (its tick names why)."""
-    found = set()
+    found: set[str] = set()
     for repo in spec.repos:
         try:
             if serves_here(spec, repo):
@@ -384,7 +384,7 @@ def unserved(spec: Deployment) -> frozenset[str]:
     binds elsewhere (hosted CI) read as served and was refused for a credential nothing there uses (measured
     2026-11-22). A repo whose roles are unbound stays checked: its tick names why.
     """
-    found = set()
+    found: set[str] = set()
     for repo in spec.repos:
         try:
             if not _bound_here(spec, roles_of_url(repo.url)):
