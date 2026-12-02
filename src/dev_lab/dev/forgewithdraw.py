@@ -1,7 +1,7 @@
 """``forge run withdraw --ref <ref>``: a PR tip's own claims released RETRYABLE, its unstarted cluster tasks cancelled.
 
 ``forge run supersede`` settles only the claims on a ref's EARLIER heads; nothing withdrew a tip's OWN claim, and
-the one canceller (``lab_commons.hpc cancel``) runs on an account's login node. An integrator freeing the shared
+the one cancel door (``lab_commons.hpc cancel``) runs on an account's login node. An integrator freeing the shared
 Slurm allocation for an integration run needs that door (user ruling 2026-12-02, dev-lab #1305).
 
 :func:`withdraw_tip` posts each live claim on the ref's CURRENT tip ``error`` :data:`WITHDRAWN` -- a
