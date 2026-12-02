@@ -72,6 +72,7 @@ from dev_lab.dev import (
     forgecredential,
     forgeenroll,
     tomlleaves,
+    uvpin,
     vendordetect,
     vendorrow,
     volumefloor,
@@ -83,6 +84,7 @@ from dev_lab.dev.backedup import backups_dir, replace_backed_up
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.devdeclared import OWN_TABLE, declared, declared_by, layered, merge
 from dev_lab.dev.devschema import CHANNELS_TABLE, hpc_reach
+from dev_lab.dev.harness import context
 from dev_lab.dev.hpcaccount.grantslice import Unreadable, read_machine
 from dev_lab.dev.vendorhome import fill_remedy, unfilled
 from dev_lab.dev.venvpath import running_interpreter
@@ -153,6 +155,7 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
         layered = merge(layered, {OWN_TABLE: {'hooks': dev['hooks']}} if 'hooks' in dev else {})
         layered = merge(layered, {OWN_TABLE: {'forge_reach': dev['forge_reach']}} if 'forge_reach' in dev else {})
         layered = merge(layered, {OWN_TABLE: {'uv_cache': dev['uv_cache']}} if 'uv_cache' in dev else {})
+        layered = merge(layered, {OWN_TABLE: {uvpin.DECLARED: dev[uvpin.DECLARED]}} if uvpin.DECLARED in dev else {})
         if (
             not unmanaged and devservers.joins(dev) and (servers := dev.get(devservers.KEY))
         ):  # a registered workstation operates them all
@@ -394,10 +397,13 @@ def main(argv: list[str] | None = None) -> int:
         emit(f'refused: {broken}', err=True)
         return 0 if args.verb == 'session-start' else 2
     if args.verb == 'session-start':
+        own: Mapping[str, Any] = live.get(OWN_TABLE) or {}
         if where := familyrepos.notice():
             emit(where)  # every session starts knowing where the family's checkouts live
         if low := volumefloor.notice(Path.cwd()):
             emit(low)  # and whether its volume is under the [storage] floor (dev-lab#46)
+        if pinned := uvpin.notice(Path.cwd(), context().uv_python, intended=str(own.get(uvpin.DECLARED, ''))):
+            emit(pinned)  # an inherited UV_PYTHON the checkout refuses, before uv warns
         if said := notice(live):
             emit(said)
         return 0
