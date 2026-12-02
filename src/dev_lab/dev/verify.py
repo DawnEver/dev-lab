@@ -49,7 +49,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import buildidentity, cargostep, depneeds, ownerdag, passthrough, verifiedby
+from dev_lab.dev import cargostep, depneeds, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev.changeselect import changed_paths, select
@@ -213,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
         f'verify: refused -- selected path(s) not in the checkout {root}: {", ".join(missing)}' if missing else None
     )
     refused = refused or (None if targeted else outside)
+    refused = refused or _env_refusal(root, parsed.part, arguments, targeted=targeted)
     try:
         posted, arguments = (
             arguments,
@@ -220,7 +221,6 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ValueError as why:
         refused = refused or f'verify: refused -- {why}'
-    refused = refused or _env_refusal(root, parsed.part)
     refused = refused or scan_refusal(root)  # DECLARED-LAYOUT / NO-BACKUP-COPIES: the incremental scan, every run
     # IR-STALE-GENERATED / IR-VERSION-NOT-BUMPED (dev.irschema); OWNER-DAG / NO-DETOUR, when declared
     refused = refused or stale_refusal(root) or ownerdag.refusal(root) or passthrough.refusal(root)
@@ -321,16 +321,20 @@ def _post_cited(root: Path, log: str, posted: tuple[str, ...], *, part: str, pro
         emit(post_cited(root, log, posted, head=head_sha(root), dirt=status_paths(root), part=part))
 
 
-def _env_refusal(root: Path, part: str) -> str | None:
+def _env_refusal(root: Path, part: str, asked: tuple[str, ...], *, targeted: bool) -> str | None:
     """The environment unfit to judge, refused with its sync door.
 
     A native built from other inputs than the tree's (:mod:`dev_lab.dev.buildidentity`), so neither the run cache
-    nor pytest ever judges a stale binary; or a part whose need maps to an extra it lacks (D78).
+    nor pytest ever judges a stale binary -- unless a targeted run's tests never import it
+    (:mod:`dev_lab.dev.nativescope`, which names why); or a part whose need maps to an extra it lacks (D78).
     """
+    stale, note = nativescope.refusal(root, asked, targeted=targeted)
+    if note:
+        emit(note)
     if not part:
-        return buildidentity.refusal()
+        return stale
     try:
-        return buildidentity.refusal() or depneeds.missing_for_part(root, part)
+        return stale or depneeds.missing_for_part(root, part)
     except ValueError as why:
         return f'verify: refused -- {why}'
 
