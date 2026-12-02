@@ -68,6 +68,9 @@ def test_the_cli_lists_by_label_as_json_and_closes_as_json(monkeypatch, capsys, 
     forge.add_issue('plain')
     tagged = create(forge, 'tagged', '', 'need', ['task:x'])
     monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
+    # `issue close` reads the checkout's lane policy (a tracked close checks origin/<integration>)
+    policy = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
+    (tmp_path / 'pyproject.toml').write_text(policy, encoding='utf-8')
     assert forgecli.issue_and_pr(['issue', 'list', '--label', 'task:x', '--json'], cwd=tmp_path, env={}) == 0
     listed = json.loads(capsys.readouterr().out)
     assert [{k: one[k] for k in ('number', 'url', 'state', 'title')} for one in listed] == [

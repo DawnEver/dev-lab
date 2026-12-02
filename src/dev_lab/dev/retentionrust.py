@@ -8,7 +8,7 @@ one toolchain is 45-65 k files, so each toolchain no commit asks for is a quarte
   or of a tree a LIVE run file names, plus rustup's default only while a served checkout building Rust pins none.
   Measured 2026-12-01: a verification account still held 135 k files in ``~/.rustup`` -- the default and the trees of
   runs merely active within ``min_age`` kept a second toolchain beside the declared one. Every other toolchain goes
-  through ``rustup toolchain uninstall`` (:func:`uninstall_command`), rustup's own door, and ONLY WHILE NO JOB OF THE
+  through ``rustup toolchain uninstall`` (:func:`rustup_uninstall`), rustup's own door, and ONLY WHILE NO JOB OF THE
   ACCOUNT IS QUEUED OR RUNNING (a job may be building with it, or installing beside it); the pass runs in the tick,
   inside the account's declared setup. A pin that cannot be read, an unreadable queue or a busy one removes nothing,
   and the plan says which.
@@ -27,7 +27,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Final
 
-__all__ = ['RULE_REGISTRY', 'declared_channels', 'registry_sources', 'uninstall_command', 'unpinned_toolchains']
+__all__ = ['RULE_REGISTRY', 'declared_channels', 'registry_sources', 'rustup_uninstall', 'unpinned_toolchains']
 
 RULE_REGISTRY: Final = 'cargo-registry-src'
 _PIN_FILES: Final = ('rust-toolchain.toml', 'rust-toolchain')
@@ -89,7 +89,7 @@ def unpinned_toolchains(rustup: Path, channels: set[str] | None) -> list[str]:
     return [entry.name for entry in sorted(toolchains.iterdir()) if not _is_pinned(entry.name, channels)]
 
 
-def uninstall_command(home: Path, names: list[str]) -> tuple[str, ...] | None:
+def rustup_uninstall(home: Path, names: list[str]) -> tuple[str, ...] | None:
     """``rustup toolchain uninstall <names>``; ``None`` when there is nothing to remove or no rustup to remove it."""
     found = shutil.which('rustup')
     rustup = found or (

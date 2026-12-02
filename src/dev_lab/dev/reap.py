@@ -45,12 +45,14 @@ from lab_commons.proc import kill_process_tree
 from dev_lab.dev import indexlock
 from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
 from dev_lab.dev.harness import context
+from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = ['BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'main', 'reap', 'transcript_age']
 
 
 #: The door, as every refusal that sends a reader here spells it.
-DOOR: Final = 'python -m dev_lab.dev.reap (report; --apply stops what it lists)'
+#: Named by the printing interpreter, absolute: a bare ``python`` runs whatever PATH chose (BARE-PYTHON).
+DOOR: Final = f'{running_interpreter()} -m dev_lab.dev.reap (report; --apply stops what it lists)'
 _CMD_SHOWN: Final = 160
 #: The ``timeout [options] N[smhd]`` a command line starts with: the bound its launcher declared for it.
 _BOUND: Final = re.compile(r'^"?(?:\S*[\\/])?timeout(?:\.exe)?"?\s+(?:-\S+\s+)*(\d+(?:\.\d+)?)([smhd]?)\s')

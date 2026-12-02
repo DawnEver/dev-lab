@@ -608,7 +608,7 @@ def _toolchains(
     if not idle:
         why = f'toolchains {", ".join(names)} are declared by nothing; they go once no job of the account is queued'
         return (), (f'{why} or running',)
-    command = _rust.uninstall_command(home, names)
+    command = _rust.rustup_uninstall(home, names)
     if command is None:
         why = f'toolchains {", ".join(names)} are declared by nothing, but no rustup is on PATH or in ~/.cargo/bin'
         return (), (f'{why} to uninstall them',)
