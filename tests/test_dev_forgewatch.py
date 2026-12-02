@@ -98,3 +98,25 @@ def test_a_requeued_class_is_no_red_and_the_watch_waits_on() -> None:
     coded = {'context': 'tests/base', 'state': 'error', 'description': 'released: a defect class=code'}
     other.call('POST', f'{other.repo}/statuses/{SHA}', coded)
     assert watch(other, (SHA,), deadline_s=0, every_s=1, say=lambda _l: None) == 1
+
+
+def test_a_sha_with_no_statuses_is_named_at_once_repeated_and_ended_by_the_deadline() -> None:
+    """#1197: a head no CI posts for streamed nothing for 30 minutes, indistinguishable from a slow CI."""
+    said: list[str] = []
+    now = [0.0]
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+
+    code = watch(
+        StateForge(), (SHA,), deadline_s=1500, every_s=120, say=said.append, clock=lambda: now[0], sleep=sleep,
+        stream=True,
+    )  # fmt: skip
+    assert code == 3
+    empty = [line for line in said if 'no statuses' in line]
+    assert empty, said
+    assert said[0] == empty[0], 'the empty state is named at once'
+    assert empty[0].startswith(f'{SHA[:12]} no statuses'), empty[0]
+    assert 'CI' in empty[0], 'it says CI may not run for this ref'
+    assert 2 <= len(empty) <= 1500 // forgewatch.EMPTY_EVERY_S + 1, 'repeated at a bounded interval, not every poll'
+    assert said[-1].startswith(f'{SHA[:12]} deadline'), 'the deadline ends the watch with a verdict line'
