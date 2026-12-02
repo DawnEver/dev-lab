@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from dev_lab.dev._guard_repair import REPAIR_SEQUENCE, repair_check
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -92,25 +93,19 @@ KIT_INSTALLED: Final = frozenset({ENGINE_REL, LAUNCHER_REL, RESOLVER_REL, CATALO
 #: AND IT FAILS CLOSED (2026-10-21): a missing engine, a missing ``node`` or an engine that crashed exits
 #: nonzero-but-not-2, which the tool reads as a NON-BLOCKING error -- the same fail-open by another door.
 #: So the line is a POSIX wrapper: any engine exit but 0 exits 2 (blocking) naming why.
-#: ONE POLICY FOR A MISSING PART (dev-lab #639): no engine and no rules are the same broken guard -- the repair
-#: (:data:`REINSTALL_COMMAND`, one plain command matched by :data:`_REPAIR_CHECK`) passes, everything else is refused
-#: naming it. The repair always passes, engine or not: a guard that refuses its own reinstall has no door.
+#: ONE POLICY FOR A BROKEN GUARD (dev-lab #639, #1193, #1195): no engine, no rules, a pre-rename ``.js`` engine or an
+#: engine that crashed are the same broken guard -- the kit's repair invocations
+#: (:func:`dev_lab.dev._guard_repair.repair_check`) pass, everything else is refused naming the repair sequence. A
+#: guard that refuses its own repair has no door. A LIVE engine judges every command, repairs included.
 REINSTALL_COMMAND: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.agent_guard --install'
 
-#: Exit 0 when the hook payload's command is the reinstall alone: an interpreter or the launcher, the module, and
-#: ``--install [--force]`` -- no shell operator or newline, so nothing rides along with the repair.
-_REPAIR_CHECK: Final = (
-    r"""node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{let c="";"""
-    r"""try{c=String(JSON.parse(s).tool_input.command||"")}catch{}"""
-    r"""process.exit(/^[^;&|<>`()\n\r]*-m dev_lab\.dev\.agent_guard --install( --force)?$/.test(c.trim())?0:1)})'"""
-)
 HOOK_COMMAND: Final = (
     f'e="$CLAUDE_PROJECT_DIR/{ENGINE_REL}"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; i=$(cat); '
-    f'case "$i" in *"agent_guard --install"*) printf %s "$i" | {_REPAIR_CHECK} && exit 0;; esac; '
-    '[ -f "$e" ] && [ -f "$r" ] || { echo "agent-guard: no engine at $e or no rules at $r -- refused (fail closed); '
-    'repair: ' + REINSTALL_COMMAND.replace('"', '\\"') + '" >&2; exit 2; }; '
-    'printf %s "$i" | node "$e" "$r" || '
-    '{ echo "agent-guard: the engine exited $? -- refused (fail closed)" >&2; exit 2; }'
+    'if [ -f "$e" ] && [ -f "$r" ]; then printf %s "$i" | node "$e" "$r"; x=$?; [ $x = 0 ] && exit 0; '
+    'w="the engine exited $x"; else w="no engine at $e or no rules at $r"; '
+    '[ -f "${e%.cjs}.js" ] && w="$w (a stale .js engine predates the .cjs rename)"; fi; '
+    f'printf %s "$i" | {repair_check()} && exit 0; '
+    'echo "agent-guard: $w -- refused (fail closed); repair: ' + REPAIR_SEQUENCE.replace('"', '\\"') + '" >&2; exit 2'
 )
 
 
