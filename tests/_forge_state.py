@@ -278,11 +278,17 @@ class StateForge(Client):
         """Gitea's ``GET pulls/{base}/{head}``: the OLDEST PR of the pair, whatever its state, else 404.
 
         Measured 2026-11-10 on a consumer forge: the pair answered closed #6078 while open draft #6151 had the
-        same head and base, so the route is no "newest" lookup and a fake saying it was hid the defect.
+        same head and base, so the route is no "newest" lookup and a fake saying it was hid the defect. It matches
+        the head BRANCH, which a PR whose branch was deleted keeps only as ``head.label`` (v1 #1116, measured
+        2026-12-02: #995's ``head.ref`` read ``refs/pull/995/head``).
         """
         base, _, head = key.partition('/')
         base = urllib.parse.unquote(base)
-        found = [p for _, p in sorted(self.pulls.items()) if p['base']['ref'] == base and p['head']['ref'] == head]
+        found = [
+            p
+            for _, p in sorted(self.pulls.items())
+            if p['base']['ref'] == base and p['head'].get('label', p['head']['ref']) == head
+        ]
         if not found:
             raise ForgeCallFailed(Report(('GET', 'pull'), (Attempt(1, 404, 'not found', Diagnosis.UNCLASSIFIED),), 1))
         return found[0]
