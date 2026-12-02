@@ -121,7 +121,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgedraft',  # a PR opens as a draft until its author marks it ready (D53), new here
     'forgehold',  # a PR held from the merge tick by a label where its draft is refused, new here
     'forgeorphan',  # MERGE-OR-DELETE executed: an orphaned PR is labeled to the integrator (2026-11-15)
-    'forgebackfill',  # every integration commit without its parts is queued by name (D395), new here
     'forgebacklog',  # a ready head unreviewed past the bound pages once, new here
     'forgebreakglass',
     'forgeauthnotice',  # the session-start token check: a refused forge token heard before an agent complains

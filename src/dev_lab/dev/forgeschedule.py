@@ -11,15 +11,13 @@ claimer takes the feasible candidate with the highest SCORE, value per cost (wei
 EVERY HOST SERVES EVERY CLASS, from this one queue: ORDER is the rank, FIT is the admission
 (:func:`lab_commons.compute.admission.admit`); a host's ``[priority]`` orders, and claims nothing
 (:mod:`lab_commons.compute.priority`). A candidate's class comes from where it is: the declared
-integration branch is ``integration`` -- EVERY first-parent commit of it, not only its tip (D395, user ruling
-2026-12-01: every verdict comes from the serve hosts, break-glass merges included): its last
-:data:`INTEGRATION_HISTORY` commits and every sha an open :data:`BACKFILL_LABEL` issue names
-(:mod:`dev_lab.dev.forgebackfill`) --, the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never
-readiness), a pushed branch a declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs:
-:func:`train_refs`) ``pr`` too, for its cargo part alone -- the integrator's train runs ``cargo test`` and clippy on the
-fleet, its verdict read by ``forge watch <sha>`` --, an issue carrying the
-request label ``request``, and any other origin branch the class ONE ORDERED RULE names
-(``classes_by_ref``, first match); a branch no pattern matches is not served.
+integration branch is ``integration`` -- its TIP alone (user ruling 2026-12-02, replacing D395's every
+first-parent commit: an older head is superseded like any coalesced ref's, :mod:`dev_lab.dev.forgesupersede`) --,
+the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never readiness), a pushed branch a
+declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs: :func:`train_refs`) ``pr`` too,
+for its cargo part alone -- the integrator's train runs ``cargo test`` and clippy on the fleet, its verdict read by
+``forge watch <sha>`` --, an issue carrying the request label ``request``, and any other origin branch the class
+ONE ORDERED RULE names (``classes_by_ref``, first match); a branch no pattern matches is not served.
 
 ``base`` is an OPEN table of classes (``integration``, ``pr``, ``feature``, ``branch``, ``request`` by family default),
 ``boost`` is what the user attached on the forge (a declared label such as ``priority:user``, or an
@@ -47,8 +45,8 @@ Every duration is a quantity string (:mod:`lab_commons.quantity`); the loader ma
 :class:`~lab_commons.compute.model.Schedule`'s hour fields, and a retired unit-suffixed key (``prior_cost_h``,
 ``starve_after_hours``, ...) is refused with its new line (user ruling 2026-11-25).
 
-ONE RUN PER REF AND PART (D6, user ruling 2026-10-17). The integration branch is NEVER coalesced, whatever a
-``coalesce`` declaration says (D395): each of its commits is its own verdict. A ref of a ``coalesce`` class has
+ONE RUN PER REF AND PART (D6, user ruling 2026-10-17). A ref of a ``coalesce`` class (``integration`` among them by
+family default; tip-only, user ruling 2026-12-02) has
 at most one run of a part in flight across the fleet; its current tip waits behind that run
 (:mod:`dev_lab.dev.forgecoalesce`) and is tested next as one batch -- its holder withdraws that
 run's pending tasks for the tip at its next tick and lets its started ones drain (NEWEST-HEAD-ONLY, user ruling
@@ -91,7 +89,7 @@ from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
 from dev_lab.dev import cargostep
-from dev_lab.dev._forgeschedule_issues import backfilled, labeled_issues, optional
+from dev_lab.dev._forgeschedule_issues import labeled_issues, optional
 from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
@@ -112,14 +110,12 @@ from dev_lab.dev.partrows import row_part
 from dev_lab.dev.roles import HPC, TESTS, roles_at
 
 __all__ = [
-    'INTEGRATION_HISTORY',
     'NOT_ADMITTED',
     'NO_HOST',
     'NO_ROOM',
     'OVER_BUDGET',
     'candidates',
     'coalesced',
-    'first_parents',
     'held',
     'host_weights',
     'load_schedule',
@@ -139,9 +135,6 @@ NOT_ADMITTED: Final = 'not admitted'
 NO_ROOM: Final = 'no room'
 
 _TRACKING: Final = 'refs/remotes/origin/'
-#: How many first-parent commits of the integration tip the serve offers each tick (D395): a break-glass wave lands
-#: several merges between two ticks, and each needs its own verdict. Older ones are asked for by backfill.
-INTEGRATION_HISTORY: Final = 32
 
 
 def load_schedule(root: Path) -> Schedule:
@@ -177,8 +170,6 @@ def load_schedule(root: Path) -> Schedule:
         replaces = key == 'classes_by_ref' or not isinstance(current, Mapping)
         merged[key] = given if replaces else {**current, **given}
     schedule = dataclasses.replace(default, **merged)
-    # D395 (user ruling 2026-12-01): every integration commit gets its own verdict, so integration never coalesces.
-    schedule = dataclasses.replace(schedule, coalesce=tuple(one for one in schedule.coalesce if one != INTEGRATION))
     undeclared = sorted(set(schedule.classes_by_ref.values()) - set(schedule.classes))
     if undeclared:
         msg = (
@@ -230,8 +221,6 @@ def over_budget(root: Path, wanted: Candidate, schedule: Schedule, usage: Mappin
 def coalesced(root: Path, ref: str) -> bool:
     """Whether *ref* is of a ``coalesce`` class in *root*'s schedule, classed as :func:`_part_refs` serves it.
 
-    The integration branch never is (:func:`load_schedule`, D395): each of its commits is tested.
-
     The integration branch; else a ``classes_by_ref`` child class; else an open PR head -- the serve runs no other
     ref, so a served ref no pattern names is a PR (``pr/*``). The candidate's kind and this classing must agree, or
     :func:`dev_lab.dev.forgecoalesce.behind` holds a newer tip behind a run that never stands down for it.
@@ -275,12 +264,6 @@ def _is_train(ref: str, trains: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(ref, one) for one in trains)
 
 
-def first_parents(root: Path, ref: str, *, since: str = '', count: int = 0) -> list[str]:
-    """*ref*'s first-parent commits on ``origin`` as last fetched, NEWEST FIRST: since *since*, at most *count*."""
-    bounds = ([f'--since={since}'] if since else []) + (['-n', str(count)] if count else [])
-    return _git(root, 'rev-list', '--first-parent', *bounds, f'{_TRACKING}{ref}').split()
-
-
 def _git(root: Path, *args: str) -> str:
     done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
                      timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
@@ -302,9 +285,10 @@ def _part_refs(
 ) -> list[tuple[str, str, str, tuple[str, ...], int, str]]:
     """``(ref, newest sha, class, labels, PR number, PR author)`` of every served ref (module docstring)."""
     tips = _tips(root)
-    refs: list[tuple[str, str, str, tuple[str, ...], int, str]] = [
-        (policy.integration, sha, INTEGRATION, (), 0, '') for sha in _integration_shas(root, client, policy, say)
-    ]
+    integration = tips.get(policy.integration, '')  # the tip alone (user ruling 2026-12-02)
+    refs: list[tuple[str, str, str, tuple[str, ...], int, str]] = (
+        [(policy.integration, integration, INTEGRATION, (), 0, '')] if integration else []
+    )
     # A draft is served as any PR (D395 overrides D53 for queuing): it gets a verdict, never readiness.
     for pull in optional('open pull requests', lambda: pr_list(client), say):
         sha = tips.get(pull.head, pull.head_sha)
@@ -317,15 +301,6 @@ def _part_refs(
         if kind is not None and branch not in served and branch not in {policy.integration, policy.trunk}:
             refs.append((branch, sha, kind, (), 0, ''))
     return refs
-
-
-def _integration_shas(root: Path, client: Client, policy: Policy, say: Callable[[str], None]) -> list[str]:
-    """The integration commits served (D395): the last :data:`INTEGRATION_HISTORY`, then every backfilled one."""
-    recent = first_parents(root, policy.integration, count=INTEGRATION_HISTORY)
-    if not recent:
-        return []
-    asked = optional('backfill issues', lambda: backfilled(client), say)
-    return list(dict.fromkeys([*recent, *asked]))
 
 
 def _requests(

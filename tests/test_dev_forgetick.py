@@ -40,7 +40,7 @@ from lab_commons.hpc.config import Cost
 from lab_commons.hpc.needsets import BASE
 from lab_commons.hpc.retired import RETIRED
 
-from dev_lab.dev import _forgeproduce_box, _tick_demand, forgeproduce, forgerounds, forgeschedule, forgetick
+from dev_lab.dev import _forgeproduce_box, _tick_demand, forgeproduce, forgerounds, forgetick
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeaffinity import DEFERRED, HELD
 from dev_lab.dev.forgeclaim import (
@@ -88,18 +88,6 @@ def server() -> Iterator[ThreadingHTTPServer]:
         answer('GET', f'{API}/pulls', (200, []))  # no open PR and no request issue unless a test says so
         answer('GET', f'{API}/issues', (200, []))
         yield httpd
-
-
-@pytest.fixture(autouse=True)
-def _integration_serves_its_tip(monkeypatch: pytest.MonkeyPatch) -> None:
-    """These tests judge one integration TIP: the served window is one commit and no backfill issue is read.
-
-    Every first-parent commit and every backfilled sha is served (D395, user ruling 2026-12-01) --
-    :mod:`test_dev_forgebackfill` pins that; here an older commit of a test's origin would be one more candidate
-    whose answers the test never scripted.
-    """
-    monkeypatch.setattr(forgeschedule, 'INTEGRATION_HISTORY', 1)
-    monkeypatch.setattr(forgeschedule, 'backfilled', lambda _client: ())
 
 
 def _box(scope: str, capacity: Capacity) -> Supply:

@@ -128,6 +128,7 @@ from lab_commons.log import emit
 from dev_lab.dev import forgerunstate, forgesubmit, retention
 from dev_lab.dev._forgebackends import FORGE_SERVE, NotWired, require_producer
 from dev_lab.dev._forgeserve_advance import advance_runs
+from dev_lab.dev._forgeserve_tidy import tidy_when_due
 from dev_lab.dev.forge import NoCredential, Transport, fetch_origin, forge_transport
 from dev_lab.dev.forgealarm import (
     AUTH,
@@ -161,8 +162,6 @@ from dev_lab.dev.forgeservesteps import (
     host_failure,
     pressed,
     repo_wide,
-    retain_storage,
-    tidy_runs,
 )
 from dev_lab.dev.forgeslurm import slurm_cluster, standing_of
 from dev_lab.dev.forgewait import Box
@@ -288,9 +287,7 @@ def serve(
         root, runs, client=client, machine=machine, seat=seat, lease=lease, slurm=slurm, why=why, say=say, alarm=alarm,
         beat=lambda: card(claimed), spent=lambda: clock() >= runs_from + timedelta(seconds=beat_s), submit=submit,
     )  # fmt: skip
-    phase('tidying runs and storage')
-    tidy_runs(root, client, repo, seat=seat, say=say, alarm=alarm)
-    retain_storage(root, repo, retain, cluster=seat is not None, who=name, say=say, alarm=alarm)
+    tidy_when_due(root, client, repo, retain, seat=seat, who=name, now=clock(), say=say, alarm=alarm)
     pressed(root, repo, who=name, say=say, alarm=alarm)
     if ticked.pending and not claimed and not left:
         alarm(Alarm(IDLE, repo, f'{name} is idle with work pending', ticked.idle()))
