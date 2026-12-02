@@ -416,8 +416,8 @@ HINT: the hazard is minutes, not harm.
 
 ## LANDING-NEEDS-HPC-VERDICTS
 
-- **Why it is refused.** The forge merges a head only on its `tests/<part>` verdicts from the HPC (Ada) producers (user ruling 2026-12-02); every part standing PASS is the merge decision's own reading. A repo whose `tests` role the family binds to anything but an `hpc` executor has no producer yet, so the forge cannot judge it green and says so by the repo's name.
-- **The exit.** Land it by break-glass inside an open wave: `python -m dev_lab.dev.forge pr breakglass <N> --queue --reason "..."`. The forge merges it itself once the family binds the repo's `tests` to an hpc producer.
+- **Why it is refused.** Each forge accepts exactly ONE tests producer (user ruling 2026-12-02, a standing principle): a gitea repo lands only on `tests/<part>` verdicts from the HPC verification accounts, a GitHub repo only on GitHub CI's (`forgelanding.ACCEPTED`). Every part standing PASS is the merge decision's own reading. A repo whose `tests` role the family binds to any other producer cannot be judged green, and the refusal says so by the repo's name, its forge and its binding.
+- **The exit.** Bind the repo's `tests` role to its forge's producer in the family file, or land it by break-glass inside an open wave: `python -m dev_lab.dev.forge pr breakglass <N> --queue --reason "..."`.
 
 ## LANDING-NEEDS-REVIEW
 
