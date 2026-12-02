@@ -55,6 +55,7 @@ __all__ = [
     'role_refusal',
     'role_serves',
     'schedule_tick',
+    'scheduled',
     'served',
     'serves_here',
     'tick_command',
@@ -163,6 +164,8 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
         msg = f'{path}: ' + '; '.join(retired)
         raise ValueError(msg)
     try:
+        role = _role(path, raw.get('role', ''))
+        schedule = table.get('schedule', {}) if scheduled(role) else {}
         return Deployment(
             host=raw['host'],
             root=_root(path, raw, root or granted_root(table.get('hpc'), table.get('devhost', {}).get('host', ''))),
@@ -173,14 +176,25 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
             ),
             slurm_account=raw.get('slurm_account', ''),
             partitions=tuple(raw.get('partitions', ())),
-            role=_role(path, raw.get('role', '')),
-            tick=_tick(path, table.get('schedule', {})),
-            tick_wall=_tick_wall(path, table.get('schedule', {})),
+            role=role,
+            tick=_tick(path, schedule),
+            tick_wall=_tick_wall(path, schedule),
             env=_env(path, table.get('env', {})),
         )
     except KeyError as missing:
         msg = f'[deploy] in {path} lacks {missing}'
         raise ValueError(msg) from None
+
+
+def scheduled(role: str) -> bool:
+    """Whether an account of *role* has a ``[schedule]`` at all: only a serving role (verification) ticks.
+
+    The role's semantics are the shipped default's (:data:`~dev_lab.dev.hpcaccount.division.DEFAULT_ROLES`).
+
+    SCHEDULER-ONLY-FOR-SERVING (user ruling 2026-12-02: a research account has NO cron): every other role's
+    ``[schedule]`` is never read -- a stale one (a retired key) is no refusal -- and the account file refuses one.
+    """
+    return bool(DEFAULT_ROLES.get(role, {}).get('serves', False))
 
 
 def _role(path: Path, role: object) -> str:
@@ -347,7 +361,7 @@ def role_serves(spec: Deployment) -> bool:
 
     A role question only: a serving account whose served repos are not yet cloned still serves, and ticks nothing.
     """
-    return bool(DEFAULT_ROLES.get(spec.role, {}).get('serves', False))
+    return scheduled(spec.role)
 
 
 def served(spec: Deployment) -> frozenset[str]:
