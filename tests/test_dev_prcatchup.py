@@ -94,10 +94,30 @@ def test_a_head_already_holding_integration_is_left_as_it_is(clone: Path) -> Non
     assert catch_up(clone, _HEAD, sha, _INTEGRATION, fetch=_fetch).sha == sha
 
 
-def test_a_head_checked_out_in_a_worktree_is_refused_by_name(clone: Path) -> None:
-    head = _diverge(clone, {'a.py': 'one\n2\n3\n4\n5\n'}, {'a.py': '1\n2\n3\n4\nfive\n'})
+_AHEAD = {'a.py': 'one\n2\n3\n4\n5\n'}
+_MOVED = {'a.py': '1\n2\n3\n4\nfive\n'}
+
+
+def test_a_head_checked_out_in_a_clean_worktree_is_fast_forwarded_there(clone: Path) -> None:
+    """Every lane branch lives in a worktree: its checkout moves with the ref, files and all."""
+    head = _diverge(clone, _AHEAD, _MOVED)
     git(clone, 'branch', _HEAD, head)
     git(clone, 'checkout', '-q', _HEAD)
-    with pytest.raises(CatchUpError, match='checked out'):
+    done = catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
+    assert done.sha != head
+    assert git(clone, 'rev-parse', 'HEAD') == done.sha
+    assert (clone / 'a.py').read_text(encoding='utf-8') == 'one\n2\n3\n4\nfive\n'
+    assert git(clone, 'status', '--porcelain', '--untracked-files=no') == ''
+    assert _origin_head(clone) == done.sha
+
+
+def test_a_head_checked_out_in_a_dirty_worktree_is_refused_naming_it(clone: Path) -> None:
+    """PLANTED CONTROL: uncommitted work in that checkout is never moved under its owner."""
+    head = _diverge(clone, _AHEAD, _MOVED)
+    git(clone, 'branch', _HEAD, head)
+    git(clone, 'checkout', '-q', _HEAD)
+    (clone / 'a.py').write_text('dirty\n', encoding='utf-8')
+    with pytest.raises(CatchUpError, match='dirty worktree'):
         catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
     assert _origin_head(clone) == head
+    assert git(clone, 'rev-parse', _HEAD) == head
