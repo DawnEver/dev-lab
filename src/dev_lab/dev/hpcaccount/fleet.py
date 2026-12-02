@@ -71,6 +71,7 @@ from dev_lab.dev.datedlog import dated_log
 from dev_lab.dev.devdeclared import OWN_TABLE
 from dev_lab.dev.devhost import host_file
 from dev_lab.dev.devsource import config_source
+from dev_lab.dev.hpcaccount import fleetcurrent
 from dev_lab.dev.hpcaccount.cimark import paused_guard
 from dev_lab.dev.hpcaccount.division import Division, division_of, reached_machine
 from dev_lab.dev.hpcaccount.fleetguard import deploy_root, serving_twice_refusal, stale_render
@@ -493,7 +494,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='dev_lab.dev.hpcaccount deploy-fleet', description=__doc__.splitlines()[0])
     parser.add_argument('--account', action='append', default=[], help='one account of the fleet (repeatable)')
     parser.add_argument('--dry-run', action='store_true')
-    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    parser.add_argument(
+        fleetcurrent.AT_INTEGRATION, action='store_true', help='deploy origin/<integration> from a temporary worktree'
+    )
+    argv = list(sys.argv[1:] if argv is None else argv)
+    args = parser.parse_args(argv)
+    if (kit := fleetcurrent.kit_checkout()) is not None:
+        if args.at_integration:
+            rest = [arg for arg in argv if arg != fleetcurrent.AT_INTEGRATION]
+            return fleetcurrent.at_integration(kit, rest, say=emit)
+        if why := fleetcurrent.kit_behind(kit):
+            emit(f'deploy-fleet: refused -- {why}')
+            return 2
     try:
         machine = reached_machine(args.account)
         live = machineconfig.machine()
