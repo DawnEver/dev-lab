@@ -1,6 +1,7 @@
 """``python -m dev_lab.dev.forge <noun> <verb>`` -- the one noun dispatch over the ``forge*`` doors.
 
-``status`` for commit statuses, ``issue claim|status|comments|comments-since|comment-view|view --comments``
+``status`` for commit statuses, ``attachment get <url-or-uuid> -o PATH`` / ``issue attachments N`` for comment
+attachments, ``issue claim|status|comments|comments-since|comment-view|view --comments``
 for derived issue state and comment reads (a bare ``issue view N`` prints the thread too), ``auth`` for the token,
 ``protect plan|check|apply`` for the declared branch protection,
 ``publish`` for the status outbox, ``records`` for
@@ -39,6 +40,7 @@ from dev_lab.dev import (
     _forgecli_args,
     branchnotices,
     forgeadmission,
+    forgeattachment,
     forgeauth,
     forgebackfill,
     forgebreakglass,
@@ -109,6 +111,7 @@ __all__ = ['ISSUE_VERBS', 'NOUNS', 'PR_VERBS', 'issue_and_pr', 'main']
 
 NOUNS: dict[str, Callable[[list[str]], int]] = {
     'admission': forgeadmission.main,
+    'attachment': forgeattachment.main,
     'auth': forgeauth.main,
     'breakglass': forgebreakglass.wave_main,
     'ci': forgeci.main,
@@ -188,6 +191,8 @@ def _route(args: list[str]) -> int:
         return NOUNS[args[0]](args[1:])
     if args[:1] == ['pr'] and args[1:2] and args[1] in PR_VERBS:
         return PR_VERBS[args[1]](args[2:])
+    if args[:2] == ['issue', 'attachments']:
+        return forgeattachment.main(['list', *args[2:]])
     if args[:1] == ['issue'] and ((args[1:2] and args[1] in ISSUE_VERBS) or _threaded(args)):
         return forgeissue.main(args[1:])
     return issue_and_pr(args)
