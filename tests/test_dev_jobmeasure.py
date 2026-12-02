@@ -93,6 +93,20 @@ def test_the_cargo_owner_must_have_the_committed_bytes_even_before_the_dirt_chec
         owner.validate(root, sha, '["crates/probe/tests/check.rs"]', env)
 
 
+@pytest.mark.parametrize('name', ['crates/probe/Cargo.toml', 'crates/probe/tests/check.rs'])
+def test_a_rust_selector_and_its_owner_must_resolve_inside_the_checkout(committed_rust, monkeypatch, name) -> None:
+    root, sha, env = committed_rust
+    original = Path.resolve
+    target = root / name
+
+    def escaped(path: Path, *, strict: bool = False) -> Path:
+        return root.parent / target.name if path == target else original(path, strict=strict)
+
+    monkeypatch.setattr(Path, 'resolve', escaped)
+    with pytest.raises(ValueError, match=r'measurement.*resolves outside the repository'):
+        _owner().validate(root, sha, '["crates/probe/tests/check.rs"]', env)
+
+
 def _measurement_upload() -> dict[str, Any]:
     job = workflows(Path(__file__).parents[1])['ci.yml']['jobs']['measurement']
     uploads = [step for step in job['steps'] if step.get('uses') == 'actions/upload-artifact@v4']
