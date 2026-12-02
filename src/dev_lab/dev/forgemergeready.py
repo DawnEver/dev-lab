@@ -129,7 +129,7 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
         return f'{said}; merged (by the forge before this call)'
     try:
         number, ephemeral = pull.number, declared_branchset(root).is_ephemeral(pull.head)
-        merge(client, number, head=pull.head_sha, message=message, delete_branch=ephemeral)
+        deleted = merge(client, number, head=pull.head_sha, message=message, delete_branch=ephemeral)
     except ForgeCallFailed as refused:
         if not client.pr_view(pull.number).merged:
             refusal = f'{said}; NOT merged -- {refused}'
@@ -137,7 +137,7 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
         if isinstance(refused, MergeRefused):
             return f'{said}; merged (by the forge before this call)'
         return f'{said}; merged, but after it: {refused}'
-    return f'{said}; merged'
+    return f'{said}; merged' + (f'; {deleted}' if deleted else '')
 
 
 def _policy(root: Path) -> tuple[Policy, str]:

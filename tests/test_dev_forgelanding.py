@@ -1,0 +1,137 @@
+"""THE LANDING GATE: one judgment for the forge's merge and break-glass -- admission, HPC verdicts, the review."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from _forge_state import StateForge
+
+from dev_lab.dev import forgebreakglass, forgelanding
+from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgecontexts import REVIEW_CONTEXT
+from dev_lab.dev.forgelanding import ADMISSION, PRODUCER, REVIEW, breakglass_landing, landing_walls
+from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.roles import CI, HPC, Roles
+
+HEAD = 'b' * 40
+VERDICT = 'VERDICT result=PASS tree=sha256:ab env=k log=sha256:cd@12 selector=tests/unit'
+SCHEMA = 'src/pkg/contracts/schema/mesh.toml'
+
+
+def _bound(monkeypatch: pytest.MonkeyPatch, tests: str) -> None:
+    kinds = dict.fromkeys(('tests', 'review', 'merge', 'promote', 'prune'), 'ci') | {'tests': tests}
+    monkeypatch.setattr(forgelanding, 'roles_at', lambda _root: Roles.of_kinds(**kinds))
+
+
+def _repo(root: Path) -> None:
+    (root / 'pyproject.toml').write_text(
+        "[tool.dev_lab.ready]\nsubstantive = ['src/pkg/contracts/schema/**']\n", encoding='utf-8'
+    )
+
+
+def _pull(forge: StateForge, *, body: str = VERDICT, paths: tuple[str, ...] = ('src/pkg/x.py',)) -> int:
+    number = forge.add_pull('pr/t/x', 'integrate/main', sha=HEAD, body=body)
+    forge.files[number] = list(paths)
+    return number
+
+
+def _rules(root: Path, forge: StateForge, number: int, *, breakglass: bool = False) -> list[str]:
+    return [one.rule for one in landing_walls(root, forge, forge.pr_view(number), breakglass=breakglass)]
+
+
+def test_an_admitted_head_with_hpc_verdicts_meets_no_wall(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    forge = StateForge()
+    assert _rules(tmp_path, forge, _pull(forge)) == []
+
+
+def test_a_head_without_its_evidence_is_refused_naming_admission(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    forge = StateForge()
+    number = _pull(forge, body='trust me')
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
+    assert wall.rule == ADMISSION
+    assert 'VERDICT line' in wall.cause
+    assert f'forge admission {number}' in wall.door
+
+
+def test_a_repo_with_no_hpc_producer_is_refused_by_name_with_the_break_glass_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    number = _pull(forge)
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
+    assert wall.rule == PRODUCER
+    assert 'o/r' in wall.cause
+    assert 'bound to ci' in wall.cause
+    assert f'pr breakglass {number} --queue' in wall.door
+
+
+def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    forge = StateForge()
+    number = _pull(forge, paths=(SCHEMA,))
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
+    assert wall.rule == REVIEW
+    assert SCHEMA in wall.cause
+    status_post(forge, HEAD, context=REVIEW_CONTEXT, state='failure', description='red')
+    assert _rules(tmp_path, forge, number) == [REVIEW]
+    status_post(forge, HEAD, context=REVIEW_CONTEXT, state='success', description='reviewed')
+    assert _rules(tmp_path, forge, number) == []
+
+
+def test_break_glass_waives_tests_evidence_and_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D395/D396: a wave lands past the tests, the body's VERDICT line and the review."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    substantive = _pull(forge, body='', paths=(SCHEMA,))
+    assert breakglass_landing(tmp_path, forge, forge.pr_view(substantive)) == []
+
+
+def test_break_glass_never_waives_a_merge_conflict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    number = _pull(forge, body='')
+    forge.pulls[number]['mergeable'] = False
+    (wall,) = breakglass_landing(tmp_path, forge, forge.pr_view(number))
+    assert wall.rule == ADMISSION
+    assert 'merge conflict' in wall.cause
+    assert 'VERDICT' not in wall.cause
+
+
+def test_a_break_glass_pr_without_a_verdict_line_still_lands(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real door, not the gate alone: ``pr breakglass N`` sends the merge for a body with no VERDICT."""
+    _repo(tmp_path)
+    monkeypatch.setattr(forgelanding, 'breakglass_landing', breakglass_landing)  # undo conftest's stub
+    forge = StateForge()
+    number = _pull(forge, body='forge is down; no verdict here')
+    sent: list[dict[str, object]] = []
+
+    def send(_table: object, request: dict[str, object]) -> tuple[int, str]:
+        sent.append(request)
+        return 0, 'merged'
+
+    monkeypatch.setattr(forgebreakglass, 'forge_from_remote', lambda _root: Forge('forge', 'o', 'r'))
+    code = forgebreakglass.merge_main(
+        [str(number), '--reason', 'forge down'], cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send
+    )
+    assert code == 0
+    assert [one['pr'] for one in sent] == [number]
+
+
+def test_one_gate_refuses_every_missing_condition_at_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    number = _pull(forge, body='', paths=(SCHEMA,))
+    assert _rules(tmp_path, forge, number) == [ADMISSION, PRODUCER, REVIEW]

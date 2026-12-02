@@ -51,8 +51,10 @@ class StateForge(Client):
         self.branches: dict[str, bool] = {'main': True}
         self.fail_lists = False
         self.deny_delete = False
-        #: Every branch the forge was asked to delete by ref (GitHub's ``DELETE .../git/refs/heads/<b>``).
+        #: Every branch the forge was asked to delete (GitHub ``git/refs/heads/<b>``, Gitea ``branches/<b>``).
         self.deleted_refs: list[str] = []
+        #: A branch tip that differs from its PR's head (a push after the merge); absent: the PR head's sha.
+        self.tips: dict[str, str] = {}
         self.private: bool | None = True  # the repository's visibility, as the forge's `private` flag answers it
         self.login = 'a'  # who the token authenticates as: every comment it writes is authored by it
         #: ``{login: repository permission}`` as the forge records it; an absent login reads ``read``.
@@ -297,7 +299,16 @@ class StateForge(Client):
         """``GET .../branches/<name>``: the branch and its protection, else 404."""
         if name not in self.branches:
             raise ForgeCallFailed(Report(('GET', 'branch'), (Attempt(1, 404, 'not found', Diagnosis.UNCLASSIFIED),), 1))
-        return {'name': name, 'protected': self.branches[name], 'commit': {'id': ''}}
+        heads = (p['head']['sha'] for p in self.pulls.values() if p['head']['ref'] == name)
+        tip = self.tips.get(name) or next(heads, '')
+        return {'name': name, 'protected': self.branches[name], 'commit': {'id': tip}}
+
+    def _delete_branch(self, name: str) -> None:
+        """``DELETE .../branches/<name>`` (Gitea): gone from the forge, recorded; 404 when it is not there."""
+        if name not in self.branches:
+            raise ForgeCallFailed(Report(('DELETE', 'branch'), (Attempt(1, 404, 'gone', Diagnosis.UNCLASSIFIED),), 1))
+        del self.branches[name]
+        self.deleted_refs.append(name)
 
     def _create_pull(self, body: dict[str, Any]) -> dict[str, Any]:
         number = self.add_pull(body['head'], body['base'], title=body['title'], body=body['body'])
@@ -311,7 +322,8 @@ class StateForge(Client):
 
     def _merge(self, number: int, body: dict[str, Any]) -> None:
         self.merges.append((number, body))
-        self.pulls[number] |= {'state': 'closed', 'merged': True, 'touched': next(_TOUCHES)}
+        merged = {'state': 'closed', 'merged': True, 'merge_commit_sha': 'e' * 40, 'touched': next(_TOUCHES)}
+        self.pulls[number] |= merged
 
     def _merge_github(self, number: int, body: dict[str, Any]) -> dict[str, Any]:
         """GitHub refuses a merge pinned to a sha that is no longer the PR head (409)."""
@@ -427,6 +439,7 @@ class StateForge(Client):
             ('PUT', 'merge'): lambda: self._merge_github(number, sent),
             ('DELETE', 'ref'): lambda: self.deleted_refs.append(key),
             ('GET', 'branch'): lambda: self._branch(urllib.parse.unquote(key)),
+            ('DELETE', 'branch'): lambda: self._delete_branch(urllib.parse.unquote(key)),
             ('GET', 'statuses'): lambda: self.statuses.get(key, []),
             ('POST', 'statuses'): lambda: self._post_status(key, sent),
             ('GET', 'labels'): lambda: list(self.labels),

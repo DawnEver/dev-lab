@@ -16,6 +16,15 @@ Every change is a SHORT-LIVED branch cut from `integrate/main` and returned by a
    (`dev_lab.dev.forgemerge`), the `pr/*` head deleted with it. Otherwise its one integration comment says
    what is missing -- on a conflict, "merge `integrate/main` into the branch".
 
+   LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (user ruling 2026-12-02; no local train): the merge decision and
+   break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --
+   admission passed, no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
+   decision's own reading), and a `tests/review` success on an admission-substantive head. Break-glass waives the
+   last two, never the first two; a repo with no producer yet is refused by name, its door break-glass `--queue`.
+   Every forge merge, either door, deletes the head branch LOSSLESSLY (`forgemergecall.delete_merged_head`): only
+   when the forge holds the PR merged at that head and the branch's tip is still it, never a fork's or a declared
+   long-lived branch; a refused delete is said once in the merge's line, never retried.
+
    SCARCE PARTS BY REACH (user ruling 2026-10-22, `dev_lab.dev.forgescarce`). A part whose need-set holds a
    resource the repo declares scarce -- ONE table, `[tool.lab_commons.tests] scarce = ["femm", "jmag", ...]`, a
    subset of `resources` -- is produced for a PR only when a path of `merge-base..head` reaches one of its test
