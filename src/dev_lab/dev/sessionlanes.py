@@ -16,6 +16,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Final
 
+from dev_lab.dev.branchcensus import unpushed_count
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.sessioncheck import main_checkout
 
@@ -53,8 +54,8 @@ def _left(tree: Path, branch: str) -> list[str]:
         # Work is unpushed only when no origin branch holds it: a lane that landed and whose branch was deleted
         # (or a fresh lane still at integration) holds nothing to push -- measured on a consumer, a merged lane
         # read "never been pushed".
-        ahead = (git_out(tree, 'rev-list', '--count', 'HEAD', '--not', '--remotes=origin') or '0').strip()
-        if ahead != '0':
+        ahead = unpushed_count(tree, branch, rev='HEAD') or 0
+        if ahead:
             pushed = git_out(tree, 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{branch}') is not None
             found.append(f'{ahead} unpushed commit(s)' if pushed else 'never been pushed')
     return found
