@@ -93,6 +93,21 @@ def test_lane_with_unpushed_and_uncommitted_work_is_reported(tmp_path: Path) -> 
     assert sessionlanes.leftovers(root, since=0.0) == []
 
 
+def test_a_landed_lane_whose_branch_was_deleted_is_not_a_leftover(tmp_path: Path) -> None:
+    """A lane whose commits an origin branch (integration) holds has nothing to push, whatever its own branch.
+
+    CONTROL: the same lane before integration holds its commit is reported as never pushed.
+    """
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
+    (lane / 'pyproject.toml').write_text(_DECLARED + '# edit\n', encoding='utf-8')
+    _git(lane, 'commit', '-q', '-am', 'c2')
+    assert any('never been pushed' in line for line in sessionlanes.leftovers(root, since=0.0))
+    _git(root, 'update-ref', 'refs/remotes/origin/integrate/main', 'pr/t/f')
+    assert sessionlanes.leftovers(root, since=0.0) == []
+
+
 def test_lane_untouched_since_the_session_began_is_not_this_sessions(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     lane = tmp_path / 'lane'
