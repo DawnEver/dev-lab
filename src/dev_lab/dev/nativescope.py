@@ -89,8 +89,9 @@ def refusal(
         if native_imports:
             return f'{why}\nNative scope: {test} reaches native import(s): {", ".join(native_imports)}.', None
         if EVERYTHING in footprint.globs:
+            source = f' through undeclared reads in {footprint.unbounded_module}' if footprint.unbounded_module else ''
             detail = (
-                f'{test} has an unbounded test footprint; no native import has been established. '
+                f'{test} has an unbounded test footprint{source}; no native import has been established. '
                 'For a source-only measure, prove the test reads before declaring its footprint.'
             )
             return f'{why}\nNative scope: {detail}', None
