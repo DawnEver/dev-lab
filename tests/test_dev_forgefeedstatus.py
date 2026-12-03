@@ -332,3 +332,12 @@ def test_a_hearer_running_from_a_retired_venv_exits_on_its_own_tick_naming_the_d
     assert forgefeed.run(clients=lambda _f: StateForge(), every_s=0, sleep=lambda _s: None) == forgefeed.YIELDED
     assert polled == [], 'it never polls from the retired venv'
     assert 'forgefeed start' in capsys.readouterr().err
+
+
+def test_status_lists_a_session_subscribed_to_no_task_as_deaf_to_its_task() -> None:
+    sessionfeed.subscribe('s-pr', threads=('f/o/r#1',), at=NOW - 60)
+    sessionfeed.subscribe('s-task', tasks=('alpha',), at=NOW - 60)
+    said = _per_session()
+    assert 'session s-pr: DEAF-TO-ITS-TASK' in said
+    assert 'forgefeed subscribe --session s-pr task:<slug>' in said
+    assert 'session s-task: DEAF-TO-ITS-TASK' not in said, 'PLANTED CONTROL: a session hearing a task'

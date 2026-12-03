@@ -188,7 +188,7 @@ def follow(
     """Stream *session*'s events, each as one line the moment it lands; never returns (its caller bounds it)."""
     while True:
         for line in _said(session, _forgefeed_inbox.take_events(session), unread):
-            emit(line)
+            emit(line, flush=True)  # a pipe block-buffers: unflushed, a follower hears nothing (v1 #705)
         sleep(poll_s)
 
 

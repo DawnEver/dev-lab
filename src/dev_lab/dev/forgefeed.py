@@ -378,7 +378,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         case ['inbox', *_]:
             _forgefeed_session.inbox_hook(stdin or sys.stdin)
         case ['await', *words]:
-            return sessionwake.cli(words, unread=_forgefeed_session.unread)
+            return _forgefeed_session.await_events(words)
         case ['subscribe', *words]:
             return _forgefeed_session.subscribe(words)
         case ['task-pending', slug]:
