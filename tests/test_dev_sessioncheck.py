@@ -128,3 +128,47 @@ def test_trampoline_runs_in_process_when_no_stable_interpreter(tmp_path: Path) -
     payload = json.dumps({'cwd': str(root)})
     machinehooks.main(['SessionStart'], stdin=StringIO(payload), out=out, stable=lambda: sys.executable)
     assert 'detached' in out.getvalue()
+
+
+def test_lane_with_nothing_beyond_integration_has_nothing_to_publish(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/observe', str(lane), 'integrate/main')
+    (lane / 'scratch').mkdir()
+    (lane / 'scratch' / 'note.txt').write_text('never committed\n', encoding='utf-8')
+    assert sessionlanes.leftovers(root, since=0.0) == []  # no remote branch, zero commits: not unpushed work
+
+
+def test_never_pushed_lane_names_the_push_door(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
+    (lane / 'pyproject.toml').write_text(_DECLARED + '# edit\n', encoding='utf-8')
+    _git(lane, 'commit', '-q', '-am', 'c2')
+    (said,) = sessionlanes.leftovers(root, since=0.0)
+    assert 'never been pushed (1 commit(s) on no remote branch)' in said
+    assert 'netverb -- git push -u origin pr/t/f' in said
+
+
+def test_a_lane_past_the_budget_is_cut_and_named(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
+    said = sessionlanes.leftovers(root, since=0.0, budget_s=0.0)
+    assert any(line.startswith('LEFTOVER-CUT:') and lane.as_posix() in line and 'budget' in line for line in said)
+
+
+def test_trampoline_past_its_bound_names_the_cut_and_does_not_rerun(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    _git(root, 'checkout', '-q', '--detach')
+
+    def spawn(argv: list[str], _payload: str) -> str:
+        raise subprocess.TimeoutExpired(argv, 60)
+
+    out = StringIO()
+    payload = json.dumps({'cwd': str(root)})
+    machinehooks.main(['SessionStart'], stdin=StringIO(payload), out=out, stable=lambda: '/stable/python', spawn=spawn)
+    said = out.getvalue()
+    assert 'SessionStart' in said
+    assert 'cut' in said
+    assert 'detached' not in said  # not rerun here: a second full run would only double the wait

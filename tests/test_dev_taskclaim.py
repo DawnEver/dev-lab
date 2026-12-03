@@ -175,10 +175,14 @@ def test_the_stop_row_says_the_reminder_as_a_system_message_never_a_block(
 ) -> None:
     one = _clone(forge, tmp_path / 'one')
     _git(one, 'switch', '-q', '-c', 'pr/demo/local')
+    assert taskremind.reminder(one) is None  # zero commits beyond integration: nothing to publish
+    (one / 'a.txt').write_text('local\n', encoding='utf-8')
+    _git(one, 'commit', '-q', '-am', 'local')
     assert taskremind.main(['stop'], stdin=io.StringIO(json.dumps({'cwd': str(one)}))) == 0
     said = json.loads(capsys.readouterr().out)
     assert 'decision' not in said
     assert 'never been pushed' in said['systemMessage']
+    assert 'netverb -- git push -u origin pr/demo/local' in said['systemMessage']
 
 
 def test_a_claim_needs_an_open_task_and_a_slug_feature_target(

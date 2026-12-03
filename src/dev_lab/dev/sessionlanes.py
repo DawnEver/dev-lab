@@ -5,74 +5,124 @@ session's lanes are the worktrees of its repository whose git state (``index``, 
 session began -- the transcript's creation -- plus the session's own tree. The checkout is SHARED (``SHARED-CHECKOUT``):
 a concurrent session's lane touched in the same window is reported too, which a report (never a block) may do.
 
-Each line names the lane, what it holds and its door: commit, then push through the retry wrapper.
+Each line names the lane, what it holds and its door: commit, then push through the retry wrapper. A branch with
+nothing beyond what a remote holds is silent (:func:`dev_lab.dev.taskremind.unpublished`).
+
+BOUNDED (HOOK-UNDER-FIVE-SECONDS): measured 2026-12-03 on a 242-worktree checkout, ``git worktree list`` took 12 s,
+one ``rev-parse`` per tree to find the touched ones 44 s and the 29 touched lanes' reads 14 s -- past the trampoline's
+60 s. The worktrees and their stamps are now read from the common git dir's files (no git process), the touched
+lanes are read in parallel, and the whole scan keeps :data:`BUDGET_S`; a lane not read within it is named, cut.
 """
 
 from __future__ import annotations
 
 import itertools
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 from typing import Final
 
-from dev_lab.dev.checkout import git_out
+from dev_lab.dev.agent_wiring import HOOK_TIMEOUT_S
+from dev_lab.dev.checkout import git_answer
 from dev_lab.dev.sessioncheck import main_checkout
+from dev_lab.dev.taskremind import PUSH_DOOR, unpublished
 
-__all__ = ['DOOR', 'leftovers', 'lines']
+__all__ = ['BUDGET_S', 'DOOR', 'leftovers', 'lines']
 
 #: What clears a leftover: commit the edits on the lane's branch, then push it.
-DOOR: Final = 'commit it, then python -m dev_lab.dev.netverb -- git push -u origin {branch}'
+DOOR: Final = 'commit it, then ' + PUSH_DOOR
+#: The whole scan's bound, from its start: the hook ceiling (user ruling D24).
+BUDGET_S: Final = float(HOOK_TIMEOUT_S)
+#: Lanes read at once: each read is a few short git processes.
+_WORKERS: Final = 16
 
 #: The per-tree git files whose time says the tree was worked in.
 _STAMPS: Final = ('index', 'logs/HEAD', 'HEAD')
 
 
-def _trees(main: Path) -> list[tuple[Path, str]]:
-    """``(tree, branch or '')`` of every worktree of *main*'s repository, the main checkout included."""
-    found: list[tuple[Path, str]] = []
-    for line in (git_out(main, 'worktree', 'list', '--porcelain') or '').splitlines():
-        if line.startswith('worktree '):
-            found.append((Path(line.removeprefix('worktree ')), ''))
-        elif line.startswith('branch refs/heads/') and found:
-            found[-1] = (found[-1][0], line.removeprefix('branch refs/heads/'))
+class _Cut(Exception):
+    """A lane's read passed the scan's deadline."""
+
+
+def _branch(git_dir: Path) -> str:
+    try:
+        head = (git_dir / 'HEAD').read_text(encoding='utf-8').strip()
+    except OSError:
+        return ''
+    return head.removeprefix('ref: refs/heads/') if head.startswith('ref: refs/heads/') else ''
+
+
+def _trees(main: Path) -> list[tuple[Path, Path, str]]:
+    """``(tree, its git dir, branch or '')`` of every worktree of *main*'s repository, read from the git dir's files."""
+    common = main / '.git'
+    found = [(main, common, _branch(common))]
+    for git_dir in sorted((common / 'worktrees').glob('*')):
+        try:
+            tree = Path((git_dir / 'gitdir').read_text(encoding='utf-8').strip()).parent
+        except OSError:
+            continue
+        if tree.is_dir():  # a prunable record names a tree that is gone: nothing to report there
+            found.append((tree, git_dir, _branch(git_dir)))
     return found
 
 
-def _touched(tree: Path, since: float) -> bool:
-    git_dir = git_out(tree, 'rev-parse', '--absolute-git-dir')
-    if git_dir is None:
-        return False
-    stamps = (Path(git_dir.strip()) / name for name in _STAMPS)
+def _touched(git_dir: Path, since: float) -> bool:
+    stamps = (git_dir / name for name in _STAMPS)
     return any(stamp.is_file() and stamp.stat().st_mtime >= since for stamp in stamps)
 
 
-def _left(tree: Path, branch: str) -> list[str]:
-    found = ['uncommitted changes'] if (git_out(tree, 'status', '--porcelain', '--untracked-files=no') or '') else []
-    if branch:
-        ahead = git_out(tree, 'rev-list', '--count', f'refs/remotes/origin/{branch}..HEAD')
-        if ahead is None:
-            found.append('never been pushed')
-        elif ahead.strip() != '0':
-            found.append(f'{ahead.strip()} unpushed commit(s)')
-    return found
+def _left(tree: Path, branch: str, deadline: float) -> list[str]:
+    def git(*args: str) -> tuple[int, str]:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise _Cut
+        out, _ = git_answer(tree, *args, timeout=remaining)
+        if out is None and time.monotonic() >= deadline:
+            raise _Cut
+        return (1, '') if out is None else (0, out.strip())
+
+    code, dirty = git('status', '--porcelain', '--untracked-files=no')
+    found = ['uncommitted changes'] if code == 0 and dirty else []
+    return found + (unpublished(git, branch) if branch else [])
 
 
-def leftovers(tree: Path, *, since: float, own: Path | None = None) -> list[str]:
-    """One line per lane of *tree*'s repository worked in since *since* (or *own*) that holds leftover state."""
+def _said(lane: Path, branch: str, deadline: float, budget_s: float) -> str | None:
+    try:
+        left = _left(lane, branch, deadline)
+    except _Cut:
+        return (
+            f'LEFTOVER-CUT: lane {lane.as_posix()} ({branch or "detached"}) was not read: the stop scan passed '
+            f'its {budget_s:g} s budget (HOOK-UNDER-FIVE-SECONDS). Door: git -C {lane.as_posix()} status'
+        )
+    if not left:
+        return None
+    door = DOOR.format(branch=branch) if branch else 'commit it on a branch (the tree is detached), then push'
+    return f'LEFTOVER: lane {lane.as_posix()} ({branch or "detached"}) has {" and ".join(left)}. Door: {door}'
+
+
+def leftovers(tree: Path, *, since: float, own: Path | None = None, budget_s: float = BUDGET_S) -> list[str]:
+    """One line per lane of *tree*'s repository worked in since *since* (or *own*) that holds leftover state.
+
+    The scan keeps *budget_s* from its start; a lane not read within it gets a ``LEFTOVER-CUT`` line instead.
+    """
+    deadline = time.monotonic() + budget_s
     main = main_checkout(tree)
     if main is None:
         return []
-    said: list[str] = []
-    for lane, branch in _trees(main):
-        if lane.resolve() == main.resolve() and not branch:
-            continue  # a detached main checkout is the session start's MAIN-CHECKOUT-ON-INTEGRATION, not a lane
-        mine = own is not None and lane.resolve() == own.resolve()
-        if not (mine or _touched(lane, since)) or not (left := _left(lane, branch)):
-            continue
-        door = DOOR.format(branch=branch) if branch else 'commit it on a branch (the tree is detached), then push'
-        said.append(f'LEFTOVER: lane {lane.as_posix()} ({branch or "detached"}) has {" and ".join(left)}. Door: {door}')
-    return said
+    mine = own.resolve() if own is not None else None
+    lanes = [
+        (lane, branch)
+        for lane, git_dir, branch in _trees(main)
+        if not (lane.resolve() == main.resolve() and not branch)  # a detached main: MAIN-CHECKOUT-ON-INTEGRATION
+        and (lane.resolve() == mine or _touched(git_dir, since))
+    ]
+    with ThreadPoolExecutor(max_workers=_WORKERS) as pool:
+        said = [
+            job.result() for job in [pool.submit(_said, lane, branch, deadline, budget_s) for lane, branch in lanes]
+        ]
+    return [line for line in said if line]
 
 
 def lines(cwd: Path, transcript: Path | None) -> list[str]:
