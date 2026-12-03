@@ -5,9 +5,9 @@ description = "The family development system: forge, hooks, gate, verify. Depend
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Mingyang Bao" }]
-# The family Python (dev_lab.dev.pythontoolchain), rendered here as in every family repo; the ceiling is the
+# The family Python (dev_lab.dev.pythontoolchain), rendered here as in every family repo; the one-minor pin is the
 # one-interpreter ruling of 2026-11-27, not a resolver bound.
-requires-python = ">=3.14,<3.15"
+requires-python = "==3.14.*"
 # dev-lab IS the development system, so what lab-commons shipped as its `dev` extra is this package's base
 # install: the lab-commons runtime it is built on (logging, paths, config, units for the duration/quantity
 # parsers) plus the tools it DRIVES as executables (pytest, ruff, `cz check` for the base commit-msg hook).
