@@ -183,9 +183,9 @@ def poll_once(
     hearer (v1 #1 comment 62476).
     """
     started = time.time() if now is None else now
-    hosts = _forgefeed_hear.hear_feed(clients, (forges or _forges)())
-    covers: list[str] = []
     faults: list[str] = []
+    hosts = _forgefeed_hear.hear_feed(clients, (forges or _forges)(), faults)
+    covers: list[str] = []
     for session in _forgefeed_inbox.sessions():
         polled = {row.key for row in sessionprs.open_rows(session)}
         polled |= {sessionprs.Row(row.forge, row.branch).key for row in sessionprs.pending_rows(session)}

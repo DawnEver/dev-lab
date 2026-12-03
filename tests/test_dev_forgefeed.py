@@ -189,6 +189,26 @@ def test_one_read_per_repository_whatever_the_number_of_subscribed_issues() -> N
     assert len(_alpha()) == len(rows)
 
 
+class DownForge(RepoForge):
+    """A repository whose listing fails every retry, as an unreachable forge does."""
+
+    def call_conditional(self, method: str, path: str, etag: str = '') -> tuple[int, str, object]:
+        msg = f'GET {path}: gave up after 3 of 3 attempts'
+        raise OSError(msg)
+
+
+def test_a_repository_the_forge_cannot_answer_is_a_fault_and_the_others_are_still_heard() -> None:
+    """PLANTED: the down repository sorts FIRST, so a raise would stop the tick before the healthy one is read."""
+    down = DownForge([], name='a-down')
+    up = RepoForge([_row(1, '2026-11-18T10:00:00Z', ('task:alpha',))], name='z-up')
+    faults: list[str] = []
+    heard = _forgefeed_hear.hear_feed(lambda f: {down.forge: down, up.forge: up}[f], [down.forge, up.forge], faults)
+    assert heard == (up.forge.identity,)
+    (fault,) = faults
+    assert 'a-down feed' in fault
+    assert any('#1 ' in line for line in _alpha())
+
+
 def test_a_labeled_thread_reaches_its_tasks_sessions_and_an_unlabeled_one_reaches_none() -> None:
     _hear(
         RepoForge([_row(3, '2026-11-18T10:00:00Z', ('task:alpha', 'bug')), _row(4, '2026-11-18T10:01:00Z', ('bug',))])
