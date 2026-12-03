@@ -523,6 +523,7 @@ _UNKNOWN_QUIET = {
     'netverb narration': _NETVERB,
     'merge-tree': _MERGE_TREE,
     'review verdict line': 'FIRST-REVIEW: land -- the seat approves\nfindings: none\n',
+    'review findings quote a refusal': '\r\nFIRST-REVIEW: land\r\nfindings: the previous request was refused\r\n',
 }
 
 
@@ -540,6 +541,8 @@ def test_a_statusless_codex_call_is_unknown_and_nothing_is_inferred_from_what_it
     ('said', 'rule'),
     [
         ('OTHER-RULE: refused -- a family refusal that names no door', 'OTHER-RULE'),
+        ('FIRST-REVIEW: refused -- no verdict\nfindings: none', 'FIRST-REVIEW'),
+        ('OTHER-RULE: the requested operation\nwas refused', 'OTHER-RULE'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
         ('[githooks] pre-commit: refused -- the checkout has no venv of its own', 'UNNAMED-REFUSAL'),
     ],

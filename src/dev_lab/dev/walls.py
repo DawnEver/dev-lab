@@ -354,11 +354,13 @@ def _is_family_refusal(text: str) -> bool:
     """Whether *text* carries a STRUCTURED family refusal: a leading rule line, or a ``[githooks] <stage>: refused``.
 
     The only reading of a call whose outcome is UNKNOWN (:mod:`dev_lab.dev._walls_outcome`): no heuristic pattern.
-    A leading rule line counts only when the text also says it refused (:data:`_DENIAL`): a successful read whose
-    output leads with an ``<ID>: ...`` line -- a review verdict ``FIRST-REVIEW: land`` (consumer #1831) -- refused
-    nothing.
+    A landing verdict (consumer #1831) is a data line: later findings may quote an earlier refusal.
+    Other rule lines keep their possibly wrapped denial text; a git-hook refusal stands independently.
     """
-    return (_leads_with_rule(text) and bool(_DENIAL.search(text))) or bool(_GITHOOKS.search(text))
+    if _GITHOOKS.search(text):
+        return True
+    heading = text.lstrip().partition('\n')[0].rstrip()
+    return heading != 'FIRST-REVIEW: land' and _leads_with_rule(text) and bool(_DENIAL.search(text))
 
 
 def _family_lines(text: str) -> str:
