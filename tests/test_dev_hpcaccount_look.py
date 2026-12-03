@@ -19,6 +19,7 @@ from lab_commons.hpc.grants import Grant
 
 from dev_lab.dev.hpcaccount import look
 from dev_lab.dev.hpcaccount.fleet import Target
+from dev_lab.dev.hpcaccount.prep import NO_ROUTE
 from dev_lab.dev.hpcaccount.storage import Pin
 
 ROOT = '/scratch/u1/lab'
@@ -102,8 +103,8 @@ def test_modules_sends_exactly_the_module_query_and_lists_names(monkeypatch: pyt
     fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or listing
     assert look.look('u1', 'modules', 'ansys', say=said.append, **fleet) == 0
     assert ran == [look.modules_command('ansys')]
-    assert 'module -t avail ansys' in ran[0]
-    assert 'module -t spider ansys' in ran[0]
+    assert 'module -t avail 2>&1 | grep -iF -e ansys' in ran[0]
+    assert 'module -t spider 2>&1 | grep -iF -e ansys' in ran[0]
     assert not _WRITES.search(ran[0])
     assert said == ['u1@login1: modules ansys', 'ansys/2023R2', 'ansys/2024R1']
 
@@ -365,3 +366,67 @@ def test_find_lists_the_ansysem_executables_and_matches_edt_for_ansysedt() -> No
     for read in ('AnsysEM/*/Linux64', "-iname '*edt*'", '-maxdepth 1'):
         assert read in line, read
     assert "-iname '*edt*'" not in look.command_of('find', 'ansys-uon/2026R1 lmutil', ROOT)
+
+
+def test_modules_filters_names_case_insensitively_as_a_plain_token() -> None:
+    line = look.modules_command('EDT')
+    assert '| grep -iF -e EDT' in line
+    assert 'module -t avail 2>&1' in line
+    assert 'module -t spider 2>&1' in line
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize('pattern', ['ansys/2026', 'a b', '-x', '.*', '$(id)'])
+def test_a_modules_pattern_that_is_not_a_plain_token_is_refused(pattern: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: .*plain token'):
+        look.modules_command(pattern)
+
+
+_ASSOC = 'acct1|short|short,normal\nacct1|gpu|gpu\nother|defq|x\n'
+
+
+def _compute_fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
+    fleet = _fleet(monkeypatch, ran)
+    grant = Grant(user='u1', hosts=('login1',), slurm_account='acct1', partitions=('short', 'gpu'))
+    monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
+
+    def runner(command: str, _stdin: str | None) -> str:
+        ran.append(command)
+        return _ASSOC if command == look.ASSOC_COMMAND else _LMSTAT
+
+    fleet['pin'] = lambda _g, _host: runner
+    return fleet
+
+
+def test_licenses_on_compute_runs_the_same_probe_in_a_short_step_on_the_routed_partition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    assert look.look('u1', 'licenses', 'ansys-uon/2026R1', on_compute=True, say=said.append, **fleet) == 0
+    assert ran[0] == look.ASSOC_COMMAND
+    step = ran[1]
+    for part in ('srun --partition short --qos short --account acct1 --time 00:05:00 --ntasks 1',
+                 '--cpus-per-task 1 --mem 1G', '--immediate=', 'timeout ', 'bash -lc '):  # fmt: skip
+        assert part in step
+    assert look.shlex.quote(look.licenses_command('ansys-uon/2026R1')) in step
+    assert not _WRITES.search(step)
+    assert said[0] == 'u1@login1: licenses ansys-uon/2026R1 (on a compute node: short)'
+    assert any('electronics_desktop' in line for line in said)
+
+
+def test_on_compute_without_a_legal_route_refuses_before_any_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or 'other|defq|x\n'
+    assert look.look('u1', 'licenses', 'ansys-uon/2026R1', on_compute=True, say=said.append, **fleet) == 2
+    assert ran == [look.ASSOC_COMMAND]
+    assert NO_ROUTE in said[0]
+
+
+def test_on_compute_is_only_for_licenses() -> None:
+    said: list[str] = []
+    assert look.look('u1', 'ticks', on_compute=True, say=said.append, connect=_unreached) == 2
+    assert '--on-compute' in said[0]

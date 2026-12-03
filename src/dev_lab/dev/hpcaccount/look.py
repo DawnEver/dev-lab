@@ -31,8 +31,9 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``assoc`` -- this user's Slurm associations (``sacctmgr show assoc``): account, partition, QOS -- which
   account/partition pair ``sbatch`` accepts. Measured 2026-12-02: three research accounts' prep jobs were refused
   "Invalid account or account/partition combination" and no read could show the pairs;
-* ``modules [<pattern>]`` -- the Lmod modules matching *pattern* (``module -t avail``, ``module -t spider`` when
-  avail lists none), one ``name/version`` per line (:func:`module_rows`);
+* ``modules [<pattern>]`` -- the Lmod modules whose name holds *pattern* (a plain token, case-insensitively: ``em``,
+  ``edt``, ``electronics``) from ``module -t avail``, ``module -t spider`` when avail lists none, one
+  ``name/version`` per line (:func:`module_rows`);
 * ``where <module> <tool>`` -- after ``module load <module>`` in the read's own shell (nothing persists): the
   modules loaded, the tool's resolved path and its real path. Measured 2026-11-28: the AEDT install had to be
   compared across every account and no read could say which module or path an account resolves;
@@ -41,7 +42,9 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   as total and in-use seats (:func:`license_rows`), then the raw lines (bounded). The server is
   ``$ANSYSLMD_LICENSE_FILE``, else an ``ansyslmd.ini``'s ``SERVER=`` lines (:data:`LICENSE_SOURCE`, which says the
   source it used or every file it looked in); LS-DYNA's is ``$LSTC_LICENSE_SERVER``, else the module files', queried
-  with ``lstc_qrun -s <server> -R``, else the ANSYS server when ``LSTC_LICENSE`` is ``ANSYS`` (reported);
+  with ``lstc_qrun -s <server> -R``, else the ANSYS server when ``LSTC_LICENSE`` is ``ANSYS`` (reported).
+  ``licenses <module> --on-compute`` runs the same probe in one short read-only ``srun`` step on a compute node, on the
+  partition and QOS :func:`~dev_lab.dev.hpcaccount.prep.route` gives the account (:func:`compute_step`, bounded);
 * ``find <module> <name>`` -- after ``module load <module>``: every executable file named *name* under the module's
   install roots (``find -maxdepth 6``, bounded; ``ansysedt`` also ``*edt*``, case-insensitive), then
   every ``AnsysEM/*/Linux64`` executable. Measured 2026-12-03: the vendor seats must be measured, and after
@@ -73,7 +76,7 @@ from dev_lab.dev.hpcaccount import inventory
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import config_source_of, declared_target, layer_target
-from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND
+from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, route
 from dev_lab.dev.hpcaccount.spec import TICK_LOG
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
@@ -200,17 +203,20 @@ def _module(name: str, what: str) -> str:
 
 
 def modules_command(pattern: str = '') -> str:
-    """``module -t avail <pattern>``, then ``module -t spider <pattern>`` when avail lists none.
+    """Every module (``module -t avail``, else ``module -t spider``) whose name holds *pattern*, case-insensitively.
 
     Raises:
-        ValueError: a pattern that is not a module name -- named, nothing run.
+        ValueError: a pattern that is not a plain token (:data:`REPO_NAME`) -- named, nothing run.
 
     """
-    arg = f' {_module(pattern, "module pattern")}' if pattern else ''
+    if pattern and not REPO_NAME.fullmatch(pattern):
+        msg = f'look: {pattern!r} is not a module pattern: a plain token ({REPO_NAME.pattern})'
+        raise ValueError(msg)
+    keep = f' | grep -iF -e {pattern}' if pattern else ''
     return (
-        f'{_LMOD}out=$(module -t avail{arg} 2>&1); '
-        'if printf "%s\\n" "$out" | grep -qv -e ":$" -e "^$"; then printf "%s\\n" "$out"; '
-        f'else module -t spider{arg} 2>&1; fi'
+        f'{_LMOD}out=$(module -t avail 2>&1{keep}); '
+        'if printf "%s\n" "$out" | grep -qv -e ":$" -e "^$"; then printf "%s\n" "$out"; '
+        f'else module -t spider 2>&1{keep}; fi'
     )
 
 
@@ -301,6 +307,28 @@ def licenses_command(module: str) -> str:
         'q=$(find "$r" -maxdepth 6 -name lstc_qrun -type f -perm -u+x 2>/dev/null | head -n 1); done; '
         'echo "== lstc_qrun ${q:-(none found)}"; '
         f'[ -n "$q" ] && "$q" -s "$lstc" -R 2>&1 | head -n {n}; fi'
+    )
+
+
+#: The bounds of ``licenses --on-compute``: the step's own time limit, how long it may wait for a node, and the
+#: whole wait on the login node.
+COMPUTE_TIME: Final = '00:05:00'
+COMPUTE_QUEUE_S: Final = 120
+COMPUTE_WAIT_S: Final = 480
+
+
+def compute_step(grant: Grant, probe: str) -> str:
+    """*probe* inside one short read-only Slurm step on *grant*'s routed partition (:func:`~.prep.route`), bounded.
+
+    Measured 2026-12-03 on Ada: lmstat from the login node found the server down (-96,7:2) -- a license server
+    reachable from compute nodes only.
+    """
+    flags = [f'--partition {grant.partitions[0]}'] if grant.partitions else []
+    flags += [f'--qos {grant.account_qos}'] if grant.account_qos else []
+    flags += [f'--account {grant.slurm_account}'] if grant.slurm_account else []
+    return (
+        f'timeout {COMPUTE_WAIT_S} srun {" ".join(flags)} --time {COMPUTE_TIME} --ntasks 1 --cpus-per-task 1 '
+        f'--mem 1G --immediate={COMPUTE_QUEUE_S} --quiet bash -lc {shlex.quote(probe)} 2>&1'
     )
 
 
@@ -477,25 +505,56 @@ def declared_login(grant: Grant) -> str:
     return '' if isinstance(target, str) else f'{grant.user}@{target.host}'
 
 
+def _judge(what: str, repo: str, *, on_compute: bool) -> None:
+    command_of(what, repo, '/')
+    if on_compute and what != 'licenses':
+        msg = f'look: --on-compute is a licenses option only, not of {what!r}'
+        raise ValueError(msg)
+
+
+def _on_compute(grant: Grant, shell: Runner, probe: str) -> tuple[str, str]:
+    """*probe* as a compute step on *grant*'s routed partition, and the heading's note of it.
+
+    Raises:
+        ValueError: no legal partition and QOS for the account -- named, no step submitted.
+
+    """
+    routed = route(grant, shell(ASSOC_COMMAND, None))
+    if isinstance(routed, str):
+        msg = f'look: {grant.user}: refused -- {routed}'
+        raise ValueError(msg)  # noqa: TRY004 -- a refusal, not a type error
+    part = routed.partitions[0] if routed.partitions else 'default partition'
+    return compute_step(routed, probe), f' (on a compute node: {part})'
+
+
 def look(
     user: str,
     what: str,
     repo: str = '',
     *,
+    on_compute: bool = False,
     connect: Callable[..., Runner] = grant_runner,
     pin: Pin = on_host,
     say: Callable[[str], None] = emit,
 ) -> int:
-    """Run read *what* on *user*'s account and say what it printed; 2 refused or unreachable."""
+    """Run read *what* on *user*'s account and say what it printed; 2 refused or unreachable.
+
+    *on_compute* (``licenses`` only) runs the probe in a short Slurm step on a compute node (:func:`compute_step`).
+    """
+    where = ''
     try:
-        command_of(what, repo, '/')  # the request is judged before anything is reached
+        _judge(what, repo, on_compute=on_compute)  # the request is judged before anything is reached
         grant = next(g for g in reached_machine([user]).grants if g.user == user)
         first = declared_login(grant)
         target = declared_target(grant, connect(grant, first=first) if first else connect(grant))
         if isinstance(target, str):
             say(target)
             return 2
-        out = pin(grant, target.host)(command_of(what, repo, target.root), None)
+        shell = pin(grant, target.host)
+        command = command_of(what, repo, target.root)
+        if on_compute:
+            command, where = _on_compute(grant, shell, command)
+        out = shell(command, None)
     except subprocess.TimeoutExpired as slow:
         say(f'look: {user}: refused -- the read ran past {slow.timeout:.0f} s')
         return 2
@@ -503,7 +562,7 @@ def look(
         door = f' -- {STALE_KIT_DOOR}' if 'has unknown keys' in str(refused) else ''
         say(str(refused) if str(refused).startswith('look:') else f'look: {user}: refused -- {refused}{door}')
         return 2
-    say(f'{user}@{target.host}: {what}{f" {repo}" if repo else ""}')
+    say(f'{user}@{target.host}: {what}{f" {repo}" if repo else ""}{where}')
     rows: Callable[[str], list[str]] = {
         'inventory': inventory.rows,
         'modules': module_rows,
@@ -531,7 +590,14 @@ def main(argv: Sequence[str] | None = None) -> int:
         help='the path of stuck/inventory, the pattern of modules, <module> <tool> of where, '
         '<module> of licenses, <module> <name> of find',
     )
+    parser.add_argument(
+        '--on-compute', action='store_true', help='licenses: probe from a short Slurm step on a compute node'
+    )
     args = parser.parse_args(list(argv or ()))
     return look(
-        args.account, args.what, ' '.join(args.repo), connect=functools.partial(grant_runner, timeout=_TIMEOUT_S)
+        args.account,
+        args.what,
+        ' '.join(args.repo),
+        on_compute=args.on_compute,
+        connect=functools.partial(grant_runner, timeout=_TIMEOUT_S),
     )
