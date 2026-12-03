@@ -531,16 +531,18 @@ const doorEnv = (root) => path.join(root, theResolver().POINTER);
 const VENV_TAIL = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
 const posix = (p) => p.replace(/\\/g, '/');
 
-/** `root`'s own venv interpreter; else its main checkout's (a linked worktree); else the SESSION checkout's, which
- * exists (2026-11-03: a target with no venv was named `<target>/.venv/...python`, a command that cannot run); its
- * own spelling only when no interpreter exists anywhere. */
+/** The interpreter a remedy about `root` names: the first that EXISTS of `root`'s own venv interpreter, its main
+ * checkout's (a linked worktree), the SESSION checkout's (2026-11-03: a target with no venv was named
+ * `<target>/.venv/...python`; 2026-12-03, v1 #705: a lane whose main had no venv was named main's absent one).
+ * None exists: the bootstrap to run first, in the interpreter's place. The Python twin is
+ * dev_lab.dev.venvpath.remedy_interpreter. */
 function remedyPython(root) {
   const checkout = checkoutPython(root);
   if (checkout) return checkout;
-  const own = path.join(doorEnv(path.resolve(root)), ...VENV_TAIL);
   const session = sessionRoot && path.join(doorEnv(sessionRoot), ...VENV_TAIL);
   if (session && fs.existsSync(session)) return posix(session);
-  return posix(own);
+  const target = posix(path.resolve(root));
+  return `<no interpreter exists; bootstrap first: cd ${target} && <any python with dev_lab> -m dev_lab.dev.dep --bootstrap ${target}>`;
 }
 
 /** `root`'s own venv interpreter, else its main checkout's (a linked worktree), else null: never another repo's. */

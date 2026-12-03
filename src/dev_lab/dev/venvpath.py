@@ -280,12 +280,12 @@ def _main_checkout(root: Path) -> Path | None:
 def remedy_interpreter(root: Path, *, os_name: str, fallback: str | None = None) -> str:
     """The ABSOLUTE interpreter a remedy about *root* names, POSIX-separated.
 
-    The checkout's own pointer ``<root>/.venv``, UNRESOLVED (:func:`door_interpreter` says why);
-    else, for a linked worktree with none,
-    the main checkout's (the one that can bootstrap it); else *fallback*, by default the running interpreter, which
-    exists -- a printed door never names a missing one (dev-lab #1306: a fresh worktree's remedy named its absent
-    ``.venv``). The JS twin ``remedyPython`` sees no running Python: it falls back to the SESSION checkout's
-    interpreter, else to *root*'s own spelling, so a caller predicting what the engine prints passes that
+    The first that EXISTS of: the checkout's own pointer ``<root>/.venv``, UNRESOLVED (:func:`door_interpreter` says
+    why); for a linked worktree, the main checkout's (v1 #705: never main's ABSENT one); else *fallback*, by default
+    the running interpreter, which exists -- a printed door never names a missing one (dev-lab #1306: a fresh
+    worktree's remedy named its absent ``.venv``).
+    The JS twin ``remedyPython`` sees no running Python: it falls back to the SESSION checkout's interpreter, else
+    to the bootstrap to run first, so a caller predicting what the engine prints passes that
     (:func:`dev_lab.dev.famtests.agentguard.reason_for`).
     """
     tail = VENV_LAYOUTS[os_name][1:]
