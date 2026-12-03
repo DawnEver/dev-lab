@@ -1,5 +1,7 @@
 """THE TRAIN: ``forge train build/show/land`` -- N member PRs composed into ONE branch, landed as one.
 
+``forge train`` with no verb is the automatic MERGE TRAIN of every ready PR (:mod:`dev_lab.dev.forgemergetrain`).
+
 It COMPOSES what exists and adds only the ordering and the record; the record is git itself, never a file:
 
 * ``build <name> --task T --pr N[=<branch>]... [--resolve <path>=<class>:<why>]... [--frozen]`` -- the worktree
@@ -35,7 +37,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _forgetrain_land, frozen
+from dev_lab.dev import _forgetrain_land, forgemergetrain, frozen
 from dev_lab.dev._forgetrain_model import (
     TRAIN_SUBJECT,
     Member,
@@ -280,6 +282,8 @@ def main(
 
     Exit 0 built (or shown), 2 refused naming the door; ``land`` exits as :func:`land`.
     """
+    if not argv or argv[0].startswith('-'):  # no verb: the merge train (D452)
+        return forgemergetrain.main(argv, cwd=cwd)
     if list(argv[:1]) == ['land']:
         return _forgetrain_land.land_main(argv, cwd=cwd, doors=doors)
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forge train', description='compose a merge train')
