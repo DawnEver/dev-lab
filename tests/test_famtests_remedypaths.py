@@ -148,3 +148,46 @@ def test_an_absolute_remedy_command_renders_unchanged() -> None:
     command = 'C:/r/.venv/Scripts/python.exe -m dev_lab.dev.verify'
     rule = next(rule for rule in DENY_RULES if rule.id == 'BARE-TEST-INVOCATION')
     assert command in rule.reason(Remedy(rule.needs or '', command))
+
+
+def _lane_of(main: Path) -> Path:
+    """A linked worktree of *main* (whose ``.git`` is a directory) with a rules file at the engine's seat."""
+    (main / '.git').mkdir(parents=True, exist_ok=True)
+    lane = main / '.claude' / 'worktrees' / 'lane'
+    lane.mkdir(parents=True)
+    (lane / '.git').write_text(f'gitdir: {(main / ".git" / "worktrees" / "lane").as_posix()}\n', encoding='utf-8')
+    return lane
+
+
+def _engine_says(lane: Path) -> str | None:
+    rules = lane / '.claude' / 'hooks' / 'deny-rules.json'
+    rules.parent.mkdir(parents=True, exist_ok=True)
+    rules.write_text(
+        json.dumps([{'name': 'X', 'pattern': 'boom', 'reason': f'X: h\ndoor {PYTHON_SLOT} -m d'}]), 'utf-8'
+    )
+    return agenthooks.decide('boom', rules, cwd=lane)
+
+
+def test_a_lane_with_its_own_venv_names_the_lanes(tmp_path: Path) -> None:
+    lane = _lane_of(tmp_path / 'main')
+    python = _venv(lane).as_posix()
+    assert remedy_interpreter(lane, os_name=_OS) == python
+    assert _engine_says(lane) == f'X: h\ndoor {python} -m d'
+
+
+def test_a_main_without_a_venv_never_names_mains_absent_one(tmp_path: Path) -> None:
+    """v1 #705: main had no venv, and the hint named ``<main>/.venv/.../python`` -- a door that is not there."""
+    main = tmp_path / 'main'
+    lane = _lane_of(main)
+    assert (main / '.venv').as_posix() not in (_engine_says(lane) or '')
+    python = _venv(lane).as_posix()
+    assert remedy_interpreter(lane, os_name=_OS) == python
+    assert _engine_says(lane) == f'X: h\ndoor {python} -m d'
+
+
+def test_no_interpreter_anywhere_names_the_bootstrap_first(tmp_path: Path) -> None:
+    lane = _lane_of(tmp_path / 'main')
+    said = _engine_says(lane) or ''
+    target = lane.resolve().as_posix()
+    assert f'bootstrap first: cd {target} && <any python with dev_lab> -m dev_lab.dev.dep --bootstrap {target}' in said
+    assert '.venv' not in said
