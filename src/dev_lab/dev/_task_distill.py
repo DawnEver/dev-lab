@@ -40,5 +40,6 @@ def undistilled_door(slug: str, missing: Sequence[int]) -> str:
     """Why a close of *slug* is refused over *missing*, and its door."""
     return (
         f'{", ".join(f"D{n}" for n in missing)} not distilled.\nDoor: cite {_CITE.format(slug=slug)}<n> from a '
-        'memory entry, a rule or a doc of this checkout, or keep it in the journal only (--journal-only D<n>)'
+        'memory entry, a rule or a doc of this checkout, or keep it in the journal only (--journal-only D<n>; '
+        'in a batch [[close]] table, journal_only = ["D<n>", ...] or "all")'
     )

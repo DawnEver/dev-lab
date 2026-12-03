@@ -56,6 +56,9 @@ _PYTHON: Final = (
     r'(?:uv\s+run\s+(?:--?[\w-]+(?:[\s=](?!python)[^\s-]\S*)?\s+)*)?'
     r'\S*python[\w.]*(?:\.exe)?\s+(?:-\S+\s+)*'
 )
+#: BOXED-CARGO's door (:mod:`dev_lab.dev.cargobox`) wrapping the cargo line: the box bounds a build, not where a heavy
+#: run may start, so ``cargobox -- cargo run --bin <heavy>`` is the same launch (#1351: the door bypassed this row).
+_CARGOBOX: Final = rf'(?:{_PYTHON}-m\s+dev_lab\.dev\.cargobox\s+(?:--\s+)?)?'
 _END: Final = r'(?=$|[\s;&|)])'
 _APPROVED: Final = re.compile(rf'\b{HEAVY_APPROVED_ENV}=(?:"[^"\s][^"]*"|\'[^\'\s][^\']*\'|[^\s"\']+)')
 
@@ -116,7 +119,7 @@ def pattern(heavy: Heavy) -> str:
     """The prefilter: each declared entry's launch shape, and a pytest or verify selection of the heavy marker."""
     forms = [rf'{_PYTHON}-m\s+{re.escape(module)}(?:\.__main__)?{_END}' for module in heavy.modules]
     forms += [rf'{_PYTHON}(?:\S*[\\/])?{_script(script)}{_END}' for script in heavy.scripts]
-    forms += [rf'cargo\s+run\b[^\n;&|]*\s--bin[\s=]+{re.escape(b)}{_END}' for b in heavy.bins]
+    forms += [rf'{_CARGOBOX}cargo\s+run\b[^\n;&|]*\s--bin[\s=]+{re.escape(b)}{_END}' for b in heavy.bins]
     forms += [rf'\S*target[\\/](?:release|debug)[\\/]{re.escape(b)}(?:\.exe)?{_END}' for b in heavy.bins]
     marker = rf'["\']?{CAPABILITY}["\']?{_END}'
     forms += [
@@ -131,7 +134,11 @@ def _examples(heavy: Heavy) -> tuple[tuple[str, ...], tuple[str, ...]]:
     python = venv_interpreter(os_name='nt')
     refuses = [f'{python} -m {m} run set.toml' for m in heavy.modules]
     refuses += [f'{python} {s}{"bench.py" if s.endswith("/") else ""} --flag' for s in heavy.scripts]
-    refuses += [f'cargo run --release --bin {b}' for b in heavy.bins]
+    refuses += [
+        f'{box}cargo run --release --bin {b}'
+        for b in heavy.bins
+        for box in ('', f'{python} -m dev_lab.dev.cargobox -- ')
+    ]
     refuses += [f'{python} -m pytest -m {CAPABILITY} tests', f'{python} -m dev_lab.dev.verify --part {CAPABILITY}']
     permits = [f'{python} -m {m}_helpers' for m in heavy.modules]
     permits += [f'git add {s}' for s in heavy.scripts]

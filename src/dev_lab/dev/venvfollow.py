@@ -243,7 +243,7 @@ def behind_notice(root: Path, *, installed: Iterable[Installed] | None = None) -
     if branch == trunk and behind:
         why = checkoutfollow.obstacle(root)
         return f'BEHIND: {"; ".join(lags)}. ' + (
-            f'The follow leaves it: {why}.'
+            f'The primary checkout stays behind {authority}; the follow leaves it: {why}.'
             if why
             else 'The follow fast-forwards it and syncs its venv in the background.'
         )

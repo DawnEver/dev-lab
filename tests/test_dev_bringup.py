@@ -7,6 +7,8 @@ machine's key not authorized on the issuer, an issuer too old to handshake. Each
 from __future__ import annotations
 
 import json
+import shutil
+import subprocess
 import tomllib
 from collections.abc import Mapping
 from datetime import timedelta
@@ -166,14 +168,74 @@ def test_an_unreadable_checkout_is_not_read_as_current() -> None:
     assert 'cannot be read' in found.said
 
 
-def test_the_session_start_notice_names_a_stale_kit(tmp_path: Path) -> None:
-    """PLANTED CONTROL: the same machine inside the window says nothing."""
+_GIT = shutil.which('git') or 'git'
+_DECLARED = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
+_STALE = Lag(46, LAG_WINDOW * 7)
+
+
+def _git(root: Path, *args: str) -> str:
+    return subprocess.run(
+        [_GIT, '-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@t', *args],
+        check=True, capture_output=True, text=True, encoding='utf-8',
+    ).stdout.strip()  # fmt: skip
+
+
+def _kit_behind(tmp_path: Path) -> tuple[dict[str, Any], Path, str]:
+    """A machine whose ``[repos] dev-lab`` is a clean primary checkout on integrate/main behind its last fetch."""
     live = _machine(tmp_path)
-    stale = bringup.stale_kit(live, measure=lambda _c, _r: Lag(46, LAG_WINDOW * 7))
+    kit = Path(live['repos']['dev-lab'])
+    kit.mkdir()
+    _git(kit, 'init', '-q', '-b', 'integrate/main')
+    (kit / 'pyproject.toml').write_text(_DECLARED, encoding='utf-8')
+    _git(kit, 'add', 'pyproject.toml')
+    _git(kit, 'commit', '-q', '-m', 'old')
+    old = _git(kit, 'rev-parse', 'HEAD')
+    (kit / 'pyproject.toml').write_text(_DECLARED + '# new\n', encoding='utf-8')
+    _git(kit, 'commit', '-q', '-am', 'new')
+    _git(kit, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    _git(kit, 'reset', '-q', '--hard', old)
+    return live, kit, old
+
+
+def test_a_stale_clean_kit_is_followed_in_the_background(tmp_path: Path) -> None:
+    """PLANTED CONTROL: the same machine inside the window says nothing and starts nothing."""
+    live, kit, _old = _kit_behind(tmp_path)
+    started: list[Path] = []
+
+    def detach(path: Path) -> bool:
+        started.append(path)
+        return True
+
+    stale = bringup.stale_kit(live, measure=lambda _c, _r: _STALE, detach=detach)
     assert len(stale) == 1
     assert stale[0].startswith('DEV-LAB-KIT STALE: 46 landings')
-    assert 'git pull --ff-only' in stale[0]
-    assert bringup.stale_kit(live, measure=lambda _c, _r: Lag(1, timedelta(hours=1))) == []
+    assert 'fast-forwards it and syncs its venv in the background' in stale[0]
+    assert started == [kit]
+    assert bringup.stale_kit(live, measure=lambda _c, _r: Lag(1, timedelta(hours=1)), detach=detach) == []
+    assert started == [kit]
+
+
+def test_a_stale_dirty_kit_is_never_moved_and_names_why_and_the_door(tmp_path: Path) -> None:
+    live, kit, old = _kit_behind(tmp_path)
+    (kit / 'pyproject.toml').write_text(_DECLARED + '# mine\n', encoding='utf-8')
+    started: list[Path] = []
+
+    def detach(path: Path) -> bool:
+        started.append(path)
+        return True
+
+    stale = bringup.stale_kit(live, measure=lambda _c, _r: _STALE, detach=detach)
+    assert started == []
+    assert _git(kit, 'rev-parse', 'HEAD') == old
+    assert 'uncommitted' in stale[0]
+    assert f'-m dev_lab.dev.venvfollow --root {kit.as_posix()}' in stale[0]
+
+
+def test_a_stale_kit_whose_follow_cannot_detach_names_the_door(tmp_path: Path) -> None:
+    live, kit, _old = _kit_behind(tmp_path)
+    stale = bringup.stale_kit(live, measure=lambda _c, _r: _STALE, detach=lambda _path: False)
+    assert 'could not leave' in stale[0]
+    assert f'-m dev_lab.dev.venvfollow --root {kit.as_posix()}' in stale[0]
 
 
 def test_a_declared_opt_out_needs_no_client_key_and_an_undeclared_one_still_reds(tmp_path: Path) -> None:

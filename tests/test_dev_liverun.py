@@ -22,7 +22,7 @@ import pytest
 from lab_commons.census import Process, processes
 from lab_commons.proc import kill_process_tree
 
-from dev_lab.dev import agenthooks, dep, liverun, worktreeplace
+from dev_lab.dev import agenthooks, dep, liverun, processkinds, worktreeplace
 from dev_lab.dev.disclosure import problems
 from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.hooks import DENY_RULES, denies, rules_by_id
@@ -313,7 +313,7 @@ def test_dep_refuses_an_environment_a_live_process_executes_from(tmp_path: Path)
     user = _proc(5151, prefix / _SCRIPTS / _PYTHON, cmd='python -m app deck run cases/x')
     ran: list[object] = []
     port = dep.Port(name='repo', anchor_paths=lambda: (), key=lambda: 'k')
-    with pytest.raises(dep.HeldEnvironmentError, match=r'pid 5151 \(app\)'):
+    with pytest.raises(dep.HeldEnvironmentError, match=r'pid 5151 \(python -m app deck run'):
         dep._change(
             ['uv', 'sync'], port=port, prefix=str(prefix), python=None, run=ran.append, dry_run=False,
             census=lambda: [user],
@@ -771,3 +771,13 @@ def test_a_tree_spelled_through_an_unset_variable_is_judged_by_the_cwd_and_says_
     assert 'spell each tree literally' in said, said
     assert f'pid {pid}' in said, said
     assert agenthooks.decide(line, rules, cwd=_checkout(tmp_path / 'idle')) is None
+
+
+def test_a_holder_is_described_by_its_command_line_truncated() -> None:
+    """EVERY-WALL-TEACHES: a pid alone cannot be told apart; its command line says whose run it is."""
+    wake = Process(36860, 1, r'C:\Program Files\Git\usr\bin\bash.exe', 'bash scratch/x/wake.sh', 1.0, '')
+    assert 'pid 36860 (bash scratch/x/wake.sh)' in processkinds.describe([wake])
+    long = Process(7, 1, '/usr/bin/python', '/usr/bin/python -m app ' + 'x' * 300, 1.0, '')
+    said = processkinds.describe([long])
+    assert 'python -m app' in said
+    assert len(said) < 140, 'a long command line is truncated'

@@ -8,7 +8,7 @@
  * is a rule in the JSON file passed as argv[2] (`.claude/hooks/deny-rules.json`), so adding or
  * retiring a rule is a data change, never an engine change.
  *
- * A rule is {name, pattern, matches?, allow?, scope?, severity?, asks?, reason}. `scope: 'subagent'` judges the rule only
+ * A rule is {name, pattern, matches?, allow?, scope?, severity?, asks?, bypass?, reason}. `scope: 'subagent'` judges the rule only
  * when the payload carries a non-empty `agent_id`. `severity: 'hint'` never denies: the call runs and the
  * reason reaches the agent as `additionalContext` -- unless a refusing rule also fires, which wins. `pattern` (JS regex source) denies a
  * command it matches, unless `allow` (regex source) also matches -- the sanctioned spelling.
@@ -780,6 +780,31 @@ function askedRefusal(module, sessionRoot) {
   return done.status === 1 ? said : '';
 }
 
+/* ================================ A ROW THE USER'S TOTP GRANT MAY BYPASS ================================
+ *
+ * `bypass: true` (dev_lab.dev.hooks.DenyRule.bypassable, user ruling 2026-12-03): only AFTER the row refused, the
+ * session's Python runs `-m dev_lab.dev.hookbypassdoor --admit` with `{rule, command, session, cwd}` on stdin. Exit 0
+ * admits -- a held hook-bypass credential, verified and unexpired now, names this rule and the command's target -- and
+ * its stdout (the grant it rode, already written to the walls ledger) is shown as context. Anything else -- no
+ * interpreter, no kit, a crash, a timeout -- is no grant: the row refuses as before (fail closed).
+ */
+function bypassAdmitted(rule, sessionRoot) {
+  let python;
+  try {
+    python = venvPython(sessionRoot);
+  } catch {
+    return null;
+  }
+  if (!python) return null;
+  const done = spawnSync(python, ['-m', 'dev_lab.dev.hookbypassdoor', '--admit'], {
+    input: JSON.stringify({ rule: rule.name, command: cmd, session: input.session_id || '', cwd: input.cwd || '' }),
+    encoding: 'utf8',
+    timeout: 4000,
+    windowsHide: true,
+  });
+  return done.status === 0 ? String(done.stdout || '').trim() || `[hook-bypass] ${rule.name} admitted` : null;
+}
+
 /* ================================ A ROW THAT STILL ADMITS A FAMILY SIBLING CLONE ================================
  *
  * `admits: 'family-sibling-clone'` (WORKTREES-STAY-INSIDE): every family checkout lives BESIDE its siblings, so
@@ -1079,6 +1104,7 @@ const root = (input.cwd || '').replace(/\\/g, '/');
 const sessionRoot = repoRoot(path.resolve(path.dirname(process.argv[2]), '..', '..'));
 const texts = executedTexts(cmd);
 const hints = [];
+let admitted = null;
 
 for (const rule of rules) {
   if (rule.scope === 'subagent' && !subagent) continue;
@@ -1127,6 +1153,8 @@ for (const rule of rules) {
     // A hint names the TARGET's door as a refusal does (2026-11-22: a network verb in a sibling repo was handed the
     // session repo's wrapper, a file the sibling does not have).
     hints.push(reasonFor(rule, expand(rule.reason || rule.name, remedyCheckout(rule, cmd, input.cwd)), cmd, input.cwd || '', sessionRoot));
+  } else if (hit && rule.bypass === 'true' && (liveReason === '') && (admitted = bypassAdmitted(rule, sessionRoot)) !== null) {
+    hints.push(admitted);
   } else if (hit) {
     // A PROBE (run_engine) names where its refusal is logged, '' for nowhere; the tool never sends the key.
     const probed = typeof input.dev_lab_metrics_root === 'string';
