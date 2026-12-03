@@ -9,11 +9,14 @@ start one. Each adapter (:data:`ADAPTERS`) names that surface and the line that 
   Under each changed thread it prints every comment the session has not read yet, and moves the session's read
   receipt past them (:mod:`dev_lab.dev.sessionreceipt`, read through the reader :mod:`dev_lab.dev.forgefeed` gives).
   Every harness that re-enters an idle session when a background command exits wakes on it.
+* THE STREAM: ``await --follow`` (:func:`follow`) prints each event as ONE line as it lands and never exits, so a
+  harness that wakes on a streamed line (a Claude Code Monitor) arms it once per session -- no re-arm loop.
 * The session-start hook arms the running harness's adapter by naming its line (:func:`arm_notice`).
 * THE GOAL CHECK: a Claude Code session with an unmet goal is re-invoked when a background command exits, so its
   wake is the await door running in the background. The Stop hook (:func:`stop_check`) says, once per stop, that a
-  session with an active goal and no live await for its own id is deaf, naming the exact arm line; a session
-  without a goal is never held.
+  session with an active goal and no live await for its own id is deaf, naming the exact arm line; ANY live process
+  running ``forgefeed await`` for that id counts (:func:`await_armed`), with or without ``--follow``, whoever
+  launched it (a Monitor, PowerShell, Bash). A session without a goal is never held.
 
 A harness surface dev-lab does not own (a channel server, a resume command) is a contract the harness config meets:
 it reads the same queue through the same door, so nothing is delivered twice.
@@ -22,6 +25,7 @@ it reads the same queue through the same door, so nothing is delivered twice.
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from dataclasses import dataclass
@@ -46,6 +50,7 @@ __all__ = [
     'await_events',
     'await_line',
     'cli',
+    'follow',
     'goal_active',
     'main',
     'stop_check',
@@ -57,6 +62,10 @@ RULE: Final = 'TASK-HEARS-ITS-FORGE-EVENTS'
 DEFAULT_TIMEOUT_S: Final = 25 * 60
 #: How often an ``await`` looks at the queue.
 POLL_S: Final = 5.0
+
+
+#: The await door in a command line, however its launcher quoted it.
+_AWAIT: Final = re.compile(r'-m\s+dev_lab\.dev\.forgefeed\s+await\b')
 
 
 def await_line(session: str) -> str:
@@ -138,9 +147,8 @@ def goal_active(transcript: Path) -> bool:
 
 def await_armed(session: str, table: Mapping[int, proctable.Proc]) -> bool:
     """Whether a live process runs the await door for *session*."""
-    return any(
-        'dev_lab.dev.forgefeed' in cmd and ' await' in cmd and session in cmd.split() for _ppid, cmd in table.values()
-    )
+    named = re.compile(r'--session(?:=|\s+)["\']?' + re.escape(session) + r'(?![\w-])')
+    return any(_AWAIT.search(cmd) and named.search(cmd) for _ppid, cmd in table.values())
 
 
 def stop_check(
@@ -158,8 +166,23 @@ def stop_check(
         return None
     return (
         f'{RULE}: this session has an active goal but no wake armed -- a forge event would not re-invoke it. '
-        f'Arm it as a background command (run_in_background, bounded): timeout 30m {await_line(session)}'
+        f'Arm it once as a Monitor (or any background process): {await_line(session)} --follow ; or as a bounded '
+        f'background command: timeout 30m {await_line(session)}'
     )
+
+
+def follow(
+    session: str,
+    *,
+    poll_s: float = POLL_S,
+    sleep: Callable[[float], None] = time.sleep,
+    unread: Callable[[str, str], list[str]] | None = None,
+) -> None:
+    """Stream *session*'s events, each as one line the moment it lands; never returns (its caller bounds it)."""
+    while True:
+        for line in _said(session, _forgefeed_inbox.take_events(session), unread):
+            emit(line)
+        sleep(poll_s)
 
 
 def _said(
@@ -177,24 +200,30 @@ def _said(
 
 
 def cli(args: Sequence[str], *, unread: Callable[[str, str], list[str]] | None = None) -> int:
-    """``await [--session <id>] [--timeout <duration>]``: the events as a prompt, or the re-arm line at the bound.
+    """``await [--session <id>] [--timeout <duration> | --follow]``: the events as a prompt, or the re-arm line.
+
+    ``--follow`` streams each event as one line and never exits (:func:`follow`).
 
     *unread* (session, thread key) says the thread's comments the session has not read, moving its read receipt.
     """
     words = list(args)
     session = timeout = ''
+    streams = '--follow' in words
+    words = [word for word in words if word != '--follow']
     while words:
         flag = words.pop(0)
         if flag in {'--session', '--timeout'} and words:
             session, timeout = (words.pop(0), timeout) if flag == '--session' else (session, words.pop(0))
         else:
-            emit(f'{RULE}: await takes --session <id> and --timeout <duration>, not {flag!r}', err=True)
+            emit(f'{RULE}: await takes --session <id>, --timeout <duration> and --follow, not {flag!r}', err=True)
             return 2
     if not session and (running := native_session.current()):
         session = native_session.split(running)[1]
     if not native_session.valid(session):
         emit(f'{RULE}: no session to wake; run inside a harness or pass --session <native id>', err=True)
         return 1
+    if streams:
+        follow(session, unread=unread)
     bound = parse('--timeout', timeout, 'duration', positive=True) if timeout else DEFAULT_TIMEOUT_S
     if found := await_events(session, timeout_s=bound):
         emit(f"{RULE}: news on this session's task:\n" + '\n'.join(_said(session, found, unread)))

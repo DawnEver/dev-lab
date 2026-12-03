@@ -156,3 +156,40 @@ def test_await_prints_every_new_comment_on_a_changed_thread_and_moves_the_read_r
     assert 'alice' not in out, 'the receipt moved: a comment read once is not shown again'
     assert 'bob' not in out, 'PLANTED CONTROL: the comment AT the receipt time is not shown twice'
     assert asked[-1] == '2026-11-30T10:05:00Z'
+
+
+def test_any_live_await_for_the_session_counts_whoever_launched_it(tmp_path: Path) -> None:
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    launched = [
+        rf'"C:\py\python.exe" -m dev_lab.dev.forgefeed await --session {_SID} --follow',
+        f'/usr/bin/bash -c "python -m dev_lab.dev.forgefeed await --follow --session {_SID}"',
+        f'powershell.exe -Command "python -m dev_lab.dev.forgefeed await --session \'{_SID}\'"',
+        f'python -m dev_lab.dev.forgefeed await --session={_SID}',
+    ]
+    for cmd in launched:
+        assert sessionwake.stop_check(payload, table=lambda c=cmd: {9: (1, c)}) is None, cmd
+    stranger = f'python -m dev_lab.dev.forgefeed status {_SID}'
+    assert sessionwake.stop_check(payload, table=lambda: {9: (1, stranger)}) is not None, 'not an await'
+    reason = sessionwake.stop_check(payload, table=dict) or ''
+    assert '--follow' in reason, 'the hold names the one long-lived wake'
+
+
+def test_await_follow_streams_each_event_as_one_line_and_never_exits(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ticks: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        ticks.append(seconds)
+        if len(ticks) == 1:
+            _forgefeed_inbox.deliver('s9', 'forge#1 (pr) changed: a')
+            _forgefeed_inbox.deliver('s9', 'forge#2 (issue) changed: b')
+        if len(ticks) == 3:
+            _forgefeed_inbox.deliver('s9', 'forge#3 (pr) changed: c')
+        if len(ticks) == 5:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.follow('s9', poll_s=1, sleep=sleep)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == ['forge#1 (pr) changed: a', 'forge#2 (issue) changed: b', 'forge#3 (pr) changed: c']
