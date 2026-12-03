@@ -198,3 +198,41 @@ def test_breakglass_lifts_a_draft_the_ready_judge_would_refuse(tmp_path: Path) -
     )
     assert not forge.pr_view(number).draft
     assert [request['pr'] for request in send.sent] == [number]
+
+
+def test_a_catch_up_merge_keeps_the_verdict_of_the_head_before_it(tmp_path: Path) -> None:
+    """#1372 item 5 (D452): merging integration into a verified head needs no fresh per-head verdict.
+
+    PLANTED: a success at the author's head F, then integration merged into it (M). CONTROL: an author commit on top
+    of M is not covered, and is refused.
+    """
+    who = ('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false')
+    git(tmp_path, 'init', '-q', '-b', 'integrate/main')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    _opt_in(tmp_path)
+    (tmp_path / 'a.txt').write_text('a', encoding='utf-8')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, *who, 'commit', '-q', '-m', 'base')
+    git(tmp_path, 'switch', '-q', '-c', 'pr/v1/x')
+    (tmp_path / 'f.txt').write_text('f', encoding='utf-8')
+    git(tmp_path, 'add', 'f.txt')
+    git(tmp_path, *who, 'commit', '-q', '-m', 'author change')
+    verified = git(tmp_path, 'rev-parse', 'HEAD')
+    git(tmp_path, 'switch', '-q', 'integrate/main')
+    (tmp_path / 'b.txt').write_text('b', encoding='utf-8')
+    git(tmp_path, 'add', 'b.txt')
+    git(tmp_path, *who, 'commit', '-q', '-m', 'integration moved')
+    git(tmp_path, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    git(tmp_path, 'switch', '-q', 'pr/v1/x')
+    git(tmp_path, *who, 'merge', '-q', '--no-edit', 'integrate/main')
+    caught_up = git(tmp_path, 'rev-parse', 'HEAD')
+    forge = StateForge()
+    status_post(forge, verified, context='tests/unit', state='success', description='measured before the catch-up')
+    number = _draft(forge, sha=caught_up)
+    assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == []
+    (tmp_path / 'g.txt').write_text('g', encoding='utf-8')
+    git(tmp_path, 'add', 'g.txt')
+    git(tmp_path, *who, 'commit', '-q', '-m', 'a new author change')
+    later = _draft(forge, head='pr/v1/later', sha=git(tmp_path, 'rev-parse', 'HEAD'))
+    (wall,) = breakglass_walls(tmp_path, forge, forge.pr_view(later))
+    assert wall.rule == BREAKGLASS
