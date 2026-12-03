@@ -10,7 +10,7 @@ import shlex
 from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev.hpcaccount.spec import KIT, TICK_LOCK, paths_of_root, uv_cache
+from dev_lab.dev.hpcaccount.spec import KIT, TICK_LOCK, paths_of_root, tick_wait, uv_cache
 from dev_lab.dev.pythontoolchain import SYNC_FLAGS
 from dev_lab.dev.venvpointer import shell_interpreter
 
@@ -81,6 +81,9 @@ def in_job(grant: Grant, target: Target, name: str, script: str) -> str:
 def move_kit(grant: Grant, target: Target, kit: PurePosixPath, ref: str) -> str:
     """The kit fast-forwarded to its LAYER-declared *ref* and its own venv re-synced, under the cron tick's lock.
 
+    The lock is waited for up to the declared tick wall plus its margin
+    (:func:`~dev_lab.dev.hpcaccount.spec.tick_wait`), the wait announced by one line naming the live tick.
+
     Never through the kit's tick: that reads the account's machine file, which is the stale thing this deploy is
     about to render over (2026-11-20: a retired key crashed it before it refreshed; an old root sent it to another
     checkout). The lock is the cron tick's, so the kit keeps one writer; the sync runs in a Slurm job (:func:`in_job`)
@@ -97,10 +100,20 @@ def move_kit(grant: Grant, target: Target, kit: PurePosixPath, ref: str) -> str:
     ])  # fmt: skip
     serve = kit.parent.parent / 'serve'  # <root>/repos/dev-lab -> <root>/serve: the cron tick's own lock
     lock = serve / TICK_LOCK  # the account's one tick lock (ONE-LOGIN-POLLER)
-    held = f'[deploy-fleet] kit NOT moved -- {lock} held past 600 s by a live tick; the deploy below fails as BEHIND'
+    wait = tick_wait(target.tick_wall)  # a live tick holds the lock up to its wall, then ends itself
+    minutes = wait // 60
+    held = (
+        f'[deploy-fleet] kit NOT moved -- {lock} held past {minutes} min by a live tick; '
+        'the deploy below fails as BEHIND'
+    )
     failed = f'[deploy-fleet] kit NOT moved -- its move to {ref} under {lock} exited $m (fetch, checkout or kit-sync)'
+    who = r's/.*"pid": *\([0-9]*\).*"since": *"\([^"]*\)".*/pid \1, since \2/p'  # the holder record's JSON
+    waiting = (
+        f'flock -n {lock} true || {{ who=$(sed -n {shlex.quote(who)} {lock}.holder 2>/dev/null); '
+        f'echo "[deploy-fleet] waiting for the live tick (${{who:-no holder record}}) to end, up to {minutes} min"; }}'
+    )
     return (
         f'( export PATH="$HOME/.local/bin:$PATH" GIT_TERMINAL_PROMPT=0; mkdir -p {serve}; cd {kit} && '
-        f'{{ flock -E 75 -w 600 {lock} bash -c {shlex.quote(body)}; m=$?; '
+        f'{{ {waiting}; flock -E 75 -w {wait} {lock} bash -c {shlex.quote(body)}; m=$?; '
         f'if [ $m = 75 ]; then echo {shlex.quote(held)}; elif [ $m != 0 ]; then echo "{failed}"; fi; exit $m; }} )'
     )

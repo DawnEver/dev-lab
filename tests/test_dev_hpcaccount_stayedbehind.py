@@ -7,9 +7,11 @@ account runs is a stub here; the transport is a fake that runs the composed line
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+from dataclasses import replace
 from pathlib import Path
 from typing import IO, Any
 
@@ -142,21 +144,31 @@ def test_deploy_fleet_reports_failure_for_the_account_left_behind(tmp_path: Path
 
 
 def test_a_kit_move_refused_by_a_held_tick_lock_says_so_and_fails(tmp_path: Path) -> None:
-    """The kit's move waits for the live tick's lock; one still held after the wait is SAID, its status non-zero.
+    """The kit's move waits the declared tick wall plus its margin, naming the live tick; still held, it fails, said.
 
     PLANTED CONTROL: any other failure of the move is said as a failed move, not as a held lock.
     """
-    for status, said, absent in ((75, 'held past 600 s by a live tick', 'exited 75'), (1, 'exited 1', 'held past')):
+    for status, said, absent in ((75, 'held past 35 min by a live tick', 'exited 75'), (1, 'exited 1', 'held past')):
         here = tmp_path / str(status)
         target, env = _account(here, head=_OLD, tip=_NEW)
+        target = replace(target, tick_wall=30 * 60)  # the layer's [schedule] tick_wall = "30 min"
         kit = repo_dir(target, 'dev-lab')
         Path(str(kit)).mkdir(parents=True)
+        serve = Path(target.root) / 'serve'
+        serve.mkdir()
+        holder = {'pid': 4242, 'created': None, 'since': '2026-12-03T10:00:00+00:00', 'wall_s': 1800.0, 'repo': 'x'}
+        (serve / 'tick.lock.holder').write_text(json.dumps(holder), encoding='utf-8')
         stubs = here / 'stubs'
-        (stubs / 'flock').write_text(f'#!/bin/sh\nexit {status}\n', encoding='utf-8', newline='\n')
+        flock = f'#!/bin/sh\necho "flock $*" >> "$STUBS/flock.argv"\nexit {status}\n'
+        (stubs / 'flock').write_text(flock, encoding='utf-8', newline='\n')
         (stubs / 'flock').chmod(0o755)
         line = move_kit(_GRANT, target, kit, 'integrate/main')
         done = _run(line.replace('export PATH="$HOME/.local/bin:$PATH" ', 'export '), env)
         assert done.returncode == status, done.stdout + done.stderr
+        assert (
+            'waiting for the live tick (pid 4242, since 2026-12-03T10:00:00+00:00) to end, up to 35 min' in done.stdout
+        )
+        assert f'-E 75 -w {35 * 60} ' in (stubs / 'flock.argv').read_text(encoding='utf-8')
         assert 'kit NOT moved' in done.stdout
         assert said in done.stdout
         assert absent not in done.stdout

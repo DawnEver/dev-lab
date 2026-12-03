@@ -13,9 +13,12 @@ from pathlib import Path
 import pytest
 from _forge_fake import git_out, run_git
 
+from dev_lab.dev import tickholder
 from dev_lab.dev.hpcaccount import steps
+from dev_lab.dev.hpcaccount.checkout import TICK_HELD, unticked
 from dev_lab.dev.hpcaccount.spec import Deployment, Repo
 from dev_lab.dev.hpcaccount.steps import Step, Tools
+from dev_lab.dev.servelock import held
 
 _WHO = ('-c', 'user.name=Example', '-c', 'user.email=example@example.org')
 REF = 'trunk'
@@ -115,3 +118,34 @@ def test_a_modified_tracked_file_is_kept_and_refused_by_name(
     assert code == 2
     assert (checkout / 'a.txt').read_text(encoding='utf-8') == 'edited on the account\n'
     assert 'holds 1 modified tracked file(s) (a.txt)' in capsys.readouterr().err
+
+
+def test_the_kit_checkout_waits_for_a_live_tick_naming_it_then_runs(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The deploy's kit checkout takes the tick lock: held, it says it waits (who, how long); free, it runs.
+
+    PLANTED CONTROL: a lock still held past the wait refuses with :data:`TICK_HELD`, never running.
+    """
+    lock = tmp_path / 'serve' / 'tick.lock'
+    holder = tickholder.Holder(4242, None, '2026-12-03T10:00:00+00:00', 1800.0, 'dev-lab')
+    tickholder.write(tickholder.record_of(lock), holder)
+    ran: list[str] = []
+
+    def act() -> int:
+        ran.append('ran')
+        return 0
+
+    with held(lock) as mine:
+        assert mine
+        times = iter([0.0, 10.0, 35 * 60 + 1.0])
+        assert unticked(lock, 35 * 60, act, sleep=lambda _s: None, clock=lambda: next(times)) == TICK_HELD
+    said = capsys.readouterr()
+    assert (
+        said.out.count('waiting for the live tick (pid 4242, since 2026-12-03T10:00:00+00:00) to end, up to 35 min')
+        == 1
+    )
+    assert 'held past 35 min by a live tick' in said.err
+    assert not ran
+    assert unticked(lock, 35 * 60, act) == 0
+    assert ran == ['ran']

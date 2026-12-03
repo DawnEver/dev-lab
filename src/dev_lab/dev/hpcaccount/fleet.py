@@ -54,7 +54,7 @@ import sys
 import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Final
 from urllib.parse import urlsplit
@@ -78,7 +78,7 @@ from dev_lab.dev.hpcaccount.cimark import paused_guard
 from dev_lab.dev.hpcaccount.division import Division, division_of, reached_machine
 from dev_lab.dev.hpcaccount.fleetguard import deploy_root, serving_twice_refusal, stale_render
 from dev_lab.dev.hpcaccount.grantslice import grant_slice
-from dev_lab.dev.hpcaccount.spec import KIT, paths_of_root
+from dev_lab.dev.hpcaccount.spec import DEFAULT_TICK_WALL, KIT, paths_of_root, tick_wall_of
 from dev_lab.dev.hpcaccount.stayedbehind import Row, settled
 from dev_lab.dev.hpcaccount.transport import Started, describe, outcomes, start
 from dev_lab.dev.machinehome import default_layout
@@ -129,6 +129,7 @@ class Target:
     root: str
     role: str = ''
     repos: tuple[tuple[str, str, str], ...] = ()  # (name, https url, ref): what a first install clones
+    tick_wall: int = DEFAULT_TICK_WALL  # seconds, the layer's [schedule] tick_wall: how long a live tick holds its lock
 
 
 def declared_target(grant: Grant, shell: Runner, *, as_deployed: bool = False) -> Target | str:
@@ -157,10 +158,17 @@ def layer_target(grant: Grant, source: ConfigSource) -> Target | str:
     this layer over it (:func:`render_command`). The layer's declared repos ride along for a first install.
     """
     path, family_file = source.clone / host_file(account_host(grant)), source.clone / 'family.toml'
-    deploy = tomllib.loads(path.read_text(encoding='utf-8')).get('deploy', {})
+    layer = tomllib.loads(path.read_text(encoding='utf-8'))
+    deploy = layer.get('deploy', {})
     family = tomllib.loads(family_file.read_text(encoding='utf-8')) if family_file.is_file() else {}
     deploy = {**deploy, 'repos': accounthost.resolved_repos(deploy, family)}  # a row naming a family repo, whole
-    return _checked(grant, deploy, str(path), 'declare it there')
+    target = _checked(grant, deploy, str(path), 'declare it there')
+    if isinstance(target, str):
+        return target
+    try:
+        return replace(target, tick_wall=tick_wall_of(path, layer.get('schedule', {})))
+    except ValueError as why:
+        return f'{grant.user}: refused -- {why}'
 
 
 def _checked(
