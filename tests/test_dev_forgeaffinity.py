@@ -14,7 +14,17 @@ from lab_commons.hpc.grants import Affinity
 from lab_commons.hpc.shell import FULL
 
 from dev_lab.dev import forgeaffinity, forgehosts
-from dev_lab.dev.forgeaffinity import DEFERRED, HELD, claims_of, covers, declared, deferral, defers, holds
+from dev_lab.dev.forgeaffinity import (
+    DEFERRED,
+    HELD,
+    NO_VERIFY_SEAT,
+    claims_of,
+    covers,
+    declared,
+    deferral,
+    defers,
+    holds,
+)
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.hpcaccount import spec
 
@@ -49,18 +59,31 @@ def test_a_research_seat_never_claims_a_verify_part_even_after_30_min_and_on_a_b
     )
 
 
-def test_with_no_live_verify_card_nothing_is_deferred_so_the_forge_never_deadlocks() -> None:
+def test_with_no_live_verify_card_a_research_seat_still_never_claims_and_names_why() -> None:
+    """User ruling 2026-12-03: research and verify accounts are strictly separate -- no dark-fleet fallback."""
     old = _part('a' * 40, age_min=1)
-    assert _deferral([])(old) == ''
-    assert _deferral([_card('ada/v1', at=NOW - timedelta(days=1))])(old) == '', 'a dark verify account claims nothing'
-    assert _deferral([_card('ada/r2', verify=())])(old) == '', 'only an affined card defers'
-    assert _deferral([_card('ada/v1')])(old).startswith(DEFERRED), 'PLANTED CONTROL: a live verify card defers it'
+    why = f'{NO_VERIFY_SEAT} tests/base'
+    for cards in ([], [_card('ada/v1', at=NOW - timedelta(days=1))], [_card('ada/r2', verify=())]):
+        assert why in _deferral(cards)(old), cards
+        assert _deferral(cards)(old).startswith(DEFERRED), 'it waits like any deferred part: no idle alarm'
+    assert NO_VERIFY_SEAT not in _deferral([_card('ada/v1')])(old), 'PLANTED CONTROL: a live verify card is named'
+
+
+def test_a_research_seat_never_claims_a_part_no_verify_row_covers() -> None:
+    gpu = Candidate('o/r', 'integrate/main', 'b' * 40, 'gpu', INTEGRATION, NOW, FULL)
+    assert f'{NO_VERIFY_SEAT} tests/gpu' in _deferral([_card('ada/v1', verify=('tests/base',))])(gpu)
+    assert deferral([], now=NOW, borrow=False, mine=('tests/base',))(gpu) == '', (
+        "PLANTED CONTROL: an affined seat's own uncovered work is never deferred"
+    )
 
 
 def test_only_the_users_opt_in_lets_a_research_seat_claim_a_verify_part() -> None:
     old = _part('a' * 40, age_min=1)
     assert _deferral([_card('ada/v1')], borrow=True)(old) == ''
-    assert defers(hosts=['ada/v1'], borrow=False).startswith(DEFERRED), 'PLANTED CONTROL: without it, it waits'
+    assert _deferral([], borrow=True)(old) == '', 'the opt-in also opens a part no live verify seat covers'
+    assert defers('tests/base', hosts=['ada/v1'], borrow=False).startswith(DEFERRED), (
+        'PLANTED CONTROL: without it, it waits'
+    )
 
 
 def test_a_request_is_never_deferred() -> None:
