@@ -162,22 +162,6 @@ def current_env_key() -> str:
     return env_key(env_manifest())
 
 
-def _held_refusal(name: str, refused: Refused, prefix: str, wait_s: float) -> HeldEnvironmentError:
-    """H1, PREVENTED: the seat was not granted; the refusal names who holds it, or the queue ahead when nobody does."""
-    if not EnvironmentSeat.holders(prefix):
-        return HeldEnvironmentError(
-            f'{name}: {refused}. Nothing holds this environment: the box queue is ahead of it after waiting '
-            f'{wait_s:.0f} s (its bound). `python -m lab_commons.box claims` names what holds the room; re-issue '
-            f'when it drains; nothing else is required.'
-        )
-    return HeldEnvironmentError(
-        f'{name}: a verdict is running in this environment ({refused}). Its env_key is '
-        f'computed when the run ENDS, so mutating this environment now would make that verdict name '
-        f'an environment it never tested. Wait for that run to finish and re-issue; nothing else is '
-        f'required.'
-    )
-
-
 def mutate(
     requirements: Sequence[str],
     *,
@@ -307,7 +291,7 @@ def _change(
                 retired = retire_anchors(declared) if declared and after != before else ()
             return Report(port.name, prefix, tuple(argv), returncode, before, after, retired, tuple(gaps))
     except Refused as exc:
-        raise _held_refusal(port.name, exc, prefix, 0.0) from exc
+        raise HeldEnvironmentError(_dep_plan.held(port.name, exc, prefix, 0.0)) from exc
 
 
 def main(
