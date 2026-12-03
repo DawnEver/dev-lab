@@ -453,7 +453,7 @@ def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_th
 
 
 def test_the_decks_are_small() -> None:
-    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'fluent-gu', 'lsdyna'}
+    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'fluent-gu', 'fluent-nocortex', 'fluent-syslibs', 'lsdyna'}
     assert all(len(deck.splitlines()) <= 40 for _, deck in look.CHECKOUT_DECKS.values())
 
 
@@ -603,8 +603,11 @@ def test_a_failed_openfoam_run_shows_its_blockmesh_and_solver_logs() -> None:
 
 
 def test_every_run_reads_stdin_from_dev_null_and_fluent_journals_end_with_exit() -> None:
-    assert all(run.endswith('< /dev/null') for run in look._CHECKOUT_RUNS.values())
-    assert all(look.CHECKOUT_DECKS[tool][1].endswith('exit yes\n') for tool in ('fluent', 'fluent-gu'))
+    assert all('< /dev/null' in run for run in look._CHECKOUT_RUNS.values())
+    assert all(
+        look.CHECKOUT_DECKS[tool][1].endswith('exit yes\n')
+        for tool in ('fluent', 'fluent-gu', 'fluent-nocortex', 'fluent-syslibs')
+    )
 
 
 def test_openfoam_sources_its_environment_and_names_it_when_unset(tmp_path: Path) -> None:
@@ -619,3 +622,32 @@ def test_openfoam_sources_its_environment_and_names_it_when_unset(tmp_path: Path
     assert done.returncode == 1
     assert look.FOAM_UNSET in done.stdout
     assert 'cp:' not in done.stdout + done.stderr
+
+
+def test_fluent_diag_reads_ldd_libstdcxx_display_and_gl_libs_and_solves_nothing() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-diag', ROOT)
+    for part in ('-name "cortex*"', 'ldd "$b"', '"not found"', 'GLIBCXX_', 'ldconfig -p', '== DISPLAY=',
+                 'libGL libGLU libXt libXext', f'== checkout: {look.DIAGNOSED}'):  # fmt: skip
+        assert part in line
+    assert 'mktemp' not in line
+    assert ' -i in.jou' not in line
+    assert line.rstrip().endswith(f'echo "== checkout: {look.DIAGNOSED}"')
+
+
+def test_fluent_nocortex_keeps_only_the_flags_fluent_help_lists() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-nocortex', ROOT)
+    for part in ('fluent -help', '-cortexwait 0', '"-driver null"', 'grep -qw', 'fluent 2ddp $flags -t1 -i in.jou'):
+        assert part in line
+
+
+def test_fluent_syslibs_preloads_the_system_libstdcxx_only_on_a_mismatch(tmp_path: Path) -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-syslibs', ROOT)
+    assert 'LD_PRELOAD=$syslib fluent 2ddp -g -t1 -i in.jou' in line
+    assert 'if [ -n "$mismatch" ]' in line
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    (tmp_path / 'solver.log').write_text(look.NO_MISMATCH + '\n', encoding='utf-8')
+    script = f'cd {tmp_path.as_posix()} && rc=0 && logfeats= && seats= && {look.CHECKOUT_VERDICT}'
+    out = subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout
+    assert out.strip() == f'== checkout: {look.NO_MISMATCH}'

@@ -45,11 +45,12 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   with ``lstc_qrun -s <server> -R``, else the ANSYS server when ``LSTC_LICENSE`` is ``ANSYS`` (reported).
   ``licenses <module> --on-compute`` runs the same probe in one short read-only ``srun`` step on a compute node, on the
   partition and QOS :func:`~dev_lab.dev.hpcaccount.prep.route` gives the account (:func:`compute_step`, bounded);
-* ``checkout <module> <tool>`` -- always in a compute step (as ``--on-compute``): *tool* (``mapdl``, ``fluent``,
-  ``fluent-gu``, ``lsdyna``; any module version) runs its embedded deck (:data:`CHECKOUT_DECKS`) in a scratch dir
-  under the account's root, removed on exit, while ``lmstat`` names the features this user holds; then exit status,
-  wall time and ONE verdict -- license checked out, server unreachable, refused, or solver failed after checkout
-  (:data:`CHECKOUT_VERDICT`); ``openfoam`` runs a tutorial case two steps, ran or failed. Its only write is that
+* ``checkout <module> <tool>`` -- always in a compute step (as ``--on-compute``), any module version: *tool*
+  (``mapdl``, ``fluent``, ``fluent-gu``, ``fluent-nocortex``, ``fluent-syslibs``, ``lsdyna``) runs its embedded deck
+  (:data:`CHECKOUT_DECKS`) in a scratch dir under the account's root, removed on exit, while ``lmstat`` names the
+  features this user holds; then exit status, wall time and ONE verdict, printed last -- license checked out, server
+  unreachable, refused, or solver failed after checkout (:data:`CHECKOUT_VERDICT`); ``openfoam`` runs a tutorial case
+  two steps, ran or failed; ``fluent-diag`` only reads why Cortex dies (:data:`FLUENT_DIAG`). Its only write is that
   scratch dir (user ruling 2026-12-03: the solvers must be measured on Ada);
 * ``seats <module>`` -- always in a compute step: MEASURED seat counts without checking a seat out (they are shared
   university seats), each path marked ok or failed with its error (:func:`seats_command`): Ansys's own
@@ -367,6 +368,8 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
     ),
     'fluent': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
     'fluent-gu': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
+    'fluent-nocortex': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
+    'fluent-syslibs': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
     'lsdyna': (
         'in.k',
         (
@@ -376,6 +379,45 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
         ),
     ),
 }
+#: Sets ``$top`` (the fluent install above its launcher), ``$bundled``/``$bmax`` (the libstdc++ it bundles and its
+#: highest ``GLIBCXX_``), ``$syslib``/``$smax`` (the system's, from ``ldconfig -p``) and ``$mismatch`` (non-empty when
+#: both are found and differ); says each.
+_GLIBCXX: Final = (
+    'top=$(dirname "$(command -v fluent)")/..; '
+    'bundled=$(find -L "$top" -maxdepth 8 -name "libstdc++.so.6*" -type f 2>/dev/null | head -n 1); '
+    'syslib=$(ldconfig -p 2>/dev/null | awk "/libstdc\\+\\+\\.so\\.6 .*x86-64/ {print \\$NF; exit}"); '
+    'gmax() { [ -n "$1" ] && strings "$1" | grep -o "^GLIBCXX_[0-9.]*" | sort -V | tail -n 1; }; '
+    'bmax=$(gmax "$bundled"); smax=$(gmax "$syslib"); '
+    'echo "== libstdc++ bundled ${bundled:-(none)} ${bmax:-}"; echo "== libstdc++ system ${syslib:-(none)} ${smax:-}"; '
+    'mismatch=; [ -n "$bmax" ] && [ -n "$smax" ] && [ "$bmax" != "$smax" ] && mismatch=1; '
+    'echo "== GLIBCXX mismatch: ${mismatch:+yes}${mismatch:-no}"; '
+)
+#: What ``fluent-syslibs`` says, as its verdict, when there is nothing to preload.
+NO_MISMATCH: Final = 'skipped: no libstdc++ mismatch'
+#: ``fluent-nocortex``: the flags that keep Cortex out, each kept only when ``fluent -help`` lists it.
+_NOCORTEX: Final = (
+    'help=$(timeout 30 fluent -help < /dev/null 2>&1); flags=; for fl in -gu "-driver null" -nm "-cortexwait 0"; do '
+    'if printf "%s\\n" "$help" | grep -qw -e "${fl%% *}"; then flags="$flags $fl"; '
+    'else echo "== fluent -help lists no ${fl%% *}: skipped"; fi; done; echo "== flags:$flags"; '
+    'fluent 2ddp $flags -t1 -i in.jou < /dev/null'
+)
+#: ``fluent-syslibs``: the plain batch line with the system libstdc++ preloaded, only on a GLIBCXX mismatch.
+_SYSLIBS: Final = (
+    f'{_GLIBCXX}if [ -n "$mismatch" ]; then echo "== LD_PRELOAD=$syslib"; '
+    'LD_PRELOAD=$syslib fluent 2ddp -g -t1 -i in.jou < /dev/null; '
+    f'else echo "{NO_MISMATCH}"; fi'
+)
+#: ``fluent-diag``: read-only, nothing solved -- the libraries ``ldd`` cannot find for the launcher and each Cortex
+#: binary, the bundled and system libstdc++ (:data:`_GLIBCXX`), ``$DISPLAY`` and the GL/X libraries present.
+#: Measured 2026-12-03 on Ada: the license is checked out, then Cortex dies under ``-g`` and ``-gu -driver null``.
+FLUENT_DIAG: Final = (
+    'f=$(command -v fluent); echo "== fluent ${f:-(not on PATH)}"; [ -n "$f" ] || exit 1; '
+    'for b in "$f" $(find -L "$(dirname "$f")/.." -maxdepth 8 -type f -name "cortex*" -perm -u+x 2>/dev/null '
+    '| head -n 5); do echo "== ldd $b: not found"; ldd "$b" 2>&1 | grep -e "not found" -e "not a dynamic" '
+    '|| echo "(none)"; done; '
+    f'{_GLIBCXX}echo "== DISPLAY=${{DISPLAY:-(unset)}}"; for l in libGL libGLU libXt libXext; do '
+    'ldconfig -p 2>/dev/null | grep -m 1 "$l\\.so" || echo "$l: not found"; done'
+)
 #: How each tool is started on its deck, its output on stdout, stdin ``/dev/null`` so a prompt fails fast. Fluent
 #: takes its version first and its journal by ``-i`` (measured 2026-12-03 on Ada: a journal on stdin answered an
 #: endless ``version>`` prompt); ``fluent`` is the plain batch line, ``fluent-gu`` the Cortex-less one for when
@@ -384,10 +426,12 @@ _CHECKOUT_RUNS: Final = {
     'mapdl': 'mapdl -b -np 1 -i in.dat < /dev/null',
     'fluent': 'fluent 2ddp -g -t1 -i in.jou < /dev/null',
     'fluent-gu': 'fluent 2ddp -gu -driver null -nm -t1 -i in.jou < /dev/null',
+    'fluent-nocortex': f'bash -c {shlex.quote(_NOCORTEX)} < /dev/null',
+    'fluent-syslibs': f'bash -c {shlex.quote(_SYSLIBS)} < /dev/null',
     'lsdyna': 'lsdyna i=in.k ncpu=1 < /dev/null',
 }
 #: The tools ``checkout`` runs: each licensed one's deck, and ``openfoam`` (no license: :data:`OPENFOAM_RUN`).
-CHECKOUT_TOOLS: Final = (*_CHECKOUT_RUNS, 'openfoam')
+CHECKOUT_TOOLS: Final = (*_CHECKOUT_RUNS, 'fluent-diag', 'openfoam')
 #: What ``openfoam`` says when the module set no OpenFOAM environment to source (measured 2026-12-03 on Ada:
 #: ``openfoam-uoneasy/11-foss-2023a`` leaves ``$FOAM_TUTORIALS`` unset until its bashrc is sourced).
 FOAM_UNSET: Final = 'OpenFOAM environment not set: FOAM_BASH/WM_PROJECT_DIR unset'
@@ -409,6 +453,8 @@ OPENFOAM_RUN: Final = (
 )
 #: How many lines of each OpenFOAM log a failed run shows.
 OPENFOAM_TAIL: Final = 30
+#: ``fluent-diag``'s verdict: it reads, never solves.
+DIAGNOSED: Final = 'diagnosed (read-only, nothing solved)'
 #: ``openfoam``'s two verdicts: it has no license, so it ran or it failed.
 RAN: Final = 'ran'
 FAILED: Final = 'failed'
@@ -428,7 +474,8 @@ CHECKOUT_PROOF: Final = 'license enables [0-9]+-way|checked out license|license 
 #: license lines name) and ``$seats`` (what lmstat saw: measured 2026-12-03 on Ada, lmstat answers -96 while
 #: checkouts work -- the vendor-daemon port is filtered -- so the log, not lmstat, names the feature).
 CHECKOUT_VERDICT: Final = (
-    f'if grep -Eqi -e "{CHECKOUT_PROOF}" solver.log; then if [ "$rc" = 0 ]; then echo "== checkout: '
+    f'if grep -q "^{NO_MISMATCH}" solver.log; then echo "== checkout: {NO_MISMATCH}"; '
+    f'elif grep -Eqi -e "{CHECKOUT_PROOF}" solver.log; then if [ "$rc" = 0 ]; then echo "== checkout: '
     f'{CHECKED_OUT} (features: ${{logfeats:-none named in the solver log}}; lmstat: $seats)"; else '
     f'echo "== checkout: {SOLVER_FAILED} (status $rc; features: ${{logfeats:-none named in the solver log}}; '
     'lmstat: $seats)"; fi; '
@@ -477,6 +524,8 @@ def checkout_command(module: str, tool: str, root: str) -> str:
     )
     timed = 'echo "== exit status $rc"; echo "== wall $((t1 - t0)) s"; '
     tail = f'echo "== solver log (last {LOG_TAIL} lines)"; tail -n {LOG_TAIL} "$d/solver.log"'
+    if tool == 'fluent-diag':
+        return f'{_LMOD}module load {module} 2>&1; {FLUENT_DIAG}; echo "== checkout: {DIAGNOSED}"'
     if tool == 'openfoam':
         return (
             f'{_LMOD}module load {module} 2>&1; {setup}t0=$(date +%s); '
