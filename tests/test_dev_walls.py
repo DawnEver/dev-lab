@@ -6,13 +6,14 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import metrics, standby, walls
+from dev_lab.dev import metrics, privatemarkers, standby, walls
 from dev_lab.dev.datedlog import date_parts
 
 SESSION = 'session-a'
@@ -175,6 +176,22 @@ def test_a_family_refusal_through_a_write_tool_denial_is_never_door_less(tmp_pat
     # Planted control: the same denial WITHOUT the family pointer is a door-less wall.
     bare = {**payload, 'error': 'PreToolUse:Write hook error: OTHER-RULE: blocked'}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(bare))) == 0
+    assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
+
+
+def test_a_refusal_that_prints_its_own_door_line_is_remedied(tmp_path: Path) -> None:
+    """G-WALLS-DOOR-LINE: the PRIVATE-MARKERS refusal names its door on a ``Door:`` line, with no ``details:``."""
+    shown = privatemarkers.text_refusal('x', 'PR body', (re.compile('x'),))
+    assert shown is not None
+    door_only = '\n'.join(line for line in shown.splitlines() if not line.startswith('details:'))
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {}}
+    hooked = f'PreToolUse:Bash hook error: {door_only}'
+    for text in (hooked, hooked.replace('Door:', 'door:'), hooked.replace('\nDoor:', '\n  DOOR:')):
+        assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps({**payload, 'error': text}))) == 0
+    assert not walls.ledger(tmp_path).exists()
+    # Planted control: the same refusal with no door line is still a door-less wall.
+    bare = hooked.split('\n', 1)[0]
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps({**payload, 'error': bare}))) == 0
     assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
 
 
