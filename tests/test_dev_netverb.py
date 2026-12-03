@@ -845,3 +845,63 @@ def test_a_rustup_with_no_default_is_answered_with_both_doors() -> None:
     assert report.diagnosis is Diagnosis.TOOLCHAIN_UNCHOSEN
     assert 'dev_lab.dev.rusttoolchain render' in report.remedy
     assert 'rustup default' in report.remedy
+
+
+def _diverged_repo(tmp_path: Path) -> Path:
+    """A clone 2 commits ahead of and 4 behind its upstream ``origin/main`` (consumer #1921)."""
+    git = shutil.which('git') or 'git'
+    bare, repo, other = tmp_path / 'origin.git', tmp_path / 'repo', tmp_path / 'other'
+    ident = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+    subprocess.run([git, '-c', 'init.defaultBranch=main', 'init', '-q', '--bare', str(bare)], check=True)
+    subprocess.run([git, '-c', 'init.defaultBranch=main', 'init', '-q', str(repo)], check=True)
+    subprocess.run([git, '-C', str(repo), *ident, 'commit', '-q', '--allow-empty', '-m', 'base'], check=True)
+    subprocess.run([git, '-C', str(repo), 'remote', 'add', 'origin', str(bare)], check=True)
+    subprocess.run([git, '-C', str(repo), 'push', '-q', '-u', 'origin', 'main'], check=True, capture_output=True)
+    subprocess.run([git, 'clone', '-q', str(bare), str(other)], check=True, capture_output=True)
+    for n in range(4):
+        subprocess.run([git, '-C', str(other), *ident, 'commit', '-q', '--allow-empty', '-m', f'o{n}'], check=True)
+    subprocess.run([git, '-C', str(other), 'push', '-q', 'origin', 'main'], check=True, capture_output=True)
+    for n in range(2):
+        subprocess.run([git, '-C', str(repo), *ident, 'commit', '-q', '--allow-empty', '-m', f'l{n}'], check=True)
+    return repo
+
+
+def test_a_diverged_pull_is_refused_once_with_its_counts_and_the_sync_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumer #1921: `git pull --ff-only` on a diverged branch was 'unclassified' and retried 3 times."""
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(netverb, 'ledger', lambda: tmp_path / 'tasks')
+    assert main(['--attempts', '3', '--backoff', '0', '--cwd', str(repo), '--', 'git', 'pull', '--ff-only']) != 0
+    err = capsys.readouterr().err
+    assert '[netverb] attempt 1/3: diverged' in err
+    assert 'attempt 2/3' not in err
+    assert '2 ahead, 4 behind' in err
+    assert 'forge sync' in err
+
+
+def test_a_diverged_tasks_ledger_names_its_publisher(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tasks ledger is append-only history its publisher merges: the door is the publisher, not `forge sync`."""
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(netverb, 'ledger', lambda: repo)
+    git = shutil.which('git') or 'git'
+    assert main(['--attempts', '3', '--backoff', '0', '--', git, '-C', str(repo), 'pull', '--ff-only']) != 0
+    err = capsys.readouterr().err
+    assert '2 ahead, 4 behind' in err
+    assert 'python -m dev_lab.dev.taskpublish' in err
+    assert 'forge sync' not in err.split('[netverb] diverged')[-1]
+
+
+def test_the_ledger_publisher_door_merges_and_pushes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dev_lab.dev import taskpublish  # noqa: PLC0415
+
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(taskpublish, 'ledger', lambda: repo)
+    monkeypatch.setattr(taskpublish, '_sleep', lambda _s: None)
+    assert taskpublish.main([]) == 0
+    git = shutil.which('git') or 'git'
+    behind = subprocess.run([git, '-C', str(repo), 'rev-list', '--count', 'HEAD..origin/main'],
+                            capture_output=True, text=True, check=True).stdout.strip()  # fmt: skip
+    assert behind == '0'
