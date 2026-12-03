@@ -20,7 +20,11 @@ that does not is a mechanism gap. A gap nobody records is met again next session
   the latest is newer than the checkout's last commit, the session is at rest and ``walls stop`` neither blocks nor
   nags (STANDBY-IS-RESTING, v1 ruling D218).
 
-A line never holds the command: only a sha256 prefix of it (:data:`DIGEST_CHARS`), because a refused command is
+* :func:`bypassed` -- the audit line of a command a live ``hook-bypass`` grant of the user admitted
+  (:mod:`dev_lab.dev.hookbypassdoor`): the one line that DOES hold the command, token-shaped runs masked, because the
+  user's audit of what their TOTP let through needs it whole (user ruling 2026-12-03); never a wall.
+
+A refusal line never holds the command: only a sha256 prefix of it (:data:`DIGEST_CHARS`), because a refused command is
 exactly the one that may carry a token. It keeps the refusal's CAUSE line instead (:func:`cause_line`: the first line
 of what the agent was shown, token- and address-shaped runs masked, capped), so a gap can be read afterwards (#825).
 WHERE: ``<checkout>/output/logs/<yy>/<mm>/<dd>/walls/walls.jsonl``, the main worktree's, beside the
@@ -55,6 +59,7 @@ from dev_lab.dev._walls_text import (
     hook_rule,
     is_family_refusal,
     is_refusal,
+    masked,
     names_its_door,
     rule_of,
 )
@@ -70,6 +75,7 @@ __all__ = [
     'LOG_KIND',
     'RULE',
     'UNNAMED',
+    'bypassed',
     'cause_line',
     'close',
     'digest',
@@ -186,6 +192,23 @@ def refused_text(root: Path, text: str, *, reason: str, rule: str = '', session:
         remedy=has_remedy(text),
         cause=text,
         session=session or None,
+    )
+
+
+def bypassed(
+    root: Path, *, rule: str, subject: str, credential: str, command: str, session: str | None = None
+) -> Path:  # fmt: skip
+    """Record that the user's grant *credential* (*subject*) admitted *command* past *rule*; the ledger file."""
+    return _append(
+        root,
+        {
+            'ts': _now(),
+            'session': _session(session),
+            'rule': rule,
+            'bypassed_by': credential,
+            'subject': subject,
+            'command': masked(command),
+        },
     )
 
 
