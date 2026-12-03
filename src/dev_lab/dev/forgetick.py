@@ -59,14 +59,16 @@ import json
 import os
 import shlex
 import sys
+import time
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from lab_commons.compute.learned import learned
 from lab_commons.compute.model import (
+    REQUEST,
     Candidate,
     Ranked,
     Supply,
@@ -104,9 +106,9 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehosts import HostCard, card_host
 from dev_lab.dev.forgeorigin import vouched
 from dev_lab.dev.forgeoutbox import PostFailed, flush, unprompted_client
-from dev_lab.dev.forgerequesthost import remind, request_authors
+from dev_lab.dev.forgerequesthost import remind, request_authors, unclaimed_cause
 from dev_lab.dev.forgescarce import unreached
-from dev_lab.dev.forgeschedule import candidates, load_schedule, repo_name
+from dev_lab.dev.forgeschedule import SLICE_SPENT, candidates, load_schedule, repo_name
 from dev_lab.dev.forgesettled import SettledHistories
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgeunit import ForgeResults, pending_dir
@@ -202,6 +204,8 @@ def tick(
     borrow: bool | None = None,
     claims: str | None = None,
     yields: Callable[[Candidate], str] | None = None,
+    slice_s: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
 
@@ -233,8 +237,11 @@ def tick(
     a cluster seat claims (default: its ``[deploy]`` row's ``claims``, :func:`dev_lab.dev.forgeaffinity.claims_of`):
     a held part is never considered here and waits, named (user ruling 2026-11-20). *yields* is why this seat
     claims no part while its integration run waits queued (:mod:`dev_lab.dev.forgeyield`, user ruling 2026-12-02);
-    a part it holds waits, named. ``None`` holds nothing.
+    a part it holds waits, named. ``None`` holds nothing. *slice_s* is the pass's TIME SLICE, counted on *clock* from
+    the tick's start (G-REQ-STARVE: a 25 min pass never reached its requests): once spent, a part is not considered
+    and waits, named (:data:`~dev_lab.dev.forgeschedule.SLICE_SPENT`), while every request still is. ``None``: no slice.
     """
+    began = clock()
     lines = _status_flushed(root, client)
     fetch(root)
     built = client(root)
@@ -292,8 +299,7 @@ def tick(
         live = any(card.verify and not card.stale(now) for card in cards)
         opted = (live and opted_in(built, now)) if borrow is None else borrow
         taken.defer = deferral(cards, now=now, borrow=opted, mine=mine)
-    for item in ranked:
-        taken.consider(item)
+    _consider(taken, ranked, slice_s, lambda: clock() - began)
     answered = set()
     answers = [
         (key, one, nowhere(asked, seen, cards, me=machine, now=now)) for key, (one, asked, seen) in taken.unfit.items()
@@ -308,9 +314,8 @@ def tick(
             lines.append(f'refused {one.context} {one.ref}@{one.sha[:12]}: {why}')
     taken.queue = [item for item in taken.queue if item.candidate.key not in answered]
     if not dry_run:
-        lines += remind(built, taken.queue, hours=schedule.request_unadmitted_hours, host=machine or login)
-        lines += tell(built, taken.queue, taken.claimed, history=history, hours=schedule.request_unadmitted_hours,
-                      host=machine or login)  # fmt: skip
+        lines += _told(built, taken, history=history, hours=schedule.request_unadmitted_hours, cards=cards, room=room,
+                       me=machine or login, now=now)  # fmt: skip
     work, claimed, refused, queue = taken.work, taken.claimed, taken.refused, taken.queue
     for item in work:
         who = f' by {item.holder.login}@{item.holder.machine or "-"}' if item.holder else ''
@@ -330,6 +335,37 @@ def tick(
         taken.store_why,
         tuple(taken.pending),
     )
+
+
+def _consider(taken: ClaimPass, ranked: Sequence[Ranked], slice_s: float | None, elapsed: Callable[[], float]) -> None:
+    """*taken* considers *ranked* in order; past *slice_s* (``None``: no slice) a part waits, a request is reached."""
+    for item in ranked:
+        if slice_s is not None and item.candidate.kind != REQUEST and elapsed() >= slice_s:
+            taken.queue.append(
+                dataclasses.replace(item, blocked=f'{SLICE_SPENT} ({slice_s:g} s): considered next tick')
+            )
+            continue
+        taken.consider(item)
+
+
+def _told(
+    built: Client,
+    taken: ClaimPass,
+    *,
+    history: SettledHistories,
+    hours: float,
+    cards: Sequence[HostCard],
+    room: Supply,
+    me: str,
+    now: datetime,
+) -> list[str]:
+    """Each request waiting past *hours* told once why no host took it; each part waiting too long told on its wait."""
+
+    def cause(one: Candidate) -> str:
+        return unclaimed_cause(taken.needs_of(one), cards, here=room.present, me=me, now=now)
+
+    lines = remind(built, taken.queue, hours=hours, host=me, cause=cause)
+    return lines + tell(built, taken.queue, taken.claimed, history=history, hours=hours, host=me)
 
 
 def _whole(scope: str, *, cluster: bool) -> Supply:
