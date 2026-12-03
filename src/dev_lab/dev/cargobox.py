@@ -22,6 +22,7 @@ from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev import buildidentity, gitdirs, heavybox
+from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = ['main', 'manifest', 'spelled', 'unjobbed']
@@ -86,7 +87,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
         run, record = spelled(args, root=root, cost=cost, outcome=Path(scratch) / 'outcome.json')
-        code = _door.run(run, cwd=cwd, check=False).returncode
+        code = _door.run(run, cwd=cwd, check=False, env=child_env(heavybox.cargo_env(root))).returncode
         if record is None:
             return code
         heavybox.learn_cargo(repo, record, crate, source)

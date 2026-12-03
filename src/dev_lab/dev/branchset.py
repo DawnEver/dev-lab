@@ -330,6 +330,7 @@ def apply_local(
     *,
     occupied: Callable[[Path], bool] | None = None,
     limit: int | None = None,
+    budget_s: float | None = None,
     quiet_s: float = QUIET_S,
 ) -> tuple[str, ...] | None:
     """THE LOCAL CLEANUP DOOR: delete every deletable LOCAL candidate; one line per branch. ``None``: unread.
@@ -344,13 +345,14 @@ def apply_local(
     a tree is committed or cleared first) are never touched -- so every RECLAIMABLE worktree goes FIRST
     (:func:`dev_lab.dev.reclaim.reclaim`: clean, landed on a holder, unlocked, unoccupied), which is what
     frees its branch for the delete below; every kept tree is listed with its reason. *limit* bounds the trees
-    removed per run and *quiet_s* how long a tree's index must be still; a tree's run outputs move home, verified,
+    removed per run, *budget_s* the seconds spent removing them, and *quiet_s* how long a tree's index must be
+    still; a tree's run outputs move home, verified,
     before it goes (:func:`dev_lab.dev.reclaim.reclaim`). LAST, TWO-FATES (:func:`dev_lab.dev.branchfate.settle`,
     ruling 2026-11-15): every local branch and tree still standing is kept for a named live owner, cleaned when
     merged and holding nothing unlanded, or listed with its doors (D31: never parked).
     """
     held_by = holders(root, branchset)
-    trees = reclaim(root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s)
+    trees = reclaim(root, held_by, occupied=occupied, limit=limit, budget_s=budget_s, quiet_s=quiet_s)
     rows = merge_candidates(root, branchset)
     if rows is None or trees is None:
         return None

@@ -8,7 +8,9 @@ checkout's dispatcher runs ``python -m dev_lab.dev.machinehooks <event>`` (detac
 here reaches every session whose checkout carries this one row, however old the rest of its kit.
 
 The checks (:func:`run`): ``SessionStart`` -- :mod:`dev_lab.dev.sessioncheck`; ``Stop`` --
-:mod:`dev_lab.dev.sessionlanes`. Without a stable environment the checks run in-process and say why. Always 0.
+:mod:`dev_lab.dev.sessionlanes`, and the reclaim CLOCK -- a detached :mod:`dev_lab.dev.reclaimrun` of the
+session's repository (user 2026-12-03: reclaim at session start alone let 211 trees pile up). Without a stable
+environment the checks run in-process and say why. Always 0.
 """
 
 from __future__ import annotations
@@ -22,7 +24,8 @@ from typing import TYPE_CHECKING, Final, TextIO, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import sessioncheck, sessionlanes
+from dev_lab.dev import reclaimrun, sessioncheck, sessionlanes
+from dev_lab.dev.backgroundrun import repo_main
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -43,7 +46,19 @@ def run(event: str, payload: Mapping[str, object], *, out: TextIO) -> None:
     else:
         transcript = payload.get('transcript_path')
         said = sessionlanes.lines(cwd, Path(transcript) if isinstance(transcript, str) and transcript else None)
+        said += _reclaim(cwd)
     out.writelines(line + '\n' for line in said)
+
+
+def _reclaim(cwd: Path) -> list[str]:
+    """Detach the reclaim of *cwd*'s repository; nothing to say unless it could not start (said, never raised)."""
+    try:
+        root = repo_main(cwd)
+        if root is not None:
+            reclaimrun.detach(root)
+    except OSError as exc:
+        return [f'reclaim did not start: {exc}; door: python -m dev_lab.dev.reclaimrun --root <main checkout>']
+    return []
 
 
 def _stable() -> str:

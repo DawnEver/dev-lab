@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import fnmatch
 import subprocess
+import time
 import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.census import processes
 
+from dev_lab.dev.branchcensus import unpushed_count
 from dev_lab.dev.checkout import (
     _GIT,
     _GIT_TIMEOUT_S,
@@ -181,6 +183,15 @@ def _landed(tree: Path, branch: str, holders: tuple[str, ...]) -> bool:
     return (track or '').strip() == '[gone]' and any(_squash_landed(tree, holder) for holder in holders)
 
 
+def _pushed(tree: Path, branch: str) -> bool:
+    """Whether every commit of *branch* is on an origin branch: the tree then holds nothing origin lacks.
+
+    User 2026-12-03 (211 trees on one box): a clean, quiet tree whose commits origin holds is regenerable from
+    origin, so its lease ends with the push, not only with the merge. A detached tree is judged by landing alone.
+    """
+    return branch != 'detached' and unpushed_count(tree, branch) == 0
+
+
 def occupancy(*, census: Census = processes, me: int | None = None) -> Callable[[Path], bool]:
     """The REMOVAL lock (:func:`dev_lab.dev.liverun.removal_holders`) over ONE process snapshot."""
     table = tuple(census())
@@ -256,8 +267,8 @@ def _tree_reason(tree: Path, branch: str, judge: _Judge, *, locked: bool) -> str
         return unsaved
     if live := live_session(tree, judge.quiet_s):
         return live
-    if not base and not _landed(tree, branch, holders):
-        return f'not landed -- its content is on none of {", ".join(holders)}'
+    if not base and not _landed(tree, branch, holders) and not _pushed(tree, branch):
+        return f'not landed -- its content is on none of {", ".join(holders)} and no origin branch holds it'
     return unsaved
 
 
@@ -323,7 +334,8 @@ def reclaimable(
     * QUIET: its HEAD unmoved for *quiet_s* seconds (:func:`dev_lab.dev.livesession.moved_age_s`: a commit or
       checkout is live, a read is not);
     * LANDED: its HEAD's content is on one of *holders* (``git cherry`` empty -- content, not ancestry), or
-      its branch's origin ref is gone and its whole change is one commit's change on a holder (squash merge);
+      its branch's origin ref is gone and its whole change is one commit's change on a holder (squash merge),
+      or every commit of its branch is on an origin branch (PUSHED, :func:`_pushed`);
     * NOT A RUNTIME: no ``[runtimes.<name>]`` value of *runtimes* (default this host's machine file,
       :func:`dev_lab.dev.forgereview_runtimes.host_runtimes`) names a path inside it (:func:`runtime_of`);
     * UNOCCUPIED: no process works in, executes from or reads it -- the sweep's own ancestors included
@@ -433,8 +445,10 @@ def reclaim(
     occupied: Callable[[Path], bool] | None = None,
     apply: bool = True,
     limit: int | None = None,
+    budget_s: float | None = None,
     quiet_s: float = QUIET_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[str, ...] | None:
     """Remove every reclaimable lease; one line per lease, then a summary line. ``None``: unreadable.
 
@@ -442,13 +456,15 @@ def reclaim(
     into the main checkout (NO-BACKUP-COPIES, user 2026-11-23: moving outputs home was a backup) -- and git's
     registration is pruned. A removed tree's branch stays for ``dev_lab.dev.branchset.apply_local``, which
     deletes it pinned to its sha. *runtimes* is :func:`reclaimable`'s. Without *apply* nothing is touched;
-    past *limit* removals the rest are ``deferred`` to a later run. The last line counts the verdicts and every
+    past *limit* removals, or once *budget_s* seconds of *clock* are spent, the rest are ``deferred`` to a later
+    run. The last line counts the verdicts and every
     kept tree BY REASON, so what stays is visible at a glance.
     """
     leases = reclaimable(root, holders, home=home, occupied=occupied, quiet_s=quiet_s, runtimes=runtimes)
     if leases is None:
         return None
     out: list[str] = []
+    deadline = None if budget_s is None else clock() + budget_s
     counts = {'removed': 0, 'deferred': 0, 'failed': 0} if apply else {'prunable': 0}
     kept: dict[str, int] = {}
     for lease in leases:
@@ -459,6 +475,8 @@ def reclaim(
             line, verdict = f'prunable {label}', 'prunable'
         elif limit is not None and counts['removed'] >= limit:
             line, verdict = f'deferred {label}  (batch of {limit} reached)', 'deferred'
+        elif deadline is not None and clock() >= deadline:
+            line, verdict = f'deferred {label}  (time budget of {budget_s:g} s spent)', 'deferred'
         else:
             line, verdict = _taken(root, lease.path, label)
         out.append(line)

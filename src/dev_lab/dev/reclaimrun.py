@@ -15,10 +15,17 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
   or fails the merge;
 * a background run has no console, survives its parent, and holds a PER-REPO lock in the git common dir, so a
   second session's run is a no-op; a lock older than :data:`STALE_LOCK_S` is a crashed run's and is taken over;
-* each run removes at most :data:`BATCH` trees and writes every line -- removed, kept with its reason (a real
+* the Stop hook is the CLOCK (user 2026-12-03: 211 trees and 59 per-tree cargo targets piled up on one box because
+  a run came only at a session START, ten trees at a time): every main-session Stop
+  (:mod:`dev_lab.dev.machinehooks`) calls :func:`detach` for the session's repository, from any of its trees, so the
+  backlog drains as sessions work, not as they begin;
+* each run is bounded by TIME, :data:`BUDGET_S`, not by a count (:data:`BATCH` is ``0``, no bound; ``--batch N``
+  keeps a count bound for a caller that wants one); what the budget leaves is ``deferred`` to the next Stop. It
+  writes every line -- removed, kept with its reason (a real
   edit is listed, never deleted), deferred -- to ``output/logs/<yy>/<mm>/<dd>/reclaim/``.
 
-``python -m dev_lab.dev.reclaimrun [--root R] [--batch N] [--background | --session-start]``; always exits 0.
+``python -m dev_lab.dev.reclaimrun [--root R] [--batch N] [--budget S] [--background | --session-start]``;
+always exits 0.
 """
 
 from __future__ import annotations
@@ -40,16 +47,19 @@ from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.reclaim import QUIET_S
 from dev_lab.dev.venvcurrent import reclaim as reclaim_envs
 
-__all__ = ['BATCH', 'detach', 'main', 'run']
+__all__ = ['BATCH', 'BUDGET_S', 'detach', 'main', 'run']
 
-#: Trees removed per run at most: a run stays minutes, and the next session start takes the next batch.
-BATCH: Final = 10
+#: Trees removed per run at most; ``0`` is no count bound -- :data:`BUDGET_S` bounds a run instead.
+BATCH: Final = 0
+#: The seconds a run spends removing trees before it defers the rest to the next Stop: a backlog drains in a few.
+BUDGET_S: Final = 600.0
 
 
 def run(
     root: Path,
     *,
     batch: int = BATCH,
+    budget_s: float | None = BUDGET_S,
     occupied: Callable[[Path], bool] | None = None,
     quiet_s: float = QUIET_S,
 ) -> Path | None:
@@ -58,7 +68,10 @@ def run(
         if not mine:
             return None
         try:
-            lines = apply_local(root, declared_branchset(root), occupied=occupied, limit=batch, quiet_s=quiet_s)
+            lines = apply_local(
+                root, declared_branchset(root), occupied=occupied, limit=batch or None, budget_s=budget_s,
+                quiet_s=quiet_s,
+            )  # fmt: skip
         except BranchSetNotDeclared as exc:
             lines = (f'nothing reclaimed: {exc}',)
         lines = (*lines, *_envs(root)) if lines is not None else None
@@ -82,9 +95,10 @@ def _envs(root: Path) -> tuple[str, ...]:
     return tuple(out)
 
 
-def detach(root: Path, *, batch: int = BATCH) -> None:
+def detach(root: Path, *, batch: int = BATCH, budget_s: float = BUDGET_S) -> None:
     """Start a background :func:`run` of *root* that outlives this process and opens no window."""
-    detach_argv(root, ['-m', 'dev_lab.dev.reclaimrun', '--root', str(root), '--batch', str(batch)])
+    argv = ['-m', 'dev_lab.dev.reclaimrun', '--root', str(root), '--batch', str(batch), '--budget', f'{budget_s:g}']
+    detach_argv(root, argv)
 
 
 def _session_root(stdin: TextIO) -> Path | None:
@@ -100,7 +114,12 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """Reclaim landed worktrees and their branches: inline, ``--background``, or as the ``--session-start`` hook."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.reclaimrun', description=main.__doc__)
     parser.add_argument('--root', type=Path, default=Path.cwd(), help='the main checkout (default: cwd)')
-    parser.add_argument('--batch', type=int, default=BATCH, help=f'trees removed per run (default {BATCH})')
+    parser.add_argument(
+        '--batch', type=int, default=BATCH, help=f'trees removed per run, 0: no bound (default {BATCH})'
+    )
+    parser.add_argument(
+        '--budget', type=float, default=BUDGET_S, help=f'seconds a run removes for (default {BUDGET_S:g})'
+    )
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--background', action='store_true', help='detach a run and return at once')
     mode.add_argument('--session-start', action='store_true', help='the SessionStart hook: main checkout only')
@@ -109,12 +128,12 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         if args.session_start or args.background:
             root = _session_root(stdin or sys.stdin) if args.session_start else repo_main(args.root)
             if root is not None:
-                detach(root, batch=args.batch)
+                detach(root, batch=args.batch, budget_s=args.budget)
             return 0
         root = main_checkout(args.root)
         if root is None:
             return 0
-        log = run(root, batch=args.batch)
+        log = run(root, batch=args.batch, budget_s=args.budget)
     except OSError as exc:  # a hook never blocks the session it serves
         emit(f'reclaim did not run: {exc}')
         return 0
