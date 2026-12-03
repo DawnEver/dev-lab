@@ -49,7 +49,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, ownerdag, passthrough, verifiedby
+from dev_lab.dev import cargostep, depneeds, ownerdag, passthrough, reviewenv, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev.changeselect import changed_paths, select
@@ -221,6 +221,7 @@ def main(argv: list[str] | None = None) -> int:
     except ValueError as why:
         refused = refused or f'verify: refused -- {why}'
     refused = refused or _needs_refusal(root, parsed.part)
+    refused = refused or reviewenv.refusal(root)  # D279: a review layer whose base environment no longer fits
     refused = refused or scan_refusal(root)  # DECLARED-LAYOUT / NO-BACKUP-COPIES: the incremental scan, every run
     # IR-STALE-GENERATED / IR-VERSION-NOT-BUMPED (dev.irschema); OWNER-DAG / NO-DETOUR, when declared
     refused = refused or stale_refusal(root) or ownerdag.refusal(root) or passthrough.refusal(root)

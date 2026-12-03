@@ -83,6 +83,7 @@ with importing(entry=__name__ == '__main__'):
         _dep_project,
         depneeds,
         devdeclared,
+        reviewenv,
         toolchain,
         venvcurrent,
         worktreeseeds,
@@ -380,6 +381,8 @@ def _run(
     if bootstrapping and (why := _prerequisites(root, run=run, environment=environment)):
         emit(f'REFUSED: {why}')
         return 1
+    if bootstrapping and (layered := reviewenv.bootstrap(root, selected, census=census)) is not None:
+        return layered  # D279: a review tree whose lock and Python match its base's builds nothing
     if locking:
         code = _dep_project.lock_upgrade(
             root, base, run=run, dry_run=args.dry_run, environment=environment, packages=args.upgrade_package
