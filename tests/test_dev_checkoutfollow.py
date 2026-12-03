@@ -193,3 +193,41 @@ def test_an_append_to_a_tracked_journal_is_ordinary_dirt(tmp_path) -> None:
     assert 'uncommitted' in said
     assert 'notes/JOURNAL.md' in said
     assert _git(clone, 'rev-parse', 'HEAD') == head
+
+
+def test_a_dirty_generated_file_names_the_discard_door_and_own_work_names_commit(tmp_path: Path) -> None:
+    """EVERY-WALL-TEACHES: a kit render is discarded with `git checkout --`; the author's own work is committed."""
+    _bare, clone, _rules = _clone_behind(tmp_path)
+    _git(clone, 'fetch', '-q')
+    rules = clone / '.claude' / 'hooks' / 'deny-rules.json'
+    rules.write_bytes(b'{"rules": ["local render"]}\n')
+    said = checkoutfollow.obstacle(clone, busy=_idle)
+    assert f'git -C {clone} checkout -- .claude/hooks/deny-rules.json' in said
+    assert 'generated' in said
+    assert 'commit it' not in said, 'PLANTED CONTROL: no own work is dirty, so no commit door'
+    (clone / 'pyproject.toml').write_text('edited\n', encoding='utf-8')
+    said = checkoutfollow.obstacle(clone, busy=_idle)
+    assert 'commit it' in said
+    assert 'checkout -- pyproject.toml' not in said, 'pyproject.toml is the author`s work, never discarded'
+
+
+def test_a_dirty_path_integration_no_longer_tracks_counts_as_generated(tmp_path: Path) -> None:
+    _bare, clone, _rules = _clone_behind(tmp_path)
+    seed = tmp_path / 'seed'
+    _git(seed, 'rm', '-q', 'pyproject.toml')
+    (seed / 'other.toml').write_text(_DECLARED, encoding='utf-8')
+    _git(seed, 'add', 'other.toml')
+    _git(seed, 'commit', '-q', '-m', 'retire')
+    _git(seed, 'push', '-q', 'origin', 'HEAD:integrate/main')
+    _git(clone, 'fetch', '-q')
+    (clone / 'pyproject.toml').write_text(_DECLARED + '# local\n', encoding='utf-8')
+    assert f'git -C {clone} checkout -- pyproject.toml' in checkoutfollow.obstacle(clone, busy=_idle)
+
+
+def test_commits_integration_lacks_name_the_lane_door(repo: tuple[Path, str, str]) -> None:
+    root, _old, _tip = repo
+    _git(root, 'switch', '-q', '-c', 'integrate/main')
+    _commit(root, _DECLARED + '# local only\n')
+    said = checkoutfollow.obstacle(root, busy=_idle)
+    assert 'commits origin/integrate/main lacks' in said
+    assert 'pr/' in said

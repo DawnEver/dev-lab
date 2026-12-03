@@ -21,7 +21,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev._task_io import GIT, git
+from dev_lab.dev._task_io import GIT, git, locked
 from dev_lab.dev.taskledger import ledger
 
 __all__ = ['REMOTE', 'ahead_warning', 'door', 'main', 'publish']
@@ -32,8 +32,13 @@ _sleep = time.sleep
 
 
 def door(root: Path) -> str:
-    """The exact command that retries the publish of the ledger clone at *root*."""
-    return f'python -m dev_lab.dev.netverb --cwd {root.as_posix()} -- git push {REMOTE} HEAD'
+    """The exact command that retries the publish of the ledger clone at *root*: :func:`main`, under its write lock.
+
+    Never a bare ``git fetch``/``push`` beside it: seats on one box fetching the one clone at once race on its ref
+    lock (v1 #705, ``cannot lock ref ... is at X but expected Y``); the door waits its turn with every task verb.
+    """
+    del root  # the machine has one ledger: main() finds it
+    return 'python -m dev_lab.dev.taskpublish'
 
 
 def _has_origin(root: Path) -> bool:
@@ -100,7 +105,9 @@ def main(argv: list[str] | None = None) -> int:
     """``python -m dev_lab.dev.taskpublish``: merge origin into this machine's ledger clone and push it (0), else 2."""
     del argv
     root = ledger()
-    if said := publish(root):
+    with locked(root):  # the lock every ledger write holds across its commit and publish
+        said = publish(root)
+    if said:
         emit(said, err=True)
         return 2
     emit(f'[task] the ledger {root.as_posix()} is published', err=True)

@@ -291,10 +291,13 @@ def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
 def _sessions(now: float) -> list[str]:
     lines: list[str] = []
     for session in sorted(set(sessionfeed.subscribers()) | set(_forgefeed_inbox.sessions())):
+        subs, rows = sessionfeed.subscriptions(session), sessionprs.open_rows(session)
+        if not subs.tasks and (subs.threads or rows):
+            door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug>'
+            lines.append(f'session {session}: DEAF-TO-ITS-TASK -- subscribed to no task; door: {door}')
         if why := deaf(session, now=now):
             lines.append(f'session {session}: DEAF -- ' + ' | '.join(f'{cause}; door: {door}' for cause, door in why))
             continue
-        subs, rows = sessionfeed.subscriptions(session), sessionprs.open_rows(session)
         since = subs.since or min(row.at for row in rows)
         heard = [f'tasks {", ".join(sorted(subs.tasks))}'] if subs.tasks else []
         heard += [f'threads {", ".join(sorted(subs.threads))}'] if subs.threads else []

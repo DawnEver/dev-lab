@@ -141,3 +141,42 @@ def test_the_seat_changes_only_through_the_users_grant(
     capsys.readouterr()
     assert task.main(['show', 'toolchain'], cwd=tmp_path) == 0
     assert 'seat: seat-b' in capsys.readouterr().out
+
+
+def _close_batch(tmp_path: Path, extra: str, capsys: pytest.CaptureFixture[str]) -> str:
+    batch = tmp_path / 'close.toml'
+    batch.write_text(f'[[close]]\nslug = "kept"\n{extra}', encoding='utf-8')
+    capsys.readouterr()
+    assert task.main(['request', 'batch', str(batch)], cwd=tmp_path) == 0
+    code = _code(capsys.readouterr().out)
+    _hook(f'approve {code}')
+    return code
+
+
+@pytest.mark.parametrize(('extra', 'kept'), [('journal_only = ["D1", "D2"]\n', 'D1, D2'), ('journal_only = "all"\n',
+                                                                                         'D1, D2')])  # fmt: skip
+def test_a_batch_close_keeps_named_decisions_in_the_journal_only(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: str, kept: str
+) -> None:
+    forge = _Forge()
+    _open('kept', forge)
+    task.append('kept', 'decide', 'use A')
+    task.append('kept', 'decide', 'use B')
+    checkout = on_branch(tmp_path / 'repo', 'main')
+    code = _close_batch(tmp_path, '', capsys)
+    with pytest.raises(TaskRefused, match=r'D1, D2 not distilled[\s\S]*journal_only'):
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    code = _close_batch(tmp_path, extra, capsys)
+    taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    journal = (ledger / 'archive' / _DAY / 'kept' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert f'(kept in the journal only: {kept})' in journal
+
+
+def test_a_batch_close_refuses_an_unknown_journal_only_decision(ledger: Path, tmp_path: Path) -> None:
+    del ledger
+    _open('kept', _Forge())
+    task.append('kept', 'decide', 'use A')
+    bad = tmp_path / 'b.toml'
+    bad.write_text('[[close]]\nslug = "kept"\njournal_only = ["D1", "D9"]\n', encoding='utf-8')
+    with pytest.raises(TaskRefused, match='D9 is no decision of task kept'):
+        taskbatch.run('request', ['batch', str(bad)], cwd=tmp_path)

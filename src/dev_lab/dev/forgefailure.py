@@ -42,6 +42,7 @@ __all__ = [
     'Answer',
     'BudgetSpent',
     'ForgeCallFailed',
+    'NetworkClock',
     'diagnose',
     'pause',
     'permission_refused',
@@ -156,6 +157,36 @@ def within(
         return transport(host, min(timeout, left))
 
     return opened
+
+
+class NetworkClock:
+    """A monotonic clock that stands still while :meth:`aside` runs: a :func:`within` budget counts forge waits only.
+
+    Measured 2026-12-03 (a Gitea with ~299 open PRs): ``forge pr create``'s LOCAL trial-merge walk over every open
+    head ran on the verb's wall clock, so the POST found its write budget spent "before asking" the forge.
+    """
+
+    def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
+        """Start at *now*'s reading, nothing set aside."""
+        self._now = now
+        self._aside = 0.0
+        self._start = 0.0
+
+    def __call__(self) -> float:
+        """*now* less every second spent in :meth:`aside`."""
+        return self._now() - self._aside
+
+    def aside(self) -> NetworkClock:
+        """``with clock.aside():`` runs the block off the clock: its seconds never spend the budget."""
+        return self
+
+    def __enter__(self) -> None:
+        """Stop the clock."""
+        self._start = self._now()
+
+    def __exit__(self, *_exc: object) -> None:
+        """Restart it, the block's seconds set aside."""
+        self._aside += self._now() - self._start
 
 
 class ForgeCallFailed(OSError):

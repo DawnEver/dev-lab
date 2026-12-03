@@ -83,6 +83,7 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev import forgerunstate
 from dev_lab.dev.hpcaccount import femm, headroom, prep
 from dev_lab.dev.hpcaccount.account import ApiCheck, RoleCheck, auth_check, credentials, grant, reader, role_of
+from dev_lab.dev.hpcaccount.checkout import unticked
 from dev_lab.dev.hpcaccount.checks import MERGE_TREE_GIT, merge_tree_refusal
 from dev_lab.dev.hpcaccount.cimark import paused_refusal
 from dev_lab.dev.hpcaccount.cronline import cron_lines, deployed
@@ -90,7 +91,18 @@ from dev_lab.dev.hpcaccount.declaration import parser, resolve, store
 from dev_lab.dev.hpcaccount.deployhost import host_refusal
 from dev_lab.dev.hpcaccount.division import account_role
 from dev_lab.dev.hpcaccount.grantslice import Unreadable, grant_setup, machine_table
-from dev_lab.dev.hpcaccount.spec import KIT, Deployment, Repo, checkout_of, load, tick_dirs, tick_environment
+from dev_lab.dev.hpcaccount.spec import (
+    KIT,
+    TICK_LOCK,
+    Deployment,
+    Repo,
+    checkout_of,
+    load,
+    paths_of,
+    tick_dirs,
+    tick_environment,
+    tick_wait,
+)
 from dev_lab.dev.hpcaccount.steps import Step, Tools, crontab, declared, env_key, login, update
 from dev_lab.dev.venvpointer import shell_interpreter
 
@@ -124,6 +136,18 @@ def _each(step: Step, spec: Deployment, home: Path, title: str, act: Callable[..
         if rc:
             _refuse(refused, repo, f'{title.split("]", 1)[0].lstrip("[")} exited {rc}')
     return 0
+
+
+def _checkout(step: Step, spec: Deployment, home: Path, repo: Repo) -> int:
+    """:func:`update` *repo*; the kit under the account's tick lock, which a live tick holds up to its wall.
+
+    The kit is what the cron tick rewrites: its checkout here waits for the tick (:func:`.checkout.unticked`), never
+    racing it.
+    """
+    if repo.name != KIT or step.dry:
+        return update(step, spec, home, repo)
+    lock = Path(paths_of(spec, serves=True).root) / 'serve' / TICK_LOCK
+    return unticked(lock, tick_wait(spec.tick_wall), lambda: update(step, spec, home, repo))
 
 
 def _healthy(spec: Deployment, refused: Refused) -> list[Repo]:
@@ -426,7 +450,7 @@ def deploy(
         'runs': lambda: runs(step),
         'serve-git': lambda: _serve_git(step, home, path, slurm, setup, root=spec.root, env=spec.env),
         'headroom': lambda: headroom.check(step, spec, home),
-        'checkouts': lambda: _each(step, spec, home, f'[checkouts] under {spec.root}', update, refused=refused),
+        'checkouts': lambda: _each(step, spec, home, f'[checkouts] under {spec.root}', _checkout, refused=refused),
         'login': lambda: login(step, home, spec.root),
         'prep': lambda: _each(
             step,

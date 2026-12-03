@@ -377,3 +377,16 @@ def test_a_crate_step_killed_twice_is_cut_once_naming_the_memory_holders(
     assert 'memory' in why
     assert 'verify:/other (pid 7) holds 6.0 GB' in why
     assert 'python -m lab_commons.box claims' in why
+
+
+def test_an_out_of_reach_refusal_names_the_existing_doors(tmp_path: Path) -> None:
+    """dev-lab #1381: a crate the box can never admit cold is told the doors that exist, never an invented table."""
+    outcome = tmp_path / 'o.json'
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- OUT OF REACH -- needs 8.0 GB'))
+    (why,) = heavybox.refused(outcome)
+    assert '-p <crate> --lib' in why
+    assert 'verify -- <paths>' in why
+    assert '[tool.dev_lab.requests.<name>]' in why
+    assert 'mem = "<n> GiB"' in why
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
+    assert 'tool.dev_lab.requests' not in heavybox.refused(outcome)[0], 'PLANTED CONTROL: a room refusal'
