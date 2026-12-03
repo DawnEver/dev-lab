@@ -15,12 +15,13 @@ from __future__ import annotations
 import copy
 import dataclasses
 import json
-import os
 import threading
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Final
+
+from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev.forgestatus import CommitStatus, status_history
 from dev_lab.dev.platformparts import derived, parts_of
@@ -114,10 +115,7 @@ class SettledHistories:
         self._kept[sha] = [_as_json(one) for one in history]
         while len(self._kept) > KEPT:
             self._kept.pop(next(iter(self._kept)))
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        spare = self._path.with_name(f'{self._path.name}.{os.getpid()}.tmp')
-        spare.write_text(json.dumps(self._kept), encoding='utf-8')
-        spare.replace(self._path)
+        durable_text(self._path, json.dumps(self._kept))
 
 
 def _as_json(status: CommitStatus) -> dict[str, Any]:

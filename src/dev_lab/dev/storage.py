@@ -36,6 +36,7 @@ from typing import Final
 from lab_commons import launch as _door
 from lab_commons import objects as _objects
 from lab_commons import storage as _storage
+from lab_commons.compute.durable import durable_text
 from lab_commons.config import config_path
 from lab_commons.log import emit
 
@@ -192,10 +193,7 @@ def publish(to: Path, *, declared: _storage.Storage | None = None) -> Path:
     """
     declared = _storage.declared() if declared is None else declared
     table = {kind: {'root': root, 'default': _storage.KINDS[kind]} for kind, root in sorted(declared.roots.items())}
-    to.parent.mkdir(parents=True, exist_ok=True)
-    temporary = to.with_name(f'{to.name}.{os.getpid()}.tmp')
-    temporary.write_text(f'{json.dumps(table, indent=2)}\n', encoding='utf-8')
-    temporary.replace(to)
+    durable_text(to, f'{json.dumps(table, indent=2)}\n')
     return to
 
 

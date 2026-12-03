@@ -63,7 +63,16 @@ def test_a_wall_line_carries_a_digest_never_the_command(tmp_path: Path) -> None:
 )
 def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: str, *, expected: bool) -> None:
     """PLANTED both ways: a one-line refusal, or one whose only second line is ``details:``, names no door."""
-    assert walls.has_remedy(text) is expected
+    assert walls.names_its_door(text) is expected
+
+
+def test_the_live_and_recorded_paths_take_one_door_test(tmp_path: Path) -> None:
+    """ONE DOOR TEST: ``names_its_door`` is the only one; a pointer-only refusal read live is door-less too."""
+    assert not hasattr(walls, 'has_remedy')
+    text = 'PreToolUse:Bash hook error: SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {}, 'error': text}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
 
 
 def test_a_refusal_lands_in_both_the_metrics_and_the_ledger_through_one_call(tmp_path: Path) -> None:

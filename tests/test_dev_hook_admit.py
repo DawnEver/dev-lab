@@ -199,4 +199,4 @@ def test_the_refusal_prints_the_runnable_door_on_its_own_line(repo: Path) -> Non
     where = repo.resolve().as_posix()
     door = f'py -m dev_lab.dev.hook_install --repo {where} --install'
     assert door in said.splitlines()
-    assert walls.has_remedy(said)
+    assert walls.names_its_door(said)

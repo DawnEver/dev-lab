@@ -117,7 +117,7 @@ def test_a_refused_ready_shows_and_records_each_wall_with_its_door(
     assert f'details: docs-src/dev/refusals.md#{EVIDENCE.lower()} (dev-lab)' in said.err
     ((rule, text),) = recorded
     assert rule == EVIDENCE
-    assert walls.has_remedy(text)
+    assert walls.names_its_door(text)
 
 
 class _Send:

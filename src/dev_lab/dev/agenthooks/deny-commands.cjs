@@ -1019,7 +1019,7 @@ function fileOperands(rule, cmd, cwd) {
  * ONE writer in a DETACHED interpreter, so the refusal the agent sees waits for nothing. No interpreter, no line. The
  * command never leaves this process: only a sha256 prefix of it does, beside the reason's cause line (#825). A
  * reason names a door when a line beyond its cause is not only the `details:` pointer or the cross-repo header --
- * dev_lab.dev.walls.has_remedy, the same test. */
+ * dev_lab.dev.walls.names_its_door, the same test. */
 function hasRemedy(reason) {
   const lines = String(reason).split('\n').map((line) => line.trim()).filter(Boolean);
   return lines.filter((line) => !line.startsWith('details: ') && !/^\[targets .*\]$/.test(line)).length >= 2;

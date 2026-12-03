@@ -393,17 +393,17 @@ def test_the_job_temp_is_no_door(tmp_path: Path) -> None:
 def test_every_refusal_names_its_door_on_a_line_of_its_own(
     family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
-    """EVERY-WALL-TEACHES (#1070, #997): the ledger records ``has_remedy`` of the text, which needs a door LINE."""
+    """EVERY-WALL-TEACHES (#1070, #997): the ledger records ``names_its_door`` of the text, which needs a door LINE."""
     monkeypatch.delenv('NO_SUCH_VARIABLE_1070', raising=False)
     monkeypatch.delenv('f', raising=False)
     line = command.format(temp=family['temp'].as_posix())
     reason = judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=())
     assert reason is not None, line
-    assert walls.has_remedy(reason), reason
+    assert walls.names_its_door(reason), reason
     assert (family['repo'] / 'scratch').as_posix() + '/' in reason
     # Planted control: the same cause with its door dropped is door-less, so the assertion above can say no.
     doorless = (one for one in reason.splitlines() if 'scratch/' not in one and not one.startswith('Door:'))
-    assert not walls.has_remedy('\n'.join(doorless))
+    assert not walls.names_its_door('\n'.join(doorless))
 
 
 def test_the_temp_refusal_names_the_literal_scratch_path(family: dict[str, Path]) -> None:

@@ -51,7 +51,6 @@ from dev_lab.dev._walls_text import (
     UNNAMED,
     cause_line,
     family_lines,
-    has_remedy,
     hook_rule,
     is_family_refusal,
     is_refusal,
@@ -73,10 +72,10 @@ __all__ = [
     'cause_line',
     'close',
     'digest',
-    'has_remedy',
     'hook_rule',
     'ledger',
     'main',
+    'names_its_door',
     'open_walls',
     'record',
     'refused',
@@ -175,7 +174,7 @@ def refused(
 def refused_text(root: Path, text: str, *, reason: str, rule: str = '', session: str | None = None) -> Path:
     """A family refusal's *text* through :func:`refused`: its *rule* (else the first rule id it names) and remedy.
 
-    The remedy is :func:`has_remedy` of the text the agent was shown, the same test every refusal path takes.
+    The remedy is :func:`names_its_door` of the text the agent was shown, the same test every refusal path takes.
     """
     named = rule or rule_of(text)
     return refused(
@@ -183,7 +182,7 @@ def refused_text(root: Path, text: str, *, reason: str, rule: str = '', session:
         repo=metrics.repo_of(root),
         rule=named,
         reason=reason,
-        remedy=has_remedy(text),
+        remedy=names_its_door(text),
         cause=text,
         session=session or None,
     )
