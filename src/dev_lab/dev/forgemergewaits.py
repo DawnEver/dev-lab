@@ -48,6 +48,7 @@ __all__ = [
     'off_record',
     'parts_wait',
     'recorded_as_ran',
+    'recorded_parts',
     'red_checks',
     'requeued_parts',
     'status_waits',
@@ -96,7 +97,8 @@ def _ran_red(
     }
 
 
-def _recorded(record: str) -> frozenset[str]:
+def recorded_parts(record: str) -> frozenset[str]:
+    """The ``tests/<part>`` contexts *record* (a PR body) puts ON RECORD with a ``Red-On-Record:`` line."""
     return frozenset(found.group('part') for found in _RECORD.finditer(record))
 
 
@@ -104,7 +106,7 @@ def off_record(
     statuses: Sequence[CommitStatus], record: str, *, systems: Collection[str], hosted: Collection[str]
 ) -> list[str]:
     """The wait for the test parts standing red in *statuses* that *record* (the PR body) does not put on record."""
-    if off := sorted(set(_ran_red(statuses, systems=systems, hosted=hosted)) - _recorded(record)):
+    if off := sorted(set(_ran_red(statuses, systems=systems, hosted=hosted)) - recorded_parts(record)):
         return [f'its red parts on record: add `{RECORD_LINE}` to the PR for {", ".join(off)}']
     return []
 
@@ -117,7 +119,7 @@ def recorded_as_ran(
     User ruling RED-INTEGRATION-MERGES: integration MAY be red, so a part that RAN and failed is no wait once its
     residual is named. A pending or absent part is untouched and still waits; promote to the trunk never reads this.
     """
-    on = _ran_red(statuses, systems=systems, hosted=hosted).keys() & _recorded(record)
+    on = _ran_red(statuses, systems=systems, hosted=hosted).keys() & recorded_parts(record)
     return tuple(dataclasses.replace(s, state='success') if s.context in on and s.state in RED else s for s in statuses)
 
 

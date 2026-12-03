@@ -17,9 +17,12 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   :data:`~dev_lab.dev.forgecontexts.REVIEW_CONTEXT` status.
 * :data:`FIRST_REVIEW` -- no seat's first-review changes verdict stands (:mod:`dev_lab.dev.forgefirstreview`):
   with no verdict nothing is asked; a standing one is answered by that seat's approval or the integrator's override.
+* :data:`UNION` -- the head brings no NEW red to the union of admissible heads (:func:`union_walls`, one check, then
+  bisection naming the culprit, dev-lab #1368): a red on some member's ``Red-On-Record:`` or already the base's
+  refuses nobody, since integration may be red. It decides only; the forge's auto-merge stays the only pusher.
 
-BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
-:data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
+BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`UNION`,
+:data:`REVIEW`, :data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
 :func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause or the frozen check.
 """
 
@@ -27,6 +30,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev._mergetrain_check import UNION, union_walls
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgefirstreview import FIRST_REVIEW, first_review_walls
@@ -40,7 +44,16 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['ACCEPTED', 'ADMISSION', 'FIRST_REVIEW', 'PRODUCER', 'REVIEW', 'breakglass_landing', 'landing_walls']
+__all__ = [
+    'ACCEPTED',
+    'ADMISSION',
+    'FIRST_REVIEW',
+    'PRODUCER',
+    'REVIEW',
+    'UNION',
+    'breakglass_landing',
+    'landing_walls',
+]
 
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
@@ -80,6 +93,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'land it by break-glass inside an open wave: python -m dev_lab.dev.forge pr breakglass {pull.number} '
             f'--queue --reason "..."; the forge merges it once the family binds its tests to {accepted}',
         ))  # fmt: skip
+    walls += union_walls(root, client, pull)
     if record.review_required and not any(
         one.context == REVIEW_CONTEXT and one.state == 'success' for one in status_list(client, head)
     ):
