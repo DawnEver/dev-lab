@@ -12,6 +12,9 @@ import subprocess
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
+
+from dev_lab.dev.hpcaccount import fleetcurrent
 from dev_lab.dev.hpcaccount.fleetcurrent import AT_INTEGRATION, RULE, at_integration, kit_behind
 
 
@@ -81,5 +84,42 @@ def test_at_integration_deploys_from_a_worktree_of_the_tip_and_removes_it(tmp_pa
     assert bootstrap[-2:] == ['--bootstrap', tree]
     assert deploy[-3:] == ['deploy-fleet', '--account', 'u1']
     assert AT_INTEGRATION not in deploy
-    assert remove[3:6] == ['worktree', 'remove', '--force']
+    assert remove[3:8] == ['-c', 'core.longpaths=true', 'worktree', 'remove', '--force']
     assert remove[-1] == tree
+
+
+def _deploy_where_remove_fails(tmp_path: Path) -> tuple[int, Path, list[list[str]], list[str]]:
+    """An at-integration run whose ``git worktree remove`` fails ('Filename too long') and leaves the tree."""
+    root, _, _ = _repo(tmp_path)
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> SimpleNamespace:
+        argv = [str(a) for a in argv]
+        calls.append(argv)
+        if 'add' in argv:
+            deep = Path(argv[argv.index('--detach') + 1]) / 'deep'
+            deep.mkdir(parents=True)
+            (deep / 'f').write_text('x')
+        return SimpleNamespace(returncode=1 if 'remove' in argv else 0)
+
+    said: list[str] = []
+    code = at_integration(
+        root, [], say=said.append, fetch=lambda _r, _n: None, run=run, integration_of=lambda _r: 'main'
+    )
+    add = next(c for c in calls if 'add' in c)
+    return code, Path(add[add.index('--detach') + 1]), calls, said
+
+
+def test_a_tree_git_could_not_remove_is_removed_by_extended_path_and_pruned(tmp_path: Path) -> None:
+    code, tree, calls, said = _deploy_where_remove_fails(tmp_path)
+    assert code == 0
+    assert not tree.exists()
+    assert calls[-1][-2:] == ['worktree', 'prune']
+    assert not any('LEFTOVER' in line for line in said)
+
+
+def test_a_tree_nothing_could_remove_is_reported_by_name(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fleetcurrent, 'remove_tree', lambda _p: None)
+    _, tree, _, said = _deploy_where_remove_fails(tmp_path)
+    assert tree.exists()
+    assert any('LEFTOVER' in line and str(tree) in line for line in said)
