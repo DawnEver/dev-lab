@@ -44,7 +44,7 @@ from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_o
 from dev_lab.dev.forgecarry import docs_only, part_standing
 from dev_lab.dev.forgeclaim import CLAIMED, DONE, Claim, assess, forge_now
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgecoalesce import behind, earlier_tips, tips_held
+from dev_lab.dev.forgecoalesce import behind, tips_held
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
 from dev_lab.dev.forgehosts import HostCard, read_cards, serving_cards
 from dev_lab.dev.forgephases import FETCH, Phases
@@ -203,9 +203,6 @@ def forge_queue(
             return unjudged
 
     with tips_held():  # a sha has one row per part: its first-parent history is read once for all of them
-        # the docs-only carry reads the statuses of each sha's earlier tips: concurrently here, never one by one
-        heads = dict.fromkeys(one.sha for one in waiting if one.kind != REQUEST)
-        history.prefetch(tip for sha in heads if clock() < until for tip in earlier_tips(root, sha))
         ranked = [
             dataclasses.replace(item, blocked=judged(item.candidate))
             for item in rank(waiting, {repo: schedule}, now, cost_h={repo: cost}, weights=weights)
