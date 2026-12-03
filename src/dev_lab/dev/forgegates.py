@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, cast
 
-from dev_lab.dev import breakglassfrozen, frozen
+from dev_lab.dev import breakglassfrozen, breakglassstatic, frozen
 from dev_lab.dev._catchup_lineage import verified_heads
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
@@ -80,6 +80,7 @@ __all__ = [
     'merge_walls',
     'ready_walls',
     'reviewed_at',
+    'static_walls',
     'substantive',
 ]
 
@@ -364,6 +365,16 @@ def frozen_walls(root: Path, pull: PullRequest) -> list[Wall]:
     return [
         Wall(frozen.RULE_ID, f'#{pull.number} head {pull.head_sha[:12]}: {"; ".join(found)}', breakglassfrozen.DOOR)
         for found in [breakglassfrozen.problems(root, pull.base, pull.head_sha)] if found
+    ]  # fmt: skip
+
+
+def static_walls(root: Path, pull: PullRequest) -> list[Wall]:
+    """OWNER-DAG and DECLARED-LAYOUT of *pull*'s head merged into its base (ruling 2026-12-02); empty when clean."""
+    found = breakglassstatic.problems(root, pull.base, pull.head_sha)
+    return [
+        Wall(rule, f'#{pull.number} head {pull.head_sha[:12]} into {pull.base}: {"; ".join(lines)}',
+             breakglassstatic.DOORS[rule])
+        for rule, lines in found.items()
     ]  # fmt: skip
 
 
