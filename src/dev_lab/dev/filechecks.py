@@ -76,9 +76,25 @@ def _text(data: bytes) -> bytes | None:
     return None if b'\0' in data[:_SNIFF] else data
 
 
+def _committed_size(path: Path) -> int | None:
+    """*path*'s size at ``HEAD`` in its own repository, ``None`` when HEAD holds no such file."""
+    done = _door.run(
+        [_GIT, '-C', str(path.parent or '.'), 'cat-file', '-s', f'HEAD:./{path.name}'],
+        capture_output=True, text=True, encoding='utf-8', check=False, timeout=30,
+    )  # fmt: skip
+    return int(done.stdout) if done.returncode == 0 and done.stdout.strip().isdigit() else None
+
+
 def _large(path: Path, data: bytes, args: argparse.Namespace) -> list[Finding]:
+    """A file ADDED past the threshold, or a tracked one GROWN past it; an edit that does not grow it adds nothing.
+
+    The model is pre-commit-hooks' ``check-added-large-files``: it judges what enters git. Measured on a consumer
+    2026-12-03: an edit shrinking a 1.6 MB fixture tracked before the check was refused, blocking an unrelated change.
+    """
     size_kb = len(data) / 1024
     if size_kb <= args.max_kb:
+        return []
+    if (before := _committed_size(path)) is not None and len(data) <= before:
         return []
     return [f'{path}: {size_kb:.0f} KB exceeds {args.max_kb} KB -- {LARGE_DOOR}']
 

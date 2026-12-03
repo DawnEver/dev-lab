@@ -58,6 +58,28 @@ def test_a_large_file_is_measured_against_the_declared_threshold(tmp_path: Path)
     assert main(['large-files', '--max-kb', '4', str(path)]) == 0
 
 
+def test_a_tracked_large_file_may_be_edited_without_growing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Consumer #705: an edit SHRINKING a large file tracked before the check was refused.
+
+    PLANTED: a 3 KB file committed, then edited to 2.5 KB, against a 2 KB threshold. CONTROLS: growing it past its
+    committed size is refused, and an untracked file of the same size is refused.
+    """
+    git = shutil.which('git') or 'git'
+    who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
+    subprocess.run([git, 'init', '-q', str(tmp_path)], check=True)
+    monkeypatch.chdir(tmp_path)
+    tracked = tmp_path / 'fixture.rs'
+    tracked.write_bytes(b'x' * 3072)
+    subprocess.run([git, 'add', 'fixture.rs'], check=True)
+    subprocess.run([git, *who, 'commit', '-q', '-m', 'c'], check=True)
+    tracked.write_bytes(b'x' * 2560)
+    assert main(['large-files', '--max-kb', '2', 'fixture.rs']) == 0
+    tracked.write_bytes(b'x' * 4096)
+    assert main(['large-files', '--max-kb', '2', 'fixture.rs']) == 1
+    (tmp_path / 'new.rs').write_bytes(b'x' * 2560)
+    assert main(['large-files', '--max-kb', '2', 'new.rs']) == 1
+
+
 def test_a_large_file_finding_names_its_doors(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """EVERY-WALL-TEACHES: a numerics-lab fixture (1.4 MB) was refused with a size and no door (2026-11-20)."""
     path = tmp_path / 'fixture.json'
