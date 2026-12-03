@@ -21,10 +21,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'issuekind',  # an issue is a need: the kind door and the one notice migration (ruling 2026-11-14)
     'commitmsg',  # the in-kit message checker that replaced commitizen (ruling 2026-11-05)
     'producer',
-    'forgefirstreview',  # ORIGINAL: seat first review, any seat's verdict on a PR head (D441/D442, 2026-12-02)
-    'forgefirstreview_cli',  # ORIGINAL: forge review verdict|override|queue|lenses (D441/D442/D445)
-    'reviewlenses',  # ORIGINAL: the family review lens table, read by the verdict door (D445 (6))
-    'forgewithdraw',  # ORIGINAL: forge run withdraw, a PR tip's own claims released retryable (ruling 2026-12-02)
     'failprint',  # a failure fingerprint: test id plus the subjects its failure names (finding D13, 2026-11-16)
     'roles',  # the forge roles each repo's work is bound to, read from the family layer (D73; replaced producers)
     'disposable',  # a throwaway worktree's lease: scratch and discard without a landing (split from reclaim)
@@ -44,6 +40,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'agent_guard',
     'launcherplan',  # ORIGINAL: split from agent_guard: keep, keep-own or rewrite the agent launcher (2026-11-19)
     'agent_wiring',  # the hook wiring table split from agent_guard (module-size band)
+    'kitretired',  # ORIGINAL: the kit's earlier-layout hook files, removed by the follow (v1 #1829, 2026-12-03)
     'backgroundrun',  # the background hooks' detach and per-repo lock, split from reclaimrun (dev-lab #640)
     'hookdispatch',  # one interpreter per hook event, reading WIRING from its own install (dev-lab #640)
     'gitdirs',  # a checkout's git and common dir read off .git without starting git (ruling D24)
@@ -87,9 +84,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'reviewturn',
     # ORIGINAL (2026-11-05): a host's ai-lab was a hand-built venv the machine file named; CI alone built it locked.
     'reviewruntime',
-    # ORIGINAL (2026-11-05): a task's key bundle moved whole -- no consumer named a task's secret or set one on a
-    # forge; each box stored provider keys by hand.
-    'taskkeys',
     'integrate',
     'trialmerge',
     'labsession',
@@ -195,18 +189,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     # ORIGINAL: user ruling 2026-10-30, a resource a repo produces no part for.
     'unproduced',
     'hostrefresh',
-    # ORIGINAL: no gate read a task ledger; the opt-in task-bound row (user ruling 2026-11-14) is new.
-    'taskgate',
-    # ORIGINAL: the one reader of the global task ledger and of the task a branch names (user ruling 2026-11-23).
-    'taskledger',
-    'task',  # the task door, the ledger's one writer (rem's task CLI retired, 2026-11-23), new here
-    'taskclaim',  # the claim: one branch, one PR, one owner at a time (user design 2026-11-29), new here
-    'taskremind',  # the claim's end-of-turn push reminder, a light Stop row (2026-11-29), new here
-    'taskjournal',  # a task's record read: the journal grammar and the union-duplicate reader, new here
-    'taskauthority',  # the user's grant to open/close a task, from their own prompt only, new here
-    'taskbatch',  # several task decisions under one user approval, and the seat field (D426/D427, #1311), new here
-    'taskmigrate',  # the one-time move of a checkout's retired task store into the ledger, new here
-    'taskpublish',  # ORIGINAL: 2026-11-27, the ledger pushes its own write (v1 FAM-15), new here
     # ORIGINAL: no door brought a main checkout to its branch tip losslessly; agents did it by hand.
     'mainsync',
     # ORIGINAL: the clean-only removal door is new; it encodes a consumer's incident, not its code.
@@ -458,6 +440,5 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'complexity',  # ORIGINAL: 2026-11-25, the per-owner complexity report (fan-out, call path, surface), not a gate
     'branchcensus',  # the branch census and its two ref readers, split from branchset (2026-11-26)
     'repodeltas',  # loading a repo's DELTAS module, split from famfiles (2026-11-26)
-    'forgeyield',  # ORIGINAL: 2026-12-02, dev-lab #1305 P1, a queued integration run preempts its seat's PR runs
     'standby',  # ORIGINAL: 2026-11-28, v1 ruling D218, a posted standby is a resting state
 )

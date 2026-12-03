@@ -104,6 +104,7 @@ from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
 from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
 from dev_lab.dev.disclosure import details_for
+from dev_lab.dev.kitretired import RETIRED, door
 
 __all__ = [
     'BACKUP_SUFFIXES',
@@ -135,6 +136,8 @@ _SCOPED_CAUSE: Final = (
 )
 #: How many violations a run entry's refusal lists before it counts the rest.
 _SHOWN: Final = 20
+#: The cause of a file an earlier agent-kit layout wrote: the kit's follow removes it (:mod:`dev_lab.dev.kitretired`).
+RETIRED_CAUSE: Final = 'a file an earlier agent-kit layout wrote, which the checkout follow removes'
 _JOURNAL: Final = ('dev-lab', 'layout-scan.json')
 COPY_DOOR: Final = (
     'The door is MERGE-OR-DELETE: commit the work on its branch and land it through a PR, or delete it; a second '
@@ -209,6 +212,8 @@ def judge(rel: str, layout: Layout) -> str | None:
 
 def _row_verdict(rel_dir: str, name: str, layout: Layout) -> str | None:
     """Why the row judging *rel_dir* refuses file *name*: undeclared, ambiguous, or a format it does not allow."""
+    if f'{rel_dir}/{name}' in RETIRED:
+        return RETIRED_CAUSE
     try:
         row = row_for(rel_dir, layout)
     except AmbiguousRowError as exc:
@@ -244,7 +249,7 @@ def _journal_key(layout: Layout) -> str:
         judge_version = metadata.version('dev-lab')
     except metadata.PackageNotFoundError:
         judge_version = ''
-    text = json.dumps([layout.digest, judge_version, sorted(KIT_INSTALLED)])
+    text = json.dumps([layout.digest, judge_version, sorted(KIT_INSTALLED), sorted(RETIRED)])
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
@@ -398,10 +403,12 @@ def scan_refusal(root: Path) -> str | None:
     shown = '\n'.join(f'  {line}' for line in found[:_SHOWN])
     more = f'\n  ... and {len(found) - _SHOWN} more' if len(found) > _SHOWN else ''
     copies = sum(f'{COPY_RULE_ID}:' in line for line in found)
+    retired = sum(RETIRED_CAUSE in line for line in found)
     placed = copies < len(found)
     rules = '/'.join(rule for rule, broken in ((RULE_ID, placed), (COPY_RULE_ID, copies > 0)) if broken)
     doors = [
-        *(['Move each file home or delete it'] if placed else []),
+        *([f'the retired kit files go by the checkout follow: {door(root)}'] if retired else []),
+        *(['Move each file home or delete it'] if copies + retired < len(found) else []),
         *([f'a copy or backup is merged or deleted ({COPY_DOOR})'] if copies else []),
         *([f'a new directory or format is declared in {TABLE} first'] if placed else []),
     ]
