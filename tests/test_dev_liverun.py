@@ -22,7 +22,7 @@ import pytest
 from lab_commons.census import Process, processes
 from lab_commons.proc import kill_process_tree
 
-from dev_lab.dev import agenthooks, dep, liverun, worktreeplace
+from dev_lab.dev import agenthooks, dep, liverun, processkinds, worktreeplace
 from dev_lab.dev.disclosure import problems
 from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.hooks import DENY_RULES, denies, rules_by_id
@@ -80,6 +80,15 @@ def test_a_serve_in_its_own_work_root_locks_the_venv_and_not_the_tree(tree: Path
     serve = _proc(5151, _venv_python(tree), cwd=tree / '.claude' / 'worktrees', cmd='python -m dev_lab.dev.forge serve')
     assert liverun.live_runs(tree, census=lambda: [serve], me=1) == ()
     assert liverun.executing_from(tree / '.venv', census=lambda: [serve], me=1) == (serve,)
+
+
+def test_an_armed_forgefeed_await_is_not_a_run_of_the_tree_and_a_sweep_beside_it_still_is(tree: Path) -> None:
+    """PLANTED (v1 #1509): the armed TASK-HEARS-ITS-FORGE-EVENTS await only reads the forge; a sweep locks."""
+    python = _venv_python(tree)
+    hearer = _proc(6161, python, cmd=f'{python} -m dev_lab.dev.forgefeed await --task t')
+    sweep = _proc(4242, python)
+    assert liverun.live_runs(tree, census=lambda: [hearer], me=1) == ()
+    assert liverun.live_runs(tree, census=lambda: [hearer, sweep], me=1) == (sweep,)
 
 
 def test_a_log_tail_in_the_tree_is_not_a_reader_and_a_script_it_names_is(tree: Path) -> None:
@@ -304,7 +313,7 @@ def test_dep_refuses_an_environment_a_live_process_executes_from(tmp_path: Path)
     user = _proc(5151, prefix / _SCRIPTS / _PYTHON, cmd='python -m app deck run cases/x')
     ran: list[object] = []
     port = dep.Port(name='repo', anchor_paths=lambda: (), key=lambda: 'k')
-    with pytest.raises(dep.HeldEnvironmentError, match=r'pid 5151 \(app\)'):
+    with pytest.raises(dep.HeldEnvironmentError, match=r'pid 5151 \(python -m app deck run'):
         dep._change(
             ['uv', 'sync'], port=port, prefix=str(prefix), python=None, run=ran.append, dry_run=False,
             census=lambda: [user],
@@ -591,6 +600,25 @@ def test_an_ssh_holder_names_the_session_close_verb_not_stoprun(tree: Path) -> N
     assert 'stoprun' not in text
 
 
+def test_a_deep_interpreter_is_counted_once_per_line_so_every_door_fits_the_budget(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G-LIVERUN-REMEDY-BUDGET: a deep worktree's interpreter twice on one line ran 416 chars.
+
+    PLANTED: the slot expands to a path outside the tree, so the stand-in does not shorten it.
+    """
+    deep = 'C:/' + 'nested/' * 18 + '.venv/Scripts/python.exe'
+    monkeypatch.setattr(sys, 'executable', deep)
+    for holder in (
+        _proc(4242, _venv_python(tree)),
+        _proc(5151, _venv_python(tree), cmd='python.exe -m dev_lab.dev._sshholder box --hours 2 --ssh ["ssh"]'),
+    ):
+        text = liverun.refusal(tree, [holder])
+        assert problems(_own_words(text, tree), 'refusal') == []
+        assert all(line.count(deep) <= 1 for line in text.splitlines())
+        assert f'{deep} -m dev_lab.dev.reap.' in text
+
+
 def test_several_holders_are_counted_not_listed(tree: Path) -> None:
     runs = [_proc(pid, _venv_python(tree)) for pid in (11, 12, 13)]
     text = liverun.refusal(tree, runs)
@@ -743,3 +771,13 @@ def test_a_tree_spelled_through_an_unset_variable_is_judged_by_the_cwd_and_says_
     assert 'spell each tree literally' in said, said
     assert f'pid {pid}' in said, said
     assert agenthooks.decide(line, rules, cwd=_checkout(tmp_path / 'idle')) is None
+
+
+def test_a_holder_is_described_by_its_command_line_truncated() -> None:
+    """EVERY-WALL-TEACHES: a pid alone cannot be told apart; its command line says whose run it is."""
+    wake = Process(36860, 1, r'C:\Program Files\Git\usr\bin\bash.exe', 'bash scratch/x/wake.sh', 1.0, '')
+    assert 'pid 36860 (bash scratch/x/wake.sh)' in processkinds.describe([wake])
+    long = Process(7, 1, '/usr/bin/python', '/usr/bin/python -m app ' + 'x' * 300, 1.0, '')
+    said = processkinds.describe([long])
+    assert 'python -m app' in said
+    assert len(said) < 140, 'a long command line is truncated'

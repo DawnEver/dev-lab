@@ -13,8 +13,9 @@ from pathlib import Path
 import pytest
 from _task_ledger import plant_ledger
 
-from dev_lab.dev import task, taskpublish
+from dev_lab.dev import _task_io, task, taskpublish
 from dev_lab.dev._task_io import commit
+from dev_lab.dev.servelock import held
 
 _GIT = shutil.which('git') or 'git'
 
@@ -122,3 +123,33 @@ def test_a_clone_whose_merge_conflicts_is_refused_by_name_and_left_clean(
     assert f'git -C {clone.as_posix()} merge origin/' in err
     assert _git(clone, 'log', '-1', '--format=%s') == 'chore(tasks): mine', 'the local write stands'
     assert not (Path(_git(clone, 'rev-parse', '--absolute-git-dir')) / 'MERGE_HEAD').exists(), 'no merge left open'
+
+
+def test_the_publish_door_is_serialized_with_every_ledger_writer(clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #705: concurrent fetches of one clone race on its ref lock; the door waits on the ledger's write lock."""
+    assert taskpublish.door(clone) == 'python -m dev_lab.dev.taskpublish'
+    monkeypatch.setattr(taskpublish, 'ledger', lambda: clone)
+    monkeypatch.setattr(_task_io, 'LOCK_WAIT_S', 0.1)
+    with held(clone / '.git' / 'task.lock') as mine:  # another seat's task verb holds the clone
+        assert mine
+        with pytest.raises(_task_io.TaskRefused, match='stayed locked'):
+            taskpublish.main([])
+    assert taskpublish.main([]) == 0, 'the control: with the lock free the door publishes'
+
+
+def test_a_fetch_head_with_two_merge_lines_cannot_mislead_the_publish(clone: Path, tmp_path: Path) -> None:
+    """v1 #2117: concurrent fetches left two for-merge lines; a pull merges them all, the publish merges the ref."""
+    _other_writer(clone, tmp_path, 'theirs.md', 'theirs')
+    _local_commit(clone, 'mine.md')  # this seat's write: the clone diverged, as on a shared box
+    tip = _git(clone, 'rev-parse', 'HEAD')
+    _git(clone, 'fetch', '-q', 'origin')  # the objects are here; FETCH_HEAD is what a racing sibling rewrites
+    theirs = _git(clone, 'rev-parse', 'FETCH_HEAD')
+    lines = [f"{tip}\t\tbranch 'main' of x", f"{theirs}\t\tbranch 'main' of y"]
+    (clone / '.git' / 'FETCH_HEAD').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    merged = [line.split('\t')[0] for line in lines]  # what `git pull` merges: every for-merge line
+    planted = subprocess.run(
+        [_GIT, '-C', str(clone), 'merge', '--ff-only', *merged], check=False, capture_output=True, text=True
+    )
+    assert planted.returncode != 0, 'the control: a pull merges every for-merge line, and no fast-forward reaches two'
+    assert taskpublish.publish(clone) is None
+    assert (clone / 'theirs.md').read_text(encoding='utf-8') == 'theirs'

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import buildidentity, verdictenv, verify
+from dev_lab.dev import buildidentity, nativescope, verdictenv, verify
 
 _GIT = shutil.which('git') or 'git'
 
@@ -154,9 +154,8 @@ def test_verify_refuses_a_stale_native_before_it_runs_anything(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The refusal is verify's own, ahead of the run cache and pytest: exit USAGE, the door printed."""
-    monkeypatch.setattr(
-        verify.buildidentity, 'refusal', lambda: 'verify: refused -- planted stale native; door dep --sync'
-    )
+    planted = 'verify: refused -- planted stale native; door dep --sync'
+    monkeypatch.setattr(verify.nativescope.buildidentity, 'refusal', lambda _d=None: planted)
     assert verify.main(['--', 'tests/test_dev_buildidentity.py']) == verify.ProducerExit.USAGE
     assert 'planted stale native' in capsys.readouterr().err
 
@@ -314,3 +313,49 @@ def test_a_hosted_sync_rebuilds_the_root_native_from_the_tree_and_stamps_it(tmp_
     assert buildidentity.synced(sync, root=root, prefix=prefix, run=lambda _argv: 2) == 2, (
         'a failed sync stamps nothing'
     )
+
+
+def _scoped(tmp_path: Path) -> tuple[Path, list[metadata.Distribution]]:
+    """#1634: the planted repo, a pure-Python test, a test importing ``native`` through a helper, a stale build."""
+    root = _repo(tmp_path)
+    (root / 'tests').mkdir()
+    (root / 'tests' / 'test_pure.py').write_text('from lib import mod\n', encoding='utf-8')
+    (root / 'lib' / 'fast.py').write_text('import native\n', encoding='utf-8')
+    (root / 'tests' / 'test_native.py').write_text('from lib import fast\n', encoding='utf-8')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'tests')
+    return root, _dists(_site(tmp_path, 'native', root / 'rust' / 'pybind' / 'native', 'stale'))
+
+
+def test_a_targeted_pure_python_measure_runs_over_a_stale_native_naming_why(tmp_path: Path) -> None:
+    root, dists = _scoped(tmp_path)
+    why, note = nativescope.refusal(root, ('tests/test_pure.py', '-q'), targeted=True, distributions=dists)
+    assert why is None
+    assert note is not None
+    assert 'do not import native' in note
+
+
+def test_a_targeted_test_whose_closure_imports_the_native_is_still_refused(tmp_path: Path) -> None:
+    """Planted control: the import is TRANSITIVE (through ``lib/fast.py``), and a directory holding it refuses too."""
+    root, dists = _scoped(tmp_path)
+    for selected in (('tests/test_native.py',), ('tests/test_pure.py', 'tests/test_native.py::t'), ('tests',)):
+        why, note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
+        assert why is not None
+        assert '--sync' in why
+        assert note is None
+
+
+def test_an_untargeted_run_over_a_stale_native_is_still_refused(tmp_path: Path) -> None:
+    root, dists = _scoped(tmp_path)
+    why, note = nativescope.refusal(root, (), targeted=False, distributions=dists)
+    assert why is not None
+    assert note is None
+
+
+def test_a_selection_whose_closure_cannot_be_read_fails_closed(tmp_path: Path) -> None:
+    """A test reading the repo by path has an EVERYTHING footprint; a non-Python selection has none at all."""
+    root, dists = _scoped(tmp_path)
+    (root / 'tests' / 'test_path.py').write_text('X = __file__\n', encoding='utf-8')
+    for selected in (('tests/test_path.py',), ('README',)):
+        why, _note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
+        assert why is not None

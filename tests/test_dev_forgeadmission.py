@@ -5,9 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _branch_repos import clone_pair, commit
+from _forge_fake import run_git
 from _forge_state import StateForge
 
-from dev_lab.dev.forgeadmission import CONTEXT, main
+from dev_lab.dev.forgeadmission import CONTEXT, admitted, main
 from dev_lab.dev.forgegates import (
     ADMISSIBLE,
     CONFLICT,
@@ -56,15 +58,27 @@ def test_a_schema_diff_needs_review_naming_its_paths() -> None:
 
 def test_a_body_without_a_verdict_line_needs_evidence() -> None:
     got = admission(('src/pkg/x.py',), 'VERDICT pending, trust me', conflict=False, substantive=V1)
-    assert got.evidence_missing == ('a VERDICT line (the targeted verify output) in the PR body',)
+    assert got.evidence_missing == ('missing a VERDICT line (the targeted verify output) in the PR body',)
     assert got.verdict == NEEDS_EVIDENCE
+
+
+def test_a_failing_verdict_line_is_named_present_and_failing_with_its_doors() -> None:
+    body = 'VERDICT result=FAIL tree=sha256:ab env=k log=sha256:cd@12 selector=tests/unit/test_x.py'
+    got = admission(('src/pkg/x.py',), body, conflict=False, substantive=V1)
+    assert got.verdict == NEEDS_EVIDENCE
+    said = got.describe()
+    assert 'missing' not in said
+    assert 'present and failing' in said
+    assert 'selector=tests/unit/test_x.py' in said
+    assert 're-measure' in said
+    assert 'breakglass' in said
 
 
 def test_a_rust_diff_without_a_cargo_line_needs_evidence() -> None:
     paths = ('rust/crates/a/src/lib.rs',)
     got = admission(paths, VERDICT, conflict=False, substantive=V1)
     assert got.verdict == NEEDS_EVIDENCE
-    assert 'cargo' in got.evidence_missing[0]
+    assert 'missing a cargo' in got.evidence_missing[0]
     assert admission(paths, f'{VERDICT}\n{CARGO}', conflict=False, substantive=V1).verdict == ADMISSIBLE
     clippy = 'Finished `dev` profile [unoptimized] target(s) in 3.1s (cargo clippy)'
     assert admission(('rust/Cargo.toml',), f'{VERDICT}\n{clippy}', conflict=False, substantive=V1).evidence_present
@@ -149,3 +163,40 @@ def test_the_verb_reads_the_conflict_flag_and_dry_run_posts_nothing(
     assert main([str(number), '--dry-run'], cwd=root, client=forge) == 0
     assert 'verdict=conflict' in capsys.readouterr().out
     assert [s for s in status_list(forge, HEAD) if s.context == CONTEXT] == []
+
+
+def _stale_flag(tmp_path: Path, head_text: str) -> tuple[StateForge, Path, int, str, str]:
+    """A PR the forge flags ``mergeable: false``: its head (``base.txt`` := *head_text*) lives only on origin."""
+    _bare, work = clone_pair(tmp_path)
+    run_git(work, 'checkout', '-q', '-b', 'integrate/main', 'origin/integrate/main')
+    base = commit(work, 'base.txt', 'base\nmoved on integration\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', 'integrate/main')
+    other = tmp_path / 'other'
+    run_git(tmp_path, 'clone', '-q', str(tmp_path / 'origin.git'), str(other))
+    run_git(other, 'checkout', '-q', '-b', 'lane', 'origin/main')
+    head = commit(other, 'base.txt', head_text) if head_text else commit(other, 'lane.txt', 'lane\n')
+    forge = StateForge()
+    number = forge.add_pull('pr/v1/x', 'integrate/main', body=VERDICT, sha=head)
+    run_git(other, 'push', '-q', '--no-verify', 'origin', f'lane:refs/pull/{number}/head')
+    forge.files[number] = ['lane.txt']
+    forge.pulls[number]['mergeable'] = False
+    forge.pulls[number]['base']['sha'] = base
+    return forge, _repo(work), number, base, head
+
+
+def test_a_stale_forge_conflict_flag_is_overruled_by_a_clean_git_merge(tmp_path: Path) -> None:
+    """#1873: Gitea's cached flag lags; git merging the exact shas cleanly does not send the head back."""
+    forge, root, number, base, head = _stale_flag(tmp_path, '')
+    _head, record = admitted(root, forge, number)
+    assert record.verdict == ADMISSIBLE
+    said = record.describe()
+    assert 'stale' in said
+    assert base[:12] in said
+    assert head[:12] in said
+
+
+def test_a_real_conflict_names_its_files(tmp_path: Path) -> None:
+    forge, root, number, _base, _head = _stale_flag(tmp_path, 'base\nmoved on the lane\n')
+    _sha, record = admitted(root, forge, number)
+    assert record.verdict == CONFLICT
+    assert 'base.txt' in record.describe()

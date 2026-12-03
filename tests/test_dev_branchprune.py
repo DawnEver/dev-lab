@@ -333,3 +333,30 @@ def test_an_unmerged_ephemeral_branch_is_listed_with_its_doors_and_never_deleted
     assert 'pr/unmerged' in stale.body
     assert 'pr create --head pr/unmerged' in stale.body
     assert 'branchprune discard pr/unmerged --approved' in stale.body
+
+
+class LateForge(BareForge):
+    """A PR is opened on ``lane/merged`` after the survey listed the open PRs (G-BG-BRANCH-GONE)."""
+
+    def __init__(self, origin: Path) -> None:
+        """A late forge over the bare repository *origin*."""
+        super().__init__(origin)
+        self.listings = 0
+
+    def call(self, method: str, path: str, body: object = None, landed: object = None) -> object:
+        if method == 'GET' and path.partition('?')[0] == f'{API}/pulls':
+            self.listings += 1
+            if self.listings > 1:
+                self.pulls = (*self.pulls, 'lane/merged')
+        return super().call(method, path, body, landed)
+
+
+def test_a_branch_an_open_pr_took_as_head_since_the_survey_is_kept(tmp_path: Path) -> None:
+    """Nothing deletes an open PR's head: the open PRs are re-read at delete time, not trusted from the survey."""
+    root, origin = _planted(tmp_path, extra='prune_merged = true\n')
+    forge = LateForge(origin)
+    said, alarms, _ = _prune(root, forge)
+    assert forge.deleted == []
+    assert 'lane/merged' in _on_origin(origin)
+    assert any('kept lane/merged' in line and 'open PR' in line for line in said), said
+    assert PRUNED not in {a.kind for a in alarms}

@@ -1,7 +1,7 @@
 """REBUILD ON THE FAMILY PYTHON: ``upgrade`` moves ``[ops] python``'s venv onto the interpreter its target requires.
 
 MEASURED 2026-11-29: a forge host's ``[ops] python`` was a venv on the system Python 3.12 when dev-lab moved to the
-family Python 3.14 (``requires-python >=3.14,<3.15``), so every install into it failed at resolution and the follow
+family Python 3.14 (``requires-python ==3.14.*``), so every install into it failed at resolution and the follow
 timer failed with nobody alerted. The TARGET commit declares what it runs on -- the ``requires-python`` of its own
 ``uv.lock`` (the resolver's copy of its pyproject's, the very constraint that refused), already fetched with the
 lock -- so when ``[ops] python`` does not satisfy it (:func:`unmet`), the upgrade (:func:`rebuild`):

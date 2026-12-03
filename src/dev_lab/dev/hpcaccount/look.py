@@ -63,6 +63,7 @@ from dev_lab.dev.hpcaccount import inventory
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import config_source_of, declared_target, layer_target
+from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND
 from dev_lab.dev.hpcaccount.spec import TICK_LOG
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
@@ -112,6 +113,7 @@ READS: Final = {
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
+    'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
 }
 #: The reads that take an argument: ``stuck`` and ``inventory`` a home-relative path of such names.
 _TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name'}
@@ -130,10 +132,19 @@ EMPTY: Final = {
     'modules': 'no module matches',
     'where': 'module load printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
+    'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
 }
 _TIMEOUT_S: Final = 120.0
-#: The association read: one ``account|partition|qos`` row per pair (an empty partition: every partition).
-ASSOC_COMMAND: Final = 'sacctmgr -nP show assoc user="$(id -un)" format=account,partition,qos 2>&1'
+
+
+def preps_command(root: str) -> str:
+    """The read of every environment prep under *root*: its job id, its kit and the ``#SBATCH`` lines it asked."""
+    preps = shlex.quote(f'{root}/jobs/envprep')
+    return (
+        f'for d in {preps}/*/; do [ -f "$d/prep.sbatch" ] || continue; '
+        'echo "== $d job=$(cat "$d/job" 2>/dev/null) kit=$(cat "$d/kit" 2>/dev/null)"; '
+        'grep "^#SBATCH" "$d/prep.sbatch"; done'
+    )
 
 
 def home_path(path: str, what: str = 'path') -> str:
@@ -229,6 +240,7 @@ def command_of(what: str, repo: str, root: str) -> str:
         'log': f'tail -n {LOG_LINES} {shlex.quote(f"{root}/serve/{TICK_LOG}")}',
         'crontab': 'crontab -l 2>&1',
         'runs': runs_command(root),
+        'preps': preps_command(root),
         'assoc': ASSOC_COMMAND,
         'failed': (
             'sacct -X -n -P -u "$(id -un)" -S now-24hours '

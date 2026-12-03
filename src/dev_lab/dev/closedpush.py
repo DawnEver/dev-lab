@@ -8,11 +8,13 @@ push is carried and passes here.
 So the ``closed-pr`` pre-push row asks the forge ONE question per branch the push creates or updates, the
 integration branch and the trunk aside -- the newest PR of that head into the integration branch
 (:func:`dev_lab.dev.forgepulls.pr_by_head`), never a listing of every closed PR: when it is closed and not merged
-(so no newer OPEN PR of that pair exists) the push is refused, the refusal naming the remedy -- a new PR from the
-branch, or a new branch name. A deletion and a tag are not judged.
+(so no newer OPEN PR of that pair exists) the push is refused, the refusal naming the remedy -- the closed head is
+kept as it stands and the new work goes to a fresh feature branch and its draft PR, never a reopen or a push onto
+the closed head (v1 #1116). A deletion and a tag are not judged.
 
-A forge that cannot be read refuses: a push needs the forge, so a forge down for reads is down for the push too,
-and an unread answer is never a pass.
+A forge that cannot be read, or a listing it answered incompletely, refuses differently: the close is UNKNOWN, so
+nothing is pushed anywhere and the door is the same push retried through the retry wrapper; an unread answer is
+never a pass.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgepulls import pr_by_head
+from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.refspec import pushed_refs
 
@@ -42,7 +44,7 @@ RULE: Final = 'NO-PUSH-ONTO-A-CLOSED-PR'
 HOOK_ID: Final = 'closed-pr'
 
 _GIT: Final = shutil.which('git') or 'git'
-_UNREADABLE: Final = (ForgeCallFailed, OSError, ValueError)
+_UNREADABLE: Final = (ForgeCallFailed, ListingIncomplete, OSError, ValueError)
 
 
 def closed_unmerged(newest: PullRequest | None) -> PullRequest | None:
@@ -54,15 +56,15 @@ def closed_unmerged(newest: PullRequest | None) -> PullRequest | None:
 
 
 def _refusal(pull: PullRequest, branch: str, base: str) -> str:
+    """The CONFIRMED close: the head stays as the closed PR left it, the new work goes to a fresh head (v1 #1116)."""
     return (
         f'{RULE}: {branch} is the head of PR #{pull.number} into {base}, which the forge closed unmerged, and no open '
-        f'PR has it; this push would reach no integration branch, and a closed head stays closed. Door: push the '
-        f'commits to a new branch and open a PR from it (`git push origin {branch}:<pr/task/new-feature>`, then '
-        f'`python -m dev_lab.dev.forge pr create --head <pr/task/new-feature> --base {base} --title ...`); or open a '
-        f'new PR from this head (`python -m dev_lab.dev.forge pr create --head {branch} --base {base} --title ...`). '
-        f'When the '
-        f'integrator ABSORBED it (`git merge-base --is-ancestor {branch} origin/{base}` succeeds), the next feature '
-        f'is a fresh head: `git branch -m {branch} <pr/task/next-feature>`, push that, then `forge pr create` it '
+        f'PR has it; this push would reach no integration branch. Keep {branch} as the closed PR left it -- never '
+        f'reopen #{pull.number} or push onto its head. Door: put the new work on its own feature branch '
+        f'(`git push origin {branch}:<pr/task/new-feature>`, then `python -m dev_lab.dev.forge pr create --head '
+        f'<pr/task/new-feature> --base {base} --title ...`, which opens a draft). When the integrator ABSORBED it '
+        f'(`git merge-base --is-ancestor {branch} origin/{base}` succeeds), the next feature is a fresh head: '
+        f'`git branch -m {branch} <pr/task/next-feature>`, push that, then `forge pr create` it '
         f'(docs-src/dev/integration.md#an-absorbed-pr-continues-on-a-fresh-head)'
     )
 
@@ -88,10 +90,10 @@ def refusals(
         return [
             (
                 f'{RULE}: the forge cannot be read ({type(failed).__name__}: {failed}), so whether '
-                f'{", ".join(branches)} was closed unmerged is unknown; a push needs the forge -- push again once it '
-                'answers. Door: push the commits to a new branch and open a PR from it (`git push origin '
-                f'{branches[0]}:<pr/task/new-feature>`, then `python -m dev_lab.dev.forge pr create --head '
-                f'<pr/task/new-feature> --base {integration} --title ...`)'
+                f'{", ".join(branches)} was closed unmerged is unknown -- an incomplete lookup, not a confirmed close; '
+                'nothing is pushed. Door: retry this push through the retry wrapper once the forge answers (`python '
+                f'-m dev_lab.dev.netverb git push origin {branches[0]}`); if it still refuses, report this line rather '
+                'than pushing the work under another name'
             )
         ]
     return [

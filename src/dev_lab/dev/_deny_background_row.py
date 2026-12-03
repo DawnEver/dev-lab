@@ -57,7 +57,7 @@ SLEEP_POLL: dict[str, object] = {
     'hazard': 'polling the forge with sleep (D319) spends a read per lap, hears an event a lap late, and wakes nobody '
     'when the turn ends.',
     'remedy': 'Wait on the one machine hearer instead, as a bounded background command: '
-    '{python} -m dev_lab.dev.forgefeed await --session <id> --timeout 25m (it prints every new comment on each '
+    '{python} -m dev_lab.dev.forgefeed await --session <id> --timeout "25 min" (it prints every new comment on each '
     'changed thread and moves your read receipt).',
     'needs': None,
     'refuses': (
@@ -68,7 +68,7 @@ SLEEP_POLL: dict[str, object] = {
         'while ($true) { python -m dev_lab.dev.forge issue view 7; Start-Sleep 30 }',
     ),
     'permits': (
-        'timeout 30m python -m dev_lab.dev.forgefeed await --session s1 --timeout 25m',
+        'timeout 30m python -m dev_lab.dev.forgefeed await --session s1 --timeout "25 min"',
         'python -m dev_lab.dev.forge issue view 7',
         'sleep 5',
         'until test -f done; do sleep 30; done',

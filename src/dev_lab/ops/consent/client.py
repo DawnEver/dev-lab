@@ -38,6 +38,7 @@ from lab_commons.config import section
 from dev_lab.dev.ask import AskRefused
 from dev_lab.dev.ask import code as asked_code
 from dev_lab.dev.consentguard import state_dir
+from dev_lab.dev.hookbypass import subject_problem
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.taskledger import ledger, task_in
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, public_key_from, verify
@@ -107,6 +108,7 @@ def _task_current(subject: str) -> str:
 SUBJECTS: Final[Mapping[str, Callable[[str], str]]] = {
     'session.integrator': _session_current,
     'task.integrator': _task_current,
+    'hook-bypass': subject_problem,
 }
 
 #: Registers one use of a credential with the issuer: ``(credential, amount)``; raises :class:`ConsentRefused`.

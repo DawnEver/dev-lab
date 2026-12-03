@@ -8,16 +8,19 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   forge, the record ``forge admission`` posts): no textual conflict with the target and the evidence its diff asks
   for in the body. Admission's review clause is judged by :data:`REVIEW` below, never twice.
 * ``USER-FROZEN-FILES`` -- no unreceipted change to a frozen path (:func:`dev_lab.dev.forgegates.frozen_walls`, #1269).
-* :data:`PRODUCER` -- the repo's ``tests`` role is bound to an HPC (Ada) producer (:mod:`dev_lab.dev.roles`), so
-  its ``tests/<part>`` verdicts exist at all. Every required part standing PASS at the head is the merge decision's
+* :data:`PRODUCER` -- the repo's ``tests`` role is bound to THE producer its forge accepts (:data:`ACCEPTED`, user
+  ruling 2026-12-02, a standing principle): a gitea repo lands only on the HPC verification accounts' ``tests/<part>``
+  verdicts, a GitHub repo only on GitHub CI's. Every required part standing PASS at the head is the merge decision's
   own reading (:func:`dev_lab.dev.forgemergewaits.status_waits`), which :func:`~dev_lab.dev.forgemerge.judged`
-  asks beside this gate; a repo no producer serves yet is refused BY NAME, its door break-glass ``--queue``.
+  asks beside this gate; a repo bound to any other producer is refused BY NAME, its door break-glass ``--queue``.
 * :data:`REVIEW` -- an admission-substantive head (``[tool.dev_lab.ready] substantive``) carries a ``success``
   :data:`~dev_lab.dev.forgecontexts.REVIEW_CONTEXT` status.
+* :data:`FIRST_REVIEW` -- no seat's first-review changes verdict stands (:mod:`dev_lab.dev.forgefirstreview`):
+  with no verdict nothing is asked; a standing one is answered by that seat's approval or the integrator's override.
 
-BREAK-GLASS (user waves, D395/D396) bypasses the tests and the review -- :data:`PRODUCER`, :data:`REVIEW` and
-admission's body test-evidence clause are not asked, its opt-in :func:`~dev_lab.dev.forgegates.breakglass_walls` is
--- and NEVER admission's merge-conflict clause or the frozen check.
+BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
+:data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
+:func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause or the frozen check.
 """
 
 from __future__ import annotations
@@ -26,20 +29,24 @@ from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
+from dev_lab.dev.forgefirstreview import FIRST_REVIEW, first_review_walls
 from dev_lab.dev.forgegates import Wall, breakglass_walls, frozen_walls
 from dev_lab.dev.forgestatus import status_list
-from dev_lab.dev.roles import HPC, TESTS, roles_at
+from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
 
 if TYPE_CHECKING:
     from pathlib import Path
 
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['ADMISSION', 'PRODUCER', 'REVIEW', 'breakglass_landing', 'landing_walls']
+__all__ = ['ACCEPTED', 'ADMISSION', 'FIRST_REVIEW', 'PRODUCER', 'REVIEW', 'breakglass_landing', 'landing_walls']
 
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
 REVIEW: Final = 'LANDING-NEEDS-REVIEW'
+#: The ONE tests producer each forge's repos land on (user ruling 2026-12-02): gitea -> HPC verification, GitHub -> CI.
+ACCEPTED: Final = {'gitea': HPC, 'github': CI}
 
 
 def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: bool) -> list[Wall]:
@@ -51,7 +58,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     head, record = admitted(root, client, pull.number)
     walls: list[Wall] = []
     if record.conflict or (not breakglass and not record.evidence_present):
-        said = 'a textual merge conflict with the target: sync it' if breakglass else record.describe()
+        said = record.conflict_line if breakglass else record.describe()
         walls.append(Wall(
             ADMISSION,
             f'#{pull.number} head {head[:12]} is not admitted -- {said}',
@@ -61,13 +68,17 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     walls += frozen_walls(root, pull)
     if breakglass:
         return [*walls, *breakglass_walls(root, client, pull)]
-    if (kind := roles_at(root).kind(TESTS)) != HPC:
+    accepted = ACCEPTED.get(client.backend.name, HPC)
+    # THE ONE DECLARED EXCEPTION (user ruling 2026-12-02): a manifest gated by its own merge_checks (the config repo,
+    # rulings 2026-11-12/-16) lands on those checks, which the merge decision reads in place of the test parts.
+    if not load_policy(root).merge_checks and (kind := roles_at(root).kind(TESTS)) != accepted:
         walls.append(Wall(
             PRODUCER,
-            f'{client.forge.owner}/{client.forge.repo}: its tests role is bound to {kind}, so no HPC producer posts '
-            f'its {CONTEXT_PREFIX}<part> verdicts yet and the forge cannot judge #{pull.number} green',
+            f'{client.forge.owner}/{client.forge.repo} on {client.backend.name} lands only on {accepted} '
+            f'{CONTEXT_PREFIX}<part> verdicts (user ruling 2026-12-02), and its tests role is bound to {kind}: the '
+            f'forge cannot judge #{pull.number} green',
             f'land it by break-glass inside an open wave: python -m dev_lab.dev.forge pr breakglass {pull.number} '
-            '--queue --reason "..."; the forge merges it once the family binds tests to an hpc producer',
+            f'--queue --reason "..."; the forge merges it once the family binds its tests to {accepted}',
         ))  # fmt: skip
     if record.review_required and not any(
         one.context == REVIEW_CONTEXT and one.state == 'success' for one in status_list(client, head)
@@ -78,7 +89,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'success {REVIEW_CONTEXT} status',
             f'have the review run at this head (it posts {REVIEW_CONTEXT}), then the forge merges it on its next tick',
         ))  # fmt: skip
-    return walls
+    return walls + first_review_walls(client, pull)
 
 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:

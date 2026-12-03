@@ -318,14 +318,14 @@ id = "keep-ignored"
 run = ["python", "-m", "dev_lab.dev.keepignored", "--since", "HEAD@{1}"]
 always_run = true
 
-# VENV-FOLLOWS-THE-LOCK (user ruling 2026-11-04): a checkout that moved pyproject.toml/uv.lock detaches a
-# re-bootstrap of this checkout's venv (dev_lab.dev.venvfollow); an unchanged lock costs one hash, a live run skips.
-# ADVISORY: the checkout is done. `bootstraps`: a checkout with NO venv (a new worktree) runs it on the interpreter
-# the shim found, so the venv is created rather than every row skipped. ONE git trigger: post-checkout is the only
-# event a new worktree fires, and without its venv every judged stage there is refused; a merge that moves the lock
-# leaves a WORKING venv one kit behind, which the SessionStart follow and the pr-current kit warning both name.
+# VENV-FOLLOWS-THE-LOCK (user ruling 2026-11-04): a checkout with NO venv (a new worktree) detaches the follow that
+# creates it (dev_lab.dev.venvfollow --checkout). A branch switch to another lock starts nothing: a rebuild per switch
+# was a live run that refused the next merge of a re-synced stack; the SessionStart follow, the host tick and the
+# sync door bring a stale venv along. ADVISORY: the checkout is done. `bootstraps`: with no venv the row runs on the
+# interpreter the shim found. ONE git trigger: post-checkout is the only event a new worktree fires; a switch or merge
+# that moves the lock leaves a WORKING venv one kit behind, which the SessionStart follow and pr-current both name.
 [[post-checkout]]
 id = "venv-follows-lock"
-run = ["python", "-m", "dev_lab.dev.venvfollow", "--background"]
+run = ["python", "-m", "dev_lab.dev.venvfollow", "--checkout"]
 always_run = true
 bootstraps = true
