@@ -99,10 +99,6 @@
           "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
         },
         {
-          "name": "Build and stamp the natives",
-          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }}"
-        },
-        {
           "name": "Install the normal measurement hooks",
           "run": "uv run --no-sync python -m dev_lab.dev.hook_install --repo . --install"
         },
@@ -209,7 +205,7 @@
         {
           "name": "Sync the part's extras",
           "shell": "bash",
-          "run": "uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
+          "run": "uv sync --frozen ${{ runner.os == 'macOS' && '--python \"$(brew --prefix python@3.14)/bin/python3.14\" --no-managed-python' || '--python 3.14 --managed-python' }} $(uv run --no-sync python -m dev_lab.dev.depneeds flags --part \"${{ matrix.part }}\")"
         },
         {
           "name": "Produce and post the part",
