@@ -83,6 +83,7 @@ __all__ = [
     'is_retryable',
     'main',
     'run_network_verb',
+    'sanitized_tail',
 ]
 
 #: Three, and it is the number every repo in this family already states in prose. A ceiling on the
@@ -93,6 +94,25 @@ DEFAULT_ATTEMPTS: Final = 3
 #: DNS answer, not a server's maintenance window -- and a long backoff inside a five-minute deploy
 #: timer is a second way to miss the deploy.
 DEFAULT_BACKOFF_S: Final = 3.0
+
+#: How many trailing output lines a give-up report keeps: enough for git's cause, bounded for a sentence.
+TAIL_LINES: Final = 20
+
+#: What a git transcript can carry that must never reach a report: userinfo in a URL, a token in a
+#: query string, and an ``Authorization`` header's value (scheme and credential alike).
+_SECRETS: Final = (
+    (re.compile(r'(\b[a-z][a-z0-9+.-]*://)[^/\s@]+@', re.IGNORECASE), r'\1***@'),
+    (re.compile(r'([?&][\w-]*(?:token|key|secret|password)[\w-]*=)[^&\s]+', re.IGNORECASE), r'\1***'),
+    (re.compile(r'(authorization\s*[:=]\s*).*', re.IGNORECASE), r'\1***'),
+)
+
+
+def sanitized_tail(output: str, lines: int = TAIL_LINES) -> str:
+    """The last *lines* non-blank lines of *output*, credentials masked -- the cause, safe to repeat."""
+    text = '\n'.join([line.rstrip() for line in output.splitlines() if line.strip()][-lines:])
+    for pattern, mask in _SECRETS:
+        text = pattern.sub(mask, text)
+    return text
 
 
 class Diagnosis(StrEnum):
@@ -301,7 +321,8 @@ class Report:
         return (
             f'{verb}: gave up after {self.attempt_count} of {self.allowed_attempts} attempts, last '
             f'diagnosis {self.diagnosis.value} -- the failure looks transient and did not clear, so '
-            f'report it with this output rather than repeating it'
+            f'report it with this output rather than repeating it; final exit {self.returncode}, output tail:\n'
+            + (sanitized_tail(self.attempts[-1].output) if self.attempts else '(no attempt ran)')
         )
 
     def as_dict(self) -> dict[str, object]:

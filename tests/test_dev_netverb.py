@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import hook_install, netverb, taskpublish
+from dev_lab.dev import forge, hook_install, netverb, taskpublish
 from dev_lab.dev._netverb_argv import NotANetworkVerb, is_network_verb, spelled
 from dev_lab.dev._netverb_rows import ROWS
 from dev_lab.dev.netverb import (
@@ -122,6 +122,35 @@ def test_a_transient_that_never_clears_STOPS_at_the_bound(tmp_path: Path) -> Non
     assert 'gave up after 3 of 3' in report.remedy
     assert 'report it' in report.remedy
     assert len(clock.waits) == DEFAULT_ATTEMPTS - 1, 'no backoff after the last attempt'
+
+
+def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PLANTED CONTROL (a consumer's fetch report): a fake git fails three times; the OSError names the cause.
+
+    The final message carries the last exit code and git's distinctive stderr line, and masks the
+    token riding in the remote URL and the ``Authorization`` header -- still exactly three attempts.
+    """
+    said = (
+        'fatal: unable to access https://oauth2:sekrit-tok-123@forge.example/o/r.git/: '
+        'PLANTED-CAUSE-1942 Connection reset\nAuthorization: token sekrit-hdr-456\n'
+    )
+    argv, counter = _child(tmp_path, fails=99, message=said, code=128)
+    real = forge.run_network_verb
+
+    def fake_git(_argv: list[str], *, cwd: Path, timeout: float, deadline: float | None) -> netverb.Report:
+        return real(argv, backoff_s=0.0, sleep=_Clock(), cwd=cwd, timeout=timeout, deadline=deadline)
+
+    monkeypatch.setattr(forge, 'run_network_verb', fake_git)
+    with pytest.raises(OSError, match='gave up after 3 of 3') as raised:
+        forge.fetch_origin(tmp_path)
+    message = str(raised.value)
+    assert _ran(counter) == DEFAULT_ATTEMPTS
+    assert 'final exit 128' in message
+    assert 'PLANTED-CAUSE-1942' in message
+    assert 'sekrit' not in message
+    assert 'https://***@forge.example' in message
 
 
 @pytest.mark.parametrize(
