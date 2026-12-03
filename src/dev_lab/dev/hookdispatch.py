@@ -40,6 +40,7 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, Final, TextIO
 
+from lab_commons.launch import Deadline, deadline
 from lab_commons.log import emit
 
 from dev_lab.dev import harness, hookhandoff
@@ -48,6 +49,7 @@ from dev_lab.dev._hookonce import first_runs
 from dev_lab.dev.agent_wiring import (
     DISPATCH_BUDGET_S,
     GUARD_BUDGET_S,
+    HOOK_DEADLINE_S,
     WIRING,
     Wire,
     WireRefused,
@@ -56,6 +58,7 @@ from dev_lab.dev.agent_wiring import (
 )
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.gitdirs import git_dir
+from dev_lab.dev.hookhandoff import ADOPT_WAIT_S
 
 __all__ = ['Outcome', 'answer', 'main', 'run_row', 'selected']
 
@@ -230,8 +233,16 @@ def _settle(event: str, text: str, payload: dict[str, Any], record: Path | None,
     return [said]
 
 
-def _run_job(job: dict[str, Any]) -> None:
-    """The runner's half: run one handed-off job's rows to completion and defer what they said to its session."""
+#: The runner's slack past the bounds it waits on: its own imports, a queue read, a deferred write.
+_RUNNER_SLACK_S = 60.0
+
+
+def _run_job(job: dict[str, Any], watch: Deadline | None = None) -> None:
+    """The runner's half: run one handed-off job's rows to completion and defer what they said to its session.
+
+    *watch* is rearmed to this job's own bound (its rows' background bounds, plus slack): a row that hangs past it
+    ends the runner, and the job's queue file is left for the next one.
+    """
     text, event = str(job.get('payload') or ''), str(job.get('event') or '')
     payload = parsed(text) or {}
     root = Path(str(job.get('root') or _repo_root(payload)))
@@ -239,6 +250,8 @@ def _run_job(job: dict[str, Any]) -> None:
     by_name = {wire.name: wire for wire in (*WIRING, *mine)}
     rows = job.get('rows') if isinstance(job.get('rows'), list) else []
     wires = [by_name[name] for name in rows if isinstance(name, str) and name in by_name]
+    if watch is not None:
+        watch.rearm(sum(wire.background_bound for wire in wires) + _RUNNER_SLACK_S)
     with import_root(root) if mine else contextlib.nullcontext():
         outcomes = [run_row(wire, text, timeout=wire.background_bound) for wire in wires]
     said = '\n'.join(line for line in (refused, deferred_text(event, outcomes)) if line)
@@ -253,30 +266,35 @@ def _timing(event: str, outcomes: Sequence[Outcome], late: Sequence[Wire], start
     return '\n'.join([*rows, f'[hook-timing] {event} total {(time.monotonic() - started) * 1000:.0f} ms'])
 
 
-def _background(job: Path) -> int:
+def _background(job: Path, *, own_deadline: bool) -> int:
     streams = (sys.stdin, sys.stdout, sys.stderr)
     sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
     try:
-        hookhandoff.drain(job.parent, _run_job)
+        why = f'hookdispatch --background {job.parent.name}'
+        watch = deadline(ADOPT_WAIT_S + _RUNNER_SLACK_S, why) if own_deadline else None
+        hookhandoff.drain(job.parent, lambda one: _run_job(one, watch))
     finally:
         sys.stdin, sys.stdout, sys.stderr = streams
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, own_deadline: bool = False) -> int:
     """``python -m dev_lab.dev.hookdispatch [--timing] <Event> | --background <job>``; always exit 0.
 
     The budget counts from this call. The interpreter's start and this module's imports come before it (measured
     2026-11-17: 0.2-0.4 s warm, up to 1.3 s cold) and sit in the margin the budgets leave under the ceiling.
+    *own_deadline* (the process entry point sets it; an in-process caller does not): the dispatcher ends itself and its
+    tree at :data:`~dev_lab.dev.agent_wiring.HOOK_DEADLINE_S`, a runner at each job's own bound.
     """
     started = time.monotonic()
     args = list(sys.argv[1:] if argv is None else argv)
     timing = '--timing' in args
     match [arg for arg in args if arg != '--timing']:
         case ['--background', job]:
-            return _background(Path(job))
+            return _background(Path(job), own_deadline=own_deadline)
         case [event]:
-            pass
+            if own_deadline:
+                deadline(HOOK_DEADLINE_S, f'hookdispatch {event} (HOOK-UNDER-FIVE-SECONDS)')
         case _:
             emit('usage: python -m dev_lab.dev.hookdispatch [--timing] <Event> | --background <job>', err=True)
             return 0
@@ -308,4 +326,4 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == '__main__':
-    raise SystemExit(main())
+    raise SystemExit(main(own_deadline=True))

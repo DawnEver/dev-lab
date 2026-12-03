@@ -93,3 +93,41 @@ def test_a_planted_raw_spawn_is_refused(tmp_path: Path, body: str, *, flagged: b
     planted = tmp_path / 'planted.py'
     planted.write_text(f'import os, subprocess\n{body}', encoding='utf-8')
     assert bool(raw_spawns(parse(planted))) is flagged
+
+
+#: The keyword a door spawn may not pass itself: a child meant to outlive its parent says ``outlive=True`` and the door
+#: picks the platform's way (breakaway from the owner job, a session of its own). A hand-spelled one bypasses the
+#: owner job on Windows -- the child dies with its parent while the caller believes it detached (INCIDENT 2026-12-01).
+OUTLIVE_SPELLED = frozenset({'start_new_session', 'process_group'})
+
+
+def hand_detached(tree: ast.Module) -> list[str]:
+    """Each door call in *tree* that spells its own detachment instead of ``outlive=True``."""
+    return [
+        f'{node.lineno}:{kw.arg}'
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in {'run', 'popen'}
+        for kw in node.keywords
+        if kw.arg in OUTLIVE_SPELLED
+    ]
+
+
+def test_a_child_that_outlives_its_parent_says_outlive() -> None:
+    found = [
+        f'{rel(path)}:{hit}' for path in source_modules() if rel(path) != DOOR for hit in hand_detached(parse(path))
+    ]
+    assert found == [], f'pass outlive=True to lab_commons.launch.run/popen instead (the owner job): {found}'
+
+
+@pytest.mark.parametrize(
+    ('body', 'flagged'),
+    [
+        ("_door.popen(['x'], start_new_session=True)\n", True),
+        ("launch.run(['x'], process_group=0)\n", True),
+        ("_door.popen(['x'], outlive=True)\n", False),
+    ],
+)
+def test_a_planted_hand_detached_spawn_is_refused(tmp_path: Path, body: str, *, flagged: bool) -> None:
+    planted = tmp_path / 'planted.py'
+    planted.write_text(body, encoding='utf-8')
+    assert bool(hand_detached(parse(planted))) is flagged

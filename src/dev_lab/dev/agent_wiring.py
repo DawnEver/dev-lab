@@ -39,6 +39,7 @@ __all__ = [
     'ENGINE_REL',
     'GUARD_BUDGET_S',
     'HOOK_COMMAND',
+    'HOOK_DEADLINE_S',
     'HOOK_TIMEOUT_S',
     'LAUNCHER_REL',
     'REINSTALL_COMMAND',
@@ -94,12 +95,17 @@ _REPAIR_CHECK: Final = (
     r"""try{c=String(JSON.parse(s).tool_input.command||"")}catch{}"""
     r"""process.exit(/^[^;&|<>`()\n\r]*-m dev_lab\.dev\.agent_guard --install( --force)?$/.test(c.trim())?0:1)})'"""
 )
+#: THE HOOK'S OWN DEADLINE (2026-12-01: hooks the harness abandoned at its ceiling lived on for up to 26 h, and the
+#: hundreds of them made every process start cost 2 to 4 s). Past it a hook process stops its tree, says why in one
+#: line and exits 0 -- the same non-blocking answer a harness kill gives, but nothing is left behind. Below the
+#: ceiling and above the guard budget; the launcher (``py.js``) and the engine read it from their rendered row.
+HOOK_DEADLINE_S: Final = 4.5
 HOOK_COMMAND: Final = (
     f'e="$CLAUDE_PROJECT_DIR/{ENGINE_REL}"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; i=$(cat); '
     f'case "$i" in *"agent_guard --install"*) printf %s "$i" | {_REPAIR_CHECK} && exit 0;; esac; '
     '[ -f "$e" ] && [ -f "$r" ] || { echo "agent-guard: no engine at $e or no rules at $r -- refused (fail closed); '
     'repair: ' + REINSTALL_COMMAND.replace('"', '\\"') + '" >&2; exit 2; }; '
-    'printf %s "$i" | node "$e" "$r" || '
+    f'printf %s "$i" | node "$e" "$r" {HOOK_DEADLINE_S:g} || '
     '{ echo "agent-guard: the engine exited $? -- refused (fail closed)" >&2; exit 2; }'
 )
 
@@ -121,7 +127,7 @@ DISPATCH_MODULE: Final = 'dev_lab.dev.hookdispatch'
 
 def dispatch_command(event: str) -> str:
     """The settings command for *event*: the launcher, the dispatcher, the event -- nothing a release can move."""
-    return f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m {DISPATCH_MODULE} {event}'
+    return f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" --deadline-s {HOOK_DEADLINE_S:g} -m {DISPATCH_MODULE} {event}'
 
 
 class WireRefused(ValueError):
@@ -257,6 +263,7 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.forgeauthnotice', ('--session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.automode', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.forgefeed', ('session-start',), detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.reap', ('--session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
 )
 

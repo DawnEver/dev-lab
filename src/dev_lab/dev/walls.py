@@ -448,5 +448,12 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None, out: Tex
     return _hook(args.verb, stdin, out)
 
 
+#: A ledger write (a detached child of the agent-guard engine, or a hook) is one appended line: past this it has hung
+#: on a lock or a disk, and it ends itself rather than live on orphaned (2026-12-01: one such process, from a retired
+#: venv, lived for a day and was read as a live run).
+WRITE_DEADLINE_S = 30.0
+
+
 if __name__ == '__main__':
+    launch.deadline(WRITE_DEADLINE_S, f'walls {" ".join(sys.argv[1:2])}')
     raise SystemExit(main())
