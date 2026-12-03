@@ -119,7 +119,7 @@ WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
-    f' | {_forgefeed_session.SUBSCRIBE_FORM} | await [--session <id>] [--timeout <duration>]'
+    f' | {_forgefeed_session.SUBSCRIBE_FORM} | await [--session <id>] [--timeout <duration> | --follow]'
 )
 
 
