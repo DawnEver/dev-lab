@@ -35,7 +35,15 @@ from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.labsession import trailers
 from dev_lab.dev.netverb import run_network_verb
 
-__all__ = ['ONE_SOURCE', 'STOPS_ON_A_CODE_CONFLICT', 'CatchUp', 'CatchUpError', 'catch_up', 'push_head']
+__all__ = [
+    'ONE_SOURCE',
+    'STOPS_ON_A_CODE_CONFLICT',
+    'CatchUp',
+    'CatchUpError',
+    'catch_up',
+    'merged_tree',
+    'push_head',
+]
 
 #: The files regenerated from one source: a conflict on one takes integration's side whole.
 ONE_SOURCE: Final = ('*.lock',)
@@ -124,6 +132,21 @@ def _take(root: Path, tree: str, base: str, paths: Sequence[str]) -> str:
         index.unlink(missing_ok=True)
 
 
+def merged_tree(
+    root: Path, ours: str, theirs: str, *, side: str, one_source: Sequence[str] = ONE_SOURCE
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    """Git's three-way merge of *ours* and *theirs*: ``(tree, real conflicts, one-source paths taken)``.
+
+    A conflicted one-source path takes commit *side*'s version whole; any other conflicted path is a REAL conflict,
+    and the tree is then meaningless (the caller commits nothing). Shared by :func:`catch_up` and the merge train
+    (:mod:`dev_lab.dev._mergetrain_git`).
+    """
+    tree, conflicted = _merge_tree(root, ours, theirs)
+    if real := tuple(path for path in conflicted if not _one_source(path, one_source)):
+        return tree, real, ()
+    return (_take(root, tree, side, conflicted) if conflicted else tree), (), conflicted
+
+
 def _checkout_of(root: Path, ref: str) -> Path | None:
     """The worktree that has *ref* checked out, or None."""
     path = None
@@ -202,11 +225,9 @@ def catch_up(
         [_GIT, '-C', str(root), 'merge-base', '--is-ancestor', base, head], check=False, timeout=_GIT_TIMEOUT_S
     ).returncode:
         return CatchUp(head)
-    tree, conflicted = _merge_tree(root, head, base)
-    if real := tuple(path for path in conflicted if not _one_source(path, one_source)):
+    tree, real, conflicted = merged_tree(root, head, base, side=base, one_source=one_source)
+    if real:
         return CatchUp(head, conflicts=real)
-    if conflicted:
-        tree = _take(root, tree, base, conflicted)
     message = _message(branch, integration, conflicted)
     sha = _git(root, 'commit-tree', tree, '-p', head, '-p', base, '-F', '-', stdin=message).strip()
     push(root, branch, head, sha)

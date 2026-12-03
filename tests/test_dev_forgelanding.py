@@ -64,6 +64,24 @@ def test_a_head_without_its_evidence_is_refused_naming_admission(
     assert f'forge admission {number}' in wall.door
 
 
+def test_the_merge_train_admits_a_head_without_its_own_verdict(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D452: the train judges its candidate once, so neither the body's VERDICT nor the head's producer is asked."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    number = _pull(forge, body='trust me')
+    assert [one.rule for one in forgelanding.train_walls(tmp_path, forge, forge.pr_view(number))] == []
+    assert set(_rules(tmp_path, forge, number)) == {ADMISSION, PRODUCER}
+
+
+def test_the_merge_train_still_asks_the_final_review(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    forge = StateForge()
+    number = _pull(forge, body='trust me', paths=(SCHEMA,))
+    assert [one.rule for one in forgelanding.train_walls(tmp_path, forge, forge.pr_view(number))] == [REVIEW]
+
+
 def test_a_gitea_repo_lands_only_on_hpc_verdicts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """User ruling 2026-12-02: a gitea repo lands only on the HPC verification accounts' tests/<part> verdicts."""
     _repo(tmp_path)

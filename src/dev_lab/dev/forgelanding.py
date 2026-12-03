@@ -40,7 +40,16 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['ACCEPTED', 'ADMISSION', 'FIRST_REVIEW', 'PRODUCER', 'REVIEW', 'breakglass_landing', 'landing_walls']
+__all__ = [
+    'ACCEPTED',
+    'ADMISSION',
+    'FIRST_REVIEW',
+    'PRODUCER',
+    'REVIEW',
+    'breakglass_landing',
+    'landing_walls',
+    'train_walls',
+]
 
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
@@ -55,10 +64,24 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     *breakglass*: the door is a user wave, which waives the tests (the producer and the body's test evidence) and the
     review, never a merge conflict or frozen files.
     """
+    return _walls(root, client, pull, breakglass=breakglass, head_verdict=not breakglass)
+
+
+def train_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
+    """:func:`landing_walls` as the MERGE TRAIN asks it (user ruling D452): no per-head verdict.
+
+    The train judges its candidate once (:mod:`dev_lab.dev.forgemergetrain`), so neither the body's VERDICT line nor
+    the head's own parts (:data:`PRODUCER`) is asked; a conflict, a frozen change, the integrator's final review
+    (:data:`REVIEW`) and a standing first-review changes verdict (:data:`FIRST_REVIEW`) still refuse.
+    """
+    return _walls(root, client, pull, breakglass=False, head_verdict=False)
+
+
+def _walls(root: Path, client: Client, pull: PullRequest, *, breakglass: bool, head_verdict: bool) -> list[Wall]:
     head, record = admitted(root, client, pull.number)
     walls: list[Wall] = []
-    if record.conflict or (not breakglass and not record.evidence_present):
-        said = record.conflict_line if breakglass else record.describe()
+    if record.conflict or (head_verdict and not record.evidence_present):
+        said = record.describe() if head_verdict else record.conflict_line
         walls.append(Wall(
             ADMISSION,
             f'#{pull.number} head {head[:12]} is not admitted -- {said}',
@@ -71,7 +94,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     accepted = ACCEPTED.get(client.backend.name, HPC)
     # THE ONE DECLARED EXCEPTION (user ruling 2026-12-02): a manifest gated by its own merge_checks (the config repo,
     # rulings 2026-11-12/-16) lands on those checks, which the merge decision reads in place of the test parts.
-    if not load_policy(root).merge_checks and (kind := roles_at(root).kind(TESTS)) != accepted:
+    if head_verdict and not load_policy(root).merge_checks and (kind := roles_at(root).kind(TESTS)) != accepted:
         walls.append(Wall(
             PRODUCER,
             f'{client.forge.owner}/{client.forge.repo} on {client.backend.name} lands only on {accepted} '
