@@ -32,6 +32,7 @@ from lab_commons.config import config_path
 from lab_commons.hpc.declared import REFUSALS
 from lab_commons.log import emit
 
+from dev_lab.dev import nativelock
 from dev_lab.dev.forgealarm import Alarm, sound
 from dev_lab.dev.forgeclaim import this_machine, this_seat
 from dev_lab.dev.forgefleet import serve_off
@@ -51,7 +52,7 @@ from dev_lab.dev.hpcaccount.spec import (
     serves_here,
     uv_cache,
 )
-from dev_lab.dev.hpcaccount.steps import Step, Tools, build, declared, env_key, prune_uv, update
+from dev_lab.dev.hpcaccount.steps import Step, Tools, build, declared, env_key, prune_uv, sharing_cache, update
 from dev_lab.dev.hpcaccount.tickwall import WALL, Wall, within
 from dev_lab.dev.lockcheck import TOOLCHAIN
 from dev_lab.dev.roles import Unbound
@@ -82,6 +83,8 @@ def _refresh(step: Step, spec: Deployment, home: Path, repo: Repo, submit: prep.
         return str(why)
     if prep.prepared(checkout, key):
         return ''
+    if unlocked := nativelock.refusal(checkout):  # refused before any sbatch: the job would resolve crates fresh
+        return unlocked
     said = submit(
         checkout, key, python=spec.python, root=spec.root, script=prep.job_script(spec, repo), kit=prep.kit_of(spec)
     )
@@ -123,7 +126,7 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
         installs, uninstallable = tool_plan(needs, found=lambda tool: _runs(step.tools.sh, here, tool))
         cache = {'UV_CACHE_DIR': str(uv_cache(spec.root))}  # `uv tool install`: the ONE cache, not the user default
         for tool, script in installs:
-            step.change(f'install {tool}: {script}', [*step.tools.sh, script], env=cache)
+            step.change(f'install {tool}: {script}', [*step.tools.sh, sharing_cache(script)], env=cache)
         if 'cargo' in needs and (checkout / TOOLCHAIN).is_file():
             step.change(f'install the toolchain {TOOLCHAIN} pins', [*step.tools.sh, f'{here} && {PINNED_RUST}'])
         if lacking := [tool for tool in dict.fromkeys([*ALWAYS, *needs]) if not _runs(step.tools.sh, here, tool)]:
@@ -134,8 +137,9 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
                 err=True,
             )
             return 2
+        nativelock.refuse(checkout)
         rc = build(step, spec, home, repo)
-    except REFUSALS as why:
+    except (*REFUSALS, nativelock.UnlockedNative) as why:
         emit(f'[prep-build] {name} refused: {why}', err=True)
         return 2
     if rc:
@@ -186,7 +190,7 @@ def prep_retry(
     script = prep.job_script(spec, repo)
     said = submit(checkout, key, python=spec.python, root=spec.root, script=script, kit=prep.kit_of(spec), retry=True)
     say(f'prep-retry: {name}: key {key[:12]}: {said}')
-    return 2 if said == prep.ABSENT else 0
+    return 2 if said == prep.ABSENT or said.startswith(prep.NO_ROUTE) else 0
 
 
 def _ours(spec: Deployment, repo: Repo) -> bool | str:

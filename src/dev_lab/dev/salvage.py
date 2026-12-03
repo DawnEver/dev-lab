@@ -29,7 +29,8 @@ from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev.checkout import linked, worktrees
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.liverun import Census, describe, removal_holders
+from dev_lab.dev.liverun import Census, removal_holders
+from dev_lab.dev.processkinds import describe
 from dev_lab.dev.reclaim import _removed, repository_at
 
 __all__ = ['BRANCH', 'reap_orphans', 'salvage', 'salvaged', 'snapshot']

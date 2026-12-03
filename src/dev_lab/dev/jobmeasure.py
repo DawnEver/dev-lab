@@ -21,7 +21,7 @@ from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev.datedlog import output_dir
-from dev_lab.dev.forgerequestpaths import NOT_A_PATH, blobs, path_refusal, test_roots
+from dev_lab.dev.forgerequestpaths import NOT_A_PATH, blobs, crate_manifests, path_refusal, test_roots
 from dev_lab.dev.forgestatus import head_sha
 from dev_lab.dev.logref import Citation, UnverifiableLog, verify_log
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR
@@ -76,7 +76,7 @@ def validate(root: Path, sha: str, raw: str, env: Mapping[str, str]) -> tuple[st
     selectors = _selectors(raw)
     paths = [s.split('::', 1)[0] for s in selectors]
     roots = test_roots((root / 'pyproject.toml').read_text(encoding='utf-8'))
-    files = blobs(root, sha, paths)
+    files = blobs(root, sha, list(dict.fromkeys([*paths, *(m for p in paths for m in crate_manifests(p))])))
     for path in paths:
         if why := path_refusal(path, roots, files, sha):
             _refuse(why)

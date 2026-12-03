@@ -7,6 +7,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _venv_fake import built_env
 
 from dev_lab.dev import boxmigrate, dep
 from dev_lab.dev.hpcaccount import steps
@@ -145,7 +146,13 @@ def test_the_hpc_build_migrates_after_its_venv_and_reports_a_failure(tmp_path, m
     monkeypatch.setattr(steps, 'checkout_of', lambda *_a: checkout)
     monkeypatch.setattr(steps, '_key', lambda *_a: 'k')
     step = steps.Step(steps.Tools(sh=('true',)), dry=False)
-    monkeypatch.setattr(step, 'change', lambda *_a, **_k: 0)
+
+    def sync(*_a: object, env: dict[str, str] | None = None, **_k: object) -> int:
+        if env:  # a sync builds the env it is pointed at, interpreter included: publish refuses one without (#1252)
+            built_env(Path(env['UV_PROJECT_ENVIRONMENT']))
+        return 0
+
+    monkeypatch.setattr(step, 'change', sync)
     assert steps.build(step, spec, tmp_path, SimpleNamespace(name='repo')) == 7
     assert seen
     assert seen[0].endswith(str(Path('bin') / 'python'))

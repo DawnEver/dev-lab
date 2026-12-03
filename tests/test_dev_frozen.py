@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import codeplace, frozen
+from dev_lab.dev import _frozen_index, codeplace, frozen
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev.famtests import alwayson
 from dev_lab.ops.consent.actions import ACTIONS
@@ -60,7 +60,7 @@ def _freeze(root: Path, **kwargs: object) -> None:
 @pytest.fixture(autouse=True)
 def issuer(monkeypatch: pytest.MonkeyPatch) -> None:
     """The declared issuer key is the test issuer's public half."""
-    monkeypatch.setattr(frozen, '_issuer_key', _ISSUER.public_key)
+    monkeypatch.setattr(frozen, 'issuer_key', _ISSUER.public_key)
 
 
 @pytest.fixture
@@ -134,6 +134,29 @@ def test_commit_refuses_a_deleted_frozen_file(repo: Path, monkeypatch: pytest.Mo
     assert f'{_SETTINGS} is frozen and was deleted' in _commit_refusal(repo, monkeypatch)
 
 
+def test_a_failed_inspection_of_a_present_directory_is_not_a_deletion(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumer #2048: ``git write-tree --prefix`` failing on a present, unchanged directory read as "deleted".
+
+    PLANTED: write-tree exits nonzero while the directory's files are staged. CONTROL: a removed file is deleted.
+    """
+    real = _frozen_index.run
+
+    def failing(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        """Only ``write-tree`` reaches ``run`` in an inspection (``ls-files`` goes through ``git``): it fails."""
+        return subprocess.CompletedProcess(argv, 128, b'', b'fatal: unable to write tree')
+
+    monkeypatch.setattr(_frozen_index, 'run', failing)
+    freeze = frozen.parse((repo / frozen.FREEZE_FILE).read_text(encoding='utf-8'))
+    said = frozen.judge(freeze, lambda path: frozen.index_object(repo, path))
+    assert any(f'{_DOCS} is frozen and could not be inspected' in line and 'exited 128' in line for line in said)
+    assert not any(f'{_DOCS} is frozen and was deleted' in line for line in said)
+    monkeypatch.setattr(_frozen_index, 'run', real)
+    _git(repo, 'rm', '-q', '-f', _SETTINGS)
+    assert f'{_SETTINGS} is frozen and was deleted' in _commit_refusal(repo, monkeypatch)
+
+
 def test_commit_refuses_a_changed_file_inside_a_frozen_directory(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (repo / _DOCS / 'a.md').write_text('# A, edited\n', encoding='utf-8')
     _git(repo, 'add', '.')
@@ -180,7 +203,7 @@ def test_commit_refuses_a_receipt_for_another_action(repo: Path, monkeypatch: py
 
 
 def test_commit_refuses_when_no_issuer_key_is_declared(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(frozen, '_issuer_key', lambda: None)
+    monkeypatch.setattr(frozen, 'issuer_key', lambda: None)
     assert 'no consent issuer key is declared' in _commit_refusal(repo, monkeypatch)
 
 
@@ -359,3 +382,201 @@ def test_a_path_is_judged_only_by_the_freeze_of_the_repo_holding_it(
     assert _admit(edit, repo) == 1
     assert _admit(f'cd {repo.as_posix()} && {edit}', other) == 1
     assert _admit(f'cd {other.as_posix()} && cd {repo.as_posix()} && {edit}', repo) == 1
+
+
+# ---- per-row freezing (v1-migration D401): a rows-mode directory, judged row by row against the user's rulings ----
+
+_SCHEMA = 'schema'
+_RULED = '[enum.Kind]  # RULED D90\nwords = ["a", "b"]\n'
+_JOURNAL = (
+    "- 2026-12-01 D401: (user) the frozen schema moves to per-row freezing by each row's own ruling status\n"
+    '- 2026-12-01 D402: agent proposal: rename the kind table\n'
+)
+
+
+@pytest.fixture
+def rows_repo(repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """*repo* with ``schema`` frozen per row, committed on a task branch whose ledger journals D401 (user), D402."""
+    (repo / _SCHEMA).mkdir()
+    (repo / _SCHEMA / 'case.toml').write_text(_RULED, encoding='utf-8')
+    _git(repo, 'add', '.')
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') + f'"{_SCHEMA}" = {{ mode = "rows" }}\n'
+    (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    want = frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes())
+    (repo / frozen.RECEIPT_FILE).write_bytes(_credential(want))
+    _git(repo, 'add', '.')
+    _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'chore: freeze')
+    _git(repo, 'switch', '-qc', 'pr/v1-migration/rows')
+    ledger = tmp_path_factory.mktemp('ledger')
+    (ledger / 'v1-migration').mkdir()
+    (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\nauthority: user\n---\n', encoding='utf-8')
+    (ledger / 'v1-migration' / 'JOURNAL.md').write_text(_JOURNAL, encoding='utf-8')
+    monkeypatch.setattr('dev_lab.dev.taskledger.ledger', lambda: ledger)
+    monkeypatch.chdir(repo)
+    return repo
+
+
+def _message_refusal(root: Path, message: str) -> str:
+    (root / 'MSG').write_text(message, encoding='utf-8')
+    out = io.BytesIO()
+    code = frozen.main(['commit-msg', str(root / 'MSG')], stdout=out)
+    said = out.getvalue().decode('utf-8')
+    assert (code == 1) == bool(said)
+    return said
+
+
+def _stage_schema(root: Path, text: str) -> None:
+    (root / _SCHEMA / 'case.toml').write_text(text, encoding='utf-8')
+    _git(root, 'add', _SCHEMA)
+
+
+def test_rows_mode_parses_and_is_not_a_whole_tree_freeze(rows_repo: Path) -> None:
+    freeze = frozen.parse((rows_repo / frozen.FREEZE_FILE).read_text(encoding='utf-8'))
+    assert freeze.rows == frozenset({_SCHEMA})
+    assert _SCHEMA not in frozen.frozen_paths(rows_repo)
+    assert frozen.refuse_write(rows_repo / _SCHEMA / 'case.toml') is None
+
+
+def test_a_proposed_row_added_passes(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED + '\n[enum.Other]  # PROPOSED\nwords = ["c"]\n')
+    assert _message_refusal(rows_repo, 'feat: add a proposed row\n') == ''
+    assert _commit_refusal(rows_repo, pytest.MonkeyPatch()) == ''
+    frozen.check(rows_repo)
+
+
+def test_a_ruled_row_changed_without_a_citation_is_refused_naming_it(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    said = _message_refusal(rows_repo, 'feat: change a ruled row\n')
+    assert 'schema/case.toml [enum.Kind]' in said
+    assert 'RULED D90' in said
+    assert 'User-Ruling: D' in said
+    with pytest.raises(AssertionError, match=r'\[enum\.Kind\]'):
+        frozen.check(rows_repo)
+
+
+def test_a_ruled_row_deleted_without_a_citation_is_refused(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, '')
+    assert 'schema/case.toml [enum.Kind]' in _message_refusal(rows_repo, 'feat: drop it\n')
+
+
+def test_a_ruled_row_changed_under_a_user_ruling_passes(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    assert _message_refusal(rows_repo, 'feat: change a ruled row\n\nUser-Ruling: D401\n') == ''
+    assert _message_refusal(rows_repo, 'feat: change a ruled row\n\nUser-Ruling: v1-migration/D401\n') == ''
+
+
+def test_promotion_to_ruled_without_a_citation_is_refused(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED + '\n[enum.Other]\ndecided_by = "D401"\nwords = ["c"]\n')
+    assert 'schema/case.toml [enum.Other]' in _message_refusal(rows_repo, 'feat: promote\n')
+    assert _message_refusal(rows_repo, 'feat: promote\n\nUser-Ruling: D401\n') == ''
+
+
+def test_citing_a_journal_row_that_is_not_a_user_ruling_is_refused(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    said = _message_refusal(rows_repo, 'feat: change a ruled row\n\nUser-Ruling: D402\n')
+    assert 'D402' in said
+    assert 'not a user ruling' in said
+    assert 'no decision D999' in _message_refusal(rows_repo, 'feat: x\n\nUser-Ruling: D999\n')
+
+
+def test_a_rows_path_that_does_not_parse_is_refused_at_pre_commit(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, '[enum.Kind\n')
+    assert 'schema/case.toml' in _commit_refusal(rows_repo, pytest.MonkeyPatch())
+
+
+def test_a_whole_file_entry_behaves_as_before_beside_rows(rows_repo: Path) -> None:
+    _change_settings(rows_repo)
+    assert 'its blob changed' in _commit_refusal(rows_repo, pytest.MonkeyPatch())
+
+
+def test_a_freeze_file_in_a_newer_format_names_the_rebootstrap_door(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A consumer (#1): a venv older than its freeze.toml format died on parse inside ``git merge``, naming no door."""
+    text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') + '"docs" = { mode = "a-later-format" }\n'
+    (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    _git(repo, 'add', frozen.FREEZE_FILE)
+    said = _commit_refusal(repo, monkeypatch)
+    assert 'dev_lab.dev.dep --bootstrap' in said
+    assert frozen.UNREADABLE in said
+
+
+NL = chr(10)
+_PROMOTED = _RULED + '\n[enum.Other]  # RULED D401\nwords = ["c"]\n'
+
+
+def _commit(root: Path, message: str) -> None:
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', message)
+
+
+@pytest.fixture
+def stale_branch(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A branch cut before integration (``integ``, mirrored at ``origin/integ``) landed a RULED promotion."""
+    monkeypatch.setattr('dev_lab.dev.checkoutfollow.integration', lambda _root: 'integ')
+    _git(rows_repo, 'switch', '-qc', 'integ')
+    _stage_schema(rows_repo, _PROMOTED)
+    _commit(rows_repo, 'feat: promote\n\nUser-Ruling: D401')
+    _git(rows_repo, 'update-ref', 'refs/remotes/origin/integ', 'integ')
+    _git(rows_repo, 'switch', '-q', 'pr/v1-migration/rows')
+    (rows_repo / 'other.txt').write_text('branch work\n', encoding='utf-8')
+    _git(rows_repo, 'add', 'other.txt')
+    _commit(rows_repo, 'feat: branch work')
+    return rows_repo
+
+
+def test_merging_integrations_landed_promotion_into_a_stale_branch_passes(stale_branch: Path) -> None:
+    _git(stale_branch, 'merge', '-q', '--no-commit', '--no-ff', 'origin/integ')
+    assert _message_refusal(stale_branch, "Merge branch 'main' into pr/v1-migration/rows\n") == ''
+
+
+def test_a_merge_whose_branch_itself_flips_a_ruled_row_is_still_refused(stale_branch: Path) -> None:
+    """PLANTED CONTROL: the branch's own change to a RULED row is judged against the integration parent."""
+    _git(stale_branch, 'merge', '-q', '--no-commit', '--no-ff', 'origin/integ')
+    _stage_schema(stale_branch, _PROMOTED.replace('"b"', '"z"'))
+    assert 'schema/case.toml [enum.Kind]' in _message_refusal(stale_branch, 'Merge main\n')
+
+
+def test_a_refused_citation_names_both_accepted_trailer_forms(rows_repo: Path) -> None:
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    said = _message_refusal(rows_repo, 'feat: x\n\nUser-Ruling: v1-migration/D402\n')
+    assert 'not a user ruling' in said
+    assert 'User-Ruling: D<n>' in said
+    assert 'User-Ruling: <task>/D<n>' in said
+
+
+def test_merging_integrations_landed_demotion_into_a_branch_cut_after_the_promotion_passes(
+    stale_branch: Path,
+) -> None:
+    """Integration demotes the RULED row it promoted; a branch cut after the promotion merges that demotion."""
+    _git(stale_branch, 'merge', '-q', 'origin/integ')
+    _git(stale_branch, 'switch', '-q', 'integ')
+    _stage_schema(stale_branch, _RULED + NL + '[enum.Other]  # PROPOSED' + NL + 'words = ["c"]' + NL)
+    _commit(stale_branch, 'chore: demote' + NL + NL + 'User-Ruling: D401')
+    _git(stale_branch, 'update-ref', 'refs/remotes/origin/integ', 'integ')
+    _git(stale_branch, 'switch', '-q', 'pr/v1-migration/rows')
+    _git(stale_branch, 'merge', '-q', '--no-commit', '--no-ff', 'origin/integ')
+    assert _message_refusal(stale_branch, 'Merge integ' + NL) == ''
+
+
+def test_a_ruling_journaled_only_upstream_in_the_ledger_is_found(
+    rows_repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ledger checkout lags its upstream: a ruling landed there is read from the upstream ref, not missed."""
+    ledger = tmp_path_factory.mktemp('ledger-git')
+    (ledger / 'v1-migration').mkdir()
+    journal = ledger / 'v1-migration' / 'JOURNAL.md'
+    (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\nauthority: user\n---\n', encoding='utf-8')
+    journal.write_text(_JOURNAL, encoding='utf-8')
+    _git(ledger, 'init', '-q')
+    _git(ledger, 'add', '.')
+    _commit(ledger, 'journal')
+    journal.write_text(_JOURNAL + '- 2026-12-01 D403: (user) rename the kind words' + NL, encoding='utf-8')
+    _git(ledger, 'add', '.')
+    _commit(ledger, 'upstream ruling')
+    _git(ledger, 'remote', 'add', 'origin', '.')
+    _git(ledger, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _git(ledger, 'reset', '-q', '--hard', 'HEAD~1')
+    _git(ledger, 'branch', '-q', '--set-upstream-to=origin/main')
+    monkeypatch.setattr('dev_lab.dev.taskledger.ledger', lambda: ledger)
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    assert _message_refusal(rows_repo, 'feat: x' + NL + NL + 'User-Ruling: D403' + NL) == ''

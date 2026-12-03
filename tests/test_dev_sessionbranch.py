@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
+from dev_lab.dev._rename_door import rename_remedy
 from dev_lab.dev.branchset import branchset_from
 from dev_lab.dev.breakglass import notices
 from dev_lab.dev.lanepolicy import load_policy
@@ -125,6 +126,58 @@ def test_a_branch_needs_no_checkout_to_be_published(repo: Path) -> None:
     _git(repo, 'checkout', 'lane/x')
     done = _push(repo, 'feat/s')
     assert done.returncode == 0, done.stderr
+
+
+def test_a_feature_pushed_under_another_pr_name_is_told_to_rename_to_that_name(repo: Path) -> None:
+    """v1 #1646: the remedy renamed the branch to the name it already had (old == new), a door to nowhere."""
+    _git(repo, 'checkout', '-b', 'pr/t/x-sync')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
+    done = _push(repo, 'HEAD:pr/t/x-pinn')
+    assert done.returncode != 0, done.stderr
+    assert 'PUBLISH-IS-THE-LOCAL-REF' in done.stderr
+    assert '`git branch -m pr/t/x-sync pr/t/x-pinn` then `push -u origin pr/t/x-pinn`' in done.stderr
+    assert 'git branch -m pr/t/x-sync pr/t/x-sync' not in done.stderr
+
+
+def test_a_target_name_held_by_another_worktree_names_that_worktree_and_its_door(repo: Path) -> None:
+    """v1 #1646: the rename cannot run while another worktree has the target checked out; the refusal says which."""
+    _git(repo, 'branch', 'pr/t/x-pinn')
+    holder = repo.parent / 'holder'
+    _git(repo, 'worktree', 'add', str(holder), 'pr/t/x-pinn')
+    _git(repo, 'checkout', '-b', 'pr/t/x-sync')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
+    done = _push(repo, 'HEAD:pr/t/x-pinn')
+    assert done.returncode != 0, done.stderr
+    assert 'pr/t/x-pinn is checked out in the worktree' in done.stderr
+    assert holder.name in done.stderr
+    assert 'dev_lab.dev.worktrees --remove holder' in done.stderr
+
+
+def test_a_target_name_held_by_a_local_branch_names_it_and_a_free_name(repo: Path) -> None:
+    """v1 #1646: ``git branch -m`` fails on a name a local branch holds; the refusal names it and two doors."""
+    _git(repo, 'branch', 'pr/t/x-pinn')
+    _git(repo, 'checkout', '-b', 'pr/t/x-sync')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
+    done = _push(repo, 'HEAD:pr/t/x-pinn')
+    assert done.returncode != 0, done.stderr
+    assert 'the local branch pr/t/x-pinn already holds that name' in done.stderr
+    assert 'dev_lab.dev.branchprune' in done.stderr
+    assert '`git branch -m pr/t/x-sync pr/t/x-pinn-2` then `push -u origin pr/t/x-pinn-2`' in done.stderr
+    _git(repo, 'branch', '-D', 'pr/t/x-pinn')
+    control = _push(repo, 'HEAD:pr/t/x-pinn')
+    assert 'already holds' not in control.stderr, 'PLANTED: a free name is renamed to directly'
+
+
+def test_the_p6_rename_never_names_the_current_name_and_skips_a_held_one(repo: Path) -> None:
+    """v1 #1646: a target equal to the branch is no door; one origin or a local branch holds gets a free suffix."""
+    assert 'git branch -m pr/x pr/x' not in rename_remedy(repo, 'pr/x')
+    _git(repo, 'branch', 'pr/y')
+    _git(repo, 'branch', 'pr/y-2')
+    held = rename_remedy(repo, 'fix/y')
+    assert '`git branch -m fix/y pr/y-3`' in held, held
+    assert 'the local branch pr/y already holds' in held
+    assert 'dev_lab.dev.branchprune delete pr/y' in held
+    assert '`git branch -m fix/z pr/z`' in rename_remedy(repo, 'fix/z'), 'PLANTED: a free target is named as is'
 
 
 # --- P3 SESSION-HISTORY-ONLY-GROWS ------------------------------------------------------------------

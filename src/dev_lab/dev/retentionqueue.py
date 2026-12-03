@@ -1,12 +1,15 @@
 """WHAT THE SLURM QUEUE SAYS IS OCCUPIED -- the queue half of retention's in-flight rule, and what an unread one keeps.
 
-A queued or running job of this account works under ``runs/<sha>/tree`` or ``jobs/<sha>``
-(``squeue --me -o %Z``), so that sha's tree is in flight whatever its age (:mod:`dev_lab.dev.retentionplan`). A
+A queued or running job of this account works under ``runs/<sha>`` -- its ``tree``, or a part's ``prep`` directory
+``runs/<sha>/<part>/prep`` (measured 2026-12-01 on a verification account: every queued prep job worked there, none
+counted, so only its young state kept its env) -- or ``jobs/<sha>`` (``squeue --me -o %Z``), so that sha is in
+flight whatever its age (:mod:`dev_lab.dev.retentionplan`). A
 queue that cannot be read proves nothing: :func:`slurm_occupied` answers ``None``, the plan then reclaims only a
 finished run's tree, and :data:`UNREAD_QUEUE` is the line it says, naming the cause and the door.
 
 A RUN FILE (``forge-runs/``) IS LIVE ONLY WHILE THE QUEUE PROVES IT (:func:`live_run_files`): a job it names is
-queued or running, or it names none yet and is younger than the bound (a claim before its submit). Anything else is
+queued or running, or it is younger than the bound (a claim before its submit, a prep that just ended and waits for
+the next tick to plan its round -- measured 2026-12-01). Anything else is
 STALE -- its jobs ended and no tick will settle it (a retired repo's, measured 2026-12-01 on a verification account:
 150 h old, 32 jobs gone, holding a 926 k-file run "in flight") -- so it keeps nothing and goes itself.
 """
@@ -30,14 +33,12 @@ QUEUED_IDS_COMMAND: Final = ('squeue', '--me', '-h', '-t', 'PENDING,RUNNING', '-
 
 
 def occupied_shas(workdirs: Iterable[str]) -> set[str]:
-    """The ``<sha>`` of every ``runs/<sha>/tree`` or ``jobs/<sha>`` a Slurm job's workdir is or lies under."""
+    """The ``<sha>`` of every ``runs/<sha>`` or ``jobs/<sha>`` a Slurm job's workdir lies under."""
     shas = set()
     for workdir in workdirs:
         parts = workdir.split('/')  # Slurm's paths are POSIX
         for i in range(len(parts) - 1):
-            if (parts[i] == 'jobs' and parts[i + 1]) or (
-                parts[i] == 'runs' and parts[i + 1] and parts[i + 2 : i + 3] == ['tree']
-            ):
+            if (parts[i] == 'jobs' and parts[i + 1]) or (parts[i] == 'runs' and parts[i + 1] and parts[i + 2 :]):
                 shas.add(parts[i + 1])
     return shas
 
@@ -80,7 +81,7 @@ def live_run_files(store: Path, *, queued: set[str] | None, now: datetime, bound
         except OSError, ValueError, KeyError, TypeError, AttributeError:
             continue
         young = now.timestamp() - path.stat().st_mtime < bound
-        if queued is None or jobs & queued or (not jobs and young):
+        if queued is None or jobs & queued or young:
             live.add(sha)
         else:
             stale.append(path)

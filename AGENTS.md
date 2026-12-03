@@ -46,11 +46,10 @@ This repo AUTHORS the family's development rules (`dev_lab.dev.rules`). These ar
 owning that file. Universal rules are not restated here — they are cited by ID, and
 `tests/test_the_adoption_accounts_for_every_rule.py` is what makes the citation a check.
 
-- **A STATEMENT is universal; a MECHANISM is a path in ONE tree. Never conflate them.** A row in
-  `_rule_rows.py` carries the statement plus the EXISTENCE PROOF that the rule is enforceable at
-  all. It never grades another repo: an adopter supplies its own mechanisms through `Adoption`.
-  Measured 2026-09-15 — when all 70 mechanisms were one repo's paths, lab-commons refused its own
-  registry with 70 failures.
+- **A STATEMENT is universal; a MECHANISM is a path in ONE tree. Never conflate them.** A row in `_rule_rows.py` carries
+  the statement plus the EXISTENCE PROOF that the rule is enforceable at all. It never grades another repo: an adopter
+  supplies its own mechanisms through `Adoption`. Measured 2026-09-15 — when all 70 mechanisms were one repo's paths,
+  lab-commons refused its own registry with 70 failures.
 - **A row with no mechanism may not exist**, and a rule this repo cannot yet refuse goes in the
   ABSENT set BY NAME (`NAMED-SETS-NOT-COUNTS`).
 - **A rule is added to `_rule_rows.py` only after the NOUN TEST**: delete every domain noun; if

@@ -8,7 +8,8 @@ keeps only scheduling, and calls this. ``forge serve --lock [PATH]`` first takes
 (:func:`dev_lab.dev.servelock.locked`): a second serve on the same lock exits 0 having done nothing.
 
 THE SEQUENCE, in order: read the cluster runs in flight here (:func:`dev_lab.dev.forgerunstate.live`,
-a run of another state schema refused); then ROUNDS while any local producer lives -- read what this
+a run of another state schema refused); on a cluster seat, let a queued integration run preempt the seat's
+runs of other refs (:mod:`dev_lab.dev.forgeyield`); then ROUNDS while any local producer lives -- read what this
 host can admit against (below), :func:`dev_lab.dev.forgetick.tick` (flush the outbox, fetch, claim
 in rank order while jobs admit), start each claimed cluster part as a run and each claimed LOCAL part
 as a producer of its own, and wait one tick period or until a producer ends; then advance every
@@ -20,7 +21,7 @@ run the storage retention pass, every tick (:mod:`dev_lab.dev.retention`; still 
 lease (:func:`dev_lab.dev.forgepoller.polls`; measured 2026-10-24, every host polling every repo
 pegged the forge), every step reading through ONE pass memo (:class:`~dev_lab.dev.forgememo.ReadMemo`) --
 close open PRs whose head is on their base (:func:`dev_lab.dev.prlanded.serve_close_landed`),
-delete every origin branch integration now contains (:func:`dev_lab.dev.branchdelete.serve_sweep`), prune merged
+delete every origin branch integration now contains (:func:`dev_lab.dev._branch_sweep.serve_sweep`), prune merged
 idle origin branches (idempotent) (:func:`dev_lab.dev.branchprune.serve_prune`),
 prune the records home -- dead shas' records, unit results over budget -- once per interval
 (:func:`dev_lab.dev.forgerecords.serve_prune`)
@@ -128,6 +129,7 @@ from lab_commons.log import emit
 from dev_lab.dev import forgerunstate, forgesubmit, retention
 from dev_lab.dev._forgebackends import FORGE_SERVE, NotWired, require_producer
 from dev_lab.dev._forgeserve_advance import advance_runs
+from dev_lab.dev._forgeserve_tidy import tidy_when_due
 from dev_lab.dev.forge import NoCredential, Transport, fetch_origin, forge_transport
 from dev_lab.dev.forgealarm import (
     AUTH,
@@ -161,12 +163,11 @@ from dev_lab.dev.forgeservesteps import (
     host_failure,
     pressed,
     repo_wide,
-    retain_storage,
-    tidy_runs,
 )
 from dev_lab.dev.forgeslurm import slurm_cluster, standing_of
 from dev_lab.dev.forgewait import Box
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.forgeyield import seat_yields
 from dev_lab.dev.hpcaccount.spec import schedule_tick
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.producer import ProducerExit
@@ -243,6 +244,7 @@ def serve(
     if slurm is not None:
         cancel_strays(slurm, repo, seat, alarm)
         cancel_stalled(slurm, repo, seat, alarm)
+    runs, yields = seat_yields(root, runs, slurm, client=client, lease=lease, say=say, alarm=alarm)
     if standing is not None and (untagged := standing.facts.get('untagged')):
         body = 'set $LC_HPC_SESSION for every submitter: an untagged job holds a share no session can be throttled by'
         alarm(Alarm(UNTAGGED, repo, f'{untagged} untagged job task(s) on {seat}', body, about=str(seat)))
@@ -263,8 +265,8 @@ def serve(
         ticking={
             'client': client, 'machine': machine, 'seat': seat, 'lease': lease, 'fetch': fetched, 'host': host,
             'usage': standing.usage if standing else None, 'weights': host_weights(table),
-            'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify,
-            'reserve': None if seat is not None else functools.partial(reserving, root=root),
+            'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify, 'yields': yields,
+            'reserve': None if seat is not None else functools.partial(reserving, root=root), 'slice_s': beat_s,
         },
         carding={
             'client': client, 'machine': machine, 'seat': seat, 'host': host, 'standing': standing, 'table': table,
@@ -288,9 +290,7 @@ def serve(
         root, runs, client=client, machine=machine, seat=seat, lease=lease, slurm=slurm, why=why, say=say, alarm=alarm,
         beat=lambda: card(claimed), spent=lambda: clock() >= runs_from + timedelta(seconds=beat_s), submit=submit,
     )  # fmt: skip
-    phase('tidying runs and storage')
-    tidy_runs(root, client, repo, seat=seat, say=say, alarm=alarm)
-    retain_storage(root, repo, retain, cluster=seat is not None, who=name, say=say, alarm=alarm)
+    tidy_when_due(root, client, repo, retain, seat=seat, who=name, clock=clock, say=say, alarm=alarm)
     pressed(root, repo, who=name, say=say, alarm=alarm)
     if ticked.pending and not claimed and not left:
         alarm(Alarm(IDLE, repo, f'{name} is idle with work pending', ticked.idle()))

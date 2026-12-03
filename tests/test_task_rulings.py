@@ -48,7 +48,8 @@ def test_a_wholly_superseded_row_is_marked_and_dropped_by_live_only() -> None:
     task.decide('v1-migration', 'the CLI help is one page per verb', supersedes=('D79',), date=_DAY)
     said = task.rulings('v1-migration', ['help'])
     assert 'D79 (2026-10-02) SUPERSEDED by D80:' in said
-    assert 'D79' not in task.rulings('v1-migration', ['help'], live_only=True)
+    live = task.rulings('v1-migration', ['help'], live_only=True).splitlines()
+    assert live == ['D80 (2026-11-30) LIVE [supersedes D79]: the CLI help is one page per verb'], 'D79 row dropped'
 
 
 def test_a_declared_synonym_widens_the_topic(ledger: Path) -> None:

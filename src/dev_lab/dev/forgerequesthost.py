@@ -19,11 +19,13 @@ from dev_lab.dev.forgelabels import add_label
 from dev_lab.dev.producer import Owner, ProducerExit, release_reason
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Sequence
+    from collections.abc import Callable, Collection, Sequence
+    from datetime import datetime
     from pathlib import Path
 
-    from lab_commons.compute.model import Ranked
+    from lab_commons.compute.model import Candidate, Ranked
 
+    from dev_lab.dev.forgehosts import HostCard
     from dev_lab.dev.forgework import Client
 
 __all__ = [
@@ -35,6 +37,7 @@ __all__ = [
     'request_authors',
     'result',
     'settle',
+    'unclaimed_cause',
     'untrusted',
 ]
 
@@ -82,11 +85,40 @@ def untrusted(root: Path, sha: str, author: str, *, trunks: Sequence[str], autho
 UNADMITTED: Final = '**unadmitted**'
 
 
-def remind(client: Client, queue: Sequence[Ranked], *, hours: float, host: str) -> list[str]:
-    """Comment ONCE on each request of *queue* blocked past *hours*, naming why *host* did not admit it.
+def unclaimed_cause(
+    needs: frozenset[str] | None, cards: Sequence[HostCard], *, here: frozenset[str], me: str, now: datetime
+) -> str:
+    """Why NO host took a request needing *needs*: no live host has them, or every one that has them is busy.
 
-    The requester otherwise learns nothing but by polling ``forge queue``. The issue's comments are read
-    first: one carrying :data:`UNADMITTED` means it was told. A forge call that fails is said, never raised.
+    *here* is what this host (*me*) has; *cards* every host card, a stale one no host. ``None`` needs: the
+    request's producer is unreadable at its sha, so no host can take it.
+    """
+    if needs is None:
+        return 'its producer is not declared readably at its sha: no host can take it'
+    able = [me] if needs <= here else []
+    able += [
+        card.host
+        for card in cards
+        if card.host != me and not card.stale(now) and needs <= {*card.supply, *card.tools_present(), card.platform}
+    ]
+    if not able:
+        return f'no live host has its needs ({", ".join(sorted(needs)) or "none"})'
+    return f'all slots busy on every live host with its needs ({", ".join(sorted(able))})'
+
+
+def remind(
+    client: Client,
+    queue: Sequence[Ranked],
+    *,
+    hours: float,
+    host: str,
+    cause: Callable[[Candidate], str] = lambda _one: '',
+) -> list[str]:
+    """Comment ONCE on each request of *queue* blocked past *hours*, naming why no host took it and why *host* did not.
+
+    The requester otherwise learns nothing but by polling ``forge queue``. *cause* is why no host took it
+    (:func:`unclaimed_cause`). The issue's comments are read first: one carrying :data:`UNADMITTED` means it was
+    told. A forge call that fails is said, never raised.
     """
     said = []
     for item in queue:
@@ -97,9 +129,10 @@ def remind(client: Client, queue: Sequence[Ranked], *, hours: float, host: str) 
         try:
             if any(UNADMITTED in str(raw.get('body') or '') for raw in client.call('GET', path) or ()):
                 continue
+            why = f' -- {named}' if (named := cause(one)) else ''
             client.issue_comment(
                 one.number,
-                f'{UNADMITTED} for {item.wait_h:.0f} h: no host has claimed this request. {host}: {item.blocked}',
+                f'{UNADMITTED} for {item.wait_h:.0f} h: no host has claimed this request{why}. {host}: {item.blocked}',
             )
         except ForgeCallFailed as failed:
             said.append(f'could not tell issue/{one.number} it waits: {failed}')

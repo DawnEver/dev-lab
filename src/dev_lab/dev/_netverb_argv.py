@@ -152,6 +152,14 @@ def spelled(command: Sequence[str]) -> list[str]:
         return _no_followed_tags(words)
     if is_network_verb(['git', *words]):
         return _no_followed_tags(['git', *words])
+    if words[1:3] == ['-m', 'dev_lab.dev.forge']:
+        # #1849: the forge client is its own door -- it retries within its read/write budget and records the
+        # writer -- so a second retry loop around it would repeat a non-idempotent write (`--append-line`).
+        msg = (
+            'netverb: the forge client retries within its own budget and is not wrapped -- run it directly: '
+            f'`{" ".join(words)}`'
+        )
+        raise NotANetworkVerb(msg)
     first = ' '.join(words[:2]) if words else '<nothing>'
     msg = (
         f'netverb: {first!r} is not a network verb -- spell it '

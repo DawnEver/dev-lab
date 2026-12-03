@@ -20,14 +20,19 @@ derived from what each is FOR, not from what happens to name it:
   many-file shape (``runs/<sha>/streams/<tag>.txt``) is upgraded into that one file, ``streams-upgraded``.
   A re-run of the sha re-adds the tree from the bare cache (its env lives apart, keyed). Keeping the newest
   tree per branch would save one checkout at the price of ~22 k files; it does not.
-* An ENV (``envs/<key>``), a NATIVE build and its ``cache/cargo/<key>`` are kept while an in-flight run
-  was built with them, plus the newest recorded run's per repo -- the next commit of that repo most likely
-  shares its key, and a rebuild costs minutes. ``env-unreferenced``/``native-unreferenced``/
-  ``cargo-unreferenced`` otherwise. An in-flight sha whose builds cannot be read (a job-file job in a tree no
-  run state names reads its env from the ``.lab-ci/env.sh`` it sources; an unreadable ``env.sh`` or an
-  unreadable queue) makes these rules decide nothing: an unprovable reference is a reference. A run STATE
-  naming no builds references nothing: its prep has not chosen them yet, and the env it builds is younger than
-  ``min_age`` (measured 2026-12-01: two such states kept every env of a cluster account).
+* An ENV (``envs/<key>``), a NATIVE build and its ``cache/cargo/<key>`` are kept for exactly two reasons: it is
+  the CURRENT build of a served repo -- the key the next tick builds, :func:`dev_lab.dev.forgedemand.seat_builds`
+  of the served checkout's ``HEAD`` (*current*) -- or a run PROVEN in flight names it (a live run file, a queued or
+  running job). ``env-unreferenced``/``native-unreferenced``/``cargo-unreferenced`` otherwise, once older than
+  ``min_age`` (a prep building one now). Merely ACTIVE within ``min_age`` is no reference, nor is a repo's newest
+  recorded run: measured 2026-12-01 on a verification account, 40 runs a failing tick re-touched each kept its env,
+  eleven ~42 k-file envs where one per served repo is current. A proven sha whose builds cannot be read (a
+  job-file job in a tree no run state names reads its env from the ``.lab-ci/env.sh`` it sources; an unreadable
+  ``env.sh``, an unreadable queue, a served checkout whose current key cannot be computed) makes these rules decide
+  nothing: an unprovable reference is a reference. So does a run STATE naming no builds while its run file is live
+  or a job of it is queued: its prep has not named them yet, and envs are KEYED and REUSED, so the env it runs on
+  may be days old (measured 2026-12-01 20:22Z: deleted under every in-flight prep, each head released
+  ``no part log=<root>/envs/<key>.log class=environment``).
   uv HARDLINKS each env's files to ``UV_CACHE_DIR`` (``UV_LINK_MODE=hardlink``,
   :mod:`lab_commons.hpc.shell`), so an env's own inodes are its directories and the files uv writes; the
   rest go only once ``uv cache prune`` drops the cache entry too.
@@ -67,6 +72,15 @@ its producer (:mod:`dev_lab.dev.shatree`) failed to remove -- the same rule, sin
 in flight exactly while its producer runs. Each repository has its own ``cache/git/<slug>.git``
 (:func:`lab_commons.hpc.shell.cache_dir`), whose worktrees are pruned every pass; a cache is regenerable.
 
+THE UV CACHE IS BOUNDED BY AGE (``uv_cache_age``, :attr:`Plan.every`). ``uv cache prune`` drops only entries no cache
+index names, never the wheels of an env since deleted, so the ONE cache grows by every env ever built: measured
+2026-12-01, ``cache/uv`` held 308,499 of a verification account's 310,945 cache files (git caches 1,173, cargo 1,106,
+packs 60, already bounded by their rules). Every pass the cache is pruned -- and CLEANED whole once its last clean
+(``cache/uv.cleaned``) is older than ``uv_cache_age`` -- only under ``$UV_CACHE_DIR.lock`` held EXCLUSIVE WITHOUT
+WAITING (:data:`lab_commons.hpc.shell.UV_CACHE_LOCK_FD`): every build holds it shared, so a build in flight skips the
+pass and never loses an extraction. An env HARDLINKS its files from the cache, so a clean frees exactly the files no
+standing env holds; a rebuild downloads again.
+
 THE LAYOUT IS THE ACCOUNT'S DECLARED ROOT (:mod:`lab_commons.hpc.layout`): ``runs/<sha>`` with its ``tree``,
 ``envs``, ``native``, ``artifacts``, ``jobs``, ``cache/{git,packs,collect,uv,cargo}`` and ``serve`` (tick logs).
 
@@ -83,7 +97,6 @@ from __future__ import annotations
 
 import dataclasses
 import json
-import re
 import shutil
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -95,7 +108,9 @@ from lab_commons.hpc.layout import ROOT
 from lab_commons.hpc.records import stream_sources
 from lab_commons.hpc.retired import refuse_retired_keys
 
-from dev_lab.dev import retentionrust as _rust
+from dev_lab.dev._retention_builds import needed_builds, undecided, unreferenced_builds
+from dev_lab.dev._retention_home import home_rules, registry_rule, toolchains, uv_cache_bound, uv_prunes
+from dev_lab.dev._retention_paths import Doomed, age, entries, run_tree
 from dev_lab.dev.familymanifest import family_rows, remote_key
 from dev_lab.dev.forgecarry import read_by
 from dev_lab.dev.retentionfailed import failed_shas
@@ -105,7 +120,6 @@ from dev_lab.dev.tablequantity import quantity, values
 
 __all__ = [
     'PRODUCERS',
-    'Doomed',
     'Plan',
     'Policy',
     'carry_sources',
@@ -138,7 +152,7 @@ PRODUCERS: Final[Mapping[str, str]] = {
     'PACKS': 'pack-not-in-flight',
     'COLLECT': 'collect-over-budget',
     'CACHES': 'git worktree prune after a deleting pass; a bare cache per repo, regenerable and bounded by repos',
-    'UV_CACHE': 'uv cache prune after a deleting pass (uv_prune)',
+    'UV_CACHE': 'uv cache prune every pass, cleaned whole past uv_cache_age, under its lock (uv_prune)',
     'SERVE': 'log-over-size (rotated)',
     'BIN': 'the deploy rewrites its tools in place: a fixed set, no growth',
     'LEASES': 'released by its producer (lab_commons.hpc.lease): a record goes with its lease',
@@ -161,6 +175,7 @@ class Policy:
     log_max: float = quantity('size', 20 * _MB, retired=('log_max_mb', 'MiB'))
     slurm_out: float = quantity('duration', 7 * _DAY, retired=('slurm_out_days', 'd'))
     uv_prune: bool = True
+    uv_cache_age: float = quantity('duration', 3 * _DAY)  # the account uv cache is cleaned whole this often
     pressure: float = 0.85  # the WARNING line too (dev_lab.dev.quotawatch): warned and trying harder are one fact
     refuse: float = 0.95  # the refuse-new-work line: no deploy build, tick refresh or claim at or past it
     target: float = 0.70
@@ -181,19 +196,6 @@ def load_policy(table: Mapping[str, Any]) -> Policy:
 
 
 @dataclass(frozen=True)
-class Doomed:
-    """One path the policy proved unreferenced, the rule that proved it, and how it goes."""
-
-    path: Path
-    rule: str
-    rotate: bool = False
-    keep: tuple[tuple[Path, Path], ...] = ()  # (round stream, kept file): kept before the path goes
-    idle_hours: float | None = None  # re-checked at removal: touched within it, the path is kept (became active)
-    if_empty: bool = False  # removed only if empty at removal: a sha's directory once its parts and tree went
-    pack: bool = False  # packed into ONE ``<path>.tar`` beside it, then removed: a cited tree costs one file
-
-
-@dataclass(frozen=True)
 class Plan:
     """What goes now, what goes only under quota pressure (oldest first), and the commands after."""
 
@@ -201,24 +203,12 @@ class Plan:
     harder: tuple[Doomed, ...] = ()
     commands: tuple[tuple[str, ...], ...] = ()
     notes: tuple[str, ...] = ()  # why a rule decided less than it could, each naming its cause
-
-
-def _age(path: Path, now: datetime) -> timedelta:
-    return now - datetime.fromtimestamp(path.lstat().st_mtime, UTC)
-
-
-def _entries(directory: Path) -> list[Path]:
-    return sorted(directory.iterdir()) if directory.is_dir() else []
-
-
-def _tree(root: Path, sha: str) -> Path:
-    """A sha's test run tree, ``<root>/runs/<sha>/tree`` (:func:`lab_commons.hpc.layout.run_tree`)."""
-    return root / 'runs' / sha / 'tree'
+    every: tuple[tuple[str, ...], ...] = ()  # run by every pass, deleting or not: the uv cache bound
 
 
 def _trees(root: Path) -> list[Path]:
     """Every run tree under *root*; a tree's sha is its parent's name."""
-    return [run / 'tree' for run in _entries(root / 'runs') if (run / 'tree').is_dir()]
+    return [run / 'tree' for run in entries(root / 'runs') if (run / 'tree').is_dir()]
 
 
 #: A cited run's tree packed into one file (:class:`Doomed` ``pack``), judged with the tree, not as a part.
@@ -227,7 +217,7 @@ PACKED: Final = 'tree.tar'
 
 def _parts(run: Path) -> list[Path]:
     """A sha's run state, ``runs/<sha>/<part>``: all but its tree, live or packed (the tree rule's)."""
-    return [p for p in _entries(run) if p.name not in {'tree', PACKED}]
+    return [p for p in entries(run) if p.name not in {'tree', PACKED}]
 
 
 #: Said when the family's repos cannot be read: the retired-repo rule then decides nothing.
@@ -262,7 +252,7 @@ def runs(ci: Path) -> list[tuple[Path, dict[str, Any], datetime]]:
     (``runs/<sha>/tree``) is no part: a sha holding no part is no run.
     """
     out = []
-    for run in _entries(ci / 'runs'):
+    for run in entries(ci / 'runs'):
         if not _parts(run):
             continue
         read: list[tuple[dict[str, Any], datetime]] = []
@@ -284,7 +274,7 @@ def runs(ci: Path) -> list[tuple[Path, dict[str, Any], datetime]]:
 def idle_for(tree: Path, now: datetime) -> timedelta:
     """How long since *tree* was last touched: itself, its ``.lab-ci``, or any stream directory in it."""
     lab = tree / '.lab-ci'
-    return min(_age(path, now) for path in [tree, *([lab, *_entries(lab)] if lab.is_dir() else [])])
+    return min(age(path, now) for path in [tree, *([lab, *entries(lab)] if lab.is_dir() else [])])
 
 
 def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], occupied: Iterable[str]) -> set[str]:
@@ -297,7 +287,7 @@ def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], o
     states = runs(ci)
     recorded = {path.name for path, state, _ in states if 'record' in state}
     shas = {path.name for path, _, when in states if now - when < young}
-    shas |= {art.name.split('.')[0] for art in _entries(ci / 'artifacts') if _age(art, now) < young}
+    shas |= {art.name.split('.')[0] for art in entries(ci / 'artifacts') if age(art, now) < young}
     shas |= {tree.parent.name for tree in _trees(ci) if idle_for(tree, now) < young}
     return (shas - recorded) | set(live) | set(occupied)
 
@@ -325,6 +315,8 @@ def cluster_plan(
     checkouts: Iterable[Path] = (),
     family: Mapping[str, Any] | None = None,
     stale_run_files: Iterable[Path] = (),
+    current_builds: Sequence[tuple[str, object]] = (),
+    idle: bool = False,
 ) -> Plan:
     """The plan for one cluster account: its declared *root* by the rules above, then its home's slurm outputs.
 
@@ -338,6 +330,10 @@ def cluster_plan(
     *checkouts* are the served checkouts, whose rust toolchain pins are kept (:mod:`.retentionrust`).
     *stale_run_files* are the ``forge-runs/`` files the queue proves dead (``retentionqueue.live_run_files``): each
     goes, ``run-file-stale``; *live* holds only the shas of the live ones.
+    *current_builds* is ``(who, builds)`` per served repo: the ``{env, native}`` keys its next tick builds, ``None``
+    when they cannot be computed (module docstring).
+    *idle* says the queue was read and holds no job of this account: only then does an undeclared toolchain go
+    (:mod:`.retentionrust`).
     """
     ci, sources = root, set(sources)
     flying = in_flight(ci, policy, now=now, live=live, occupied=occupied or ())
@@ -382,34 +378,38 @@ def cluster_plan(
     # a failed run is recorded, so finished: no job works in its tree, whatever the queue says
     doomed += [Doomed(tree, 'tree-packed', pack=True, idle_hours=RECHECK_HOURS)
                for tree in _trees(ci) if tree.parent.name in packed]  # fmt: skip
-    doomed += [Doomed(run / PACKED, 'tree-not-in-flight') for run in _entries(ci / 'runs')
+    doomed += [Doomed(run / PACKED, 'tree-not-in-flight') for run in entries(ci / 'runs')
                if (run / PACKED).is_file() and run.name not in kept]  # fmt: skip
     doomed += _retired_kept_streams(ci, states)
     if occupied is not None:
         doomed += _dead_artifacts(ci / 'artifacts', flying)
         young = timedelta(seconds=policy.min_age)  # a submission being written is in flight
-        doomed += [Doomed(job, 'job-not-in-flight') for job in _entries(ci / 'jobs')
-                   if job.name not in flying and _age(job, now) >= young]  # fmt: skip
-    needed = _needed_builds(ci, states, flying, occupied)
-    doomed += _unreferenced_builds(ci, [builds for _, builds in needed], now, policy)
+        doomed += [Doomed(job, 'job-not-in-flight') for job in entries(ci / 'jobs')
+                   if job.name not in flying and age(job, now) >= young]  # fmt: skip
+    needed = needed_builds(states, ci, occupied, proven=set(live) | set(occupied or ()), current=current_builds)
+    doomed += unreferenced_builds(ci, [builds for _, builds in needed], now, policy)
     doomed += _collect_over_budget(ci / 'cache' / 'collect', policy, now)
-    doomed += [Doomed(p, 'pack-not-in-flight') for p in _entries(ci / 'cache' / 'packs') if p.stem not in flying]
-    doomed += _home_rules(home, ci, policy, now)
-    doomed += _rust_rules(home, ci, policy, now, flying=flying if occupied is not None else None, checkouts=checkouts)
+    doomed += [Doomed(p, 'pack-not-in-flight') for p in entries(ci / 'cache' / 'packs') if p.stem not in flying]
+    doomed += home_rules(home, ci, policy, now)
+    doomed += registry_rule(home, policy, now)
+    pinned_out, toolchain_note = toolchains(home, ci, live=set(live), checkouts=checkouts, idle=idle)
     hard = tuple(Doomed(part, 'quota-pressure') for _, sha in sorted(harder) for part in _parts(ci / 'runs' / sha))
-    commands = [(_GIT, '--git-dir', str(c), 'worktree', 'prune') for c in _entries(ci / 'cache' / 'git') if c.is_dir()]
-    commands += _uv(policy, ci / 'cache' / 'uv')
+    commands = [(_GIT, '--git-dir', str(c), 'worktree', 'prune') for c in entries(ci / 'cache' / 'git') if c.is_dir()]
+    commands += uv_prunes(policy)
     going = {d.path for d in doomed}
-    doomed += [Doomed(run, 'run-emptied', if_empty=True) for run in _entries(ci / 'runs')
-               if run.is_dir() and run.name not in retired and set(_entries(run)) <= going]  # fmt: skip
+    doomed += [Doomed(run, 'run-emptied', if_empty=True) for run in entries(ci / 'runs')
+               if run.is_dir() and run.name not in retired and set(entries(run)) <= going]  # fmt: skip
     doomed = [d for d in doomed if d.path.exists() or d.path.is_symlink()]
     notes = (
         (() if occupied is not None else (UNREAD_QUEUE,))
-        + _undecided(needed)
+        + undecided(needed)
         + (() if current is not None else (NO_FAMILY,))
         + (_kept_note(states, flying, failed, live=set(live), occupied=set(occupied or ())),)
+        + toolchain_note
     )
-    return Plan(tuple(doomed), hard, tuple(commands), notes)
+    return Plan(
+        tuple(doomed), hard, tuple(commands), notes, (*uv_cache_bound(policy, ci / 'cache' / 'uv', now), *pinned_out)
+    )
 
 
 def _dead_artifacts(store: Path, flying: set[str]) -> list[Doomed]:
@@ -417,7 +417,7 @@ def _dead_artifacts(store: Path, flying: set[str]) -> list[Doomed]:
 
     A half-written ``.part`` is never the newest built; a live builder's is young, so in flight.
     """
-    files = sorted((e for e in _entries(store) if e.is_file()), key=lambda e: e.stat().st_mtime)
+    files = sorted((e for e in entries(store) if e.is_file()), key=lambda e: e.stat().st_mtime)
     newest = [e for e in files if not e.name.endswith('.part')][-1:]
     return [Doomed(e, 'artifact-not-live') for e in files if e not in newest and e.name.split('.')[0] not in flying]
 
@@ -446,62 +446,10 @@ def _retired_kept_streams(ci: Path, states: list[tuple[Path, dict[str, Any], dat
         if not old.is_dir():
             continue
         tag = _current_tag(state)
-        live = not _tree(ci, path.name).exists() and 'record' not in state and tag
+        live = not run_tree(ci, path.name).exists() and 'record' not in state and tag
         keep = ((old / f'{tag}.txt', _kept_streams(ci, path.name, state)[0][1]),) if live else ()
         doomed.append(Doomed(old, 'streams-upgraded', keep=keep))
     return doomed
-
-
-def _sourced_builds(tree: Path) -> object:
-    """The ``{env, native}`` keys a job-file job in *tree* sources from ``.lab-ci/env.sh``; ``None`` unread."""
-    try:
-        text = (tree / '.lab-ci' / 'env.sh').read_text(encoding='utf-8')
-    except OSError:
-        return None
-    env, native = re.search(r'/envs/([^/"\s:]+)', text), re.search(r'/native/([^/"\s:]+)', text)
-    return {'env': env.group(1), 'native': native.group(1) if native else None} if env else None
-
-
-def _needed_builds(
-    ci: Path, states: list[tuple[Path, dict[str, Any], datetime]], flying: set[str], occupied: Iterable[str] | None
-) -> list[tuple[str, object]]:
-    """``(who, builds)`` of each in-flight run and each repo's newest recorded run naming any; ``None`` unread.
-
-    A job in a tree no run state names reads the ``env.sh`` it sources; an unreadable queue reads nothing. *who*
-    names the reference and the proof it would need, so an undecided rule says why (:func:`_undecided`).
-    """
-    by_sha = {path.name: state for path, state, _ in states}
-    needed: list[tuple[str, object]] = [
-        (f'in-flight run {sha}', by_sha[sha].get('builds', {}))  # names none yet: its prep's env is young
-        for sha in sorted(flying) if sha in by_sha
-    ]  # fmt: skip
-    needed += [
-        (f'queued job in {sha} (no run state, and no readable .lab-ci/env.sh)', _sourced_builds(_tree(ci, sha)))
-        for sha in sorted(occupied or ()) if sha not in by_sha
-    ]  # fmt: skip
-    needed += [('the Slurm queue (unread)', None)] if occupied is None else []
-    newest: dict[str, tuple[datetime, object]] = {}
-    for _, state, when in states:
-        repo = str(state.get('repo', ''))
-        if (
-            'record' in state
-            and isinstance(state.get('builds'), dict)
-            and (repo not in newest or when >= newest[repo][0])
-        ):
-            newest[repo] = (when, state.get('builds'))
-    return needed + [(f'newest recorded run of {repo}', builds) for repo, (_, builds) in sorted(newest.items())]
-
-
-def _undecided(needed: list[tuple[str, object]]) -> tuple[str, ...]:
-    """The note an env/native/cargo rule that decided nothing says: each unprovable reference, by name."""
-    unproven = [who for who, builds in needed if not isinstance(builds, dict)]
-    if not unproven:
-        return ()
-    text = (
-        'env-unreferenced, native-unreferenced and cargo-unreferenced decided nothing: an unprovable reference '
-        f'is a reference, and {len(unproven)} cannot be proven -- {"; ".join(unproven[:5])}'
-    )
-    return (text,)
 
 
 def _kept_note(
@@ -520,67 +468,12 @@ def _kept_note(
             f'{len(shas & failed - flying)} failed within failed_keep')  # fmt: skip
 
 
-def _unreferenced_builds(ci: Path, builds: list[object], now: datetime, policy: Policy) -> list[Doomed]:
-    """Env and native directories none of *builds* names; nothing when one of them names none."""
-    if not all(isinstance(b, dict) for b in builds):
-        return []
-    young, out = timedelta(seconds=policy.min_age), []
-    # ``cache/cargo/<native key>`` is lab_commons.hpc.builds.cargo_target, keyed like ``native/<key>``
-    for kind, where, rule in (
-        ('env', 'envs', 'env'),
-        ('native', 'native', 'native'),
-        ('native', 'cache/cargo', 'cargo'),
-    ):
-        named = {b.get(kind) for b in builds if isinstance(b, dict)}
-        out += [
-            Doomed(e, f'{rule}-unreferenced')
-            for e in _entries(ci / where)
-            if e.name.split('.')[0] not in named and _age(e, now) >= young
-        ]
-    return out
-
-
 def _collect_over_budget(store: Path, policy: Policy, now: datetime) -> list[Doomed]:
     """Every entry of ``collect/`` but its newest ``collect_files`` key files, once past ``min_age``."""
-    keys = sorted((e for e in _entries(store) if e.suffix == '.json' and e.is_file()), key=lambda e: e.stat().st_mtime)
+    keys = sorted((e for e in entries(store) if e.suffix == '.json' and e.is_file()), key=lambda e: e.stat().st_mtime)
     kept = set(keys[-policy.collect_files :] if policy.collect_files > 0 else [])
     young = timedelta(seconds=policy.min_age)
-    return [Doomed(e, 'collect-over-budget') for e in _entries(store) if e not in kept and _age(e, now) >= young]
-
-
-def _home_rules(home: Path, root: Path, policy: Policy, now: datetime) -> list[Doomed]:
-    out = [
-        Doomed(p, 'slurm-out-finished')
-        for p in sorted(home.glob('slurm-*.out'))
-        if _age(p, now) >= timedelta(seconds=policy.slurm_out)
-    ]
-    out += [
-        Doomed(p, 'log-over-size', rotate=True)
-        for p in sorted((root / 'serve').glob('*.log'))
-        if p.stat().st_size > policy.log_max
-    ]
-    # uv's default cache is retired: every uv on the account shares ``<root>/cache/uv`` (spec.uv_cache), so a
-    # default cache is a second copy of the same wheels, ~450 k files (census 2026-11-14). Migrated once.
-    out.append(Doomed(home / '.cache' / 'uv', 'uv-default-cache-retired'))
-    return out
-
-
-def _rust_rules(
-    home: Path, root: Path, policy: Policy, now: datetime, *, flying: set[str] | None, checkouts: Iterable[Path]
-) -> list[Doomed]:
-    """Unpinned toolchains and stale extracted crate sources (:mod:`.retentionrust`); an unreadable queue pins all."""
-    trees = [_tree(root, sha) for sha in sorted(flying or ()) if _tree(root, sha).is_dir()]
-    channels = None if flying is None else _rust.pinned_channels(home / '.rustup', [*trees, *checkouts])
-    doomed = [Doomed(p, _rust.RULE_TOOLCHAIN) for p in _rust.unpinned_toolchains(home / '.rustup', channels)]
-    young = timedelta(seconds=policy.min_age)
-    return doomed + [Doomed(p, _rust.RULE_REGISTRY) for p in _rust.registry_sources(home / '.cargo', now, young)]
-
-
-def _uv(policy: Policy, *caches: Path) -> list[tuple[str, ...]]:
-    uv = shutil.which('uv')
-    if not policy.uv_prune or uv is None:
-        return []
-    return [*((uv, 'cache', 'prune', '--cache-dir', str(c)) for c in caches if c.is_dir()), (uv, 'cache', 'prune')]
+    return [Doomed(e, 'collect-over-budget') for e in entries(store) if e not in kept and age(e, now) >= young]
 
 
 def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime) -> Plan:
@@ -591,9 +484,9 @@ def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime
     for checkout in checkouts:
         stale = [
             Doomed(t, 'forge-tree-stale')
-            for t in _entries(worktrees_root(checkout))
-            if t.name.startswith('forge-') and _age(t, now) >= young
+            for t in entries(worktrees_root(checkout))
+            if t.name.startswith('forge-') and age(t, now) >= young
         ]
         doomed += stale
         commands += [(_GIT, '-C', str(checkout), 'worktree', 'prune')] if stale else []
-    return Plan(tuple(doomed), (), (*commands, *_uv(policy)))
+    return Plan(tuple(doomed), (), (*commands, *uv_prunes(policy)))

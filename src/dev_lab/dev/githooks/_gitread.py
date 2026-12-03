@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 __all__ = [
     'ZERO_SHA',
     'PushLine',
+    'clean_merge',
     'git',
     'parse_push_lines',
     'pushed_paths',
@@ -102,25 +104,55 @@ def _merge_heads(root: Path) -> tuple[str, ...]:
     return tuple(path.read_text(encoding='utf-8').split()) if path.is_file() else ()
 
 
-def pushed_paths(root: Path, lines: Sequence[PushLine], remote: str) -> tuple[str, ...]:
+def clean_merge(root: Path) -> bool:
+    """The commit in progress is a CLEAN merge: one merged head, and the index tree is git's own merge of the two.
+
+    ``git merge-tree --write-tree HEAD <head>`` writes the tree a conflict-free merge yields (exit 1 on a conflict);
+    the index tree equal to it carries no resolution and no hand edit, only content its parents already held. An
+    octopus, a conflict or git failing to answer is not clean, so every row runs.
+    """
+    heads = _merge_heads(root)
+    if len(heads) != 1:
+        return False
+    try:
+        written = git(root, 'merge-tree', '--write-tree', 'HEAD', heads[0]).split()
+        merged = written[0] if written else ''
+        return merged == git(root, 'write-tree').strip()
+    except subprocess.CalledProcessError:
+        return False
+
+
+def pushed_paths(
+    root: Path, lines: Sequence[PushLine], walked: dict[PushLine, tuple[str, ...]] | None = None
+) -> tuple[str, ...]:
     """The paths the pushed commits change: commits the remote lacks, a merge counting only its own content.
 
     ``--cc`` (dense combined diff) names a merge's path only when it differs from every parent, so a merge of the
-    integration branch into a lane carries none of integration's files. The remote's old sha and its
-    remote-tracking refs bound the walk: a commit already published is not this push's.
+    integration branch into a lane carries none of integration's files. Each ref line walks only its own range,
+    ``<remote sha>..<local sha>``, past EVERY remote-tracking ref (``--remotes``): a commit already published on
+    any branch -- the integration branch above all -- is not this push's. The remote-tracking refs are named
+    whatever git was handed (a remote name or a URL, v1 D394: a URL matched none and re-walked all history). A
+    stage hands every hook's call the same *walked* memo, so each line is walked once however many hooks read it.
     """
     found: dict[str, None] = {}
+    walked = {} if walked is None else walked
     for line in lines:
-        if line.deleted:
-            continue
-        known = [line.remote_sha] if line.remote_sha != ZERO_SHA and _has_commit(root, line.remote_sha) else []
-        exclude = [f'--remotes={remote}'] if remote else []
-        out = git(
-            root, 'log', '--cc', '--name-only', '--diff-filter=ACMR', '-z', '--format=', line.local_sha, '--not',
-            *known, *exclude,
-        )  # fmt: skip
-        found.update(dict.fromkeys(path.strip() for path in out.split('\0') if path.strip()))
+        if line not in walked:
+            walked[line] = _line_paths(root, line)
+        found.update(dict.fromkeys(walked[line]))
     return tuple(found)
+
+
+def _line_paths(root: Path, line: PushLine) -> tuple[str, ...]:
+    """The paths one pushed ref line changes (:func:`pushed_paths`)."""
+    if line.deleted:
+        return ()
+    known = [line.remote_sha] if line.remote_sha != ZERO_SHA and _has_commit(root, line.remote_sha) else []
+    out = git(
+        root, 'log', '--cc', '--name-only', '--diff-filter=ACMR', '-z', '--format=', line.local_sha, '--not',
+        *known, '--remotes',
+    )  # fmt: skip
+    return tuple(dict.fromkeys(path.strip() for path in out.split('\0') if path.strip()))
 
 
 def _has_commit(root: Path, sha: str) -> bool:

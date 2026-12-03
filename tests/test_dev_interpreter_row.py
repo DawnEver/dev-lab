@@ -42,6 +42,12 @@ CLI_OPENING = Remedy('repo-cli', 'uv run mycli run cases/x', allow=r'^\s*uv\s+ru
 
 
 def _rules(tmp_path: Path, remedies: dict[str, Remedy]) -> Path:
+    """The rendered rules, beside a checkout venv the engine and the resolver both name (an EXISTING interpreter)."""
+    python = Path(remedy_interpreter(tmp_path, os_name=current_os_name()))
+    if not python.is_relative_to(tmp_path):
+        python = tmp_path.joinpath('.venv', *python.parts[-2:])
+        python.parent.mkdir(parents=True, exist_ok=True)
+        python.write_text('', encoding='utf-8')
     path = tmp_path / 'deny-rules.json'
     path.write_text(render(HookAdoption(app_name='suite', remedies=remedies)), encoding='utf-8')
     return path

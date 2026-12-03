@@ -5,12 +5,18 @@ once. Pytest already queues through the box (:mod:`dev_lab.dev.verifybox`); a ca
 compiles the workspace on every core it finds, so it takes the SAME claim -- :func:`lab_commons.box.command` at
 :data:`CARGO_COST` within :data:`CARGO_WALL_S` -- and runs its ``-j`` at the cores it declared (declared == used).
 ``cargo fmt`` reads sources only and is :data:`LIGHT`: never boxed. A native build a dependency sync runs (maturin
-through ``uv sync``) runs in the box at its OWN cost (:func:`build_cost`, :func:`build_boxed`): one cdylib links no
-test binaries, so it asks what the box MEASURED of this repo's last build (its peak times the box headroom, learned
-by :func:`learn_build`), the declared :data:`BUILD_COST` only until one exists -- never the test link's 8 GB -- and
-WAITS up to :data:`BUILD_WAIT_S` in the queue rather than failing on a box that is briefly short (live 2026-11-29,
-v1 #1 host G: a sync's relock asked 8 GB of a box with 6.2 free and was refused after the 60 s of a targeted
+through ``uv sync``) runs in the box at its OWN cost (:func:`build_cost`, :func:`build_boxed`, :func:`build_env`):
+one cdylib links no test binaries, so it asks what the box MEASURED of this repo's last build (its peak times the
+box headroom, learned by :func:`learn_build`), the declared :data:`BUILD_COST` only until one exists -- never the
+test link's 8 GB -- on :data:`SYNC_JOBS` cores, and WAITS up to :data:`BUILD_WAIT_S` in the queue rather than
+failing on a box that is briefly short (live 2026-11-29, v1 #1 host G: a sync's relock asked 8 GB of a box with
+6.2 free and was refused after the 60 s of a targeted
 measure). A wait past the bound ends in a refusal naming it and what holds the room.
+
+A verify cargo step is priced the same way (:func:`cargo_cost`, :func:`learn_cargo`), keyed per crate manifest and
+its source identity: a known crate claims its learned peak times the box headroom, at least :data:`CARGO_FLOOR_GB`;
+an unknown one the declared cold :data:`CARGO_MEM_GB` (v1 forge #1 76467: the fixed 8 GB never admitted on a host
+whose unqueued use left less free, five tries over 50 min).
 
 A run that cannot be admitted within its queue ceiling ends with the box's own refusal, which names every holder of
 what it lacks (``verify:<owner> (pid N) holds 4 until ...``): :func:`refused` turns that record into the step's
@@ -25,8 +31,10 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
-from lab_commons.box import GB, ProcessEnd, Refused, command, inside_a_claim, read_ended
+from lab_commons.box import GB, ProcessEnd, Refused, command, holdings, inside_a_claim, read_ended
+from lab_commons.box.machine import own_reserve, reserve_table
 from lab_commons.compute import learned
+from lab_commons.config import section
 
 from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S
@@ -38,22 +46,36 @@ __all__ = [
     'BUILD_WAIT_S',
     'BUILD_WALL_S',
     'CARGO_COST',
+    'CARGO_CPUS',
+    'CARGO_FLOOR_CPUS',
+    'CARGO_FLOOR_GB',
+    'CARGO_MEM_GB',
+    'CARGO_PRODUCER',
     'CARGO_WALL_S',
     'LIGHT',
     'MEASURE_WAIT_S',
+    'SYNC_JOBS',
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
     'boxed',
     'build_boxed',
     'build_cost',
+    'build_env',
+    'cargo_cost',
     'jobs',
     'learn_build',
+    'learn_cargo',
+    'memory_killed',
     'refused',
+    'usable_cpus',
 ]
 
-#: The cores a cargo build declares, at most the host's: the ``-j`` it runs at.
+#: The cores a cargo build NEEDS, at most the box's usable ones (:func:`jobs`): the ``-j`` it runs at.
 CARGO_CPUS: Final = 4
-#: The memory a cargo build declares, in GB: rustc and the linker of a workspace's test binaries.
+#: The fewest cores a cargo build claims: a box whose margin leaves less still runs it on one.
+CARGO_FLOOR_CPUS: Final = 1
+#: The memory a cargo build declares, in GB, until the box measured it (:func:`cargo_cost`): the COLD default of a
+#: crate it never ran -- rustc and the linker of a workspace's test binaries.
 CARGO_MEM_GB: Final = 8.0
 #: The wall a cargo command declares, in seconds: killed past it.
 CARGO_WALL_S: Final = 3600
@@ -63,20 +85,75 @@ LIGHT: Final = frozenset({'fmt'})
 UNENFORCED_PLATFORMS: Final = frozenset({'darwin'})
 
 
+def usable_cpus() -> float:
+    """The cores the box can ever admit here: the host's less the machine file's ``[reserve]`` margin.
+
+    The box's own :class:`lab_commons.box.Capacity` cpu, read without measuring its seats.
+    """
+    cores = float(os.cpu_count() or 1)
+    return cores - own_reserve({'cpu': cores}, reserve_table(section('reserve')))['cpu']
+
+
 def jobs() -> int:
-    """The cores a cargo build declares and runs: :data:`CARGO_CPUS`, at most the host's."""
-    return max(1, min(CARGO_CPUS, os.cpu_count() or 1))
+    """The cores a cargo build declares and runs: :data:`CARGO_CPUS`, at most the box's :func:`usable_cpus`.
+
+    A claim above the usable cores is never admitted: a hosted runner's 4 cores less the box margin left 3, and every
+    cargo clippy was refused before it ran (v1 #1276). Never below :data:`CARGO_FLOOR_CPUS`.
+    """
+    return max(CARGO_FLOOR_CPUS, min(CARGO_CPUS, int(usable_cpus())))
 
 
-#: A cargo build's declared claim on the box.
+#: A cargo build's declared claim on the box: what an unmeasured crate asks.
 CARGO_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': CARGO_MEM_GB}
+#: The least a measured cargo step claims, in GB: a warm run's tiny peak never prices a claim below it.
+CARGO_FLOOR_GB: Final = 1.0
+#: Under what the learned table keeps a cargo step's runs, keyed by its crate manifest (and source identity).
+CARGO_PRODUCER: Final = 'verify:cargo'
+
+
+def cargo_cost(*, repo: str, crate: str, source: str) -> dict[str, float]:
+    """The claim of a cargo step on *crate* (its manifest) at *source* (:func:`dev_lab.dev.buildidentity.identity`).
+
+    Its :func:`~lab_commons.compute.learned.demand`: a re-run of a measured source claims that measure, any other
+    source of a measured crate the crate's largest (a rebuild) -- times
+    :data:`~lab_commons.compute.learned.BOX_HEADROOM`, at least :data:`CARGO_FLOOR_GB`; a crate never measured (or
+    no *repo* to learn under) claims :data:`CARGO_COST`.
+    """
+    if not repo:
+        return dict(CARGO_COST)
+    cold = learned.Run(peak_mem_gb=CARGO_MEM_GB / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
+    prior = learned.run_of(repo, CARGO_PRODUCER, (crate,)) or cold
+    peak = learned.demand(repo, CARGO_PRODUCER, (crate, source), prior=prior)['mem_gb']
+    return {**CARGO_COST, 'mem_gb': max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3))}
+
+
+def learn_cargo(repo: str, record: Path, crate: str, source: str) -> None:
+    """Keep what the box measured of the cargo step on *crate* at *source* recorded at *record*, if it ran.
+
+    The crate's cold measure keeps its largest peak; a memory kill is learned at its peak (the claim it died at), so
+    the retry claims the headroom above it, never the same.
+    """
+    ended = read_ended(record)
+    if not repo or not isinstance(ended, ProcessEnd) or ended.peak_mem_bytes <= 0:
+        return
+    run = learned.Run(ended.peak_mem_bytes / GB, ended.cpu_s, max(ended.wall_s, 1e-3))
+    cold = learned.run_of(repo, CARGO_PRODUCER, (crate,))
+    if ended.reason == 'memory' or cold is None or run.peak_mem_gb > cold.peak_mem_gb:
+        learned.record_run(repo, CARGO_PRODUCER, (crate,), run, ended=ended.reason)
+    learned.record_run(repo, CARGO_PRODUCER, (crate, source), run, ended=ended.reason)
+
+
+#: The cores a dependency sync's native build declares and runs: ONE crate (maturin through ``uv sync``), not a
+#: workspace's test binaries (2026-12-01: the full 8 GB ask
+#: never admitted on a box with 5.2 GB free, so a stale native module could not be rebuilt).
+SYNC_JOBS: Final = min(2, jobs())
 
 
 #: The memory a dependency sync's native build declares, in GB: rustc and the link of ONE release cdylib (maturin),
 #: no test binaries. The declared estimate, claimed until the box has measured one of the repo's builds.
 BUILD_MEM_GB: Final = 4.0
-#: A dependency sync's native-build claim on the box: the cargo cores, the build's own memory.
-BUILD_COST: Final[dict[str, float]] = {'cpu': jobs(), 'mem_gb': BUILD_MEM_GB}
+#: A dependency sync's native-build claim on the box: :data:`SYNC_JOBS` cores, the build's own memory.
+BUILD_COST: Final[dict[str, float]] = {'cpu': SYNC_JOBS, 'mem_gb': BUILD_MEM_GB}
 #: The ceiling on a native dependency sync's wait in the box queue, in seconds: a box briefly short of memory is
 #: waited out, a box held past it is refused with this bound named.
 BUILD_WAIT_S: Final = 900.0
@@ -147,20 +224,31 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
     return None
 
 
+def build_env(cost: dict[str, float]) -> dict[str, str]:
+    """The environment that makes a sync's native build run at the cores *cost* declared (declared == used)."""
+    return {'CARGO_BUILD_JOBS': str(int(cost['cpu']))} if cost else {}
+
+
 def boxed(
-    argv: Sequence[str], cargo_command: str, *, root: Path, queue_s: float, outcome: Path
+    argv: Sequence[str],
+    cargo_command: str,
+    *,
+    root: Path,
+    queue_s: float,
+    outcome: Path,
+    cost: dict[str, float] = CARGO_COST,
 ) -> tuple[list[str], Path | None]:
-    """*argv* (``cargo <cargo_command> ...``) run in the box at :data:`CARGO_COST`, and the record to read back.
+    """*argv* (``cargo <cargo_command> ...``) run in the box at *cost* (:func:`cargo_cost`), and the record to read.
 
     A :data:`LIGHT` command, a tree the box already holds, or an unenforced platform runs *argv* as is (record
-    ``None``); otherwise ``-j`` is the declared cores and the box admits it within *queue_s* seconds.
+    ``None``); otherwise ``-j`` is *cost*'s cores -- the claim, never more (v1 #1278) -- admitted within *queue_s*.
     """
     if cargo_command in LIGHT or inside_a_claim() or sys.platform in UNENFORCED_PLATFORMS:
         return list(argv), None
     at = list(argv).index(cargo_command) + 1
-    run = [*argv[:at], '-j', str(jobs()), *argv[at:]]
+    run = [*argv[:at], '-j', str(int(cost['cpu'])), *argv[at:]]
     what = f'cargo {cargo_command}:{run_owner(root)}'
-    return command(run, CARGO_COST, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
+    return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
 
 def refused(record: Path | None) -> tuple[str, ...]:
@@ -169,9 +257,35 @@ def refused(record: Path | None) -> tuple[str, ...]:
         return ()
     ended = read_ended(record)
     if isinstance(ended, Refused):
-        return (f'not run -- the box did not admit it: {ended}',)
+        door = '`python -m lab_commons.box claims` names what holds the room; re-issue when it drains'
+        if 'OUT OF REACH' in str(ended):
+            door = (
+                'target one crate (`-p <crate> --lib`) and run it through `verify -- <paths>`, or declare the heavy '
+                'job as a `[tool.dev_lab.requests.<name>]` row with `mem = "<n> GiB"` (dev_lab.dev.forgerequest); '
+                f'{door}'
+            )
+        return (f'not run -- the box did not admit it: {ended}; {door}',)
     if ended is None:
         return (f'the box crashed: it left no record at {record} of how cargo ended',)
+    if ended.reason == 'memory':
+        why = (
+            f'the box killed cargo at its declared memory claim (peak {ended.peak_mem_bytes / GB:.1f} GB); '
+            f'memory held now: {_memory_holders()}; `python -m lab_commons.box claims` names the '
+            f'room -- re-issue when it drains, the next run claims more (learned)'
+        )
+        return (why,)
     if ended.killed:
-        return (f'the box killed cargo past its declared memory or wall ({ended.reason})',)
+        return (f'the box cut cargo at its {CARGO_WALL_S} s wall ({ended.reason}); a stuck build, see its output',)
     return ()
+
+
+def memory_killed(record: Path) -> bool:
+    """Whether the box ended the run recorded at *record* AT its declared memory claim (a retry's cue)."""
+    ended = read_ended(record)
+    return isinstance(ended, ProcessEnd) and ended.reason == 'memory'
+
+
+def _memory_holders() -> str:
+    """Every live claim holding memory on the box, ``what (pid N) holds X GB``; ``nothing`` when none."""
+    held = [f'{one.what} (pid {one.pid}) holds {one.mem_bytes / GB:.1f} GB' for one in holdings() if one.mem_bytes]
+    return '; '.join(held) or 'nothing on the ledger'

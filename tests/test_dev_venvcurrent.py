@@ -15,6 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from _venv_fake import built_env
 from lab_commons.census import Process, processes
 
 from dev_lab.dev import dep, venvcurrent, venvpointer
@@ -96,6 +97,32 @@ def test_an_env_being_built_is_not_reclaimed_and_a_failed_build_is_dropped(tmp_p
     assert not building.with_name(building.name + venvcurrent.BUILDING).exists()
 
 
+def test_an_unpublished_checkout_reclaims_its_stale_builds_and_names_what_it_keeps(tmp_path) -> None:
+    """A plain ``.venv`` is the live env, so other builds are stale; the current key's newest and a held one stay."""
+    root = tmp_path / 'main'
+    root.mkdir()
+    (root / 'uv.lock').write_text('lock', encoding='utf-8')
+    (root / venvpointer.POINTER).mkdir()
+    key = venvcurrent.fresh(root).name.split('-', 1)[0]
+    for marker in (root / venvpointer.HOME).glob('*' + venvcurrent.BUILDING):
+        marker.unlink()
+    home = root / venvpointer.HOME
+    names = (f'{key}-20261101T000000Z', f'{key}-20261102T000000Z', 'otherkey0000-20261103T000000Z', 'held-1')
+    for name in names:
+        (home / name).mkdir()
+    held_env = home / 'held-1'
+    table = (Process(7, 0, str(held_env / 'Scripts' / 'python.exe'), 'python', 3600.0, str(tmp_path)),)
+    lines = venvcurrent.reclaim(root, census=lambda: table)
+    assert not (home / names[0]).exists()
+    assert not (home / names[2]).exists()
+    assert (home / names[1]).is_dir(), 'the newest build of the current env key is the one a publish takes'
+    assert held_env.is_dir()
+    assert (root / venvpointer.POINTER).is_dir(), 'the plain live env is never touched'
+    text = '\n'.join(lines)
+    assert f'kept     {home / names[1]}  (newest build of the current env key {key}' in text
+    assert f'kept     {held_env}  (1 holder(s)' in text
+
+
 def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_measured_gap(tmp_path) -> None:
     """A reader sees the old env or the new one; on Windows, at most the measured gap.
 
@@ -106,7 +133,7 @@ def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_mea
     _project(root)
     names = ('a' * 40, 'b' * 40)
     for name in names:
-        (root / venvpointer.HOME / name).mkdir()
+        built_env(root / venvpointer.HOME / name)
     seen: set[str | None] = set()
     stop = threading.Event()
 
@@ -134,8 +161,7 @@ def test_a_reader_rereads_a_pointer_missing_mid_swap_and_believes_a_lasting_miss
     The first lookups see the pointer gone, as a reader racing the swap did; the reader must still answer the env.
     """
     root = tmp_path / 'main'
-    env = root / venvpointer.HOME / 'a'
-    env.mkdir(parents=True)
+    env = built_env(root / venvpointer.HOME / 'a')
     venvcurrent.publish(root, env, census=list)
     real = venvpointer.is_link
     misses = iter([False] * venvpointer.REREADS)
@@ -150,8 +176,7 @@ def test_a_plain_venv_a_live_process_runs_from_moves_aside_on_publish_and_the_ho
     plain = root / venvpointer.POINTER
     venv.EnvBuilder(with_pip=False).create(plain)
     assert venvpointer.current(root) == plain.resolve(), 'never published: the plain .venv is current'
-    new = root / venvpointer.HOME / 'new'
-    new.mkdir(parents=True)
+    new = built_env(root / venvpointer.HOME / 'new')
     sleeper = 'import sys, time; print("up", flush=True); time.sleep(60)'
     holder = subprocess.Popen(
         [str(plain.joinpath(*TAIL)), '-c', sleeper], stdout=subprocess.PIPE, text=True, encoding='utf-8'
@@ -175,8 +200,7 @@ def test_a_plain_venv_a_live_process_runs_from_moves_aside_on_publish_and_the_ho
 def test_a_plain_venv_that_cannot_move_refuses_naming_the_cause(tmp_path, monkeypatch) -> None:
     root = tmp_path / 'main'
     venv.EnvBuilder(with_pip=False).create(root / venvpointer.POINTER)
-    new = root / venvpointer.HOME / 'new'
-    new.mkdir(parents=True)
+    new = built_env(root / venvpointer.HOME / 'new')
 
     def denied(self: Path, _target: Path) -> None:
         raise PermissionError(13, 'Access is denied', str(self))
@@ -201,14 +225,17 @@ def test_an_environment_that_does_not_exist_is_refused_naming_the_rebuild(tmp_pa
     assert f'\n{sys.executable} -m dev_lab.dev.dep --bootstrap {root}' in str(refused.value), 'the door, own line'
     assert not (root / venvpointer.POINTER).exists(), 'nothing was linked'
     missing.mkdir(parents=True)
+    with pytest.raises(venvcurrent.PublishRefused, match='holds no interpreter'):
+        venvcurrent.publish(root, missing, census=list)  # measured 2026-12-01: an empty dir published, ticks 127
+    assert not (root / venvpointer.POINTER).exists(), 'a directory without its interpreter is not published'
+    venv.EnvBuilder(with_pip=False).create(missing)
     assert venvcurrent.publish(root, missing, census=list).endswith(str(missing))
     assert venvpointer.named(root) == missing.resolve()
 
 
 def test_the_retired_pointer_file_is_migrated_once(tmp_path) -> None:
     root = tmp_path / 'main'
-    env = root / venvpointer.HOME / 'named'
-    env.mkdir(parents=True)
+    env = built_env(root / venvpointer.HOME / 'named')
     (root / venvpointer.RETIRED_POINTER).write_text('named\n', encoding='utf-8')
     assert venvcurrent.pending_migration(root)
     assert 'migrated' in venvcurrent.migrate(root, census=list)

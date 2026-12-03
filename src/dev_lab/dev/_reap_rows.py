@@ -55,9 +55,10 @@ ORPHANS: Final = (
 )
 
 #: The rows whose orphan is never live work: a hook or ledger writer has no one left to answer once its parent is
-#: gone. A scratch script is excluded -- an orphaned one may be a run detached on purpose (``nohup``), and the live-run
-#: guard keeps protecting its tree; the reaper still lists it past its budget.
-HOOK_ROWS: Final = tuple(row for row in ORPHANS if row.name != 'scratch-monitor')
+#: gone. Two rows are excluded, and the live-run guard keeps protecting their tree while the reaper still lists them
+#: past their budget: a scratch script (an orphan may be a run detached on purpose, ``nohup``) and the catch-all
+#: family module (a ``dep --bootstrap`` whose launcher exited still builds and holds the worktree's build lock, #1002).
+HOOK_ROWS: Final = tuple(row for row in ORPHANS if row.name not in {'scratch-monitor', 'family-module'})
 
 #: An agent session root resumed by a handoff (``claude --resume <id>``): idle when its transcript is this old.
 IDLE_SESSION: Final = _row('idle-session', r'\bclaude(?:\.exe)?"?\s(?:.*\s)?--resume[ =](\S+)', 6 * 3600.0)

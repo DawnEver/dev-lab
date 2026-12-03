@@ -25,9 +25,12 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``job <id|name>`` -- one job's ``sacct`` rows, then the tail of the log ITS KIND writes, which is never
   ``slurm-%j.out``: an ``envprep-<key12>`` job ``<root>/jobs/envprep/<key12>/prep.log``
   (``lab_commons.hpc.prep``), a ``lab-<name>`` job ``<root>/serve/<name>-<id>.log``
-  (:func:`~dev_lab.dev.hpcaccount.fleet.in_job`), a run job ``--output=/dev/null`` (its task log is node-local), so
+  (:func:`~dev_lab.dev.hpcaccount._fleet_kit.in_job`), a run job ``--output=/dev/null`` (its task log is node-local), so
   the ``results.jsonl`` of its newest run directory under ``<root>/jobs/*/``. Measured 2026-11-30: an integrator
   saw 90 of 201 jobs FAILED on a seat's card and no read could show one job's output;
+* ``assoc`` -- this user's Slurm associations (``sacctmgr show assoc``): account, partition, QOS -- which
+  account/partition pair ``sbatch`` accepts. Measured 2026-12-02: three research accounts' prep jobs were refused
+  "Invalid account or account/partition combination" and no read could show the pairs;
 * ``modules [<pattern>]`` -- the Lmod modules matching *pattern* (``module -t avail``, ``module -t spider`` when
   avail lists none), one ``name/version`` per line (:func:`module_rows`);
 * ``where <module> <tool>`` -- after ``module load <module>`` in the read's own shell (nothing persists): the
@@ -60,6 +63,7 @@ from dev_lab.dev.hpcaccount import inventory
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import config_source_of, declared_target, layer_target
+from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND
 from dev_lab.dev.hpcaccount.spec import TICK_LOG
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
@@ -104,10 +108,12 @@ READS: Final = {
     'stuck': 'why entries under ~/<path> cannot be removed (stuck <path>)',
     'inventory': 'what ~/<path> holds: entries, and each git checkout pushed or not (inventory <path>)',
     'failed': "the account's Slurm jobs of the last 24 h, failed first",
+    'assoc': "this user's Slurm associations: account|partition|qos (sacctmgr)",
     'job': "one Slurm job's sacct rows and the tail of its log (job <id|name>)",
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
+    'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
 }
 #: The reads that take an argument: ``stuck`` and ``inventory`` a home-relative path of such names.
 _TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name'}
@@ -121,12 +127,24 @@ EMPTY: Final = {
     'stuck': 'the path printed nothing',
     'inventory': 'the path holds nothing',
     'failed': 'sacct lists no job of this user in the last 24 h',
+    'assoc': 'sacctmgr lists no association for this user: sbatch accepts no account here',
     'job': 'sacct knows no such job and no log of its kind exists under <root>',
     'modules': 'no module matches',
     'where': 'module load printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
+    'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
 }
 _TIMEOUT_S: Final = 120.0
+
+
+def preps_command(root: str) -> str:
+    """The read of every environment prep under *root*: its job id, its kit and the ``#SBATCH`` lines it asked."""
+    preps = shlex.quote(f'{root}/jobs/envprep')
+    return (
+        f'for d in {preps}/*/; do [ -f "$d/prep.sbatch" ] || continue; '
+        'echo "== $d job=$(cat "$d/job" 2>/dev/null) kit=$(cat "$d/kit" 2>/dev/null)"; '
+        'grep "^#SBATCH" "$d/prep.sbatch"; done'
+    )
 
 
 def home_path(path: str, what: str = 'path') -> str:
@@ -222,6 +240,8 @@ def command_of(what: str, repo: str, root: str) -> str:
         'log': f'tail -n {LOG_LINES} {shlex.quote(f"{root}/serve/{TICK_LOG}")}',
         'crontab': 'crontab -l 2>&1',
         'runs': runs_command(root),
+        'preps': preps_command(root),
+        'assoc': ASSOC_COMMAND,
         'failed': (
             'sacct -X -n -P -u "$(id -un)" -S now-24hours '
             '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,NodeList 2>&1 '

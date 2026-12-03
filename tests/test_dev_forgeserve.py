@@ -14,6 +14,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from _box_fake import TEST_MACHINE, ended, quiet, record
@@ -31,6 +32,7 @@ from lab_commons.hpc.shell import FULL
 
 from dev_lab.dev import (
     _forgeproduce_box,
+    _forgeserve_tidy,
     branchpolicy,
     forgeclaim,
     forgehosts,
@@ -44,6 +46,7 @@ from dev_lab.dev import (
     forgeservesteps,
     forgeship,
     forgesubmit,
+    forgeyield,
     metrics,
     prlanded,
 )
@@ -318,6 +321,9 @@ class _Slurm:
     def withdraw(self, run: forgerunstate.Run) -> list[str]:
         self.withdrawn += run.job_ids
         return list(self.started)
+
+    def started_tasks(self, _run: forgerunstate.Run) -> forgerunstate.Draining:
+        return forgerunstate.Draining(0.0, tuple(forgerunstate.Started(one, 0.0, 3600.0) for one in self.started))
 
     def strays(self, _held: object) -> list[str]:
         return []
@@ -1005,10 +1011,15 @@ def test_only_a_cluster_host_cleans_the_artifact_stores_and_a_failed_cleanup_ala
     monkeypatch, tmp_path: Path
 ) -> None:
     """PLANTED CONTROL: the same serve off a cluster (no seat) never cleans -- a workstation only reads."""
+
+    def due(_root: Path, **_kw: object) -> bool:  # its period is test_dev_forgeserve_tidy's
+        return True
+
+    monkeypatch.setattr(_forgeserve_tidy, 'tidy_due', due)
     cleaned: list[tuple[Path, str]] = []
 
-    def tidy(root: Path, _client: object, *, account: str, say: object) -> tuple[str, ...]:
-        del say
+    def tidy(root: Path, _client: object, *, account: str, say: object, spent: object) -> tuple[str, ...]:
+        del say, spent
         cleaned.append((root, account))
         return ()
 
@@ -1822,3 +1833,52 @@ def test_a_cluster_tick_runs_retention_before_it_claims_when_over_pressure_and_a
     assert calls[0] == (True, 0), 'the gated pass runs before the first claim round'
     assert calls[-1][0] is False, 'the routine pass ends the tick'
     assert calls[-1][1] >= 1
+
+
+def test_a_queue_read_git_cannot_answer_is_said_and_the_later_poller_steps_still_run(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """The starved pass says a git failure and returns: :func:`forgeservesteps.repo_wide` goes on to security."""
+
+    def broken(*_args: object, **_kwargs: object) -> object:
+        raise subprocess.CalledProcessError(128, ['git', 'ls-tree', 'f' * 40])
+
+    monkeypatch.setattr(forgeservesteps, 'load_schedule', lambda _root: None)
+    monkeypatch.setattr(forgeservesteps, 'forge_now', lambda _built: NOW)
+    monkeypatch.setattr(forgeservesteps, 'forge_queue', broken)
+    said: list[str] = []
+    forgeservesteps.starved(tmp_path, 'o/r', cast(Any, None), (), say=said.append, alarm=lambda _one: None)
+    assert any('starved parts were not raised' in line and 'ls-tree' in line for line in said), said
+
+
+@pytest.mark.parametrize('queued', [True, False], ids=['integration-queued', 'planted-control-running'])
+def test_a_queued_integration_run_holds_the_seats_claims_and_releases_its_pr_runs(
+    monkeypatch, tmp_path: Path, *, queued: bool
+) -> None:
+    """User ruling 2026-12-02 (:mod:`dev_lab.dev.forgeyield`), wired: the tick is handed *yields*, the PR run goes.
+
+    PLANTED CONTROL: the integration run already started -- nothing held, the PR run advances as before.
+    """
+    monkeypatch.setenv(CONFIG_ENV, str(tmp_path / 'home' / 'config.toml'))
+    forge = _Forge()
+    monkeypatch.setattr(forgerunpost, 'status_post', forge.post)
+    monkeypatch.setattr(forgerun, 'advance', lambda _root, run, **_k: run)
+    policy = SimpleNamespace(integration='integrate/main', trunk='main')
+    monkeypatch.setattr(forgeyield, 'load_policy', lambda _root: policy)
+    pr_sha = 'e' * 40
+    for sha, ref in ((SHA, 'integrate/main'), (pr_sha, 'pr/lane')):
+        forgerunstate.save(forgerunstate.Run('https://f/o/r.git', sha, ref, 'tests', str(tmp_path), ME.description(),
+                                             phase=forgerunstate.SUBMITTED, job_ids=(sha[:2],)))  # fmt: skip
+    slurm, seen = _Slurm(), {}
+    slurm.started = [] if queued else ['77_0']
+    report, _said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), forge, seat=SEAT,
+                                    cluster=lambda: slurm, seen=seen)  # fmt: skip
+    if queued:
+        assert callable(seen['yields'])
+        assert report.in_flight == (SHA,), 'the PR run is released, never advanced'
+        assert slurm.withdrawn == [pr_sha[:2]]
+        assert any(state == 'error' and 'yields to the integration run' in why for _, state, why in forge.posts)
+    else:
+        assert seen['yields'] is None
+        assert sorted(report.in_flight) == sorted([SHA, pr_sha])
+        assert slurm.withdrawn == []

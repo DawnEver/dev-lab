@@ -20,6 +20,8 @@ session running the reaper) and everything under them.
 The launch door (:mod:`lab_commons.launch`) makes a new leak rare; the reaper makes an old one, and what a POSIX
 ``SIGKILL`` leaves, visible. It runs at session start (``--session-start``: report, and stop the orphans, which are
 past budget by definition; an idle session is reported only) and is the remedy every ``stoprun`` refusal names.
+With ``--apply`` or ``--session-start`` it also clears the checkout's git index locks a killed hook left behind
+(:mod:`dev_lab.dev.indexlock`).
 """
 
 from __future__ import annotations
@@ -40,15 +42,21 @@ from lab_commons.census import Process, processes
 from lab_commons.log import emit
 from lab_commons.proc import kill_process_tree
 
+from dev_lab.dev import indexlock
 from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
 from dev_lab.dev.harness import context
+from dev_lab.dev.venvpath import running_interpreter
 
-__all__ = ['BOX_HOLDER', 'DOOR', 'Finding', 'family_orphan', 'find', 'main', 'reap', 'transcript_age']
+__all__ = ['BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'main', 'reap', 'transcript_age']
 
 
 #: The door, as every refusal that sends a reader here spells it.
-DOOR: Final = 'python -m dev_lab.dev.reap (report; --apply stops what it lists)'
+#: Named by the printing interpreter, absolute: a bare ``python`` runs whatever PATH chose (BARE-PYTHON).
+DOOR: Final = f'{running_interpreter()} -m dev_lab.dev.reap (report; --apply stops what it lists)'
 _CMD_SHOWN: Final = 160
+#: The ``timeout [options] N[smhd]`` a command line starts with: the bound its launcher declared for it.
+_BOUND: Final = re.compile(r'^"?(?:\S*[\\/])?timeout(?:\.exe)?"?\s+(?:-\S+\s+)*(\d+(?:\.\d+)?)([smhd]?)\s')
+_UNIT_S: Final = {'': 1.0, 's': 1.0, 'm': 60.0, 'h': 3600.0, 'd': 86400.0}
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,14 +114,26 @@ def family_orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Sig
     return any(row.pattern.search(one.command_line) for row in rows) and _parent_gone(table, one) is not None
 
 
+def declared_bound(command_line: str) -> float | None:
+    """The seconds the ``timeout N`` *command_line* starts with declares; ``None`` when it declares none."""
+    found = _BOUND.match(command_line)
+    return float(found.group(1)) * _UNIT_S[found.group(2)] if found else None
+
+
 def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature]) -> Finding | None:
+    """A matched process past its budget whose parent is gone.
+
+    A root that declares its own bound (``timeout 50m bash scratch/.../train.sh``) is a run the harness detached on
+    purpose: its parent is dead seconds after it starts, so it is an orphan only past that bound.
+    """
     row = next((row for row in rows if row.pattern.search(one.command_line)), None)
-    if row is None or one.age_s is None or one.age_s <= row.budget_s:
+    budget = max(row.budget_s, declared_bound(one.command_line) or 0.0) if row is not None else 0.0
+    if row is None or one.age_s is None or one.age_s <= budget:
         return None
     gone = _parent_gone(table, one)
     if gone is None:
         return None
-    return Finding(one, row, f'{gone}, {one.age_s / 3600:.1f} h old (budget {row.budget_s:g} s)')
+    return Finding(one, row, f'{gone}, {one.age_s / 3600:.1f} h old (budget {budget:g} s)')
 
 
 def _box_holder(table: Mapping[int, Process], one: Process, held: Collection[int]) -> Finding | None:
@@ -213,6 +233,9 @@ def main(argv: list[str] | None = None) -> int:
     chosen = findings if args.apply else [hit for hit in findings if hit.orphan] if args.session_start else []
     for line in reap(chosen):
         emit(line)
+    if args.apply or args.session_start:
+        for line in indexlock.clear(Path.cwd()):
+            emit(f'reap: {line}')
     kept = len(findings) - len(chosen)
     if kept:
         emit(f'reap: {kept} listed and left running -- stop them with: python -m dev_lab.dev.reap --apply')

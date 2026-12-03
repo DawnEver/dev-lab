@@ -22,12 +22,17 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
     from pathlib import Path
 
-__all__ = ['JMAG', 'LINUX', 'NOT_A_PATH', 'WINDOWS', 'blobs', 'path_refusal', 'placement', 'prefetch', 'test_roots']
+__all__ = [
+    'JMAG', 'LINUX', 'NOT_A_PATH', 'RUST', 'WINDOWS', 'blobs', 'crate_manifests', 'owning_crate', 'path_refusal',
+    'placement', 'prefetch', 'test_roots',
+]  # fmt: skip
 
 #: The two OS a selection is placed on, and the tool that puts it on Windows.
 LINUX: Final = 'linux'
 WINDOWS: Final = 'windows'
 JMAG: Final = 'jmag'
+#: The suffix of a Rust test file: a selector of its owning crate's ``cargo test`` (v1 #1282), never pytest's.
+RUST: Final = '.rs'
 
 #: Characters a test path never carries: a glob, or a quote/space that would make it more than one path.
 NOT_A_PATH: Final = frozenset('*?[]{}"\' \t\r\n')
@@ -52,6 +57,8 @@ def placement(sources: Mapping[str, bytes], sha: str, resources: Sequence[str]) 
     """
     marks: set[str] = set()
     for path, source in sources.items():
+        if not path.endswith('.py'):  # a Rust selection carries no pytest marks: Linux, as any other
+            continue
         try:
             marks |= set(mark_names(ast.parse(source))) & set(resources)
         except (SyntaxError, ValueError) as why:
@@ -127,15 +134,59 @@ def _read(root: Path, wanted: Sequence[tuple[str, tuple[str, ...]]]) -> dict[tup
     return read
 
 
-def path_refusal(path: str, roots: Sequence[str], files: Mapping[str, bytes], sha: str) -> str:
-    """Why *path* is not a test file at *sha* under *roots*; ``''`` when it is. *files*: :func:`blobs` at *sha*."""
+def crate_manifests(path: str) -> tuple[str, ...]:
+    """Every ``Cargo.toml`` that may own the Rust file *path*, nearest first; ``()`` for any other path."""
     pure = PurePosixPath(path)
+    return tuple((up / 'Cargo.toml').as_posix() for up in pure.parents) if pure.suffix == RUST else ()
+
+
+def owning_crate(path: str, files: Mapping[str, bytes]) -> str | None:
+    """The manifest of the Cargo PACKAGE owning the Rust file *path* among *files*; ``None`` if none.
+
+    *files* holds :func:`blobs` of :func:`crate_manifests`; the mapping is local verify's
+    (:func:`dev_lab.dev.cargostep.crate_paths`).
+    """
+    for manifest in crate_manifests(path):
+        try:
+            if 'package' in tomllib.loads(files.get(manifest, b'').decode('utf-8')):
+                return manifest
+        except UnicodeDecodeError, tomllib.TOMLDecodeError:
+            continue
+    return None
+
+
+def _rust_refusal(path: str, files: Mapping[str, bytes], sha: str) -> str:
+    """Why the Rust file *path* selects no crate at *sha*; ``''`` when a Cargo package owns it."""
+    if path not in files:
+        return f'{path!r} does not exist at {sha[:12]}'
+    if owning_crate(path, files) is None:
+        return f'{path!r}: no Cargo package owns it at {sha[:12]} (a Rust selector runs its crate`s cargo test)'
+    return ''
+
+
+def _shape_refusal(path: str) -> str:
+    """Why *path* is not one repository-relative file path; ``''`` when it is."""
     if not path or path.startswith('-'):
         return f'{path!r} looks like an option, not a test file'
     if NOT_A_PATH & set(path):
         return f'{path!r} is a glob or more than one path: name each test file'
+    pure = PurePosixPath(path)
     if pure.is_absolute() or '..' in pure.parts or '\\' in path:
         return f'{path!r} leaves the repository'
+    return ''
+
+
+def path_refusal(path: str, roots: Sequence[str], files: Mapping[str, bytes], sha: str) -> str:
+    """Why *path* is not a test file at *sha* under *roots*; ``''`` when it is. *files*: :func:`blobs` at *sha*.
+
+    A Rust file (:data:`RUST`) is judged by its owning Cargo package instead of *roots*: *files* then carries its
+    :func:`crate_manifests` too, and verify runs that crate's ``cargo test`` (v1 #1282).
+    """
+    pure = PurePosixPath(path)
+    if why := _shape_refusal(path):
+        return why
+    if pure.suffix == RUST:
+        return _rust_refusal(path, files, sha)
     if not any(pure.parts[: len(PurePosixPath(r).parts)] == PurePosixPath(r).parts for r in roots):
         return f'{path!r} is outside the declared test roots {list(roots)}'
     if pure.suffix != '.py':

@@ -21,7 +21,7 @@ from dev_lab.dev.lockpins import (
 )
 from dev_lab.dev.platformparts import BASE, part_context
 from dev_lab.dev.producer import PRODUCING_VAR
-from dev_lab.dev.venvpath import running_interpreter
+from dev_lab.dev.venvpath import current_os_name, remedy_interpreter, running_interpreter
 
 _X, _Y = 'a' * 40, 'b' * 40
 _URL = 'https://gitea.example.org/Team/lab-commons.git'
@@ -103,3 +103,23 @@ def test_verify_refuses_a_stale_environment_before_anything_runs(monkeypatch, tm
     monkeypatch.setenv('LAB_COMMONS_RESOURCE_DIR', str(tmp_path))
     assert verify.main([]) == verify.EXIT_CODES[Conclusion.INCONCLUSIVE]
     assert 'STALE' in capsys.readouterr().err
+
+
+def test_a_foreign_interpreter_is_told_to_run_the_checkouts_own(tmp_path: Path, monkeypatch) -> None:
+    """THE WALL WHOSE DOOR DID NOT OPEN (2026-12-02): a foreign interpreter is told the checkout's own.
+
+    Verify run by the KIT's interpreter judged the kit's venv and named
+    ``--bootstrap <checkout>`` -- which rebuilds the checkout's venv, never the running one -- so STALE
+    survived every bootstrap. A foreign interpreter's refusal names the checkout's own interpreter as the door.
+    """
+    _lock(tmp_path, _Y)
+    monkeypatch.setattr(lockpins, 'installed_git', lambda: (Installed('lab-commons', _X),))
+    own = tmp_path / '.venv'
+    text = lock_freshness(tmp_path, prefix=tmp_path / 'elsewhere')
+    assert text is not None
+    assert "is not this checkout's venv" in text
+    assert remedy_interpreter(tmp_path, os_name=current_os_name()) in text
+    monkeypatch.setattr(lockpins, 'installed_git', lambda: (Installed('lab-commons', _X),))
+    own_text = lock_freshness(tmp_path, prefix=own)
+    assert own_text is not None
+    assert "is not this checkout's venv" not in own_text, 'the checkout own venv keeps the plain bootstrap door'

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import buildidentity, verdictenv, verify
+from dev_lab.dev import buildidentity, nativescope, verdictenv, verify
 
 _GIT = shutil.which('git') or 'git'
 
@@ -154,9 +154,8 @@ def test_verify_refuses_a_stale_native_before_it_runs_anything(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The refusal is verify's own, ahead of the run cache and pytest: exit USAGE, the door printed."""
-    monkeypatch.setattr(
-        verify.buildidentity, 'refusal', lambda: 'verify: refused -- planted stale native; door dep --sync'
-    )
+    planted = 'verify: refused -- planted stale native; door dep --sync'
+    monkeypatch.setattr(verify.nativescope.buildidentity, 'refusal', lambda _d=None: planted)
     assert verify.main(['--', 'tests/test_dev_buildidentity.py']) == verify.ProducerExit.USAGE
     assert 'planted stale native' in capsys.readouterr().err
 
@@ -201,3 +200,162 @@ def test_a_sync_over_moved_rust_rebuilds_the_native_and_its_key_moves(tmp_path: 
     assert buildidentity.stamped(lambda: 0, live, natives)() == 0
     assert buildidentity.native_suffix(live) != before
     assert buildidentity.refusal(_dists(live / 'Lib' / 'site-packages')) is None
+
+
+def _wheel_site(prefix: Path, source: Path) -> Path:
+    """*prefix* holding ``pkg-native`` the way uv/maturin install it: the ``.dist-info`` name is normalized."""
+    info = prefix / 'Lib' / 'site-packages' / 'pkg_native-0.0.0.dist-info'
+    info.mkdir(parents=True)
+    (info / 'METADATA').write_text('Metadata-Version: 2.1\nName: pkg-native\nVersion: 0.0.0\n', encoding='utf-8')
+    url = {'url': source.as_uri(), 'dir_info': {'editable': True}}
+    (info / 'direct_url.json').write_text(json.dumps(url), encoding='utf-8')
+    return info
+
+
+def test_a_sync_after_a_lock_move_stamps_the_native_in_the_new_environment(tmp_path: Path) -> None:
+    """v1 forge #1 76090: after a lock move the sync stamps the native in the new environment.
+
+    A merge moves uv.lock, `dep --sync` builds a side-by-side environment whose native is
+    installed from uv's cache (no rebuild asked: the live one's stamp matches); it must leave that native stamped,
+    under its normalized ``.dist-info`` name, so verify does not refuse the published environment as stale.
+    """
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text(
+        '[tool.uv.sources]\npkg-native = { path = "rust/pybind/native", editable = true }\n', encoding='utf-8'
+    )
+    (root / 'uv.lock').write_text('version = 1\n# moved by a merge\n', encoding='utf-8')  # the planted lock move
+    crate = root / 'rust' / 'pybind' / 'native'
+    natives = buildidentity.declared(root)
+    live = tmp_path / 'live'
+    (_wheel_site(live, crate) / buildidentity.STAMP).write_text(natives['pkg-native'], encoding='utf-8')
+    assert buildidentity.reinstall(live, natives) == []  # unmoved native inputs: no rebuild asked
+    fresh = tmp_path / 'fresh'
+    _wheel_site(fresh, crate)  # installed unstamped from the cache
+    assert buildidentity.stamped(lambda: 0, fresh, natives)() == 0
+    assert buildidentity.installed(fresh) == natives
+    assert buildidentity.refusal(_dists(fresh / 'Lib' / 'site-packages')) is None
+
+
+def test_a_sync_that_cannot_stamp_a_declared_native_refuses_to_publish_naming_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A declared native the sync left absent (or unstampable) fails the sync with its name, never exits 0."""
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text(
+        '[tool.uv.sources]\npkg-native = { path = "rust/pybind/native", editable = true }\n', encoding='utf-8'
+    )
+    fresh = tmp_path / 'fresh'
+    (fresh / 'Lib' / 'site-packages').mkdir(parents=True)  # the sync installed no native
+    assert buildidentity.stamped(lambda: 0, fresh, buildidentity.declared(root))() == 1
+    assert 'pkg-native' in capsys.readouterr().out
+
+
+def test_a_root_project_that_is_itself_native_is_declared_and_stamped(tmp_path: Path) -> None:
+    """A root pyproject over a cargo workspace (numerics-lab) is an editable native refusal judges, so it is stamped."""
+    root = tmp_path / 'repo'
+    (root / 'src').mkdir(parents=True)
+    (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["src"]\n', encoding='utf-8')
+    (root / 'src' / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
+    (root / 'pyproject.toml').write_text('[project]\nname = "Root_Lab"\nversion = "0.0.0"\n', encoding='utf-8')
+    _git(root, 'init', '-q')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')
+    declared = buildidentity.declared(root)
+    assert declared == {'root-lab': buildidentity.identity(root)}
+    prefix = tmp_path / 'env'
+    site = prefix / 'Lib' / 'site-packages'
+    site.parent.mkdir(parents=True)
+    _site(tmp_path, 'root_lab', root).rename(site)
+    assert buildidentity.refusal(_dists(site)) is not None  # unstamped: refused
+    buildidentity.stamp(prefix, declared)
+    assert buildidentity.refusal(_dists(site)) is None
+    (root / 'src' / 'lib.rs').write_text('fn b() {}\n', encoding='utf-8')
+    assert buildidentity.refusal(_dists(site)) is not None  # a genuinely stale root native still refuses
+
+
+def test_a_pure_python_root_project_is_not_declared(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+    (root / 'pyproject.toml').write_text('[project]\nname = "pure"\nversion = "0.0.0"\n', encoding='utf-8')
+    assert buildidentity.declared(root) == {}
+
+
+def test_a_hosted_sync_rebuilds_the_root_native_from_the_tree_and_stamps_it(tmp_path: Path) -> None:
+    """v1 #1274: a hosted part synced numerics-lab with bare ``uv sync`` and verify refused it as unstamped.
+
+    The rendered sync runs through :func:`buildidentity.synced`: the job's own ``uv sync`` argv plus the dep --sync
+    reinstall of each stale declared native, then the stamp -- so the job's environment is the tree's build.
+    """
+    root = tmp_path / 'repo'
+    (root / 'src').mkdir(parents=True)
+    (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["src"]\n', encoding='utf-8')
+    (root / 'src' / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
+    (root / 'pyproject.toml').write_text('[project]\nname = "root-lab"\nversion = "0.0.0"\n', encoding='utf-8')
+    _git(root, 'init', '-q')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')
+    prefix = tmp_path / 'env'
+    site = prefix / 'Lib' / 'site-packages'
+    site.parent.mkdir(parents=True)
+    _site(tmp_path, 'root_lab', root).rename(site)  # what the bare sync left: unstamped
+    ran: list[list[str]] = []
+
+    def run(argv: list[str]) -> int:
+        ran.append(argv)
+        return 0
+
+    sync = ['uv', 'sync', '--frozen', '--extra', 'dev']
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=run) == 0
+    assert ran == [[*sync, '--reinstall-package=root-lab']]
+    assert buildidentity.refusal(_dists(site)) is None
+    ran.clear()
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=run) == 0
+    assert ran == [sync], 'PLANTED CONTROL: a stamped native of the same inputs is not rebuilt'
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=lambda _argv: 2) == 2, (
+        'a failed sync stamps nothing'
+    )
+
+
+def _scoped(tmp_path: Path) -> tuple[Path, list[metadata.Distribution]]:
+    """#1634: the planted repo, a pure-Python test, a test importing ``native`` through a helper, a stale build."""
+    root = _repo(tmp_path)
+    (root / 'tests').mkdir()
+    (root / 'tests' / 'test_pure.py').write_text('from lib import mod\n', encoding='utf-8')
+    (root / 'lib' / 'fast.py').write_text('import native\n', encoding='utf-8')
+    (root / 'tests' / 'test_native.py').write_text('from lib import fast\n', encoding='utf-8')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'tests')
+    return root, _dists(_site(tmp_path, 'native', root / 'rust' / 'pybind' / 'native', 'stale'))
+
+
+def test_a_targeted_pure_python_measure_runs_over_a_stale_native_naming_why(tmp_path: Path) -> None:
+    root, dists = _scoped(tmp_path)
+    why, note = nativescope.refusal(root, ('tests/test_pure.py', '-q'), targeted=True, distributions=dists)
+    assert why is None
+    assert note is not None
+    assert 'do not import native' in note
+
+
+def test_a_targeted_test_whose_closure_imports_the_native_is_still_refused(tmp_path: Path) -> None:
+    """Planted control: the import is TRANSITIVE (through ``lib/fast.py``), and a directory holding it refuses too."""
+    root, dists = _scoped(tmp_path)
+    for selected in (('tests/test_native.py',), ('tests/test_pure.py', 'tests/test_native.py::t'), ('tests',)):
+        why, note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
+        assert why is not None
+        assert '--sync' in why
+        assert note is None
+
+
+def test_an_untargeted_run_over_a_stale_native_is_still_refused(tmp_path: Path) -> None:
+    root, dists = _scoped(tmp_path)
+    why, note = nativescope.refusal(root, (), targeted=False, distributions=dists)
+    assert why is not None
+    assert note is None
+
+
+def test_a_selection_whose_closure_cannot_be_read_fails_closed(tmp_path: Path) -> None:
+    """A test reading the repo by path has an EVERYTHING footprint; a non-Python selection has none at all."""
+    root, dists = _scoped(tmp_path)
+    (root / 'tests' / 'test_path.py').write_text('X = __file__\n', encoding='utf-8')
+    for selected in (('tests/test_path.py',), ('README',)):
+        why, _note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
+        assert why is not None

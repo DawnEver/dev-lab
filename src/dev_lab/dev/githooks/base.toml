@@ -24,6 +24,9 @@
 #               wired checkout with no venv of its own still pushes committed work. EVERY base row of a judged
 #               stage is one; a row a repo adds is not until it says so.
 #   rule        the rule a failure of the row is recorded as when its output names none (a tool row: "RUFF").
+#   skip_clean_merge  commit-msg only: the row judges what the commit writes, never its message, so a CLEAN merge
+#               (its tree equal to `git merge-tree --write-tree` of its parents) skips it. A clean merge skips every
+#               pre-commit row: that stage judges only the staged content, which the parents already held (v1 D394).
 #   remedy      the door a failure names: the runner prints `<rule>: ...` and `Door: <remedy> [paths]` after the
 #               row's own output, so a tool that prints only findings still names its door (walls, #842).
 #
@@ -99,6 +102,16 @@ kit_only = true
 id = "baseline-rewrite-quoted"
 run = ["python", "-m", "dev_lab.dev.baselines", "check-message"]
 kit_only = true
+skip_clean_merge = true
+
+# USER-FROZEN-FILES per row (dev_lab.dev.frozen, user ruling v1-migration D401): under a `{ mode = "rows" }` path, a
+# RULED row changed or deleted, or a row promoted to RULED, since merge-base(HEAD, origin/<integration>) needs a
+# `User-Ruling: D<n>` trailer (in this message or base..HEAD) citing a journal row in the user's own words.
+[[commit-msg]]
+id = "frozen-rows"
+run = ["python", "-m", "dev_lab.dev.frozen", "commit-msg"]
+kit_only = true
+skip_clean_merge = true
 
 [[commit-msg]]
 id = "issue-ref"
@@ -134,6 +147,7 @@ kit_only = true
 id = "merge-resolution"
 run = ["python", "-m", "dev_lab.dev.mergeresolution"]
 kit_only = true
+skip_clean_merge = true
 
 # SESSION-COMMITS-UNDER-ITS-TASK (dev_lab.dev.taskgate, user ruling 2026-11-14): in a repo declaring
 # [tool.dev_lab.task] required = true, an agent session pushes only from a branch pr/<task>/<feature> of a task
@@ -304,14 +318,14 @@ id = "keep-ignored"
 run = ["python", "-m", "dev_lab.dev.keepignored", "--since", "HEAD@{1}"]
 always_run = true
 
-# VENV-FOLLOWS-THE-LOCK (user ruling 2026-11-04): a checkout that moved pyproject.toml/uv.lock detaches a
-# re-bootstrap of this checkout's venv (dev_lab.dev.venvfollow); an unchanged lock costs one hash, a live run skips.
-# ADVISORY: the checkout is done. `bootstraps`: a checkout with NO venv (a new worktree) runs it on the interpreter
-# the shim found, so the venv is created rather than every row skipped. ONE git trigger: post-checkout is the only
-# event a new worktree fires, and without its venv every judged stage there is refused; a merge that moves the lock
-# leaves a WORKING venv one kit behind, which the SessionStart follow and the pr-current kit warning both name.
+# VENV-FOLLOWS-THE-LOCK (user ruling 2026-11-04): a checkout with NO venv (a new worktree) detaches the follow that
+# creates it (dev_lab.dev.venvfollow --checkout). A branch switch to another lock starts nothing: a rebuild per switch
+# was a live run that refused the next merge of a re-synced stack; the SessionStart follow, the host tick and the
+# sync door bring a stale venv along. ADVISORY: the checkout is done. `bootstraps`: with no venv the row runs on the
+# interpreter the shim found. ONE git trigger: post-checkout is the only event a new worktree fires; a switch or merge
+# that moves the lock leaves a WORKING venv one kit behind, which the SessionStart follow and pr-current both name.
 [[post-checkout]]
 id = "venv-follows-lock"
-run = ["python", "-m", "dev_lab.dev.venvfollow", "--background"]
+run = ["python", "-m", "dev_lab.dev.venvfollow", "--checkout"]
 always_run = true
 bootstraps = true

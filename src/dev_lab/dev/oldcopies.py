@@ -23,9 +23,10 @@ from typing import Any, Final
 
 from lab_commons.census import Process
 
+from dev_lab.dev._retention_paths import Doomed
 from dev_lab.dev.familymanifest import family_rows
-from dev_lab.dev.liverun import label, removal_holders
-from dev_lab.dev.retentionplan import Doomed
+from dev_lab.dev.liverun import removal_holders
+from dev_lab.dev.processkinds import label
 from dev_lab.dev.venvpointer import RETIRED_POINTER
 
 __all__ = ['DOOR', 'RETIRED_RULE', 'RULE', 'STRAYS_IN_HOME', 'STRAYS_IN_ROOT', 'left_behind', 'plan']

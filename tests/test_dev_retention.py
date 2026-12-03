@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -17,7 +18,7 @@ from _forge_fake import git_out, run_git
 from lab_commons.hpc.slurm import parse_workdirs
 from lab_commons.outcomes import Cell, Reason, Status
 
-from dev_lab.dev import retention, retentionheld, retentionqueue
+from dev_lab.dev import _retention_home, retention, retentionheld, retentionqueue
 from dev_lab.dev.diskusage import Usage, parse_mmlsquota
 from dev_lab.dev.retention import apply, serve_pass
 from dev_lab.dev.retentionplan import (
@@ -102,10 +103,14 @@ def home(tmp_path: Path) -> Path:
 
 POLICY = Policy(log_max=1024**2, uv_prune=False)
 SOURCES = {'a3', 'a4', 'a5'}
+#: Each served repo's current build (``retention.current_builds``): r's next tick builds e1/n4, other's e2/n3.
+CURRENT = (('repo r', {'env': 'e1', 'native': 'n4'}), ('repo other', {'env': 'e2', 'native': 'n3'}))
 
 
-def _plan(home: Path) -> Plan:
-    return cluster_plan(home, POLICY, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES)
+def _plan(home: Path, current: tuple[tuple[str, object], ...] = CURRENT) -> Plan:
+    return cluster_plan(
+        home, POLICY, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES, current_builds=current
+    )
 
 
 def test_cluster_plan_deletes_only_the_unreferenced(home: Path) -> None:
@@ -188,18 +193,57 @@ def test_in_flight_is_live_occupied_ungathered_or_being_built(home: Path) -> Non
     assert flying == {'x9', 'a2', 'building'}, 'f1 is past abandon: only its live run file keeps it'
 
 
-def test_an_env_is_kept_for_an_in_flight_run_or_its_repos_newest_run_only(home: Path) -> None:
-    """A kept carry source's env goes: the carry reads its state, never its env. The newest run's stays."""
-    for sha, env in (('a3', 'e8'), ('a4', 'e9')):
+def test_an_env_is_kept_for_a_proven_run_or_a_served_repos_current_build_only(home: Path) -> None:
+    """A recorded run's env goes, newest or not: only the current build and a PROVEN in-flight run keep one."""
+    for sha, env in (('a3', 'e8'), ('a5', 'e9')):
         state = home / 'lab' / 'runs' / sha / 'base' / 'state.json'
         data = json.loads(state.read_text(encoding='utf-8'))
         state.write_text(json.dumps({**data, 'builds': {'env': env, 'native': 'n4'}}), encoding='utf-8')
         _touch(state, OLD + timedelta(hours=int(sha[1])))
         _dir(home / 'lab' / 'envs' / env, OLD)
     doomed = _doomed(_plan(home))
-    assert doomed['e8'] == doomed['e9'] == 'env-unreferenced', 'not in flight, not the newest'
-    assert 'e1' not in doomed, 'PLANTED CONTROL: f1 in flight and a5, the newest of r, name it'
-    assert 'e2' not in doomed, "PLANTED CONTROL: the other repo's newest run names it"
+    assert doomed['e8'] == doomed['e9'] == 'env-unreferenced', "a5 is r's newest recorded run: no reference now"
+    assert 'e1' not in doomed, "PLANTED CONTROL: r's current build and f1's live run file name it"
+    assert 'e2' not in doomed, "PLANTED CONTROL: the other repo's current build names it"
+
+
+def test_a_run_merely_active_within_min_age_keeps_no_env(home: Path) -> None:
+    """Measured 2026-12-01: failing runs re-touched each tick read as active and kept eleven 42 k-file envs.
+
+    Active is no proof: only a live run file or a queued job keeps a run's env (#1242's rule).
+    """
+    _run(home, 'h1', 'e5', YOUNG, done=False)
+    _dir(home / 'lab' / 'envs' / 'e5', OLD)
+    assert 'h1' in in_flight(home / 'lab', POLICY, now=NOW, live=(), occupied=()), 'its tree is still kept'
+    assert _doomed(_plan(home))['e5'] == 'env-unreferenced'
+    kept = cluster_plan(home, POLICY, root=home / 'lab', now=NOW, live={'f1', 'h1'}, repo='r', sources=SOURCES)
+    assert 'e5' not in _doomed(kept), 'PLANTED CONTROL: a live run file names it'
+    queued = cluster_plan(
+        home, POLICY, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES, occupied={'h1'}
+    )
+    assert 'e5' not in _doomed(queued), 'PLANTED CONTROL: a queued job of it names it'
+
+
+def test_a_current_build_that_cannot_be_keyed_keeps_every_env(home: Path) -> None:
+    plan = _plan(home, (('the current build of r (its HEAD could not be keyed)', None),))
+    assert not any(d.rule == 'env-unreferenced' for d in plan.doomed)
+    assert any('the current build of r' in note for note in plan.notes), 'the undecided rule names why'
+
+
+def test_current_builds_keys_each_served_checkouts_head(tmp_path: Path) -> None:
+    served, bare, plain = tmp_path / 'served', tmp_path / 'undeclared', tmp_path / 'not-git'
+    declared = '[project]\nname = "x"\n[tool.lab_commons.hpc]\n'
+    for checkout, text in ((served, declared), (bare, '[project]\n')):
+        checkout.mkdir()
+        run_git(checkout, 'init', '-q')
+        (checkout / 'pyproject.toml').write_text(text, encoding='utf-8')
+        run_git(checkout, 'add', '.')
+        run_git(checkout, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'c')
+    plain.mkdir()
+    [(who, builds)] = retention.current_builds([served, bare, plain])
+    expected = retention.seat_builds(served, git_out(served, 'rev-parse', 'HEAD'))
+    assert 'served' in who
+    assert builds == {'env': expected.env_key, 'native': expected.native_key}
 
 
 def test_a_job_in_a_tree_a_run_built_names_that_runs_builds(home: Path) -> None:
@@ -352,6 +396,12 @@ def test_slurm_workdirs_name_the_trees_jobs_occupy() -> None:
     assert occupied_shas(parse_workdirs(SQUEUE)) == {'orphan', 'a3'}
 
 
+def test_a_prep_job_in_its_part_directory_occupies_its_sha() -> None:
+    """Measured 2026-12-01: every queued prep job worked in ``runs/<sha>/<part>/prep``, which counted as nothing."""
+    workdirs = ['/shared/lab/runs/p1/cargo/prep', '/shared/lab/runs/p2/base/prep/', '/shared/lab/runs/p3']
+    assert occupied_shas(workdirs) == {'p1', 'p2'}, 'PLANTED CONTROL: the bare runs/<sha> directory is no job dir'
+
+
 def test_a_tree_a_slurm_job_runs_in_is_kept_under_every_rule(home: Path) -> None:
     occupied = occupied_shas(parse_workdirs(SQUEUE))
     plan = cluster_plan(
@@ -500,9 +550,9 @@ def test_an_old_recorded_run_naming_no_builds_is_no_reference(home: Path) -> Non
     state = home / 'lab' / 'runs' / 'b1' / 'base' / 'state.json'
     state.write_text(json.dumps({'sha': 'b1', 'repo': 'other', 'record': {}}), encoding='utf-8')
     _touch(state, OLD)
-    doomed = _doomed(_plan(home))
+    doomed = _doomed(_plan(home, CURRENT[:1]))
     assert doomed['e2'] == 'env-unreferenced', 'only the old run named it, by no key'
-    assert 'e1' not in doomed, 'PLANTED CONTROL: the newest run naming builds still keeps its env'
+    assert 'e1' not in doomed, 'PLANTED CONTROL: the current build still keeps its env'
 
 
 def test_collect_keeps_its_newest_key_files_within_budget_and_nothing_else(home: Path) -> None:
@@ -610,3 +660,34 @@ def test_a_files_refusal_names_who_holds_the_accounts_files(tmp_path: Path) -> N
     said = retentionheld.files_held(root)
     assert said.startswith('held by envs/k1 6 files, runs/aaaaaaaaaaaa 5 files, runs/bbbbbbbbbbbb 3 files'), said
     assert retentionheld.files_held(tmp_path / 'none') == 'held by nothing under the account root'
+
+
+def test_the_uv_cache_is_pruned_every_pass_and_cleaned_once_its_age_passed(home: Path, monkeypatch) -> None:
+    """Measured 2026-12-01: ``cache/uv`` held 308,499 of an account's 310,945 cache files; prune never shrank it.
+
+    Each pass bounds it under ``<cache>.lock`` held exclusive WITHOUT WAITING, so a build holding it shared skips the
+    pass; once the last whole clean (``cache/uv.cleaned``) is older than ``uv_cache_age`` the cache is cleaned whole.
+    """
+    monkeypatch.setattr(_retention_home.shutil, 'which', lambda name: f'/bin/{name}')
+    cache = home / 'lab' / 'cache' / 'uv'
+    cache.mkdir(parents=True)
+    policy = Policy(log_max=1024**2)
+
+    def bound() -> str:
+        plan = cluster_plan(home, policy, root=home / 'lab', now=NOW, live={'f1'}, repo='r', sources=SOURCES)
+        [(shell, flag, script)] = plan.every
+        assert (shell, flag) == ('sh', '-c')
+        assert f'exec 6> {shlex.quote(f"{cache}.lock")}; flock -xn 6 || ' in script, 'exclusive, non-waiting'
+        return script
+
+    clean = shlex.join(['/bin/uv', 'cache', 'clean', '--cache-dir', str(cache)])
+    assert f'{clean} && touch {shlex.quote(str(cache.parent / "uv.cleaned"))}' in bound(), 'never cleaned'
+    _touch(cache.parent / 'uv.cleaned', NOW - timedelta(days=1))
+    assert 'cache prune' in bound(), 'cleaned a day ago: pruned only'
+    assert 'cache clean' not in bound()
+    _touch(cache.parent / 'uv.cleaned', NOW - timedelta(days=4))
+    assert 'cache clean' in bound(), 'past uv_cache_age: cleaned again'
+    ran: list[list[str]] = []
+    plan = Plan((), commands=(('git', 'worktree', 'prune'),), every=(('sh', '-c', 'bound'),))
+    apply(plan, policy, usage=None, dry_run=False, say=lambda _: None, run=lambda argv, **_: ran.append(argv))
+    assert ran == [['sh', '-c', 'bound']], 'nothing went: no git prune, yet the bound runs'

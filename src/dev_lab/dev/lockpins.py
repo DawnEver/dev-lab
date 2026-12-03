@@ -15,6 +15,7 @@ A distribution the lock does not pin by git is not judged here. No network, so n
 from __future__ import annotations
 
 import json
+import sys
 import tomllib
 from dataclasses import dataclass
 from importlib import metadata
@@ -22,7 +23,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.family import declared_table
-from dev_lab.dev.venvpath import running_interpreter
+from dev_lab.dev.venvpath import current_os_name, remedy_interpreter, running_interpreter
+from dev_lab.dev.venvpointer import POINTER
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -117,6 +119,20 @@ def refusal(stale: Iterable[tuple[Installed, str]], *, door: str) -> str | None:
     )
 
 
-def lock_freshness(root: Path) -> str | None:
-    """The refusal for THIS interpreter against ``root/uv.lock``; ``None`` when it holds what the lock pins."""
-    return refusal(mismatches(installed_git(), locked_git(root / 'uv.lock')), door=sync_door(root))
+def lock_freshness(root: Path, *, prefix: Path | None = None) -> str | None:
+    """The refusal for THIS interpreter against ``root/uv.lock``; ``None`` when it holds what the lock pins.
+
+    A FOREIGN interpreter (its *prefix*, default ``sys.prefix``, is not ``root/.venv``) is told the checkout's own
+    interpreter: ``--bootstrap root`` rebuilds root's venv, never the running one, so naming it alone left STALE
+    standing after every bootstrap (2026-12-02, verify run by the kit's interpreter on a consumer worktree).
+    """
+    door = sync_door(root)
+    running = Path(prefix if prefix is not None else sys.prefix).absolute()
+    if running.resolve() != (root / POINTER).absolute().resolve():
+        own = remedy_interpreter(root, os_name=current_os_name())
+        door = (
+            f"re-run with this checkout's own interpreter {own} -- the running one ({running.as_posix()}) is not "
+            f"this checkout's venv, so a bootstrap of {root.as_posix()} cannot change it; if {own} is missing or "
+            f'stale too, first {door}'
+        )
+    return refusal(mismatches(installed_git(), locked_git(root / 'uv.lock')), door=door)

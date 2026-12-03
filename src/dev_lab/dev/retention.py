@@ -1,15 +1,15 @@
 """STORAGE RETENTION -- serve deletes what its own runs left behind, EVERY TICK, and alarms when that is not enough.
 
 WHAT GOES is :mod:`dev_lab.dev.retentionplan`: the policy, the one definition of IN FLIGHT, and the
-rules derived from it (a tree only while its sha is in flight; an env only while an in-flight run or its
-repo's newest recorded run was built with it). This module RUNS that plan.
+rules derived from it (a tree only while its sha is in flight; an env only while a run proven in flight was
+built with it or it is a served repo's current build). This module RUNS that plan.
 
 EVERY FORGE TICK (user ruling 2026-10-15: files are an HPC resource, and a budget read once a day is
 exceeded between reads). ``forge serve`` (:mod:`dev_lab.dev.forgeserve`) calls :func:`serve_pass`
 each tick, under one lock per account (``forge-retention.lock`` beside the machine file), so the several
 serves of one account (one per served repo) never delete side by side. A tick with nothing to delete
-deletes nothing and runs no command; ``git worktree prune`` and ``uv cache prune`` run only after a pass
-that deleted something, so git and the cache forget what went.
+deletes nothing and runs no command but the uv cache bound; ``git worktree prune`` runs only after a pass
+that deleted something, so git forgets what went (:attr:`~dev_lab.dev.retentionplan.Plan.every`).
 
 THE FILE BUDGET IS THE ACCOUNT'S QUOTA, read once and used twice: ``mmlsquota`` (a workstation's disk) is
 read every tick (:func:`dev_lab.dev.diskusage.read_usage`), and the same reading is the ``files``
@@ -23,7 +23,7 @@ host alarms; it does not let jobs fail on a full quota in silence.
 
 A TREE IS RE-CHECKED IMMEDIATELY BEFORE IT GOES: a build may touch it (``.lab-ci``) between the plan and the
 removal, so :func:`apply` re-reads :func:`~dev_lab.dev.retentionplan.idle_for` against the plan's window
-(:attr:`~dev_lab.dev.retentionplan.Doomed.idle_hours`) and keeps a tree that turned active, one ``kept`` line.
+(:attr:`~dev_lab.dev._retention_paths.Doomed.idle_hours`) and keeps a tree that turned active, one ``kept`` line.
 
 EVERY DELETION IS ONE JSON LINE (path, bytes, files, rule), and ``python -m dev_lab.dev.retention``
 prints this host's plan without deleting anything.
@@ -33,11 +33,13 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import itertools
 import json
 import shutil
+import subprocess
 import sys
 import tarfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -50,12 +52,13 @@ from lab_commons.hpc.records import kept_text
 from lab_commons.log import emit
 
 from dev_lab.dev import oldcopies, quotawatch
+from dev_lab.dev._retention_paths import Doomed
 from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage, remove_tree
 from dev_lab.dev.familyroot import main_checkout
+from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgerunstate import directory as run_files
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.retentionplan import (
-    Doomed,
     Plan,
     Policy,
     carry_sources,
@@ -136,6 +139,11 @@ def _skipped(doomed: Doomed, *, dry_run: bool, say: Callable[[str], None]) -> bo
     return doomed.if_empty and (dry_run or any(doomed.path.iterdir()))
 
 
+def _until[T](spent: Callable[[], bool], items: Iterable[T]) -> Iterator[T]:
+    """*items* while *spent* answers false, asked before each one."""
+    return itertools.takewhile(lambda _item: not spent(), items)
+
+
 def apply(
     plan: Plan,
     policy: Policy,
@@ -144,8 +152,12 @@ def apply(
     dry_run: bool,
     say: Callable[[str], None],
     run: Callable[..., Any] = _door.run,
+    spent: Callable[[], bool] = lambda: False,
 ) -> Freed:
-    """Delete *plan*'s paths -- then its harder ones while *usage* is over ``pressure`` -- one JSON line each."""
+    """Delete *plan*'s paths -- then its harder ones while *usage* is over ``pressure`` -- one JSON line each.
+
+    Once *spent* answers true it stops between paths and between commands: the next pass plans the rest again.
+    """
     freed = [0, 0]
     by_rule: dict[str, tuple[int, int, int]] = {}
 
@@ -162,15 +174,16 @@ def apply(
         row = {'path': str(doomed.path), 'bytes': size, 'files': files, 'rule': doomed.rule, 'dry_run': dry_run}
         say(json.dumps({'event': EVENT, **row}))
 
-    for doomed in plan.doomed:
+    for doomed in _until(spent, plan.doomed):
         one(doomed)
     if usage is not None and usage.fraction(*freed) >= policy.pressure:
         files_bind = usage.binding(*freed) == 'files'  # then the sha holding most files first
-        for doomed in files_first(plan.harder, lambda d: d.path.parent) if files_bind else plan.harder:
+        for doomed in _until(spent, files_first(plan.harder, lambda d: d.path.parent) if files_bind else plan.harder):
             if usage.fraction(*freed) <= policy.target:
                 break
             one(doomed)
-    for argv in plan.commands if by_rule else ():  # nothing went: nothing for git or the cache to forget
+    # nothing went: nothing for git or the cache to forget -- but the uv cache bound runs every pass (plan.every)
+    for argv in _until(spent, (*(plan.commands if by_rule else ()), *plan.every)):
         say(json.dumps({'event': EVENT, 'command': list(argv), 'dry_run': dry_run}))
         if not dry_run:
             run(list(argv), capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
@@ -209,6 +222,32 @@ def _origin_tips(root: Path) -> list[str]:
         capture_output=True, text=True, encoding='utf-8', errors='replace', check=True, timeout=60,
     )  # fmt: skip
     return done.stdout.split()
+
+
+def current_builds(checkouts: Sequence[Path]) -> list[tuple[str, object]]:
+    """``(who, {env, native})`` each served checkout's next tick builds: :func:`seat_builds` of its ``HEAD``.
+
+    A checkout declaring no ``[tool.lab_commons.hpc]`` builds nothing and names nothing; one whose key cannot be
+    computed (git cannot read it) is ``None`` -- an unprovable reference (:mod:`dev_lab.dev.retentionplan`).
+    """
+    out: list[tuple[str, object]] = []
+    for checkout in checkouts:
+        if not (checkout / '.git').exists():
+            continue
+        who = f'the current build of {checkout.name} (its HEAD could not be keyed)'
+        try:
+            head = _door.run(
+                [_GIT, '-C', str(checkout), 'rev-parse', 'HEAD'],
+                capture_output=True, text=True, encoding='utf-8', errors='replace', check=True, timeout=60,
+            ).stdout.strip()  # fmt: skip
+            builds = seat_builds(checkout, head)  # a key without dependency inputs is the commit's own
+        except ValueError:
+            continue
+        except OSError, subprocess.SubprocessError:
+            out.append((who, None))
+            continue
+        out.append((who, {'env': builds.env_key, 'native': builds.native_key}))
+    return out
 
 
 def _crontab(run: Callable[..., Any] = _door.run) -> str | None:
@@ -258,6 +297,8 @@ def _plan_for(
             occupied=occupied,
             checkouts=checkouts,
             family=section('family_repos'),
+            current_builds=current_builds(checkouts),
+            idle=queued_ids() == set(),  # a toolchain goes only while no job of the account is queued or running
         )
     return workstation_plan([main_checkout(root)], policy, now=now)
 
@@ -277,13 +318,15 @@ def serve_pass(
     now: datetime | None = None,
     planner: Callable[..., Plan] | None = None,
     only_over: bool = False,
+    spent: Callable[[], bool] = lambda: False,
 ) -> Freed | None:
     """One pass, every tick (module docstring): ``None`` when another serve of the account holds it.
 
     *only_over* is the QUOTA GUARD's pass, run before a tick claims: ``None`` -- nothing planned -- unless the
     measured usage is at the ``pressure`` line (an unread quota leaves it to the routine pass that ends the tick).
 
-    *account* is the declared account root (:func:`lab_commons.hpc.layout.local_root` unless given).
+    *account* is the declared account root (:func:`lab_commons.hpc.layout.local_root` unless given); *spent* bounds
+    the deletions (:func:`apply`).
     """
     home = Path.home() if home is None else home
     account = Path(local_root().root) if account is None and cluster else (account or root)
@@ -302,7 +345,7 @@ def serve_pass(
         for note in plan.notes:
             say(f'[retention] {note}')
         plan = _with_left_behind(plan, home, account, say) if cluster else plan
-        done = apply(plan, policy, usage=measured, dry_run=False, say=say, run=run)
+        done = apply(plan, policy, usage=measured, dry_run=False, say=say, run=run, spent=spent)
     for line in quotawatch.lines(quotawatch.freed(measured, done.freed_bytes, done.freed_files), policy):
         say(f'[retention] {line}')
     if done.over:

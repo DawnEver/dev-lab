@@ -27,11 +27,10 @@ BACKGROUND_BOUNDED: dict[str, object] = {
     'when': 'background',
     'hazard': f'a background shell outlives its purpose and its session; the reaper stops one at {_MINUTES} '
     'unless the user granted more.',
-    'remedy': f"Start the line with timeout {_MINUTES} <command> (compound: timeout {_MINUTES} bash -c '<line>'; one "
-    f'that forks with & runs through the tree door: timeout {_MINUTES} {{python}} -m lab_commons.launch -- bash -c '
-    "'<line>', since timeout ends only its own child). "
-    'Longer: ask the user for the code; once they approve, {python} -m dev_lab.ops.consent grant <request.json> '
-    '--code <code> (a longer bound names the request).',
+    'remedy': f"Start the line with timeout {_MINUTES} <command> (compound: timeout {_MINUTES} bash -c '<line>'; "
+    'forking with &: via lab_commons.launch, see refusals.md). '
+    'Longer: ask the user to approve it; after the approval, given its code, run '
+    '{python} -m dev_lab.ops.consent grant <request.json> --code <code>.',
     'needs': None,
     'refuses': (
         'until test -f done; do sleep 30; done',
@@ -58,7 +57,7 @@ SLEEP_POLL: dict[str, object] = {
     'hazard': 'polling the forge with sleep (D319) spends a read per lap, hears an event a lap late, and wakes nobody '
     'when the turn ends.',
     'remedy': 'Wait on the one machine hearer instead, as a bounded background command: '
-    '{python} -m dev_lab.dev.forgefeed await --session <id> --timeout 25m (it prints every new comment on each '
+    '{python} -m dev_lab.dev.forgefeed await --session <id> --timeout "25 min" (it prints every new comment on each '
     'changed thread and moves your read receipt).',
     'needs': None,
     'refuses': (
@@ -69,7 +68,7 @@ SLEEP_POLL: dict[str, object] = {
         'while ($true) { python -m dev_lab.dev.forge issue view 7; Start-Sleep 30 }',
     ),
     'permits': (
-        'timeout 30m python -m dev_lab.dev.forgefeed await --session s1 --timeout 25m',
+        'timeout 30m python -m dev_lab.dev.forgefeed await --session s1 --timeout "25 min"',
         'python -m dev_lab.dev.forge issue view 7',
         'sleep 5',
         'until test -f done; do sleep 30; done',

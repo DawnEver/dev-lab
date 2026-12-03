@@ -16,6 +16,15 @@ Every change is a SHORT-LIVED branch cut from `integrate/main` and returned by a
    (`dev_lab.dev.forgemerge`), the `pr/*` head deleted with it. Otherwise its one integration comment says
    what is missing -- on a conflict, "merge `integrate/main` into the branch".
 
+   LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (user ruling 2026-12-02; no local train): the merge decision and
+   break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --
+   admission passed, no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
+   decision's own reading), and a `tests/review` success on an admission-substantive head. Break-glass waives the
+   last two, never the first two; a repo with no producer yet is refused by name, its door break-glass `--queue`.
+   Every forge merge, either door, deletes the head branch LOSSLESSLY (`forgemergecall.delete_merged_head`): only
+   when the forge holds the PR merged at that head and the branch's tip is still it, never a fork's or a declared
+   long-lived branch; a refused delete is said once in the merge's line, never retried.
+
    SCARCE PARTS BY REACH (user ruling 2026-10-22, `dev_lab.dev.forgescarce`). A part whose need-set holds a
    resource the repo declares scarce -- ONE table, `[tool.lab_commons.tests] scarce = ["femm", "jmag", ...]`, a
    subset of `resources` -- is produced for a PR only when a path of `merge-base..head` reaches one of its test
@@ -91,6 +100,10 @@ auto_sync_quiet = "10 min"  # the default
 
 User ruling 2026-11-07: one PR's tests finish within an hour.
 
+- Integration verdicts are TIP-ONLY (user ruling 2026-12-02, replacing D395's every-first-parent-commit
+  scheduling of 2026-12-01): the serve offers only the integration branch's current tip, and an older integration
+  head is superseded like any coalesced ref's head (below). A tree already judged cites its stored PASS per
+  (tree, env key, part); no older head is backfilled.
 - The full suite runs only on the integration tip. Any other head's cluster part runs at `incremental` scope: only
   the test files whose footprint meets `git diff <merge-base> <head>` (`forgecarry.reached_tests`); the rest
   stands on the integration tip's verdict. A PR labeled `forge:full` runs the full suite.

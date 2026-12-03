@@ -6,11 +6,14 @@ once per tick and queues each changed thread for the sessions listening to it.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
+from lab_commons.quantity import parse
 
 from dev_lab.dev import agenthooks, disclosure
+from dev_lab.dev._deny_background_row import SLEEP_POLL
 from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.hooks import DENY_RULES, rules_by_id
 
@@ -43,7 +46,7 @@ def test_sleep_loop_over_forge_refused(rules: Path, command: str) -> None:
 @pytest.mark.parametrize(
     'command',
     [
-        'timeout 30m python -m dev_lab.dev.forgefeed await --session s1 --timeout 25m',
+        'timeout 30m python -m dev_lab.dev.forgefeed await --session s1 --timeout "25 min"',
         'python -m dev_lab.dev.forge issue view 7',
         'sleep 5',
     ],
@@ -60,3 +63,11 @@ def test_the_refusal_is_progressive() -> None:
     root = Path(__file__).resolve().parents[1]
     assert 'sleep-poll' in disclosure.anchors((root / disclosure.REFUSALS_DOC).read_text(encoding='utf-8'))
     assert rule.needs is None
+
+
+def test_the_remedy_spells_a_timeout_await_itself_accepts() -> None:
+    """Measured 2026-12-02: the remedy said ``--timeout 25m``, which await refused as a length (25 meters)."""
+    remedy = str(SLEEP_POLL['remedy'])
+    spelled = re.search(r'--timeout ("[^"]+"|\S+)', remedy)
+    assert spelled is not None, remedy
+    assert parse('--timeout', spelled[1].strip('"'), 'duration', positive=True) == 25 * 60

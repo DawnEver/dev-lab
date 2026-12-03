@@ -1070,11 +1070,17 @@ def test_an_orphan_of_another_checkout_is_refused(tmp_path: Path) -> None:
     assert killed == []
 
 
-@pytest.mark.windows  # POSIX hands an orphan to init: its dead parent is not recorded
 def test_a_real_root_killed_by_its_timeout_leaves_orphans_stoprun_finds() -> None:
-    """The repro with real processes: a root that forks two sleepers and is killed alone, as ``timeout`` does."""
+    """The repro with real processes: a root that forks two sleepers and is killed alone, as ``timeout`` does.
+
+    Each platform's own behavior, no skip: Windows keeps the dead root's pid as each orphan's parent, so stoprun
+    finds and stops them; POSIX hands each orphan to init, so nothing names the root and stoprun refuses it as gone.
+    """
     sleeper = 'import time; time.sleep(120)'
-    real = getattr(sys, '_base_executable', sys.executable)  # not a venv shim: its pid would not be the root's
+    # the base interpreter, not a venv shim: a shim's pid would not be the root's
+    base = Path(sys.base_prefix)
+    minor = f'python{sys.version_info[0]}.{sys.version_info[1]}'
+    real = str(base / 'python.exe' if os.name == 'nt' else base / 'bin' / minor)
     spawn = (
         'import subprocess, sys, time; d = subprocess.DEVNULL; '
         f'[subprocess.Popen([sys.executable, "-c", "{sleeper}"], stdin=d, stdout=d, stderr=d) for _ in range(2)]; '
@@ -1092,6 +1098,11 @@ def test_a_real_root_killed_by_its_timeout_leaves_orphans_stoprun_finds() -> Non
         root.kill()
         root.wait(timeout=30)
         code, lines = stop(root.pid, process_table(), dry_run=False, claimed=_none_claimed)
+        if os.name != 'nt':
+            assert not any(pp == root.pid for pid, (pp, *_) in process_table().items() if pid in kids)
+            assert code == 3, lines
+            assert any(f'no process {root.pid}' in line for line in lines), lines
+            return
         assert code == 0, lines
         for _ in range(100):
             if not any(pid_alive(kid) for kid in kids):
