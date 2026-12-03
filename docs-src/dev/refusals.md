@@ -55,6 +55,11 @@ HINT: a bare network verb loses only the retry; force, delete and no-verify push
 - **Why it is refused.** `dev_lab.dev.dep` is the one writer of a checkout's environment: it selects the declared extras, builds a side-by-side prefix and publishes it, and runs `uv sync` through the network door itself. A bare `uv sync` -- raw, or behind `netverb --` -- builds a plain `.venv` with none of that. Measured 2026-11-26: such a sync built a checkout's environment and nothing refused it.
 - **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` for a new tree, or `{python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X]` to resync one.
 
+## BOXED-CARGO
+
+- **Why it is refused.** A compiling cargo verb (`test`, `build`, `clippy`, `bench`, `run`) takes every core and as much memory as its link needs, and only a claim on the box ledger lets the other sessions on the machine queue around it. Measured on consumer #705 (comment 101384): `cargo test -j 2 --release -p <crate> --lib -- planar --test-threads=1`, run straight from a lane worktree, held 17.6 GB outside the ledger and starved every verify on the machine. `cargo fmt` compiles nothing and stays open.
+- **The exit.** `{python} -m dev_lab.dev.cargobox -- cargo <command> [args...]` runs the same line in the box at the crate's learned cost (`dev_lab.dev.heavybox.cargo_cost`; the declared cold cost until one is measured), at the cores it claims (your own `-j` gives way), and teaches the box what it ran at; or measure through `{python} -m dev_lab.dev.verify -- <paths>`.
+
 ## NATIVE-BUILD-PENDING
 
 - **Why it is refused.** `dep --bootstrap` publishes the Python env FIRST -- everything but the declared native extension, so `dev_lab`, the hooks and lint run at once -- then queues the native build for the box's memory admission and republishes when it lands (consumer v1 #1319: a commit waited hours for an 8 GB admission). Until it lands, or after the box refused it, the env carries no native, and a verify whose selected tests import it (`dev_lab.dev.nativescope`) would judge an `ImportError`, so `dev_lab.dev.nativelane.refusal` refuses it naming the pending build. A targeted run that never imports the native runs.

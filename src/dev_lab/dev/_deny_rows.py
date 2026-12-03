@@ -56,6 +56,7 @@ from __future__ import annotations
 from lab_commons.hpc.retired import RETIRED
 
 from dev_lab.dev._deny_background_row import BACKGROUND_BOUNDED, SLEEP_POLL
+from dev_lab.dev._deny_cargo_row import BOXED_CARGO
 from dev_lab.dev._deny_cicron_row import CI_CRON_NEEDS_CONSENT
 from dev_lab.dev._deny_commithooks_row import COMMIT_HOOKS_RUN
 from dev_lab.dev._deny_consent_row import CONSENT_CODE_FROM_THE_USER
@@ -338,6 +339,7 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
         ),
     },
     ENVIRONMENT_THROUGH_DEP,
+    BOXED_CARGO,
     {
         'id': 'RAW-PROCESS-KILL',
         'pattern': (
