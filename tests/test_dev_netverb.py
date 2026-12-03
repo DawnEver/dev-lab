@@ -963,3 +963,21 @@ def test_a_pull_misled_by_a_shared_fetch_head_names_the_ref_based_door() -> None
     """v1 #2117: concurrent fetches in one clone left FETCH_HEAD with several merge lines for `git pull`."""
     said = 'fatal: Cannot fast-forward to multiple branches.\n'
     assert classify(said) is Diagnosis.REF_LOCK_CONTENTION
+
+
+#: git's exact words when an index.lock stands in the worktree (v1 #1556).
+INDEX_LOCK_REFUSAL = (
+    "fatal: Unable to create 'D:/r/.git/worktrees/lane/index.lock': File exists.\n\n"
+    'Another git process seems to be running in this repository'
+)
+
+
+def test_an_index_lock_refusal_is_classified_and_names_the_lane_door(tmp_path: Path) -> None:
+    """v1 #1556: a network verb surfacing a stale index.lock names indexlock's lane door, not 'looks transient'."""
+    assert classify(INDEX_LOCK_REFUSAL) is Diagnosis.INDEX_LOCK
+    assert classify("fatal: Unable to create 'D:/r/.git/config.lock': File exists.") is not Diagnosis.INDEX_LOCK
+    script = tmp_path / 'locked.py'
+    script.write_text(f'import sys\nsys.stderr.write({INDEX_LOCK_REFUSAL!r})\nsys.exit(128)\n', 'utf-8')
+    report = run_network_verb([sys.executable, str(script)], attempts=2, backoff_s=0.0, sleep=_Clock())
+    assert 'python -m dev_lab.dev.indexlock reap --lane' in report.remedy
+    assert 'looks transient' not in report.remedy

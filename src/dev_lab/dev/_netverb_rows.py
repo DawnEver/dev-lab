@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from dev_lab.dev.indexlock import LANE_DOOR
+
 #: ``(diagnosis, retryable, patterns)`` -- the diagnosis spelling matches
 #: :class:`dev_lab.dev.netverb.Diagnosis`'s values, which is the only coupling between the two
 #: halves. Order matters: the FIRST row whose pattern is present wins, so the permanent rows are
@@ -205,6 +207,13 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('cannot lock ref', 'unable to update local ref', 'cannot fast-forward to multiple branches'),
     ),
     (
+        # A LEFT-BEHIND INDEX LOCK (v1 #1556): git refuses `Unable to create '<dir>/index.lock': File exists`. A live
+        # git finishes and a later attempt lands; one a killed hook left behind only clears through its own door.
+        'index-lock',
+        True,
+        ("index.lock': file exists",),
+    ),
+    (
         # THE REMOTE DOES NOT EXIST. No backoff creates a repository.
         'remote-absent',
         False,
@@ -263,6 +272,10 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
 
 #: What to DO about a permanent diagnosis whose answer is not in the command's own output.
 REMEDIES: Final[dict[str, str]] = {
+    'index-lock': (
+        'git refused on an index.lock: a stale index.lock (zero-byte or old, no live git in the worktree) is cleared '
+        f'when nothing holds it by: {LANE_DOOR}'
+    ),
     'ref-lock-contention': (
         'another process on this machine updated the same ref of this checkout at the same moment (a local race, '
         'not the network) -- serialize the writers: the task ledger publishes under its write lock through '
