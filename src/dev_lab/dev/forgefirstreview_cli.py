@@ -2,7 +2,9 @@
 
 * ``verdict <pr> --approve | --changes "<findings>" --missed-lens "<lens | NEW LENS: q -- taught by #N>"`` -- the
   session's seat (:func:`dev_lab.dev.taskauthority.seat`) posts its verdict on the PR's head.
-* ``override <pr> --seat S --reason R`` -- the integrator answers seat S's standing changes verdict, recorded on the PR.
+* ``override <pr> --seat S --reason R`` -- the integrator (the session or task holding the
+  integrator role, :func:`dev_lab.dev.hpcaccount.session.holder`) answers seat S's standing changes verdict,
+  recorded on the PR.
 * ``queue`` -- every open PR with its first-review approvals and any standing changes: a reading aid, never a need.
 * ``lenses [--new]`` -- the family lens table (:mod:`dev_lab.dev.reviewlenses`); ``--new`` collects every NEW LENS
   line the verdict comments carry, for the owner to adopt into the table.
@@ -27,6 +29,7 @@ from dev_lab.dev.forgefirstreview import (
     verdicts,
 )
 from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.hpcaccount.session import holder
 from dev_lab.dev.reviewlenses import lenses, new_lens
 from dev_lab.dev.taskauthority import seat
 
@@ -95,7 +98,7 @@ def main(argv: Sequence[str] | None = None, *, client: Client | None = None, cwd
                                           findings=args.changes or "", missed=args.missed_lens)}')  # fmt: skip
         else:
             emit(f'[review] {override(origin, origin.pr_view(args.pr), seat=args.seat, reason=args.reason,
-                                      by=seat()[0])}')  # fmt: skip
+                                      by=holder())}')  # fmt: skip
     except (FirstReviewRefused, ForgeCallFailed) as e:
         emit(f'[review] refused: {e}', err=True)
         return 2

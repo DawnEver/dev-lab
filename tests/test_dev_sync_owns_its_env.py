@@ -273,3 +273,29 @@ def test_a_failed_sync_on_a_fitting_python_names_no_python_door(tmp_path, capsys
     _dep_python.name_an_unfit_python(['uv', 'sync', '--python', fit], root, failed=True)
     _dep_python.name_an_unfit_python(['uv', 'sync', '--python', fit], root, failed=False)
     assert capsys.readouterr().out == ''
+
+
+def _pinned(root: Path, spec: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'pyproject.toml').write_text(f'[project]\nname="p"\nrequires-python="{spec}"\n', encoding='utf-8')
+    return root
+
+
+def test_a_child_uv_runs_the_declared_interpreter_whatever_the_ambient_pin(tmp_path, capsys) -> None:
+    """Consumer #1934: a user-wide UV_PYTHON=3.13 never selects the interpreter a repo pinned to 3.14 builds on."""
+    root = _pinned(tmp_path / 'r', '>=3.14,<3.15')
+    env = _dep_python.declared_env(root, {'UV_PYTHON': '3.13', 'PATH': 'p'})
+    assert env == {'UV_PYTHON': '>=3.14,<3.15', 'PATH': 'p'}
+    assert f'{_dep_python.DECLARED_RULE}: the inherited UV_PYTHON=3.13' in capsys.readouterr().err
+
+
+def test_a_fitting_or_absent_pin_is_set_from_the_declaration_silently(tmp_path, capsys) -> None:
+    root = _pinned(tmp_path / 'r', '>=3.14,<3.15')
+    assert _dep_python.declared_env(root, {'UV_PYTHON': '3.14'})['UV_PYTHON'] == '>=3.14,<3.15'
+    assert _dep_python.declared_env(root, {})['UV_PYTHON'] == '>=3.14,<3.15'
+    assert capsys.readouterr().err == ''
+
+
+def test_a_repo_declaring_no_python_leaves_the_child_env_alone(tmp_path) -> None:
+    root = _project(tmp_path / 'r')
+    assert _dep_python.declared_env(root, {'UV_PYTHON': '3.13'}) == {'UV_PYTHON': '3.13'}

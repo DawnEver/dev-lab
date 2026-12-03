@@ -61,6 +61,9 @@ def _endpoint(table: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     return found
 
 
+#: The transport status (and exit code) of a refusal.
+_REFUSED: Final = 2
+
 #: The consent action a wave opens on.
 WAVE: Final = 'breakglass.wave'
 
@@ -302,10 +305,28 @@ class _Door:
             return 2
         emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at {head}')
         request = {'action': 'merge', 'repo': repo, 'pr': pull.number, 'head': head, 'reason': self.reason}
-        code = _answer(self.send, self.config, request)
-        if code == 0:  # TASK-HEARS-ITS-FORGE-EVENTS: the merging door records
-            sessionprs.ended(forge_from_remote(root), pull.number)
-        return code
+        status, said = self.send(self.config, request)
+        return self._outcome(repo, pull.number, status, said)
+
+    def _outcome(self, repo: str, number: int, status: int, said: str) -> int:
+        """Say ``MERGED`` with the sha the forge holds, else ``NOT MERGED`` with its cause; exit 0, 2 or 1.
+
+        G-BG-BRANCH-GONE: a send once printed its header and no outcome. The forge is the judge: a server ``ok`` the
+        forge does not hold merged is refused too, so nothing downstream treats the head as landed.
+        """
+        if status == 0:
+            landed = self.client.pr_view(number)
+            if landed.merged:
+                emit(f'[breakglass] MERGED {repo}#{number} as {landed.merge_sha[:12]}: {said}')
+                sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
+                return 0
+            cause = f'the server answered {said or "(nothing)"!r} but the forge still holds it open'
+        elif status == _REFUSED:
+            cause = said or 'the server gave no cause; read its audit with `forge breakglass status`'
+        else:
+            cause = f'the break-glass server was unreachable (status {status}){f": {said}" if said else ""}'
+        emit(f'[breakglass] NOT MERGED {repo}#{number}: {cause}', err=True)
+        return _REFUSED if status in {0, _REFUSED} else 1
 
     def _caught_up(self, repo: str, pull: PullRequest, catching: _CatchUp) -> str | None:
         """*pull*'s head caught up with its base (:func:`dev_lab.dev.prcatchup.catch_up`), or ``None``: refused."""

@@ -5,9 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _branch_repos import clone_pair, commit
+from _forge_fake import run_git
 from _forge_state import StateForge
 
-from dev_lab.dev.forgeadmission import CONTEXT, main
+from dev_lab.dev.forgeadmission import CONTEXT, admitted, main
 from dev_lab.dev.forgegates import (
     ADMISSIBLE,
     CONFLICT,
@@ -161,3 +163,40 @@ def test_the_verb_reads_the_conflict_flag_and_dry_run_posts_nothing(
     assert main([str(number), '--dry-run'], cwd=root, client=forge) == 0
     assert 'verdict=conflict' in capsys.readouterr().out
     assert [s for s in status_list(forge, HEAD) if s.context == CONTEXT] == []
+
+
+def _stale_flag(tmp_path: Path, head_text: str) -> tuple[StateForge, Path, int, str, str]:
+    """A PR the forge flags ``mergeable: false``: its head (``base.txt`` := *head_text*) lives only on origin."""
+    _bare, work = clone_pair(tmp_path)
+    run_git(work, 'checkout', '-q', '-b', 'integrate/main', 'origin/integrate/main')
+    base = commit(work, 'base.txt', 'base\nmoved on integration\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', 'integrate/main')
+    other = tmp_path / 'other'
+    run_git(tmp_path, 'clone', '-q', str(tmp_path / 'origin.git'), str(other))
+    run_git(other, 'checkout', '-q', '-b', 'lane', 'origin/main')
+    head = commit(other, 'base.txt', head_text) if head_text else commit(other, 'lane.txt', 'lane\n')
+    forge = StateForge()
+    number = forge.add_pull('pr/v1/x', 'integrate/main', body=VERDICT, sha=head)
+    run_git(other, 'push', '-q', '--no-verify', 'origin', f'lane:refs/pull/{number}/head')
+    forge.files[number] = ['lane.txt']
+    forge.pulls[number]['mergeable'] = False
+    forge.pulls[number]['base']['sha'] = base
+    return forge, _repo(work), number, base, head
+
+
+def test_a_stale_forge_conflict_flag_is_overruled_by_a_clean_git_merge(tmp_path: Path) -> None:
+    """#1873: Gitea's cached flag lags; git merging the exact shas cleanly does not send the head back."""
+    forge, root, number, base, head = _stale_flag(tmp_path, '')
+    _head, record = admitted(root, forge, number)
+    assert record.verdict == ADMISSIBLE
+    said = record.describe()
+    assert 'stale' in said
+    assert base[:12] in said
+    assert head[:12] in said
+
+
+def test_a_real_conflict_names_its_files(tmp_path: Path) -> None:
+    forge, root, number, _base, _head = _stale_flag(tmp_path, 'base\nmoved on the lane\n')
+    _sha, record = admitted(root, forge, number)
+    assert record.verdict == CONFLICT
+    assert 'base.txt' in record.describe()
