@@ -181,6 +181,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'stopsignatures',
     'stopapproved',
     'proctable',
+    # ORIGINAL: a lane's own processes proven by place, not signature (a runaway test binary, 2026-12-03).
+    'lanerun',
     # ORIGINAL: the agent background-shell sweep, a session's shell lives fifty minutes (demand 2026-11-15).
     'shellreaper',
     # ORIGINAL: the launch-time bound of a background shell and its user grant (ruling 2026-11-15).
