@@ -12,7 +12,7 @@ from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, carry
 from test_dev_forgemerge_ready import _hub_pr, _merge_ready, _pr
 
-from dev_lab.dev import forgedraft, forgehold
+from dev_lab.dev import forgedraft, forgehold, forgemergeready
 from dev_lab.dev.forgehold import HOLD_LABEL, hold, release
 from dev_lab.dev.forgemergeready import ready
 
@@ -62,3 +62,24 @@ def test_a_refused_draft_names_the_hold_door(
     monkeypatch.setattr(forgedraft, 'mark_draft', refuse)
     assert forgedraft.main(['draft', '28'], judge=lambda *_a: (), client=StateForge()) == 1
     assert '`python -m dev_lab.dev.forge pr hold 28`' in capsys.readouterr().out
+
+
+def test_a_hold_put_on_while_the_pr_is_judged_stops_its_merge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hold is re-read at the merge: one put on mid-run is honored. PLANTED CONTROL: no hold, it merges."""
+    work, forge, number, head = _hub_pr(tmp_path)
+    real = forgemergeready.judged
+
+    def judged_then_held(*args: object, **kwargs: object) -> object:
+        decision = real(*args, **kwargs)  # type: ignore[arg-type]
+        hold(forge, number)  # `forge pr hold` lands while the decision is being taken
+        return decision
+
+    monkeypatch.setattr(forgemergeready, 'judged', judged_then_held)
+    said = ready(work, forge, number)
+    assert forge.merges == [], 'a PR held mid-run was merged on the hold read before judging'
+    assert f'held while judged: held (label `{HOLD_LABEL}`)' in said
+    assert f'python -m dev_lab.dev.forge pr release {number}' in said
+    assert _merge_ready(forge, head)[0] == 'pending'
+    release(forge, number)
+    monkeypatch.setattr(forgemergeready, 'judged', real)
+    assert '; merged; head branch pr/x deleted' in ready(work, forge, number)
