@@ -10,7 +10,7 @@ module is dev-lab's ONE adapter onto it (:func:`kind_root`, :func:`output_path`)
   hand-edits an rclone config; the secret never reaches argv, a log or this module's output.
 * ``check <remote> [--to P]`` renders, then lists the remote's top level through the pinned rclone: the one proof a
   placed secret reaches it (rclone absent names :func:`dev_lab.dev.toolrelease.door`).
-* :func:`run_objects` is that proof for the family's run store (``[storage] runs``): it returns the
+* :func:`run_objects` is that proof for the family's run store (``[storage] objects``): it returns the
   :class:`lab_commons.objects.RcloneObjects` every run's oversize results travel through, or refuses by name.
 * ``publish [--to P]`` writes the bound roots as JSON (:func:`publish`) for the agent-guard engine, which reads no
   TOML: a worktree under a bound ``worktrees`` root is admitted by WORKTREES-STAY-INSIDE only through it.
@@ -296,7 +296,7 @@ def run_objects(
     repo: Path, *, declared: _storage.Storage | None = None, rclone: Sequence[str] = (), run: Run = _door.run,
     to: Path = _objects.RCLONE_CONFIG,
 ) -> _objects.RcloneObjects | None:  # fmt: skip
-    """The object store every run on this machine uses: the family's ``[storage] runs``, proven reached.
+    """The object store every run on this machine uses: the family's ``[storage] objects``, proven reached.
 
     THE ONE CALL a dev-lab consumer needs: it hands its checkout (*repo*, which the rendered rclone config stays
     outside) and never reads hosts-config. ``None`` when the family declares no run store.
@@ -307,14 +307,14 @@ def run_objects(
 
     """
     declared = _storage.declared() if declared is None else declared
-    if declared.runs is None or declared.runs_remote is None:
+    if declared.objects is None or declared.objects_remote is None:
         return None
-    name = declared.runs_remote
+    name = declared.objects_remote
     try:
         check(name, repo=repo, to=to, declared=declared, run=run, rclone=rclone)
     except _storage.StorageError as cause:
         msg = (
-            f'the family declares run store {declared.runs!r} and this machine does not reach {name!r}: {cause} -- '
+            f'the family declares run store {declared.objects!r} and this machine does not reach {name!r}: {cause} -- '
             f'on a workstation `python -m dev_lab.ops.secretplace enter --remote {name}`, for an HPC account '
             f'`python -m dev_lab.ops.secretplace distribute --remote {name}`; then '
             f'`python -m dev_lab.dev.storage check {name}`'

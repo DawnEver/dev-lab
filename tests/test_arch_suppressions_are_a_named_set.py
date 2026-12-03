@@ -797,7 +797,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'tests/test_dev_storage_run_objects.py',
         'arg-type',
         "assert forgeunit.main(['unit=x'], cwd=_checkout(tmp_path), client=object()) == 2",
-    ): 'planted control: a client that is not one, to prove the refusal happens before any call',
+    ): 'planted control: a client that is not one, to prove the Job is refused before any forge call',
     (
         'tests/test_dev_writeroots.py',
         'S108',
