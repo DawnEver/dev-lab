@@ -238,3 +238,69 @@ def test_runs_shows_each_runs_ages_repo_record_and_the_run_files_and_queue() -> 
                  'squeue --me'):  # fmt: skip
         assert read in line
     assert not _WRITES.search(line)
+
+
+_LMSTAT = """lmutil - Copyright (c) 1989-2023 Flexera. All Rights Reserved.
+License server status: 1055@lic01
+Users of electronics_desktop:  (Total of 10 licenses issued;  Total of 3 licenses in use)
+  "electronics_desktop" v2026.0101, vendor: ansyslmd
+    alice node12 /dev/tty (v2026.0101) (lic01/1055 1201), start Wed 12/3 9:14
+Users of anshpc:  (Total of 512 licenses issued;  Total of 0 licenses in use)
+Users of cfd_base:  (Total of 1 license issued;  Total of 1 license in use)
+"""
+
+
+def test_licenses_summarizes_each_feature_total_and_in_use_then_the_raw_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    fleet['pin'] = lambda _g, _host: lambda command, _stdin: ran.append(command) or _LMSTAT
+    assert look.look('u1', 'licenses', 'ansys-uon/2026R1', say=said.append, **fleet) == 0
+    assert ran == [look.licenses_command('ansys-uon/2026R1')]
+    assert said[:5] == [
+        'u1@login1: licenses ansys-uon/2026R1',
+        '== features: name total in_use',
+        'electronics_desktop 10 3',
+        'anshpc 512 0',
+        'cfd_base 1 1',
+    ]
+    assert said[5] == '== raw'
+    assert 'License server status: 1055@lic01' in said
+
+
+def test_license_rows_bound_the_raw_lines() -> None:
+    rows = look.license_rows('\n'.join(f'line {i}' for i in range(5000)))
+    assert rows[0] == '== features: name total in_use'
+    assert len(rows) <= look.LICENSE_RAW_LINES + 4
+
+
+def test_licenses_loads_the_module_and_queries_lmstat_and_the_lstc_server() -> None:
+    line = look.command_of('licenses', 'ansys-uon/2026R1', ROOT)
+    for read in (
+        'module load ansys-uon/2026R1', 'ANSYS_INC', 'ansys_inc/v[0-9]', 'licensing/linx64/lmutil',
+        'lmstat -a -c "$ANSYSLMD_LICENSE_FILE"', 'LSTC_LICENSE_SERVER', 'lstc_qrun', '-R', 'head -n',
+    ):  # fmt: skip
+        assert read in line, read
+    assert not _WRITES.search(line)
+
+
+def test_find_searches_the_modules_install_roots_bounded() -> None:
+    line = look.command_of('find', 'ansys-uon/2026R1 ansysedt', ROOT)
+    for read in (
+        'module load ansys-uon/2026R1', 'ANSYS_INC', '-maxdepth 6', '-name ansysedt', '-type f', '-perm -u+x',
+        'head -n',
+    ):  # fmt: skip
+        assert read in line, read
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize(('what', 'arg'), [
+    ('licenses', ''), ('licenses', 'a;id'), ('licenses', '../x'), ('licenses', 'ansys x'),
+    ('licenses', '$(id)'), ('find', ''), ('find', 'ansys'), ('find', 'ansys a/b'), ('find', 'ansys ..'),
+    ('find', 'ansys *'), ('find', 'ansys a;b'), ('find', 'a`id` ansysedt'), ('find', 'ansys a b'),
+])  # fmt: skip
+def test_a_shell_shaped_license_or_find_request_is_refused(what: str, arg: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of(what, arg, ROOT)

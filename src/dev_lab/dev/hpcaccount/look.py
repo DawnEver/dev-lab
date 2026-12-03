@@ -35,7 +35,14 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   avail lists none), one ``name/version`` per line (:func:`module_rows`);
 * ``where <module> <tool>`` -- after ``module load <module>`` in the read's own shell (nothing persists): the
   modules loaded, the tool's resolved path and its real path. Measured 2026-11-28: the AEDT install had to be
-  compared across every account and no read could say which module or path an account resolves.
+  compared across every account and no read could say which module or path an account resolves;
+* ``licenses <module>`` -- after ``module load <module>``: ``lmutil lmstat -a -c "$ANSYSLMD_LICENSE_FILE"`` from the
+  module's install (``$ANSYS_INC``, else the ``ansys_inc/vNNN`` root of its resolved solvers), summarized per feature
+  as total and in-use seats (:func:`license_rows`), then the raw lines (bounded); and, when ``LSTC_LICENSE_SERVER``
+  is set, ``lstc_qrun -s <server> -R`` for LS-DYNA;
+* ``find <module> <name>`` -- after ``module load <module>``: every executable file named *name* under the module's
+  install roots (``find -maxdepth 6``, bounded). Measured 2026-12-03: the vendor seats must be measured, and after
+  ``module load ansys-uon/2026R1`` neither ``ansysedt`` nor ``lmutil`` was on PATH, so no read could find them.
 
 There is no free-form command: each read is a fixed shell line whose only inputs are the declared root, a repo
 name of :data:`REPO_NAME`'s shape and a home-relative path of such names
@@ -70,6 +77,7 @@ from dev_lab.dev.hpcaccount.transport import grant_runner
 
 __all__ = [
     'EMPTY',
+    'LICENSE_RAW_LINES',
     'LOG_LINES',
     'MODULE_NAME',
     'READS',
@@ -77,8 +85,11 @@ __all__ = [
     'STALE_KIT_DOOR',
     'command_of',
     'declared_login',
+    'find_command',
     'home_path',
     'job_command',
+    'license_rows',
+    'licenses_command',
     'look',
     'main',
     'module_rows',
@@ -112,6 +123,8 @@ READS: Final = {
     'job': "one Slurm job's sacct rows and the tail of its log (job <id|name>)",
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
+    'licenses': "license seats per feature, total and in use, of a module's license servers (licenses <module>)",
+    'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
 }
@@ -131,10 +144,25 @@ EMPTY: Final = {
     'job': 'sacct knows no such job and no log of its kind exists under <root>',
     'modules': 'no module matches',
     'where': 'module load printed nothing',
+    'licenses': 'module load, lmstat and lstc_qrun printed nothing',
+    'find': 'module load printed nothing and no install root was found',
     'runs': 'the account holds no run, no run file and no queued job',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
 }
 _TIMEOUT_S: Final = 120.0
+#: How many raw lines ``licenses`` and ``find`` keep (the shell bounds them too).
+LICENSE_RAW_LINES: Final = 400
+#: The lmstat summary line of one feature.
+_USERS_OF: Final = re.compile(
+    r'Users of (?P<name>\S+?):\s*\(Total of (?P<total>\d+) licenses? issued;\s*'
+    r'Total of (?P<used>\d+) licenses? in use\)'
+)
+#: Sets ``$roots`` to the module's install roots: ``$ANSYS_INC`` and the ``ansys_inc/vNNN`` of each resolved solver.
+_ROOTS: Final = (
+    'roots=$({ [ -n "$ANSYS_INC" ] && echo "$ANSYS_INC"; for t in mapdl fluent lsdyna ansysedt cfx5 workbench '
+    'runwb2; do p=$(command -v "$t") && readlink -f "$p" | sed -n "s#^\\\\(.*/ansys_inc/v[0-9]*\\\\)/.*#\\\\1#p"; '
+    'done; } | sort -u); echo "== roots"; echo "${roots:-(none: no ANSYS_INC and no solver on PATH)}"; '
+)
 
 
 def preps_command(root: str) -> str:
@@ -200,9 +228,74 @@ def where_command(module: str, tool: str) -> str:
     )
 
 
+def _module_and(arg: str, read: str, what: str) -> tuple[str, str]:
+    module, _, rest = arg.partition(' ')
+    if not module or not rest or not REPO_NAME.fullmatch(rest) or rest == '..':
+        msg = f'look: {read} takes <module> <{what}>: a module name and a plain file name'
+        raise ValueError(msg)
+    return _module(module, 'module name'), rest
+
+
+def licenses_command(module: str) -> str:
+    """``module load <module>``, then ``lmstat -a`` of its license file and, when set, the LSTC server's queue.
+
+    Raises:
+        ValueError: a missing or malformed module -- named, nothing run.
+
+    """
+    if not module or ' ' in module:
+        msg = 'look: licenses takes one <module>'
+        raise ValueError(msg)
+    _module(module, 'module name')
+    n = LICENSE_RAW_LINES
+    return (
+        f'{_LMOD}module load {module} 2>&1; {_ROOTS}'
+        'lm=$(command -v lmutil); for r in $roots; do for c in "$r/../shared_files/licensing/linx64/lmutil" '
+        '"$r/licensingclient/linx64/lmutil"; do [ -z "$lm" ] && [ -x "$c" ] && lm="$c"; done; done; '
+        'echo "== lmutil ${lm:-(none found)}"; echo "== ANSYSLMD_LICENSE_FILE=${ANSYSLMD_LICENSE_FILE:-(unset)}"; '
+        'if [ -n "$lm" ] && [ -n "$ANSYSLMD_LICENSE_FILE" ]; then '
+        f'"$lm" lmstat -a -c "$ANSYSLMD_LICENSE_FILE" 2>&1 | head -n {n}; fi; '
+        'echo "== LSTC_LICENSE_SERVER=${LSTC_LICENSE_SERVER:-(unset)}"; '
+        'if [ -n "$LSTC_LICENSE_SERVER" ]; then q=$(command -v lstc_qrun); for r in $roots; do [ -n "$q" ] || '
+        'q=$(find "$r" -maxdepth 6 -name lstc_qrun -type f -perm -u+x 2>/dev/null | head -n 1); done; '
+        'echo "== lstc_qrun ${q:-(none found)}"; '
+        f'[ -n "$q" ] && "$q" -s "$LSTC_LICENSE_SERVER" -R 2>&1 | head -n {n}; fi'
+    )
+
+
+def find_command(module: str, name: str) -> str:
+    """``module load <module>``, then every executable file *name* under its install roots, bounded.
+
+    Raises:
+        ValueError: a malformed module or a name that is not a plain file name -- named, nothing run.
+
+    """
+    _module_and(f'{module} {name}', 'find', 'name')
+    return (
+        f'{_LMOD}module load {module} 2>&1; {_ROOTS}echo "== found"; for r in $roots; do '
+        f'find "$r" -maxdepth 6 -name {name} -type f -perm -u+x 2>/dev/null; done | head -n {LICENSE_RAW_LINES}'
+    )
+
+
+def license_rows(out: str) -> list[str]:
+    """Each lmstat feature as ``name total in_use``, then the raw lines (at most :data:`LICENSE_RAW_LINES`)."""
+    features = [f'{m["name"]} {m["total"]} {m["used"]}' for m in _USERS_OF.finditer(out)]
+    raw = [line for line in out.splitlines() if line.strip()][:LICENSE_RAW_LINES]
+    return ['== features: name total in_use', *features, '== raw', *raw]
+
+
 def module_rows(out: str) -> list[str]:
     """The ``name/version`` lines of a ``module -t`` listing: directory headers (``...:``) and blanks dropped."""
     return [line.strip() for line in out.splitlines() if line.strip() and not line.rstrip().endswith(':')]
+
+
+#: The reads that load a module first, each from its one argument string.
+_MODULE_READS: Final[dict[str, Callable[[str], str]]] = {
+    'modules': modules_command,
+    'where': lambda arg: where_command(*arg.partition(' ')[::2]),
+    'licenses': licenses_command,
+    'find': lambda arg: find_command(*_module_and(arg, 'find', 'name')),
+}
 
 
 def command_of(what: str, repo: str, root: str) -> str:
@@ -215,11 +308,8 @@ def command_of(what: str, repo: str, root: str) -> str:
     if what not in READS:
         msg = f'look: {what!r} is not a read -- the reads are {", ".join(READS)}; there is no free-form command'
         raise ValueError(msg)
-    if what == 'modules':
-        return modules_command(repo)
-    if what == 'where':
-        module, _, tool = repo.partition(' ')
-        return where_command(module, tool)
+    if what in _MODULE_READS:
+        return _MODULE_READS[what](repo)
     if (what in _TAKES) != bool(repo):
         msg = 'look: stuck and inventory take one home-relative path; no other read takes one'
         raise ValueError(msg)
@@ -366,7 +456,11 @@ def look(
         say(str(refused) if str(refused).startswith('look:') else f'look: {user}: refused -- {refused}{door}')
         return 2
     say(f'{user}@{target.host}: {what}{f" {repo}" if repo else ""}')
-    rows: Callable[[str], list[str]] = {'inventory': inventory.rows, 'modules': module_rows}.get(what, _lines)
+    rows: Callable[[str], list[str]] = {
+        'inventory': inventory.rows,
+        'modules': module_rows,
+        'licenses': license_rows,
+    }.get(what, _lines)
     shown = rows(out)
     for line in shown:
         say(line)
@@ -384,7 +478,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--account', required=True, help='one account of the fleet')
     parser.add_argument('what', help=f'one of: {", ".join(READS)}')
     parser.add_argument(
-        'repo', nargs='*', help='the path of stuck/inventory, the pattern of modules, <module> <tool> of where'
+        'repo',
+        nargs='*',
+        help='the path of stuck/inventory, the pattern of modules, <module> <tool> of where, '
+        '<module> of licenses, <module> <name> of find',
     )
     args = parser.parse_args(list(argv or ()))
     return look(
