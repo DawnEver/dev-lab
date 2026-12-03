@@ -78,6 +78,7 @@ __all__ = [
     'NEAREST',
     'RUNNING',
     'SETTLED',
+    'STANDING_WINDOW',
     'DocsOnly',
     'carried',
     'carry_from',
@@ -98,6 +99,8 @@ __all__ = [
 #: The states that are a part's verdict; ``pending`` is a claim and ``error`` a release.
 SETTLED: Final = frozenset({'success', 'failure'})
 
+#: How many earlier tips :func:`docs_only` hands its *prefetch* at once: a small pool, never the whole history.
+STANDING_WINDOW: Final = 4
 #: How many ancestor runs B looks back at, nearest first -- each costs one footprint parse.
 NEAREST: Final = 3
 
@@ -331,7 +334,12 @@ class DocsOnly:
 
 
 def docs_only(
-    root: Path, b: str, standing: Callable[[str], CommitStatus | str], *, data_waits: bool = True
+    root: Path,
+    b: str,
+    standing: Callable[[str], CommitStatus | str],
+    *,
+    data_waits: bool = True,
+    prefetch: Callable[[Sequence[str]], None] = lambda _shas: None,
 ) -> DocsOnly | None:
     """DOCS-ONLY-CARRIES: what *b* takes instead of a run, ``None`` when *b* runs itself.
 
@@ -342,8 +350,15 @@ def docs_only(
     docstring) -- a test part's rule only: a review (*data_waits* off) carries nothing per outcome.
     An untested head in between is read through: when it touched code, the diff from the tested
     head holds that code, and *b* runs.
+
+    *prefetch* is handed the next :data:`STANDING_WINDOW` earlier tips before *standing* asks of them, so a reader
+    reads their statuses concurrently and stops at the window holding the first tested one -- one by one, they cost
+    a consumer's queue read 15.6 s (2026-12-03).
     """
-    for sha in earlier_tips(root, b):
+    tips = earlier_tips(root, b)
+    for at, sha in enumerate(tips):
+        if at % STANDING_WINDOW == 0:
+            prefetch(tips[at : at + STANDING_WINDOW])
         stood = standing(sha)
         if stood:
             if equivalent(root, sha, b):
