@@ -152,6 +152,8 @@ class ClaimPass:
     seat_runs: dict[str, str] = dataclasses.field(default_factory=dict[str, str])
     #: The key of a part this pass left waiting for room on the cluster seat ('': none): requests then wait.
     parts_waiting: str = ''
+    #: The cores this cluster seat's running requests hold, counting the requests this pass claims.
+    request_cores: float = 0.0
     ahead: list[tuple[str, Mapping[str, float]]] = dataclasses.field(default_factory=list)  # (key, demand) to protect
     over: dict[str, tuple[Candidate, Mapping[str, float], Outlook]] = dataclasses.field(default_factory=dict)
 
@@ -312,7 +314,7 @@ class ClaimPass:
             return f'{NO_HOST} on a {role} cluster seat runs a request: only a verification seat does'
         return seat_refusal(
             self.request_bound, self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,
-            parts_waiting=self.parts_waiting,
+            parts_waiting=self.parts_waiting, held_cores=self.request_cores,
         )  # fmt: skip
 
     def _blocked(self, wanted: Candidate) -> tuple[str, frozenset[str]]:
@@ -413,6 +415,7 @@ class ClaimPass:
             self._took(wanted, needed)
             if self.serve.hpc:
                 self.seat_runs[one.sha] = one.context
+                self.request_cores += self._declared(wanted).cpu if wanted.kind == REQUEST else 0.0
         elif one.box:
             release(BoxClaim(one.box, 0.0))  # another host holds the part: its box claim is not ours to keep
         return one, ''

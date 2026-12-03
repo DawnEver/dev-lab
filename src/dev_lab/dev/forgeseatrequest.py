@@ -11,11 +11,13 @@ THE BOUND KEEPS PART WORK FIRST. The seat's machine file declares what one reque
     cpu = 4
     mem = "16 GiB"
     wall = "2 h"
-    concurrent = 1
+    max_cores = 16       # cores every running request on this seat may hold together
 
-A request over it, past the cap, or met while a part of the pass waits for room on the seat, waits named
-(:func:`seat_refusal`). A request also waits while a run of its own commit holds the seat: both would share the
-commit's cluster run tree. ``forge try`` reads the same bound off the seat's card (:meth:`RequestBound.card`).
+A request over it, one whose cpu would lift the cores the seat's running requests hold past ``max_cores`` (user
+ruling 2026-12-03: one cap on cores in use, which subsumes a count of requests), or one met while a part of the
+pass waits for room on the seat, waits named (:func:`seat_refusal`). A request also waits while a run of its own
+commit holds the seat: both would share the commit's cluster run tree.
+``forge try`` reads the same bound off the seat's card (:meth:`RequestBound.card`).
 """
 
 from __future__ import annotations
@@ -28,24 +30,24 @@ from typing import Any, Final, cast
 from lab_commons.box import GB
 from lab_commons.quantity import QuantityRefused, parse
 
-from dev_lab.dev.forgerequest import CONTEXT_PREFIX, TESTS, Declared
+from dev_lab.dev.forgerequest import TESTS, Declared
 from dev_lab.dev.forgeschedule import NO_HOST
 
 __all__ = ['TABLE', 'RequestBound', 'bound_of', 'seat_collect', 'seat_refusal']
 
 #: Where a seat declares its request bound: the ``requests`` key of the machine file's ``[serve]`` table.
 TABLE: Final = '[serve.requests]'
-_KEYS: Final = frozenset({'cpu', 'mem', 'wall', 'concurrent'})
+_KEYS: Final = frozenset({'cpu', 'mem', 'wall', 'max_cores'})
 
 
 @dataclass(frozen=True)
 class RequestBound:
-    """What one request may ask of a seat, and how many it runs at once."""
+    """What one request may ask of a seat, and how many cores all its running requests may hold together."""
 
     cpu: float
     mem_gb: float
     wall_s: float
-    concurrent: int
+    max_cores: float
 
     def over(self, cpu: float, mem_gb: float, wall_s: float) -> str:
         """Why a request of this size exceeds the bound, ``''`` when it fits."""
@@ -58,14 +60,14 @@ class RequestBound:
 
     def card(self) -> dict[str, float]:
         """The bound as a host card carries it (``forge try`` reads it there)."""
-        return {'cpu': self.cpu, 'mem_gb': self.mem_gb, 'wall_s': self.wall_s, 'concurrent': float(self.concurrent)}
+        return {'cpu': self.cpu, 'mem_gb': self.mem_gb, 'wall_s': self.wall_s, 'max_cores': self.max_cores}
 
     @classmethod
     def of_card(cls, row: Mapping[str, Any]) -> RequestBound | None:
         """The bound a card carries; ``None`` when it carries none."""
         if not row:
             return None
-        return cls(float(row['cpu']), float(row['mem_gb']), float(row['wall_s']), int(row['concurrent']))
+        return cls(float(row['cpu']), float(row['mem_gb']), float(row['wall_s']), float(row['max_cores']))
 
 
 def bound_of(serve: Mapping[str, Any]) -> RequestBound | None:
@@ -85,11 +87,13 @@ def bound_of(serve: Mapping[str, Any]) -> RequestBound | None:
         wall = parse(f'{TABLE} wall', row['wall'], 'duration', positive=True)
     except QuantityRefused as bad:
         raise ValueError(str(bad)) from bad
-    cpu, concurrent = row['cpu'], row['concurrent']
-    if not isinstance(cpu, (int, float)) or cpu <= 0 or not isinstance(concurrent, int) or concurrent < 1:
-        msg = f'{TABLE} cpu must be a positive number and concurrent a positive integer; got {cpu!r}, {concurrent!r}'
+    cpu, cores = row['cpu'], row['max_cores']
+    if not all(isinstance(one, (int, float)) and one > 0 for one in (cpu, cores)) or float(str(cpu)) > float(
+        str(cores)
+    ):
+        msg = f'{TABLE} cpu and max_cores must be positive numbers, cpu <= max_cores; got {cpu!r}, {cores!r}'
         raise ValueError(msg)
-    return RequestBound(float(cpu), mem / GB, wall, concurrent)
+    return RequestBound(float(str(cpu)), mem / GB, wall, float(str(cores)))
 
 
 def seat_refusal(
@@ -99,13 +103,16 @@ def seat_refusal(
     sha: str,
     runs: Mapping[str, str],
     parts_waiting: str,
+    held_cores: float = 0.0,
 ) -> str:
     """Why a verification seat does not claim the request *declared* at *sha* now, ``''`` when it does.
 
     *runs* is every run this seat holds, sha -> its status context; *parts_waiting* the key of a part this pass
-    left waiting for room on the seat (``''``: none).
+    left waiting for room on the seat (``''``: none); *held_cores* the cores its running requests hold.
     """
-    return _unrunnable(bound, declared) or _waiting(bound, sha=sha, runs=runs, parts_waiting=parts_waiting)
+    return _unrunnable(bound, declared) or _waiting(
+        bound, declared.cpu, sha=sha, runs=runs, parts_waiting=parts_waiting, held_cores=held_cores
+    )
 
 
 def _unrunnable(bound: RequestBound | None, declared: Declared) -> str:
@@ -117,13 +124,23 @@ def _unrunnable(bound: RequestBound | None, declared: Declared) -> str:
     return bound.over(declared.cpu, declared.mem / GB, declared.wall)
 
 
-def _waiting(bound: RequestBound | None, *, sha: str, runs: Mapping[str, str], parts_waiting: str) -> str:
-    """Why a request this seat can run waits now: its commit's run, the concurrent cap, or a part waiting first."""
+def _waiting(
+    bound: RequestBound | None,
+    cpu: float,
+    *,
+    sha: str,
+    runs: Mapping[str, str],
+    parts_waiting: str,
+    held_cores: float,
+) -> str:
+    """Why a request this seat can run waits now: its commit's run, ``max_cores``, or a part waiting first."""
     if sha in runs:
         return f'waiting: a run of its commit ({runs[sha]}) holds this seat'
-    running = sum(context.startswith(CONTEXT_PREFIX) for context in runs.values())
-    if bound is not None and running >= bound.concurrent:
-        return f'waiting: {running} request(s) run on this seat, at {TABLE} concurrent {bound.concurrent}'
+    if bound is not None and held_cores + cpu > bound.max_cores:
+        return (
+            f'waiting: running requests hold {held_cores:g} core(s) and this one asks {cpu:g}, past {TABLE} '
+            f'max_cores {bound.max_cores:g}'
+        )
     if parts_waiting:
         return f'waiting: {parts_waiting} waits for room on this seat, and parts keep priority over requests'
     return ''

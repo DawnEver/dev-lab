@@ -250,6 +250,8 @@ class Run:
     #: The ``request/<n>`` context of a request a verification seat runs (:mod:`dev_lab.dev.forgeseatrequest`); ''
     #: for a part. A request is pinned to its sha: never superseded, settled on its own context.
     request: str = ''
+    #: The cores a request run holds (its claimed demand), counted against ``[serve.requests] max_cores``.
+    cpu: float = 0.0
 
     @property
     def context(self) -> str:

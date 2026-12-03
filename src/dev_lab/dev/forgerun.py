@@ -160,6 +160,7 @@ def start(work: Work, owner: Claim) -> Run:
         repo_url=part.repo_url, sha=work.sha, ref=work.ref, collect=part.collect, output=str(part.output),
         owner=owner.description(), platform=work.platform, outputs=part.outputs, scope=work.scope,
         request=work.request if work.request.startswith(CONTEXT_PREFIX) else '',
+        cpu=float(work.demand.get('cpu', 0.0)),
     )  # fmt: skip
     save(run)
     return run

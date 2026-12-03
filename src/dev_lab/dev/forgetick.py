@@ -175,9 +175,17 @@ def _parts_first(ranked: Sequence[Ranked], *, seat: bool) -> list[Ranked]:
     return sorted(ranked, key=lambda one: one.candidate.kind == REQUEST) if seat else list(ranked)
 
 
-def _seat_runs(root: Path) -> dict[str, str]:
-    """Every run this seat holds of *root*'s repo, sha -> its status context."""
-    return {run.sha: run.context for run in forgerunstate.live(origin_url(root), refused=lambda _why: None)}
+def _held(root: Path, given: tuple[Mapping[str, str], float] | None, *, seat: bool) -> tuple[Mapping[str, str], float]:
+    """*given*, else a seat's own runs (:func:`_seat_runs`); nothing off a seat."""
+    if given is not None:
+        return given
+    return _seat_runs(root) if seat else ({}, 0.0)
+
+
+def _seat_runs(root: Path) -> tuple[dict[str, str], float]:
+    """Every run this seat holds of *root*'s repo, sha -> its status context; and the cores its requests hold."""
+    runs = forgerunstate.live(origin_url(root), refused=lambda _why: None)
+    return {run.sha: run.context for run in runs}, sum(run.cpu for run in runs if run.request)
 
 
 def tick(
@@ -210,7 +218,7 @@ def tick(
     yields: Callable[[Candidate], str] | None = None,
     slice_s: float | None = None,
     role: str = '',
-    seat_runs: Mapping[str, str] | None = None,
+    seat_runs: tuple[Mapping[str, str], float] | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
@@ -246,9 +254,10 @@ def tick(
     a part it holds waits, named. ``None`` holds nothing. *slice_s* is the pass's TIME SLICE, counted on *clock* from
     the tick's start (G-REQ-STARVE: a 25 min pass never reached its requests): once spent, a part is not considered
     and waits, named (:data:`~dev_lab.dev.forgeschedule.SLICE_SPENT`), while every request still is. ``None``: no slice.
-    *role* is a cluster seat's ``[deploy] role`` and *seat_runs* every run it holds, sha -> context (default: its run
-    files, :func:`dev_lab.dev.forgerunstate.live`): a verification seat claims a request within its ``[serve.requests]``
-    bound (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first.
+    *role* is a cluster seat's ``[deploy] role`` and *seat_runs* every run it holds, sha -> context, with the cores
+    its requests hold (default: its run files, :func:`dev_lab.dev.forgerunstate.live`): a verification seat claims a
+    request within its ``[serve.requests]`` bound
+    (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first.
     """
     began = clock()
     lines = status_flushed(root, client)
@@ -295,7 +304,7 @@ def tick(
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
         files_held=account_files_held if serve.hpc else lambda: '',
         seat_role=role, request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
-        seat_runs=dict(_seat_runs(root) if seat_runs is None and serve.hpc else seat_runs or {}),
+        seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches
     mine = (declared(config_path(), origin_url(root)) if verify is None else tuple(verify)) if serve.hpc else ()

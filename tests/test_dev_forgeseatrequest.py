@@ -26,7 +26,7 @@ from dev_lab.dev.forgetry import room
 NOW = datetime(2026, 12, 3, 12, tzinfo=UTC)
 SHA = 'a' * 40
 PATHS = ('tests/test_a.py',)
-BOUND = RequestBound(cpu=4.0, mem_gb=16.0, wall_s=7200.0, concurrent=1)
+BOUND = RequestBound(cpu=4.0, mem_gb=16.0, wall_s=7200.0, max_cores=6.0)
 REQ = Candidate('r', 'main', SHA, 'linux', REQUEST, NOW, 'slurm:u', number=7, producer=TESTS, paths=PATHS)
 PART = Candidate('r', 'main', 'b' * 40, 'base', 'part', NOW, 'slurm:u')
 
@@ -59,10 +59,15 @@ def test_a_request_over_the_bound_waits_naming_the_bound() -> None:
     assert 'wall' in _seat(declared=_declared(wall_s=3 * 3600.0))._seat_refusal(REQ)
 
 
-def test_the_concurrent_cap_holds_a_second_request() -> None:
+def test_max_cores_holds_a_request_past_the_cores_running_requests_hold() -> None:
     taken = _seat()
-    taken.seat_runs[('c' * 40)] = 'request/3'
-    assert 'concurrent 1' in taken._seat_refusal(REQ)
+    taken.seat_runs['c' * 40] = 'request/3'
+    taken.request_cores = 5.0
+    why = taken._seat_refusal(REQ)
+    assert 'max_cores 6' in why
+    assert 'hold 5 core(s)' in why
+    taken.request_cores = 4.0
+    assert taken._seat_refusal(REQ) == '', 'PLANTED CONTROL: 4 held + 2 asked fits 6'
 
 
 def test_part_work_keeps_priority_on_the_seat() -> None:
@@ -86,17 +91,19 @@ def test_only_the_tests_producer_runs_as_a_cluster_part() -> None:
 
 
 def test_a_request_waits_while_a_run_of_its_commit_holds_the_seat() -> None:
-    taken = _seat(bound=RequestBound(4.0, 16.0, 7200.0, 2))
+    taken = _seat(bound=RequestBound(4.0, 16.0, 7200.0, 16.0))
     taken.seat_runs[SHA] = 'tests/base'
     assert 'run of its commit' in taken._seat_refusal(REQ)
 
 
 def test_bound_of_reads_the_table_and_refuses_a_bad_key() -> None:
-    table = {'requests': {'cpu': 4, 'mem': '16 GiB', 'wall': '2 h', 'concurrent': 1}}
+    table = {'requests': {'cpu': 4, 'mem': '16 GiB', 'wall': '2 h', 'max_cores': 6}}
     assert bound_of(table) == BOUND
     assert bound_of({}) is None
-    with pytest.raises(ValueError, match='concurrent'):
+    with pytest.raises(ValueError, match='max_cores'):
         bound_of({'requests': {'cpu': 4, 'mem': '16 GiB', 'wall': '2 h'}})
+    with pytest.raises(ValueError, match='cpu <= max_cores'):
+        bound_of({'requests': {**table['requests'], 'cpu': 8}})
     with pytest.raises(ValueError, match='gpu'):
         bound_of({'requests': {**table['requests'], 'gpu': 1}})
 
