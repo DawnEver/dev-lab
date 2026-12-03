@@ -83,7 +83,7 @@ def test_a_door_missing_until_the_upgrade_names_the_upgrade_step() -> None:
     assert 'its door after step 1 (installed by that ops.upgrade)' in lines[2]
 
 
-FAMILY = '>=3.14,<3.15'
+FAMILY = '==3.14.*'
 
 
 def _upgrading(answer: str) -> tuple[bool, list[str]]:
