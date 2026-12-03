@@ -16,7 +16,7 @@ import pytest
 from lab_commons import launch
 from lab_commons.hpc.builds import Builds
 
-from dev_lab.dev.hpcaccount import prep, tick
+from dev_lab.dev.hpcaccount import prep, steps, tick
 from dev_lab.dev.hpcaccount import spec as deploy_spec
 from dev_lab.dev.hpcaccount.checks import PINNED_RUST
 from dev_lab.dev.hpcaccount.steps import STAMP
@@ -235,3 +235,42 @@ def test_the_login_tick_never_runs_rustup_or_cargo(tmp_path: Path, monkeypatch: 
     assert tick.prep_build('alpha', home=tmp_path, config=machine) == 0
     assert any('rustup' in line for line in ran)
     assert any('cargo --version' in line for line in ran)
+
+
+def test_an_unlocked_native_repo_is_refused_before_the_prep_job_is_asked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NATIVE-BUILD-USES-ITS-LOCK: no sbatch for a checkout whose commit tracks no Cargo.lock; the cause is named.
+
+    PLANTED CONTROL: the same checkout with its lock tracked is asked of the job.
+    """
+    spec, _machine = _deployed(tmp_path, root=tmp_path.as_posix())
+    asked: list[str] = []
+    why: list[str | None] = ['NATIVE-BUILD-USES-ITS-LOCK: alpha tracks no rust/Cargo.lock (untracked)']
+    monkeypatch.setattr(tick, 'update', lambda *_a: 0)
+    monkeypatch.setattr(tick, 'declared', lambda _c: Builds(install='uv sync'))
+    monkeypatch.setattr(tick, 'env_key', lambda *_a: 'k1')
+    monkeypatch.setattr(tick.nativelock, 'refusal', lambda _checkout: why[0])
+
+    def submit(_checkout: Path, _key: str, **kw: str) -> str:
+        asked.append(kw['script'])
+        return 'submitted job 7'
+
+    step = tick.Step(tick.Tools(), dry=False)
+    said = tick._refresh(step, spec, tmp_path, spec.repos[1], submit)
+    assert 'rust/Cargo.lock (untracked)' in said
+    assert asked == []
+    why[0] = None
+    assert 'submitted job 7' in tick._refresh(step, spec, tmp_path, spec.repos[1], submit)
+    assert len(asked) == 1
+
+
+def test_the_prep_build_runs_cargo_locked(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The venv install (maturin through uv) runs under MATURIN_PEP517_ARGS=--locked: crates as the lock pins."""
+    spec, _machine = _deployed(tmp_path, root=tmp_path.as_posix())
+    seen: list[dict[str, str]] = []
+    monkeypatch.setattr(steps, 'declared', lambda _c: Builds(install='uv sync'))
+    monkeypatch.setattr(steps, 'env_key', lambda *_a: 'k1')
+    monkeypatch.setattr(steps, '_beside', lambda _s, _n, _c, _i, env: seen.append(dict(env)) or 3)
+    assert steps.build(steps.Step(steps.Tools(), dry=False), spec, tmp_path, spec.repos[1]) == 3
+    assert seen[0]['MATURIN_PEP517_ARGS'] == '--locked'

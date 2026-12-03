@@ -56,15 +56,27 @@ def test_a_schema_diff_needs_review_naming_its_paths() -> None:
 
 def test_a_body_without_a_verdict_line_needs_evidence() -> None:
     got = admission(('src/pkg/x.py',), 'VERDICT pending, trust me', conflict=False, substantive=V1)
-    assert got.evidence_missing == ('a VERDICT line (the targeted verify output) in the PR body',)
+    assert got.evidence_missing == ('missing a VERDICT line (the targeted verify output) in the PR body',)
     assert got.verdict == NEEDS_EVIDENCE
+
+
+def test_a_failing_verdict_line_is_named_present_and_failing_with_its_doors() -> None:
+    body = 'VERDICT result=FAIL tree=sha256:ab env=k log=sha256:cd@12 selector=tests/unit/test_x.py'
+    got = admission(('src/pkg/x.py',), body, conflict=False, substantive=V1)
+    assert got.verdict == NEEDS_EVIDENCE
+    said = got.describe()
+    assert 'missing' not in said
+    assert 'present and failing' in said
+    assert 'selector=tests/unit/test_x.py' in said
+    assert 're-measure' in said
+    assert 'breakglass' in said
 
 
 def test_a_rust_diff_without_a_cargo_line_needs_evidence() -> None:
     paths = ('rust/crates/a/src/lib.rs',)
     got = admission(paths, VERDICT, conflict=False, substantive=V1)
     assert got.verdict == NEEDS_EVIDENCE
-    assert 'cargo' in got.evidence_missing[0]
+    assert 'missing a cargo' in got.evidence_missing[0]
     assert admission(paths, f'{VERDICT}\n{CARGO}', conflict=False, substantive=V1).verdict == ADMISSIBLE
     clippy = 'Finished `dev` profile [unoptimized] target(s) in 3.1s (cargo clippy)'
     assert admission(('rust/Cargo.toml',), f'{VERDICT}\n{clippy}', conflict=False, substantive=V1).evidence_present

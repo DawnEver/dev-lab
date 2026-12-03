@@ -15,6 +15,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'lockreach',
     'lockpins',
     'lockwait',
+    'nativelock',  # ORIGINAL: a native build resolves crates from its committed Cargo.lock, --locked (2026-12-03)
     # ORIGINAL: each Rust repo pinned its own toolchain; the family fact had no source (2026-11-24).
     'rusttoolchain',
     # ORIGINAL: each repo and runner chose its own Python; the family interpreter had no source (2026-11-27).

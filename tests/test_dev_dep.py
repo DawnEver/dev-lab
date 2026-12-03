@@ -542,3 +542,17 @@ def test_a_sync_that_rebuilds_no_native_asks_no_build_claim(monkeypatch: pytest.
     built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd(), builds=True)
     assert built.record is not None
     assert '--queue-s' in built.argv
+
+
+def test_a_native_sync_runs_cargo_locked_and_refuses_an_untracked_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """NATIVE-BUILD-USES-ITS-LOCK on the local path: the build env says --locked; a missing lock refuses first."""
+    monkeypatch.setattr(_dep_build.cargostep, 'tracked_workspaces', lambda _root: ('Cargo.toml',))
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())
+    monkeypatch.setattr(_dep_build, '_origin', lambda _root: '')
+    monkeypatch.setattr(_dep_build.nativelock, 'refusal', lambda _root, _sha='HEAD': None)
+    built = _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
+    assert built.env['MATURIN_PEP517_ARGS'] == '--locked'
+    monkeypatch.setattr(_dep_build.nativelock, 'refusal', lambda _root, _sha='HEAD': 'tracks no Cargo.lock (untracked)')
+    with pytest.raises(_dep_build.nativelock.UnlockedNative, match='untracked'):
+        _dep_build.NativeBuild.of(['uv', 'sync'], Path.cwd())
