@@ -85,6 +85,13 @@ def main(
         return 0
     try:
         sink.write(spawn([python, '-m', 'dev_lab.dev.machinehooks', 'run', event], json.dumps(payload)))
+    except subprocess.TimeoutExpired:
+        # cut, not rerun here: the checks bound themselves (sessionlanes.BUDGET_S), so a run past this bound is a
+        # stuck environment, and a second full run in-process would only double the wait
+        sink.write(
+            f'machinehooks: the {event} checks in {python} passed their {_RUN_S} s bound and were cut '
+            f'(HOOK-UNDER-FIVE-SECONDS): a stuck environment, not rerun here\n'
+        )
     except (OSError, subprocess.SubprocessError) as failed:
         sink.write(f'machinehooks: the machine environment {python} did not run ({failed}); checking here\n')
         run(event, payload, out=sink)
