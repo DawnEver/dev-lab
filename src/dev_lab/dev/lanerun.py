@@ -13,7 +13,6 @@ subtree children first, and names every one it could not stop and why -- refused
 
 from __future__ import annotations
 
-import os
 import shlex
 import tomllib
 from collections.abc import Callable, Mapping
@@ -50,12 +49,12 @@ def _declared_target(lane: Path) -> Path | None:
     return lane / target if isinstance(target, str) and target else None
 
 
-def lane_roots(lane: Path, env: Mapping[str, str] | None = None) -> tuple[Path, ...]:
-    """Where *lane*'s runs live: the lane itself and every cargo target dir it declares (config, then env)."""
-    env = os.environ if env is None else env
+def lane_roots(lane: Path) -> tuple[Path, ...]:
+    """Where *lane*'s runs live: the lane itself and the cargo target dir its ``.cargo/config.toml`` declares.
+
+    ``CARGO_TARGET_DIR`` is not read (ENV-IS-READ-ONCE, class A): a lane that builds elsewhere declares it.
+    """
     roots = [lane, _declared_target(lane)]
-    if target := env.get('CARGO_TARGET_DIR'):
-        roots.append(Path(target) if Path(target).is_absolute() else lane / target)
     found: list[Path] = []
     for root in roots:
         if root is not None and (resolved := root.resolve()) not in found:
