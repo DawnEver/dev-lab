@@ -97,6 +97,29 @@ def test_the_deadline_stops_a_verb_blocked_in_a_lock_and_names_that_phase(capsys
     assert 'wait_for_lock' in said
 
 
+def test_a_verb_stopped_in_a_child_process_names_the_command_it_waited_on(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """v1 2026-12-03: ``forge queue`` stopped twice in phase ``git`` naming only the frame, never which git call.
+
+    The refusal names the child's command line, so the slow read is named rather than guessed, and the door says
+    what a slow git read is cleared by.
+    """
+    stopped: list[int] = []
+
+    def slow_child() -> int:
+        subprocess.run([sys.executable, '-c', 'import time; time.sleep(1.5)  # planted-slow-git'], check=False)
+        return 0
+
+    forgedeadline.bounded(slow_child, ['queue'], deadline_s=0.2, stop=stopped.append)
+    said = capsys.readouterr().err
+    assert stopped == [1]
+    assert 'phase `git`' in said
+    assert 'planted-slow-git' in said, f'the command the verb waited on is named: {said}'
+    assert 'slow_child' in said
+    assert 'one batched walk' in said, 'the door names the remedy for a per-item git loop'
+
+
 def test_every_forge_verb_runs_under_the_one_declared_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[list[str], float]] = []
 
