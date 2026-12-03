@@ -25,7 +25,7 @@ const { spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { interpreter } = require('./venv_resolver.cjs');
+const { interpreter, missingBase } = require('./venv_resolver.cjs');
 
 // Facts are shared with Python and installed unchanged beside this launcher.
 function nativeSession(env) {
@@ -95,6 +95,15 @@ if (!python) {
 }
 
 const args = process.argv.slice(2);
+// VENV-BASE-PYTHON-PRESENT (2026-12-03): a venv whose base interpreter was removed fails to spawn with only the uv
+// trampoline's `entity not found`; the base is checked first, so the cause and the reinstall door are named.
+const owner = roots.find((root) => interpreter(root) === python);
+const gone = owner && missingBase(owner);
+if (gone) {
+  process.stderr.write(`[hook] ${gone}; ${args.join(' ')} did not run; not a refusal, so it passed\n`);
+  recordWall(owner, args, 'VENV-BASE-PYTHON-PRESENT');
+  process.exit(0);
+}
 const run = spawnSync(python, args, { stdio: ['inherit', 'inherit', 'pipe'] });
 const stderr = run.stderr ? run.stderr.toString('utf8') : '';
 const fault = wiringFault(run.status, stderr);
