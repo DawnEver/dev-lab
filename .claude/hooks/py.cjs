@@ -95,6 +95,19 @@ if (!python) {
 }
 
 const args = process.argv.slice(2);
+// BASE-PYTHON-QUARANTINED (2026-12-03): on-access antivirus deletes uv's base python.exe; the venv's interpreter
+// then cannot start and the hook dies unexplained. The venv's pyvenv.cfg names the base: absent, the cause and the
+// reinstall door are named, the wall recorded, and the hook passes.
+const base = baseMissing(python);
+if (base) {
+  process.stderr.write(
+    `[hook] BASE-PYTHON-QUARANTINED: the base python ${base.home} of ${python} is absent (likely antivirus ` +
+      `quarantine), so ${args.join(' ')} did not run; not a refusal, so it passed -- door: ` +
+      `uv python install ${base.version} --reinstall; ask IT for a Sophos exclusion\n`,
+  );
+  recordWall(roots[0], args, 'BASE-PYTHON-QUARANTINED');
+  process.exit(0);
+}
 const run = spawnSync(python, args, { stdio: ['inherit', 'inherit', 'pipe'] });
 const stderr = run.stderr ? run.stderr.toString('utf8') : '';
 const fault = wiringFault(run.status, stderr);
@@ -198,4 +211,20 @@ function recordWall(root, argv, rule) {
     };
     fs.appendFileSync(path.join(dir, 'walls.jsonl'), `${JSON.stringify(line)}\n`);
   } catch {}
+}
+
+// The venv's base interpreter directory and version when pyvenv.cfg names a `home` that no longer exists, else null.
+function baseMissing(python) {
+  let cfg;
+  try {
+    cfg = fs.readFileSync(path.join(path.dirname(path.dirname(python)), 'pyvenv.cfg'), 'utf8');
+  } catch {
+    return null;
+  }
+  const keys = Object.fromEntries(
+    cfg.split(/\r?\n/).map((line) => line.match(/^\s*([\w-]+)\s*=\s*(.*?)\s*$/)).filter(Boolean)
+      .map((m) => [m[1], m[2]]),
+  );
+  if (!keys.home || fs.existsSync(keys.home)) return null;
+  return { home: keys.home, version: keys.version_info || keys.version || '<version>' };
 }

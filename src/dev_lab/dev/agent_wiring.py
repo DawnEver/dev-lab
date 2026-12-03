@@ -124,9 +124,33 @@ WRITE_TOOLS: Final = ('Write', 'Edit', 'MultiEdit', 'NotebookEdit')
 DISPATCH_MODULE: Final = 'dev_lab.dev.hookdispatch'
 
 
+#: The event whose row restores a quarantined launcher from the git index before it runs.
+SELF_HEAL_EVENT: Final = 'SessionStart'
+
+
 def dispatch_command(event: str) -> str:
-    """The settings command for *event*: the launcher, the dispatcher, the event -- nothing a release can move."""
-    return f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m {DISPATCH_MODULE} {event}'
+    """The settings command for *event*: the launcher, the dispatcher, the event -- nothing a release can move.
+
+    LAUNCHER-QUARANTINED (2026-12-03): on-access antivirus deletes the tracked launcher, and node's bare
+    ``Cannot find module`` named neither cause nor door. The row checks the launcher in the shell first: absent, it
+    names the cause and the door and passes (exit 0); at :data:`SELF_HEAL_EVENT` it first restores the launcher
+    from the git index and says so.
+    """
+    name = Path(LAUNCHER_REL).name
+    heal = (
+        f'git -C "$CLAUDE_PROJECT_DIR" restore -- {LAUNCHER_REL} 2>/dev/null && [ -f "$l" ] && '
+        f'echo "[hook] restored {name} (likely antivirus quarantine)" >&2; '
+        if event == SELF_HEAL_EVENT
+        else ''
+    )
+    absent = (
+        f'echo "[hook] LAUNCHER-QUARANTINED: {name} absent (likely antivirus quarantine), so {event} hooks did not '
+        f'run -- door: git restore {LAUNCHER_REL}; ask IT for a Sophos exclusion" >&2; exit 0'
+    )
+    return (
+        f'l="$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}"; [ -f "$l" ] || {{ {heal}[ -f "$l" ] || {{ {absent}; }}; }}; '
+        f'node "$l" -m {DISPATCH_MODULE} {event}'
+    )
 
 
 class WireRefused(ValueError):
