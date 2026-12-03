@@ -51,6 +51,7 @@ carry (``carried 0`` of 55k cells); 427 of 5124 test files reach a memory path t
 from __future__ import annotations
 
 import dataclasses
+import re
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -176,7 +177,21 @@ def reached_tests(root: Path, integration: str, head: str) -> frozenset[str] | N
 
 
 def equivalent(root: Path, a: str, b: str) -> bool:
-    """Whether EVERY test file at *a* carries to its descendant *b* and *b* adds no test file (module docstring)."""
+    """Whether EVERY test file at *a* carries to its descendant *b* and *b* adds no test file (module docstring).
+
+    Two full object ids name immutable trees, so their answer is held for the process: ``forge queue`` asks it of
+    every part of a sha, and each answer parses the footprints (~1.8 s on a consumer, 2026-12-03).
+    """
+    key = (str(root), a, b)
+    if key in _EQUIVALENT:
+        return _EQUIVALENT[key]
+    answer = _equivalent(root, a, b)
+    if _FULL_SHA.fullmatch(a) and _FULL_SHA.fullmatch(b):  # a ref moves: never held
+        _EQUIVALENT[key] = answer
+    return answer
+
+
+def _equivalent(root: Path, a: str, b: str) -> bool:
     judged = _judged(root, a, b)
     if judged is None:
         return False
@@ -185,6 +200,10 @@ def equivalent(root: Path, a: str, b: str) -> bool:
     if not tests or test_files(prints.pyproject, sorted(set(changed) - prints.tracked)):
         return False
     return not any(prints.reaches(test, changed) for test in tests)
+
+
+_EQUIVALENT: dict[tuple[str, str, str], bool] = {}
+_FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
 
 
 def env_carries(root: Path, a: str, b: str, *, env_a: str, env_b: str) -> bool:
