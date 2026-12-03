@@ -342,3 +342,34 @@ def test_a_merge_that_did_not_land_says_refused_with_its_cause(
     assert code != 0
     assert 'NOT MERGED forge.example/owner/alpha#7' in err
     assert cause in err
+
+
+@pytest.mark.parametrize('argv', [['open', '--credential', 'c0ffee'], ['open', '--preflight']])
+def test_a_session_without_the_integrator_role_never_opens_a_wave(
+    argv: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.roles', frozenset)
+    send = _Recorder()
+    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path) == 2
+    assert send.sent == []
+    said = capsys.readouterr().err
+    assert 'integrator' in said
+    assert 'mark the PR ready (`python -m dev_lab.dev.forge pr ready <n>`); the integrator lands it' in said
+
+
+def test_a_session_without_the_integrator_role_never_merges_by_breakglass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.roles', frozenset)
+    send = _Recorder()
+    client = cast('Client', object())
+    assert merge_main(['7', '--reason', 'r'], cwd=tmp_path, client=client, table=_TABLE, send=send) == 2
+    assert send.sent == []
+    assert 'the integrator lands it' in capsys.readouterr().err
+
+
+def test_status_needs_no_role(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.roles', frozenset)
+    send = _Recorder()
+    assert wave_main(['status'], table=_TABLE, send=send) == 0
+    assert send.sent == [{'action': 'status'}]

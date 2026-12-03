@@ -14,6 +14,11 @@ hours and max-merges it is refused unspent. ``open --credential <id>`` opens on 
 (:mod:`dev_lab.dev.prcatchup`), stopping at the first PR that does not merge. ``close`` ends the wave early;
 ``ack [ID]`` records who acknowledged an audit report (no code; it never blocks a wave).
 
+ONLY THE INTEGRATOR OPENS BREAK-GLASS (the seat goal, 2026-12-03): ``breakglass open`` (its preflight included) and
+``pr breakglass`` refuse a session that does not hold the integrator role -- proved by a consent credential, never
+self-claimed (:func:`dev_lab.dev.hpcaccount.session.roles`) -- naming the seat's door: mark the PR ready; the
+integrator lands it.
+
 The endpoint is the machine file's ``[breakglass]`` table (``endpoint = "<account>@<host>"``, optional
 ``identity = "<ssh key path>"``); every request is one JSON line over ``ssh -T``
 (:func:`dev_lab.ops.consent.door.endpoint_send`, the consent client's one transport). The client holds no secret and
@@ -44,6 +49,7 @@ from dev_lab.dev.forgedraft import mark_ready
 from dev_lab.dev.forgegates import Wall, counts_as_verdict
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
+from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -74,6 +80,19 @@ WAVE: Final = 'breakglass.wave'
 Grant = Callable[..., Path]
 #: Proves a request can be granted and writes its receipt (:func:`dev_lab.ops.consent.client.preflight`).
 Preflight = Callable[..., Path]
+
+
+def _integrator_or_refuse(verb: str) -> bool:
+    """Whether this session holds the integrator role (:func:`roles`); if not, say the refusal and the seat's door."""
+    if INTEGRATOR in roles():
+        return True
+    emit(
+        f'[breakglass] {verb} belongs to the integrator alone and this session does not hold the {INTEGRATOR} role (a '
+        'consent credential: python -m dev_lab.dev.hpcaccount.session status). A seat lands by its own door: mark '
+        'the PR ready (`python -m dev_lab.dev.forge pr ready <n>`); the integrator lands it',
+        err=True,
+    )
+    return False
 
 
 def _wave_request(hours: float | str, max_merges: int | str) -> dict[str, Any]:
@@ -170,6 +189,8 @@ def wave_main(
     parser.add_argument('--hours', type=float, default=None, help='open --code: the wave window in hours')
     parser.add_argument('--max-merges', type=int, default=None, help='open --code: the merge cap of the wave')
     args = parser.parse_args(argv)
+    if args.action == 'open' and not _integrator_or_refuse('breakglass open'):
+        return _REFUSED
     if (config := _endpoint(table)) is None:
         return 2
     if args.action == 'open' and args.preflight:
@@ -248,6 +269,8 @@ def merge_main(
     args = parser.parse_args(argv)
     if len(args.numbers) > 1 and not args.queue:
         parser.error('several PRs merge only as a queue: add --queue')
+    if not _integrator_or_refuse('pr breakglass'):
+        return _REFUSED
     if (config := _endpoint(table)) is None:
         return 2
     root = Path.cwd() if cwd is None else cwd
