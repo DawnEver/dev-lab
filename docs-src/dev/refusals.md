@@ -55,6 +55,11 @@ HINT: a bare network verb loses only the retry; force, delete and no-verify push
 - **Why it is refused.** `dev_lab.dev.dep` is the one writer of a checkout's environment: it selects the declared extras, builds a side-by-side prefix and publishes it, and runs `uv sync` through the network door itself. A bare `uv sync` -- raw, or behind `netverb --` -- builds a plain `.venv` with none of that. Measured 2026-11-26: such a sync built a checkout's environment and nothing refused it.
 - **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` for a new tree, or `{python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X]` to resync one.
 
+## REQUEST-BODY-PARSES
+
+- **Why it is refused.** A `forge issue create` labeled the request label (`forge:request`) IS a request, and the serve host reads its body with `dev_lab.dev.forgerequest.parse_body` and `parse_paths`. Consumer #1938: a request posted from PowerShell lost its TOML quotes in argv (`producer = femm_goldens`), so the host read no producer, and nothing refused the post. `dev_lab.dev.forgepublish.body_refusal` now parses the body exactly as the host will, and reads the producer it names at its sha, before anything is posted.
+- **The exit.** Write the body to a UTF-8 file and pass `--body-file F` (or pipe it: `--body-file -`), which no shell re-quotes; or open the request with `{python} -m dev_lab.dev.forge request <producer> --sha <sha>`, which writes the body itself.
+
 ## BOXED-CARGO
 
 - **Why it is refused.** A compiling cargo verb (`test`, `build`, `clippy`, `bench`, `run`) takes every core and as much memory as its link needs, and only a claim on the box ledger lets the other sessions on the machine queue around it. Measured on consumer #705 (comment 101384): `cargo test -j 2 --release -p <crate> --lib -- planar --test-threads=1`, run straight from a lane worktree, held 17.6 GB outside the ledger and starved every verify on the machine. `cargo fmt` compiles nothing and stays open.
