@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import hook_install, netverb
+from dev_lab.dev import hook_install, netverb, taskpublish
 from dev_lab.dev._netverb_argv import NotANetworkVerb, is_network_verb, spelled
 from dev_lab.dev._netverb_rows import ROWS
 from dev_lab.dev.netverb import (
@@ -895,8 +895,6 @@ def test_a_diverged_tasks_ledger_names_its_publisher(
 
 
 def test_the_ledger_publisher_door_merges_and_pushes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from dev_lab.dev import taskpublish  # noqa: PLC0415
-
     repo = _diverged_repo(tmp_path)
     monkeypatch.setattr(taskpublish, 'ledger', lambda: repo)
     monkeypatch.setattr(taskpublish, '_sleep', lambda _s: None)

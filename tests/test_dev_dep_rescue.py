@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import dep as dep_module
-from dev_lab.dev._dep_rescue import RULE, rescue_argv
+from dev_lab.dev._dep_rescue import RULE, rescue, rescue_argv
 from dev_lab.dev.venvpointer import HOME, POINTER, named
 
 _FAKE_UV = """import os, sys
@@ -124,8 +124,6 @@ def test_the_rescue_sync_never_inherits_an_ambient_interpreter_pin(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Consumer #1934: the plain rebuild resolves the project's requires-python, never a user-wide UV_PYTHON."""
-    from dev_lab.dev._dep_rescue import rescue  # noqa: PLC0415 -- the stdlib-only fallback itself
-
     monkeypatch.setenv('UV_PYTHON', '3.13')
     seen: dict[str, str] = {}
 
