@@ -14,6 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _forge_fake import Loopback, Recorder, answer, client, credential_env, git_out, make_repo, run_git, serve
@@ -500,18 +501,23 @@ def test_a_request_is_declared_once_per_queue_read(server, tmp_path: Path, monke
     _forge_of(tips, [])
     body = f'producer = "tests"\nsha = "{tips["feat/a"]}"\npaths = ["tests/test_x.py"]\n'
     issue = {**_issue(9, 'request'), 'body': body, 'created_at': NOW.isoformat(), 'labels': []}
-    monkeypatch.setattr(forgeschedule, 'labeled_issues', lambda _client, _label: (issue,))
+    other = {**issue, 'number': 10, 'body': body.replace('test_x', 'test_y')}
+    monkeypatch.setattr(forgeschedule, 'labeled_issues', lambda _client, _label: (issue, other))
     asked: list[tuple[str, str, tuple[str, ...]]] = []
+    sized: list[int] = []
+    monkeypatch.setattr(forgequeue, 'Capacity', SimpleNamespace(read=lambda: sized.append(1)))
 
-    def declared(_root: Path, sha: str, producer: str, paths=()) -> object:
+    def declared(_root: Path, sha: str, producer: str, paths=(), *, capacity=lambda: None) -> object:
         asked.append((sha, producer, tuple(paths)))
+        capacity()
         refusal = 'planted: no such producer'
         raise UndeclaredRequest(refusal)
 
     monkeypatch.setattr(forgeschedule, 'declared_request', declared)
     monkeypatch.setattr(forgequeue, 'declared_request', declared)
     seen = forgequeue.view(repo, client(FORGE, Loopback(server)), fetch=lambda _root: None)
-    assert asked == [(tips['feat/a'], 'tests', ('tests/test_x.py',))]
+    assert asked == [(tips['feat/a'], 'tests', (f'tests/test_{x}.py',)) for x in 'xy']
+    assert sized == [1], 'the box size is read once per queue read, not per request (72 GPU probes, 2026-12-03)'
     blocked = next(row['blocked'] for row in seen['queue'] if row['candidate'].startswith('issue/9'))
     assert blocked == 'planted: no such producer'
 
