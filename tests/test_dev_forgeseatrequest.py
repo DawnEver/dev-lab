@@ -2,12 +2,13 @@
 
 PLANTED CONTROLS: a ``tests`` request inside ``[serve.requests]`` is claimed on a verification seat; one over the
 bound waits naming the bound; a part left waiting for room on the seat keeps the seat (the request waits); a
-research seat never claims one; a seat with no ``[serve.requests]`` names the table to declare. ``forge try``
-judges a cluster card by the same bound.
+research seat claims only a request its owning session pins to it; a seat with no ``[serve.requests]`` names the
+table to declare. ``forge try`` judges a cluster card by the same bound.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -18,8 +19,8 @@ from lab_commons.compute.model import REQUEST, Candidate, Resources, Supply
 
 from dev_lab.dev.forgeclaim import Serving
 from dev_lab.dev.forgehosts import HostCard
-from dev_lab.dev.forgerequest import TESTS, Declared
-from dev_lab.dev.forgeseatrequest import RequestBound, bound_of, seat_collect
+from dev_lab.dev.forgerequest import SEAT_LABEL, TESTS, Declared, parse_seat, request_body
+from dev_lab.dev.forgeseatrequest import RequestBound, bound_of, research_sessions, seat_collect
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgetry import room
 
@@ -78,8 +79,65 @@ def test_part_work_keeps_priority_on_the_seat() -> None:
     assert 'parts keep priority' in why
 
 
-def test_a_research_seat_never_claims_a_request() -> None:
-    assert 'only a verification seat' in _seat(role='research')._seat_refusal(REQ)
+def _pinned(seat: str, host: str = 'box-a') -> Candidate:
+    return dataclasses.replace(REQ, labels=(f'{SEAT_LABEL}{seat}',), origin_host=host)
+
+
+def _research() -> ClaimPass:
+    taken = _seat(role='research')
+    taken.research_sessions = {'alice': 'box-a'}
+    return taken
+
+
+def test_a_research_seat_claims_only_a_request_its_owning_session_pins_to_it() -> None:
+    assert _research()._seat_refusal(_pinned('alice')) == ''
+    assert 'unpinned request' in _research()._seat_refusal(REQ)
+    assert 'belongs to session box-a; this request came from box-b' in _research()._seat_refusal(
+        _pinned('alice', 'box-b')
+    )
+    assert 'pinned to seat bob' in _research()._seat_refusal(_pinned('bob'))
+    unowned = _seat(role='research')
+    assert 'declares no owning session' in unowned._seat_refusal(_pinned('alice'))
+
+
+def test_a_research_seat_keeps_the_bound_and_max_cores() -> None:
+    assert 'cpu 8 > 4' in _research_with(_declared(cpu=8.0))._seat_refusal(_pinned('alice'))
+    held = _research()
+    held.request_cores = 5.0
+    assert 'max_cores 6' in held._seat_refusal(_pinned('alice'))
+
+
+def _research_with(declared: Declared) -> ClaimPass:
+    taken = _seat(role='research', declared=declared)
+    taken.research_sessions = {'alice': 'box-a'}
+    return taken
+
+
+def test_a_verification_seat_leaves_a_request_pinned_elsewhere() -> None:
+    assert 'pinned to seat bob' in _seat()._seat_refusal(_pinned('bob'))
+    assert _seat()._seat_refusal(_pinned('alice')) == '', 'PLANTED CONTROL: pinned to itself'
+
+
+def test_another_role_never_claims_a_request() -> None:
+    assert 'only a verification seat' in _seat(role='')._seat_refusal(REQ)
+
+
+def test_the_seat_pin_round_trips_through_the_body() -> None:
+    body = request_body(TESTS, SHA, PATHS, seat='rsa1', host='box-a')
+    assert parse_seat(body) == 'rsa1'
+    assert 'host = "box-a"' in body
+    assert parse_seat(request_body(TESTS, SHA, PATHS)) == ''
+
+
+def test_research_sessions_read_the_family_grants() -> None:
+    hpc = {
+        'grant': [
+            {'user': 'rsa1', 'role': 'research', 'session': 'box-a'},
+            {'user': 'rsv1', 'role': 'verification', 'session': 'box-z'},
+            {'user': 'rsa2', 'role': 'research'},
+        ]
+    }
+    assert research_sessions(hpc) == {'rsa1': 'box-a'}
 
 
 def test_a_seat_without_a_bound_names_the_table() -> None:
@@ -129,7 +187,7 @@ def test_try_judges_a_cluster_card_by_its_request_bound() -> None:
     fits, why = room(cards, _declared(), NOW)
     assert fits == ['ada/alice']
     said = '\n'.join(why)
-    assert 'ada/rex: a research cluster seat runs no request' in said
+    assert 'ada/rex: a research seat runs only a request its session pins to it' in said
     assert 'ada/vic:' in said
     assert '[serve.requests]' in said
     fits, why = room(cards[:1], _declared(mem_gb=32.0), NOW)

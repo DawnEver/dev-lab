@@ -110,7 +110,7 @@ from dev_lab.dev.forgeoutbox import unprompted_client
 from dev_lab.dev.forgerequesthost import request_authors
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import candidates, load_schedule, repo_name
-from dev_lab.dev.forgeseatrequest import bound_of
+from dev_lab.dev.forgeseatrequest import bound_of, research_sessions
 from dev_lab.dev.forgesettled import SettledHistories
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgeunit import ForgeResults, pending_dir
@@ -303,7 +303,8 @@ def tick(
         test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
         files_held=account_files_held if serve.hpc else lambda: '',
-        seat_role=role, request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
+        seat_role=role, research_sessions=research_sessions(section('hpc')) if serve.hpc else {},
+        request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
         seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches

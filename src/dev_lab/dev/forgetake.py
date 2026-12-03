@@ -69,11 +69,10 @@ from dev_lab.dev.forgerequest import (
 )
 from dev_lab.dev.forgerequesthost import untrusted
 from dev_lab.dev.forgeschedule import NO_HOST, NOT_ADMITTED, held, over_budget
-from dev_lab.dev.forgeseatrequest import RequestBound, seat_collect, seat_refusal
+from dev_lab.dev.forgeseatrequest import RequestBound, pinned_seat, role_refusal, seat_collect, seat_refusal
 from dev_lab.dev.forgestatus import CommitStatus
-from dev_lab.dev.forgewait import Box, Outlook
+from dev_lab.dev.forgewait import RESEARCH_SEAT_DOOR, Box, Outlook
 from dev_lab.dev.forgework import Client
-from dev_lab.dev.hpcaccount.spec import VERIFICATION
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context, producer_argv
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
@@ -154,6 +153,8 @@ class ClaimPass:
     parts_waiting: str = ''
     #: The cores this cluster seat's running requests hold, counting the requests this pass claims.
     request_cores: float = 0.0
+    #: Which dev session owns each research account (``[[hpc.grant]] session``): a research seat's pinned requests.
+    research_sessions: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
     ahead: list[tuple[str, Mapping[str, float]]] = dataclasses.field(default_factory=list)  # (key, demand) to protect
     over: dict[str, tuple[Candidate, Mapping[str, float], Outlook]] = dataclasses.field(default_factory=dict)
 
@@ -309,9 +310,10 @@ class ClaimPass:
 
     def _seat_refusal(self, wanted: Candidate) -> str:
         """Why THIS cluster seat does not claim the request *wanted* now, ``''`` when it does (ruling 2026-12-03)."""
-        if self.seat_role != VERIFICATION:
-            role = self.seat_role or 'role-less'
-            return f'{NO_HOST} on a {role} cluster seat runs a request: only a verification seat does'
+        account = self.serve.hpc.rpartition('/')[2]
+        pin = pinned_seat(wanted.labels)
+        if why := role_refusal(self.seat_role, account, pin, wanted.origin_host, self.research_sessions):
+            return why
         return seat_refusal(
             self.request_bound, self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,
             parts_waiting=self.parts_waiting, held_cores=self.request_cores,
@@ -370,7 +372,8 @@ class ClaimPass:
             self.over[wanted.key] = (wanted, demand, seen)
         elif not math.isinf(seen.start):
             self.ahead.append((wanted.key, demand))
-        return f'{NOT_ADMITTED}: {verdict.why}; {seen.text(self.box.now)}'
+        door = f'; {RESEARCH_SEAT_DOOR}' if seen.over or 'mem_gb' in verdict.lacking else ''
+        return f'{NOT_ADMITTED}: {verdict.why}; {seen.text(self.box.now)}{door}'
 
     def _wall_s(self, wanted: Candidate) -> int:
         """How long *wanted*'s box claim holds: a request's declared wall, else a part's day."""

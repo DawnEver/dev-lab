@@ -30,10 +30,20 @@ from typing import Any, Final, cast
 from lab_commons.box import GB
 from lab_commons.quantity import QuantityRefused, parse
 
-from dev_lab.dev.forgerequest import TESTS, Declared
+from dev_lab.dev.forgerequest import SEAT_LABEL, TESTS, Declared
 from dev_lab.dev.forgeschedule import NO_HOST
+from dev_lab.dev.hpcaccount.spec import RESEARCH, VERIFICATION
 
-__all__ = ['TABLE', 'RequestBound', 'bound_of', 'seat_collect', 'seat_refusal']
+__all__ = [
+    'TABLE',
+    'RequestBound',
+    'bound_of',
+    'pinned_seat',
+    'research_sessions',
+    'role_refusal',
+    'seat_collect',
+    'seat_refusal',
+]
 
 #: Where a seat declares its request bound: the ``requests`` key of the machine file's ``[serve]`` table.
 TABLE: Final = '[serve.requests]'
@@ -75,10 +85,7 @@ def bound_of(serve: Mapping[str, Any]) -> RequestBound | None:
     given: object = serve.get('requests')
     if given is None:
         return None
-    if not isinstance(given, Mapping):
-        msg = f'{TABLE} is a table of {sorted(_KEYS)}; got {given!r}'
-        raise ValueError(msg)  # noqa: TRY004 -- a declaration refused by key, as every machine-file reader does
-    row = cast('Mapping[str, object]', given)
+    row = cast('Mapping[str, object]', given if isinstance(given, Mapping) else {})  # a non-table lacks every key
     if wrong := sorted(_KEYS ^ set(row)):
         msg = f'{TABLE} declares exactly {sorted(_KEYS)}; check {", ".join(wrong)}'
         raise ValueError(msg)
@@ -143,6 +150,55 @@ def _waiting(
         )
     if parts_waiting:
         return f'waiting: {parts_waiting} waits for room on this seat, and parts keep priority over requests'
+    return ''
+
+
+def pinned_seat(labels: Sequence[str]) -> str:
+    """The research account a request job is pinned to (``forge request --seat``); ``''`` when it is unpinned."""
+    return next((one.removeprefix(SEAT_LABEL) for one in labels if one.startswith(SEAT_LABEL)), '')
+
+
+def research_sessions(hpc: Mapping[str, Any]) -> dict[str, str]:
+    """Which dev session owns each research account: ``[[hpc.grant]] session`` of the family file (PROPOSED)."""
+    grants: object = hpc.get('grant', [])
+    rows = cast('list[object]', grants) if isinstance(grants, list) else []
+    sessions: dict[str, str] = {}
+    for one in rows:
+        row = cast('Mapping[str, object]', one if isinstance(one, Mapping) else {})
+        if row.get('role') == RESEARCH and row.get('session') and row.get('user'):
+            sessions[str(row['user'])] = str(row['session'])
+    return sessions
+
+
+def role_refusal(role: str, account: str, pin: str, origin_host: str, sessions: Mapping[str, str]) -> str:
+    """Why a seat of *role* under *account* claims no request pinned to *pin* (``''``: unpinned) now.
+
+    A verification seat runs unpinned requests and those pinned to itself. A research seat runs ONLY a request
+    pinned to its own account by the session that owns it (*origin_host*, the request's vouched host card, against
+    ``[[hpc.grant]] session``; user ruling 2026-12-03, #705). Any other role runs none.
+    """
+    if pin and pin != account:
+        return f'{NO_HOST}: it is pinned to seat {pin}, not this seat ({account})'
+    if role == VERIFICATION:
+        return ''
+    if role != RESEARCH:
+        return f'{NO_HOST} on a {role or "role-less"} cluster seat runs a request: only a verification seat does'
+    return _research_refusal(account, pin, origin_host, sessions)
+
+
+def _research_refusal(account: str, pin: str, origin_host: str, sessions: Mapping[str, str]) -> str:
+    """Why research seat *account* claims no request pinned to *pin* by *origin_host* (``''``: it claims it)."""
+    if not pin:
+        return (
+            f'{NO_HOST} on research seat {account} runs an unpinned request: a session pins its own seat with '
+            '`forge request tests --seat <account>`'
+        )
+    owner = sessions.get(account, '')
+    if not owner:
+        return f'{NO_HOST}: research seat {account} declares no owning session (`[[hpc.grant]] session`, PROPOSED)'
+    if origin_host != owner:
+        asked = origin_host or 'an unvouched host'
+        return f'{NO_HOST}: research seat {account} belongs to session {owner}; this request came from {asked}'
     return ''
 
 

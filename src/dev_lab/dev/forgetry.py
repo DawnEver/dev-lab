@@ -40,7 +40,7 @@ from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import TESTS, Declared, UndeclaredRequest, declared_request
 from dev_lab.dev.forgeschedule import load_schedule
 from dev_lab.dev.forgeseatrequest import TABLE, RequestBound
-from dev_lab.dev.hpcaccount.spec import VERIFICATION
+from dev_lab.dev.hpcaccount.spec import RESEARCH, VERIFICATION
 
 __all__ = ['NO_ROOM_EXIT', 'main', 'room']
 
@@ -58,6 +58,8 @@ def _admits(card: HostCard, declared: Declared, demand: dict[str, float]) -> Adm
 
 def _seat(card: HostCard, declared: Declared) -> str:
     """Why the cluster seat *card* runs no request of *declared*'s size, ``''`` when its bound admits it."""
+    if card.role == RESEARCH:
+        return 'a research seat runs only a request its session pins to it: forge request tests --seat <account>'
     if card.role != VERIFICATION:
         return f'a {card.role or "role-less"} cluster seat runs no request: only a verification seat does'
     bound = RequestBound.of_card(card.requests)

@@ -41,10 +41,25 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgehosts import HostCard
     from dev_lab.dev.forgework import Client
 
-__all__ = ['NEVER_FITS', 'WAITS_PREFIX', 'Box', 'Outlook', 'claim_vector', 'nowhere', 'tell', 'wait_context']
+__all__ = [
+    'NEVER_FITS',
+    'RESEARCH_SEAT_DOOR',
+    'WAITS_PREFIX',
+    'Box',
+    'Outlook',
+    'claim_vector',
+    'nowhere',
+    'tell',
+    'wait_context',
+]
 
 #: Why a demand is answered rather than waited on: it is larger than the host's size.
 NEVER_FITS: Final = 'never fits'
+#: The door a box names when a native build or solve never fits it or lacks memory: the session's research seat
+#: (user ruling 2026-12-03, #705), a request pinned to the account the session owns.
+RESEARCH_SEAT_DOOR: Final = (
+    "run it on this session's research seat: forge request tests --sha <sha> --paths <files> --seat <account>"
+)
 #: The status context prefix a waiting part is told on; never ``tests/``, so never read as a part.
 WAITS_PREFIX: Final = 'waits/'
 

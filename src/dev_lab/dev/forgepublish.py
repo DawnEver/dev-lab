@@ -26,6 +26,7 @@ from lab_commons.log import emit
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgehosts import this_host
 from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgerequest import (
     UndeclaredRequest,
@@ -90,6 +91,7 @@ def publish(
     label: str,
     paths: Sequence[str] = (),
     deadline: datetime | None = None,
+    seat: str = '',
 ) -> Issue:
     """Open the request issue for *producer* at *sha*, labeled *label*, once every check passes, until *deadline*.
 
@@ -106,7 +108,8 @@ def publish(
         raise RequestRefused(why)
     ensure_labels(client, [label, DONE_LABEL])
     issue = client.issue_create(
-        f'request {producer} at {sha[:12]}', request_body(producer, sha, paths, deadline=deadline)
+        f'request {producer} at {sha[:12]}',
+        request_body(producer, sha, paths, deadline=deadline, seat=seat, host=this_host() if seat else ''),
     )
     add_label(client, issue.number, label)
     return issue
@@ -125,6 +128,9 @@ def main(
     parser.add_argument('producer', help='a name the sha declares under [tool.dev_lab.requests]')
     parser.add_argument('--sha', required=True, help='the 40-hex commit to run it at')
     parser.add_argument('--paths', nargs='+', default=(), help='producer `tests` only: the test files to run')
+    parser.add_argument(
+        '--seat', default='', help='a research account this session owns: only that seat claims it (`tests` only)'
+    )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     try:
@@ -137,6 +143,7 @@ def main(
             args.sha.lower(),
             label=load_schedule(root).request_label,
             paths=tuple(args.paths),
+            seat=args.seat,
         )
     except RequestRefused as refused:
         emit(f'[request] refused, nothing published: {refused}', err=True)

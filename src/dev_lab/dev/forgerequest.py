@@ -93,6 +93,7 @@ if TYPE_CHECKING:
 __all__ = [
     'CONTEXT_PREFIX',
     'LOCK_FILE',
+    'SEAT_LABEL',
     'TESTS',
     'UNIT',
     'Declared',
@@ -103,6 +104,7 @@ __all__ = [
     'parse_body',
     'parse_deadline',
     'parse_paths',
+    'parse_seat',
     'prefetch_requests',
     'request_body',
     'request_context',
@@ -117,6 +119,9 @@ CONTEXT_PREFIX: Final = 'request/'
 _LINE: Final = re.compile(r'^\s*(?P<key>producer|sha)\s*=\s*["\'](?P<value>[^"\']*)["\']\s*$', re.MULTILINE)
 _SHA: Final = re.compile(r'^[0-9a-f]{40}$')
 _PATHS: Final = re.compile(r'^\s*paths\s*=\s*(?P<value>\[.*\])\s*$', re.MULTILINE)
+_SEAT: Final = re.compile(r'^\s*seat\s*=\s*["\'](?P<value>[\w.-]+)["\']\s*$', re.MULTILINE)
+#: The label a request pinned to a research seat's account carries on its job (:func:`parse_seat`).
+SEAT_LABEL: Final = 'seat:'
 _DEADLINE: Final = re.compile(r'^\s*deadline\s*=\s*["\'](?P<value>[^"\'\n]*)["\']\s*$', re.MULTILINE)
 
 #: The reserved producer name of the repository's own test producer over named test files (D5).
@@ -155,11 +160,31 @@ def request_context(number: int) -> str:
     return f'{CONTEXT_PREFIX}{number}'
 
 
-def request_body(producer: str, sha: str, paths: Sequence[str] = (), *, deadline: datetime | None = None) -> str:
-    """The issue body that IS a request for *producer* at *sha* (for :data:`TESTS`, its *paths*), until *deadline*."""
+def request_body(
+    producer: str,
+    sha: str,
+    paths: Sequence[str] = (),
+    *,
+    deadline: datetime | None = None,
+    seat: str = '',
+    host: str = '',
+) -> str:
+    """The issue body that IS a request for *producer* at *sha* (for :data:`TESTS`, its *paths*), until *deadline*.
+
+    *seat* pins it to one research account (:mod:`dev_lab.dev.forgeseatrequest`); *host* is the requesting session's
+    host card, which the seat checks against the account's declared session.
+    """
     listed = f'paths = [{", ".join(f"{p!r}".replace(chr(39), chr(34)) for p in paths)}]\n' if paths else ''
     until = f'deadline = "{deadline.isoformat(timespec="seconds")}"\n' if deadline is not None else ''
-    return f'producer = "{producer}"\nsha = "{sha}"\n{listed}{until}'
+    pinned = f'seat = "{seat}"\n' if seat else ''
+    origin = f'host = "{host}"\n' if host else ''
+    return f'producer = "{producer}"\nsha = "{sha}"\n{listed}{until}{pinned}{origin}'
+
+
+def parse_seat(body: str) -> str:
+    """The research account a request body pins it to (``seat = "<account>"``); ``''`` when it pins none."""
+    found = _SEAT.search(body or '')
+    return found['value'] if found else ''
 
 
 def parse_deadline(body: str) -> datetime | None:

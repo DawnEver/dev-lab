@@ -15,11 +15,13 @@ from lab_commons.compute.model import REQUEST, Candidate
 from lab_commons.hpc.shell import FULL
 
 from dev_lab.dev.forgerequest import (
+    SEAT_LABEL,
     UndeclaredRequest,
     declared_request,
     parse_body,
     parse_deadline,
     parse_paths,
+    parse_seat,
     prefetch_requests,
 )
 
@@ -86,7 +88,7 @@ def request_candidates(
                 REQUEST,
                 since,
                 FULL,
-                labels=issue_labels(raw),
+                labels=issue_labels(raw) + ((f'{SEAT_LABEL}{seat}',) if (seat := parse_seat(body)) else ()),
                 number=number,
                 origin=str((raw.get('user') or {}).get('login', '')),
                 origin_host=host['host'] if host else '',
