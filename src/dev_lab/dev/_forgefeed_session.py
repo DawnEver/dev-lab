@@ -10,7 +10,7 @@ import contextlib
 import json
 import subprocess
 from pathlib import Path
-from typing import TYPE_CHECKING, TextIO, cast
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.log import emit
 
@@ -21,6 +21,7 @@ from dev_lab.dev import (
     native_session,
     sessionfeed,
     sessionreceipt,
+    sessionwake,
     taskledger,
 )
 from dev_lab.dev.forge import Forge
@@ -50,6 +51,35 @@ def task_here(root: Path) -> str | None:
         if task is not None:
             return taskledger.slug_of(task)
     return None
+
+
+def await_events(words: Sequence[str]) -> int:
+    """``await``: the session first hears the task its checkout works on (:func:`hear_task`), then waits."""
+    if said := hear_task(session_named(words), Path.cwd()):
+        emit(said)
+    return sessionwake.cli(words, unread=unread)
+
+
+def session_named(words: Sequence[str]) -> str:
+    """The session ``--session <id>`` in *words* names, else the running one."""
+    words = list(words)
+    return words[words.index('--session') + 1] if '--session' in words[:-1] else running_session()
+
+
+def hear_task(session: str, root: Path) -> str | None:
+    """Subscribe *session* to the task *root*'s checkout works on when it hears no task; the one line saying so.
+
+    A session started elsewhere, or on a branch naming no task, would await deaf to its task's board and requests
+    (v1 #705); ``None`` when it already hears a task. When no task resolves, the line is the door instead.
+    """
+    if not native_session.valid(session) or sessionfeed.subscriptions(session).tasks:
+        return None
+    slug = task_here(root)
+    if slug is None:
+        door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug>'
+        return f'{RULE}: session {session} hears no task and {root} works on none -- DEAF-TO-ITS-TASK; door: {door}'
+    sessionfeed.subscribe(session, tasks=(slug,))
+    return f'{RULE}: session {session} heard no task; subscribed it to task:{slug} (the task {root} works on)'
 
 
 def forum_here(root: Path) -> tuple[str, ...]:
@@ -106,6 +136,9 @@ def unread(session: str, key: str) -> list[str]:
         return [f'  (its comments were not read: {failed}; read them: {door})']
 
 
+SUBSCRIBE_FORM: Final = 'subscribe [--session <id>] task:<slug>|<forge>/<owner>/<repo>#<n> ...'
+
+
 def subscribe(args: list[str]) -> int:
     """``subscribe [--session <id>] task:<slug>|<forge>#<n> ...``: what this session hears, by name."""
     named = args[:1] == ['--session'] and len(args) > 1
@@ -113,7 +146,7 @@ def subscribe(args: list[str]) -> int:
     try:
         tasks, threads = sessionfeed.parse(words)
     except ValueError as refused:
-        emit(f'{RULE}: {refused}', err=True)
+        emit(f'{RULE}: {refused}. Door: python -m dev_lab.dev.forgefeed {SUBSCRIBE_FORM}', err=True)
         return 2
     if not session or not words:
         emit(f'{RULE}: no session to subscribe; run inside a harness or pass --session <native id>', err=True)

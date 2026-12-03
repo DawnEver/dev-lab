@@ -159,7 +159,10 @@ def test_a_file_no_tool_call_of_the_session_names_is_not_the_sessions(planted: d
 def test_the_tool_text_is_what_the_sessions_tool_calls_said(tmp_path: Path) -> None:
     transcript = tmp_path / 't.jsonl'
     lines = [
-        {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'input': {'command': 'echo x > a.py'}}]}},
+        {
+            'type': 'assistant',
+            'message': {'content': [{'type': 'tool_use', 'name': 'Bash', 'input': {'command': 'echo x > a.py'}}]},
+        },
         {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'b.py is mentioned in prose only'}]}},
         {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'c.py from a result'}]}},
         'not json',
@@ -180,7 +183,10 @@ def test_the_stop_hook_rides_the_stray_census_and_blocks_once(
     checkout = planted['src'] / 'repo'
     (checkout / '.git').mkdir(parents=True)
     transcript = planted['src'] / 'session.jsonl'
-    call = {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'input': {'file_path': 'fresh.py'}}]}}
+    call = {
+        'type': 'assistant',
+        'message': {'content': [{'type': 'tool_use', 'name': 'Write', 'input': {'file_path': 'fresh.py'}}]},
+    }
     transcript.write_text(json.dumps(call), encoding='utf-8')
     payload = {'hook_event_name': 'Stop', 'cwd': str(checkout), 'transcript_path': str(transcript)}
     assert strays_main(['hook'], stdin=io.StringIO(json.dumps(payload))) == 0
@@ -256,3 +262,27 @@ def test_the_leaks_door_lists_first_and_removes_only_with_apply(
     assert (drive / 'var').is_dir(), 'the listing changes nothing'
     assert main(['--leaks', '--apply']) == 0
     assert list(drive.iterdir()) == [], 'the family and its emptied parents are gone, the drive stays'
+
+
+def test_only_the_sessions_writing_calls_attribute_a_file(tmp_path: Path) -> None:
+    """LIVE 2026-12-02: a temp file another session wrote was named in a Read and an Agent prompt, never written."""
+    transcript = tmp_path / 't.jsonl'
+    calls = [
+        ('Read', {'file_path': 'TEMP/peer-report.md'}),
+        ('Agent', {'prompt': 'the peer left TEMP/peer-notes.txt'}),
+        ('Grep', {'pattern': 'x', 'path': 'TEMP/peer-grep.py'}),
+        ('Write', {'file_path': 'TEMP/mine.py', 'content': 'own-body.md'}),
+        ('Edit', {'file_path': 'edited.py', 'old_string': 'a', 'new_string': 'b'}),
+        ('Bash', {'command': 'echo x > shelled.txt'}),
+        ('PowerShell', {'command': 'Set-Content ps.txt x'}),
+    ]
+    lines = [
+        {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': name, 'input': given}]}}
+        for name, given in calls
+    ]
+    transcript.write_text('\n'.join(json.dumps(x) for x in lines), encoding='utf-8')
+    said = tool_text(str(transcript))
+    for theirs in ('peer-report.md', 'peer-notes.txt', 'peer-grep.py', 'own-body.md'):
+        assert theirs not in said
+    for mine in ('mine.py', 'edited.py', 'shelled.txt', 'ps.txt'):
+        assert mine in said

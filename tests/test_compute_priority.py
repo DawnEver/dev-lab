@@ -14,7 +14,7 @@ from lab_commons.compute.model import Candidate, Ranked, Schedule, rank
 from lab_commons.compute.priority import Priority
 from lab_commons.hpc.shell import FULL
 
-from dev_lab.dev import forgequeue
+from dev_lab.dev import forgequeueshow
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgehosts import HostCard, card_of
 from dev_lab.dev.forgeorigin import head_login
@@ -115,6 +115,8 @@ def test_a_card_carries_its_priority_and_the_queue_marks_the_rows_it_favors() ->
     row = {'priority': [read.host], 'candidate': PUSH.key, 'class': 'branch', 'blocked': ''}
     row |= {'value': 30.0, 'cost_h': 4.0, 'score': 7.5, 'wait_h': 0.0}
     hosts = [{**asdict(read), 'holds': [], 'stale': False}]
-    lines = forgequeue.render({'now': NOW.isoformat(), 'queue': [row], 'in_flight': [], 'hosts': hosts, 'starved': []})
+    lines = forgequeueshow.render(
+        {'now': NOW.isoformat(), 'queue': [row], 'in_flight': [], 'hosts': hosts, 'starved': []}
+    )
     assert any(line.endswith('* priority on ada/carol') for line in lines)
     assert '    priority logins carol-gh' in lines

@@ -95,7 +95,7 @@ from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, r
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgealarm import STARVED, Alarm
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND
-from dev_lab.dev.forgeorigin import head_login, origin_host_of
+from dev_lab.dev.forgeorigin import head_login, origin_hosts
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerequest import (
     Declared,
@@ -114,6 +114,8 @@ __all__ = [
     'NO_HOST',
     'NO_ROOM',
     'OVER_BUDGET',
+    'SERVED_FIRST',
+    'SLICE_SPENT',
     'candidates',
     'coalesced',
     'held',
@@ -133,6 +135,12 @@ OVER_BUDGET: Final = 'over budget'
 NOT_ADMITTED: Final = 'not admitted'
 #: Why a request is refused once its deadline passed unclaimed: an answer, never a wait (``forge try``).
 NO_ROOM: Final = 'no room'
+#: A spent time slice: the pass considers no candidate but a request this tick (:func:`dev_lab.dev.forgetick.tick`).
+SLICE_SPENT: Final = "this tick's time slice is spent"
+#: The family's strict order (G-REQ-STARVE, 2026-12-03): integration, then REQUESTS, then PR heads. A targeted request
+#: is small and a person waits on it; ranked below every PR head it waited hours behind a seat's PR runs. A repository
+#: still declares its own ``served_first``.
+SERVED_FIRST: Final = (INTEGRATION, REQUEST, PR)
 
 _TRACKING: Final = 'refs/remotes/origin/'
 
@@ -144,7 +152,7 @@ def load_schedule(root: Path) -> Schedule:
     if manifest.is_file():
         with manifest.open('rb') as handle:
             declared = tomllib.load(handle).get('tool', {}).get('lab_commons', {}).get(SCHEDULE_TABLE, {})
-    default = Schedule()
+    default = Schedule(served_first=SERVED_FIRST)
     where = f'[tool.lab_commons.{SCHEDULE_TABLE}] in {manifest}:'
     refuse_unit_keys(where, declared)
     retired = [
@@ -206,7 +214,7 @@ def held(blocked: str) -> bool:
     A held candidate is no work any host could claim now, so it never makes a host idle with work pending;
     only a block THIS host could have admitted past -- nothing, or its own capacity -- does.
     """
-    return blocked.startswith((WAITING_BEHIND, OVER_BUDGET, CARRIED_FROM))
+    return blocked.startswith((WAITING_BEHIND, OVER_BUDGET, CARRIED_FROM, SLICE_SPENT))
 
 
 def over_budget(root: Path, wanted: Candidate, schedule: Schedule, usage: Mapping[str, float] | None) -> str:
@@ -270,9 +278,16 @@ def _git(root: Path, *args: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ''
 
 
-def _when(root: Path, sha: str, fallback: datetime) -> datetime:
-    stamp = _git(root, 'show', '-s', '--format=%cI', sha)
-    return datetime.fromisoformat(stamp).astimezone(UTC) if stamp else fallback
+def _whens(root: Path, shas: Iterable[str]) -> dict[str, datetime]:
+    """The commit time of each of *shas* this clone holds, read in ONE ``git log --no-walk`` (not one per row)."""
+    asked = ''.join(f'{sha}\n' for sha in dict.fromkeys(shas))
+    if not asked:
+        return {}
+    done = _door.run([_GIT, '-C', str(root), 'log', '--no-walk=unsorted', '--ignore-missing', '--stdin',
+                      '--format=%H %cI'], input=asked, capture_output=True, text=True, encoding='utf-8',
+                     timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
+    rows = (line.split(' ', 1) for line in done.stdout.splitlines() if ' ' in line)
+    return {sha: datetime.fromisoformat(stamp).astimezone(UTC) for sha, stamp in rows}
 
 
 def _tips(root: Path) -> dict[str, str]:
@@ -335,8 +350,12 @@ def candidates(
     waived: Callable[[str], frozenset[str]] = lambda _: frozenset(),
     prefetch: Callable[[Iterable[str]], None] = lambda _: None,
     declare: Callable[..., Declared] = declared_request,
+    judging: Callable[[], bool] = lambda: True,
 ) -> tuple[Candidate, ...]:
     """Every candidate, ONE per ref and part: the ref's newest sha (coalesced). Fetches nothing.
+
+    *judging* says whether local git time is left (``forge queue``'s judgment budget): a ref reached once it is
+    not lists its forge-derived parts whole, unfiltered by its cargo, scarce or ref-filter reading, and is said.
 
     *parts* names the parts a sha needs (:func:`dev_lab.dev.platformparts.derived` over its statuses).
     *waived* names, for a PR head sha, the scarce parts its diff does not reach
@@ -364,14 +383,25 @@ def candidates(
         return ()
     found, reached = [], set()
     served = _part_refs(root, client, schedule, policy, say=say)
+    requested = optional(  # one page, read before the per-sha sweep: a spent budget still saw the requests (#1433)
+        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
+    )
     prefetch(sha for _, sha, *_ in served)
     trains = train_refs(root)
+    whens = _whens(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
+    hosts = origin_hosts(root, (sha for _, sha, *_ in served))
+    unjudged = 0
     for ref, sha, kind, labels, number, pr_author in served:
-        if not number and _is_train(ref, trains):  # a PR-less train needs its cargo part alone
+        judged = judging()
+        if not judged:  # the git budget is spent: its forge-derived parts, listed whole and unjudged
+            unjudged += 1
+            needed = [] if not number and _is_train(ref, trains) else list(parts(sha))
+            reached |= {(ref, sha, row) for row in needed}
+        elif not number and _is_train(ref, trains):  # a PR-less train needs its cargo part alone
             needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
         else:
             needed = _with_cargo(root, client, sha, parts(sha))
-        if kind == PR:
+        if kind == PR and judged:
             skipped = waived(sha)
             needed = [part for part in needed if part not in skipped]
             scarce = scarce_parts({row_part(row) for row in needed}, _scarce(root, sha))  # a row names its part
@@ -384,19 +414,19 @@ def candidates(
                 sha,
                 platform,
                 kind,
-                _when(root, sha, now),
+                whens.get(sha, now),
                 scope_of(kind, labels),
                 labels=labels,
                 number=number,
                 origin=by,
-                origin_host=origin_host_of(root, sha) if by else '',
+                origin_host=hosts.get(sha, '') if by else '',
                 session=ref,
             )
             for platform in needed
         ]
-    found += optional(
-        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
-    )
+    if unjudged:
+        say(f'[serve] {unjudged} of {len(served)} refs listed unjudged: the local git budget was spent')
+    found += requested
     return tuple(one for one in found if (one.ref, one.sha, one.platform) in reached or _ref_served(root, one, say))
 
 

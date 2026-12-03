@@ -37,7 +37,10 @@ def ids_hardcoded_in(path: Path, known: frozenset[str]) -> tuple[str, ...]:
             {
                 node.value
                 for node in ast.walk(tree)
-                if _is_str(node) and id(node) not in docstrings and node.value in known
+                if isinstance(node, ast.Constant)
+                and _is_str(node)
+                and id(node) not in docstrings
+                and node.value in known
             }
         )
     )

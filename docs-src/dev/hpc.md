@@ -137,12 +137,12 @@ checkout's `output/logs/<yy>/<mm>/<dd>/salvage/` keeps one JSON record per run -
 the reason -- never a bundle or diff (user ruling A, 2026-11-27; `dev_lab.dev.hpcaccount.salvage`). Anything holding results of record
 is first archived,
 `python -m dev_lab.dev.hpcaccount archive --account <user> <path> [--as <name>] [--apply]`: tar parts of at most
-4 GiB piped from the account to `<[storage] runs>/archive/<user>/<path>/part-NNNNN.tar`, each read back from the
+4 GiB piped from the account to `<[storage] objects>/archive/<user>/<path>/part-NNNNN.tar`, each read back from the
 store (`rclone hashsum sha256 --download`) and compared with the sha256 taken on the way up, then
 `manifest.json` (source, tree state, both hashes per part, the whole stream's sha256, `verified`). Then
 `hpcaccount archive-clean --account <user> <path> [--apply]` deletes it through the clean door only when that
 manifest is verified, every part is on the store at its size and the tree is unchanged since (files, bytes, newest
-change). An undeclared `[storage] runs`, or an account that does not reach it (`secretplace distribute --remote
+change). An undeclared `[storage] objects`, or an account that does not reach it (`secretplace distribute --remote
 <name>`, then `hpcaccount storage-check`), is refused by name (`dev_lab.dev.hpcaccount.archive`).
 
 A learned row no run can supersede (an OOM-inflated `slurm|` peak, say) is forgotten on the accounts that hold it

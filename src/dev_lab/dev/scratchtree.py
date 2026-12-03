@@ -28,6 +28,7 @@ from dev_lab.dev.reclaim import (
     repository_at,
     scrap_unsaved,
 )
+from dev_lab.dev.sessioncheck import integration_wall
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.worktreeplace import home as worktree_home
 
@@ -128,21 +129,32 @@ def bootstrap(tree: Path) -> int:
     return 0 if done.returncode == 0 else 1
 
 
+def _lane_refusal(main: Path, tree: Path, branch: str) -> str | None:
+    """Why no lane is cut: the main checkout off its integration branch first, then a tree or branch that stands."""
+    if (wall := integration_wall(main)) is not None:
+        return wall
+    if tree.exists():
+        return f'{tree} already exists'
+    if _has_branch(main, branch):
+        return f'branch {branch} already exists -- pick a new name or remove it first'
+    return None
+
+
 def lane(
     root: Path, name: str, branch: str, base: str, *, home: Path | None = None, venv: Callable[[Path], int] = bootstrap
 ) -> str:
     """Make the lane ``<home>/<name>`` on a NEW *branch* cut from *base*, bootstrap its venv and wire its hooks.
 
-    One line: ``made ...``, ``refused: ...`` (nothing made), or ``FAILED ...`` (the tree stands, named unwired).
+    One line: ``made ...``, ``refused: ...`` (nothing made), or ``FAILED ...`` (the tree stands, named unwired). A main
+    checkout off its integration branch refuses first (``MAIN-CHECKOUT-ON-INTEGRATION``, v1 #1187): a lane is cut
+    only beside a main checkout that holds integration; the tree the door is asked from does not matter.
     """
     place = _scratch_path(root, name, home, '--add {} <branch> <base>')
     if isinstance(place, str):
         return place
     main, tree = place
-    if tree.exists():
-        return f'refused: {tree} already exists'
-    if _has_branch(main, branch):
-        return f'refused: branch {branch} already exists -- pick a new name or remove it first'
+    if (refused := _lane_refusal(main, tree, branch)) is not None:
+        return f'refused: {refused}'
     added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
     if added is None:
         return f'refused: {why}{_rolled_back(main, tree, branch)}'

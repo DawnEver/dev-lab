@@ -17,6 +17,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
 from dev_lab.dev.forge import Transport
+from dev_lab.dev.forgepublish import body_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
@@ -53,6 +54,17 @@ def _verb(group: argparse._SubParsersAction, name: str, said: str | None = None)
     sub = group.add_parser(name, help=said)
     sub.add_argument('--json', action='store_true', help='print the normalized result as JSON')
     return sub
+
+
+def _edit_args(editing: argparse.ArgumentParser) -> None:
+    """``pr edit N``: a retitle (``--title``), one body change (``--body-file`` or ``--append-line``), or both."""
+    editing.add_argument('number', type=int)
+    editing.add_argument('--title', help='retitle the PR (with or without a body change)')
+    edits = editing.add_mutually_exclusive_group()
+    edits.add_argument('--body-file', help='replace the body with this UTF-8 file')
+    edits.add_argument(
+        '--append-line', action='append', default=[], help='add this line after the current body (repeatable)'
+    )
 
 
 def _issue_number(sub: argparse.ArgumentParser, verb: str) -> None:
@@ -138,13 +150,7 @@ def parser() -> argparse.ArgumentParser:
     closing.add_argument(
         '--reason', required=True, help='why; posted as a comment before the close (no branch deleted)'
     )
-    editing = _verb(pr, 'edit', PR_MEANINGS['edit'])
-    editing.add_argument('number', type=int)
-    edits = editing.add_mutually_exclusive_group(required=True)
-    edits.add_argument('--body-file', help='replace the body with this UTF-8 file')
-    edits.add_argument(
-        '--append-line', action='append', default=[], help='add this line after the current body (repeatable)'
-    )
+    _edit_args(_verb(pr, 'edit', PR_MEANINGS['edit']))
     moving = _verb(pr, 'retarget', PR_MEANINGS['retarget'])
     moving.add_argument('number', type=int)
     moving.add_argument('--base', required=True, help='the integration branch or a declared branch; nothing else')
@@ -180,6 +186,8 @@ def refused(
     """
     if (args.noun, args.verb) == ('pr', 'close') and not args.reason.strip():
         parser.error('pr close: --reason must say why')
+    if (args.noun, args.verb) == ('pr', 'edit') and not (args.title or args.body_file or args.append_line):
+        parser.error('pr edit: nothing to write -- give --title T, --body-file F or --append-line L')
     if (args.noun, args.verb) == ('pr', 'create') and args.ready and args.ready_when_current:
         parser.error('pr create: --ready opens it ready; --ready-when-current opens a draft -- choose one')
     if (args.noun, args.verb) == ('pr', 'retarget') and (
@@ -190,6 +198,8 @@ def refused(
         return None
     what, texts = published
     if said := _body_read(args) or _lost(what, texts(args)):
+        return said
+    if (args.noun, args.verb) == ('issue', 'create') and (said := body_refusal(root, args.body, args.label)):
         return said
     private, why = privatemarkers.repo_is_private(root, env=env, transport=transport)
     if private:
@@ -204,7 +214,7 @@ def refused(
 _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace], tuple[str, ...]]]] = {
     ('pr', 'create'): ('PR title or body', lambda a: (a.title, a.body)),
     ('pr', 'close'): ('close reason', lambda a: (a.reason,)),
-    ('pr', 'edit'): ('PR body', lambda a: (forgepr.edit_text(a),)),
+    ('pr', 'edit'): ('PR title or body', lambda a: (a.title or '', forgepr.edit_text(a))),
     ('pr', 'retarget'): ('retarget reason', lambda a: (a.reason,)),
     ('issue', 'create'): ('issue title or body', lambda a: (a.title, a.body)),
     ('issue', 'comment'): ('comment body', lambda a: (a.body,)),

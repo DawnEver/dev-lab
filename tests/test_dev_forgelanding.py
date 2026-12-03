@@ -5,9 +5,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _branch_repos import clone_pair, commit
+from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgebreakglass, forgelanding
+from dev_lab.dev import forgebreakglass, forgelanding, forgemergecall
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import REVIEW_CONTEXT
 from dev_lab.dev.forgelanding import ADMISSION, PRODUCER, REVIEW, breakglass_landing, landing_walls
@@ -26,7 +28,9 @@ def _bound(monkeypatch: pytest.MonkeyPatch, tests: str) -> None:
 
 def _repo(root: Path) -> None:
     (root / 'pyproject.toml').write_text(
-        "[tool.dev_lab.ready]\nsubstantive = ['src/pkg/contracts/schema/**']\n", encoding='utf-8'
+        "[tool.dev_lab.integrator]\nintegration = 'integrate/main'\n\n"
+        "[tool.dev_lab.ready]\nsubstantive = ['src/pkg/contracts/schema/**']\n",
+        encoding='utf-8',
     )
 
 
@@ -60,9 +64,8 @@ def test_a_head_without_its_evidence_is_refused_naming_admission(
     assert f'forge admission {number}' in wall.door
 
 
-def test_a_repo_with_no_hpc_producer_is_refused_by_name_with_the_break_glass_door(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_gitea_repo_lands_only_on_hpc_verdicts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """User ruling 2026-12-02: a gitea repo lands only on the HPC verification accounts' tests/<part> verdicts."""
     _repo(tmp_path)
     _bound(monkeypatch, CI)
     forge = StateForge()
@@ -70,8 +73,36 @@ def test_a_repo_with_no_hpc_producer_is_refused_by_name_with_the_break_glass_doo
     (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
     assert wall.rule == PRODUCER
     assert 'o/r' in wall.cause
+    assert 'gitea' in wall.cause
     assert 'bound to ci' in wall.cause
+    assert 'hpc' in wall.cause
     assert f'pr breakglass {number} --queue' in wall.door
+
+
+def test_a_github_repo_lands_only_on_ci_verdicts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """User ruling 2026-12-02: a GitHub repo lands only on GitHub CI's verdicts -- its CI binding meets no wall."""
+    _repo(tmp_path)
+    _bound(monkeypatch, CI)
+    github = StateForge(Forge('github.com', 'o', 'r'))
+    assert _rules(tmp_path, github, _pull(github)) == []
+    _bound(monkeypatch, HPC)  # PLANTED CONTROL: an HPC binding on GitHub is the wrong producer, refused by name
+    (wall,) = landing_walls(tmp_path, github, github.pr_view(_pull(github)), breakglass=False)
+    assert wall.rule == PRODUCER
+    assert 'github' in wall.cause
+    assert 'bound to hpc' in wall.cause
+
+
+def test_a_manifest_with_its_own_merge_checks_is_the_declared_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """User ruling 2026-12-02: a gitea manifest gated by its own merge_checks (the config repo) lands on them."""
+    (tmp_path / 'pyproject.toml').write_text(
+        "[tool.dev_lab.integrator]\nintegration = 'main'\nmerge_checks = ['check / check (pull_request)']\n",
+        encoding='utf-8',
+    )
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    assert PRODUCER not in _rules(tmp_path, forge, _pull(forge))
 
 
 def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -118,7 +149,8 @@ def test_a_break_glass_pr_without_a_verdict_line_still_lands(tmp_path: Path, mon
     sent: list[dict[str, object]] = []
 
     def send(_table: object, request: dict[str, object]) -> tuple[int, str]:
-        sent.append(request)
+        sent.append(request)  # the server merges on the forge as break-glass does; the door re-reads it merged
+        forgemergecall.merge(forge, number, head=str(request['head']), message='bg', delete_branch=False, force=True)
         return 0, 'merged'
 
     monkeypatch.setattr(forgebreakglass, 'forge_from_remote', lambda _root: Forge('forge', 'o', 'r'))
@@ -135,3 +167,23 @@ def test_one_gate_refuses_every_missing_condition_at_once(tmp_path: Path, monkey
     forge = StateForge()
     number = _pull(forge, body='', paths=(SCHEMA,))
     assert _rules(tmp_path, forge, number) == [ADMISSION, PRODUCER, REVIEW]
+
+
+def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Break-glass reads the same truth as admission: git's own merge of the exact shas, its files named."""
+    _bare, work = clone_pair(tmp_path)
+    base = git_out(work, 'rev-parse', 'origin/integrate/main')
+    run_git(work, 'checkout', '-q', '-b', 'lane', base)
+    head = commit(work, 'base.txt', 'lane\n')
+    run_git(work, 'checkout', '-q', '-b', 'moved', base)
+    moved = commit(work, 'base.txt', 'integration\n')
+    _repo(work)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    number = forge.add_pull('pr/t/x', 'integrate/main', sha=head, body='')
+    forge.files[number] = ['base.txt']
+    forge.pulls[number]['mergeable'] = False
+    forge.pulls[number]['base']['sha'] = moved
+    (wall,) = breakglass_landing(work, forge, forge.pr_view(number))
+    assert wall.rule == ADMISSION
+    assert 'base.txt' in wall.cause

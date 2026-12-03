@@ -110,9 +110,11 @@ def test_open_needs_the_users_grant_and_spends_it_once(ledger: Path) -> None:
 def test_a_prompt_that_merely_mentions_the_command_grants_nothing(ledger: Path) -> None:
     for prompt in ('please /task open x', 'task open x', '/task opened x'):
         assert taskauthority.grant_from_prompt(ledger, prompt) is None
-    code = taskauthority.request(ledger, 'open', 'x', 'goal')
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'goal'}])
     assert taskauthority.grant_from_prompt(ledger, 'approve 000000') is None, 'planted: an unknown code'
-    grant = taskauthority.grant_from_prompt(ledger, f'approve {code}')
+    grants = taskauthority.grant_from_prompt(ledger, f'approve {code}')
+    assert grants is not None
+    grant = grants[0]
     assert grant is not None
     assert (grant['verb'], grant['slug']) == ('open', 'x')
     assert taskauthority.grant_from_prompt(ledger, f'approve {code}') is None, 'a code approves once'
@@ -135,7 +137,8 @@ def _hook(prompt: str) -> int:
 
 def test_an_approve_that_grants_nothing_says_why(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """Measured 2026-11-25: `approve 294277` came 36 min after its request and was dropped without a word."""
-    code = taskauthority.request(ledger, 'open', 'x', 'goal', now=time.time() - taskauthority.TTL_S - 360)
+    old = time.time() - taskauthority.TTL_S - 360
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'goal'}], now=old)
     assert _hook(f'approve {code}') == 0
     said = capsys.readouterr().out
     assert f'approve {code} granted nothing' in said
@@ -144,7 +147,7 @@ def test_an_approve_that_grants_nothing_says_why(ledger: Path, capsys: pytest.Ca
     assert not any(e['event'] == 'granted' for e in taskauthority.events(ledger))
     assert _hook('approve abcdef') == 0
     assert 'no request holds the code abcdef' in capsys.readouterr().out
-    fresh = taskauthority.request(ledger, 'open', 'y', 'goal')
+    fresh = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'y', 'goal': 'goal'}])
     assert _hook(f'approve {fresh}') == 0
     assert 'granted nothing' not in capsys.readouterr().out, 'planted control: a live request is granted'
     assert _hook(f'approve {fresh}') == 0
@@ -156,7 +159,7 @@ def test_a_refusal_names_why_no_grant_is_recorded(ledger: Path) -> None:
         taskauthority.consume(ledger, 'open', 'x')
     assert 'no request and no grant is recorded' in str(none.value)
     assert 'python -m dev_lab.dev.taskauthority hook' in str(none.value), 'it names the row that writes grants'
-    code = taskauthority.request(ledger, 'open', 'x', 'goal')
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'goal'}])
     with pytest.raises(taskauthority.AuthorityRefused) as pending:
         taskauthority.consume(ledger, 'open', 'x')
     assert f'request {code}' in str(pending.value)

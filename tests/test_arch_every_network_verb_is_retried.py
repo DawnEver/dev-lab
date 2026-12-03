@@ -118,7 +118,11 @@ def unrouted(tree: ast.Module) -> list[int]:
     """The line of every network argv literal in *tree* that no router receives."""
     scopes = [node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))]
     routed = set().union(*(_routed_argvs(scope) for scope in scopes)) if scopes else set()
-    return [node.lineno for node in ast.walk(tree) if is_network_literal(node) and id(node) not in routed]
+    return [
+        node.lineno
+        for node in ast.walk(tree)
+        if isinstance(node, ast.expr) and is_network_literal(node) and id(node) not in routed
+    ]
 
 
 def test_every_network_argv_in_the_kit_reaches_the_retry_door() -> None:

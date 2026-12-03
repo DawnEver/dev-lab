@@ -62,7 +62,8 @@ from dev_lab.dev import reclaimrun
 from dev_lab.dev.backgroundrun import repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset, holders
 from dev_lab.dev.checkout import authority_for, git_out, linked, worktrees
-from dev_lab.dev.liverun import Census, describe, removal_holders
+from dev_lab.dev.liverun import Census, removal_holders
+from dev_lab.dev.processkinds import describe
 from dev_lab.dev.reclaim import QUIET_S, blockers, reclaim, removed_approved, unlanded_work
 from dev_lab.dev.salvage import reap_orphans, salvage, salvaged
 from dev_lab.dev.scratchtree import discard, lane, scratch

@@ -11,7 +11,7 @@ import json
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, cast
 
 __all__ = ['ACTIONS', 'Ack', 'Malformed', 'Merge', 'Open', 'Promote', 'Request', 'Status', 'parse']
 
@@ -141,6 +141,7 @@ def parse(line: str) -> Request:
     if not isinstance(data, dict) or data.get('action') not in ACTIONS:
         msg = f'action must be one of {"|".join(ACTIONS)}'
         raise Malformed(msg)
-    action = data['action']
+    fields = cast('dict[str, Any]', data)
+    action: str = fields['action']
     read = _READERS.get(action)
-    return Request(action, None if read is None else read(data))
+    return Request(action, None if read is None else read(fields))

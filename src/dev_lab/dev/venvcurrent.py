@@ -46,7 +46,8 @@ from lab_commons.census import processes
 from lab_commons.log import emit
 
 from dev_lab.dev.diskusage import remove_tree
-from dev_lab.dev.liverun import Census, describe, label, occupants, removal_holders
+from dev_lab.dev.liverun import Census, occupants, removal_holders
+from dev_lab.dev.processkinds import describe, label
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, lock_digest, named, swap
@@ -339,4 +340,8 @@ def exclusive_build(root: Path, *, census: Census = processes) -> Iterator[None]
             handle.seek(_HOLDER_AT)
             handle.write(f'{os.getpid()} {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}\n'.encode())
             handle.truncate()
-        yield
+        try:
+            yield
+        finally:  # a released lock names no holder: a reader never sends anyone to stop an exited pid (v1 #1319)
+            with lock.open('r+b') as handle:
+                handle.truncate(_HOLDER_AT)

@@ -166,7 +166,9 @@ def test_the_remote_runs_the_accounts_own_deploy() -> None:
     argv = [deploy_command(_FLEET[0], Target('login02.example', '/r/src'), _SRC)]
     python = shell_interpreter('.')
     checked = f'cd /r/src/repos/dev-lab && {python} -c {shlex.quote(minor_check(VERSION))} && {python}'
-    assert f'{checked} -m dev_lab.dev.hpcaccount deploy' in argv[-1], 'its minor is checked before it runs'
+    assert f'{checked} -u -m dev_lab.dev.hpcaccount deploy' in argv[-1], (
+        'its minor is checked before it runs, unbuffered'
+    )
     assert '--grant-table' in argv[-1], 'the declared slice is the one source of the grant the deploy writes'
 
 
@@ -579,7 +581,7 @@ def test_a_declared_kit_ref_moves_the_kit_itself_never_through_the_stale_machine
     moved = command.index('+refs/heads/integrate/main:refs/remotes/origin/integrate/main')
     checkout = command.index('checkout -q -B integrate/main', moved)
     synced = command.index('uv sync --frozen', checkout)
-    assert 'flock -w 600' in command
+    assert 'flock -E 75 -w 2700 ' in command, 'the undeclared tick wall, 40 min, plus its 5 min margin'
     assert '/serve/tick.lock' in command, "the account's one tick lock"
     assert command.index('sbatch --wait') < synced, 'the re-sync runs in a Slurm job'
     assert synced < command.index('-m dev_lab.dev.devhost render')
@@ -623,6 +625,22 @@ def test_a_layer_naming_no_role_takes_its_grants_role(tmp_path: Path) -> None:
     kept = layer_target(grant, _source(tmp_path, users=('alice',), deploy={'alice': stated}))
     assert isinstance(kept, Target)
     assert kept.role == 'x'
+
+
+def test_a_layer_target_carries_its_declared_tick_wall(tmp_path: Path) -> None:
+    """The kit move waits the account's OWN tick wall: the layer's ``[schedule] tick_wall``, else the default.
+
+    PLANTED CONTROL: a layer declaring none carries the default 40 min.
+    """
+    grant = Grant(user='alice', hosts=_HOSTS, slurm_account='acct', cluster_name='c1', role='verification')
+    plain = '[deploy]' + chr(10) + 'host = "login02.example"' + chr(10) + 'root = "/r/src"' + chr(10)
+    bare = layer_target(grant, _source(tmp_path / 'a', users=('alice',), deploy={'alice': plain}))
+    assert isinstance(bare, Target)
+    assert bare.tick_wall == 40 * 60
+    walled = plain + '[schedule]' + chr(10) + 'tick_wall = "30 min"' + chr(10)
+    declared = layer_target(grant, _source(tmp_path / 'b', users=('alice',), deploy={'alice': walled}))
+    assert isinstance(declared, Target)
+    assert declared.tick_wall == 30 * 60
 
 
 def _workstation(tmp_path: Path, family: str) -> Path:

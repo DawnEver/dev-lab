@@ -17,7 +17,7 @@ from lab_commons.hpc.builds import Builds, cargo_target, key_of, read_builds
 from lab_commons.hpc.shell import UV_CACHE_LOCK_FD
 from lab_commons.log import emit
 
-from dev_lab.dev import boxmigrate, venvcurrent, venvpointer
+from dev_lab.dev import boxmigrate, nativelock, venvcurrent, venvpointer
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.hpcaccount import selfclean
 from dev_lab.dev.hpcaccount.checkout import clone, converge
@@ -165,6 +165,7 @@ def build(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
         'UV_PYTHON_PREFERENCE': 'only-managed',
         'UV_CACHE_DIR': str(uv_cache(spec.root)),
         'UV_LINK_MODE': 'hardlink',
+        **nativelock.LOCKED_ENV,  # maturin through uv runs cargo --locked: crates as the committed lock pins
     }
     key = env_key(step, spec, repo, builds)
     live = venvpointer.current(checkout)  # the one rule (dev-lab #641): the env a launch there takes

@@ -76,3 +76,16 @@ def test_an_import_error_lets_the_prompt_through_naming_the_real_error_and_the_d
     assert done.returncode == 0, done.stderr
     assert "cannot import name 'no_such_name_in_json'" in done.stderr
     assert 'dev_lab.dev.dep --bootstrap' in done.stderr
+
+
+def test_a_lost_interpreter_passes_naming_its_cause_and_the_bootstrap_door(tmp_path: Path) -> None:
+    """Measured 2026-12-02 (dev-lab #1288): an environment lost its interpreter and every hook said only `skipped`."""
+    (tmp_path / '.venv').mkdir()
+    ran = _launch(tmp_path, 'print(1)')
+    assert ran.returncode == 0, ran.stderr
+    assert 'VENV-HAS-ITS-INTERPRETER' in ran.stderr
+    assert f'-m dev_lab.dev.dep --bootstrap {tmp_path}' in ran.stderr
+    assert len(ran.stderr.strip().splitlines()) == 1
+    walls = list((tmp_path / 'output' / 'logs').rglob('walls.jsonl'))
+    assert len(walls) == 1
+    assert '"rule":"VENV-HAS-ITS-INTERPRETER"' in walls[0].read_text(encoding='utf-8')

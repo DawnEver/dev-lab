@@ -119,7 +119,7 @@ WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
-    ' | subscribe [--session <id>] task:<slug>|<forge>#<n> ... | await [--session <id>] [--timeout <duration>]'
+    f' | {_forgefeed_session.SUBSCRIBE_FORM} | await [--session <id>] [--timeout <duration> | --follow]'
 )
 
 
@@ -183,9 +183,9 @@ def poll_once(
     hearer (v1 #1 comment 62476).
     """
     started = time.time() if now is None else now
-    hosts = _forgefeed_hear.hear_feed(clients, (forges or _forges)())
-    covers: list[str] = []
     faults: list[str] = []
+    hosts = _forgefeed_hear.hear_feed(clients, (forges or _forges)(), faults)
+    covers: list[str] = []
     for session in _forgefeed_inbox.sessions():
         polled = {row.key for row in sessionprs.open_rows(session)}
         polled |= {sessionprs.Row(row.forge, row.branch).key for row in sessionprs.pending_rows(session)}
@@ -359,6 +359,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """``run`` the hearer, ``start`` it, its ``status``, the ``session-start`` / ``inbox`` hook, or a task's events."""
     args = list(sys.argv[1:] if argv is None else argv)
     match args:
+        case _ if {'-h', '--help'} & set(args):  # help on any verb is the usage, never a target (v1 #1465)
+            emit(USAGE)
         case ['run']:
             return run(clients=clients_at(Path.cwd()))
         case ['start']:
@@ -376,7 +378,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         case ['inbox', *_]:
             _forgefeed_session.inbox_hook(stdin or sys.stdin)
         case ['await', *words]:
-            return sessionwake.cli(words, unread=_forgefeed_session.unread)
+            return _forgefeed_session.await_events(words)
         case ['subscribe', *words]:
             return _forgefeed_session.subscribe(words)
         case ['task-pending', slug]:

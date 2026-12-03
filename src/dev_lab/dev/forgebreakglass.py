@@ -37,9 +37,12 @@ from lab_commons.log import emit
 from dev_lab.dev import forgelanding, prcatchup, sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
+from dev_lab.dev.forgecarry import DocsOnly, equivalent
 from dev_lab.dev.forgeclient import client_for
+from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgedraft import mark_ready
-from dev_lab.dev.forgegates import Wall
+from dev_lab.dev.forgegates import Wall, counts_as_verdict
+from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.consent.client import grant, preflight
@@ -47,7 +50,7 @@ from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, Send, endpoint_send, reached
 from dev_lab.ops.totp import STEP
 
-__all__ = ['TABLE', 'merge_main', 'promote_trunk', 'wave_main']
+__all__ = ['TABLE', 'carry_catch_up', 'merge_main', 'promote_trunk', 'wave_main']
 
 #: The machine-file table naming the endpoint.
 TABLE: Final = 'breakglass'
@@ -60,6 +63,9 @@ def _endpoint(table: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
         return None
     return found
 
+
+#: The transport status (and exit code) of a refusal.
+_REFUSED: Final = 2
 
 #: The consent action a wave opens on.
 WAVE: Final = 'breakglass.wave'
@@ -217,6 +223,7 @@ def merge_main(
     send: Send = endpoint_send,
     gates: Callable[[Path, Client, PullRequest], Sequence[Wall]] | None = None,
     catch_up: Callable[..., CatchUp] = prcatchup.catch_up,
+    carry: Callable[[Path, Client, str, str], tuple[str, ...]] | None = None,
 ) -> int:
     """``pr breakglass N [N...] --reason R [--queue]``: merge inside the open wave; exit 0 merged or was, 2 refused.
 
@@ -247,7 +254,8 @@ def merge_main(
     client = client or client_for(root)
     door = _Door(root, client, config, send, gates or forgelanding.breakglass_landing, args.reason)
     for number in args.numbers:
-        catching = _CatchUp(catch_up, (*prcatchup.ONE_SOURCE, *args.one_source)) if args.queue else None
+        sources = (*prcatchup.ONE_SOURCE, *args.one_source)
+        catching = _CatchUp(catch_up, sources, carry or carry_catch_up) if args.queue else None
         if code := door.merge(number, catching):
             if args.queue:
                 emit(f'[breakglass] the queue stopped at #{number}; the rest are unmerged', err=True)
@@ -259,6 +267,7 @@ def merge_main(
 class _CatchUp:
     run: Callable[..., CatchUp]
     one_source: tuple[str, ...]
+    carry: Callable[[Path, Client, str, str], tuple[str, ...]]
 
 
 @dataclass(frozen=True)
@@ -302,10 +311,28 @@ class _Door:
             return 2
         emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at {head}')
         request = {'action': 'merge', 'repo': repo, 'pr': pull.number, 'head': head, 'reason': self.reason}
-        code = _answer(self.send, self.config, request)
-        if code == 0:  # TASK-HEARS-ITS-FORGE-EVENTS: the merging door records
-            sessionprs.ended(forge_from_remote(root), pull.number)
-        return code
+        status, said = self.send(self.config, request)
+        return self._outcome(repo, pull.number, status, said)
+
+    def _outcome(self, repo: str, number: int, status: int, said: str) -> int:
+        """Say ``MERGED`` with the sha the forge holds, else ``NOT MERGED`` with its cause; exit 0, 2 or 1.
+
+        G-BG-BRANCH-GONE: a send once printed its header and no outcome. The forge is the judge: a server ``ok`` the
+        forge does not hold merged is refused too, so nothing downstream treats the head as landed.
+        """
+        if status == 0:
+            landed = self.client.pr_view(number)
+            if landed.merged:
+                emit(f'[breakglass] MERGED {repo}#{number} as {landed.merge_sha[:12]}: {said}')
+                sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
+                return 0
+            cause = f'the server answered {said or "(nothing)"!r} but the forge still holds it open'
+        elif status == _REFUSED:
+            cause = said or 'the server gave no cause; read its audit with `forge breakglass status`'
+        else:
+            cause = f'the break-glass server was unreachable (status {status}){f": {said}" if said else ""}'
+        emit(f'[breakglass] NOT MERGED {repo}#{number}: {cause}', err=True)
+        return _REFUSED if status in {0, _REFUSED} else 1
 
     def _caught_up(self, repo: str, pull: PullRequest, catching: _CatchUp) -> str | None:
         """*pull*'s head caught up with its base (:func:`dev_lab.dev.prcatchup.catch_up`), or ``None``: refused."""
@@ -327,4 +354,21 @@ class _Door:
         if done.sha != pull.head_sha:
             taken = f' ({", ".join(done.taken)} taken from {pull.base})' if done.taken else ''
             emit(f'[breakglass] {repo}#{pull.number}: {pull.base} merged into {pull.head} as {done.sha}{taken}')
+            carried = catching.carry(self.root, self.client, pull.head_sha, done.sha)
+            said = f'carried {", ".join(carried)} from {pull.head_sha[:12]}' if carried else 'carried no verdict'
+            emit(f'[breakglass] {repo}#{pull.number}: {said} (forgecarry.equivalent)')
         return done.sha
+
+
+def carry_catch_up(root: Path, client: Client, head: str, caught_up: str) -> tuple[str, ...]:
+    """Post *head*'s success verdicts on its catch-up *caught_up* when they carry; the contexts posted.
+
+    They carry when :func:`dev_lab.dev.forgecarry.equivalent` holds -- no changed path, integration's included,
+    reaches a test file -- and each is re-posted naming *head* (:meth:`dev_lab.dev.forgecarry.DocsOnly.post`).
+    """
+    verdicts = [one for one in status_list(client, head) if counts_as_verdict(one)]
+    if not verdicts or not equivalent(root, head, caught_up):
+        return ()
+    for one in verdicts:
+        DocsOnly(head, one).post(client, caught_up, one.context.removeprefix(CONTEXT_PREFIX))
+    return tuple(one.context for one in verdicts)

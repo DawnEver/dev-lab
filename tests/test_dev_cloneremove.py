@@ -108,15 +108,93 @@ def test_no_words_no_removal(tmp_path: Path) -> None:
     assert clone.is_dir()
 
 
-@pytest.mark.parametrize('target', ['not-a-repo', 'linked'])
-def test_only_a_main_checkout_is_a_clone(tmp_path: Path, target: str) -> None:
+def test_a_linked_worktree_is_refused(tmp_path: Path) -> None:
     clone = _clone(tmp_path)
-    if target == 'linked':
-        path = clone / '.claude' / 'worktrees' / 'y'
-        run_git(clone, 'worktree', 'add', '-q', '-b', 'pr/t/y', str(path), 'origin/integrate/main')
-    else:
-        path = tmp_path / 'plain'
-        path.mkdir()
-    code, _line = _remove(path)
+    path = clone / '.claude' / 'worktrees' / 'y'
+    run_git(clone, 'worktree', 'add', '-q', '-b', 'pr/t/y', str(path), 'origin/integrate/main')
+    code, line = _remove(path)
     assert code == 1
     assert path.is_dir()
+    assert '.git' in line
+
+
+def _plain(path: Path, home: Path, *, approved: str = 'user: drop the stray venv', **declared: str) -> tuple[int, str]:
+    return cloneremove.remove_plain(path, approved, census=tuple, declared=declared, home=home)
+
+
+def test_a_plain_directory_is_removed_with_its_size_and_the_words_recorded(tmp_path: Path) -> None:
+    plain = tmp_path / 'plain'
+    (plain / 'Lib').mkdir(parents=True)
+    (plain / 'Lib' / 'x.py').write_text('x' * 10, encoding='utf-8')
+    code, line = _plain(plain, tmp_path)
+    assert code == 0, line
+    assert not plain.exists()
+    assert '"bytes": 10' in line
+    assert 'approved: "user: drop the stray venv"' in line
+
+
+def test_a_plain_directory_goes_through_the_one_door(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    plain = tmp_path / 'plain'
+    plain.mkdir()
+    monkeypatch.setattr(Path, 'home', staticmethod(lambda: tmp_path))
+    code, line = _remove(plain)
+    assert code == 0, line
+    assert not plain.exists()
+
+
+def test_a_directory_holding_a_git_is_refused(tmp_path: Path) -> None:
+    nested = tmp_path / 'plain' / 'deep' / 'repo'
+    (nested / '.git').mkdir(parents=True)
+    code, line = _plain(tmp_path / 'plain', tmp_path)
+    assert code == 1
+    assert nested.is_dir(), 'PLANTED: a nested checkout is never removed'
+    assert '.git' in line
+
+
+def test_tracked_files_of_a_checkout_are_refused(tmp_path: Path) -> None:
+    clone = _clone(tmp_path)
+    (clone / 'sub').mkdir()
+    (clone / 'sub' / 'f.txt').write_text('f\n', encoding='utf-8')
+    run_git(clone, 'add', 'sub/f.txt')
+    code, line = _plain(clone / 'sub', tmp_path)
+    assert code == 1
+    assert (clone / 'sub' / 'f.txt').is_file()
+    assert 'tracked' in line
+
+
+def test_a_declared_repo_root_is_refused(tmp_path: Path) -> None:
+    plain = tmp_path / 'plain'
+    plain.mkdir()
+    code, line = cloneremove.remove_plain(
+        plain, 'ok', census=tuple, declared={'repos.thing': str(plain)}, home=tmp_path
+    )
+    assert code == 1
+    assert plain.is_dir()
+    assert 'repos.thing' in line
+
+
+def test_outside_home_and_a_filesystem_root_are_refused(tmp_path: Path) -> None:
+    plain = tmp_path / 'plain'
+    plain.mkdir()
+    code, line = _plain(plain, tmp_path / 'elsewhere')
+    assert code == 1
+    assert plain.is_dir()
+    assert 'outside' in line
+    root = Path(plain.anchor)
+    code, line = _plain(root, root)
+    assert code == 1
+    assert 'filesystem root' in line
+
+
+def test_no_words_no_plain_removal(tmp_path: Path) -> None:
+    (tmp_path / 'plain').mkdir()
+    code, _line = _plain(tmp_path / 'plain', tmp_path, approved=' ')
+    assert code == 1
+    assert (tmp_path / 'plain').is_dir()
+
+
+def test_missing_approved_flag_is_refused(tmp_path: Path) -> None:
+    (tmp_path / 'plain').mkdir()
+    with pytest.raises(SystemExit):
+        cloneremove.main([str(tmp_path / 'plain')])
+    assert (tmp_path / 'plain').is_dir()

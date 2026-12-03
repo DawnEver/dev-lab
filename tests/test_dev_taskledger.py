@@ -19,8 +19,8 @@ from lab_commons.home import part
 from lab_commons.hostenv import HOME_ENV
 
 from dev_lab.dev import agent_wiring, forgetask, taskledger
+from dev_lab.dev._rename_door import rename_remedy
 from dev_lab.dev.branchset import FAMILY_EPHEMERAL, BranchSet
-from dev_lab.dev.sessionbranch import rename_remedy
 
 _GIT = shutil.which('git') or 'git'
 
@@ -111,9 +111,9 @@ def test_git_refuses_a_bare_task_branch_beside_its_heads(tmp_path: Path) -> None
     assert bare.returncode != 0
 
 
-def test_the_rename_remedy_names_the_tasks_head() -> None:
-    assert 'git branch -m fix/x pr/x`' in rename_remedy('fix/x'), 'no task: the flat pr/<feature> head'
-    named = rename_remedy('fix/x', 'toolchain')
+def test_the_rename_remedy_names_the_tasks_head(tmp_path: Path) -> None:
+    assert 'git branch -m fix/x pr/x`' in rename_remedy(tmp_path, 'fix/x'), 'no task: the flat pr/<feature> head'
+    named = rename_remedy(tmp_path, 'fix/x', 'toolchain')
     assert 'git branch -m fix/x pr/toolchain/x`' in named
     assert 'push -u origin pr/toolchain/x' in named
 

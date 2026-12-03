@@ -172,6 +172,14 @@ def test_assoc_reads_this_users_account_partition_pairs() -> None:
     assert not _WRITES.search(line)
 
 
+def test_preps_reads_each_env_prep_sbatch_lines_job_and_kit() -> None:
+    """The exact ``#SBATCH`` lines a prep asked: what sbatch refused is read, never reconstructed (Ada 2026-12-02)."""
+    line = look.command_of('preps', '', ROOT)
+    for read in (f'{ROOT}/jobs/envprep', 'prep.sbatch', '^#SBATCH', '/job', '/kit'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
 @pytest.mark.parametrize('job', ['', '4242;rm -rf ~', '../x', 'a b', '$(id)'])
 def test_a_shell_shaped_job_is_refused(job: str) -> None:
     with pytest.raises(ValueError, match=r'^look: '):

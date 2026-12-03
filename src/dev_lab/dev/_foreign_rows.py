@@ -127,13 +127,6 @@ EVICTED: Final[dict[str, str]] = {
         '4 roster paths (`tests/architecture/_placement.py` and consumer-a` two layering helpers) '
         'that travel with the readings above.'
     ),
-    'src/dev_lab/dev/agent_wiring.py::path': (
-        'THE THREE `.claude/` PATHS, AND THEY ARE IN THE MACHINERY. `deny-commands.cjs`, '
-        '`deny-rules.json` and `settings.json` resolve in all three consumers and in NEITHER this '
-        'checkout -- the guard hardcodes a layout it cannot itself exhibit. The three names become '
-        'an argument, which both consumers` placement rosters name `agent_guard` against, so the '
-        'edit is theirs to take too.'
-    ),
     'src/dev_lab/dev/famtests/rostercensus.py::path': (
         '3 `scripts/repo/worktree_debris.py` literals hardcoded in the MACHINERY, which is worse '
         'than the same path in a data module: a census body that knows one consumer`s filename '

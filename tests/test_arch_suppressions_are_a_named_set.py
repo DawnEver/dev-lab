@@ -129,6 +129,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'claimed: bool,',
     ): 'a parametrized case argument: pytest passes it by name, so the positional-bool hazard cannot occur',
     (
+        'src/dev_lab/dev/taskbatch.py',
+        'PLC0415',
+        'from dev_lab.dev import task',
+    ): 'task imports taskbatch at module scope for its batch verbs, so a module-scope import back is a cycle '
+    'that fails at import time; the door is resolved where one batch item runs',
+    (
         'src/dev_lab/dev/forgerequest.py',
         'PLC0415',
         'from dev_lab.dev.forgeunit import unit_request',
@@ -228,6 +234,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'emit(refusal(argv, deadline_s, sys._current_frames().get(main)), err=True, flush=True)',
     ): 'the deadline names the phase a blocked main thread is in, and the interpreter offers that stack to '
     'another thread only as sys._current_frames (documented in the sys module; no public spelling exists)',
+    (
+        'src/dev_lab/dev/indexlock.py',
+        'PLC0415',
+        'from dev_lab.dev import liverun',
+    ): 'indexlock.remedy is on the hook path (HOOK-UNDER-FIVE-SECONDS: it imports nothing heavy); only the rare '
+    '`reap --lane` door needs the liverun census, so it is imported there',
     (
         'src/dev_lab/dev/netverb.py',
         'PLC0415',
@@ -791,7 +803,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'tests/test_dev_storage_run_objects.py',
         'arg-type',
         "assert forgeunit.main(['unit=x'], cwd=_checkout(tmp_path), client=object()) == 2",
-    ): 'planted control: a client that is not one, to prove the refusal happens before any call',
+    ): 'planted control: a client that is not one, to prove the Job is refused before any forge call',
     (
         'tests/test_dev_writeroots.py',
         'S108',
@@ -1144,11 +1156,6 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLC0415',
         'from dev_lab.dev import taskledger',
     ): 'same hot path: only a commit that cites a ruling pays for the ledger',
-    (
-        'tests/test_dev_breakglassfrozen.py',
-        'arg-type',
-        '(wall,) = breakglass_walls(repo, object(), pull)',
-    ): 'PLANTED CONTROL: a bare object() as the client proves the frozen wall is judged before any forge call',
     (
         'src/dev_lab/dev/_frozen_rows.py',
         'PLC0415',

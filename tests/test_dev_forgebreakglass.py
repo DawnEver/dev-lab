@@ -19,14 +19,9 @@ from dev_lab.dev.forgework import Client
 from dev_lab.dev.prcatchup import CatchUp
 from dev_lab.ops.consent import door as consent_door
 from dev_lab.ops.consent.credential import ConsentRefused
-from dev_lab.ops.consent.door import ssh_send
+from dev_lab.ops.consent.door import Send, ssh_send
 
 _TABLE = {'endpoint': 'bg@host'}
-
-
-class _Client:
-    def pr_view(self, number: int) -> PullRequest:
-        return PullRequest(number, 'fix', 'open', '', 'u', 'a', 'pr/fix', 'integrate/main', head_sha='c' * 40)
 
 
 class _Recorder:
@@ -120,7 +115,7 @@ def test_a_merge_sends_the_shown_head_and_no_code(tmp_path: Path) -> None:
     code = merge_main(
         ['7', '--reason', 'review-bot is down'],
         cwd=tmp_path,
-        client=cast('Client', _Client()),
+        client=cast('Client', _AfterMerge(merged=True)),
         table=_TABLE,
         send=send,
         gates=lambda *_: (),
@@ -235,11 +230,17 @@ def test_promote_trunk_sends_the_repo_sha_and_reason_and_no_credential(tmp_path:
 class _Queue:
     """A fake forge holding open PRs 1, 2 and 3 on heads pr/t/one, pr/t/two, pr/t/three."""
 
+    def __init__(self) -> None:
+        self.views: dict[int, int] = {}
+
     def pr_view(self, number: int) -> PullRequest:
         name = {1: 'one', 2: 'two', 3: 'three'}[number]
+        self.views[number] = self.views.get(number, 0) + 1
+        merged = number == 1 and self.views[number] > 1  # the forge holds #1 merged once the server answered
         return PullRequest(
-            number, name, 'open', '', 'u', 'a', f'pr/t/{name}', 'integrate/main', head_sha=str(number) * 40
-        )
+            number, name, 'open', '', 'u', 'a', f'pr/t/{name}', 'integrate/main', head_sha=str(number) * 40,
+            merged=merged, merge_sha='d' * 40 if merged else '',
+        )  # fmt: skip
 
 
 def test_a_queue_catches_each_head_up_before_its_merge_and_stops_naming_a_code_conflict(
@@ -250,6 +251,7 @@ def test_a_queue_catches_each_head_up_before_its_merge_and_stops_naming_a_code_c
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
     send = _Recorder()
     caught: list[tuple[str, str, tuple[str, ...]]] = []
+    carried: list[tuple[str, str]] = []
 
     def catch_up(root: Path, branch: str, head: str, base: str, *, one_source: tuple[str, ...]) -> CatchUp:
         del root, base
@@ -266,9 +268,11 @@ def test_a_queue_catches_each_head_up_before_its_merge_and_stops_naming_a_code_c
         send=send,
         gates=lambda *_: (),
         catch_up=catch_up,
+        carry=lambda _root, _client, old, new: carried.append((old, new)) or ('tests/unit',),
     )
     assert code == 2
     assert [branch for branch, _, _ in caught] == ['pr/t/one', 'pr/t/two'], 'the queue stops at the conflict'
+    assert carried == [('1' * 40, 'e' * 40)], 'the new head carries its old head verdict through forgecarry'
     assert caught[0][2] == ('*.lock', 'types/*.json')
     assert [(request['pr'], request['head']) for request in send.sent] == [(1, 'e' * 40)], 'merged at the new head'
     said = capsys.readouterr().err
@@ -296,3 +300,45 @@ def test_preflight_asks_the_server_to_judge_the_bounds(tmp_path: Path) -> None:
     assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, preflight_=preflight_) == 0
     assert send.sent == [{'action': 'status', 'params': {'max_merges': 150, 'hours': 24.0}}]
     assert calls[0]['params'] == send.sent[0]['params']  # the receipt's bounds are the bounds judged
+
+
+class _AfterMerge:
+    """PR 7 open when shown; *merged* says whether the forge holds it merged once the server answered."""
+
+    def __init__(self, *, merged: bool) -> None:
+        self.merged, self.views = merged, 0
+
+    def pr_view(self, number: int) -> PullRequest:
+        self.views += 1
+        done = self.merged and self.views > 1
+        return PullRequest(number, 'fix', 'closed' if done else 'open', '', 'u', 'a', 'pr/fix', 'integrate/main',
+                           head_sha='c' * 40, merged=done, merge_sha='d' * 40 if done else '')  # fmt: skip
+
+
+def _send_merge(tmp_path: Path, client: object, send: Send) -> int:
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    return merge_main(['7', '--reason', 'review-bot is down'], cwd=tmp_path, client=cast('Client', client),
+                      table=_TABLE, send=send, gates=lambda *_: ())  # fmt: skip
+
+
+def test_a_merge_says_merged_with_the_sha_the_forge_holds(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert _send_merge(tmp_path, _AfterMerge(merged=True), _Recorder()) == 0
+    assert 'MERGED forge.example/owner/alpha#7 as dddddddddddd' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(('status', 'said', 'cause'), [
+    (2, 'PR not open', 'PR not open'),
+    (0, '', 'the forge still holds it open'),
+    (2, '', 'the server gave no cause'),
+    (255, '', 'unreachable'),
+])  # fmt: skip
+def test_a_merge_that_did_not_land_says_refused_with_its_cause(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], status: int, said: str, cause: str
+) -> None:
+    """G-BG-BRANCH-GONE: a send printed its BREAK-GLASS header and no outcome; every send now ends in one."""
+    code = _send_merge(tmp_path, _AfterMerge(merged=False), lambda _t, _r: (status, said))
+    err = capsys.readouterr().err
+    assert code != 0
+    assert 'NOT MERGED forge.example/owner/alpha#7' in err
+    assert cause in err

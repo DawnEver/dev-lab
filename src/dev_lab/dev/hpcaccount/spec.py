@@ -42,6 +42,7 @@ __all__ = [
     'RESEARCH',
     'TICK_LOCK',
     'TICK_LOG',
+    'TICK_WAIT_MARGIN',
     'VERIFICATION',
     'Deployment',
     'Repo',
@@ -61,6 +62,8 @@ __all__ = [
     'tick_command',
     'tick_dirs',
     'tick_environment',
+    'tick_wait',
+    'tick_wall_of',
     'ticked',
     'unserved',
     'uv_cache',
@@ -84,6 +87,17 @@ DEFAULT_TICK: Final = 5 * 60
 #: large run (a submit's hour-long collection runs detached, :func:`dev_lab.dev.forgesubmit.detach`). Measured
 #: 2026-11-23: unbounded, one tick in a gather's tenth retry round held the lock for hours.
 DEFAULT_TICK_WALL: Final = 40 * 60
+
+#: How much longer than a tick's wall a writer of the kit (the deploy's kit move and its kit checkout) waits for the
+#: tick lock: a live tick holds it up to its wall and then ends itself, and ``tick-stop`` refuses a tick younger than
+#: its wall -- a shorter wait (600 s until 2026-12-03) made every deploy during a tick fail.
+TICK_WAIT_MARGIN: Final = 5 * 60
+
+
+def tick_wait(tick_wall: int) -> int:
+    """Seconds a kit writer waits for the tick lock: the declared *tick_wall* plus :data:`TICK_WAIT_MARGIN`."""
+    return tick_wall + TICK_WAIT_MARGIN
+
 
 #: ``[schedule]`` keys retired by the 2026-11-25 ruling (the value carries its unit), refused with their new line.
 SCHEDULE_RENAMED: Final = {'tick_minutes': Renamed('tick', 'min'), 'tick_wall_minutes': Renamed('tick_wall', 'min')}
@@ -165,7 +179,7 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
         raise ValueError(msg)
     try:
         role = _role(path, raw.get('role', ''))
-        schedule = table.get('schedule', {}) if scheduled(role) else {}
+        schedule: dict[str, Any] = table.get('schedule', {}) if scheduled(role) else {}
         return Deployment(
             host=raw['host'],
             root=_root(path, raw, root or granted_root(table.get('hpc'), table.get('devhost', {}).get('host', ''))),
@@ -178,7 +192,7 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
             partitions=tuple(raw.get('partitions', ())),
             role=role,
             tick=_tick(path, schedule),
-            tick_wall=_tick_wall(path, schedule),
+            tick_wall=tick_wall_of(path, schedule),
             env=_env(path, table.get('env', {})),
         )
     except KeyError as missing:
@@ -266,7 +280,7 @@ def _tick(path: Path, schedule: Mapping[str, Any]) -> int:
     return int(seconds)
 
 
-def _tick_wall(path: Path, schedule: Mapping[str, Any]) -> int:
+def tick_wall_of(path: Path, schedule: Mapping[str, Any]) -> int:
     """``[schedule] tick_wall`` in seconds: a positive duration of whole minutes, else refused naming the key."""
     where = f'{path}: [schedule]'
     refuse_renamed(where, schedule, SCHEDULE_RENAMED)
@@ -366,7 +380,7 @@ def role_serves(spec: Deployment) -> bool:
 
 def served(spec: Deployment) -> frozenset[str]:
     """The repos this account serves (:func:`serves_here`); malformed roles are not (its tick names why)."""
-    found = set()
+    found: set[str] = set()
     for repo in spec.repos:
         try:
             if serves_here(spec, repo):
@@ -384,7 +398,7 @@ def unserved(spec: Deployment) -> frozenset[str]:
     binds elsewhere (hosted CI) read as served and was refused for a credential nothing there uses (measured
     2026-11-22). A repo whose roles are unbound stays checked: its tick names why.
     """
-    found = set()
+    found: set[str] = set()
     for repo in spec.repos:
         try:
             if not _bound_here(spec, roles_of_url(repo.url)):

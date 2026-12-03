@@ -19,13 +19,14 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING, Final
 
 from lab_commons import launch
+from lab_commons.log import emit
 
 from dev_lab.dev._machinefile import merged
 
 if TYPE_CHECKING:
     import argparse
 
-__all__ = ['Proposal', 'Unconfirmed', 'add_vendor_row', 'branch_for', 'row_text', 'write']
+__all__ = ['Proposal', 'Unconfirmed', 'add_vendor_row', 'branch_for', 'row_text', 'run', 'write']
 
 #: A program or machine name: what a TOML bare key and a branch segment both hold.
 _NAME: Final = re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]*')
@@ -126,3 +127,15 @@ def add_vendor_row(row: argparse.ArgumentParser) -> None:
     row.add_argument('--home', required=True, help='its absolute install home')
     row.add_argument('--base', default='origin/main', help="the source's trunk the branch is cut from")
     row.add_argument('--confirmed', action='store_true', help='the user confirmed this location')
+
+
+def run(args: argparse.Namespace) -> int:
+    """``devhost vendor-row``: write the confirmed row on its branch and name it; exit 2 naming a refusal."""
+    proposal = Proposal(args.host, args.program, args.program_version, args.home)
+    try:
+        tree, sha = write(args.clone, proposal, confirmed=args.confirmed, base=args.base)
+    except (Unconfirmed, ValueError, RuntimeError) as refused:
+        emit(f'refused: {refused}', err=True)
+        return 2
+    emit(f'vendor-row: {branch_for(proposal)} at {sha[:12]} in {tree}; push it and open its pull request')
+    return 0

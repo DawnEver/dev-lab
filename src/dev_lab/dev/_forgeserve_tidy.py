@@ -22,28 +22,36 @@ from dev_lab.dev.forgework import Client
 from dev_lab.dev.gitdirs import common_dir
 from dev_lab.dev.tickholder import phase
 
-__all__ = ['TIDY_EVERY', 'tidy_due', 'tidy_when_due']
+__all__ = ['TIDY_EVERY', 'TIDY_SLICE', 'mark_tidied', 'tidy_due', 'tidy_when_due']
 
 #: How often a host's artifact cleanup and full retention pass run (:func:`tidy_due`): work no verdict waits on.
 TIDY_EVERY: Final = timedelta(hours=1)
+#: How long one tick's tidy may run before it stops between items, unmarked, so the next tick resumes it. WHY 10 min:
+#: the tick runs it after serving, inside a 40 min wall a 15 min cron re-enters; a tidy of 1256 s (Ada 2026-12-02)
+#: ran the tick into its wall and held the lock past two cron slots.
+TIDY_SLICE: Final = timedelta(minutes=10)
 _TIDIED: Final = 'lab-serve-tidied'
 
 
 def tidy_due(root: Path, *, now: datetime, every: timedelta = TIDY_EVERY) -> bool:
-    """Whether *root*'s tidy is due -- none in the last *every* -- stamping *now* when it is.
+    """Whether *root*'s tidy is due -- none completed in the last *every* (:func:`mark_tidied`).
 
     Ada 2026-12-02: the tidy ran every tick inside the tick's lock and ticks hit their wall in it. The stamp is kept
     in *root*'s git directory, never in its tree; a root without one is always due.
     """
     if (shared := common_dir(root)) is None:
         return True
-    stamp = shared / _TIDIED
     with contextlib.suppress(OSError, ValueError):
-        if now - datetime.fromisoformat(stamp.read_text(encoding='utf-8').strip()) < every:
+        if now - datetime.fromisoformat((shared / _TIDIED).read_text(encoding='utf-8').strip()) < every:
             return False
-    with contextlib.suppress(OSError):
-        stamp.write_text(now.isoformat(), encoding='utf-8')
     return True
+
+
+def mark_tidied(root: Path, *, now: datetime) -> None:
+    """Stamp *root*'s tidy complete at *now*; a root without a git directory keeps no stamp."""
+    if (shared := common_dir(root)) is not None:
+        with contextlib.suppress(OSError):
+            (shared / _TIDIED).write_text(now.isoformat(), encoding='utf-8')
 
 
 def tidy_when_due(
@@ -54,17 +62,29 @@ def tidy_when_due(
     *,
     seat: ClusterAccount | None,
     who: str,
-    now: datetime,
+    clock: Callable[[], datetime],
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
+    slice_: timedelta = TIDY_SLICE,
 ) -> None:
-    """The artifact cleanup and the full retention pass, once per :data:`TIDY_EVERY` (:func:`tidy_due`).
+    """The artifact cleanup and the full retention pass, once per :data:`TIDY_EVERY`, within :data:`TIDY_SLICE`.
 
-    The quota guard before a claim (:func:`guard_quota`) still runs every tick, so a host near its quota is never
-    left waiting for this period.
+    Past its slice each step stops between items and the tidy is left unmarked, so the next tick resumes it. The
+    quota guard before a claim (:func:`guard_quota`) still runs every tick, so a host near its quota is never left
+    waiting for this period.
     """
-    if not tidy_due(root, now=now):
+    start = clock()
+    if not tidy_due(root, now=start):
         return
     phase('tidying runs and storage')
-    tidy_runs(root, client, repo, seat=seat, say=say, alarm=alarm)
-    retain_storage(root, repo, retain, cluster=seat is not None, who=who, say=say, alarm=alarm)
+
+    def spent() -> bool:
+        return clock() - start >= slice_
+
+    tidy_runs(root, client, repo, seat=seat, say=say, alarm=alarm, spent=spent)
+    if not spent():
+        retain_storage(root, repo, retain, cluster=seat is not None, who=who, say=say, alarm=alarm, spent=spent)
+    if spent():
+        say(f'[serve] tidy stopped at its slice after {(clock() - start).total_seconds():.0f} s; resumes next tick')
+        return
+    mark_tidied(root, now=clock())
