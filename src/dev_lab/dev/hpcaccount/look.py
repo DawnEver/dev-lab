@@ -366,10 +366,7 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
             'd,1,all\nd,2,uy\nd,2,uz\nf,2,fx,1000\nfinish\n/solu\nsolve\nfinish\n/exit,nosave\n'
         ),
     ),
-    'fluent': (
-        'run.jou',
-        '/file/set-batch-options no yes yes no\n/define/models/solver/pressure-based yes\n/exit yes\n',
-    ),
+    'fluent': ('run.jou', '/file/set-batch-options no yes yes no\n/exit yes\n'),
     'lsdyna': (
         'in.k',
         (

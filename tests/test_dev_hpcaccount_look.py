@@ -512,7 +512,7 @@ def test_checkout_reads_lmstat_down_as_unknown_never_as_the_verdict() -> None:
     line = look.command_of('checkout', 'ansys-uon/2026R1 fluent', ROOT)
     assert 'grep -q "^Users of " || lmdown=1' in line
     assert look.LMSTAT_UNKNOWN in line
-    assert '/define/models/solver/pressure-based yes' in look.CHECKOUT_DECKS['fluent'][1]
+    assert look.CHECKOUT_DECKS['fluent'][1] == '/file/set-batch-options no yes yes no\n/exit yes\n'
 
 
 def _verdict(tmp_path: Path, log: str, rc: int) -> str:
@@ -694,3 +694,17 @@ def test_fluent_is_v0s_recipe_slurm_unset_hydra_by_fork_temp_in_the_run_dir() ->
 def test_fluent_diag_reports_facts_only() -> None:
     line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-diag', ROOT)
     assert 'satisfies' not in line
+
+
+@pytest.mark.parametrize('tool', ['mapdl', 'fluent', 'lsdyna'])
+def test_every_deck_line_survives_intact_through_the_step_shells(tmp_path: Path, tool: str) -> None:
+    """Measured 2026-12-03 on Ada: Fluent reported ``/define/m`` + ``odels/...``; the writer must not split a line."""
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    name, deck = look.CHECKOUT_DECKS[tool]
+    write = f'printf %s {look.shlex.quote(deck)} > {name}'
+    assert write in look.command_of('checkout', f'ansys-uon/2026R1 {tool}', ROOT)
+    step = f'bash -lc {look.shlex.quote(write)}'  # as the srun step nests it
+    subprocess.run([bash, '-c', step], cwd=tmp_path, check=True)
+    assert (tmp_path / name).read_bytes().decode('utf-8').splitlines() == deck.splitlines()
