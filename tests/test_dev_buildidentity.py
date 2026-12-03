@@ -342,6 +342,7 @@ def test_a_targeted_test_whose_closure_imports_the_native_is_still_refused(tmp_p
         why, note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
         assert why is not None
         assert '--sync' in why
+        assert 'tests/test_native.py reaches native import(s): native' in why
         assert note is None
 
 
@@ -359,3 +360,6 @@ def test_a_selection_whose_closure_cannot_be_read_fails_closed(tmp_path: Path) -
     for selected in (('tests/test_path.py',), ('README',)):
         why, _note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
         assert why is not None
+        if selected == ('tests/test_path.py',):
+            assert 'tests/test_path.py has an unbounded test footprint' in why
+            assert 'prove the test reads' in why

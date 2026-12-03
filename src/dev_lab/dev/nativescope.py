@@ -85,8 +85,15 @@ def refusal(
         return why, None
     for test in tests:
         footprint = footprints.of(test)
-        if EVERYTHING in footprint.globs or any(IMPORT + name in footprint.paths for name in names):
-            return why, None
+        native_imports = sorted(name for name in names if IMPORT + name in footprint.paths)
+        if native_imports:
+            return f'{why}\nNative scope: {test} reaches native import(s): {", ".join(native_imports)}.', None
+        if EVERYTHING in footprint.globs:
+            detail = (
+                f'{test} has an unbounded test footprint; no native import has been established. '
+                'For a source-only measure, prove the test reads before declaring its footprint.'
+            )
+            return f'{why}\nNative scope: {detail}', None
     shown = ', '.join(sorted(names))
     return (
         None,
