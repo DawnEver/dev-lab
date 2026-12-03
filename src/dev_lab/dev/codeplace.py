@@ -58,6 +58,7 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
 from dev_lab.dev import gitdirs
+from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.consentguard import refuse_write as refuse_consent_write
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.frozen import refuse_write as refuse_frozen_write
@@ -150,8 +151,14 @@ _RETIRED = '[tool.dev_lab.placement] of pyproject.toml'
 
 
 def admits(rel: str, code_roots: tuple[str, ...]) -> bool:
-    """THE ONE PREDICATE: may repo-relative POSIX *rel* live where it is? A non-code file always may."""
-    return Path(rel).suffix.lower() not in CODE_SUFFIXES or rel.startswith(code_roots)
+    """THE ONE PREDICATE: may repo-relative POSIX *rel* live where it is? A non-code file always may.
+
+    A file the agent kit installs (:data:`~dev_lab.dev.agent_wiring.KIT_INSTALLED`) may too: its path is the KIT's
+    fact, as DECLARED-LAYOUT reads it, never a code root a repo declares. Tracked or ignored is NOT the test -- the
+    walk exists to catch untracked code, so a leftover the kit no longer installs stays convicted until the follow
+    removes it (:mod:`dev_lab.dev.kitretired`).
+    """
+    return Path(rel).suffix.lower() not in CODE_SUFFIXES or rel.startswith(code_roots) or rel in KIT_INSTALLED
 
 
 def misplaced_code(root: Path, *, code_roots: Iterable[str], pruned_paths: Iterable[str] = ()) -> list[str]:

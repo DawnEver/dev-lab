@@ -1,4 +1,8 @@
-"""STOP ONE OWN RUN: ``python -m dev_lab.dev.stoprun --pid PID [--repo PATH] [--dry-run]``.
+"""STOP ONE OWN RUN: ``python -m dev_lab.dev.stoprun (--pid PID | --lane) [--repo PATH] [--dry-run]``.
+
+A LANE'S OWN PROCESSES ARE ITS RUNS (2026-12-03): a ``cargo test`` binary under ``<lane>/target`` carries no
+signature; a process whose executable or cwd lies in the lane or a cargo target dir it declares is the lane's run
+(:mod:`dev_lab.dev.lanerun`). ``--lane`` stops every one, children first, naming each it could not stop and why.
 
 Generalized 2026-10-04 from a consumer's process-tree killer (its ``--pid`` mode) (AUTO-MODE-RUNS-THE-DOORS):
 an agent stopping its OWN superseded run was refused as a raw ``taskkill /T /F``. The door replaces the
@@ -90,6 +94,7 @@ from lab_commons.proc import pid_alive
 from dev_lab.dev._reap_rows import ORPHANS as REAP_ROWS
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.gitdirs import checkout_of, run_owner, same_owner
+from dev_lab.dev.lanerun import lane_roots, lane_run, stop_lane
 from dev_lab.dev.proctable import INIT, Proc, process_cwds, process_table, subtree, unstoppable, whose
 from dev_lab.dev.reap import DOOR as REAP_DOOR
 from dev_lab.dev.servelock import note_stopped
@@ -227,9 +232,11 @@ def stop(
     checkout: Path | None = None,
     cwds: Mapping[int, str | None] | None = None,
 ) -> tuple[int, list[str]]:
-    """Stop *pid*'s subtree if it is an identifiable run or a stoppable orphan. ``(exit code, lines)``; 3 refused.
+    """Stop *pid*'s subtree if it is an identifiable run, a lane run or a stoppable orphan. 3 when refused.
 
-    With *checkout*, a run matched by signature must be that checkout's (its cwd per *cwds*), else it is refused.
+    With *checkout*, a run matched by signature must be that checkout's (its cwd per *cwds*), else it is refused,
+    and an unsigned process whose executable or cwd lies in the checkout's lane roots
+    (:func:`dev_lab.dev.lanerun.lane_roots`) is its run -- a ``cargo test`` binary under ``target/``.
     """
 
     def stop_orphans(left: list[int], why: str) -> tuple[int, list[str]]:
@@ -254,7 +261,9 @@ def stop(
             orphans=orphans,
         )
     matched = why_stoppable(table, pid, signatures, born)
-    if matched is None:
+    if matched is None and checkout and (lane := lane_run(pid, table, cwds or {}, lane_roots(checkout))):
+        lines = [f'a run of this lane: {lane}']
+    elif matched is None:
         if why := _orphan_refusal(pid, table, orphans, claimed, born):
             if left := orphans_of(pid, table, born):
                 why_left = f'{pid} is a recycled pid (now {table[pid][1][:80]!r})'
@@ -350,7 +359,9 @@ def stop_subtree(
 def main(argv: list[str] | None = None) -> int:
     """Stop one identifiable run, or one orphan, and its subtree. Exit 3 when refused."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.stoprun', description=main.__doc__)
-    parser.add_argument('--pid', type=int, required=True)
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument('--pid', type=int)
+    target.add_argument('--lane', action='store_true', help='stop every run whose executable or cwd is in the lane')
     parser.add_argument('--repo', type=Path, default=None, help='repo whose pyproject declares signatures')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument(
@@ -369,10 +380,23 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(str(exc))
     root = args.repo or repo_root(Path.cwd())
-    code, lines = stop(
-        args.pid,
+    if args.lane:
+        code, lines = stop_lane(
+            process_table(), process_cwds(), lane_roots(root), dry_run=args.dry_run, kill=_kill, gone=_gone
+        )
+    else:
+        code, lines = _stop_pid(args.pid, root, approved, dry_run=args.dry_run)
+    for line in lines:
+        emit(f'[stoprun] {line}', err=bool(code))
+    return code
+
+
+def _stop_pid(pid: int, root: Path, approved: ApprovedRun | None, *, dry_run: bool) -> tuple[int, list[str]]:
+    """:func:`stop` on the live table, with *root*'s declarations and lane."""
+    return stop(
+        pid,
         process_table(),
-        dry_run=args.dry_run,
+        dry_run=dry_run,
         signatures=declared_signatures(root),
         orphans=declared_orphans(root),
         manifest=str(root / 'pyproject.toml'),
@@ -380,9 +404,6 @@ def main(argv: list[str] | None = None) -> int:
         checkout=root,
         cwds=process_cwds(),
     )
-    for line in lines:
-        emit(f'[stoprun] {line}', err=bool(code))
-    return code
 
 
 if __name__ == '__main__':

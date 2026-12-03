@@ -61,6 +61,7 @@ from dev_lab.dev.agent_wiring import (
 from dev_lab.dev.agenthooks import STAMP, engine_source
 from dev_lab.dev.hook_adoption import repo_rules
 from dev_lab.dev.hooks import DENY_RULES
+from dev_lab.dev.kitretired import retire
 from dev_lab.dev.launcherplan import launcher_plan
 from dev_lab.dev.trackedrender import Kit, RenderRefused, check_render
 from dev_lab.dev.venvpath import running_interpreter
@@ -409,6 +410,8 @@ def _planned(repo: Path, *, force: bool) -> tuple[dict[Path, bytes], list[str]]:
 def install_guard(repo: Path, *, force: bool = False, kit: Kit | None = None) -> tuple[str, ...]:
     """Install the engine into *repo* and wire it, returning what was DONE, one line per action.
 
+    The files an earlier kit layout wrote go too (:func:`dev_lab.dev.kitretired.retire`): the producer cleans its own.
+
     THE RULES FILE IS NOT WRITTEN HERE, and that is the design rather than an omission: which rules a
     repo can honestly ship depends on the remedies that repo offers, which only
     :mod:`dev_lab.dev.hook_adoption` can answer. Shipping a default set from here would install
@@ -432,7 +435,7 @@ def install_guard(repo: Path, *, force: bool = False, kit: Kit | None = None) ->
     for path, data in writes.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-    return tuple(actions)
+    return (*actions, *filter(None, [retire(repo)]))
 
 
 def report_guard(argv: list[str] | None = None) -> int:

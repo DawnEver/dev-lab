@@ -31,15 +31,13 @@ from typing import Any
 
 from lab_commons.compute.learned import learned
 from lab_commons.compute.model import REQUEST, Candidate, Ranked, Schedule, expected_cost, rank, starved
-from lab_commons.compute.priority import Priority
-from lab_commons.compute.serves import EVERY, Serves
+from lab_commons.compute.serves import Serves
 from lab_commons.config import section
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
 from lab_commons.log import emit
 
-from dev_lab.dev import forgerunshow, issueclaim
-from dev_lab.dev.branchactivity import UNKNOWN
+from dev_lab.dev import issueclaim
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
@@ -48,9 +46,10 @@ from dev_lab.dev.forgeclaim import CLAIMED, DONE, Claim, assess, forge_now
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
-from dev_lab.dev.forgehosts import RETIRE, HostCard, read_cards, serving_cards
+from dev_lab.dev.forgehosts import HostCard, read_cards, serving_cards
 from dev_lab.dev.forgephases import FETCH, Phases
 from dev_lab.dev.forgeprovides import supplied, unserved
+from dev_lab.dev.forgequeueshow import render
 from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request, request_context
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import (
@@ -67,26 +66,12 @@ from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import derived, origin_url, part_context
-from dev_lab.dev.tickholder import span
 from dev_lab.dev.unproduced import unproduced_waived
-
-#: How a stale card reads: the host stopped publishing, and these are why a host stops.
-_STALE = '  STALE (no tick published: host down, cron line gone, or its forge credential refused -- see its cron log)'
 
 #: The queue's whole forge read, seconds: past it the queue names the call it waited on (NETWORK-RETRY-THEN-REPORT).
 QUEUE_BUDGET_S = 90.0
 
-__all__ = ['QUEUE_BUDGET_S', 'forge_queue', 'main', 'render', 'unadmitted', 'view']
-
-
-def _stale(host: Mapping[str, Any], now: str) -> str:
-    """Why a card is stale: the tick its cron line found holding the host when one said so, else :data:`_STALE`."""
-    if not host['stale']:
-        return ''
-    if not (held := host.get('held')):
-        return _STALE
-    age = span((datetime.fromisoformat(now) - datetime.fromisoformat(held['since'])).total_seconds())
-    return f'  tick held {age} in {held["phase"]} (pid {held["pid"]} since {held["since"]})'
+__all__ = ['QUEUE_BUDGET_S', 'forge_queue', 'main', 'unadmitted', 'view']
 
 
 def _row(item: Ranked, favored: Sequence[str] = ()) -> dict[str, Any]:
@@ -277,72 +262,6 @@ def _why(candidate: Candidate, cards: Sequence[HostCard], now: datetime) -> str:
         named = '; '.join(f'{host} {why.removeprefix(f"{NOT_ADMITTED}: ")}' for host, why in refused)
         return f'{NO_HOST} admits it -- {named}'
     return reasons[0][1] if reasons else ''
-
-
-def _amounts(resources: Mapping[str, float] | str) -> str:
-    if isinstance(resources, str):  # a whole-scope lease: 'all'
-        return resources
-    return ','.join(f'{name}={amount:g}' for name, amount in sorted(resources.items()))
-
-
-def _holds(host: Mapping[str, Any]) -> str:
-    """What a card holds; a STALE card's claims are unrenewed, so each is retaken once its lease lapses."""
-    held = ', '.join(host['holds']) or 'nothing'
-    return f'{held} (unrenewed: retaken once its lease lapses)' if host['stale'] and host['holds'] else held
-
-
-def _flying(row: Mapping[str, Any]) -> str:
-    """One in-flight line; a run that lost ids names the whole command that reads them."""
-    progress = row['progress'] or 'no progress posted'
-    door = f' -- read them: {forgerunshow.show_command(row["sha"])}' if forgerunshow.LOST.search(progress) else ''
-    return f'  {row["candidate"]}  {row["owner"]} ({row["login"]})  {progress}{door}'
-
-
-def _idle(hours: float | None) -> str:
-    """A branch's idle time; :data:`~dev_lab.dev.branchactivity.UNKNOWN` when the forge could not date it (#1433)."""
-    return UNKNOWN if hours is None else f'{hours:.0f} h'
-
-
-def render(view_: Mapping[str, Any]) -> list[str]:
-    """The view as the lines a human reads."""
-    lines = [f'forge time {view_["now"]}', '', 'queue (highest score first; * = a host orders it first):']
-    lines.append(f'  {"class":<12} {"value":>8} {"cost_h":>7} {"score":>9} {"wait_h":>7}  candidate -- blocked')
-    lines += [
-        f'  {r["class"]:<12} {r["value"]:>8.1f} {r["cost_h"]:>7.2f} {r["score"]:>9.2f} {r["wait_h"]:>7.1f}  '
-        f'{r["candidate"]} -- {r["blocked"] or "claimable"}'
-        + (f'  * priority on {", ".join(r["priority"])}' if r.get('priority') else '')
-        for r in view_['queue']
-    ] or ['  (empty)']
-    lines += ['', 'in flight:']
-    lines += [_flying(r) for r in view_['in_flight']] or ['  (none)']
-    lines += ['', 'hosts:']
-    lines += [
-        line
-        for h in view_['hosts']
-        for line in (
-            (
-                f'  {h["host"]:<20} {h["platform"]:<8} ticked {h["ticked"]}{_stale(h, view_["now"])}  '
-                f'supply {"none (stale)" if h["stale"] else _amounts(h["supply"])}  holds {_holds(h)}'
-            ),
-            *([f'    running {", ".join(h["running"])}'] if h.get('running') else []),
-            *([f'    priority {Priority.of(h["priority"]).text()}'] if any(h.get('priority', {}).values()) else []),
-            *([f'    serves {Serves(h["serves"]).text()}'] if h.get('serves', EVERY) != EVERY else []),
-            *(f'    ALARM {a["kind"]}: {a["subject"]} -- {a["body"]}' for a in h.get('alarms', ())),
-        )
-    ] or ['  (no host has published a card)']
-    if view_.get('unbound'):
-        lines += ['', 'unbound seats (the family binds no role of this repo to them: their cards are not read):']
-        lines += [f'  {host} -- retire its card: {RETIRE} {host}' for host in view_['unbound']]
-    lines += ['', 'origin branches (undeclared, idle past the grace):']
-    lines += [
-        f'  {b["action"]:<9} {b["ref"]}  {b["sha"][:12]}  {b["rule"]}, idle {_idle(b["idle_h"])}'
-        for b in view_.get('branches', ())
-    ] or ['  (none)']
-    lines += ['', 'starved:']
-    lines += [f'  {r["candidate"]} waited {r["wait_h"]:.1f} h -- {r["blocked"]}' for r in view_['starved']] or [
-        '  (none)'
-    ]
-    return lines
 
 
 def main(
