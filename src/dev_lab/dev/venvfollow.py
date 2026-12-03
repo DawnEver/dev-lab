@@ -52,7 +52,7 @@ import lab_commons.launch as _door
 from lab_commons.census import processes
 from lab_commons.log import emit
 
-from dev_lab.dev import checkoutfollow, hook_install, liverun, processkinds, venvcurrent, vscodesettings
+from dev_lab.dev import checkoutfollow, hook_install, kitretired, liverun, processkinds, venvcurrent, vscodesettings
 from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python
 from dev_lab.dev.backgroundrun import detach_argv, held, holder
 from dev_lab.dev.checkout import authority_for, git_out, worktrees
@@ -249,12 +249,13 @@ def toplevel(cwd: Path) -> Path | None:
 
 
 def due(checkout: Path) -> bool:
-    """*checkout*'s venv is :func:`stale` or holds the retired pointer file, it is behind, or a hook is not live."""
+    """*checkout*'s venv is stale or holds the retired pointer, it is behind, a hook is off, or a retired kit file."""
     return (
         stale(checkout) is not None
         or venvcurrent.pending_migration(checkout)
         or checkoutfollow.behind(checkout)
         or hook_install.unwired(checkout)
+        or bool(kitretired.leftovers(checkout))
     )
 
 
@@ -268,8 +269,8 @@ def _session_root(stdin: TextIO) -> Path | None:
 
 
 def _follow_checkout_files(root: Path) -> None:
-    """The files a checkout derives from its kit: the hook shims, then the editor's managed settings."""
-    for said in (hook_install.rewire(root), vscodesettings.follow(root)):
+    """The files a checkout derives from its kit: the hook shims, the editor settings, the retired kit files gone."""
+    for said in (hook_install.rewire(root), vscodesettings.follow(root), kitretired.retire(root)):
         if said:
             emit(said)
 

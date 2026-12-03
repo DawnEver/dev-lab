@@ -137,6 +137,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   makes ``runpy`` warn the module was already in ``sys.modules``.
 * :mod:`dev_lab.dev.nativescope` - a TARGETED verify over a stale native build runs when none of the selected
   tests' import closure reaches it, saying why; anything it cannot read keeps the refusal.
+* :mod:`dev_lab.dev.nativelane` - PYTHON FIRST, NATIVE QUEUED: a bootstrap publishes the env without its native
+  extension, then builds it boxed and republishes; a source-only lane (``lab.nativeBuild=false``) stops there.
 * :mod:`dev_lab.dev.processkinds` - what a live process IS (a session, a hook, a forge reader, an ssh holder),
   read from its command line: the labels every holder-facing message uses.
 * :mod:`dev_lab.dev.liverun` - TREE-HAS-A-LIVE-RUN: a checkout a live process READS (a Python interpreter
@@ -396,6 +398,7 @@ the tranche at 387 lines against a 400-line band, so the reasoning stays in each
 docstring rather than being copied here -- and the NEXT module to arrive must split this inventory.
 
 * :mod:`dev_lab.dev.codeplace` -- the placement map; code under DECLARED roots.
+* :mod:`dev_lab.dev.kitretired` -- the hook files the kit's earlier layouts wrote, and the follow that removes them.
 * :mod:`dev_lab.dev.strayleaks` -- trees the suites left outside every temp root, named and removed only by proof.
 * :mod:`dev_lab.dev.strays` -- no untracked, unclaimed file in a checkout.
 * :mod:`dev_lab.dev.retiredfiles` -- files a retirement declared gone: each checkout's own rows, never the leaf's.
@@ -457,6 +460,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   produces.
 * :mod:`dev_lab.dev.forgeschedule` -- ONE derived work queue: value per cost, aging, budgets, starvation.
 * :mod:`dev_lab.dev.forgequeue` -- ``forge queue``: queue, runs in flight, hosts and starvation, from the forge.
+* :mod:`dev_lab.dev.forgequeueshow` -- the `forge queue` view rendered as the lines a human reads.
 * :mod:`dev_lab.dev.forgephases` -- where a forge read's time went: forge HTTP, git fetch, local git, compute.
 * :mod:`dev_lab.dev.forgehosts` -- one host card per serving host, edited in place on the forge.
 * :mod:`dev_lab.dev.hostsissue` -- the one ``forge hosts`` issue the cards hang on: found oldest-first, or refused.
@@ -532,6 +536,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgenotice` -- ``forge notices``: a red, conflicting or stalled PR head, told to its sessions.
 * :mod:`dev_lab.dev.forgetry` -- ``forge try <paths>``: named tests on a host with room now, or ``no room`` at once.
 * :mod:`dev_lab.dev.forgetrain` -- ``forge train build/show/land``: N member PRs merged into one train, landed as one.
+* :mod:`dev_lab.dev.forgeyield` -- a seat whose integration run waits queued claims no PR run and withdraws theirs.
 * :mod:`dev_lab.dev.forgewait` -- a part's wait answered, bounded and seen: why a box does not admit it, until when.
 * :mod:`dev_lab.dev.forgecontexts` -- the status contexts under ``tests/``: the part prefix, and those never a part.
 * :mod:`dev_lab.dev.forgesecurity` -- ``tests/security``, one status per head from a serve step; a merge condition.
@@ -572,6 +577,9 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgereview_job` -- the forge's review job: ``review run --pr N`` on its one PR, and its exit.
 * :mod:`dev_lab.dev.forgereview_scope` -- what a review reads: the own change, minus generated files, in lens slices.
 * :mod:`dev_lab.dev.forgereview_stands` -- a review that stands, or is asked again: a later head reuses the verdict.
+* :mod:`dev_lab.dev.forgefirstreview` -- seat first review: any seat's verdict; a standing changes verdict blocks.
+* :mod:`dev_lab.dev.forgefirstreview_cli` -- ``forge review verdict|override|queue|lenses``: the first review's doors.
+* :mod:`dev_lab.dev.reviewlenses` -- the family review lens table a verdict's ``--missed-lens`` is checked against.
 * :mod:`dev_lab.dev.reviewcode` -- what a review reads as code; the review job's first step settles a PR with none.
 * :mod:`dev_lab.dev.forgereview_runtimes` -- where this host keeps a review command's interpreters (``[runtimes]``).
 * :mod:`dev_lab.dev.reviewruntime` -- the host's ai-lab review runtime, built from the commit dev-lab's lock pins.
@@ -608,6 +616,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
 * :mod:`dev_lab.dev.taskjournal` -- a task's record read: TASK.md fields and the journal grammar, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
+* :mod:`dev_lab.dev.taskbatch` -- several task opens and closes under ONE user approval, and a task's seat.
 * :mod:`dev_lab.dev.taskmigrate` -- the one-time move of a retired task store into the ledger; open tasks get issues.
 * :mod:`dev_lab.dev.taskpublish` -- the task ledger publishes its own write: each ledger commit pushed to its origin.
 * :mod:`dev_lab.dev.taskgate` -- an opt-in repo refuses an agent push from a branch naming no open task.
@@ -766,6 +775,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   controller first, its bounded original subtree rechecked before every stop.
 * :mod:`dev_lab.dev.proctable` -- the process table the stop doors read and its walks: subtree, ancestors,
   whose session a pid descends from, and the pids no door may stop.
+* :mod:`dev_lab.dev.lanerun` -- a lane's own runs: a process whose executable or cwd lies in the lane or a cargo
+  target dir it declares; ``stoprun --lane`` stops them children first and names what it could not stop.
 * :mod:`dev_lab.dev.handback` -- the Stop hook: a turn handing the user a runnable command is sent back to the agent.
 * :mod:`dev_lab.dev.imagepath` -- IMAGES-BY-ABSOLUTE-PATH: that hook's second reading, a relative image path.
 * :mod:`dev_lab.dev.journaldoor` -- the journal door's judge, asked by the engine's deny row on a match: a task
@@ -857,6 +868,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.cargostep` -- each cargo workspace's ``fmt --check``, ``clippy``/``doc -D warnings``, ``test``:
   each its own verify step and result, produced as ``tests/cargo`` by a hosted job -- never wrapped in a pytest test.
 * :mod:`dev_lab.dev.heavybox` -- heavy native work (cargo, native syncs) takes the box at a declared cost.
+* :mod:`dev_lab.dev.nativelock` -- a native build runs cargo ``--locked``; a commit tracking no ``Cargo.lock`` is
+  refused before any build (an HPC prep job, a local sync).
 * :mod:`dev_lab.dev.testcost` -- cost is DERIVED: the ledger against the host's ``[test_budget]`` runs what
   fits here (each with a deadline) and hands the rest; a hand-kept ``slow``/``heavy`` marker is refused.
 * :mod:`dev_lab.dev.famtests` -- the shared test BODIES a consumer parametrizes; no fact has a default.

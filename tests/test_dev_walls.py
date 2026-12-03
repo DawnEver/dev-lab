@@ -522,6 +522,7 @@ _UNKNOWN_QUIET = {
     'import': 'from dev_lab.dev.walls import refused, refused_text\nimport refused\nwalls: refused -- quoted\n',
     'netverb narration': _NETVERB,
     'merge-tree': _MERGE_TREE,
+    'review verdict line': 'FIRST-REVIEW: land -- the seat approves\nfindings: none\n',
 }
 
 

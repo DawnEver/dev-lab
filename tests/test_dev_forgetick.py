@@ -13,6 +13,7 @@ from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from _box_fake import quiet
@@ -234,7 +235,7 @@ def _tick(repo: Path, server: ThreadingHTTPServer, **kwargs: object) -> forgetic
         seat=kwargs.pop('seat', None),
         fetch=lambda _root: None,
         host=kwargs.pop('host', 'windows'),
-        **kwargs,
+        **cast('dict[str, Any]', kwargs),
     )
 
 
@@ -1212,9 +1213,9 @@ _SUPERSEDED = '(held on ada/bob: its pending tasks withdrawn at its next tick)'
 def test_a_coalesced_tip_waits_behind_its_refs_run_in_flight_and_a_lane_never_does(tmp_path: Path) -> None:
     """D6 (user ruling 2026-10-17): one run per (ref, part) in flight across the fleet, for a ``coalesce`` class.
 
-    A PR head is one; integration never is (D395, user ruling 2026-12-01: each of its commits is its own verdict).
-    PLANTED CONTROLS: the same earlier tip settled -- the tip is free; nothing claimed on it -- free; the
-    same claim on a lane ``branch`` or on integration's parent -- free.
+    A PR head is one, and so is integration again (user ruling 2026-12-02, replacing D395: its TIP alone is served;
+    its running parent's started tasks finish, else they yield). PLANTED CONTROLS: the same earlier tip settled --
+    the tip is free; nothing claimed on it -- free; the same claim on a lane ``branch`` -- free.
     """
     repo, tips = _origin(tmp_path)
     old = tips['topic/a']
@@ -1241,7 +1242,9 @@ def test_a_coalesced_tip_waits_behind_its_refs_run_in_flight_and_a_lane_never_do
     assert behind(repo, lane, schedule, _history(**{lane_old: [_pending(BOB, 1)]}), NOW) == ''
     parent = tips['integrate/main']
     head = _candidate('integrate/main', _push(repo, tips, 'integrate/main'), INTEGRATION)
-    assert behind(repo, head, schedule, _history(**{parent: [_pending(BOB, 1)]}), NOW) == '', 'D395'
+    assert behind(repo, head, schedule, _history(**{parent: [_pending(BOB, 1)]}), NOW) == (
+        f'{WAITING_BEHIND} {parent[:12]} (held on ada/bob: a started one finishes, else it yields)'
+    ), 'ruling 2026-12-02: integration coalesces'
 
 
 def test_a_pr_tip_waits_behind_its_own_earlier_run_never_behind_the_integration_run_it_branched_from(
@@ -1262,21 +1265,20 @@ def test_a_pr_tip_waits_behind_its_own_earlier_run_never_behind_the_integration_
     assert behind(repo, tip, schedule, own_run, NOW) == f'{WAITING_BEHIND} {own_old[:12]} {_SUPERSEDED}'
 
 
-def test_a_tick_claims_an_integration_commit_while_its_parent_runs_elsewhere(server, tmp_path: Path) -> None:
-    """D395 (user ruling 2026-12-01): each integration commit is its own verdict, never held behind its parent's run.
+def test_a_tick_never_claims_an_integration_tip_while_its_parent_runs_elsewhere(server, tmp_path: Path) -> None:
+    """User ruling 2026-12-02 (replacing D395): integration coalesces, so its tip waits behind its parent's run.
 
-    PLANTED CONTROL: the running parent is never cancelled -- nothing is posted on it.
+    The parent's holder withdraws or drains it at ITS tick; this host posts nothing on either commit.
     """
     repo, tips = _origin(tmp_path)
     old = tips['integrate/main']
     new = _push(repo, tips, 'integrate/main', code=True)
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
-    answer('GET', f'{API}/statuses/{new}', (200, []), (200, [_post(3, ME)]))
+    answer('GET', f'{API}/statuses/{new}', (200, []))
     answer('GET', f'{API}/statuses/{old}', (200, [_post(1, BOB)]))
-    answer('POST', f'{API}/statuses/{new}', (201, {}))
     report = _tick(repo, server)
-    assert [(w.sha, w.state) for w in report.claimed] == [(new, MINE)]
-    assert not [r for r in Recorder.received if r['method'] == 'POST' and old in r['path']], 'a run is never cancelled'
+    assert not report.claimed
+    assert not [r for r in Recorder.received if r['method'] == 'POST'], 'nothing is posted on the tip or its parent'
 
 
 def test_a_tip_another_host_claimed_that_this_host_never_fetched_still_blocks(tmp_path: Path) -> None:
@@ -1292,15 +1294,15 @@ def test_a_tip_another_host_claimed_that_this_host_never_fetched_still_blocks(tm
     assert behind(repo, tip, load_schedule(repo), running, NOW) == f'{WAITING_BEHIND} {unseen[:12]} {_SUPERSEDED}'
 
 
-def test_an_integration_commit_whose_parent_runs_is_work_this_host_left_idle(server, tmp_path: Path) -> None:
-    """The idle alarm reads ``pending``: with no one-run-per-ref hold on integration (D395) the commit is claimable."""
+def test_an_integration_tip_whose_parent_runs_is_not_work_this_host_left_idle(server, tmp_path: Path) -> None:
+    """The idle alarm reads ``pending``: an integration tip held behind its parent's run (ruling 2026-12-02) is not."""
     repo, tips = _origin(tmp_path)
     old = tips['integrate/main']
     new = _push(repo, tips, 'integrate/main', code=True)
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{new}', (200, []))
     answer('GET', f'{API}/statuses/{old}', (200, [_post(1, BOB)]))
-    assert new in {w.sha for w in _tick(repo, server, dry_run=True).pending}
+    assert new not in {w.sha for w in _tick(repo, server, dry_run=True).pending}
 
 
 @pytest.mark.parametrize(
@@ -1453,6 +1455,28 @@ def test_a_cluster_seat_claims_only_what_its_deploy_row_opens(
     assert bool(report.claimed) is claimed
     if not claimed:
         assert any(HELD in line and 'integrate/main' in line for line in report.lines)
+        assert not [r for r in Recorder.received if r['method'] == 'POST'], 'a held part posts nothing'
+
+
+@pytest.mark.parametrize('yielding', [True, False], ids=['integration-queued', 'planted-control'])
+def test_a_seat_whose_integration_run_is_queued_claims_nothing_its_yields_hold(
+    server, tmp_path: Path, *, yielding: bool
+) -> None:
+    """User ruling 2026-12-02: what :mod:`dev_lab.dev.forgeyield` holds is never claimed, and is named waiting.
+
+    PLANTED CONTROL: with nothing held (no integration run queued) the same part is claimed as before.
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _declare(repo, tips, '[tool.lab_commons.hpc]\n[tool.dev_lab.parts]\noutput = "output/logs"\n')
+    me = Claim('G', 'alice', LATER, 'ada/alice')
+    answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
+    answer('GET', f'{API}/statuses/{sha}', (200, []), (200, [_post(1, me)]))
+    answer('POST', f'{API}/statuses/{sha}', (201, {}))
+    yields = (lambda one: f'yields to the integration run 0123 ({one.ref})') if yielding else None
+    report = _tick(repo, server, seat=SEAT, host='linux', verify=('tests/*',), borrow=False, cards=[], yields=yields)
+    assert bool(report.claimed) is not yielding
+    if yielding:
+        assert any('yields to the integration run 0123' in line for line in report.lines), report.lines
         assert not [r for r in Recorder.received if r['method'] == 'POST'], 'a held part posts nothing'
 
 

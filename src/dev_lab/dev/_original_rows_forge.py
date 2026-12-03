@@ -68,6 +68,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgeclaim',
     'forgeschedule',
     'forgequeue',
+    'forgequeueshow',  # split from forgequeue at the module-size band: the queue view as text (2026-12-03)
     'forgehosts',
     'forgepoller',
     'forgesettled',
@@ -188,4 +189,9 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'prcatchup',  # ORIGINAL: 2026-12-01, a queued break-glass head catches up with integration first (D394)
     'forumthreads',  # ORIGINAL: 2026-11-30, a repo's declared forum threads, heard at SessionStart
     'sessionreceipt',  # ORIGINAL: 2026-11-30, read receipts: the newest comment each session read (D314)
+    'forgefirstreview',  # ORIGINAL: seat first review, any seat's verdict on a PR head (D441/D442, 2026-12-02)
+    'forgefirstreview_cli',  # ORIGINAL: forge review verdict|override|queue|lenses (D441/D442/D445)
+    'reviewlenses',  # ORIGINAL: the family review lens table, read by the verdict door (D445 (6))
+    'forgewithdraw',  # ORIGINAL: forge run withdraw, a PR tip's own claims released retryable (ruling 2026-12-02)
+    'forgeyield',  # ORIGINAL: 2026-12-02, dev-lab #1305 P1, a queued integration run preempts its seat's PR runs
 )
