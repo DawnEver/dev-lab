@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -25,6 +25,41 @@ def requires_python(root: Path) -> str:
     data = tomllib.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
     declared: dict[str, Any] = data.get('project', {})
     return str(declared.get('requires-python') or '')
+
+
+_RELEASE: Final = re.compile(r'(?<![\d.])(\d+)\.(\d+)(?:\.(\d+))?')
+
+
+def pinned_release(pin: str) -> tuple[int, ...] | None:
+    """The release a ``UV_PYTHON`` request names (``3.13``, ``cpython@3.13.1``, ``python3.13``); ``None`` when none."""
+    found = _RELEASE.search(pin)
+    return tuple(int(part) for part in found.groups() if part is not None) if found else None
+
+
+#: The rule a child uv's interpreter request answers to: the repo's declaration, never an inherited pin.
+DECLARED_RULE: Final = 'INTERPRETER-IS-DECLARED'
+_UV_PYTHON: Final = 'UV_PYTHON'
+
+
+def declared_env(root: Path, base: Mapping[str, str]) -> dict[str, str]:
+    """*base* with ``UV_PYTHON`` set to *root*'s ``requires-python``; *base* unchanged where *root* declares none.
+
+    Consumer #1934: a user-wide ``UV_PYTHON=3.13`` made every child uv of a repo pinned to 3.14 (the family Python,
+    :data:`dev_lab.dev.pythontoolchain.VERSION`, rendered as ``requires-python``) select 3.13. The child gets the
+    declaration, so an ambient value never selects; one the declaration refuses is named, and the user's environment
+    is left as it is.
+    """
+    spec = requires_python(root)
+    if not spec:
+        return dict(base)
+    ambient = base.get(_UV_PYTHON, '').strip()
+    if (release := pinned_release(ambient)) is not None and not release_fits(release, spec):
+        emit(
+            f'{DECLARED_RULE}: the inherited UV_PYTHON={ambient} contradicts {root} requires-python {spec}; refused '
+            f'for this child uv, which runs UV_PYTHON={spec} (the declaration). The user environment is unchanged.',
+            err=True,
+        )
+    return {**base, _UV_PYTHON: spec}
 
 
 def env_version(python: str) -> tuple[int, ...] | None:

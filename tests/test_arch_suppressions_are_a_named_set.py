@@ -235,6 +235,12 @@ ALLOWED: Final[dict[Site, str]] = {
     ): 'the deadline names the phase a blocked main thread is in, and the interpreter offers that stack to '
     'another thread only as sys._current_frames (documented in the sys module; no public spelling exists)',
     (
+        'src/dev_lab/dev/indexlock.py',
+        'PLC0415',
+        'from dev_lab.dev import liverun',
+    ): 'indexlock.remedy is on the hook path (HOOK-UNDER-FIVE-SECONDS: it imports nothing heavy); only the rare '
+    '`reap --lane` door needs the liverun census, so it is imported there',
+    (
         'src/dev_lab/dev/netverb.py',
         'PLC0415',
         'from dev_lab.dev.hook_install import unwired',

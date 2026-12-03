@@ -67,7 +67,7 @@ def test_a_young_lock_or_one_a_git_process_may_hold_is_kept(tmp_path: Path) -> N
 
 def test_gits_refusal_on_a_lock_names_the_door() -> None:
     said = "fatal: Unable to create 'D:/r/.git/index.lock': File exists.\n\nAnother git process seems to be running"
-    assert indexlock.DOOR in indexlock.remedy(said)
+    assert indexlock.LANE_DOOR in indexlock.remedy(said)
     assert indexlock.remedy('fatal: not a git repository') == ''
 
 
@@ -80,4 +80,52 @@ def test_the_post_tool_hook_hands_the_door_when_git_refuses_on_a_lock(tmp_path: 
         'error': "fatal: Unable to create 'D:/r/.git/index.lock': File exists.",
     }
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
-    assert indexlock.DOOR in capsys.readouterr().out
+    assert indexlock.LANE_DOOR in capsys.readouterr().out
+
+
+def _lanes(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A repo with two lanes: (lane wt, its index lock, the other lane's index lock), every lock zero-byte."""
+    root, _main, side = _repo(tmp_path)
+    other = tmp_path / 'other'
+    subprocess.run([_GIT, '-C', str(root), 'worktree', 'add', '-q', '-b', 'o', str(other)], check=True)
+    theirs = root / '.git' / 'worktrees' / 'other' / 'index.lock'
+    theirs.write_bytes(b'')
+    return tmp_path / 'wt', side, theirs
+
+
+def test_a_lane_reap_clears_only_that_lanes_stale_locks(tmp_path: Path) -> None:
+    lane, mine, theirs = _lanes(tmp_path)
+    head = mine.parent / 'HEAD.lock'
+    head.write_bytes(b'')
+    lines = indexlock.reap(lane, census=lambda: ())
+    assert not mine.exists(), 'zero-byte and unheld: stale whatever its age'
+    assert not head.exists(), "the lane's own ref lock goes too"
+    assert theirs.exists(), "another lane's lock is never touched"
+    assert (tmp_path / 'repo' / '.git' / 'index.lock').exists(), "the main checkout's lock is not this lane's"
+    assert all(line.startswith('cleared') for line in lines)
+
+
+def test_a_lane_reap_keeps_a_lock_a_live_process_in_the_lane_may_hold(tmp_path: Path) -> None:
+    lane, mine, _theirs = _lanes(tmp_path)
+    writer = Process(7, 1, 'C:/git/bin/git.exe', 'git commit', 10.0, str(lane))
+    lines = indexlock.reap(lane, census=lambda: (writer,), me=1)
+    assert mine.exists()
+    assert any('pid 7' in line for line in lines)
+
+
+def test_a_lane_reap_keeps_a_young_lock_with_content(tmp_path: Path) -> None:
+    lane, mine, _theirs = _lanes(tmp_path)
+    mine.write_bytes(b'DIRC')
+    assert indexlock.reap(lane, census=lambda: ()) == ()
+    assert mine.exists(), 'written within the bound: a verb may be mid-write'
+    _age(mine, 3600.0)
+    indexlock.reap(lane, census=lambda: ())
+    assert not mine.exists(), 'past its bound'
+
+
+def test_the_lane_door_runs_from_the_cli(tmp_path: Path, monkeypatch) -> None:
+    lane, mine, theirs = _lanes(tmp_path)
+    monkeypatch.setattr(indexlock, 'processes', lambda: ())
+    assert indexlock.main(['reap', '--lane', str(lane)]) == 0
+    assert not mine.exists()
+    assert theirs.exists()

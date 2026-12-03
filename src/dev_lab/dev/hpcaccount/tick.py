@@ -190,7 +190,7 @@ def prep_retry(
     script = prep.job_script(spec, repo)
     said = submit(checkout, key, python=spec.python, root=spec.root, script=script, kit=prep.kit_of(spec), retry=True)
     say(f'prep-retry: {name}: key {key[:12]}: {said}')
-    return 2 if said == prep.ABSENT else 0
+    return 2 if said == prep.ABSENT or said.startswith(prep.NO_ROUTE) else 0
 
 
 def _ours(spec: Deployment, repo: Repo) -> bool | str:

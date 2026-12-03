@@ -50,6 +50,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -67,6 +68,7 @@ from dev_lab.dev._netverb_argv import NotANetworkVerb, program_of, spelled
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.bounded import run_bounded
 from dev_lab.dev.pushwatch import heard_line, pushed_head
+from dev_lab.dev.taskledger import ledger
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
@@ -133,6 +135,8 @@ class Diagnosis(StrEnum):
     BUILD_FAILED = 'build-failed'
     #: The named ref does not exist where it was asked for.
     REF_ABSENT = 'ref-absent'
+    #: The branch and its upstream diverged: a fast-forward cannot move it, whatever the network does.
+    DIVERGED = 'diverged'
     STOPPED_BY_CALLER = 'stopped-by-caller'
 
 
@@ -432,6 +436,37 @@ def _unwired_push(command: Sequence[str], cwd: Path) -> str | None:
     return None
 
 
+def _repo_of(command: Sequence[str], cwd: Path) -> Path:
+    """The repository a git *command* runs in: its ``-C <path>`` (relative to *cwd*), else *cwd*."""
+    words = list(command)
+    return cwd / words[words.index('-C') + 1] if '-C' in words[:-1] else cwd
+
+
+def diverged_door(repo: Path) -> str:
+    """The line naming how far *repo* diverged from its upstream and the door that joins them.
+
+    The tasks ledger (:func:`dev_lab.dev.taskledger.ledger`) is append-only history its publisher merges
+    (:mod:`dev_lab.dev.taskpublish`); any other checkout merges integration through ``forge sync``.
+    """
+    done = subprocess.run(
+        [shutil.which('git') or 'git', '-C', str(repo), 'rev-list', '--left-right', '--count', 'HEAD...@{upstream}'],
+        capture_output=True, text=True, encoding='utf-8', errors='replace', check=False,
+    )  # fmt: skip
+    ahead, _, behind = done.stdout.strip().partition('	')
+    said = f'{ahead} ahead, {behind} behind its upstream' if behind else 'ahead of and behind its upstream'
+    try:
+        tasks = ledger().resolve() == repo.resolve()
+    except LookupError, OSError:
+        tasks = False
+    door = (
+        'python -m dev_lab.dev.taskpublish  (the tasks ledger: it merges origin into the append-only history, '
+        'then pushes)'
+        if tasks
+        else f'python -m dev_lab.dev.forge sync  (from {repo.as_posix()})'
+    )
+    return f'diverged: {repo.as_posix()} is {said}; no fast-forward or retry joins them.\nDoor: {door}'
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``python -m dev_lab.dev.netverb [options] -- <command>`` -- the shell caller's door.
 
@@ -471,6 +506,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if attempt.output:
             emit(attempt.output.removesuffix('\n'), err=True)
     emit(f'[netverb] {report.remedy}', err=True)
+    if report.diagnosis is Diagnosis.DIVERGED:
+        emit(f'[netverb] {diverged_door(_repo_of(command, Path(args.cwd or Path.cwd())))}', err=True)
     if report.returncode == 0 and (head := pushed_head(Path(args.cwd or Path.cwd()), shlex.join(command))):
         emit(f'[netverb] {heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED: who hears the pushed head
     if args.json:
