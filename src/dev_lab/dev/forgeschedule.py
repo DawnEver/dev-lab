@@ -343,6 +343,7 @@ def candidates(
     waived: Callable[[str], frozenset[str]] = lambda _: frozenset(),
     prefetch: Callable[[Iterable[str]], None] = lambda _: None,
     declare: Callable[..., Declared] = declared_request,
+    spent: Callable[[], bool] = lambda: False,
 ) -> tuple[Candidate, ...]:
     """Every candidate, ONE per ref and part: the ref's newest sha (coalesced). Fetches nothing.
 
@@ -366,6 +367,10 @@ def candidates(
 
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
+
+    THE SWEEP IS WITHIN THE TICK'S SLICE: once *spent* says so, no further ref is swept but the integration branch,
+    and one line says how far it got (:data:`SLICE_SPENT`); the requests, read before the sweep, are all offered.
+    Measured 2026-12-03 (Ada): a serve swept for its whole 40-min wall, claimed nothing and said nothing.
     """
     if (tests := roles_at(root).kind(TESTS)) != HPC:
         say(f'[serve] the family binds {repo} tests to "{tests}": its parts are never offered here')
@@ -377,7 +382,11 @@ def candidates(
     )
     prefetch(sha for _, sha, *_ in served)
     trains = train_refs(root)
+    swept = 0
     for ref, sha, kind, labels, number, pr_author in served:
+        if ref != policy.integration and spent():
+            continue
+        swept += 1
         if not number and _is_train(ref, trains):  # a PR-less train needs its cargo part alone
             needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
         else:
@@ -405,6 +414,8 @@ def candidates(
             )
             for platform in needed
         ]
+    if swept < len(served):
+        say(f'[serve] {SLICE_SPENT}: candidates swept {swept} of {len(served)} served refs; the rest next tick')
     found += requested
     return tuple(one for one in found if (one.ref, one.sha, one.platform) in reached or _ref_served(root, one, say))
 
