@@ -131,6 +131,7 @@ def test_a_lane_created_with_the_key_on_the_command_line_is_source_only_before_i
     hooks = lane / '.git' / 'hooks'
     adopt = 'from pathlib import Path; from dev_lab.dev import nativelane; nativelane.adopt(Path.cwd())'
     (hooks / 'post-checkout').write_text(f'#!/bin/sh\n"{Path(sys.executable).as_posix()}" -c "{adopt}"\n')
+    (hooks / 'post-checkout').chmod(0o755)  # git runs only an executable hook on POSIX
     git = shutil.which('git') or 'git'
     source_only, sibling = lane.parent / 'source-only', lane.parent / 'sibling'
     subprocess.run([git, '-C', str(lane), '-c', f'{nativelane.KEY}=false', 'worktree', 'add', '-q', str(source_only)],
