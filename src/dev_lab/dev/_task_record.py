@@ -25,6 +25,7 @@ __all__ = [
     'STATUS_BYTES',
     'append_line',
     'archived',
+    'check_text',
     'clip',
     'current',
     'one_line',
@@ -55,6 +56,14 @@ def one_line(text: str, what: str) -> str:
         raise TaskRefused(msg)
     if found := find_cjk(text):
         msg = f'{what} holds non-English script ({"".join(c for _, _, c in found[:8])}): write it in English'
+        raise TaskRefused(msg)
+    return text
+
+
+def check_text(text: str, what: str) -> str:
+    """*text* as a TASK.md front-matter value: one English line holding no double quote."""
+    if '"' in one_line(text, what):
+        msg = f'{what} holds no double quote'
         raise TaskRefused(msg)
     return text
 
@@ -128,10 +137,11 @@ def read(slug: str) -> Record | None:
     return found if found is not None and found.status == 'open' else None
 
 
-def task_head(slug: str, goal: str, authority: str, issue: str, date: str) -> str:
+def task_head(slug: str, goal: str, authority: str, issue: str, date: str, *, seat: str = '') -> str:
     return '\n'.join((
         '---', f'name: {slug}', f'description: "{goal}"', 'kind: task', 'opened_by: user', f'authority: {authority}',
-        f'issue: {issue}', f'created: {date}', 'status: open', '---', '', f'# {slug}', '', f'Goal: {goal}', '',
+        f'issue: {issue}', f'created: {date}', 'status: open', *([f'seat: {seat}'] if seat else []), '---', '',
+        f'# {slug}', '', f'Goal: {goal}', '',
         f'Identity: {issue} -- this directory journals that one issue.', '',
         'Progress, decisions (Dn), open items (On) and handoffs are in JOURNAL.md (append-only).', '',
     ))  # fmt: skip

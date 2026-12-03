@@ -40,6 +40,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'agent_guard',
     'launcherplan',  # ORIGINAL: split from agent_guard: keep, keep-own or rewrite the agent launcher (2026-11-19)
     'agent_wiring',  # the hook wiring table split from agent_guard (module-size band)
+    'kitretired',  # ORIGINAL: the kit's earlier-layout hook files, removed by the follow (v1 #1829, 2026-12-03)
     'backgroundrun',  # the background hooks' detach and per-repo lock, split from reclaimrun (dev-lab #640)
     'hookdispatch',  # one interpreter per hook event, reading WIRING from its own install (dev-lab #640)
     'gitdirs',  # a checkout's git and common dir read off .git without starting git (ruling D24)
@@ -83,9 +84,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'reviewturn',
     # ORIGINAL (2026-11-05): a host's ai-lab was a hand-built venv the machine file named; CI alone built it locked.
     'reviewruntime',
-    # ORIGINAL (2026-11-05): a task's key bundle moved whole -- no consumer named a task's secret or set one on a
-    # forge; each box stored provider keys by hand.
-    'taskkeys',
     'integrate',
     'trialmerge',
     'labsession',
@@ -177,6 +175,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'stopsignatures',
     'stopapproved',
     'proctable',
+    # ORIGINAL: a lane's own processes proven by place, not signature (a runaway test binary, 2026-12-03).
+    'lanerun',
     # ORIGINAL: the agent background-shell sweep, a session's shell lives fifty minutes (demand 2026-11-15).
     'shellreaper',
     # ORIGINAL: the launch-time bound of a background shell and its user grant (ruling 2026-11-15).
@@ -191,17 +191,6 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     # ORIGINAL: user ruling 2026-10-30, a resource a repo produces no part for.
     'unproduced',
     'hostrefresh',
-    # ORIGINAL: no gate read a task ledger; the opt-in task-bound row (user ruling 2026-11-14) is new.
-    'taskgate',
-    # ORIGINAL: the one reader of the global task ledger and of the task a branch names (user ruling 2026-11-23).
-    'taskledger',
-    'task',  # the task door, the ledger's one writer (rem's task CLI retired, 2026-11-23), new here
-    'taskclaim',  # the claim: one branch, one PR, one owner at a time (user design 2026-11-29), new here
-    'taskremind',  # the claim's end-of-turn push reminder, a light Stop row (2026-11-29), new here
-    'taskjournal',  # a task's record read: the journal grammar and the union-duplicate reader, new here
-    'taskauthority',  # the user's grant to open/close a task, from their own prompt only, new here
-    'taskmigrate',  # the one-time move of a checkout's retired task store into the ledger, new here
-    'taskpublish',  # ORIGINAL: 2026-11-27, the ledger pushes its own write (v1 FAM-15), new here
     # ORIGINAL: no door brought a main checkout to its branch tip losslessly; agents did it by hand.
     'mainsync',
     # ORIGINAL: the clean-only removal door is new; it encodes a consumer's incident, not its code.
@@ -362,6 +351,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'checkoutfollow',  # ORIGINAL: a clean primary checkout follows its integration branch (2026-11-12)
     'liverun',
     'processkinds',  # split out of liverun (MODULE-SIZE-ALARM), 2026-12-02
+    'nativelane',  # 2026-12-03, consumer v1 #1319/#1813: Python env first, native queued; a source-only lane
     'nativescope',  # 2026-12-02, consumer v1 #1634: a targeted run over a stale native it never imports
     'codexdeny',  # ORIGINAL: the deny registry rendered as Codex execpolicy rules, and its gaps (2026-11-16)
     'trackedrender',  # ORIGINAL: split from agent_guard: a tracked render needs the checkout's kit (2026-11-17)

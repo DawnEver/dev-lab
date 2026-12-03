@@ -12,19 +12,19 @@ test files, or a footprint that reads the repo by path (EVERYTHING) keeps the re
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
+import sys
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
 
 from lab_commons.log import emit
 
-from dev_lab.dev import buildidentity
+from dev_lab.dev import buildidentity, nativelane
 from dev_lab.dev.footprint import EVERYTHING, IMPORT, Footprints
 from dev_lab.dev.selection import selected_paths
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
     from importlib import metadata
-    from pathlib import Path
 
 __all__ = ['gate', 'import_names', 'refusal']
 
@@ -61,13 +61,21 @@ def refusal(
     *,
     targeted: bool,
     distributions: Iterable[metadata.Distribution] | None = None,
+    prefix: Path | None = None,
 ) -> tuple[str | None, str | None]:
-    """``(refusal, note)``: the stale-native refusal, or ``None`` with the one line naming why a run is admitted."""
+    """``(refusal, note)``: the stale- or missing-native refusal, or ``None`` with the line saying why a run runs.
+
+    A native *root* declares and the environment at *prefix* (this interpreter's) lacks -- a Python-first env whose
+    native build is pending, or a source-only lane (:mod:`dev_lab.dev.nativelane`) -- is judged like a stale one.
+    """
     dists = None if distributions is None else list(distributions)
-    why = buildidentity.refusal(dists)
+    names = frozenset(name for dist, _line in buildidentity.stale(dists) for name in import_names(dist))
+    if (why := buildidentity.refusal(dists)) is None:
+        env = Path(sys.prefix) if prefix is None else prefix
+        names = frozenset(name.replace('-', '_') for name in nativelane.missing(root, env))
+        why = nativelane.refusal(root, env) if names else None
     if why is None or not targeted:
         return why, None
-    names = frozenset(name for dist, _line in buildidentity.stale(dists) for name in import_names(dist))
     try:
         footprints = Footprints.working(root)
         tests = _tests(footprints, root, arguments)
@@ -80,7 +88,10 @@ def refusal(
         if EVERYTHING in footprint.globs or any(IMPORT + name in footprint.paths for name in names):
             return why, None
     shown = ', '.join(sorted(names))
-    return None, f'verify: the installed native build is stale, but the targeted tests do not import {shown}: run'
+    return (
+        None,
+        f'verify: the installed native build is stale or pending, but the targeted tests do not import {shown}: run',
+    )
 
 
 def gate(root: Path, arguments: tuple[str, ...], *, targeted: bool) -> str | None:

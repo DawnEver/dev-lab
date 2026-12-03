@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _branch_repos import clone_pair, commit
+from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
 from dev_lab.dev import forgebreakglass, forgelanding
@@ -26,7 +28,9 @@ def _bound(monkeypatch: pytest.MonkeyPatch, tests: str) -> None:
 
 def _repo(root: Path) -> None:
     (root / 'pyproject.toml').write_text(
-        "[tool.dev_lab.ready]\nsubstantive = ['src/pkg/contracts/schema/**']\n", encoding='utf-8'
+        "[tool.dev_lab.integrator]\nintegration = 'integrate/main'\n\n"
+        "[tool.dev_lab.ready]\nsubstantive = ['src/pkg/contracts/schema/**']\n",
+        encoding='utf-8',
     )
 
 
@@ -86,6 +90,19 @@ def test_a_github_repo_lands_only_on_ci_verdicts(tmp_path: Path, monkeypatch: py
     assert wall.rule == PRODUCER
     assert 'github' in wall.cause
     assert 'bound to hpc' in wall.cause
+
+
+def test_a_manifest_with_its_own_merge_checks_is_the_declared_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """User ruling 2026-12-02: a gitea manifest gated by its own merge_checks (the config repo) lands on them."""
+    (tmp_path / 'pyproject.toml').write_text(
+        "[tool.dev_lab.integrator]\nintegration = 'main'\nmerge_checks = ['check / check (pull_request)']\n",
+        encoding='utf-8',
+    )
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    assert PRODUCER not in _rules(tmp_path, forge, _pull(forge))
 
 
 def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -149,3 +166,23 @@ def test_one_gate_refuses_every_missing_condition_at_once(tmp_path: Path, monkey
     forge = StateForge()
     number = _pull(forge, body='', paths=(SCHEMA,))
     assert _rules(tmp_path, forge, number) == [ADMISSION, PRODUCER, REVIEW]
+
+
+def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Break-glass reads the same truth as admission: git's own merge of the exact shas, its files named."""
+    _bare, work = clone_pair(tmp_path)
+    base = git_out(work, 'rev-parse', 'origin/integrate/main')
+    run_git(work, 'checkout', '-q', '-b', 'lane', base)
+    head = commit(work, 'base.txt', 'lane\n')
+    run_git(work, 'checkout', '-q', '-b', 'moved', base)
+    moved = commit(work, 'base.txt', 'integration\n')
+    _repo(work)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    number = forge.add_pull('pr/t/x', 'integrate/main', sha=head, body='')
+    forge.files[number] = ['base.txt']
+    forge.pulls[number]['mergeable'] = False
+    forge.pulls[number]['base']['sha'] = moved
+    (wall,) = breakglass_landing(work, forge, forge.pr_view(number))
+    assert wall.rule == ADMISSION
+    assert 'base.txt' in wall.cause

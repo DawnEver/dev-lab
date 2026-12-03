@@ -114,6 +114,8 @@ __all__ = [
     'NO_HOST',
     'NO_ROOM',
     'OVER_BUDGET',
+    'SERVED_FIRST',
+    'SLICE_SPENT',
     'candidates',
     'coalesced',
     'held',
@@ -133,6 +135,12 @@ OVER_BUDGET: Final = 'over budget'
 NOT_ADMITTED: Final = 'not admitted'
 #: Why a request is refused once its deadline passed unclaimed: an answer, never a wait (``forge try``).
 NO_ROOM: Final = 'no room'
+#: A spent time slice: the pass considers no candidate but a request this tick (:func:`dev_lab.dev.forgetick.tick`).
+SLICE_SPENT: Final = "this tick's time slice is spent"
+#: The family's strict order (G-REQ-STARVE, 2026-12-03): integration, then REQUESTS, then PR heads. A targeted request
+#: is small and a person waits on it; ranked below every PR head it waited hours behind a seat's PR runs. A repository
+#: still declares its own ``served_first``.
+SERVED_FIRST: Final = (INTEGRATION, REQUEST, PR)
 
 _TRACKING: Final = 'refs/remotes/origin/'
 
@@ -144,7 +152,7 @@ def load_schedule(root: Path) -> Schedule:
     if manifest.is_file():
         with manifest.open('rb') as handle:
             declared = tomllib.load(handle).get('tool', {}).get('lab_commons', {}).get(SCHEDULE_TABLE, {})
-    default = Schedule()
+    default = Schedule(served_first=SERVED_FIRST)
     where = f'[tool.lab_commons.{SCHEDULE_TABLE}] in {manifest}:'
     refuse_unit_keys(where, declared)
     retired = [
@@ -206,7 +214,7 @@ def held(blocked: str) -> bool:
     A held candidate is no work any host could claim now, so it never makes a host idle with work pending;
     only a block THIS host could have admitted past -- nothing, or its own capacity -- does.
     """
-    return blocked.startswith((WAITING_BEHIND, OVER_BUDGET, CARRIED_FROM))
+    return blocked.startswith((WAITING_BEHIND, OVER_BUDGET, CARRIED_FROM, SLICE_SPENT))
 
 
 def over_budget(root: Path, wanted: Candidate, schedule: Schedule, usage: Mapping[str, float] | None) -> str:
@@ -364,6 +372,9 @@ def candidates(
         return ()
     found, reached = [], set()
     served = _part_refs(root, client, schedule, policy, say=say)
+    requested = optional(  # one page, read before the per-sha sweep: a spent budget still saw the requests (#1433)
+        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
+    )
     prefetch(sha for _, sha, *_ in served)
     trains = train_refs(root)
     for ref, sha, kind, labels, number, pr_author in served:
@@ -394,9 +405,7 @@ def candidates(
             )
             for platform in needed
         ]
-    found += optional(
-        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
-    )
+    found += requested
     return tuple(one for one in found if (one.ref, one.sha, one.platform) in reached or _ref_served(root, one, say))
 
 

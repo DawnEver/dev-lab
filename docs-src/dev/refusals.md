@@ -55,6 +55,16 @@ HINT: a bare network verb loses only the retry; force, delete and no-verify push
 - **Why it is refused.** `dev_lab.dev.dep` is the one writer of a checkout's environment: it selects the declared extras, builds a side-by-side prefix and publishes it, and runs `uv sync` through the network door itself. A bare `uv sync` -- raw, or behind `netverb --` -- builds a plain `.venv` with none of that. Measured 2026-11-26: such a sync built a checkout's environment and nothing refused it.
 - **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` for a new tree, or `{python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X]` to resync one.
 
+## NATIVE-BUILD-PENDING
+
+- **Why it is refused.** `dep --bootstrap` publishes the Python env FIRST -- everything but the declared native extension, so `dev_lab`, the hooks and lint run at once -- then queues the native build for the box's memory admission and republishes when it lands (consumer v1 #1319: a commit waited hours for an 8 GB admission). Until it lands, or after the box refused it, the env carries no native, and a verify whose selected tests import it (`dev_lab.dev.nativescope`) would judge an `ImportError`, so `dev_lab.dev.nativelane.refusal` refuses it naming the pending build. A targeted run that never imports the native runs.
+- **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` queues the native build again (a refused one left nothing behind), or wait for the queued build to republish.
+
+## SOURCE-ONLY-LANE
+
+- **Why it is refused.** A lane that edits only source declares it with the worktree-scoped git config key `lab.nativeBuild=false` (consumer v1 #1813), so its bootstrap stops after the Python env and never asks the box for the native build. A verify there whose tests import the native has no binary to judge.
+- **The exit.** Turn the build back on and build it: `{python} -m dev_lab.dev.nativelane on <checkout>`, then `{python} -m dev_lab.dev.dep --bootstrap <checkout>`. Declare a lane source-only with `{python} -m dev_lab.dev.nativelane off <checkout>`; it refuses, naming git's error, outside a git worktree.
+
 ## TREE-HAS-A-LIVE-RUN
 
 - **Why it is refused.** a run executes its checkout's code and `.venv` for its whole life, so an edit, a merge, a checkout or an environment sync under it makes its result describe a tree that never existed. Measured 2026-10-19 in consumer-a: during a JMAG `deck run`, an agent edited a test, merged into the checkout and re-synced the venv the run executed from. The run is found WITHOUT its cooperation (`dev_lab.dev.liverun`, read off `lab_commons.census`): a process READS the tree when it is a Python interpreter working in it or an argument names a path in it, and the row binds only while one exists. `output/`, `.claude/` and `.venv/` are not the tree; a process executing from the venv locks the venv (`dep`), not the tree.
@@ -423,6 +433,16 @@ HINT: the hazard is minutes, not harm.
 
 - **Why it is refused.** A head the admission classifies substantive (it touches a `[tool.dev_lab.ready] substantive` glob) lands by the forge only with a `success` `tests/review` commit status at that head (user ruling 2026-12-02). Break-glass waives the review as it waives the tests.
 - **The exit.** Have the review run at this head (it posts `tests/review`); the forge merges it on its next tick.
+
+## LANDING-NEEDS-FIRST-REVIEW-ANSWERED
+
+- **Why it is refused.** Any seat may first-review a PR (D441/D442: no roster, no count; never the PR's own author seat) with `forge review verdict <N> --approve | --changes "..." --missed-lens "..."`. With no verdict nothing is asked. A seat's `--changes` verdict stands across pushes, and landing (`dev_lab.dev.forgelanding.landing_walls`, through `dev_lab.dev.forgefirstreview`) refuses while it stands. Break-glass waives it as it waives the review.
+- **The exit.** Address the findings and have the same seat run `python -m dev_lab.dev.forge review verdict <N> --approve --missed-lens "..."` on the new head, or the integrator overrides it by name with a reason, recorded on the PR: `python -m dev_lab.dev.forge review override <N> --seat <S> --reason "..."`.
+
+## NATIVE-BUILD-USES-ITS-LOCK
+
+- **Why it is refused.** A native build that resolves its crates fresh takes whatever the registry holds that day, not what the author tested (2026-12-02, an HPC prep: ndarray 0.17 resolved where the local lock pins 0.16, and the build broke). Every native build therefore runs cargo `--locked` -- maturin's PEP 517 backend reads `MATURIN_PEP517_ARGS=--locked` into its `maturin build` argv, so `uv sync` passes it on -- and `dev_lab.dev.nativelock` refuses a checkout whose commit tracks a cargo workspace but not that workspace's `Cargo.lock`, BEFORE anything is built: the HPC tick submits no prep job, the prep job's `prep-build` and a local dependency sync stop with the same line. The line names the lock path and whether it is untracked or gitignored.
+- **The exit.** Commit the lock: un-ignore it if it is gitignored, `git add <workspace>/Cargo.lock` (`cargo generate-lockfile` writes one if none exists), commit and push; the next tick asks the prep job, which then builds `--locked`.
 
 ## Cross-repo refusals
 

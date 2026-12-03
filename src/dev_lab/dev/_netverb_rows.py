@@ -106,6 +106,13 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('[rejected]', 'non-fast-forward', 'fetch first', 'updates were rejected'),
     ),
     (
+        # THE BRANCH AND ITS UPSTREAM DIVERGED: a fast-forward cannot move it. Measured 2026-12-03 (consumer #1921):
+        # `git pull --ff-only` 2 ahead and 4 behind was 'unclassified' and retried 3 times to the same answer.
+        'diverged',
+        False,
+        ('not possible to fast-forward', "diverging branches can't be fast-forwarded", 'have diverged'),
+    ),
+    (
         # THE COMMAND WAS SPELLED WRONG. Measured 2026-11-26: deterministic refusals were
         # retried 3x as "transient"; an argument parser answers the same argv identically every time.
         'usage-refused',
@@ -283,6 +290,10 @@ REMEDIES: Final[dict[str, str]] = {
         'commit it), or give this host a default: `rustup default stable`'
     ),
     'build-failed': 'a build step failed the same way it will fail again -- fix the error the build output names',
+    'diverged': (
+        'the branch and its upstream diverged, so no fast-forward moves it -- merge integration with '
+        '`python -m dev_lab.dev.forge sync` (the tasks ledger: its publisher `python -m dev_lab.dev.taskpublish`)'
+    ),
     'ref-absent': 'the ref named does not exist there -- check the spelling with `git ls-remote <remote>`',
     'permission-refused': 'the server refused this credential -- fix the key or the grant it names, then retry once',
     # A forge refusal's answer is a JSON body no reader sees unless it is quoted: ForgeCallFailed appends it.

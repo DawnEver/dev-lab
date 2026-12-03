@@ -111,8 +111,25 @@ _VERDICT_LINE: Final = re.compile(
 _CARGO_LINE: Final = re.compile(
     r'^.*(?:test result: ok\.|clippy.*Finished|Finished.*clippy).*$', re.IGNORECASE | re.MULTILINE
 )
-_NO_VERDICT: Final = 'a VERDICT line (the targeted verify output) in the PR body'
-_NO_CARGO: Final = 'a cargo test or clippy summary line in the PR body (the diff touches Rust)'
+#: A verify stamp of any result, its selector captured: a failing one is present, never missing.
+_ANY_VERDICT: Final = re.compile(
+    '^' + re.escape(MARKER) + r'result=\S+.*\bselector=(.*)$', re.IGNORECASE | re.MULTILINE
+)
+_NO_VERDICT: Final = 'missing a VERDICT line (the targeted verify output) in the PR body'
+_FAILING_VERDICT: Final = (
+    'a VERDICT line is present and failing (selector={selector}): fix and re-measure it with '
+    'python -m dev_lab.dev.verify -- <paths>, then replace the line; or take the break-glass door '
+    '(python -m dev_lab.dev.forge pr breakglass)'
+)
+_NO_CARGO: Final = 'missing a cargo test or clippy summary line in the PR body (the diff touches Rust)'
+
+
+def _verdict_gap(body: str) -> list[str]:
+    """Nothing for a passing VERDICT line; else a failing line's selector and doors, or that none is present."""
+    if _VERDICT_LINE.search(body):
+        return []
+    failing = _ANY_VERDICT.search(body)
+    return [_FAILING_VERDICT.format(selector=failing.group(1).strip()) if failing else _NO_VERDICT]
 
 
 @dataclass(frozen=True)
@@ -123,6 +140,13 @@ class Admission:
     reviewed: bool
     evidence_missing: tuple[str, ...]
     conflict: bool
+    #: What git's own merge of the exact shas said when the forge flagged a conflict: its files, or a stale flag.
+    conflict_note: str = ''
+
+    @property
+    def conflict_line(self) -> str:
+        """The conflict as said: the files git found conflicted when it checked, else the forge's bare flag."""
+        return self.conflict_note or 'a textual merge conflict with the target: sync it'
 
     @property
     def review_required(self) -> bool:
@@ -145,11 +169,12 @@ class Admission:
 
     def describe(self) -> str:
         """One line naming exactly what is missing, or that nothing is."""
-        missing = ['a textual merge conflict with the target: sync it'] if self.conflict else []
-        missing += [f'missing {one}' for one in self.evidence_missing]
+        missing = [self.conflict_line] if self.conflict else []
+        missing += list(self.evidence_missing)
         if self.review_required and not self.reviewed:
             missing.append(f'a review approving this head (substantive: {", ".join(self.review_paths)})')
-        return f'{self.verdict}: ' + ('; '.join(missing) if missing else 'nothing missing')
+        stale = f' ({self.conflict_note})' if self.conflict_note and not self.conflict else ''
+        return f'{self.verdict}: ' + ('; '.join(missing) if missing else 'nothing missing') + stale
 
 
 def _rust(path: str) -> bool:
@@ -157,14 +182,20 @@ def _rust(path: str) -> bool:
 
 
 def admission(
-    paths: Sequence[str], body: str, *, conflict: bool, substantive: Sequence[str], reviewed: bool = False
+    paths: Sequence[str],
+    body: str,
+    *,
+    conflict: bool,
+    substantive: Sequence[str],
+    reviewed: bool = False,
+    conflict_note: str = '',
 ) -> Admission:
     """The :class:`Admission` of a head changing *paths* with PR *body*; *reviewed*: approved at this head."""
     review = tuple(p for p in paths if any(PurePosixPath(p).full_match(glob) for glob in substantive))
-    missing = [] if _VERDICT_LINE.search(body) else [_NO_VERDICT]
+    missing = _verdict_gap(body)
     if any(_rust(p) for p in paths) and not _CARGO_LINE.search(body):
         missing.append(_NO_CARGO)
-    return Admission(review, reviewed, tuple(missing), conflict)
+    return Admission(review, reviewed, tuple(missing), conflict, conflict_note)
 
 
 def _table(root: Path) -> dict[str, object]:

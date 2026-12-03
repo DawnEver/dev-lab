@@ -26,6 +26,7 @@ from dev_lab.dev.venvpath import (
     current_os_name,
     expand_interpreter,
     remedy_interpreter,
+    running_interpreter,
     venv_interpreter,
 )
 
@@ -53,10 +54,19 @@ def test_a_linked_worktree_without_a_venv_names_the_main_checkouts(tmp_path: Pat
     assert remedy_interpreter(lane, os_name=_OS) == python.as_posix()
 
 
-def test_no_venv_anywhere_still_spells_an_absolute_path(tmp_path: Path) -> None:
+def test_no_venv_anywhere_names_the_running_interpreter_which_exists(tmp_path: Path) -> None:
+    """dev-lab #1306: a printed door names an EXISTING interpreter, never the missing ``<root>/.venv`` one."""
     said = remedy_interpreter(tmp_path, os_name=_OS)
-    assert Path(said).is_absolute()
-    assert said == (tmp_path / venv_interpreter(os_name=_OS)).as_posix()
+    assert said == running_interpreter()
+    assert Path(said).is_file()
+
+
+def test_a_linked_worktree_whose_main_has_no_venv_names_an_existing_interpreter(tmp_path: Path) -> None:
+    main = tmp_path / 'main'
+    lane = main / '.claude' / 'worktrees' / 'lane'
+    lane.mkdir(parents=True)
+    (lane / '.git').write_text(f'gitdir: {(main / ".git" / "worktrees" / "lane").as_posix()}\n', encoding='utf-8')
+    assert Path(remedy_interpreter(lane, os_name=_OS)).is_file()
 
 
 def test_both_tokens_expand_to_the_absolute_interpreter(tmp_path: Path) -> None:

@@ -8,7 +8,8 @@ keeps only scheduling, and calls this. ``forge serve --lock [PATH]`` first takes
 (:func:`dev_lab.dev.servelock.locked`): a second serve on the same lock exits 0 having done nothing.
 
 THE SEQUENCE, in order: read the cluster runs in flight here (:func:`dev_lab.dev.forgerunstate.live`,
-a run of another state schema refused); then ROUNDS while any local producer lives -- read what this
+a run of another state schema refused); on a cluster seat, let a queued integration run preempt the seat's
+runs of other refs (:mod:`dev_lab.dev.forgeyield`); then ROUNDS while any local producer lives -- read what this
 host can admit against (below), :func:`dev_lab.dev.forgetick.tick` (flush the outbox, fetch, claim
 in rank order while jobs admit), start each claimed cluster part as a run and each claimed LOCAL part
 as a producer of its own, and wait one tick period or until a producer ends; then advance every
@@ -166,6 +167,7 @@ from dev_lab.dev.forgeservesteps import (
 from dev_lab.dev.forgeslurm import slurm_cluster, standing_of
 from dev_lab.dev.forgewait import Box
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.forgeyield import seat_yields
 from dev_lab.dev.hpcaccount.spec import schedule_tick
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.producer import ProducerExit
@@ -242,6 +244,7 @@ def serve(
     if slurm is not None:
         cancel_strays(slurm, repo, seat, alarm)
         cancel_stalled(slurm, repo, seat, alarm)
+    runs, yields = seat_yields(root, runs, slurm, client=client, lease=lease, say=say, alarm=alarm)
     if standing is not None and (untagged := standing.facts.get('untagged')):
         body = 'set $LC_HPC_SESSION for every submitter: an untagged job holds a share no session can be throttled by'
         alarm(Alarm(UNTAGGED, repo, f'{untagged} untagged job task(s) on {seat}', body, about=str(seat)))
@@ -262,8 +265,8 @@ def serve(
         ticking={
             'client': client, 'machine': machine, 'seat': seat, 'lease': lease, 'fetch': fetched, 'host': host,
             'usage': standing.usage if standing else None, 'weights': host_weights(table),
-            'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify,
-            'reserve': None if seat is not None else functools.partial(reserving, root=root),
+            'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify, 'yields': yields,
+            'reserve': None if seat is not None else functools.partial(reserving, root=root), 'slice_s': beat_s,
         },
         carding={
             'client': client, 'machine': machine, 'seat': seat, 'host': host, 'standing': standing, 'table': table,

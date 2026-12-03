@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import hook_install, netverb
+from dev_lab.dev import forge, hook_install, netverb
 from dev_lab.dev._netverb_argv import NotANetworkVerb, is_network_verb, spelled
 from dev_lab.dev._netverb_rows import ROWS
 from dev_lab.dev.netverb import (
@@ -122,6 +122,35 @@ def test_a_transient_that_never_clears_STOPS_at_the_bound(tmp_path: Path) -> Non
     assert 'gave up after 3 of 3' in report.remedy
     assert 'report it' in report.remedy
     assert len(clock.waits) == DEFAULT_ATTEMPTS - 1, 'no backoff after the last attempt'
+
+
+def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PLANTED CONTROL (a consumer's fetch report): a fake git fails three times; the OSError names the cause.
+
+    The final message carries the last exit code and git's distinctive stderr line, and masks the
+    token riding in the remote URL and the ``Authorization`` header -- still exactly three attempts.
+    """
+    said = (
+        'fatal: unable to access https://oauth2:sekrit-tok-123@forge.example/o/r.git/: '
+        'PLANTED-CAUSE-1942 Connection reset\nAuthorization: token sekrit-hdr-456\n'
+    )
+    argv, counter = _child(tmp_path, fails=99, message=said, code=128)
+    real = forge.run_network_verb
+
+    def fake_git(_argv: list[str], *, cwd: Path, timeout: float, deadline: float | None) -> netverb.Report:
+        return real(argv, backoff_s=0.0, sleep=_Clock(), cwd=cwd, timeout=timeout, deadline=deadline)
+
+    monkeypatch.setattr(forge, 'run_network_verb', fake_git)
+    with pytest.raises(OSError, match='gave up after 3 of 3') as raised:
+        forge.fetch_origin(tmp_path)
+    message = str(raised.value)
+    assert _ran(counter) == DEFAULT_ATTEMPTS
+    assert 'final exit 128' in message
+    assert 'PLANTED-CAUSE-1942' in message
+    assert 'sekrit' not in message
+    assert 'https://***@forge.example' in message
 
 
 @pytest.mark.parametrize(
@@ -385,6 +414,24 @@ def test_any_other_first_token_is_refused_naming_the_spelling(typed: list[str]) 
     message = str(caught.value)
     assert '\n' not in message
     assert '-- git push' in message
+
+
+@pytest.mark.parametrize(
+    'typed',
+    [
+        # Consumer #1849, the refused line verbatim: the forge PR evidence-body edit wrapped in netverb.
+        ['--', 'C:/v/.venv/Scripts/python.exe', '-m', 'dev_lab.dev.forge', 'pr', 'edit', '1685', '--append-line', 'x'],
+        ['--', '.venv/bin/python', '-m', 'dev_lab.dev.forge', 'pr', 'edit', '9', '--body-file', 'b.md'],
+    ],
+)
+def test_a_wrapped_forge_verb_is_refused_naming_the_forge_door_itself(typed: list[str]) -> None:
+    """#1849: the forge client retries within its own budget, so its door is the direct call, and the line says so."""
+    with pytest.raises(NotANetworkVerb) as caught:
+        spelled(typed)
+    message = str(caught.value)
+    assert '\n' not in message
+    assert f'{typed[1]} -m dev_lab.dev.forge {" ".join(typed[4:])}' in message
+    assert 'retries' in message
 
 
 def test_the_entry_point_refuses_a_bad_spelling_without_a_traceback(capsys: pytest.CaptureFixture[str]) -> None:
@@ -827,3 +874,63 @@ def test_a_rustup_with_no_default_is_answered_with_both_doors() -> None:
     assert report.diagnosis is Diagnosis.TOOLCHAIN_UNCHOSEN
     assert 'dev_lab.dev.rusttoolchain render' in report.remedy
     assert 'rustup default' in report.remedy
+
+
+def _diverged_repo(tmp_path: Path) -> Path:
+    """A clone 2 commits ahead of and 4 behind its upstream ``origin/main`` (consumer #1921)."""
+    git = shutil.which('git') or 'git'
+    bare, repo, other = tmp_path / 'origin.git', tmp_path / 'repo', tmp_path / 'other'
+    ident = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+    subprocess.run([git, '-c', 'init.defaultBranch=main', 'init', '-q', '--bare', str(bare)], check=True)
+    subprocess.run([git, '-c', 'init.defaultBranch=main', 'init', '-q', str(repo)], check=True)
+    subprocess.run([git, '-C', str(repo), *ident, 'commit', '-q', '--allow-empty', '-m', 'base'], check=True)
+    subprocess.run([git, '-C', str(repo), 'remote', 'add', 'origin', str(bare)], check=True)
+    subprocess.run([git, '-C', str(repo), 'push', '-q', '-u', 'origin', 'main'], check=True, capture_output=True)
+    subprocess.run([git, 'clone', '-q', str(bare), str(other)], check=True, capture_output=True)
+    for n in range(4):
+        subprocess.run([git, '-C', str(other), *ident, 'commit', '-q', '--allow-empty', '-m', f'o{n}'], check=True)
+    subprocess.run([git, '-C', str(other), 'push', '-q', 'origin', 'main'], check=True, capture_output=True)
+    for n in range(2):
+        subprocess.run([git, '-C', str(repo), *ident, 'commit', '-q', '--allow-empty', '-m', f'l{n}'], check=True)
+    return repo
+
+
+def test_a_diverged_pull_is_refused_once_with_its_counts_and_the_sync_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumer #1921: `git pull --ff-only` on a diverged branch was 'unclassified' and retried 3 times."""
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(netverb, 'ledger', lambda: tmp_path / 'tasks')
+    assert main(['--attempts', '3', '--backoff', '0', '--cwd', str(repo), '--', 'git', 'pull', '--ff-only']) != 0
+    err = capsys.readouterr().err
+    assert '[netverb] attempt 1/3: diverged' in err
+    assert 'attempt 2/3' not in err
+    assert '2 ahead, 4 behind' in err
+    assert 'forge sync' in err
+
+
+def test_a_diverged_tasks_ledger_names_its_publisher(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tasks ledger is append-only history its publisher merges: the door is the publisher, not `forge sync`."""
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(netverb, 'ledger', lambda: repo)
+    git = shutil.which('git') or 'git'
+    assert main(['--attempts', '3', '--backoff', '0', '--', git, '-C', str(repo), 'pull', '--ff-only']) != 0
+    err = capsys.readouterr().err
+    assert '2 ahead, 4 behind' in err
+    assert 'python -m dev_lab.dev.taskpublish' in err
+    assert 'forge sync' not in err.split('[netverb] diverged')[-1]
+
+
+def test_the_ledger_publisher_door_merges_and_pushes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dev_lab.dev import taskpublish  # noqa: PLC0415
+
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(taskpublish, 'ledger', lambda: repo)
+    monkeypatch.setattr(taskpublish, '_sleep', lambda _s: None)
+    assert taskpublish.main([]) == 0
+    git = shutil.which('git') or 'git'
+    behind = subprocess.run([git, '-C', str(repo), 'rev-list', '--count', 'HEAD..origin/main'],
+                            capture_output=True, text=True, check=True).stdout.strip()  # fmt: skip
+    assert behind == '0'

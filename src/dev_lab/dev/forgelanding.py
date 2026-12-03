@@ -15,10 +15,12 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   asks beside this gate; a repo bound to any other producer is refused BY NAME, its door break-glass ``--queue``.
 * :data:`REVIEW` -- an admission-substantive head (``[tool.dev_lab.ready] substantive``) carries a ``success``
   :data:`~dev_lab.dev.forgecontexts.REVIEW_CONTEXT` status.
+* :data:`FIRST_REVIEW` -- no seat's first-review changes verdict stands (:mod:`dev_lab.dev.forgefirstreview`):
+  with no verdict nothing is asked; a standing one is answered by that seat's approval or the integrator's override.
 
-BREAK-GLASS (user waves, D395/D396) bypasses the tests and the review -- :data:`PRODUCER`, :data:`REVIEW` and
-admission's body test-evidence clause are not asked, its opt-in :func:`~dev_lab.dev.forgegates.breakglass_walls` is
--- and NEVER admission's merge-conflict clause or the frozen check.
+BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
+:data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
+:func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause or the frozen check.
 """
 
 from __future__ import annotations
@@ -27,8 +29,10 @@ from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
+from dev_lab.dev.forgefirstreview import FIRST_REVIEW, first_review_walls
 from dev_lab.dev.forgegates import Wall, breakglass_walls, frozen_walls
 from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
 
 if TYPE_CHECKING:
@@ -36,7 +40,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['ACCEPTED', 'ADMISSION', 'PRODUCER', 'REVIEW', 'breakglass_landing', 'landing_walls']
+__all__ = ['ACCEPTED', 'ADMISSION', 'FIRST_REVIEW', 'PRODUCER', 'REVIEW', 'breakglass_landing', 'landing_walls']
 
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
@@ -54,7 +58,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     head, record = admitted(root, client, pull.number)
     walls: list[Wall] = []
     if record.conflict or (not breakglass and not record.evidence_present):
-        said = 'a textual merge conflict with the target: sync it' if breakglass else record.describe()
+        said = record.conflict_line if breakglass else record.describe()
         walls.append(Wall(
             ADMISSION,
             f'#{pull.number} head {head[:12]} is not admitted -- {said}',
@@ -65,7 +69,9 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     if breakglass:
         return [*walls, *breakglass_walls(root, client, pull)]
     accepted = ACCEPTED.get(client.backend.name, HPC)
-    if (kind := roles_at(root).kind(TESTS)) != accepted:
+    # THE ONE DECLARED EXCEPTION (user ruling 2026-12-02): a manifest gated by its own merge_checks (the config repo,
+    # rulings 2026-11-12/-16) lands on those checks, which the merge decision reads in place of the test parts.
+    if not load_policy(root).merge_checks and (kind := roles_at(root).kind(TESTS)) != accepted:
         walls.append(Wall(
             PRODUCER,
             f'{client.forge.owner}/{client.forge.repo} on {client.backend.name} lands only on {accepted} '
@@ -83,7 +89,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'success {REVIEW_CONTEXT} status',
             f'have the review run at this head (it posts {REVIEW_CONTEXT}), then the forge merges it on its next tick',
         ))  # fmt: skip
-    return walls
+    return walls + first_review_walls(client, pull)
 
 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:

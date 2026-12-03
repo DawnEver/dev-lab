@@ -282,8 +282,9 @@ def remedy_interpreter(root: Path, *, os_name: str) -> str:
 
     The checkout's own pointer ``<root>/.venv``, UNRESOLVED (:func:`door_interpreter` says why);
     else, for a linked worktree with none,
-    the main checkout's (the one that can bootstrap it); else the checkout's own path spelled absolute, so the line
-    runs from any cwd once the environment exists.
+    the main checkout's (the one that can bootstrap it); else the running interpreter, which exists -- a printed door
+    never names a missing one (dev-lab #1306: a fresh worktree's remedy named its absent ``.venv``). The JS twin
+    ``remedyPython`` falls back the same way, to the session's.
     """
     tail = VENV_LAYOUTS[os_name][1:]
     own = Path(root).absolute().joinpath(POINTER, *tail)
@@ -292,7 +293,7 @@ def remedy_interpreter(root: Path, *, os_name: str) -> str:
     main = _main_checkout(Path(root).absolute())
     if main is not None and main.joinpath(POINTER, *tail).is_file():
         return main.joinpath(POINTER, *tail).as_posix()
-    return own.as_posix()
+    return running_interpreter()
 
 
 #: A RELATIVE venv interpreter: one no path segment precedes, so ``<checkout>/.venv/...`` is left alone.
