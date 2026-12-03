@@ -365,3 +365,12 @@ def test_a_selection_whose_closure_cannot_be_read_fails_closed(tmp_path: Path) -
             assert 'tests/test_path.py has an unbounded test footprint' in why
             assert 'lib/pathprobe.py' in why
             assert 'prove the test reads' in why
+            assert '[tool.dev_lab.carry.reads]' in why
+
+    why, note = nativescope.refusal(
+        root, ('tests/test_path.py', 'tests/test_native.py', 'tests/test_path.py'), targeted=True, distributions=dists
+    )
+    assert why is not None
+    assert why.count('tests/test_path.py has an unbounded test footprint') == 1
+    assert 'tests/test_native.py reaches native import(s): native' in why
+    assert note is None
