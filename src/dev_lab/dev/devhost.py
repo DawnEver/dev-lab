@@ -378,17 +378,6 @@ def _local_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) -
     return 0
 
 
-def _vendor_row_verb(args: argparse.Namespace) -> int:
-    proposal = vendorrow.Proposal(args.host, args.program, args.program_version, args.home)
-    try:
-        tree, sha = vendorrow.write(args.clone, proposal, confirmed=args.confirmed, base=args.base)
-    except (vendorrow.Unconfirmed, ValueError, RuntimeError) as refused:
-        emit(f'refused: {refused}', err=True)
-        return 2
-    emit(f'vendor-row: {vendorrow.branch_for(proposal)} at {sha[:12]} in {tree}; push it and open its pull request')
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     """The verbs: drift, render, detect, vendor-row, session-start, channels, use-store, enroll, admit, bringup."""
     args = parser(main.__doc__).parse_args(argv)
@@ -414,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
         'drift': lambda: _drift(path, live, args.clone),
         'use-store': lambda: forgecredential.use_declared(declared_by(live.get(OWN_TABLE, {})), args.host),
         'bringup': lambda: bringup.main(live),
-        'vendor-row': lambda: _vendor_row_verb(args),
+        'vendor-row': lambda: vendorrow.run(args),
         'admit': lambda: devhostadmit.run(args, live, live.get(OWN_TABLE, {})),
         'enroll': lambda: forgeenroll.run(args, live.get(OWN_TABLE, {}), declared_by(live.get(OWN_TABLE, {}))),
     }
