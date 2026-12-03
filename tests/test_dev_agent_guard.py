@@ -847,3 +847,37 @@ def test_a_quarantined_base_python_names_the_reinstall_door(tmp_path: Path) -> N
     assert done.returncode == 0, done.stderr
     assert 'base python' in done.stderr
     assert 'uv python install 3.12.7 --reinstall' in done.stderr
+
+
+def _launch(root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(node_path()), str(root / agent_wiring.LAUNCHER_REL), '-c', 'pass'],
+        input='{}', capture_output=True, text=True, encoding='utf-8', env=env, cwd=root, check=False,
+    )  # fmt: skip
+
+
+def test_a_quarantined_base_python_executable_names_the_reinstall_door(tmp_path: Path) -> None:
+    """Sophos deletes only the base python.exe: its directory stays, so the home check alone missed it."""
+    env = _venv_with_dev_lab_at(tmp_path, 'a' * 40, 'a' * 40)
+    (tmp_path / 'base').mkdir()
+    cfg = tmp_path / '.venv' / 'pyvenv.cfg'
+    lines = [
+        f'home = {tmp_path / "base"}' if line.startswith('home') else line
+        for line in cfg.read_text(encoding='utf-8').splitlines()
+    ]
+    cfg.write_text('\n'.join([*lines, 'version_info = 3.12.7']) + '\n', encoding='utf-8')
+    done = _launch(tmp_path, env)
+    assert done.returncode == 0, done.stderr
+    assert 'uv python install 3.12.7 --reinstall' in done.stderr
+
+
+def test_a_quarantined_venv_python_names_the_rebuild_door(tmp_path: Path) -> None:
+    """Sophos deletes the venv's Scripts/python.exe and leaves the venv (pythonw.exe, pyvenv.cfg): it is rebuilt."""
+    env = _venv_with_dev_lab_at(tmp_path, 'a' * 40, 'a' * 40)
+    for tail in ('Scripts/python.exe', 'bin/python'):
+        (tmp_path / '.venv' / tail).unlink(missing_ok=True)
+    done = _launch(tmp_path, env)
+    assert done.returncode == 0, done.stderr
+    assert 'likely antivirus quarantine' in done.stderr
+    assert '-m dev_lab.dev.dep --sync' in done.stderr
+    assert 'node scripts/setup/setup.js' in done.stderr
