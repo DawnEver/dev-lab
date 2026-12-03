@@ -345,7 +345,7 @@ def test_the_cli_prints_work_and_claims_as_json(server, tmp_path: Path, capsys) 
 
 def test_the_cli_json_carries_each_claimed_producer_argv(server, tmp_path: Path, capsys, monkeypatch) -> None:
     capacity = Capacity.read()  # the CLI's box supply is measured (D3): read it quiet, as `_tick` does
-    monkeypatch.setattr(forgetick, '_whole', lambda scope, **_kw: _box(scope, capacity))
+    monkeypatch.setattr(forgetick, 'whole', lambda scope, **_kw: _box(scope, capacity))
     repo, tips = _origin(tmp_path)
     sha = tips['integrate/main']
     me = Claim(this_machine(), 'alice', NOW + DEFAULT_LEASE)
