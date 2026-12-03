@@ -60,6 +60,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgesecrets',
     'forgepulls',
     'forgesync',
+    'syncsettle',  # split from forgesync at the module-size band: a failed step's pending merge (#1861, 2026-12-03)
     'forgerun',
     'forgesupersede',
     'forgescope',
@@ -68,6 +69,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgeclaim',
     'forgeschedule',
     'forgequeue',
+    'forgequeueshow',  # split from forgequeue at the module-size band: the queue view as text (2026-12-03)
     'forgehosts',
     'forgepoller',
     'forgesettled',
@@ -173,5 +175,24 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'producerpriority',  # below-normal producer process priority, split from forgeproduce (2026-11-26)
     'hostsissue',  # the hosts issue (identity, lookup, opening), split from forgehosts (2026-11-26)
     'hostedsetup',  # ORIGINAL: 2026-11-27, a hosted part's setup posts its own failure class (dev-lab#998)
+    'issuetracked',  # ORIGINAL: 2026-11-30, an integrator-tracked issue's plan and verified close (v1 #13 59279)
     'forgegates',  # ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
+    'issueclaim',  # leased issue claims and the queue render, split from forgeissue (2026-11-30)
+    'issuecomments',  # issue comment reads, split from forgeissue (2026-11-30)
+    'forgetaskplan',  # a tracked task's plan, scope and verified closure, split from forgeissue (2026-11-30)
+    'forgedeadline',  # ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
+    'forgegittimeout',  # ORIGINAL: 2026-11-30, a git timeout under a forge verb is retried, then named
+    'retentionfailed',  # ORIGINAL: 2026-11-30, a failed run's tree kept the ruled 30 days (v1 #1 61252)
+    'retentionqueue',  # ORIGINAL: 2026-12-01, the queue half of retention's in-flight rule, split from retentionplan
+    'forgeadmission',  # ORIGINAL: 2026-12-01, a PR's admission gates computed from its live diff (D394)
+    'forgelanding',  # ORIGINAL: 2026-12-02, the one landing gate of the forge merge and break-glass
+    'forgetrain',  # ORIGINAL: 2026-11-30, forge train build, show and land -- N PRs composed into one branch
+    'prcatchup',  # ORIGINAL: 2026-12-01, a queued break-glass head catches up with integration first (D394)
+    'forumthreads',  # ORIGINAL: 2026-11-30, a repo's declared forum threads, heard at SessionStart
+    'sessionreceipt',  # ORIGINAL: 2026-11-30, read receipts: the newest comment each session read (D314)
+    'forgefirstreview',  # ORIGINAL: seat first review, any seat's verdict on a PR head (D441/D442, 2026-12-02)
+    'forgefirstreview_cli',  # ORIGINAL: forge review verdict|override|queue|lenses (D441/D442/D445)
+    'reviewlenses',  # ORIGINAL: the family review lens table, read by the verdict door (D445 (6))
+    'forgewithdraw',  # ORIGINAL: forge run withdraw, a PR tip's own claims released retryable (ruling 2026-12-02)
+    'forgeyield',  # ORIGINAL: 2026-12-02, dev-lab #1305 P1, a queued integration run preempts its seat's PR runs
 )

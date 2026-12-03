@@ -193,3 +193,23 @@ def test_a_held_tick_marks_its_repos_host_card(tmp_path: Path, monkeypatch: pyte
         raise OSError(refusal)
 
     assert 'not published: the forge refused' in tick.announce_held('alpha', holder, config=tmp_path, mark=refused)
+
+
+def test_each_phase_ended_says_how_long_it_held_the_tick(tmp_path: Path) -> None:
+    """Ada 2026-12-02: ticks hit their 40 min wall and nothing said which phase spent it -- only the last one's name.
+
+    A phase change prints the phase just ended and its seconds, so the cron log alone ranks where a tick went.
+    The record's first phase, ``starting``, is timed from the tick's own start.
+    """
+    record = tmp_path / 'alpha.lock.holder'
+    tickholder.write(record, tickholder.Holder(1, None, '2026-12-02T12:00:00+00:00', 2400.0, 'alpha'))
+    env = {tickholder.ENV: str(record)}
+    lines: list[str] = []
+    at = iter([datetime(2026, 12, 2, 12, 0, 5, tzinfo=UTC), datetime(2026, 12, 2, 12, 29, 5, tzinfo=UTC)])
+    tickholder.phase('claiming and producing', env=env, now=lambda: next(at), say=lines.append)
+    assert lines == ["[tick] phase 'starting' took 5 s"]
+    tickholder.phase('tidying runs and storage', env=env, now=lambda: next(at), say=lines.append)
+    assert lines[-1] == "[tick] phase 'claiming and producing' took 1740 s"
+    holder = tickholder.read(record)
+    assert holder is not None
+    assert holder.phase == 'tidying runs and storage'

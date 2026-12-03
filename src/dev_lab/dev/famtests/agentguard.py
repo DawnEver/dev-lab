@@ -26,7 +26,7 @@ THE INSTALLED ENGINE IS DRIVEN, NOT THE SHIPPED ONE, and the distinction is the 
 :func:`dev_lab.dev.agenthooks.decide` names a SHIPPED engine and so runs the copy inside this
 interpreter's ``lab_commons``, which answers *"does the engine we ship refuse this"*. That is a fact
 about the wheel. This module asks *"does the guard installed IN THIS CHECKOUT refuse this"*, so it
-runs ``<root>/.claude/hooks/deny-commands.js`` against ``<root>/.claude/hooks/deny-rules.json`` --
+runs ``<root>/.claude/hooks/deny-commands.cjs`` against ``<root>/.claude/hooks/deny-rules.json`` --
 the two files the agent's tool will actually execute. :func:`assert_the_guard_is_live` is what makes
 that pair trustworthy: it reads the provenance stamp, so a hand-copied engine in the same slot
 reports FOREIGN rather than installed.
@@ -63,7 +63,7 @@ from dev_lab.dev.agenthooks import run_engine
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.hook_adoption import DENY_RULES, assert_shippable, render
 from dev_lab.dev.rules import tracked_files
-from dev_lab.dev.venvpath import expand_interpreter, running_interpreter
+from dev_lab.dev.venvpath import expand_interpreter, running_interpreter, venv_interpreter
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -114,7 +114,7 @@ def assert_node_is_available() -> None:
     """
     if shutil.which('node') is None:
         _refuse(
-            "no `node` on PATH -- so nothing executes any repo's `.claude/hooks/deny-commands.js` and every "
+            "no `node` on PATH -- so nothing executes any repo's `.claude/hooks/deny-commands.cjs` and every "
             'checkout on this box refuses nothing, whatever its files report. Install node, or say '
             'somewhere a reader looks that this box is unguarded.'
         )
@@ -152,7 +152,9 @@ def reason_for(*, root: Path, rule: str) -> str:
     """The refusal text the COMMITTED rules file carries for *rule*, as the engine prints it in *root*.
 
     The file holds the template (``{python}``); the engine expands it to *root*'s interpreter, so the
-    expected text is expanded by the same :func:`~dev_lab.dev.venvpath.expand_interpreter`.
+    expected text is expanded by the same :func:`~dev_lab.dev.venvpath.expand_interpreter`. With no interpreter
+    for *root*, the engine -- installed in *root*, so *root* is its session checkout too -- names *root*'s own
+    spelling: it sees no running Python to name instead.
 
     Raises:
         GuardNotLive: *rule* is not in the shipped set, so no command can be refused by it and an
@@ -162,7 +164,8 @@ def reason_for(*, root: Path, rule: str) -> str:
     rows = {row['name']: row['reason'] for row in json.loads((root / RULES_REL).read_text(encoding='utf-8'))}
     if rule not in rows:
         _refuse(f'{rule} is not in the set {root} ships, so no command can be refused by it')
-    return expand_interpreter(rows[rule], root, os_name=os.name)
+    own = (root.absolute() / venv_interpreter(os_name=os.name)).as_posix()
+    return expand_interpreter(rows[rule], root, os_name=os.name, fallback=own)
 
 
 def assert_the_guard_is_live(*, root: Path) -> None:

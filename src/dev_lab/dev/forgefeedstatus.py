@@ -22,6 +22,7 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+import sys
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
@@ -32,6 +33,7 @@ from lab_commons.liveness import still_the_same_process
 from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import LABEL, feed_dir, read_json
+from dev_lab.dev.forgewatch import env_superseded
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import current
 
@@ -47,6 +49,9 @@ __all__ = [
     'alive',
     'beat_path',
     'deaf',
+    'foreign_env',
+    'hearer_faults',
+    'hearer_retired',
     'lock_path',
     'running',
     'stable_python',
@@ -112,6 +117,31 @@ def stale() -> str:
     return (
         f'the hearer (pid {held.get("pid")}) runs stale code from {running_from or "an unrecorded interpreter"}, '
         f'not the current tool environment {python}'
+    )
+
+
+def hearer_retired() -> str:
+    """Why THIS hearer stops now: its venv is superseded, or it is not the current tool environment's; ``''``."""
+    return env_superseded() or foreign_env(sys.executable)
+
+
+def foreign_env(python: str) -> str:
+    """Why a hearer running from *python* must stop: it is not the current tool environment's interpreter; ``''``.
+
+    MEASURED 2026-11-30 (v1 #442): a hearer launched by an older dev-lab pinned in a consumer's venv ran from that
+    checkout's retired ``.venvs/<name>`` while status expected dev-lab's current env, so every session was deaf. The
+    hearer asks this on every tick and exits on a cause, naming the door that starts it from the current env.
+    """
+    try:
+        current_python = stable_python()[1]
+    except NoStableInterpreter as missing:
+        return str(missing)
+    with contextlib.suppress(OSError):
+        if Path(python).resolve() == current_python.resolve():
+            return ''
+    return (
+        f'{RULE}: this hearer runs from {python}, not the current tool environment {current_python}; it exits so '
+        f'the current one can hear. door: {current_python} -m dev_lab.dev.forgefeed start'
     )
 
 
@@ -196,6 +226,9 @@ def _hearer(now: float) -> list[str]:
     held = cast('dict[str, object]', read_json(lock_path()))
     beat: dict[str, object] = read_json(beat_path())
     tick = beat.get('at')
+    faults = beat.get('faults')
+    rows = [str(f) for f in cast('list[object]', faults)] if isinstance(faults, list) else []
+    skipped = [f'  last tick skipped a row the forge cannot answer -- {fault}' for fault in rows]
     ago = f'last tick {now - float(tick):.0f} s ago' if isinstance(tick, int | float) else 'no tick recorded'
     if alive(held):
         python = str(held.get('python') or '(interpreter not recorded)')
@@ -204,8 +237,8 @@ def _hearer(now: float) -> list[str]:
         said = f'hearer: running, pid {held["pid"]} ({python}), {ago}, {heard} repos heard'
         if cause := stale():
             said += f' -- STALE: {cause}; restart it on the current code: {start_door()}'
-        return [said]
-    return [f'hearer: NOT running ({ago}); start it: {start_door()}']
+        return [said, *skipped]
+    return [f'hearer: NOT running ({ago}); start it: {start_door()}', *skipped]
 
 
 def _subscribed(slug: str, clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> list[str]:
@@ -228,8 +261,8 @@ def _iso(at: float) -> str:
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(at))
 
 
-def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
-    """Why *session* would not hear, each with its door; ``[]`` when it hears."""
+def hearer_faults(now: float) -> list[tuple[str, str]]:
+    """Why no CURRENT, ticking hearer serves this machine, each with its door; ``[]`` when one does."""
     found: list[tuple[str, str]] = []
     if not running():
         found.append(('no hearer runs on this machine', start_door()))
@@ -242,6 +275,12 @@ def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
             holder = cast('dict[str, object]', read_json(lock_path()))
             door = f'stop pid {holder.get("pid")}, then {start_door()}'
             found.append((f'the hearer has not ticked since {_iso(at)}', door))
+    return found
+
+
+def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
+    """Why *session* would not hear, each with its door; ``[]`` when it hears."""
+    found = hearer_faults(now)
     subs = sessionfeed.subscriptions(session)
     if not (subs.tasks or subs.threads or sessionprs.open_rows(session)):
         door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug> | <forge>/<o>/<r>#<n>'
@@ -252,10 +291,13 @@ def deaf(session: str, *, now: float) -> list[tuple[str, str]]:
 def _sessions(now: float) -> list[str]:
     lines: list[str] = []
     for session in sorted(set(sessionfeed.subscribers()) | set(_forgefeed_inbox.sessions())):
+        subs, rows = sessionfeed.subscriptions(session), sessionprs.open_rows(session)
+        if not subs.tasks and (subs.threads or rows):
+            door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug>'
+            lines.append(f'session {session}: DEAF-TO-ITS-TASK -- subscribed to no task; door: {door}')
         if why := deaf(session, now=now):
             lines.append(f'session {session}: DEAF -- ' + ' | '.join(f'{cause}; door: {door}' for cause, door in why))
             continue
-        subs, rows = sessionfeed.subscriptions(session), sessionprs.open_rows(session)
         since = subs.since or min(row.at for row in rows)
         heard = [f'tasks {", ".join(sorted(subs.tasks))}'] if subs.tasks else []
         heard += [f'threads {", ".join(sorted(subs.threads))}'] if subs.threads else []

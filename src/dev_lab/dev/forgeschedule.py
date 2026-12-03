@@ -11,9 +11,13 @@ claimer takes the feasible candidate with the highest SCORE, value per cost (wei
 EVERY HOST SERVES EVERY CLASS, from this one queue: ORDER is the rank, FIT is the admission
 (:func:`lab_commons.compute.admission.admit`); a host's ``[priority]`` orders, and claims nothing
 (:mod:`lab_commons.compute.priority`). A candidate's class comes from where it is: the declared
-integration branch is ``integration``, the head of an open PR into it ``pr``, an issue carrying the
-request label ``request``, and any other origin branch the class ONE ORDERED RULE names
-(``classes_by_ref``, first match); a branch no pattern matches is not served.
+integration branch is ``integration`` -- its TIP alone (user ruling 2026-12-02, replacing D395's every
+first-parent commit: an older head is superseded like any coalesced ref's, :mod:`dev_lab.dev.forgesupersede`) --,
+the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never readiness), a pushed branch a
+declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs: :func:`train_refs`) ``pr`` too,
+for its cargo part alone -- the integrator's train runs ``cargo test`` and clippy on the fleet, its verdict read by
+``forge watch <sha>`` --, an issue carrying the request label ``request``, and any other origin branch the class
+ONE ORDERED RULE names (``classes_by_ref``, first match); a branch no pattern matches is not served.
 
 ``base`` is an OPEN table of classes (``integration``, ``pr``, ``feature``, ``branch``, ``request`` by family default),
 ``boost`` is what the user attached on the forge (a declared label such as ``priority:user``, or an
@@ -41,8 +45,9 @@ Every duration is a quantity string (:mod:`lab_commons.quantity`); the loader ma
 :class:`~lab_commons.compute.model.Schedule`'s hour fields, and a retired unit-suffixed key (``prior_cost_h``,
 ``starve_after_hours``, ...) is refused with its new line (user ruling 2026-11-25).
 
-ONE RUN PER REF AND PART (D6, user ruling 2026-10-17). A ref of a ``coalesce`` class has at most one run
-of a part in flight across the fleet; its current tip waits behind that run
+ONE RUN PER REF AND PART (D6, user ruling 2026-10-17). A ref of a ``coalesce`` class (``integration`` among them by
+family default; tip-only, user ruling 2026-12-02) has
+at most one run of a part in flight across the fleet; its current tip waits behind that run
 (:mod:`dev_lab.dev.forgecoalesce`) and is tested next as one batch -- its holder withdraws that
 run's pending tasks for the tip at its next tick and lets its started ones drain (NEWEST-HEAD-ONLY, user ruling
 2026-10-22, :mod:`dev_lab.dev.forgerun`). An
@@ -63,11 +68,10 @@ import dataclasses
 import fnmatch
 import subprocess
 import tomllib
-import urllib.parse
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.compute.model import (
@@ -85,13 +89,13 @@ from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
 from dev_lab.dev import cargostep
-from dev_lab.dev._forgeschedule_requests import issue_labels, request_candidates
+from dev_lab.dev._forgeschedule_issues import labeled_issues, optional
+from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgealarm import STARVED, Alarm
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND
-from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgeorigin import head_login, origin_host_of
+from dev_lab.dev.forgeorigin import head_login, origin_hosts
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerequest import (
     Declared,
@@ -99,7 +103,7 @@ from dev_lab.dev.forgerequest import (
 )
 from dev_lab.dev.forgescope import scope_of
 from dev_lab.dev.forgestatus import CARRIED_FROM
-from dev_lab.dev.forgework import GITEA, Client, is_pull
+from dev_lab.dev.forgework import GITEA, Client
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
@@ -110,17 +114,19 @@ __all__ = [
     'NO_HOST',
     'NO_ROOM',
     'OVER_BUDGET',
+    'SERVED_FIRST',
+    'SLICE_SPENT',
     'candidates',
     'coalesced',
     'held',
     'host_weights',
-    'labeled_issues',
     'load_schedule',
     'over_budget',
     'ref_usage',
     'repo_name',
     'starved_alarms',
     'tip_of',
+    'train_refs',
 ]
 
 #: Why a candidate is not claimed -- the prefix of :attr:`Ranked.blocked`.
@@ -129,6 +135,12 @@ OVER_BUDGET: Final = 'over budget'
 NOT_ADMITTED: Final = 'not admitted'
 #: Why a request is refused once its deadline passed unclaimed: an answer, never a wait (``forge try``).
 NO_ROOM: Final = 'no room'
+#: A spent time slice: the pass considers no candidate but a request this tick (:func:`dev_lab.dev.forgetick.tick`).
+SLICE_SPENT: Final = "this tick's time slice is spent"
+#: The family's strict order (G-REQ-STARVE, 2026-12-03): integration, then REQUESTS, then PR heads. A targeted request
+#: is small and a person waits on it; ranked below every PR head it waited hours behind a seat's PR runs. A repository
+#: still declares its own ``served_first``.
+SERVED_FIRST: Final = (INTEGRATION, REQUEST, PR)
 
 _TRACKING: Final = 'refs/remotes/origin/'
 
@@ -140,7 +152,7 @@ def load_schedule(root: Path) -> Schedule:
     if manifest.is_file():
         with manifest.open('rb') as handle:
             declared = tomllib.load(handle).get('tool', {}).get('lab_commons', {}).get(SCHEDULE_TABLE, {})
-    default = Schedule()
+    default = Schedule(served_first=SERVED_FIRST)
     where = f'[tool.lab_commons.{SCHEDULE_TABLE}] in {manifest}:'
     refuse_unit_keys(where, declared)
     retired = [
@@ -202,7 +214,7 @@ def held(blocked: str) -> bool:
     A held candidate is no work any host could claim now, so it never makes a host idle with work pending;
     only a block THIS host could have admitted past -- nothing, or its own capacity -- does.
     """
-    return blocked.startswith((WAITING_BEHIND, OVER_BUDGET, CARRIED_FROM))
+    return blocked.startswith((WAITING_BEHIND, OVER_BUDGET, CARRIED_FROM, SLICE_SPENT))
 
 
 def over_budget(root: Path, wanted: Candidate, schedule: Schedule, usage: Mapping[str, float] | None) -> str:
@@ -239,15 +251,43 @@ def ref_usage(root: Path, ref: str, used: Mapping[str, float]) -> float:
     return sum(used.get(sha[:12], 0.0) for sha in shas)
 
 
+def train_refs(root: Path) -> tuple[str, ...]:
+    """*root*'s ``[tool.dev_lab.forge] train_refs``: globs naming a pushed train branch served for cargo."""
+    manifest = root / 'pyproject.toml'
+    if not manifest.is_file():
+        return ()
+    with manifest.open('rb') as handle:
+        tool: dict[str, Any] = tomllib.load(handle).get('tool', {})
+    given: object = dict(dict(tool.get('dev_lab', {})).get('forge', {})).get('train_refs', [])
+    if not isinstance(given, list):
+        given = [given]
+    refs = tuple(one for one in cast('list[object]', given) if isinstance(one, str) and one)
+    if len(refs) != len(cast('list[object]', given)):
+        msg = f'[tool.dev_lab.forge] train_refs in {manifest} is {given!r}: give branch globs, e.g. ["pr/*/train-*"]'
+        raise ValueError(msg)
+    return refs
+
+
+def _is_train(ref: str, trains: Sequence[str]) -> bool:
+    return any(fnmatch.fnmatchcase(ref, one) for one in trains)
+
+
 def _git(root: Path, *args: str) -> str:
     done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
                      timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
     return done.stdout.strip() if done.returncode == 0 else ''
 
 
-def _when(root: Path, sha: str, fallback: datetime) -> datetime:
-    stamp = _git(root, 'show', '-s', '--format=%cI', sha)
-    return datetime.fromisoformat(stamp).astimezone(UTC) if stamp else fallback
+def _whens(root: Path, shas: Iterable[str]) -> dict[str, datetime]:
+    """The commit time of each of *shas* this clone holds, read in ONE ``git log --no-walk`` (not one per row)."""
+    asked = ''.join(f'{sha}\n' for sha in dict.fromkeys(shas))
+    if not asked:
+        return {}
+    done = _door.run([_GIT, '-C', str(root), 'log', '--no-walk=unsorted', '--ignore-missing', '--stdin',
+                      '--format=%H %cI'], input=asked, capture_output=True, text=True, encoding='utf-8',
+                     timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
+    rows = (line.split(' ', 1) for line in done.stdout.splitlines() if ' ' in line)
+    return {sha: datetime.fromisoformat(stamp).astimezone(UTC) for sha, stamp in rows}
 
 
 def _tips(root: Path) -> dict[str, str]:
@@ -255,59 +295,24 @@ def _tips(root: Path) -> dict[str, str]:
     return {ref.removeprefix(_TRACKING): sha for ref, sha in (line.split(' ') for line in listed.splitlines() if line)}
 
 
-def labeled_issues(client: Client, label: str) -> tuple[dict[str, Any], ...]:
-    """Open issues carrying *label*, raw (pull requests excluded) -- every page, one call shape on both forges.
-
-    A page shorter than :data:`ISSUE_PAGE` is the last: request #51 is as visible as request #1.
-    """
-    query = client.backend.list_query.format(state='open', limit=ISSUE_PAGE) + '&labels=' + urllib.parse.quote(label)
-    found: list[dict[str, Any]] = []
-    page = 1
-    while True:
-        listed = client.call('GET', f'{client.repo}/issues?{query}&page={page}') or []
-        found += [raw for raw in listed if not is_pull(raw) and label in issue_labels(raw)]
-        if len(listed) < ISSUE_PAGE:
-            return tuple(found)
-        page += 1
-
-
-#: Issues read per page of :func:`labeled_issues`.
-ISSUE_PAGE: Final = 50
-
-
-def optional[T](what: str, listing: Callable[[], Sequence[T]], say: Callable[[str], None]) -> Sequence[T]:
-    """An OPTIONAL listing: one that fails is said and served as empty; a credential refusal still raises.
-
-    The integration head and the claims are ESSENTIAL -- without them nothing can be produced, so they
-    raise. Open PRs and request issues only ADD candidates: losing them must not cost the head its part.
-    """
-    try:
-        return listing()
-    except ForgeCallFailed as failed:
-        if failed.credential_refused:
-            raise
-        say(f'[serve] skipped the {what}: {failed}')
-        return ()
-
-
 def _part_refs(
     root: Path, client: Client, schedule: Schedule, policy: Policy, *, say: Callable[[str], None]
 ) -> list[tuple[str, str, str, tuple[str, ...], int, str]]:
     """``(ref, newest sha, class, labels, PR number, PR author)`` of every served ref (module docstring)."""
     tips = _tips(root)
-    refs = (
-        [(policy.integration, tips[policy.integration], INTEGRATION, (), 0, '')] if policy.integration in tips else []
+    integration = tips.get(policy.integration, '')  # the tip alone (user ruling 2026-12-02)
+    refs: list[tuple[str, str, str, tuple[str, ...], int, str]] = (
+        [(policy.integration, integration, INTEGRATION, (), 0, '')] if integration else []
     )
-    drafts = set()
+    # A draft is served as any PR (D395 overrides D53 for queuing): it gets a verdict, never readiness.
     for pull in optional('open pull requests', lambda: pr_list(client), say):
         sha = tips.get(pull.head, pull.head_sha)
-        if pull.draft:  # a draft runs nothing, under no class (D53, user ruling 2026-11-05)
-            drafts.add(pull.head)
-        elif pull.base == policy.integration and pull.head != policy.integration and sha:
+        if pull.base == policy.integration and pull.head != policy.integration and sha:
             refs.append((pull.head, sha, PR, pull.labels, pull.number, pull.author))
-    served = {ref for ref, *_ in refs} | drafts
+    served = {ref for ref, *_ in refs}
+    trains = train_refs(root)
     for branch, sha in sorted(tips.items()):
-        kind = schedule.class_of(branch)
+        kind = PR if _is_train(branch, trains) else schedule.class_of(branch)  # a PR-less train: a PR head for cargo
         if kind is not None and branch not in served and branch not in {policy.integration, policy.trunk}:
             refs.append((branch, sha, kind, (), 0, ''))
     return refs
@@ -345,8 +350,12 @@ def candidates(
     waived: Callable[[str], frozenset[str]] = lambda _: frozenset(),
     prefetch: Callable[[Iterable[str]], None] = lambda _: None,
     declare: Callable[..., Declared] = declared_request,
+    judging: Callable[[], bool] = lambda: True,
 ) -> tuple[Candidate, ...]:
     """Every candidate, ONE per ref and part: the ref's newest sha (coalesced). Fetches nothing.
+
+    *judging* says whether local git time is left (``forge queue``'s judgment budget): a ref reached once it is
+    not lists its forge-derived parts whole, unfiltered by its cargo, scarce or ref-filter reading, and is said.
 
     *parts* names the parts a sha needs (:func:`dev_lab.dev.platformparts.derived` over its statuses).
     *waived* names, for a PR head sha, the scarce parts its diff does not reach
@@ -374,10 +383,25 @@ def candidates(
         return ()
     found, reached = [], set()
     served = _part_refs(root, client, schedule, policy, say=say)
+    requested = optional(  # one page, read before the per-sha sweep: a spent budget still saw the requests (#1433)
+        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
+    )
     prefetch(sha for _, sha, *_ in served)
+    trains = train_refs(root)
+    whens = _whens(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
+    hosts = origin_hosts(root, (sha for _, sha, *_ in served))
+    unjudged = 0
     for ref, sha, kind, labels, number, pr_author in served:
-        needed = _with_cargo(root, client, sha, parts(sha))
-        if kind == PR:
+        judged = judging()
+        if not judged:  # the git budget is spent: its forge-derived parts, listed whole and unjudged
+            unjudged += 1
+            needed = [] if not number and _is_train(ref, trains) else list(parts(sha))
+            reached |= {(ref, sha, row) for row in needed}
+        elif not number and _is_train(ref, trains):  # a PR-less train needs its cargo part alone
+            needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
+        else:
+            needed = _with_cargo(root, client, sha, parts(sha))
+        if kind == PR and judged:
             skipped = waived(sha)
             needed = [part for part in needed if part not in skipped]
             scarce = scarce_parts({row_part(row) for row in needed}, _scarce(root, sha))  # a row names its part
@@ -390,19 +414,19 @@ def candidates(
                 sha,
                 platform,
                 kind,
-                _when(root, sha, now),
+                whens.get(sha, now),
                 scope_of(kind, labels),
                 labels=labels,
                 number=number,
                 origin=by,
-                origin_host=origin_host_of(root, sha) if by else '',
+                origin_host=hosts.get(sha, '') if by else '',
                 session=ref,
             )
             for platform in needed
         ]
-    found += optional(
-        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
-    )
+    if unjudged:
+        say(f'[serve] {unjudged} of {len(served)} refs listed unjudged: the local git budget was spent')
+    found += requested
     return tuple(one for one in found if (one.ref, one.sha, one.platform) in reached or _ref_served(root, one, say))
 
 

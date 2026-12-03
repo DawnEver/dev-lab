@@ -47,7 +47,9 @@ def advance_runs(
     tick always advances at least one, and *runs* arrive least recently advanced first
     (:func:`forgerunstate.live`), so the runs one tick leaves are the first the next reaches: every run is
     reached within as many ticks as there are runs. The runs are bounded by one period plus one step, and
-    ``forge queue``'s STALE keeps meaning down.
+    ``forge queue``'s STALE keeps meaning down. A run that CANNOT advance is not marked reached: its file keeps the
+    age of its last real step, so retention's ``min_age`` is never fed by a tick re-touching a stuck run (measured
+    2026-12-01: every stuck run's file read 0 h old, its jobs long gone).
 
     RESULTS BEFORE SUBMITS (Ada 2026-11-07): a submit builds and collects on the login node -- over an hour
     cold -- so a finished run never waits behind a collection in its own tick (:func:`forgesubmit.hand_off`).
@@ -92,7 +94,8 @@ def advance_runs(
                 )
             )
             say(f'{run_tag(run.platform, run.sha)}: cannot advance: {stuck}')
-            after = run
+            left.append(run.sha)  # waits UNTOUCHED: its file's age stays the age of its last real step
+            continue
         if after is not None:
             forgerunstate.touch(after)
             left.append(after.sha)

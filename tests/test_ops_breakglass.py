@@ -11,6 +11,7 @@ import json
 import re
 import threading
 import time
+import urllib.parse
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -593,10 +594,15 @@ def _merge_head(
     """Break-glass-merge PR 7 whose head branch is *head_ref*, *stacked* open on it; what the fake forge received."""
     pull = {'number': 7, 'title': 't', 'body': '', 'state': 'open', 'html_url': '', 'user': {'login': 'u'},
             'head': {'ref': head_ref, 'sha': HEAD}, 'base': {'ref': 'integrate/main'}, 'labels': []}  # fmt: skip
+    if status == 200:  # the forge answers every read after the merge: merged, and the branch's tip the merged head
+        pull |= {'merged': True, 'merge_commit_sha': 'e' * 40}
     answer('GET', f'{prefix}/contents/pyproject.toml', (200, {'content': base64.b64encode(_MANIFEST).decode()}))
     answer('GET', f'{prefix}/pulls/7', (200, pull))
     answer(verb, f'{prefix}/pulls/7/merge', (status, {'merged': status == 200, 'message': 'head moved'}))
     answer('DELETE', f'{prefix}/git/refs/heads/{head_ref}', (204, None))
+    quoted = urllib.parse.quote(head_ref, safe='')
+    answer('GET', f'{prefix}/branches/{quoted}', (200, {'name': head_ref, 'commit': {'id': HEAD, 'sha': HEAD}}))
+    answer('DELETE', f'{prefix}/branches/{quoted}', (204, None))
     answer('GET', f'{prefix}/pulls', (200, list(stacked)))  # the landing lists open PRs stacked on its head (#1047)
     for child in stacked:
         number = child['number']
@@ -613,11 +619,9 @@ def _merge_head(
 
 
 def _deleted(sent: list[Any], prefix: str, head_ref: str) -> bool:
-    """Whether the head was deleted: GitHub by a ref DELETE, Gitea by the merge's own delete flag."""
-    if any(r['method'] == 'DELETE' and r['path'] == f'{prefix}/git/refs/heads/{head_ref}' for r in sent):
-        return True
-    merges = [r for r in sent if r['path'] == f'{prefix}/pulls/7/merge']
-    return any((r['body'] or {}).get('delete_branch_after_merge') is True for r in merges)
+    """Whether the head was deleted, after the merge: GitHub by a ref DELETE, Gitea by a branch DELETE."""
+    routes = {f'{prefix}/git/refs/heads/{head_ref}', f'{prefix}/branches/{urllib.parse.quote(head_ref, safe="")}'}
+    return any(r['method'] == 'DELETE' and r['path'] in routes for r in sent)
 
 
 def test_a_break_glass_merge_overrides_a_gitea_required_check(loopback: Loopback) -> None:
@@ -1006,3 +1010,24 @@ def test_the_wave_ceiling_carries_its_unit(tmp_path: Path, extra: str, why: str)
     """User ruling 2026-11-25: a duration is declared with its unit; the unit-suffixed key is refused with its line."""
     with pytest.raises(ValueError, match=why):
         config(tmp_path, [], extra=extra)
+
+
+@pytest.mark.parametrize(
+    ('params', 'ceiling'),
+    [
+        ({'hours': 24, 'max_merges': 150}, 'max_merges_max = 10: ask for fewer --max-merges'),
+        ({'hours': 25, 'max_merges': 1}, r'wave_ceiling = 24 h]: ask for fewer --hours'),
+    ],
+)
+def test_a_preflight_status_refuses_a_bound_open_would_refuse(
+    roomy: Host, params: dict[str, float], ceiling: str
+) -> None:
+    with pytest.raises(BreakglassRefused, match=ceiling):
+        roomy.ask('status', params=params)
+    assert roomy.ask('status', params={'hours': 24, 'max_merges': 10}) == 'no wave'  # planted control: the ceilings
+    assert 'open for 24 h' in roomy.open(hours=24, max_merges=10)
+
+
+def test_status_params_must_be_an_object(host: Host) -> None:
+    with pytest.raises(BreakglassRefused, match='params must be'):
+        host.ask('status', params=[1])

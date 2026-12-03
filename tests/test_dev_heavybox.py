@@ -10,8 +10,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from lab_commons.box import GB, Capacity, ProcessEnd, Refused, hold
+from lab_commons.box import GB, Capacity, Holding, ProcessEnd, Refused, hold
 from lab_commons.box.ledger import BOX_ENV, INSIDE_ENV
+from lab_commons.compute import learned
 
 from dev_lab.dev import cargostep, heavybox
 from tests._box_fake import ended, quiet, record
@@ -24,7 +25,7 @@ def outside_a_claim(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A session's own shell: no enclosing claim, an enforced platform, a ledger of the test's own."""
     monkeypatch.delenv(INSIDE_ENV, raising=False)
     monkeypatch.setenv(BOX_ENV, str(tmp_path / 'box.sqlite'))
-    monkeypatch.setattr(sys, 'platform', 'win32')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here; sys.platform stays real
 
 
 @pytest.mark.usefixtures('outside_a_claim')
@@ -40,6 +41,46 @@ def test_a_cargo_build_runs_through_the_box_at_its_declared_cost(tmp_path: Path)
     assert spelled[spelled.index('--what') + 1].startswith('cargo test:')
     child = spelled[spelled.index('--') + 1 :]
     assert child == ['cargo', 'test', '-j', cores, *_CARGO_TEST[2:]]  # declared == used
+
+
+def test_a_cargo_build_claims_no_more_cores_than_the_box_can_admit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hosted runner's 4 cores less the box margin are 3 usable: a 4-core claim was never admitted (v1 #1276).
+
+    The claim is the declared need capped at the box's USABLE cores (its capacity less ``[reserve]``), floored at one.
+    """
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 4)
+    monkeypatch.setattr(heavybox, 'section', lambda name: {'cpu_margin': 1} if name == 'reserve' else {})
+    assert heavybox.usable_cpus() == 3.0
+    assert heavybox.jobs() == 3, 'the GitHub runner: 4 cores, 3 usable'
+    monkeypatch.setattr(heavybox, 'section', lambda _name: {'cpu_margin': 0})
+    assert heavybox.jobs() == heavybox.CARGO_CPUS, 'PLANTED CONTROL: no margin, the declared need'
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 1)
+    monkeypatch.setattr(heavybox, 'section', lambda _name: {'cpu_margin': 1, 'cpu_margin_share': 0.5})
+    assert heavybox.jobs() == heavybox.CARGO_FLOOR_CPUS
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+def test_a_cargo_step_runs_at_exactly_the_cores_its_cost_claims(tmp_path: Path) -> None:
+    """v1 #1278: declared == used -- the ``-j`` is the claim's cpu, whatever cost the step was priced at."""
+    cost = {'cpu': 2, 'mem_gb': 3.0}
+    spelled, _ = heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json', cost=cost)
+    child = spelled[spelled.index('--') + 1 :]
+    assert spelled[spelled.index('--cpu') + 1] == '2'
+    assert child[child.index('-j') + 1] == '2'
+
+
+def test_a_native_sync_declares_one_crate_build_at_the_cores_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A dep sync's maturin build is ONE crate, not a workspace's test binaries (2026-12-01: 8 GB asked, 5.2 free).
+
+    It claims :data:`heavybox.SYNC_JOBS` cores, and runs cargo at exactly those cores.
+    """
+    monkeypatch.setattr(heavybox, 'inside_a_claim', lambda: False)
+    cost = heavybox.build_cost(native=True, repo='', source='s')
+    assert cost['cpu'] == heavybox.SYNC_JOBS
+    assert cost['mem_gb'] < 5.2, 'admitted on the box this wall was measured on'
+    assert heavybox.build_env(cost) == {'CARGO_BUILD_JOBS': str(heavybox.SYNC_JOBS)}  # declared == used
+    assert heavybox.build_cost(native=False, repo='', source='s') == {}
+    assert heavybox.build_env({}) == {}, 'PLANTED CONTROL: a pure-Python sync bounds nothing'
 
 
 @pytest.mark.usefixtures('outside_a_claim')
@@ -130,6 +171,222 @@ def test_a_second_heavy_claim_queues_naming_the_first(builds: int) -> None:
 
 
 @pytest.mark.usefixtures('outside_a_claim')
-def test_a_native_dependency_sync_holds_the_cargo_cost_and_a_pure_one_none() -> None:
-    assert heavybox.build_cost(native=True) == dict(heavybox.CARGO_COST)
-    assert heavybox.build_cost(native=False) == {}
+def test_a_native_dependency_sync_holds_the_build_cost_and_a_pure_one_none() -> None:
+    """LIVE 2026-11-29 (v1 #1, host G): a relock's sync asked the 8 GB of a cargo TEST link and was refused at once.
+
+    One cdylib built by maturin links no test binaries: it declares its own, smaller cost.
+    """
+    assert heavybox.build_cost(native=True, repo='', source='s') == dict(heavybox.BUILD_COST)
+    assert heavybox.BUILD_COST['mem_gb'] < heavybox.CARGO_COST['mem_gb']
+    assert heavybox.build_cost(native=False, repo='', source='s') == {}
+
+
+@pytest.fixture
+def learned_here(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A learned table of the test's own."""
+    monkeypatch.setattr(learned, 'directory', lambda: tmp_path / 'learned')
+
+
+V1 = 'https://g/v1.git'
+
+
+def _built(tmp_path: Path, source: str, end: ProcessEnd) -> str | None:
+    outcome = tmp_path / 'build.json'
+    record(['--outcome', str(outcome)], end)
+    return heavybox.learn_build(V1, outcome, source)
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_native_build_claims_its_measured_peak_and_the_declared_estimate_until_one_exists(tmp_path: Path) -> None:
+    """v1 #442 item 4: the claim is the box's record of this repo's builds, the declared 4 GB only before one."""
+    assert heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb'] == heavybox.BUILD_MEM_GB
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', 6 * GB, 60.0, 30.0, 'fake', 'k', None))
+    cold = heavybox.build_cost(native=True, repo=V1, source='b')
+    assert cold['mem_gb'] == pytest.approx(6.0 * learned.BOX_HEADROOM, abs=1e-9)
+    assert heavybox.build_cost(native=True, repo='https://g/other.git', source='a')['mem_gb'] == heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_warm_runs_tiny_peak_never_lowers_the_claim_of_a_changed_source(tmp_path: Path) -> None:
+    """v1 forge #1 73371: a warm no-rebuild run taught 0.134 GiB and a real cold rebuild was killed past it.
+
+    The same source re-run claims its own measure; a changed source claims at least the cold floor.
+    """
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', int(0.1 * GB), 1.0, 1.0, 'fake', 'k', None))
+    same = heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb']
+    assert same == pytest.approx(0.1 * learned.BOX_HEADROOM, abs=1e-3)
+    assert heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb'] >= heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_build_killed_at_its_claim_retries_at_least_the_cold_floor(tmp_path: Path) -> None:
+    """v1 forge #1 73445: the retry after a memory kill repeated the same tiny claim three times."""
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', int(0.1 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert _built(tmp_path, 'a', ProcessEnd(-1, 'memory', int(0.2 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert heavybox.build_cost(native=True, repo=V1, source='a')['mem_gb'] >= heavybox.BUILD_MEM_GB
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) -> None:
+    """The build is admitted within BUILD_WAIT_S and measured; the measure is what the next claim reads."""
+    outcome = tmp_path / 'build.json'
+    argv = heavybox.build_boxed(['uv', 'sync'], {'cpu': 2, 'mem_gb': 4.0}, root=tmp_path, outcome=outcome)
+    assert argv[-3:] == ['--', 'uv', 'sync']
+    assert argv[argv.index('--queue-s') + 1] == f'{heavybox.BUILD_WAIT_S:g}'
+    record(argv, ProcessEnd(0, 'exit', 3 * GB, 120.0, 60.0, 'fake', 'k', None))
+    assert heavybox.learn_build('https://g/v1.git', outcome, 'a') is None
+    ran = learned.run_of('https://g/v1.git', heavybox.BUILD_PRODUCER, ('a',))
+    assert ran is not None
+    assert ran.peak_mem_gb == pytest.approx(3.0, abs=1e-9)
+
+
+@pytest.mark.usefixtures('learned_here')
+def test_a_native_build_the_box_did_not_admit_or_killed_is_named(tmp_path: Path) -> None:
+    outcome = tmp_path / 'build.json'
+    record(['--outcome', str(outcome)], Refused('dep build: not admitted -- lacking mem_gb (4 asked, 3 free)'))
+    why = heavybox.learn_build('https://g/v1.git', outcome, 'a')
+    assert why is not None
+    assert f'{heavybox.BUILD_WAIT_S:.0f} s' in why
+    assert 'lacking mem_gb' in why
+    assert 'python -m lab_commons.box claims' in why
+    record(['--outcome', str(outcome)], ProcessEnd(-1, 'memory', 4 * GB, 1.0, 1.0, 'fake', 'k', None))
+    killed = heavybox.learn_build('https://g/v1.git', outcome, 'a')
+    assert killed is not None
+    assert 'memory' in killed
+    assert 'next sync' in killed
+
+
+def test_a_native_dependency_sync_waits_a_bounded_time_in_the_queue() -> None:
+    """Short memory is a wait, not an instant refusal: longer than a targeted measure's, and finite."""
+    assert heavybox.MEASURE_WAIT_S < heavybox.BUILD_WAIT_S <= heavybox.WAIT_S
+
+
+CRATE = 'rust/crates/solve/Cargo.toml'
+
+
+def _tested(tmp_path: Path, crate: str, source: str, end: ProcessEnd) -> None:
+    outcome = tmp_path / 'cargo.json'
+    record(['--outcome', str(outcome)], end)
+    heavybox.learn_cargo(V1, outcome, crate, source)
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_crate_test_claims_its_measured_peak_keyed_by_crate_and_source(tmp_path: Path) -> None:
+    """v1 forge #1 76467: the fixed 8 GB never admitted on a host whose unqueued use left less free, 5 tries in 50 min.
+
+    An unknown crate claims the declared cold default; a measured one claims its peak times the headroom, at least
+    the floor; a changed source of that crate claims at least the crate's largest measure (a rebuild).
+    """
+    assert heavybox.cargo_cost(repo=V1, crate=CRATE, source='a')['mem_gb'] == heavybox.CARGO_MEM_GB
+    _tested(tmp_path, CRATE, 'a', ProcessEnd(0, 'exit', 2 * GB, 60.0, 30.0, 'fake', 'k', None))
+    warm = heavybox.cargo_cost(repo=V1, crate=CRATE, source='a')
+    assert warm['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM, abs=1e-9)
+    assert warm['cpu'] == heavybox.jobs()
+    _tested(tmp_path, CRATE, 'b', ProcessEnd(0, 'exit', int(0.1 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert heavybox.cargo_cost(repo=V1, crate=CRATE, source='b')['mem_gb'] == heavybox.CARGO_FLOOR_GB
+    changed = heavybox.cargo_cost(repo=V1, crate=CRATE, source='c')['mem_gb']
+    assert changed == pytest.approx(2.0 * learned.BOX_HEADROOM, abs=1e-9), 'a warm tiny peak never prices a rebuild'
+    other = heavybox.cargo_cost(repo=V1, crate='rust/crates/other/Cargo.toml', source='a')['mem_gb']
+    assert other == heavybox.CARGO_MEM_GB, 'PLANTED CONTROL: another crate is still unknown'
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_crate_test_killed_at_its_claim_retries_above_it(tmp_path: Path) -> None:
+    _tested(tmp_path, CRATE, 'a', ProcessEnd(0, 'exit', 1 * GB, 1.0, 1.0, 'fake', 'k', None))
+    _tested(tmp_path, CRATE, 'a', ProcessEnd(-1, 'memory', int(1.5 * GB), 1.0, 1.0, 'fake', 'k', None))
+    assert heavybox.cargo_cost(repo=V1, crate=CRATE, source='a')['mem_gb'] > 1.5
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_the_crate_step_claims_the_learned_price_learns_its_run_and_names_what_holds_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Through the real targeted step: the claim is the measure, the run teaches it, a refusal names the memory."""
+    monkeypatch.setattr(cargostep, 'origin_url', lambda _root: V1)
+    monkeypatch.setattr(cargostep.buildidentity, 'identity', lambda _root: 'src1')
+    asked: list[str] = []
+
+    def tee(answer: ProcessEnd | Refused) -> Callable[..., int]:
+        def run(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+            del cwd, handle
+            asked.append(argv[argv.index('--mem-gb') + 1])
+            record(argv, answer)
+            return 0
+
+        return run
+
+    peak = ProcessEnd(0, 'exit', 2 * GB, 60.0, 30.0, 'fake', 'k', None)
+    cargostep.crate_step(tmp_path, CRATE, handle=io.StringIO(), tee=tee(peak), cargo='cargo')
+    account = (
+        'cargo test: not admitted -- lacking mem_gb (3 asked, 1 free); cargo test:/other (pid 7) holds 2 until '
+        '2026-12-01T18:00:00; memory: 32 GB total -- processes not on the ledger 20 GB (largest: Code.exe x9 9 GB)'
+    )
+    held = cargostep.crate_step(tmp_path, CRATE, handle=io.StringIO(), tee=tee(Refused(account)), cargo='cargo')
+    assert asked == [f'{heavybox.CARGO_MEM_GB:g}', f'{2.0 * learned.BOX_HEADROOM:g}']
+    assert 'Code.exe x9 9 GB' in held.truncated[0]
+    assert 'cargo test:/other (pid 7)' in held.truncated[0]
+    assert 'python -m lab_commons.box claims' in held.truncated[0]
+
+
+def _answering(answers: list[ProcessEnd], asked: list[float]) -> Callable[..., int]:
+    """A tee standing in for the box: each run records the next of *answers* and its claim lands in *asked*."""
+
+    def run(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+        del cwd, handle
+        asked.append(float(argv[argv.index('--mem-gb') + 1]))
+        record(argv, answers.pop(0))
+        return 0
+
+    return run
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_crate_step_killed_at_its_claim_retries_once_at_the_learned_higher_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 #734 (2026-12-02): a memory kill left the targeted verdict inconclusive; the learned retry is automatic."""
+    monkeypatch.setattr(cargostep, 'origin_url', lambda _root: V1)
+    monkeypatch.setattr(cargostep.buildidentity, 'identity', lambda _root: 'src1')
+    asked: list[float] = []
+    killed = ProcessEnd(-1, 'memory', int(heavybox.CARGO_MEM_GB * GB), 60.0, 30.0, 'fake', 'k', None)
+    passed = ProcessEnd(0, 'exit', 9 * GB, 60.0, 30.0, 'fake', 'k', None)
+    step = cargostep.crate_step(
+        tmp_path, CRATE, handle=io.StringIO(), tee=_answering([killed, passed], asked), cargo='cargo'
+    )
+    assert len(asked) == 2
+    assert asked[1] >= heavybox.CARGO_MEM_GB * learned.BOX_HEADROOM, 'the retry claims the learned price above the kill'
+    assert not step.truncated
+    assert step.reported
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_crate_step_killed_twice_is_cut_once_naming_the_memory_holders(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(cargostep, 'origin_url', lambda _root: V1)
+    monkeypatch.setattr(cargostep.buildidentity, 'identity', lambda _root: 'src1')
+    other = Holding('verify:/other', 7, 4, 6 * GB, {}, 0.0)
+    monkeypatch.setattr(heavybox, 'holdings', lambda: [other])
+    asked: list[float] = []
+    kill = ProcessEnd(-1, 'memory', int(heavybox.CARGO_MEM_GB * GB), 60.0, 30.0, 'fake', 'k', None)
+    step = cargostep.crate_step(
+        tmp_path, CRATE, handle=io.StringIO(), tee=_answering([kill, kill, kill], asked), cargo='cargo'
+    )
+    assert len(asked) == 2, 'one retry, never a loop'
+    (why,) = step.truncated
+    assert 'memory' in why
+    assert 'verify:/other (pid 7) holds 6.0 GB' in why
+    assert 'python -m lab_commons.box claims' in why
+
+
+def test_an_out_of_reach_refusal_names_the_existing_doors(tmp_path: Path) -> None:
+    """dev-lab #1381: a crate the box can never admit cold is told the doors that exist, never an invented table."""
+    outcome = tmp_path / 'o.json'
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- OUT OF REACH -- needs 8.0 GB'))
+    (why,) = heavybox.refused(outcome)
+    assert '-p <crate> --lib' in why
+    assert 'verify -- <paths>' in why
+    assert '[tool.dev_lab.requests.<name>]' in why
+    assert 'mem = "<n> GiB"' in why
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
+    assert 'tool.dev_lab.requests' not in heavybox.refused(outcome)[0], 'PLANTED CONTROL: a room refusal'

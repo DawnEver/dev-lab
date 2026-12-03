@@ -157,8 +157,10 @@ def test_on_gitea_the_merge_job_merges_a_ready_pr_only_where_merge_is_bound_to_c
     said = ready(work, forge, number)
     [(merged, body)] = forge.merges
     assert merged == number
-    assert (body['Do'], body['head_commit_id'], body['delete_branch_after_merge']) == ('merge', head, True)
-    assert said.endswith('; merged')
+    assert (body['Do'], body['head_commit_id'], body['delete_branch_after_merge']) == ('merge', head, False)
+    assert said.endswith(
+        '; merged; head branch pr/x deleted (its ' + head[:12] + ' is in integrate/main by merge eeeeeeeeeeee)'
+    )
 
 
 def test_with_no_pr_the_door_judges_every_open_pr_into_integration(tmp_path: Path) -> None:
@@ -257,7 +259,7 @@ def test_a_merged_pr_whose_head_branch_is_already_gone_is_merged(
     work, forge, number, _head = _hub_pr(tmp_path)
     _refusing_deletes(forge, monkeypatch, code, said)
     line = ready(work, forge, number)
-    assert line.endswith('; merged')
+    assert line.endswith(' is in integrate/main by merge eeeeeeeeeeee)'), 'already gone is the delete done'
     assert 'NOT merged' not in line
     assert [one[0] for one in forge.merges] == [number]
 
@@ -265,18 +267,17 @@ def test_a_merged_pr_whose_head_branch_is_already_gone_is_merged(
 def test_a_head_branch_delete_refused_for_another_reason_still_surfaces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PLANTED CONTROL: a 422 that is not "already gone" raises from the merge call and is named by the door.
-
-    The door says it as merged, because the forge holds the PR merged.
-    """
+    """PLANTED CONTROL: a 422 that is not "already gone" is SAID in the merge line, never raised: the merge stands."""
     carry(monkeypatch, EVERY_CI)  # the job merges where merge is bound to ci
     work, forge, number, _head = _hub_pr(tmp_path)
     _refusing_deletes(forge, monkeypatch, 422, 'Reference update failed')
-    with pytest.raises(ForgeCallFailed, match='Reference update failed'):
-        forgemergecall.merge(forge, number, head=forge.pr_view(number).head_sha, message='t', delete_branch=True)
+    said = forgemergecall.merge(forge, number, head=forge.pr_view(number).head_sha, message='t', delete_branch=True)
+    assert 'head branch pr/x NOT deleted' in said
+    assert 'Reference update failed' in said
     forge.pulls[number] |= {'state': 'open', 'merged': False}
+    forge.merges.clear()
     line = ready(work, forge, number)
-    assert '; merged, but after it:' in line
+    assert '; merged; head branch pr/x NOT deleted' in line
     assert 'Reference update failed' in line
     assert 'NOT merged' not in line
 
@@ -444,7 +445,7 @@ def test_an_internal_pr_over_its_dollar_budget_merges_warned(tmp_path: Path, mon
     [(merged, body)] = forge.merges
     assert merged == number
     assert 'Unreviewed: review budget reached: 11.00/10.00 USD' in body['commit_message']
-    assert said.endswith('merged')
+    assert '; merged; head branch pr/x deleted' in said
 
 
 @pytest.mark.parametrize('record', ['trusted', 'none'])

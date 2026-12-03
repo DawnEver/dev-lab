@@ -8,7 +8,8 @@ It never posts, claims or cancels anything.
 
 ``--stream`` is the shape a Claude Code ``Monitor`` reads: ONE flushed line per status CHANGE of any context --
 ``<sha12> <context> <state>`` -- and a last line ``<sha12> green|red|deadline``; a re-read status that did not
-change prints nothing.
+change prints nothing. A sha with NO status at all is named at once and every :data:`EMPTY_EVERY_S` while it stays
+empty (``<sha12> no statuses ...``, #1197): a head no CI posts for is otherwise indistinguishable from a slow CI.
 
 ``--session <id> --stream`` (TASK-HEARS-ITS-FORGE-EVENTS, user ruling 2026-11-11: lab-commons #158 went red and the
 session heard nothing) watches every PR the session opened or pushed, in any repository, on either forge
@@ -46,6 +47,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.forge import Forge
 
 __all__ = [
+    'EMPTY_EVERY_S',
     'EVERY_S',
     'FLOOR_S',
     'YIELDED',
@@ -76,12 +78,41 @@ def env_superseded() -> str:
 #: 2026-11-04 one workstation's watches cost a 2-core Gitea host ~19 status reads a minute at 60 s.
 EVERY_S: Final = 120.0
 FLOOR_S: Final = 30.0
+#: How often a sha that still has no status at all is named again (#1197).
+EMPTY_EVERY_S: Final = 600.0
+
+
+def _name_empty(sha: str, statuses: Sequence[CommitStatus], said: dict[str, float], now: float) -> str:
+    """The line naming *sha*'s empty status list, when it is empty and was not named in :data:`EMPTY_EVERY_S`."""
+    if statuses or now - said.get(sha, now - EMPTY_EVERY_S) < EMPTY_EVERY_S:
+        return ''
+    said[sha] = now
+    return (
+        f'{sha[:12]} no statuses yet -- CI may not run for this ref (no forge CI for its branch or PR); '
+        f'`python -m dev_lab.dev.forge status list {sha[:12]}` reads the same empty list. Still watching until '
+        f'the deadline'
+    )
 
 
 def settled(statuses: Sequence[CommitStatus]) -> bool:
     """Whether every test status is final and there is at least one."""
     tests = [s for s in statuses if s.context.startswith(TESTS)]
     return bool(tests) and all(s.state != 'pending' for s in tests)
+
+
+def _changes(sha: str, statuses: Sequence[CommitStatus], seen: set[str], *, stream: bool, keyed: bool) -> list[str]:
+    """The lines of *statuses* not yet in *seen* (added to it): every context in *stream*, else the test parts."""
+    out: list[str] = []
+    for status in statuses:
+        line = (
+            f'{sha[:12]} {status.context} {status.state}'
+            if stream or keyed
+            else f'{status.context}: {status.state} {status.description}'
+        )
+        if (stream or status.context.startswith(TESTS)) and line not in seen:
+            seen.add(line)
+            out.append(line)
+    return out
 
 
 def watch(
@@ -97,22 +128,16 @@ def watch(
     yielding: Callable[[], str] = env_superseded,
 ) -> int:
     """Poll each of *shas*, printing each change, until one settles or *deadline_s* has passed (``--stream``: above)."""
-    end, seen = clock() + deadline_s, set()
+    end, seen, empty_said = clock() + deadline_s, set[str](), dict[str, float]()
     while True:
         if why := yielding():
             say(why)
             return YIELDED
         for sha in shas:
             statuses = status_list(client, sha)
-            for status in statuses:
-                line = (
-                    f'{sha[:12]} {status.context} {status.state}'
-                    if stream or len(shas) > 1
-                    else f'{status.context}: {status.state} {status.description}'
-                )
-                if (stream or status.context.startswith(TESTS)) and line not in seen:
-                    seen.add(line)
-                    say(line)
+            empty = '' if statuses else _name_empty(sha, statuses, empty_said, clock())  # a poll reads one clock
+            for line in [empty] if empty else _changes(sha, statuses, seen, stream=stream, keyed=len(shas) > 1):
+                say(line)
             if settled(statuses):
                 is_green = green(statuses)
                 if is_green is None:

@@ -8,8 +8,12 @@ unchanged checkout costs one hash. Its callers:
 * :func:`dev_lab.dev.hostrefresh.sync_venv` -- a checkout a workstation deploy or main sync keeps;
 * ``--session-start``, the ``SessionStart`` hook (:data:`dev_lab.dev.agent_wiring.WIRING`) -- a stale venv detaches
   a background :func:`follow` and the hook returns at once;
-* the ``post-checkout`` git hook (``githooks/base.toml``, advisory) -- ``--background``; it is the one event a
-  new worktree fires, so its missing venv is created.
+* the ``post-checkout`` git hook (``githooks/base.toml``, advisory) -- ``--checkout``: it detaches a follow ONLY
+  when the checkout has NO venv (a new worktree fires nothing else). A stale venv is left alone: a branch switch
+  between locks that differ (a stack of PRs re-synced) started a bootstrap on every switch, whose live run
+  (TREE-HAS-A-LIVE-RUN) refused the next merge mid-stack. The integration move still brings the venv along: the
+  follow (session start, host tick) advances the checkout, then follows its lock; a test that needs the new lock
+  meets verify's stale-env refusal, which names the sync door.
 
 THE TOOLCHAIN FOLLOWS AS ONE (user ruling 2026-11-12: no human approval keeps a checkout current). The venv is one
 of three things a checkout can be left behind on, and the follow takes them in dependency order: the CHECKOUT first
@@ -30,7 +34,7 @@ file's notice is devhost's own once-per-session row (``devhost session-start``),
 :func:`follow` skips while a run lives in the checkout or executes from its venv (TREE-HAS-A-LIVE-RUN,
 :mod:`dev_lab.dev.liverun`): a stamp-less venv is retried by the next session start or checkout.
 
-``python -m dev_lab.dev.venvfollow [--root R] [--background | --session-start]``; always exits 0.
+``python -m dev_lab.dev.venvfollow [--root R] [--background | --checkout | --session-start]``; always exits 0.
 """
 
 from __future__ import annotations
@@ -48,7 +52,17 @@ import lab_commons.launch as _door
 from lab_commons.census import processes
 from lab_commons.log import emit
 
-from dev_lab.dev import checkoutfollow, hook_install, liverun, venvcurrent, vscodesettings
+from dev_lab.dev import (
+    checkoutfollow,
+    hook_install,
+    kitretired,
+    liverun,
+    nativelane,
+    processkinds,
+    venvcurrent,
+    vscodesettings,
+)
+from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python
 from dev_lab.dev.backgroundrun import detach_argv, held, holder
 from dev_lab.dev.checkout import authority_for, git_out, worktrees
 from dev_lab.dev.lockpins import Installed, installed_git, sync_door
@@ -92,6 +106,7 @@ CURRENT: Final = 'current'
 BOOTSTRAPPED: Final = 'bootstrapped'
 FAILED: Final = 'bootstrap failed'
 SKIPPED: Final = 'skipped: a live run'
+NO_PYTHON: Final = 'refused before the bootstrap: no fitting interpreter'
 #: The distribution whose installed commit the behind notice compares with the integration lock's pin.
 FAMILY_KIT: Final = 'dev-lab'
 #: One follow per checkout at a time (measured 2026-11-17: four session starts in a row detached four follows of one
@@ -148,7 +163,20 @@ def busy(checkout: Path, *, census: Callable[[], Iterable[Process]] = processes)
     it and publishes that, so the one it runs from never moves.
     """
     runs = liverun.live_runs(checkout, census=census)
-    return liverun.describe(runs) if runs else ''
+    return processkinds.describe(runs) if runs else ''
+
+
+def missing_python(checkout: Path) -> str:
+    """The NO-FITTING-PYTHON wall a bootstrap of *checkout* would die on; ``''`` when an interpreter fits.
+
+    MEASURED (a consumer, #1): a 3.13 host met a repo needing 3.14; the follow named the wall yet started the
+    bootstrap, which died and left its build lock behind. The wall is read BEFORE anything starts.
+    """
+    try:
+        bootstrap_python(checkout)
+    except NoFittingPythonRefused as wall:
+        return str(wall)
+    return ''
 
 
 def _bootstrap(checkout: Path) -> int:
@@ -162,13 +190,16 @@ def follow(
     *,
     bootstrap: Callable[[Path], int] = _bootstrap,
     busy: Callable[[Path], str] = busy,
+    missing: Callable[[Path], str] = missing_python,
 ) -> str:
-    """Re-bootstrap *checkout*'s venv when :func:`stale`, unless a run lives there; what was done."""
+    """Re-bootstrap *checkout*'s venv when :func:`stale`, unless a run lives there or no interpreter fits it."""
     key = stale(checkout)
     if key is None:
         return CURRENT
     if runs := busy(checkout):
         return f'{SKIPPED} ({runs})'
+    if wall := missing(checkout):
+        return f'{NO_PYTHON}; {wall}'
     if bootstrap(checkout):
         return FAILED
     stamp(checkout, key)
@@ -212,7 +243,7 @@ def behind_notice(root: Path, *, installed: Iterable[Installed] | None = None) -
     if branch == trunk and behind:
         why = checkoutfollow.obstacle(root)
         return f'BEHIND: {"; ".join(lags)}. ' + (
-            f'The follow leaves it: {why}.'
+            f'The primary checkout stays behind {authority}; the follow leaves it: {why}.'
             if why
             else 'The follow fast-forwards it and syncs its venv in the background.'
         )
@@ -227,12 +258,13 @@ def toplevel(cwd: Path) -> Path | None:
 
 
 def due(checkout: Path) -> bool:
-    """*checkout*'s venv is :func:`stale` or holds the retired pointer file, it is behind, or a hook is not live."""
+    """*checkout*'s venv is stale or holds the retired pointer, it is behind, a hook is off, or a retired kit file."""
     return (
         stale(checkout) is not None
         or venvcurrent.pending_migration(checkout)
         or checkoutfollow.behind(checkout)
         or hook_install.unwired(checkout)
+        or bool(kitretired.leftovers(checkout))
     )
 
 
@@ -246,26 +278,30 @@ def _session_root(stdin: TextIO) -> Path | None:
 
 
 def _follow_checkout_files(root: Path) -> None:
-    """The files a checkout derives from its kit: the hook shims, then the editor's managed settings."""
-    for said in (hook_install.rewire(root), vscodesettings.follow(root)):
+    """The files a checkout derives from its kit: the hook shims, the editor settings, the retired kit files gone."""
+    for said in (hook_install.rewire(root), vscodesettings.follow(root), kitretired.retire(root)):
         if said:
             emit(said)
 
 
 def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
-    """Follow integration, the lock and the hooks: inline, ``--background`` or ``--session-start``. Always 0."""
+    """Follow integration, the lock and the hooks: inline, ``--background``, ``--checkout``, ``--session-start``."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.venvfollow', description=main.__doc__)
     parser.add_argument('--root', type=Path, default=None, help='the checkout (default: the one cwd lies in)')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--background', action='store_true', help='detach a follow when stale and return at once')
+    mode.add_argument('--checkout', action='store_true', help='post-checkout: detach a follow only when no venv')
     mode.add_argument('--session-start', action='store_true', help='the SessionStart hook: --background on its cwd')
     args = parser.parse_args(argv)
     try:
         root = _session_root(stdin or sys.stdin) if args.session_start else (args.root or toplevel(Path.cwd()))
         if root is None:
             return 0
-        if args.background or args.session_start:
-            if due(root) and not detach_argv(root, ['-m', 'dev_lab.dev.venvfollow', '--root', str(root)]):
+        if args.background or args.session_start or args.checkout:
+            wanted = not venv_python(root).is_file() if args.checkout else due(root)
+            if wanted and args.checkout and (kept := nativelane.adopt(root)):  # before the bootstrap it governs
+                emit(kept)
+            if wanted and not detach_argv(root, ['-m', 'dev_lab.dev.venvfollow', '--root', str(root)]):
                 emit(f'venv {root}: {DIES_WITH_THE_HOOK} {root}')
             if args.session_start and (notice := behind_notice(root)):
                 emit(notice)

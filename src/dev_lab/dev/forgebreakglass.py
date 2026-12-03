@@ -3,13 +3,15 @@
 The client half of :mod:`dev_lab.ops.breakglass`. A WAVE opens on a ``breakglass.wave`` consent credential the USER
 granted. ``open --code <code> --hours H --max-merges N`` grants it AND opens in ONE call (the code lives one 30-second
 TOTP step, so a second command would spend its window) -- and ONLY after ``open --preflight --hours H --max-merges N``
-was green: it proves, with no code, that the consent issuer and this server answer (a host key never enrolled is named
-with its ``devhost enroll`` door) and writes the receipt the ``--code`` call needs
+was green: it proves, with no code, that the consent issuer and this server answer -- the server judging the
+bounds by the very ceilings ``open`` judges (``max_merges_max``, ``wave_ceiling``) -- (a host key never enrolled is
+named with its ``devhost enroll`` door) and writes the receipt the ``--code`` call needs
 (:func:`dev_lab.ops.consent.client.preflight`); on it ``--code`` sends the code FIRST, and without one for the same
 hours and max-merges it is refused unspent. ``open --credential <id>`` opens on one already granted
 (``python -m dev_lab.ops.consent grant <request.json>``) from the consent state directory. Inside the wave
 ``pr breakglass`` merges with no code -- the server sends ONE summary of what actually merged when the wave ends.
-``close`` ends the wave early;
+``pr breakglass N1 N2 ... --queue`` merges in order, each head first caught up with integration
+(:mod:`dev_lab.dev.prcatchup`), stopping at the first PR that does not merge. ``close`` ends the wave early;
 ``ack [ID]`` records who acknowledged an audit report (no code; it never blocks a wave).
 
 The endpoint is the machine file's ``[breakglass]`` table (``endpoint = "<account>@<host>"``, optional
@@ -25,24 +27,30 @@ import getpass
 import json
 import socket
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import sessionprs, walls
+from dev_lab.dev import forgelanding, prcatchup, sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
+from dev_lab.dev.forgecarry import DocsOnly, equivalent
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgegates import Wall, breakglass_walls
+from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
+from dev_lab.dev.forgedraft import mark_ready
+from dev_lab.dev.forgegates import Wall, counts_as_verdict
+from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
+from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, Send, endpoint_send, reached
 from dev_lab.ops.totp import STEP
 
-__all__ = ['TABLE', 'merge_main', 'promote_trunk', 'wave_main']
+__all__ = ['TABLE', 'carry_catch_up', 'merge_main', 'promote_trunk', 'wave_main']
 
 #: The machine-file table naming the endpoint.
 TABLE: Final = 'breakglass'
@@ -55,6 +63,9 @@ def _endpoint(table: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
         return None
     return found
 
+
+#: The transport status (and exit code) of a refusal.
+_REFUSED: Final = 2
 
 #: The consent action a wave opens on.
 WAVE: Final = 'breakglass.wave'
@@ -94,8 +105,10 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
         )
         return 2
 
-    def server_answers() -> None:
-        status, said = reached(send, 'the break-glass server')(config, {'action': 'status'})
+    bounds = _wave_request(args.hours, args.max_merges)['params']
+
+    def server_answers() -> None:  # and judges the bounds by open's own ceilings, so --code never meets one
+        status, said = reached(send, 'the break-glass server')(config, {'action': 'status', 'params': bounds})
         if status != 0:
             msg = f'no code asked: the break-glass server answered {status}: {said}'
             raise ConsentRefused(msg)
@@ -192,6 +205,15 @@ def promote_trunk(
     return _answer(send, config, {'action': 'promote', 'repo': repo, 'sha': sha, 'reason': reason})
 
 
+def _no_judge(_root: Path, _client: Client, _pull: PullRequest) -> Sequence[str]:
+    return ()
+
+
+def lift_draft(client: Client, number: int, root: Path) -> PullRequest:
+    """Mark draft PR *number* ready reading no ready judge: break-glass is the door past PR-HEAD-IS-CURRENT too."""
+    return mark_ready(client, number, root=root, judge=_no_judge)
+
+
 def merge_main(
     argv: Sequence[str] | None = None,
     *,
@@ -199,44 +221,154 @@ def merge_main(
     client: Client | None = None,
     table: Mapping[str, Any] | None = None,
     send: Send = endpoint_send,
-    gates: Callable[[Path, Client, PullRequest], Sequence[Wall]] = breakglass_walls,
+    gates: Callable[[Path, Client, PullRequest], Sequence[Wall]] | None = None,
+    catch_up: Callable[..., CatchUp] = prcatchup.catch_up,
+    carry: Callable[[Path, Client, str, str], tuple[str, ...]] | None = None,
 ) -> int:
-    """``pr breakglass <N> --reason R``: merge inside the open wave; exit 0 merged or was, 2 refused, 1 unreachable.
+    """``pr breakglass N [N...] --reason R [--queue]``: merge inside the open wave; exit 0 merged or was, 2 refused.
 
-    An open PR meets *gates* first (BREAK-GLASS-NEEDS-EVIDENCE, :func:`dev_lab.dev.forgegates.breakglass_walls`):
-    each refusal is shown and recorded, and nothing is sent.
+    An open PR meets *gates* first -- the landing gate as break-glass asks it (admission and frozen files, never the
+    tests; :func:`dev_lab.dev.forgelanding.breakglass_landing`, when *gates* is not given), the same for ``--queue``:
+    each refusal is shown and recorded, and nothing is sent. ``--queue`` merges the PRs in order, each head first
+    caught up with integration (:mod:`dev_lab.dev.prcatchup`), so a landing never makes the next one conflict; the
+    queue stops at the first PR that does not merge, naming it. 1 is unreachable.
     """
     parser = argparse.ArgumentParser(
-        prog='python -m dev_lab.dev.forge pr breakglass', description='merge PR N inside the open break-glass wave'
+        prog='python -m dev_lab.dev.forge pr breakglass', description='merge PRs inside the open break-glass wave'
     )
-    parser.add_argument('number', type=int)
+    parser.add_argument('numbers', type=int, nargs='+', metavar='N')
     parser.add_argument('--reason', required=True, help='why the forge merge flow cannot be used; kept in the history')
+    parser.add_argument(
+        '--queue', action='store_true', help='merge in order, each head first caught up with integration'
+    )
+    parser.add_argument(
+        '--one-source', action='append', default=[], metavar='GLOB',
+        help=f'with --queue: a conflicted path also taken from integration (beside {", ".join(prcatchup.ONE_SOURCE)})',
+    )  # fmt: skip
     args = parser.parse_args(argv)
+    if len(args.numbers) > 1 and not args.queue:
+        parser.error('several PRs merge only as a queue: add --queue')
     if (config := _endpoint(table)) is None:
         return 2
     root = Path.cwd() if cwd is None else cwd
     client = client or client_for(root)
-    pull = client.pr_view(args.number)
-    repo = forge_from_remote(root).identity  # host/owner/name: never typed, never ambiguous across forges
-    if pull.merged:  # the wave sweep (or anyone) landed it: done, nothing to merge, never a refusal
-        emit(f'[breakglass] {repo}#{pull.number} is already merged as {pull.merge_sha or "(no merge sha reported)"}')
-        return 0
-    if pull.state != 'open':  # closed unmerged: its owner's "do not land", which nothing reopens
-        emit(
-            f'[breakglass] {repo}#{pull.number} was closed unmerged; a refused PR is not reopened -- open a new one '
-            f'from its branch: python -m dev_lab.dev.forge pr create --head {pull.head} --base {pull.base} '
-            f'--title "{pull.title}", then pr breakglass <new N>',
-            err=True,
-        )
-        return 2
-    if refusals := gates(root, client, pull):
-        for wall in refusals:
-            emit(wall.text(), err=True)
-            walls.refused_text(root, wall.text(), reason='forge pr breakglass', rule=wall.rule)
-        return 2
-    emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at {pull.head_sha}')
-    request = {'action': 'merge', 'repo': repo, 'pr': pull.number, 'head': pull.head_sha, 'reason': args.reason}
-    code = _answer(send, config, request)
-    if code == 0:
-        sessionprs.ended(forge_from_remote(root), pull.number)  # TASK-HEARS-ITS-FORGE-EVENTS: the merging door records
-    return code
+    door = _Door(root, client, config, send, gates or forgelanding.breakglass_landing, args.reason)
+    for number in args.numbers:
+        sources = (*prcatchup.ONE_SOURCE, *args.one_source)
+        catching = _CatchUp(catch_up, sources, carry or carry_catch_up) if args.queue else None
+        if code := door.merge(number, catching):
+            if args.queue:
+                emit(f'[breakglass] the queue stopped at #{number}; the rest are unmerged', err=True)
+            return code
+    return 0
+
+
+@dataclass(frozen=True)
+class _CatchUp:
+    run: Callable[..., CatchUp]
+    one_source: tuple[str, ...]
+    carry: Callable[[Path, Client, str, str], tuple[str, ...]]
+
+
+@dataclass(frozen=True)
+class _Door:
+    """One ``pr breakglass`` invocation's fixed parts: where, which forge, which wave server, which gates, why."""
+
+    root: Path
+    client: Client
+    config: Mapping[str, Any]
+    send: Send
+    gates: Callable[[Path, Client, PullRequest], Sequence[Wall]]
+    reason: str
+
+    def merge(self, number: int, catching: _CatchUp | None) -> int:
+        """Merge PR *number* (caught up first when *catching*); exit 0 merged or was, 2 refused, 1 unreachable."""
+        root, client = self.root, self.client
+        pull = client.pr_view(number)
+        repo = forge_from_remote(root).identity  # host/owner/name: never typed, never ambiguous across forges
+        if pull.merged:  # the wave sweep (or anyone) landed it: done, nothing to merge, never a refusal
+            merged = pull.merge_sha or '(no merge sha reported)'
+            emit(f'[breakglass] {repo}#{pull.number} is already merged as {merged}')
+            return 0
+        if pull.state != 'open':  # closed unmerged: its owner's "do not land", which nothing reopens
+            emit(
+                f'[breakglass] {repo}#{pull.number} was closed unmerged; a refused PR is not reopened -- open a new '
+                f'one from its branch: python -m dev_lab.dev.forge pr create --head {pull.head} --base {pull.base} '
+                f'--title "{pull.title}", then pr breakglass <new N>',
+                err=True,
+            )
+            return 2
+        if refusals := self.gates(root, client, pull):
+            for wall in refusals:
+                emit(wall.text(), err=True)
+                walls.refused_text(root, wall.text(), reason='forge pr breakglass', rule=wall.rule)
+            return 2
+        if pull.draft:  # the forge cannot merge a draft, and the ready judge is a gate break-glass exists to pass
+            pull = lift_draft(client, pull.number, root)
+            emit(f'[breakglass] {repo}#{pull.number} was a draft: marked ready by break-glass, no ready judge read')
+        head = pull.head_sha
+        if catching is not None and (head := self._caught_up(repo, pull, catching)) is None:
+            return 2
+        emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at {head}')
+        request = {'action': 'merge', 'repo': repo, 'pr': pull.number, 'head': head, 'reason': self.reason}
+        status, said = self.send(self.config, request)
+        return self._outcome(repo, pull.number, status, said)
+
+    def _outcome(self, repo: str, number: int, status: int, said: str) -> int:
+        """Say ``MERGED`` with the sha the forge holds, else ``NOT MERGED`` with its cause; exit 0, 2 or 1.
+
+        G-BG-BRANCH-GONE: a send once printed its header and no outcome. The forge is the judge: a server ``ok`` the
+        forge does not hold merged is refused too, so nothing downstream treats the head as landed.
+        """
+        if status == 0:
+            landed = self.client.pr_view(number)
+            if landed.merged:
+                emit(f'[breakglass] MERGED {repo}#{number} as {landed.merge_sha[:12]}: {said}')
+                sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
+                return 0
+            cause = f'the server answered {said or "(nothing)"!r} but the forge still holds it open'
+        elif status == _REFUSED:
+            cause = said or 'the server gave no cause; read its audit with `forge breakglass status`'
+        else:
+            cause = f'the break-glass server was unreachable (status {status}){f": {said}" if said else ""}'
+        emit(f'[breakglass] NOT MERGED {repo}#{number}: {cause}', err=True)
+        return _REFUSED if status in {0, _REFUSED} else 1
+
+    def _caught_up(self, repo: str, pull: PullRequest, catching: _CatchUp) -> str | None:
+        """*pull*'s head caught up with its base (:func:`dev_lab.dev.prcatchup.catch_up`), or ``None``: refused."""
+        try:
+            done = catching.run(self.root, pull.head, pull.head_sha, pull.base, one_source=catching.one_source)
+        except CatchUpError as failed:
+            emit(f'[breakglass] {repo}#{pull.number} could not catch up with {pull.base}: {failed}', err=True)
+            return None
+        if done.conflicts:
+            rule = prcatchup.STOPS_ON_A_CODE_CONFLICT
+            text = (
+                f'{rule}: {repo}#{pull.number} ({pull.head}) conflicts with {pull.base} on '
+                f'{", ".join(done.conflicts)}\n  Door: resolve it on its head (`forge sync` in its checkout), push, '
+                f'then re-queue from #{pull.number}'
+            )
+            emit(text, err=True)
+            walls.refused_text(self.root, text, reason='forge pr breakglass --queue', rule=rule)
+            return None
+        if done.sha != pull.head_sha:
+            taken = f' ({", ".join(done.taken)} taken from {pull.base})' if done.taken else ''
+            emit(f'[breakglass] {repo}#{pull.number}: {pull.base} merged into {pull.head} as {done.sha}{taken}')
+            carried = catching.carry(self.root, self.client, pull.head_sha, done.sha)
+            said = f'carried {", ".join(carried)} from {pull.head_sha[:12]}' if carried else 'carried no verdict'
+            emit(f'[breakglass] {repo}#{pull.number}: {said} (forgecarry.equivalent)')
+        return done.sha
+
+
+def carry_catch_up(root: Path, client: Client, head: str, caught_up: str) -> tuple[str, ...]:
+    """Post *head*'s success verdicts on its catch-up *caught_up* when they carry; the contexts posted.
+
+    They carry when :func:`dev_lab.dev.forgecarry.equivalent` holds -- no changed path, integration's included,
+    reaches a test file -- and each is re-posted naming *head* (:meth:`dev_lab.dev.forgecarry.DocsOnly.post`).
+    """
+    verdicts = [one for one in status_list(client, head) if counts_as_verdict(one)]
+    if not verdicts or not equivalent(root, head, caught_up):
+        return ()
+    for one in verdicts:
+        DocsOnly(head, one).post(client, caught_up, one.context.removeprefix(CONTEXT_PREFIX))
+    return tuple(one.context for one in verdicts)

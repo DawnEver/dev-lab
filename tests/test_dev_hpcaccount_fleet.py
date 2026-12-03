@@ -166,7 +166,9 @@ def test_the_remote_runs_the_accounts_own_deploy() -> None:
     argv = [deploy_command(_FLEET[0], Target('login02.example', '/r/src'), _SRC)]
     python = shell_interpreter('.')
     checked = f'cd /r/src/repos/dev-lab && {python} -c {shlex.quote(minor_check(VERSION))} && {python}'
-    assert f'{checked} -m dev_lab.dev.hpcaccount deploy' in argv[-1], 'its minor is checked before it runs'
+    assert f'{checked} -u -m dev_lab.dev.hpcaccount deploy' in argv[-1], (
+        'its minor is checked before it runs, unbuffered'
+    )
     assert '--grant-table' in argv[-1], 'the declared slice is the one source of the grant the deploy writes'
 
 
@@ -288,6 +290,15 @@ def test_the_remote_refreshes_the_accounts_kit_before_it_deploys() -> None:
     assert refresh < recorded < deployed
     assert command.count('cd /r/src/repos/dev-lab') == 5  # first install, tick, drift, render, deploy
     assert 'tick dev-lab ;' in command or 'tick dev-lab;' in command, 'a refused tick never stops the deploy'
+
+
+def test_the_deploy_runs_unbuffered_so_its_log_keeps_order() -> None:
+    """``-u``: the remote deploy's stdout and stderr reach the account log in the order they were written.
+
+    Measured 2026-12-02: a traceback landed ABOVE the block-buffered stdout, so the log ended at the [prep] title.
+    """
+    command = deploy_command(_FLEET[0], Target('login02.example', '/r/src'), _SRC)
+    assert '-u -m dev_lab.dev.hpcaccount deploy' in command
 
 
 def test_the_refresh_runs_in_the_grants_environment() -> None:
@@ -495,12 +506,17 @@ _SBATCH = (
 )
 
 
-def _first_install(tmp_path: Path, *, venv: bool) -> str:
+def _first_install(tmp_path: Path, *, venv: bool, stale: bool = False) -> str:
     """Run the first-install line in bash against a fake home, ``uv``/``git``/``curl`` stubbed to record calls."""
     bash = shutil.which('bash')
     assert bash, 'the first-install line runs in bash on the account'
     home, stubs, root = tmp_path / 'home', tmp_path / 'stubs', tmp_path / 'root'
-    (root / 'repos' / 'dev-lab' / '.venv' / 'bin').mkdir(parents=True)
+    kit = root / 'repos' / 'dev-lab'
+    if stale:  # the pointer links to a published env whose interpreter is gone
+        (kit / '.venvs' / 'gone' / 'bin').mkdir(parents=True)
+        _link(kit / '.venv', kit / '.venvs' / 'gone')
+    else:
+        (kit / '.venv' / 'bin').mkdir(parents=True)
     home.mkdir()
     stubs.mkdir()
     for tool in ('uv', 'git', 'curl'):
@@ -530,6 +546,19 @@ def test_a_kit_with_no_venv_is_first_installed_in_a_slurm_job(tmp_path: Path) ->
     assert not [line for line in lines if line.startswith('curl')], 'a uv already on PATH is not reinstalled'
 
 
+def test_a_kit_whose_pointer_names_a_gone_interpreter_is_reinstalled_fresh(tmp_path: Path) -> None:
+    """A stale ``.venv`` link is dropped before the sync, so the sync builds a whole ``.venv``.
+
+    Measured 2026-12-01 (ezztz): ``.venv`` linked to an env without ``bin/python``; the first install synced through
+    the stale link and every later step exited 127.
+    """
+    calls = _first_install(tmp_path, venv=False, stale=True)
+    assert 'uv sync --frozen' in calls
+    pointer = tmp_path / 'root' / 'repos' / 'dev-lab' / '.venv'
+    assert not pointer.is_symlink(), 'the stale link is gone before the sync'
+    assert not os.path.isjunction(pointer), 'the stale junction is gone before the sync'
+
+
 def test_a_kit_with_its_venv_skips_the_first_install(tmp_path: Path) -> None:
     """PLANTED CONTROL: the same line, with the kit's interpreter present, runs nothing."""
     assert _first_install(tmp_path, venv=True) == ''
@@ -552,7 +581,7 @@ def test_a_declared_kit_ref_moves_the_kit_itself_never_through_the_stale_machine
     moved = command.index('+refs/heads/integrate/main:refs/remotes/origin/integrate/main')
     checkout = command.index('checkout -q -B integrate/main', moved)
     synced = command.index('uv sync --frozen', checkout)
-    assert 'flock -w 600' in command
+    assert 'flock -E 75 -w 2700 ' in command, 'the undeclared tick wall, 40 min, plus its 5 min margin'
     assert '/serve/tick.lock' in command, "the account's one tick lock"
     assert command.index('sbatch --wait') < synced, 'the re-sync runs in a Slurm job'
     assert synced < command.index('-m dev_lab.dev.devhost render')
@@ -596,6 +625,22 @@ def test_a_layer_naming_no_role_takes_its_grants_role(tmp_path: Path) -> None:
     kept = layer_target(grant, _source(tmp_path, users=('alice',), deploy={'alice': stated}))
     assert isinstance(kept, Target)
     assert kept.role == 'x'
+
+
+def test_a_layer_target_carries_its_declared_tick_wall(tmp_path: Path) -> None:
+    """The kit move waits the account's OWN tick wall: the layer's ``[schedule] tick_wall``, else the default.
+
+    PLANTED CONTROL: a layer declaring none carries the default 40 min.
+    """
+    grant = Grant(user='alice', hosts=_HOSTS, slurm_account='acct', cluster_name='c1', role='verification')
+    plain = '[deploy]' + chr(10) + 'host = "login02.example"' + chr(10) + 'root = "/r/src"' + chr(10)
+    bare = layer_target(grant, _source(tmp_path / 'a', users=('alice',), deploy={'alice': plain}))
+    assert isinstance(bare, Target)
+    assert bare.tick_wall == 40 * 60
+    walled = plain + '[schedule]' + chr(10) + 'tick_wall = "30 min"' + chr(10)
+    declared = layer_target(grant, _source(tmp_path / 'b', users=('alice',), deploy={'alice': walled}))
+    assert isinstance(declared, Target)
+    assert declared.tick_wall == 30 * 60
 
 
 def _workstation(tmp_path: Path, family: str) -> Path:
@@ -740,3 +785,30 @@ def test_a_kit_venv_on_another_minor_is_refused_by_name_never_run() -> None:
     assert f'runs Python {VERSION}' in off.stderr
     assert 'requires 3.99' in off.stderr
     assert 'deploy-fleet' in off.stderr
+
+
+def test_a_layer_row_naming_a_family_repo_takes_its_remote_and_branch(tmp_path: Path) -> None:
+    """A layer's ``[deploy] repos`` row names a ``[family_repos]`` row; the first install clones the family's.
+
+    PLANTED CONTROL: before the family row resolved it, a row without url and ref rode along as nothing.
+    """
+    grant = Grant(user='alice', hosts=_HOSTS, slurm_account='acct', cluster_name='c1', role='research')
+    layer = '[deploy]\nhost = "login02.example"\nroot = "/r/src"\nrepos = [{ name = "kit" }]\n'
+    source = _source(tmp_path, users=('alice',), deploy={'alice': layer})
+    family = source.clone / 'family.toml'
+    row = '[family_repos]\nkit = { remote = "https://forge.example/team/kit.git", branch = "integrate/main" }\n'
+    family.write_text(family.read_text(encoding='utf-8') + row, encoding='utf-8')
+    target = layer_target(grant, source)
+    assert isinstance(target, Target)
+    assert target.repos == (('kit', 'https://forge.example/team/kit.git', 'integrate/main'),)
+
+
+def _link(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:  # Windows without the symlink privilege: a junction, as the pointer is there
+        if sys.platform != 'win32':
+            raise
+        import _winapi  # noqa: PLC0415 -- Windows only
+
+        _winapi.CreateJunction(str(target), str(link))

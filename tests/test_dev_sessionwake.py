@@ -8,11 +8,19 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, native_session, sessionwake
+from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, agenthooks, forgefeed, native_session, sessionwake
+from dev_lab.dev._deny_background_row import SLEEP_POLL
+from dev_lab.dev.forgeissue import IssueComment
+from dev_lab.dev.hook_adoption import HookAdoption, render
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 def test_an_idle_sessions_await_returns_the_event_as_a_prompt_and_consumes_it(
@@ -26,9 +34,8 @@ def test_an_idle_sessions_await_returns_the_event_as_a_prompt_and_consumes_it(
             _forgefeed_inbox.deliver('s1', 'forge#4 (pr) changed: review asked')
 
     clock = iter(float(n) for n in range(100))
-    assert sessionwake.await_events('s1', timeout_s=60, poll_s=1, sleep=sleep, clock=lambda: next(clock)) == [
-        'forge#4 (pr) changed: review asked'
-    ]
+    found = sessionwake.await_events('s1', timeout_s=60, poll_s=1, sleep=sleep, clock=lambda: next(clock))
+    assert [event.line for event in found] == ['forge#4 (pr) changed: review asked']
     assert len(slept) == 2, 'returned on the poll after the event landed'
     payload = json.dumps({'session_id': 's1'})
     assert forgefeed.main(['inbox'], stdin=io.StringIO(payload)) == 0
@@ -114,3 +121,144 @@ def test_the_stop_hook_blocks_with_the_reason(
     said = json.loads(capsys.readouterr().out)
     assert said['decision'] == 'block'
     assert sessionwake.await_line(_SID) in said['reason']
+
+
+def test_await_prints_every_new_comment_on_a_changed_thread_and_moves_the_read_receipt(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #442: ``await`` said only "changed at"; the session had to read each thread by hand to learn what was said."""
+    key = 'forge.example/o/r#5'
+    thread = [
+        IssueComment(5, 11, 'alice', 'first\nsecond\nthird\nfourth', '2026-11-30T10:00:00Z'),
+        IssueComment(5, 12, 'bob', 'ok', '2026-11-30T10:05:00Z'),
+    ]
+    asked: list[str | None] = []
+
+    def reader(named: str) -> Callable[[str | None], list[IssueComment]]:
+        assert named == key
+
+        def read(since: str | None) -> list[IssueComment]:
+            asked.append(since)
+            return [one for one in thread if since is None or one.created >= since]
+
+        return read
+
+    monkeypatch.setattr(_forgefeed_session, 'reader', reader)
+    _forgefeed_inbox.deliver('s9', f'{key} (issue) changed at 2026-11-30T10:05:00Z: t', thread=key)
+    _forgefeed_inbox.deliver('s9', 'forge#4 (pr) status: green')  # PLANTED CONTROL: no thread, no comment read
+    assert forgefeed.main(['await', '--session', 's9', '--timeout', '1 s']) == 0
+    out = capsys.readouterr().out
+    assert out.index('changed at') < out.index('alice 2026-11-30T10:00:00Z') < out.index('third') < out.index('bob')
+    assert 'fourth' not in out, 'the first lines of each comment, not its whole body'
+    assert asked == [None]
+    thread.append(IssueComment(5, 13, 'carol', 'new', '2026-11-30T11:00:00Z'))
+    _forgefeed_inbox.deliver('s9', f'{key} (issue) changed at 2026-11-30T11:00:00Z: t', thread=key)
+    assert forgefeed.main(['await', '--session', 's9', '--timeout', '1 s']) == 0
+    out = capsys.readouterr().out
+    assert 'carol' in out
+    assert 'alice' not in out, 'the receipt moved: a comment read once is not shown again'
+    assert 'bob' not in out, 'PLANTED CONTROL: the comment AT the receipt time is not shown twice'
+    assert asked[-1] == '2026-11-30T10:05:00Z'
+
+
+def test_any_live_await_for_the_session_counts_whoever_launched_it(tmp_path: Path) -> None:
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    launched = [
+        rf'"C:\py\python.exe" -m dev_lab.dev.forgefeed await --session {_SID} --follow',
+        f'/usr/bin/bash -c "python -m dev_lab.dev.forgefeed await --follow --session {_SID}"',
+        f'powershell.exe -Command "python -m dev_lab.dev.forgefeed await --session \'{_SID}\'"',
+        f'python -m dev_lab.dev.forgefeed await --session={_SID}',
+    ]
+    for cmd in launched:
+        assert sessionwake.stop_check(payload, table=lambda c=cmd: {9: (1, c)}) is None, cmd
+    stranger = f'python -m dev_lab.dev.forgefeed status {_SID}'
+    assert sessionwake.stop_check(payload, table=lambda: {9: (1, stranger)}) is not None, 'not an await'
+    reason = sessionwake.stop_check(payload, table=dict) or ''
+    assert '--follow' in reason, 'the hold names the one long-lived wake'
+
+
+def test_await_follow_streams_each_event_as_one_line_and_never_exits(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ticks: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        ticks.append(seconds)
+        if len(ticks) == 1:
+            _forgefeed_inbox.deliver('s9', 'forge#1 (pr) changed: a')
+            _forgefeed_inbox.deliver('s9', 'forge#2 (issue) changed: b')
+        if len(ticks) == 3:
+            _forgefeed_inbox.deliver('s9', 'forge#3 (pr) changed: c')
+        if len(ticks) == 5:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.follow('s9', poll_s=1, sleep=sleep)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == ['forge#1 (pr) changed: a', 'forge#2 (issue) changed: b', 'forge#3 (pr) changed: c']
+
+
+def test_the_wake_door_the_stop_hook_prints_passes_every_guard(tmp_path: Path) -> None:
+    """#1903: the printed door said bare ``python`` and ``timeout 25m``, both refused; each form must run as printed."""
+    rules = tmp_path / 'deny-rules.json'
+    rules.write_text(render(HookAdoption(app_name='suite', remedies={})), encoding='utf-8')
+    doors = (f'{sessionwake.await_line(_SID)} --follow', sessionwake.bounded_await_line(_SID))
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    reason = sessionwake.stop_check(payload, table=dict)
+    assert reason is not None
+    for door in doors:
+        assert door in reason, door
+        assert agenthooks.decide(door, rules) is None, door
+        assert not re.match(r'python(?:\.exe)?\s', door), f'a bare interpreter is refused: {door}'
+        assert 'timeout 25m' not in door, door
+    polling = cast('tuple[str, ...]', SLEEP_POLL['refuses'])[0]
+    assert agenthooks.decide(polling, rules), 'PLANTED CONTROL: the engine refuses'
+
+
+def test_a_delivered_batch_is_never_replayed_after_the_await_is_killed_and_restarted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _forgefeed_inbox.deliver('s7', 'forge#5 (pr) merged')
+    _forgefeed_inbox.deliver('s7', 'forge#6 (issue) closed')
+
+    def killed(*_args: object, **_kwargs: object) -> None:
+        raise KeyboardInterrupt  # the harness's timeout kills the await mid-print
+
+    monkeypatch.setattr(sessionwake, 'emit', killed)
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.cli(['--session', 's7', '--timeout', '1 s'])
+    monkeypatch.undo()
+    capsys.readouterr()
+    stale = _forgefeed_inbox._complete(_forgefeed_inbox._inbox('s7'))[:1]
+    assert _forgefeed_inbox._advance(_forgefeed_inbox._cursor('s7'), stale) == [], 'a slower take cannot rewind it'
+    assert sessionwake.await_events('s7', timeout_s=0, sleep=lambda _s: None) == [], 'the restarted await replays none'
+
+    def stop(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.follow('s7', poll_s=1, sleep=stop)
+    assert capsys.readouterr().out == '', 'nor does a restarted --follow'
+    _forgefeed_inbox.deliver('s7', 'forge#7 (pr) opened')
+    assert [e.line for e in sessionwake.await_events('s7', timeout_s=0)] == ['forge#7 (pr) opened']
+
+
+def test_await_follow_flushes_each_line_so_a_piped_follower_hears_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #705: --follow into a pipe printed nothing for 50 min -- block-buffered lines never left the process."""
+
+    class Pipe(io.StringIO):
+        flushed: str = ''
+
+        def flush(self) -> None:
+            self.flushed = self.getvalue()
+
+    pipe = Pipe()
+    monkeypatch.setattr('sys.stdout', pipe)
+    _forgefeed_inbox.deliver('s8', 'forge#1 (pr) changed: a')
+
+    def sleep(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.follow('s8', sleep=sleep)
+    assert 'forge#1 (pr) changed: a' in pipe.flushed, 'the line is flushed before the follower sleeps'

@@ -120,16 +120,23 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
     """Merge *pull* at its judged head; *said* naming the outcome. NOT merged only when the forge's PR state says so.
 
     The PR is read first: one the forge already merged (GitHub's native auto-merge fires on the ready just posted)
-    is said merged and never asked again (dev-lab #1148). A merge request REFUSED on a PR the forge holds merged
+    is said merged and never asked again (dev-lab #1148). Its HOLD is re-read from that same view, never taken from
+    the one read before judging: a PR held meanwhile (``forge pr hold``) is posted ``pending`` naming the release
+    door and not merged. A merge request REFUSED on a PR the forge holds merged
     was merged by the forge meanwhile: said merged. Another failed call on a merged PR (a head-branch delete refused
     after it, an answer lost) is said merged, naming what failed (cc-market #12, 2026-11-13); an unmerged one raises
     :class:`NotMerged`.
     """
-    if client.pr_view(pull.number).merged:
+    now = client.pr_view(pull.number)
+    if now.merged:
         return f'{said}; merged (by the forge before this call)'
+    if is_held(now.labels):  # HOLD RE-READ at the merge: a hold put on while it was judged stops it
+        held = HELD.format(n=pull.number)
+        _decide(client, pull.head_sha, 'pending', held)
+        return f'{said}; NOT merged -- held while judged: {held}'
     try:
         number, ephemeral = pull.number, declared_branchset(root).is_ephemeral(pull.head)
-        merge(client, number, head=pull.head_sha, message=message, delete_branch=ephemeral)
+        deleted = merge(client, number, head=pull.head_sha, message=message, delete_branch=ephemeral)
     except ForgeCallFailed as refused:
         if not client.pr_view(pull.number).merged:
             refusal = f'{said}; NOT merged -- {refused}'
@@ -137,7 +144,7 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
         if isinstance(refused, MergeRefused):
             return f'{said}; merged (by the forge before this call)'
         return f'{said}; merged, but after it: {refused}'
-    return f'{said}; merged'
+    return f'{said}; merged' + (f'; {deleted}' if deleted else '')
 
 
 def _policy(root: Path) -> tuple[Policy, str]:

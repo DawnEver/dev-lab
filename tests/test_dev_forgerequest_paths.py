@@ -8,6 +8,7 @@ are each refused BY NAME; a valid selection runs the declared door over exactly 
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import lab_commons.launch as door
 import pytest
@@ -124,7 +125,7 @@ def test_a_selection_reads_its_files_in_one_git_process_however_many_it_names(
     reads: list[list[str]] = []
     real = forgerequestpaths._door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         if 'cat-file' in argv or 'show' in argv:
             reads.append(list(argv))
         return real(argv, *args, **kwargs)
@@ -149,7 +150,7 @@ def test_a_selection_is_declared_from_one_git_child(repo: tuple[Path, str], monk
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
@@ -176,7 +177,7 @@ def test_the_same_selection_at_the_same_commit_is_read_once(
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
@@ -209,7 +210,7 @@ def test_every_request_of_a_queue_read_is_declared_from_one_git_child(
     spawned: list[list[str]] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.append([str(one) for one in argv])
         return real(argv, *args, **kwargs)
 
@@ -245,3 +246,38 @@ def test_a_jmag_selection_still_runs_on_windows() -> None:
     """PLANTED CONTROL: jmag keeps Windows, with every mark it carries."""
     got = placement({'tests/test_j.py': _src('jmag', 'heavy')}, 'a' * 40, _RESOURCES)
     assert got == frozenset({'jmag', 'heavy', 'windows'})
+
+
+@pytest.fixture
+def cargo_repo(repo: tuple[Path, str]) -> tuple[Path, str]:
+    """*repo* plus a Cargo workspace: a crate with an integration test, and a stray ``.rs`` no package owns."""
+    root, _sha = repo
+    (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["crates/numerics"]\n', encoding='utf-8')
+    crate = root / 'crates' / 'numerics'
+    (crate / 'tests').mkdir(parents=True)
+    (crate / 'Cargo.toml').write_text('[package]\nname = "numerics"\nversion = "0.1.0"\n', encoding='utf-8')
+    (crate / 'tests' / 'dynamic_stiffness.rs').write_text('#[test]\nfn it() {}\n', encoding='utf-8')
+    (root / 'tools' / 'stray.rs').write_text('fn main() {}\n', encoding='utf-8')
+    run_git(root, 'add', '-A')
+    run_git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'cargo')
+    return root, git_out(root, 'rev-parse', 'HEAD')
+
+
+def test_a_rust_test_file_selects_its_owning_crate_outside_the_pytest_roots(cargo_repo: tuple[Path, str]) -> None:
+    """v1 #1282: ``forge try crates/numerics/tests/dynamic_stiffness.rs`` was refused as outside the roots ``tests``.
+
+    A ``.rs`` file a Cargo package owns at the sha is a selector (verify runs its crate's ``cargo test``), placed on
+    Linux; one no package owns is refused by name.
+    """
+    root, sha = cargo_repo
+    rust = 'crates/numerics/tests/dynamic_stiffness.rs'
+    declared = declared_request(root, sha, TESTS, (rust,))
+    assert declared.argv == ('-m', 'dev_lab.dev.verify', '--', rust)
+    assert forgerequestpaths.LINUX in declared.needs
+    assert forgerequestpaths.owning_crate(
+        rust, forgerequestpaths.blobs(root, sha, forgerequestpaths.crate_manifests(rust))
+    ) == ('crates/numerics/Cargo.toml')
+    with pytest.raises(UndeclaredRequest, match='no Cargo package owns'):
+        declared_request(root, sha, TESTS, ('tools/stray.rs',))
+    with pytest.raises(UndeclaredRequest, match='does not exist'):
+        declared_request(root, sha, TESTS, ('crates/numerics/tests/missing.rs',))

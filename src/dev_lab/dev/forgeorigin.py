@@ -20,7 +20,7 @@ import dataclasses
 import re
 import subprocess
 import sys
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 
 import lab_commons.launch as _door
@@ -34,17 +34,26 @@ from dev_lab.dev.forgework import GITHUB, Client
 from dev_lab.dev.labsession import ORIGIN_HOST
 from dev_lab.dev.privatemarkers import MARKERS_FILE, load_markers, repo_is_private, scan_text
 
-__all__ = ['head_login', 'main', 'origin_host_of', 'stamp', 'stamped_name', 'vouched']
+__all__ = ['head_login', 'main', 'origin_hosts', 'stamp', 'stamped_name', 'vouched']
 
 
-def origin_host_of(root: Path, sha: str) -> str:
-    """The CLAIMED origin host of commit *sha* (its last :data:`ORIGIN_HOST` trailer); ``''`` when it has none."""
+def origin_hosts(root: Path, shas: Iterable[str], *, timeout_s: float = _GIT_TIMEOUT_S) -> dict[str, str]:
+    """The CLAIMED origin host of each of *shas* (its last :data:`ORIGIN_HOST` trailer), ``''`` when it has none.
+
+    ONE ``git log --no-walk`` for every sha: a spawn per candidate cost seconds each on a large Windows checkout.
+    A sha this clone lacks reads ``''``.
+    """
+    asked = list(dict.fromkeys(shas))
+    if not asked:
+        return {}
     done = _door.run(
-        [_GIT, '-C', str(root), 'show', '-s', f'--format=%(trailers:key={ORIGIN_HOST},valueonly)', sha],
-        capture_output=True, text=True, encoding='utf-8', timeout=_GIT_TIMEOUT_S, check=False,
+        [_GIT, '-C', str(root), 'log', '--no-walk=unsorted', '--ignore-missing', '--stdin',
+         f'--format=%H%x1f%(trailers:key={ORIGIN_HOST},valueonly,separator=%x20)%x1e'],
+        input=''.join(f'{sha}\n' for sha in asked), capture_output=True, text=True, encoding='utf-8',
+        timeout=timeout_s, check=False,
     )  # fmt: skip
-    values = done.stdout.split() if done.returncode == 0 else []
-    return values[-1] if values else ''
+    read = dict(row.strip().partition('\x1f')[::2] for row in done.stdout.split('\x1e') if row.strip())
+    return {sha: (read.get(sha, '').split() or [''])[-1] for sha in asked}
 
 
 def head_login(client: Client, sha: str) -> str:

@@ -42,6 +42,7 @@ __all__ = [
     'RESEARCH',
     'TICK_LOCK',
     'TICK_LOG',
+    'TICK_WAIT_MARGIN',
     'VERIFICATION',
     'Deployment',
     'Repo',
@@ -55,11 +56,14 @@ __all__ = [
     'role_refusal',
     'role_serves',
     'schedule_tick',
+    'scheduled',
     'served',
     'serves_here',
     'tick_command',
     'tick_dirs',
     'tick_environment',
+    'tick_wait',
+    'tick_wall_of',
     'ticked',
     'unserved',
     'uv_cache',
@@ -83,6 +87,17 @@ DEFAULT_TICK: Final = 5 * 60
 #: large run (a submit's hour-long collection runs detached, :func:`dev_lab.dev.forgesubmit.detach`). Measured
 #: 2026-11-23: unbounded, one tick in a gather's tenth retry round held the lock for hours.
 DEFAULT_TICK_WALL: Final = 40 * 60
+
+#: How much longer than a tick's wall a writer of the kit (the deploy's kit move and its kit checkout) waits for the
+#: tick lock: a live tick holds it up to its wall and then ends itself, and ``tick-stop`` refuses a tick younger than
+#: its wall -- a shorter wait (600 s until 2026-12-03) made every deploy during a tick fail.
+TICK_WAIT_MARGIN: Final = 5 * 60
+
+
+def tick_wait(tick_wall: int) -> int:
+    """Seconds a kit writer waits for the tick lock: the declared *tick_wall* plus :data:`TICK_WAIT_MARGIN`."""
+    return tick_wall + TICK_WAIT_MARGIN
+
 
 #: ``[schedule]`` keys retired by the 2026-11-25 ruling (the value carries its unit), refused with their new line.
 SCHEDULE_RENAMED: Final = {'tick_minutes': Renamed('tick', 'min'), 'tick_wall_minutes': Renamed('tick_wall', 'min')}
@@ -163,6 +178,8 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
         msg = f'{path}: ' + '; '.join(retired)
         raise ValueError(msg)
     try:
+        role = _role(path, raw.get('role', ''))
+        schedule: dict[str, Any] = table.get('schedule', {}) if scheduled(role) else {}
         return Deployment(
             host=raw['host'],
             root=_root(path, raw, root or granted_root(table.get('hpc'), table.get('devhost', {}).get('host', ''))),
@@ -173,14 +190,25 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
             ),
             slurm_account=raw.get('slurm_account', ''),
             partitions=tuple(raw.get('partitions', ())),
-            role=_role(path, raw.get('role', '')),
-            tick=_tick(path, table.get('schedule', {})),
-            tick_wall=_tick_wall(path, table.get('schedule', {})),
+            role=role,
+            tick=_tick(path, schedule),
+            tick_wall=tick_wall_of(path, schedule),
             env=_env(path, table.get('env', {})),
         )
     except KeyError as missing:
         msg = f'[deploy] in {path} lacks {missing}'
         raise ValueError(msg) from None
+
+
+def scheduled(role: str) -> bool:
+    """Whether an account of *role* has a ``[schedule]`` at all: only a serving role (verification) ticks.
+
+    The role's semantics are the shipped default's (:data:`~dev_lab.dev.hpcaccount.division.DEFAULT_ROLES`).
+
+    SCHEDULER-ONLY-FOR-SERVING (user ruling 2026-12-02: a research account has NO cron): every other role's
+    ``[schedule]`` is never read -- a stale one (a retired key) is no refusal -- and the account file refuses one.
+    """
+    return bool(DEFAULT_ROLES.get(role, {}).get('serves', False))
 
 
 def _role(path: Path, role: object) -> str:
@@ -252,7 +280,7 @@ def _tick(path: Path, schedule: Mapping[str, Any]) -> int:
     return int(seconds)
 
 
-def _tick_wall(path: Path, schedule: Mapping[str, Any]) -> int:
+def tick_wall_of(path: Path, schedule: Mapping[str, Any]) -> int:
     """``[schedule] tick_wall`` in seconds: a positive duration of whole minutes, else refused naming the key."""
     where = f'{path}: [schedule]'
     refuse_renamed(where, schedule, SCHEDULE_RENAMED)
@@ -347,12 +375,12 @@ def role_serves(spec: Deployment) -> bool:
 
     A role question only: a serving account whose served repos are not yet cloned still serves, and ticks nothing.
     """
-    return bool(DEFAULT_ROLES.get(spec.role, {}).get('serves', False))
+    return scheduled(spec.role)
 
 
 def served(spec: Deployment) -> frozenset[str]:
     """The repos this account serves (:func:`serves_here`); malformed roles are not (its tick names why)."""
-    found = set()
+    found: set[str] = set()
     for repo in spec.repos:
         try:
             if serves_here(spec, repo):
@@ -370,7 +398,7 @@ def unserved(spec: Deployment) -> frozenset[str]:
     binds elsewhere (hosted CI) read as served and was refused for a credential nothing there uses (measured
     2026-11-22). A repo whose roles are unbound stays checked: its tick names why.
     """
-    found = set()
+    found: set[str] = set()
     for repo in spec.repos:
         try:
             if not _bound_here(spec, roles_of_url(repo.url)):

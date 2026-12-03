@@ -12,12 +12,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from _venv_fake import uv_child
+from _venv_fake import own_snapshot, uv_child
 
 from dev_lab.dev import _dep_project, dep, toolrelease, uvfollow
 from dev_lab.dev.lockcheck import uv_version
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 from dev_lab.dev.uvfollow import WINGET_ID, Route, follow, route_of, update_argv
+
+
+@pytest.fixture(autouse=True)
+def _built_interpreters_run_in_their_own_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A fake build's interpreter is never executed: ``dep`` reads it through :func:`_venv_fake.own_snapshot`."""
+    monkeypatch.setattr(dep, '_snapshot', own_snapshot)
+
 
 _STALE = '0.13.5'
 _WINGET_UV = r'D:\tools\Microsoft\WinGet\Links\uv.exe'

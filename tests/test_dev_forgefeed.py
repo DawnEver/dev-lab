@@ -17,9 +17,22 @@ import pytest
 from _forge_state import FORGE, StateForge
 from _task_ledger import on_branch, open_task, plant_ledger
 
-from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgethreads, sessionfeed, sessionprs
+from dev_lab.dev import (
+    _forgefeed_hear,
+    _forgefeed_inbox,
+    forgefeed,
+    forgefeedstatus,
+    forgethreads,
+    sessionfeed,
+    sessionpoll,
+    sessionprs,
+)
 from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgepulls import ListingIncomplete
 from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.forgework import Client, PullRequest
+from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 SHA = 'a' * 40
 
@@ -165,7 +178,7 @@ def _alpha() -> list[str]:
 
 def _hear(*forges: RepoForge) -> tuple[str, ...]:
     by = {f.forge: f for f in forges}
-    return forgefeed.hear_feed(lambda f: by[f], list(by))
+    return _forgefeed_hear.hear_feed(lambda f: by[f], list(by))
 
 
 def test_one_read_per_repository_whatever_the_number_of_subscribed_issues() -> None:
@@ -178,6 +191,53 @@ def test_one_read_per_repository_whatever_the_number_of_subscribed_issues() -> N
     assert len(_alpha()) == len(rows)
 
 
+class DownForge(RepoForge):
+    """A repository whose listing fails every retry, as an unreachable forge does."""
+
+    def call_conditional(self, method: str, path: str, etag: str = '') -> tuple[int, str, object]:
+        msg = f'GET {path}: gave up after 3 of 3 attempts'
+        raise OSError(msg)
+
+
+def test_a_repository_the_forge_cannot_answer_is_a_fault_and_the_others_are_still_heard() -> None:
+    """PLANTED: the down repository sorts FIRST, so a raise would stop the tick before the healthy one is read."""
+    down = DownForge([], name='a-down')
+    up = RepoForge([_row(1, '2026-11-18T10:00:00Z', ('task:alpha',))], name='z-up')
+    faults: list[str] = []
+    heard = _forgefeed_hear.hear_feed(lambda f: {down.forge: down, up.forge: up}[f], [down.forge, up.forge], faults)
+    assert heard == (up.forge.identity,)
+    (fault,) = faults
+    assert 'a-down feed' in fault
+    assert any('#1 ' in line for line in _alpha())
+
+
+class RateLimitedForge(RepoForge):
+    """A repository whose ISSUE LISTING is rate-limited past every retry: netverb's ForgeCallFailed, exit 403."""
+
+    def call_conditional(self, method: str, path: str, etag: str = '') -> tuple[int, str, object]:
+        limited = Attempt(3, 403, 'API rate limit exceeded', Diagnosis.RATE_LIMITED)
+        raise ForgeCallFailed(Report(('GET', f'/repos/{path}'), (limited,), 3))
+
+
+def test_a_rate_limited_issue_listing_is_a_beat_fault_and_the_tick_delivers_the_other_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PLANTED: a ForgeCallFailed out of one repo's ``issues?`` sweep killed the hearer (crash.json, 2026-12-03).
+
+    The limited repository sorts FIRST, so an escaping raise would stop the tick before the healthy one.
+    """
+    limited = RateLimitedForge([], name='a-limited')
+    up = RepoForge([_row(1, '2026-11-18T10:00:00Z', ('task:alpha',))], name='z-up')
+    by = {limited.forge: limited, up.forge: up}
+    monkeypatch.setattr(forgefeed, '_forges', lambda: list(by))
+    forgefeed.poll_once(clients=lambda f: by[f], now=100.0)
+    beat = json.loads(forgefeedstatus.beat_path().read_text(encoding='utf-8'))
+    assert beat['hosts'] == [up.forge.identity]
+    (fault,) = beat['faults']
+    assert 'a-limited feed' in fault
+    assert any('#1 ' in line for line in _alpha())
+
+
 def test_a_labeled_thread_reaches_its_tasks_sessions_and_an_unlabeled_one_reaches_none() -> None:
     _hear(
         RepoForge([_row(3, '2026-11-18T10:00:00Z', ('task:alpha', 'bug')), _row(4, '2026-11-18T10:01:00Z', ('bug',))])
@@ -186,6 +246,20 @@ def test_a_labeled_thread_reaches_its_tasks_sessions_and_an_unlabeled_one_reache
     assert any('#3 ' in line for line in said)
     assert not any('#4 ' in line for line in said), 'PLANTED CONTROL: an unlabeled thread is routed nowhere'
     assert _forgefeed_inbox.take_task_unread('s2', 'beta') == [], 'PLANTED CONTROL: an unnamed task hears nothing'
+
+
+def test_an_owner_named_issue_reaches_its_roles_sessions_without_a_subscribe() -> None:
+    """v1 #442: ``[integrator-tracked] ... (owner toolchain, ...)`` carried no label: the owning role never heard it."""
+    sessionfeed.subscribe('s7', tasks=('toolchain',))
+    tracked = _row(5, '2026-11-30T10:00:00Z') | {'title': '[integrator-tracked] HARNESS (owner toolchain, one task)'}
+    by_body = _row(6, '2026-11-30T10:01:00Z') | {'body': 'plan\nowner: Toolchain\n'}
+    prose = _row(7, '2026-11-30T10:02:00Z') | {'title': 'the owner toolchain asked', 'body': 'the owner: of it'}
+    _hear(RepoForge([tracked, by_body, prose]))
+    said = _forgefeed_inbox.take_unread('s7')
+    assert any('#5 ' in line for line in said), 'the title names the owner'
+    assert any('#6 ' in line for line in said), 'an owner: body line names it too'
+    assert not any('#7 ' in line for line in said), 'PLANTED CONTROL: prose naming an owner routes nowhere'
+    assert _forgefeed_inbox.take_unread('s8') == [], 'PLANTED CONTROL: a session of no such role hears nothing'
 
 
 def test_the_cursor_resumes_per_repository_and_a_thread_at_the_cursor_is_not_heard_twice() -> None:
@@ -268,3 +342,108 @@ def test_the_tick_is_the_machine_files_setting_and_a_bad_value_is_refused_by_nam
             forgefeed.tick_s({'tick': bad})  # PLANTED CONTROL: each non-positive or unitless value is refused
     with pytest.raises(ValueError, match=r'tick_s = 60 is retired.*write tick = "60 s"'):
         forgefeed.tick_s({'tick_s': 60})
+
+
+def test_one_unlistable_row_is_reported_and_the_hearer_keeps_hearing_the_rest(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #1 comment 62476: one closed PR /pulls never listed raised ListingIncomplete and killed the whole hearer."""
+    forge = StateForge()
+    healthy = _open(forge, 's1')
+    bad = _open(forge, 's2', 'pr/v1-migration/s1-runtime')
+    status_post(forge, SHA, context='tests/base', state='failure', description='boom')
+    real = sessionpoll.pull_of
+
+    def pull_of(session: str, row: sessionprs.Row, client: Client) -> tuple[sessionprs.Row, PullRequest | None]:
+        if row.branch == 'pr/v1-migration/s1-runtime':
+            msg = '/pulls lists no closed PR for pr/v1-migration/s1-runtime'
+            raise ListingIncomplete(msg)
+        return real(session, row, client)
+
+    monkeypatch.setattr(sessionpoll, 'pull_of', pull_of)
+    forgefeed.poll_once(clients=lambda _f: forge, now=100.0)
+    assert any(line.startswith(healthy) for line in _forgefeed_inbox.take_unread('s1')), 'the healthy row is heard'
+    faults = json.loads(forgefeedstatus.beat_path().read_text(encoding='utf-8'))['faults']
+    assert len(faults) == 1
+    assert bad in faults[0]
+    assert 'pr/v1-migration/s1-runtime' in faults[0]
+    assert 'lists no closed PR' in faults[0]
+    assert 'lists no closed PR' in capsys.readouterr().err
+    assert any('lists no closed PR' in line for line in forgefeedstatus._hearer(100.0))
+
+
+def test_start_reports_a_hearer_that_dies_in_its_first_tick(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spawn_and_die() -> bool:
+        forgefeed.record_crash(RuntimeError('boom at the first tick'))
+        return True
+
+    monkeypatch.setattr(forgefeed, 'ensure', spawn_and_die)
+    monkeypatch.setattr(forgefeed, 'START_WAIT_S', 0.5)
+    assert forgefeed.main(['start']) == 1
+    said = capsys.readouterr()
+    assert 'started' not in said.out
+    assert 'boom at the first tick' in said.err
+
+
+def test_start_says_started_once_the_spawned_hearer_ticks(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spawn_and_tick() -> bool:
+        forgefeedstatus.beat_path().parent.mkdir(parents=True, exist_ok=True)
+        forgefeedstatus.beat_path().write_text(json.dumps({'at': 4e9}), encoding='utf-8')
+        return True
+
+    monkeypatch.setattr(forgefeed, 'ensure', spawn_and_tick)
+    assert forgefeed.main(['start']) == 0
+    assert 'forgefeed: started' in capsys.readouterr().out
+
+
+@pytest.mark.parametrize('verb', ['subscribe', 'await', 'status', 'start', 'run', 'task-pending'])
+@pytest.mark.parametrize('flag', ['--help', '-h'])
+def test_help_on_each_subverb_prints_the_usage_and_exits_0(
+    verb: str, flag: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #1465: ``subscribe --help`` was refused as "--help is no subscription", with no command to run."""
+    assert forgefeed.main([verb, flag]) == 0
+    said = capsys.readouterr()
+    assert said.out.startswith('usage: python -m dev_lab.dev.forgefeed')
+    assert 'subscribe [--session <id>] task:<slug>' in said.out
+    assert said.err == ''
+
+
+def test_a_malformed_subscription_names_the_invocation(capsys: pytest.CaptureFixture[str]) -> None:
+    assert forgefeed.main(['subscribe', 'nonsense']) == 2
+    assert 'subscribe [--session <id>] task:<slug>' in capsys.readouterr().err
+
+
+def test_await_subscribes_a_session_deaf_to_its_task_and_then_delivers_its_events(
+    tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #705: a seat subscribed only to PR threads awaited deaf to its task; await now subscribes it, in one line."""
+    open_task(plant_ledger(), 'gamma')
+    monkeypatch.chdir(on_branch(Path(tmp_path) / 'work', 'pr/gamma/x'))
+    sessionfeed.subscribe('s5', threads=('f/o/r#1',))
+    sessionfeed.subscribe('s6', tasks=('alpha',))
+    assert forgefeed.main(['await', '--session', 's5', '--timeout', '1 s']) == 0
+    assert 'subscribed it to task:gamma' in capsys.readouterr().out
+    assert sessionfeed.subscriptions('s5').tasks == {'gamma'}
+    _hear(RepoForge([_row(9, '2026-11-18T10:00:00Z', ('task:gamma',))]))
+    assert forgefeed.main(['await', '--session', 's5', '--timeout', '1 s']) == 0
+    said = capsys.readouterr().out
+    assert '#9' in said
+    assert 'subscribed it' not in said, 'heard once: no second line'
+    assert forgefeed.main(['await', '--session', 's6', '--timeout', '1 s']) == 0
+    assert 'subscribed it' not in capsys.readouterr().out
+    assert sessionfeed.subscriptions('s6').tasks == {'alpha'}, 'PLANTED CONTROL: a session hearing a task is unchanged'
+
+
+def test_await_names_the_subscribe_door_when_no_task_resolves(
+    tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plant_ledger()
+    monkeypatch.chdir(on_branch(Path(tmp_path) / 'work', 'pr/flat'))
+    assert forgefeed.main(['await', '--session', 's7', '--timeout', '1 s']) == 0
+    assert 'forgefeed subscribe --session s7 task:<slug>' in capsys.readouterr().out
+    assert not sessionfeed.subscriptions('s7').tasks

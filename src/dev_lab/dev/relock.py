@@ -205,7 +205,9 @@ def detached_worktree(root: Path, sha: str) -> Iterator[Path]:
 def door_upgrade(tree: Path, packages: Sequence[str] = ()) -> int:
     """The one writer of a lock: ``dev_lab.dev.dep --lock-upgrade <tree>``, moving only *packages* when named.
 
-    It runs from *tree*'s own environment when it has one: that holds the dev_lab *tree*'s lock pins, while the
+    A tree with no environment yet (the relock's fresh detached worktree) is bootstrapped first by the caller --
+    the door SYNC-OWNS-ITS-ENV names (2026-12-01: every serve tick on a consumer's verification account was refused
+    there). It then runs from *tree*'s own environment: that holds the dev_lab *tree*'s lock pins, while the
     caller's may be older and refuse what the tree's bootstrap made (a ``.venv`` alias, 2026-11-19). That kit may
     also be older than the beside-installed writer (2026-11-21: one predating :mod:`dev_lab.dev.uvrelease` tried
     ``uv self update`` on a pip-installed uv), so THIS kit places the pinned uv (:func:`lock_writer_for`) and puts
@@ -216,11 +218,16 @@ def door_upgrade(tree: Path, packages: Sequence[str] = ()) -> int:
         writer = lock_writer_for(tree)
     except OtherUvRefused as why:
         raise RelockFailed(str(why)) from why
+    path = os.pathsep.join((str(Path(writer).parent), os.environ.get('PATH', '')))
+    env = {**os.environ, 'PATH': path}
     owned = [candidate for candidate in _interpreters(tree) if candidate.is_file()]
+    if not owned:  # SYNC-OWNS-ITS-ENV refuses the caller's kit: take the door it names, then run the tree's own
+        if code := _exit([sys.executable, '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)], tree, env=env):
+            return code
+        owned = [candidate for candidate in _interpreters(tree) if candidate.is_file()]
     argv = [str(owned[0]) if owned else sys.executable, '-m', 'dev_lab.dev.dep', '--lock-upgrade', str(tree)]
     argv += [f'--upgrade-package={package}' for package in packages]
-    path = os.pathsep.join((str(Path(writer).parent), os.environ.get('PATH', '')))
-    return _exit(argv, tree, env={**os.environ, 'PATH': path})
+    return _exit(argv, tree, env=env)
 
 
 def lock_writer_for(tree: Path, version: str | None = None) -> str:

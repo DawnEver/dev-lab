@@ -76,6 +76,12 @@ _CLAIMPASS_DOUBLE: Final = (
     'starved): a test double, not a subclass the type checker sees'
 )
 
+_LAUNCH_KEYWORDS: Final = (
+    'a launcher pass-through: the keywords go on to lab_commons.launch.run/subprocess.run, whose own keywords are '
+    '**kwargs: Any (outlive: bool and the typed subprocess overloads); a narrower type is 61 pyright errors, measured '
+    '2026-12-02 (07736c1d)'
+)
+
 ALLOWED: Final[dict[Site, str]] = {
     (
         'tests/_ir_fixture_repo.py',
@@ -122,6 +128,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'FBT001',
         'claimed: bool,',
     ): 'a parametrized case argument: pytest passes it by name, so the positional-bool hazard cannot occur',
+    (
+        'src/dev_lab/dev/taskbatch.py',
+        'PLC0415',
+        'from dev_lab.dev import task',
+    ): 'task imports taskbatch at module scope for its batch verbs, so a module-scope import back is a cycle '
+    'that fails at import time; the door is resolved where one batch item runs',
     (
         'src/dev_lab/dev/forgerequest.py',
         'PLC0415',
@@ -210,6 +222,24 @@ ALLOWED: Final[dict[Site, str]] = {
         'arg-type',
         'run(pdoc_argv(modules, out_dir, **options), cwd=root)',
     ): 'pdoc_argv takes `**options: object` so any caller option reaches it; run() is typed on str',
+    (
+        'src/dev_lab/dev/_dep_aftersync.py',
+        'PLC0415',
+        'from dev_lab.dev.famfiles import RENDER_COMMAND',
+    ): 'every sync and bootstrap imports this module, and famfiles pulls every renderer (4 s, measured '
+    '2026-12-01); only a relock re-renders, so the render door is read where the relock runs',
+    (
+        'src/dev_lab/dev/forgedeadline.py',
+        'SLF001',
+        'emit(refusal(argv, deadline_s, sys._current_frames().get(main)), err=True, flush=True)',
+    ): 'the deadline names the phase a blocked main thread is in, and the interpreter offers that stack to '
+    'another thread only as sys._current_frames (documented in the sys module; no public spelling exists)',
+    (
+        'src/dev_lab/dev/indexlock.py',
+        'PLC0415',
+        'from dev_lab.dev import liverun',
+    ): 'indexlock.remedy is on the hook path (HOOK-UNDER-FIVE-SECONDS: it imports nothing heavy); only the rare '
+    '`reap --lane` door needs the liverun census, so it is imported there',
     (
         'src/dev_lab/dev/netverb.py',
         'PLC0415',
@@ -773,7 +803,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'tests/test_dev_storage_run_objects.py',
         'arg-type',
         "assert forgeunit.main(['unit=x'], cwd=_checkout(tmp_path), client=object()) == 2",
-    ): 'planted control: a client that is not one, to prove the refusal happens before any call',
+    ): 'planted control: a client that is not one, to prove the Job is refused before any forge call',
     (
         'tests/test_dev_writeroots.py',
         'S108',
@@ -1035,6 +1065,102 @@ ALLOWED: Final[dict[Site, str]] = {
         'PLR2004',
         "if 'one_of' in row and len(named['one_of']) < 2:",
     ): '"one of" needs two to choose from: the 2 is the definition, not a tunable',
+    (
+        'src/dev_lab/dev/forgesecrets.py',
+        'ANN401',
+        'def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'src/dev_lab/ops/backup.py',
+        'ANN401',
+        'def _checked(argv: list[str], **kwargs: Any) -> None:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_commandpart.py',
+        'ANN401',
+        'def run(argv: list[str], **kwargs: Any) -> object:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_forgecoalesce_resolves.py',
+        'ANN401',
+        'def counted(argv: list[str], *args: object, **kwargs: Any) -> object:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_forgerequest_paths.py',
+        'ANN401',
+        'def counted(argv: list[str], *args: object, **kwargs: Any) -> object:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_forgereview_run.py',
+        'ANN401',
+        'def spy(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_mergeaudit.py',
+        'ANN401',
+        'def guarded(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_mergeaudit.py',
+        'ANN401',
+        'def slow(argv: list[str], **kwargs: Any) -> None:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_mergeaudit.py',
+        'ANN401',
+        'def spy(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_forgeissue.py',
+        'ANN401',
+        'def _plan(**over: Any) -> TaskPlan:',
+    ): 'a TaskPlan field override: each keyword is replace()d onto a field of its own type (str or tuple[str, ...])',
+    (
+        'tests/test_dev_hpcaccount_fleet.py',
+        'PLC0415',
+        'import _winapi',
+    ): '_winapi exists only on Windows; imported on the branch that runs there',
+    (
+        'src/dev_lab/dev/venvprune.py',
+        'PLC0415',
+        'from lab_commons.box.disk import TREE, verdict',
+    ): (
+        'dep imports venvprune: a module-scope import of a lab-commons name a bump removed (TREE, 2026-12-02) '
+        'kills dep before it can sync (DEP-SURVIVES-A-STALE-COMMONS); only a build reads it'
+    ),
+    (
+        'src/dev_lab/dev/venvprune.py',
+        'PLC0415',
+        'from lab_commons.storage import free_floor',
+    ): 'same: dep stays importable against a stale lab-commons; only a build reads the floor',
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefeedstatus import stable_python',
+    ): (
+        'the SessionStart/Stop trampoline runs on every event under HOOK-UNDER-FIVE-SECONDS; the forge imports '
+        'load only to find the stable interpreter'
+    ),
+    (
+        'src/dev_lab/dev/taskauthority.py',
+        'PLC0415',
+        'from dev_lab.dev.native_session import machine_name',
+    ): 'same prompt hook: the machine file loads only for a decider check',
+    (
+        'src/dev_lab/dev/_frozen_since.py',
+        'PLC0415',
+        'from dev_lab.dev.checkoutfollow import integration',
+    ): "frozen runs in the write hook's hot path; only a rows judgment pays for the integration lookup",
+    (
+        'src/dev_lab/dev/_frozen_since.py',
+        'PLC0415',
+        'from dev_lab.dev import taskledger',
+    ): 'same hot path: only a commit that cites a ruling pays for the ledger',
+    (
+        'src/dev_lab/dev/_frozen_rows.py',
+        'PLC0415',
+        'from dev_lab.dev.taskjournal import scan',
+    ): "frozen's rows run in the write hook's hot path; only a commit that cites a ruling pays for the journal",
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')

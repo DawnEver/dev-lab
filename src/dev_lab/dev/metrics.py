@@ -5,7 +5,7 @@ phase is judged by need a record of what the tools did to people, not of what pe
 that refuse or that a human drives append one line here, through ONE writer (:func:`record`):
 
 * ``refusal`` -- a git hook stage that refused (:mod:`dev_lab.dev.githooks.runner`), the agent guard denying a
-  command (``deny-commands.js`` calls ``python -m dev_lab.dev.metrics_report record refusal``), a promotion refused;
+  command (``deny-commands.cjs`` calls ``python -m dev_lab.dev.metrics_report record refusal``), a promotion refused;
 * ``bypass`` -- a refusal's own override used (a ``Break-Glass`` trailer admitted by the session-branch guard);
 * ``push`` -- every pre-push stage run, refused or not: the denominator of refusals per push, naming the
   branch it pushes (``vcs.ref.head.name``) -- a branch's first push is where its edit starts;

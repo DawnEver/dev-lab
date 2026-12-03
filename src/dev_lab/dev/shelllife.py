@@ -13,6 +13,9 @@ Two readers, one judgment:
   through ``--admit`` for every background Bash line: a line must START with ``timeout <n>``; above the default it
   needs a grant that verifies, names ``sha256(<command>)`` and covers ``<n>``. A refusal names the request to write
   and the door to grant it with, never a bare no;
+* a line that FORKS (a bare ``&``) must run through the tree door, ``timeout <n> <python> -m lab_commons.launch --
+  <command>``: ``timeout`` ends only its own child, and a forked grandchild outlived the bound by hours holding box
+  slots (dev-lab #1222); the door ends the whole tree with it;
 * :func:`granted_bound` -- the sweep (:mod:`dev_lab.dev.shellreaper`) honors a longer bound ONLY through it,
   verified at the shell's launch, so an agent-written ``timeout 6h`` without a grant is stopped at fifty minutes.
 """
@@ -48,6 +51,10 @@ _UNIT_S: Final = {'': 1.0, 's': 1.0, 'm': 60.0, 'h': 3600.0, 'd': 86400.0}
 _LINE: Final = re.compile(
     r'^\s*(?:(?:[A-Za-z_]\w*)=\S*\s+)*?timeout\s+(?:-\S+\s+)*(?P<n>\d+(?:\.\d+)?)(?P<unit>[smhd]?)\s+(?P<rest>\S[\s\S]*)$'
 )
+#: A bare ``&`` -- the background operator -- anywhere in the line; ``&&``, ``>&``, ``&>``, ``|&`` and ``<&`` are not.
+_FORKS: Final = re.compile(r'(?<![&>|<])&(?![&>])')
+#: The tree door a forking line runs through (:func:`lab_commons.launch.main`), right after its bound.
+_TREE_DOOR: Final = re.compile(r'^\S*python[\w.]*"?\s+-m\s+lab_commons\.launch\s+--\s')
 _GRANT: Final = re.compile(rf'(?:^|[\s\'"]){GRANT_VAR}=(?P<id>[0-9A-Fa-f-]{{8,64}})(?=[\s\'"]|$)')
 
 #: ``(credential id, when) -> (subject, granted seconds)``, or None: the credential verified and unexpired then.
@@ -93,10 +100,17 @@ def admission(line: str, now: float, grants: Grants = _credential) -> str | None
             f'Start the line with its bound: timeout {default} <command>; a compound line goes whole: '
             f"timeout {default} bash -c '<line>'. Longer only by the user's grant (a longer bound's refusal names it).",
         )
+    rest = shape['rest']
+    if _FORKS.search(rest) and not _TREE_DOOR.match(rest):
+        return _refusal(
+            'timeout ends only its own child: a process this line forks with & outlives the bound as an orphan, '
+            'holding its box slot and memory (dev-lab #1222).',
+            f'Run the line through the tree door, which ends every descendant with it: timeout {default} <python> '
+            f"-m lab_commons.launch -- bash -c '<line>' (<python> is the repo's venv interpreter).",
+        )
     asked = float(shape['n']) * _UNIT_S[shape['unit']]
     if asked <= DEFAULT_LIFETIME_S:
         return None
-    rest = shape['rest']
     digest = subject_of(rest)
     named = _GRANT.search(line)
     found = grants(named['id'], now) if named else None

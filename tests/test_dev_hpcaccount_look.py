@@ -15,6 +15,7 @@ from typing import TypedDict
 
 import pytest
 from lab_commons.hpc.cluster import Runner
+from lab_commons.hpc.grants import Grant
 
 from dev_lab.dev.hpcaccount import look
 from dev_lab.dev.hpcaccount.fleet import Target
@@ -49,13 +50,14 @@ class _Fleet(TypedDict):
     pin: Pin
 
 
-def _unreached(_grant: object) -> Runner:
+def _unreached(_grant: object, **_kw: object) -> Runner:
     """A connect the refusal under test must never reach."""
     raise AssertionError
 
 
 def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
     grant = SimpleNamespace(user='u1')
+    monkeypatch.setattr(look, 'declared_login', lambda _g: '')
     monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
     monkeypatch.setattr(look, 'declared_target', lambda _g, _shell: Target('login1', ROOT))
 
@@ -63,7 +65,7 @@ def _fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
         ran.append(command)
         return '== alpha.lock\n{"pid": 4242}\n'
 
-    return {'connect': lambda _g: runner, 'pin': lambda _g, _host: runner}
+    return {'connect': lambda _g, **_kw: runner, 'pin': lambda _g, _host: runner}
 
 
 def test_a_read_returns_what_the_account_printed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -190,13 +192,28 @@ def test_failed_lists_the_last_day_of_jobs_failed_first() -> None:
     assert not _WRITES.search(line)
 
 
+def test_assoc_reads_this_users_account_partition_pairs() -> None:
+    line = look.command_of('assoc', '', ROOT)
+    for read in ('sacctmgr', 'show assoc', 'user="$(id -un)"', 'format=account,partition,qos'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
+def test_preps_reads_each_env_prep_sbatch_lines_job_and_kit() -> None:
+    """The exact ``#SBATCH`` lines a prep asked: what sbatch refused is read, never reconstructed (Ada 2026-12-02)."""
+    line = look.command_of('preps', '', ROOT)
+    for read in (f'{ROOT}/jobs/envprep', 'prep.sbatch', '^#SBATCH', '/job', '/kit'):
+        assert read in line
+    assert not _WRITES.search(line)
+
+
 @pytest.mark.parametrize('job', ['', '4242;rm -rf ~', '../x', 'a b', '$(id)'])
 def test_a_shell_shaped_job_is_refused(job: str) -> None:
     with pytest.raises(ValueError, match=r'^look: '):
         look.command_of('job', job, ROOT)
 
 
-@pytest.mark.parametrize('what', ['log', 'ticks', 'failed'])
+@pytest.mark.parametrize('what', ['log', 'ticks', 'failed', 'assoc'])
 def test_an_empty_read_says_why_it_is_empty(monkeypatch: pytest.MonkeyPatch, what: str) -> None:
     ran: list[str] = []
     said: list[str] = []
@@ -209,3 +226,42 @@ def test_an_empty_read_says_why_it_is_empty(monkeypatch: pytest.MonkeyPatch, wha
 
 def test_every_read_names_why_it_could_be_empty() -> None:
     assert set(look.EMPTY) == set(look.READS)
+
+
+def test_the_read_reaches_the_accounts_declared_login_host_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    """2026-12-01 (a consumer's look on a research account declared on login02): the read led with login01.
+
+    The grant's host order put login01 first, whose host key this machine had never been given, and ssh refused
+    there before the account's own host was tried. The account layer's ``[deploy] host`` leads the connect.
+    PLANTED CONTROL: an account whose layer cannot be read keeps the grant's order (no ``first``).
+    """
+    ran: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    firsts: list[object] = []
+    fleet['connect'] = lambda _g, **kw: firsts.append(kw.get('first')) or (lambda _c, _s: '')
+    monkeypatch.setattr(look, 'declared_login', lambda _g: 'u1@login2')
+    assert look.look('u1', 'ticks', say=lambda _line: None, **fleet) == 0
+    monkeypatch.setattr(look, 'declared_login', lambda _g: '')
+    assert look.look('u1', 'ticks', say=lambda _line: None, **fleet) == 0
+    assert firsts == ['u1@login2', None]
+
+
+def test_declared_login_reads_the_account_layer_and_answers_empty_when_it_cannot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    grant = Grant(user='u1', hosts=('login1', 'login2'), slurm_account='acct')
+    monkeypatch.setattr(look, 'config_source_of', lambda _live: 'src')
+    monkeypatch.setattr(look.machineconfig, 'machine', dict)
+    monkeypatch.setattr(look, 'layer_target', lambda _g, _src: Target('login2', ROOT))
+    assert look.declared_login(grant) == 'u1@login2'
+    monkeypatch.setattr(look, 'layer_target', lambda _g, _src: 'u1: refused -- no layer')
+    assert look.declared_login(grant) == ''
+
+
+def test_runs_shows_each_runs_ages_repo_record_and_the_run_files_and_queue() -> None:
+    """Measured 2026-12-01: a verification account kept 926 k files of one retired repo's run and no read said why."""
+    line = look.command_of('runs', '', ROOT)
+    for read in (f'{ROOT}/runs/', 'state.json', 'f repo', 'record', '.lab-ci', 'forge-runs', 'job_ids',
+                 'squeue --me'):  # fmt: skip
+        assert read in line
+    assert not _WRITES.search(line)

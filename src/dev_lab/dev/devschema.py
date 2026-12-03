@@ -54,14 +54,15 @@ RETIRED_KEYS: Final = {
         'credential (dev_lab.dev.hpcaccount.session)'
     ),
 }
-#: One vendor install's keys.
-VENDOR: Final = {'seats': int, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
+#: One vendor install's keys. ``seats`` (a positive int or "unlimited") is parsed by lab-commons ``seat_count`` in
+#: :func:`dev_lab.ops.configcheck.vendor_seat_defects`, not here: this module is on the hook path, the box is not.
+VENDOR: Final = {'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
 #: Every ``[dev]`` key and its type; ``vendors`` and ``forges`` are tables of named entries.
 SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
     'client_keys': list, 'hostname': str, 'key_account': str, 'forge_reach': list, 'servers': dict,
-    'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str,
+    'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str,
 }  # fmt: skip
 #: ``[dev] forge_reach``: the transports this machine reaches the forge's approval doors (consent, break-glass) by,
 #: in its order of preference -- ``ssh`` (port 22) and/or ``https`` (443, :mod:`dev_lab.ops.httpsdoor`). Undeclared
@@ -96,8 +97,19 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: every one of its key comments (:func:`key_comment_defects`); ``forge_reach`` -- the transports its own network lets
 #: it reach the forge by (:data:`FORGE_REACH`); ``hpc_reach`` -- how its network reaches each cluster
 #: (:data:`HPC_REACH`); ``uv_cache`` -- the absolute path uv caches in on this machine, rendered as the machine file's
-#: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_env`; undeclared is uv's default).
-HOST_ONLY: Final = ('channels', 'client_keys', 'hostname', 'forge_reach', 'operates_servers', 'hpc_reach', 'uv_cache')
+#: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_env`; undeclared is uv's default); ``uv_python`` -- the
+#: ``UV_PYTHON`` this seat's user environment sets ON PURPOSE, rendered as ``[devhost] uv_python``, which silences
+#: the session-start notice of a pin the repo refuses (:mod:`dev_lab.dev.uvpin`).
+HOST_ONLY: Final = (
+    'channels',
+    'client_keys',
+    'hostname',
+    'forge_reach',
+    'operates_servers',
+    'hpc_reach',
+    'uv_cache',
+    'uv_python',
+)
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
 #: the workstation login is one person's, so another person's machine names its own; ``key_account`` -- the account
 #: named before ``@`` in every client key comment, likewise one person's. A host restating the family's value is still

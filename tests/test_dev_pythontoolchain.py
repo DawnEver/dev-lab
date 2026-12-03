@@ -16,13 +16,13 @@ from dev_lab.dev import ciworkflowrefusals, ciworkflows
 from dev_lab.dev.ciworkflowshape import BASE_PATH
 from dev_lab.dev.famtests.pythontoolchain import ForeignPython, assert_the_family_python
 from dev_lab.dev.hpcaccount.spec import DEFAULT_PYTHON
+from dev_lab.dev.lockcheck import unreasoned_holds
 from dev_lab.dev.pythontoolchain import (
     FAMILY_VENV,
     MACOS_FORMULAE,
     MACOS_PROVISION,
     MACOS_SYNC_FLAGS,
     REQUIRES_PYTHON,
-    RUFF_TARGET,
     RUNNER_SYNC_FLAGS,
     SYNC_FLAGS,
     VERSION,
@@ -59,9 +59,7 @@ def _workflow(root: Path, sync: str) -> Path:
 
 
 def test_every_derived_fact_reads_the_one_version() -> None:
-    major, minor = VERSION.split('.')
-    assert f'>={VERSION},<{major}.{int(minor) + 1}' == REQUIRES_PYTHON
-    assert f'py{major}{minor}' == RUFF_TARGET
+    assert f'=={VERSION}.*' == REQUIRES_PYTHON, 'the pin says what it does: this minor, any patch'
     assert f'--python {VERSION} --managed-python' == SYNC_FLAGS
     assert DEFAULT_PYTHON == VERSION, 'a cluster venv on another minor would install no family repo'
     assert (f'python@{VERSION}', f'python-tk@{VERSION}') == MACOS_FORMULAE
@@ -95,7 +93,7 @@ def test_a_consumer_left_on_its_own_python_is_named_key_by_key(tmp_path: Path) -
         assert_the_family_python(root=root)
     said = str(refused.value)
     assert "requires-python: the file says '>=3.12'" in said
-    assert "target-version: the file says 'py312'" in said
+    assert 'target-version: restates the version ruff infers from requires-python' in said
     assert 'python -m dev_lab.dev.pythontoolchain render' in said
 
 
@@ -108,7 +106,25 @@ def test_the_render_writes_only_the_family_keys_and_the_body_then_passes(tmp_pat
     assert '# why this floor' in text
     assert 'dependencies = ["numpy"]' in text
     assert 'line-length = 120' in text
+    assert 'target-version' not in text, 'ruff infers the target from requires-python (T45: declared once)'
     assert write(root) == 'pyproject.toml: current'
+
+
+def test_the_rendered_pin_carries_its_reason(tmp_path: Path) -> None:
+    """An exact-minor pin is a hold; lockcheck refuses a hold without a ``#`` reason, so the render writes one."""
+    root = _repo(tmp_path / 'consumer', '[project]\nname = "consumer"\nrequires-python = ">=3.12"\n')
+    write(root)
+    text = (root / 'pyproject.toml').read_text(encoding='utf-8')
+    assert f'requires-python = "{REQUIRES_PYTHON}"' in text
+    assert unreasoned_holds(text) == ()
+    assert write(root) == 'pyproject.toml: current'
+
+
+def test_an_unreasoned_pin_is_drift(tmp_path: Path) -> None:
+    root = _repo(tmp_path / 'consumer', f'[project]\nname = "consumer"\nrequires-python = "{REQUIRES_PYTHON}"\n')
+    assert any('reason' in line for line in drift(root)), drift(root)
+    assert write(root) == 'pyproject.toml: rendered'
+    assert drift(root) == []
 
 
 def test_a_repo_with_no_ruff_table_gets_one(tmp_path: Path) -> None:

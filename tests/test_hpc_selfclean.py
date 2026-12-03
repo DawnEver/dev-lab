@@ -8,10 +8,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+from lab_commons.hpc.shell import UV_CACHE_LOCK_FD
+
 from dev_lab.dev import venvpointer
 from dev_lab.dev.hpcaccount import selfclean, steps
 from dev_lab.dev.hpcaccount.spec import Repo
 from dev_lab.dev.hpcaccount.steps import Step, Tools
+from dev_lab.dev.servelock import held
 
 SHA = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678'
 UV_GIT_FAILURE = (
@@ -106,3 +109,35 @@ def test_a_failed_fresh_clone_leaves_no_directory_and_a_good_checkout_stays(tmp_
     (good / '.git').mkdir(parents=True)  # PLANTED CONTROL: a good checkout is fetched, never removed
     assert steps.update(step, spec, tmp_path, Repo('kit', 'https://forge.example/kit.git', 'main')) == 0
     assert (good / '.git').is_dir()
+
+
+def test_a_build_holding_the_cache_lock_keeps_every_uv_temporary(tmp_path: Path) -> None:
+    """While another build holds ``<cache>.lock``, a failed build's cleanup removes no ``.tmp*``.
+
+    Measured 2026-12-01 20:15-20:30Z: a deploy's failed build removed every ``.tmp*`` of the account's ONE cache,
+    in-flight runs' env extractions among them.
+
+    PLANTED CONTROL: once no build holds it, the failed run's temporary goes.
+    """
+    cache = _cache(tmp_path)
+    (cache / '.tmpOTHER').mkdir()
+    with held(cache.with_name('uv.lock')) as building:
+        assert building
+        assert selfclean.uv_temporaries(cache) == []
+    assert (cache / '.tmpOTHER').is_dir(), "a concurrent build's extraction is not this step's output"
+    assert selfclean.uv_temporaries(cache) == [cache / '.tmpOTHER']
+
+
+def test_the_deploy_prunes_the_cache_only_under_its_exclusive_lock_and_builds_share_it(tmp_path: Path) -> None:
+    """The prep job's prune and installs take lab_commons.hpc.shell's ONE cache lock, as every run's env build does."""
+    calls = tmp_path / 'calls'
+    logger = tmp_path / 'log.py'
+    logger.write_text('import sys\nopen(sys.argv[1], "a").write(repr(sys.argv[2:]) + "\\n")\n', encoding='utf-8')
+    step = Step(Tools(sh=(sys.executable, str(logger), str(calls))), dry=False)
+    spec = steps.Deployment(host='h', root=tmp_path.as_posix(), python='3.13', repos=())
+    assert steps.prune_uv(step, spec) == 0
+    prune = calls.read_text(encoding='utf-8')
+    fd = UV_CACHE_LOCK_FD
+    assert f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -xn {fd} ||' in prune
+    assert prune.index('flock -xn') < prune.index('cache prune'), 'never prunes without the lock'
+    assert steps.sharing_cache('uv sync').startswith(f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -s {fd}\n')

@@ -21,6 +21,7 @@ import dataclasses
 import functools
 import json
 import os
+import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -30,14 +31,13 @@ from typing import Any
 
 from lab_commons.compute.learned import learned
 from lab_commons.compute.model import REQUEST, Candidate, Ranked, Schedule, expected_cost, rank, starved
-from lab_commons.compute.priority import Priority
-from lab_commons.compute.serves import EVERY, Serves
+from lab_commons.compute.serves import Serves
 from lab_commons.config import section
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
 from lab_commons.log import emit
 
-from dev_lab.dev import forgerunshow
+from dev_lab.dev import issueclaim
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
@@ -46,9 +46,10 @@ from dev_lab.dev.forgeclaim import CLAIMED, DONE, Claim, assess, forge_now
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
-from dev_lab.dev.forgehosts import RETIRE, HostCard, read_cards, serving_cards
+from dev_lab.dev.forgehosts import HostCard, read_cards, serving_cards
 from dev_lab.dev.forgephases import FETCH, Phases
 from dev_lab.dev.forgeprovides import supplied, unserved
+from dev_lab.dev.forgequeueshow import render
 from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request, request_context
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import (
@@ -65,26 +66,16 @@ from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import derived, origin_url, part_context
-from dev_lab.dev.tickholder import span
 from dev_lab.dev.unproduced import unproduced_waived
-
-#: How a stale card reads: the host stopped publishing, and these are why a host stops.
-_STALE = '  STALE (no tick published: host down, cron line gone, or its forge credential refused -- see its cron log)'
 
 #: The queue's whole forge read, seconds: past it the queue names the call it waited on (NETWORK-RETRY-THEN-REPORT).
 QUEUE_BUDGET_S = 90.0
+#: The per-candidate local git judgment's own bound, seconds: never the verb's FORGE-VERB-DEADLINE (v1 2026-12-03).
+JUDGE_BUDGET_S = 120.0
+#: What a row says whose judgment did not finish within :data:`JUDGE_BUDGET_S`.
+NOT_JUDGED = 'not judged'
 
-__all__ = ['QUEUE_BUDGET_S', 'forge_queue', 'main', 'render', 'unadmitted', 'view']
-
-
-def _stale(host: Mapping[str, Any], now: str) -> str:
-    """Why a card is stale: the tick its cron line found holding the host when one said so, else :data:`_STALE`."""
-    if not host['stale']:
-        return ''
-    if not (held := host.get('held')):
-        return _STALE
-    age = span((datetime.fromisoformat(now) - datetime.fromisoformat(held['since'])).total_seconds())
-    return f'  tick held {age} in {held["phase"]} (pid {held["pid"]} since {held["since"]})'
+__all__ = ['JUDGE_BUDGET_S', 'NOT_JUDGED', 'QUEUE_BUDGET_S', 'forge_queue', 'main', 'unadmitted', 'view']
 
 
 def _row(item: Ranked, favored: Sequence[str] = ()) -> dict[str, Any]:
@@ -100,13 +91,15 @@ def _row(item: Ranked, favored: Sequence[str] = ()) -> dict[str, Any]:
     }
 
 
-def view(root: Path, client: Client, *, fetch: Callable[[Path], None] = fetch_origin) -> dict[str, Any]:
+def view(
+    root: Path, client: Client, *, fetch: Callable[[Path], None] = fetch_origin, judge_s: float = JUDGE_BUDGET_S
+) -> dict[str, Any]:
     """The whole picture as data: ``queue``, ``in_flight``, ``hosts``, ``starved`` (module docstring)."""
     schedule = load_schedule(root)  # the declared config refuses before any network call
     fetch(root)
     now = forge_now(client)
     cards, unbound = serving_cards(root, read_cards(client))
-    ranked, in_flight = forge_queue(root, client, cards, now=now, schedule=schedule)
+    ranked, in_flight = forge_queue(root, client, cards, now=now, schedule=schedule, judge_s=judge_s)
     repo = repo_name(client)
     live = [card for card in cards if not card.stale(now)]
 
@@ -138,23 +131,34 @@ def view(root: Path, client: Client, *, fetch: Callable[[Path], None] = fetch_or
 
 
 def forge_queue(
-    root: Path, client: Client, cards: Sequence[HostCard], *, now: datetime, schedule: Schedule
+    root: Path,
+    client: Client,
+    cards: Sequence[HostCard],
+    *,
+    now: datetime,
+    schedule: Schedule,
+    judge_s: float = JUDGE_BUDGET_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[list[Ranked], list[dict[str, Any]]]:
     """The queue ACROSS hosts, ranked, each waiting candidate blocked by what every live card says; and in flight.
 
-    Fetches nothing: the caller holds origin as fresh as it needs.
+    Fetches nothing: the caller holds origin as fresh as it needs. The per-candidate judgment (a declaration, a
+    docs-only carry, a coalesced run behind it) is local git work bounded by *judge_s* on *clock*: a row it could not
+    judge in time -- the budget spent, or one git read timed out -- says :data:`NOT_JUDGED` and the read goes on.
     """
     repo = repo_name(client)
     history = SettledHistories(client)  # one read per sha, none once settled (dev_lab.dev.forgesettled)
 
     policy = load_policy(root)
     declare = _declared_once()
+    until = clock() + judge_s  # ONE local git budget: the listing's per-ref reads, then each row's judgment
     found = candidates(
         root, client, repo=repo, parts=lambda sha: derived(history(sha)), schedule=schedule, policy=policy, now=now,
         waived=lambda sha: unreached(root, client, policy.integration, sha, history(sha))
         | unproduced_waived(root, sha, history(sha)),
         prefetch=history.prefetch,
         declare=declare,
+        judging=lambda: clock() < until,
     )  # fmt: skip
     waiting, in_flight = _standing(found, history, now)
     cost = expected_cost(learned(origin_url(root)), schedule.prior_cost_h)
@@ -176,14 +180,21 @@ def forge_queue(
         return carry.hold if carry is not None else ''
 
     weights = host_weights(section('schedule'))
+    unjudged = f'{NOT_JUDGED} (timed out after {judge_s:g} s)'
+
+    def judged(one: Candidate) -> str:
+        """Why *one* waits, read from local git within the judgment budget; past it, :data:`NOT_JUDGED`."""
+        if clock() >= until:
+            return unjudged
+        try:
+            return (
+                refused(one) or carried_hold(one) or behind(root, one, schedule, history, now) or _why(one, cards, now)
+            )
+        except subprocess.TimeoutExpired:
+            return unjudged
+
     ranked = [
-        dataclasses.replace(
-            item,
-            blocked=refused(item.candidate)
-            or carried_hold(item.candidate)
-            or behind(root, item.candidate, schedule, history, now)
-            or _why(item.candidate, cards, now),
-        )
+        dataclasses.replace(item, blocked=judged(item.candidate))
         for item in rank(waiting, {repo: schedule}, now, cost_h={repo: cost}, weights=weights)
     ]
     return ranked, in_flight
@@ -219,11 +230,17 @@ def unadmitted(blocked: str) -> bool:
 
 
 def _refused(read: Callable[[], str]) -> str:
-    """What *read* says refuses a declaration; a reader older than the sha says so, and the sha waits."""
+    """What *read* says refuses a declaration; a reader older than the sha says so, and the sha waits.
+
+    A commit this clone has not fetched (a PR head the serve clone never pulled) waits naming the git call that could
+    not read it -- never raised: one unreadable head must not cost the whole queue read (Ada 2026-12-02).
+    """
     try:
         return read()
     except (UndeclaredRequest, OutdatedKit) as why:
         return str(why)
+    except subprocess.CalledProcessError as unread:
+        return f'its commit is not in this clone ({unread}) -- it waits for a fetch'
 
 
 def _standing(
@@ -271,67 +288,6 @@ def _why(candidate: Candidate, cards: Sequence[HostCard], now: datetime) -> str:
     return reasons[0][1] if reasons else ''
 
 
-def _amounts(resources: Mapping[str, float] | str) -> str:
-    if isinstance(resources, str):  # a whole-scope lease: 'all'
-        return resources
-    return ','.join(f'{name}={amount:g}' for name, amount in sorted(resources.items()))
-
-
-def _holds(host: Mapping[str, Any]) -> str:
-    """What a card holds; a STALE card's claims are unrenewed, so each is retaken once its lease lapses."""
-    held = ', '.join(host['holds']) or 'nothing'
-    return f'{held} (unrenewed: retaken once its lease lapses)' if host['stale'] and host['holds'] else held
-
-
-def _flying(row: Mapping[str, Any]) -> str:
-    """One in-flight line; a run that lost ids names the whole command that reads them."""
-    progress = row['progress'] or 'no progress posted'
-    door = f' -- read them: {forgerunshow.show_command(row["sha"])}' if forgerunshow.LOST.search(progress) else ''
-    return f'  {row["candidate"]}  {row["owner"]} ({row["login"]})  {progress}{door}'
-
-
-def render(view_: Mapping[str, Any]) -> list[str]:
-    """The view as the lines a human reads."""
-    lines = [f'forge time {view_["now"]}', '', 'queue (highest score first; * = a host orders it first):']
-    lines.append(f'  {"class":<12} {"value":>8} {"cost_h":>7} {"score":>9} {"wait_h":>7}  candidate -- blocked')
-    lines += [
-        f'  {r["class"]:<12} {r["value"]:>8.1f} {r["cost_h"]:>7.2f} {r["score"]:>9.2f} {r["wait_h"]:>7.1f}  '
-        f'{r["candidate"]} -- {r["blocked"] or "claimable"}'
-        + (f'  * priority on {", ".join(r["priority"])}' if r.get('priority') else '')
-        for r in view_['queue']
-    ] or ['  (empty)']
-    lines += ['', 'in flight:']
-    lines += [_flying(r) for r in view_['in_flight']] or ['  (none)']
-    lines += ['', 'hosts:']
-    lines += [
-        line
-        for h in view_['hosts']
-        for line in (
-            (
-                f'  {h["host"]:<20} {h["platform"]:<8} ticked {h["ticked"]}{_stale(h, view_["now"])}  '
-                f'supply {"none (stale)" if h["stale"] else _amounts(h["supply"])}  holds {_holds(h)}'
-            ),
-            *([f'    running {", ".join(h["running"])}'] if h.get('running') else []),
-            *([f'    priority {Priority.of(h["priority"]).text()}'] if any(h.get('priority', {}).values()) else []),
-            *([f'    serves {Serves(h["serves"]).text()}'] if h.get('serves', EVERY) != EVERY else []),
-            *(f'    ALARM {a["kind"]}: {a["subject"]} -- {a["body"]}' for a in h.get('alarms', ())),
-        )
-    ] or ['  (no host has published a card)']
-    if view_.get('unbound'):
-        lines += ['', 'unbound seats (the family binds no role of this repo to them: their cards are not read):']
-        lines += [f'  {host} -- retire its card: {RETIRE} {host}' for host in view_['unbound']]
-    lines += ['', 'origin branches (undeclared, idle past the grace):']
-    lines += [
-        f'  {b["action"]:<9} {b["ref"]}  {b["sha"][:12]}  {b["rule"]}, idle {b["idle_h"]:.0f} h'
-        for b in view_.get('branches', ())
-    ] or ['  (none)']
-    lines += ['', 'starved:']
-    lines += [f'  {r["candidate"]} waited {r["wait_h"]:.1f} h -- {r["blocked"]}' for r in view_['starved']] or [
-        '  (none)'
-    ]
-    return lines
-
-
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -340,21 +296,32 @@ def main(
     transport: Transport = forge_transport,
     fetch: Callable[[Path], None] | None = None,
     budget_s: float = QUEUE_BUDGET_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> int:
     """``queue [--json]``; exit 1 when the forge cannot be read, or not within *budget_s* -- naming the call.
+
+    ``queue --render N`` instead regenerates issue N's body from the leased task claims
+    (:func:`~dev_lab.dev.issueclaim.render_queue`).
 
     ONE deadline, *budget_s* from the start, bounds the whole read: the fetch (every attempt and backoff,
     :func:`~dev_lab.dev.forge.fetch_origin`'s *deadline*) and then each forge call, cut to what the fetch
     left. A slow fetch therefore leaves the calls less, and a spent budget is named rather than waited out.
+    *clock* is the monotonic clock the deadline and the phase timings read (a test injects one).
     """
-    parser = argparse.ArgumentParser(prog='dev_lab.dev.forge queue', description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(prog='dev_lab.dev.forge queue', description=(__doc__ or 'queue').splitlines()[0])
     parser.add_argument('--json', action='store_true', help='print the whole view as JSON')
+    parser.add_argument(
+        '--render', type=int, default=None, metavar='N',
+        help="regenerate issue N's body from the leased claims on every tracked task issue",
+    )  # fmt: skip
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
-    phases = Phases()
+    if args.render is not None:
+        return issueclaim.render_main(root, args.render, env=env, transport=transport)
+    phases = Phases(clock)
     try:
-        deadline = time.monotonic() + budget_s
-        bounded = within(phases.transport(transport), deadline, 'the queue', budget_s)
+        deadline = clock() + budget_s
+        bounded = within(phases.transport(transport), deadline, 'the queue', budget_s, now=clock)
         built = client_for(root, env=dict(os.environ) if env is None else env, transport=bounded)
         fetching = phases.timed(FETCH, fetch or functools.partial(fetch_origin, deadline=deadline))
         with phases.children():

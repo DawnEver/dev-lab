@@ -35,7 +35,6 @@ holder. The holder writes its pid and start time into the lock file past the loc
 from __future__ import annotations
 
 import contextlib
-import hashlib
 import os
 import sys
 import time
@@ -44,14 +43,14 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.census import processes
+from lab_commons.log import emit
 
 from dev_lab.dev.diskusage import remove_tree
-from dev_lab.dev.liverun import Census, describe, label, occupants, removal_holders
+from dev_lab.dev.liverun import Census, occupants, removal_holders
+from dev_lab.dev.processkinds import describe, label
 from dev_lab.dev.servelock import held
-from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, named
-
-if sys.platform == 'win32':
-    import _winapi
+from dev_lab.dev.venvpath import VENV_LAYOUTS
+from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, lock_digest, named, swap
 
 __all__ = [
     'BUILDING',
@@ -68,6 +67,7 @@ __all__ = [
     'pending_migration',
     'publish',
     'reclaim',
+    'reclaim_stopped',
     'reclaimed',
     'target',
 ]
@@ -95,11 +95,7 @@ def fresh(root: Path) -> Path:
     The name is fixed BEFORE the build (a venv's entry-point shims embed its absolute path, so it cannot be renamed
     after). The lock digest says which resolution it holds; the stamp keeps two builds of one lock apart.
     """
-    digest = hashlib.sha256()
-    for name in ('uv.lock', 'pyproject.toml'):
-        path = Path(root) / name
-        digest.update(path.read_bytes() if path.is_file() else b'')
-    stem = f'{digest.hexdigest()[:12]}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
+    stem = f'{lock_digest(root)}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     home, n = Path(root) / HOME, 0
     env = home / stem
     while env.exists() or _marker(env).exists():
@@ -111,7 +107,12 @@ def fresh(root: Path) -> Path:
 
 
 def target(root: Path, base: str, live: Path, *, side_by_side: bool) -> tuple[Path, str]:
-    """The environment a ``dep`` run changes and its interpreter: a sync builds a :func:`fresh` one beside *live*."""
+    """The environment a ``dep`` run changes and its interpreter: a sync builds a :func:`fresh` one beside *live*.
+
+    A build first reclaims what a stopped one left (:func:`reclaim_stopped`), saying so.
+    """
+    for line in reclaim_stopped(root) if side_by_side else ():
+        emit(line)
     prefix = fresh(root) if side_by_side else live
     return prefix, str(prefix.joinpath(*Path(base).relative_to(live).parts))
 
@@ -145,45 +146,20 @@ def publish(root: Path, env: Path, *, census: Census = processes) -> str:
             f'{sys.executable} -m dev_lab.dev.dep --bootstrap {root}'
         )
         raise PublishRefused(msg)
+    if not (python := env.joinpath(*VENV_LAYOUTS[os.name][1:])).is_file():
+        msg = (
+            f'{env} holds no interpreter ({python}): a pointer to it would run nothing (measured 2026-12-01: every '
+            f'tick exited 127). Rebuild it:\n{sys.executable} -m dev_lab.dev.dep --bootstrap {root}'
+        )
+        raise PublishRefused(msg)
     link = root / POINTER
     if link.is_dir() and not is_link(link) and (why := _set_aside(root, census=census)):
         msg = f'{env} built but not published: {why}'
         raise PublishRefused(msg)
-    _swap(link, env)
+    swap(link, env)
     _marker(env).unlink(missing_ok=True)
     (root / RETIRED_POINTER).unlink(missing_ok=True)
     return f'{link} -> {env}'
-
-
-def _link(link: Path, env: Path) -> None:
-    if sys.platform == 'win32':
-        _winapi.CreateJunction(str(env), str(link))
-    else:
-        link.symlink_to(env, target_is_directory=True)
-
-
-def _swap(link: Path, env: Path, *, tries: int = 200) -> None:
-    """Point *link* at *env*: a temp link first, then the one short step that replaces *link* (module docstring)."""
-    temporary = link.with_name(f'{link.name}.{os.getpid()}.tmp')
-    if is_link(temporary):
-        _unlink(temporary)
-    _link(temporary, env)
-    for attempt in range(tries):
-        try:
-            if sys.platform == 'win32' and is_link(link):
-                _unlink(link)  # Windows replaces no directory atomically: removal and rename, the gap measured
-            temporary.replace(link)
-        except PermissionError:
-            if attempt == tries - 1:
-                _unlink(temporary)
-                raise
-            time.sleep(0.01)
-        else:
-            return
-
-
-def _unlink(link: Path) -> None:
-    link.unlink() if link.is_symlink() else link.rmdir()
 
 
 def _set_aside(root: Path, *, census: Census) -> str:
@@ -255,7 +231,9 @@ def reclaim(root: Path, *, census: Census = processes, building_here: bool = Fal
 
     It reads the live pointer and then walks :data:`HOME`, so a build publishing between the two would lose its new
     environment as "not current": a reclaim runs under :func:`exclusive_build` and skips while a build holds it.
-    *building_here* is the build's own reclaim, already inside that lock.
+    *building_here* is the build's own reclaim, already inside that lock. A plain ``.venv`` (never published) is
+    itself current, so every build under :data:`HOME` is stale but the newest of the current :func:`env_key`, the
+    one a publish would take; it is kept by name.
     """
     if building_here:
         return _reclaim(Path(root), census=census)
@@ -269,11 +247,22 @@ def reclaim(root: Path, *, census: Census = processes, building_here: bool = Fal
 def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     lines = [line] if (line := migrate(root, census=census)) else []
     home, live = root / HOME, named(root)
-    if not home.is_dir() or live is None:
+    plain = live is None and (root / POINTER).is_dir() and not is_link(root / POINTER)
+    if not home.is_dir() or (live is None and not plain):
         return tuple(lines)
     table = tuple(census())
-    for env in sorted(home.iterdir()):
-        if not env.is_dir() or env.name == live.name or building(env):
+    envs = sorted(env for env in home.iterdir() if env.is_dir())
+    # A plain .venv is the live env (never published): the current key's newest build is the one a publish takes.
+    key = lock_digest(root)
+    spare = next((env for env in reversed(envs) if plain and env.name.startswith(f'{key}-')), None)
+    for env in envs:
+        if (live is not None and env.name == live.name) or building(env):
+            continue
+        if env == spare:
+            lines.append(
+                f'kept     {env}  (newest build of the current env key {key}; {root / POINTER} is a plain '
+                f'directory, so publish this build: dep --bootstrap {root})'
+            )
             continue
         # The census keeps a process's LAUNCH path: a moved-aside plain env's holders still read ROOT/.venv/...
         sites = (env, root / POINTER) if env.name.startswith(LEGACY) else (env,)
@@ -281,6 +270,25 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
             lines.append(f'kept     {env}  ({len(users)} holder(s): {label(users[0])})')
             continue
         lines.append(reclaimed(env))
+    return tuple(lines)
+
+
+def reclaim_stopped(root: Path, *, census: Census = processes) -> tuple[str, ...]:
+    """Reclaim every environment of *root* a STOPPED build left marked :data:`BUILDING`; a line per environment.
+
+    Called by ``dep`` inside :func:`exclusive_build`: one builder per worktree holds that lock, so a marker found
+    then belongs to a build that is gone (v1 #1 65743: a stopped 4 GB half-build stayed until a manual prune). An
+    environment something still executes from is kept and named.
+    """
+    home = Path(root) / HOME
+    lines: list[str] = []
+    for marker in sorted(home.glob(f'*{BUILDING}')) if home.is_dir() else ():
+        env = marker.with_name(marker.name.removesuffix(BUILDING))
+        if users := removal_holders(env, census=census):
+            lines.append(f'kept     {env}  (a stopped build; {len(users)} holder(s): {label(users[0])})')
+            continue
+        lines.append(reclaimed(env) if env.is_dir() else f'reclaimed {marker} (its build left no environment)')
+        marker.unlink(missing_ok=True)
     return tuple(lines)
 
 
@@ -332,4 +340,8 @@ def exclusive_build(root: Path, *, census: Census = processes) -> Iterator[None]
             handle.seek(_HOLDER_AT)
             handle.write(f'{os.getpid()} {time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}\n'.encode())
             handle.truncate()
-        yield
+        try:
+            yield
+        finally:  # a released lock names no holder: a reader never sends anyone to stop an exited pid (v1 #1319)
+            with lock.open('r+b') as handle:
+                handle.truncate(_HOLDER_AT)

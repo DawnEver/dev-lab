@@ -87,12 +87,16 @@ class Forge:
     log: str = '/var/log/dev-lab-ops/forge.jsonl'
 
     def __post_init__(self) -> None:
-        """Refuse a login restating ``repos``; give each login that names none the forge's set."""
-        shared = sorted(set(self.repos))
-        restated = sorted(login for login, row in self.accounts.items()
-                          if shared and 'repos' in row and sorted(set(row['repos'])) == shared)  # fmt: skip
+        """Refuse a login whose ``repos`` is what it holds without the line: the forge's set less its ``withheld``."""
+        restated = sorted(
+            login
+            for login, row in self.accounts.items()
+            if self.repos and 'repos' in row and sorted(set(row['repos'])) == sorted(self.held_by(row))
+        )
         if restated:
-            msg = f'[ops.forge.accounts] {", ".join(restated)} restates [ops.forge] repos; drop its repos'
+            named = '; '.join(f'[ops.forge.accounts.{login}] repos restates [ops.forge] repos less its withheld'
+                              for login in restated)  # fmt: skip
+            msg = f'{named}: drop its repos line, the login then holds exactly that set (hosts-config #44)'
             raise ValueError(msg)
 
     @property

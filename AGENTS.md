@@ -46,11 +46,10 @@ This repo AUTHORS the family's development rules (`dev_lab.dev.rules`). These ar
 owning that file. Universal rules are not restated here — they are cited by ID, and
 `tests/test_the_adoption_accounts_for_every_rule.py` is what makes the citation a check.
 
-- **A STATEMENT is universal; a MECHANISM is a path in ONE tree. Never conflate them.** A row in
-  `_rule_rows.py` carries the statement plus the EXISTENCE PROOF that the rule is enforceable at
-  all. It never grades another repo: an adopter supplies its own mechanisms through `Adoption`.
-  Measured 2026-09-15 — when all 70 mechanisms were one repo's paths, lab-commons refused its own
-  registry with 70 failures.
+- **A STATEMENT is universal; a MECHANISM is a path in ONE tree. Never conflate them.** A row in `_rule_rows.py` carries
+  the statement plus the EXISTENCE PROOF that the rule is enforceable at all. It never grades another repo: an adopter
+  supplies its own mechanisms through `Adoption`. Measured 2026-09-15 — when all 70 mechanisms were one repo's paths,
+  lab-commons refused its own registry with 70 failures.
 - **A row with no mechanism may not exist**, and a rule this repo cannot yet refuse goes in the
   ABSENT set BY NAME (`NAMED-SETS-NOT-COUNTS`).
 - **A rule is added to `_rule_rows.py` only after the NOUN TEST**: delete every domain noun; if
@@ -112,8 +111,9 @@ _Rendered by `dev_lab.dev.agentsection` from `dev_lab.dev.principles`; a hand ed
 _Each rule is cited by ID; its full statement and refusing mechanism live in `dev_lab.dev.rules`._
 
 - `SHARED-CHECKOUT`: A box holds a SHARED, possibly concurrent checkout: there is NO single-agent mode, the remote IS
-  the only shared medium, pushing is the obligation rather than the last step of landing, and a verdict cannot be
-  delegated to someone who cannot see the code.
+  the only shared medium, pushing is the obligation rather than the last step of landing (a sync plus a normal
+  (non-force) push to a seat-owned branch proceeds by default and never waits for approval, while marking a PR ready and
+  merging stay separate decisions), and a verdict cannot be delegated to someone who cannot see the code.
 - `ONE-BRANCH-PER-SESSION`: The integration branch is the only long-lived branch a session works into: a pushed head is
   `pr/<task-slug>/<feature>`, one feature per PR, and every other branch is merged and then deleted, never left behind;
   a repo`s long-lived branches are DECLARED (the trunk plus the integration branch) so anything else on origin or on

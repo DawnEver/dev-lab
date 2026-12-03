@@ -107,8 +107,8 @@ class Forge(Protocol):
         """Comment on PR *number*."""
         ...
 
-    def merge(self, number: int, *, head: str, message: str) -> None:
-        """Merge PR *number* at *head* with a merge commit saying *message*."""
+    def merge(self, number: int, *, head: str, message: str) -> str:
+        """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``."""
         ...
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
@@ -155,13 +155,14 @@ class ClientForge:
         header = f'Authorization: {authorization("x-access-token", self._token, "")}'
         return fast_forward(self._url, header, trunk, integration, sha)
 
-    def merge(self, number: int, *, head: str, message: str) -> None:
-        """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend).
+    def merge(self, number: int, *, head: str, message: str) -> str:
+        """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend); the delete line.
 
         Its head branch is deleted exactly when the integration path would delete it (D18): when the branch set
         the repo declares AT THE PR'S BASE (:func:`dev_lab.dev.branchsetmigrate.merge_branchset`;
         the head's when the base declares a retired key, #1115) puts the
-        head name in an ephemeral namespace. A long-lived branch (the trunk, a declared session) is never deleted.
+        head name in an ephemeral namespace. A long-lived branch (the trunk, a declared session) is never deleted,
+        and an ephemeral one only losslessly (:func:`~dev_lab.dev.forgemergecall.delete_merged_head`).
         The forge refuses a *head* that moved, so a moved head is neither merged nor deleted. The merge is FORCED:
         a wave waives the tests, so the branch's unmet required checks are overridden, which Gitea does only when
         asked (:func:`~dev_lab.dev.forgemergecall.merge`).
@@ -172,7 +173,7 @@ class ClientForge:
             lambda: manifest_at(self._client, head), f'pyproject.toml at {head}',
         )  # fmt: skip
         ephemeral = declared.is_ephemeral(found.head)
-        merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=True)
+        return merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=True)
 
 
 def _installation_token(url: str, app_id: int, key_file: Path) -> str:

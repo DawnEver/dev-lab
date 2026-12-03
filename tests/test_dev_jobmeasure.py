@@ -285,3 +285,23 @@ def test_a_consumer_cannot_give_the_measurement_setup_write_authority_or_secrets
         job['env'] = {'GITHUB_TOKEN': '${{ github.token }}'}
     with pytest.raises(ValueError, match='measurement'):
         measurement_isolated({'jobs': {'measurement': job}})
+
+
+def test_a_rust_integration_test_in_a_cargo_package_is_a_measurement_selector(committed) -> None:
+    """v1 #1282: the hosted MEASUREMENT admitted only Python selectors; a Rust test selects its owning crate."""
+    root, _sha, env = committed
+    crate = root / 'crates' / 'numerics'
+    (crate / 'tests').mkdir(parents=True)
+    (crate / 'Cargo.toml').write_text(
+        '[package]\nname = "numerics"\nversion = "0.1.0"\n', encoding='utf-8', newline='\n'
+    )
+    (crate / 'tests' / 'dyn.rs').write_text('#[test]\nfn it() {}\n', encoding='utf-8', newline='\n')
+    (root / 'stray.rs').write_text('fn main() {}\n', encoding='utf-8', newline='\n')
+    run_git(root, 'add', '-A')
+    run_git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'cargo')
+    sha = git_out(root, 'rev-parse', 'HEAD')
+    env = {**env, 'GITHUB_SHA': sha}
+    rust = 'crates/numerics/tests/dyn.rs'
+    assert _owner().validate(root, sha, json.dumps([rust]), env) == (rust,)
+    with pytest.raises(ValueError, match='no Cargo package owns'):
+        _owner().validate(root, sha, json.dumps(['stray.rs']), env)

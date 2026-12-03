@@ -185,8 +185,8 @@ def supersede(
     return None
 
 
-def drain_settled(run: Run, *, cluster: Cluster, say: Callable[[str], None], tag: str) -> Run | None:
-    """A run whose part was settled :data:`SUPERSEDED_BY` on the forge: its Slurm half, POSTING NOTHING.
+def drain_settled(run: Run, *, cluster: Cluster, say: Callable[[str], None], tag: str, settled: str) -> Run | None:
+    """A run whose part was *settled* on the forge (superseded, or withdrawn): its Slurm half, POSTING NOTHING.
 
     Its pending tasks are withdrawn and its started ones drain to their deadline (:func:`overdue`), past which
     each is cancelled alone. The run is kept while any task runs -- so the stray sweep never cancels it
@@ -195,7 +195,7 @@ def drain_settled(run: Run, *, cluster: Cluster, say: Callable[[str], None], tag
     """
     started = cluster.withdraw(run)
     if not started:
-        say(f'{tag}: settled superseded on the forge -- pending tasks withdrawn, nothing runs')
+        say(f'{tag}: {settled} -- pending tasks withdrawn, nothing runs')
         drop(run)
         return None
     drain = cluster.started_tasks(run)
@@ -204,10 +204,10 @@ def drain_settled(run: Run, *, cluster: Cluster, say: Callable[[str], None], tag
     late = overdue(drain, since=run.superseded_at)
     cut = cluster.cancel_tasks(run, late) if late else []
     if cut:
-        say(f'{tag}: settled superseded on the forge -- past their deadline, tasks {" ".join(cut)} cancelled')
+        say(f'{tag}: {settled} -- past their deadline, tasks {" ".join(cut)} cancelled')
     left = [one.job_id for one in drain.tasks if one.job_id not in cut]
     if left or not drain.tasks:  # an unread task is never judged late: it drains
-        say(f'{tag}: settled superseded on the forge -- draining jobs {" ".join(started)}')
+        say(f'{tag}: {settled} -- draining jobs {" ".join(started)}')
         return run
     drop(run)
     return None

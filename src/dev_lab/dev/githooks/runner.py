@@ -53,6 +53,7 @@ from dev_lab.dev import metrics, venvpointer, walls
 from dev_lab.dev.githooks import fitting, inprocess
 from dev_lab.dev.githooks._gitread import (
     PushLine,
+    clean_merge,
     git,
     parse_push_lines,
     pushed_paths,
@@ -60,6 +61,7 @@ from dev_lab.dev.githooks._gitread import (
     staged_paths,
     worktree_diff,
 )
+from dev_lab.dev.githooks._rowdoor import door_lines, known_door
 from dev_lab.dev.githooks.gitfailure import git_failed
 from dev_lab.dev.githooks.table import ADVISORY, STAGES, Hook, hook_table
 
@@ -67,7 +69,6 @@ __all__ = [
     'IMPORT_ERROR_ENV',
     'PUSH_URL_ENV',
     'borrowed_interpreter',
-    'door_lines',
     'in_process',
     'resolve',
     'run_stage',
@@ -199,9 +200,11 @@ def _selected(
 ) -> tuple[Hook, ...] | None:
     """The hooks of *stage* to run -- none for a pre-push with no ref line; ``None`` when *stage* is refused.
 
-    Under a BORROWED interpreter (the shim found no venv of this checkout's own that imports dev_lab) every row
-    would run in the wrong environment, so a judged stage is REFUSED naming the bootstrap door, and an advisory
-    stage runs only its ``bootstraps`` rows -- the ones that create the missing venv (dev-lab #639).
+    Under a BORROWED interpreter (the shim found no venv of this checkout's own that imports dev_lab) a row of
+    the checkout's own environment would run in the wrong one. A judged stage whose every row is ``kit_only`` runs
+    whole (a push of committed work needs no environment build); one holding any other row is REFUSED naming those
+    rows and the bootstrap door, and an advisory stage runs only its ``bootstraps`` rows -- the ones that create the
+    missing venv (dev-lab #639).
 
     Git's protocol: a push whose every ref is already up to date (a retry after an attempt that
     landed) still runs pre-push, with no ref line. It publishes nothing, so nothing is judged.
@@ -212,13 +215,19 @@ def _selected(
     chosen = tuple(hook_table(root).get(stage, ()) if hooks is None else hooks)
     if not borrowed:
         return chosen
+    needing = [hook.id for hook in chosen if not (hook.kit_only or hook.bootstraps)]
+    if stage not in ADVISORY and not needing:
+        _note(f'[githooks] {stage}: no venv of its own -- every row is kit-only and runs on {sys.executable}')
+        return chosen
     python = fitting.bootstrap_interpreter(root)
     door = (
         f'{python} -m dev_lab.dev.dep --bootstrap {root.as_posix()}'
         if python is not None
         else (
             f'no interpreter that imports dev_lab satisfies its requires-python {fitting.requires_python(root)!r} '
-            f'(this one is {platform.python_version()}): create a venv on a fitting Python with dev_lab, then run '
+            f'(this one is {platform.python_version()}): fetch a fitting Python with {sys.executable} -m '
+            f'dev_lab.dev.netverb -- uv python install "{fitting.requires_python(root)}", create a venv on it with '
+            'dev_lab, then run '
             f'<that python> -m dev_lab.dev.dep --bootstrap {root.as_posix()}'
         )
     )
@@ -230,8 +239,10 @@ def _selected(
             else 'has no venv of its own that imports dev_lab (missing or half-built)'
         )
         emit(
-            f'[githooks] {stage}: refused -- {root.as_posix()} {cause}, and its rows run only there. '
-            f'Bootstrap it: {door}',
+            f'[githooks] {stage}: refused -- {root.as_posix()} {cause}, and {", ".join(needing)} run only there '
+            f'(a kit_only row runs on any interpreter that imports dev_lab). Bootstrap it: {door} -- a tree that '
+            "builds native code queues there for the box's build claim, and a refusal names the holder: "
+            're-issue when that holder ends.',
             err=True,
         )
         return None
@@ -301,6 +312,23 @@ def run_stage(
         return 1
 
 
+def _past_clean_merge(stage: str, root: Path, hooks: Sequence[Hook]) -> list[Hook]:
+    """*hooks* less, at a CLEAN merge (:func:`clean_merge`), the rows judging only what a commit writes -- said.
+
+    A clean merge writes only what its parents held: every pre-commit row, and a commit-msg row declaring
+    ``skip_clean_merge``, would judge content already judged on each side (v1 D394: ~4 min per merge commit).
+    """
+    if stage not in {'pre-commit', 'commit-msg'} or not clean_merge(root):
+        return list(hooks)
+    kept: list[Hook] = []
+    for hook in hooks:
+        if stage == 'pre-commit' or hook.skip_clean_merge:
+            _note(f'[githooks] {stage} {hook.id}: skipped -- a clean merge writes only what its parents held')
+        else:
+            kept.append(hook)
+    return kept
+
+
 def _run_stage(
     stage: str,
     git_args: Sequence[str],
@@ -322,7 +350,8 @@ def _run_stage(
         paths, tree = staged_paths(root), worktree_diff(root)
     failed: dict[str, str] = {}
     declared: dict[str, str] = {}
-    for hook in selected_hooks:
+    walked: dict[PushLine, tuple[str, ...]] = {}
+    for hook in _past_clean_merge(stage, root, selected_hooks):
         lines = push
         if hook.refs is not None:
             lines = tuple(line for line in push if not line.deleted and re.search(hook.refs, line.remote_ref))
@@ -330,7 +359,7 @@ def _run_stage(
                 _note(f'[githooks] {stage} {hook.id}: skipped -- no pushed ref matches {hook.refs!r}')
                 continue
         if stage == 'pre-push':
-            paths = pushed_paths(root, lines, git_args[0] if git_args else '')
+            paths = pushed_paths(root, lines, walked)
         chosen = [path for path in paths if hook.selects(path)]
         if stage != 'commit-msg' and not chosen and not hook.always_run:
             _note(f'[githooks] {stage} {hook.id}: skipped -- no path selected')
@@ -340,8 +369,9 @@ def _run_stage(
         code, output, tree = _run_hook(
             hook, argvs, root, hook_stdin, runner, env=_stage_env(stage, git_args, env), tree=tree
         )
-        if code and not hook.advisory and hook.remedy:
-            output = f'{output.rstrip()}\n{door_lines(stage, hook, chosen if hook.pass_files else ())}\n'
+        given = chosen if hook.pass_files else ()
+        if code and not hook.advisory and (hook.remedy or known_door(hook, given)):
+            output = f'{output.rstrip()}\n{door_lines(stage, hook, given)}\n'
         if _report(stage, hook, code, output):
             failed[hook.id] = output
             declared[hook.id] = hook.wall_rule() if hook.remedy else hook.rule
@@ -357,12 +387,6 @@ def _stage_env(stage: str, git_args: Sequence[str], env: Mapping[str, str] | Non
     """*env*, plus at pre-push :data:`PUSH_URL_ENV`."""
     pushed = {PUSH_URL_ENV: git_args[1]} if stage == 'pre-push' and len(git_args) > 1 else {}
     return {**(env or {}), **pushed}
-
-
-def door_lines(stage: str, hook: Hook, paths: Sequence[str] = ()) -> str:
-    """A failed row's declared door: ``<RULE>: <stage> row <id> failed`` and ``Door: <remedy> [paths]`` (#842)."""
-    door = ' '.join([hook.remedy, *paths])
-    return f'{hook.wall_rule()}: {stage} row {hook.id} failed on the findings above\n  Door: {door}'
 
 
 def _log(

@@ -76,8 +76,9 @@ def code_lines(path: Path) -> int:
 #: in one file, and splitting it is its own change.
 DEBT: dict[str, int] = {
     # 2026-11-26: the units and machine rows moved out (was 414 over 401); 2026-11-27: AGENT-GUARD moved to the
-    # hooks rows, its subject, after its statement grew a line past the pin (345 over 344)
-    'src/dev_lab/dev/_rule_rows.py': 332,
+    # hooks rows, its subject, after its statement grew a line past the pin (345 over 344); 2026-12-02:
+    # SHARED-CHECKOUT's seat-push clause grew it to 334, HOOKS-ARE-WIRED's mechanism tuple spends three lines back
+    'src/dev_lab/dev/_rule_rows.py': 331,
     'src/dev_lab/dev/_unit_tokens.py': 310,  # 408 raw; a token registry, 10 lines over
 }
 
@@ -92,7 +93,8 @@ DEBT: dict[str, int] = {
 #: 2026-11-26: down to the sum, 711 -> 686, paid back by the _rule_rows units split.
 #: 2026-11-26: down to the sum, 686 -> 654, paid back by the _rule_rows machine-rows split.
 #: 2026-11-27: down to the sum, 654 -> 642, paid back by AGENT-GUARD moving to the hooks rows.
-DEBT_CEILING = 642
+#: 2026-12-02: down to the sum, 642 -> 641, paid back by the HOOKS-ARE-WIRED mechanism tuple.
+DEBT_CEILING = 641
 
 
 def oversized(paths: tuple[Path, ...], band: int) -> dict[str, int]:

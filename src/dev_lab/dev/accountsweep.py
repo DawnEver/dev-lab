@@ -52,6 +52,7 @@ import sys
 import time
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, cast
 
 __all__ = [
     'EVENT', 'LEFT_BEHIND', 'UV_TMP', 'VENV', 'candidates', 'crontab', 'main', 'owner', 'processes', 'referenced',
@@ -75,7 +76,7 @@ def _holds(holder: str, path: str) -> bool:
     return bool(path) and (path == holder or path.startswith(holder.rstrip('/\\') + os.sep))
 
 
-def processes(proc: Path = Path('/proc')) -> list[dict] | None:
+def processes(proc: Path = Path('/proc')) -> list[dict[str, Any]] | None:
     """Every live process but this one, as ``{pid, exe, cwd, argv}``; ``None`` where ``/proc`` cannot be read."""
     if not proc.is_dir():
         return None
@@ -119,7 +120,7 @@ def _named(path: Path, home: Path, cron: str) -> bool:
     return any(named.search(line) for line in cron.splitlines() if not line.lstrip().startswith('#'))
 
 
-def referenced(path: Path, *, home: Path, root: Path, cron: str | None, live: list[dict] | None) -> str:
+def referenced(path: Path, *, home: Path, root: Path, cron: str | None, live: list[dict[str, Any]] | None) -> str:
     """Why *path* is still referenced (``''``: nothing references it)."""
     here = _real(path)
     if _holds(here, _real(root)):
@@ -134,14 +135,30 @@ def referenced(path: Path, *, home: Path, root: Path, cron: str | None, live: li
     return 'a live process still uses it: ' + ', '.join(f'pid {one["pid"]}' for one in using) if using else ''
 
 
-def candidates(spec: dict, home: Path, root: Path, live: list[dict] | None) -> list[tuple[Path, str, str]]:
+def _building(env: Path, suffix: str, wall_s: float) -> str:
+    """Why *env* is kept as a build in flight (its marker younger than the wall), else ``''``."""
+    try:
+        age = time.time() - env.with_name(env.name + suffix).stat().st_mtime
+    except OSError:
+        return ''
+    live = age < wall_s
+    return 'it is being built (its build marker is live): a deploy publishes it next' if live else ''
+
+
+def candidates(
+    spec: dict[str, Any], home: Path, root: Path, live: list[dict[str, Any]] | None
+) -> list[tuple[Path, str, str]]:
     """Every ``(path, rule, why it is kept whatever references it)`` the caller's rules judge on this account."""
     old = [home / p for p in spec['strays_in_home']] + [root / p for p in spec['strays_in_root']]
     old += [repo / spec['retired_pointer'] for repo in sorted((root / 'repos').glob('*'))]
     found = [(path, LEFT_BEHIND, '') for path in old]
     for envs in sorted((root / 'repos').glob(f'*/{spec["envs"]}')):
         current = _real(envs.parent / spec['pointer'])
-        found += [(env, VENV, '') for env in sorted(envs.iterdir()) if env.is_dir() and _real(env) != current]
+        found += [
+            (env, VENV, _building(env, cast('str', spec['building']), cast('float', spec['build_wall_s'])))
+            for env in sorted(envs.iterdir())
+            if env.is_dir() and _real(env) != current
+        ]
     installing = live is None or any(Path(one['exe']).name == 'uv' for one in live)
     busy = 'a uv process is running: its cache is in use' if installing else ''
     found += [(tmp, UV_TMP, busy) for tmp in sorted((root / 'cache' / 'uv').glob('.tmp*'))]
@@ -241,7 +258,13 @@ def _remove(path: Path, say: Callable[[str], None]) -> tuple[int, int, int]:
 
 
 def sweep(
-    spec: dict, *, home: Path, root: Path, cron: str | None, live: list[dict] | None, say: Callable[[str], None] = print
+    spec: dict[str, Any],
+    *,
+    home: Path,
+    root: Path,
+    cron: str | None,
+    live: list[dict[str, Any]] | None,
+    say: Callable[[str], None] = print,
 ) -> dict[str, tuple[int, int, int]]:
     """Judge every candidate, delete the unreferenced when the spec says ``apply``; per rule (paths, bytes, files)."""
     apply, by_rule, unremovable = bool(spec.get('apply')), {}, 0

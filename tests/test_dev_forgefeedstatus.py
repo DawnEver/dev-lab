@@ -311,3 +311,33 @@ def test_start_replaces_a_stale_hearer_and_leaves_a_current_one(
         assert forgefeed.ensure(), 'a stale hearer is replaced'
     assert stopped == [os.getpid()]
     assert [p.resolve() for p in started] == [tool.joinpath(*_INTERPRETER).resolve()]
+
+
+def test_a_hearer_running_from_a_retired_venv_exits_on_its_own_tick_naming_the_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MEASURED 2026-11-30 (v1 #442): a hearer ran from a retired consumer venv while status expected dev-lab's env."""
+    tool = _tool_checkout(tmp_path, venv=True)
+    monkeypatch.setattr(forgefeedstatus, 'section', lambda name: {'dev-lab': str(tool)} if name == 'repos' else {})
+    current = tool.joinpath(*_INTERPRETER)
+    retired = tmp_path / 'consumer' / '.venvs' / 'f6259bdae1a4-old' / 'Scripts' / 'python.exe'
+    assert forgefeedstatus.foreign_env(str(current)) == '', 'PLANTED CONTROL: the current tool env keeps hearing'
+    said = forgefeedstatus.foreign_env(str(retired))
+    assert str(retired) in said
+    assert str(current) in said
+    assert f'{current} -m dev_lab.dev.forgefeed start' in said, 'names the door'
+    monkeypatch.setattr(forgefeed.sys, 'executable', str(retired))
+    polled: list[int] = []
+    monkeypatch.setattr(forgefeed, 'poll_once', lambda **_k: polled.append(1))
+    assert forgefeed.run(clients=lambda _f: StateForge(), every_s=0, sleep=lambda _s: None) == forgefeed.YIELDED
+    assert polled == [], 'it never polls from the retired venv'
+    assert 'forgefeed start' in capsys.readouterr().err
+
+
+def test_status_lists_a_session_subscribed_to_no_task_as_deaf_to_its_task() -> None:
+    sessionfeed.subscribe('s-pr', threads=('f/o/r#1',), at=NOW - 60)
+    sessionfeed.subscribe('s-task', tasks=('alpha',), at=NOW - 60)
+    said = _per_session()
+    assert 'session s-pr: DEAF-TO-ITS-TASK' in said
+    assert 'forgefeed subscribe --session s-pr task:<slug>' in said
+    assert 'session s-task: DEAF-TO-ITS-TASK' not in said, 'PLANTED CONTROL: a session hearing a task'

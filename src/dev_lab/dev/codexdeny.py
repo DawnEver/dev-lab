@@ -49,6 +49,7 @@ FORBIDDEN: Final[dict[str, tuple[Prefix, ...]]] = {
     ),
     'COMMIT-HOOKS-RUN': (('git', 'commit', ('--no-verify', '-n')),),
     'ENVIRONMENT-THROUGH-DEP': (('uv', 'sync'),),
+    'BOXED-CARGO': (('cargo', ('test', 'build', 'clippy', 'bench', 'run')),),
     'PUSH-FORCE': (('git', 'push', ('--force', '-f', '--force-with-lease')),),
     'PUSH-NO-VERIFY': (('git', 'push', '--no-verify'),),
     'PUSH-REMOTE-DELETE': (
@@ -74,6 +75,7 @@ GAPS: Final[dict[str, str]] = {
     'MACHINE-FILE-IS-RENDERED': 'judged on where a write lands (anywhere on the line); a prefix sees only argv[0]',
     'HOOKS-ARE-WIRED': 'judged on whether the tree the verb runs in has live hook shims; a prefix reads no tree',
     'BACKGROUND-SHELL-IS-BOUNDED': 'a property of a background call, which Codex execpolicy does not see',
+    'SLEEP-POLL': 'judged on a sleep and a forge read anywhere on one line; a prefix sees only argv[0]',
     'TRACKED-CITES-NO-EPHEMERAL': 'judged on what the journal line cites against the repo; a prefix reads neither',
     'SUBAGENT-NO-PUSH': 'scoped to subagents; Codex execpolicy has no agent scope',
     'MAIN-ONLY-DOOR': 'scoped to subagents; Codex execpolicy has no agent scope',
