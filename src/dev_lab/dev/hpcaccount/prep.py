@@ -89,6 +89,8 @@ type Submit = Callable[..., str]
 
 # A kit whose lab-commons predates submit_env_prep refuses every repo whose environment is not current by ABSENT,
 # never building it here.
+#: The fields of one ``sacctmgr -nP show assoc`` row: account, partition, QOS.
+_ASSOC_COLUMNS: Final = 3
 _MODULE: Final = 'lab_commons.hpc.prep'
 _FUNCTION: Final = 'submit_env_prep'
 ABSENT: Final = (
@@ -150,7 +152,7 @@ def route(grant: Grant, assoc: str) -> Grant | str:
 
     *assoc* is :data:`ASSOC_COMMAND`'s output. The module docstring gives the rule.
     """
-    rows = [line.strip().split('|') for line in assoc.splitlines() if line.count('|') >= 2]  # noqa: PLR2004 -- 3 cols
+    rows = [line.strip().split('|') for line in assoc.splitlines() if line.count('|') >= _ASSOC_COLUMNS - 1]
     mine = [(row[1], frozenset(filter(None, row[2].split(',')))) for row in rows if row[0] == grant.slurm_account]
     held = ', '.join('|'.join(row[:3]) for row in rows if row[0] == grant.slurm_account)
     if not mine:
