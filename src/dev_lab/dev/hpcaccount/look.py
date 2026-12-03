@@ -63,6 +63,7 @@ from dev_lab.dev.hpcaccount import inventory
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import config_source_of, declared_target, layer_target
+from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND
 from dev_lab.dev.hpcaccount.spec import TICK_LOG
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
@@ -134,8 +135,6 @@ EMPTY: Final = {
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
 }
 _TIMEOUT_S: Final = 120.0
-#: The association read: one ``account|partition|qos`` row per pair (an empty partition: every partition).
-ASSOC_COMMAND: Final = 'sacctmgr -nP show assoc user="$(id -un)" format=account,partition,qos 2>&1'
 
 
 def preps_command(root: str) -> str:

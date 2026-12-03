@@ -22,12 +22,12 @@ from dev_lab.dev.checkout import git_out
 
 __all__ = ['RETIRED', 'door', 'leftovers', 'retire']
 
+#: The hooks directory the kit installs into, read off the launcher's own path.
+_HOOKS: Final = Path(LAUNCHER_REL).parent.as_posix()
+#: The stems of the files the pre-``.cjs`` layout installed there as ``<stem>.js``.
+_JS_STEMS: Final = ('deny-commands', 'py', 'venv_resolver')
 #: Every repo-relative file an earlier kit layout installed and the current one no longer writes.
-RETIRED: Final = frozenset({
-    '.claude/hooks/deny-commands.js',
-    '.claude/hooks/py.js',
-    '.claude/hooks/venv_resolver.js',
-})  # fmt: skip
+RETIRED: Final = frozenset(f'{_HOOKS}/{stem}.js' for stem in _JS_STEMS)
 
 
 def door(root: Path) -> str:

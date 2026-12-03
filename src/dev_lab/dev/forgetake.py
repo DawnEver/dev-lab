@@ -208,10 +208,14 @@ class ClaimPass:
 
     def _servable(self, wanted: Candidate) -> bool:
         """Whether every need of *wanted* is present on this host (an unreadable request declaration: no)."""
+        return (needs := self.need_set(wanted)) is not None and needs <= self.supply.present
+
+    def need_set(self, wanted: Candidate) -> frozenset[str] | None:
+        """The need-set of *wanted*; ``None`` when its request declaration is unreadable."""
         try:
-            return self._needs(wanted) <= self.supply.present
+            return self._needs(wanted)
         except UndeclaredRequest, OutdatedKit:
-            return False
+            return None
 
     def _declared(self, wanted: Candidate) -> Declared:
         """A request's producer as its sha declares it, read once a tick; raises :class:`UndeclaredRequest`."""

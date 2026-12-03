@@ -2,7 +2,7 @@
 
 User ruling 2026-11-24 (H2). Every recorded data file a test compares against (a golden, a reference curve, a
 vendor export) lives in the family's run store -- the content-addressed large-object store
-(:func:`dev_lab.dev.storage.run_objects`, ``[storage] runs``). The repo keeps :data:`LOCK`
+(:func:`dev_lab.dev.storage.run_objects`, ``[storage] objects``). The repo keeps :data:`LOCK`
 (``tests/baselines.lock``): one JSON row per baseline -- ``test`` (the test id comparing against it), ``sha256``
 (its content hash), ``name``, ``command`` (what produced it) and ``source_sha`` (the commit it was produced at).
 A test reads a baseline through the local cache, ``output/cache/<store>/baselines/<sha256>``, re-hashed on
@@ -251,9 +251,9 @@ def _run_store(root: Path) -> Store:
     declared = storage.declared()
     objects = run_objects(root, declared=declared)
     if objects is None:
-        msg = 'the family declares no run store ([storage] runs); baselines have nowhere to live'
+        msg = 'the family declares no run store ([storage] objects); baselines have nowhere to live'
         raise LockRefused(msg)
-    return _RunStore(str(declared.runs_remote), objects)
+    return _RunStore(str(declared.objects_remote), objects)
 
 
 def _git(root: Path, *args: str) -> str:

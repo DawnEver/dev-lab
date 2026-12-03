@@ -334,31 +334,33 @@ def open_walls(root: Path, session: str) -> tuple[str, ...]:
     return tuple(still)
 
 
-def _leads_with_rule(text: str) -> bool:
-    """Whether *text*'s first line, past the harness's ``Exit code N``, is a rule line: a refusal leads its text.
+def _leads_with_denying_rule(text: str) -> bool:
+    """Whether *text*'s first line, past the harness's ``Exit code N``, is a rule line that ITSELF denies.
 
-    MEASURED 2026-11-17: test and lint output QUOTING a rule (an assertion message, a refusal under test) was recorded
-    three times as an unremedied wall of a rule that did refuse nothing; a rule line deeper in the text is output.
+    A refusal leads its text: MEASURED 2026-11-17, output QUOTING a rule deeper in the text was recorded as walls of
+    rules that refused nothing. And the denial is on that line: MEASURED 2026-12-02, a leading PASS report
+    (``TYPES-RATCHET: 4648 type error(s), every owner at its record``) above output saying "refused" elsewhere was
+    recorded as a wall too.
     """
-    return bool(_RULE_LINE.match(_EXIT_LINE.sub('', text.lstrip(), count=1).lstrip()))
+    first = _EXIT_LINE.sub('', text.lstrip(), count=1).lstrip().split('\n', 1)[0]
+    return bool(_RULE_LINE.match(first) and _DENIAL.search(first))
 
 
 def _is_refusal(text: str) -> bool:
-    """Whether *text* carries a refusal LINE (a hook, harness or door line, or a leading rule line), not output."""
-    if not _DENIAL.search(text):
-        return False
-    return _leads_with_rule(text) or any(pattern.search(text) for pattern in (_HOOK_ERROR, _HARNESS, _DOOR))
+    """Whether *text* carries a refusal LINE (a hook, harness or door line, or a leading denying rule line)."""
+    if _leads_with_denying_rule(text):
+        return True
+    return bool(_DENIAL.search(text)) and any(pattern.search(text) for pattern in (_HOOK_ERROR, _HARNESS, _DOOR))
 
 
 def _is_family_refusal(text: str) -> bool:
-    """Whether *text* carries a STRUCTURED family refusal: a leading rule line, or a ``[githooks] <stage>: refused``.
+    """Whether *text* carries a STRUCTURED family refusal: a leading denying rule line, or ``[githooks] ...: refused``.
 
     The only reading of a call whose outcome is UNKNOWN (:mod:`dev_lab.dev._walls_outcome`): no heuristic pattern.
-    A leading rule line counts only when the text also says it refused (:data:`_DENIAL`): a successful read whose
-    output leads with an ``<ID>: ...`` line -- a review verdict ``FIRST-REVIEW: land`` (consumer #1831) -- refused
-    nothing.
+    A leading ``<ID>: ...`` line that denies nothing -- a review verdict ``FIRST-REVIEW: land`` (consumer #1831), a
+    ratchet at its record -- refused nothing.
     """
-    return (_leads_with_rule(text) and bool(_DENIAL.search(text))) or bool(_GITHOOKS.search(text))
+    return _leads_with_denying_rule(text) or bool(_GITHOOKS.search(text))
 
 
 def _family_lines(text: str) -> str:

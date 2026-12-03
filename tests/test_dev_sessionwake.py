@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, forgefeed, native_session, sessionwake
+from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, agenthooks, forgefeed, native_session, sessionwake
+from dev_lab.dev._deny_background_row import SLEEP_POLL
 from dev_lab.dev.forgeissue import IssueComment
+from dev_lab.dev.hook_adoption import HookAdoption, render
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -156,3 +159,85 @@ def test_await_prints_every_new_comment_on_a_changed_thread_and_moves_the_read_r
     assert 'alice' not in out, 'the receipt moved: a comment read once is not shown again'
     assert 'bob' not in out, 'PLANTED CONTROL: the comment AT the receipt time is not shown twice'
     assert asked[-1] == '2026-11-30T10:05:00Z'
+
+
+def test_any_live_await_for_the_session_counts_whoever_launched_it(tmp_path: Path) -> None:
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    launched = [
+        rf'"C:\py\python.exe" -m dev_lab.dev.forgefeed await --session {_SID} --follow',
+        f'/usr/bin/bash -c "python -m dev_lab.dev.forgefeed await --follow --session {_SID}"',
+        f'powershell.exe -Command "python -m dev_lab.dev.forgefeed await --session \'{_SID}\'"',
+        f'python -m dev_lab.dev.forgefeed await --session={_SID}',
+    ]
+    for cmd in launched:
+        assert sessionwake.stop_check(payload, table=lambda c=cmd: {9: (1, c)}) is None, cmd
+    stranger = f'python -m dev_lab.dev.forgefeed status {_SID}'
+    assert sessionwake.stop_check(payload, table=lambda: {9: (1, stranger)}) is not None, 'not an await'
+    reason = sessionwake.stop_check(payload, table=dict) or ''
+    assert '--follow' in reason, 'the hold names the one long-lived wake'
+
+
+def test_await_follow_streams_each_event_as_one_line_and_never_exits(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    ticks: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        ticks.append(seconds)
+        if len(ticks) == 1:
+            _forgefeed_inbox.deliver('s9', 'forge#1 (pr) changed: a')
+            _forgefeed_inbox.deliver('s9', 'forge#2 (issue) changed: b')
+        if len(ticks) == 3:
+            _forgefeed_inbox.deliver('s9', 'forge#3 (pr) changed: c')
+        if len(ticks) == 5:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.follow('s9', poll_s=1, sleep=sleep)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines == ['forge#1 (pr) changed: a', 'forge#2 (issue) changed: b', 'forge#3 (pr) changed: c']
+
+
+def test_the_wake_door_the_stop_hook_prints_passes_every_guard(tmp_path: Path) -> None:
+    """#1903: the printed door said bare ``python`` and ``timeout 25m``, both refused; each form must run as printed."""
+    rules = tmp_path / 'deny-rules.json'
+    rules.write_text(render(HookAdoption(app_name='suite', remedies={})), encoding='utf-8')
+    doors = (f'{sessionwake.await_line(_SID)} --follow', sessionwake.bounded_await_line(_SID))
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    reason = sessionwake.stop_check(payload, table=dict)
+    assert reason is not None
+    for door in doors:
+        assert door in reason, door
+        assert agenthooks.decide(door, rules) is None, door
+        assert not re.match(r'python(?:\.exe)?\s', door), f'a bare interpreter is refused: {door}'
+        assert 'timeout 25m' not in door, door
+    polling = cast('tuple[str, ...]', SLEEP_POLL['refuses'])[0]
+    assert agenthooks.decide(polling, rules), 'PLANTED CONTROL: the engine refuses'
+
+
+def test_a_delivered_batch_is_never_replayed_after_the_await_is_killed_and_restarted(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _forgefeed_inbox.deliver('s7', 'forge#5 (pr) merged')
+    _forgefeed_inbox.deliver('s7', 'forge#6 (issue) closed')
+
+    def killed(*_args: object, **_kwargs: object) -> None:
+        raise KeyboardInterrupt  # the harness's timeout kills the await mid-print
+
+    monkeypatch.setattr(sessionwake, 'emit', killed)
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.cli(['--session', 's7', '--timeout', '1 s'])
+    monkeypatch.undo()
+    capsys.readouterr()
+    stale = _forgefeed_inbox._complete(_forgefeed_inbox._inbox('s7'))[:1]
+    assert _forgefeed_inbox._advance(_forgefeed_inbox._cursor('s7'), stale) == [], 'a slower take cannot rewind it'
+    assert sessionwake.await_events('s7', timeout_s=0, sleep=lambda _s: None) == [], 'the restarted await replays none'
+
+    def stop(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.follow('s7', poll_s=1, sleep=stop)
+    assert capsys.readouterr().out == '', 'nor does a restarted --follow'
+    _forgefeed_inbox.deliver('s7', 'forge#7 (pr) opened')
+    assert [e.line for e in sessionwake.await_events('s7', timeout_s=0)] == ['forge#7 (pr) opened']

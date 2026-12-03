@@ -316,6 +316,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'filechecks',
     'ciworkflows',
     'heavybox',  # ORIGINAL: cargo builds and native syncs take the host box at a declared cost (2026-11-29)
+    'cargobox',  # ORIGINAL: an agent's bare cargo build held 17.6 GB outside the box (consumer #705, 2026-12-03)
     'ciworkflowrefusals',  # the render refusals and their placeholders, split from ciworkflows (2026-11-29)
     'ciworkflowshape',  # a rendered workflow's pure transforms, split from ciworkflows (2026-11-20)
     'backedup',  # a file replaced whole, its previous content kept: the machine-file doors' one write (2026-11-20)

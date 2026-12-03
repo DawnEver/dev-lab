@@ -5,6 +5,8 @@
   v1 #1 57502: a shared clone behind origin had its push ref-rejected and its writes stranded (ahead 33, behind
   90); a merge that conflicts is aborted, leaving the clone clean, and refused naming the merge door. A failed
   publish is REPORTED by name with its door and never raised: the local write already stands;
+* :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand: the one a diverged ledger
+  clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
 * :func:`ahead_warning` -- every task verb names a clone ahead of its origin: the count and the same door.
 
 A clone with no ``origin`` remote has nowhere to publish: both stay silent.
@@ -12,13 +14,17 @@ A clone with no ``origin`` remote has nowhere to publish: both stay silent.
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 from typing import Final
 
-from dev_lab.dev._task_io import GIT, git
+from lab_commons.log import emit
 
-__all__ = ['REMOTE', 'ahead_warning', 'door', 'publish']
+from dev_lab.dev._task_io import GIT, git
+from dev_lab.dev.taskledger import ledger
+
+__all__ = ['REMOTE', 'ahead_warning', 'door', 'main', 'publish']
 
 #: The remote the ledger clone publishes to.
 REMOTE: Final = 'origin'
@@ -88,3 +94,18 @@ def ahead_warning(root: Path) -> str | None:
         f'[task] the ledger {root.as_posix()} is {count} commit{"s" if count != 1 else ""} ahead of {REMOTE}: '
         f'its writes are unpublished.\nDoor: {door(root)}'
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m dev_lab.dev.taskpublish``: merge origin into this machine's ledger clone and push it (0), else 2."""
+    del argv
+    root = ledger()
+    if said := publish(root):
+        emit(said, err=True)
+        return 2
+    emit(f'[task] the ledger {root.as_posix()} is published', err=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

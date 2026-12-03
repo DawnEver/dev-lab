@@ -183,6 +183,25 @@ def test_on_a_scarce_host_integration_then_prs_oldest_first_precede_every_other_
     assert _order(scored) == ['lane/aged', 'pr/new', 'integrate/main', 'pr/old']
 
 
+def test_a_request_ranks_above_every_pr_head_by_family_default(tmp_path: Path) -> None:
+    """G-REQ-STARVE: a targeted request waited hours behind a seat's PR runs; it now precedes every PR head.
+
+    The one ranking's ``served_first`` tier (no second ranking): integration, then requests, then PR heads.
+    PLANTED CONTROL: a repo declaring its own ``served_first`` still orders as it declares.
+    """
+    schedule = load_schedule(tmp_path)
+    assert schedule.served_first == ('integration', 'request', 'pr')
+    pr, request = _cand('pr/old', 'pr', waited_h=30), _cand('issue/7', 'request')
+    integration = _cand('integrate/main', 'integration')
+    found = rank([pr, request, integration], {'o/r': schedule}, NOW, cost_h={})
+    assert _order(found) == ['integrate/main', 'issue/7', 'pr/old']
+    (tmp_path / 'pyproject.toml').write_text(
+        '[tool.lab_commons.schedule]\nserved_first = ["integration", "pr"]\n', encoding='utf-8'
+    )
+    declared = load_schedule(tmp_path)
+    assert _order(rank([request, pr], {'o/r': declared}, NOW, cost_h={})) == ['pr/old', 'issue/7']
+
+
 def test_a_pr_head_is_coalesced_so_one_pr_session_holds_at_most_one_run_per_part() -> None:
     """At most one PR per session in flight: a PR head is a COALESCED class (its newer tip waits behind its run).
 
