@@ -11,11 +11,12 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
+from typing import cast
 
 import pytest
 
 from dev_lab.dev import pradmit, trialmerge
-from dev_lab.dev.forgework import PullRequest
+from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.labsession import TRAILER
 from dev_lab.dev.trialmerge import shares_unmerged
 
@@ -157,3 +158,25 @@ def test_advice_spawns_a_bounded_number_of_git_processes_however_many_prs_are_op
     (said,) = pradmit.advice(repo, head=stacked, tip=_TIP, others=others)
     assert '#7' in said
     assert len(spawned) <= 2, spawned
+
+
+def test_a_trial_merge_past_its_own_bound_is_not_judged_and_the_create_proceeds(repo: Path, monkeypatch) -> None:
+    """Consumer #1923: a 14-17 s local walk must not spend the verb's deadline, nor fail the create."""
+    first = _head(repo, 'pr/first', ('feat: a', 's'))
+    _head(repo, 'pr/stacked', ('feat: b', 's'), start=first)
+    monkeypatch.setattr(pradmit, 'pr_list', lambda _client: [_open(7, 'pr/first', first)])
+    real = trialmerge._git
+    bounds: list[float] = []
+
+    def slow(root: Path, *args: str, stdin: str | None = None, timeout_s: float = 0.0) -> subprocess.CompletedProcess:
+        bounds.append(timeout_s)
+        if args[0] == 'rev-list':
+            raise subprocess.TimeoutExpired(list(args), timeout_s)
+        return real(root, *args, stdin=stdin, timeout_s=timeout_s)
+
+    monkeypatch.setattr(trialmerge, '_git', slow)
+    client = cast('Client', object())  # pr_list is replaced above: the client is never asked
+    said = pradmit.create_advice(repo, client, head='pr/stacked', base='integrate/main', budget_s=5.0)
+    assert said == ('trial merge not judged (timed out after 5 s)',)
+    assert bounds
+    assert max(bounds) <= 5.0

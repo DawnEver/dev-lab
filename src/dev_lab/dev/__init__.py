@@ -514,6 +514,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgeissue` -- issue state DERIVED from origin refs and the lane parts; the ``issue`` reads.
 * :mod:`dev_lab.dev.issueclaim` -- leased issue claims (CLAIM-UNIQUE) and the queue body rendered from them.
 * :mod:`dev_lab.dev.issuecomments` -- an issue's comments, one comment, the repo-wide listing.
+* :mod:`dev_lab.dev.forgeasks` -- ``forge asks``: every unanswered ``Ask:`` line on an open thread.
 * :mod:`dev_lab.dev.forgetaskplan` -- a tracked task's plan, scope at ready and closure derived from origin.
 * :mod:`dev_lab.dev.forgeroute` -- a run record's reds grouped by ``[tool.dev_lab.areas]``, one issue per area.
 * :mod:`dev_lab.dev.integrator` -- the merge queue DERIVED from origin refs and the tests/<part> parts.
@@ -523,6 +524,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.integrate` -- ``promote <sha>``: ORIGIN's trunk fast-forwards, by a non-forced push, to a
   full-PASS integration commit; no checkout or local branch is touched.
 * :mod:`dev_lab.dev.forgesync` -- ``forge sync``: a child merges integration, plus only the refs it watches.
+* :mod:`dev_lab.dev.syncsettle` -- the merge a failed sync step left: aborted when only its own, else named.
 * :mod:`dev_lab.dev.forgeintegration` -- ``forge integration``: per child branch, one comment or status.
 * :mod:`dev_lab.dev.forgelanes` -- the origin branches tracked, a PR head fetched, the PR a pushed lane lands by.
 * :mod:`dev_lab.dev.forgemerge` -- the merge decision: may a reviewed, clean PR merge into integration now.
@@ -599,6 +601,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.breakglassfrozen` -- USER-FROZEN-FILES at break-glass: an unreceipted frozen change is refused.
 * :mod:`dev_lab.dev.forgeadmission` -- ``forge admission <PR>``: its gates from the live diff, one ``admission`` status.
 * :mod:`dev_lab.dev.forgelanding` -- the landing gate both merge doors ask: admission, frozen, HPC verdicts, review.
+* :mod:`dev_lab.dev.forgelandingboard` -- ``forge landing board``: each ready PR's age and gate; past 24 h named (D452).
 * :mod:`dev_lab.dev.forgedeadline` -- one deadline over a whole forge verb: stopped past it, naming its phase.
 * :mod:`dev_lab.dev.forgegittimeout` -- a git timeout under a forge verb: retried, then a named diagnosis.
 * :mod:`dev_lab.dev.forgehold` -- HOLD: ``pr hold|release <N>``, a label the merge tick honors (draft refused).
@@ -868,6 +871,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.cargostep` -- each cargo workspace's ``fmt --check``, ``clippy``/``doc -D warnings``, ``test``:
   each its own verify step and result, produced as ``tests/cargo`` by a hosted job -- never wrapped in a pytest test.
 * :mod:`dev_lab.dev.heavybox` -- heavy native work (cargo, native syncs) takes the box at a declared cost.
+* :mod:`dev_lab.dev.cargobox` -- an agent's own compiling cargo line runs in the box at its learned cost.
 * :mod:`dev_lab.dev.nativelock` -- a native build runs cargo ``--locked``; a commit tracking no ``Cargo.lock`` is
   refused before any build (an HPC prep job, a local sync).
 * :mod:`dev_lab.dev.testcost` -- cost is DERIVED: the ledger against the host's ``[test_budget]`` runs what

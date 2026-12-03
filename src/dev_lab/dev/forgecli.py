@@ -14,7 +14,8 @@ for the branch flow, ``tidy`` for declared issue hygiene, ``hosts retire HOST`` 
 to close salvaged ones (neither deletes a branch),
 ``cancel-stuck <sha>`` for the forge's own stuck tasks, ``watch <sha>`` to follow a verdict read-only,
 ``ci logs|artifact <sha|pr:N|run:ID>`` to read a CI run's job logs and artifacts (read-only),
-``notices`` for a session's PR notices, ``review again <pr>`` to have a PR reviewed again,
+``notices`` for a session's PR notices, ``asks [--older-than N]`` for the open-asks queue,
+``review again <pr>`` to have a PR reviewed again,
 ``review takeover|plan <sha>`` for a session's advisory review, ``review verdict|override|queue|lenses`` for
 the seat first review, ``security release <pr> --why`` for a head's new
 security exemptions, ``headgate run --pr <N>`` for a PR head's gate statuses, ``secrets sync --task <task>`` for
@@ -29,7 +30,6 @@ import argparse
 import dataclasses
 import json
 import sys
-import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -41,6 +41,7 @@ from dev_lab.dev import (
     _forgecli_args,
     branchnotices,
     forgeadmission,
+    forgeasks,
     forgeauth,
     forgebreakglass,
     forgeci,
@@ -54,6 +55,7 @@ from dev_lab.dev import (
     forgeintegration,
     forgeissue,
     forgelabel,
+    forgelandingboard,
     forgemergecall,
     forgemergeready,
     forgenotice,
@@ -96,7 +98,7 @@ from dev_lab.dev import (
 from dev_lab.dev._forgecli_stop import stopped_said
 from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
+from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, NetworkClock, within
 from dev_lab.dev.forgefeedstatus import unheard_notice
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
@@ -114,6 +116,7 @@ __all__ = ['ISSUE_VERBS', 'NOUNS', 'PR_VERBS', 'issue_and_pr', 'main']
 _REVIEW = {'judge': forgereview_bundle.main} | dict.fromkeys(forgefirstreview_cli.VERBS, forgefirstreview_cli.main)
 NOUNS: dict[str, Callable[[list[str]], int]] = {
     'admission': forgeadmission.main,
+    'asks': forgeasks.main,
     'auth': forgeauth.main,
     'breakglass': forgebreakglass.wave_main,
     'ci': forgeci.main,
@@ -129,6 +132,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'task': forgetaskplan.task_main,
     'sync': forgesync.main,
     'integration': forgeintegration.main,
+    'landing': forgelandingboard.main,
     'merge': forgemergeready.main,
     'notices': forgenotice.main,
     'review': lambda argv: _REVIEW.get(argv[0] if argv else '', forgetakeover.main)(argv),
@@ -366,7 +370,8 @@ def issue_and_pr(
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     budget = budget_s if _budgeted(args.noun, args.verb) else write_budget_s
-    transport = within(transport, time.monotonic() + budget, f'forge {args.noun} {args.verb}', budget)
+    clock = NetworkClock()  # local git work (pr create's trial walk) is set aside, off the budget
+    transport = within(transport, clock() + budget, f'forge {args.noun} {args.verb}', budget, now=clock)
     if (refused := _forgecli_args.refused(parser, args, root, env, transport)) is not None:
         emit(refused, err=True)
         walls.refused_text(root, refused, reason=f'forge {args.noun} {args.verb}')
@@ -375,7 +380,7 @@ def issue_and_pr(
         client = client_for(root, env=env, transport=transport)
         if (args.noun, args.verb) == ('pr', 'create') and (
             said := forgetask.head_advice(args.head, root)
-            + pradmit.create_advice(root, client, head=args.head, base=args.base)
+            + pradmit.create_advice(root, client, head=args.head, base=args.base, aside=clock.aside)
         ):
             lines = [f'{pradmit.ADMISSION}: {line}' for line in said]
             emit('\n'.join(f'[forge] {line}' for line in lines), err=True)

@@ -10,8 +10,9 @@ import pytest
 from _forge_state import StateForge
 from _ops_fixtures import git
 
-from dev_lab.dev import forgedraft, walls
-from dev_lab.dev.forgebreakglass import merge_main
+from dev_lab.dev import forgedraft, forgemergecall, walls
+from dev_lab.dev._catchup_lineage import verified_heads
+from dev_lab.dev.forgebreakglass import carry_catch_up, merge_main
 from dev_lab.dev.forgedraft import NotReady, mark_ready
 from dev_lab.dev.forgegates import (
     BREAKGLASS,
@@ -23,7 +24,8 @@ from dev_lab.dev.forgegates import (
     merge_walls,
     ready_walls,
 )
-from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.forgestatus import status_list, status_post
+from dev_lab.dev.forgework import Client
 
 HEAD = 'b' * 40
 CONTRACT = 'src/pkg/contracts/schema/mesh.toml'
@@ -120,12 +122,18 @@ def test_a_refused_ready_shows_and_records_each_wall_with_its_door(
 
 
 class _Send:
-    def __init__(self) -> None:
+    """The break-glass server: it merges the PR on *forge* as break-glass does, then answers ``ok``."""
+
+    def __init__(self, forge: Client) -> None:
+        self.forge = forge
         self.sent: list[dict[str, Any]] = []
 
     def __call__(self, table: Mapping[str, Any], request: dict[str, Any]) -> tuple[int, str]:
         del table
         self.sent.append(request)
+        forgemergecall.merge(
+            self.forge, request['pr'], head=request['head'], message='break-glass', delete_branch=False, force=True
+        )
         return 0, 'merged'
 
 
@@ -140,7 +148,7 @@ def test_breakglass_without_a_verdict_at_head_is_refused_and_sends_nothing(
     forge = StateForge()
     number = _draft(forge)
     status_post(forge, HEAD, context='tests/review', state='success', description='a review is no verdict')
-    send = _Send()
+    send = _Send(forge)
     argv = [str(number), '--reason', 'forge down']
     assert merge_main(argv, cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send) == 2
     assert send.sent == []
@@ -182,7 +190,7 @@ def test_breakglass_lifts_a_draft_the_ready_judge_would_refuse(tmp_path: Path) -
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
     forge = StateForge()
     number = _draft(forge)
-    send = _Send()
+    send = _Send(forge)
     assert (
         merge_main(
             [str(number), '--reason', 'lag window'], cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send
@@ -191,3 +199,93 @@ def test_breakglass_lifts_a_draft_the_ready_judge_would_refuse(tmp_path: Path) -
     )
     assert not forge.pr_view(number).draft
     assert [request['pr'] for request in send.sent] == [number]
+
+
+def _catch_up(root: Path, integration: dict[str, str]) -> tuple[str, str]:
+    """A verified PR head, then integration (moved by *integration*) merged into it: ``(head, caught_up)``."""
+    who = ('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false')
+
+    def commit(files: dict[str, str], message: str) -> str:
+        for name, text in files.items():
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_text(text, encoding='utf-8')
+        git(root, 'add', '-A')
+        git(root, *who, 'commit', '-q', '-m', message)
+        return git(root, 'rev-parse', 'HEAD')
+
+    git(root, 'init', '-q', '-b', 'integrate/main')
+    git(root, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    pyproject = '[tool.dev_lab.ready]\nbreakglass_evidence = true\n\n[tool.dev_lab.parts]\noutput = "output/logs"\n'
+    test = 'from a import x\n\n\ndef test_x():\n    assert x == 1\n'
+    commit({'pyproject.toml': pyproject, 'src/a.py': 'x = 1\n', 'tests/test_a.py': test}, 'base')
+    git(root, 'switch', '-q', '-c', 'pr/v1/x')
+    head = commit({'docs-src/f.txt': 'f\n'}, 'author change')
+    git(root, 'switch', '-q', 'integrate/main')
+    commit(integration, 'integration moved')
+    git(root, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    git(root, 'switch', '-q', 'pr/v1/x')
+    git(root, *who, 'merge', '-q', '--no-edit', 'integrate/main')
+    return head, git(root, 'rev-parse', 'HEAD')
+
+
+@pytest.mark.parametrize(
+    ('integration', 'carries'),
+    [({'docs-src/b.txt': 'b\n'}, True), ({'src/a.py': 'x = 2\n'}, False)],
+    ids=['unreached-carries', 'reached-refuses'],
+)
+def test_a_catch_up_carries_the_verdict_only_when_forgecarry_judges_it_carries(
+    tmp_path: Path, integration: dict[str, str], *, carries: bool
+) -> None:
+    """#1372 item 5 through REACH-CARRY: a catch-up head stands on its old head's verdict only when it carries.
+
+    PLANTED CONTROL: integration changes ``src/a.py``, which the PR's test imports -- forgecarry posts nothing on the
+    new head. COVERAGE EVIDENCE beside it: the lineage walk (:func:`verified_heads`) admits BOTH catch-ups, so on the
+    reached one it keeps a verdict forgecarry refuses (pending a user ruling on retiring the walk).
+    """
+    head, caught_up = _catch_up(tmp_path, integration)
+    assert verified_heads(tmp_path, caught_up, 'integrate/main')[-1] == head, 'the walk covers either catch-up'
+    forge = StateForge()
+    status_post(forge, head, context='tests/unit', state='success', description='measured before the catch-up')
+    assert carry_catch_up(tmp_path, forge, head, caught_up) == (('tests/unit',) if carries else ())
+    at_new_head = [one.context for one in status_list(forge, caught_up) if one.state == 'success']
+    assert at_new_head == (['tests/unit'] if carries else [])
+    number = _draft(forge, sha=caught_up)
+    assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == [], 'the gate still reads the walk too'
+
+
+def test_a_catch_up_merge_keeps_the_verdict_of_the_head_before_it(tmp_path: Path) -> None:
+    """#1372 item 5 (D452): merging integration into a verified head needs no fresh per-head verdict.
+
+    PLANTED: a success at the author's head F, then integration merged into it (M). CONTROL: an author commit on top
+    of M is not covered, and is refused.
+    """
+    who = ('-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false')
+    git(tmp_path, 'init', '-q', '-b', 'integrate/main')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    _opt_in(tmp_path)
+    (tmp_path / 'a.txt').write_text('a', encoding='utf-8')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, *who, 'commit', '-q', '-m', 'base')
+    git(tmp_path, 'switch', '-q', '-c', 'pr/v1/x')
+    (tmp_path / 'f.txt').write_text('f', encoding='utf-8')
+    git(tmp_path, 'add', 'f.txt')
+    git(tmp_path, *who, 'commit', '-q', '-m', 'author change')
+    verified = git(tmp_path, 'rev-parse', 'HEAD')
+    git(tmp_path, 'switch', '-q', 'integrate/main')
+    (tmp_path / 'b.txt').write_text('b', encoding='utf-8')
+    git(tmp_path, 'add', 'b.txt')
+    git(tmp_path, *who, 'commit', '-q', '-m', 'integration moved')
+    git(tmp_path, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    git(tmp_path, 'switch', '-q', 'pr/v1/x')
+    git(tmp_path, *who, 'merge', '-q', '--no-edit', 'integrate/main')
+    caught_up = git(tmp_path, 'rev-parse', 'HEAD')
+    forge = StateForge()
+    status_post(forge, verified, context='tests/unit', state='success', description='measured before the catch-up')
+    number = _draft(forge, sha=caught_up)
+    assert breakglass_walls(tmp_path, forge, forge.pr_view(number)) == []
+    (tmp_path / 'g.txt').write_text('g', encoding='utf-8')
+    git(tmp_path, 'add', 'g.txt')
+    git(tmp_path, *who, 'commit', '-q', '-m', 'a new author change')
+    later = _draft(forge, head='pr/v1/later', sha=git(tmp_path, 'rev-parse', 'HEAD'))
+    (wall,) = breakglass_walls(tmp_path, forge, forge.pr_view(later))
+    assert wall.rule == BREAKGLASS

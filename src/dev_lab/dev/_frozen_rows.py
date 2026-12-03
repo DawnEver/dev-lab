@@ -3,9 +3,11 @@
 A ``[frozen]`` entry ``"<dir>" = { mode = "rows" }`` freezes no tree: each TOML row under it carries its own ruling
 status. A row is a table header plus its key lines (comment-only and blank lines are free). It is RULED when its
 header comment says ``RULED`` or it holds a non-empty ``decided_by`` -- a mixed annotation counts as RULED (fail
-closed) -- and PROPOSED otherwise. Changing or deleting a RULED row, and promoting a row to RULED, need a
-``User-Ruling: D<n>`` (or ``<task>/D<n>``) trailer citing a journal row in the user's own words; a PROPOSED row may
-be added or changed by the chief designer, judged only by its parse. The user's journaled ruling IS the consent.
+closed) -- and PROPOSED otherwise. Rows match by identity, never position: an array table's row by its ``id`` or
+``name`` line, else by its content, so inserting a row moves no other (#2105). Changing or deleting a RULED row, and
+promoting a row to RULED, need a ``User-Ruling: D<n>`` (or ``<task>/D<n>``) trailer citing a journal row in the
+user's own words; a PROPOSED row may be added or changed by the chief designer, judged only by its parse. The user's
+journaled ruling IS the consent.
 """
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ DOOR: Final = (
 )
 _HEADER: Final = re.compile(r'^\s*(\[\[?)\s*([^\]#]+?)\s*\]\]?\s*(#.*)?$')
 _DECIDED: Final = re.compile(r'^\s*decided_by\s*=\s*(.*?)\s*(#.*)?$')
+_IDENT: Final = re.compile(r'^\s*(?:id|name)\s*=')
 _STRINGS: Final = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
 _TRAILER: Final = re.compile(r'^User-Ruling:\s*(?:([a-z0-9]+(?:-[a-z0-9]+)*)(?:@\S+)?/)?D(\d+)\s*$', re.MULTILINE)
 #: A journal row in the user's own words: ``(user) ...``, ``user: ...``, optionally behind its own id, or a title whose
@@ -93,16 +96,43 @@ def parse_problem(path: str, text: str) -> str | None:
 
 def row_changes(path: str, old: str | None, new: str | None) -> list[str]:
     """The changes in *path* (``None``: absent) that need a user ruling, each naming its row and ruling."""
-    before, after = rows(old or ''), rows(new or '')
+    before, after = _by_table(rows(old or '')), _by_table(rows(new or ''))
     needs: list[str] = []
-    for name, row in before.items():
-        if row.ruling and (name not in after or after[name].lines != row.lines):
-            how = 'deleted' if name not in after else 'changed'
-            needs.append(f'{path} {name} is RULED ({row.ruling}) and was {how}')
-    for name, row in after.items():
-        if row.ruling and not (name in before and before[name].ruling):
-            needs.append(f'{path} {name} is promoted to RULED ({row.ruling})')
+    for table in sorted(before.keys() | after.keys()):
+        olds = [r for r in before.get(table, []) if r.ruling]
+        news = list(after.get(table, []))
+        for row in [r for r in olds if r in news]:  # unchanged, wherever an insert moved it
+            olds.remove(row)
+            news.remove(row)
+        for row in olds:
+            twin = next((n for n in news if _identity(n) is not None and _identity(n) == _identity(row)), None)
+            if twin is None and _identity(row) is None:
+                twin = next((n for n in news if n.ruling and _identity(n) is None), None)
+            if twin is not None:
+                news.remove(twin)
+            single = not row.lines[0].lstrip().startswith('[[') and table in after
+            how = 'changed' if twin is not None or single else 'deleted'
+            needs.append(f'{path} {_label(table, row)} is RULED ({row.ruling}) and was {how}')
+        needs += [f'{path} {_label(table, r)} is promoted to RULED ({r.ruling})' for r in news if r.ruling]
     return needs
+
+
+def _by_table(found: dict[str, Row]) -> dict[str, list[Row]]:
+    """*found*'s rows by table, an array table's repeats together in order: a row matches by identity, not index."""
+    tables: dict[str, list[Row]] = {}
+    for name, row in found.items():
+        tables.setdefault(name.split('#', 1)[0] if name.startswith('[') else name, []).append(row)
+    return tables
+
+
+def _identity(row: Row) -> str | None:
+    """*row*'s declared identity, its ``id`` or ``name`` key line; ``None`` when it declares none (its content is)."""
+    return next((line.strip() for line in row.lines[1:] if _IDENT.match(line)), None)
+
+
+def _label(table: str, row: Row) -> str:
+    """How a refusal names *row*: its table plus its identity, else its first key line."""
+    return f'{table} {_identity(row) or next(iter(row.lines[1:]), "")}'.rstrip()
 
 
 def citations(messages: Iterable[str]) -> list[Citation]:

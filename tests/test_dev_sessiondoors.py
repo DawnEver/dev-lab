@@ -204,13 +204,31 @@ def test_a_break_glass_merge_ends_the_pr_in_every_session_record_and_a_refused_o
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
     forge = forge_from_remote(tmp_path)
 
+    landed: set[int] = set()  # what the forge holds merged: the server merges exactly what it answers ok
+
     class _Client:
         def pr_view(self, number: int) -> PullRequest:
+            if number in landed:
+                return PullRequest(
+                    number,
+                    'fix',
+                    'closed',
+                    '',
+                    'u',
+                    'a',
+                    'pr/fix',
+                    'integrate/main',
+                    head_sha=SHA,
+                    merged=True,
+                    merge_sha='e' * 40,
+                )
             return PullRequest(number, 'fix', 'open', '', 'u', 'a', 'pr/fix', 'integrate/main', head_sha=SHA)
 
     def merge(number: int, status: int) -> int:
         def send(table: object, request: object) -> tuple[int, str]:
             del table, request
+            if status == 0:
+                landed.add(number)
             return status, 'said'
 
         argv = [str(number), '--reason', 'r']

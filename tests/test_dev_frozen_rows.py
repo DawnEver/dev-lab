@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dev_lab.dev._frozen_rows import Citation, citation_problems
+from dev_lab.dev._frozen_rows import Citation, citation_problems, row_changes
 
 #: v1-migration D246 exactly as journaled (#1872): a titled row whose title is followed by ``(user, <date>; ...``.
 D246 = (
@@ -28,7 +28,9 @@ D246 = (
     'netlist; MAPDL input file; LS-DYNA keyword file) (amends the wording of D158 B4-01, D166 (1), D154 '
     'B2-07 (p), D23). (5) BhInterpolation.jmag_smoothed retires: the JMAG-smoothed table becomes a named '
     'curve on the material card (origin vendor_library, publisher per D230 (1d)) read with linear, '
+    # spelling-off -- the journal's own spelling, quoted verbatim
     'selected by the case (amends D182 (4) P-11); CoilEndShape.jmag renames to the behaviour it computes,'
+    # spelling-on
     " provisionally measured, the word confirmed after JMAG's law is checked in the old code (amends D177"
     ' (7) Q4); negative_switch_loss moves from PlecsSettings into the neutral device loss model, native '
     "meaning the running program's own handling (amends D114 (3), vocab 5.5, D171 (3) N17). (6) The "
@@ -54,3 +56,33 @@ def test_a_row_opening_with_user_is_a_user_ruling() -> None:
 def test_a_row_not_in_the_users_words_is_refused() -> None:
     (said,) = _problems('- 2026-11-28 D246: Vendor words out of the case (agent proposal; users asked later)')
     assert 'is not a user ruling' in said
+
+
+_A = '[[adm]]  # RULED (D1)\ncarrier = ["mesh"]\n'
+_B = '[[adm]]  # RULED (D1)\ncarrier = ["cells"]\n'
+_P = '[[adm]]  # PROPOSED\ncarrier = ["new"]\n'
+
+
+def test_inserting_a_proposed_array_row_before_ruled_rows_needs_no_ruling() -> None:
+    assert row_changes('s.toml', _A + _B, _P + _A + _P + _B) == []
+
+
+def test_deleting_a_ruled_array_row_is_refused_naming_it() -> None:
+    (need,) = row_changes('s.toml', _A + _B, _P + _B)
+    assert 'carrier = ["mesh"]' in need
+    assert 'deleted' in need
+
+
+def test_editing_a_ruled_array_row_is_refused() -> None:
+    assert len(row_changes('s.toml', _A + _B, _A + _B.replace('cells', 'tubes'))) == 1
+
+
+def test_an_edited_row_with_an_id_is_named_changed() -> None:
+    old = '[[t]]  # RULED\nid = "x"\nv = 1\n'
+    (need,) = row_changes('s.toml', old, _P.replace('adm', 't') + old.replace('v = 1', 'v = 2'))
+    assert 'id = "x"' in need
+    assert 'changed' in need
+
+
+def test_promoting_an_array_row_to_ruled_is_refused() -> None:
+    assert len(row_changes('s.toml', _A, _A + _P.replace('PROPOSED', 'RULED (D2)'))) == 1

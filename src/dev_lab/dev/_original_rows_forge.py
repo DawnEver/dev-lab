@@ -60,6 +60,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'forgesecrets',
     'forgepulls',
     'forgesync',
+    'syncsettle',  # split from forgesync at the module-size band: a failed step's pending merge (#1861, 2026-12-03)
     'forgerun',
     'forgesupersede',
     'forgescope',

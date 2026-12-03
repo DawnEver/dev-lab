@@ -267,7 +267,11 @@ def _lead(
         code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post)
         return json.dumps({'code': code, 'lines': lines})
 
-    answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
+    try:
+        answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
+    except Refused as exc:  # the Box refused before any leader (a free-space floor): its own cause and door, unchanged
+        code, _lines = _inconclusive(str(exc))
+        return unreachable(f'the box refused: {exc}', Owner.SCHEDULING) if post is not None else code
     shared = json.loads(answer)
     if attached:
         emit('verify: ATTACHED to the run already in flight for this tree, env and selection; its answer:')

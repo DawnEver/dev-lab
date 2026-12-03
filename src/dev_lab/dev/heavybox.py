@@ -114,15 +114,17 @@ CARGO_PRODUCER: Final = 'verify:cargo'
 def cargo_cost(*, repo: str, crate: str, source: str) -> dict[str, float]:
     """The claim of a cargo step on *crate* (its manifest) at *source* (:func:`dev_lab.dev.buildidentity.identity`).
 
-    A re-run of a measured source claims that measure, any other source of a measured crate the crate's largest
-    (a rebuild) -- times :data:`~lab_commons.compute.learned.BOX_HEADROOM`, at least :data:`CARGO_FLOOR_GB`; a crate
-    never measured (or no *repo* to learn under) claims the declared :data:`CARGO_COST`.
+    Its :func:`~lab_commons.compute.learned.demand`: a re-run of a measured source claims that measure, any other
+    source of a measured crate the crate's largest (a rebuild) -- times
+    :data:`~lab_commons.compute.learned.BOX_HEADROOM`, at least :data:`CARGO_FLOOR_GB`; a crate never measured (or
+    no *repo* to learn under) claims :data:`CARGO_COST`.
     """
-    known = (learned.run_of(repo, CARGO_PRODUCER, (crate, source)) or learned.run_of(repo, CARGO_PRODUCER, (crate,))
-             if repo else None)  # fmt: skip
-    if known is None:
+    if not repo:
         return dict(CARGO_COST)
-    return {**CARGO_COST, 'mem_gb': max(CARGO_FLOOR_GB, round(known.peak_mem_gb * learned.BOX_HEADROOM, 3))}
+    cold = learned.Run(peak_mem_gb=CARGO_MEM_GB / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
+    prior = learned.run_of(repo, CARGO_PRODUCER, (crate,)) or cold
+    peak = learned.demand(repo, CARGO_PRODUCER, (crate, source), prior=prior)['mem_gb']
+    return {**CARGO_COST, 'mem_gb': max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3))}
 
 
 def learn_cargo(repo: str, record: Path, crate: str, source: str) -> None:
@@ -256,6 +258,12 @@ def refused(record: Path | None) -> tuple[str, ...]:
     ended = read_ended(record)
     if isinstance(ended, Refused):
         door = '`python -m lab_commons.box claims` names what holds the room; re-issue when it drains'
+        if 'OUT OF REACH' in str(ended):
+            door = (
+                'target one crate (`-p <crate> --lib`) and run it through `verify -- <paths>`, or declare the heavy '
+                'job as a `[tool.dev_lab.requests.<name>]` row with `mem = "<n> GiB"` (dev_lab.dev.forgerequest); '
+                f'{door}'
+            )
         return (f'not run -- the box did not admit it: {ended}; {door}',)
     if ended is None:
         return (f'the box crashed: it left no record at {record} of how cargo ended',)
