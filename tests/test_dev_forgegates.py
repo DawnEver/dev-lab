@@ -10,7 +10,7 @@ import pytest
 from _forge_state import StateForge
 from _ops_fixtures import git
 
-from dev_lab.dev import forgedraft, walls
+from dev_lab.dev import forgedraft, forgemergecall, walls
 from dev_lab.dev.forgebreakglass import merge_main
 from dev_lab.dev.forgedraft import NotReady, mark_ready
 from dev_lab.dev.forgegates import (
@@ -24,6 +24,7 @@ from dev_lab.dev.forgegates import (
     ready_walls,
 )
 from dev_lab.dev.forgestatus import status_post
+from dev_lab.dev.forgework import Client
 
 HEAD = 'b' * 40
 CONTRACT = 'src/pkg/contracts/schema/mesh.toml'
@@ -120,12 +121,18 @@ def test_a_refused_ready_shows_and_records_each_wall_with_its_door(
 
 
 class _Send:
-    def __init__(self) -> None:
+    """The break-glass server: it merges the PR on *forge* as break-glass does, then answers ``ok``."""
+
+    def __init__(self, forge: Client) -> None:
+        self.forge = forge
         self.sent: list[dict[str, Any]] = []
 
     def __call__(self, table: Mapping[str, Any], request: dict[str, Any]) -> tuple[int, str]:
         del table
         self.sent.append(request)
+        forgemergecall.merge(
+            self.forge, request['pr'], head=request['head'], message='break-glass', delete_branch=False, force=True
+        )
         return 0, 'merged'
 
 
@@ -140,7 +147,7 @@ def test_breakglass_without_a_verdict_at_head_is_refused_and_sends_nothing(
     forge = StateForge()
     number = _draft(forge)
     status_post(forge, HEAD, context='tests/review', state='success', description='a review is no verdict')
-    send = _Send()
+    send = _Send(forge)
     argv = [str(number), '--reason', 'forge down']
     assert merge_main(argv, cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send) == 2
     assert send.sent == []
@@ -182,7 +189,7 @@ def test_breakglass_lifts_a_draft_the_ready_judge_would_refuse(tmp_path: Path) -
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
     forge = StateForge()
     number = _draft(forge)
-    send = _Send()
+    send = _Send(forge)
     assert (
         merge_main(
             [str(number), '--reason', 'lag window'], cwd=tmp_path, client=forge, table={'endpoint': 'bg@h'}, send=send
