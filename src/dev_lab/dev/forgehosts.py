@@ -141,6 +141,8 @@ class HostCard:
     role: str = ''  # a cluster account's [deploy] role (dev_lab.dev.hpcaccount.spec); '' on a box
     held: Mapping[str, Any] = field(default_factory=dict)  # a cron tick found its lock held: the holder (mark_held)
     test_s: float = 0.0  # [test_budget] test_s, seconds (dev_lab.dev.testcost); 0: none declared, every test runs
+    #: A cluster seat's [serve.requests] bound (dev_lab.dev.forgeseatrequest.RequestBound.card); {}: it runs none.
+    requests: Mapping[str, float] = field(default_factory=dict)
 
     def favors(self, candidate: Candidate) -> bool:
         """Whether this host's declared ``[priority]`` orders *candidate* first."""
@@ -390,6 +392,7 @@ def publish_card(
     verify: Sequence[str] = (),
     role: str = '',
     test_s: float = 0.0,
+    requests: Mapping[str, float] | None = None,
 ) -> None:
     """Publish this serving host's card, with the *alarms* it raised; a refusal is said, never fatal.
 
@@ -399,7 +402,8 @@ def publish_card(
     ``[serve] parts`` rule, *size* a box's size (what a part larger than any live host is refused against),
     *verify* the contexts this account produces first (:mod:`dev_lab.dev.forgeaffinity`), *role* a cluster
     account's ``[deploy] role`` (:mod:`dev_lab.dev.hpcaccount.spec`), *test_s* its ``[test_budget] test_s``
-    (:func:`dev_lab.dev.testcost.read_budget`; ``0`` for none), read by every host's starvation guard.
+    (:func:`dev_lab.dev.testcost.read_budget`; ``0`` for none), read by every host's starvation guard, *requests* a
+    cluster seat's request bound (:mod:`dev_lab.dev.forgeseatrequest`), read by ``forge try``.
     """
     progress = progress or {}
     built = client(root)
@@ -430,6 +434,7 @@ def publish_card(
             verify=tuple(verify),
             role=role,
             test_s=test_s,
+            requests=dict(requests or {}),
         )
         say(f'[serve] host card {publish(built, card)}')
     except (ForgeCallFailed, ListingIncomplete, HostsIssueLost, OSError) as failed:

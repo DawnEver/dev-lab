@@ -58,6 +58,7 @@ from dev_lab.dev.forgeclaim import (
 )
 from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgerequest import (
+    CONTEXT_PREFIX,
     Declared,
     UndeclaredRequest,
     declared_request,
@@ -68,9 +69,11 @@ from dev_lab.dev.forgerequest import (
 )
 from dev_lab.dev.forgerequesthost import untrusted
 from dev_lab.dev.forgeschedule import NO_HOST, NOT_ADMITTED, held, over_budget
+from dev_lab.dev.forgeseatrequest import RequestBound, seat_collect, seat_refusal
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgewait import Box, Outlook
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.hpcaccount.spec import VERIFICATION
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context, producer_argv
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
@@ -114,7 +117,9 @@ class ClaimPass:
     queue: list[Ranked] = dataclasses.field(default_factory=list)
     pending: list[Work] = dataclasses.field(default_factory=list)  # left open here that this host could claim
     admitted: dict[str, tuple[Job, Admission]] = dataclasses.field(default_factory=dict)
-    requests: dict[tuple[str, str], Declared] = dataclasses.field(default_factory=dict)  # (sha, name) -> it
+    requests: dict[tuple[str, str, tuple[str, ...]], Declared] = dataclasses.field(
+        default_factory=dict
+    )  # (sha, name, paths)
     trunks: tuple[str, ...] = ()  # origin refs whose code runs for any requester (X1)
     authors: frozenset[str] = frozenset()  # whose requests run here at any served sha (X1)
     reached: dict[str, str] = dataclasses.field(default_factory=dict)  # sha -> why a git source is unreachable here
@@ -139,6 +144,14 @@ class ClaimPass:
     #: only for a ``files`` refusal: ``lacking files`` alone read as a silent stall (v1 #1 61252).
     files_held: Callable[[], str] = lambda: ''
     _held: str | None = None
+    #: A cluster seat's ``[deploy] role``: only a verification seat claims a request (ruling 2026-12-03).
+    seat_role: str = ''
+    #: A cluster seat's ``[serve.requests]`` bound (:mod:`dev_lab.dev.forgeseatrequest`); None: it runs no request.
+    request_bound: RequestBound | None = None
+    #: Every run this cluster seat holds, sha -> its status context, kept current as the pass claims.
+    seat_runs: dict[str, str] = dataclasses.field(default_factory=dict)
+    #: The key of a part this pass left waiting for room on the cluster seat ('': none): requests then wait.
+    parts_waiting: str = ''
     ahead: list[tuple[str, Mapping[str, float]]] = dataclasses.field(default_factory=list)  # (key, demand) to protect
     over: dict[str, tuple[Candidate, Mapping[str, float], Outlook]] = dataclasses.field(default_factory=dict)
 
@@ -242,6 +255,8 @@ class ClaimPass:
         """
         if wanted.kind == REQUEST:
             return self._own_request(one, wanted)
+        if self.serve.hpc and (holder := self.seat_runs.get(one.sha, '')).startswith(CONTEXT_PREFIX):
+            return one, f'waiting: {holder} holds this seat for its commit; a request run shares its cluster tree'
         if one.sha not in self.declarations:
             self.declarations[one.sha] = declared_at(self.root, one.sha)[1]
         if self.declarations[one.sha]:
@@ -274,17 +289,31 @@ class ClaimPass:
         if why := self._not_here(one, wanted):
             self.unservable.add(wanted.key)
             return one, why
-        return dataclasses.replace(one, argv=declared.argv, producer=declared.name, wall_s=round(declared.wall)), ''
+        one = dataclasses.replace(one, argv=declared.argv, producer=declared.name, wall_s=round(declared.wall))
+        if self.serve.hpc:  # a Slurm run on the part path, its selection the collect (dev_lab.dev.forgeseatrequest)
+            part = cluster_part(self.root, one.sha)
+            one = dataclasses.replace(one, cluster=dataclasses.replace(part, collect=seat_collect(wanted.paths)))
+        return one, ''
 
     def _not_here(self, one: Work, wanted: Candidate) -> str:
         """Why THIS host does not run the request *one*, ``''`` when it does (its sources probed once a tick)."""
-        if self.serve.hpc:
-            return f'{NO_HOST} on a cluster seat runs a request'
+        if self.serve.hpc and (why := self._seat_refusal(wanted)):
+            return why
         if why := untrusted(self.root, one.sha, wanted.origin, trunks=self.trunks, authors=self.authors):
             return why
         if one.sha not in self.reached:
             self.reached[one.sha] = unreachable_source(self.root, one.sha)
         return self.reached[one.sha]
+
+    def _seat_refusal(self, wanted: Candidate) -> str:
+        """Why THIS cluster seat does not claim the request *wanted* now, ``''`` when it does (ruling 2026-12-03)."""
+        if self.seat_role != VERIFICATION:
+            role = self.seat_role or 'role-less'
+            return f'{NO_HOST} on a {role} cluster seat runs a request: only a verification seat does'
+        return seat_refusal(
+            self.request_bound, self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,
+            parts_waiting=self.parts_waiting,
+        )  # fmt: skip
 
     def _blocked(self, wanted: Candidate) -> tuple[str, frozenset[str]]:
         """Why *wanted* is not claimed (``''``: it admits), and the resource names it needs."""
@@ -328,6 +357,8 @@ class ClaimPass:
         if verdict:
             return self._behind(wanted, demand)
         if self.box is None:
+            if self.serve.hpc and wanted.kind != REQUEST:
+                self.parts_waiting = self.parts_waiting or wanted.key  # parts keep the seat ahead of requests
             if 'files' not in verdict.lacking:
                 return f'{NOT_ADMITTED}: {verdict.why}'
             self._held = self.files_held() if self._held is None else self._held
@@ -380,6 +411,8 @@ class ClaimPass:
         if one.state == MINE:
             self.claimed.append(one)
             self._took(wanted, needed)
+            if self.serve.hpc:
+                self.seat_runs[one.sha] = one.context
         elif one.box:
             release(BoxClaim(one.box, 0.0))  # another host holds the part: its box claim is not ours to keep
         return one, ''

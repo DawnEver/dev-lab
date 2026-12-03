@@ -89,7 +89,7 @@ def test_room_admits_a_fresh_host_and_names_why_every_other_card_does_not() -> N
     assert fits == ['box-a']
     said = '\n'.join(why)
     assert 'box-old: card stale' in said
-    assert 'ada/alice: a cluster seat runs no request' in said
+    assert 'ada/alice: a role-less cluster seat runs no request' in said
     assert 'box-full:' in said
     assert 'g:' in said
 

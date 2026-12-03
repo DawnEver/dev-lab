@@ -6,9 +6,10 @@ request (:data:`dev_lab.dev.forgerequest.TESTS`), PLACED by the markers its file
 selection holding a ``jmag`` test.
 
 ROOM IS READ, NOT WAITED FOR. The hosts' cards (:mod:`dev_lab.dev.forgehosts`) say what each host admitted against
-on its last tick; a try is published only when some fresh card that RUNS requests -- a cluster seat runs none
-(:meth:`dev_lab.dev.forgetake.ClaimPass._not_here`) -- admits its need-set and size now
-(:func:`lab_commons.resources.admits`, the claim pass's own rule). None does: it prints ``no room``,
+on its last tick; a try is published only when some fresh card that RUNS requests -- a cluster seat only when it is a
+verification seat and the try fits the request bound its card carries (:mod:`dev_lab.dev.forgeseatrequest`, user
+ruling 2026-12-03) -- admits its need-set and size now (:func:`lab_commons.resources.admits`, the claim pass's own
+rule). None does: it prints ``no room``,
 publishes nothing and exits 3. A published try carries a ``deadline`` (``--deadline``, default 15 min): a host
 that has not claimed it by then refuses it on ``request/<n>`` as ``no room`` (:data:`dev_lab.dev.forgeschedule.
 NO_ROOM`), so the session keeps working and reads the answer later (``forge status list <sha>``).
@@ -38,6 +39,8 @@ from dev_lab.dev.forgenotice import duration
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import TESTS, Declared, UndeclaredRequest, declared_request
 from dev_lab.dev.forgeschedule import load_schedule
+from dev_lab.dev.forgeseatrequest import TABLE, RequestBound
+from dev_lab.dev.hpcaccount.spec import VERIFICATION
 
 __all__ = ['NO_ROOM_EXIT', 'main', 'room']
 
@@ -53,6 +56,16 @@ def _admits(card: HostCard, declared: Declared, demand: dict[str, float]) -> Adm
     return admits(free, demand, present=present, needs=declared.needs, what=declared.name)
 
 
+def _seat(card: HostCard, declared: Declared) -> str:
+    """Why the cluster seat *card* runs no request of *declared*'s size, ``''`` when its bound admits it."""
+    if card.role != VERIFICATION:
+        return f'a {card.role or "role-less"} cluster seat runs no request: only a verification seat does'
+    bound = RequestBound.of_card(card.requests)
+    if bound is None:
+        return f'this cluster seat declares no {TABLE} bound: it runs no request'
+    return bound.over(declared.cpu, declared.mem / GB, declared.wall)
+
+
 def room(cards: Sequence[HostCard], declared: Declared, now: datetime) -> tuple[list[str], list[str]]:
     """``(hosts with room, why each other card has none)`` for *declared* on *cards* as of *now*."""
     demand = {'cpu': declared.cpu, 'mem_gb': declared.mem / GB}
@@ -60,8 +73,8 @@ def room(cards: Sequence[HostCard], declared: Declared, now: datetime) -> tuple[
     for card in cards:
         if cause := card.staleness(now):
             why.append(f'{card.host}: card stale: {cause}')
-        elif '/' in card.host:  # card_host spells a cluster seat <cluster>/<account>: it runs no request
-            why.append(f'{card.host}: a cluster seat runs no request')
+        elif '/' in card.host and (refused := _seat(card, declared)):  # card_host spells a seat <cluster>/<account>
+            why.append(f'{card.host}: {refused}')
         elif verdict := _admits(card, declared, demand):
             fits.append(card.host)
         else:

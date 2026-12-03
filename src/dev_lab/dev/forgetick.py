@@ -67,6 +67,7 @@ from typing import Any
 
 from lab_commons.compute.learned import learned
 from lab_commons.compute.model import (
+    REQUEST,
     Candidate,
     Ranked,
     Supply,
@@ -79,6 +80,7 @@ from lab_commons.config import config_path, section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.log import emit
 
+from dev_lab.dev import forgerunstate
 from dev_lab.dev._tick_demand import demand_of
 from dev_lab.dev._tick_steps import consider, status_flushed, told, whole
 from dev_lab.dev.artifacts import remote_problem
@@ -108,6 +110,7 @@ from dev_lab.dev.forgeoutbox import unprompted_client
 from dev_lab.dev.forgerequesthost import request_authors
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import candidates, load_schedule, repo_name
+from dev_lab.dev.forgeseatrequest import bound_of
 from dev_lab.dev.forgesettled import SettledHistories
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgeunit import ForgeResults, pending_dir
@@ -167,6 +170,16 @@ def tip_first(ranked: Sequence[Ranked], integration: str) -> tuple[Ranked, ...]:
     return tuple(sorted(ranked, key=lambda one: one.candidate.ref != integration))
 
 
+def _parts_first(ranked: Sequence[Ranked], *, seat: bool) -> list[Ranked]:
+    """PARTS KEEP THE SEAT: on a cluster seat every request is considered after every part (forgeseatrequest)."""
+    return sorted(ranked, key=lambda one: one.candidate.kind == REQUEST) if seat else list(ranked)
+
+
+def _seat_runs(root: Path) -> dict[str, str]:
+    """Every run this seat holds of *root*'s repo, sha -> its status context."""
+    return {run.sha: run.context for run in forgerunstate.live(origin_url(root), refused=lambda _why: None)}
+
+
 def tick(
     root: Path,
     *,
@@ -196,6 +209,8 @@ def tick(
     claims: str | None = None,
     yields: Callable[[Candidate], str] | None = None,
     slice_s: float | None = None,
+    role: str = '',
+    seat_runs: Mapping[str, str] | None = None,
     clock: Callable[[], float] = time.monotonic,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
@@ -231,6 +246,9 @@ def tick(
     a part it holds waits, named. ``None`` holds nothing. *slice_s* is the pass's TIME SLICE, counted on *clock* from
     the tick's start (G-REQ-STARVE: a 25 min pass never reached its requests): once spent, a part is not considered
     and waits, named (:data:`~dev_lab.dev.forgeschedule.SLICE_SPENT`), while every request still is. ``None``: no slice.
+    *role* is a cluster seat's ``[deploy] role`` and *seat_runs* every run it holds, sha -> context (default: its run
+    files, :func:`dev_lab.dev.forgerunstate.live`): a verification seat claims a request within its ``[serve.requests]``
+    bound (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first.
     """
     began = clock()
     lines = status_flushed(root, client)
@@ -276,6 +294,8 @@ def tick(
         test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
         files_held=account_files_held if serve.hpc else lambda: '',
+        seat_role=role, request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
+        seat_runs=dict(_seat_runs(root) if seat_runs is None and serve.hpc else seat_runs or {}),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches
     mine = (declared(config_path(), origin_url(root)) if verify is None else tuple(verify)) if serve.hpc else ()
@@ -283,7 +303,9 @@ def tick(
         priority=lambda one: favored(one) or covers(mine, context_of(one)),
     )  # fmt: skip
     # INTEGRATION PREEMPTS PR RUNS ON ITS SEAT (dev_lab.dev.forgeyield): what *yields* holds waits, named
-    ranked = opened(tip_first(ranked, policy.integration), yields or (lambda _one: ''), lines)
+    ranked = opened(
+        tip_first(_parts_first(ranked, seat=bool(serve.hpc)), policy.integration), yields or (lambda _one: ''), lines
+    )
     if serve.hpc:  # A RETURNING VERIFY SEAT OPENS STEP BY STEP, THEN HPC ACCOUNT AFFINITY: a workstation is never gated
         held = holds(claims_of(config_path(), origin_url(root)) if claims is None else claims, policy.integration)
         ranked = opened(ranked, held, lines)

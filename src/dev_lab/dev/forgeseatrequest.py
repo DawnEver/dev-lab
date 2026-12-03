@@ -1,0 +1,133 @@
+"""A VERIFICATION CLUSTER SEAT RUNS A REQUEST, BOUNDED -- user ruling 2026-12-03 ("同意verification").
+
+A seat claims a ``forge try`` / ``forge request`` and runs it as a Slurm job through the path it runs a
+``tests/<part>`` part (:mod:`dev_lab.dev.forgerun`): the request's selection is the run's ``collect``
+(:func:`seat_collect`). Only the repository's own test producer (:data:`~dev_lab.dev.forgerequest.TESTS`) maps onto
+that path; any other producer waits for a box. A research seat never claims one.
+
+THE BOUND KEEPS PART WORK FIRST. The seat's machine file declares what one request may ask and how many run at once::
+
+    [serve.requests]     # PROPOSED (2026-12-03); absent: the seat runs no request
+    cpu = 4
+    mem = "16 GiB"
+    wall = "2 h"
+    concurrent = 1
+
+A request over it, past the cap, or met while a part of the pass waits for room on the seat, waits named
+(:func:`seat_refusal`). A request also waits while a run of its own commit holds the seat: both would share the
+commit's cluster run tree. ``forge try`` reads the same bound off the seat's card (:meth:`RequestBound.card`).
+"""
+
+from __future__ import annotations
+
+import shlex
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from lab_commons.box import GB
+from lab_commons.quantity import QuantityRefused, parse
+
+from dev_lab.dev.forgerequest import CONTEXT_PREFIX, TESTS, Declared
+from dev_lab.dev.forgeschedule import NO_HOST
+
+__all__ = ['TABLE', 'RequestBound', 'bound_of', 'seat_collect', 'seat_refusal']
+
+#: Where a seat declares its request bound: the ``requests`` key of the machine file's ``[serve]`` table.
+TABLE: Final = '[serve.requests]'
+_KEYS: Final = frozenset({'cpu', 'mem', 'wall', 'concurrent'})
+
+
+@dataclass(frozen=True)
+class RequestBound:
+    """What one request may ask of a seat, and how many it runs at once."""
+
+    cpu: float
+    mem_gb: float
+    wall_s: float
+    concurrent: int
+
+    def over(self, cpu: float, mem_gb: float, wall_s: float) -> str:
+        """Why a request of this size exceeds the bound, ``''`` when it fits."""
+        said = [
+            *([f'cpu {cpu:g} > {self.cpu:g}'] if cpu > self.cpu else []),
+            *([f'mem {mem_gb:g} GiB > {self.mem_gb:g} GiB'] if mem_gb > self.mem_gb else []),
+            *([f'wall {wall_s / 3600:g} h > {self.wall_s / 3600:g} h'] if wall_s > self.wall_s else []),
+        ]
+        return f'over the seat request bound {TABLE}: {", ".join(said)}' if said else ''
+
+    def card(self) -> dict[str, float]:
+        """The bound as a host card carries it (``forge try`` reads it there)."""
+        return {'cpu': self.cpu, 'mem_gb': self.mem_gb, 'wall_s': self.wall_s, 'concurrent': float(self.concurrent)}
+
+    @classmethod
+    def of_card(cls, row: Mapping[str, Any]) -> RequestBound | None:
+        """The bound a card carries; ``None`` when it carries none."""
+        if not row:
+            return None
+        return cls(float(row['cpu']), float(row['mem_gb']), float(row['wall_s']), int(row['concurrent']))
+
+
+def bound_of(serve: Mapping[str, Any]) -> RequestBound | None:
+    """``[serve.requests]`` of the machine file's *serve* table; ``None`` when absent, a bad row refused by key."""
+    row = serve.get('requests')
+    if row is None:
+        return None
+    if not isinstance(row, Mapping):
+        msg = f'{TABLE} is a table of {sorted(_KEYS)}; got {row!r}'
+        raise ValueError(msg)  # noqa: TRY004 -- a declaration refused by key, as every machine-file reader does
+    if wrong := sorted(_KEYS ^ set(row)):
+        msg = f'{TABLE} declares exactly {sorted(_KEYS)}; check {", ".join(wrong)}'
+        raise ValueError(msg)
+    try:
+        mem = parse(f'{TABLE} mem', row['mem'], 'size', positive=True)
+        wall = parse(f'{TABLE} wall', row['wall'], 'duration', positive=True)
+    except QuantityRefused as bad:
+        raise ValueError(str(bad)) from bad
+    cpu, concurrent = row['cpu'], row['concurrent']
+    if not isinstance(cpu, (int, float)) or cpu <= 0 or not isinstance(concurrent, int) or concurrent < 1:
+        msg = f'{TABLE} cpu must be a positive number and concurrent a positive integer; got {cpu!r}, {concurrent!r}'
+        raise ValueError(msg)
+    return RequestBound(float(cpu), mem / GB, wall, concurrent)
+
+
+def seat_refusal(
+    bound: RequestBound | None,
+    declared: Declared,
+    *,
+    sha: str,
+    runs: Mapping[str, str],
+    parts_waiting: str,
+) -> str:
+    """Why a verification seat does not claim the request *declared* at *sha* now, ``''`` when it does.
+
+    *runs* is every run this seat holds, sha -> its status context; *parts_waiting* the key of a part this pass
+    left waiting for room on the seat (``''``: none).
+    """
+    return _unrunnable(bound, declared) or _waiting(bound, sha=sha, runs=runs, parts_waiting=parts_waiting)
+
+
+def _unrunnable(bound: RequestBound | None, declared: Declared) -> str:
+    """Why this seat never runs *declared* as it stands: no bound, a producer off the part path, or over the bound."""
+    if bound is None:
+        return f'{NO_HOST} on this cluster seat runs a request: it declares no {TABLE} bound'
+    if declared.name != TESTS:
+        return f'{NO_HOST} on a cluster seat runs producer {declared.name!r}: a seat runs only the {TESTS!r} producer'
+    return bound.over(declared.cpu, declared.mem / GB, declared.wall)
+
+
+def _waiting(bound: RequestBound | None, *, sha: str, runs: Mapping[str, str], parts_waiting: str) -> str:
+    """Why a request this seat can run waits now: its commit's run, the concurrent cap, or a part waiting first."""
+    if sha in runs:
+        return f'waiting: a run of its commit ({runs[sha]}) holds this seat'
+    running = sum(context.startswith(CONTEXT_PREFIX) for context in runs.values())
+    if bound is not None and running >= bound.concurrent:
+        return f'waiting: {running} request(s) run on this seat, at {TABLE} concurrent {bound.concurrent}'
+    if parts_waiting:
+        return f'waiting: {parts_waiting} waits for room on this seat, and parts keep priority over requests'
+    return ''
+
+
+def seat_collect(paths: Sequence[str]) -> str:
+    """A request's selection as a cluster run's ``collect``: its paths, shell-quoted."""
+    return shlex.join(paths)

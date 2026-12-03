@@ -38,6 +38,7 @@ TABLES: Final[Mapping[str, Any]] = {
     'hpc': {'paging': {}},
     'writeroots': {},  # the account's writable-root allowlist (dev_lab.dev.writeroots, ruling R8)
     'test_budget': {},  # the account's test budget (dev_lab.dev.testcost.budget_defects checks its keys)
+    'serve': {'requests': {}},  # a verification seat's request bound (dev_lab.dev.forgeseatrequest), PROPOSED
 }
 #: Where an account table is opened: the door an undeclared one's refusal names.
 TABLES_DOOR: Final = 'dev_lab.dev.accounthost.TABLES'

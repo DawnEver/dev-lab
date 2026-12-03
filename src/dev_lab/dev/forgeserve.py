@@ -123,6 +123,8 @@ from lab_commons.box import Holding, holdings
 from lab_commons.box.providers import inventory
 from lab_commons.compute.model import Supply
 from lab_commons.compute.presence import Presence, declared_versions, refresh
+from lab_commons.compute.serves import SERVE_TABLE
+from lab_commons.config import section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.log import emit
 
@@ -152,6 +154,7 @@ from dev_lab.dev.forgepoller import POLL_LEASE_TICKS, polls
 from dev_lab.dev.forgeproduce import Produced, produce
 from dev_lab.dev.forgerounds import Rounds, box_now, locked_fetch, reserve, supply_now
 from dev_lab.dev.forgeschedule import host_weights
+from dev_lab.dev.forgeseatrequest import bound_of
 from dev_lab.dev.forgeservedeclared import DeclarationRefused, declaration
 from dev_lab.dev.forgeservesteps import (
     cancel_stalled,
@@ -266,13 +269,15 @@ def serve(
             'client': client, 'machine': machine, 'seat': seat, 'lease': lease, 'fetch': fetched, 'host': host,
             'usage': standing.usage if standing else None, 'weights': host_weights(table),
             'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify, 'yields': yields,
-            'reserve': None if seat is not None else functools.partial(reserving, root=root), 'slice_s': beat_s,
+            'role': role, 'slice_s': beat_s,
+            'reserve': None if seat is not None else functools.partial(reserving, root=root),
         },
         carding={
             'client': client, 'machine': machine, 'seat': seat, 'host': host, 'standing': standing, 'table': table,
             'say': say, 'alarms': raised, 'tools': tools, 'priority': priority.row(),
             'serves': serves.parts, 'withholds': sorted(serves.withholds), 'verify': verify, 'role': role,
             'test_s': budget.test if (budget := read_budget()) else 0.0,
+            'requests': bound.card() if seat is not None and (bound := bound_of(section(SERVE_TABLE))) else {},
         },
         produce=functools.partial(
             produce, root, client=client, spawn=spawn, clock=clock, say=say, lease=lease, renew_s=every,
