@@ -11,6 +11,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING, cast
 
 from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
@@ -18,6 +19,9 @@ from _forge_fake import git_out, run_git
 from dev_lab.dev._mergetrain_check import checks, failing_line, forge_parts
 from dev_lab.dev._mergetrain_core import GREEN, RED, UNDECIDED, Candidate, Check, Doors, Rider, Verdict, run_train
 from dev_lab.dev._mergetrain_git import build_candidate, touched_crates
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 INTEGRATION = 'integrate/main'
 _GIT = shutil.which('git') or 'git'
@@ -136,8 +140,8 @@ def test_forge_parts_publishes_then_reads_the_watched_verdict() -> None:
         published.append(sha)
         return ''
 
-    green = forge_parts(object(), publish, deadline_s=1, wait=lambda *_a, **_k: 0)  # type: ignore[arg-type]
-    late = forge_parts(object(), publish, deadline_s=1, wait=lambda *_a, **_k: 3)  # type: ignore[arg-type]
+    green = forge_parts(cast('Client', object()), publish, deadline_s=1, wait=lambda *_a, **_k: 0)
+    late = forge_parts(cast('Client', object()), publish, deadline_s=1, wait=lambda *_a, **_k: 3)
     assert green('a' * 40, ()).state == GREEN
     assert late('b' * 40, ()).state == UNDECIDED
     assert published == ['a' * 40, 'b' * 40]
@@ -147,7 +151,9 @@ def test_forge_parts_publishes_then_reads_the_watched_verdict() -> None:
 
 
 def _show(work: Path, sha: str, path: str) -> str:
-    done = subprocess.run([_GIT, 'show', f'{sha}:{path}'], cwd=work, capture_output=True, text=True, check=False)
+    done = subprocess.run(
+        [_GIT, 'show', f'{sha}:{path}'], cwd=work, capture_output=True, text=True, encoding='utf-8', check=False
+    )
     return done.stdout if done.returncode == 0 else ''
 
 
