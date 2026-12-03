@@ -387,6 +387,24 @@ def test_any_other_first_token_is_refused_naming_the_spelling(typed: list[str]) 
     assert '-- git push' in message
 
 
+@pytest.mark.parametrize(
+    'typed',
+    [
+        # Consumer #1849, the refused line verbatim: the forge PR evidence-body edit wrapped in netverb.
+        ['--', 'C:/v/.venv/Scripts/python.exe', '-m', 'dev_lab.dev.forge', 'pr', 'edit', '1685', '--append-line', 'x'],
+        ['--', '.venv/bin/python', '-m', 'dev_lab.dev.forge', 'pr', 'edit', '9', '--body-file', 'b.md'],
+    ],
+)
+def test_a_wrapped_forge_verb_is_refused_naming_the_forge_door_itself(typed: list[str]) -> None:
+    """#1849: the forge client retries within its own budget, so its door is the direct call, and the line says so."""
+    with pytest.raises(NotANetworkVerb) as caught:
+        spelled(typed)
+    message = str(caught.value)
+    assert '\n' not in message
+    assert f'{typed[1]} -m dev_lab.dev.forge {" ".join(typed[4:])}' in message
+    assert 'retries' in message
+
+
 def test_the_entry_point_refuses_a_bad_spelling_without_a_traceback(capsys: pytest.CaptureFixture[str]) -> None:
     """The measured crash: `-- push` used to raise FileNotFoundError; a non-verb is now exit 2."""
     assert main(['--', 'curl', 'https://x']) == 2
