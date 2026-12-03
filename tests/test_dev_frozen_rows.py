@@ -28,7 +28,9 @@ D246 = (
     'netlist; MAPDL input file; LS-DYNA keyword file) (amends the wording of D158 B4-01, D166 (1), D154 '
     'B2-07 (p), D23). (5) BhInterpolation.jmag_smoothed retires: the JMAG-smoothed table becomes a named '
     'curve on the material card (origin vendor_library, publisher per D230 (1d)) read with linear, '
+    # spelling-off -- the journal's own spelling, quoted verbatim
     'selected by the case (amends D182 (4) P-11); CoilEndShape.jmag renames to the behaviour it computes,'
+    # spelling-on
     " provisionally measured, the word confirmed after JMAG's law is checked in the old code (amends D177"
     ' (7) Q4); negative_switch_loss moves from PlecsSettings into the neutral device loss model, native '
     "meaning the running program's own handling (amends D114 (3), vocab 5.5, D171 (3) N17). (6) The "
