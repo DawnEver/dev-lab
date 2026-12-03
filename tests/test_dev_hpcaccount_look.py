@@ -430,3 +430,65 @@ def test_on_compute_is_only_for_licenses() -> None:
     said: list[str] = []
     assert look.look('u1', 'ticks', on_compute=True, say=said.append, connect=_unreached) == 2
     assert '--on-compute' in said[0]
+
+
+@pytest.mark.parametrize(('tool', 'run'), [
+    ('mapdl', 'mapdl -b -np 1 -i in.dat'),
+    ('fluent', 'fluent 2d -g -t1 -i in.jou'),
+    ('lsdyna', 'lsdyna i=in.k ncpu=1'),
+])  # fmt: skip
+def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_the_root(tool: str, run: str) -> None:
+    line = look.command_of('checkout', f'ansys-uon/2026R1 {tool}', ROOT)
+    assert f'mktemp -d {ROOT}/scratch/look-checkout.' in line
+    assert 'trap \'cd /; rm -rf "$d"\' EXIT' in line
+    assert 'module load ansys-uon/2026R1' in line
+    assert look.shlex.quote(look.CHECKOUT_DECKS[tool][1]) in line
+    assert run in line
+    assert f'timeout {look.CHECKOUT_SOLVER_S}' in line
+    for said in ('== exit status', '== wall', look.CHECKED_OUT, look.UNREACHABLE, look.DENIED, look.SOLVER_FAILED):
+        assert said in line
+    assert 'lmstat -a -c "$srv"' in line
+
+
+def test_the_decks_are_small() -> None:
+    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'lsdyna'}
+    assert all(len(deck.splitlines()) <= 40 for _, deck in look.CHECKOUT_DECKS.values())
+
+
+@pytest.mark.parametrize(
+    'arg', ['', 'ansys-uon/2026R1', 'ansys-uon/2026R1 cfx', 'ansys-uon/2026R1 mapdl;id', '$(id) mapdl']
+)
+def test_checkout_takes_a_module_and_one_of_the_three_tools(arg: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of('checkout', arg, ROOT)
+
+
+@pytest.mark.parametrize(('log', 'verdict'), [
+    ('== exit status 0\n', 'CHECKED_OUT'),
+    ('License server machine is down or not responding (-96,7:2)\n', 'UNREACHABLE'),
+    ('Licensed number of users already reached (-4,342)\n', 'DENIED'),
+    ('*** ERROR *** singular matrix\n', 'SOLVER_FAILED'),
+])  # fmt: skip
+def test_the_verdict_separates_checkout_unreachable_denied_and_solver_failure(
+    tmp_path: Path, log: str, verdict: str
+) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    (tmp_path / 'solver.log').write_text(log, encoding='utf-8')
+    rc = '0' if 'status 0' in log else '1'
+    out = subprocess.run(
+        [bash, '-c', f'cd {tmp_path.as_posix()} && rc={rc} && feats= && {look.CHECKOUT_VERDICT}'],
+        capture_output=True, text=True, check=False,
+    ).stdout  # fmt: skip
+    assert getattr(look, verdict) in out
+
+
+def test_checkout_always_runs_on_a_compute_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    assert look.look('u1', 'checkout', 'ansys-uon/2026R1 mapdl', say=said.append, **fleet) == 0
+    assert ran[0] == look.ASSOC_COMMAND
+    assert ran[1].startswith(f'timeout {look.COMPUTE_WAIT_S} srun --partition short')
+    assert said[0] == 'u1@login1: checkout ansys-uon/2026R1 mapdl (on a compute node: short)'
