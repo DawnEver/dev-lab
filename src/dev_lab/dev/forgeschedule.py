@@ -84,7 +84,7 @@ from lab_commons.compute.model import (
     Schedule,
     starved,
 )
-from lab_commons.hpc.needsets import scarce_parts, vocabulary_at
+from lab_commons.hpc.needsets import scarce_parts
 from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
@@ -95,7 +95,7 @@ from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, r
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgealarm import STARVED, Alarm
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND
-from dev_lab.dev.forgeorigin import head_login, origin_host_of
+from dev_lab.dev.forgeorigin import head_login, origin_hosts
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgerequest import (
     Declared,
@@ -108,6 +108,7 @@ from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
 from dev_lab.dev.roles import HPC, TESTS, roles_at
+from dev_lab.dev.vocabularies import vocabulary
 
 __all__ = [
     'NOT_ADMITTED',
@@ -278,9 +279,16 @@ def _git(root: Path, *args: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ''
 
 
-def _when(root: Path, sha: str, fallback: datetime) -> datetime:
-    stamp = _git(root, 'show', '-s', '--format=%cI', sha)
-    return datetime.fromisoformat(stamp).astimezone(UTC) if stamp else fallback
+def _whens(root: Path, shas: Iterable[str]) -> dict[str, datetime]:
+    """The commit time of each of *shas* this clone holds, read in ONE ``git log --no-walk`` (not one per row)."""
+    asked = ''.join(f'{sha}\n' for sha in dict.fromkeys(shas))
+    if not asked:
+        return {}
+    done = _door.run([_GIT, '-C', str(root), 'log', '--no-walk=unsorted', '--ignore-missing', '--stdin',
+                      '--format=%H %cI'], input=asked, capture_output=True, text=True, encoding='utf-8',
+                     timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
+    rows = (line.split(' ', 1) for line in done.stdout.splitlines() if ' ' in line)
+    return {sha: datetime.fromisoformat(stamp).astimezone(UTC) for sha, stamp in rows}
 
 
 def _tips(root: Path) -> dict[str, str]:
@@ -343,8 +351,12 @@ def candidates(
     waived: Callable[[str], frozenset[str]] = lambda _: frozenset(),
     prefetch: Callable[[Iterable[str]], None] = lambda _: None,
     declare: Callable[..., Declared] = declared_request,
+    judging: Callable[[], bool] = lambda: True,
 ) -> tuple[Candidate, ...]:
     """Every candidate, ONE per ref and part: the ref's newest sha (coalesced). Fetches nothing.
+
+    *judging* says whether local git time is left (``forge queue``'s judgment budget): a ref reached once it is
+    not lists its forge-derived parts whole, unfiltered by its cargo, scarce or ref-filter reading, and is said.
 
     *parts* names the parts a sha needs (:func:`dev_lab.dev.platformparts.derived` over its statuses).
     *waived* names, for a PR head sha, the scarce parts its diff does not reach
@@ -377,12 +389,21 @@ def candidates(
     )
     prefetch(sha for _, sha, *_ in served)
     trains = train_refs(root)
+    whens = _whens(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
+    hosts = origin_hosts(root, (sha for _, sha, *_ in served))
+    cargostep.prefetch(root, (sha for _, sha, *_ in served))  # a few git processes for every sha's workspaces
+    unjudged = 0
     for ref, sha, kind, labels, number, pr_author in served:
-        if not number and _is_train(ref, trains):  # a PR-less train needs its cargo part alone
+        judged = judging()
+        if not judged:  # the git budget is spent: its forge-derived parts, listed whole and unjudged
+            unjudged += 1
+            needed = [] if not number and _is_train(ref, trains) else list(parts(sha))
+            reached |= {(ref, sha, row) for row in needed}
+        elif not number and _is_train(ref, trains):  # a PR-less train needs its cargo part alone
             needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
         else:
             needed = _with_cargo(root, client, sha, parts(sha))
-        if kind == PR:
+        if kind == PR and judged:
             skipped = waived(sha)
             needed = [part for part in needed if part not in skipped]
             scarce = scarce_parts({row_part(row) for row in needed}, _scarce(root, sha))  # a row names its part
@@ -395,16 +416,18 @@ def candidates(
                 sha,
                 platform,
                 kind,
-                _when(root, sha, now),
+                whens.get(sha, now),
                 scope_of(kind, labels),
                 labels=labels,
                 number=number,
                 origin=by,
-                origin_host=origin_host_of(root, sha) if by else '',
+                origin_host=hosts.get(sha, '') if by else '',
                 session=ref,
             )
             for platform in needed
         ]
+    if unjudged:
+        say(f'[serve] {unjudged} of {len(served)} refs listed unjudged: the local git budget was spent')
     found += requested
     return tuple(one for one in found if (one.ref, one.sha, one.platform) in reached or _ref_served(root, one, say))
 
@@ -423,7 +446,7 @@ def _with_cargo(root: Path, client: Client, sha: str, needed: Sequence[str]) -> 
 def _scarce(root: Path, sha: str) -> frozenset[str]:
     """The scarce resources commit *sha* declares (:mod:`dev_lab.dev.forgescarce`); none when unreadable."""
     try:
-        return frozenset(vocabulary_at(root, sha).scarce)
+        return frozenset(vocabulary(root, sha).scarce)
     except ValueError, OSError, subprocess.SubprocessError:
         return frozenset()
 
