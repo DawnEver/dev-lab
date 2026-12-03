@@ -71,7 +71,7 @@ def git_merge(root: Path, raw: dict[str, object], number: int, head: str) -> tup
     ref = str(side.get('ref') or '')
     base = str(side.get('sha') or '')
     try:
-        if not base or len(present(root, (base, head))) < 2:  # noqa: PLR2004 -- both shas held
+        if not base or len(present(root, (base, head))) < len((base, head)):  # both shas held
             _fetch(root, ref, number)
             base = base or rev(root, f'origin/{ref}') or ''
         found = trial(root, base or f'origin/{ref}', head)
