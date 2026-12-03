@@ -36,6 +36,7 @@ from lab_commons.log import emit
 from lab_commons.quantity import parse
 
 from dev_lab.dev import _forgefeed_inbox, native_session, proctable
+from dev_lab.dev.venvpath import running_interpreter
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -49,6 +50,7 @@ __all__ = [
     'await_armed',
     'await_events',
     'await_line',
+    'bounded_await_line',
     'cli',
     'follow',
     'goal_active',
@@ -69,8 +71,13 @@ _AWAIT: Final = re.compile(r'-m\s+dev_lab\.dev\.forgefeed\s+await\b')
 
 
 def await_line(session: str) -> str:
-    """The neutral line that waits on *session*'s queue."""
-    return f'python -m dev_lab.dev.forgefeed await --session {session}'
+    """The neutral line that waits on *session*'s queue, through the venv's absolute interpreter the guards accept."""
+    return f'{running_interpreter()} -m dev_lab.dev.forgefeed await --session {session}'
+
+
+def bounded_await_line(session: str) -> str:
+    """The bounded background form: an outer ``timeout`` the await's own ``--timeout`` always beats."""
+    return f'timeout 30m {await_line(session)} --timeout "25 min"'
 
 
 @dataclass(frozen=True)
@@ -167,7 +174,7 @@ def stop_check(
     return (
         f'{RULE}: this session has an active goal but no wake armed -- a forge event would not re-invoke it. '
         f'Arm it once as a Monitor (or any background process): {await_line(session)} --follow ; or as a bounded '
-        f'background command: timeout 30m {await_line(session)}'
+        f'background command: {bounded_await_line(session)}'
     )
 
 

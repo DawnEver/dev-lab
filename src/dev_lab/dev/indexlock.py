@@ -28,7 +28,6 @@ from typing import Final
 from lab_commons.census import Process, processes
 from lab_commons.log import emit
 
-from dev_lab.dev import liverun
 from dev_lab.dev.checkout import git_out
 
 __all__ = ['BOUND_S', 'DOOR', 'LANE_DOOR', 'clear', 'lane_locks', 'locks', 'main', 'reap', 'remedy']
@@ -137,6 +136,8 @@ def reap(
             stale.append((lock, why))
     if not stale:
         return ()
+    from dev_lab.dev import liverun  # noqa: PLC0415 -- indexlock.remedy is on the hook path; only a reap pays for liverun
+
     if held := liverun.removal_holders(lane, census=census or processes, me=me):
         return tuple(f'kept     {lock}  (a live process holds this lane: pid {held[0].pid})' for lock, _ in stale)
     lines: list[str] = []

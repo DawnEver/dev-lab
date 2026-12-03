@@ -8,13 +8,16 @@ from __future__ import annotations
 
 import io
 import json
+import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
-from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, forgefeed, native_session, sessionwake
+from dev_lab.dev import _forgefeed_inbox, _forgefeed_session, agenthooks, forgefeed, native_session, sessionwake
+from dev_lab.dev._deny_background_row import SLEEP_POLL
 from dev_lab.dev.forgeissue import IssueComment
+from dev_lab.dev.hook_adoption import HookAdoption, render
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -193,3 +196,20 @@ def test_await_follow_streams_each_event_as_one_line_and_never_exits(
         sessionwake.follow('s9', poll_s=1, sleep=sleep)
     lines = capsys.readouterr().out.splitlines()
     assert lines == ['forge#1 (pr) changed: a', 'forge#2 (issue) changed: b', 'forge#3 (pr) changed: c']
+
+
+def test_the_wake_door_the_stop_hook_prints_passes_every_guard(tmp_path: Path) -> None:
+    """#1903: the printed door said bare ``python`` and ``timeout 25m``, both refused; each form must run as printed."""
+    rules = tmp_path / 'deny-rules.json'
+    rules.write_text(render(HookAdoption(app_name='suite', remedies={})), encoding='utf-8')
+    doors = (f'{sessionwake.await_line(_SID)} --follow', sessionwake.bounded_await_line(_SID))
+    payload = {'session_id': _SID, 'transcript_path': _transcript(tmp_path, (False,))}
+    reason = sessionwake.stop_check(payload, table=dict)
+    assert reason is not None
+    for door in doors:
+        assert door in reason, door
+        assert agenthooks.decide(door, rules) is None, door
+        assert not re.match(r'python(?:\.exe)?\s', door), f'a bare interpreter is refused: {door}'
+        assert 'timeout 25m' not in door, door
+    polling = cast('tuple[str, ...]', SLEEP_POLL['refuses'])[0]
+    assert agenthooks.decide(polling, rules), 'PLANTED CONTROL: the engine refuses'
