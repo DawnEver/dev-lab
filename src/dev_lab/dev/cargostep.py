@@ -76,6 +76,10 @@ COMMANDS: Final = ('fmt', 'clippy', 'doc', 'test')
 ITEM_ENTRY: Final = 'dev_lab.dev.cargostep:run_item'
 #: The lab-commons prep entry (``module:function``, ``items(tree, sha)``) listing :data:`PART`'s array items.
 ITEMS_ENTRY: Final = 'dev_lab.dev.cargostep:items'
+#: One git read's bound, seconds: a stalled object store is named, never waited out.
+_GIT_TIMEOUT_S: Final = 60.0
+#: Words in a ``cat-file --batch`` header that a body follows: ``<oid> blob <size>``.
+_BLOB_HEADER: Final = 3
 
 
 def node(manifest: str, command: str) -> str:
@@ -97,22 +101,45 @@ def tracked_workspaces(root: Path) -> tuple[str, ...]:
     return workspaces(root, [one for one in listed.stdout.split('\0') if one])
 
 
-def workspaces_at(root: Path, sha: str) -> tuple[str, ...]:
-    """The :func:`workspaces` commit *sha* of *root* tracks, read from git alone; none when *sha* is unreadable."""
+def workspaces_at(root: Path, sha: str, *, timeout_s: float = _GIT_TIMEOUT_S) -> tuple[str, ...]:
+    """The :func:`workspaces` commit *sha* of *root* tracks, read from git alone; none when *sha* is unreadable.
+
+    TWO git processes whatever the manifest count -- the tree listing, then every manifest in one ``cat-file
+    --batch`` -- each bounded by *timeout_s*: a ``git show`` per manifest per candidate spent most of ``forge
+    queue``'s 900 s deadline on a 16-crate consumer (a consumer, 2026-12-03).
+    """
     git = shutil.which('git') or 'git'
-
-    def read(*args: str) -> str | None:
-        done = _door.run([git, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8')
-        return None if done.returncode else done.stdout
-
-    listed = read('ls-tree', '-r', '-z', '--name-only', sha)
-    if listed is None:
+    listed = _door.run([git, '-C', str(root), 'ls-tree', '-r', '-z', sha], capture_output=True, text=True,
+                       encoding='utf-8', input='', timeout=timeout_s, check=False)  # fmt: skip
+    if listed.returncode:
         return ()
-    manifests = [one for one in listed.split('\0') if PurePosixPath(one).name == 'Cargo.toml']
-    found = [one for one in manifests if 'workspace' in _table(read('show', f'{sha}:{one}'))]
-    if not found and 'Cargo.toml' in manifests:
+    blobs: dict[str, str] = {}
+    for entry in filter(None, listed.stdout.split('\0')):
+        meta, _, path = entry.partition('\t')
+        if PurePosixPath(path).name == 'Cargo.toml' and meta.split()[1:2] == ['blob']:
+            blobs[path] = meta.split()[2]
+    texts = _blobs(git, root, list(blobs.values()), timeout_s)
+    found = [one for one, oid in blobs.items() if 'workspace' in _table(texts.get(oid))]
+    if not found and 'Cargo.toml' in blobs:
         found.append('Cargo.toml')
     return tuple(sorted(found))
+
+
+def _blobs(git: str, root: Path, oids: list[str], timeout_s: float) -> dict[str, str]:
+    """Every blob of *oids* by its id, read in ONE ``git cat-file --batch``; one git cannot read is absent."""
+    if not oids:
+        return {}
+    done = _door.run([git, '-C', str(root), 'cat-file', '--batch'], input=''.join(f'{oid}\n' for oid in oids).encode(),
+                     capture_output=True, timeout=timeout_s, check=False)  # fmt: skip
+    out: bytes = done.stdout
+    at, texts = 0, dict[str, str]()
+    while (end := out.find(b'\n', at)) >= 0:
+        header, at = out[at:end].decode().split(), end + 1
+        if len(header) == _BLOB_HEADER:  # '<oid> missing' has two words and no body
+            size = int(header[2])
+            texts[header[0]] = out[at : at + size].decode('utf-8', errors='replace')
+            at += size + 1
+    return texts
 
 
 def _table(text: str | None) -> dict[str, object]:
