@@ -73,7 +73,8 @@ def rescue(
         return 2
     env = root / HOME / f'{lock_digest(root)}-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     env.parent.mkdir(parents=True, exist_ok=True)
-    child = child_env({'UV_PROJECT_ENVIRONMENT': str(env)}, drop=('VIRTUAL_ENV',))
+    # an ambient UV_PYTHON never selects: the project's requires-python decides (consumer #1934)
+    child = child_env({'UV_PROJECT_ENVIRONMENT': str(env)}, drop=('VIRTUAL_ENV', 'UV_PYTHON'))
     ran = run([uv, 'sync', '--frozen'], cwd=root, env=child, check=False)
     if ran.returncode or not env.joinpath(*_PYTHON).is_file():
         say(f'REFUSED: [{RULE}] `uv sync --frozen` into {env} failed (exit {ran.returncode}); {link} is unchanged.')

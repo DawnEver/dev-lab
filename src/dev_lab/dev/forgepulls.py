@@ -46,6 +46,7 @@ __all__ = [
     'issues',
     'marker',
     'marker_kinds',
+    'open_pr_on',
     'pages',
     'pr_by_head',
     'pr_list',
@@ -231,6 +232,15 @@ def pr_list(client: Client, *, state: str = 'open') -> tuple[PullRequest, ...]:
             return ()
         raise
     return tuple(sorted((pull_of(item) for item in raw), key=lambda pr: pr.number))
+
+
+def open_pr_on(client: Client, head: str) -> PullRequest | None:
+    """The open pull request whose head is branch *head*, read NOW; ``None`` with none.
+
+    G-BG-BRANCH-GONE: a deleter that trusted an earlier listing deleted the head of a PR opened since, leaving it
+    open on a branch origin no longer holds. Every origin-branch deleter asks this at delete time.
+    """
+    return next((pr for pr in pr_list(client) if pr.head == head), None)
 
 
 def pr_by_head(client: Client, head: str, base: str) -> PullRequest | None:
