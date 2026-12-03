@@ -84,7 +84,7 @@ from dev_lab.ops.config import Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
-from dev_lab.ops.statelock import exclusive
+from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
 
@@ -255,6 +255,9 @@ class Server:
         try:
             with exclusive(self.state):
                 return verbs[parsed.action](parsed.fields)
+        except StateBusy:
+            # No request was admitted; the verb returns the contention door, without writing locked state.
+            raise
         except BreakglassRefused as refused:
             line_ = {'action': parsed.action, 'outcome': f'refused: {refused}'}
             self._announce(line_, f'break-glass {parsed.action} REFUSED', str(refused))
