@@ -75,7 +75,8 @@ RECURSIVE_DELETE: dict[str, object] = {
     'hazard': 'a raw recursive delete judges deletability by hand; on 2026-10-27 one took a MAIN checkout.',
     'remedy': (
         f'{DOOR_SLOT} -m dev_lab.dev.scratch clear <NAME> --yes|dev_lab.dev.branchset --apply'
-        '|dev_lab.dev.branchset --discard <branch> --approved <why>|detached: dev_lab.dev.worktrees --remove <name>'
+        '|dev_lab.dev.branchset --discard <branch> --approved <why>'
+        '|one tree, on a branch or detached: dev_lab.dev.worktrees --remove <name>'
         '|a whole clone, or a plain dir the user approved (no .git, in home):'
         ' dev_lab.dev.cloneremove <path> --approved <why>; never a worktree, else ask the user'
     ),
