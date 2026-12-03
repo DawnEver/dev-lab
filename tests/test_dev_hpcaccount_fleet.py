@@ -166,7 +166,9 @@ def test_the_remote_runs_the_accounts_own_deploy() -> None:
     argv = [deploy_command(_FLEET[0], Target('login02.example', '/r/src'), _SRC)]
     python = shell_interpreter('.')
     checked = f'cd /r/src/repos/dev-lab && {python} -c {shlex.quote(minor_check(VERSION))} && {python}'
-    assert f'{checked} -m dev_lab.dev.hpcaccount deploy' in argv[-1], 'its minor is checked before it runs'
+    assert f'{checked} -u -m dev_lab.dev.hpcaccount deploy' in argv[-1], (
+        'its minor is checked before it runs, unbuffered'
+    )
     assert '--grant-table' in argv[-1], 'the declared slice is the one source of the grant the deploy writes'
 
 
