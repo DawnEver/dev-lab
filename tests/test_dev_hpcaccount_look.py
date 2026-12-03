@@ -5,6 +5,7 @@ Measured 2026-11-23: a hung tick on a key-only account could not be seen at all.
 
 from __future__ import annotations
 
+import os
 import re
 import shutil
 import subprocess
@@ -434,8 +435,8 @@ def test_on_compute_is_only_for_licenses() -> None:
 
 @pytest.mark.parametrize(('tool', 'run'), [
     ('mapdl', 'mapdl -b -np 1 -i in.dat'),
-    ('fluent', 'fluent 2d -gu -driver null -t1 -i in.jou'),
-    ('fluent-tui', 'fluent 2d -g -nm -t1 < in.jou'),
+    ('fluent', 'fluent 2ddp -g -t1 -i in.jou < /dev/null'),
+    ('fluent-gu', 'fluent 2ddp -gu -driver null -nm -t1 -i in.jou < /dev/null'),
     ('lsdyna', 'lsdyna i=in.k ncpu=1'),
 ])  # fmt: skip
 def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_the_root(tool: str, run: str) -> None:
@@ -452,7 +453,7 @@ def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_th
 
 
 def test_the_decks_are_small() -> None:
-    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'fluent-tui', 'lsdyna'}
+    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'fluent-gu', 'lsdyna'}
     assert all(len(deck.splitlines()) <= 40 for _, deck in look.CHECKOUT_DECKS.values())
 
 
@@ -599,3 +600,22 @@ def test_a_failed_openfoam_run_shows_its_blockmesh_and_solver_logs() -> None:
     line = look.command_of('checkout', 'openfoam-uoneasy/11-foss-2023a openfoam', ROOT)
     assert 'if [ "$rc" != 0 ]; then for f in log.blockMesh log.solver' in line
     assert f'tail -n {look.OPENFOAM_TAIL} "$f"' in line
+
+
+def test_every_run_reads_stdin_from_dev_null_and_fluent_journals_end_with_exit() -> None:
+    assert all(run.endswith('< /dev/null') for run in look._CHECKOUT_RUNS.values())
+    assert all(look.CHECKOUT_DECKS[tool][1].endswith('exit yes\n') for tool in ('fluent', 'fluent-gu'))
+
+
+def test_openfoam_sources_its_environment_and_names_it_when_unset(tmp_path: Path) -> None:
+    line = look.OPENFOAM_RUN
+    assert line.index('. "$FOAM_BASH"') < line.index('command -v foamRun')
+    assert '. "$WM_PROJECT_DIR/etc/bashrc"' in line
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    env = {'PATH': os.environ.get('PATH', '')}
+    done = subprocess.run([bash, '-c', line], capture_output=True, text=True, check=False, cwd=tmp_path, env=env)
+    assert done.returncode == 1
+    assert look.FOAM_UNSET in done.stdout
+    assert 'cp:' not in done.stdout + done.stderr

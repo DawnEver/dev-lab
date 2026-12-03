@@ -46,7 +46,7 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   ``licenses <module> --on-compute`` runs the same probe in one short read-only ``srun`` step on a compute node, on the
   partition and QOS :func:`~dev_lab.dev.hpcaccount.prep.route` gives the account (:func:`compute_step`, bounded);
 * ``checkout <module> <tool>`` -- always in a compute step (as ``--on-compute``): *tool* (``mapdl``, ``fluent``,
-  ``fluent-tui``, ``lsdyna``; any module version) runs its embedded deck (:data:`CHECKOUT_DECKS`) in a scratch dir
+  ``fluent-gu``, ``lsdyna``; any module version) runs its embedded deck (:data:`CHECKOUT_DECKS`) in a scratch dir
   under the account's root, removed on exit, while ``lmstat`` names the features this user holds; then exit status,
   wall time and ONE verdict -- license checked out, server unreachable, refused, or solver failed after checkout
   (:data:`CHECKOUT_VERDICT`); ``openfoam`` runs a tutorial case two steps, ran or failed. Its only write is that
@@ -365,8 +365,8 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
             'd,1,all\nd,2,uy\nd,2,uz\nf,2,fx,1000\nfinish\n/solu\nsolve\nfinish\n/exit,nosave\n'
         ),
     ),
-    'fluent': ('in.jou', '/define/models/solver/pressure-based yes\n/exit yes\n'),
-    'fluent-tui': ('in.jou', '/define/models/solver/pressure-based yes\n/exit yes\n'),
+    'fluent': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
+    'fluent-gu': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
     'lsdyna': (
         'in.k',
         (
@@ -376,21 +376,29 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
         ),
     ),
 }
-#: How each tool is started on its deck, stdin included, its output on stdout. ``fluent`` runs without the Cortex
-#: GUI (``-gu -driver null``: measured 2026-12-03 on Ada, ``-g -nm`` segfaulted in Cortex after the checkout);
-#: ``fluent-tui`` skips Cortex altogether, the pure solver reading the journal as TUI commands on stdin.
+#: How each tool is started on its deck, its output on stdout, stdin ``/dev/null`` so a prompt fails fast. Fluent
+#: takes its version first and its journal by ``-i`` (measured 2026-12-03 on Ada: a journal on stdin answered an
+#: endless ``version>`` prompt); ``fluent`` is the plain batch line, ``fluent-gu`` the Cortex-less one for when
+#: Cortex dies ("There is no active application").
 _CHECKOUT_RUNS: Final = {
     'mapdl': 'mapdl -b -np 1 -i in.dat < /dev/null',
-    'fluent': 'fluent 2d -gu -driver null -t1 -i in.jou < /dev/null',
-    'fluent-tui': 'fluent 2d -g -nm -t1 < in.jou',
+    'fluent': 'fluent 2ddp -g -t1 -i in.jou < /dev/null',
+    'fluent-gu': 'fluent 2ddp -gu -driver null -nm -t1 -i in.jou < /dev/null',
     'lsdyna': 'lsdyna i=in.k ncpu=1 < /dev/null',
 }
 #: The tools ``checkout`` runs: each licensed one's deck, and ``openfoam`` (no license: :data:`OPENFOAM_RUN`).
 CHECKOUT_TOOLS: Final = (*_CHECKOUT_RUNS, 'openfoam')
-#: ``openfoam``'s case, copied into the scratch dir, its ``endTime`` set to two time steps, then ``blockMesh`` and the
-#: solver, each to its own log there: OpenFOAM 11+ (``foamRun`` on ``PATH``) the ``incompressibleFluid/cavity``
-#: tutorial under ``foamRun -solver incompressibleFluid``, else the icoFoam cavity, else simpleFoam's pitzDaily.
+#: What ``openfoam`` says when the module set no OpenFOAM environment to source (measured 2026-12-03 on Ada:
+#: ``openfoam-uoneasy/11-foss-2023a`` leaves ``$FOAM_TUTORIALS`` unset until its bashrc is sourced).
+FOAM_UNSET: Final = 'OpenFOAM environment not set: FOAM_BASH/WM_PROJECT_DIR unset'
+#: ``openfoam``: its environment sourced (``$FOAM_BASH``, else ``$WM_PROJECT_DIR/etc/bashrc``), its case copied into
+#: the scratch dir with ``endTime`` set to two time steps, then ``blockMesh`` and the solver, each to its own log:
+#: OpenFOAM 11+ (``foamRun`` on ``PATH``) the ``incompressibleFluid/cavity`` tutorial under
+#: ``foamRun -solver incompressibleFluid``, else the icoFoam cavity, else simpleFoam's pitzDaily.
 OPENFOAM_RUN: Final = (
+    'if [ -n "$FOAM_BASH" ]; then . "$FOAM_BASH"; elif [ -n "$WM_PROJECT_DIR" ]; then '
+    '. "$WM_PROJECT_DIR/etc/bashrc"; fi; if [ -z "$FOAM_TUTORIALS" ]; then '
+    f'echo "== {FOAM_UNSET}"; exit 1; fi; '
     't=$FOAM_TUTORIALS; if command -v foamRun > /dev/null; then c=$t/incompressibleFluid/cavity; '
     's="foamRun -solver incompressibleFluid"; elif [ -d "$t/incompressible/icoFoam/cavity/cavity" ]; then '
     'c=$t/incompressible/icoFoam/cavity/cavity; s=icoFoam; else c=$t/incompressible/simpleFoam/pitzDaily; '
