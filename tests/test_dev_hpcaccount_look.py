@@ -453,7 +453,7 @@ def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_th
 
 
 def test_the_decks_are_small() -> None:
-    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'fluent-gu', 'fluent-nocortex', 'fluent-syslibs', 'lsdyna'}
+    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'fluent-gu', 'fluent-nocortex', 'fluent-libstdcxx', 'lsdyna'}
     assert all(len(deck.splitlines()) <= 40 for _, deck in look.CHECKOUT_DECKS.values())
 
 
@@ -606,7 +606,7 @@ def test_every_run_reads_stdin_from_dev_null_and_fluent_journals_end_with_exit()
     assert all('< /dev/null' in run for run in look._CHECKOUT_RUNS.values())
     assert all(
         look.CHECKOUT_DECKS[tool][1].endswith('exit yes\n')
-        for tool in ('fluent', 'fluent-gu', 'fluent-nocortex', 'fluent-syslibs')
+        for tool in ('fluent', 'fluent-gu', 'fluent-nocortex', 'fluent-libstdcxx')
     )
 
 
@@ -640,17 +640,23 @@ def test_fluent_nocortex_keeps_only_the_flags_fluent_help_lists() -> None:
         assert part in line
 
 
-def test_fluent_syslibs_preloads_the_system_libstdcxx_only_when_it_is_newer(tmp_path: Path) -> None:
-    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-syslibs', ROOT)
-    assert 'LD_PRELOAD=$syslib fluent 2ddp -g -t1 -i in.jou' in line
-    assert 'if [ "$rel" = "system newer than bundled" ]' in line
+def test_fluent_libstdcxx_prefers_fluents_own_then_gcccore_and_skips_when_the_system_satisfies(
+    tmp_path: Path,
+) -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-libstdcxx', ROOT)
+    assert line.index('used="fluent own"') < line.index('module load GCCcore/13.3.0') < line.index('Qt5 was built on')
+    assert 'if [ "$sysok" = yes ]; then' in line
+    assert 'LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" fluent 2ddp -g -t1 -i in.jou' in line
+    assert '== libstdc++ used: $dir' in line
+    assert 'LD_PRELOAD' not in line
     bash = shutil.which('bash')
     if bash is None:
         pytest.skip('no bash')
-    (tmp_path / 'solver.log').write_text(look.SYSTEM_NOT_NEWER + ' (bundled newer than system)\n', encoding='utf-8')
+    said = 'skipped: the system libstdc++ (GLIBCXX_3.4.30) satisfies cortex (GLIBCXX_3.4.30)'
+    (tmp_path / 'solver.log').write_text(said + '\n', encoding='utf-8')
     script = f'cd {tmp_path.as_posix()} && rc=0 && logfeats= && seats= && {look.CHECKOUT_VERDICT}'
     out = subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout
-    assert out.strip() == f'== checkout: {look.SYSTEM_NOT_NEWER}'
+    assert out.strip() == f'== checkout: {said}'
 
 
 @pytest.mark.parametrize(('bmax', 'smax', 'rel'), [
@@ -663,7 +669,7 @@ def test_glibcxx_versions_compare_numerically(bmax: str, smax: str, rel: str) ->
     bash = shutil.which('bash')
     if bash is None:
         pytest.skip('no bash')
-    script = f'bmax={bmax}; smax={smax}; {look._GLIBCXX_RELATION}; echo "$rel"'
+    script = f'{look._GMAX}bmax={bmax}; smax={smax}; {look._GLIBCXX_RELATION}; echo "$rel"'
     assert subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout.strip() == rel
 
 
@@ -681,7 +687,34 @@ def test_gmax_reads_the_highest_glibcxx_without_binutils(tmp_path: Path) -> None
 
 def test_fluent_diag_reruns_ldd_under_fluents_environment_and_names_cortexs_glibcxx() -> None:
     line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-diag', ROOT)
-    for part in ('grep -qw -e -env', 'fluent -env', '*/fluent/fluent*/lnamd64*', '*/cortex/lnamd64*',
-                 "under fluent's environment: not found", '(none remain)',
+    for part in ('*/lnamd64/syslib', '*/fluent/fluent*/lnamd64*', '*/cortex/lnamd64*',
+                 "under fluent's library dirs: not found", '(none remain)',
                  'GLIBCXX the cortex binary requires'):  # fmt: skip
         assert part in line
+
+
+@pytest.mark.parametrize(('need', 'smax', 'sysok'), [
+    ('GLIBCXX_3.4.30', 'GLIBCXX_3.4.25', 'no'),
+    ('GLIBCXX_3.4.25', 'GLIBCXX_3.4.30', 'yes'),
+    ('GLIBCXX_3.4.30', 'GLIBCXX_3.4.30', 'yes'),
+    ('', 'GLIBCXX_3.4.25', 'unknown'),
+])  # fmt: skip
+def test_system_satisfies_cortex_compares_its_required_glibcxx(need: str, smax: str, sysok: str) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    script = f'{look._GMAX}need={need}; smax={smax}; {look._SYSTEM_SATISFIES}; echo "$sysok"'
+    assert subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout.strip() == sysok
+
+
+def test_the_bundled_libstdcxx_is_the_real_so_never_its_gdb_py(tmp_path: Path) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    syslib = tmp_path / 'lnamd64' / 'syslib'
+    syslib.mkdir(parents=True)
+    (syslib / 'libstdc++.so.6.0.33-gdb.py').write_text('# gdb', encoding='utf-8')
+    (syslib / 'libstdc++.so.6.0.33').write_bytes(b'\x00GLIBCXX_3.4.33\x00')
+    find = look._GLIBCXX.split('bundled=$(', 1)[1].split('); ', 1)[0].replace('"$top"', tmp_path.as_posix())
+    out = subprocess.run([bash, '-c', find], capture_output=True, text=True, check=False).stdout.strip()
+    assert out.endswith('lnamd64/syslib/libstdc++.so.6.0.33')

@@ -46,7 +46,7 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   ``licenses <module> --on-compute`` runs the same probe in one short read-only ``srun`` step on a compute node, on the
   partition and QOS :func:`~dev_lab.dev.hpcaccount.prep.route` gives the account (:func:`compute_step`, bounded);
 * ``checkout <module> <tool>`` -- always in a compute step (as ``--on-compute``), any module version: *tool*
-  (``mapdl``, ``fluent``, ``fluent-gu``, ``fluent-nocortex``, ``fluent-syslibs``, ``lsdyna``) runs its embedded deck
+  (``mapdl``, ``fluent``, ``fluent-gu``, ``fluent-nocortex``, ``fluent-libstdcxx``, ``lsdyna``) runs its embedded deck
   (:data:`CHECKOUT_DECKS`) in a scratch dir under the account's root, removed on exit, while ``lmstat`` names the
   features this user holds; then exit status, wall time and ONE verdict, printed last -- license checked out, server
   unreachable, refused, or solver failed after checkout (:data:`CHECKOUT_VERDICT`); ``openfoam`` runs a tutorial case
@@ -369,7 +369,7 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
     'fluent': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
     'fluent-gu': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
     'fluent-nocortex': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
-    'fluent-syslibs': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
+    'fluent-libstdcxx': ('in.jou', '/define/models/solver/pressure-based yes\nexit yes\n'),
     'lsdyna': (
         'in.k',
         (
@@ -379,30 +379,47 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
         ),
     ),
 }
-#: ``gmax <file>``: the highest ``GLIBCXX_3.4.N`` named in a binary, read with ``grep -a`` (no binutils needed;
-#: measured 2026-12-03 on Ada: the ``strings`` read said "no mismatch" between 3.4.33 and 3.4.25).
+#: ``gmax <file>``: the highest ``GLIBCXX_3.4.N`` named in a binary, read with ``grep -a`` (no binutils needed);
+#: ``vgt <a> <b>``: whether version *a* is greater than *b*.
 _GMAX: Final = (
     'gmax() { [ -n "$1" ] && [ -r "$1" ] && grep -ao "GLIBCXX_3\\.4\\.[0-9]*" "$1" | sort -uV | tail -n 1; }; '
+    'vgt() { [ "$1" != "$2" ] && [ "$(printf "%s\\n%s\\n" "$1" "$2" | sort -V | tail -n 1)" = "$1" ]; }; '
 )
 #: Sets ``$rel`` from ``$bmax`` and ``$smax``, compared as versions: ``same``, ``bundled newer than system``,
 #: ``system newer than bundled``, or ``unknown`` when either is missing.
 _GLIBCXX_RELATION: Final = (
     'if [ -z "$bmax" ] || [ -z "$smax" ]; then rel=unknown; elif [ "$bmax" = "$smax" ]; then rel=same; '
-    'elif [ "$(printf "%s\\n%s\\n" "$bmax" "$smax" | sort -V | tail -n 1)" = "$bmax" ]; then '
-    'rel="bundled newer than system"; else rel="system newer than bundled"; fi'
+    'elif vgt "$bmax" "$smax"; then rel="bundled newer than system"; else rel="system newer than bundled"; fi'
 )
-#: Sets ``$top`` (the fluent install above its launcher), ``$bundled``/``$bmax`` (the libstdc++ it bundles and its
-#: highest ``GLIBCXX_``), ``$syslib``/``$smax`` (the system's, from ``ldconfig -p``) and ``$rel``; says each.
+#: Sets ``$sysok`` from ``$need`` (what cortex requires) and ``$smax``: ``yes``, ``no``, or ``unknown``.
+_SYSTEM_SATISFIES: Final = (
+    'if [ -z "$need" ] || [ -z "$smax" ]; then sysok=unknown; elif vgt "$need" "$smax"; then sysok=no; '
+    'else sysok=yes; fi'
+)
+#: Sets and says ``$top`` (the fluent install above its launcher), ``$bundled``/``$bmax`` (its real
+#: ``libstdc++.so.6.0.*``, never a ``-gdb.py`` beside it -- measured 2026-12-03 on Ada), ``$syslib``/``$smax`` (the
+#: system's, from ``ldconfig -p``), ``$rel``, ``$cx``/``$need`` (a cortex binary and the GLIBCXX it requires) and
+#: ``$sysok`` (measured 2026-12-03 on Ada: cortex needs 3.4.30, the system tops at 3.4.25).
 _GLIBCXX: Final = (
     f'top=$(dirname "$(command -v fluent)")/..; {_GMAX}'
-    'bundled=$(find -L "$top" -maxdepth 8 -name "libstdc++.so.6*" -type f 2>/dev/null | head -n 1); '
+    'bundled=$(find -L "$top" -maxdepth 8 -name "libstdc++.so.6.0.*" ! -name "*.py" -type f 2>/dev/null | head -n 1); '
     'syslib=$(ldconfig -p 2>/dev/null | awk "/libstdc\\+\\+\\.so\\.6 .*x86-64/ {print \\$NF; exit}"); '
     'bmax=$(gmax "$bundled"); smax=$(gmax "$syslib"); '
     'echo "== libstdc++ bundled ${bundled:-(none)} ${bmax:-}"; echo "== libstdc++ system ${syslib:-(none)} ${smax:-}"; '
     f'{_GLIBCXX_RELATION}; echo "== GLIBCXX: $rel"; '
+    'cx=$(find -L "$top" -maxdepth 8 -type f -path "*lnamd64*" -name "cortex*" -perm -u+x 2>/dev/null | head -n 1); '
+    'need=$(gmax "$cx"); echo "== GLIBCXX the cortex binary requires: ${need:-(unknown)} (${cx:-no cortex binary})"; '
+    f'{_SYSTEM_SATISFIES}; echo "== system satisfies cortex: $sysok (cortex needs ${{need:-?}}, system ${{smax:-?}}, '
+    'bundled ${bmax:-?})"; '
 )
-#: What ``fluent-syslibs`` says, as its verdict, when preloading the system libstdc++ would load an older one.
-SYSTEM_NOT_NEWER: Final = 'skipped: the system libstdc++ is not newer than the bundled one'
+#: Sets ``$ld`` to fluent's own library dirs, as its launcher builds them: ``lnamd64/syslib``, the
+#: ``fluent/fluent*/lnamd64*`` dirs and ``cortex/lnamd64*`` (``fluent -env`` mixed in the module's Qt5 and nodejs).
+_FLUENT_LD: Final = (
+    'ld=$(find -L "$top" -maxdepth 5 -type d \\( -path "*/lnamd64/syslib" -o -path "*/fluent/fluent*/lnamd64*" '
+    '-o -path "*/cortex/lnamd64*" \\) 2>/dev/null | paste -sd: -); echo "== fluent library dirs: ${ld:-(none)}"; '
+)
+#: Every ``fluent-libstdcxx`` line starting so is its verdict: nothing was run.
+SKIPPED: Final = 'skipped: '
 #: ``fluent-nocortex``: the flags that keep Cortex out, each kept only when ``fluent -help`` lists it.
 _NOCORTEX: Final = (
     'help=$(timeout 30 fluent -help < /dev/null 2>&1); flags=; for fl in -gu "-driver null" -nm "-cortexwait 0"; do '
@@ -410,31 +427,32 @@ _NOCORTEX: Final = (
     'else echo "== fluent -help lists no ${fl%% *}: skipped"; fi; done; echo "== flags:$flags"; '
     'fluent 2ddp $flags -t1 -i in.jou < /dev/null'
 )
-#: ``fluent-syslibs``: the plain batch line with the system libstdc++ preloaded, only when it is the newer one.
-_SYSLIBS: Final = (
-    f'{_GLIBCXX}if [ "$rel" = "system newer than bundled" ]; then echo "== LD_PRELOAD=$syslib"; '
-    'LD_PRELOAD=$syslib fluent 2ddp -g -t1 -i in.jou < /dev/null; '
-    f'else echo "{SYSTEM_NOT_NEWER} ($rel)"; fi'
+#: ``fluent-libstdcxx``: when the system libstdc++ cannot satisfy cortex, prepend a dir whose libstdc++ does --
+#: fluent's own ``lnamd64/syslib``, else GCCcore/13.3.0's, else the GCCcore the loaded Qt5 was built on -- then the
+#: plain batch line; says which dir and its GLIBCXX. Skipped when the system already satisfies cortex.
+_LIBSTDCXX: Final = (
+    f'{_GLIBCXX}if [ "$sysok" = yes ]; then echo "{SKIPPED}the system libstdc++ ($smax) satisfies cortex ($need)"; '
+    r'exit 0; fi; so() { ls "$1"/libstdc++.so.6* 2>/dev/null | grep -v "\.py$" | tail -n 1; }; '
+    'ok() { m=$(gmax "$(so "$1")"); [ -n "$m" ] && { [ -z "$need" ] || ! vgt "$need" "$m"; }; }; '
+    'dir=; used=; [ -n "$bundled" ] && ok "$(dirname "$bundled")" && dir=$(dirname "$bundled") && used="fluent own"; '
+    'if [ -z "$dir" ]; then qt=${EBROOTGCCCORE:-}; type module > /dev/null 2>&1 || . /etc/profile > /dev/null 2>&1; '
+    'module load GCCcore/13.3.0 > /dev/null 2>&1 && ok "$EBROOTGCCCORE/lib64" && dir=$EBROOTGCCCORE/lib64 '
+    '&& used="GCCcore/13.3.0"; fi; '
+    'if [ -z "$dir" ] && [ -n "$qt" ] && ok "$qt/lib64"; then dir=$qt/lib64; used="the GCCcore Qt5 was built on"; fi; '
+    f'if [ -z "$dir" ]; then echo "{SKIPPED}no libstdc++ found that satisfies cortex ($need)"; exit 0; fi; '
+    'echo "== libstdc++ used: $dir ($used, $(gmax "$(so "$dir")"))"; '
+    'LD_LIBRARY_PATH="$dir${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" fluent 2ddp -g -t1 -i in.jou < /dev/null'
 )
-#: ``fluent-diag``: read-only, nothing solved -- the libraries ``ldd`` cannot find for the launcher and each Cortex
-#: binary, the bundled and system libstdc++ (:data:`_GLIBCXX`), ``$DISPLAY`` and the GL/X libraries present.
-#: Measured 2026-12-03 on Ada: the license is checked out, then Cortex dies under ``-g`` and ``-gu -driver null``.
+#: ``fluent-diag``: read-only, nothing solved -- the libraries ``ldd`` cannot find for the launcher and the cortex
+#: binary, plain and under fluent's own library dirs (:data:`_FLUENT_LD`), the libstdc++ versions and whether the
+#: system satisfies cortex (:data:`_GLIBCXX`), ``$DISPLAY`` and the GL/X libraries present.
 FLUENT_DIAG: Final = (
     'f=$(command -v fluent); echo "== fluent ${f:-(not on PATH)}"; [ -n "$f" ] || exit 1; '
-    'bins="$f $(find -L "$(dirname "$f")/.." -maxdepth 8 -type f -name "cortex*" -perm -u+x 2>/dev/null '
-    '| head -n 5 | tr "\\n" " ")"; for b in $bins; do echo "== ldd $b: not found"; '
-    'ldd "$b" 2>&1 | grep -e "not found" -e "not a dynamic" || echo "(none)"; done; '
-    f'{_GLIBCXX}cx=$(for b in $bins; do [ "$b" = "$f" ] || echo "$b"; done | head -n 1); '
-    'echo "== GLIBCXX the cortex binary requires: ${cx:+$(gmax "$cx")} (${cx:-no cortex binary})"; '
-    'help=$(timeout 30 fluent -help < /dev/null 2>&1); ld=; src=; '
-    'if printf "%s\\n" "$help" | grep -qw -e -env; then src="fluent -env"; '
-    'ld=$(timeout 30 fluent -env < /dev/null 2>&1 | sed -n "s/^.*LD_LIBRARY_PATH[=: ]*//p" | tail -n 1); fi; '
-    'if [ -z "$ld" ]; then src="the lnamd64 dirs under $top, as the launcher builds them"; '
-    'ld=$(find -L "$top" -maxdepth 4 -type d \\( -path "*/fluent/fluent*/lnamd64*" -o -path "*/cortex/lnamd64*" \\) '
-    '2>/dev/null | paste -sd: -); fi; echo "== fluent environment from $src: LD_LIBRARY_PATH=$ld"; '
-    'for b in $bins; do echo "== ldd $b under fluent'
+    f'{_GLIBCXX}{_FLUENT_LD}for b in "$f" $cx; do echo "== ldd $b: not found"; '
+    'ldd "$b" 2>&1 | grep -e "not found" -e "not a dynamic" || echo "(none)"; '
+    'echo "== ldd $b under fluent'
     "'"
-    's environment: not found"; '
+    's library dirs: not found"; '
     'LD_LIBRARY_PATH="$ld${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$b" 2>&1 | grep "not found" '
     '|| echo "(none remain)"; done; '
     'echo "== DISPLAY=${DISPLAY:-(unset)}"; for l in libGL libGLU libXt libXext; do '
@@ -449,7 +467,7 @@ _CHECKOUT_RUNS: Final = {
     'fluent': 'fluent 2ddp -g -t1 -i in.jou < /dev/null',
     'fluent-gu': 'fluent 2ddp -gu -driver null -nm -t1 -i in.jou < /dev/null',
     'fluent-nocortex': f'bash -c {shlex.quote(_NOCORTEX)} < /dev/null',
-    'fluent-syslibs': f'bash -c {shlex.quote(_SYSLIBS)} < /dev/null',
+    'fluent-libstdcxx': f'bash -c {shlex.quote(_LIBSTDCXX)} < /dev/null',
     'lsdyna': 'lsdyna i=in.k ncpu=1 < /dev/null',
 }
 #: The tools ``checkout`` runs: each licensed one's deck, and ``openfoam`` (no license: :data:`OPENFOAM_RUN`).
@@ -496,7 +514,7 @@ CHECKOUT_PROOF: Final = 'license enables [0-9]+-way|checked out license|license 
 #: license lines name) and ``$seats`` (what lmstat saw: measured 2026-12-03 on Ada, lmstat answers -96 while
 #: checkouts work -- the vendor-daemon port is filtered -- so the log, not lmstat, names the feature).
 CHECKOUT_VERDICT: Final = (
-    f'if grep -q "^{SYSTEM_NOT_NEWER}" solver.log; then echo "== checkout: {SYSTEM_NOT_NEWER}"; '
+    f'if grep -q "^{SKIPPED}" solver.log; then echo "== checkout: $(grep -m 1 "^{SKIPPED}" solver.log)"; '
     f'elif grep -Eqi -e "{CHECKOUT_PROOF}" solver.log; then if [ "$rc" = 0 ]; then echo "== checkout: '
     f'{CHECKED_OUT} (features: ${{logfeats:-none named in the solver log}}; lmstat: $seats)"; else '
     f'echo "== checkout: {SOLVER_FAILED} (status $rc; features: ${{logfeats:-none named in the solver log}}; '
