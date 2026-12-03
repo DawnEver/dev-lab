@@ -137,6 +137,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   makes ``runpy`` warn the module was already in ``sys.modules``.
 * :mod:`dev_lab.dev.nativescope` - a TARGETED verify over a stale native build runs when none of the selected
   tests' import closure reaches it, saying why; anything it cannot read keeps the refusal.
+* :mod:`dev_lab.dev.nativelane` - PYTHON FIRST, NATIVE QUEUED: a bootstrap publishes the env without its native
+  extension, then builds it boxed and republishes; a source-only lane (``lab.nativeBuild=false``) stops there.
 * :mod:`dev_lab.dev.processkinds` - what a live process IS (a session, a hook, a forge reader, an ssh holder),
   read from its command line: the labels every holder-facing message uses.
 * :mod:`dev_lab.dev.liverun` - TREE-HAS-A-LIVE-RUN: a checkout a live process READS (a Python interpreter

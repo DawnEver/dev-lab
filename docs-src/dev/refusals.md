@@ -55,6 +55,16 @@ HINT: a bare network verb loses only the retry; force, delete and no-verify push
 - **Why it is refused.** `dev_lab.dev.dep` is the one writer of a checkout's environment: it selects the declared extras, builds a side-by-side prefix and publishes it, and runs `uv sync` through the network door itself. A bare `uv sync` -- raw, or behind `netverb --` -- builds a plain `.venv` with none of that. Measured 2026-11-26: such a sync built a checkout's environment and nothing refused it.
 - **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` for a new tree, or `{python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X]` to resync one.
 
+## NATIVE-BUILD-PENDING
+
+- **Why it is refused.** `dep --bootstrap` publishes the Python env FIRST -- everything but the declared native extension, so `dev_lab`, the hooks and lint run at once -- then queues the native build for the box's memory admission and republishes when it lands (consumer v1 #1319: a commit waited hours for an 8 GB admission). Until it lands, or after the box refused it, the env carries no native, and a verify whose selected tests import it (`dev_lab.dev.nativescope`) would judge an `ImportError`, so `dev_lab.dev.nativelane.refusal` refuses it naming the pending build. A targeted run that never imports the native runs.
+- **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` queues the native build again (a refused one left nothing behind), or wait for the queued build to republish.
+
+## SOURCE-ONLY-LANE
+
+- **Why it is refused.** A lane that edits only source declares it with the worktree-scoped git config key `lab.nativeBuild=false` (consumer v1 #1813), so its bootstrap stops after the Python env and never asks the box for the native build. A verify there whose tests import the native has no binary to judge.
+- **The exit.** Turn the build back on and build it: `{python} -m dev_lab.dev.nativelane on <checkout>`, then `{python} -m dev_lab.dev.dep --bootstrap <checkout>`. Declare a lane source-only with `{python} -m dev_lab.dev.nativelane off <checkout>`; it refuses, naming git's error, outside a git worktree.
+
 ## TREE-HAS-A-LIVE-RUN
 
 - **Why it is refused.** a run executes its checkout's code and `.venv` for its whole life, so an edit, a merge, a checkout or an environment sync under it makes its result describe a tree that never existed. Measured 2026-10-19 in consumer-a: during a JMAG `deck run`, an agent edited a test, merged into the checkout and re-synced the venv the run executed from. The run is found WITHOUT its cooperation (`dev_lab.dev.liverun`, read off `lab_commons.census`): a process READS the tree when it is a Python interpreter working in it or an argument names a path in it, and the row binds only while one exists. `output/`, `.claude/` and `.venv/` are not the tree; a process executing from the venv locks the venv (`dep`), not the tree.

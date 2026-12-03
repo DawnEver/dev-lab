@@ -369,6 +369,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'checkoutfollow',  # ORIGINAL: a clean primary checkout follows its integration branch (2026-11-12)
     'liverun',
     'processkinds',  # split out of liverun (MODULE-SIZE-ALARM), 2026-12-02
+    'nativelane',  # 2026-12-03, consumer v1 #1319/#1813: Python env first, native queued; a source-only lane
     'nativescope',  # 2026-12-02, consumer v1 #1634: a targeted run over a stale native it never imports
     'codexdeny',  # ORIGINAL: the deny registry rendered as Codex execpolicy rules, and its gaps (2026-11-16)
     'trackedrender',  # ORIGINAL: split from agent_guard: a tracked render needs the checkout's kit (2026-11-17)

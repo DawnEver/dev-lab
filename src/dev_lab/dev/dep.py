@@ -59,6 +59,7 @@ failure exactly as it does on a success. The claim is then MEASURED instead of a
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
 from collections.abc import Callable, Sequence
@@ -86,25 +87,21 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
     from lab_commons.log import emit
 
     from dev_lab.dev import (
+        _dep_bootstrap,
         _dep_cli,
         _dep_local,
         _dep_plan,
         _dep_project,
-        _dep_python,
         buildidentity,
         depneeds,
         devdeclared,
-        toolchain,
         venvcurrent,
-        venvfollow,
         venvprune,
-        worktreeseeds,
     )
-    from dev_lab.dev._dep_aftersync import after_sync, retire_anchors
+    from dev_lab.dev._dep_aftersync import retire_anchors
     from dev_lab.dev._dep_build import NativeBuild
     from dev_lab.dev._dep_network import CHILD_WALL_S, init_submodules, run_change
     from dev_lab.dev._dep_pip import Mode, Version, pip_argv
-    from dev_lab.dev._dep_publish import publish_built
     from dev_lab.dev._dep_report import Report
     from dev_lab.dev.envseat import EnvironmentSeat
     from dev_lab.dev.liverun import Census, env_in_use, executing_from
@@ -346,30 +343,6 @@ def main(
         return code
 
 
-def _unbuildable(root: Path, environment: dict[str, str], *, dry_run: bool) -> str | None:
-    """Why *root*'s native build cannot start in *environment* (a rustup that can choose no toolchain), else ``None``.
-
-    Asked BEFORE the build: no attempt changes what rustup has no answer to, and maturin's traceback names no door.
-    """
-    gap = None if dry_run else toolchain.unchosen_toolchain(root, environment)
-    return None if gap is None else gap.line()
-
-
-def _floor_after(root: Path, census: Census) -> None:
-    """After a sync: the build itself may have crossed the disk floor, so sweep again; say what still holds it."""
-    if short := venvprune.make_room(root, census=census):
-        emit(f'[dep] {short}')
-
-
-def _prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str, str]) -> str:
-    """A bootstrap's first step: seed the worktree, name every host gap, fetch a missing Python; why not, or ``''``."""
-    for line in worktreeseeds.seed(root):
-        emit(line)
-    for gap in toolchain.diagnose(root):
-        emit(gap.line())
-    return _dep_python.fetch_python(root, run=run, environment=environment)
-
-
 def _run(
     args: argparse.Namespace,
     root: Path,
@@ -387,13 +360,13 @@ def _run(
     environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
     if why := (
         init_submodules(root, dry_run=args.dry_run)
-        or _unbuildable(root, environment, dry_run=args.dry_run)
+        or _dep_bootstrap.unbuildable(root, environment, dry_run=args.dry_run)
         or (None if args.dry_run else venvprune.make_room(root, census=census))  # under the floor: sweep, re-measure
     ):
         emit(f'REFUSED: {why}')
         return 1
     bootstrapping = args.bootstrap is not None and not args.dry_run
-    if bootstrapping and (why := _prerequisites(root, run=run, environment=environment)):
+    if bootstrapping and (why := _dep_bootstrap.prerequisites(root, run=run, environment=environment)):
         emit(f'REFUSED: {why}')
         return 1
     if locking:
@@ -402,53 +375,77 @@ def _run(
         )
         if code:
             return code
+    natives = buildidentity.declared(root)
+    sync = functools.partial(
+        _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
+    )
+    return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping)
+
+
+def _sync(
+    args: argparse.Namespace,
+    root: Path,
+    natives: dict[str, str],
+    flags: list[str],
+    *,
+    base: str,
+    selected: Sequence[str],
+    paths: Sequence[Path],
+    environment: dict[str, str],
+    locking: bool,
+    run: Callable[..., Any],
+    census: Census,
+) -> int:
+    """One sync into a fresh env beside the live one, published on success; *flags* select what it installs.
+
+    A run that ends without reaching its publish -- a refusal, a raise -- drops the env it started (v1 #1319).
+    """
+    live = Path(base).parent.parent
     prefix, python = venvcurrent.target(root, base, live, side_by_side=not args.dry_run)
-    environment['UV_PROJECT_ENVIRONMENT'] = str(prefix)
+    environment = {**environment, 'UV_PROJECT_ENVIRONMENT': str(prefix)}
+    settled = False
     try:
-        command = _dep_project.uv_command(
-            root,
-            base,
-            selected,
-            frozen=args.bootstrap is not None or locking,
-        )
-        rebuilt = buildidentity.reinstall(live, natives := buildidentity.declared(root))  # stale natives rebuild
-        command += rebuilt
-        overlay = _dep_local.step(
-            root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
-        )
-    except (*_dep_project.REFUSALS, _dep_local.OverlayRefused) as exc:
-        emit(f'REFUSED: {exc}')
-        publish_built(root, prefix, live, ok=False, census=census)
-        return 1
-    port = Port(name=str(root), anchor_paths=lambda: paths)
-    try:
-        result = _change(
-            command,
-            port=port,
-            prefix=str(prefix),
-            python=python,
-            base=base if prefix != live else None,
-            run=run,
-            dry_run=args.dry_run,
-            cwd=root,
-            environment=environment,
-            census=census,
-            then=buildidentity.stamped(overlay, prefix, natives),
-            builds=bool(rebuilt),  # unmoved native inputs ask no build claim
-        )
-    except HeldEnvironmentError as exc:
-        emit(f'REFUSED: {exc}')
-        return 1
-    emit(result.render())
-    stale = publish_built(root, prefix, live, ok=not result.returncode, census=census)
-    if not args.dry_run and not result.returncode:  # venvfollow: this env IS current for its inputs (v1 #1 67672)
-        venvfollow.stamp(root, venvfollow.env_key(root))
-    _dep_project.name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
-    _dep_python.name_an_unfit_python(command, root, failed=bool(result.returncode))
-    synced = not args.dry_run and not result.returncode
-    if synced:
-        _floor_after(root, census)
-    return result.returncode or (after_sync(root, python, run=run, relocked=locking) if synced else 0) or stale
+        try:
+            command = _dep_project.uv_command(
+                root,
+                base,
+                selected,
+                frozen=args.bootstrap is not None or locking,
+            )
+            command += flags
+            overlay = _dep_local.step(
+                root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
+            )
+        except (*_dep_project.REFUSALS, _dep_local.OverlayRefused) as exc:
+            emit(f'REFUSED: {exc}')
+            return 1
+        try:
+            result = _change(
+                command,
+                port=Port(name=str(root), anchor_paths=lambda: paths),
+                prefix=str(prefix),
+                python=python,
+                base=base if prefix != live else None,
+                run=run,
+                dry_run=args.dry_run,
+                cwd=root,
+                environment=environment,
+                census=census,
+                then=buildidentity.stamped(overlay, prefix, natives),
+                builds=any(flag.startswith('--reinstall-package') for flag in flags),  # unmoved: no claim
+            )
+        except HeldEnvironmentError as exc:
+            emit(f'REFUSED: {exc}')
+            return 1
+        emit(result.render())
+        settled = True
+        return _dep_bootstrap.settle(
+            root, prefix, live, command, result.returncode, dry_run=args.dry_run, relocked=locking, python=python,
+            run=run, environment=environment, census=census,
+        )  # fmt: skip
+    finally:
+        if not settled and prefix != live:
+            venvcurrent.abandon(prefix)
 
 
 if __name__ == '__main__':
