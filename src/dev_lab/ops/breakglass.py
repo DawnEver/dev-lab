@@ -159,9 +159,10 @@ def _bounds(params: object, role: Breakglass) -> tuple[float, int]:
 class Server:
     """The role over one configuration; *forge_for* builds the forge of a repo URL, *alert* sends ``(title, body)``.
 
-    Every request and every tick runs under the role's one exclusive lock (:mod:`dev_lab.ops.statelock`), so the
-    waves are read and written by one session at a time. *consent_key* verifies a ``breakglass.wave`` credential and
-    *register* records its one use with the issuer (:mod:`dev_lab.ops.consent`).
+    Every writing request and every tick runs under the role's one exclusive lock (:mod:`dev_lab.ops.statelock`), so
+    the waves are written by one session at a time; ``status`` only reads, so it takes no lock. *consent_key*
+    verifies a ``breakglass.wave`` credential and *register* records its one use with the issuer
+    (:mod:`dev_lab.ops.consent`).
     """
 
     config: OpsConfig
@@ -253,7 +254,9 @@ class Server:
             'ack': self._ack, 'status': self._status,
         }  # fmt: skip
         try:
-            with exclusive(self.state):
+            if parsed.action == 'status':  # a read: never waits on a long tick or merge (#1427)
+                return verbs['status'](parsed.fields)
+            with exclusive(self.state, what=f'break-glass {parsed.action}'):
                 return verbs[parsed.action](parsed.fields)
         except StateBusy:
             # No request was admitted; the verb returns the contention door, without writing locked state.
@@ -400,9 +403,13 @@ class Server:
         return f'wave {found.id} acknowledged by {found.acked_by}'
 
     def _status(self, asked: requests.Status | None) -> str:
+        """Every wave and its state, read WITHOUT the role lock.
+
+        :func:`dev_lab.ops.wave.save` replaces each file atomically, so a read sees a whole wave, never half
+        of one; an expiry is reported, closed by the next writer.
+        """
         if asked is not None and asked.params is not None:
             _bounds(asked.params, self.role)  # a preflight: the ceilings open will judge, judged before any code
-        self._current()
         listed = [f'wave {w.id}: {w.state(self.now())}, {len(w.merges)} merge(s)' for w in waves.held(self.state)]
         return '\n'.join(listed) or 'no wave'
 
@@ -411,7 +418,8 @@ class Server:
 
         An open wave lands each green, non-draft PR it serves (:mod:`dev_lab.ops.wavesweep`) through :meth:`_merge`.
         """
-        with exclusive(self.state):
+        with exclusive(self.state, what='break-glass tick'):
+            self._current()  # an expired wave is closed (and summarized) before anything else
             landed = sweep(self.role.repos, self.forge_for, wave=self._open_id, land=self._sweep_land,
                            refused=BreakglassRefused)  # fmt: skip
             for wave in waves.held(self.state):

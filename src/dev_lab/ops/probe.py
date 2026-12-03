@@ -141,7 +141,7 @@ def run(config: OpsConfig, api_for: Callable[[str], forgeprotect.Api], alert: Ca
         raise ValueError(msg)
     layer = forgeprotection.family_layer(config.config_source)
     state_dir = Path(role.state)
-    with exclusive(state_dir):
+    with exclusive(state_dir, what='probe'):
         before = _load(state_dir / _STATE)
         after: dict[str, str] = {}
         said = []

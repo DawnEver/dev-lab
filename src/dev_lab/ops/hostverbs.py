@@ -229,10 +229,11 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
     )
     try:
         said = server.tick() if verb == 'tick' else server.handle(sys.stdin.readline())
-    except StateBusy:
+    except StateBusy as busy:
         emit(
             'BREAKGLASS-ROLE-BUSY: another break-glass operation still holds the role lock; no operation ran. '
-            'Door: let the active operation finish, then use forge breakglass status before retrying.',
+            'Door: let the active operation finish, then use forge breakglass status before retrying. '
+            f'Holder: {busy}',
             err=True,
         )
         return 2

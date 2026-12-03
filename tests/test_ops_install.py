@@ -145,11 +145,11 @@ def test_break_glass_contention_returns_a_named_refusal(
 ) -> None:
     host = _with_glass_family(tmp_path)
     monkeypatch.delenv(CONFIG_ENV, raising=False)
-    monkeypatch.setattr(sys, 'stdin', io.StringIO('{"action":"status"}\n'))
+    monkeypatch.setattr(sys, 'stdin', io.StringIO('{"action":"close"}\n'))  # a writer: status takes no lock
     monkeypatch.setattr(hostverbs.consentverbs, 'ends', lambda *_args, **_kwargs: (None, None))
 
     def busy(*_args: object, **_kwargs: object) -> None:
-        msg = 'private state path'
+        msg = 'role.lock is held by pid 7 on box (break-glass tick)'
         raise StateBusy(msg)
 
     monkeypatch.setattr(hostverbs.breakglass, 'exclusive', busy)
@@ -157,5 +157,5 @@ def test_break_glass_contention_returns_a_named_refusal(
     captured = capsys.readouterr()
     assert 'BREAKGLASS-ROLE-BUSY' in captured.err
     assert 'forge breakglass status' in captured.err
-    assert 'private state path' not in captured.err
+    assert 'pid 7 on box (break-glass tick)' in captured.err  # the holder, named
     assert not (tmp_path / 'audit.log').exists()
