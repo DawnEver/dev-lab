@@ -171,6 +171,18 @@ def test_a_branch_switch_starts_no_rebuild_but_a_new_worktree_gets_its_venv(tmp_
     assert len(started) == 1, 'PLANTED CONTROL: a checkout with no venv (a new worktree) creates it'
 
 
+def test_a_new_worktree_adopts_its_creation_time_native_opt_out_before_the_follow_detaches(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Consumer #1816: the opt-out is kept BEFORE the detached bootstrap starts, never after it."""
+    root, done = _checkout(tmp_path), []
+    venvfollow.venv_python(root).unlink()
+    monkeypatch.setattr(venvfollow.nativelane, 'adopt', lambda _r: done.append('adopt') or '')
+    monkeypatch.setattr(venvfollow, 'detach_argv', lambda _r, _args: done.append('detach'))
+    assert venvfollow.main(['--root', str(root), '--checkout']) == 0
+    assert done == ['adopt', 'detach']
+
+
 def test_the_post_checkout_row_runs_the_checkout_mode() -> None:
     table = merge(base_rows(), {})
     row = next(hook for hook in table['post-checkout'] if hook.id == 'venv-follows-lock')
