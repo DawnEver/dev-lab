@@ -32,7 +32,7 @@ One request is one JSON line with an ``action``:
   declared integration branch, whose head is not the one shown, or that carries the ``hold`` label (user ruling
   D48, 2026-11-17: refused naming ``forge pr release <N>``, :mod:`dev_lab.dev.forgehold`) -- NEVER for its tests
   (user ruling 2026-11-11: the wave waives them too): unrun, pending or red, it merges, and its test state at
-  merge time (:func:`tests_at`) is
+  merge time (:func:`dev_lab.ops.wave.tests_at`) is
   named in the comment, the audit line and the wave's summary. A red naming a failure subject the base's same red
   does not (:mod:`dev_lab.dev.failprint`, finding D13) is admitted ON RECORD too (user ruling D18, 2026-11-17): the
   new subjects join that test state by name; then comment, merge at that
@@ -60,7 +60,7 @@ the summary goes once however often the tick runs. Refusals, failures and a lock
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -74,8 +74,6 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR, is_held
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
-from dev_lab.dev.forgemergewaits import green_waits
-from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lanepolicy import Policy, policy_from
 from dev_lab.dev.roles import TESTS, roles_of_url
@@ -87,6 +85,7 @@ from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.statelock import exclusive
+from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
 
 __all__ = ['BreakglassRefused', 'ConsentWanted', 'Held', 'HeldBack', 'Server', 'merge_message']
@@ -123,30 +122,6 @@ def _labels_admit(forge: Forge, pr: int) -> None:
     if is_held(carried):  # D48: break-glass honors the hold, as the merge tick does
         msg = f'#{pr} is held (label `{HOLD_LABEL}`): release it with `{RELEASE_DOOR.format(n=pr)}` first'
         raise Held(msg)
-
-
-def tests_at(
-    posted: Sequence[CommitStatus], head: str, *, tests: str, systems: Collection[str], hosted: Collection[str]
-) -> str:
-    """*head*'s test state at merge time: ``passed``, ``red: <contexts>; <why>`` or ``untested: <why>``.
-
-    User ruling 2026-11-11: break-glass waives the tests as well as the review -- the open wave is the authorization
-    -- so this never refuses; it names what was waived, for the audit and the notice. The reading is merge-ready's
-    own, by the repo's *producer* (:func:`dev_lab.dev.forgemergewaits.green_waits`).
-    """
-    waits = green_waits(head, posted, tests=tests, systems=systems, hosted=hosted)
-    if not waits:
-        return 'passed'
-    latest = {one.context: one.state for one in reversed(posted)}  # newest first: the newest write wins
-    red = [ctx for ctx, state in latest.items() if state in {'failure', 'error'} and ctx.startswith('tests/')]
-    return f'red: {", ".join(red)}; {"; ".join(waits)}' if red else f'untested: {"; ".join(waits)}'
-
-
-def _merged(tests: str) -> str:
-    """How a merge names its test state: ``merged``, ``merged red (<contexts>)`` or ``merged untested``."""
-    if tests.startswith('red: '):
-        return f'merged red ({tests.removeprefix("red: ").split("; ")[0]})'
-    return 'merged' if tests == 'passed' else 'merged untested'
 
 
 def merge_message(pr: int, integration: str, reason: str, wave: str) -> str:
@@ -323,14 +298,14 @@ class Server:
         tests = tests_at(posted, head, tests=by, systems=policy.merge_systems, hosted=hosted)
         tests += f'; {hidden}' if hidden else ''  # D18: on record
         forge.comment(pr, f'BREAK-GLASS merge (wave {held.id}) of {head[:12]} into {integration}, '
-                          f'{_merged(tests)}. Reason: {reason}. Tests: {tests}')  # fmt: skip
+                          f'{merged_label(tests)}. Reason: {reason}. Tests: {tests}')  # fmt: skip
         try:
             deleted = forge.merge(pr, head=head, message=merge_message(pr, integration, reason, held.id))
         except MergeRefused as refused:  # its cause and door, said as a refusal, never a traceback
             raise BreakglassRefused(str(refused)) from refused
         held.merges.append(waves.Merge(repo, pr, head, reason, self.now(), self.key, tests))
         waves.save(self.state, held)
-        said = f'{_merged(tests)} {repo}#{pr} at {head[:12]} into {integration} (wave {held.id})'
+        said = f'{merged_label(tests)} {repo}#{pr} at {head[:12]} into {integration} (wave {held.id})'
         said += f'; {deleted}' if deleted else ''
         self._audit({'wave': held.id, 'outcome': 'merged', 'consent': held.consent, 'repo': repo, 'pr': pr,
                      'head': head, 'reason': reason, 'tests': tests})  # fmt: skip
