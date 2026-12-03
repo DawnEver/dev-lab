@@ -28,9 +28,11 @@ from dev_lab.dev import (
     sessionprs,
 )
 from dev_lab.dev.forge import Forge
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.forgework import Client, PullRequest
+from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 SHA = 'a' * 40
 
@@ -206,6 +208,33 @@ def test_a_repository_the_forge_cannot_answer_is_a_fault_and_the_others_are_stil
     assert heard == (up.forge.identity,)
     (fault,) = faults
     assert 'a-down feed' in fault
+    assert any('#1 ' in line for line in _alpha())
+
+
+class RateLimitedForge(RepoForge):
+    """A repository whose ISSUE LISTING is rate-limited past every retry: netverb's ForgeCallFailed, exit 403."""
+
+    def call_conditional(self, method: str, path: str, etag: str = '') -> tuple[int, str, object]:
+        limited = Attempt(3, 403, 'API rate limit exceeded', Diagnosis.RATE_LIMITED)
+        raise ForgeCallFailed(Report(('GET', f'/repos/{path}'), (limited,), 3))
+
+
+def test_a_rate_limited_issue_listing_is_a_beat_fault_and_the_tick_delivers_the_other_repository(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """PLANTED: a ForgeCallFailed out of one repo's ``issues?`` sweep killed the hearer (crash.json, 2026-12-03).
+
+    The limited repository sorts FIRST, so an escaping raise would stop the tick before the healthy one.
+    """
+    limited = RateLimitedForge([], name='a-limited')
+    up = RepoForge([_row(1, '2026-11-18T10:00:00Z', ('task:alpha',))], name='z-up')
+    by = {limited.forge: limited, up.forge: up}
+    monkeypatch.setattr(forgefeed, '_forges', lambda: list(by))
+    forgefeed.poll_once(clients=lambda f: by[f], now=100.0)
+    beat = json.loads(forgefeedstatus.beat_path().read_text(encoding='utf-8'))
+    assert beat['hosts'] == [up.forge.identity]
+    (fault,) = beat['faults']
+    assert 'a-limited feed' in fault
     assert any('#1 ' in line for line in _alpha())
 
 
