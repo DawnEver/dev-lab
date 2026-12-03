@@ -548,6 +548,32 @@ def test_a_candidate_whose_commit_this_clone_lacks_waits_named_never_raises() ->
     assert forgequeue._refused(lambda: '') == ''
 
 
+def test_a_slow_local_judgment_is_not_judged_never_the_verb_deadline(server, tmp_path: Path, monkeypatch) -> None:
+    """A consumer 2026-12-03: ``forge queue`` was stopped twice at its 900 s deadline in phase ``git``.
+
+    The per-candidate git judgment has ITS OWN bound (as ``pr create``'s trial walk, #1923): a git read that times
+    out, or a budget spent before a row is judged, leaves that row ``not judged (timed out after N s)`` and the
+    read completes. PLANTED CONTROL: with the budget left and git answering, the same row is judged as before.
+    """
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'home' / 'config.toml'))
+    repo, tips = _origin(tmp_path)
+    _forge_of(tips, [_card('box-g', 'windows', NOW)])
+    built = client(FORGE, Loopback(server))
+    judged = forgequeue.view(repo, built, fetch=lambda _root: None)
+    assert [row['blocked'] for row in judged['queue']] == [''], 'control: judged, nothing blocks it'
+
+    def stalled(*_args: object, **_kwargs: object) -> str:
+        raise subprocess.TimeoutExpired(['git', 'merge-base'], 60)
+
+    monkeypatch.setattr(forgequeue, 'behind', stalled)
+    timed_out = forgequeue.view(repo, built, fetch=lambda _root: None)
+    assert [row['blocked'] for row in timed_out['queue']] == [
+        f'not judged (timed out after {forgequeue.JUDGE_BUDGET_S:g} s)'
+    ]
+    spent = forgequeue.view(repo, built, fetch=lambda _root: None, judge_s=0.0)
+    assert [row['blocked'] for row in spent['queue']] == ['not judged (timed out after 0 s)']
+
+
 def test_a_branch_whose_idle_time_is_unknown_renders_unknown() -> None:
     """v1 #1433: a branch row with ``idle_h`` None (the forge could not date it) crashed the text view."""
     branch = {'action': 'delete', 'ref': 'pr/x/y', 'sha': 'a' * 40, 'rule': 'over-ahead', 'idle_h': None}
