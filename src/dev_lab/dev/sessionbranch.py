@@ -71,7 +71,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics
+from dev_lab.dev import metrics, taskseat
 from dev_lab.dev._rename_door import rename_remedy, rename_to
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
@@ -264,8 +264,12 @@ def _undeclared(root: Path, declared: BranchSet, branch: str) -> list[str]:
     ]
 
 
-def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str]) -> list[str]:
-    """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task."""
+def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
+    """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task.
+
+    A *new* head (none on origin) on an umbrella task is refused naming the seat's module task
+    (:func:`dev_lab.dev.taskseat.umbrella_refusal`); a head already on origin is exempt.
+    """
     namespace = declared.task_namespace
     try:
         judged = bool(namespace) and branch.startswith(namespace) and bool(session_of(env))
@@ -287,7 +291,8 @@ def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str]) -> list[
         return [f'{P7}: {branch} names task {slug}, and the task ledger cannot be read: {unresolved}']
     except ValueError as closed:
         return [f'{P7}: {branch} names task {slug}, which the task ledger does not hold open: {closed}.\nDoor: {DOOR}.']
-    return []
+    umbrella = taskseat.umbrella_refusal(ledger(), slug, feature, taskseat.own_seat()) if new else None
+    return [] if umbrella is None else [f'{P7}: {umbrella}']
 
 
 def _misnamed(root: Path, local: str, target: str) -> list[str]:
@@ -369,7 +374,7 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             policy = None
         if not _zero(fields[1]):
             found += _undeclared(root, declared, fields[2][len(_HEADS) :])
-            found += _off_task(declared, fields[2][len(_HEADS) :], env)
+            found += _off_task(declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:
                 found += _judge_ref(root, judged, fields)

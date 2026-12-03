@@ -265,6 +265,7 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.automode', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.forgefeed', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.taskseat', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.machinehooks', ('SessionStart',), once=True, detached=True),
 )
 

@@ -723,3 +723,17 @@ def test_task_heads_is_policy_in_the_branch_set() -> None:
     assert branchset_from(table + "task_heads = ''\n", 't').task_namespace == ''
     with pytest.raises(ValueError, match='task_heads'):
         branchset_from(table + "task_heads = 'pr/<feature>'\n", 't')
+
+
+def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'module', extra='seat: SEAT-A\numbrella: toolchain\n')
+    monkeypatch.setattr('dev_lab.dev.taskseat.own_seat', lambda: 'SEAT-A')
+    [said] = _p7(repo, 'pr/toolchain/x', _AGENT)
+    assert said.endswith("Door: python -m dev_lab.dev.task start module/<feature> (seat SEAT-A's task: module)")
+    assert _p7(repo, 'pr/module/x', _AGENT) == []
+    tip = _git(repo, 'rev-parse', 'stable')
+    updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
+    assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'
