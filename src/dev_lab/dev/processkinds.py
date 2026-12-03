@@ -16,7 +16,8 @@ if TYPE_CHECKING:
     from lab_commons.census import Process
 
 __all__ = [
-    'FORGE_HEARER', 'WATCH', 'describe', 'is_session', 'is_transient', 'is_watch', 'label', 'ssh_holder_dest',
+    'FORGE_HEARER', 'WATCH', 'describe', 'is_session', 'is_transient', 'is_watch', 'label',
+    'session_command', 'ssh_holder_dest',
 ]  # fmt: skip
 
 #: A ``forgefeed await`` (TASK-HEARS-ITS-FORGE-EVENTS): a pure forge READER a waiting session keeps armed. It
@@ -65,7 +66,12 @@ def is_watch(one: Process) -> bool:
 
 def is_session(one: Process) -> bool:
     """Whether *one* is an agent session: worked around by another agent, never stopped by it."""
-    return bool(_SESSION.search(one.command_line or one.executable or ''))
+    return session_command(one.command_line or one.executable or '')
+
+
+def session_command(command: str) -> bool:
+    """Whether *command* starts an agent session (an ai-lab session wrapper or the Claude CLI)."""
+    return bool(_SESSION.search(command))
 
 
 def label(one: Process) -> str:
