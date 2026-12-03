@@ -31,7 +31,7 @@ def test_a_request_body_that_lost_its_quotes_is_refused_before_the_post(
     said = capsys.readouterr().err
     assert 'REQUEST-BODY-PARSES' in said
     assert '--body-file' in said
-    assert not forge.issues_by_number, 'an unparseable request was posted'
+    assert not forge.issues_by_number, 'an unparsable request was posted'
 
 
 def test_a_body_naming_an_undeclared_producer_is_refused_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
