@@ -55,9 +55,16 @@ DEFAULT_BUDGET: Final = Budget(max_lines=3, max_line_chars=320)
 #: the row fields every turn or every refusal carries. A row-field budget above its longest row is
 #: slack and is lowered in the edit that freed it.
 BUDGETS: Final[dict[str, Budget]] = {
-    'refusal': Budget(max_lines=3, max_line_chars=320, needs_details=True),
+    'refusal': Budget(
+        max_lines=4,
+        max_line_chars=320,
+        needs_details=True,
+        reason="a bypassable row adds one line naming the user's TOTP bypass door (user ruling 2026-12-03)",
+    ),
     'cross-repo-refusal': Budget(
-        max_lines=4, max_line_chars=320, reason='the engine adds one header line naming the targeted repo'
+        max_lines=5,
+        max_line_chars=320,
+        reason='the engine adds one header line naming the targeted repo; a bypassable row its TOTP bypass door',
     ),
     'rule-statement': Budget(
         max_lines=1,

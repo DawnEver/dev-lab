@@ -147,6 +147,7 @@ def test_the_rendered_file_is_the_engine_s_own_schema() -> None:
             'admits',
             'asks',
             'needs',
+            'bypass',
             'reason',
         }
         assert set(row) <= engine_keys, f'unknown key in {row["name"]}'
