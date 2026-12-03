@@ -1,7 +1,7 @@
 """``candidates`` within the tick's time slice: the per-ref sweep stops when the slice is spent, and says how far.
 
 MEASURED 2026-12-03 (Ada, a served repo): a serve ran its whole 40-min wall, claimed nothing and wrote no
-per-request line -- the discovery sweep (one forge read per served sha) is outside the slice ``consider`` honours.
+per-request line -- the discovery sweep (one forge read per served sha) is outside the slice ``consider`` honors.
 PLANTED CONTROL: the integration ref is swept even with the slice spent; an unspent slice sweeps every ref, silently.
 """
 
