@@ -108,6 +108,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
     from dev_lab.dev._dep_report import Report
     from dev_lab.dev.envseat import EnvironmentSeat
     from dev_lab.dev.liverun import Census, env_in_use, executing_from
+    from dev_lab.dev.nativelock import UnlockedNative
 
 __all__ = [
     'CHILD_WALL_S',
@@ -288,8 +289,8 @@ def _change(
         list(argv), cwd, builds=builds
     )  # a native build runs in the box at its measured cost; a seat asks none
     try:
-        if build.jobs_env:  # cargo runs at the cores it claimed, even for a caller that handed no env (v1 #1278)
-            environment = {**(child_env() if environment is None else environment), **build.jobs_env}
+        if build.env:  # cargo runs --locked at the cores it claimed, even for a caller that handed no env (v1 #1278)
+            environment = {**(child_env() if environment is None else environment), **build.env}
         with EnvironmentSeat(prefix, f'dep:{port.name}').held():
             if users := executing_from(prefix, census=census):
                 raise HeldEnvironmentError(env_in_use(port.name, prefix, users))
@@ -436,7 +437,7 @@ def _run(
             then=buildidentity.stamped(overlay, prefix, natives),
             builds=bool(rebuilt),  # unmoved native inputs ask no build claim
         )
-    except HeldEnvironmentError as exc:
+    except (HeldEnvironmentError, UnlockedNative) as exc:
         emit(f'REFUSED: {exc}')
         return 1
     emit(result.render())
