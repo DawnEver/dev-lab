@@ -69,7 +69,14 @@ from dev_lab.dev.forgerequest import (
 )
 from dev_lab.dev.forgerequesthost import untrusted
 from dev_lab.dev.forgeschedule import NO_HOST, NOT_ADMITTED, held, over_budget
-from dev_lab.dev.forgeseatrequest import RequestBound, pinned_seat, role_refusal, seat_collect, seat_refusal
+from dev_lab.dev.forgeseatrequest import (
+    RequestBound,
+    pinned_seat,
+    pinned_task,
+    role_refusal,
+    seat_collect,
+    seat_refusal,
+)
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgewait import RESEARCH_SEAT_DOOR, Box, Outlook
 from dev_lab.dev.forgework import Client
@@ -153,8 +160,8 @@ class ClaimPass:
     parts_waiting: str = ''
     #: The cores this cluster seat's running requests hold, counting the requests this pass claims.
     request_cores: float = 0.0
-    #: Which dev session owns each research account (``[[hpc.grant]] session``): a research seat's pinned requests.
-    research_sessions: Mapping[str, str] = dataclasses.field(default_factory=dict[str, str])
+    #: The allocation record's text (:data:`lab_commons.hpc.allocation.RECORD`): which task each research seat runs.
+    allocation: str | None = None
     ahead: list[tuple[str, Mapping[str, float]]] = dataclasses.field(default_factory=list)  # (key, demand) to protect
     over: dict[str, tuple[Candidate, Mapping[str, float], Outlook]] = dataclasses.field(default_factory=dict)
 
@@ -312,7 +319,8 @@ class ClaimPass:
         """Why THIS cluster seat does not claim the request *wanted* now, ``''`` when it does (ruling 2026-12-03)."""
         account = self.serve.hpc.rpartition('/')[2]
         pin = pinned_seat(wanted.labels)
-        if why := role_refusal(self.seat_role, account, pin, wanted.origin_host, self.research_sessions):
+        task = pinned_task(wanted.labels)
+        if why := role_refusal(self.seat_role, account, pin, task=task, record=self.allocation, now=self.now):
             return why
         return seat_refusal(
             self.request_bound, self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,

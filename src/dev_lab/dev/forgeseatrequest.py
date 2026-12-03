@@ -25,21 +25,24 @@ from __future__ import annotations
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, cast
 
 from lab_commons.box import GB
+from lab_commons.hpc.allocation import assignment
 from lab_commons.quantity import QuantityRefused, parse
 
-from dev_lab.dev.forgerequest import SEAT_LABEL, TESTS, Declared
+from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared
 from dev_lab.dev.forgeschedule import NO_HOST
 from dev_lab.dev.hpcaccount.spec import RESEARCH, VERIFICATION
 
 __all__ = [
+    'ASSIGN_DOOR',
     'TABLE',
     'RequestBound',
     'bound_of',
     'pinned_seat',
-    'research_sessions',
+    'pinned_task',
     'role_refusal',
     'seat_collect',
     'seat_refusal',
@@ -47,6 +50,10 @@ __all__ = [
 
 #: Where a seat declares its request bound: the ``requests`` key of the machine file's ``[serve]`` table.
 TABLE: Final = '[serve.requests]'
+#: The integrator's door that assigns a research account to a task (the allocation record's ``accounts``).
+ASSIGN_DOOR: Final = (
+    'the integrator assigns it: python -m dev_lab.dev.hpcaccount allocate --until <iso> --assign <account>=<task>'
+)
 _KEYS: Final = frozenset({'cpu', 'mem', 'wall', 'max_cores'})
 
 
@@ -158,19 +165,12 @@ def pinned_seat(labels: Sequence[str]) -> str:
     return next((one.removeprefix(SEAT_LABEL) for one in labels if one.startswith(SEAT_LABEL)), '')
 
 
-def research_sessions(hpc: Mapping[str, Any]) -> dict[str, str]:
-    """Which dev session owns each research account: ``[[hpc.grant]] session`` of the family file (PROPOSED)."""
-    grants: object = hpc.get('grant', [])
-    rows = cast('list[object]', grants) if isinstance(grants, list) else []
-    sessions: dict[str, str] = {}
-    for one in rows:
-        row = cast('Mapping[str, object]', one if isinstance(one, Mapping) else {})
-        if row.get('role') == RESEARCH and row.get('session') and row.get('user'):
-            sessions[str(row['user'])] = str(row['session'])
-    return sessions
+def pinned_task(labels: Sequence[str]) -> str:
+    """The task a pinned request names (its requester's branch); ``''`` when it names none."""
+    return next((one.removeprefix(TASK_LABEL) for one in labels if one.startswith(TASK_LABEL)), '')
 
 
-def role_refusal(role: str, account: str, pin: str, origin_host: str, sessions: Mapping[str, str]) -> str:
+def role_refusal(role: str, account: str, pin: str, *, task: str, record: str | None, now: datetime) -> str:
     """Why a seat of *role* under *account* claims no request pinned to *pin* (``''``: unpinned) now.
 
     A verification seat runs unpinned requests and those pinned to itself. A research seat runs ONLY a request
@@ -183,22 +183,29 @@ def role_refusal(role: str, account: str, pin: str, origin_host: str, sessions: 
         return ''
     if role != RESEARCH:
         return f'{NO_HOST} on a {role or "role-less"} cluster seat runs a request: only a verification seat does'
-    return _research_refusal(account, pin, origin_host, sessions)
+    return _research_refusal(account, pin, task=task, record=record, now=now)
 
 
-def _research_refusal(account: str, pin: str, origin_host: str, sessions: Mapping[str, str]) -> str:
-    """Why research seat *account* claims no request pinned to *pin* by *origin_host* (``''``: it claims it)."""
+def _research_refusal(account: str, pin: str, *, task: str, record: str | None, now: datetime) -> str:
+    """Why research seat *account* claims no request pinned to *pin* for *task* (``''``: it claims it).
+
+    The allocation record's ``accounts`` decides (:func:`lab_commons.hpc.allocation.assignment`): unexpired, it must
+    assign this account to the request's task; the integrator assigns it with :data:`ASSIGN_DOOR`.
+    """
     if not pin:
         return (
-            f'{NO_HOST} on research seat {account} runs an unpinned request: a session pins its own seat with '
+            f'{NO_HOST} on research seat {account} runs an unpinned request: a task pins its assigned seat with '
             '`forge request tests --seat <account>`'
         )
-    owner = sessions.get(account, '')
-    if not owner:
-        return f'{NO_HOST}: research seat {account} declares no owning session (`[[hpc.grant]] session`, PROPOSED)'
-    if origin_host != owner:
-        asked = origin_host or 'an unvouched host'
-        return f'{NO_HOST}: research seat {account} belongs to session {owner}; this request came from {asked}'
+    try:
+        assigned, why = assignment(record, account, now=now)
+    except (ValueError, KeyError) as unread:
+        return f'{NO_HOST}: research seat {account} cannot read the allocation record ({unread}); {ASSIGN_DOOR}'
+    if why:
+        return f'{NO_HOST}: research seat {account} is {why} in the allocation record; {ASSIGN_DOOR}'
+    if assigned != task:
+        asked = task or 'no task (its branch is no pr/<task>/<feature>)'
+        return f'{NO_HOST}: research seat {account} is assigned to task {assigned}, not {asked}; {ASSIGN_DOOR}'
     return ''
 
 

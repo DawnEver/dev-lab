@@ -78,6 +78,7 @@ from lab_commons.compute.priority import PRIORITY_TABLE, Priority
 from lab_commons.compute.serves import SERVE_TABLE, Serves
 from lab_commons.config import config_path, section
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.allocation import RECORD as ALLOCATION
 from lab_commons.log import emit
 
 from dev_lab.dev import forgerunstate
@@ -107,10 +108,11 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehosts import HostCard, card_host
 from dev_lab.dev.forgeorigin import vouched
 from dev_lab.dev.forgeoutbox import unprompted_client
+from dev_lab.dev.forgerecords import read_named
 from dev_lab.dev.forgerequesthost import request_authors
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import candidates, load_schedule, repo_name
-from dev_lab.dev.forgeseatrequest import bound_of, research_sessions
+from dev_lab.dev.forgeseatrequest import bound_of
 from dev_lab.dev.forgesettled import SettledHistories
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgeunit import ForgeResults, pending_dir
@@ -173,6 +175,15 @@ def tip_first(ranked: Sequence[Ranked], integration: str) -> tuple[Ranked, ...]:
 def _parts_first(ranked: Sequence[Ranked], *, seat: bool) -> list[Ranked]:
     """PARTS KEEP THE SEAT: on a cluster seat every request is considered after every part (forgeseatrequest)."""
     return sorted(ranked, key=lambda one: one.candidate.kind == REQUEST) if seat else list(ranked)
+
+
+def _allocation(client: Client) -> str | None:
+    """The allocation record's text, ``None`` when absent or unreadable: a research seat then claims no pin."""
+    try:
+        raw = read_named(client, ALLOCATION)
+    except OSError, ForgeCallFailed:
+        return None
+    return None if raw is None else raw.decode('utf-8')
 
 
 def _held(root: Path, given: tuple[Mapping[str, str], float] | None, *, seat: bool) -> tuple[Mapping[str, str], float]:
@@ -303,7 +314,7 @@ def tick(
         test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
         files_held=account_files_held if serve.hpc else lambda: '',
-        seat_role=role, research_sessions=research_sessions(section('hpc')) if serve.hpc else {},
+        seat_role=role, allocation=_allocation(built) if serve.hpc else None,
         request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
         seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
     )  # fmt: skip

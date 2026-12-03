@@ -94,6 +94,7 @@ __all__ = [
     'CONTEXT_PREFIX',
     'LOCK_FILE',
     'SEAT_LABEL',
+    'TASK_LABEL',
     'TESTS',
     'UNIT',
     'Declared',
@@ -105,6 +106,7 @@ __all__ = [
     'parse_deadline',
     'parse_paths',
     'parse_seat',
+    'parse_task',
     'prefetch_requests',
     'request_body',
     'request_context',
@@ -122,6 +124,9 @@ _PATHS: Final = re.compile(r'^\s*paths\s*=\s*(?P<value>\[.*\])\s*$', re.MULTILIN
 _SEAT: Final = re.compile(r'^\s*seat\s*=\s*["\'](?P<value>[\w.-]+)["\']\s*$', re.MULTILINE)
 #: The label a request pinned to a research seat's account carries on its job (:func:`parse_seat`).
 SEAT_LABEL: Final = 'seat:'
+_TASK: Final = re.compile(r'^\s*task\s*=\s*["\'](?P<value>[\w.-]+)["\']\s*$', re.MULTILINE)
+#: The label a pinned request's task rides on its job (:func:`parse_task`).
+TASK_LABEL: Final = 'task:'
 _DEADLINE: Final = re.compile(r'^\s*deadline\s*=\s*["\'](?P<value>[^"\'\n]*)["\']\s*$', re.MULTILINE)
 
 #: The reserved producer name of the repository's own test producer over named test files (D5).
@@ -167,18 +172,24 @@ def request_body(
     *,
     deadline: datetime | None = None,
     seat: str = '',
-    host: str = '',
+    task: str = '',
 ) -> str:
     """The issue body that IS a request for *producer* at *sha* (for :data:`TESTS`, its *paths*), until *deadline*.
 
-    *seat* pins it to one research account (:mod:`dev_lab.dev.forgeseatrequest`); *host* is the requesting session's
-    host card, which the seat checks against the account's declared session.
+    *seat* pins it to one research account (:mod:`dev_lab.dev.forgeseatrequest`); *task* is the requester's task (its
+    branch ``pr/<task>/<feature>``), which the seat checks against the allocation record's ``accounts``.
     """
     listed = f'paths = [{", ".join(f"{p!r}".replace(chr(39), chr(34)) for p in paths)}]\n' if paths else ''
     until = f'deadline = "{deadline.isoformat(timespec="seconds")}"\n' if deadline is not None else ''
     pinned = f'seat = "{seat}"\n' if seat else ''
-    origin = f'host = "{host}"\n' if host else ''
-    return f'producer = "{producer}"\nsha = "{sha}"\n{listed}{until}{pinned}{origin}'
+    asked = f'task = "{task}"\n' if task else ''
+    return f'producer = "{producer}"\nsha = "{sha}"\n{listed}{until}{pinned}{asked}'
+
+
+def parse_task(body: str) -> str:
+    """The task a pinned request names (``task = "<slug>"``); ``''`` when it names none."""
+    found = _TASK.search(body or '')
+    return found['value'] if found else ''
 
 
 def parse_seat(body: str) -> str:

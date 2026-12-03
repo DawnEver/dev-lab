@@ -26,7 +26,6 @@ from lab_commons.log import emit
 from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_origin, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgehosts import this_host
 from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgerequest import (
     UndeclaredRequest,
@@ -40,6 +39,7 @@ from dev_lab.dev.forgerequest import (
 from dev_lab.dev.forgerequesthost import DONE_LABEL
 from dev_lab.dev.forgeschedule import load_schedule
 from dev_lab.dev.forgework import Client, Issue
+from dev_lab.dev.taskledger import task_of
 
 __all__ = ['RequestRefused', 'body_refusal', 'main', 'publish']
 
@@ -109,7 +109,7 @@ def publish(
     ensure_labels(client, [label, DONE_LABEL])
     issue = client.issue_create(
         f'request {producer} at {sha[:12]}',
-        request_body(producer, sha, paths, deadline=deadline, seat=seat, host=this_host() if seat else ''),
+        request_body(producer, sha, paths, deadline=deadline, seat=seat, task=(task_of(root) or '') if seat else ''),
     )
     add_label(client, issue.number, label)
     return issue

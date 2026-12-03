@@ -2,25 +2,27 @@
 
 PLANTED CONTROLS: a ``tests`` request inside ``[serve.requests]`` is claimed on a verification seat; one over the
 bound waits naming the bound; a part left waiting for room on the seat keeps the seat (the request waits); a
-research seat claims only a request its owning session pins to it; a seat with no ``[serve.requests]`` names the
-table to declare. ``forge try`` judges a cluster card by the same bound.
+research seat claims only a request pinned for the task the allocation record assigns it; a seat with no
+``[serve.requests]`` names the table to declare. ``forge try`` judges a cluster card by the same bound.
 """
 
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from lab_commons.box import GB
 from lab_commons.compute.model import REQUEST, Candidate, Resources, Supply
+from lab_commons.hpc.allocation import Allocation, render
 
+from dev_lab.dev._forgeschedule_requests import pin_labels
 from dev_lab.dev.forgeclaim import Serving
 from dev_lab.dev.forgehosts import HostCard
-from dev_lab.dev.forgerequest import SEAT_LABEL, TESTS, Declared, parse_seat, request_body
-from dev_lab.dev.forgeseatrequest import RequestBound, bound_of, research_sessions, seat_collect
+from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared, parse_seat, parse_task, request_body
+from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR, RequestBound, bound_of, seat_collect
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgetry import room
 
@@ -79,38 +81,40 @@ def test_part_work_keeps_priority_on_the_seat() -> None:
     assert 'parts keep priority' in why
 
 
-def _pinned(seat: str, host: str = 'box-a') -> Candidate:
-    return dataclasses.replace(REQ, labels=(f'{SEAT_LABEL}{seat}',), origin_host=host)
+def _pinned(seat: str, task: str = 'toolchain') -> Candidate:
+    return dataclasses.replace(REQ, labels=(f'{SEAT_LABEL}{seat}', f'{TASK_LABEL}{task}'))
 
 
-def _research() -> ClaimPass:
-    taken = _seat(role='research')
-    taken.research_sessions = {'alice': 'box-a'}
+def _record(accounts: dict[str, str], hours: float = 1.0) -> str:
+    return render(Allocation(NOW + timedelta(hours=hours), {}, accounts=accounts))
+
+
+def _research(declared: Declared | None = None, record: str | None = None) -> ClaimPass:
+    taken = _seat(role='research', declared=declared)
+    taken.allocation = _record({'alice': 'toolchain'}) if record is None else record
     return taken
 
 
-def test_a_research_seat_claims_only_a_request_its_owning_session_pins_to_it() -> None:
+def test_a_research_seat_claims_only_a_request_pinned_for_the_task_the_record_assigns_it() -> None:
     assert _research()._seat_refusal(_pinned('alice')) == ''
     assert 'unpinned request' in _research()._seat_refusal(REQ)
-    assert 'belongs to session box-a; this request came from box-b' in _research()._seat_refusal(
-        _pinned('alice', 'box-b')
-    )
+    other = _research()._seat_refusal(_pinned('alice', 'migration'))
+    assert 'assigned to task toolchain, not migration' in other
+    assert ASSIGN_DOOR in other
     assert 'pinned to seat bob' in _research()._seat_refusal(_pinned('bob'))
-    unowned = _seat(role='research')
-    assert 'declares no owning session' in unowned._seat_refusal(_pinned('alice'))
+    unassigned = _research(record=_record({'carol': 'toolchain'}))._seat_refusal(_pinned('alice'))
+    assert 'is unassigned' in unassigned
+    assert ASSIGN_DOOR in unassigned
+    assert 'is expired' in _research(record=_record({'alice': 'toolchain'}, hours=-1))._seat_refusal(_pinned('alice'))
+    none = _seat(role='research')
+    assert 'is unassigned' in none._seat_refusal(_pinned('alice')), 'no record at all: unassigned'
 
 
 def test_a_research_seat_keeps_the_bound_and_max_cores() -> None:
-    assert 'cpu 8 > 4' in _research_with(_declared(cpu=8.0))._seat_refusal(_pinned('alice'))
+    assert 'cpu 8 > 4' in _research(_declared(cpu=8.0))._seat_refusal(_pinned('alice'))
     held = _research()
     held.request_cores = 5.0
     assert 'max_cores 6' in held._seat_refusal(_pinned('alice'))
-
-
-def _research_with(declared: Declared) -> ClaimPass:
-    taken = _seat(role='research', declared=declared)
-    taken.research_sessions = {'alice': 'box-a'}
-    return taken
 
 
 def test_a_verification_seat_leaves_a_request_pinned_elsewhere() -> None:
@@ -122,22 +126,11 @@ def test_another_role_never_claims_a_request() -> None:
     assert 'only a verification seat' in _seat(role='')._seat_refusal(REQ)
 
 
-def test_the_seat_pin_round_trips_through_the_body() -> None:
-    body = request_body(TESTS, SHA, PATHS, seat='rsa1', host='box-a')
-    assert parse_seat(body) == 'rsa1'
-    assert 'host = "box-a"' in body
-    assert parse_seat(request_body(TESTS, SHA, PATHS)) == ''
-
-
-def test_research_sessions_read_the_family_grants() -> None:
-    hpc = {
-        'grant': [
-            {'user': 'rsa1', 'role': 'research', 'session': 'box-a'},
-            {'user': 'rsv1', 'role': 'verification', 'session': 'box-z'},
-            {'user': 'rsa2', 'role': 'research'},
-        ]
-    }
-    assert research_sessions(hpc) == {'rsa1': 'box-a'}
+def test_the_seat_and_task_ride_the_body_onto_the_job() -> None:
+    body = request_body(TESTS, SHA, PATHS, seat='rsa1', task='toolchain')
+    assert (parse_seat(body), parse_task(body)) == ('rsa1', 'toolchain')
+    assert pin_labels(body) == (f'{SEAT_LABEL}rsa1', f'{TASK_LABEL}toolchain')
+    assert pin_labels(request_body(TESTS, SHA, PATHS)) == ()
 
 
 def test_a_seat_without_a_bound_names_the_table() -> None:
