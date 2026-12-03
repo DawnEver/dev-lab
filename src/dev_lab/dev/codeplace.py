@@ -308,9 +308,19 @@ def scratch_placement(root: Path) -> Placement:
 
 
 def declared_misplaced(root: Path) -> list[str]:
-    """:func:`misplaced_code` over *root* with the placement *root* declares -- the adopter's scan."""
+    """:func:`misplaced_code` over *root* with the placement *root* declares -- the adopter's scan.
+
+    A file *root*'s own ``[layout]`` rows declare (every file under a declared crate root, #1911) is placed, as the
+    write hook judges it (:func:`_rows_admit`): one declaration, the same verdict from both callers.
+    """
     placement = declared_placement(root)
-    return misplaced_code(root, code_roots=placement.code_roots, pruned_paths=placement.pruned_paths)
+    found = misplaced_code(root, code_roots=placement.code_roots, pruned_paths=placement.pruned_paths)
+    table = importlib.import_module('dev_lab.dev._layout_table')
+    try:
+        layout = table.declared_layout(root)
+    except table.LayoutNotDeclared:
+        return found
+    return [rel for rel in found if not table.declares(rel, layout)]
 
 
 def _home_for(rel: str) -> str:
