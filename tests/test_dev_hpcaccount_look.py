@@ -6,7 +6,10 @@ Measured 2026-11-23: a hung tick on a key-only account could not be seen at all.
 from __future__ import annotations
 
 import re
+import shutil
+import subprocess
 from collections.abc import Callable
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TypedDict
 
@@ -280,7 +283,7 @@ def test_licenses_loads_the_module_and_queries_lmstat_and_the_lstc_server() -> N
     line = look.command_of('licenses', 'ansys-uon/2026R1', ROOT)
     for read in (
         'module load ansys-uon/2026R1', 'ANSYS_INC', 'ansys_inc/v[0-9]', 'licensing/linx64/lmutil',
-        'lmstat -a -c "$ANSYSLMD_LICENSE_FILE"', 'LSTC_LICENSE_SERVER', 'lstc_qrun', '-R', 'head -n',
+        'lmstat -a -c "$srv"', 'LSTC_LICENSE_SERVER', 'lstc_qrun', '-R', 'head -n',
     ):  # fmt: skip
         assert read in line, read
     assert not _WRITES.search(line)
@@ -289,7 +292,7 @@ def test_licenses_loads_the_module_and_queries_lmstat_and_the_lstc_server() -> N
 def test_find_searches_the_modules_install_roots_bounded() -> None:
     line = look.command_of('find', 'ansys-uon/2026R1 ansysedt', ROOT)
     for read in (
-        'module load ansys-uon/2026R1', 'ANSYS_INC', '-maxdepth 6', '-name ansysedt', '-type f', '-perm -u+x',
+        'module load ansys-uon/2026R1', 'ANSYS_INC', '-maxdepth 6', '-iname ansysedt', '-type f', '-perm -u+x',
         'head -n',
     ):  # fmt: skip
         assert read in line, read
@@ -304,3 +307,61 @@ def test_find_searches_the_modules_install_roots_bounded() -> None:
 def test_a_shell_shaped_license_or_find_request_is_refused(what: str, arg: str) -> None:
     with pytest.raises(ValueError, match=r'^look: '):
         look.command_of(what, arg, ROOT)
+
+
+#: A captured ``shared_files/licensing/ansyslmd.ini`` (CRLF, as the installer writes it).
+_ANSYSLMD_INI = 'SERVER=1055@lic01\r\nSERVER=1055@lic02\r\nANSYSLI_SERVERS=2325@lic01\r\n'
+
+
+def _bash(script: str, cwd: str) -> str:
+
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash on this machine to run the read')
+    done = subprocess.run([bash, '-c', script], cwd=cwd, capture_output=True, text=True, check=False, timeout=30)
+    return done.stdout
+
+
+def test_an_unset_license_file_takes_the_server_from_the_installs_ansyslmd_ini(tmp_path: Path) -> None:
+    root = tmp_path / 'ansys_inc' / 'v261'
+    ini = tmp_path / 'ansys_inc' / 'shared_files' / 'licensing' / 'ansyslmd.ini'
+    root.mkdir(parents=True)
+    ini.parent.mkdir(parents=True)
+    ini.write_bytes(_ANSYSLMD_INI.encode())
+    out = _bash(f'unset ANSYSLMD_LICENSE_FILE; HOME=/nonexistent; roots=v261; {look.LICENSE_SOURCE}; echo "srv=$srv"',
+                str(root.parent))  # fmt: skip
+    assert '== license source: v261/../shared_files/licensing/ansyslmd.ini' in out
+    assert 'srv=1055@lic01:1055@lic02' in out.splitlines()
+    assert '== ANSYSLI_SERVERS=2325@lic01' in out
+
+
+def test_no_license_source_names_the_files_it_looked_in(tmp_path: Path) -> None:
+    out = _bash(f'unset ANSYSLMD_LICENSE_FILE; HOME=/nonexistent; roots=v261; {look.LICENSE_SOURCE}', str(tmp_path))
+    assert '== license source: (none found; looked in ' in out
+    assert 'v261/../shared_files/licensing/ansyslmd.ini' in out
+    assert '/nonexistent/.ansys/v*/licensing/ansyslmd.ini' in out
+
+
+def test_a_set_license_file_is_the_source() -> None:
+    out = _bash(f'ANSYSLMD_LICENSE_FILE=1055@x; roots=; {look.LICENSE_SOURCE}; echo "srv=$srv"', '.')
+    assert '== license source: ANSYSLMD_LICENSE_FILE' in out
+    assert 'srv=1055@x' in out
+
+
+def test_licenses_leads_with_the_source_it_used() -> None:
+    rows = look.license_rows('== roots\n/a\n== license source: /a/../shared_files/licensing/ansyslmd.ini\n' + _LMSTAT)
+    assert rows[0] == '== license source: /a/../shared_files/licensing/ansyslmd.ini'
+    assert rows[1] == '== features: name total in_use'
+
+
+def test_licenses_lmstat_reads_the_found_server_and_lsdyna_falls_back_to_ansys() -> None:
+    line = look.command_of('licenses', 'ansys-uon/2026R1', ROOT)
+    for read in ('lmstat -a -c "$srv"', 'module show ansys-uon/2026R1', 'LSTC_LICENSE', 'ANSYS server'):
+        assert read in line, read
+
+
+def test_find_lists_the_ansysem_executables_and_matches_edt_for_ansysedt() -> None:
+    line = look.command_of('find', 'ansys-uon/2026R1 ansysedt', ROOT)
+    for read in ('AnsysEM/*/Linux64', "-iname '*edt*'", '-maxdepth 1'):
+        assert read in line, read
+    assert "-iname '*edt*'" not in look.command_of('find', 'ansys-uon/2026R1 lmutil', ROOT)

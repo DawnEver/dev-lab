@@ -36,12 +36,15 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``where <module> <tool>`` -- after ``module load <module>`` in the read's own shell (nothing persists): the
   modules loaded, the tool's resolved path and its real path. Measured 2026-11-28: the AEDT install had to be
   compared across every account and no read could say which module or path an account resolves;
-* ``licenses <module>`` -- after ``module load <module>``: ``lmutil lmstat -a -c "$ANSYSLMD_LICENSE_FILE"`` from the
+* ``licenses <module>`` -- after ``module load <module>``: ``lmutil lmstat -a -c <server>`` from the
   module's install (``$ANSYS_INC``, else the ``ansys_inc/vNNN`` root of its resolved solvers), summarized per feature
-  as total and in-use seats (:func:`license_rows`), then the raw lines (bounded); and, when ``LSTC_LICENSE_SERVER``
-  is set, ``lstc_qrun -s <server> -R`` for LS-DYNA;
+  as total and in-use seats (:func:`license_rows`), then the raw lines (bounded). The server is
+  ``$ANSYSLMD_LICENSE_FILE``, else an ``ansyslmd.ini``'s ``SERVER=`` lines (:data:`LICENSE_SOURCE`, which says the
+  source it used or every file it looked in); LS-DYNA's is ``$LSTC_LICENSE_SERVER``, else the module files', queried
+  with ``lstc_qrun -s <server> -R``, else the ANSYS server when ``LSTC_LICENSE`` is ``ANSYS`` (reported);
 * ``find <module> <name>`` -- after ``module load <module>``: every executable file named *name* under the module's
-  install roots (``find -maxdepth 6``, bounded). Measured 2026-12-03: the vendor seats must be measured, and after
+  install roots (``find -maxdepth 6``, bounded; ``ansysedt`` also ``*edt*``, case-insensitive), then
+  every ``AnsysEM/*/Linux64`` executable. Measured 2026-12-03: the vendor seats must be measured, and after
   ``module load ansys-uon/2026R1`` neither ``ansysedt`` nor ``lmutil`` was on PATH, so no read could find them.
 
 There is no free-form command: each read is a fixed shell line whose only inputs are the declared root, a repo
@@ -78,6 +81,7 @@ from dev_lab.dev.hpcaccount.transport import grant_runner
 __all__ = [
     'EMPTY',
     'LICENSE_RAW_LINES',
+    'LICENSE_SOURCE',
     'LOG_LINES',
     'MODULE_NAME',
     'READS',
@@ -236,8 +240,46 @@ def _module_and(arg: str, read: str, what: str) -> tuple[str, str]:
     return _module(module, 'module name'), rest
 
 
+#: Sets ``$srv`` and ``$src``: ``$ANSYSLMD_LICENSE_FILE``, else the ``SERVER=`` lines (joined by ``:``) of the first
+#: ``ansyslmd.ini`` holding one -- the install's ``shared_files/licensing``, then the user's ``~/.ansys/v*/licensing``;
+#: prints the source used (and its ``ANSYSLI_SERVERS``), or every file it looked in. Measured 2026-12-03: on Ada
+#: ``ansys-uon/2026R1`` sets neither ``ANSYSLMD_LICENSE_FILE`` nor ``LSTC_LICENSE_SERVER``.
+LICENSE_SOURCE: Final = (
+    'srv="$ANSYSLMD_LICENSE_FILE"; src=ANSYSLMD_LICENSE_FILE; looked=; if [ -z "$srv" ]; then src=; '
+    'for f in $(for r in $roots; do echo "$r/../shared_files/licensing/ansyslmd.ini '
+    '$r/shared_files/licensing/ansyslmd.ini"; done) "$HOME"/.ansys/v*/licensing/ansyslmd.ini; do '
+    'looked="$looked $f"; [ -z "$src" ] && [ -r "$f" ] || continue; '
+    'v=$(sed -n "s/^[[:space:]]*SERVER=//p" "$f" | tr -d "\\r" | paste -sd: -); [ -n "$v" ] || continue; '
+    'srv="$v"; src="$f"; li=$(sed -n "s/^[[:space:]]*ANSYSLI_SERVERS=//p" "$f" | tr -d "\\r" | head -n 1); '
+    '[ -n "$li" ] && echo "== ANSYSLI_SERVERS=$li"; done; fi; '
+    'if [ -n "$src" ]; then echo "== license source: $src"; echo "== license server: $srv"; '
+    'else echo "== license source: (none found; looked in$looked)"; fi'
+)
+
+
+def _lsdyna(module: str) -> str:
+    """Set ``$lstc`` from ``$LSTC_LICENSE_SERVER``, else the module files; else report the ANSYS server it uses.
+
+    LS-DYNA under ANSYS licensing (``LSTC_LICENSE`` ``ANSYS`` or unset) uses the ANSYS server ``$srv``.
+    """
+    return (
+        'echo "== LSTC_LICENSE_SERVER=${LSTC_LICENSE_SERVER:-(unset)} LSTC_LICENSE=${LSTC_LICENSE:-(unset)}"; '
+        f'lstc="$LSTC_LICENSE_SERVER"; if [ -z "$lstc" ]; then echo "== module show {module}: LSTC lines"; '
+        f'ms=$(module show {module} 2>&1 | grep -i lstc | head -n 20); '
+        'printf "%s\\n" "${ms:-(no LSTC line in the module files)}"; '
+        'lstc=$(printf "%s\\n" "$ms" | grep LSTC_LICENSE_SERVER | head -n 1 | tr -c "A-Za-z0-9.@_:,\\n-" " " '
+        '| awk "{print \\$NF}"); [ -n "$lstc" ] && echo "== LS-DYNA server from the module files: $lstc"; '
+        'mode=${LSTC_LICENSE:-$(printf "%s\\n" "$ms" | grep -w LSTC_LICENSE | head -n 1 '
+        '| tr -c "A-Za-z0-9\\n" " " | awk "{print \\$NF}")}; if [ -z "$lstc" ]; then case "$mode" in '
+        '[Aa][Nn][Ss][Yy][Ss]|"") if [ -n "$src" ]; then '
+        'echo "== LS-DYNA uses the ANSYS server (LSTC_LICENSE=${mode:-unset}): $srv from $src"; '
+        'else echo "== LS-DYNA: no LSTC server and no ANSYS server found"; fi ;; '
+        '*) echo "== LS-DYNA: LSTC_LICENSE=$mode and no LSTC server found" ;; esac; fi; fi; '
+    )
+
+
 def licenses_command(module: str) -> str:
-    """``module load <module>``, then ``lmstat -a`` of its license file and, when set, the LSTC server's queue.
+    """``module load <module>``, then ``lmstat -a`` of its server (:data:`LICENSE_SOURCE`) and LS-DYNA's queue.
 
     Raises:
         ValueError: a missing or malformed module -- named, nothing run.
@@ -252,36 +294,42 @@ def licenses_command(module: str) -> str:
         f'{_LMOD}module load {module} 2>&1; {_ROOTS}'
         'lm=$(command -v lmutil); for r in $roots; do for c in "$r/../shared_files/licensing/linx64/lmutil" '
         '"$r/licensingclient/linx64/lmutil"; do [ -z "$lm" ] && [ -x "$c" ] && lm="$c"; done; done; '
-        'echo "== lmutil ${lm:-(none found)}"; echo "== ANSYSLMD_LICENSE_FILE=${ANSYSLMD_LICENSE_FILE:-(unset)}"; '
-        'if [ -n "$lm" ] && [ -n "$ANSYSLMD_LICENSE_FILE" ]; then '
-        f'"$lm" lmstat -a -c "$ANSYSLMD_LICENSE_FILE" 2>&1 | head -n {n}; fi; '
-        'echo "== LSTC_LICENSE_SERVER=${LSTC_LICENSE_SERVER:-(unset)}"; '
-        'if [ -n "$LSTC_LICENSE_SERVER" ]; then q=$(command -v lstc_qrun); for r in $roots; do [ -n "$q" ] || '
+        f'echo "== lmutil ${{lm:-(none found)}}"; {LICENSE_SOURCE}; '
+        f'if [ -n "$lm" ] && [ -n "$srv" ]; then "$lm" lmstat -a -c "$srv" 2>&1 | head -n {n}; fi; '
+        f'{_lsdyna(module)}'
+        'if [ -n "$lstc" ]; then q=$(command -v lstc_qrun); for r in $roots; do [ -n "$q" ] || '
         'q=$(find "$r" -maxdepth 6 -name lstc_qrun -type f -perm -u+x 2>/dev/null | head -n 1); done; '
         'echo "== lstc_qrun ${q:-(none found)}"; '
-        f'[ -n "$q" ] && "$q" -s "$LSTC_LICENSE_SERVER" -R 2>&1 | head -n {n}; fi'
+        f'[ -n "$q" ] && "$q" -s "$lstc" -R 2>&1 | head -n {n}; fi'
     )
 
 
 def find_command(module: str, name: str) -> str:
-    """``module load <module>``, then every executable file *name* under its install roots, bounded.
+    """``module load <module>``, then every executable *name* under its install roots and each ``AnsysEM`` binary.
+
+    ``ansysedt`` also matches ``*edt*``, case-insensitively; both lists are bounded.
 
     Raises:
         ValueError: a malformed module or a name that is not a plain file name -- named, nothing run.
 
     """
     _module_and(f'{module} {name}', 'find', 'name')
+    match = f"-iname {name} -o -iname '*edt*'" if name == 'ansysedt' else f'-iname {name}'
+    n = LICENSE_RAW_LINES
     return (
         f'{_LMOD}module load {module} 2>&1; {_ROOTS}echo "== found"; for r in $roots; do '
-        f'find "$r" -maxdepth 6 -name {name} -type f -perm -u+x 2>/dev/null; done | head -n {LICENSE_RAW_LINES}'
+        f'find "$r" -maxdepth 6 -type f \\( {match} \\) -perm -u+x 2>/dev/null; done | head -n {n}; '
+        'echo "== AnsysEM executables"; for r in $roots; do for d in "$r"/AnsysEM/*/Linux64 "$r"/AnsysEM/Linux64; '
+        'do [ -d "$d" ] && find "$d" -maxdepth 1 -type f -perm -u+x 2>/dev/null; done; done | head -n 200'
     )
 
 
 def license_rows(out: str) -> list[str]:
     """Each lmstat feature as ``name total in_use``, then the raw lines (at most :data:`LICENSE_RAW_LINES`)."""
     features = [f'{m["name"]} {m["total"]} {m["used"]}' for m in _USERS_OF.finditer(out)]
+    source = [line for line in out.splitlines() if line.startswith('== license source: ')][:1]
     raw = [line for line in out.splitlines() if line.strip()][:LICENSE_RAW_LINES]
-    return ['== features: name total in_use', *features, '== raw', *raw]
+    return [*source, '== features: name total in_use', *features, '== raw', *raw]
 
 
 def module_rows(out: str) -> list[str]:
