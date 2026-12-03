@@ -103,6 +103,8 @@ _EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
 _GITHOOKS: Final = re.compile(r'(?m)^\[githooks\] [\w-]+: refused\b')
 #: The harness's own wrapper of a hook's refusal: a refusal whatever its body names.
 _HOOK_ERROR: Final = re.compile(r'(?m)^\w+:\w+ hook error:')
+#: A refusal's own door line, ``Door: ...`` (any case) at a line start after its rule line: the door it names.
+_DOOR_LINE: Final = re.compile(r'(?i)^[ \t]*door:')
 #: A refusal that names a door has at least its cause line and its door line.
 _CAUSE_AND_DOOR: Final = 2
 #: The engine's header when a command targets another checkout: context, not the cause or the door.
@@ -371,6 +373,14 @@ def _family_lines(text: str) -> str:
     return re.sub(r'[ \t]+(?=' + re.escape(DETAILS_PREFIX) + r')', '\n', text.replace('\\n', '\n'))
 
 
+def _names_its_door(text: str) -> bool:
+    """Whether a refusal carries its ``details:`` pointer or, after its first line, its own ``Door:`` line."""
+    lines = text.splitlines()
+    return any(line.lstrip().startswith(DETAILS_PREFIX) for line in lines) or any(
+        _DOOR_LINE.match(line) for line in lines[1:]
+    )
+
+
 def _post_tool(payload: dict) -> None:
     """Record a door-less refusal in the call's outcome: every pattern on FAILED, the structured ones on UNKNOWN."""
     ended, texts = outcome(payload)
@@ -378,7 +388,7 @@ def _post_tool(payload: dict) -> None:
         emit(door)
     judge = _is_refusal if ended is Outcome.FAILED else _is_family_refusal
     for text in map(_family_lines, texts):
-        if not judge(text) or any(line.lstrip().startswith(DETAILS_PREFIX) for line in text.splitlines()):
+        if not judge(text) or _names_its_door(text):
             continue
         record(
             Path(payload.get('cwd') or Path.cwd()),
