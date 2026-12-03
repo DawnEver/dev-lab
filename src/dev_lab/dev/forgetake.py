@@ -208,9 +208,9 @@ class ClaimPass:
 
     def _servable(self, wanted: Candidate) -> bool:
         """Whether every need of *wanted* is present on this host (an unreadable request declaration: no)."""
-        return (needs := self.needs_of(wanted)) is not None and needs <= self.supply.present
+        return (needs := self.need_set(wanted)) is not None and needs <= self.supply.present
 
-    def needs_of(self, wanted: Candidate) -> frozenset[str] | None:
+    def need_set(self, wanted: Candidate) -> frozenset[str] | None:
         """The need-set of *wanted*; ``None`` when its request declaration is unreadable."""
         try:
             return self._needs(wanted)
