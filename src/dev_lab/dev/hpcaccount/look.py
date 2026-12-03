@@ -379,21 +379,30 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
         ),
     ),
 }
+#: ``gmax <file>``: the highest ``GLIBCXX_3.4.N`` named in a binary, read with ``grep -a`` (no binutils needed;
+#: measured 2026-12-03 on Ada: the ``strings`` read said "no mismatch" between 3.4.33 and 3.4.25).
+_GMAX: Final = (
+    'gmax() { [ -n "$1" ] && [ -r "$1" ] && grep -ao "GLIBCXX_3\\.4\\.[0-9]*" "$1" | sort -uV | tail -n 1; }; '
+)
+#: Sets ``$rel`` from ``$bmax`` and ``$smax``, compared as versions: ``same``, ``bundled newer than system``,
+#: ``system newer than bundled``, or ``unknown`` when either is missing.
+_GLIBCXX_RELATION: Final = (
+    'if [ -z "$bmax" ] || [ -z "$smax" ]; then rel=unknown; elif [ "$bmax" = "$smax" ]; then rel=same; '
+    'elif [ "$(printf "%s\\n%s\\n" "$bmax" "$smax" | sort -V | tail -n 1)" = "$bmax" ]; then '
+    'rel="bundled newer than system"; else rel="system newer than bundled"; fi'
+)
 #: Sets ``$top`` (the fluent install above its launcher), ``$bundled``/``$bmax`` (the libstdc++ it bundles and its
-#: highest ``GLIBCXX_``), ``$syslib``/``$smax`` (the system's, from ``ldconfig -p``) and ``$mismatch`` (non-empty when
-#: both are found and differ); says each.
+#: highest ``GLIBCXX_``), ``$syslib``/``$smax`` (the system's, from ``ldconfig -p``) and ``$rel``; says each.
 _GLIBCXX: Final = (
-    'top=$(dirname "$(command -v fluent)")/..; '
+    f'top=$(dirname "$(command -v fluent)")/..; {_GMAX}'
     'bundled=$(find -L "$top" -maxdepth 8 -name "libstdc++.so.6*" -type f 2>/dev/null | head -n 1); '
     'syslib=$(ldconfig -p 2>/dev/null | awk "/libstdc\\+\\+\\.so\\.6 .*x86-64/ {print \\$NF; exit}"); '
-    'gmax() { [ -n "$1" ] && strings "$1" | grep -o "^GLIBCXX_[0-9.]*" | sort -V | tail -n 1; }; '
     'bmax=$(gmax "$bundled"); smax=$(gmax "$syslib"); '
     'echo "== libstdc++ bundled ${bundled:-(none)} ${bmax:-}"; echo "== libstdc++ system ${syslib:-(none)} ${smax:-}"; '
-    'mismatch=; [ -n "$bmax" ] && [ -n "$smax" ] && [ "$bmax" != "$smax" ] && mismatch=1; '
-    'echo "== GLIBCXX mismatch: ${mismatch:+yes}${mismatch:-no}"; '
+    f'{_GLIBCXX_RELATION}; echo "== GLIBCXX: $rel"; '
 )
-#: What ``fluent-syslibs`` says, as its verdict, when there is nothing to preload.
-NO_MISMATCH: Final = 'skipped: no libstdc++ mismatch'
+#: What ``fluent-syslibs`` says, as its verdict, when preloading the system libstdc++ would load an older one.
+SYSTEM_NOT_NEWER: Final = 'skipped: the system libstdc++ is not newer than the bundled one'
 #: ``fluent-nocortex``: the flags that keep Cortex out, each kept only when ``fluent -help`` lists it.
 _NOCORTEX: Final = (
     'help=$(timeout 30 fluent -help < /dev/null 2>&1); flags=; for fl in -gu "-driver null" -nm "-cortexwait 0"; do '
@@ -401,21 +410,34 @@ _NOCORTEX: Final = (
     'else echo "== fluent -help lists no ${fl%% *}: skipped"; fi; done; echo "== flags:$flags"; '
     'fluent 2ddp $flags -t1 -i in.jou < /dev/null'
 )
-#: ``fluent-syslibs``: the plain batch line with the system libstdc++ preloaded, only on a GLIBCXX mismatch.
+#: ``fluent-syslibs``: the plain batch line with the system libstdc++ preloaded, only when it is the newer one.
 _SYSLIBS: Final = (
-    f'{_GLIBCXX}if [ -n "$mismatch" ]; then echo "== LD_PRELOAD=$syslib"; '
+    f'{_GLIBCXX}if [ "$rel" = "system newer than bundled" ]; then echo "== LD_PRELOAD=$syslib"; '
     'LD_PRELOAD=$syslib fluent 2ddp -g -t1 -i in.jou < /dev/null; '
-    f'else echo "{NO_MISMATCH}"; fi'
+    f'else echo "{SYSTEM_NOT_NEWER} ($rel)"; fi'
 )
 #: ``fluent-diag``: read-only, nothing solved -- the libraries ``ldd`` cannot find for the launcher and each Cortex
 #: binary, the bundled and system libstdc++ (:data:`_GLIBCXX`), ``$DISPLAY`` and the GL/X libraries present.
 #: Measured 2026-12-03 on Ada: the license is checked out, then Cortex dies under ``-g`` and ``-gu -driver null``.
 FLUENT_DIAG: Final = (
     'f=$(command -v fluent); echo "== fluent ${f:-(not on PATH)}"; [ -n "$f" ] || exit 1; '
-    'for b in "$f" $(find -L "$(dirname "$f")/.." -maxdepth 8 -type f -name "cortex*" -perm -u+x 2>/dev/null '
-    '| head -n 5); do echo "== ldd $b: not found"; ldd "$b" 2>&1 | grep -e "not found" -e "not a dynamic" '
-    '|| echo "(none)"; done; '
-    f'{_GLIBCXX}echo "== DISPLAY=${{DISPLAY:-(unset)}}"; for l in libGL libGLU libXt libXext; do '
+    'bins="$f $(find -L "$(dirname "$f")/.." -maxdepth 8 -type f -name "cortex*" -perm -u+x 2>/dev/null '
+    '| head -n 5 | tr "\\n" " ")"; for b in $bins; do echo "== ldd $b: not found"; '
+    'ldd "$b" 2>&1 | grep -e "not found" -e "not a dynamic" || echo "(none)"; done; '
+    f'{_GLIBCXX}cx=$(for b in $bins; do [ "$b" = "$f" ] || echo "$b"; done | head -n 1); '
+    'echo "== GLIBCXX the cortex binary requires: ${cx:+$(gmax "$cx")} (${cx:-no cortex binary})"; '
+    'help=$(timeout 30 fluent -help < /dev/null 2>&1); ld=; src=; '
+    'if printf "%s\\n" "$help" | grep -qw -e -env; then src="fluent -env"; '
+    'ld=$(timeout 30 fluent -env < /dev/null 2>&1 | sed -n "s/^.*LD_LIBRARY_PATH[=: ]*//p" | tail -n 1); fi; '
+    'if [ -z "$ld" ]; then src="the lnamd64 dirs under $top, as the launcher builds them"; '
+    'ld=$(find -L "$top" -maxdepth 4 -type d \\( -path "*/fluent/fluent*/lnamd64*" -o -path "*/cortex/lnamd64*" \\) '
+    '2>/dev/null | paste -sd: -); fi; echo "== fluent environment from $src: LD_LIBRARY_PATH=$ld"; '
+    'for b in $bins; do echo "== ldd $b under fluent'
+    "'"
+    's environment: not found"; '
+    'LD_LIBRARY_PATH="$ld${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ldd "$b" 2>&1 | grep "not found" '
+    '|| echo "(none remain)"; done; '
+    'echo "== DISPLAY=${DISPLAY:-(unset)}"; for l in libGL libGLU libXt libXext; do '
     'ldconfig -p 2>/dev/null | grep -m 1 "$l\\.so" || echo "$l: not found"; done'
 )
 #: How each tool is started on its deck, its output on stdout, stdin ``/dev/null`` so a prompt fails fast. Fluent
@@ -474,7 +496,7 @@ CHECKOUT_PROOF: Final = 'license enables [0-9]+-way|checked out license|license 
 #: license lines name) and ``$seats`` (what lmstat saw: measured 2026-12-03 on Ada, lmstat answers -96 while
 #: checkouts work -- the vendor-daemon port is filtered -- so the log, not lmstat, names the feature).
 CHECKOUT_VERDICT: Final = (
-    f'if grep -q "^{NO_MISMATCH}" solver.log; then echo "== checkout: {NO_MISMATCH}"; '
+    f'if grep -q "^{SYSTEM_NOT_NEWER}" solver.log; then echo "== checkout: {SYSTEM_NOT_NEWER}"; '
     f'elif grep -Eqi -e "{CHECKOUT_PROOF}" solver.log; then if [ "$rc" = 0 ]; then echo "== checkout: '
     f'{CHECKED_OUT} (features: ${{logfeats:-none named in the solver log}}; lmstat: $seats)"; else '
     f'echo "== checkout: {SOLVER_FAILED} (status $rc; features: ${{logfeats:-none named in the solver log}}; '

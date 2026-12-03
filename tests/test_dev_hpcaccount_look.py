@@ -640,14 +640,48 @@ def test_fluent_nocortex_keeps_only_the_flags_fluent_help_lists() -> None:
         assert part in line
 
 
-def test_fluent_syslibs_preloads_the_system_libstdcxx_only_on_a_mismatch(tmp_path: Path) -> None:
+def test_fluent_syslibs_preloads_the_system_libstdcxx_only_when_it_is_newer(tmp_path: Path) -> None:
     line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-syslibs', ROOT)
     assert 'LD_PRELOAD=$syslib fluent 2ddp -g -t1 -i in.jou' in line
-    assert 'if [ -n "$mismatch" ]' in line
+    assert 'if [ "$rel" = "system newer than bundled" ]' in line
     bash = shutil.which('bash')
     if bash is None:
         pytest.skip('no bash')
-    (tmp_path / 'solver.log').write_text(look.NO_MISMATCH + '\n', encoding='utf-8')
+    (tmp_path / 'solver.log').write_text(look.SYSTEM_NOT_NEWER + ' (bundled newer than system)\n', encoding='utf-8')
     script = f'cd {tmp_path.as_posix()} && rc=0 && logfeats= && seats= && {look.CHECKOUT_VERDICT}'
     out = subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout
-    assert out.strip() == f'== checkout: {look.NO_MISMATCH}'
+    assert out.strip() == f'== checkout: {look.SYSTEM_NOT_NEWER}'
+
+
+@pytest.mark.parametrize(('bmax', 'smax', 'rel'), [
+    ('GLIBCXX_3.4.33', 'GLIBCXX_3.4.25', 'bundled newer than system'),
+    ('GLIBCXX_3.4.9', 'GLIBCXX_3.4.25', 'system newer than bundled'),
+    ('GLIBCXX_3.4.25', 'GLIBCXX_3.4.25', 'same'),
+    ('', 'GLIBCXX_3.4.25', 'unknown'),
+])  # fmt: skip
+def test_glibcxx_versions_compare_numerically(bmax: str, smax: str, rel: str) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    script = f'bmax={bmax}; smax={smax}; {look._GLIBCXX_RELATION}; echo "$rel"'
+    assert subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout.strip() == rel
+
+
+def test_gmax_reads_the_highest_glibcxx_without_binutils(tmp_path: Path) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    lib = tmp_path / 'libstdc++.so.6.0.33'
+    lib.write_bytes(b'\x00GLIBCXX_3.4.9\x00GLIBCXX_3.4.33\x00GLIBCXX_3.4.25\x00')
+    script = f'{look._GMAX}gmax {lib.as_posix()}'
+    assert subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout.strip() == (
+        'GLIBCXX_3.4.33'
+    )
+
+
+def test_fluent_diag_reruns_ldd_under_fluents_environment_and_names_cortexs_glibcxx() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent-diag', ROOT)
+    for part in ('grep -qw -e -env', 'fluent -env', '*/fluent/fluent*/lnamd64*', '*/cortex/lnamd64*',
+                 "under fluent's environment: not found", '(none remain)',
+                 'GLIBCXX the cortex binary requires'):  # fmt: skip
+        assert part in line
