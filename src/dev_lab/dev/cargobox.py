@@ -92,7 +92,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         heavybox.learn_cargo(repo, record, crate, source)
         if cut := heavybox.refused(record):
             emit(f'cargobox: {"; ".join(cut)}', err=True)
-            return code or 1
+            return code or 1  # a refusal or a missing record never passes as the box's 0
     return code
 
 

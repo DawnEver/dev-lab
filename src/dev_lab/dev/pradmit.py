@@ -19,6 +19,7 @@ walk took 14-17 s. Past it the create proceeds and says ``trial merge not judged
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 import time
 from collections.abc import Iterable
@@ -31,6 +32,7 @@ from dev_lab.dev.trialmerge import present, reach, rev, unmerged
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from contextlib import AbstractContextManager
 
     from dev_lab.dev.forgework import Client
 
@@ -68,19 +70,30 @@ def advice(
 
 
 def create_advice(
-    root: Path, client: Client, *, head: str, base: str, budget_s: float = TRIAL_BUDGET_S
+    root: Path,
+    client: Client,
+    *,
+    head: str,
+    base: str,
+    budget_s: float = TRIAL_BUDGET_S,
+    aside: Callable[[], AbstractContextManager[None]] = contextlib.nullcontext,
 ) -> tuple[str, ...]:
-    """``forge pr create``'s advice for *head* into *base*, against the forge's open PRs, within *budget_s* of git."""
+    """``forge pr create``'s advice for *head* into *base*, against the forge's open PRs, within *budget_s* of git.
+
+    The one listing is the only forge read; the git work runs inside *aside* (the verb's
+    :meth:`~dev_lab.dev.forgefailure.NetworkClock.aside`), so it never spends the network budget.
+    """
     others = [pull for pull in pr_list(client) if pull.head != head]  # the network read stays under the verb's own
     end = time.monotonic() + budget_s
 
     def left() -> float:
         return max(end - time.monotonic(), 0.001)
 
-    try:
-        return _judged(root, head=head, base=base, others=others, left=left)
-    except subprocess.TimeoutExpired:
-        return (f'trial merge not judged (timed out after {budget_s:g} s)',)
+    with aside():
+        try:
+            return _judged(root, head=head, base=base, others=others, left=left)
+        except subprocess.TimeoutExpired:
+            return (f'trial merge not judged (timed out after {budget_s:g} s)',)
 
 
 def _judged(
