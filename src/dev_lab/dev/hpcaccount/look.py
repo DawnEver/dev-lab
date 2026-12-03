@@ -387,15 +387,20 @@ _CHECKOUT_RUNS: Final = {
 }
 #: The tools ``checkout`` runs: each licensed one's deck, and ``openfoam`` (no license: :data:`OPENFOAM_RUN`).
 CHECKOUT_TOOLS: Final = (*_CHECKOUT_RUNS, 'openfoam')
-#: ``openfoam``'s case: the icoFoam cavity tutorial, else simpleFoam's pitzDaily, copied into the scratch dir, its
-#: ``endTime`` set to two time steps, then ``blockMesh`` and the solver.
+#: ``openfoam``'s case, copied into the scratch dir, its ``endTime`` set to two time steps, then ``blockMesh`` and the
+#: solver, each to its own log there: OpenFOAM 11+ (``foamRun`` on ``PATH``) the ``incompressibleFluid/cavity``
+#: tutorial under ``foamRun -solver incompressibleFluid``, else the icoFoam cavity, else simpleFoam's pitzDaily.
 OPENFOAM_RUN: Final = (
-    't=$FOAM_TUTORIALS/incompressible; if [ -d "$t/icoFoam/cavity/cavity" ]; then c=$t/icoFoam/cavity/cavity; '
-    's=icoFoam; else c=$t/simpleFoam/pitzDaily; s=simpleFoam; fi; echo "== case $c ($s)"; cp -r "$c" case && '
+    't=$FOAM_TUTORIALS; if command -v foamRun > /dev/null; then c=$t/incompressibleFluid/cavity; '
+    's="foamRun -solver incompressibleFluid"; elif [ -d "$t/incompressible/icoFoam/cavity/cavity" ]; then '
+    'c=$t/incompressible/icoFoam/cavity/cavity; s=icoFoam; else c=$t/incompressible/simpleFoam/pitzDaily; '
+    's=simpleFoam; fi; echo "== case $c ($s)"; cp -r "$c" case && '
     'cd case && dt=$(sed -n "s/^deltaT[[:space:]]*\\([^;]*\\);.*/\\1/p" system/controlDict) && '
     'sed -i "s/^endTime[[:space:]].*/endTime $(awk -v d="$dt" "BEGIN {print 2 * d}");/" system/controlDict && '
-    'blockMesh && "$s"'
+    'blockMesh > ../log.blockMesh 2>&1 && $s > ../log.solver 2>&1'
 )
+#: How many lines of each OpenFOAM log a failed run shows.
+OPENFOAM_TAIL: Final = 30
 #: ``openfoam``'s two verdicts: it has no license, so it ran or it failed.
 RAN: Final = 'ran'
 FAILED: Final = 'failed'
@@ -468,9 +473,9 @@ def checkout_command(module: str, tool: str, root: str) -> str:
         return (
             f'{_LMOD}module load {module} 2>&1; {setup}t0=$(date +%s); '
             f'timeout {CHECKOUT_SOLVER_S} bash -c {shlex.quote(OPENFOAM_RUN)} < /dev/null > solver.log 2>&1; '
-            f'rc=$?; t1=$(date +%s); {timed}'
-            f'if [ "$rc" = 0 ]; then echo "== checkout: {RAN}"; else echo "== checkout: {FAILED} (status $rc)"; fi; '
-            f'{tail}'
+            f'rc=$?; t1=$(date +%s); {timed}{tail}; if [ "$rc" != 0 ]; then for f in log.blockMesh log.solver; do '
+            f'[ -f "$f" ] && echo "== $f (last {OPENFOAM_TAIL} lines)" && tail -n {OPENFOAM_TAIL} "$f"; done; fi; '
+            f'if [ "$rc" = 0 ]; then echo "== checkout: {RAN}"; else echo "== checkout: {FAILED} (status $rc)"; fi'
         )
     name, deck = CHECKOUT_DECKS[tool]
     return (
@@ -486,7 +491,7 @@ def checkout_command(module: str, tool: str, root: str) -> str:
         f'echo "== solver license lines"; grep -i "licen[cs]e" solver.log | head -n {LICENSE_LINES}; '
         f'logfeats=$({LOG_FEATURES}); seats=${{feats:-$([ -n "$lmdown" ] && echo "{LMSTAT_UNKNOWN}" '
         '|| echo "none seen")}; '
-        f'{timed}{CHECKOUT_VERDICT}; {tail}'
+        f'{timed}{tail}; {CHECKOUT_VERDICT}'
     )
 
 

@@ -544,7 +544,9 @@ def test_openfoam_copies_the_cavity_tutorial_runs_blockmesh_and_two_steps_and_sa
     line = look.command_of('checkout', 'openfoam/v2312 openfoam', ROOT)
     assert 'module load openfoam/v2312' in line
     assert f'mktemp -d {ROOT}/scratch/look-checkout.' in line
-    for part in ('icoFoam/cavity/cavity', 'simpleFoam/pitzDaily', 'blockMesh', '2 * d', '== exit status', '== wall'):
+    for part in ('icoFoam/cavity/cavity', 'simpleFoam/pitzDaily', 'blockMesh > ../log.blockMesh', '2 * d',
+                 'command -v foamRun', 'incompressibleFluid/cavity', 'foamRun -solver incompressibleFluid',
+                 '$s > ../log.solver', '== exit status', '== wall'):  # fmt: skip
         assert part in line
     assert f'echo "== checkout: {look.RAN}"' in line
     assert f'echo "== checkout: {look.FAILED} (status $rc)"' in line
@@ -583,3 +585,17 @@ def test_seats_runs_on_a_compute_node_and_summarizes_features(monkeypatch: pytes
     assert look.look('u1', 'seats', 'ansys-uon/2026R1', say=said.append, **fleet) == 0
     assert ran[1].startswith(f'timeout {look.COMPUTE_WAIT_S} srun --partition short')
     assert 'electronics_desktop 10 3' in said
+
+
+@pytest.mark.parametrize(
+    'arg', ['ansys-uon/2026R1 mapdl', 'ansys-uon/2026R1 fluent', 'openfoam-uoneasy/11-foss-2023a openfoam']
+)
+def test_the_verdict_is_the_last_line_printed(arg: str) -> None:
+    line = look.command_of('checkout', arg, ROOT)
+    assert line.rindex('== checkout: ') > line.rindex('tail -n ')
+
+
+def test_a_failed_openfoam_run_shows_its_blockmesh_and_solver_logs() -> None:
+    line = look.command_of('checkout', 'openfoam-uoneasy/11-foss-2023a openfoam', ROOT)
+    assert 'if [ "$rc" != 0 ]; then for f in log.blockMesh log.solver' in line
+    assert f'tail -n {look.OPENFOAM_TAIL} "$f"' in line
