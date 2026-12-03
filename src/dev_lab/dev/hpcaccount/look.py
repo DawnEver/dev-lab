@@ -35,7 +35,19 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   avail lists none), one ``name/version`` per line (:func:`module_rows`);
 * ``where <module> <tool>`` -- after ``module load <module>`` in the read's own shell (nothing persists): the
   modules loaded, the tool's resolved path and its real path. Measured 2026-11-28: the AEDT install had to be
-  compared across every account and no read could say which module or path an account resolves.
+  compared across every account and no read could say which module or path an account resolves;
+* ``code`` -- which dev_lab the kit's current venv imports (``dev_lab.__file__``), whether that code's
+  ``dev_lab.dev.forgehosts`` defines ``staleness``, the kit checkout's HEAD (``<root>/repos/dev-lab``) and its
+  ``.venv`` link target, whose name is the build's lock digest and UTC stamp (:mod:`dev_lab.dev.venvcurrent`);
+* ``proc <pid>`` -- one process: ``ps`` state, CPU, elapsed and wait channel, ``/proc/<pid>/wchan`` and its first
+  :data:`FD_LINES` open files;
+* ``stack <pid>`` -- that process's Python stack (``py-spy dump``: on PATH, else through ``uvx``), else says py-spy
+  is unavailable and reads ``proc``. Measured 2026-12-03: a ``forge serve`` sat 40 min in phase "serving <repo>"
+  with no child process and no read could say which code it ran or where it waited.
+
+``proc`` and ``stack`` take a decimal pid and read it only when it is a tick holder (``<root>/serve/*.lock.holder``)
+or its descendant, walked by ``ps -o ppid=`` on the host; any other pid is refused (exit 2, :data:`OUTSIDE_TICK`)
+naming the door: ``look ... ticks`` gives the holder's pid, ``look ... processes`` its descendants.
 
 There is no free-form command: each read is a fixed shell line whose only inputs are the declared root, a repo
 name of :data:`REPO_NAME`'s shape and a home-relative path of such names
@@ -67,11 +79,14 @@ from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND
 from dev_lab.dev.hpcaccount.spec import TICK_LOG
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
+from dev_lab.dev.venvpointer import shell_interpreter
 
 __all__ = [
     'EMPTY',
+    'FD_LINES',
     'LOG_LINES',
     'MODULE_NAME',
+    'OUTSIDE_TICK',
     'READS',
     'REPO_NAME',
     'STALE_KIT_DOOR',
@@ -83,11 +98,19 @@ __all__ = [
     'main',
     'module_rows',
     'modules_command',
+    'pid_of',
+    'proc_command',
     'where_command',
 ]
 
 #: How many lines of a tick log ``log`` reads.
 LOG_LINES: Final = 200
+#: How many open files ``proc`` lists.
+FD_LINES: Final = 60
+#: The first words of the host's answer when a pid is no tick holder's descendant: the read is refused.
+OUTSIDE_TICK: Final = 'look: refused -- pid'
+#: Where a pid read sends a pid it refused: the reads that name a tick's processes.
+_PID_DOOR: Final = 'look ... ticks gives the tick holder pid, look ... processes its descendants'
 #: A repo name a read may carry: a checkout name, never a path or a shell word.
 REPO_NAME: Final = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
 #: A module name or pattern (``ansys``, ``ansys/2024R1``, ``AEDT``): never a shell word, never ``..``.
@@ -114,9 +137,12 @@ READS: Final = {
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
+    'code': "which dev_lab the kit's venv imports, staleness in it, the kit HEAD and its .venv build",
+    'proc': "one tick process's state, wait channel and open files (proc <pid>)",
+    'stack': "one tick process's Python stack via py-spy, else proc (stack <pid>)",
 }
 #: The reads that take an argument: ``stuck`` and ``inventory`` a home-relative path of such names.
-_TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name'}
+_TAKES = {'stuck': 'path', 'inventory': 'path', 'job': 'job id or name', 'proc': 'pid', 'stack': 'pid'}
 #: Why each read can print nothing: an empty answer says why it is empty (every-wall-teaches).
 EMPTY: Final = {
     'processes': 'no process of this user runs on the declared login host',
@@ -133,6 +159,9 @@ EMPTY: Final = {
     'where': 'module load printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
+    'code': 'the kit printed nothing: <root>/repos/dev-lab is absent (hpcaccount deploy installs it)',
+    'proc': 'ps knows no such process: it ended (look ... ticks)',
+    'stack': 'py-spy and ps printed nothing: the process ended (look ... ticks)',
 }
 _TIMEOUT_S: Final = 120.0
 
@@ -144,6 +173,65 @@ def preps_command(root: str) -> str:
         f'for d in {preps}/*/; do [ -f "$d/prep.sbatch" ] || continue; '
         'echo "== $d job=$(cat "$d/job" 2>/dev/null) kit=$(cat "$d/kit" 2>/dev/null)"; '
         'grep "^#SBATCH" "$d/prep.sbatch"; done'
+    )
+
+
+def pid_of(text: str) -> int:
+    """*text* as a pid: ASCII decimal digits only, above 1.
+
+    Raises:
+        ValueError: anything else -- named with the door that gives a pid, nothing run.
+
+    """
+    if not (text.isascii() and text.isdigit()) or int(text) < 2:  # noqa: PLR2004 -- 0 and 1 are no tick's
+        msg = f'look: {text!r} is not a pid (decimal digits) -- {_PID_DOOR}'
+        raise ValueError(msg)
+    return int(text)
+
+
+def _in_tick(pid: int, root: str) -> str:
+    """The host line that refuses *pid* unless it is a tick holder's pid or its descendant, then reads on."""
+    serve = shlex.quote(f'{root}/serve')
+    return (
+        f"holders=$(cat {serve}/*.lock.holder 2>/dev/null | grep -o '\"pid\": *[0-9]*' | grep -o '[0-9]*$'); "
+        f'p={pid}; under=; while [ -n "$p" ] && [ "$p" -gt 1 ]; do '
+        'for h in $holders; do [ "$h" = "$p" ] && under=$h; done; [ -n "$under" ] && break; '
+        'p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d " "); done; '
+        f'if [ -z "$under" ]; then echo "{OUTSIDE_TICK} {pid} is not a tick holder nor its descendant '
+        f'(holders: ${{holders:-none}})"; exit 0; fi; echo "== under tick holder $under"; '
+    )
+
+
+def proc_command(pid: int) -> str:
+    """The read of process *pid*: ``ps`` state and wait channel, ``/proc/<pid>/wchan``, its first open files."""
+    return (
+        f'echo "== ps"; ps -o pid,stat,%cpu,etime,wchan:30 -p {pid} 2>&1; '
+        f'echo "== wchan"; cat /proc/{pid}/wchan 2>&1; echo; '
+        f'echo "== fd"; ls -l /proc/{pid}/fd 2>&1 | head -n {FD_LINES}'
+    )
+
+
+def stack_command(pid: int) -> str:
+    """*pid*'s Python stack by ``py-spy dump`` (on PATH, else ``uvx``); unavailable or failing, said, then ``proc``."""
+    return (
+        'PATH="$HOME/.local/bin:$PATH"; '
+        f'if command -v py-spy >/dev/null 2>&1; then py-spy dump --pid {pid} 2>&1; '
+        f'elif command -v uvx >/dev/null 2>&1; then uvx py-spy dump --pid {pid} 2>&1; else false; fi '
+        f'|| {{ echo "== py-spy unavailable or refused here: the process read instead"; {proc_command(pid)}; }}'
+    )
+
+
+def code_command(root: str) -> str:
+    """Which dev_lab the kit's current venv imports, whether it defines ``staleness``, the kit HEAD and venv link."""
+    kit = shlex.quote(f'{root}/repos/dev-lab')
+    probe = (
+        'import inspect, dev_lab, dev_lab.dev.forgehosts as f; print(dev_lab.__file__); '
+        "print('staleness:', 'def staleness' in inspect.getsource(f))"
+    )
+    return (
+        f'echo "== import"; {shell_interpreter(kit)} -c {shlex.quote(probe)} 2>&1 | tail -n 5; '
+        f'echo "== HEAD"; git -C {kit} rev-parse HEAD 2>&1; '
+        f'echo "== .venv"; ls -ld {kit}/.venv 2>&1; readlink -f {kit}/.venv 2>&1'
     )
 
 
@@ -220,8 +308,11 @@ def command_of(what: str, repo: str, root: str) -> str:
     if what == 'where':
         module, _, tool = repo.partition(' ')
         return where_command(module, tool)
+    if what in {'proc', 'stack'}:
+        pid = pid_of(repo)
+        return _in_tick(pid, root) + (proc_command(pid) if what == 'proc' else stack_command(pid))
     if (what in _TAKES) != bool(repo):
-        msg = 'look: stuck and inventory take one home-relative path; no other read takes one'
+        msg = f'look: {", ".join(_TAKES)} take one argument (a path, job or pid); no other read takes one'
         raise ValueError(msg)
     if repo:
         home_path(repo, _TAKES[what])
@@ -240,6 +331,7 @@ def command_of(what: str, repo: str, root: str) -> str:
         'log': f'tail -n {LOG_LINES} {shlex.quote(f"{root}/serve/{TICK_LOG}")}',
         'crontab': 'crontab -l 2>&1',
         'runs': runs_command(root),
+        'code': code_command(root),
         'preps': preps_command(root),
         'assoc': ASSOC_COMMAND,
         'failed': (
@@ -372,6 +464,9 @@ def look(
         say(line)
     if not shown:
         say(f'look: {user}: {what} printed nothing -- {EMPTY[what]}')
+    if out.startswith(OUTSIDE_TICK):
+        say(f'look: {user}: refused -- {_PID_DOOR}')
+        return 2
     if what == 'crontab' and (why := crontab_refusal(out)):
         say(f'look: {user}: refused -- {why}')
         return 2
