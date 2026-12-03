@@ -194,6 +194,17 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ),
     ),
     (
+        # ANOTHER LOCAL PROCESS MOVED THE REF MID-UPDATE. Measured 2026-12-03 (v1 #705): several seats on one box
+        # fetched the one task-ledger clone at once; git refused `cannot lock ref 'refs/remotes/origin/main': is at X
+        # but expected Y` -- its LOCAL ref transaction saw a sibling's write -- and the run gave up 3/3 as
+        # 'unclassified', "looks transient". The sibling finishes, so a later attempt lands: retryable.
+        # The FETCH_HEAD half of the same race (v1 #2117): concurrent fetches left several for-merge lines and a `git
+        # pull` refused `Cannot fast-forward to multiple branches`; merging the ref (never FETCH_HEAD) does not race.
+        'ref-lock-contention',
+        True,
+        ('cannot lock ref', 'unable to update local ref', 'cannot fast-forward to multiple branches'),
+    ),
+    (
         # THE REMOTE DOES NOT EXIST. No backoff creates a repository.
         'remote-absent',
         False,
@@ -252,6 +263,12 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
 
 #: What to DO about a permanent diagnosis whose answer is not in the command's own output.
 REMEDIES: Final[dict[str, str]] = {
+    'ref-lock-contention': (
+        'another process on this machine updated the same ref of this checkout at the same moment (a local race, '
+        'not the network) -- serialize the writers: the task ledger publishes under its write lock through '
+        '`python -m dev_lab.dev.taskpublish` (fetch, then merge the ref origin/<branch>, never FETCH_HEAD); any other '
+        'checkout reruns once its sibling git command finished, merging the ref rather than pulling'
+    ),
     'transport-refused': (
         'a LOCAL-path remote (a submodule cloned from a checkout .git/modules directory) needs '
         '`git -c protocol.file.allow=always ...` on that one command -- '

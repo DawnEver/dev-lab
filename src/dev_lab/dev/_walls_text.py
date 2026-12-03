@@ -20,6 +20,7 @@ __all__ = [
     'hook_rule',
     'is_family_refusal',
     'is_refusal',
+    'masked',
     'names_its_door',
     'rule_of',
 ]
@@ -69,6 +70,11 @@ def has_remedy(text: str) -> bool:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     lines = [line for line in lines if not line.startswith(DETAILS_PREFIX) and not _TARGET_HEADER.match(line)]
     return len(lines) >= _CAUSE_AND_DOOR
+
+
+def masked(text: str) -> str:
+    """*text* with every token-shaped run replaced by a fixed marker; addresses and length kept."""
+    return _TOKEN.sub('<redacted>', text)
 
 
 def cause_line(text: str) -> str:
