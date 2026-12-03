@@ -434,7 +434,8 @@ def test_on_compute_is_only_for_licenses() -> None:
 
 @pytest.mark.parametrize(('tool', 'run'), [
     ('mapdl', 'mapdl -b -np 1 -i in.dat'),
-    ('fluent', 'fluent 2d -g -nm -t1 -i in.jou'),
+    ('fluent', 'fluent 2d -gu -driver null -t1 -i in.jou'),
+    ('fluent-tui', 'fluent 2d -g -nm -t1 < in.jou'),
     ('lsdyna', 'lsdyna i=in.k ncpu=1'),
 ])  # fmt: skip
 def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_the_root(tool: str, run: str) -> None:
@@ -451,7 +452,7 @@ def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_th
 
 
 def test_the_decks_are_small() -> None:
-    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'lsdyna'}
+    assert set(look.CHECKOUT_DECKS) == {'mapdl', 'fluent', 'fluent-tui', 'lsdyna'}
     assert all(len(deck.splitlines()) <= 40 for _, deck in look.CHECKOUT_DECKS.values())
 
 
@@ -512,3 +513,73 @@ def test_checkout_reads_lmstat_down_as_unknown_never_as_the_verdict() -> None:
     assert 'grep -q "^Users of " || lmdown=1' in line
     assert look.LMSTAT_UNKNOWN in line
     assert '/define/models/solver/pressure-based yes' in look.CHECKOUT_DECKS['fluent'][1]
+
+
+def _verdict(tmp_path: Path, log: str, rc: int) -> str:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    (tmp_path / 'solver.log').write_text(log, encoding='utf-8')
+    script = f'cd {tmp_path.as_posix()} && rc={rc} && logfeats= && seats= && {look.CHECKOUT_VERDICT}'
+    return subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout
+
+
+def test_a_crash_after_the_license_reads_as_solver_failed_never_unreachable_or_refused(tmp_path: Path) -> None:
+    log = 'Your license enables 4-way parallel execution.\nreceived a fatal signal (-7, Bus error)\nno license\n'
+    out = _verdict(tmp_path, log, 124)
+    assert look.SOLVER_FAILED in out
+    assert look.UNREACHABLE not in out
+    assert look.DENIED not in out
+
+
+def test_license_enables_n_way_with_a_clean_exit_is_checked_out(tmp_path: Path) -> None:
+    assert look.CHECKED_OUT in _verdict(tmp_path, 'Your license enables 4-way parallel execution.\n', 0)
+
+
+def test_checkout_takes_any_module_version() -> None:
+    assert 'module load ansys/2024R1 ' in look.command_of('checkout', 'ansys/2024R1 fluent', ROOT)
+
+
+def test_openfoam_copies_the_cavity_tutorial_runs_blockmesh_and_two_steps_and_says_ran_or_failed() -> None:
+    line = look.command_of('checkout', 'openfoam/v2312 openfoam', ROOT)
+    assert 'module load openfoam/v2312' in line
+    assert f'mktemp -d {ROOT}/scratch/look-checkout.' in line
+    for part in ('icoFoam/cavity/cavity', 'simpleFoam/pitzDaily', 'blockMesh', '2 * d', '== exit status', '== wall'):
+        assert part in line
+    assert f'echo "== checkout: {look.RAN}"' in line
+    assert f'echo "== checkout: {look.FAILED} (status $rc)"' in line
+    assert 'lmstat' not in line
+
+
+def test_seats_tries_each_read_only_path_and_never_checks_a_seat_out() -> None:
+    line = look.command_of('seats', 'ansys-uon/2026R1', ROOT)
+    for part in ('"$li" -printavail', '"$li" -liusage', 'licensingclient/linx64/ansysli_util',
+                 'getent hosts', 'lmstat -a -c "$port@${ip:-$host}"', 'lmdiag -n -c "$port@$host"',
+                 look.LSDYNA_SKIPPED):  # fmt: skip
+        assert part in line
+    assert 'mktemp' not in line
+    assert 'lsdyna i=' not in line
+    assert not _WRITES.search(line)
+
+
+@pytest.mark.parametrize(('out', 'rc', 'said'), [
+    ('Users of anshpc:  (Total of 512 licenses issued;  Total of 3 licenses in use)', 0, '== probe: ok'),
+    ('License server machine is down or not responding (-96,7:2)', 0, '== probe: failed (status 0: (-96,7:2))'),
+    ('no such file', 2, '== probe: failed (status 2: no such file)'),
+])  # fmt: skip
+def test_each_seats_path_is_marked_ok_or_failed_with_its_error(out: str, rc: int, said: str) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    probe = look.shlex.quote(f'echo {look.shlex.quote(out)}; exit {rc}')
+    script = f'{look._ATTEMPT}attempt probe sh -c {probe}'
+    assert said in subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout
+
+
+def test_seats_runs_on_a_compute_node_and_summarizes_features(monkeypatch: pytest.MonkeyPatch) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    assert look.look('u1', 'seats', 'ansys-uon/2026R1', say=said.append, **fleet) == 0
+    assert ran[1].startswith(f'timeout {look.COMPUTE_WAIT_S} srun --partition short')
+    assert 'electronics_desktop 10 3' in said

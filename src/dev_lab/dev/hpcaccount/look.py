@@ -46,10 +46,15 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   ``licenses <module> --on-compute`` runs the same probe in one short read-only ``srun`` step on a compute node, on the
   partition and QOS :func:`~dev_lab.dev.hpcaccount.prep.route` gives the account (:func:`compute_step`, bounded);
 * ``checkout <module> <tool>`` -- always in a compute step (as ``--on-compute``): *tool* (``mapdl``, ``fluent``,
-  ``lsdyna``) runs its embedded deck (:data:`CHECKOUT_DECKS`) in a scratch dir under the account's root, removed on
-  exit, while ``lmstat`` names the features this user holds; then exit status, wall time and ONE verdict -- license
-  checked out, server unreachable, refused, or solver failed after checkout (:data:`CHECKOUT_VERDICT`). Its only
-  write is that scratch dir (user ruling 2026-12-03: the solvers must be measured on Ada);
+  ``fluent-tui``, ``lsdyna``; any module version) runs its embedded deck (:data:`CHECKOUT_DECKS`) in a scratch dir
+  under the account's root, removed on exit, while ``lmstat`` names the features this user holds; then exit status,
+  wall time and ONE verdict -- license checked out, server unreachable, refused, or solver failed after checkout
+  (:data:`CHECKOUT_VERDICT`); ``openfoam`` runs a tutorial case two steps, ran or failed. Its only write is that
+  scratch dir (user ruling 2026-12-03: the solvers must be measured on Ada);
+* ``seats <module>`` -- always in a compute step: MEASURED seat counts without checking a seat out (they are shared
+  university seats), each path marked ok or failed with its error (:func:`seats_command`): Ansys's own
+  ``ansysli_util -printavail`` and ``-liusage``, ``lmstat -a`` against the server's resolved IP, ``lmdiag`` naming
+  the failing daemon port; LS-DYNA has no info flag that cannot start a solve, so it is skipped, said;
 * ``find <module> <name>`` -- after ``module load <module>``: every executable file named *name* under the module's
   install roots (``find -maxdepth 6``, bounded; ``ansysedt`` also ``*edt*``, case-insensitive), then
   every ``AnsysEM/*/Linux64`` executable. Measured 2026-12-03: the vendor seats must be measured, and after
@@ -107,6 +112,7 @@ __all__ = [
     'main',
     'module_rows',
     'modules_command',
+    'seats_command',
     'where_command',
 ]
 
@@ -137,6 +143,7 @@ READS: Final = {
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
     'licenses': "license seats per feature, total and in use, of a module's license servers (licenses <module>)",
+    'seats': 'measured seat counts per feature, every read-only path marked ok or failed (seats <module>)',
     'checkout': 'a tiny deck run on a compute node: license checked out, status, wall (checkout <module> <tool>)',
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
@@ -160,6 +167,7 @@ EMPTY: Final = {
     'where': 'module load printed nothing',
     'licenses': 'module load, lmstat and lstc_qrun printed nothing',
     'checkout': 'the compute step printed nothing',
+    'seats': 'the compute step printed nothing',
     'find': 'module load printed nothing and no install root was found',
     'runs': 'the account holds no run, no run file and no queued job',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
@@ -358,6 +366,7 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
         ),
     ),
     'fluent': ('in.jou', '/define/models/solver/pressure-based yes\n/exit yes\n'),
+    'fluent-tui': ('in.jou', '/define/models/solver/pressure-based yes\n/exit yes\n'),
     'lsdyna': (
         'in.k',
         (
@@ -367,12 +376,29 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
         ),
     ),
 }
-#: How each tool is started on its deck, its output on stdout.
+#: How each tool is started on its deck, stdin included, its output on stdout. ``fluent`` runs without the Cortex
+#: GUI (``-gu -driver null``: measured 2026-12-03 on Ada, ``-g -nm`` segfaulted in Cortex after the checkout);
+#: ``fluent-tui`` skips Cortex altogether, the pure solver reading the journal as TUI commands on stdin.
 _CHECKOUT_RUNS: Final = {
-    'mapdl': 'mapdl -b -np 1 -i in.dat',
-    'fluent': 'fluent 2d -g -nm -t1 -i in.jou',
-    'lsdyna': 'lsdyna i=in.k ncpu=1',
+    'mapdl': 'mapdl -b -np 1 -i in.dat < /dev/null',
+    'fluent': 'fluent 2d -gu -driver null -t1 -i in.jou < /dev/null',
+    'fluent-tui': 'fluent 2d -g -nm -t1 < in.jou',
+    'lsdyna': 'lsdyna i=in.k ncpu=1 < /dev/null',
 }
+#: The tools ``checkout`` runs: each licensed one's deck, and ``openfoam`` (no license: :data:`OPENFOAM_RUN`).
+CHECKOUT_TOOLS: Final = (*_CHECKOUT_RUNS, 'openfoam')
+#: ``openfoam``'s case: the icoFoam cavity tutorial, else simpleFoam's pitzDaily, copied into the scratch dir, its
+#: ``endTime`` set to two time steps, then ``blockMesh`` and the solver.
+OPENFOAM_RUN: Final = (
+    't=$FOAM_TUTORIALS/incompressible; if [ -d "$t/icoFoam/cavity/cavity" ]; then c=$t/icoFoam/cavity/cavity; '
+    's=icoFoam; else c=$t/simpleFoam/pitzDaily; s=simpleFoam; fi; echo "== case $c ($s)"; cp -r "$c" case && '
+    'cd case && dt=$(sed -n "s/^deltaT[[:space:]]*\\([^;]*\\);.*/\\1/p" system/controlDict) && '
+    'sed -i "s/^endTime[[:space:]].*/endTime $(awk -v d="$dt" "BEGIN {print 2 * d}");/" system/controlDict && '
+    'blockMesh && "$s"'
+)
+#: ``openfoam``'s two verdicts: it has no license, so it ran or it failed.
+RAN: Final = 'ran'
+FAILED: Final = 'failed'
 #: How long the solver may run inside the step (the step's own limit is :data:`COMPUTE_TIME`).
 CHECKOUT_SOLVER_S: Final = 180
 #: How many lines of the solver's output ``checkout`` shows.
@@ -382,11 +408,18 @@ CHECKED_OUT: Final = 'license checked out'
 UNREACHABLE: Final = 'license server unreachable'
 DENIED: Final = 'license refused by the server'
 SOLVER_FAILED: Final = 'solver failed after checkout'
+#: A solver log line that proves a license was checked out, whatever happens after (measured 2026-12-03: Fluent's
+#: "Your license enables 4-way parallel execution", then a Cortex segfault and exit 124).
+CHECKOUT_PROOF: Final = 'license enables [0-9]+-way|checked out license|license checked out'
 #: Judges ``solver.log`` and ``$rc`` into one verdict line naming ``$logfeats`` (the features the solver log's
 #: license lines name) and ``$seats`` (what lmstat saw: measured 2026-12-03 on Ada, lmstat answers -96 while
 #: checkouts work -- the vendor-daemon port is filtered -- so the log, not lmstat, names the feature).
 CHECKOUT_VERDICT: Final = (
-    'if grep -Eqi -e "\\((-96|-97|-15|-7),|down or not responding|cannot connect to( the)? licen[cs]e server" '
+    f'if grep -Eqi -e "{CHECKOUT_PROOF}" solver.log; then if [ "$rc" = 0 ]; then echo "== checkout: '
+    f'{CHECKED_OUT} (features: ${{logfeats:-none named in the solver log}}; lmstat: $seats)"; else '
+    f'echo "== checkout: {SOLVER_FAILED} (status $rc; features: ${{logfeats:-none named in the solver log}}; '
+    'lmstat: $seats)"; fi; '
+    'elif grep -Eqi -e "\\((-96|-97|-15|-7),|down or not responding|cannot connect to( the)? licen[cs]e server" '
     f'solver.log; then echo "== checkout: {UNREACHABLE}"; '
     'elif grep -Eqi -e "\\((-4|-5|-18|-25|-34),|no such feature|already reached|licen[cs]e.*denied|'
     f'failed to check ?out|no licen[cs]e" solver.log; then echo "== checkout: {DENIED}"; '
@@ -409,28 +442,41 @@ LOG_FEATURES: Final = (
 
 
 def checkout_command(module: str, tool: str, root: str) -> str:
-    """Run *tool*'s embedded deck after ``module load <module>`` in a scratch dir under *root*, removed on exit.
+    """Run *tool* after ``module load <module>`` (any version) in a scratch dir under *root*, removed on exit.
 
-    While it runs, ``lmstat -a`` is asked which features this user holds (:data:`LMSTAT_UNKNOWN` when it cannot
-    answer); then the solver log's license lines, the exit status, the wall time and the verdict
-    (:data:`CHECKOUT_VERDICT`). Measured 2026-12-03: lmstat alone cannot say a solver can check out.
+    A licensed tool runs its embedded deck while ``lmstat -a`` is asked which features this user holds
+    (:data:`LMSTAT_UNKNOWN` when it cannot answer); then the solver log's license lines, the exit status, the wall
+    time and the verdict (:data:`CHECKOUT_VERDICT`). ``openfoam`` runs :data:`OPENFOAM_RUN` and says
+    :data:`RAN` or :data:`FAILED`. Measured 2026-12-03: lmstat alone cannot say a solver can check out.
 
     Raises:
-        ValueError: a malformed module or a tool not of :data:`CHECKOUT_DECKS` -- named, nothing run.
+        ValueError: a malformed module or a tool not of :data:`CHECKOUT_TOOLS` -- named, nothing run.
 
     """
-    if tool not in CHECKOUT_DECKS:
-        msg = f'look: checkout takes <module> <tool>, the tool one of {", ".join(CHECKOUT_DECKS)}'
+    if tool not in CHECKOUT_TOOLS:
+        msg = f'look: checkout takes <module> <tool>, the tool one of {", ".join(CHECKOUT_TOOLS)}'
         raise ValueError(msg)
     _module(module, 'module name')
-    name, deck = CHECKOUT_DECKS[tool]
     scratch = shlex.quote(f'{root}/scratch')
-    return (
-        f'{_LMOD}module load {module} 2>&1; {_ROOTS}{_LMUTIL}{LICENSE_SOURCE}; '
+    setup = (
         f'mkdir -p {scratch} && d=$(mktemp -d {scratch}/look-checkout.XXXXXX) || exit 1; '
         """trap 'cd /; rm -rf "$d"' EXIT; cd "$d" || exit 1; echo "== scratch $d (removed on exit)"; """
+    )
+    timed = 'echo "== exit status $rc"; echo "== wall $((t1 - t0)) s"; '
+    tail = f'echo "== solver log (last {LOG_TAIL} lines)"; tail -n {LOG_TAIL} "$d/solver.log"'
+    if tool == 'openfoam':
+        return (
+            f'{_LMOD}module load {module} 2>&1; {setup}t0=$(date +%s); '
+            f'timeout {CHECKOUT_SOLVER_S} bash -c {shlex.quote(OPENFOAM_RUN)} < /dev/null > solver.log 2>&1; '
+            f'rc=$?; t1=$(date +%s); {timed}'
+            f'if [ "$rc" = 0 ]; then echo "== checkout: {RAN}"; else echo "== checkout: {FAILED} (status $rc)"; fi; '
+            f'{tail}'
+        )
+    name, deck = CHECKOUT_DECKS[tool]
+    return (
+        f'{_LMOD}module load {module} 2>&1; {_ROOTS}{_LMUTIL}{LICENSE_SOURCE}; {setup}'
         f'printf %s {shlex.quote(deck)} > {name}; me=$(id -un); feats=; lmdown=; t0=$(date +%s); '
-        f'timeout {CHECKOUT_SOLVER_S} {_CHECKOUT_RUNS[tool]} < /dev/null > solver.log 2>&1 & pid=$!; '
+        f'timeout {CHECKOUT_SOLVER_S} {_CHECKOUT_RUNS[tool]} > solver.log 2>&1 & pid=$!; '
         'while kill -0 $pid 2>/dev/null; do if [ -n "$lm" ] && [ -n "$srv" ]; then '
         'o=$("$lm" lmstat -a -c "$srv" 2>&1); printf "%s\\n" "$o" | grep -q "^Users of " || lmdown=1; '
         'f=$(printf "%s\\n" "$o" | awk -v me="$me" '
@@ -440,9 +486,58 @@ def checkout_command(module: str, tool: str, root: str) -> str:
         f'echo "== solver license lines"; grep -i "licen[cs]e" solver.log | head -n {LICENSE_LINES}; '
         f'logfeats=$({LOG_FEATURES}); seats=${{feats:-$([ -n "$lmdown" ] && echo "{LMSTAT_UNKNOWN}" '
         '|| echo "none seen")}; '
-        f'echo "== exit status $rc"; echo "== wall $((t1 - t0)) s"; {CHECKOUT_VERDICT}; '
-        f'echo "== solver log (last {LOG_TAIL} lines)"; tail -n {LOG_TAIL} solver.log'
+        f'{timed}{CHECKOUT_VERDICT}; {tail}'
     )
+
+
+#: How long each ``seats`` path may run.
+SEATS_PATH_S: Final = 60
+#: One ``seats`` path: ``attempt <label> <command...>`` runs it bounded, then says ``ok`` or ``failed`` with the
+#: status and its first FlexLM error (``(-96,7:2)``), else its last line, then its output (bounded).
+_ATTEMPT: Final = (
+    'attempt() { label=$1; shift; out=$(timeout ' + str(SEATS_PATH_S) + ' "$@" < /dev/null 2>&1); rc=$?; '
+    'err=$(printf "%s\\n" "$out" | grep -Eo -m 1 "\\(-[0-9]+,[0-9]+(:[0-9]+)?\\)"); '
+    'if [ "$rc" = 0 ] && [ -z "$err" ]; then echo "== $label: ok"; else '
+    'echo "== $label: failed (status $rc: ${err:-$(printf "%s\\n" "$out" | grep . | tail -n 1)})"; fi; '
+    'printf "%s\\n" "$out" | head -n ' + str(LICENSE_RAW_LINES) + '; }; '
+)
+
+
+def seats_command(module: str) -> str:
+    """Every read-only path to the seat counts of *module*'s license server, each marked ok or failed.
+
+    Never a checkout: the seats are shared. ``ansysli_util`` comes from the install's ``licensingclient`` or
+    ``shared_files/licensing``; ``lmstat`` asks the first server at its resolved IP (measured 2026-12-03 on Ada: -96
+    by name while checkouts worked), ``lmdiag -n`` says which daemon port fails.
+
+    Raises:
+        ValueError: a missing or malformed module -- named, nothing run.
+
+    """
+    if not module or ' ' in module:
+        msg = 'look: seats takes one <module>'
+        raise ValueError(msg)
+    _module(module, 'module name')
+    return (
+        f'{_LMOD}module load {module} 2>&1; {_ROOTS}{_LMUTIL}{LICENSE_SOURCE}; {_ATTEMPT}'
+        'li=$(command -v ansysli_util); for r in $roots; do for c in "$r/licensingclient/linx64/ansysli_util" '
+        '"$r/../shared_files/licensing/linx64/ansysli_util"; do [ -z "$li" ] && [ -x "$c" ] && li="$c"; done; done; '
+        'if [ -n "$li" ]; then attempt "ansysli_util -printavail" "$li" -printavail; '
+        'attempt "ansysli_util -liusage" "$li" -liusage; '
+        'else echo "== ansysli_util: failed (not found under $roots)"; fi; '
+        's=${srv%%:*}; port=${s%@*}; host=${s#*@}; ip=$(getent hosts "$host" | awk "{print \\$1; exit}"); '
+        'if [ -z "$lm" ] || [ -z "$s" ]; then echo "== lmstat/lmdiag: failed (no lmutil or no server)"; else '
+        'attempt "lmstat -a -c $port@${ip:-$host}" "$lm" lmstat -a -c "$port@${ip:-$host}"; '
+        'attempt "lmdiag -n -c $port@$host" "$lm" lmdiag -n -c "$port@$host"; fi; '
+        f'echo "== {LSDYNA_SKIPPED}"'
+    )
+
+
+#: Why ``seats`` asks LS-DYNA nothing.
+LSDYNA_SKIPPED: Final = (
+    'lsdyna: skipped -- no LS-DYNA license info flag runs without starting a solve; under LSTC_LICENSE=ANSYS its '
+    'seats are the ANSYS server above'
+)
 
 
 def find_command(module: str, name: str) -> str:
@@ -499,6 +594,8 @@ def command_of(what: str, repo: str, root: str) -> str:
         raise ValueError(msg)
     if what in _MODULE_READS:
         return _MODULE_READS[what](repo)
+    if what == 'seats':
+        return seats_command(repo)
     if what == 'checkout':
         module, _, tool = repo.partition(' ')
         return checkout_command(module, tool, root)
@@ -668,7 +765,7 @@ def look(
             return 2
         shell = pin(grant, target.host)
         command = command_of(what, repo, target.root)
-        if on_compute or what == 'checkout':
+        if on_compute or what in {'checkout', 'seats'}:
             command, where = _on_compute(grant, shell, command)
         out = shell(command, None)
     except subprocess.TimeoutExpired as slow:
@@ -683,6 +780,7 @@ def look(
         'inventory': inventory.rows,
         'modules': module_rows,
         'licenses': license_rows,
+        'seats': license_rows,
     }.get(what, _lines)
     shown = rows(out)
     for line in shown:
