@@ -212,6 +212,8 @@ class ForgeCallFailed(OSError):
             message += f'; the forge answered {last}: {_reason(attempt.output)}'
         super().__init__(message)
         self.report = report
+        #: The epoch second a rate limit named for its reset (``Retry-After``/``X-RateLimit-Reset``), else ``None``.
+        self.retry_at: float | None = None
 
     @property
     def credential_refused(self) -> bool:
@@ -314,6 +316,7 @@ def retried(
     """
     read = diagnosis or (lambda answer, text: diagnose(answer.status, text, answer.headers))
     made: list[Attempt] = []
+    retry_at: float | None = None
     for index in range(1, DEFAULT_ATTEMPTS + 1):
         try:
             answer = once()
@@ -327,7 +330,11 @@ def retried(
             return answer
         text = answer.payload.decode(errors='replace')[:_BODY_KEPT]
         made.append(Attempt(index, answer.status or 1, text, read(answer, text)))
-        wait = pause(made[-1].diagnosis, answer.headers, now())
+        at = now()
+        wait = pause(made[-1].diagnosis, answer.headers, at)
+        named = _seconds_until(answer.headers.get('Retry-After', ''), answer.headers.get('X-RateLimit-Reset', ''), at)
+        limited = made[-1].diagnosis is Diagnosis.RATE_LIMITED
+        retry_at = at + named if limited and named is not None else None
         if not made[-1].retryable or wait is None or index == DEFAULT_ATTEMPTS:
             break
         sleep(wait)
@@ -338,4 +345,7 @@ def retried(
                 break
             if found is not None:
                 return found
-    raise failed(Report(label, tuple(made), DEFAULT_ATTEMPTS))
+    error = failed(Report(label, tuple(made), DEFAULT_ATTEMPTS))
+    if isinstance(error, ForgeCallFailed):
+        error.retry_at = retry_at
+    raise error

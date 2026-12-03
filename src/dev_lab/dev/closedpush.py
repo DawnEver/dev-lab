@@ -12,7 +12,7 @@ integration branch and the trunk aside -- the newest PR of that head into the in
 kept as it stands and the new work goes to a fresh feature branch and its draft PR, never a reopen or a push onto
 the closed head (v1 #1116). A deletion and a tag are not judged.
 
-A forge that cannot be read, or a listing it answered incompletely, refuses differently: the close is UNKNOWN, so
+A forge that cannot be read, or a listing it answered incompletely, refuses as RETRY-AFTER: the state is UNKNOWN, so
 nothing is pushed anywhere and the door is the same push retried through the retry wrapper; an unread answer is
 never a pass.
 """
@@ -22,6 +22,7 @@ from __future__ import annotations
 import shutil
 import sys
 from collections.abc import Callable, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -32,6 +33,7 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.netverb import Diagnosis
 from dev_lab.dev.refspec import pushed_refs
 
 if TYPE_CHECKING:
@@ -69,6 +71,26 @@ def _refusal(pull: PullRequest, branch: str, base: str) -> str:
     )
 
 
+def _retry_after(failed: Exception, branches: list[str]) -> str:
+    """The UNKNOWN state: the PR could not be read, so the push waits and retries -- never a close, never a pass."""
+    why = f'{type(failed).__name__}: {failed}'
+    when = 'once the forge answers'
+    if isinstance(failed, ForgeCallFailed):
+        why = f'{failed.report.diagnosis.value}, {why}'
+        if failed.report.diagnosis is Diagnosis.RATE_LIMITED:
+            when = (
+                'the forge named no reset time; retry once the limit clears'
+                if failed.retry_at is None
+                else f'after {datetime.fromtimestamp(failed.retry_at, UTC):%Y-%m-%dT%H:%M:%SZ} (the reset it named)'
+            )
+    return (
+        f'{RULE}: RETRY-AFTER -- the PR state of {", ".join(branches)} is UNKNOWN (not closed): the forge cannot '
+        f'be read ({why}); nothing is pushed. Door: {when}, re-run this same push through the retry wrapper (`python '
+        f'-m dev_lab.dev.netverb git push origin {branches[0]}`); if it still refuses, report this line rather than '
+        'pushing the work under another name'
+    )
+
+
 def refusals(
     root: Path, lines: str, *, integration: str = '', trunk: str = '', client: Callable[[], Client] | None = None
 ) -> list[str]:
@@ -87,15 +109,7 @@ def refusals(
         forge = client_for(root) if client is None else client()
         newest = {branch: pr_by_head(forge, branch, integration) for branch in branches}
     except _UNREADABLE as failed:
-        return [
-            (
-                f'{RULE}: the forge cannot be read ({type(failed).__name__}: {failed}), so whether '
-                f'{", ".join(branches)} was closed unmerged is unknown -- an incomplete lookup, not a confirmed close; '
-                'nothing is pushed. Door: retry this push through the retry wrapper once the forge answers (`python '
-                f'-m dev_lab.dev.netverb git push origin {branches[0]}`); if it still refuses, report this line rather '
-                'than pushing the work under another name'
-            )
-        ]
+        return [_retry_after(failed, branches)]
     return [
         _refusal(pull, branch, integration)
         for branch in branches

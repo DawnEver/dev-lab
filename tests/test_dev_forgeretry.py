@@ -109,6 +109,16 @@ def test_a_reset_past_the_cap_is_reported_at_once_and_names_no_credential() -> N
     assert failed.value.final is None, 'a rate limit is never a final refusal: the outbox keeps the write'
     assert 're-store' not in str(failed.value)
     assert 'credential' not in str(failed.value)
+    assert failed.value.retry_at == pytest.approx(float(reset)), (
+        'the reset the forge named travels with the failure (v1 #705)'
+    )
+
+
+def test_a_failure_naming_no_reset_carries_none() -> None:
+    wire, slept = _Wire({_ISSUE: [(404, b'{}', {})]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('GET', _ISSUE)
+    assert failed.value.retry_at is None
 
 
 @pytest.mark.parametrize('planted', [(502, b'bad gateway', {}), ConnectionResetError('connection reset by peer')])

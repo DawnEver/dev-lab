@@ -189,3 +189,32 @@ def test_pr_by_head_answers_the_newest_pr_of_a_head_into_a_base_on_both_forges(h
     assert found is not None
     assert found.number == newest
     assert pr_by_head(forge, 'pr/none', _BASE) is None
+
+
+def test_a_rate_limited_read_is_retry_after_unknown_naming_the_reset_and_the_door() -> None:
+    """v1 #705: a rate-limited PR read is an UNKNOWN state, refused as RETRY-AFTER (never read as closed)."""
+
+    def limited() -> StateForge:
+        failed = ForgeCallFailed(
+            Report(('GET', 'pulls'), (Attempt(1, 403, 'API rate limit exceeded', Diagnosis.RATE_LIMITED),), 1)
+        )
+        failed.retry_at = 1_800_000_000.0
+        raise failed
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=limited)
+    assert len(found) == 1
+    assert found[0].startswith(f'{RULE}: RETRY-AFTER'), found[0]
+    assert 'is UNKNOWN (not closed)' in found[0], found[0]
+    assert 'rate-limited' in found[0], found[0]
+    assert '2027-01-15T08:00:00Z' in found[0], 'the reset time the forge named'
+    assert 'python -m dev_lab.dev.netverb git push origin pr/x' in found[0], found[0]
+    assert 'closed unmerged' not in found[0], 'unknown is never read as closed'
+
+
+def test_a_rate_limit_naming_no_reset_says_so() -> None:
+    def limited() -> StateForge:
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 429, 'slow down', Diagnosis.RATE_LIMITED),), 1))
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=limited)
+    assert found[0].startswith(f'{RULE}: RETRY-AFTER'), found[0]
+    assert 'named no reset time' in found[0], found[0]
