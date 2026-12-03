@@ -869,6 +869,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.cargostep` -- each cargo workspace's ``fmt --check``, ``clippy``/``doc -D warnings``, ``test``:
   each its own verify step and result, produced as ``tests/cargo`` by a hosted job -- never wrapped in a pytest test.
 * :mod:`dev_lab.dev.heavybox` -- heavy native work (cargo, native syncs) takes the box at a declared cost.
+* :mod:`dev_lab.dev.cargobox` -- an agent's own compiling cargo line runs in the box at its learned cost.
 * :mod:`dev_lab.dev.nativelock` -- a native build runs cargo ``--locked``; a commit tracking no ``Cargo.lock`` is
   refused before any build (an HPC prep job, a local sync).
 * :mod:`dev_lab.dev.testcost` -- cost is DERIVED: the ledger against the host's ``[test_budget]`` runs what

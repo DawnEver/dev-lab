@@ -9,7 +9,7 @@ from _branch_repos import clone_pair, commit
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgebreakglass, forgelanding
+from dev_lab.dev import forgebreakglass, forgelanding, forgemergecall
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import REVIEW_CONTEXT
 from dev_lab.dev.forgelanding import ADMISSION, PRODUCER, REVIEW, breakglass_landing, landing_walls
@@ -149,7 +149,8 @@ def test_a_break_glass_pr_without_a_verdict_line_still_lands(tmp_path: Path, mon
     sent: list[dict[str, object]] = []
 
     def send(_table: object, request: dict[str, object]) -> tuple[int, str]:
-        sent.append(request)
+        sent.append(request)  # the server merges on the forge as break-glass does; the door re-reads it merged
+        forgemergecall.merge(forge, number, head=str(request['head']), message='bg', delete_branch=False, force=True)
         return 0, 'merged'
 
     monkeypatch.setattr(forgebreakglass, 'forge_from_remote', lambda _root: Forge('forge', 'o', 'r'))

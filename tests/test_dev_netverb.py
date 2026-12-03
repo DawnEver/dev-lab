@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import forge, hook_install, netverb
+from dev_lab.dev import _netverb_diverged, forge, hook_install, netverb, taskpublish
 from dev_lab.dev._netverb_argv import NotANetworkVerb, is_network_verb, spelled
 from dev_lab.dev._netverb_rows import ROWS
 from dev_lab.dev.netverb import (
@@ -132,8 +132,9 @@ def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
     The final message carries the last exit code and git's distinctive stderr line, and masks the
     token riding in the remote URL and the ``Authorization`` header -- still exactly three attempts.
     """
+    planted = 'sekrit-tok-123'  # interpolated, so the planted secret is never a literal credential URL
     said = (
-        'fatal: unable to access https://oauth2:sekrit-tok-123@forge.example/o/r.git/: '
+        f'fatal: unable to access https://oauth2:{planted}@forge.example/o/r.git/: '
         'PLANTED-CAUSE-1942 Connection reset\nAuthorization: token sekrit-hdr-456\n'
     )
     argv, counter = _child(tmp_path, fails=99, message=said, code=128)
@@ -900,7 +901,7 @@ def test_a_diverged_pull_is_refused_once_with_its_counts_and_the_sync_door(
 ) -> None:
     """Consumer #1921: `git pull --ff-only` on a diverged branch was 'unclassified' and retried 3 times."""
     repo = _diverged_repo(tmp_path)
-    monkeypatch.setattr(netverb, 'ledger', lambda: tmp_path / 'tasks')
+    monkeypatch.setattr(_netverb_diverged, 'ledger', lambda: tmp_path / 'tasks')
     assert main(['--attempts', '3', '--backoff', '0', '--cwd', str(repo), '--', 'git', 'pull', '--ff-only']) != 0
     err = capsys.readouterr().err
     assert '[netverb] attempt 1/3: diverged' in err
@@ -914,7 +915,7 @@ def test_a_diverged_tasks_ledger_names_its_publisher(
 ) -> None:
     """The tasks ledger is append-only history its publisher merges: the door is the publisher, not `forge sync`."""
     repo = _diverged_repo(tmp_path)
-    monkeypatch.setattr(netverb, 'ledger', lambda: repo)
+    monkeypatch.setattr(_netverb_diverged, 'ledger', lambda: repo)
     git = shutil.which('git') or 'git'
     assert main(['--attempts', '3', '--backoff', '0', '--', git, '-C', str(repo), 'pull', '--ff-only']) != 0
     err = capsys.readouterr().err
@@ -924,13 +925,11 @@ def test_a_diverged_tasks_ledger_names_its_publisher(
 
 
 def test_the_ledger_publisher_door_merges_and_pushes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from dev_lab.dev import taskpublish  # noqa: PLC0415
-
     repo = _diverged_repo(tmp_path)
     monkeypatch.setattr(taskpublish, 'ledger', lambda: repo)
     monkeypatch.setattr(taskpublish, '_sleep', lambda _s: None)
     assert taskpublish.main([]) == 0
     git = shutil.which('git') or 'git'
     behind = subprocess.run([git, '-C', str(repo), 'rev-list', '--count', 'HEAD..origin/main'],
-                            capture_output=True, text=True, check=True).stdout.strip()  # fmt: skip
+                            capture_output=True, text=True, encoding='utf-8', check=True).stdout.strip()  # fmt: skip
     assert behind == '0'

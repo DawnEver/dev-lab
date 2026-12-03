@@ -129,6 +129,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'claimed: bool,',
     ): 'a parametrized case argument: pytest passes it by name, so the positional-bool hazard cannot occur',
     (
+        'src/dev_lab/dev/taskbatch.py',
+        'PLC0415',
+        'from dev_lab.dev import task',
+    ): 'task imports taskbatch at module scope for its batch verbs, so a module-scope import back is a cycle '
+    'that fails at import time; the door is resolved where one batch item runs',
+    (
         'src/dev_lab/dev/forgerequest.py',
         'PLC0415',
         'from dev_lab.dev.forgeunit import unit_request',
@@ -797,7 +803,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'tests/test_dev_storage_run_objects.py',
         'arg-type',
         "assert forgeunit.main(['unit=x'], cwd=_checkout(tmp_path), client=object()) == 2",
-    ): 'planted control: a client that is not one, to prove the refusal happens before any call',
+    ): 'planted control: a client that is not one, to prove the Job is refused before any forge call',
     (
         'tests/test_dev_writeroots.py',
         'S108',
