@@ -97,7 +97,10 @@ def move_kit(grant: Grant, target: Target, kit: PurePosixPath, ref: str) -> str:
     ])  # fmt: skip
     serve = kit.parent.parent / 'serve'  # <root>/repos/dev-lab -> <root>/serve: the cron tick's own lock
     lock = serve / TICK_LOCK  # the account's one tick lock (ONE-LOGIN-POLLER)
+    held = f'[deploy-fleet] kit NOT moved -- {lock} held past 600 s by a live tick; the deploy below fails as BEHIND'
+    failed = f'[deploy-fleet] kit NOT moved -- its move to {ref} under {lock} exited $m (fetch, checkout or kit-sync)'
     return (
         f'( export PATH="$HOME/.local/bin:$PATH" GIT_TERMINAL_PROMPT=0; mkdir -p {serve}; cd {kit} && '
-        f'flock -w 600 {lock} bash -c {shlex.quote(body)} )'
+        f'{{ flock -E 75 -w 600 {lock} bash -c {shlex.quote(body)}; m=$?; '
+        f'if [ $m = 75 ]; then echo {shlex.quote(held)}; elif [ $m != 0 ]; then echo "{failed}"; fi; exit $m; }} )'
     )

@@ -581,7 +581,7 @@ def test_a_declared_kit_ref_moves_the_kit_itself_never_through_the_stale_machine
     moved = command.index('+refs/heads/integrate/main:refs/remotes/origin/integrate/main')
     checkout = command.index('checkout -q -B integrate/main', moved)
     synced = command.index('uv sync --frozen', checkout)
-    assert 'flock -w 600' in command
+    assert 'flock -E 75 -w 600' in command
     assert '/serve/tick.lock' in command, "the account's one tick lock"
     assert command.index('sbatch --wait') < synced, 'the re-sync runs in a Slurm job'
     assert synced < command.index('-m dev_lab.dev.devhost render')
