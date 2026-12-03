@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import forge, hook_install, netverb, taskpublish
+from dev_lab.dev import _netverb_diverged, forge, hook_install, netverb, taskpublish
 from dev_lab.dev._netverb_argv import NotANetworkVerb, is_network_verb, spelled
 from dev_lab.dev._netverb_rows import ROWS
 from dev_lab.dev.netverb import (
@@ -900,7 +900,7 @@ def test_a_diverged_pull_is_refused_once_with_its_counts_and_the_sync_door(
 ) -> None:
     """Consumer #1921: `git pull --ff-only` on a diverged branch was 'unclassified' and retried 3 times."""
     repo = _diverged_repo(tmp_path)
-    monkeypatch.setattr(netverb, 'ledger', lambda: tmp_path / 'tasks')
+    monkeypatch.setattr(_netverb_diverged, 'ledger', lambda: tmp_path / 'tasks')
     assert main(['--attempts', '3', '--backoff', '0', '--cwd', str(repo), '--', 'git', 'pull', '--ff-only']) != 0
     err = capsys.readouterr().err
     assert '[netverb] attempt 1/3: diverged' in err
@@ -914,7 +914,7 @@ def test_a_diverged_tasks_ledger_names_its_publisher(
 ) -> None:
     """The tasks ledger is append-only history its publisher merges: the door is the publisher, not `forge sync`."""
     repo = _diverged_repo(tmp_path)
-    monkeypatch.setattr(netverb, 'ledger', lambda: repo)
+    monkeypatch.setattr(_netverb_diverged, 'ledger', lambda: repo)
     git = shutil.which('git') or 'git'
     assert main(['--attempts', '3', '--backoff', '0', '--', git, '-C', str(repo), 'pull', '--ff-only']) != 0
     err = capsys.readouterr().err
