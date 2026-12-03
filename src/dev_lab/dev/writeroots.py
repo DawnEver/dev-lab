@@ -256,21 +256,30 @@ def allowed_roots(
 
 
 def admitted_paths(
-    *, machine: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None, storage: Storage | None = None
+    *,
+    machine: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+    storage: Storage | None = None,
+    home: Path | None = None,
 ) -> tuple[Path, ...]:
     """Declared places a write may land outside the allowlist.
 
-    They are the tool caches, every bound storage root, ``[writeroots] excluded``, and the harness's plan directory
-    (the harness tells the agent to write its plan there). Never the harness's temp subtree: the harness writes there
-    itself, and an agent's write there (a ``$CLAUDE_JOB_DIR/tmp`` above all) is a stray like any other (ruling R8).
+    They are the tool caches, every bound storage root, ``[writeroots] excluded``, and each harness's own plan /
+    artifact directories (Claude ``<config>/plans``, and Antigravity
+    ``~/.gemini/{antigravity-cli,antigravity,antigravity-ide}/brain`` which the agy system prompt instructs the agent
+    to write artifacts into). Never a harness's temp subtree: the harness writes there itself, and an agent's write
+    there (a ``$CLAUDE_JOB_DIR/tmp`` above all) is a stray like any other (ruling R8).
     """
     env = os.environ if env is None else env
     machine = declared() if machine is None else machine
-    config = _claude_config(env)
+    home = Path.home() if home is None else home
+    config = _claude_config(env, home=home)
     found = [Path(env[var]) for var in _CACHE_VARS if env.get(var)]
     found += _paths(machine, 'excluded')
     found += storage_roots(storages.declared() if storage is None else storage)
-    found.append(config.expanduser() / 'plans')
+    found.append(config / 'plans')
+    for product in ('antigravity-cli', 'antigravity', 'antigravity-ide'):
+        found.append(home / '.gemini' / product / 'brain')
     return tuple(dict.fromkeys(found))
 
 
@@ -282,8 +291,9 @@ def _door(name: str, checkout: Path) -> str:
     return f'{REMEDY} Here: {(checkout / "scratch" / (name or "<name>")).as_posix()}.'
 
 
-def _claude_config(env: Mapping[str, str]) -> Path:
-    return Path(env['CLAUDE_CONFIG_DIR']).expanduser() if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
+def _claude_config(env: Mapping[str, str], *, home: Path | None = None) -> Path:
+    base = Path.home() if home is None else home
+    return Path(env['CLAUDE_CONFIG_DIR']).expanduser() if env.get('CLAUDE_CONFIG_DIR') else base / '.claude'
 
 
 #: Files outside every tree that are shared live state with a door of their own, by name in the Claude config dir:

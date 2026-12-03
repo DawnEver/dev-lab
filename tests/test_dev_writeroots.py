@@ -191,13 +191,23 @@ def test_a_declared_place_is_admitted_and_a_declared_list_names_itself(family: d
 
 
 def test_the_admitted_places_are_caches_storage_excluded_and_the_harness_plans(tmp_path: Path) -> None:
-    excluded, cache, config = tmp_path / 'vendor', tmp_path / 'uv', tmp_path / 'cfg'
+    excluded, cache, config, home = tmp_path / 'vendor', tmp_path / 'uv', tmp_path / 'cfg', tmp_path / 'home'
     found = writeroots.admitted_paths(
         machine={'excluded': [str(excluded)]},
         env={'UV_CACHE_DIR': str(cache), 'CLAUDE_CONFIG_DIR': str(config)},
         storage=Storage(roots={}),
+        home=home,
     )
-    assert set(found) == {excluded, cache, config / 'plans'}
+    assert set(found) == {
+        excluded,
+        cache,
+        config / 'plans',
+        home / '.gemini' / 'antigravity-cli' / 'brain',
+        home / '.gemini' / 'antigravity' / 'brain',
+        home / '.gemini' / 'antigravity-ide' / 'brain',
+    }
+    # Planted control: agy's worktrees / settings outside brain/ are NOT admitted.
+    assert home / '.gemini' / 'antigravity-cli' / 'worktrees' not in set(found)
 
 
 def test_an_unusable_declaration_refuses_by_name(monkeypatch: pytest.MonkeyPatch, family: dict[str, Path]) -> None:
