@@ -5,6 +5,8 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _branch_repos import clone_pair, commit
+from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
 from dev_lab.dev import forgebreakglass, forgelanding
@@ -164,3 +166,23 @@ def test_one_gate_refuses_every_missing_condition_at_once(tmp_path: Path, monkey
     forge = StateForge()
     number = _pull(forge, body='', paths=(SCHEMA,))
     assert _rules(tmp_path, forge, number) == [ADMISSION, PRODUCER, REVIEW]
+
+
+def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Break-glass reads the same truth as admission: git's own merge of the exact shas, its files named."""
+    _bare, work = clone_pair(tmp_path)
+    base = git_out(work, 'rev-parse', 'origin/integrate/main')
+    run_git(work, 'checkout', '-q', '-b', 'lane', base)
+    head = commit(work, 'base.txt', 'lane\n')
+    run_git(work, 'checkout', '-q', '-b', 'moved', base)
+    moved = commit(work, 'base.txt', 'integration\n')
+    _repo(work)
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    number = forge.add_pull('pr/t/x', 'integrate/main', sha=head, body='')
+    forge.files[number] = ['base.txt']
+    forge.pulls[number]['mergeable'] = False
+    forge.pulls[number]['base']['sha'] = moved
+    (wall,) = breakglass_landing(work, forge, forge.pr_view(number))
+    assert wall.rule == ADMISSION
+    assert 'base.txt' in wall.cause
