@@ -11,25 +11,17 @@ blocks a session and edits no environment.
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev._dep_python import release_fits, requires_python
+from dev_lab.dev._dep_python import pinned_release, release_fits, requires_python
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['DECLARED', 'notice', 'pinned_release']
+__all__ = ['DECLARED', 'notice']
 
 #: The host file's ``[dev]`` key (and the machine file's ``[devhost]`` key) declaring the seat's pin intended.
 DECLARED: Final = 'uv_python'
-_RELEASE: Final = re.compile(r'(?<![\d.])(\d+)\.(\d+)(?:\.(\d+))?')
-
-
-def pinned_release(pin: str) -> tuple[int, ...] | None:
-    """The release a ``UV_PYTHON`` request names (``3.13``, ``cpython@3.13.1``, ``python3.13``); ``None`` when none."""
-    found = _RELEASE.search(pin)
-    return tuple(int(part) for part in found.groups() if part is not None) if found else None
 
 
 def notice(root: Path, pin: str, *, intended: str) -> str | None:
