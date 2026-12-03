@@ -29,7 +29,6 @@ import argparse
 import dataclasses
 import json
 import sys
-import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -96,7 +95,7 @@ from dev_lab.dev import (
 from dev_lab.dev._forgecli_stop import stopped_said
 from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
+from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, NetworkClock, within
 from dev_lab.dev.forgefeedstatus import unheard_notice
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgelabels import LabelMissing, relabel
@@ -366,7 +365,8 @@ def issue_and_pr(
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     budget = budget_s if _budgeted(args.noun, args.verb) else write_budget_s
-    transport = within(transport, time.monotonic() + budget, f'forge {args.noun} {args.verb}', budget)
+    clock = NetworkClock()  # local git work (pr create's trial walk) is set aside, off the budget
+    transport = within(transport, clock() + budget, f'forge {args.noun} {args.verb}', budget, now=clock)
     if (refused := _forgecli_args.refused(parser, args, root, env, transport)) is not None:
         emit(refused, err=True)
         walls.refused_text(root, refused, reason=f'forge {args.noun} {args.verb}')
@@ -375,7 +375,7 @@ def issue_and_pr(
         client = client_for(root, env=env, transport=transport)
         if (args.noun, args.verb) == ('pr', 'create') and (
             said := forgetask.head_advice(args.head, root)
-            + pradmit.create_advice(root, client, head=args.head, base=args.base)
+            + pradmit.create_advice(root, client, head=args.head, base=args.base, aside=clock.aside)
         ):
             lines = [f'{pradmit.ADMISSION}: {line}' for line in said]
             emit('\n'.join(f'[forge] {line}' for line in lines), err=True)

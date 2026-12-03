@@ -44,6 +44,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, cast
 
 from dev_lab.dev import breakglassfrozen, frozen
+from dev_lab.dev._catchup_lineage import verified_heads
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
@@ -331,16 +332,20 @@ def merge_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     return _reviewer(root, client, pull, REVIEWER) if declares(root, REVIEWER) else []
 
 
-def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
+def _verdict(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
+    """No wall when a success verdict stands at the head or at a head only catch-up merges separate from it."""
+
     def counts(context: str) -> bool:
         return context.startswith(EVIDENCE_PREFIX) or (context.startswith(CONTEXT_PREFIX) and context not in NOT_PARTS)
 
-    if any(counts(one.context) and one.state == 'success' for one in status_list(client, pull.head_sha)):
-        return []
+    for sha in verified_heads(root, pull.head_sha, pull.base):
+        if any(counts(one.context) and one.state == 'success' for one in status_list(client, sha)):
+            return []
     return [Wall(
         BREAKGLASS,
         f'head {pull.head_sha[:12]} carries no success verdict ({EVIDENCE_PREFIX}* or a {CONTEXT_PREFIX}<part>): '
-        'break-glass skips the merge flow, never the evidence',
+        '(a catch-up merge keeps the verdict of the head before it); break-glass skips the merge flow, never the '
+        'evidence',
         f'post the evidence on this head (verify --post) or let a part pass at it, then rerun python -m '
         f'dev_lab.dev.forge pr breakglass {pull.number} --reason "..."',
     )]  # fmt: skip
@@ -362,4 +367,4 @@ def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[
     """
     if not declares(root, BREAKGLASS):
         return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
-    return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+    return [*_verdict(root, client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
