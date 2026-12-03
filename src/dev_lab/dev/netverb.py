@@ -64,6 +64,7 @@ from lab_commons.log import emit
 from dev_lab.dev import devdeclared
 from dev_lab.dev._hook_admit import refusal, write_targets
 from dev_lab.dev._netverb_argv import NotANetworkVerb, program_of, spelled
+from dev_lab.dev._netverb_diverged import diverged_door, repo_of
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.bounded import run_bounded
 from dev_lab.dev.pushwatch import heard_line, pushed_head
@@ -80,6 +81,7 @@ __all__ = [
     'is_retryable',
     'main',
     'run_network_verb',
+    'sanitized_tail',
 ]
 
 #: Three, and it is the number every repo in this family already states in prose. A ceiling on the
@@ -90,6 +92,25 @@ DEFAULT_ATTEMPTS: Final = 3
 #: DNS answer, not a server's maintenance window -- and a long backoff inside a five-minute deploy
 #: timer is a second way to miss the deploy.
 DEFAULT_BACKOFF_S: Final = 3.0
+
+#: How many trailing output lines a give-up report keeps: enough for git's cause, bounded for a sentence.
+TAIL_LINES: Final = 20
+
+#: What a git transcript can carry that must never reach a report: userinfo in a URL, a token in a
+#: query string, and an ``Authorization`` header's value (scheme and credential alike).
+_SECRETS: Final = (
+    (re.compile(r'(\b[a-z][a-z0-9+.-]*://)[^/\s@]+@', re.IGNORECASE), r'\1***@'),
+    (re.compile(r'([?&][\w-]*(?:token|key|secret|password)[\w-]*=)[^&\s]+', re.IGNORECASE), r'\1***'),
+    (re.compile(r'(authorization\s*[:=]\s*).*', re.IGNORECASE), r'\1***'),
+)
+
+
+def sanitized_tail(output: str, lines: int = TAIL_LINES) -> str:
+    """The last *lines* non-blank lines of *output*, credentials masked -- the cause, safe to repeat."""
+    text = '\n'.join([line.rstrip() for line in output.splitlines() if line.strip()][-lines:])
+    for pattern, mask in _SECRETS:
+        text = pattern.sub(mask, text)
+    return text
 
 
 class Diagnosis(StrEnum):
@@ -133,6 +154,8 @@ class Diagnosis(StrEnum):
     BUILD_FAILED = 'build-failed'
     #: The named ref does not exist where it was asked for.
     REF_ABSENT = 'ref-absent'
+    #: The branch and its upstream diverged: a fast-forward cannot move it, whatever the network does.
+    DIVERGED = 'diverged'
     STOPPED_BY_CALLER = 'stopped-by-caller'
 
 
@@ -296,7 +319,8 @@ class Report:
         return (
             f'{verb}: gave up after {self.attempt_count} of {self.allowed_attempts} attempts, last '
             f'diagnosis {self.diagnosis.value} -- the failure looks transient and did not clear, so '
-            f'report it with this output rather than repeating it'
+            f'report it with this output rather than repeating it; final exit {self.returncode}, output tail:\n'
+            + (sanitized_tail(self.attempts[-1].output) if self.attempts else '(no attempt ran)')
         )
 
     def as_dict(self) -> dict[str, object]:
@@ -471,6 +495,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if attempt.output:
             emit(attempt.output.removesuffix('\n'), err=True)
     emit(f'[netverb] {report.remedy}', err=True)
+    if report.diagnosis is Diagnosis.DIVERGED:
+        emit(f'[netverb] {diverged_door(repo_of(command, Path(args.cwd or Path.cwd())))}', err=True)
     if report.returncode == 0 and (head := pushed_head(Path(args.cwd or Path.cwd()), shlex.join(command))):
         emit(f'[netverb] {heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED: who hears the pushed head
     if args.json:

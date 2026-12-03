@@ -33,7 +33,6 @@ import argparse
 import hashlib
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -46,8 +45,20 @@ from lab_commons.log import emit
 
 from dev_lab.dev import indexlock, metrics
 from dev_lab.dev._walls_outcome import Outcome, outcome
+from dev_lab.dev._walls_text import (
+    CAUSE_CHARS,
+    HARNESS_PERMISSION,
+    UNNAMED,
+    cause_line,
+    family_lines,
+    has_remedy,
+    hook_rule,
+    is_family_refusal,
+    is_refusal,
+    names_its_door,
+    rule_of,
+)
 from dev_lab.dev.datedlog import date_parts
-from dev_lab.dev.disclosure import DETAILS_PREFIX
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.storage import output_path
 from dev_lab.dev.venvpath import running_interpreter
@@ -77,46 +88,10 @@ __all__ = [
 
 RULE: Final = 'WALLS-ARE-RECORDED'
 LOG_KIND: Final = 'walls'
-#: The rule of a denial from the harness's permission layer (a classifier, a declined prompt), which names none.
-HARNESS_PERMISSION: Final = 'HARNESS-PERMISSION'
-#: The prefix of a denial that names no rule: ``UNNAMED-<DOOR>`` when a door printed it, else ``UNNAMED-REFUSAL``.
-#: Measured 2026-11-14/15: such walls were recorded as rule 'unknown', which no reader could act on.
-UNNAMED: Final = 'UNNAMED'
-_HARNESS: Final = re.compile(
-    r"(?i)permission to use \S+ (?:has been|was) denied|doesn't want to proceed|tool use was rejected"
-)
-#: A door's own refusal line, ``box: refused -- ...``: the door is the word before the colon. ONE LINE: the
-#: whitespace is horizontal, so ``Raises:`` followed by an indented ``Refused: ...`` on the next line (a
-#: docstring in a source listing, measured on a consumer 2026-12-01 as UNNAMED-RAISES) is two lines, no door.
-_DOOR: Final = re.compile(r'(?im)^[ \t]*([a-z][\w.-]*):[ \t]+(?:refused|denied|blocked)\b')
 #: Hex characters of a command's sha256 kept on a line: enough to tell two commands apart, never the command.
 DIGEST_CHARS: Final = 16
-#: A tool's error text that is a REFUSAL rather than an ordinary failure.
-_DENIAL: Final = re.compile(r'(?i)\b(?:hook error|denied|refused|blocked|not permitted|not allowed)\b')
-#: A refusal line as the deny engine and the refusal printers emit one: ``<RULE-ID>: ...`` at the start of a line,
-#: after the harness's ``<Event>:<Tool> hook error:`` prefix if any. An id anywhere else is tool OUTPUT (a grep hit,
-#: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall.
-_RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
-#: The harness's first line of a failed shell call, before the program's own text.
-_EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
-#: The git hook runner's own refusal line (:mod:`dev_lab.dev.githooks.runner`), at a line start.
-_GITHOOKS: Final = re.compile(r'(?m)^\[githooks\] [\w-]+: refused\b')
-#: The harness's own wrapper of a hook's refusal: a refusal whatever its body names.
-_HOOK_ERROR: Final = re.compile(r'(?m)^\w+:\w+ hook error:')
-#: A refusal that names a door has at least its cause line and its door line.
-_CAUSE_AND_DOOR: Final = 2
-#: The engine's header when a command targets another checkout: context, not the cause or the door.
-_TARGET_HEADER: Final = re.compile(r'^\[targets .*\]$')
-#: A hook's refusal line naming its rule, ``[REFUSED: ]<RULE-ID>: ...``: the rule a hook row's wall is recorded as.
-_HOOK_RULE_LINE: Final = re.compile(r'(?m)^[ \t]*(?:REFUSED:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
-#: The longest cause line kept; a refusal's cause is one sentence, a longer line is output.
-CAUSE_CHARS: Final = 240
 #: The most the stop hook waits on git for the last commit's time (HOOK-UNDER-FIVE-SECONDS).
 _GIT_TIMEOUT_S: Final = 3.0
-#: Masked in a cause line: address-shaped and token-shaped runs (crude by design: a precise redactor misses).
-_ADDRESS: Final = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
-#: A token carries a digit and a lower-case letter; an upper-case RULE-ID of any length is never one.
-_TOKEN: Final = re.compile(r'\b(?:Bearer\s+)?(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{24,}\b')
 
 
 def ledger(root: Path, day: tuple[str, str, str] | None = None) -> Path:
@@ -132,37 +107,6 @@ def _logs(checkout: Path) -> Path:
 def digest(command: str) -> str:
     """A sha256 prefix of *command*: the ledger's only trace of it."""
     return hashlib.sha256(command.encode('utf-8')).hexdigest()[:DIGEST_CHARS]
-
-
-def has_remedy(text: str) -> bool:
-    """Whether a refusal names a door: a line beyond its cause that is not only the ``details:`` pointer."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    lines = [line for line in lines if not line.startswith(DETAILS_PREFIX) and not _TARGET_HEADER.match(line)]
-    return len(lines) >= _CAUSE_AND_DOOR
-
-
-def cause_line(text: str) -> str:
-    """The first line of *text* past the harness's ``Exit code N`` and hook prefixes, redacted and capped.
-
-    What a refusal or failure SAID, kept so a wall can be read afterwards (#825); an address or a token-shaped run
-    becomes a fixed marker, never the value.
-    """
-    for raw in _EXIT_LINE.sub('', text.lstrip(), count=1).splitlines():
-        line = _HOOK_ERROR.sub('', raw).strip()
-        if line and not _TARGET_HEADER.match(line):
-            masked = _TOKEN.sub('<redacted>', _ADDRESS.sub('<address>', line))
-            return masked[:CAUSE_CHARS]
-    return ''
-
-
-def hook_rule(hook_id: str, output: str, declared: str = '') -> str:
-    """The rule a failed hook row's wall is: the rule its refusal line names, else *declared*, else *hook_id*.
-
-    A row's id is a table key (``milestone-base``), not a rule; the refusal it prints names the rule
-    (``BASE-HOLDS-THE-MILESTONE``), which is what a reader looks up (#870).
-    """
-    found = _HOOK_RULE_LINE.search(output)
-    return found.group(1) if found else (declared or hook_id)
 
 
 def _session(session: str | None) -> str:
@@ -226,16 +170,6 @@ def refused(
     return record(
         root, rule=rule, remedy=remedy, command=command, command_sha256=command_sha256, cause=cause, session=session
     )
-
-
-def rule_of(text: str) -> str:
-    """The rule a denial *text* names; else its source: :data:`HARNESS_PERMISSION`, or ``UNNAMED-<DOOR|REFUSAL>``."""
-    if found := _RULE_LINE.search(text):
-        return found.group(1)
-    if _HARNESS.search(text):
-        return HARNESS_PERMISSION
-    door = _DOOR.search(text)
-    return f'{UNNAMED}-{door.group(1).upper().replace(".", "-").replace("_", "-") if door else "REFUSAL"}'
 
 
 def refused_text(root: Path, text: str, *, reason: str, rule: str = '', session: str | None = None) -> Path:
@@ -334,49 +268,14 @@ def open_walls(root: Path, session: str) -> tuple[str, ...]:
     return tuple(still)
 
 
-def _leads_with_rule(text: str) -> bool:
-    """Whether *text*'s first line, past the harness's ``Exit code N``, is a rule line: a refusal leads its text.
-
-    MEASURED 2026-11-17: test and lint output QUOTING a rule (an assertion message, a refusal under test) was recorded
-    three times as an unremedied wall of a rule that did refuse nothing; a rule line deeper in the text is output.
-    """
-    return bool(_RULE_LINE.match(_EXIT_LINE.sub('', text.lstrip(), count=1).lstrip()))
-
-
-def _is_refusal(text: str) -> bool:
-    """Whether *text* carries a refusal LINE (a hook, harness or door line, or a leading rule line), not output."""
-    if not _DENIAL.search(text):
-        return False
-    return _leads_with_rule(text) or any(pattern.search(text) for pattern in (_HOOK_ERROR, _HARNESS, _DOOR))
-
-
-def _is_family_refusal(text: str) -> bool:
-    """Whether *text* carries a STRUCTURED family refusal: a leading rule line, or a ``[githooks] <stage>: refused``.
-
-    The only reading of a call whose outcome is UNKNOWN (:mod:`dev_lab.dev._walls_outcome`): no heuristic pattern.
-    A leading rule line counts only when the text also says it refused (:data:`_DENIAL`): a successful read whose
-    output leads with an ``<ID>: ...`` line -- a review verdict ``FIRST-REVIEW: land`` (consumer #1831) -- refused
-    nothing.
-    """
-    return (_leads_with_rule(text) and bool(_DENIAL.search(text))) or bool(_GITHOOKS.search(text))
-
-
-def _family_lines(text: str) -> str:
-    """*text* with a family refusal's lines restored, its ``details:`` pointer at a line start.
-
-    A harness that escapes newlines or runs the pointer into the line before it (a Write-tool denial, #997) hid it.
-    """
-    return re.sub(r'[ \t]+(?=' + re.escape(DETAILS_PREFIX) + r')', '\n', text.replace('\\n', '\n'))
-
-
 def _post_tool(payload: dict) -> None:
     """Record a door-less refusal in the call's outcome: every pattern on FAILED, the structured ones on UNKNOWN."""
     ended, texts = outcome(payload)
     if door := next((said for text in texts if (said := indexlock.remedy(text))), ''):
         emit(door)
-    judge = _is_refusal if ended is Outcome.FAILED else _is_family_refusal
-    for text in map(_family_lines, texts):
-        if not judge(text) or any(line.lstrip().startswith(DETAILS_PREFIX) for line in text.splitlines()):
+    judge = is_refusal if ended is Outcome.FAILED else is_family_refusal
+    for text in map(family_lines, texts):
+        if not judge(text) or names_its_door(text):
             continue
         record(
             Path(payload.get('cwd') or Path.cwd()),

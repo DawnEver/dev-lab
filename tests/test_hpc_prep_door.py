@@ -15,6 +15,7 @@ from typing import Final
 import pytest
 from lab_commons import launch
 from lab_commons.hpc.builds import Builds
+from lab_commons.hpc.grants import Grant, Machine
 
 from dev_lab.dev.hpcaccount import prep, steps, tick
 from dev_lab.dev.hpcaccount import spec as deploy_spec
@@ -23,6 +24,11 @@ from dev_lab.dev.hpcaccount.steps import STAMP
 from dev_lab.dev.lockcheck import TOOLCHAIN
 
 FORGE: Final = 'https://forge.example/team'
+
+
+def _none() -> Machine:
+    """A routed machine reaching no grant: what the faked door is handed."""
+    return Machine(session=None, grants=())
 
 
 def _live(checkout: Path, stamp: str | None, *, tools: bool = True) -> None:
@@ -59,15 +65,21 @@ def test_the_prep_job_is_asked_with_the_checkout_key_python_root_and_script(monk
     asked: list[tuple[object, ...]] = []
     module = types.ModuleType('lab_commons.hpc.prep')
 
-    def submit_env_prep(checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool) -> str:
-        asked.append((checkout, key, python, root, script, kit, retry))
+    routed = _none()
+
+    def submit_env_prep(
+        checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool, machine: Machine
+    ) -> str:
+        asked.append((checkout, key, python, root, script, kit, retry, machine))
         return 'submitted job 42'
 
     monkeypatch.setattr(module, 'submit_env_prep', submit_env_prep, raising=False)
     monkeypatch.setitem(sys.modules, 'lab_commons.hpc.prep', module)
-    said = prep.submit(Path('/r/repos/alpha'), 'k1', python='3.13', root='/r', script='x', kit='c0ffee')
+    said = prep.submit(
+        Path('/r/repos/alpha'), 'k1', python='3.13', root='/r', script='x', kit='c0ffee', machine=lambda: routed
+    )
     assert said == 'submitted job 42'
-    assert asked == [(Path('/r/repos/alpha'), 'k1', '3.13', '/r', 'x', 'c0ffee', False)]
+    assert asked == [(Path('/r/repos/alpha'), 'k1', '3.13', '/r', 'x', 'c0ffee', False, routed)]
 
 
 def test_a_failed_prep_job_line_names_its_retry_door(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -80,11 +92,65 @@ def test_a_failed_prep_job_line_names_its_retry_door(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(module, 'submit_env_prep', lambda *_a, **_kw: answer[0], raising=False)
     monkeypatch.setitem(sys.modules, 'lab_commons.hpc.prep', module)
     monkeypatch.setattr(prep.getpass, 'getuser', lambda: 'ezxmw9')
-    said = prep.submit(Path('/r/repos/alpha'), 'k1', python='3.13', root='/r', script='x', kit='c0ffee')
+    said = prep.submit(Path('/r/repos/alpha'), 'k1', python='3.13', root='/r', script='x', kit='c0ffee', machine=_none)
     assert said.endswith('retry: python -m dev_lab.dev.hpcaccount prep-retry --account ezxmw9 alpha')
     for quiet in ('submitted job 7', 'job 600 failed under kit old, not c0ffee: submitted job 7'):
         answer[0] = quiet
-        assert prep.submit(Path('/r/repos/alpha'), 'k1', python='3', root='/r', script='x', kit='c0ffee') == quiet
+        again = prep.submit(
+            Path('/r/repos/alpha'), 'k1', python='3', root='/r', script='x', kit='c0ffee', machine=_none
+        )
+        assert again == quiet
+
+
+#: ``sacctmgr -nP show assoc format=account,partition,qos`` of an account holding four associations.
+ASSOC_FOUR: Final = (
+    'acct-ampere||costed\nacct-interactive||interactive\nacct-costed||costed,dev,gpu-dev\nacct-free||dev,free,gpu-dev\n'
+)
+#: The same of an account holding only the interactive and the free association.
+ASSOC_TWO: Final = 'acct-interactive||interactive\nacct-free||dev,free,gpu-dev\n'
+
+
+def _grant(account: str, partitions: tuple[str, ...] = (), qos: dict[str, str] | None = None) -> Grant:
+    return Grant('member', ('login.cluster.example',), account, partitions=partitions, qos=qos or {})
+
+
+def test_the_prep_route_derives_from_the_accounts_own_association() -> None:
+    """G-PREP-QOS: one cluster-wide partition and QOS map asked of every account: 'Invalid qos specification'.
+
+    The prep's partition and QOS come from the association of the DECLARED slurm_account: the first declared
+    partition it admits, on a QOS it holds -- the declared one when it does, else the partition's namesake.
+    PLANTED CONTROL: the costed account keeps the costed partition the free account may not ask.
+    """
+    free = prep.route(_grant('acct-free', ('costed', 'free'), {'costed': 'costed'}), ASSOC_FOUR)
+    assert isinstance(free, Grant)
+    assert (free.partitions, free.qos, free.account_qos) == (('free',), {'free': 'free'}, 'free')
+    assert prep.route(_grant('acct-free', ('costed', 'free'), {'costed': 'costed'}), ASSOC_TWO) == free
+    costed = prep.route(_grant('acct-costed', ('costed', 'free'), {'costed': 'costed'}), ASSOC_FOUR)
+    assert isinstance(costed, Grant)
+    assert (costed.partitions, costed.qos, costed.account_qos) == (('costed',), {'costed': 'costed'}, 'costed')
+
+
+def test_no_legal_prep_route_is_refused_naming_the_association() -> None:
+    """Refused before anything is submitted: the line names the account, its association rows and what was asked."""
+    said = prep.route(_grant('acct-free', ('costed',)), ASSOC_TWO)
+    assert isinstance(said, str)
+    assert said.startswith(prep.NO_ROUTE)
+    assert 'acct-free||dev,free,gpu-dev' in said
+    assert 'costed' in said
+    missing = prep.route(_grant('acct-costed', ('costed',)), ASSOC_TWO)
+    assert isinstance(missing, str)
+    assert 'no association of slurm_account acct-costed' in missing
+
+
+def test_a_refused_route_submits_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = types.ModuleType('lab_commons.hpc.prep')
+    monkeypatch.setattr(module, 'submit_env_prep', lambda *_a, **_kw: pytest.fail('submitted'), raising=False)
+    monkeypatch.setitem(sys.modules, 'lab_commons.hpc.prep', module)
+    why = f'{prep.NO_ROUTE}: acct-free holds acct-free||free'
+    said = prep.submit(
+        Path('/r/repos/alpha'), 'k1', python='3', root='/r', script='x', kit='c0ffee', machine=lambda: why
+    )
+    assert said == why
 
 
 def test_the_kit_is_its_checkouts_commit(tmp_path: Path) -> None:

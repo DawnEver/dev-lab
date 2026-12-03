@@ -6,6 +6,8 @@ request's sha), and through :func:`forgeproduce.produce` for the result a reques
 
 from __future__ import annotations
 
+import dataclasses
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -32,6 +34,7 @@ from dev_lab.dev import _forgeproduce_box, forgeclaim, forgeproduce, forgereques
 from dev_lab.dev._forgebackends import GITEA
 from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev.forgeclaim import MINE, REFUSED_AT_COMMIT, Claim, Work
+from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import (
     UndeclaredRequest,
@@ -44,7 +47,7 @@ from dev_lab.dev.forgerequest import (
     unserved,
 )
 from dev_lab.dev.forgerequesthost import DONE_LABEL, UNADMITTED
-from dev_lab.dev.forgeschedule import NOT_ADMITTED
+from dev_lab.dev.forgeschedule import NOT_ADMITTED, SLICE_SPENT
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.producer import Owner, owned
 
@@ -471,6 +474,7 @@ def test_a_request_no_host_admits_is_said_once_on_its_issue(server, tmp_path: Pa
     assert posted['path'] == comments
     assert UNADMITTED in posted['body']['body']
     assert 'G: not admitted: lacking femm' in posted['body']['body']
+    assert 'no live host has its needs (femm, windows)' in posted['body']['body'], 'why NO host took it'
     Recorder.received.clear()
     answer('GET', comments, (200, [{**said, 'body': posted['body']['body']}]))
     _tick(repo, server, supply=PLAIN_HOST, demand=_one_core)
@@ -552,3 +556,47 @@ def test_a_host_pin_its_author_does_not_publish_is_refused_by_name(server, tmp_p
         f'{REFUSED_AT_COMMIT} host = "H2" pins a host card bob does not publish (published by carol): '
         'drop the pin, or ask its publisher',
     )
+
+
+def test_a_request_a_busy_host_could_take_is_said_to_wait_for_a_slot(server, tmp_path: Path) -> None:
+    """G-REQ-STARVE: the once-comment names WHY no host took it -- here, every host with its needs is busy.
+
+    PLANTED CONTROL: a live host lacking one of its needs is no host that could take it.
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _request(repo, tips, 'femm_goldens')
+    answer('GET', f'{API}/statuses/{sha}', (200, []))
+    comments = f'{API}/issues/9/comments'
+    answer('GET', comments, (200, []))
+    answer('POST', comments, (201, {'id': 5, 'body': 'x', 'html_url': 'u', 'user': {'login': 'alice'}}))
+    live = HostCard('femm-box', 'bob', 'windows', datetime.now(UTC).isoformat(), supply={'cpu': 4, 'femm': 1})
+    _tick(repo, server, supply=PLAIN_HOST, demand=_one_core, cards=(live,))
+    (posted,) = [r for r in Recorder.received if r['method'] == 'POST']
+    assert 'all slots busy on every live host with its needs (femm-box)' in posted['body']['body']
+    Recorder.received.clear()
+    answer('GET', comments, (200, []))
+    lacking = dataclasses.replace(live, supply={'cpu': 4})
+    _tick(repo, server, supply=PLAIN_HOST, demand=_one_core, cards=(lacking,))
+    (posted,) = [r for r in Recorder.received if r['method'] == 'POST']
+    assert 'no live host has its needs (femm, windows)' in posted['body']['body']
+
+
+def test_a_spent_time_slice_still_reaches_the_requests(server, tmp_path: Path) -> None:
+    """G-REQ-STARVE: a 25 min serve pass never reached its requests; past its time slice a request is still claimed.
+
+    PLANTED CONTROL: the integration part, ranked first, is not considered once the slice is spent -- it waits,
+    named, and nothing is posted on its commit.
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _request(repo, tips, 'femm_goldens')
+    head = git_out(repo, 'rev-parse', 'refs/remotes/origin/integrate/main')
+    answer('GET', f'{API}/statuses/{head}', (200, []))  # its base part is open
+    mine = {'id': 2, 'context': 'request/9', 'status': 'pending', 'description': ME.description()}
+    answer('GET', f'{API}/statuses/{sha}', (200, []), (200, [mine]))
+    answer('POST', f'{API}/statuses/{sha}', (201, {}))
+    report = _tick(repo, server, supply=FEMM_HOST, demand=_one_core, slice_s=0.0)
+    (claimed,) = report.claimed
+    assert claimed.context == 'request/9'
+    (cut,) = [row for row in report.queue if row.candidate.ref == 'integrate/main']
+    assert cut.blocked.startswith(SLICE_SPENT)
+    assert not [r for r in Recorder.received if r['method'] == 'POST' and head in r['path']]

@@ -25,6 +25,7 @@ import lab_commons.launch as _door
 from dev_lab.dev import venvfollow
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.checkoutfollow import integration
+from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.prcurrent import fetch_ref
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.worktreeplace import home
@@ -103,4 +104,23 @@ def at_integration(
             [str(python), '-m', 'dev_lab.dev.hpcaccount', 'deploy-fleet', *argv], cwd=tree, check=False
         ).returncode
     finally:
-        run([*git, 'worktree', 'remove', '--force', str(tree)], check=False)
+        _remove(git, tree, say=say, run=run)
+
+
+def _remove(git: list[str], tree: Path, *, say: Callable[[str], None], run: Callable[..., Any]) -> None:
+    r"""Remove the temporary *tree* past MAX_PATH; a tree left behind is reported by name.
+
+    G-DEPLOY-TMP-LONGPATH: on Windows ``git worktree remove`` failed with 'Filename too long' on the tree's deep
+    ``.venv`` and left it. Git runs with ``core.longpaths``; what it leaves is removed through the ``\\?\`` path
+    (:func:`~dev_lab.dev.diskusage.remove_tree`) and its registration pruned.
+    """
+    if not run([*git, '-c', 'core.longpaths=true', 'worktree', 'remove', '--force', str(tree)], check=False).returncode:
+        return
+    try:
+        remove_tree(tree)
+    except OSError as why:
+        say(f'deploy-fleet: {why}')
+    run([*git, 'worktree', 'prune'], check=False)
+    if tree.exists():
+        say(f'deploy-fleet: LEFTOVER -- the temporary worktree {tree} could not be removed; delete it, then '
+            f'git -C {git[2]} worktree prune')  # fmt: skip

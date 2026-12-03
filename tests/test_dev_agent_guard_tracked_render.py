@@ -138,7 +138,8 @@ def test_control_an_install_with_nothing_to_change_is_never_refused(tmp_path: Pa
     _git(main, 'merge', '-q', '--ff-only', 'render')
     actions = agent_guard.install_guard(main, kit=_kit(tmp_path, 'b' * 40))
     assert _git(main, 'status', '--porcelain') == ''
-    assert all('already' in action for action in actions), actions
+    # The fixture declares no hook adoption, so the rules line names the render door; it writes nothing.
+    assert all('already' in action or action.startswith('rules NOT rendered') for action in actions), actions
 
 
 def test_dev_lab_running_its_own_source_is_its_own_kit(tmp_path: Path) -> None:

@@ -52,7 +52,16 @@ import lab_commons.launch as _door
 from lab_commons.census import processes
 from lab_commons.log import emit
 
-from dev_lab.dev import checkoutfollow, hook_install, kitretired, liverun, processkinds, venvcurrent, vscodesettings
+from dev_lab.dev import (
+    checkoutfollow,
+    hook_install,
+    kitretired,
+    liverun,
+    nativelane,
+    processkinds,
+    venvcurrent,
+    vscodesettings,
+)
 from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python
 from dev_lab.dev.backgroundrun import detach_argv, held, holder
 from dev_lab.dev.checkout import authority_for, git_out, worktrees
@@ -290,6 +299,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             return 0
         if args.background or args.session_start or args.checkout:
             wanted = not venv_python(root).is_file() if args.checkout else due(root)
+            if wanted and args.checkout and (kept := nativelane.adopt(root)):  # before the bootstrap it governs
+                emit(kept)
             if wanted and not detach_argv(root, ['-m', 'dev_lab.dev.venvfollow', '--root', str(root)]):
                 emit(f'venv {root}: {DIES_WITH_THE_HOOK} {root}')
             if args.session_start and (notice := behind_notice(root)):

@@ -92,6 +92,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         _dep_local,
         _dep_plan,
         _dep_project,
+        _dep_python,
         buildidentity,
         depneeds,
         devdeclared,
@@ -343,6 +344,7 @@ def _run(
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
     environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
+    environment = _dep_python.declared_env(root, environment)  # the repo's interpreter, never an ambient UV_PYTHON
     if why := (
         init_submodules(root, dry_run=args.dry_run)
         or _dep_bootstrap.unbuildable(root, environment, dry_run=args.dry_run)

@@ -266,7 +266,7 @@ def serve(
             'client': client, 'machine': machine, 'seat': seat, 'lease': lease, 'fetch': fetched, 'host': host,
             'usage': standing.usage if standing else None, 'weights': host_weights(table),
             'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify, 'yields': yields,
-            'reserve': None if seat is not None else functools.partial(reserving, root=root),
+            'reserve': None if seat is not None else functools.partial(reserving, root=root), 'slice_s': beat_s,
         },
         carding={
             'client': client, 'machine': machine, 'seat': seat, 'host': host, 'standing': standing, 'table': table,

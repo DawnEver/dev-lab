@@ -357,7 +357,7 @@ def _launch_chain(table: Sequence[Process], me: int) -> set[int]:
 
 
 def refusal(root: Path | str, runs: Sequence[Process]) -> str:
-    """The deny text in three lines: who holds *root*, the one exit, the details pointer.
+    """The deny text in three lines, one door each: who holds *root* (and the reap door), the exit, the details.
 
     A SESSION holder is worked around in another worktree, never offered to ``stoprun``: it is another
     agent's live work, not a run the refused agent owns. An sshhold holder is offered ``sshhold close``, the
@@ -383,14 +383,11 @@ def refusal(root: Path | str, runs: Sequence[Process]) -> str:
         exit_text = (
             f'Work in another worktree (git worktree add --detach .claude/worktrees/<name> <sha>), wait, or {door}.'
         )
-    # The reap door is named by root's interpreter as the other doors are: the running one's absolute path overran
-    # the line's budget (the Linux verdict on a03d4d14).
-    exit_text = expand_interpreter(
-        f'{exit_text} A leaked family process (dead parent): {PYTHON_SLOT} -m dev_lab.dev.reap.',
-        Path(root),
-        os_name=current_os_name(),
-    )
-    return f'{clause}\n{exit_text}\n{rule.details}'
+    # The budget is per line and an interpreter slot expands to an absolute path of any depth, so a line carries at
+    # most ONE door: two on one line counted a deep worktree's path twice (416 chars). The reap door rides the cause
+    # line; the exit door has the second line to itself.
+    clause = f'{clause} Orphans: {PYTHON_SLOT} -m dev_lab.dev.reap.'
+    return expand_interpreter(f'{clause}\n{exit_text}\n{rule.details}', Path(root), os_name=current_os_name())
 
 
 def env_in_use(name: str, prefix: str, users: Sequence[Process]) -> str:

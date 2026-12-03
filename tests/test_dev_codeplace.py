@@ -241,3 +241,12 @@ def test_a_file_in_another_repo_is_judged_by_that_repos_layout_rows(tmp_path) ->
     _declare(other, _ROWS_ONLY)
     assert refuse_write(other / 'rust/crates/models/geometry/src/lib.rs') is None
     assert refuse_write(other / 'rust/stray.rs') is not None, 'a directory no row admits for .rs is still refused'
+
+
+def test_the_scan_admits_every_declared_crate_file_and_still_convicts_a_misplaced_one(tmp_path) -> None:
+    """Consumer #1911: the scan fired on each file under a declared crate root; it judges by the hook's rows."""
+    _declare(tmp_path, _ROWS_ONLY.replace('"rust/crates/models/geometry/src"', '"rust/crates/*/*/src"'))
+    _plant(tmp_path, 'rust/crates/models/geometry/src/lib.rs')
+    _plant(tmp_path, 'rust/stray.rs')
+    _plant(tmp_path, 'output/logs/26/12/02/probe/probe.rs')
+    assert declared_misplaced(tmp_path) == ['output/logs/26/12/02/probe/probe.rs', 'rust/stray.rs']

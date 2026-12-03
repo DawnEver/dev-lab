@@ -600,6 +600,25 @@ def test_an_ssh_holder_names_the_session_close_verb_not_stoprun(tree: Path) -> N
     assert 'stoprun' not in text
 
 
+def test_a_deep_interpreter_is_counted_once_per_line_so_every_door_fits_the_budget(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G-LIVERUN-REMEDY-BUDGET: a deep worktree's interpreter twice on one line ran 416 chars.
+
+    PLANTED: the slot expands to a path outside the tree, so the stand-in does not shorten it.
+    """
+    deep = 'C:/' + 'nested/' * 18 + '.venv/Scripts/python.exe'
+    monkeypatch.setattr(sys, 'executable', deep)
+    for holder in (
+        _proc(4242, _venv_python(tree)),
+        _proc(5151, _venv_python(tree), cmd='python.exe -m dev_lab.dev._sshholder box --hours 2 --ssh ["ssh"]'),
+    ):
+        text = liverun.refusal(tree, [holder])
+        assert problems(_own_words(text, tree), 'refusal') == []
+        assert all(line.count(deep) <= 1 for line in text.splitlines())
+        assert f'{deep} -m dev_lab.dev.reap.' in text
+
+
 def test_several_holders_are_counted_not_listed(tree: Path) -> None:
     runs = [_proc(pid, _venv_python(tree)) for pid in (11, 12, 13)]
     text = liverun.refusal(tree, runs)

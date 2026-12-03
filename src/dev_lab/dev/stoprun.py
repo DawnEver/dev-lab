@@ -1,8 +1,10 @@
-"""STOP ONE OWN RUN: ``python -m dev_lab.dev.stoprun (--pid PID | --lane) [--repo PATH] [--dry-run]``.
+"""STOP ONE OWN RUN: ``python -m dev_lab.dev.stoprun --pid PID [--lane WORKTREE] | --lane [WORKTREE]``.
 
 A LANE'S OWN PROCESSES ARE ITS RUNS (2026-12-03): a ``cargo test`` binary under ``<lane>/target`` carries no
 signature; a process whose executable or cwd lies in the lane or a cargo target dir it declares is the lane's run
 (:mod:`dev_lab.dev.lanerun`). ``--lane`` stops every one, children first, naming each it could not stop and why.
+``--pid N --lane WORKTREE`` adopts one run of a NAMED worktree outside the caller's checkout: the pid is judged
+against that worktree (its lane predicate and its ownership) instead of the caller's.
 
 Generalized 2026-10-04 from a consumer's process-tree killer (its ``--pid`` mode) (AUTO-MODE-RUNS-THE-DOORS):
 an agent stopping its OWN superseded run was refused as a raw ``taskkill /T /F``. The door replaces the
@@ -184,8 +186,8 @@ def owner_refusal(pid: int, table: Mapping[int, Proc], cwds: Mapping[int, str | 
         f'refused: {pid} is not a run of this checkout -- its owner is {named}, the caller is {run_owner(checkout)}',
         f'what: {table[pid][1][:200]!r}',
         (
-            f'exit: a leaked family process: {REAP_DOOR}; else ask the user to stop it -- a run of another checkout '
-            'is never stopped from here'
+            f'exit: a run in a worktree you own: stoprun --pid {pid} --lane <worktree>; a leaked family process: '
+            f'{REAP_DOOR}; else ask the user to stop it -- a run of another checkout is never stopped from here'
         ),
     ]
 
@@ -359,9 +361,12 @@ def stop_subtree(
 def main(argv: list[str] | None = None) -> int:
     """Stop one identifiable run, or one orphan, and its subtree. Exit 3 when refused."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.stoprun', description=main.__doc__)
-    target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument('--pid', type=int)
-    target.add_argument('--lane', action='store_true', help='stop every run whose executable or cwd is in the lane')
+    parser.add_argument('--pid', type=int)
+    parser.add_argument(
+        '--lane', nargs='?', const=True, default=None, type=Path, metavar='WORKTREE',
+        help='alone: stop every run whose executable or cwd is in the lane (default: the caller checkout); '
+        'with --pid: that pid is judged as a run of WORKTREE instead of the caller checkout',
+    )  # fmt: skip
     parser.add_argument('--repo', type=Path, default=None, help='repo whose pyproject declares signatures')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument(
@@ -370,6 +375,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--approved-command-sha256', help='SHA256 of its complete command line, without normalization')
     parser.add_argument('--approved-user-words', help='the actual explicit user authorization; not inferred ownership')
     args = parser.parse_args(argv)
+    if args.pid is None and args.lane is None:
+        parser.error('one of --pid or --lane is required')
     facts = (args.approved_created, args.approved_command_sha256, args.approved_user_words)
     approved = None
     if any(fact is not None for fact in facts):
@@ -380,19 +387,22 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             parser.error(str(exc))
     root = args.repo or repo_root(Path.cwd())
-    if args.lane:
+    lane = args.lane.resolve() if isinstance(args.lane, Path) else root
+    if args.pid is None:
         code, lines = stop_lane(
-            process_table(), process_cwds(), lane_roots(root), dry_run=args.dry_run, kill=_kill, gone=_gone
+            process_table(), process_cwds(), lane_roots(lane), dry_run=args.dry_run, kill=_kill, gone=_gone
         )
     else:
-        code, lines = _stop_pid(args.pid, root, approved, dry_run=args.dry_run)
+        code, lines = _stop_pid(args.pid, root, lane, approved, dry_run=args.dry_run)
     for line in lines:
         emit(f'[stoprun] {line}', err=bool(code))
     return code
 
 
-def _stop_pid(pid: int, root: Path, approved: ApprovedRun | None, *, dry_run: bool) -> tuple[int, list[str]]:
-    """:func:`stop` on the live table, with *root*'s declarations and lane."""
+def _stop_pid(
+    pid: int, root: Path, lane: Path, approved: ApprovedRun | None, *, dry_run: bool
+) -> tuple[int, list[str]]:
+    """:func:`stop` on the live table, with *root*'s declarations, judged as a run of *lane* (its checkout)."""
     return stop(
         pid,
         process_table(),
@@ -401,7 +411,7 @@ def _stop_pid(pid: int, root: Path, approved: ApprovedRun | None, *, dry_run: bo
         orphans=declared_orphans(root),
         manifest=str(root / 'pyproject.toml'),
         approved=approved,
-        checkout=root,
+        checkout=lane,
         cwds=process_cwds(),
     )
 
