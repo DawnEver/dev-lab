@@ -576,3 +576,48 @@ def test_a_scalar_response_beside_a_status_and_an_empty_error_lose_nothing(tmp_p
     stated = {'session_id': SESSION, 'cwd': str(tmp_path), 'hook_event_name': 'PostToolUse', **payload}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(stated))) == 0
     assert [(line['rule'], line['remedy_present']) for line in _lines(tmp_path)] == [('UNNAMED-BOX', False)]
+
+
+#: LIVE 2026-12-02: the typecheck's PASS line, leading a failed call's text whose later output said "refused".
+_RATCHET_AT_RECORD = 'TYPES-RATCHET: 4648 type error(s), every owner at its record'
+
+
+@pytest.mark.parametrize(
+    'payload_of',
+    [
+        lambda root: _stated('verify', 1, f'{_RATCHET_AT_RECORD}\n1 failed: test_x asserts a door is refused\n', root),
+        lambda root: _codex_real('typecheck', f'{_RATCHET_AT_RECORD}\nnothing refused\n', root),
+    ],
+)
+def test_a_rule_line_reporting_a_pass_is_never_a_wall(tmp_path: Path, payload_of) -> None:
+    """A rule line is a wall only when IT carries a denial; a ratchet at its record refused nothing."""
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload_of(tmp_path)))) == 0
+    assert not walls.ledger(tmp_path).exists()
+    denied = _stated('verify', 1, 'TYPES-RATCHET: refused -- 4649 type error(s), above the record\n', tmp_path)
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(denied))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['TYPES-RATCHET']  # PLANTED CONTROL
+
+
+#: LIVE 2026-12-02: a rule id quoted from a peer's report inside an Agent prompt the session wrote.
+_QUOTED = 'SCRATCH-IS-NEVER-COMMITTED: refused -- the peer reported scratch/probe.py staged'
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'tool_response': f'{_QUOTED}\nfix it'},
+        {'tool_response': {'output': f'{_QUOTED}\nfix it', 'exit_code': 1}},
+        {'error': f'{_QUOTED}\nfix it'},
+    ],
+)
+def test_text_the_session_wrote_is_never_a_refusal(tmp_path: Path, extra: dict) -> None:
+    """Only tool OUTPUT refuses: a line the session's own input carries (an Agent prompt) is its own words."""
+    payload = {
+        'session_id': SESSION,
+        'cwd': str(tmp_path),
+        'tool_name': 'Agent',
+        'tool_input': {'description': 'fix scratch', 'prompt': f'{_QUOTED}\nfix it'},
+        **extra,
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert not walls.ledger(tmp_path).exists()
