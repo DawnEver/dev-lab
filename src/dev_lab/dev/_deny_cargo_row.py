@@ -21,7 +21,7 @@ BOXED_CARGO: dict[str, object] = {
     'matches': 'command',
     'hazard': 'a bare cargo build compiles on every core and memory it finds, outside the box ledger every '
     'verify on the machine queues through.',
-    'remedy': 'Run it in the box at its learned cost: {python} -m dev_lab.dev.cargobox -- cargo <command> [args...] '
+    'remedy': 'Run it in the box at its learned cost: {door} -m dev_lab.dev.cargobox -- cargo <command> [args...] '
     '(or measure through {python} -m dev_lab.dev.verify -- <paths>); cargo fmt stays open.',
     'needs': None,
     'refuses': (
