@@ -93,15 +93,61 @@ def test_an_edit_naming_neither_a_body_nor_a_line_is_refused_before_any_call(ser
 def test_a_title_alone_retitles_in_one_patch_leaving_the_body(server, forge, host, root) -> None:
     """Consumer v1 #1735: a first review asking for a retitle had no door."""
     del host
+    _answer('GET', f'{root}/pulls/9', (200, {**_PR, 'draft': False}))
     _answer('PATCH', f'{root}/pulls/9', (200, {**_PR, 'title': 'fix(x): what it does now'}))
     pr_edit(_client(forge, _Loopback(server)), 9, title='fix(x): what it does now')
     assert _writes() == [('PATCH', f'{root}/pulls/9', {'title': 'fix(x): what it does now'})]
+
+
+@pytest.mark.parametrize(
+    ('forge', 'root', 'held', 'expected'),
+    [
+        (Forge('forge.example.org', 'o', 'r'), '/api/v1/repos/o/r', {'title': 'WIP: a fix'}, 'WIP: a better fix'),
+        (Forge('github.com', 'o', 'r'), '/repos/o/r', {'draft': True}, 'a better fix'),
+        (
+            Forge('github.com', 'o', 'r'),
+            '/repos/o/r',
+            {'title': '[WIP] a fix', 'draft': False},
+            'WIP: a better fix',
+        ),
+    ],
+    ids=['gitea-title-draft', 'github-native-draft', 'github-effective-wip'],
+)
+@pytest.mark.parametrize('append', [(), ('extra',)], ids=['title-only', 'title-and-body'])
+def test_retitle_preserves_the_effective_draft_state(server, forge, root, held, expected, *, append) -> None:
+    path = f'{root}/pulls/9'
+    before = {**_PR, **held}
+    _answer('GET', path, (200, before))
+    payload = {'title': expected}
+    if append:
+        payload['body'] = 'fixes it\nextra\n'
+    _answer('PATCH', path, (200, {**before, **payload}))
+
+    result = pr_edit(_client(forge, _Loopback(server)), 9, title='a better fix', append=append)
+
+    assert result.draft
+    assert [r['method'] for r in _Recorder.received] == ['GET', 'PATCH']
+    assert _writes() == [('PATCH', path, payload)]
+
+
+@pytest.mark.parametrize(('forge', 'host', 'root'), CASES)
+def test_a_ready_pr_cannot_acquire_a_draft_marker_through_edit(server, forge, host, root) -> None:
+    del host
+    path = f'{root}/pulls/9'
+    _answer('GET', path, (200, {**_PR, 'draft': False}))
+    _answer('PATCH', path, (200, _PR))
+
+    with pytest.raises(ValueError, match='forge pr draft 9'):
+        pr_edit(_client(forge, _Loopback(server)), 9, title='[wip] a better fix')
+
+    assert _writes() == []
 
 
 def test_the_cli_retitles_and_scans_the_title_for_private_markers(server, tmp_path: Path) -> None:
     """`pr edit N --title T` reaches the forge; the title is published text, so the private-marker scan reads it."""
     repo = _repo(tmp_path, 'https://f.example/o/r.git')
     env = credential_env(tmp_path)
+    _answer('GET', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     assert (
         issue_and_pr(['pr', 'edit', '9', '--title', 'fix: plain'], cwd=repo, env=env, transport=_Loopback(server)) == 0
