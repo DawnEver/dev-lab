@@ -25,6 +25,7 @@ from dev_lab.dev.lockcheck import (
     DOOR,
     NOT_RENDERED,
     REMEDY,
+    UNREASONED_HOLD,
     UNRESOLVED,
     UV_PIN,
     lock_problems,
@@ -134,7 +135,7 @@ def test_pypi_is_held_at_latest_unless_a_declared_range_says_why(world: tuple[Pa
     assert lock_problems(root, reasoned) == (), 'a reasoned range is admitted below latest'
     bare = _locked(root, _manifest(kit, index, '"dep<2",'))
     (why,) = lock_problems(root, bare)
-    assert why == 'line 7: "dep<2" holds a requirement below the newest with no reason'
+    assert why == 'line 7: "dep<2" ' + UNREASONED_HOLD
 
 
 def test_a_resolution_that_cannot_reach_its_source_refuses_with_its_diagnosis(world: tuple[Path, Path, Path]) -> None:
