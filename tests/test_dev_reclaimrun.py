@@ -59,7 +59,7 @@ def _quiet(tree: Path) -> None:
 def _planted(tmp_path: Path) -> Path:
     work = plant_checkout(tmp_path, trunk='main').work
     _git(work, 'config', 'core.autocrlf', 'false')
-    _write(work / '.gitignore', b'.claude/\n.venv/\noutput/\n')
+    _write(work / '.gitignore', b'.claude/\n.venv/\n.venvs/\noutput/\n')
     _write(work / 'text.txt', b'a\nb\n')
     _write(work / 'uv.lock', b'v1\n')
     with (work / 'pyproject.toml').open('a', encoding='utf-8') as handle:
@@ -109,7 +109,7 @@ def test_a_run_reclaims_the_landed_keeps_the_edited_and_logs_both(planted: Path)
 
 
 def test_a_batch_bounds_the_removals_and_defers_the_rest(planted: Path) -> None:
-    log = run(planted, batch=1, occupied=_free)
+    log = run(planted, batch=1, budget_s=None, occupied=_free)
     assert log is not None
     lines = log.read_text(encoding='utf-8').splitlines()
     assert sum(line.startswith('removed') for line in lines) == 1
@@ -211,3 +211,64 @@ def test_a_severed_worktree_is_kept_and_an_ordinary_orphan_goes(tmp_path: Path) 
     plain.mkdir()
     assert 'severed' in orphan_reason(severed, lambda _p: False)
     assert orphan_reason(plain, lambda _p: False) == '', 'CONTROL: an ordinary orphan directory may go'
+
+
+def _committed(tree: Path, name: str) -> None:
+    _write(tree / f'{name}.txt', name.encode())
+    _git(tree, 'add', f'{name}.txt')
+    _git(tree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', name)
+
+
+def test_a_pushed_clean_tree_is_reclaimed_and_an_unpushed_or_dirty_one_kept(planted: Path) -> None:
+    """User 2026-12-03: a clean, quiet tree whose commits origin holds is regenerable; unpushed or dirty work stays."""
+    home = planted / '.claude' / 'worktrees'
+    for name in ('pushed', 'unpushed', 'dirty'):
+        _git(planted, 'worktree', 'add', '-q', '-b', name, str(home / name), 'origin/main')
+        _committed(home / name, name)
+    _git(home / 'pushed', 'push', '-q', 'origin', 'pushed')
+    _git(home / 'dirty', 'push', '-q', 'origin', 'dirty')
+    _write(home / 'dirty' / 'text.txt', b'a\nUNCOMMITTED\n')
+    for name in ('pushed', 'unpushed', 'dirty'):
+        _quiet(home / name)
+    log = run(planted, occupied=_free)
+    assert log is not None
+    text = log.read_text(encoding='utf-8')
+    assert not (home / 'pushed').exists(), text
+    assert (home / 'unpushed' / 'unpushed.txt').is_file(), 'CONTROL: an unpushed commit is never touched'
+    assert (home / 'dirty' / 'text.txt').read_bytes() == b'a\nUNCOMMITTED\n', 'CONTROL: a dirty tree is kept'
+
+
+def test_a_live_process_keeps_a_pushed_clean_tree(planted: Path) -> None:
+    home = planted / '.claude' / 'worktrees'
+    _git(planted, 'worktree', 'add', '-q', '-b', 'held', str(home / 'held'), 'origin/main')
+    _quiet(home / 'held')
+    assert run(planted, occupied=lambda path: path.name == 'held') is not None
+    assert (home / 'held').is_dir()
+
+
+def test_a_removed_tree_takes_its_own_cargo_target_and_environments(planted: Path) -> None:
+    tree = planted / '.claude' / 'worktrees' / 'crlf'
+    _write(tree / 'output' / 'cache' / 'cargo' / 'debug' / 'lib.rlib', b'x')
+    _write(tree / '.venvs' / 'gen-1' / 'pyvenv.cfg', b'x')
+    assert run(planted, occupied=_free) is not None
+    assert not tree.exists(), 'the whole tree, its target dir and .venvs generations went in one lossless removal'
+
+
+def test_the_run_is_bounded_by_time_not_count(planted: Path) -> None:
+    assert reclaimrun.BATCH == 0, 'no count bound: the backlog drains'
+    log = run(planted, budget_s=0.0, occupied=_free)
+    assert log is not None
+    lines = log.read_text(encoding='utf-8').splitlines()
+    assert not any(line.startswith('removed') for line in lines)
+    assert sum('time budget' in line for line in lines) == 2, lines
+
+
+def test_every_stop_detaches_the_reclaim_of_the_sessions_repository(
+    planted: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dev_lab.dev import machinehooks  # noqa: PLC0415
+
+    started: list[Path] = []
+    monkeypatch.setattr(reclaimrun, 'detach', lambda root, **_: started.append(root))
+    machinehooks.run('Stop', {'cwd': str(planted / '.claude' / 'worktrees' / 'live')}, out=io.StringIO())
+    assert started == [planted.resolve()]

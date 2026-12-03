@@ -57,11 +57,17 @@ class NativeBuild:
         source = ':'.join(buildidentity.identity((cwd / one).parent) for one in workspaces)
         cost = heavybox.build_cost(native=True, repo=repo, source=source)
         if not cost or sys.platform in heavybox.UNENFORCED_PLATFORMS:
-            return cls(list(argv), repo, None, source, dict(nativelock.LOCKED_ENV))
+            return cls(list(argv), repo, None, source, {**nativelock.LOCKED_ENV, **heavybox.cargo_env(cwd)})
         record = Path(tempfile.gettempdir()) / f'dep-build-{os.getpid()}.json'
         record.unlink(missing_ok=True)
         boxed = heavybox.build_boxed(argv, cost, root=cwd, outcome=record)
-        return cls(boxed, repo, record, source, {**nativelock.LOCKED_ENV, **heavybox.build_env(cost)})
+        return cls(
+            boxed,
+            repo,
+            record,
+            source,
+            {**nativelock.LOCKED_ENV, **heavybox.build_env(cost), **heavybox.cargo_env(cwd)},
+        )
 
     def refusal(self) -> str | None:
         """After the run: learn what the box measured; why the build did not complete, or ``None``."""

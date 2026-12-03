@@ -6,24 +6,40 @@ session began -- the transcript's creation -- plus the session's own tree. The c
 a concurrent session's lane touched in the same window is reported too, which a report (never a block) may do.
 
 Each line names the lane, what it holds and its door: commit, then push through the retry wrapper.
+
+THE CENSUS (user 2026-12-03: 211 trees and a 1.2 TB disk on one box, unseen until it was out of memory): every stop
+also says how many worktrees the repository holds and the bytes of its shared cargo target
+(:func:`dev_lab.dev.heavybox.shared_target`), and WARNS past :data:`TREE_WARN` trees or :data:`TARGET_WARN_GB`,
+naming the reclaim the same stop has detached and the door that runs it now.
 """
 
 from __future__ import annotations
 
 import itertools
 import json
+import os
+import time
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Final
 
 from dev_lab.dev.branchcensus import unpushed_count
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.heavybox import shared_target
 from dev_lab.dev.sessioncheck import main_checkout
 
-__all__ = ['DOOR', 'leftovers', 'lines']
+__all__ = ['DOOR', 'TARGET_WARN_GB', 'TREE_WARN', 'census', 'leftovers', 'lines', 'tree_bytes']
 
 #: What clears a leftover: commit the edits on the lane's branch, then push it.
 DOOR: Final = 'commit it, then python -m dev_lab.dev.netverb -- git push -u origin {branch}'
+
+#: Worktrees past which the census warns: more than a box's concurrent sessions ever lease at once.
+TREE_WARN: Final = 30
+#: Shared cargo target size past which the census warns, in GB.
+TARGET_WARN_GB: Final = 100.0
+#: The seconds the census spends sizing a target; a larger one is reported as at least what it counted.
+_SIZE_S: Final = 10.0
 
 #: The per-tree git files whose time says the tree was worked in.
 _STAMPS: Final = ('index', 'logs/HEAD', 'HEAD')
@@ -79,8 +95,52 @@ def leftovers(tree: Path, *, since: float, own: Path | None = None) -> list[str]
 
 
 def lines(cwd: Path, transcript: Path | None) -> list[str]:
-    """The stop's leftover lines for a session at *cwd* whose transcript is *transcript* (its birth: the start)."""
-    return leftovers(cwd, since=_began(transcript), own=cwd)
+    """The stop's leftover lines for a session at *cwd* whose transcript is *transcript*, then its census."""
+    return [*leftovers(cwd, since=_began(transcript), own=cwd), *census(cwd)]
+
+
+def tree_bytes(root: Path, budget_s: float = _SIZE_S) -> tuple[int, bool]:
+    """``(bytes, complete)`` of every file under *root*, streamed (no listing held) and cut after *budget_s*."""
+    total, stack, deadline = 0, [root], time.monotonic() + budget_s
+    while stack:
+        if time.monotonic() > deadline:
+            return total, False
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(Path(entry.path))
+                    elif entry.is_file(follow_symlinks=False):
+                        total += entry.stat(follow_symlinks=False).st_size
+        except OSError:
+            continue
+    return total, True
+
+
+def census(
+    tree: Path, *, size: Callable[[Path], tuple[int, bool]] = tree_bytes,
+    tree_warn: int = TREE_WARN, target_warn_gb: float = TARGET_WARN_GB,
+) -> list[str]:  # fmt: skip
+    """The census line of *tree*'s repository -- worktrees and shared cargo target bytes -- and a WARN past a bound."""
+    main = main_checkout(tree)
+    if main is None:
+        return []
+    count = len(_trees(main)) - 1
+    target = shared_target(main)
+    found, whole = size(target) if target is not None and target.is_dir() else (0, True)
+    gb = found / 1e9
+    said = [
+        f'CENSUS: {main.as_posix()} holds {count} worktree(s); shared cargo target {"" if whole else ">="}{gb:.1f} GB'
+    ]
+    over = [f'{count} trees > {tree_warn}'] if count > tree_warn else []
+    over += [f'{gb:.1f} GB > {target_warn_gb:g} GB'] if gb > target_warn_gb else []
+    if over:
+        said.append(
+            f'WARN: {"; ".join(over)}. This stop detached the reclaim (log: output/logs/<yy>/<mm>/<dd>/reclaim/); '
+            f'what it keeps is listed there with its door. Door now: python -m dev_lab.dev.worktrees --root '
+            f'{main.as_posix()} --prune'
+        )
+    return said
 
 
 def _began(transcript: Path | None) -> float:

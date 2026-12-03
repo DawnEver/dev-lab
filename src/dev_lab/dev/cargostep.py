@@ -294,7 +294,7 @@ def _boxed_tee(
             run, record = heavybox.boxed(
                 child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost
             )
-            code, cut = tee(run, cwd=root, handle=handle), ()
+            code, cut = tee(run, cwd=root, handle=handle, extra_env=heavybox.cargo_env(root)), ()
             if record is None:
                 break
             heavybox.learn_cargo(repo, record, crate, source)
@@ -330,7 +330,7 @@ def produce(root: Path, *, run: Callable[..., int] | None = None, cargo: str | N
         return unreachable('no cargo on this host -- install the toolchain rust-toolchain.toml pins', Owner.ENVIRONMENT)
 
     def spawn(command: list[str]) -> int:
-        return _door.run(command, cwd=root, check=False).returncode
+        return _door.run(command, cwd=root, check=False, env=child_env(heavybox.cargo_env(root))).returncode
 
     launch, toolchain = run or spawn, cargo
 

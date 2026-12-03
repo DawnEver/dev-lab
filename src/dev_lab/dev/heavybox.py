@@ -36,7 +36,7 @@ from lab_commons.box.machine import own_reserve, reserve_table
 from lab_commons.compute import learned
 from lab_commons.config import section
 
-from dev_lab.dev.gitdirs import run_owner
+from dev_lab.dev.gitdirs import common_dir, run_owner
 from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S
 
 __all__ = [
@@ -62,11 +62,13 @@ __all__ = [
     'build_cost',
     'build_env',
     'cargo_cost',
+    'cargo_env',
     'jobs',
     'learn_build',
     'learn_cargo',
     'memory_killed',
     'refused',
+    'shared_target',
     'usable_cpus',
 ]
 
@@ -222,6 +224,31 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
             f'the box cut the native build at its {BUILD_WALL_S} s wall ({ended.reason}); a stuck build, see its output'
         )
     return None
+
+
+#: The cargo target dir every checkout of one repository shares, under its git common dir: never inside a tree (so a
+#: tree's removal never touches it), never tracked, one per checkout family.
+SHARED_TARGET: Final = 'cargo-target'
+
+
+def shared_target(root: Path) -> Path | None:
+    """The ONE cargo target dir of *root*'s repository, main checkout and every worktree alike; ``None`` outside git.
+
+    User 2026-12-03: 59 per-worktree target dirs (hundreds of thousands of files each) filled a box. The box already
+    serializes cargo, so the trees share one build dir; cargo keys artifacts by toolchain and profile itself.
+    """
+    common = common_dir(root)
+    return None if common is None else common / SHARED_TARGET
+
+
+def cargo_env(root: Path) -> dict[str, str]:
+    """THE cargo environment of a run in *root*: ``CARGO_TARGET_DIR`` at :func:`shared_target` (``{}`` outside git).
+
+    The single source every boxed cargo run (verify's steps, :mod:`dev_lab.dev.cargobox`, a dependency sync's native
+    build) takes; it overrides a tracked ``[build] target-dir``, which would resolve inside each tree.
+    """
+    target = shared_target(root)
+    return {} if target is None else {'CARGO_TARGET_DIR': str(target)}
 
 
 def build_env(cost: dict[str, float]) -> dict[str, str]:

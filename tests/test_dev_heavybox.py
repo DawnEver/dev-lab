@@ -104,7 +104,7 @@ def test_the_cargo_step_spawns_the_box_and_a_refusal_names_the_holder(tmp_path: 
     seen: list[list[str]] = []
 
     def tee(answer: ProcessEnd | Refused) -> Callable[..., int]:
-        def run(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+        def run(argv: list[str], *, cwd: Path, handle: io.StringIO, **_: object) -> int:
             del cwd, handle
             seen.append(argv)
             record(argv, answer)
@@ -307,7 +307,7 @@ def test_the_crate_step_claims_the_learned_price_learns_its_run_and_names_what_h
     asked: list[str] = []
 
     def tee(answer: ProcessEnd | Refused) -> Callable[..., int]:
-        def run(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+        def run(argv: list[str], *, cwd: Path, handle: io.StringIO, **_: object) -> int:
             del cwd, handle
             asked.append(argv[argv.index('--mem-gb') + 1])
             record(argv, answer)
@@ -331,7 +331,7 @@ def test_the_crate_step_claims_the_learned_price_learns_its_run_and_names_what_h
 def _answering(answers: list[ProcessEnd], asked: list[float]) -> Callable[..., int]:
     """A tee standing in for the box: each run records the next of *answers* and its claim lands in *asked*."""
 
-    def run(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+    def run(argv: list[str], *, cwd: Path, handle: io.StringIO, **_: object) -> int:
         del cwd, handle
         asked.append(float(argv[argv.index('--mem-gb') + 1]))
         record(argv, answers.pop(0))

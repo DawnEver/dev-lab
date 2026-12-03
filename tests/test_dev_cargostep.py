@@ -62,7 +62,7 @@ def test_a_failing_cargo_run_is_its_own_named_red_and_a_passing_one_its_own_gree
     argv_seen: list[list[str]] = []
 
     def run(code: int) -> Callable[..., int]:
-        def tee(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+        def tee(argv: list[str], *, cwd: Path, handle: io.StringIO, **_: object) -> int:
             del cwd, handle
             return _boxed(lambda child: argv_seen.append(child) or code)(argv)
 
@@ -182,7 +182,7 @@ def test_a_selected_crate_runs_cargo_test_through_the_verify_native_steps(tmp_pa
 
     boxes: list[list[str]] = []
 
-    def tee(argv: list[str], *, cwd: Path, handle: io.StringIO) -> int:
+    def tee(argv: list[str], *, cwd: Path, handle: io.StringIO, **_: object) -> int:
         del cwd, handle
         boxes.append(argv)
         return _boxed(lambda child: seen.append(child) or 101)(argv)

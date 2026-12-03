@@ -4,7 +4,7 @@ Planted on a real repository, every criterion on both sides: a landed tree, a sq
 ref is gone, go (their branch with them through ``branchset --apply``), and so does a landed tree holding only
 IGNORED files (a ``.venv``, run outputs: regenerable). D31 (user, 2026-11-17): a landed tree holding an UNTRACKED,
 NOT-IGNORED file is kept, listed with its doors, and nothing of it is parked anywhere. A tree with a modified
-TRACKED file, an unlanded one, a pushed-but-unmerged one, a locked one, an occupied one and the main checkout
+TRACKED file, an unpushed unlanded one, a locked one, an occupied one and the main checkout
 stay, each with its
 reason, counted by reason on the summary line, and a kept tree is not touched. A reclaimable tree goes with its
 run outputs: nothing moves into the main checkout's output/ (NO-BACKUP-COPIES, user 2026-11-23).
@@ -31,8 +31,8 @@ if sys.platform == 'win32':
 _GIT = shutil.which('git') or 'git'
 _HOLDERS = ('origin/main',)
 _LOG = Path('output/logs/26/10/25/run')
-_GONE = {'landed', 'squashed', 'cache', 'notes', 'outputs', 'wrote'}
-_KEPT = ('dirty', 'locked', 'occupied', 'open', 'pushed', 'untracked')
+_GONE = {'landed', 'squashed', 'cache', 'notes', 'outputs', 'wrote', 'pushed'}
+_KEPT = ('dirty', 'locked', 'occupied', 'open', 'untracked')
 
 
 def _run(cwd: Path, *args: str) -> str:
@@ -123,7 +123,7 @@ def test_every_tree_is_judged_with_its_reason(tmp_path: Path) -> None:
     assert 'locked' in leases['locked'].reason
     assert 'live' in leases['occupied'].reason
     assert 'not landed' in leases['open'].reason
-    assert 'not landed' in leases['pushed'].reason, 'pushed is not landed'
+    assert leases['pushed'].reclaimable, 'user 2026-12-03: a clean pushed tree is regenerable'
     assert work.resolve() not in {lease.path for lease in leases.values()}, 'the main checkout is never a lease'
 
 
@@ -163,10 +163,10 @@ def test_a_reclaimed_tree_goes_with_its_outputs_and_main_output_gains_nothing(tm
 def test_the_summary_line_counts_every_kept_tree_by_reason(tmp_path: Path) -> None:
     work = _planted(tmp_path)
     census = reclaim(work, _HOLDERS, occupied=_occupied, apply=False) or ()
-    kept = 'kept 6 (live 1, locked 1, not landed 2, tracked changes 1, untracked work 1)'
-    assert census[-1] == f'summary  prunable 6, {kept}', census
+    kept = 'kept 5 (live 1, locked 1, not landed 1, tracked changes 1, untracked work 1)'
+    assert census[-1] == f'summary  prunable 7, {kept}', census
     lines = reclaim(work, _HOLDERS, occupied=_occupied) or ()
-    assert lines[-1] == f'summary  removed 6, {kept}', lines
+    assert lines[-1] == f'summary  removed 7, {kept}', lines
 
 
 def test_branchset_apply_reclaims_first_so_the_landed_branch_is_deleted(tmp_path: Path) -> None:
@@ -176,7 +176,7 @@ def test_branchset_apply_reclaims_first_so_the_landed_branch_is_deleted(tmp_path
     assert any(line.startswith('deleted  local   landed') for line in lines)
     heads = set(_run(work, 'branch', '--format=%(refname:short)').split())
     assert 'landed' not in heads
-    assert {'open', 'pushed'} <= heads
+    assert {'open', 'pushed'} <= heads, 'a pushed unmerged branch outlives its tree'
 
 
 def test_an_unreadable_root_is_none(tmp_path: Path) -> None:
