@@ -24,6 +24,8 @@ from dev_lab.dev._forgebackends import GITEA, GITHUB
 from dev_lab.dev.forgestatus import CommitStatus
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dev_lab.dev.forgework import Client
 
 
@@ -55,6 +57,20 @@ def test_a_commit_s_workspaces_are_read_from_git_at_that_commit(tmp_path: Path) 
     assert cargostep.workspaces_at(tmp_path, bare) == ()
     assert cargostep.workspaces_at(tmp_path, rust) == ('rust/Cargo.toml',)
     assert cargostep.workspaces_at(tmp_path, '0' * 40) == ()
+    many = _commit(tmp_path, {f'rust/crates/m{i}/Cargo.toml': '[package]\n' for i in range(12)})
+    spawned: list[object] = []
+    real = subprocess.run
+
+    def counted(*args: object, **kwargs: object) -> object:
+        spawned.append(args[0])
+        return cast('Callable[..., object]', real)(*args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(subprocess, 'run', counted)
+        assert cargostep.workspaces_at(tmp_path, many) == ('rust/Cargo.toml',)
+    assert len(spawned) == 2, (
+        f'13 manifests are read in ONE cat-file, not one git show each (forge queue #2059): {spawned}'
+    )
     assert cargostep.items(tmp_path, rust) == [
         {'manifest': 'rust/Cargo.toml', 'command': command, 'node': f'cargo {command} rust/Cargo.toml'}
         for command in cargostep.COMMANDS

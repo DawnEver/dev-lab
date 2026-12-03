@@ -156,6 +156,10 @@ class Diagnosis(StrEnum):
     REF_ABSENT = 'ref-absent'
     #: The branch and its upstream diverged: a fast-forward cannot move it, whatever the network does.
     DIVERGED = 'diverged'
+    #: Another local process moved the ref between this command's read and its write: a later attempt can land.
+    REF_LOCK_CONTENTION = 'ref-lock-contention'
+    #: git found an index.lock: a live git finishes; one left behind is cleared by ``dev_lab.dev.indexlock``.
+    INDEX_LOCK = 'index-lock'
     STOPPED_BY_CALLER = 'stopped-by-caller'
 
 
@@ -318,8 +322,12 @@ class Report:
             )
         return (
             f'{verb}: gave up after {self.attempt_count} of {self.allowed_attempts} attempts, last '
-            f'diagnosis {self.diagnosis.value} -- the failure looks transient and did not clear, so '
-            f'report it with this output rather than repeating it; final exit {self.returncode}, output tail:\n'
+            f'diagnosis {self.diagnosis.value} -- '
+            + REMEDIES.get(
+                self.diagnosis.value,
+                'the failure looks transient and did not clear, so report it with this output rather than repeating it',
+            )
+            + f'; final exit {self.returncode}, output tail:\n'
             + (sanitized_tail(self.attempts[-1].output) if self.attempts else '(no attempt ran)')
         )
 

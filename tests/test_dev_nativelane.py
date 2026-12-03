@@ -114,6 +114,19 @@ def test_a_lane_opted_out_stops_after_the_python_env_and_asks_the_box_nothing(la
     assert not nativelane.opted_out(lane)
 
 
+def test_a_source_only_lane_asks_the_box_nothing_on_a_later_bootstrap_too(lane) -> None:
+    """Consumer #2044: a lane whose env already existed took the one-sync path and asked for the 8 GB build.
+
+    PLANTED: the second bootstrap finds a live env lacking the native, which the one-sync path rebuilds boxed.
+    """
+    assert nativelane.main(['off', str(lane)]) == 0
+    syncs, run = _box(admits=False)
+    assert dep.main(['--bootstrap', str(lane)], run=run, cwd=lane) == 0
+    assert dep.main(['--bootstrap', str(lane)], run=run, cwd=lane) == 0
+    assert len(syncs) == 2
+    assert not any('--outcome' in sync for sync in syncs), 'a source-only lane asked the box for the native build'
+
+
 def _commit(root: Path) -> None:
     git = shutil.which('git') or 'git'
     who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']

@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from dev_lab.dev import _forgefeed_inbox, sessionfeed, sessionprs, taskledger
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import Thread, is_own, own, read_feed, route
 
 if TYPE_CHECKING:
@@ -32,12 +33,23 @@ def open_pr_tasks() -> dict[str, set[str]]:
     return tasks
 
 
-def hear_feed(clients: Callable[[Forge], Client], forges: Iterable[Forge]) -> tuple[str, ...]:
-    """One read per declared repository; each changed thread to its tasks' queues and its sessions' inboxes."""
+def hear_feed(
+    clients: Callable[[Forge], Client], forges: Iterable[Forge], faults: list[str] | None = None
+) -> tuple[str, ...]:
+    """One read per declared repository; each changed thread to its tasks' queues and its sessions' inboxes.
+
+    A repository the forge cannot answer is a FAULT of this tick, appended to *faults*, and the rest are still read:
+    measured 2026-12-03, one Gitea listing that failed its retries raised out of the tick and killed the machine's
+    hearer, leaving every session on the box deaf.
+    """
     pr_tasks, mine, subs = open_pr_tasks(), own(), sessionfeed.subscribers()
     heard_repos: list[str] = []
     for forge in sorted(set(forges), key=lambda f: f.identity):
-        threads = read_feed(clients(forge))
+        try:
+            threads = read_feed(clients(forge))
+        except (ForgeCallFailed, OSError, ValueError) as failed:
+            (faults if faults is not None else []).append(f'{forge.identity} feed: {str(failed).splitlines()[0]}')
+            continue
         heard_repos.append(forge.identity)
         for thread in threads:
             deliver_thread(thread, route(thread, thread.labels, pr_tasks), subs, mine)

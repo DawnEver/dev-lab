@@ -15,21 +15,32 @@ checkout that has an index (a half-clone has none, so its missing files are not 
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev import tickholder
 from dev_lab.dev.diskusage import remove_tree
+from dev_lab.dev.servelock import held
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from dev_lab.dev.hpcaccount.spec import Repo
     from dev_lab.dev.hpcaccount.steps import Step
 
-__all__ = ['clone', 'converge']
+__all__ = ['TICK_HELD', 'clone', 'converge', 'unticked']
 
 #: How many modified files a refusal lists.
 _SHOWN = 5
+
+#: The exit of a kit checkout whose tick lock stayed held past the wait -- ``flock -E 75``'s, as the kit move's.
+TICK_HELD: Final = 75
+
+#: Seconds between two tries of a held tick lock.
+_POLL_S: Final = 5.0
 
 
 def clone(step: Step, checkout: Path, repo: Repo) -> int:
@@ -83,3 +94,36 @@ def converge(step: Step, checkout: Path, repo: Repo) -> int:
         f'{repo.name}: git checkout -f -B {repo.ref} origin/{repo.ref}',
         [*git, 'checkout', '-q', '-f', '-B', repo.ref, remote],
     )
+
+
+def unticked(
+    lock: Path,
+    wait_s: float,
+    act: Callable[[], int],
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> int:
+    """``act()`` holding the account's tick *lock*, waited for up to *wait_s*; :data:`TICK_HELD`, said, if still held.
+
+    The deploy's own checkout of the kit is a second writer of what the cron tick rewrites, so it takes the tick's
+    lock, as the workstation's kit move does (:func:`dev_lab.dev.hpcaccount._fleet_kit.move_kit`). A live tick holds
+    it up to its wall (:func:`~dev_lab.dev.hpcaccount.spec.tick_wait`); the wait starts with one line naming that
+    tick. Never called from a tick, which already holds the lock.
+    """
+    deadline, said = clock() + wait_s, False
+    while True:
+        with held(lock) as mine:
+            if mine:
+                return act()
+        if not said:
+            holder = tickholder.read(tickholder.record_of(lock))
+            who = f'pid {holder.pid}, since {holder.since}' if holder else 'no holder record'
+            emit(f'  waiting for the live tick ({who}) to end, up to {round(wait_s / 60)} min')
+            said = True
+        if clock() >= deadline:
+            emit(
+                f'  refused -- {lock} held past {round(wait_s / 60)} min by a live tick; the kit stays behind', err=True
+            )
+            return TICK_HELD
+        sleep(_POLL_S)

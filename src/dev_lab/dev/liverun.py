@@ -343,7 +343,8 @@ def _launch_chain(table: Sequence[Process], me: int) -> set[int]:
     """The asker and every ancestor handing on its very same arguments (dev-lab#791).
 
     A venv launcher re-spawns the base interpreter with them, so ``worktrees --remove`` refused itself as
-    ``live run: pid N (dev_lab.dev.worktrees)``. Any other ancestor -- a session, a shell -- still holds the tree.
+    ``live run: pid N (python -m dev_lab.dev.worktrees ...)``. Any other ancestor -- a session, a shell -- still
+    holds the tree.
     """
     by_pid = {one.pid: one for one in table}
     chain, at = {me}, me

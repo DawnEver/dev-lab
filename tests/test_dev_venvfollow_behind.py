@@ -14,6 +14,8 @@ from dev_lab.dev.lockpins import Installed
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 OLD, NEW = 'a' * 40, 'b' * 40
 
 
@@ -55,7 +57,7 @@ def test_integration_moved_since_the_last_fetch_names_both_lags_and_the_door(tmp
     assert f'dev-lab {OLD[:10]}' in notice
     assert NEW[:10] in notice
     assert 'git pull' not in notice
-    assert 'The follow leaves it' in notice, 'an undeclared checkout names why the follow leaves it'
+    assert 'stays behind origin/main' in notice, 'an undeclared checkout names why the follow leaves it'
 
 
 def test_the_session_start_prints_the_notice_and_never_blocks(tmp_path: Path, monkeypatch, capsys) -> None:
@@ -80,3 +82,24 @@ def test_a_behind_checkout_the_follow_cannot_move_names_why_and_hands_out_no_com
     assert notice is not None
     assert 'git pull' not in notice
     assert 'uncommitted' in notice
+
+
+def test_a_primary_that_stays_behind_says_so_plainly_with_its_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The notice says the primary STAYS behind origin/<integration>, why, and the door -- for a holder too."""
+    upstream, clone = _pair(tmp_path)
+    (upstream / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "main"\n', encoding='utf-8')
+    _git(upstream, 'add', 'pyproject.toml')
+    _git(upstream, 'commit', '-q', '-m', 'declare')
+    _git(clone, 'fetch', '-q')
+    monkeypatch.setattr(venvfollow.checkoutfollow, 'holders', lambda _root: '')
+    clean = venvfollow.behind_notice(clone, installed=(Installed('dev-lab', OLD),))
+    assert clean is not None
+    assert 'stays behind' not in clean, 'PLANTED CONTROL: a clean, idle primary is fast-forwarded'
+    monkeypatch.setattr(venvfollow.checkoutfollow, 'holders', lambda _root: 'live run: pid 9 (bash wake.sh)')
+    held = venvfollow.behind_notice(clone, installed=(Installed('dev-lab', OLD),))
+    assert held is not None
+    assert 'stays behind origin/main' in held
+    assert 'pid 9 (bash wake.sh)' in held
+    assert 'venvfollow --root' in held, 'the door: rerun the follow once the holder is gone'
