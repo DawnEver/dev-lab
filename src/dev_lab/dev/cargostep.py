@@ -258,12 +258,11 @@ def _boxed_tee(
     """
     repo, crate = _origin(root), child[child.index('--manifest-path') + 1]
     source = buildidentity.identity((root / crate).parent)
-    declared = heavybox.declared_gb(root, (crate,))
 
     code, cut = 0, ()
     for retry in (False, True):  # a run killed AT its memory claim re-runs once at the claim the kill taught
         with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
-            cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source, declared=declared)
+            cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
             outcome = Path(scratch) / 'outcome.json'
             run, record = heavybox.boxed(
                 child, label, root=root, queue_s=heavybox.MEASURE_WAIT_S, outcome=outcome, cost=cost

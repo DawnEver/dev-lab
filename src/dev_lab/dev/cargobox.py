@@ -24,7 +24,7 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev import buildidentity, gitdirs, heavybox
 from dev_lab.dev.platformparts import origin_url
 
-__all__ = ['declared_keys', 'main', 'manifest', 'spelled', 'unjobbed']
+__all__ = ['main', 'manifest', 'spelled', 'unjobbed']
 
 _USAGE = 'usage: python -m dev_lab.dev.cargobox -- cargo <command> [args...]'
 
@@ -56,14 +56,6 @@ def manifest(args: Sequence[str], *, root: Path, cwd: Path) -> str:
     return 'Cargo.toml'
 
 
-def declared_keys(args: Sequence[str], crate: str) -> tuple[str, ...]:
-    """Keys a declared cold claim may name for *args*: each ``-p``/``--package`` before cargo's ``--``, then *crate*."""
-    words = list(args[: list(args).index('--')] if '--' in args else args)
-    named = [words[at + 1] for at, one in enumerate(words[:-1]) if one in {'-p', '--package'}]
-    named += [one.removeprefix('--package=') for one in words if one.startswith('--package=')]
-    return (*named, crate)
-
-
 def _command(args: Sequence[str]) -> str | None:
     """The cargo subcommand of *args*: the first word that is no option and no ``+toolchain``."""
     return next((one for one in args if not one.startswith(('-', '+'))), None)
@@ -92,8 +84,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     crate = manifest(args, root=root, cwd=cwd)
     source = buildidentity.identity((root / crate).parent)
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
-        declared = heavybox.declared_gb(root, declared_keys(args, crate))
-        cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source, declared=declared)
+        cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
         run, record = spelled(args, root=root, cost=cost, outcome=Path(scratch) / 'outcome.json')
         code = _door.run(run, cwd=cwd, check=False).returncode
         if record is None:

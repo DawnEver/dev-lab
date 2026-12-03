@@ -142,8 +142,3 @@ def test_a_clean_box_run_exits_0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     """PLANTED CONTROL: the box ran cargo to its end and recorded it -- the door passes its 0 on."""
     _door_ends(monkeypatch, tmp_path, ProcessEnd(0, 'exit', GB, 1.0, 1.0, 'fake', 'k', None))
     assert cargobox.main(['--', 'cargo', 'test', '-p', 'mesh-core']) == 0
-
-
-def test_the_declared_keys_are_the_named_packages_then_the_manifest() -> None:
-    args = ['test', '-p', 'a', '--package', 'b', '--package=c', '--lib', '--', '-p', 'x']
-    assert cargobox.declared_keys(args, 'Cargo.toml') == ('a', 'b', 'c', 'Cargo.toml')
