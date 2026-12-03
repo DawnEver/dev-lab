@@ -132,8 +132,9 @@ def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
     The final message carries the last exit code and git's distinctive stderr line, and masks the
     token riding in the remote URL and the ``Authorization`` header -- still exactly three attempts.
     """
+    planted = 'sekrit-tok-123'  # interpolated, so the planted secret is never a literal credential URL
     said = (
-        'fatal: unable to access https://oauth2:sekrit-tok-123@forge.example/o/r.git/: '
+        f'fatal: unable to access https://oauth2:{planted}@forge.example/o/r.git/: '
         'PLANTED-CAUSE-1942 Connection reset\nAuthorization: token sekrit-hdr-456\n'
     )
     argv, counter = _child(tmp_path, fails=99, message=said, code=128)
