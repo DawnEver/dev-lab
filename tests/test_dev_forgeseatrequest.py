@@ -1,4 +1,4 @@
-"""A verification cluster seat runs a request within its declared bound (user ruling 2026-12-03: "同意verification").
+"""A verification cluster seat runs a request within its declared bound (user ruling 2026-12-03, translated).
 
 PLANTED CONTROLS: a ``tests`` request inside ``[serve.requests]`` is claimed on a verification seat; one over the
 bound waits naming the bound; a part left waiting for room on the seat keeps the seat (the request waits); a

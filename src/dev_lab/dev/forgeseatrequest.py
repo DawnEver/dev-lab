@@ -1,4 +1,4 @@
-"""A VERIFICATION CLUSTER SEAT RUNS A REQUEST, BOUNDED -- user ruling 2026-12-03 ("同意verification").
+"""A VERIFICATION CLUSTER SEAT RUNS A REQUEST, BOUNDED -- user ruling 2026-12-03 ("agree to verification", translated).
 
 A seat claims a ``forge try`` / ``forge request`` and runs it as a Slurm job through the path it runs a
 ``tests/<part>`` part (:mod:`dev_lab.dev.forgerun`): the request's selection is the run's ``collect``
@@ -23,7 +23,7 @@ from __future__ import annotations
 import shlex
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from lab_commons.box import GB
 from lab_commons.quantity import QuantityRefused, parse
@@ -70,12 +70,13 @@ class RequestBound:
 
 def bound_of(serve: Mapping[str, Any]) -> RequestBound | None:
     """``[serve.requests]`` of the machine file's *serve* table; ``None`` when absent, a bad row refused by key."""
-    row = serve.get('requests')
-    if row is None:
+    given: object = serve.get('requests')
+    if given is None:
         return None
-    if not isinstance(row, Mapping):
-        msg = f'{TABLE} is a table of {sorted(_KEYS)}; got {row!r}'
+    if not isinstance(given, Mapping):
+        msg = f'{TABLE} is a table of {sorted(_KEYS)}; got {given!r}'
         raise ValueError(msg)  # noqa: TRY004 -- a declaration refused by key, as every machine-file reader does
+    row = cast('Mapping[str, object]', given)
     if wrong := sorted(_KEYS ^ set(row)):
         msg = f'{TABLE} declares exactly {sorted(_KEYS)}; check {", ".join(wrong)}'
         raise ValueError(msg)

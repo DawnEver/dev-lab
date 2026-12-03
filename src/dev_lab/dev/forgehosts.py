@@ -142,7 +142,7 @@ class HostCard:
     held: Mapping[str, Any] = field(default_factory=dict)  # a cron tick found its lock held: the holder (mark_held)
     test_s: float = 0.0  # [test_budget] test_s, seconds (dev_lab.dev.testcost); 0: none declared, every test runs
     #: A cluster seat's [serve.requests] bound (dev_lab.dev.forgeseatrequest.RequestBound.card); {}: it runs none.
-    requests: Mapping[str, float] = field(default_factory=dict)
+    requests: Mapping[str, float] = field(default_factory=dict[str, float])
 
     def favors(self, candidate: Candidate) -> bool:
         """Whether this host's declared ``[priority]`` orders *candidate* first."""

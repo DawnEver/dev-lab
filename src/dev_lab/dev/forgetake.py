@@ -149,7 +149,7 @@ class ClaimPass:
     #: A cluster seat's ``[serve.requests]`` bound (:mod:`dev_lab.dev.forgeseatrequest`); None: it runs no request.
     request_bound: RequestBound | None = None
     #: Every run this cluster seat holds, sha -> its status context, kept current as the pass claims.
-    seat_runs: dict[str, str] = dataclasses.field(default_factory=dict)
+    seat_runs: dict[str, str] = dataclasses.field(default_factory=dict[str, str])
     #: The key of a part this pass left waiting for room on the cluster seat ('': none): requests then wait.
     parts_waiting: str = ''
     ahead: list[tuple[str, Mapping[str, float]]] = dataclasses.field(default_factory=list)  # (key, demand) to protect
