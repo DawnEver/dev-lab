@@ -416,3 +416,34 @@ def test_help_on_each_subverb_prints_the_usage_and_exits_0(
 def test_a_malformed_subscription_names_the_invocation(capsys: pytest.CaptureFixture[str]) -> None:
     assert forgefeed.main(['subscribe', 'nonsense']) == 2
     assert 'subscribe [--session <id>] task:<slug>' in capsys.readouterr().err
+
+
+def test_await_subscribes_a_session_deaf_to_its_task_and_then_delivers_its_events(
+    tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #705: a seat subscribed only to PR threads awaited deaf to its task; await now subscribes it, in one line."""
+    open_task(plant_ledger(), 'gamma')
+    monkeypatch.chdir(on_branch(Path(tmp_path) / 'work', 'pr/gamma/x'))
+    sessionfeed.subscribe('s5', threads=('f/o/r#1',))
+    sessionfeed.subscribe('s6', tasks=('alpha',))
+    assert forgefeed.main(['await', '--session', 's5', '--timeout', '1 s']) == 0
+    assert 'subscribed it to task:gamma' in capsys.readouterr().out
+    assert sessionfeed.subscriptions('s5').tasks == {'gamma'}
+    _hear(RepoForge([_row(9, '2026-11-18T10:00:00Z', ('task:gamma',))]))
+    assert forgefeed.main(['await', '--session', 's5', '--timeout', '1 s']) == 0
+    said = capsys.readouterr().out
+    assert '#9' in said
+    assert 'subscribed it' not in said, 'heard once: no second line'
+    assert forgefeed.main(['await', '--session', 's6', '--timeout', '1 s']) == 0
+    assert 'subscribed it' not in capsys.readouterr().out
+    assert sessionfeed.subscriptions('s6').tasks == {'alpha'}, 'PLANTED CONTROL: a session hearing a task is unchanged'
+
+
+def test_await_names_the_subscribe_door_when_no_task_resolves(
+    tmp_path: os.PathLike, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plant_ledger()
+    monkeypatch.chdir(on_branch(Path(tmp_path) / 'work', 'pr/flat'))
+    assert forgefeed.main(['await', '--session', 's7', '--timeout', '1 s']) == 0
+    assert 'forgefeed subscribe --session s7 task:<slug>' in capsys.readouterr().out
+    assert not sessionfeed.subscriptions('s7').tasks
