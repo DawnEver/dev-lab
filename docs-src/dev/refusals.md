@@ -372,8 +372,8 @@ HINT: the hazard is minutes, not harm.
 
 ## SYNC-STEP-FAILED
 
-- **Why it is refused.** a step of the sync failed -- the fetch, a merge commit the commit hooks refused, or, on the relock branch (`pr/relock`, the only branch a sync relocks), the relock (the dependency door, a renderer, the data pins, the relock commit). No step leaves a half-done state: an uncommitted merge is aborted and a failed relock restores every file it touched (user ruling 2026-11-07), so the next sync is not refused by a dirty tree. The cause line carries the step's own error.
-- **The exit.** Fix what the cause line names (a merge commit that exited but left no pending merge names HEAD: `git log -1 <sha>`), then rerun forge sync.
+- **Why it is refused.** a step of the sync failed -- the fetch, a merge commit the commit hooks refused, or, on the relock branch (`pr/relock`, the only branch a sync relocks), the relock (the dependency door, a renderer, the data pins, the relock commit). A failed relock restores every file it touched (user ruling 2026-11-07). A merge the failure left pending (`MERGE_HEAD`) is read, never assumed (`dev_lab.dev.syncsettle`, #1861): when it is only what the merge itself staged -- no unmerged path, no edit after staging, the index tree the merge's own -- it is aborted; otherwise it is kept and the refusal names the merge ref and the conflicted, edited and staged files. The merge runs without the 30 s git ceiling, like its commit (a 1132-file merge measured 14-17 s on a Windows box). The cause line carries the step's own error.
+- **The exit.** Fix what the cause line names (a merge commit that exited but left no pending merge names HEAD: `git log -1 <sha>`), then rerun forge sync. A merge left pending and holding work is never rerun over: finish it (resolve each file, `git add <paths>`, then commit with one merge-resolution line per conflicted file, `MERGE-RESOLUTION-DECLARED`) or drop it with `git merge --abort`.
 
 ## PR-HEAD-IS-CURRENT
 
