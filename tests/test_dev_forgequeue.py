@@ -14,6 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 import pytest
 from _forge_fake import Loopback, Recorder, answer, client, credential_env, git_out, make_repo, run_git, serve
@@ -54,7 +55,7 @@ def _comment(comment_id: int, card: HostCard) -> dict[str, object]:
     return {'id': comment_id, 'body': body, 'html_url': f'https://forge.example.org/c/{comment_id}'}
 
 
-def _card(host: str, platform: str, ticked: datetime, **extra: object) -> HostCard:
+def _card(host: str, platform: str, ticked: datetime, **extra: Any) -> HostCard:  # noqa: ANN401 -- any HostCard field
     return HostCard(host, 'alice', platform, ticked.isoformat(), **extra)
 
 
