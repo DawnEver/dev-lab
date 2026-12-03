@@ -901,5 +901,5 @@ def test_the_ledger_publisher_door_merges_and_pushes(tmp_path: Path, monkeypatch
     assert taskpublish.main([]) == 0
     git = shutil.which('git') or 'git'
     behind = subprocess.run([git, '-C', str(repo), 'rev-list', '--count', 'HEAD..origin/main'],
-                            capture_output=True, text=True, check=True).stdout.strip()  # fmt: skip
+                            capture_output=True, text=True, encoding='utf-8', check=True).stdout.strip()  # fmt: skip
     assert behind == '0'

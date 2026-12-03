@@ -60,6 +60,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any, Final
 
+import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import devdeclared
@@ -448,7 +449,7 @@ def diverged_door(repo: Path) -> str:
     The tasks ledger (:func:`dev_lab.dev.taskledger.ledger`) is append-only history its publisher merges
     (:mod:`dev_lab.dev.taskpublish`); any other checkout merges integration through ``forge sync``.
     """
-    done = subprocess.run(
+    done = _door.run(
         [shutil.which('git') or 'git', '-C', str(repo), 'rev-list', '--left-right', '--count', 'HEAD...@{upstream}'],
         capture_output=True, text=True, encoding='utf-8', errors='replace', check=False,
     )  # fmt: skip
