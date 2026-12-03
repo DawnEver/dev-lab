@@ -357,7 +357,7 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
             'd,1,all\nd,2,uy\nd,2,uz\nf,2,fx,1000\nfinish\n/solu\nsolve\nfinish\n/exit,nosave\n'
         ),
     ),
-    'fluent': ('in.jou', '/exit yes\n'),
+    'fluent': ('in.jou', '/define/models/solver/pressure-based yes\n/exit yes\n'),
     'lsdyna': (
         'in.k',
         (
@@ -370,7 +370,7 @@ CHECKOUT_DECKS: Final[dict[str, tuple[str, str]]] = {
 #: How each tool is started on its deck, its output on stdout.
 _CHECKOUT_RUNS: Final = {
     'mapdl': 'mapdl -b -np 1 -i in.dat',
-    'fluent': 'fluent 2d -g -t1 -i in.jou',
+    'fluent': 'fluent 2d -g -nm -t1 -i in.jou',
     'lsdyna': 'lsdyna i=in.k ncpu=1',
 }
 #: How long the solver may run inside the step (the step's own limit is :data:`COMPUTE_TIME`).
@@ -382,22 +382,38 @@ CHECKED_OUT: Final = 'license checked out'
 UNREACHABLE: Final = 'license server unreachable'
 DENIED: Final = 'license refused by the server'
 SOLVER_FAILED: Final = 'solver failed after checkout'
-#: Judges ``solver.log``, ``$rc`` and ``$feats`` (the features lmstat saw this user hold) into one verdict line.
+#: Judges ``solver.log`` and ``$rc`` into one verdict line naming ``$logfeats`` (the features the solver log's
+#: license lines name) and ``$seats`` (what lmstat saw: measured 2026-12-03 on Ada, lmstat answers -96 while
+#: checkouts work -- the vendor-daemon port is filtered -- so the log, not lmstat, names the feature).
 CHECKOUT_VERDICT: Final = (
     'if grep -Eqi -e "\\((-96|-97|-15|-7),|down or not responding|cannot connect to( the)? licen[cs]e server" '
     f'solver.log; then echo "== checkout: {UNREACHABLE}"; '
     'elif grep -Eqi -e "\\((-4|-5|-18|-25|-34),|no such feature|already reached|licen[cs]e.*denied|'
     f'failed to check ?out|no licen[cs]e" solver.log; then echo "== checkout: {DENIED}"; '
-    f'elif [ "$rc" = 0 ]; then echo "== checkout: {CHECKED_OUT} (features: ${{feats:-not seen by lmstat}})"; '
-    f'else echo "== checkout: {SOLVER_FAILED} (status $rc; features: ${{feats:-not seen by lmstat}})"; fi'
+    'elif [ "$rc" = 0 ]; then echo "== checkout: '
+    f'{CHECKED_OUT} (features: ${{logfeats:-none named in the solver log}}; lmstat: $seats)"; '
+    f'else echo "== checkout: {SOLVER_FAILED} (status $rc; features: ${{logfeats:-none named in the solver log}}; '
+    'lmstat: $seats)"; fi'
+)
+
+
+#: What ``checkout`` says of the seats when lmstat cannot reach the vendor daemon.
+LMSTAT_UNKNOWN: Final = 'count unknown (lmstat unreachable)'
+#: How many of the solver log's license lines ``checkout`` shows.
+LICENSE_LINES: Final = 10
+#: The feature names in ``solver.log``'s license lines (``feature: acfd``, ``product=...``), joined by commas.
+LOG_FEATURES: Final = (
+    'grep -i "licen[cs]e" solver.log | grep -Eio "(feature|product|increment)[ :=]+[A-Za-z0-9_]+" '
+    '| sed -E "s/.*[ :=]+//" | sort -u | paste -sd, -'
 )
 
 
 def checkout_command(module: str, tool: str, root: str) -> str:
     """Run *tool*'s embedded deck after ``module load <module>`` in a scratch dir under *root*, removed on exit.
 
-    While it runs, ``lmstat -a`` names the features this user holds; then the exit status, the wall time and the
-    verdict (:data:`CHECKOUT_VERDICT`). Measured 2026-12-03: lmstat alone cannot say a solver can check out.
+    While it runs, ``lmstat -a`` is asked which features this user holds (:data:`LMSTAT_UNKNOWN` when it cannot
+    answer); then the solver log's license lines, the exit status, the wall time and the verdict
+    (:data:`CHECKOUT_VERDICT`). Measured 2026-12-03: lmstat alone cannot say a solver can check out.
 
     Raises:
         ValueError: a malformed module or a tool not of :data:`CHECKOUT_DECKS` -- named, nothing run.
@@ -413,13 +429,17 @@ def checkout_command(module: str, tool: str, root: str) -> str:
         f'{_LMOD}module load {module} 2>&1; {_ROOTS}{_LMUTIL}{LICENSE_SOURCE}; '
         f'mkdir -p {scratch} && d=$(mktemp -d {scratch}/look-checkout.XXXXXX) || exit 1; '
         """trap 'cd /; rm -rf "$d"' EXIT; cd "$d" || exit 1; echo "== scratch $d (removed on exit)"; """
-        f'printf %s {shlex.quote(deck)} > {name}; me=$(id -un); feats=; t0=$(date +%s); '
+        f'printf %s {shlex.quote(deck)} > {name}; me=$(id -un); feats=; lmdown=; t0=$(date +%s); '
         f'timeout {CHECKOUT_SOLVER_S} {_CHECKOUT_RUNS[tool]} < /dev/null > solver.log 2>&1 & pid=$!; '
         'while kill -0 $pid 2>/dev/null; do if [ -n "$lm" ] && [ -n "$srv" ]; then '
-        'f=$("$lm" lmstat -a -c "$srv" 2>/dev/null | awk -v me="$me" '
+        'o=$("$lm" lmstat -a -c "$srv" 2>&1); printf "%s\\n" "$o" | grep -q "^Users of " || lmdown=1; '
+        'f=$(printf "%s\\n" "$o" | awk -v me="$me" '
         """'/^Users of /{sub(":", "", $3); feat=$3} $1 == me {print feat}'); """
         'feats=$(printf "%s,%s" "$feats" "$f" | tr ",\\n" "\\n\\n" | grep . | sort -u | paste -sd, -); fi; '
         'sleep 3; done; wait $pid; rc=$?; t1=$(date +%s); '
+        f'echo "== solver license lines"; grep -i "licen[cs]e" solver.log | head -n {LICENSE_LINES}; '
+        f'logfeats=$({LOG_FEATURES}); seats=${{feats:-$([ -n "$lmdown" ] && echo "{LMSTAT_UNKNOWN}" '
+        '|| echo "none seen")}; '
         f'echo "== exit status $rc"; echo "== wall $((t1 - t0)) s"; {CHECKOUT_VERDICT}; '
         f'echo "== solver log (last {LOG_TAIL} lines)"; tail -n {LOG_TAIL} solver.log'
     )

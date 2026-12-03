@@ -434,7 +434,7 @@ def test_on_compute_is_only_for_licenses() -> None:
 
 @pytest.mark.parametrize(('tool', 'run'), [
     ('mapdl', 'mapdl -b -np 1 -i in.dat'),
-    ('fluent', 'fluent 2d -g -t1 -i in.jou'),
+    ('fluent', 'fluent 2d -g -nm -t1 -i in.jou'),
     ('lsdyna', 'lsdyna i=in.k ncpu=1'),
 ])  # fmt: skip
 def test_checkout_runs_the_tools_embedded_deck_in_a_cleaned_scratch_dir_under_the_root(tool: str, run: str) -> None:
@@ -478,7 +478,7 @@ def test_the_verdict_separates_checkout_unreachable_denied_and_solver_failure(
     (tmp_path / 'solver.log').write_text(log, encoding='utf-8')
     rc = '0' if 'status 0' in log else '1'
     out = subprocess.run(
-        [bash, '-c', f'cd {tmp_path.as_posix()} && rc={rc} && feats= && {look.CHECKOUT_VERDICT}'],
+        [bash, '-c', f'cd {tmp_path.as_posix()} && rc={rc} && logfeats= && seats= && {look.CHECKOUT_VERDICT}'],
         capture_output=True, text=True, check=False,
     ).stdout  # fmt: skip
     assert getattr(look, verdict) in out
@@ -492,3 +492,23 @@ def test_checkout_always_runs_on_a_compute_node(monkeypatch: pytest.MonkeyPatch)
     assert ran[0] == look.ASSOC_COMMAND
     assert ran[1].startswith(f'timeout {look.COMPUTE_WAIT_S} srun --partition short')
     assert said[0] == 'u1@login1: checkout ansys-uon/2026R1 mapdl (on a compute node: short)'
+
+
+def test_checkout_names_the_feature_from_the_solver_log_and_says_when_lmstat_cannot_count(tmp_path: Path) -> None:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    (tmp_path / 'solver.log').write_text('Checked out license feature: acfd_solver\n', encoding='utf-8')
+    out = subprocess.run(
+        [bash, '-c', (f'cd {tmp_path.as_posix()} && rc=0 && logfeats=$({look.LOG_FEATURES}) '
+         f'&& seats="{look.LMSTAT_UNKNOWN}" && {look.CHECKOUT_VERDICT}')],
+        capture_output=True, text=True, check=False,
+    ).stdout  # fmt: skip
+    assert f'{look.CHECKED_OUT} (features: acfd_solver; lmstat: {look.LMSTAT_UNKNOWN})' in out
+
+
+def test_checkout_reads_lmstat_down_as_unknown_never_as_the_verdict() -> None:
+    line = look.command_of('checkout', 'ansys-uon/2026R1 fluent', ROOT)
+    assert 'grep -q "^Users of " || lmdown=1' in line
+    assert look.LMSTAT_UNKNOWN in line
+    assert '/define/models/solver/pressure-based yes' in look.CHECKOUT_DECKS['fluent'][1]
