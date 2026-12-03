@@ -173,7 +173,7 @@
     "name": "BOXED-CARGO",
     "pattern": "(?:\\S*[/\\\\])?cargo(?:\\.[eE][xX][eE])?(?:\\s+\\+\\S+)?\\s+(?:test|build|clippy|bench|run)\\b",
     "matches": "command",
-    "reason": "BOXED-CARGO: a bare cargo build compiles on every core and memory it finds, outside the box ledger every verify on the machine queues through.\nRun it in the box at its learned cost: {python} -m dev_lab.dev.cargobox -- cargo <command> [args...] (or measure through {python} -m dev_lab.dev.verify -- <paths>); cargo fmt stays open.\ndetails: docs-src/dev/refusals.md#boxed-cargo (dev-lab)"
+    "reason": "BOXED-CARGO: a bare cargo build compiles on every core and memory it finds, outside the box ledger every verify on the machine queues through.\nRun it in the box at its learned cost: {door} -m dev_lab.dev.cargobox -- cargo <command> [args...] (or measure through {python} -m dev_lab.dev.verify -- <paths>); cargo fmt stays open.\ndetails: docs-src/dev/refusals.md#boxed-cargo (dev-lab)"
   },
   {
     "name": "RAW-PROCESS-KILL",

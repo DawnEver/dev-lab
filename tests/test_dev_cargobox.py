@@ -7,7 +7,9 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import agenthooks, cargobox, heavybox
+from dev_lab.dev._deny_cargo_row import BOXED_CARGO
 from dev_lab.dev.hook_adoption import HookAdoption, render
+from dev_lab.dev.venvpath import DOOR_SLOT, PYTHON_SLOT
 
 #: The LIVE command (consumer #705 comment 101384): it held 17.6 GB outside the box ledger.
 LIVE = 'cargo test -j 2 --release -p mesh-core --lib -- planar --test-threads=1'
@@ -88,3 +90,13 @@ def test_the_manifest_is_the_named_one_else_the_nearest(tmp_path: Path) -> None:
 def test_a_door_line_with_no_cargo_verb_is_refused_by_name(capsys: pytest.CaptureFixture[str]) -> None:
     assert cargobox.main(['--']) == 2
     assert 'cargobox: refused' in capsys.readouterr().err
+
+
+def test_the_boxed_cargo_door_names_the_kit_that_refused_not_the_target_venv() -> None:
+    """Consumer #2077: the door spelled with the TARGET's interpreter named a module an older lane venv lacked.
+
+    The family door carries ``{door}`` (the kit that rendered the refusal); ``{python}`` would be the lane's own.
+    """
+    remedy = str(BOXED_CARGO['remedy'])
+    assert f'{DOOR_SLOT} -m dev_lab.dev.cargobox' in remedy
+    assert f'{PYTHON_SLOT} -m dev_lab.dev.cargobox' not in remedy, 'PLANTED CONTROL: the target-venv spelling'
