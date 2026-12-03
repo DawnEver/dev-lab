@@ -377,3 +377,31 @@ def test_a_crate_step_killed_twice_is_cut_once_naming_the_memory_holders(
     assert 'memory' in why
     assert 'verify:/other (pid 7) holds 6.0 GB' in why
     assert 'python -m lab_commons.box claims' in why
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_never_measured_crate_claims_its_declared_cost_before_the_default(tmp_path: Path) -> None:
+    """dev-lab #1381: an unmeasured crate claimed 8 GB, so a box that never frees 8 GB could never measure it.
+
+    ``[tool.dev_lab.cargo] mem_gb`` declares the cold claim per ``-p`` package or manifest; a learned measure
+    still comes first.
+    """
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.cargo.mem_gb]\nmesh-core = 3.0\n', encoding='utf-8')
+    declared = heavybox.declared_gb(tmp_path, ('mesh-core', CRATE))
+    assert declared == 3.0
+    assert heavybox.cargo_cost(repo=V1, crate=CRATE, source='a', declared=declared)['mem_gb'] == 3.0
+    assert heavybox.declared_gb(tmp_path, ('other',)) is None, 'PLANTED CONTROL: an undeclared crate'
+    assert heavybox.cargo_cost(repo=V1, crate=CRATE, source='a', declared=None)['mem_gb'] == heavybox.CARGO_MEM_GB
+    _tested(tmp_path, CRATE, 'a', ProcessEnd(0, 'exit', 2 * GB, 60.0, 30.0, 'fake', 'k', None))
+    warm = heavybox.cargo_cost(repo=V1, crate=CRATE, source='a', declared=declared)['mem_gb']
+    assert warm == pytest.approx(2.0 * learned.BOX_HEADROOM, abs=1e-9), 'the learned measure comes first'
+
+
+def test_an_out_of_reach_refusal_names_the_declared_cost_and_the_package_target(tmp_path: Path) -> None:
+    outcome = tmp_path / 'o.json'
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- OUT OF REACH -- needs 8.0 GB'))
+    (why,) = heavybox.refused(outcome)
+    assert '[tool.dev_lab.cargo.mem_gb]' in why
+    assert '-p <crate>' in why
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
+    assert '[tool.dev_lab.cargo.mem_gb]' not in heavybox.refused(outcome)[0], 'PLANTED CONTROL: a room refusal'

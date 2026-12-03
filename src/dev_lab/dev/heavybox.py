@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import os
 import sys
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
@@ -47,6 +48,7 @@ __all__ = [
     'BUILD_WALL_S',
     'CARGO_COST',
     'CARGO_CPUS',
+    'CARGO_DECLARED',
     'CARGO_FLOOR_CPUS',
     'CARGO_FLOOR_GB',
     'CARGO_MEM_GB',
@@ -62,6 +64,7 @@ __all__ = [
     'build_cost',
     'build_env',
     'cargo_cost',
+    'declared_gb',
     'jobs',
     'learn_build',
     'learn_cargo',
@@ -111,17 +114,31 @@ CARGO_FLOOR_GB: Final = 1.0
 CARGO_PRODUCER: Final = 'verify:cargo'
 
 
-def cargo_cost(*, repo: str, crate: str, source: str) -> dict[str, float]:
+#: The repo pyproject table declaring an unmeasured crate's cold claim in GB, keyed by ``-p`` package or manifest.
+CARGO_DECLARED: Final = '[tool.dev_lab.cargo.mem_gb]'
+
+
+def declared_gb(root: Path, keys: Sequence[str]) -> float | None:
+    """The largest :data:`CARGO_DECLARED` claim *root*'s pyproject names for *keys*; ``None`` when it names none."""
+    try:
+        table = tomllib.loads((root / 'pyproject.toml').read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        return None
+    named = table.get('tool', {}).get('dev_lab', {}).get('cargo', {}).get('mem_gb', {})
+    return max((float(named[key]) for key in keys if key in named), default=None)
+
+
+def cargo_cost(*, repo: str, crate: str, source: str, declared: float | None = None) -> dict[str, float]:
     """The claim of a cargo step on *crate* (its manifest) at *source* (:func:`dev_lab.dev.buildidentity.identity`).
 
     A re-run of a measured source claims that measure, any other source of a measured crate the crate's largest
     (a rebuild) -- times :data:`~lab_commons.compute.learned.BOX_HEADROOM`, at least :data:`CARGO_FLOOR_GB`; a crate
-    never measured (or no *repo* to learn under) claims the declared :data:`CARGO_COST`.
+    never measured (or no *repo* to learn under) claims *declared* (:func:`declared_gb`), else :data:`CARGO_COST`.
     """
     known = (learned.run_of(repo, CARGO_PRODUCER, (crate, source)) or learned.run_of(repo, CARGO_PRODUCER, (crate,))
              if repo else None)  # fmt: skip
     if known is None:
-        return dict(CARGO_COST)
+        return dict(CARGO_COST) if declared is None else {**CARGO_COST, 'mem_gb': max(CARGO_FLOOR_GB, declared)}
     return {**CARGO_COST, 'mem_gb': max(CARGO_FLOOR_GB, round(known.peak_mem_gb * learned.BOX_HEADROOM, 3))}
 
 
@@ -256,6 +273,11 @@ def refused(record: Path | None) -> tuple[str, ...]:
     ended = read_ended(record)
     if isinstance(ended, Refused):
         door = '`python -m lab_commons.box claims` names what holds the room; re-issue when it drains'
+        if 'OUT OF REACH' in str(ended):
+            door = (
+                'target one crate (`-p <crate> --lib` / `--test <name>`) and declare its cold claim in the repo '
+                f'pyproject {CARGO_DECLARED} (`<crate> = <GB>`) until a run is learned; {door}'
+            )
         return (f'not run -- the box did not admit it: {ended}; {door}',)
     if ended is None:
         return (f'the box crashed: it left no record at {record} of how cargo ended',)
