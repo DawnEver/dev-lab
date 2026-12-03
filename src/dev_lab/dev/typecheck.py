@@ -193,12 +193,14 @@ def check(root: Path, *, handle: IO[str], write: bool = False) -> int:
         handle.write(
             f'{RULE_ID}: --write never raises a recorded count: {", ".join(risen)}\n'
             if risen
-            else f'{RULE_ID}: recorded {measured}\n'
+            else f'types ratchet recorded ({RULE_ID} holds): {measured}\n'
         )
         return FOUND if risen else CLEAN
     found = problems(measured, recorded)
     lines = [f'{RULE_ID}: {len(found)} refusal(s)', *found, f'door: {_DOOR}', _DETAILS] if found else []
-    handle.write('\n'.join(lines or [f'{RULE_ID}: {sum(measured.values())} type error(s), every owner at its record']))
+    # A pass is not spelled `<RULE>: ...`, the shape of a refusal: the wall recorder would log it as a doorless wall.
+    held = f'types ratchet holds ({RULE_ID}): {sum(measured.values())} type error(s), every owner at its record'
+    handle.write('\n'.join(lines or [held]))
     handle.write('\n')
     return FOUND if found else CLEAN
 
