@@ -58,7 +58,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     head, record = admitted(root, client, pull.number)
     walls: list[Wall] = []
     if record.conflict or (not breakglass and not record.evidence_present):
-        said = 'a textual merge conflict with the target: sync it' if breakglass else record.describe()
+        said = record.conflict_line if breakglass else record.describe()
         walls.append(Wall(
             ADMISSION,
             f'#{pull.number} head {head[:12]} is not admitted -- {said}',

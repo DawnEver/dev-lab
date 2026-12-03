@@ -18,7 +18,7 @@ from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, Verdict
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
+from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.prlanded import close_pr
 
@@ -62,6 +62,9 @@ def sweep(
             unclosed := close_pr(root, client, opened[name], head=found.sha, merged_by=tip, session=session, say=say)
         ):
             say(f'{name}: kept -- {unclosed}')
+            continue
+        if name not in opened and (holder := open_pr_on(client, name)) is not None:
+            say(f'{name}: kept -- open PR #{holder.number} has it as head since the listing')
             continue
         why = push(root, name, found.sha)
         if why:

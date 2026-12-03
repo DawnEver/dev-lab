@@ -140,6 +140,13 @@ class Admission:
     reviewed: bool
     evidence_missing: tuple[str, ...]
     conflict: bool
+    #: What git's own merge of the exact shas said when the forge flagged a conflict: its files, or a stale flag.
+    conflict_note: str = ''
+
+    @property
+    def conflict_line(self) -> str:
+        """The conflict as said: the files git found conflicted when it checked, else the forge's bare flag."""
+        return self.conflict_note or 'a textual merge conflict with the target: sync it'
 
     @property
     def review_required(self) -> bool:
@@ -162,11 +169,12 @@ class Admission:
 
     def describe(self) -> str:
         """One line naming exactly what is missing, or that nothing is."""
-        missing = ['a textual merge conflict with the target: sync it'] if self.conflict else []
+        missing = [self.conflict_line] if self.conflict else []
         missing += list(self.evidence_missing)
         if self.review_required and not self.reviewed:
             missing.append(f'a review approving this head (substantive: {", ".join(self.review_paths)})')
-        return f'{self.verdict}: ' + ('; '.join(missing) if missing else 'nothing missing')
+        stale = f' ({self.conflict_note})' if self.conflict_note and not self.conflict else ''
+        return f'{self.verdict}: ' + ('; '.join(missing) if missing else 'nothing missing') + stale
 
 
 def _rust(path: str) -> bool:
@@ -174,14 +182,20 @@ def _rust(path: str) -> bool:
 
 
 def admission(
-    paths: Sequence[str], body: str, *, conflict: bool, substantive: Sequence[str], reviewed: bool = False
+    paths: Sequence[str],
+    body: str,
+    *,
+    conflict: bool,
+    substantive: Sequence[str],
+    reviewed: bool = False,
+    conflict_note: str = '',
 ) -> Admission:
     """The :class:`Admission` of a head changing *paths* with PR *body*; *reviewed*: approved at this head."""
     review = tuple(p for p in paths if any(PurePosixPath(p).full_match(glob) for glob in substantive))
     missing = _verdict_gap(body)
     if any(_rust(p) for p in paths) and not _CARGO_LINE.search(body):
         missing.append(_NO_CARGO)
-    return Admission(review, reviewed, tuple(missing), conflict)
+    return Admission(review, reviewed, tuple(missing), conflict, conflict_note)
 
 
 def _table(root: Path) -> dict[str, object]:
