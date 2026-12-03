@@ -933,3 +933,33 @@ def test_the_ledger_publisher_door_merges_and_pushes(tmp_path: Path, monkeypatch
     behind = subprocess.run([git, '-C', str(repo), 'rev-list', '--count', 'HEAD..origin/main'],
                             capture_output=True, text=True, encoding='utf-8', check=True).stdout.strip()  # fmt: skip
     assert behind == '0'
+
+
+#: git's own words when another LOCAL process moved a ref between this fetch's read and its write (v1 #705).
+REF_LOCK_RACE = (
+    "error: cannot lock ref 'refs/remotes/origin/main': is at 1111111 but expected 2222222\n"
+    ' ! 2222222..3333333  main       -> origin/main  (unable to update local ref)\n'
+)
+
+
+def test_a_local_ref_lock_race_is_named_contention_not_a_network_failure() -> None:
+    """v1 #705: seats fetching one ledger clone at once raced on its ref lock; it read as 'looks transient'."""
+    assert classify(REF_LOCK_RACE) is Diagnosis.REF_LOCK_CONTENTION
+    assert is_retryable(Diagnosis.REF_LOCK_CONTENTION), 'the other process finishes: a later attempt can land'
+    assert classify(UNMEASURED) is Diagnosis.UNCLASSIFIED, 'the planted control: an unrelated output stays default'
+
+
+def test_an_exhausted_ref_lock_race_names_the_local_cause_and_the_serialized_door(tmp_path: Path) -> None:
+    script = tmp_path / 'race.py'
+    script.write_text(f'import sys\nsys.stderr.write({REF_LOCK_RACE!r})\nsys.exit(1)\n', 'utf-8')
+    report = run_network_verb([sys.executable, str(script)], attempts=2, backoff_s=0.0, sleep=_Clock())
+    assert report.attempt_count == 2
+    assert 'another process on this machine' in report.remedy
+    assert 'python -m dev_lab.dev.taskpublish' in report.remedy
+    assert 'looks transient' not in report.remedy
+
+
+def test_a_pull_misled_by_a_shared_fetch_head_names_the_ref_based_door() -> None:
+    """v1 #2117: concurrent fetches in one clone left FETCH_HEAD with several merge lines for `git pull`."""
+    said = 'fatal: Cannot fast-forward to multiple branches.\n'
+    assert classify(said) is Diagnosis.REF_LOCK_CONTENTION
