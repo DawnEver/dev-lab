@@ -54,7 +54,7 @@ import sys
 import time
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import IO, Any, Final
 from urllib.parse import urlsplit
@@ -78,16 +78,30 @@ from dev_lab.dev.hpcaccount.cimark import paused_guard
 from dev_lab.dev.hpcaccount.division import Division, division_of, reached_machine
 from dev_lab.dev.hpcaccount.fleetguard import deploy_root, serving_twice_refusal, stale_render
 from dev_lab.dev.hpcaccount.grantslice import grant_slice
-from dev_lab.dev.hpcaccount.spec import KIT, paths_of_root
+from dev_lab.dev.hpcaccount.spec import DEFAULT_TICK_WALL, KIT, paths_of_root, tick_wall_of
+from dev_lab.dev.hpcaccount.stayedbehind import Row, settled
 from dev_lab.dev.hpcaccount.transport import Started, describe, outcomes, start
 from dev_lab.dev.machinehome import default_layout
 from dev_lab.dev.pythontoolchain import VERSION, minor_check
 from dev_lab.dev.venvpointer import shell_interpreter
 
 __all__ = [
-    'KIND', 'ConfigSource', 'Target', 'account_clone', 'account_host', 'config_source_of', 'declared_target',
-    'deploy_command', 'deploy_fleet', 'in_checkout', 'layer_refusal', 'layer_target', 'main',
-    'refresh_kit', 'render_command',
+    'KIND',
+    'ConfigSource',
+    'Target',
+    'account_clone',
+    'account_host',
+    'checkouts_of',
+    'config_source_of',
+    'declared_target',
+    'deploy_command',
+    'deploy_fleet',
+    'in_checkout',
+    'layer_refusal',
+    'layer_target',
+    'main',
+    'refresh_kit',
+    'render_command',
 ]  # fmt: skip
 
 #: The dated-log kind every account's log is written under.
@@ -115,6 +129,7 @@ class Target:
     root: str
     role: str = ''
     repos: tuple[tuple[str, str, str], ...] = ()  # (name, https url, ref): what a first install clones
+    tick_wall: int = DEFAULT_TICK_WALL  # seconds, the layer's [schedule] tick_wall: how long a live tick holds its lock
 
 
 def declared_target(grant: Grant, shell: Runner, *, as_deployed: bool = False) -> Target | str:
@@ -143,10 +158,17 @@ def layer_target(grant: Grant, source: ConfigSource) -> Target | str:
     this layer over it (:func:`render_command`). The layer's declared repos ride along for a first install.
     """
     path, family_file = source.clone / host_file(account_host(grant)), source.clone / 'family.toml'
-    deploy = tomllib.loads(path.read_text(encoding='utf-8')).get('deploy', {})
+    layer = tomllib.loads(path.read_text(encoding='utf-8'))
+    deploy = layer.get('deploy', {})
     family = tomllib.loads(family_file.read_text(encoding='utf-8')) if family_file.is_file() else {}
     deploy = {**deploy, 'repos': accounthost.resolved_repos(deploy, family)}  # a row naming a family repo, whole
-    return _checked(grant, deploy, str(path), 'declare it there')
+    target = _checked(grant, deploy, str(path), 'declare it there')
+    if isinstance(target, str):
+        return target
+    try:
+        return replace(target, tick_wall=tick_wall_of(path, layer.get('schedule', {})))
+    except ValueError as why:
+        return f'{grant.user}: refused -- {why}'
 
 
 def _checked(
@@ -276,6 +298,11 @@ def repo_dir(target: Target, name: str) -> PurePosixPath:
     return PurePosixPath(paths_of_root(target.root).repo(name))
 
 
+def checkouts_of(target: Target) -> list[Row]:
+    """*target*'s declared repos as its account holds them: ``(name, checkout, url, ref)``."""
+    return [(name, str(repo_dir(target, name)), url, ref) for name, url, ref in target.repos]
+
+
 def account_clone(target: Target, source: ConfigSource) -> PurePosixPath:
     """Where *target*'s account holds its config-source clone: ``<root>/repos/<config repo>``."""
     return repo_dir(target, PurePosixPath(urlsplit(source.url).path).stem)
@@ -297,7 +324,8 @@ def deploy_command(grant: Grant, target: Target, source: ConfigSource, division:
 
     After the kit's tick the account renders its own layer from *source* (:func:`render_command`); only a render that
     succeeds deploys. The deploy is passed its declared ``[hpc]`` slice
-    (:func:`~dev_lab.dev.hpcaccount.grantslice.grant_slice`); with *division*, also the role and its table.
+    (:func:`~dev_lab.dev.hpcaccount.grantslice.grant_slice`); with *division*, also the role and its table. It
+    ends with :func:`~dev_lab.dev.hpcaccount.stayedbehind.settled`: a repo left behind its tip fails the account.
     """
     deploy = ['-u', '-m', 'dev_lab.dev.hpcaccount', 'deploy']  # -u: stdout and stderr reach the log in order
     deploy += ['--grant-table', json.dumps(grant_slice(grant), sort_keys=True)]
@@ -310,7 +338,8 @@ def deploy_command(grant: Grant, target: Target, source: ConfigSource, division:
         deployed = f'( {" && ".join([*grant.setup, deployed])} )'
     named = division is not None and division.named_reader(grant.user) == reader != ''
     rendered = render_command(grant, target, source, reader=reader, named=named)
-    return f'{paused_guard(target.root)} && {refreshed} ; {rendered} && {deployed}'
+    held = settled(f'{rendered} && {deployed}', grant, target.root, checkouts_of(target))
+    return f'{paused_guard(target.root)} && {refreshed} ; {held}'
 
 
 def refresh_kit(grant: Grant, target: Target) -> str:
@@ -411,6 +440,31 @@ def _log_line(path: Path, line: str, *, dry_run: bool) -> None:
             log.write(f'[deploy-fleet] {line}\n')
 
 
+def _from_the_kit(args: argparse.Namespace) -> int | None:
+    """The deploy runs the KIT's current code (:mod:`.fleetcurrent`): its exit when it must not go on, else ``None``.
+
+    ``--at-integration`` deploys from a worktree of the kit (dev-lab), never the consumer whose venv installs it,
+    cut at ONE resolved sha the inner run is judged against (``--pinned``). A refusal names every account it stops.
+    """
+    who = ', '.join(args.account) or 'every account'
+    found = fleetcurrent.kit_checkout()
+    if isinstance(found, str):
+        emit(f'deploy-fleet: refused, {who} not deployed -- {found}')
+        return 2
+    kit, running = found
+    if args.at_integration:
+        rest = [*(f'--account={a}' for a in args.account), *(['--dry-run'] if args.dry_run else [])]
+        return fleetcurrent.at_integration(kit, rest, say=emit, ref=args.ref)
+    why = fleetcurrent.kit_behind(kit, pinned=args.pinned) if running else (
+        f'{fleetcurrent.RULE}: this runs dev_lab installed in {sys.prefix}, not the kit checkout {kit}, so what it '
+        f'would deploy cannot be judged current: rerun with {fleetcurrent.AT_INTEGRATION}, or from {kit}'
+    )  # fmt: skip
+    if why:
+        emit(f'deploy-fleet: refused, {who} not deployed -- {why}')
+        return 2
+    return None
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse ``deploy-fleet`` and start it."""
     parser = argparse.ArgumentParser(prog='dev_lab.dev.hpcaccount deploy-fleet', description=__doc__.splitlines()[0])
@@ -419,15 +473,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         fleetcurrent.AT_INTEGRATION, action='store_true', help='deploy origin/<integration> from a temporary worktree'
     )
-    argv = list(sys.argv[1:] if argv is None else argv)
-    args = parser.parse_args(argv)
-    if (kit := fleetcurrent.kit_checkout()) is not None:
-        if args.at_integration:
-            rest = [arg for arg in argv if arg != fleetcurrent.AT_INTEGRATION]
-            return fleetcurrent.at_integration(kit, rest, say=emit)
-        if why := fleetcurrent.kit_behind(kit):
-            emit(f'deploy-fleet: refused -- {why}')
-            return 2
+    parser.add_argument('--ref', default='', help=f'with {fleetcurrent.AT_INTEGRATION}: a sha integration holds')
+    parser.add_argument(fleetcurrent.PINNED, default='', help=argparse.SUPPRESS)  # the inner run's resolved sha
+    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    if args.ref and not args.at_integration:
+        emit(f'deploy-fleet: refused -- --ref names the sha {fleetcurrent.AT_INTEGRATION} deploys; add that flag')
+        return 2
+    if (gate := _from_the_kit(args)) is not None:
+        return gate
     try:
         machine = reached_machine(args.account)
         live = machineconfig.machine()
