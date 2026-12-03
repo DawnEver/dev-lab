@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from _box_fake import ended, record
@@ -60,7 +61,7 @@ def _box(*, admits: bool) -> tuple[list[tuple[str, ...]], Callable[..., SimpleNa
             record(argv, ended(0))
         done = uv_child(argv, kwargs)
         if 'sync' in argv and '--no-install-package=native' not in argv:
-            env = Path(kwargs['env']['UV_PROJECT_ENVIRONMENT'])  # type: ignore[index]
+            env = Path(cast('dict[str, str]', kwargs['env'])['UV_PROJECT_ENVIRONMENT'])
             (env / _NATIVE).touch()
         return done
 

@@ -1,6 +1,6 @@
 """``python -m dev_lab.dev.oraclegc report`` -- which objects of the family's run store no lock names (ruling D86).
 
-The run store (``[storage] runs``, :func:`dev_lab.dev.storage.run_objects`) is content-addressed and write-once: an
+The run store (``[storage] objects``, :func:`dev_lab.dev.storage.run_objects`) is content-addressed and write-once: an
 object lives under ``<prefix>/<sha[:2]>/<sha>``, and a repo names the objects it needs by sha256 in a committed lock
 file (:data:`LOCK_NAMES`). The GC ROOTS are every lock on EVERY branch of EVERY family repo (``[repos]`` of the machine
 file): a branch nobody has merged yet still needs its objects.

@@ -603,7 +603,7 @@ def test_the_installed_node_launcher_and_python_share_the_exact_native_identity_
     if accepted:
         assert native_session.session_of({'CODEX_THREAD_ID': value}) == value
         assert done.returncode == 0, done.stderr
-        assert 'no .venv interpreter' in done.stderr
+        assert 'VENV-HAS-ITS-INTERPRETER: no interpreter in' in done.stderr
     else:
         with pytest.raises(ValueError, match='Door:'):
             native_session.session_of({'CODEX_THREAD_ID': value})

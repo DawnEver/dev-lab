@@ -6,7 +6,7 @@
   90); a merge that conflicts is aborted, leaving the clone clean, and refused naming the merge door. A failed
   publish is REPORTED by name with its door and never raised: the local write already stands;
 * :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand: the one a diverged ledger
-  clone is sent to (:func:`dev_lab.dev.netverb.diverged_door`);
+  clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
 * :func:`ahead_warning` -- every task verb names a clone ahead of its origin: the count and the same door.
 
 A clone with no ``origin`` remote has nowhere to publish: both stay silent.
