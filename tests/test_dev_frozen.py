@@ -134,6 +134,29 @@ def test_commit_refuses_a_deleted_frozen_file(repo: Path, monkeypatch: pytest.Mo
     assert f'{_SETTINGS} is frozen and was deleted' in _commit_refusal(repo, monkeypatch)
 
 
+def test_a_failed_inspection_of_a_present_directory_is_not_a_deletion(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumer #2048: ``git write-tree --prefix`` failing on a present, unchanged directory read as "deleted".
+
+    PLANTED: write-tree exits nonzero while the directory's files are staged. CONTROL: a removed file is deleted.
+    """
+    real = frozen.run
+
+    def failing(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        """Only ``write-tree`` reaches ``run`` in an inspection (``ls-files`` goes through ``git``): it fails."""
+        return subprocess.CompletedProcess(argv, 128, b'', b'fatal: unable to write tree')
+
+    monkeypatch.setattr(frozen, 'run', failing)
+    freeze = frozen.parse((repo / frozen.FREEZE_FILE).read_text(encoding='utf-8'))
+    said = frozen.judge(freeze, lambda path: frozen.index_object(repo, path))
+    assert any(f'{_DOCS} is frozen and could not be inspected' in line and 'exited 128' in line for line in said)
+    assert not any(f'{_DOCS} is frozen and was deleted' in line for line in said)
+    monkeypatch.setattr(frozen, 'run', real)
+    _git(repo, 'rm', '-q', '-f', _SETTINGS)
+    assert f'{_SETTINGS} is frozen and was deleted' in _commit_refusal(repo, monkeypatch)
+
+
 def test_commit_refuses_a_changed_file_inside_a_frozen_directory(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     (repo / _DOCS / 'a.md').write_text('# A, edited\n', encoding='utf-8')
     _git(repo, 'add', '.')

@@ -73,6 +73,7 @@ __all__ = [
     'RULE_ID',
     'SELF',
     'Freeze',
+    'InspectionFailed',
     'check',
     'declared',
     'frozen_paths',
@@ -154,13 +155,21 @@ def parse(text: str) -> Freeze:
     return Freeze(frozen, rows)
 
 
+class InspectionFailed(OSError):
+    """A frozen path's object could not be read (git failed on a present path): its state is UNKNOWN, not absent."""
+
+
 def judge(freeze: Freeze, object_id: Callable[[str], tuple[str, str] | None]) -> list[str]:
     """Every frozen path whose ``(kind, id)`` (*object_id*; ``None``: absent) moved."""
     problems: list[str] = []
     for path, oid in sorted(freeze.frozen.items()):
         if oid == SELF:
             continue
-        found = object_id(path)
+        try:
+            found = object_id(path)
+        except InspectionFailed as failed:
+            problems.append(f'{path} is frozen and could not be inspected ({failed}); retry with the guard on')
+            continue
         if found is None:
             problems.append(f'{path} is frozen and was deleted')
         elif found[1] != oid:
@@ -247,7 +256,12 @@ def index_object(root: Path, path: str) -> tuple[str, str] | None:
     if not staged:
         return None
     tree = run(['git', 'write-tree', f'--prefix={path}/'], cwd=root, capture_output=True, check=False, timeout=60)
-    return ('tree', tree.stdout.decode().strip()) if tree.returncode == 0 else None
+    if tree.returncode != 0:
+        # Staged descendants exist, so the path is PRESENT: a failed inspection is never a deletion (consumer #2048).
+        said = tree.stderr.decode('utf-8', 'replace').strip().splitlines()
+        msg = f'git write-tree --prefix={path}/ exited {tree.returncode}: {said[0][:200] if said else "no output"}'
+        raise InspectionFailed(msg)
+    return 'tree', tree.stdout.decode().strip()
 
 
 def _staged(root: Path, path: str) -> bytes | None:
