@@ -102,13 +102,27 @@ def hook_rule(hook_id: str, output: str, declared: str = '') -> str:
 
 
 def rule_of(text: str) -> str:
-    """The rule a denial *text* names; else its source: :data:`HARNESS_PERMISSION`, or ``UNNAMED-<DOOR|REFUSAL>``."""
-    if found := _RULE_LINE.search(text):
-        return found.group(1)
+    """The rule a denial *text* names; else its source: :data:`HARNESS_PERMISSION`, or ``UNNAMED-<DOOR|REFUSAL>``.
+
+    A rule line that itself denies names the wall first; a rule line that denies nothing (a gate's PASS summary,
+    MEASURED consumer #2346: cargolints' clean ``RUST-LINTS: every workspace holds ...`` above another gate's
+    ``box: refused``) yields to the harness and door lines, and names the wall only when nothing else does.
+    """
+    rules = list(_RULE_LINE.finditer(text))
+    if denying := next((found for found in rules if _denies(text, found)), None):
+        return denying.group(1)
     if _HARNESS.search(text):
         return HARNESS_PERMISSION
-    door = _DOOR.search(text)
-    return f'{UNNAMED}-{door.group(1).upper().replace(".", "-").replace("_", "-") if door else "REFUSAL"}'
+    if door := _DOOR.search(text):
+        return f'{UNNAMED}-{door.group(1).upper().replace(".", "-").replace("_", "-")}'
+    return rules[0].group(1) if rules else f'{UNNAMED}-REFUSAL'
+
+
+def _denies(text: str, found: re.Match[str]) -> bool:
+    """Whether the rule line *found* in *text* is itself a denial: a hook's error wrapper or a denial word."""
+    end = text.find('\n', found.start())
+    line = text[found.start() : end if end >= 0 else len(text)]
+    return bool(_HOOK_ERROR.match(line) or _DENIAL.search(line))
 
 
 def _leads_with_denying_rule(text: str) -> bool:
