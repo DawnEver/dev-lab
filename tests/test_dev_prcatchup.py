@@ -80,6 +80,34 @@ def test_a_lock_conflict_takes_integration_s_side_and_declares_it(clone: Path) -
     assert 'uv.lock: one-source --' in git(clone, 'log', '-1', '--format=%B', done.sha)
 
 
+def test_a_declared_dependency_change_is_relocked_after_taking_integration_s_lock(clone: Path) -> None:
+    """D452: the lock is derived -- taken from integration, then relocked so the head's dependency survives.
+
+    PLANTED CONTROL: the same lock conflict without a dependency change is never relocked.
+    """
+    asked: list[str] = []
+
+    def relock(root: Path, sha: str) -> str:
+        asked.append(sha)
+        work = git(root, 'commit-tree', f'{sha}^{{tree}}', '-p', sha, '-m', 'build(deps): relock')
+        return work.strip()
+
+    head = _diverge(clone, {'uv.lock': 'head\n', 'pyproject.toml': 'dep\n'}, {'uv.lock': 'integration\n'})
+    done = catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch, relock=relock)
+    assert done.conflicts == ()
+    (merged,) = asked
+    assert git(clone, 'rev-parse', f'{done.sha}^') == merged, 'the relock rides on the catch-up merge'
+    assert _origin_head(clone) == done.sha, 'the relocked head is what origin holds'
+
+
+def test_a_lock_difference_without_a_dependency_change_is_never_relocked(clone: Path) -> None:
+    def relock(_root: Path, sha: str) -> str:
+        raise AssertionError(sha)
+
+    head = _diverge(clone, {'uv.lock': 'head\n', 'b.py': 'x\n'}, {'uv.lock': 'integration\n'})
+    assert catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch, relock=relock).taken == ('uv.lock',)
+
+
 def test_a_code_conflict_commits_and_pushes_nothing_and_names_its_paths(clone: Path) -> None:
     """PLANTED CONTROL beside the lock case: the same conflict on code is the owner's to resolve."""
     head = _diverge(clone, {'a.py': 'head\n'}, {'a.py': 'integration\n'})
