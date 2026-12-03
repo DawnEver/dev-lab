@@ -57,6 +57,7 @@ from dev_lab.dev.logref import MARKER
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from dev_lab.dev.forgestatus import CommitStatus
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
@@ -73,6 +74,7 @@ __all__ = [
     'admission',
     'breakglass_walls',
     'changed_paths',
+    'counts_as_verdict',
     'declares',
     'frozen_walls',
     'merge_walls',
@@ -332,20 +334,26 @@ def merge_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     return _reviewer(root, client, pull, REVIEWER) if declares(root, REVIEWER) else []
 
 
+def counts_as_verdict(status: CommitStatus) -> bool:
+    """Whether *status* is a success verdict break-glass reads: an evidence record or a ``tests/<part>``."""
+    context = status.context
+    judged = context.startswith(EVIDENCE_PREFIX) or (context.startswith(CONTEXT_PREFIX) and context not in NOT_PARTS)
+    return judged and status.state == 'success'
+
+
 def _verdict(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
-    """No wall when a success verdict stands at the head or at a head only catch-up merges separate from it."""
+    """No wall when a success verdict stands at the head or at a head only catch-up merges separate from it.
 
-    def counts(context: str) -> bool:
-        return context.startswith(EVIDENCE_PREFIX) or (context.startswith(CONTEXT_PREFIX) and context not in NOT_PARTS)
-
+    A queued catch-up also posts its old head's verdict on the new head when :func:`dev_lab.dev.forgecarry.equivalent`
+    judges it carries (:func:`dev_lab.dev.forgebreakglass.carry_catch_up`).
+    """
     for sha in verified_heads(root, pull.head_sha, pull.base):
-        if any(counts(one.context) and one.state == 'success' for one in status_list(client, sha)):
+        if any(counts_as_verdict(one) for one in status_list(client, sha)):
             return []
     return [Wall(
         BREAKGLASS,
         f'head {pull.head_sha[:12]} carries no success verdict ({EVIDENCE_PREFIX}* or a {CONTEXT_PREFIX}<part>): '
-        '(a catch-up merge keeps the verdict of the head before it); break-glass skips the merge flow, never the '
-        'evidence',
+        'break-glass skips the merge flow, never the evidence',
         f'post the evidence on this head (verify --post) or let a part pass at it, then rerun python -m '
         f'dev_lab.dev.forge pr breakglass {pull.number} --reason "..."',
     )]  # fmt: skip

@@ -251,6 +251,7 @@ def test_a_queue_catches_each_head_up_before_its_merge_and_stops_naming_a_code_c
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
     send = _Recorder()
     caught: list[tuple[str, str, tuple[str, ...]]] = []
+    carried: list[tuple[str, str]] = []
 
     def catch_up(root: Path, branch: str, head: str, base: str, *, one_source: tuple[str, ...]) -> CatchUp:
         del root, base
@@ -267,9 +268,11 @@ def test_a_queue_catches_each_head_up_before_its_merge_and_stops_naming_a_code_c
         send=send,
         gates=lambda *_: (),
         catch_up=catch_up,
+        carry=lambda _root, _client, old, new: carried.append((old, new)) or ('tests/unit',),
     )
     assert code == 2
     assert [branch for branch, _, _ in caught] == ['pr/t/one', 'pr/t/two'], 'the queue stops at the conflict'
+    assert carried == [('1' * 40, 'e' * 40)], 'the new head carries its old head verdict through forgecarry'
     assert caught[0][2] == ('*.lock', 'types/*.json')
     assert [(request['pr'], request['head']) for request in send.sent] == [(1, 'e' * 40)], 'merged at the new head'
     said = capsys.readouterr().err
