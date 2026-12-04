@@ -315,3 +315,65 @@ def test_a_bootstrap_cut_off_while_its_build_still_holds_the_lock_names_the_hold
     assert '-m dev_lab.dev.hook_install --repo' in made, made
     assert tree.is_dir(), 'the lane is kept'
     assert _run(tree, 'branch', '--show-current').strip() == 'pr/x/staged', 'its branch is kept'
+
+
+class _Child:
+    """A bootstrap child that runs for *runs_s* of the fake clock, then exits *code*."""
+
+    def __init__(self, clock: list[float], runs_s: float, code: int = 0) -> None:
+        self.clock, self.ends, self.code, self.pid = clock, clock[0] + runs_s, code, 4242
+
+    def wait(self, timeout: float) -> int:
+        if self.clock[0] >= self.ends:
+            return self.code
+        self.clock[0] += timeout
+        raise subprocess.TimeoutExpired(['dep'], timeout)
+
+
+def _bootstrapped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, runs_s: float, admitted_at: float
+) -> tuple[int | subprocess.TimeoutExpired, list[int]]:
+    clock = [0.0]
+    killed: list[int] = []
+    monkeypatch.setattr(door._door, 'popen', lambda *_a, **_k: _Child(clock, runs_s))
+    monkeypatch.setattr(door, 'kill_process_tree', lambda pid: killed.append(pid) or frozenset())
+    try:
+        got: int | subprocess.TimeoutExpired = door.bootstrap(
+            tmp_path, admitted=lambda: clock[0] >= admitted_at, clock=lambda: clock[0]
+        )
+    except subprocess.TimeoutExpired as expired:
+        got = expired
+    return got, killed
+
+
+def test_the_box_queue_does_not_count_against_the_bootstrap_work_deadline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """v1 #2366 122692: a build queued in the box most of its bound, then working, is not cut by the outer timer."""
+    queued = door.heavybox.BUILD_WAIT_S - 60
+    got, killed = _bootstrapped(
+        monkeypatch, tmp_path, runs_s=queued + door.BOOTSTRAP_TIMEOUT_S - 60, admitted_at=queued
+    )
+    assert got == 0, got
+    assert not killed
+
+
+def test_a_bootstrap_working_past_its_deadline_after_admission_is_stopped_with_its_tree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The work deadline starts at admission and still fires: the child's tree is killed and the timeout raised."""
+    got, killed = _bootstrapped(monkeypatch, tmp_path, runs_s=10 * door.BOOTSTRAP_TIMEOUT_S, admitted_at=30.0)
+    assert isinstance(got, subprocess.TimeoutExpired), got
+    assert killed == [4242]
+
+
+def test_a_bootstrap_never_admitted_is_backstopped_past_the_box_own_queue_bound(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Never admitted: the box refuses within its bound, so the outer timer fires only after work plus that bound."""
+    bound = door.BOOTSTRAP_TIMEOUT_S + door.heavybox.BUILD_WAIT_S
+    got, _ = _bootstrapped(monkeypatch, tmp_path, runs_s=bound - 30, admitted_at=float('inf'))
+    assert got == 0, got
+    got, killed = _bootstrapped(monkeypatch, tmp_path, runs_s=bound + 60, admitted_at=float('inf'))
+    assert isinstance(got, subprocess.TimeoutExpired), got
+    assert killed == [4242]

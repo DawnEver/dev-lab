@@ -58,6 +58,7 @@ __all__ = [
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
     'boxed',
+    'build_admitted',
     'build_boxed',
     'build_cost',
     'build_env',
@@ -187,6 +188,12 @@ def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outc
     """*argv* (the sync that builds) run in the box at *cost*, admitted within :data:`BUILD_WAIT_S`, recorded."""
     what = f'dep build:{run_owner(root)}'
     return command(argv, cost, BUILD_WALL_S, BUILD_WAIT_S, key=f'dep:{root}', what=what, outcome=outcome)
+
+
+def build_admitted(root: Path) -> bool:
+    """Whether the box holds the claim of *root*'s native dependency build (:func:`build_boxed`): admitted, working."""
+    want = root.resolve()
+    return any(one.key.startswith('dep:') and Path(one.key[4:]).resolve() == want for one in holdings())
 
 
 def learn_build(repo: str, record: Path, source: str) -> str | None:
