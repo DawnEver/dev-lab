@@ -74,7 +74,8 @@ def test_on_gitea_a_draft_is_the_wip_title_and_the_doors_move_it_both_ways() -> 
 
 def test_on_github_the_doors_are_the_graphql_mutations_on_the_prs_node() -> None:
     hub = _Hub({'GET /repos/o/r/pulls/7': {'node_id': 'PR_n7'}, 'POST /graphql': {'data': {}}})
-    hub.pr_view = lambda _n: None  # the answer's shape is the forge's; what was asked is the evidence
+    # what was asked is the evidence; the PR reads back as GitHub answers it after the mutation: no WIP, not a draft
+    hub.pr_view = lambda n: cast('PullRequest', argparse.Namespace(number=n, title='add x', draft=False))
     mark_ready(hub, 7, root=Path(), judge=_current)
     mark_draft(hub, 7)
     queries = [body['query'] for method, path, body in hub.sent if (method, path) == ('POST', '/graphql')]
@@ -242,7 +243,7 @@ class _HeadHub(_Hub):
     """A :class:`_Hub` whose every PR is #N at head ``d...d``: the guard reads the number and the head only."""
 
     def pr_view(self, number: int) -> PullRequest:
-        return cast('PullRequest', argparse.Namespace(number=number, head_sha='d' * 40))
+        return cast('PullRequest', argparse.Namespace(number=number, head_sha='d' * 40, title='add x', draft=False))
 
 
 def test_d299_on_github_the_guard_reads_the_prs_comments_before_the_mutation(tmp_path: Path) -> None:
@@ -259,3 +260,21 @@ def test_d299_on_github_the_guard_reads_the_prs_comments_before_the_mutation(tmp
 def test_d299_a_declaration_that_is_not_a_boolean_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match='approval_at_head'):
         declares_approval(_declaring(tmp_path, '"yes"'))
+
+
+def test_a_ready_move_the_forge_did_not_make_is_refused_never_reported() -> None:
+    """A sibling PR: `pr ready` said ready, the PR read back a draft. PLANTED CONTROL: a forge that applies it."""
+
+    class Ignoring(StateForge):
+        def call(self, method: str, path: str, body: object = None, durable: object = None) -> object:
+            if method == 'PATCH' and '/pulls/' in path:
+                return self.pr_view(int(path.rsplit('/', 1)[1])).__dict__
+            return super().call(method, path, body, durable)
+
+    stuck = Ignoring()
+    number = stuck.add_pull('pr/x', 'integrate/main', title='WIP: add x', sha='a' * 40)
+    with pytest.raises(NotReady, match='still reads as a draft'):
+        mark_ready(stuck, number, root=Path(), judge=_current)
+    forge = StateForge()
+    number = forge.add_pull('pr/x', 'integrate/main', title='WIP: add x', sha='a' * 40)
+    assert not mark_ready(forge, number, root=Path(), judge=_current).draft

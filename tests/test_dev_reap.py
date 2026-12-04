@@ -9,6 +9,7 @@ import os
 import time
 from pathlib import Path
 
+import pytest
 from lab_commons.census import Process
 
 from dev_lab.dev import liverun, reap, stoprun
@@ -75,7 +76,7 @@ def test_an_idle_resumed_session_is_listed_and_a_live_one_is_not(tmp_path: Path)
         _p(2, 0, 'C:/Windows/explorer.exe', age=99999.0),
     ]
     found = reap.find(census, me=1, transcripts=tmp_path, now=time.time())
-    assert [(hit.process.pid, hit.orphan) for hit in found] == [(70, False)]
+    assert [hit.process.pid for hit in found] == [70], 'D496: --apply stops it'
 
 
 def test_the_reapers_own_session_tree_is_never_touched(tmp_path: Path) -> None:
@@ -107,7 +108,7 @@ def test_every_stoprun_refusal_names_the_reap_door() -> None:
     assert reap.DOOR in stoprun.EXIT
 
 
-def test_a_box_holder_whose_parent_is_dead_or_recycled_is_listed_and_kept_for_apply(tmp_path: Path) -> None:
+def test_a_box_holder_whose_parent_is_dead_or_recycled_is_a_finding_a_parented_one_is_not(tmp_path: Path) -> None:
     """dev-lab #1222: a forked run that outlived its shell matches no family signature, but it holds the box."""
     sweep = 'C:/repo/.venv/Scripts/product.exe case sweep a'
     census = [
@@ -119,7 +120,7 @@ def test_a_box_holder_whose_parent_is_dead_or_recycled_is_listed_and_kept_for_ap
     ]
     found = reap.find(census, me=1, transcripts=tmp_path, now=time.time(), held={70, 71, 73})
     assert sorted(hit.process.pid for hit in found) == [70, 71]
-    assert all(hit.row is reap.BOX_HOLDER and not hit.orphan for hit in found), 'stopped only on --apply'
+    assert all(hit.row is reap.BOX_HOLDER for hit in found), 'D503: --apply stops it; 73 has a live parent'
     assert 'holds a box claim' in found[0].why
     assert _find(census, tmp_path) == [], 'not a box holder: not a finding'
 
@@ -138,3 +139,42 @@ def test_a_detached_root_younger_than_its_own_timeout_bound_is_live_work(tmp_pat
     assert reap.declared_bound('timeout 90 bash x.sh') == 90.0
     assert reap.declared_bound('"C:/bin/timeout.exe" --kill-after=5 2h bash x.sh') == 7200.0
     assert reap.declared_bound('bash x.sh') is None
+
+
+def test_a_reclaim_run_is_live_work_up_to_its_lock_staleness(tmp_path: Path) -> None:
+    """A detached reclaim judges every worktree (~250 on a consumer, MEASURED 2026-12-04): minutes past 600 s."""
+    run = _p(70, 999, f'{_OLD_VENV} -m dev_lab.dev.reclaimrun --root C:/repo --batch 10', age=1800.0)
+    assert _find([run], tmp_path) == []
+    stale = _p(71, 999, run.command_line, age=7 * 3600.0)
+    assert _find([stale], tmp_path) == [71], 'PLANTED CONTROL: past its lock staleness it is a leak'
+
+
+def test_a_tree_holding_a_box_claim_is_never_stopped_as_an_orphan(tmp_path: Path) -> None:
+    """A deliberate job holding a claim (kept, external or its own) is judged by the ledger, never by a row."""
+    job = _p(80, 999, f'{_SHELL} /d/repo/scratch/integrator/land.sh 12 13')
+    census = [job, _p(81, 80, f'{_OLD_VENV} -m dev_lab.dev.verify -- tests')]
+    found = reap.find(census, me=1, transcripts=tmp_path, now=time.time(), claimed={81})
+    assert found == []
+    assert _find(census, tmp_path) == [80], 'PLANTED CONTROL: without a claim the orphan is reaped'
+
+
+def test_a_background_task_inside_its_own_timeout_bound_is_live_past_it_reaped(tmp_path: Path) -> None:
+    """D496: the harness shell exits by design; ``timeout 3000`` is the job's own bound, read from the census."""
+    land = 'timeout.exe 3000 bash /d/repo/scratch/integrator/land.sh 12 13'
+    shell = f'{_SHELL} /d/repo/scratch/integrator/land.sh 12 13'
+    inside = [_p(100, 999, land, age=2000.0), _p(101, 100, shell, age=1999.0)]
+    assert _find(inside, tmp_path) == []
+    past = [_p(100, 999, land, age=3100.0), _p(101, 100, shell, age=3099.0)]
+    assert _find(past, tmp_path) == [100], 'PLANTED CONTROL: past its own bound it is reaped, with its tree'
+
+
+def test_sweep_stops_what_apply_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The machine hearer's tick stops every finding: an orphaned box holder goes too (D503)."""
+    census = [_p(90, 999, _WALLS), _p(91, 999, 'C:/x/vendor.exe --solve')]
+    monkeypatch.setattr(reap, 'processes', lambda: census)
+    monkeypatch.setattr(reap, '_claims', lambda: ({91}, {91}))
+    monkeypatch.setattr(reap, '_transcripts', lambda: tmp_path)
+    killed: list[int] = []
+    lines = reap.sweep(kill=lambda pid: killed.append(pid) or frozenset({pid}))
+    assert sorted(killed) == [90, 91]
+    assert 'reap: stopped 91 box-holder and its tree (1 gone)' in lines

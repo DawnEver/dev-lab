@@ -1,13 +1,14 @@
 """How a serving host treats a request: whose it runs, the reminder it posts, and the result it settles.
 
 Split from :mod:`dev_lab.dev.forgerequest` (the module-size band): what that module declares, this one does on
-a ``forge serve`` host -- trust (:func:`untrusted`), the one unadmitted comment (:func:`remind`), and the exit
-code turned into a status and an issue comment (:func:`result`, :func:`settle`).
+a ``forge serve`` host -- trust (:func:`untrusted`), the one unadmitted comment (:func:`remind`), the one reply
+naming the request form to an ask that is not one (:func:`answer_malformed`), and the exit code turned into a
+status and an issue comment (:func:`result`, :func:`settle`).
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 from lab_commons.compute.model import REQUEST
@@ -16,10 +17,12 @@ from lab_commons.config import section
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgelabels import add_label
+from dev_lab.dev.forgepulls import Marker, comment_upsert
+from dev_lab.dev.forgerequest import TESTS, parse_body, request_body
 from dev_lab.dev.producer import Owner, ProducerExit, release_reason
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Collection, Sequence
+    from collections.abc import Callable, Collection, Mapping, Sequence
     from datetime import datetime
     from pathlib import Path
 
@@ -30,11 +33,14 @@ if TYPE_CHECKING:
 
 __all__ = [
     'DONE_LABEL',
+    'NEED_VERIFY',
     'REQUESTS_TABLE',
     'TAIL_LINES',
     'UNADMITTED',
+    'answer_malformed',
     'remind',
     'request_authors',
+    'request_form',
     'result',
     'settle',
     'unclaimed_cause',
@@ -182,3 +188,46 @@ def settle(
 
 
 __provenance__ = ('original',)
+
+
+#: The label a free-text ask for a verification carries; serve answers one whose body is no request with the form.
+NEED_VERIFY: Final = 'kind:need verify'
+
+
+def request_form(label: str) -> str:
+    """The reply naming the exact request form: the TOML body a ``forge serve`` host parses, under *label*."""
+    form = request_body(TESTS, '<40-hex commit>', ['tests/test_a.py'])
+    return (
+        f'This issue asks for a run, but its body is not a request: no host reads free text. A request is an issue '
+        f'labeled `{label}` whose body is exactly this TOML (the producer a name the repository declares at that '
+        f'sha under `[tool.dev_lab.requests]`, or `{TESTS}` with `paths`):\n\n```toml\n{form}```\n\n'
+        f'Edit this body into that form and label it `{label}`, or open one with `python -m dev_lab.dev.forge try '
+        f'<paths>`. This is said once.'
+    )
+
+
+def answer_malformed(
+    client: Client,
+    issues: Sequence[Mapping[str, Any]],
+    *,
+    label: str,
+    upsert: Callable[..., tuple[str, object]] = comment_upsert,
+) -> list[str]:
+    """Reply ONCE to each of *issues* whose body names no ``producer`` and full ``sha``, naming the request form.
+
+    The reply carries :attr:`Marker.REQUEST_FORM`, so a later tick finds it and posts nothing (``unchanged``); a
+    body that is a request is never answered. A forge call that fails is said, never raised.
+    """
+    said: list[str] = []
+    for raw in issues:
+        if all(parse_body(str(raw.get('body') or ''))):
+            continue
+        number = int(raw['number'])
+        try:
+            done, _ = upsert(client, number, kind=Marker.REQUEST_FORM, text=request_form(label))
+        except ForgeCallFailed as failed:
+            said.append(f'could not tell issue/{number} the request form: {failed}')
+            continue
+        if done == 'created':
+            said.append(f'told issue/{number} the request form (its body is no request)')
+    return said

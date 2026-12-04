@@ -77,7 +77,7 @@ from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context, producer_argv
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
 
-__all__ = ['ClaimPass', 'skips']
+__all__ = ['ClaimPass', 'seat_runs', 'skips']
 
 
 def skips(serves: Serves, kind: str, needs: Collection[str]) -> str:
@@ -291,7 +291,7 @@ class ClaimPass:
         the binding does not name (a research seat) -- waits for a host off the cluster. Trust and reachability
         then apply alike (its sources probed once a tick).
         """
-        if self.serve.hpc and not (self.runs_tests and declared.name == TESTS and _linux(declared.needs)):
+        if self.serve.hpc and not seat_runs(declared, runs_tests=self.runs_tests):
             return f'{NO_HOST} on a cluster seat runs a request'
         if why := untrusted(self.root, one.sha, wanted.origin, trunks=self.trunks, authors=self.authors):
             return why
@@ -396,6 +396,15 @@ class ClaimPass:
         elif one.box:
             release(BoxClaim(one.box, 0.0))  # another host holds the part: its box claim is not ours to keep
         return one, ''
+
+
+def seat_runs(declared: Declared, *, runs_tests: bool) -> bool:
+    """Whether a cluster seat runs the request producing *declared*.
+
+    Only :data:`TESTS` over a linux need-set, on a seat the roles binding names as the repo's ``tests`` executor
+    (*runs_tests*, :func:`dev_lab.dev.roles.performs_on`).
+    """
+    return runs_tests and declared.name == TESTS and _linux(declared.needs)
 
 
 def _linux(needs: frozenset[str]) -> bool:

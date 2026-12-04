@@ -39,7 +39,16 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskmodules, taskpublish
+from dev_lab.dev import (
+    _task_broadcast,
+    taskauthority,
+    taskbacklog,
+    taskbatch,
+    taskclaim,
+    taskjournal,
+    taskmodules,
+    taskpublish,
+)
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -137,6 +146,13 @@ VERBS: Final = (
     ('close-item', 'branch', 'O<n> ["<how>"]', 'close an open item'),
     ('handoff', 'branch', '"<text>"', 'what the next session picks up'),
     ('amend', 'branch', '--line <n> "<line>" --reason "<why>"', 'correct a wrong line; renumber a repeated id'),
+    (
+        'backlog',
+        'agent',
+        '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | --check]',
+        "the task's work queue (PROPOSED); --check names every open task holding under a week of work",
+    ),
+    ('next', 'agent', '', "this session's claimed item, else the first open one, claimed (PROPOSED)"),
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
@@ -312,6 +328,8 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if '/' not in words[0]:
             raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
         return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry), dry=dry)
+    if verb in {'backlog', 'next'}:
+        return _backlog(args, cwd)
     if verb == 'list':
         return listing()
     if verb in {'status', 'show'}:
@@ -321,6 +339,25 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             raise _usage(verb)
         return migrate(*map(Path, words), dry_run=args.dry_run)
     return _help()
+
+
+def _backlog(args: argparse.Namespace, cwd: Path) -> str:
+    """The work-queue verbs (:mod:`dev_lab.dev.taskbacklog`)."""
+    root, words = ledger(), args.words
+    if args.verb == 'backlog' and args.check:
+        return taskbacklog.check(root) or '[task] every open task holds a week of work'
+    slug = bound(cwd, args.task)
+    if args.verb == 'next':
+        item = taskbacklog.claim(root, slug, taskbacklog.session())
+        return f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+    if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
+        item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate)
+        return f'[task] {slug} backlog: {item.line}'
+    if words[:1] == ['done'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+        return f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1]).line}'
+    if not words:
+        return taskbacklog.listed(root, slug)
+    raise _usage(args.verb)
 
 
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
@@ -341,6 +378,9 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--broadcast', action='store_true')
     parser.add_argument('--replace-hand-edit', action='store_true')
     parser.add_argument('--live-only', action='store_true')
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--source')
+    parser.add_argument('--estimate')
     args = parser.parse_args(argv)
     try:
         said = _run(args, cwd or Path.cwd())

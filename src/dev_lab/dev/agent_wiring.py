@@ -254,10 +254,13 @@ WIRING: Final = (
     Wire(('Stop',), 'dev_lab.dev.scratch', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.scratchorphans', detached=True),
     Wire(('Stop',), 'dev_lab.dev.sessionwake', ('stop',), may_block=True),
+    Wire(('Stop',), 'dev_lab.dev.taskbacklog', ('stop',), may_block=True),
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
+    Wire(('Stop',), 'dev_lab.dev.reap', ('--apply',), detached=True),  # D496: past-bound leaks stop at every stop
     Wire(('Stop',), 'dev_lab.dev.taskremind', ('stop',), detached=True),
     Wire(('Stop',), 'dev_lab.dev.machinehooks', ('Stop',), detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.reap', ('--apply',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.reclaimrun', ('--session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.devhost', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.venvfollow', ('--session-start',), detached=True),
