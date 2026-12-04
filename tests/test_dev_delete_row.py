@@ -232,3 +232,9 @@ def test_every_door_the_remedy_names_is_real() -> None:
         'worktrees --no-such-flag',
         'no_such_module',
     ]
+
+
+def test_one_unused_tree_has_a_narrow_door_whatever_its_head() -> None:
+    """O26: ``git worktree remove`` is refused, so the remedy names the single-tree door for a tree on a branch too."""
+    rule = rules_by_id(DENY_RULES)['RECURSIVE-DELETE']
+    assert 'one tree, on a branch or detached: dev_lab.dev.worktrees --remove <name>' in rule.remedy
