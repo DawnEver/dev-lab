@@ -43,6 +43,12 @@ def _clone(forge: Path, path: Path) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def _no_landing_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reads of origin after a push keep their count; only their waits are dropped here."""
+    monkeypatch.setattr(taskclaim, '_LANDING', tuple(0.0 for _ in taskclaim._LANDING))
+
+
 @pytest.fixture
 def forge(tmp_path: Path) -> Path:
     """A bare remote holding the integration branch with one commit."""
@@ -378,3 +384,86 @@ def test_a_dry_run_takeover_fetches_and_checks_out_nothing(forge: Path, tmp_path
     assert 'would take over pr/demo/feat' in said
     assert _git(two, 'for-each-ref') == before
     assert not (two / '.claude' / 'worktrees' / 'demo-feat').exists()
+
+
+def _landed_but_timed_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #2544: the push LANDS on origin, yet its caller sees a timeout (a slow forge, an outer bound)."""
+    real = taskclaim._push
+
+    def slow(place: Path, branch: str) -> tuple[int, str]:
+        real(place, branch)
+        return 124, 'git push timed out after 120 s'
+
+    monkeypatch.setattr(taskclaim, '_push', slow)
+
+
+def test_a_timed_out_push_that_landed_keeps_the_claim(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    _landed_but_timed_out(monkeypatch)
+    opener = _Opener()
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one', opener)
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    assert _git(place, 'rev-parse', '--abbrev-ref', '@{upstream}') == 'origin/pr/demo/feat'
+    assert _git(place, 'rev-parse', 'HEAD') == _git(forge, 'rev-parse', 'pr/demo/feat')
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_a_timed_out_push_whose_ref_another_holds_is_a_race_and_leaves_nothing(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    two = _clone(forge, tmp_path / 'two')
+    _claim(_clone(forge, tmp_path / 'one'), 'session-one')
+    monkeypatch.setattr(taskclaim, '_exists', lambda *_: False)
+    monkeypatch.setattr(taskclaim, '_push', lambda *_: (124, 'git push timed out after 120 s'))
+    with pytest.raises(TaskRefused, match='held by codex:session-one'):
+        _claim(two, 'session-two')
+    assert not _git(two, 'for-each-ref', 'refs/heads/pr/')
+    assert not (two / '.claude' / 'worktrees' / 'demo-feat').exists()
+
+
+def test_a_push_that_really_times_out_and_never_lands_leaves_nothing(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, '#!/bin/sh\nsleep 5\nexit 1\n')
+    monkeypatch.setattr(taskclaim, '_PUSH_TIMEOUT_S', 1)
+    monkeypatch.setattr(taskclaim, '_LANDING', (0.0, 0.0))
+    with pytest.raises(TaskRefused, match=r'(?s)timed out after 1 s.*Door:'):
+        _claim(one, 'session-one')
+    _nothing_made(one, forge)
+
+
+class _Killed(BaseException):
+    """The outer process killed mid-claim: nothing of :func:`taskclaim.start` runs after it."""
+
+
+def _kill(*_: object) -> str:
+    raise _Killed
+
+
+def test_a_rerun_after_a_kill_past_the_push_resumes_the_own_claim(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    with pytest.raises(_Killed):
+        taskclaim.start(one, 'demo', 'feat', base=_BASE, opener=_kill, env={_NATIVE: 'session-one'})
+    said = _claim(one, 'session-one')
+    assert 'resumed pr/demo/feat' in said
+    assert 'forge pr create --head pr/demo/feat' in said  # the draft's door, since it may never have opened
+    assert 'resumed pr/demo/feat' in _claim(_clone(forge, tmp_path / 'two'), 'session-one')
+    with pytest.raises(TaskRefused, match='held by codex:session-one'):  # CONTROL: another session is refused
+        _claim(_clone(forge, tmp_path / 'three'), 'session-two')
+
+
+def test_a_rerun_after_a_kill_before_the_push_resumes_the_local_claim(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    with monkeypatch.context() as patched:
+        patched.setattr(taskclaim, '_push', _kill)
+        with pytest.raises(_Killed):
+            _claim(one, 'session-one')
+    opener = _Opener()
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one', opener)
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
