@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import os
 import sys
 import threading
 import time
@@ -160,8 +159,7 @@ class Rounds:
         if self._walled:
             return
         self._walled = True
-        path = os.environ.get(tickholder.ENV)
-        holder = tickholder.read(Path(path)) if path else None
+        holder = tickholder.running()
         doing = holder.phase if holder else 'an unrecorded phase'
         why = 'ended at its wall' if holder and tickholder.age(holder) >= holder.wall_s else 'stopped'
         body = 'the next tick resumes every run from its last saved step; a wall every tick needs a longer tick_wall'

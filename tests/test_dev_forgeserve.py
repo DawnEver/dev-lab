@@ -847,7 +847,7 @@ def test_every_tick_publishes_the_host_card(monkeypatch, tmp_path: Path) -> None
     cards: list = []
     ticked = TickReport((), (), ('tick',), (), (_waiting('pr', 1, 'not admitted: lacking cpu'),))
     _serve(monkeypatch, tmp_path, ticked, seat=SEAT, cluster=_Slurm, cards=cards, host='base')
-    (card,) = cards
+    *_, card = cards  # one card per round, then the closing one: the last carries the tick
     assert (card.host, card.login, card.platform) == ('ada/alice', 'alice', 'base')
     assert card.supply == {'cpu': 64.0, 'mem_gb': 128.0, 'submits': 10.0}
     assert card.facts == {'partitions': {'defq': 2880}}
@@ -860,7 +860,7 @@ def test_the_card_carries_the_probed_tools_never_the_declarations(monkeypatch, t
     cards: list = []
     found = Presence('femm', present=False, evidence=(Evidence('find', 'not found', NOW.isoformat()),))
     _serve(monkeypatch, tmp_path, TickReport((), (), ()), cards=cards, present=lambda _root: {'femm': found})
-    (card,) = cards
+    *_, card = cards  # one card per round, then the closing one: the last carries the tick
     assert card.tools == {'femm': found.row()}
     assert card.tools_present() == frozenset(), 'absent as probed, whatever a machine file declares'
 
