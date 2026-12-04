@@ -12,7 +12,7 @@ them reaches the same place: :func:`dev_lab.dev._dep_network.run_change` raises 
 that write -- ``dep`` (bootstrap, sync, the venv publish and the box seat it claims) and ``verify`` (its box run) --
 turn such an exception into :func:`refusal`, never a traceback.
 
-THE REFUSAL names the volume and its free space, the largest reclaimable holders by venvprune's own judgement
+THE REFUSAL names the volume and its free space, the largest reclaimable holders by venvprune's own judgment
 (abandoned builds and superseded environments across the checkout's family), the door, and the holders outside
 ``.venvs/`` with how to measure them (SQLite's temp volume, a per-user quota). It removes nothing: the door does.
 """
