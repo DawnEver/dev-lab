@@ -138,8 +138,14 @@ def citations(messages: Iterable[str]) -> list[Citation]:
     return [Citation(m[1], int(m[2])) for text in messages for m in _TRAILER.finditer(text)]
 
 
-def citation_problems(cites: Iterable[Citation], branch_task: str | None, journal: Callable[[str], str]) -> list[str]:
-    """Why each citation is not a user ruling: *journal* reads a task slug's journal text (OSError: none)."""
+def citation_problems(
+    cites: Iterable[Citation], branch_task: str | None, journal: Callable[[str], str], *, stale: str | None = None
+) -> list[str]:
+    """Why each citation is not a user ruling: *journal* reads a task slug's journal text (OSError: none).
+
+    *stale*: why the ledger *journal* reads may lag its origin (:func:`dev_lab.dev.taskpublish.refresh`), named
+    wherever a cited row is not found, so a ruling landed upstream is never reported missing without it.
+    """
     from dev_lab.dev.taskjournal import USER_RULING, scan  # noqa: PLC0415 -- only a citing commit pays for the journal
 
     problems: list[str] = []
@@ -156,7 +162,7 @@ def citation_problems(cites: Iterable[Citation], branch_task: str | None, journa
         if cite.n not in decisions:
             problems.append(
                 f'User-Ruling: {cite} -- task {slug} records no decision D{cite.n}: journal the user words '
-                'first (or fetch the ledger if it landed upstream), or cite another task as `User-Ruling: <task>/D<n>`'
+                'first, or cite another task as `User-Ruling: <task>/D<n>`' + (f'; but {stale}' if stale else '')
             )
         elif not USER_RULING.match(decisions[cite.n]):
             said = decisions[cite.n][:80]
