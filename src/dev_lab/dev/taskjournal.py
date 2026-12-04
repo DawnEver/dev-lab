@@ -34,6 +34,7 @@ __all__ = [
     'Record',
     'RepeatedId',
     'amend_door',
+    'digest',
     'frontmatter',
     'parse',
     'record',
@@ -204,6 +205,18 @@ def rulings(
         rank = 2 if whole else 0 if mark.startswith('LIVE') else 1
         hits.append((rank, -n, f'D{n} ({date}) {mark}: {text}'))
     return [line for _, _, line in sorted(hits)]
+
+
+def digest(journal: Journal, *, limit: int = 8, width: int = 160) -> list[str]:
+    """At most *limit* live rulings, one line of at most *width* characters each: standing ones, then the newest.
+
+    A wholly superseded ruling is never listed; the SessionStart digest (:mod:`dev_lab.dev.taskmodules`) reads it.
+    """
+    replaced = superseded(journal)
+    live = [d for d in journal.decisions if f'D{d[0]}' not in replaced]
+    order = sorted(live, key=lambda d: (d[0] not in journal.standing, -d[0]))[:limit]
+    lines = [f'D{n} ({date}): {text}' for n, date, text in order]
+    return [line if len(line) <= width else line[: width - 3] + '...' for line in lines]
 
 
 def amend_door(line: int, free: str, repeated: str) -> str:
