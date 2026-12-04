@@ -213,6 +213,7 @@ def tick(
     yields: Callable[[Candidate], str] | None = None,
     slice_s: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    cores_held: str = '',
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
 
@@ -248,6 +249,8 @@ def tick(
     a part it holds waits, named. ``None`` holds nothing. *slice_s* is the pass's TIME SLICE, counted on *clock* from
     the tick's start (G-REQ-STARVE: a 25 min pass never reached its requests): once spent, a part is not considered
     and waits, named (:data:`~dev_lab.dev.forgeschedule.SLICE_SPENT`), while every request still is. ``None``: no slice.
+    *cores_held* is the cluster standing's concurrent-core line (:func:`dev_lab.dev.forgeslurm.cores_held`), said
+    on a ``cpu`` refusal; ``''`` on a box.
     """
     began = clock()
     lines = status_flushed(root, client)
@@ -293,6 +296,7 @@ def tick(
         test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
         files_held=account_files_held if serve.hpc else lambda: '',
+        cores_held=cores_held,
         runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches

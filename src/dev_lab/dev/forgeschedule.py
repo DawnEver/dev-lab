@@ -41,6 +41,10 @@ family default and a repository overrides key by key (a table key by table key):
     prior_cost = "4 h"
     request_unadmitted = "6 h"         # a request waiting unclaimed this long is told why, once
 
+``daily_budget`` is an OPTIONAL per-ref meter of a day's core time; it is not the HPC limit. What a cluster seat may
+hold AT ONCE is each grant's ``concurrent_cores`` (``[[hpc.grant]]``, default 16; U-HPC-CONCURRENT, user ruling
+2026-12-03), judged at admission as the supply's ``cpu`` (:mod:`dev_lab.dev.forgetake`).
+
 Every duration is a quantity string (:mod:`lab_commons.quantity`); the loader maps it onto
 :class:`~lab_commons.compute.model.Schedule`'s hour fields, and a retired unit-suffixed key (``prior_cost_h``,
 ``starve_after_hours``, ...) is refused with its new line (user ruling 2026-11-25).

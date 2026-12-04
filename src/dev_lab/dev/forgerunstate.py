@@ -103,13 +103,16 @@ class Standing:
     """What this account can take on, read locally on the login node: its supply, the last day's use, facts.
 
     *ceiling_gb* is the most memory one task may ask of any grant (:func:`lab_commons.hpc.plan.grantable_gb`;
-    ``None``: no ceiling), the bound a cluster part's demand is held to.
+    ``None``: no ceiling), the bound a cluster part's demand is held to. *cores_held* names each grant's
+    concurrent-core ceiling against what its pending and running tasks hold (:func:`dev_lab.dev.forgeslurm.cores_held`;
+    ``''``: no ceiling), what a ``cpu`` refusal says.
     """
 
     supply: Supply
     usage: dict[str, float] = dataclasses.field(default_factory=dict)
     facts: dict[str, object] = dataclasses.field(default_factory=dict)
     ceiling_gb: float | None = None
+    cores_held: str = ''
 
 
 @dataclass(frozen=True)
