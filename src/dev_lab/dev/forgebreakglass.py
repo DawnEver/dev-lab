@@ -297,10 +297,8 @@ def wave_main(
     parser.add_argument('--hours', type=float, default=WAVE_HOURS, help='open: the wave window in hours (D495: a week)')
     parser.add_argument('--max-merges', type=int, default=WAVE_MERGES, help='open: the merge cap of the wave (D495)')
     args = parser.parse_args(argv)
-    if args.action == 'open' and not _integrator_or_refuse('breakglass open'):
+    if (args.action == 'open' and not _integrator_or_refuse('breakglass open')) or (config := _endpoint(table)) is None:
         return _REFUSED
-    if (config := _endpoint(table)) is None:
-        return 2
     if args.action == 'open' and args.preflight:
         return _preflight(args, config, retrying(send, sleep=sleep), home, preflight_)
     request: dict[str, Any] = {'action': args.action}
