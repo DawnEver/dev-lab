@@ -32,11 +32,12 @@ from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.familyroot import family_root
 from dev_lab.dev.hpcaccount.spec import KIT
+from dev_lab.dev.hpcaccount.transport import DEPLOY_S
 from dev_lab.dev.prcurrent import fetch_ref
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.worktreeplace import home
 
-__all__ = ['AT_INTEGRATION', 'PINNED', 'RULE', 'at_integration', 'deploy_gate', 'kit_behind', 'kit_checkout']
+__all__ = ['AT_INTEGRATION', 'PINNED', 'RULE', 'at_integration', 'deploy_gate', 'kit_behind', 'kit_checkout', 'say']
 
 RULE = 'DEPLOY-FROM-INTEGRATION'
 AT_INTEGRATION = '--at-integration'
@@ -44,6 +45,15 @@ AT_INTEGRATION = '--at-integration'
 PINNED = '--pinned'
 Fetch = Callable[[Path, str], str | None]
 Integration = Callable[[Path], str | None]
+
+
+def say(line: str) -> None:
+    """One deploy-fleet line, flushed at once: a run killed mid-way (a caller's ``timeout``) keeps every line said.
+
+    2026-12-04: a deploy run into a log file block-buffered its stdout; killed at its caller's 45 min ``timeout``, its
+    log ended at the bootstrap although four accounts had deployed.
+    """
+    emit(line, flush=True)
 
 
 def _is_kit(path: Path) -> bool:
@@ -121,18 +131,18 @@ def deploy_gate(args: argparse.Namespace) -> int | None:
     who = ', '.join(args.account) or 'every account'
     found = kit_checkout()
     if isinstance(found, str):
-        emit(f'deploy-fleet: refused, {who} not deployed -- {found}')
+        say(f'deploy-fleet: refused, {who} not deployed -- {found}')
         return 2
     kit, running = found
     if args.at_integration:
         rest = [*(f'--account={a}' for a in args.account), *(['--dry-run'] if args.dry_run else [])]
-        return at_integration(kit, rest, say=emit, ref=args.ref)
+        return at_integration(kit, rest, say=say, ref=args.ref)
     why = kit_behind(kit, pinned=args.pinned) if running else (
         f'{RULE}: this runs dev_lab installed in {sys.prefix}, not the kit checkout {kit}, so what it '
         f'would deploy cannot be judged current: rerun with {AT_INTEGRATION}, or from {kit}'
     )  # fmt: skip
     if why:
-        emit(f'deploy-fleet: refused, {who} not deployed -- {why}')
+        say(f'deploy-fleet: refused, {who} not deployed -- {why}')
         return 2
     return None
 
@@ -187,6 +197,7 @@ def at_integration(
     say(f'deploy-fleet: deploying origin/{name} {pin} from {tree}')
     try:
         bootstrap = [sys.executable, '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)]
+        say(f'deploy-fleet: bootstrapping the worktree -- {" ".join(bootstrap)}')
         if rc := run(bootstrap, check=False).returncode:
             say(f'deploy-fleet: FAILED at bootstrap -- {RULE}: the worktree of origin/{name} at {tree} did not '
                 f'bootstrap (exit {rc}; its lines above name the step). Door: remove that cause, then rerun with '
@@ -198,10 +209,17 @@ def at_integration(
                 f'import dev_lab.dev.hpcaccount (exit {rc}), so nothing is deployed from it. Door: '
                 f'{" ".join(bootstrap)} to read why, then rerun with {AT_INTEGRATION}')  # fmt: skip
             return 2
-        inner = [str(python), '-m', 'dev_lab.dev.hpcaccount', 'deploy-fleet', *argv, PINNED, pin]
+        # -u: the inner run's lines reach the log as said, so a run killed mid-way still shows how far it got.
+        inner = [str(python), '-u', '-m', 'dev_lab.dev.hpcaccount', 'deploy-fleet', *argv, PINNED, pin]
+        say(
+            f'deploy-fleet: bootstrapped; starting the deploy -- it waits up to {DEPLOY_S / 60:.0f} min for the '
+            "remotes after a live serve tick ends: a caller's timeout shorter than that cuts it mid-deploy"
+        )
         rc = run(inner, cwd=tree, check=False).returncode
         if rc:
             say(f'deploy-fleet: FAILED -- the deploy of origin/{name} from {tree} exited {rc}; each account says why')
+        else:
+            say('deploy-fleet: the deploy exited 0')
         return rc
     finally:
         _remove(git, tree, say=say, run=run)
