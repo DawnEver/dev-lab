@@ -16,7 +16,7 @@ under the tap state lock). Whichever waiting process polls arbitrates EVERY pend
 never steal each other's press. The bot must be one no other process polls or webhooks (the alert sender only
 SENDS, so the alerts bot may serve; the workstation session bridge's bot may not).
 
-THE SAFETY MODEL (mirrors the session bridge's Approvals): a press is honoured only when it comes from the declared
+THE SAFETY MODEL (mirrors the session bridge's Approvals): a press is honored only when it comes from the declared
 numeric user id (``telegram_user``), on the very message posted for that nonce in the declared chat, before the
 expiry, and only the FIRST decision stands -- a replay, a late press, another user's press, a press on another
 message and an unknown nonce are each refused with a named cause (answered to the presser and, except the unknown
@@ -183,7 +183,7 @@ class TapDoor:
         offset_file.write_text(str(offset), encoding='utf-8')
 
     def _arbitrate(self, press: Mapping[str, Any]) -> str:
-        """Decide one press; what the presser is told. Only the first honoured decision of a nonce stands."""
+        """Decide one press; what the presser is told. Only the first honored decision of a nonce stands."""
         choice, _, nonce = str(press.get('data', '')).partition(':')
         record = self._load(nonce) if choice in {_APPROVE, _DENY} else None
         if record is None:
