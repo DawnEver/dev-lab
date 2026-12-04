@@ -14,8 +14,8 @@ import re
 
 import pytest
 
-from dev_lab.dev._layout_table import LayoutNotDeclared, declared_layout
 from dev_lab.dev.layout import layout_violations, refuse_layout
+from dev_lab.dev.layout_table import LayoutNotDeclared, declared_layout
 from tests.test_dev_layout import _HOMES, _checkout, _plant
 
 _BODY = f"""doc_sites = ['pdoc', 'cargo-doc']
