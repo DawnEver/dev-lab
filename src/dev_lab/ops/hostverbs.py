@@ -40,6 +40,7 @@ from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.consentrole import Consent
 from dev_lab.ops.giteaadmin import ForgeRefused
 from dev_lab.ops.installunits import UNIT
+from dev_lab.ops.statelock import StateBusy
 from dev_lab.supervise.alert import Notifier
 from dev_lab.supervise.notice import Context, Notice, host_label
 
@@ -206,7 +207,11 @@ def _issuer(config: OpsConfig, role: Consent) -> Issuer:
 
 
 def breakglass_verb(config: OpsConfig, verb: str) -> int:
-    """``breakglass serve|tick``: the break-glass wave server, or one tick of it."""
+    """``breakglass serve|tick``: the break-glass wave server, or one tick of it; 0 done, 2 refused, 1 failed.
+
+    A role lock another session held past its wait is said as ``busy: ...`` (exit 1, no traceback): nothing was
+    done, and the client sends an idempotent request again (:func:`dev_lab.dev.forgebreakglass.retrying`).
+    """
     role = config.breakglass
     if role is None:
         emit(f'[ops] {config.path} enables no [ops.breakglass]', err=True)
@@ -231,6 +236,9 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
     except breakglass.BreakglassRefused as refused:
         emit(f'refused: {refused}', err=True)
         return 2
+    except StateBusy as busy:
+        emit(f'busy: {busy}; nothing was done: send it again', err=True)
+        return 1
     emit(said)
     return 0
 
