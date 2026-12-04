@@ -178,3 +178,18 @@ def test_sweep_stops_what_apply_stops(tmp_path: Path, monkeypatch: pytest.Monkey
     lines = reap.sweep(kill=lambda pid: killed.append(pid) or frozenset({pid}))
     assert sorted(killed) == [90, 91]
     assert 'reap: stopped 91 box-holder and its tree (1 gone)' in lines
+
+
+def test_a_detached_deploy_fleet_is_live_work_up_to_its_own_wall(tmp_path: Path) -> None:
+    """2026-12-04: a deploy waits up to 45 min for a live serve tick, then up to DEPLOY_S for its remotes.
+
+    Started detached (its shell gone), its tree holds each account's ssh: the catch-all's 600 s would kill a deploy
+    mid-way. PLANTED CONTROL: past its wall it is a leak.
+    """
+    from dev_lab.dev.hpcaccount.transport import DEPLOY_S  # noqa: PLC0415 -- the bound the row must sit past
+
+    line = 'C:/k/.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount deploy-fleet --at-integration --account u1'
+    assert _find([_p(80, 999, line, age=DEPLOY_S + 1800.0)], tmp_path) == []
+    inner = 'C:/k/.claude/worktrees/deploy-at-integration-x/.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount '
+    assert _find([_p(81, 999, inner + 'deploy-fleet --account=u1 --pinned abc', age=DEPLOY_S)], tmp_path) == []
+    assert _find([_p(82, 999, line, age=3 * DEPLOY_S)], tmp_path) == [82]

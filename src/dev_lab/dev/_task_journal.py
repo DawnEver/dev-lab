@@ -8,6 +8,10 @@ whose text carries :data:`~dev_lab.dev.taskjournal.USER_RULING` is refused. :fun
 when :func:`~dev_lab.dev.taskproof.user_said` finds those words typed by the user in this session's transcript, and
 otherwise journals an agent decision and says why; :func:`ratify` marks a row already journaled the same way,
 against a named session.
+
+EVERY READ HERE ANSWERS FROM A FRESH LEDGER (:func:`~dev_lab.dev.taskpublish.refresh`): :func:`decide` refuses to
+number from a clone it cannot make fresh (its D<n> would collide with origin's), and :func:`rulings` and
+:func:`ratify` never answer "not found" from one -- that answer becomes a refusal naming how far behind it is.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskdecider, taskjournal, taskproof
+from dev_lab.dev import _task_broadcast, taskdecider, taskjournal, taskproof, taskpublish
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
 from dev_lab.dev.taskjournal import LINE
@@ -136,6 +140,9 @@ def decide(
     is stripped: the journal mints the id, and the user's words start after it.
     """
     text = _OWN_ID.sub('', text, count=1)
+    if stale := taskpublish.refresh(ledger()):
+        msg = f"decide refused: a decision is numbered from a fresh ledger, or its D<n> collides with origin's. {stale}"
+        raise TaskRefused(msg)
     found = open_record(ledger(), slug)
     cited = tuple(_cited(found, c) for c in supersedes)
     mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
@@ -157,13 +164,24 @@ def decide(
     return line
 
 
-def rulings(slug: str, words: Sequence[str], *, live_only: bool = False) -> str:
-    """The decisions of *slug* on the topic *words* (``topics.toml`` in the task folder declares synonyms)."""
+def rulings(slug: str, words: Sequence[str], *, live_only: bool = False, say: Callable[[str], None] = _STDERR) -> str:
+    """The decisions of *slug* on the topic *words* (``topics.toml`` in the task folder declares synonyms).
+
+    Read from a fresh ledger: one that cannot be made fresh refuses where it would match nothing, and *say* (stderr)
+    names it beside what it does match.
+    """
+    stale = taskpublish.refresh(ledger())
     found = open_record(ledger(), slug, strict=False)
     table = found.dir / 'topics.toml'
     synonyms = tomllib.loads(table.read_text(encoding='utf-8')) if table.is_file() else {}
     lines = taskjournal.rulings(found.journal, words, synonyms, live_only=live_only)
-    return '\n'.join(lines) if lines else f'no ruling of {slug} matches {" ".join(words) or "(any)"}'
+    none = f'no ruling of {slug} matches {" ".join(words) or "(any)"}'
+    if stale and not lines:
+        msg = f'{none} in a ledger that may lack it: {stale}'
+        raise TaskRefused(msg)
+    if stale:
+        say(stale)
+    return '\n'.join(lines) if lines else none
 
 
 def rebroadcast(slug: str, *, broadcast: _task_broadcast.Broadcast) -> str:
@@ -197,6 +215,7 @@ def ratify(
     The words are *reason*, else the ones the row keeps (:func:`~dev_lab.dev.taskjournal.words_of`); *session*
     defaults to this process's. Anything unproven refuses and the row stays unchanged; the audit line is returned.
     """
+    stale = taskpublish.refresh(ledger())
     found = open_record(ledger(), slug, strict=False)
     rows = [
         (at, line, m)
@@ -208,7 +227,7 @@ def ratify(
         if rows:
             door = taskjournal.amend_door(rows[1][0], found.journal.next_free('D'), f'D{number}')
         msg = f'ratify refused: {slug} holds {len(rows)} rows minting D{number}. Door: {door}'
-        raise TaskRefused(msg)
+        raise TaskRefused(f'{msg}\n{stale}' if stale else msg)
     ((at, old, m),) = rows
     old, text = old.rstrip('\r'), m[7]
     if taskjournal.USER_RULING.match(text):

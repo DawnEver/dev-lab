@@ -483,7 +483,8 @@ def test_a_request_off_the_trunks_runs_only_for_an_author_this_host_allows(serve
     assert not [r for r in Recorder.received if r['method'] == 'POST'], 'another host may allow the author'
     (waiting,) = [item for item in report.queue if item.candidate.kind == REQUEST]
     assert waiting.blocked == (
-        f"{sha[:12]} is on neither integrate/main nor main, and mallory is not in this host's [requests] authors"
+        f"{sha[:12]} is on neither integrate/main nor main, and mallory is not in this host's [requests] authors: "
+        "land it on integrate/main, or add mallory to [requests] authors in this account's hosts/<cluster>-<user>.toml"
     )
     mine = {'id': 2, 'context': 'request/9', 'status': 'pending', 'description': ME.description()}
     answer('GET', f'{API}/statuses/{sha}', (200, [done]), (200, [done, mine]))

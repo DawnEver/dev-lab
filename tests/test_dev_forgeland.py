@@ -64,6 +64,11 @@ class Fake:
     checked: list[tuple[str, tuple[str, ...]]] = field(default_factory=list)
     merged_now: list[int] = field(default_factory=list)
     tip_sha: str = TIP
+    # --batch: what each folded commit holds, the pairs whose fold conflicts, the PRs that turn a tree holding them red
+    holds: dict[str, frozenset[str]] = field(default_factory=dict)
+    clash: set[frozenset[str]] = field(default_factory=set)
+    poison: dict[str, str] = field(default_factory=dict)  # merge sha -> the check it fails
+    folds: int = 0
 
     def merge_sha(self, pull: PullRequest) -> str:
         return f'm{pull.number:039d}'
@@ -83,7 +88,18 @@ class Fake:
         if sha in self.slow:
             msg = f'in the check `pyright` of {sha[:12]}'
             raise DeadlineSpent(msg)
+        if failed := sorted(self.poison[one] for one in self.holds.get(sha, ()) if one in self.poison):
+            return Checked(tuple(failed))
         return Checked(('pyright (1 regression)',)) if sha in self.red else Checked()
+
+    def fold(self, _root: Path, onto: str, head: str) -> CatchUp:
+        held = self.holds.get(onto, frozenset())
+        if any(frozenset({head, one}) in self.clash for one in held):
+            return CatchUp(onto, conflicts=('src/a.py',))
+        self.folds += 1
+        sha = f'f{self.folds:039d}'
+        self.holds[sha] = held | {head}
+        return CatchUp(sha)
 
     def merge(self, number: int) -> int:
         if number in self.refuse:
@@ -104,6 +120,7 @@ class Fake:
             check=self.check,
             merge=self.merge,
             tip=lambda _root, _branch: self.tip_sha,
+            fold=self.fold,
             now=lambda: 0.0,
         )
 
@@ -251,3 +268,99 @@ def test_the_check_set_is_verify_static_judges_and_cargo_only_for_rust(tmp_path:
 def test_added_lines_reads_only_the_added_side() -> None:
     text = _diff('a.rs', 'one', 'two') + 'diff --git a/b b/b\n--- a/b\n+++ b/b\n@@ -3 +3 @@\n-old\n+new\n'
     assert added_lines(text) == [('a.rs', 1, 'one'), ('a.rs', 2, 'two'), ('b', 3, 'new')]
+
+
+def _batch(fake: Fake, count: int) -> list[int]:
+    return [fake.pull(f'{chr(ord("c") + at)}{at}') for at in range(count)]
+
+
+def test_a_green_batch_is_checked_once_on_one_combined_tree_and_judged_once_after(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    numbers = _batch(fake, 4)
+    fake.paths[numbers[1]] = ('rust/crates/a/src/lib.rs',)
+    assert land(root, numbers, fake.doors(), batch=True) == 0
+    lines = _lines(capsys)
+    assert all(lines[number].startswith(f'#{number} LANDED') for number in numbers)
+    assert fake.merged_now == numbers
+    (pre, _), post = fake.checked[0], fake.checked[1]
+    assert len(fake.checked) == 2, 'one check of the combined tree, one of the trunk after the batch'
+    assert fake.holds[pre] == {fake.merge_sha(fake.forge.pr_view(number)) for number in numbers}
+    assert post == (f'{numbers[-1]:040d}', ('src/a.py', 'rust/crates/a/src/lib.rs'))
+    assert {row['combined'] for row in _records(root)} == {pre}
+    assert {row['precheck'] for row in _records(root)} == {forgeland.BATCH_GREEN}
+
+
+def test_a_red_batch_is_bisected_to_the_culprit_with_its_evidence_and_the_rest_lands(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    numbers = _batch(fake, 5)
+    culprit = numbers[3]
+    fake.poison[fake.merge_sha(fake.forge.pr_view(culprit))] = 'ownerdag (a cycle)'
+    assert land(root, numbers, fake.doors(), batch=True) == 0
+    lines = _lines(capsys)
+    rest = [number for number in numbers if number != culprit]
+    assert lines[culprit].startswith(f'#{culprit} SKIPPED it turns the batch red: ownerdag (a cycle)')
+    assert f'with {" ".join(f"#{one}" for one in numbers[:3])}, green without it)' in lines[culprit]
+    assert fake.merged_now == rest
+    assert all(lines[number].startswith(f'#{number} LANDED') for number in rest)
+    landed_in = {row['combined'] for row in _records(root) if row['kind'] == 'LANDED'}
+    assert len(landed_in) == 1
+    assert {sha for sha, _ in fake.checked[:-1]} >= landed_in, 'the landed set was itself checked green'
+    assert not fake.check(root, landed_in.pop(), (), 0.0).failed
+
+
+def test_two_culprits_are_both_named_and_no_green_pr_is_blamed(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = Fake()
+    numbers = _batch(fake, 4)
+    for culprit in (numbers[0], numbers[2]):
+        fake.poison[fake.merge_sha(fake.forge.pr_view(culprit))] = f'pyright (#{culprit})'
+    assert land(root, numbers, fake.doors(), batch=True, dry_run=True) == 0
+    lines = _lines(capsys)
+    assert lines[numbers[0]].startswith(f'#{numbers[0]} SKIPPED it turns the batch red: pyright (#{numbers[0]}) (on')
+    assert lines[numbers[0]].endswith(' alone) -- door: fix it on pr/t/c0, push, then rerun')
+    assert lines[numbers[2]].startswith(f'#{numbers[2]} SKIPPED it turns the batch red: pyright (#{numbers[2]})')
+    assert lines[numbers[1]].startswith(f'#{numbers[1]} WOULD-LAND')
+    assert lines[numbers[3]].startswith(f'#{numbers[3]} WOULD-LAND')
+    assert fake.merged_now == []
+
+
+def test_a_conflict_with_the_batch_so_far_is_set_aside_and_the_batch_goes_on(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    numbers = _batch(fake, 3)
+    shas = [fake.merge_sha(fake.forge.pr_view(number)) for number in numbers]
+    fake.clash.add(frozenset({shas[0], shas[1]}))
+    assert land(root, numbers, fake.doors(), batch=True) == 0
+    lines = _lines(capsys)
+    assert lines[numbers[1]].startswith(
+        f'#{numbers[1]} SKIPPED conflict with the batch so far (#{numbers[0]}) on src/a.py'
+    )
+    assert fake.merged_now == [numbers[0], numbers[2]]
+
+
+def test_a_batch_gates_each_pr_before_the_check_and_stops_when_it_breaks_the_trunk(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = Fake()
+    held, *numbers = _batch(fake, 3)
+    hold(fake.forge, held)
+    fake.red.add(f'{numbers[-1]:040d}')  # the trunk once the batch landed
+    assert land(root, [held, *numbers], fake.doors(), batch=True) == 3
+    captured = capsys.readouterr()
+    assert f'#{held} SKIPPED held' in captured.out
+    assert f'the batch {" ".join(f"#{one}" for one in numbers)} BROKE integrate/main' in captured.err
+    assert fake.merged_now == numbers
+
+
+def test_a_spent_batch_deadline_refuses_every_undecided_pr(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    fake = Fake()
+    numbers = _batch(fake, 2)
+    fake.slow.add('f' + '0' * 37 + '02')  # the combined commit of both
+    assert land(root, numbers, fake.doors(), batch=True) == 2
+    lines = _lines(capsys)
+    assert all('REFUSED the batch check ran out' in lines[number] for number in numbers)
+    assert fake.merged_now == []

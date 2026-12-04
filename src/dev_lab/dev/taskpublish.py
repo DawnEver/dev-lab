@@ -9,9 +9,16 @@
   publish is REPORTED by name with its door and never raised: the local write already stands;
 * :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand: the one a diverged ledger
   clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
-* :func:`ahead_warning` -- every task verb names a clone ahead of its origin: the count and the same door.
+* :func:`ahead_warning` -- every task verb names a clone ahead of its origin: the count and the same door;
+* :func:`refresh` -- THE READ SIDE (v1, 2026-12-04: a clone 18 rulings behind origin answered D505 "not found"):
+  every reader that answers from the ledger (``task rulings``, ``decide``'s numbering, ``ratify``, the
+  ``User-Ruling`` trailer guard, the SessionStart rulings digest) first fetches ``origin`` through the same netverb
+  loop, bounded by :data:`READ_ATTEMPTS` and :data:`READ_TIMEOUT_S`, under the same lock, and fast-forwards a clean
+  clone. One it cannot make fresh -- the fetch failed, a tracked change, or local commits it cannot fast-forward
+  over -- is said as ``the tasks ledger is N commits behind origin`` (or ``unverified: <why>``) with the same door,
+  which the reader turns into a refusal wherever it would otherwise answer "not found".
 
-A clone with no ``origin`` remote has nowhere to publish: both stay silent.
+A clone with no ``origin`` remote has nowhere to publish or refresh from: all stay silent.
 """
 
 from __future__ import annotations
@@ -27,7 +34,7 @@ from lab_commons.log import emit
 from dev_lab.dev._task_io import GIT, git, locked
 from dev_lab.dev.taskledger import ledger
 
-__all__ = ['REMOTE', 'ahead_warning', 'door', 'main', 'publish']
+__all__ = ['READ_ATTEMPTS', 'READ_TIMEOUT_S', 'REMOTE', 'ahead_warning', 'door', 'main', 'publish', 'refresh']
 
 #: The remote the ledger clone publishes to.
 REMOTE: Final = 'origin'
@@ -35,6 +42,9 @@ REMOTE: Final = 'origin'
 RACE_ATTEMPTS: Final = 6
 #: The jittered pause between two rounds, in seconds: seats racing one ref must not retry in lockstep.
 RACE_BACKOFF_S: Final = (0.5, 4.0)
+#: A reader's fetch: at most this many tries, each bounded, so a reader never hangs on a dead remote.
+READ_ATTEMPTS: Final = 2
+READ_TIMEOUT_S: Final = 30.0
 _sleep = time.sleep
 
 
@@ -103,6 +113,52 @@ def _merged(root: Path) -> str | None:
         f'the local write stands, unpublished.\nDoor: git -C {root.as_posix()} merge {upstream} '
         f'(resolve, commit), then {door(root)}'
     )
+
+
+def refresh(root: Path) -> str | None:
+    """Fetch origin, fast-forward the clean ledger clone at *root*; ``None`` when it holds origin's tip, else why not.
+
+    The answer is the warning a reader names: how many commits behind origin the clone stays, or why that is
+    unverified, and :func:`door`. Never merges a diverged clone nor touches a dirty one: :func:`door` does.
+    """
+    from dev_lab.dev.netverb import run_network_verb  # noqa: PLC0415 -- the retry loop, only when a reader runs
+
+    if not _has_origin(root):
+        return None
+    with locked(root):
+        fetched = run_network_verb(
+            [GIT, 'fetch', '-q', REMOTE], cwd=root, attempts=READ_ATTEMPTS, timeout=READ_TIMEOUT_S, sleep=_sleep
+        )
+        if not fetched.ok:
+            why = next(iter(fetched.remedy.splitlines()), 'no answer')
+            return _stale(root, f'unverified against {REMOTE}: the fetch failed ({why})')
+        return _fast_forward(root)
+
+
+def _fast_forward(root: Path) -> str | None:
+    """Fast-forward the fetched, clean clone at *root* to its origin tip; ``None`` when it holds it, else why not."""
+    code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
+    upstream = f'{REMOTE}/{branch}'
+    if code != 0 or git(root, 'rev-parse', '--verify', '-q', upstream)[0] != 0:
+        return None  # detached, or origin holds no such branch yet: nothing to be behind
+    code, said = git(root, 'rev-list', '--count', f'HEAD..{upstream}')
+    if code != 0 or not said.isdigit():
+        return _stale(root, f'unverified against {upstream}: git rev-list failed ({said or code})')
+    behind = int(said)
+    if behind == 0:
+        return None
+    count = f'{behind} commit{"s" if behind != 1 else ""} behind {upstream}'
+    if git(root, 'status', '--porcelain', '--untracked-files=no')[1]:
+        return _stale(root, f'{count}; it holds a tracked change, so it was not moved')
+    code, said = git(root, 'merge', '--ff-only', '-q', upstream)
+    if code != 0:
+        reason = said.splitlines()[-1] if said else f'exit {code}'
+        return _stale(root, f'{count}; it holds local commits and cannot fast-forward ({reason})')
+    return None
+
+
+def _stale(root: Path, why: str) -> str:
+    return f'[task] the tasks ledger {root.as_posix()} is {why}.\nDoor: {door(root)}'
 
 
 def ahead_warning(root: Path) -> str | None:

@@ -8,7 +8,17 @@ prompt as a message the user typed, dated within :data:`TYPED_SLACK_S` of the gr
 A RULING'S PROOF is the same reading (the D487-D503 gap, 2026-12-04): :func:`user_said` finds words the user typed in
 a session's transcript, read directly so no hook need have run (hooks may be off, D500). A tool result, a meta line
 (a peer's cross-session message, a notification), a channel message and a block inside a typed prompt that the user
-did not word -- fenced, tagged or ``>``-quoted, i.e. pasted -- are not the user's words.
+did not word -- fenced, tagged or ``>``-quoted, i.e. pasted -- are not the user's words; the user's own line beside
+such a block is (a short reason then verifies as the whole of the prompt outside its pasted blocks).
+
+A MID-TURN MESSAGE IS THE USER'S WORDS ONLY IN THE HARNESS'S OWN LINE (:func:`_queued`). Read off real transcripts
+(2026-12-04): a message typed while a turn runs is written as its OWN top-level transcript line, ``type:
+attachment`` with ``attachment: {type: queued_command, commandMode: prompt, origin: {kind: human}, humanTurn: true,
+prompt: <the raw words>}``; the wrapping the model sees ("The user sent a new message while you were working: ...")
+lives only in that line's ``rendered`` copy and in ``api-request-blob`` lines, neither read here. A tool's output
+is a string nested inside a ``user`` line's ``tool_result`` block (and its ``toolUseResult``) and never becomes a
+top-level line, so a command printing that sentence proves nothing. A peer's, a channel's, a coordinator's or a
+task notification's queued line carries another ``origin`` kind and no ``humanTurn``, and is refused.
 """
 
 from __future__ import annotations
@@ -95,6 +105,36 @@ def _human(entry: dict[str, object], session: object) -> bool:
     )
 
 
+def _queued(entry: dict[str, object], session: object) -> str | None:
+    """The words of *entry* when it is the harness's line for a message the user typed MID-TURN in *session*."""
+    attachment = entry.get('attachment')
+    if (
+        entry.get('type') != 'attachment'
+        or entry.get('sessionId') != session
+        or entry.get('isSidechain')
+        or entry.get('isMeta')
+        or not isinstance(attachment, dict)
+    ):
+        return None
+    queued = cast('dict[str, object]', attachment)
+    prompt = queued.get('prompt')
+    human = (
+        queued.get('type') == 'queued_command'
+        and queued.get('commandMode') == 'prompt'
+        and queued.get('origin') == {'kind': 'human'}
+        and queued.get('humanTurn') is True
+    )
+    return prompt if human and isinstance(prompt, str) else None
+
+
+def _said_in(entry: object, session: object) -> str | None:
+    """The words the user typed in transcript line *entry* of *session*: a top-level prompt or a mid-turn message."""
+    if not isinstance(entry, dict):
+        return None
+    line = cast('dict[str, object]', entry)
+    return _text(line) if _human(line, session) else _queued(line, session)
+
+
 def _text(entry: dict[str, object]) -> str | None:
     """The typed text of message line *entry*: its string content or its text blocks (a tool_result block: none)."""
     message = entry.get('message')
@@ -171,17 +211,22 @@ def _spaced(text: str) -> str:
 
 
 def _holds(text: str, words: str) -> bool:
-    """Whether typed *text* holds *words* in the user's own wording: a whole prompt, or a phrase of a long reason."""
+    """Whether typed *text* holds *words* in the user's own wording, outside its pasted blocks.
+
+    A short reason must be all of the prompt's own words; a long one a phrase of them.
+    """
+    own = _spaced(_QUOTED.sub(' ', text))
     if len(words.split()) < REASON_WORDS:
-        return _spaced(text) == words
-    return re.search(rf'(?<!\w){re.escape(words)}(?!\w)', _spaced(_QUOTED.sub(' ', text))) is not None
+        return own == words
+    return re.search(rf'(?<!\w){re.escape(words)}(?!\w)', own) is not None
 
 
 def user_said(words: str, session: str | None = None) -> Said:
     """*words* as the user typed them in *session* (default: this process's), read from its harness transcript.
 
     Raises:
-        Unsaid: naming why -- no session, no transcript, or no main-thread prompt the user typed holding *words*.
+        Unsaid: naming why -- no session, no transcript, or no main-thread prompt or mid-turn message the user
+            typed holding *words*.
 
     """
     here, plain = session_here() if session is None else session, _spaced(words)
@@ -203,18 +248,15 @@ def user_said(words: str, session: str | None = None) -> Said:
     for line in reversed(lines):
         with contextlib.suppress(ValueError):
             entry: object = json.loads(line)
-            if not isinstance(entry, dict):
-                continue
-            typed = cast('dict[str, object]', entry)
-            text = _text(typed) if _human(typed, here) else None
+            text = _said_in(entry, here)
             if text is not None and _holds(text, plain):
-                stamp = datetime.fromisoformat(str(typed.get('timestamp', '')))
+                stamp = datetime.fromisoformat(str(cast('dict[str, object]', entry).get('timestamp', '')))
                 return Said(plain, here, stamp.astimezone(UTC).date().isoformat())
     short = len(plain.split()) < REASON_WORDS
     msg = (
-        f'session {here!r} holds no prompt the user typed containing {plain!r}'
+        f'session {here!r} holds no prompt the user typed containing {plain!r}, top-level or mid-turn'
         + (f' ({REASON_WORDS - 1} words or fewer verify only as a whole prompt)' if short else '')
-        + '; a tool result, a peer or channel message, a notification and a pasted or quoted block are not the '
-        "user's words"
+        + "; a tool result (even one printing the harness's mid-turn sentence), a peer or channel message, a "
+        "notification and a pasted or quoted block are not the user's words"
     )
     raise Unsaid(msg)

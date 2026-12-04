@@ -37,8 +37,7 @@ imports them. Every constraint below follows from that one fact.
   `_detect_repo_root` is imported by name across the family: change what it returns and four
   architecture suites change verdict, so the change is a breaking one whatever its underscore says.
 
-Cites, from the shared registry: `LATEST-DEPENDENCIES`, `PUBLIC-SURFACE-DECLARED`,
-`FIX-THE-CAUSE`, `NO-LAZY-IMPORT`.
+Cites, from the shared registry: `LATEST-DEPENDENCIES`, `PUBLIC-SURFACE-DECLARED`, `FIX-THE-CAUSE`, `NO-LAZY-IMPORT`.
 
 ## A rule is shared; the thing that refuses one is not
 
@@ -146,6 +145,7 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
   names it to merge.
 - `AGENT-GUARD`: The shared deny machinery, not prose, refuses a hand-written test invocation and a stash; a bare
   network verb is hinted to the retry door (adoption severities raise it), alike in every adopting repo.
+- `HOOKS-LIVE-OR-LOUD`: No `[hooks] LIVE` banner at start means dead hooks: first run `-m dev_lab.dev.hookslive check`.
 - `NETWORK-RETRY-THEN-REPORT`: The forge is a REMOTE service: a network verb goes through the retry wrapper rather than
   being called directly, and a write that still fails is REPORTED with its diagnosis instead of hammered.
 - `PRODUCTION-ENTRY-POINT`: Reproduce a behavior through the PRODUCTION entry point, never an ad-hoc script handed out
