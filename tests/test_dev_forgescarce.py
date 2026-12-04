@@ -167,6 +167,25 @@ def test_a_pr_is_offered_only_its_reached_scarce_parts_whatever_the_ref_filter(
     assert offered(frozenset()) == {('pr/x', 'base'), ('pr/x', 'jmag'), ('lane/y', 'base')}
 
 
+def test_an_optional_need_part_is_never_a_forge_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """User ruling 2026-12-04: the forge never runs a part needing an ``optional_needs`` resource (femm, jmag).
+
+    Such a part is a LOCAL need (``dev_lab.dev.verify``): never enqueued, so never claimed nor alarmed starved.
+    PLANTED CONTROL: the linux ``base`` part of the same heads still queues.
+    """
+    repo = _repo(tmp_path)
+    head = _commit(repo, {'pyproject.toml': _PYPROJECT + 'optional_needs = ["jmag"]\n'}, 'optional jmag')
+    refs = [('pr/x', head, PR, (), 7, 'bob'), ('integrate/main', head, BRANCH, (), 0, '')]
+    monkeypatch.setattr(forgeschedule, '_part_refs', lambda *_a, **_k: refs)
+    monkeypatch.setattr(forgeschedule, 'head_login', lambda *_a: 'bob')
+    monkeypatch.setattr(forgeschedule, '_requests', lambda *_a, **_k: [])
+    found = forgeschedule.candidates(
+        repo, SimpleNamespace(backend=GITEA), repo='o/r', parts=lambda _sha: ('base', 'jmag', 'jmag+windows'),
+        schedule=Schedule(), policy=_DECLARED, now=NOW,
+    )  # fmt: skip
+    assert {(one.ref, one.platform) for one in found} == {('pr/x', 'base'), ('integrate/main', 'base')}
+
+
 def test_a_red_scarce_part_on_integration_names_the_merges_since_its_last_green_and_their_sessions(
     tmp_path: Path,
 ) -> None:
