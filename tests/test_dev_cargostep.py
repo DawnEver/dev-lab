@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from lab_commons.box import Refused
+from lab_commons.hpc.builds import INCREMENTAL
 
 from dev_lab.dev import cargostep, localpart
 from dev_lab.dev._verify_native import native_steps
@@ -167,6 +168,7 @@ def test_box_refusals_leave_a_diagnostic_record_but_no_full_verdict(
     assert cargostep.produce(_repo(tmp_path / 'repo'), run=run, cargo='cargo') == ProducerExit.UNREACHABLE
     assert not posted
     (diagnostic,) = captured
+    assert diagnostic['scope'] == INCREMENTAL
     cells = diagnostic['cells']
     assert cells['cargo fmt rust/Cargo.toml']['status'] == ('ok' if fmt_code == 0 else 'rejected')
     for command in ('clippy', 'doc', 'test'):

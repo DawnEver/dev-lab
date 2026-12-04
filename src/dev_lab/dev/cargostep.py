@@ -33,11 +33,11 @@ import tempfile
 import tomllib
 from collections.abc import Callable, Iterable
 from pathlib import Path, PurePosixPath
-from typing import IO, Final
+from typing import IO, TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
+from lab_commons.hpc.builds import FULL, INCREMENTAL
 from lab_commons.hpc.records import write_record
-from lab_commons.hpc.shell import FULL
 from lab_commons.hpc.testcells import upgraded
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
@@ -47,6 +47,9 @@ from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
 from dev_lab.dev.reports import StepReport
+
+if TYPE_CHECKING:
+    from lab_commons.hpc.testcells import TestCell
 
 __all__ = [
     'BANNER',
@@ -355,7 +358,7 @@ def _conclude_production(root: Path, git: str, codes: dict[str, tuple[int, str]]
     sha = _door.run(
         [git, '-C', str(root), 'rev-parse', 'HEAD'], capture_output=True, text=True, encoding='utf-8', check=True
     )
-    cells = {}
+    cells: dict[str, TestCell] = {}
     for name, (code, cut) in codes.items():
         if cut:
             cell = upgraded('lost', cut)
@@ -367,7 +370,13 @@ def _conclude_production(root: Path, git: str, codes: dict[str, tuple[int, str]]
             cells[name] = cell
     head = sha.stdout.strip()
     record = local_record(
-        root, sha=head, part=PART, scope=FULL, req='cargo', cells=cells, owned=dict.fromkeys(cells, PART)
+        root,
+        sha=head,
+        part=PART,
+        scope=INCREMENTAL if cuts else FULL,
+        req='cargo',
+        cells=cells,
+        owned=dict.fromkeys(cells, PART),
     )
     directory = record_directory(root, head)
     if cuts:
