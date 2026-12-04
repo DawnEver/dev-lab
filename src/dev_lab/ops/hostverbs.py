@@ -33,6 +33,7 @@ from dev_lab.ops import (
     promote,
     sshkey,
     totp,
+    upgrade,
 )
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -40,6 +41,7 @@ from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.consentrole import Consent
 from dev_lab.ops.giteaadmin import ForgeRefused
 from dev_lab.ops.installunits import UNIT
+from dev_lab.ops.request import version_line
 from dev_lab.ops.statelock import StateBusy
 from dev_lab.supervise.alert import Notifier
 from dev_lab.supervise.notice import Context, Notice, host_label
@@ -230,11 +232,12 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
         consent_key=verifier,
         register=register,
         key=sshkey.fingerprint(os.environ.get(sshkey.ENV, '')),
+        version=upgrade.running_commit(),
     )
     try:
         said = server.tick() if verb == 'tick' else server.handle(sys.stdin.readline())
     except breakglass.BreakglassRefused as refused:
-        emit(f'refused: {refused}', err=True)
+        emit(f'refused: {refused} [{version_line(server.version)}]', err=True)
         return 2
     except StateBusy as busy:
         emit(f'busy: {busy}; nothing was done: send it again', err=True)

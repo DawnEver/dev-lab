@@ -48,7 +48,9 @@ One request is one JSON line with an ``action``:
 * ``close`` -- end the open wave; ``ack {id?, by}`` -- record who acknowledged an audit (the oldest unacknowledged
   when no id), no code;
 * ``status {params?}`` -- every wave's state; with ``params`` (``hours``, ``max_merges``) it first judges them by
-  ``open``'s own ceilings, so ``forge breakglass open --preflight`` refuses a bound before any code is asked;
+  ``open``'s own ceilings, so ``forge breakglass open --preflight`` refuses a bound before any code is asked; the
+  answer (and every refusal) names the dev-lab sha the server runs, and with params says it judged them
+  (:func:`dev_lab.ops.request.version_line`), so a client refuses an old server that ignores them;
   :meth:`Server.tick` (a timer) ends an expired wave and resends a summary no channel delivered.
 
 ALERTS (user rulings 2026-11-04, "one final acceptance is enough"): a wave sends ONE alert -- its summary (id, the
@@ -175,6 +177,8 @@ class Server:
     register: Register
     #: The fingerprint of the ssh key this session authenticated with (:mod:`dev_lab.ops.sshkey`), ``''`` unknown.
     key: str = ''
+    #: The dev-lab sha this server runs (:func:`dev_lab.ops.upgrade.running_commit`), ``''`` unknown.
+    version: str = ''
 
     @property
     def role(self) -> Breakglass:
@@ -404,11 +408,12 @@ class Server:
         return f'wave {found.id} acknowledged by {found.acked_by}'
 
     def _status(self, asked: requests.Status | None) -> str:
-        if asked is not None and asked.params is not None:
-            _bounds(asked.params, self.role)  # a preflight: the ceilings open will judge, judged before any code
+        params = None if asked is None else asked.params
+        if params is not None:
+            _bounds(params, self.role)  # a preflight: the ceilings open will judge, judged before any code
         self._current()
         listed = [f'wave {w.id}: {w.state(self.now())}, {len(w.merges)} merge(s)' for w in waves.held(self.state)]
-        return '\n'.join(listed) or 'no wave'
+        return '\n'.join([requests.version_line(self.version, params), *(listed or ['no wave'])])
 
     def tick(self) -> str:
         """The timer's step: land what is green, end an expired wave, resend unsent summaries.

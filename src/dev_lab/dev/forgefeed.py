@@ -32,6 +32,9 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   :func:`dev_lab.dev.branchpolicy.run_here` over its declared checkouts -- one fetch and one branch survey per repo
   per interval: close landed PRs, sweep, prune merged heads, observe the branch policy (D46).
 
+* THE REAP RIDES ON EVERY TICK (user ruling D496): :func:`dev_lab.dev.reap.sweep` stops the machine's leaked
+  processes past their bound (``reap --apply``), and each stop is said, so a leak never waits for a session event.
+
 * ONE STABLE HEARER: ``start`` and the session-start hook run it from the DECLARED dev-lab tool environment
   (``[repos] dev-lab``, :func:`dev_lab.dev.forgefeedstatus.stable_python`) on every host layout -- never the caller's
   tree, which may be an empty root or on any branch; ``status [<slug>]`` answers whether it
@@ -63,6 +66,7 @@ from dev_lab.dev import (
     forgewaves,
     forumthreads,
     native_session,
+    reap,
     sessionfeed,
     sessionprs,
     sessionwake,
@@ -273,6 +277,7 @@ def run(
     every_s: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
     yielding: Callable[[], str] = hearer_retired,
+    sweep: Callable[[], Iterable[str]] = reap.sweep,
 ) -> int:
     """Hold the machine lock and poll until the venv is wanted (:data:`YIELDED`); 1 when another watcher runs.
 
@@ -292,6 +297,9 @@ def run(
                 record_crash(died)
                 raise
             branchpolicy.duty_once(clients=clients, now=time.time(), every_s=duty_every, checkouts=_checkouts())
+            with contextlib.suppress(OSError):  # a reap the OS refuses is retried next tick, never a reason to stop
+                for line in sweep():
+                    emit(line, err=True)
             with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
                 forgewaves.refresh(endpoint_send)
             sleep(period)
