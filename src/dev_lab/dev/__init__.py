@@ -621,7 +621,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
 * :mod:`dev_lab.dev.taskjournal` -- a task's record read: TASK.md fields and the journal grammar, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
-* :mod:`dev_lab.dev.taskproof` -- a task grant's proof: the harness transcript shows the user typed its prompt.
+* :mod:`dev_lab.dev.taskproof` -- a task grant's or user ruling's proof: the transcript shows the user typed it.
 * :mod:`dev_lab.dev.taskgrantstore` -- the task authority store: one append-only JSONL history per ledger, locked.
 * :mod:`dev_lab.dev.taskdecider` -- the decider seat: a task's decision only from a seat its ``deciders`` names.
 * :mod:`dev_lab.dev.taskbatch` -- several task opens and closes under ONE user approval, and a task's seat.
