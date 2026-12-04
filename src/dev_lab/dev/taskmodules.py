@@ -10,7 +10,8 @@ same ledger is a module task under it. Its ``umbrella_features`` (feature prefix
 
 * :func:`umbrella_refusal` -- the pre-push ``session-branch`` P7 judges a NEW ``pr/<umbrella>/<feature>``.
 * :func:`unnamed` -- ``task start <feature>`` with no task: refused listing the open module tasks.
-* :func:`main` ``session-start`` -- the SessionStart line: the open module tasks and the ``task start`` door.
+* :func:`main` ``session-start`` -- the SessionStart line: the open module tasks and the ``task start`` door, read
+  from a fresh ledger (:func:`dev_lab.dev.taskpublish.refresh`; one it cannot make fresh is named after them).
 * :func:`rulings_digest` -- THE RULINGS REACH EVERY SESSION (U-RULINGS-MEMORY, PROPOSED): a session on
   ``pr/<task>/...`` starts with its task's standing and newest live rulings (bounded, one line each), the check
   door to run BEFORE asking the user for a decision (:data:`CHECK_DOOR`) and the door to the full ruling.
@@ -135,11 +136,15 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit('usage: python -m dev_lab.dev.taskmodules session-start', err=True)
         return 2
     from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
+    from dev_lab.dev.taskpublish import refresh  # noqa: PLC0415
 
     try:
+        stale = refresh(ledger())
         emit(start_line(ledger()))
         if said := rulings_digest(Path.cwd()):
             emit(said)
+        if stale:
+            emit(f'{stale}\n[task] the rulings above may miss the newest: run the door before relying on them')
     except LookupError, OSError:
         return 0
     return 0
