@@ -41,6 +41,10 @@ JOURNAL_VERBS: Final = {
     'close-item': 'closed',
     'handoff': 'handoff',
 }
+#: A decision text pasted with its own id in front (``D505: (user ...``): the id is the journal's to mint, and left in
+#: place it hides a hand-typed ``(user`` marker from the refusal. :func:`decide` strips it FIRST, before the marker
+#: check and before the marker is composed from proven words.
+_OWN_ID: Final = re.compile(r'^\s*D\d+\s*:\s*')
 #: How a user ruling is journaled: from the user's words, proven typed, never by hand.
 _DOORS: Final = (
     'the user states it in this session, then `python -m dev_lab.dev.task decide "<ruling>" --reason "<their '
@@ -136,8 +140,10 @@ def decide(
     With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
     and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
     committed, the body regenerated from the journal and one comment ``D<n>: <text> (supersedes ...)`` posted. No
-    path broadcasts without the row. *dry_run* validates the row and reaches no forge.
+    path broadcasts without the row. *dry_run* validates the row and reaches no forge. A leading ``D<n>:`` in *text*
+    is stripped: the journal mints the id, and the user's words start after it.
     """
+    text = _OWN_ID.sub('', text, count=1)
     if stale := taskpublish.refresh(ledger()):
         msg = f"decide refused: a decision is numbered from a fresh ledger, or its D<n> collides with origin's. {stale}"
         raise TaskRefused(msg)
