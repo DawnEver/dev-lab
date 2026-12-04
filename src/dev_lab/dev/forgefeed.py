@@ -32,6 +32,10 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   :func:`dev_lab.dev.branchpolicy.run_here` over its declared checkouts -- one fetch and one branch survey per repo
   per interval: close landed PRs, sweep, prune merged heads, observe the branch policy (D46).
 
+* THE SCRATCH CENSUS RIDES ON THE TICK (D500: hooks may be off on a workstation, the hearer is a daemon): at most
+  every :data:`dev_lab.dev.scratchcensus.EVERY_S` it reports each NEW record under a declared checkout's scratch once
+  to the integrator sessions (:func:`dev_lab.dev.scratchcensus.tick`), read-only.
+
 * ONE STABLE HEARER: ``start`` and the session-start hook run it from the DECLARED dev-lab tool environment
   (``[repos] dev-lab``, :func:`dev_lab.dev.forgefeedstatus.stable_python`) on every host layout -- never the caller's
   tree, which may be an empty root or on any branch; ``status [<slug>]`` answers whether it
@@ -63,6 +67,7 @@ from dev_lab.dev import (
     forgewaves,
     forumthreads,
     native_session,
+    scratchcensus,
     sessionfeed,
     sessionprs,
     sessionwake,
@@ -294,6 +299,8 @@ def run(
             branchpolicy.duty_once(clients=clients, now=time.time(), every_s=duty_every, checkouts=_checkouts())
             with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
                 forgewaves.refresh(endpoint_send)
+            with contextlib.suppress(OSError, ValueError):  # a scratch record is news, never a reason to stop hearing
+                scratchcensus.tick(_checkouts())
             sleep(period)
         emit(why, err=True)
         return YIELDED
