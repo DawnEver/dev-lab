@@ -68,6 +68,7 @@ __all__ = [
     'learn_build',
     'learn_cargo',
     'memory_killed',
+    'never_fits',
     'refused',
     'usable_cpus',
 ]
@@ -260,6 +261,15 @@ def boxed(
     return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
 
+#: The words the box's at-once refusal carries (:func:`lab_commons.box.ledger.claim`): a claim it can NEVER admit.
+NEVER_FITS: Final = 'larger than this box'
+
+
+def never_fits(text: str) -> bool:
+    """Whether *text* (a refusal, or a cut quoting one) names a claim the box can never admit: waiting cannot help."""
+    return NEVER_FITS in text
+
+
 def refused(record: Path | None) -> tuple[str, ...]:
     """Why the box did not run or cut the command recorded at *record*, naming the holder; empty when it ran out."""
     if record is None:
@@ -267,7 +277,13 @@ def refused(record: Path | None) -> tuple[str, ...]:
     ended = read_ended(record)
     if isinstance(ended, Refused):
         door = '`python -m lab_commons.box claims` names what holds the room; re-issue when it drains'
-        if 'OUT OF REACH' in str(ended):
+        if never_fits(str(ended)):
+            door = (
+                'a retry cannot admit it: the claim exceeds what this box can ever hold -- size the claim to the box '
+                '(heavybox.jobs caps cargo at the usable cores: relock a dev-lab that has it) or run on a producer '
+                'whose box is larger'
+            )
+        elif 'OUT OF REACH' in str(ended):
             door = (
                 'target one crate (`-p <crate> --lib`) and run it through `verify -- <paths>`, or declare the heavy '
                 'job as a `[tool.dev_lab.requests.<name>]` row with `mem = "<n> GiB"` (dev_lab.dev.forgerequest); '

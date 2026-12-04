@@ -384,6 +384,9 @@ def _conclude_production(root: Path, git: str, codes: dict[str, tuple[int, str]]
             emit(f'verify: {cut}', err=True)
         diagnostic = write_record(record, directory)
         emit(f'verify: incomplete cargo part recorded at {diagnostic}; no full verdict posted', err=True)
+        oversized = [cut for cut in cuts if heavybox.never_fits(cut)]  # waiting never admits it: the environment's
+        if oversized:
+            return unreachable(oversized[0], Owner.ENVIRONMENT)
         return unreachable(cuts[0], Owner.SCHEDULING)
     emit(post_local(root, record, directory))
     return ProducerExit.FAIL if any(code for code, _ in codes.values()) else ProducerExit.PASS
