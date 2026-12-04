@@ -42,7 +42,7 @@ from dev_lab.dev.checkout import (
     unmerged_changes,
     worktrees,
 )
-from dev_lab.dev.diskusage import remove_tree
+from dev_lab.dev.diskusage import held_file, remove_tree
 from dev_lab.dev.disposable import disposable_base, unheld_head
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgereview_runtimes import host_runtimes
@@ -357,10 +357,14 @@ def reclaimable(
 def delete_whole(tree: Path) -> str:
     """Delete *tree* all or nothing; ``''`` when gone, else the line saying why it stays and in what state.
 
-    Incident 2026-10-31: a deletion refused partway by a held interpreter left every tracked file deleted. So
-    the tree is first MOVED ASIDE -- Windows refuses to move a directory a process holds, before a byte is gone
-    -- and a deletion that still fails moves it back and restores its tracked files from HEAD.
+    Incident 2026-10-31: a deletion refused partway by a held interpreter left every tracked file deleted. So a
+    tree a process holds an executable image of (:func:`dev_lab.dev.diskusage.held_file`) is kept untouched --
+    Windows lets a directory whose ``python.exe`` runs be moved (measured 2026-12-04: a venv moved aside and gutted
+    around its running interpreter), and nothing restores its untracked files. A free tree is MOVED ASIDE first,
+    and a deletion that still fails moves it back and restores its tracked files from HEAD.
     """
+    if held := held_file(tree):
+        return f'kept     {{label}}  (in use -- a process holds {held}; nothing was deleted)'
     aside = tree.with_name(f'{tree.name}.reclaiming')
     link = tree / '.git'
     gitfile = link.read_bytes() if link.is_file() else None
