@@ -315,7 +315,7 @@ def declared_misplaced(root: Path) -> list[str]:
     """
     placement = declared_placement(root)
     found = misplaced_code(root, code_roots=placement.code_roots, pruned_paths=placement.pruned_paths)
-    table = importlib.import_module('dev_lab.dev._layout_table')
+    table = importlib.import_module('dev_lab.dev.layout_table')
     try:
         layout = table.declared_layout(root)
     except table.LayoutNotDeclared:
@@ -379,7 +379,7 @@ def _rows_admit(root: Path, rel: str) -> bool:
     A repo that places code by rows alone (a crate's ``src`` row allowing ``.rs``, no ``code_roots``) has declared
     it; the hint judges a file by the declarations of the repo holding it, never another checkout's.
     """
-    table = importlib.import_module('dev_lab.dev._layout_table')
+    table = importlib.import_module('dev_lab.dev.layout_table')
     try:
         return bool(table.declares(rel, table.declared_layout(root)))
     except table.LayoutNotDeclared:
