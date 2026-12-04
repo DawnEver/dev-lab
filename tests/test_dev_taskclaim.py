@@ -207,20 +207,32 @@ def test_a_claim_needs_an_open_task_and_a_slug_feature_target(
 
 
 _AS_ITSELF = """#!/bin/sh
-# The family's push gates in miniature: PUBLISH-IS-THE-LOCAL-REF (a ref is pushed from the local branch of its name)
-# and SESSION-COMMITS-UNDER-ITS-TASK (the pushing checkout's HEAD is that task branch).
-head=$(git symbolic-ref -q HEAD)
+# PUBLISH-IS-THE-LOCAL-REF in miniature: a ref is pushed from the local branch of its name, from any checkout.
 while read local sha remote old; do
-  if [ "$local" != "$remote" ] || [ "$head" != "$remote" ]; then
-    echo "REFUSED: GATE: $remote is published only from its own checked-out branch, not $local" >&2
+  if [ "$local" != "$remote" ]; then
+    echo "REFUSED: GATE: $remote is published only from the local branch of its name, not $local" >&2
     exit 1
   fi
 done
 """
 
+#: A native repo's pre-push in miniature (dev-lab #1472): a checkout with no venv of its own is refused.
+_OWN_ENV = """#!/bin/sh
+top=$(git rev-parse --show-toplevel)
+if [ ! -d "$top/.venvs" ] && [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
+  echo "[githooks] pre-push: refused -- $top has no venv of its own that imports dev_lab. Bootstrap it" >&2
+  exit 1
+fi
+"""
 
-def _gate(clone: Path, script: str = _AS_ITSELF) -> None:
-    hook = clone / '.git' / 'hooks' / 'pre-push'
+#: The bootstrap post-checkout starts in a fresh worktree: it writes untracked build output into the directory.
+_BOOTSTRAPS = """#!/bin/sh
+mkdir -p "$(git rev-parse --show-toplevel)/.venvs/half-built" "$(git rev-parse --show-toplevel)/target"
+"""
+
+
+def _gate(clone: Path, script: str = _AS_ITSELF, stage: str = 'pre-push') -> None:
+    hook = clone / '.git' / 'hooks' / stage
     hook.write_text(script, encoding='utf-8', newline='\n')
     hook.chmod(0o755)
 
@@ -232,7 +244,7 @@ def _nothing_made(clone: Path, forge: Path) -> None:
     assert 'demo-feat' not in _git(clone, 'worktree', 'list', '--porcelain')
 
 
-def test_the_claim_is_pushed_as_its_own_checked_out_branch(forge: Path, tmp_path: Path) -> None:
+def test_the_claim_is_pushed_as_the_local_branch_of_its_name(forge: Path, tmp_path: Path) -> None:
     """v1 #705/#2387: the family gates refuse a bare-sha push from the integration checkout; the claim passes them."""
     one = _clone(forge, tmp_path / 'one')
     _gate(one)
@@ -257,6 +269,48 @@ def test_a_push_a_gate_refuses_says_the_gate_and_leaves_nothing(forge: Path, tmp
     assert 'fatal' not in said
     assert opener.opened == []
     _nothing_made(one, forge)
+
+
+def test_a_native_repo_claims_from_the_running_checkout_and_makes_the_worktree_after(
+    forge: Path, tmp_path: Path
+) -> None:
+    """dev-lab #1472: a fresh linked worktree lacks its own venv, so its pre-push refuses; the claim never asks it."""
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, _OWN_ENV)
+    _gate(one, _BOOTSTRAPS, 'post-checkout')
+    opener = _Opener()
+    said = _claim(one, 'session-one', opener)
+    assert 'claimed pr/demo/feat' in said
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    assert _git(place, 'symbolic-ref', 'HEAD') == 'refs/heads/pr/demo/feat'
+    assert _git(place, 'rev-parse', '--abbrev-ref', '@{u}') == 'origin/pr/demo/feat'
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_a_refused_claim_leaves_no_directory_though_a_bootstrap_would_write_into_one(
+    forge: Path, tmp_path: Path
+) -> None:
+    """dev-lab #1472: the worktree is made only after the claim landed, so a refusal leaves no orphan directory."""
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, '#!/bin/sh\necho "[githooks] pre-push: refused -- the hook says why" >&2\nexit 1\n')
+    _gate(one, _BOOTSTRAPS, 'post-checkout')
+    with pytest.raises(TaskRefused) as refused:
+        _claim(one, 'session-one')
+    assert 'the hook says why' in str(refused.value)
+    _nothing_made(one, forge)
+    assert not (one / '.claude' / 'worktrees').exists()
+    _gate(one, '#!/bin/sh\nexit 0\n')  # CONTROL: once the gate passes, the next claim is not refused a stale path
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one')
+
+
+def test_an_orphan_directory_at_the_place_is_refused_naming_the_reap_door(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    (one / '.claude' / 'worktrees' / 'demo-feat' / 'target').mkdir(parents=True)
+    with pytest.raises(TaskRefused, match='worktrees --reap-orphans'):
+        _claim(one, 'session-one')
+    assert not _git(forge, 'for-each-ref', 'refs/heads/pr/')
+    assert not _git(one, 'for-each-ref', 'refs/heads/pr/')
 
 
 def test_a_push_origin_never_shows_is_refused_after_bounded_reads(

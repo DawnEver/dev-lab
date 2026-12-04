@@ -5,9 +5,11 @@ COORDINATION is the forge branch ``pr/<slug>/<feature>`` and its PR: THE CLAIM I
 worktree, ``<worktree home>/<slug>-<feature>`` (:func:`dev_lab.dev.worktreeplace.home`).
 
 * :func:`start` (``python -m dev_lab.dev.task start <slug>/<feature>``): a claim commit (empty, on the integration
-  tip, carrying the session's trailers) is made as the local branch in its worktree, then pushed FROM there as
-  itself (PUBLISH-IS-THE-LOCAL-REF; SESSION-COMMITS-UNDER-ITS-TASK judges the pushing checkout's HEAD) as a NEW ref
-  -- never forced, so the forge refusing an existing ref IS the atomic claim -- and a DRAFT PR opened. The push
+  tip, carrying the session's trailers) is made as the local branch, pushed as itself (PUBLISH-IS-THE-LOCAL-REF;
+  a claim publishes no work, so SESSION-COMMITS-UNDER-ITS-TASK does not ask it of the pushing checkout's HEAD) FROM
+  the checkout running the command as a NEW ref -- never forced, so the forge refusing an existing ref IS the atomic
+  claim -- and only once it LANDED is its worktree made and a DRAFT PR opened. A fresh worktree of a native repo has
+  no venv for the push gates, and a refused claim must leave no directory (dev-lab #1472). The push
   LANDED only when origin shows the claim sha (read again over :data:`_LANDING` for a lagging forge). The push's
   exit, refusal or timeout, decides nothing: origin is read first (v1 #2544). Our sha there is the claim, kept;
   another sha is a lost race, refused naming its holder; nothing there means nothing is kept here and the refusal
@@ -255,13 +257,15 @@ def start(
         tip = _fetch(root, base)
         message = '\n'.join([f'chore(claim): {slug}/{feature}', '', *trailers(env)])
         sha = _must(root, 'commit-tree', f'{tip}^{{tree}}', '-p', tip, '-m', message)
-        _must(root, 'worktree', 'add', '-q', '-b', branch, str(place), sha)
-    code, said = _push(place, branch)
+        _must(root, 'branch', '-q', branch, sha)
+    code, said = _push(root, branch)
     if (seen := _landed(root, branch)) != sha:  # the sha carries our Lab-Session trailer: equal sha, our claim
-        _unmake(root, place, branch)
+        _git(root, 'branch', '-q', '-D', branch)  # it holds only the empty claim commit; no worktree exists yet
         raise TaskRefused(_refusal(root, branch, detail=_last(said)) if seen else _unpushed(branch, code, said))
     _must(root, 'update-ref', f'refs/remotes/origin/{branch}', sha)
-    _must(place, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
+    _must(root, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
+    if _worktree_of(root, branch) is None:
+        _must(root, 'worktree', 'add', '-q', str(place), branch)
     title = f'{slug}: {feature}'
     try:
         url = opener(branch, base, title)
@@ -279,27 +283,34 @@ def _draft_door(branch: str, base: str, title: str, when: str) -> str:
 
 
 def _local_claim(root: Path, branch: str, me: str) -> tuple[str, Path]:
-    """A claim a killed run left here unpushed: its sha (``''`` when none) and its worktree, made if missing."""
+    """A claim a killed run left here unpushed: its sha (``''`` when none) and the place of its worktree-to-be."""
     code, sha = _git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')
-    place = _worktree_of(root, branch) or _place(root, branch)
+    here = _worktree_of(root, branch)
+    place = here or _place(root, branch)
+    if here is None and place.exists():
+        msg = (
+            f'{place.as_posix()} already exists and git lists no worktree there (an orphan of an earlier claim).\n'
+            'Door: `python -m dev_lab.dev.worktrees --reap-orphans` (it records any unreachable work first), then '
+            'claim again'
+        )
+        raise TaskRefused(msg)
     if code != 0:
-        if place.exists():
-            msg = f'{place.as_posix()} already exists.\nDoor: remove that stale directory, then claim'
-            raise TaskRefused(msg)
         return '', place
     if not me or holder(root, sha) != me:
         msg = f'{branch} already exists as a local branch here.\nDoor: merge or delete it (MERGE-OR-DELETE), then claim'
         raise TaskRefused(msg)
-    if _worktree_of(root, branch) is None:
-        _must(root, 'worktree', 'add', '-q', str(place), branch)
     return sha, place
 
 
-def _push(place: Path, branch: str) -> tuple[int, str]:
-    """The claim push from its worktree, as itself; a timeout is an exit like any other (124), never a raise."""
+def _push(root: Path, branch: str) -> tuple[int, str]:
+    """The claim push from *root*, as itself; a timeout is an exit like any other (124), never a raise.
+
+    From the checkout running the command, never the task's worktree: that is made only once the claim landed, since
+    a fresh worktree of a native repo has no venv for the push gates (dev-lab #1472).
+    """
     try:
         done = _door.run(
-            [_GIT, '-C', str(place), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
+            [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
             capture_output=True, text=True, encoding='utf-8', check=False, timeout=_PUSH_TIMEOUT_S,
         )  # fmt: skip
     except subprocess.TimeoutExpired:
@@ -328,12 +339,6 @@ def _landed(root: Path, branch: str) -> str:
         if seen := _origin_tip(root, branch):
             return seen
     return ''
-
-
-def _unmake(root: Path, place: Path, branch: str) -> None:
-    """Remove the claim's fresh worktree and local branch (they hold only the empty claim commit)."""
-    _git(root, 'worktree', 'remove', '--force', str(place))
-    _git(root, 'branch', '-q', '-D', branch)
 
 
 def _unpushed(branch: str, code: int, said: str) -> str:
