@@ -76,7 +76,7 @@ def test_an_idle_resumed_session_is_listed_and_a_live_one_is_not(tmp_path: Path)
         _p(2, 0, 'C:/Windows/explorer.exe', age=99999.0),
     ]
     found = reap.find(census, me=1, transcripts=tmp_path, now=time.time())
-    assert [(hit.process.pid, hit.stoppable) for hit in found] == [(70, True)], 'D496: --apply stops it'
+    assert [hit.process.pid for hit in found] == [70], 'D496: --apply stops it'
 
 
 def test_the_reapers_own_session_tree_is_never_touched(tmp_path: Path) -> None:
@@ -108,7 +108,7 @@ def test_every_stoprun_refusal_names_the_reap_door() -> None:
     assert reap.DOOR in stoprun.EXIT
 
 
-def test_a_box_holder_whose_parent_is_dead_or_recycled_is_listed_never_stopped(tmp_path: Path) -> None:
+def test_a_box_holder_whose_parent_is_dead_or_recycled_is_a_finding_a_parented_one_is_not(tmp_path: Path) -> None:
     """dev-lab #1222: a forked run that outlived its shell matches no family signature, but it holds the box."""
     sweep = 'C:/repo/.venv/Scripts/product.exe case sweep a'
     census = [
@@ -120,7 +120,7 @@ def test_a_box_holder_whose_parent_is_dead_or_recycled_is_listed_never_stopped(t
     ]
     found = reap.find(census, me=1, transcripts=tmp_path, now=time.time(), held={70, 71, 73})
     assert sorted(hit.process.pid for hit in found) == [70, 71]
-    assert all(hit.row is reap.BOX_HOLDER and not hit.stoppable for hit in found), 'inside its claim deadline (D496)'
+    assert all(hit.row is reap.BOX_HOLDER for hit in found), 'D503: --apply stops it; 73 has a live parent'
     assert 'holds a box claim' in found[0].why
     assert _find(census, tmp_path) == [], 'not a box holder: not a finding'
 
@@ -169,12 +169,12 @@ def test_a_background_task_inside_its_own_timeout_bound_is_live_past_it_reaped(t
 
 
 def test_sweep_stops_what_apply_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The machine hearer's tick: the orphans go, a box holder is only listed."""
+    """The machine hearer's tick stops every finding: an orphaned box holder goes too (D503)."""
     census = [_p(90, 999, _WALLS), _p(91, 999, 'C:/x/vendor.exe --solve')]
     monkeypatch.setattr(reap, 'processes', lambda: census)
     monkeypatch.setattr(reap, '_claims', lambda: ({91}, {91}))
     monkeypatch.setattr(reap, '_transcripts', lambda: tmp_path)
     killed: list[int] = []
     lines = reap.sweep(kill=lambda pid: killed.append(pid) or frozenset({pid}))
-    assert killed == [90]
-    assert lines == ['reap: stopped 90 walls and its tree (1 gone)']
+    assert sorted(killed) == [90, 91]
+    assert 'reap: stopped 91 box-holder and its tree (1 gone)' in lines

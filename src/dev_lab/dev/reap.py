@@ -8,8 +8,8 @@ names every process one of the declared signatures (:mod:`dev_lab.dev._reap_rows
   A tree that holds a box claim anywhere is never an orphan: a deliberate job's claim is judged by the ledger;
 * an ORPHANED BOX HOLDER -- any process holding a box claim (not a kept or external one, which outlive their launcher
   by design) whose parent is dead or recycled: a run forked under ``timeout`` outlived its shell and holds the room
-  (dev-lab #1222). It matches no family signature and its claim's deadline is its bound, which the box ledger
-  enforces: it is LISTED, never stopped here;
+  (dev-lab #1222). It matches no family signature; USER RULING D503: ``--apply`` stops it like any orphan. A live
+  claim under a live parent is never a finding;
 * an IDLE SESSION -- an agent session root resumed by a handoff (``claude --resume <id>``) whose transcript
   (``~/.claude/projects/**/<id>.jsonl``) has not been written for the row's budget. A session whose transcript is
   live, or cannot be found, is never idle.
@@ -26,7 +26,8 @@ the machine hearer (:func:`sweep`, :mod:`dev_lab.dev.forgefeed`) -- and reports 
 remedy every ``stoprun`` refusal names. It stops ONLY what is past its bound or truly orphaned (D496): a harness
 background task whose parent shell exits by design is LIVE while its age is inside its own bound, read from the
 census -- the ``timeout N`` its command line starts with (``timeout 3000 bash land.sh``: spared until 3000 s) -- or
-from a box claim held anywhere in its tree (the claim's deadline, the ledger's to enforce). With ``--apply`` it also
+from a box claim held anywhere in its tree, as long as the holder's own parent lives (an orphaned holder is
+stopped, D503). With ``--apply`` it also
 clears the checkout's git index locks a killed hook left behind (:mod:`dev_lab.dev.indexlock`).
 """
 
@@ -75,11 +76,6 @@ class Finding:
     process: Process
     row: Signature
     why: str
-
-    @property
-    def stoppable(self) -> bool:
-        """Whether ``--apply`` stops it: a box holder is inside its claim's deadline, so it is only listed (D496)."""
-        return self.row is not BOX_HOLDER
 
     def line(self) -> str:
         """The report line: pid, row, why, and the command line."""
@@ -241,7 +237,7 @@ def _found() -> list[Finding] | None:
 
 def sweep(*, kill: Callable[[int], frozenset[int]] = kill_process_tree) -> list[str]:
     """``--apply`` without the report of what is left: the machine hearer runs this on every tick (D496)."""
-    return reap([hit for hit in _found() or () if hit.stoppable], kill=kill)
+    return reap(_found() or (), kill=kill)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -254,7 +250,7 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     for hit in findings:
         emit(hit.line())
-    chosen = [hit for hit in findings if hit.stoppable] if args.apply else []
+    chosen = findings if args.apply else []
     for line in reap(chosen):
         emit(line)
     if args.apply:
@@ -262,7 +258,7 @@ def main(argv: list[str] | None = None) -> int:
             emit(f'reap: {line}')
     kept = len(findings) - len(chosen)
     if kept:
-        emit(f'reap: {kept} listed and left running -- {DOOR}; a box holder ends at its claim deadline')
+        emit(f'reap: {kept} listed and left running -- {DOOR}')
     return 0
 
 
