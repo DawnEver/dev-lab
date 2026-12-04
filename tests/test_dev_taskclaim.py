@@ -255,6 +255,13 @@ def test_the_claim_is_pushed_as_the_local_branch_of_its_name(forge: Path, tmp_pa
     assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
 
 
+def test_the_claim_push_hands_its_interpreter_to_the_hooks(forge: Path, tmp_path: Path) -> None:
+    """v1 #2376: the pre-push borrowed a 3.13 interpreter though `task start` ran on a fitting 3.14 one."""
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, '#!/bin/sh\n[ -n "$LAB_PYTHON" ] || { echo "REFUSED: no LAB_PYTHON" >&2; exit 1; }\ncat >/dev/null\n')
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one')
+
+
 def test_a_push_a_gate_refuses_says_the_gate_and_leaves_nothing(forge: Path, tmp_path: Path) -> None:
     """The refusal carries the push's own words and the door, never a raw git fatal or a false 'held by'."""
     one = _clone(forge, tmp_path / 'one')

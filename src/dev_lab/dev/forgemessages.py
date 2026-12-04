@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 
-from dev_lab.dev.githooks import PYTHON_ENV, bash_executable, hook_path
+from dev_lab.dev.githooks import bash_executable, hook_path
 from dev_lab.dev.githooks.table import hook_table
-from dev_lab.dev.harness import child_env
+from dev_lab.dev.harness import PYTHON_ENV, child_env
 
 if TYPE_CHECKING:
     from dev_lab.dev.githooks.table import Hook
