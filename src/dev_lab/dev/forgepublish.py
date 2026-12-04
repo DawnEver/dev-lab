@@ -7,6 +7,10 @@ issue exists: it fetches origin, reads the producer at the sha (:func:`~dev_lab.
 declared_request`, its size included), checks origin serves the sha and the sha commits its lock, creates
 the request labels when missing, and only then opens the issue and labels it.
 
+A request asked at the head of the checked-out branch names that branch (``ref``), and opening it CLOSES every older
+open request for the same producer on that ref, each with a comment citing the new one
+(:func:`dev_lab.dev.forgerequestreap.close_superseded`): one open request per (ref, producer), never one per push.
+
 A hand-written request (``forge issue create --label forge:request``) is judged the same way first
 (:func:`body_refusal`, REQUEST-BODY-PARSES): consumer #1938 posted one from PowerShell, whose argv dropped the
 TOML quotes, so the serve host read no producer and nothing refused it.
@@ -37,7 +41,10 @@ from dev_lab.dev.forgerequest import (
     unserved,
 )
 from dev_lab.dev.forgerequesthost import DONE_LABEL
+from dev_lab.dev.forgerequestreap import close_superseded
 from dev_lab.dev.forgeschedule import load_schedule
+from dev_lab.dev.forgestamp import checkout_branch
+from dev_lab.dev.forgestatus import head_sha
 from dev_lab.dev.forgework import Client, Issue
 
 __all__ = ['RequestRefused', 'body_refusal', 'main', 'publish']
@@ -93,6 +100,8 @@ def publish(
 ) -> Issue:
     """Open the request issue for *producer* at *sha*, labeled *label*, once every check passes, until *deadline*.
 
+    At the head of the checked-out branch it names that branch and closes the older requests it supersedes there.
+
     Raises:
         RequestRefused: the producer is undeclared or unsized at the sha, origin serves no ref containing it,
             or it commits no lock.
@@ -105,10 +114,16 @@ def publish(
     if why := unserved(root, sha) or unreproducible(root, sha):
         raise RequestRefused(why)
     ensure_labels(client, [label, DONE_LABEL])
+    ref = checkout_branch(root) if head_sha(root) == sha else ''
     issue = client.issue_create(
-        f'request {producer} at {sha[:12]}', request_body(producer, sha, paths, deadline=deadline)
+        f'request {producer} at {sha[:12]}', request_body(producer, sha, paths, deadline=deadline, ref=ref)
     )
     add_label(client, issue.number, label)
+    try:
+        for line in close_superseded(client, issue.number, label) if ref else ():
+            emit(f'[request] {line}')
+    except ForgeCallFailed as failed:  # published all the same: the next `forge tidy` closes what this did not
+        emit(f'[request] #{issue.number} published; closing the requests it supersedes failed: {failed}', err=True)
     return issue
 
 

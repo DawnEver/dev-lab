@@ -199,7 +199,7 @@ def _serve(
     sweep=lambda *_a, **_k: 0,
     records_prune=lambda _root, _client, **_kw: (),
     starving: tuple = (),
-    issue_tidy=lambda _client, _hygiene: [],
+    issue_tidy=lambda _client, _hygiene, **_k: [],
     children: tuple = (),
     present=lambda _root: {},
     clock=lambda: NOW,
@@ -1089,19 +1089,20 @@ def test_every_tick_offers_the_records_prune_its_rate_limit_decides(monkeypatch,
 
 def test_the_poller_tidies_the_repos_issues(monkeypatch, tmp_path: Path) -> None:
     """Issues never rot: every served repo is tidied each poll, by its defaults when it declares nothing."""
-    given: list[Hygiene] = []
+    given: list[tuple[Hygiene, str]] = []
 
-    def issue_tidy(_client: object, hygiene: Hygiene) -> list[str]:
-        given.append(hygiene)
+    def issue_tidy(_client: object, hygiene: Hygiene, *, integration: str) -> list[str]:
+        given.append((hygiene, integration))
         return ['#7: closed']
 
     _report, said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), issue_tidy=issue_tidy)
-    assert given == [Hygiene()]
+    assert [hygiene for hygiene, _ in given] == [Hygiene()]
+    assert all(integration for _, integration in given), 'its PRs into the integration branch govern requests'
     assert '[serve] tidy: #7: closed' in said
 
 
 def test_a_failed_tidy_is_said_and_the_tick_goes_on(monkeypatch, tmp_path: Path) -> None:
-    def issue_tidy(_client: object, _hygiene: Hygiene) -> list[str]:
+    def issue_tidy(_client: object, _hygiene: Hygiene, **_k: str) -> list[str]:
         msg = 'bad table'
         raise ValueError(msg)
 
@@ -1126,7 +1127,7 @@ def test_a_host_not_holding_the_poller_lease_claims_and_publishes_but_never_poll
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
     )
     assert ran == []
@@ -1146,7 +1147,7 @@ def test_planted_control_the_lease_holder_runs_every_repo_wide_step(monkeypatch,
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
         drafts=lambda *_a, **_k: ran.append('drafts') or [],
     )
@@ -1187,7 +1188,7 @@ def test_a_repo_whose_prune_is_bound_to_ci_is_never_closed_swept_or_pruned_by_se
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
         drafts=lambda *_a, **_k: ran.append('drafts') or [],
     )
