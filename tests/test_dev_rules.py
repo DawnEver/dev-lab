@@ -110,6 +110,7 @@ _IDS = frozenset(
         'TASK-HEARS-ITS-FORGE-EVENTS',
         'WALLS-ARE-RECORDED',
         'HOOK-UNDER-FIVE-SECONDS',
+        'HOOKS-LIVE-OR-LOUD',
         'ONE-BRANCH-PER-SESSION',
         'MERGE-OR-DELETE',
         'RECURSIVE-DELETE',
