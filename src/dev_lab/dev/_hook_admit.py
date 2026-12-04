@@ -53,6 +53,8 @@ def refusal(tree: Path, python: str) -> str:
         f'{RULE_ID}: {where} -- {HAZARD} Run this door, then the verb again (or lead the same line with it and '
         '&&); any interpreter that imports dev_lab runs it, and it builds no environment:\n'
         f'{python} -m dev_lab.dev.hook_install --repo {where} --install\n'
+        'These are git hooks, not the agent harness hooks: a harness disable (disableAllHooks) neither turns them '
+        'off nor bars wiring them, so a box with harness hooks off still wires and runs them.\n'
         'details: docs-src/dev/refusals.md#hooks-are-wired (dev-lab)'
     )
 
