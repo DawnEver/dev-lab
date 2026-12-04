@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import io
 import os
+import sys
 import tomllib
 from pathlib import Path
 
@@ -16,6 +18,7 @@ from dev_lab.ops.__main__ import main
 from dev_lab.ops.config import OpsConfig, load
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.install import BREAKGLASS_MACHINE, family_env, files, install
+from dev_lab.ops.statelock import StateBusy
 
 
 def test_install_renders_units_sshd_and_sudoers_and_is_idempotent(tmp_path: Path) -> None:
@@ -134,3 +137,25 @@ def test_the_break_glass_verb_points_lab_commons_at_its_machine_file(
     monkeypatch.setattr(hostverbs.consentverbs, 'ends', ends)
     assert hostverbs.breakglass_verb(host, 'tick') == 2
     assert seen == [BREAKGLASS_MACHINE]
+
+
+@pytest.mark.parametrize('verb', ['serve', 'tick'])
+def test_break_glass_contention_returns_a_named_refusal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], verb: str
+) -> None:
+    host = _with_glass_family(tmp_path)
+    monkeypatch.delenv(CONFIG_ENV, raising=False)
+    monkeypatch.setattr(sys, 'stdin', io.StringIO('{"action":"close"}\n'))  # a writer: status takes no lock
+    monkeypatch.setattr(hostverbs.consentverbs, 'ends', lambda *_args, **_kwargs: (None, None))
+
+    def busy(*_args: object, **_kwargs: object) -> None:
+        msg = 'role.lock is held by pid 7 on box (break-glass tick)'
+        raise StateBusy(msg)
+
+    monkeypatch.setattr(hostverbs.breakglass, 'exclusive', busy)
+    assert hostverbs.breakglass_verb(host, verb) == 2
+    captured = capsys.readouterr()
+    assert 'BREAKGLASS-ROLE-BUSY' in captured.err
+    assert 'forge breakglass status' in captured.err
+    assert 'pid 7 on box (break-glass tick)' in captured.err  # the holder, named
+    assert not (tmp_path / 'audit.log').exists()

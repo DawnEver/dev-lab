@@ -38,6 +38,7 @@ from dev_lab.ops.config import Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.served import app_of_forge
+from dev_lab.ops.statelock import exclusive
 from dev_lab.ops.totp import STEP
 
 HEAD = 'a' * 40
@@ -1031,3 +1032,9 @@ def test_a_preflight_status_refuses_a_bound_open_would_refuse(
 def test_status_params_must_be_an_object(host: Host) -> None:
     with pytest.raises(BreakglassRefused, match='params must be'):
         host.ask('status', params=[1])
+
+
+def test_a_status_read_answers_while_another_session_holds_the_role_lock(host: Host) -> None:
+    host.open()
+    with exclusive(host.server.state, what='break-glass tick'):  # a long tick or merge in another session
+        assert 'open' in host.ask('status')

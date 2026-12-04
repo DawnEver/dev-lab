@@ -40,6 +40,7 @@ from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.consentrole import Consent
 from dev_lab.ops.giteaadmin import ForgeRefused
 from dev_lab.ops.installunits import UNIT
+from dev_lab.ops.statelock import StateBusy
 from dev_lab.supervise.alert import Notifier
 from dev_lab.supervise.notice import Context, Notice, host_label
 
@@ -228,6 +229,14 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
     )
     try:
         said = server.tick() if verb == 'tick' else server.handle(sys.stdin.readline())
+    except StateBusy as busy:
+        emit(
+            'BREAKGLASS-ROLE-BUSY: another break-glass operation still holds the role lock; no operation ran. '
+            'Door: let the active operation finish, then use forge breakglass status before retrying. '
+            f'Holder: {busy}',
+            err=True,
+        )
+        return 2
     except breakglass.BreakglassRefused as refused:
         emit(f'refused: {refused}', err=True)
         return 2
