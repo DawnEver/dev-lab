@@ -656,6 +656,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   ``Break-Glass: <reason>`` trailer on every new commit, kept visible as an ``integration`` issue.
 * :mod:`dev_lab.dev.forgebreakglass` -- ``breakglass open|close|ack|status`` and ``pr breakglass N``: the client of
   the forge host's break-glass WAVES (:mod:`dev_lab.ops.breakglass`); a consent credential the user granted opens one.
+* :mod:`dev_lab.dev.breakglassaudit` -- ``breakglass audit``, read-only: every break-glass ``merged`` comment whose
+  head its target branch does not hold (``merge-base --is-ancestor``).
 * :mod:`dev_lab.dev.prcatchup` -- a queued PR head (``pr breakglass N1 N2 ... --queue``) catches up with
   integration before its merge: merged in when clean, locks taken from integration; a code conflict stops it.
 * :mod:`dev_lab.dev.frozen` -- USER-FROZEN-FILES: the frozen files and closed tracked inventory a repo declares.

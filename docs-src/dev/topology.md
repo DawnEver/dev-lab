@@ -224,8 +224,11 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
 - While a wave is open, the host's `tick` sweeps it: each green, non-draft PR (`pr-current` is an alarm, never a condition) in
   `[ops.breakglass] repos` lands; a refused one is skipped with its reason (`dev_lab.ops.wavesweep`).
 - Each merge carries a `Break-Glass: <reason>` trailer (at least `min_reason` characters) that opens a follow-up
-  issue; the wave sends ONE summary alert when it ends. Client: `python -m dev_lab.dev.forge breakglass
-  open|close|ack|status` and `forge pr breakglass` (`dev_lab.dev.forgebreakglass`).
+  issue; the wave sends ONE summary alert when it ends. Its PR comment says `merged` only once the re-read
+  integration branch holds the head, else `NOT MERGED` with its cause (`dev_lab.ops.breakglassrecord`). Client:
+  `python -m dev_lab.dev.forge breakglass open|close|ack|status|audit` and `forge pr breakglass`
+  (`dev_lab.dev.forgebreakglass`); `audit` is read-only and lists every `merged` comment whose head its target does
+  not hold (`dev_lab.dev.breakglassaudit`).
 
 ## 7. Configuration files
 
