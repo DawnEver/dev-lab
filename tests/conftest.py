@@ -25,7 +25,17 @@ from lab_commons.box import BOX_ENV, CPU_ENV, INSIDE_ENV
 from lab_commons.config import CONFIG_ENV
 from lab_commons.hostenv import HOME_ENV
 
-from dev_lab.dev import _dep_project, forgegates, forgelanding, forgemerge, forgeserve, metrics, reviewruntime, uvfollow
+from dev_lab.dev import (
+    _dep_project,
+    forgegates,
+    forgelanding,
+    forgemerge,
+    forgeserve,
+    metrics,
+    reviewruntime,
+    sessionlanes,
+    uvfollow,
+)
 from dev_lab.dev.lockcheck import uv_version
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 from dev_lab.dev.producer import OUTCOME_VAR
@@ -80,6 +90,12 @@ def _the_landing_gate_admits(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     monkeypatch.setattr(forgemerge, 'landing_walls', lambda *_a, **_k: [])
     monkeypatch.setattr(forgelanding, 'breakglass_landing', forgegates.breakglass_walls)
+
+
+@pytest.fixture(autouse=True)
+def _a_stop_reads_no_forge(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A Stop hook test never counts THIS seat's open PRs on the real forge; the census is pinned in its own test."""
+    monkeypatch.setattr(sessionlanes, 'own_open_prs', lambda: ('', None))
 
 
 @pytest.fixture(autouse=True)
