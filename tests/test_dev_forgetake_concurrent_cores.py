@@ -1,7 +1,8 @@
 """A cluster seat admits against each grant's CONCURRENT-core ceiling; a ``cpu`` refusal names it (U-HPC-CONCURRENT).
 
-The user (2026-12-03): "not a 24 h total -- at most 16 cores at once". The ceiling is the grant's declared
-``concurrent_cores`` (:attr:`lab_commons.hpc.grants.Grant.concurrent_cores`); what its pending and running tasks
+The user (2026-12-03): "not a 24 h total -- at most 16 cores at once"; (2026-12-04) 16 on a verification grant,
+whose main job is testing, and no cap on a research one. The ceiling is the grant's ``concurrent_cores``
+(:attr:`lab_commons.hpc.grants.Grant.concurrent_cores`); what its pending and running tasks
 hold counts against it, and a part that does not fit is told the ceiling, the use and the door.
 """
 

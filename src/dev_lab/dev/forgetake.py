@@ -22,9 +22,11 @@ part with a start is PROTECTED: a lower-ranked one is claimed past it only when 
 (:meth:`~dev_lab.dev.forgewait.Box.delays`, the ledger's backfill rule), so a stream of small parts never
 starves a large one.
 
-ON A CLUSTER SEAT ``cpu`` IS THE CONCURRENT-CORE CEILING (U-HPC-CONCURRENT, user ruling 2026-12-03: "not a 24 h
-total -- at most 16 cores at once"): the supply's ``cpu`` is each grant's ``concurrent_cores`` less what its pending
-and running tasks hold (:func:`lab_commons.hpc.plan.headroom`), and a ``cpu`` refusal names the ceiling, the use
+ON A CLUSTER SEAT ``cpu`` IS THE CONCURRENT-CORE CEILING (U-HPC-CONCURRENT, user rulings 2026-12-03: "not a 24 h
+total -- at most 16 cores at once", and 2026-12-04: 16 because verification's main job is testing, no cap on a
+research account): the supply's ``cpu`` is each ceilinged grant's ``concurrent_cores`` (16 by default on a
+``verification`` grant, none on research unless declared) less what its pending and running tasks hold
+(:func:`lab_commons.hpc.plan.headroom`), and a ``cpu`` refusal names the ceiling, the use
 (:attr:`ClaimPass.cores_held`) and the door (:data:`CORES_DOOR`).
 """
 
@@ -88,7 +90,8 @@ __all__ = ['CORES_DOOR', 'ClaimPass', 'skips']
 #: What a part refused ``cpu`` under a grant's concurrent-core ceiling may do: wait, or raise the declared ceiling.
 CORES_DOOR: Final = (
     "it starts as held cores end; to run more at once, raise concurrent_cores on that account's [[hpc.grant]] "
-    'in the family declaration (hosts-config family.toml)'
+    'in the family declaration (hosts-config family.toml; a verification grant defaults to 16, U-HPC-CONCURRENT '
+    '2026-12-04)'
 )
 
 
