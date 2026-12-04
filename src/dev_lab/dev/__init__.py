@@ -624,6 +624,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
 * :mod:`dev_lab.dev.taskproof` -- a task grant's or user ruling's proof: the transcript shows the user typed it.
 * :mod:`dev_lab.dev.taskgrantstore` -- the task authority store: one append-only JSONL history per ledger, locked.
+* :mod:`dev_lab.dev.taskasks` -- the ruling-requests register: a question awaiting a user ruling is ONE Q<n>.
 * :mod:`dev_lab.dev.taskdecider` -- the decider seat: a task's decision only from a seat its ``deciders`` names.
 * :mod:`dev_lab.dev.taskbatch` -- several task opens and closes under ONE user approval, and a task's seat.
 * :mod:`dev_lab.dev.taskmigrate` -- the one-time move of a retired task store into the ledger; open tasks get issues.

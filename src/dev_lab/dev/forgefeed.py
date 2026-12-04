@@ -38,6 +38,10 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   every :data:`dev_lab.dev.scratchcensus.EVERY_S` it reports each NEW record under a declared checkout's scratch once
   to the integrator sessions (:func:`dev_lab.dev.scratchcensus.tick`), read-only.
 
+* THE QUESTIONS AWAITING THE USER RIDE ON THE TICK (PROPOSED, #1521): :func:`dev_lab.dev.taskasks.tick` sounds an
+  ``asks`` alarm (:func:`dev_lab.dev.forgealarm.sound`, the user's declared ``[alerts]`` channels) for each question
+  of this machine's ledger still ``asked`` past ``[asks] alarm`` or ``presented`` past each ``[asks] stale``.
+
 * ONE STABLE HEARER: ``start`` and the session-start hook run it from the DECLARED dev-lab tool environment
   (``[repos] dev-lab``, :func:`dev_lab.dev.forgefeedstatus.stable_python`) on every host layout -- never the caller's
   tree, which may be an empty root or on any branch; ``status [<slug>]`` answers whether it
@@ -66,6 +70,7 @@ from dev_lab.dev import (
     _forgefeed_inbox,
     _forgefeed_session,
     branchpolicy,
+    forgealarm,
     forgewaves,
     forumthreads,
     native_session,
@@ -74,6 +79,7 @@ from dev_lab.dev import (
     sessionfeed,
     sessionprs,
     sessionwake,
+    taskasks,
 )
 from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.forge import Forge, forge_from_remote
@@ -308,6 +314,8 @@ def run(
                 forgewaves.refresh(endpoint_send)
             with contextlib.suppress(OSError, ValueError):  # a scratch record is news, never a reason to stop hearing
                 scratchcensus.tick(_checkouts())
+            with contextlib.suppress(OSError, ValueError):  # a waiting question is news, never a reason to stop hearing
+                taskasks.tick(forgealarm.sound)
             sleep(period)
         emit(why, err=True)
         return YIELDED

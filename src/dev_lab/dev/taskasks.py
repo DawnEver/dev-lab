@@ -1,0 +1,304 @@
+"""THE RULING-REQUESTS REGISTER (PROPOSED, dev-lab #1521 phase 1): a question awaiting a user ruling is ONE record.
+
+A question that needs the user's ruling or receipt had no home: posted as prose in a thread, a PR body or a review,
+nothing collected it and work parked on a ruling the user was never shown. It is now ONE journal record ``Q<n>`` of
+the task ledger, beside the ``D<n>`` that answers it, cited across tasks as ``<slug>:Q<n>`` (the grammar is
+:class:`dev_lab.dev.taskjournal.Ask`). Its states are ``asked -> presented -> ruled (D<n>) | withdrawn``, each an
+appended line of the task's journal; there is deliberately no review stage between the agent and the user.
+
+* :func:`ask` -- ``task ask``: file ``Q<n>``, stamped with the UTC time and the session, its options and the
+  recommended one (so the user answers with one letter), what it blocks and the frozen paths it needs a receipt for;
+* :func:`listed` -- ``task asks``: every open question of the ledger, oldest first;
+* :func:`present` -- ``task present``: every ``asked`` question as ONE numbered batch for the user, each then marked
+  ``presented`` (its age kept);
+* :func:`withdraw` -- ``task withdraw``: a duplicate, a moot question or one an existing ``D<n>`` answers;
+* :func:`answered` and :func:`rule` -- ``task decide --answers <slug>:Q<n>``: only a user ruling closes a question
+  (:func:`dev_lab.dev._task_journal.decide`);
+* :func:`alarms` and :func:`tick` -- the forge-feed tick (:mod:`dev_lab.dev.forgefeed`) sounds an ``asks`` alarm
+  (:mod:`dev_lab.dev.forgealarm`) for a question still ``asked`` past ``[asks] alarm`` (default 2 h), once per question
+  and state within the alarm repeat window, and for a ``presented`` one every ``[asks] stale`` (default 24 h).
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Final
+
+from dev_lab.dev import taskjournal, taskproof
+from dev_lab.dev._task_io import TaskRefused, commit, locked
+from dev_lab.dev._task_record import ARCHIVE, append_line, one_line, open_record, slug_of
+from dev_lab.dev.forgealarm import ASKS, Alarm
+from dev_lab.dev.forgethreads import declared_seconds
+from dev_lab.dev.taskledger import LEDGER_DIR, ledger
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from pathlib import Path
+
+    from dev_lab.dev.taskjournal import Ask
+
+__all__ = [
+    'ALARM_DEFAULT',
+    'DOOR',
+    'STALE_DEFAULT',
+    'alarms',
+    'answered',
+    'ask',
+    'listed',
+    'present',
+    'rule',
+    'tick',
+    'withdraw',
+]
+
+#: How a question is filed: what a wall that needs the user's ruling or receipt names (every-wall-teaches).
+DOOR: Final = (
+    'python -m dev_lab.dev.task ask "<question>" --option "<a>" [--option "<b>"]... --recommend <letter> '
+    '[--blocks <#pr|#issue|row>]... [--frozen <path>]... [--why "<one line>"]'
+)
+#: ``[asks] alarm``: how long a question may stay ``asked`` before the tick alarms.
+ALARM_DEFAULT: Final = timedelta(hours=2)
+#: ``[asks] stale``: how often a ``presented`` question re-alarms.
+STALE_DEFAULT: Final = timedelta(hours=24)
+#: The machine-file table holding both.
+_TABLE: Final = 'asks'
+_LETTERS: Final = 'abcdefghijklmnopqrstuvwxyz'
+_HOUR: Final = timedelta(hours=1)
+#: An age past this is said in days.
+_DAYS_PAST: Final = timedelta(hours=48)
+_REF: Final = re.compile(r'(?:([a-z0-9]+(?:-[a-z0-9]+)*):)?Q(\d+)')
+#: What a bracket value may not hold: its own separators.
+_BRACKET: Final = re.compile(r'[;,\]\[\r\n]')
+_ANSWER: Final = 'python -m dev_lab.dev.task decide "<ruling>" --reason "<the user\'s words>" --answers <slug>:Q<n>'
+
+
+def _utc(now: datetime | None) -> datetime:
+    return (now or datetime.now(UTC)).astimezone(UTC)
+
+
+def _iso(at: datetime) -> str:
+    return at.strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _part(text: str, what: str) -> str:
+    """*text* as one part of a question's line: one English line without the part separator."""
+    if ' -- ' in one_line(text, what):
+        msg = f'{what} holds " -- ", the separator of a question\'s parts: reword it'
+        raise TaskRefused(msg)
+    return text
+
+
+def _listed(values: Iterable[str], what: str) -> tuple[str, ...]:
+    for value in values:
+        if not value.strip() or _BRACKET.search(value):
+            msg = f'--{what} {value!r} is one reference without ";", ",", "[" or "]": pass one --{what} per item'
+            raise TaskRefused(msg)
+    return tuple(values)
+
+
+def ask(
+    slug: str, question: str, *, options: Sequence[str], recommend: str, blocks: Sequence[str] = (),
+    frozen: Sequence[str] = (), why: str = '', session: str | None = None, now: datetime | None = None,
+    dry_run: bool = False,
+) -> str:  # fmt: skip
+    """File question ``Q<n>`` in *slug*'s journal (state ``asked``) and commit it; the line written.
+
+    At least one option, and the recommendation required, so the user can answer with one letter. *session*
+    defaults to this process's harness session; *dry_run* validates and returns the line, writing nothing.
+    """
+    _part(question, 'the question')
+    if not options:
+        msg = f'a question offers at least one --option, so the user answers with one letter. Door: {DOOR}'
+        raise TaskRefused(msg)
+    if len(options) > len(_LETTERS):
+        msg = f'a question offers at most {len(_LETTERS)} options'
+        raise TaskRefused(msg)
+    letters = _LETTERS[: len(options)]
+    if not recommend:
+        msg = f'a question names its --recommend <letter> ({", ".join(letters)}), so one tap answers it'
+        raise TaskRefused(msg)
+    if recommend not in letters:
+        msg = f'--recommend {recommend}: the question has no option {recommend} (its options: {", ".join(letters)})'
+        raise TaskRefused(msg)
+    shown = [f'({letter}) {_part(option, f"option {letter}")}' for letter, option in zip(letters, options, strict=True)]
+    reason = [f'why: {_part(why, "the why")}'] if why else []
+    at, here = _utc(now), taskproof.session_here() if session is None else session
+    marks = [f'at {_iso(at)}', *([f'session {here}'] if here else []), f'recommend {recommend}']
+    marks += [f'blocks {", ".join(_listed(blocks, "blocks"))}'] if blocks else []
+    marks += [f'frozen {", ".join(_listed(frozen, "frozen"))}'] if frozen else []
+    root = ledger()
+    with locked(root):
+        found = open_record(root, slug)
+        minted = found.journal.next_free('Q')
+        label = f'{minted} asked [{"; ".join(marks)}]'
+        line = append_line(found, label, ' -- '.join([question, *reason, *shown]), at.date().isoformat(),
+                           dry_run=dry_run)  # fmt: skip
+        if not dry_run:
+            commit(root, f'chore(tasks): {slug} ask {minted}', f'{slug}/JOURNAL.md')
+    return line
+
+
+def _records(root: Path) -> list[taskjournal.Record]:
+    """Every open task of the ledger, read tolerantly."""
+    folders = (d for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith('.') and d.name != ARCHIVE)
+    return [r for d in folders if (r := taskjournal.record(d, strict=False)) is not None and r.status == 'open']
+
+
+def _since(one: Ask) -> datetime:
+    return one.asked_at or datetime.fromisoformat(one.date).replace(tzinfo=UTC)
+
+
+def _open(root: Path, slug: str | None = None) -> list[tuple[str, Ask]]:
+    """Every open question ``(slug, ask)`` of the ledger (or of *slug*), oldest first."""
+    found = [(r.slug, a) for r in _records(root) if slug in {None, r.slug} for a in r.journal.asks if a.open]
+    return sorted(found, key=lambda pair: (_since(pair[1]), pair[0], pair[1].n))
+
+
+def _age(span: timedelta) -> str:
+    if span < _HOUR:
+        return f'{max(int(span.total_seconds() // 60), 0)} min'
+    return f'{span // _HOUR} h' if span < _DAYS_PAST else f'{span.days} d'
+
+
+def _recommended(one: Ask) -> str:
+    at = _LETTERS.find(one.recommend) if one.recommend else -1
+    return f'({one.recommend}) {one.options[at]}' if 0 <= at < len(one.options) else '(none)'
+
+
+def listed(root: Path, *, now: datetime | None = None, older: timedelta | None = None, slug: str | None = None) -> str:
+    """``task asks``: one line per open question, oldest first; ``''`` when none is open."""
+    at = _utc(now)
+    lines: list[str] = []
+    for where, one in _open(root, slug):
+        age = at - _since(one)
+        if older is not None and age < older:
+            continue
+        state = f'asked {_age(age)} ago' if one.state == 'asked' else f'presented (asked {_age(age)} ago)'
+        blocks = f'  blocks {", ".join(one.blocks)}' if one.blocks else ''
+        frozen = f'  frozen {", ".join(one.frozen)}' if one.frozen else ''
+        lines.append(f'{where}:Q{one.n}  {state}  recommend {_recommended(one)}{blocks}{frozen} -- {one.question}')
+    return '\n'.join(lines)
+
+
+def _rendered(batch: Sequence[tuple[str, Ask]], at: datetime) -> str:
+    lines = [f"[task] {len(batch)} question(s) await the user's ruling; answer each by its number and letter:"]
+    for number, (where, one) in enumerate(batch, 1):
+        about = [f'asked {_age(at - _since(one))} ago']
+        about += [f'blocks {", ".join(one.blocks)}'] if one.blocks else []
+        about += [f'frozen {", ".join(one.frozen)}'] if one.frozen else []
+        lines.append(f'{number}. {where}:Q{one.n} ({"; ".join(about)}) {one.question}')
+        lines += [f'   why: {one.why}'] if one.why else []
+        for letter, option in zip(_LETTERS, one.options, strict=False):
+            lines.append(f'   ({letter}) {option}' + ('  <- recommended' if letter == one.recommend else ''))
+    lines.append(f'Each ruling lands as: {_ANSWER}')
+    return '\n'.join(lines)
+
+
+def present(root: Path, *, now: datetime | None = None, dry_run: bool = False) -> str:
+    """``task present``: every ``asked`` question as ONE numbered batch, each then marked ``presented``."""
+    at = _utc(now)
+    with locked(root):
+        batch = [(where, one) for where, one in _open(root) if one.state == 'asked']
+        if not batch:
+            return '[task] no asked question awaits presenting; task asks lists the presented ones'
+        said = _rendered(batch, at)
+        if dry_run:
+            return said
+        slugs = sorted({where for where, _ in batch})
+        for where, one in batch:
+            found = open_record(root, where, strict=False)
+            append_line(found, f'Q{one.n} presented [at {_iso(at)}]', f'in a batch of {len(batch)}',
+                        at.date().isoformat())  # fmt: skip
+        commit(root, f'chore(tasks): present {len(batch)} question(s)', *(f'{s}/JOURNAL.md' for s in slugs))
+    return said
+
+
+def _resolve(root: Path, ref: str, here: str | None) -> tuple[taskjournal.Record, Ask]:
+    """The open question *ref* (``<slug>:Q<n>``, or ``Q<n>`` of the task *here*) and its task; refused naming why."""
+    if (m := _REF.fullmatch(ref.strip())) is None or not (m[1] or here):
+        msg = f'{ref!r} is no question id. Door: cite <slug>:Q<n> (python -m dev_lab.dev.task asks lists them)'
+        raise TaskRefused(msg)
+    slug = slug_of(m[1] or here or '')
+    found = open_record(root, slug, strict=False)
+    one = next((a for a in found.journal.asks if a.n == int(m[2])), None)
+    if one is None:
+        msg = f'{slug} holds no question Q{m[2]}. Door: python -m dev_lab.dev.task asks {slug}'
+        raise TaskRefused(msg)
+    if not one.open:
+        msg = f'{slug}:Q{one.n} is {one.state} ({one.closed_by}); only an open question moves'
+        raise TaskRefused(msg)
+    return found, one
+
+
+def answered(refs: Sequence[str], here: str | None = None) -> tuple[str, ...]:
+    """*refs* as ``<slug>:Q<n>``, each an open question of the ledger; refused naming the first that is not."""
+    root = ledger()
+    return tuple(f'{found.slug}:Q{one.n}' for found, one in (_resolve(root, ref, here) for ref in refs))
+
+
+def rule(refs: Sequence[str], ruling: str, text: str, *, date: str | None = None) -> list[str]:
+    """Close each question of *refs* as ``ruled`` by *ruling* (``<slug>:D<n>``) and commit; the lines written."""
+    root = ledger()
+    lines: list[str] = []
+    paths: set[str] = set()
+    with locked(root):
+        for ref in refs:
+            found, one = _resolve(root, ref, None)
+            lines.append(append_line(found, f'Q{one.n} ruled [{ruling}]', text, date))
+            paths.add(f'{found.slug}/JOURNAL.md')
+        commit(root, f'chore(tasks): {ruling} answers {", ".join(refs)}', *sorted(paths))
+    return lines
+
+
+def withdraw(ref: str, why: str, *, here: str | None = None, date: str | None = None, dry_run: bool = False) -> str:
+    """``task withdraw``: close question *ref* as ``withdrawn`` for *why* (a duplicate, moot, or answered by a D<n>)."""
+    one_line(why, 'the reason a question is withdrawn')
+    root = ledger()
+    with locked(root):
+        found, one = _resolve(root, ref, here)
+        line = append_line(found, f'Q{one.n} withdrawn', why, date, dry_run=dry_run)
+        if not dry_run:
+            commit(root, f'chore(tasks): {found.slug} withdraw Q{one.n}', f'{found.slug}/JOURNAL.md')
+    return line
+
+
+def _alarm(where: str, one: Ask, about: str, subject: str) -> Alarm:
+    body = [one.question, *([f'why: {one.why}'] if one.why else [])]
+    body += [f'({letter}) {option}' for letter, option in zip(_LETTERS, one.options, strict=False)]
+    body += [f'recommended: {_recommended(one)}', *([f'blocks: {", ".join(one.blocks)}'] if one.blocks else [])]
+    body.append('Present the batch to the user: python -m dev_lab.dev.task present')
+    return Alarm(ASKS, LEDGER_DIR, subject, '\n'.join(body), about=f'{where}:Q{one.n}:{about}')
+
+
+def alarms(root: Path, *, now: datetime | None = None, table: Mapping[str, object] | None = None) -> list[Alarm]:
+    """The ``asks`` alarms due now: an ``asked`` question older than ``[asks] alarm``, a ``presented`` one per stale.
+
+    A presented question's *about* carries how many ``[asks] stale`` periods it has waited, so it re-alarms once per
+    period; an asked one alarms once per state.
+    """
+    held = dict(table) if table is not None else None
+    alarm_after = timedelta(seconds=declared_seconds(_TABLE, 'alarm', ALARM_DEFAULT.total_seconds(), held))
+    stale = timedelta(seconds=declared_seconds(_TABLE, 'stale', STALE_DEFAULT.total_seconds(), held))
+    at, raised = _utc(now), list[Alarm]()
+    for where, one in _open(root):
+        age = at - _since(one)
+        if one.state == 'asked' and age >= alarm_after:
+            subject = f'{where}:Q{one.n} awaits the user, asked {_age(age)} ago and never presented'
+            raised.append(_alarm(where, one, 'asked', subject))
+        elif one.state == 'presented' and (periods := int((at - (one.presented_at or at)) / stale)) >= 1:
+            subject = f'{where}:Q{one.n} presented {_age(at - (one.presented_at or at))} ago and still unruled'
+            raised.append(_alarm(where, one, f'presented:{periods}', subject))
+    return raised
+
+
+def tick(
+    sound: Callable[[Alarm], object], *, now: datetime | None = None, table: Mapping[str, object] | None = None
+) -> None:
+    """The forge-feed tick's pass: sound every due ``asks`` alarm of this machine's ledger; silent without a ledger."""
+    try:
+        root = ledger()
+    except LookupError:
+        return
+    for one in alarms(root, now=now, table=table):
+        sound(one)

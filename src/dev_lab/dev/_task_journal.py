@@ -21,7 +21,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskdecider, taskjournal, taskproof
+from dev_lab.dev import _task_broadcast, taskasks, taskdecider, taskjournal, taskproof
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
 from dev_lab.dev.taskjournal import LINE
@@ -117,13 +117,17 @@ def decide(
     slug: str, text: str, *, supersedes: Sequence[str] = (), standing: bool = False,
     broadcast: _task_broadcast.Broadcast | None = None, replace_hand_edit: bool = False,
     seat: tuple[str, str] | None = None, date: str | None = None, dry_run: bool = False, reason: str = '',
-    say: Callable[[str], None] = _STDERR,
+    say: Callable[[str], None] = _STDERR, answers: Sequence[str] = (),
 ) -> str:  # fmt: skip
     """Journal decision *text* of *slug*, its supersede links and standing mark as DATA; the line written.
 
     *reason*, the user's words, makes the row a user ruling when this session's transcript shows the user typed
     them (:func:`~dev_lab.dev.taskproof.user_said`); otherwise the row is an agent decision and *say* (stderr)
     names why.
+
+    *answers* (``<slug>:Q<n>``, PROPOSED) closes each open question as ``ruled`` by the new ``<slug>:D<n>``
+    (:mod:`dev_lab.dev.taskasks`). Only a user ruling closes a question, so *answers* refuses, writing nothing,
+    unless *reason* is proven the user's words.
 
     With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
     and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
@@ -132,6 +136,10 @@ def decide(
     """
     found = open_record(ledger(), slug)
     cited = tuple(_cited(found, c) for c in supersedes)
+    questions = taskasks.answered(answers, slug) if answers else ()
+    if questions and not reason:
+        msg = 'decide refused: --answers needs --reason "<the user words>": a question is closed only by a user ruling'
+        raise TaskRefused(msg)
     mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
     number = _task_broadcast.issue_of(found) if broadcast is not None else 0
     if broadcast is not None and not dry_run and not replace_hand_edit:
@@ -141,8 +149,16 @@ def decide(
         try:
             said = taskproof.user_said(reason)
         except taskproof.Unsaid as why:
+            if questions:
+                msg = (
+                    f'decide refused, nothing written: a question is closed only by a user ruling ({why}). '
+                    f'Door: {_DOORS}'
+                )
+                raise TaskRefused(msg) from why
             say(f'[task] recorded as an AGENT decision, without the user marker: {why}. Door: {_DOORS}')
     line = append(slug, 'decide', text, date=date, dry_run=dry_run, mark=mark, seat=seat, said=said)
+    if questions and not dry_run and (minted := LINE.match(line)) is not None:
+        taskasks.rule(questions, f'{slug}:D{minted[3]}', text, date=date)
     if broadcast is not None and not dry_run:
         after = open_record(ledger(), slug)
         minted = max(n for n, _, _ in after.journal.decisions)
@@ -236,7 +252,7 @@ def _rewrite(
             raise TaskRefused(msg)
         prefix = old[: len(old) - len(m[7])]
         repeat = next((rid for rid, at in found.journal.repeats if at == number), None)
-        renumbered = repeat and re.sub(r'[DO]\d+', found.journal.next_free(repeat[0]), prefix, count=1)
+        renumbered = repeat and re.sub(r'[DOQ]\d+', found.journal.next_free(repeat[0]), prefix, count=1)
         keeps = replacement.startswith(prefix) or (renumbered and replacement.startswith(renumbered))
         if not keeps or not (new := LINE.match(replacement)) or replacement == old:
             also = f' or renumber it to the next free id ("{renumbered}")' if renumbered else ''
