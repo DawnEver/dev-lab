@@ -125,6 +125,9 @@ ACTIONS: Final[Mapping[str, Action]] = MappingProxyType({
         # `<repo> <sha256 of the new freeze.toml>`. The credential is committed as the repo's receipt and verified
         # offline at its issue time (dev_lab.dev.frozen), so the ttl is only the window to grant it.
         Action('repo.freeze.change', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=False),
+        # One PR ready-mark approved by the user (PROPOSED, `forge pr ready N --via telegram`); subject =
+        # `<owner>/<repo>#<N>@<head sha>`, redeemed once by the ready door before it marks the PR ready.
+        Action('pr.ready', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=False),
         # One deny row bypassed for one target until expiry (user ruling 2026-12-03); subject = `<RULE-ID>:<target>`
         # (dev_lab.dev.hookbypass), verified offline at each admission. Eight hours at most; no renewal, a new grant.
         Action('hook-bypass', {}, SINGLE, 1 * _HOUR, 8 * _HOUR, boundary=True),
