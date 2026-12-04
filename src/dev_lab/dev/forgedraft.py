@@ -157,10 +157,14 @@ def mark_ready(client: Client, number: int, *, root: Path, judge: Judge, gates: 
         raise NotReady('; '.join(found), walled)
     if client.backend is GITHUB:
         _graphql(client, number, _READY)
-    else:
-        title = client.pr_view(number).title
+    title = client.pr_view(number).title
+    if ready_title(title) != title:  # Gitea's only draft mark; on GitHub a legacy prefix still reads as a draft
         client.call('PATCH', f'{client.repo}/pulls/{number}', {'title': ready_title(title)})
-    return client.pr_view(number)
+    after = client.pr_view(number)
+    if after.draft:  # never report a move the forge did not make (a sibling PR: ready said, draft read back)
+        msg = f'#{number} still reads as a draft after the ready move (title {after.title!r}); nothing was readied'
+        raise NotReady(msg)
+    return after
 
 
 def mark_draft(client: Client, number: int) -> PullRequest:

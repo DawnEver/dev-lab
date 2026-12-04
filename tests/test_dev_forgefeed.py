@@ -111,8 +111,16 @@ def test_run_polls_until_it_yields_its_venv() -> None:
     _open(forge)
     status_post(forge, SHA, context='tests/base', state='failure', description='boom')
     polls = iter(['', '', 'venv update pending'])
-    code = forgefeed.run(clients=lambda _f: forge, every_s=0, sleep=lambda _s: None, yielding=lambda: next(polls))
+    swept: list[int] = []
+    code = forgefeed.run(
+        clients=lambda _f: forge,
+        every_s=0,
+        sleep=lambda _s: None,
+        yielding=lambda: next(polls),
+        sweep=lambda: swept.append(1) or ['reap: stopped 7 hook-dispatch and its tree (1 gone)'],
+    )
     assert code == forgefeed.YIELDED
+    assert swept == [1, 1], 'the orphan reap runs on every tick: leaks never wait for a session start'
     assert len(_forgefeed_inbox.take_unread('s1')) == 1
     assert not forgefeed.running(), 'the lock is released on exit'
 
