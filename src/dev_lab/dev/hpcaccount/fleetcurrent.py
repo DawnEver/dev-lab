@@ -13,6 +13,7 @@ temporary detached worktree of ``origin/<integration>``, bootstrapped by ``dep``
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import time
@@ -23,6 +24,7 @@ from typing import Any
 
 import lab_commons.launch as _door
 from lab_commons.config import section
+from lab_commons.log import emit
 
 from dev_lab.dev import venvfollow
 from dev_lab.dev.checkout import git_out
@@ -34,7 +36,7 @@ from dev_lab.dev.prcurrent import fetch_ref
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.worktreeplace import home
 
-__all__ = ['AT_INTEGRATION', 'PINNED', 'RULE', 'at_integration', 'kit_behind', 'kit_checkout']
+__all__ = ['AT_INTEGRATION', 'PINNED', 'RULE', 'at_integration', 'deploy_gate', 'kit_behind', 'kit_checkout']
 
 RULE = 'DEPLOY-FROM-INTEGRATION'
 AT_INTEGRATION = '--at-integration'
@@ -108,6 +110,31 @@ def kit_behind(
         f'git -C {root} pull --ff-only && {sys.executable} -m dev_lab.dev.dep --root {root} --sync\n'
         f'or deploy origin/{name} itself: rerun with {AT_INTEGRATION}'
     )
+
+
+def deploy_gate(args: argparse.Namespace) -> int | None:
+    """The deploy runs the KIT's current code (this module): its exit when it must not go on, else ``None``.
+
+    ``--at-integration`` deploys from a worktree of the kit (dev-lab), never the consumer whose venv installs it,
+    cut at ONE resolved sha the inner run is judged against (``--pinned``). A refusal names every account it stops.
+    """
+    who = ', '.join(args.account) or 'every account'
+    found = kit_checkout()
+    if isinstance(found, str):
+        emit(f'deploy-fleet: refused, {who} not deployed -- {found}')
+        return 2
+    kit, running = found
+    if args.at_integration:
+        rest = [*(f'--account={a}' for a in args.account), *(['--dry-run'] if args.dry_run else [])]
+        return at_integration(kit, rest, say=emit, ref=args.ref)
+    why = kit_behind(kit, pinned=args.pinned) if running else (
+        f'{RULE}: this runs dev_lab installed in {sys.prefix}, not the kit checkout {kit}, so what it '
+        f'would deploy cannot be judged current: rerun with {AT_INTEGRATION}, or from {kit}'
+    )  # fmt: skip
+    if why:
+        emit(f'deploy-fleet: refused, {who} not deployed -- {why}')
+        return 2
+    return None
 
 
 def _sha(root: Path, ref: str) -> str:

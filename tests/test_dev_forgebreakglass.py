@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, cast
 
@@ -17,22 +17,24 @@ from dev_lab.dev.forgebreakglass import merge_main, promote_trunk, wave_main
 from dev_lab.dev.forgecli import NOUNS, PR_VERBS
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.prcatchup import CatchUp
+from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent import door as consent_door
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import Send, ssh_send
+from dev_lab.ops.request import version_line
 
 _TABLE = {'endpoint': 'bg@host'}
 
 
 class _Recorder:
-    def __init__(self, status: int = 0) -> None:
+    def __init__(self, status: int = 0, said: str = 'said') -> None:
         self.sent: list[dict[str, Any]] = []
-        self.status = status
+        self.status, self.said = status, said
 
     def __call__(self, table: Mapping[str, Any], request: dict[str, Any]) -> tuple[int, str]:
         del table
         self.sent.append(request)
-        return self.status, 'said'
+        return self.status, self.said
 
 
 def test_open_sends_the_granted_credential(tmp_path: Path) -> None:
@@ -94,11 +96,12 @@ def test_an_expired_code_is_refused_before_anything_opens(tmp_path: Path) -> Non
     assert send.sent == []
 
 
-def test_open_with_a_code_needs_its_bounds_and_spends_nothing(tmp_path: Path) -> None:
+def test_open_with_a_code_and_no_bounds_asks_for_the_d495_week(tmp_path: Path) -> None:
     send, grant_ = _Recorder(), _Grant()
-    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 2
-    assert grant_.calls == []
-    assert send.sent == []
+    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 0
+    [(request, _)] = grant_.calls
+    assert request['params'] == {'max_merges': WAVE_MERGES, 'hours': WAVE_HOURS}
+    assert (WAVE_HOURS, WAVE_MERGES) == (168.0, 1000)  # D495: a week, a thousand merges
 
 
 def test_close_and_status_send_no_credential() -> None:
@@ -286,9 +289,7 @@ def test_several_prs_without_a_queue_are_refused() -> None:
         merge_main(['1', '2', '--reason', 'r'], table=_TABLE, send=_Recorder())
 
 
-def test_preflight_asks_the_server_to_judge_the_bounds(tmp_path: Path) -> None:
-    send, calls = _Recorder(), []
-
+def _run_checks(tmp_path: Path, calls: list[dict[str, Any]]) -> Callable[..., Path]:
     def preflight_(request: dict[str, Any], *, checks: list[Any], home: Path | None) -> Path:
         del home
         calls.append(request)
@@ -296,8 +297,13 @@ def test_preflight_asks_the_server_to_judge_the_bounds(tmp_path: Path) -> None:
             check()
         return tmp_path / 'receipt'
 
+    return preflight_
+
+
+def test_preflight_asks_the_server_to_judge_the_bounds(tmp_path: Path) -> None:
+    send, calls = _Recorder(said=version_line('d' * 40, {'hours': 24.0, 'max_merges': 150})), []
     argv = ['open', '--preflight', '--hours', '24', '--max-merges', '150']
-    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, preflight_=preflight_) == 0
+    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, preflight_=_run_checks(tmp_path, calls)) == 0
     assert send.sent == [{'action': 'status', 'params': {'max_merges': 150, 'hours': 24.0}}]
     assert calls[0]['params'] == send.sent[0]['params']  # the receipt's bounds are the bounds judged
 
@@ -342,3 +348,28 @@ def test_a_merge_that_did_not_land_says_refused_with_its_cause(
     assert code != 0
     assert 'NOT MERGED forge.example/owner/alpha#7' in err
     assert cause in err
+
+
+def test_preflight_refuses_an_old_server_that_ignores_the_bounds(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """2026-12-04: forge-a1 ran pre-bounds-check code, answered a 168 h / 1000 preflight green, and two codes died."""
+    old = _Recorder(said='no wave')  # an old server: ignores params, names no version
+    argv = ['open', '--preflight', '--hours', '168', '--max-merges', '1000']
+    assert wave_main(argv, table=_TABLE, send=old, home=tmp_path, preflight_=_run_checks(tmp_path, [])) == 2
+    err = capsys.readouterr().err
+    assert 'ask the user for no code' in err
+    assert 'runs dev-lab unknown, older than the bounds check' in err
+    assert 'upgrade-follow audit' in err
+
+
+def test_an_open_refusal_is_the_last_line_named_as_the_outcome(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The ssh answer joins the server's stderr notices and its refusal; the outcome lifts the refusal out, last."""
+    refusal = f'refused: hours above wave_ceiling = 24 h [{version_line("a" * 40)}]'
+    send = _Recorder(status=2, said=f'[ops] repos warning: a config notice\n{refusal}\n[ops] a trailing note')
+    argv = ['open', '--code', '123456', '--hours', '168', '--max-merges', '1000']
+    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=_Grant()) == 2
+    last = capsys.readouterr().err.strip().splitlines()[-1]
+    assert last == f'[breakglass] open REFUSED: {refusal}'

@@ -36,6 +36,7 @@ __all__ = [
     'login',
     'prune_uv',
     'sharing_cache',
+    'uncrontab',
     'update',
 ]
 
@@ -293,6 +294,23 @@ def crontab(step: Step, lines: Sequence[str]) -> int:
     return step.change(
         f'crontab: write {len(lines)} marked line(s), every other line kept', [*step.tools.crontab, '-'], stdin=wanted
     )
+
+
+def uncrontab(step: Step, role: str) -> int:
+    """A non-serving account has NO cron (user ruling 2026-12-02): no line written, a marked one removed.
+
+    Only a crontab that READS and holds a line a deploy wrote is rewritten: a cluster that forbids crontab (Cirrus,
+    measured 2026-11-20) can hold no line, so its refusal is said and the deploy goes on.
+    """
+    emit(f'[cron] none on a {role} account: any marked line a former role left is removed')
+    listed = step.read([*step.tools.crontab, '-l'])
+    if listed.returncode:
+        emit(f'  crontab -l exited {listed.returncode} ({listed.stderr.strip()}): no line can be there, none removed')
+        return 0
+    if not any(deployed(line) for line in listed.stdout.splitlines()):
+        emit('  crontab: no marked line')
+        return 0
+    return crontab(step, [])
 
 
 def login(step: Step, home: Path, root: str) -> int:

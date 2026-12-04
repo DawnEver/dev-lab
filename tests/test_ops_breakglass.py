@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import dataclasses
 import json
 import re
 import threading
@@ -34,9 +35,10 @@ from dev_lab.dev.netverb import Report
 from dev_lab.dev.reviewgate import DeclarationUnread
 from dev_lab.ops.breakglass import BreakglassRefused, Server, merge_message
 from dev_lab.ops.breakglassforge import ClientForge, NotFastForward, fast_forward
-from dev_lab.ops.config import Breakglass, OpsConfig
+from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES, Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
+from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.totp import STEP
 
@@ -203,7 +205,7 @@ def test_a_credential_opens_one_wave_only(host: Host) -> None:
 def test_a_tampered_credential_is_refused_and_opens_nothing(host: Host) -> None:
     credential = host.grant()
     with pytest.raises(BreakglassRefused, match='signature'):
-        host.ask('open', credential=credential | {'params': {'hours': 4, 'max_merges': 0}})
+        host.ask('open', credential=credential | {'params': {'hours': 4, 'max_merges': 5}})
     assert 'no wave' in host.ask('status')
     assert 'open for' in host.ask('open', credential=credential)  # the control: the untouched one opens
 
@@ -492,6 +494,25 @@ def test_break_glass_serves_its_own_repos_not_the_promoted_ones(tmp_path: Path) 
     planted.merge(repo=MIRROR)  # control: a repo break-glass declares, promoted here or not
 
 
+def test_an_undeclared_ceiling_is_the_d495_week(tmp_path: Path) -> None:
+    host = Host(config(tmp_path, []))
+    role = host.config.breakglass
+    assert role is not None
+    assert (role.wave_ceiling, role.max_merges_max) == (WAVE_HOURS * 3600, WAVE_MERGES)
+    assert 'open for 168 h, at most 1000 merge(s)' in host.open(hours=WAVE_HOURS, max_merges=WAVE_MERGES)
+
+
+@pytest.mark.parametrize(
+    ('fields', 'ceiling'),
+    [({'hours': 168.5}, 'wave_ceiling = 168 h'), ({'max_merges': 1001}, 'max_merges_max = 1000')],
+)
+def test_a_request_above_the_d495_week_is_refused_naming_it(
+    tmp_path: Path, fields: dict[str, float], ceiling: str
+) -> None:
+    with pytest.raises(BreakglassRefused, match=ceiling):
+        Host(config(tmp_path, [])).open(**fields)
+
+
 @pytest.mark.parametrize(
     ('bad', 'why'),
     [
@@ -689,7 +710,7 @@ def _outcomes(host: Host) -> list[str]:
 
 
 def _wave_id(host: Host) -> str:
-    return host.ask('status').split()[1][:-1]
+    return next(line for line in host.ask('status').splitlines() if line.startswith('wave ')).split()[1][:-1]
 
 
 def _summary(host: Host) -> str:
@@ -1024,10 +1045,20 @@ def test_a_preflight_status_refuses_a_bound_open_would_refuse(
 ) -> None:
     with pytest.raises(BreakglassRefused, match=ceiling):
         roomy.ask('status', params=params)
-    assert roomy.ask('status', params={'hours': 24, 'max_merges': 10}) == 'no wave'  # planted control: the ceilings
+    assert roomy.ask('status', params={'hours': 24, 'max_merges': 10}).endswith('no wave')  # control: the ceilings
     assert 'open for 24 h' in roomy.open(hours=24, max_merges=10)
 
 
 def test_status_params_must_be_an_object(host: Host) -> None:
     with pytest.raises(BreakglassRefused, match='params must be'):
         host.ask('status', params=[1])
+
+
+def test_status_names_the_version_it_runs_and_the_bounds_it_judged(host: Host) -> None:
+    """The preflight's proof the server is new enough: its sha, and that it judged the params it was given."""
+    judged = host.ask('status', params={'hours': 2, 'max_merges': 3})
+    assert BOUNDS_JUDGED in judged
+    assert server_version(judged) == 'unknown'  # a host with no recordable commit says so, never blank
+    assert BOUNDS_JUDGED not in host.ask('status')  # planted control: no params, nothing claimed judged
+    named = dataclasses.replace(host.server, version='d99d7f6e' * 5)
+    assert server_version(named.handle('{"action": "status"}')) == 'd99d7f6e' * 5

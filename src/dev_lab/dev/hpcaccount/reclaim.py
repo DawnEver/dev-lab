@@ -45,7 +45,7 @@ from lab_commons.hpc.grants import AccessRefused, Grant, Machine
 from lab_commons.log import emit
 
 from dev_lab.dev.hpcaccount.division import reached_machine
-from dev_lab.dev.hpcaccount.look import home_path
+from dev_lab.dev.hpcaccount.lookwords import home_path
 from dev_lab.dev.hpcaccount.transport import grant_runner
 
 __all__ = [
