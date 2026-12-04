@@ -49,3 +49,7 @@ def issues(
         for row in rows
         if not is_pull(row) and wanted <= {str(one['name']) for one in row.get('labels') or ()}
     )
+
+
+# ORIGINAL: split from forgework: a listing read page by page (2026-11-15)
+__provenance__ = ('original',)

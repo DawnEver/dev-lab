@@ -76,3 +76,7 @@ def withdrawn(history: Sequence[CommitStatus], context: str, owner: Claim) -> bo
     mine = [at for at, one in enumerate(posts) if (held := Claim.parse(one.description)) and held.same_owner(owner)]
     after = posts[mine[-1] + 1 :] if mine else posts
     return any(one.state == 'error' and one.description.startswith(WITHDRAWN) for one in after)
+
+
+# ORIGINAL: forge run withdraw, a PR tip's own claims released retryable (ruling 2026-12-02)
+__provenance__ = ('original',)

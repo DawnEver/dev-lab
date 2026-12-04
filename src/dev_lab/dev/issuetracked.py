@@ -155,3 +155,7 @@ def tracking(client: IssueDoor, number: int) -> None:
     """
     if said := plan_refusal(f'#{number}', client.issue_view(number).body):
         raise TrackedRefused(said)
+
+
+# ORIGINAL: 2026-11-30, an integrator-tracked issue's plan and verified close (v1 #13 59279)
+__provenance__ = ('original',)

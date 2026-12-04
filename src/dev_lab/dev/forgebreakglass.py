@@ -372,3 +372,6 @@ def carry_catch_up(root: Path, client: Client, head: str, caught_up: str) -> tup
     for one in verdicts:
         DocsOnly(head, one).post(client, caught_up, one.context.removeprefix(CONTEXT_PREFIX))
     return tuple(one.context for one in verdicts)
+
+
+__provenance__ = ('original',)

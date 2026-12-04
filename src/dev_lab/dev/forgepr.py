@@ -122,3 +122,7 @@ def retarget_children(client: Client, branch: str, *, onto: str, landed: int) ->
     children = tuple(pull for pull in pr_list(client) if pull.base == branch)
     why = f'its base `{branch}` landed in #{landed} and is deleted; PRS-TARGET-INTEGRATION'
     return tuple(pr_retarget(client, pull.number, onto, allowed=(onto,), reason=why) for pull in children)
+
+
+# ORIGINAL: pr close and pr edit, split from forgecli at the module-size band (2026-11-25)
+__provenance__ = ('original',)

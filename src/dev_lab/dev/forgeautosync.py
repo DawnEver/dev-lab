@@ -391,3 +391,6 @@ def step(
     return (
         f'auto-sync: merged `{policy.integration}` at {tip[:_SHORT]} into #{number} as {new[:_SHORT]}; its parts follow'
     )
+
+
+__provenance__ = ('original',)

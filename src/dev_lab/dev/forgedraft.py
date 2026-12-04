@@ -266,3 +266,7 @@ def main(
         return 1
     emit(f'#{pull.number} is {"a DRAFT" if pull.draft else "ready for review"}: {pull.title}')
     return 0
+
+
+# a PR opens as a draft until its author marks it ready (D53), new here
+__provenance__ = ('original',)

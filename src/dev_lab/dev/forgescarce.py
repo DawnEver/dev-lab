@@ -188,3 +188,7 @@ def _git(root: Path, *args: str) -> str:
         capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=_GIT_TIMEOUT_S, check=False,
     )  # fmt: skip
     return done.stdout.strip() if done.returncode == 0 else ''
+
+
+# ORIGINAL: both are forge mechanisms of 2026-10-22 with no consumer file before them.
+__provenance__ = ('original',)

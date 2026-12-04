@@ -6,12 +6,11 @@ conftest gives each test its own machine home, so the ledger planted here is nev
 from __future__ import annotations
 
 import io
-import json
 import re
 from pathlib import Path
 
 import pytest
-from _task_ledger import on_branch, plant_ledger
+from _task_ledger import on_branch, plant_ledger, typed_payload
 
 from dev_lab.dev import task, taskauthority, taskbatch
 from dev_lab.dev._task_io import TaskRefused
@@ -46,13 +45,13 @@ class _NoBranches:
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
     for key, value in {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@x', 'GIT_COMMITTER_NAME': 't',
-                       'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
+                       'GIT_COMMITTER_EMAIL': 't@x', 'CLAUDE_CODE_SESSION_ID': 's'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     return plant_ledger()
 
 
 def _hook(prompt: str) -> None:
-    stdin = io.StringIO(json.dumps({'prompt': prompt, 'session_id': 's'}))
+    stdin = io.StringIO(typed_payload(prompt))
     assert taskauthority.main(['hook'], stdin=stdin) == 0
 
 

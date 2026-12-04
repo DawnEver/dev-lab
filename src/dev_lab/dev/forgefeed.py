@@ -22,6 +22,11 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   status read (:func:`dev_lab.dev.sessionpoll.poll_session`) -- the only per-PR read left.
 * THE TICK IS A SETTING: ``[forgefeed] tick`` in the machine file (:func:`tick_s`, a duration such as ``"2 min"``),
   default :data:`DEFAULT_TICK_S`; anything but a positive duration is refused by name.
+* A TICK IS BOUNDED BY ITS INTERVAL: the PR reads stop once one tick interval is spent, the beat is written anyway
+  with the deferral as a fault, and the next tick starts at the session it did not reach (``resume`` in the beat).
+  MEASURED 2026-12-04 (WS5): ~380 serial reads per tick, each waiting out a rate limit up to twice, kept one tick
+  running for hours. Every read is bounded by the client's socket timeout and retry budget; the hearer's lock
+  carries its watchdog (:data:`STALL_INTERVALS` intervals, :func:`dev_lab.dev.forgefeedstatus.stalled`).
 * THE PRUNE DUTY RIDES ON ITS OWN INTERVAL: where the family binds ``prune`` to THIS machine (``{ host = "<name>" }``),
   every ``[forgefeed] prune_duty`` (:func:`dev_lab.dev.branchpolicy.prune_duty_s`) the hearer runs
   :func:`dev_lab.dev.branchpolicy.run_here` over its declared checkouts -- one fetch and one branch survey per repo
@@ -112,8 +117,10 @@ DEFAULT_TICK_S: Final = 120
 POLL_S: Final = SESSION_EVERY_S
 #: A beat older than this is a watcher that stopped polling: two default ticks missed.
 FRESH_S: Final = 2 * max(POLL_S, DEFAULT_TICK_S)
-#: How long ``start`` waits for the hearer it spawned to tick before it says so.
+#: How long ``start`` waits, beyond one bounded tick (one interval), for the hearer it spawned to tick.
 START_WAIT_S: Final = 30.0
+#: A hearer with no beat for this many tick intervals is STALLED: its status says so and ``start`` replaces it.
+STALL_INTERVALS: Final = 10
 #: The directory, under the machine home, holding the hearer's lock, beat, cursors and task queues.
 WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
@@ -134,11 +141,18 @@ def tick_s(table: object = None) -> float:
 
 
 @contextlib.contextmanager
-def held() -> Iterator[bool]:
-    """Hold the machine lock for the block; ``False`` (holding nothing) while a live watcher has it."""
+def held(*, stall_s: float | None = None) -> Iterator[bool]:
+    """Hold the machine lock for the block; ``False`` (holding nothing) while a live watcher has it.
+
+    The lock records when it was taken and, given, the holder's watchdog *stall_s*.
+    """
     lock = lock_path()
     lock.parent.mkdir(parents=True, exist_ok=True)
-    me = {'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'python': sys.executable}
+    me: dict[str, object] = {
+        'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'python': sys.executable, 'at': time.time()
+    }  # fmt: skip
+    if stall_s is not None:
+        me['stall_s'] = stall_s
     for _ in range(2):
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -173,20 +187,44 @@ def _forges() -> list[Forge]:
     return forges
 
 
+def _rotated(sessions: list[str], resume: object) -> list[str]:
+    """*sessions* starting at *resume* (the one the last tick did not reach), else as given."""
+    if resume not in sessions:
+        return sessions
+    at = sessions.index(str(resume))
+    return [*sessions[at:], *sessions[:at]]
+
+
 def poll_once(
-    *, clients: Callable[[Forge], Client], forges: Callable[[], Iterable[Forge]] | None = None, now: float | None = None
+    *,
+    clients: Callable[[Forge], Client],
+    forges: Callable[[], Iterable[Forge]] | None = None,
+    now: float | None = None,
+    budget_s: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[str, ...]:
     """ONE tick: one read per declared repository, then each session's OPEN PR statuses (no listing carries one).
 
     The beat records the hosts whose feed was read, the PR keys whose statuses were read, and this tick's FAULTS: each
     row the forge could not answer (row, branch, the error), also said once on stderr -- one bad row never stops the
-    hearer (v1 #1 comment 62476).
+    hearer (v1 #1 comment 62476). Given *budget_s*, no PR row is read once that many seconds of *clock* are spent
+    (one row at least); the session it stopped in is the beat's ``resume``, where the next tick starts.
     """
     started = time.time() if now is None else now
+    deadline = None if budget_s is None else clock() + budget_s
+
+    def spent() -> bool:
+        return deadline is not None and clock() >= deadline
+
     faults: list[str] = []
     hosts = _forgefeed_hear.hear_feed(clients, (forges or _forges)(), faults)
     covers: list[str] = []
-    for session in _forgefeed_inbox.sessions():
+    sessions = _rotated(sorted(_forgefeed_inbox.sessions()), read_json(beat_path()).get('resume'))
+    resume = ''
+    for index, session in enumerate(sessions):
+        if index and spent():
+            resume = session
+            break
         polled = {row.key for row in sessionprs.open_rows(session)}
         polled |= {sessionprs.Row(row.forge, row.branch).key for row in sessionprs.pending_rows(session)}
         poll_session(
@@ -195,15 +233,20 @@ def poll_once(
             say=lambda line, s=session: _forgefeed_inbox.deliver(s, line),
             seen=sessionprs.heard(session),
             faults=faults,
+            spent=spent,
         )
         covers += [
             row.key
             for row in sessionprs.open_rows(session)
             if row.key in polled or sessionprs.Row(row.forge, row.branch).key in polled
         ]
+    if resume:
+        faults.append(
+            f'tick budget {budget_s:.0f} s spent; the sessions from {resume} on are read first by the next tick'
+        )
     beat = {
         'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'at': started, 'covers': sorted(covers),
-        'hosts': sorted(hosts), 'fresh_s': FRESH_S, 'faults': faults,
+        'hosts': sorted(hosts), 'fresh_s': FRESH_S, 'faults': faults, **({'resume': resume} if resume else {}),
     }  # fmt: skip
     for fault in faults:
         emit(f'{RULE}: a row the forge cannot answer, skipped this tick -- {fault}', err=True)
@@ -239,12 +282,12 @@ def run(
     """
     period = tick_s() if every_s is None else every_s
     duty_every = branchpolicy.prune_duty_s()
-    with held() as mine:
+    with held(stall_s=STALL_INTERVALS * period) as mine:
         if not mine:
             return 1
         while not (why := yielding()):
             try:
-                poll_once(clients=clients)
+                poll_once(clients=clients, budget_s=period)
             except Exception as died:
                 record_crash(died)
                 raise
@@ -320,8 +363,9 @@ def _session_start(stdin: TextIO) -> None:
 
 
 def _first_tick(since: float) -> str | None:
-    """Wait up to :data:`START_WAIT_S` for a hearer spawned at *since*: ``None`` once it ticked, else why not."""
-    deadline = time.monotonic() + START_WAIT_S
+    """Wait one bounded tick plus :data:`START_WAIT_S` for a hearer spawned at *since*: ``None`` once it ticked."""
+    wait_s = tick_s() + START_WAIT_S
+    deadline = time.monotonic() + wait_s
     while True:
         crash = cast('dict[str, object]', read_json(crash_path()))
         at = crash.get('at')
@@ -331,7 +375,7 @@ def _first_tick(since: float) -> str | None:
         if isinstance(tick, int | float) and tick >= since:
             return None
         if time.monotonic() >= deadline:
-            return f'the hearer did not tick within {START_WAIT_S:.0f} s; ask: python -m dev_lab.dev.forgefeed status'
+            return f'the hearer did not tick within {wait_s:.0f} s; ask: python -m dev_lab.dev.forgefeed status'
         time.sleep(0.2)
 
 
@@ -392,3 +436,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: one machine hearer reads declared repos' updated issues into task inboxes (D79, D81)
+__provenance__ = ('original',)

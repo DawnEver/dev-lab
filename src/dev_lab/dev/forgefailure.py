@@ -339,3 +339,6 @@ def retried(
             if found is not None:
                 return found
     raise failed(Report(label, tuple(made), DEFAULT_ATTEMPTS))
+
+
+__provenance__ = ('original',)
