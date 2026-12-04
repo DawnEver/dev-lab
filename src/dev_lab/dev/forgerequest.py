@@ -37,6 +37,12 @@ other rule above (trusted sha and author, lock, reachability) applies unchanged.
 built-in is :data:`UNIT`: one compute unit, its bundle and size carried in ``paths``
 (:func:`dev_lab.dev.forgeunit.unit_request`).
 
+WHO RUNS A REQUEST: a host off the cluster runs any request it admits. A CLUSTER SEAT runs only :data:`TESTS`
+over a linux need-set, and only when the family's roles binding (``[roles.<forge>] tests = { hpc, role }``,
+:func:`dev_lab.dev.roles.performs_on`, D73) names the seat's grant role as the repo's ``tests`` executor; every
+other producer, and every request on a seat the binding does not name, waits there as ``no host on a cluster seat
+runs a request`` (:meth:`dev_lab.dev.forgetake.ClaimPass._not_here`). Trust and reachability apply unchanged.
+
 A request is pinned to its sha, so nothing supersedes it. Its producer knows nothing of the forge, so
 serve SETTLES it from the exit code (:mod:`dev_lab.dev.forgerequesthost`): 0 posts ``success`` and labels the
 issue ``request:done``, 1 posts ``failure``, every other code is released as a part's would be
