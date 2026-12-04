@@ -37,7 +37,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskpublish
+from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskmodules, taskpublish
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -89,7 +89,12 @@ VERBS: Final = (
         '<slug> ["<reason>"] [--journal-only D<n>,...]',
         'refused while a pr/<slug>/* head is unmerged; close its issue, archive, commit, prune its merged heads',
     ),
-    ('start', 'agent', '[--take] <slug>/<feature>', 'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR'),
+    (
+        'start',
+        'agent',
+        '[--take] <slug>/<feature>',
+        'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: refused listing the module tasks',
+    ),
     (
         'request',
         'agent',
@@ -276,6 +281,8 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
     if verb == 'start':
         if len(words) != 1:
             raise _usage(verb)
+        if '/' not in words[0]:
+            raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
         return taskclaim.claim(cwd, words[0], take=args.take)
     if verb == 'list':
         return listing()
