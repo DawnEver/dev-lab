@@ -188,6 +188,36 @@ def unproven(grant: Mapping[str, object]) -> str | None:
     return f'its transcript {Path(transcript).as_posix()} holds no message the user typed reading {grant["prompt"]!r}'
 
 
+def typed_shell(transcript: Path, session: str, at: float, line: re.Pattern[str]) -> str | None:
+    """The text of the newest ``!`` bash input the user typed in *session* near *at* with a line that IS *line*.
+
+    The input's lines are judged one by one (a leading ``!`` dropped), each by ``fullmatch``: a line that only names
+    the command, or runs more after it, is not it. ``None`` when no such input is within :data:`TYPED_SLACK_S`.
+    """
+    try:
+        lines = transcript.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return None
+    for raw in reversed(lines):
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or not _human(cast('dict[str, object]', entry), session):
+            continue
+        text = _text(cast('dict[str, object]', entry))
+        shell = _BASH_INPUT.fullmatch(text) if text is not None else None
+        try:
+            stamp = datetime.fromisoformat(str(cast('dict[str, object]', entry).get('timestamp', ''))).timestamp()
+        except ValueError:
+            continue
+        if shell is None or abs(stamp - at) > TYPED_SLACK_S:
+            continue
+        if any(line.fullmatch(part.strip().removeprefix('!').strip()) for part in shell[1].splitlines()):
+            return text
+    return None
+
+
 def transcript_of(session: str) -> Path | None:
     """The harness transcript of *session*: ``<harness projects>/*/<session>.jsonl`` (newest), or ``None``."""
     if not SESSION.match(session):

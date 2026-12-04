@@ -116,7 +116,7 @@ def parser() -> argparse.ArgumentParser:
         prog='dev_lab.dev.forge',
         description='issue and PR verbs on the forge',
         epilog=(
-            'also: pr breakglass N --reason R, breakglass open|close|ack|status, pr close-landed [N...], '
+            'also: pr breakglass N --reason R, breakglass open|close|ack|status|audit, pr close-landed [N...], '
             'pr close-superseded N... --by <M|sha|ref>, '
             'issue claim|status N, label create --name N --color C, status post|list SHA, '
             'ci logs|artifact <sha|pr:N|run:ID> (read a CI run); token: auth login|status'
