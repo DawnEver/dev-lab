@@ -125,7 +125,9 @@ def test_a_new_claim_wires_the_target_worktree_before_opening_its_draft(forge: P
 def test_a_source_only_claim_declares_native_opt_out_before_post_checkout(forge: Path, tmp_path: Path) -> None:
     one = _clone(forge, tmp_path / 'one')
     hook = one / '.git' / 'hooks' / 'post-checkout'
-    hook.write_text(f'#!/bin/sh\ngit config --type=bool --get {KEY} > native-setting.txt\n', encoding='utf-8')
+    hook.write_text(
+        f'#!/bin/sh\ngit config --type=bool --get {KEY} > native-setting.txt\n', encoding='utf-8', newline='\n'
+    )
     hook.chmod(0o755)
     opener = _Opener()
     taskclaim.start(one, 'demo', 'feat', base=_BASE, opener=opener, source_only=True, env={_NATIVE: 'session-one'})
