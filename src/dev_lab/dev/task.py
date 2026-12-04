@@ -55,6 +55,7 @@ from dev_lab.dev._task_read import bound, listing, shown
 from dev_lab.dev._task_record import (
     ARCHIVE,
     append_line,
+    check_seat,
     check_text,
     one_line,
     open_record,
@@ -142,7 +143,7 @@ def open_task(
     slug_of(slug)
     check_text(goal, 'the task goal')
     if seat:
-        check_text(seat, 'the task seat')
+        check_seat(seat)
     with locked(root):
         if (root / slug).exists():
             msg = f'task {slug} exists in the ledger {root.as_posix()}; a closed one is under {ARCHIVE}/'

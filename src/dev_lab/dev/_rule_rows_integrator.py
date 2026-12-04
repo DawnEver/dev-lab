@@ -39,6 +39,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_issuetracked.py',),
     ),
     (
+        'ASSIGN-BY-MODULE',
+        (
+            'The integrator assigns work only through the task ledger: a task`s TASK.md `seat:` names ONE seat. '
+            'Splitting a task by row-id parity, a row range or any other non-module key is forbidden; a '
+            'cross-module move of the whole task needs a user ruling and `task seat <slug> <seat>` (D488). `task '
+            'open --seat`, `task request seat` and `task seat` refuse a seat naming a second seat or a split key '
+            '(`_task_record.check_seat`); a split made outside the ledger is NOT ENFORCED.'
+        ),
+        ('tests/test_dev_taskbatch.py',),
+    ),
+    (
         'CLOSE-ON-VERIFIED-ORIGIN',
         (
             'A tracked issue closes only on the integrator`s verification: the head on origin and the acceptance '
