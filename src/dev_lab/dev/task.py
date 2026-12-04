@@ -276,20 +276,8 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
                       broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry,
                       reason=args.reason or '')  # fmt: skip
         return _dry(line, dry=dry)
-    if verb == 'ratify':
-        if len(words) != 1 or not re.fullmatch(r'D?\d+', words[0]):
-            raise _usage(verb)
-        number = int(words[0].lstrip('D'))
-        return _dry(ratify(bound(cwd, args.task), number, reason=args.reason or '', session=args.session,
-                           dry_run=dry), dry=dry)  # fmt: skip
-    if verb == 'rulings':
-        slug = bound(cwd, args.task)
-        if args.broadcast and dry:
-            issue = _task_broadcast.issue_of(open_record(ledger(), slug))
-            return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
-        if args.broadcast:
-            return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
-        return rulings(slug, words, live_only=args.live_only)
+    if verb in {'ratify', 'rulings'}:
+        return _ruling_verbs(args, cwd)
     if verb in JOURNAL_VERBS:
         slug = bound(cwd, args.task)
         if verb == 'close-item':
@@ -339,6 +327,24 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             raise _usage(verb)
         return migrate(*map(Path, words), dry_run=args.dry_run)
     return _help()
+
+
+def _ruling_verbs(args: argparse.Namespace, cwd: Path) -> str:
+    """``ratify`` and ``rulings``: the verbs that read or ratify the task journal's rulings."""
+    verb, words, dry = args.verb, args.words, args.dry_run
+    if verb == 'ratify':
+        if len(words) != 1 or not re.fullmatch(r'D?\d+', words[0]):
+            raise _usage(verb)
+        number = int(words[0].lstrip('D'))
+        return _dry(ratify(bound(cwd, args.task), number, reason=args.reason or '', session=args.session,
+                           dry_run=dry), dry=dry)  # fmt: skip
+    slug = bound(cwd, args.task)
+    if args.broadcast and dry:
+        issue = _task_broadcast.issue_of(open_record(ledger(), slug))
+        return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
+    if args.broadcast:
+        return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
+    return rulings(slug, words, live_only=args.live_only)
 
 
 def _backlog(args: argparse.Namespace, cwd: Path) -> str:
