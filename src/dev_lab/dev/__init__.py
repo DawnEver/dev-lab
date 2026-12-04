@@ -603,6 +603,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgeadmission` -- ``forge admission <PR>``: its gates from the live diff, one ``admission`` status.
 * :mod:`dev_lab.dev.forgelanding` -- the landing gate both merge doors ask: admission, frozen, HPC verdicts, review.
 * :mod:`dev_lab.dev.forgelandingboard` -- ``forge landing board``: each ready PR's age and gate; past 24 h named (D452).
+* :mod:`dev_lab.dev.forgeland` -- ``forge land N...`` (PROPOSED): each PR gated, checked, merged, re-checked; one line.
 * :mod:`dev_lab.dev.forgedeadline` -- one deadline over a whole forge verb: stopped past it, naming its phase.
 * :mod:`dev_lab.dev.forgegittimeout` -- a git timeout under a forge verb: retried, then a named diagnosis.
 * :mod:`dev_lab.dev.forgehold` -- HOLD: ``pr hold|release <N>``, a label the merge tick honors (draft refused).
@@ -621,7 +622,7 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.sessionlanes` -- session stop: the lanes it touched left uncommitted or unpushed.
 * :mod:`dev_lab.dev.taskjournal` -- a task's record read: TASK.md fields and the journal grammar, union repeats named.
 * :mod:`dev_lab.dev.taskauthority` -- the user's grant to open or close a task, from their own prompt, spent once.
-* :mod:`dev_lab.dev.taskproof` -- a task grant's proof: the harness transcript shows the user typed its prompt.
+* :mod:`dev_lab.dev.taskproof` -- a task grant's or user ruling's proof: the transcript shows the user typed it.
 * :mod:`dev_lab.dev.taskgrantstore` -- the task authority store: one append-only JSONL history per ledger, locked.
 * :mod:`dev_lab.dev.taskdecider` -- the decider seat: a task's decision only from a seat its ``deciders`` names.
 * :mod:`dev_lab.dev.taskbatch` -- several task opens and closes under ONE user approval, and a task's seat.

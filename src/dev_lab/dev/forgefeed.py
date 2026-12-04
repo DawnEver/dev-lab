@@ -34,6 +34,9 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
 
 * THE REAP RIDES ON EVERY TICK (user ruling D496): :func:`dev_lab.dev.reap.sweep` stops the machine's leaked
   processes past their bound (``reap --apply``), and each stop is said, so a leak never waits for a session event.
+* THE SCRATCH CENSUS RIDES ON THE TICK (D500: hooks may be off on a workstation, the hearer is a daemon): at most
+  every :data:`dev_lab.dev.scratchcensus.EVERY_S` it reports each NEW record under a declared checkout's scratch once
+  to the integrator sessions (:func:`dev_lab.dev.scratchcensus.tick`), read-only.
 
 * ONE STABLE HEARER: ``start`` and the session-start hook run it from the DECLARED dev-lab tool environment
   (``[repos] dev-lab``, :func:`dev_lab.dev.forgefeedstatus.stable_python`) on every host layout -- never the caller's
@@ -67,6 +70,7 @@ from dev_lab.dev import (
     forumthreads,
     native_session,
     reap,
+    scratchcensus,
     sessionfeed,
     sessionprs,
     sessionwake,
@@ -302,6 +306,8 @@ def run(
                     emit(line, err=True)
             with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
                 forgewaves.refresh(endpoint_send)
+            with contextlib.suppress(OSError, ValueError):  # a scratch record is news, never a reason to stop hearing
+                scratchcensus.tick(_checkouts())
             sleep(period)
         emit(why, err=True)
         return YIELDED

@@ -31,6 +31,11 @@ A DRAFT NEVER STALLS SILENTLY -- a session that has not read this rule would not
 
 ``python -m dev_lab.dev.forge pr ready <N>`` / ``pr draft <N>`` (:func:`main`) move a PR between the two.
 
+READY BY A TAP (PROPOSED; user ruling restated 2026-12-04): ``pr ready <N> --via telegram`` first asks the user to
+approve a ``pr.ready`` consent for this PR's CURRENT head in Telegram (:func:`dev_lab.ops.consent.tapgrant.tap_grant`),
+redeems it once, then marks ready through the same :func:`mark_ready` -- every condition below still holds -- and
+posts the audit comment naming the approver and the credential (:func:`tap_ready`).
+
 READY IS EARNED (user ruling 2026-11-07, narrowed by D452): :func:`mark_ready` refuses, naming which condition
 failed, only on what :func:`dev_lab.dev.prcurrent.ready_refusals` and the declared gates find -- a head origin cannot
 serve, a conflict. Being behind integration, however far, never refuses: the landing catches the head up.
@@ -80,14 +85,36 @@ from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.forgework import GITHUB
 from dev_lab.dev.labsession import sessions
+from dev_lab.ops.consent.client import verify_held
+from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgegates import Wall
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
-    'READY_DOOR', 'READY_ONLY', 'READY_WHEN', 'STACKED_ON', 'STALE_DRAFT', 'WAITING', 'Judge', 'NotReady', 'alarms',
-    'main', 'mark_draft', 'mark_ready', 'opened_line', 'predecessors', 'pushed', 'ready_when_current', 'upper_ready',
+    'READY_ACTION',
+    'READY_DOOR',
+    'READY_ONLY',
+    'READY_WHEN',
+    'STACKED_ON',
+    'STALE_DRAFT',
+    'WAITING',
+    'Approve',
+    'Judge',
+    'NotReady',
+    'Redeem',
+    'alarms',
+    'main',
+    'mark_draft',
+    'mark_ready',
+    'opened_line',
+    'predecessors',
+    'pushed',
+    'ready_when_current',
+    'tap_ready',
+    'upper_ready',
     'waiting',
 ]  # fmt: skip
 
@@ -171,10 +198,50 @@ def mark_ready(client: Client, number: int, *, root: Path, judge: Judge, gates: 
         raise NotReady('; '.join(found), walled)
     if client.backend is GITHUB:
         _graphql(client, number, _READY)
-    else:
-        title = client.pr_view(number).title
+    title = client.pr_view(number).title
+    if ready_title(title) != title:  # Gitea's only draft mark; on GitHub a legacy prefix still reads as a draft
         client.call('PATCH', f'{client.repo}/pulls/{number}', {'title': ready_title(title)})
-    return client.pr_view(number)
+    after = client.pr_view(number)
+    if after.draft:  # never report a move the forge did not make (a sibling PR: ready said, draft read back)
+        msg = f'#{number} still reads as a draft after the ready move (title {after.title!r}); nothing was readied'
+        raise NotReady(msg)
+    return after
+
+
+#: The consent action a tap-approved ready-mark redeems (:mod:`dev_lab.ops.consent.actions`).
+READY_ACTION: Final = 'pr.ready'
+
+#: Approves one consent request; ``(credential file, approver)`` (:func:`dev_lab.ops.consent.tapgrant.tap_grant`).
+type Approve = Callable[[dict[str, object]], tuple[Path, str]]
+#: Redeems the held credential *id* once for ``(action, subject)`` (:func:`dev_lab.ops.consent.client.verify_held`).
+type Redeem = Callable[..., object]
+
+
+def tap_ready(
+    client: Client, number: int, *, root: Path, judge: Judge, approve: Approve, redeem: Redeem,
+    gates: Gates = _no_gates,
+) -> PullRequest:  # fmt: skip
+    """Mark PR *number* ready on the user's Telegram approval of its CURRENT head; the audit comment posted.
+
+    The approval's subject names the head, so a push after the press refuses the ready-mark (its credential named
+    another head) before anything moves.
+
+    Raises:
+        NotReady: the head moved since the approval, or :func:`mark_ready` refused.
+        ConsentRefused: the approval was denied, expired, or could not be redeemed.
+
+    """
+    head = client.pr_view(number).head_sha
+    subject = f'{client.repo}#{number}@{head}'
+    held, approver = approve({'action': READY_ACTION, 'subject': subject, 'params': {}})
+    if (now := client.pr_view(number).head_sha) != head:
+        msg = f'the head moved to {now[:12]} after the approval of {head[:12]}: ask again for the new head'
+        raise NotReady(msg)
+    redeem(held.stem, action=READY_ACTION, subject=subject)
+    pull = mark_ready(client, number, root=root, judge=judge, gates=gates)
+    client.issue_comment(number, f'Ready-mark approved in Telegram by {approver} at head {head[:12]} '
+                                 f'(consent credential {held.stem}).')  # fmt: skip
+    return pull
 
 
 def mark_draft(client: Client, number: int) -> PullRequest:
@@ -290,20 +357,26 @@ def main(
     gates: Gates = _no_gates,
     cwd: Path | None = None,
     client: Client | None = None,
+    approve: Approve = tap_grant,
 ) -> int:
     """``forge pr ready <N>`` / ``forge pr draft <N>``: exit 0 moved, 1 refused (by *judge* or the forge)."""
     parser = argparse.ArgumentParser(prog='dev_lab.dev.forge pr', description=__doc__.splitlines()[0])
     parser.add_argument('verb', choices=('ready', 'draft'))
     parser.add_argument('number', type=int)
+    parser.add_argument('--via', choices=(TELEGRAM,), default=None,
+                        help='ready: the user approves this head by a Telegram tap first (PROPOSED)')  # fmt: skip
     args = parser.parse_args(list(argv))
     root = Path.cwd() if cwd is None else cwd
     try:
         client = client or client_for(root)
-        if args.verb == 'ready':
+        if args.verb == 'ready' and args.via == TELEGRAM:
+            pull = tap_ready(client, args.number, root=root, judge=judge, gates=gates, approve=approve,
+                             redeem=verify_held)  # fmt: skip
+        elif args.verb == 'ready':
             pull = mark_ready(client, args.number, root=root, judge=judge, gates=gates)
         else:
             pull = mark_draft(client, args.number)
-    except (ForgeCallFailed, ValueError, OSError, subprocess.SubprocessError) as refused:
+    except (ForgeCallFailed, ConsentRefused, ValueError, OSError, subprocess.SubprocessError) as refused:
         said = ' '.join(str(refused).split())  # one line: a multi-line reason never hides the verdict
         stays = 'stays a DRAFT' if args.verb == 'ready' else 'is unchanged'
         door = (

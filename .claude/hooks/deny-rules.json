@@ -288,6 +288,13 @@
     "asks": "dev_lab.dev.writeroots"
   },
   {
+    "name": "RECORDS-NEVER-LAND-IN-SCRATCH",
+    "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\btee\\b|\\b(?:Out-File|Set-Content|Add-Content|out-file|set-content|add-content)\\b))(?=[\\s\\S]*(?:^|[\\s\"'=/\\\\])scratch(?:[/\\\\\\s\"';&|)]|$))",
+    "matches": "line",
+    "reason": "RECORDS-NEVER-LAND-IN-SCRATCH: scratch/ admits only a one-off experiment and is cleared, so a record there (a handoff, note, ruling draft, log, queue or poll state) is lost with it.\nNo door: a log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/ (the dated log tree); knowledge -- a handoff, a note, a ruling draft -- to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md; scratch/ admits only a one-off experiment.\ndetails: docs-src/dev/refusals.md#records-never-land-in-scratch (dev-lab)",
+    "asks": "dev_lab.dev.scratchrecords"
+  },
+  {
     "name": "STATUS-VIA-DOORS",
     "pattern": "\\bdev_lab\\.dev\\.forge\\s+status\\s+post\\b(?=[^\\n]*\\btests/(?:review(?:-hold)?|security)\\b)",
     "matches": "argument",
