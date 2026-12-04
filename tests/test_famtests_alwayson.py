@@ -112,7 +112,8 @@ def test_a_family_without_layout_policy_has_not_opted_into_the_layout_guard(
         },
     )
     result = _run(pytester, monkeypatch)
-    result.assert_outcomes(passed=1 + len(alwayson.rows()))
+    # test_x and every required row: a tracked .py also brings the siblingprivates tree check (D42)
+    result.assert_outcomes(passed=1 + len(alwayson.required_ids(pytester.path)))
     assert 'MODULE-SIZE-ALARM' not in result.stdout.str()
 
 
@@ -157,7 +158,8 @@ def test_a_malformed_layout_policy_is_a_failed_runtime_guard(
         },
     )
     result = _run(pytester, monkeypatch)
-    result.assert_outcomes(passed=1 + len(alwayson.rows()), failed=1)
+    # test_x and every other required row pass; the malformed layout guard fails
+    result.assert_outcomes(passed=len(alwayson.required_ids(pytester.path)), failed=1)
     result.stdout.fnmatch_lines(['*layout*'])
 
 
@@ -309,7 +311,7 @@ def test_the_required_identity_catalog_matches_actual_collected_items(
     actual = json.loads((pytester.path / 'collected.json').read_text(encoding='utf-8'))
     required = set(alwayson.required_ids(pytester.path))
     assert required == set(actual) - {'test_x.py::test_x'}
-    assert len(required) == len(alwayson.rows()) + 1, 'the declared layout table opts MODULE-SIZE-ALARM in'
+    assert '::family::MODULE-SIZE-ALARM' in required, 'the declared layout table opts MODULE-SIZE-ALARM in'
     alwayson.assert_required_collected(pytester.path, actual)
 
 

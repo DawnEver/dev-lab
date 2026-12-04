@@ -334,3 +334,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit(f'watch: {failed}', err=True)
         return 2
     return done
+
+
+__provenance__ = ('original',)

@@ -112,3 +112,6 @@ class ClientFacts:
         return Facts(pulls, missing, self._drift(held), self._secrets(),
                      min(ages, key=lambda pair: pair[1]) if ages else None, tuple(self.unread), contexts,
                      self.client.forge.host)  # fmt: skip
+
+
+__provenance__ = ('original',)

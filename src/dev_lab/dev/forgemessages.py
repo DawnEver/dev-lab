@@ -13,9 +13,9 @@ from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 
-from dev_lab.dev.githooks import PYTHON_ENV, bash_executable, hook_path
+from dev_lab.dev.githooks import bash_executable, hook_path
 from dev_lab.dev.githooks.table import hook_table
-from dev_lab.dev.harness import child_env
+from dev_lab.dev.harness import PYTHON_ENV, child_env
 
 if TYPE_CHECKING:
     from dev_lab.dev.githooks.table import Hook
@@ -76,3 +76,7 @@ def message_wait(root: Path, base: str, head: str) -> str | None:
         return None
     said = [one for one in (done.stdout + done.stderr).splitlines() if one.strip()]
     return f'{row.id} refuses a message over {base}..{head[:12]}: {said[-1] if said else done.returncode}'
+
+
+# the message condition split out of forgemerge (2026-11-07)
+__provenance__ = ('original',)

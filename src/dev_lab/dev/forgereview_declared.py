@@ -457,3 +457,6 @@ def command_for(
 
     declared = review.bundle if bundle else review.synthesis if synthesis else review.command
     return [one for arg in declared for one in filled(arg)]
+
+
+__provenance__ = ('original',)

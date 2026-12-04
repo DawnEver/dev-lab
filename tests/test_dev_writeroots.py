@@ -19,7 +19,7 @@ import pytest
 from lab_commons.storage import Storage
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import walls, writeroots
+from dev_lab.dev import shellplace, walls, writeroots
 from dev_lab.dev._deny_writeroots_row import WRITES_STAY_IN_THE_TREE
 from dev_lab.dev._writeroots_shell import shell_targets
 from dev_lab.dev.codeplace import main
@@ -277,14 +277,14 @@ def test_planted_control_a_real_out_of_tree_redirect_still_refuses_with_a_door(
     reason = judge(_payload(command, family['repo']), allowed=_fallback(family), admitted=())
     assert reason is not None, command
     assert 'elsewhere/f' in reason
-    assert writeroots.REMEDY in reason
+    assert f'Door: {writeroots.REMEDY.removeprefix("No door: ")}' in reason, reason
     assert 'scratch/f' in reason
 
 
 @pytest.mark.parametrize('target', ['D:/var/x.txt', 'C:\\tmp\\out.csv'])
 def test_a_drive_spelled_target_is_absolute_on_every_os(tmp_path: Path, target: str) -> None:
     """A drive letter names a root outside the call's cwd even where the OS has no drives (CI's POSIX runner)."""
-    placed = writeroots.place(target, '', tmp_path)
+    placed = shellplace.place(target, '', tmp_path, env={})
     assert placed is not None
     assert placed.is_absolute()
     assert not placed.is_relative_to(tmp_path)
@@ -487,3 +487,48 @@ def test_an_unplaceable_variable_names_its_cause_and_the_literal_door(
     assert cause in reason, reason
     assert 'Door: spell the target as a literal path' in reason, reason
     assert 'a same-line literal assignment' in reason, 'it says which assignments are resolved'
+
+
+@pytest.mark.parametrize(
+    'line',
+    [
+        'for p in $(git diff --cached --name-only); do git show ":$p" > "$p"; done',
+        'for f in $(git ls-files "*.py"); do sed s/a/b/ "$f" > "$f.new"; done',
+        'for f in $(git diff --name-only HEAD~1); do cp "$f" "scratch/$f"; done',
+    ],
+)
+def test_a_loop_over_a_repo_relative_listing_writes_inside_the_tree(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    """#1770: a `for` variable over a git listing is a repo-relative path, not an unheld environment variable."""
+    for name in ('p', 'f'):
+        monkeypatch.delenv(name, raising=False)
+    assert judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=()) is None
+
+
+@pytest.mark.parametrize(
+    ('line', 'cause'),
+    [
+        ('for p in $(git diff --name-only); do cp "$p" "/tmp/$p"; done', ''),
+        ('for p in $(find / -name x); do echo x > "$p"; done', 'loop variable'),
+        ('for p in a ../b; do echo x > "$p"; done', 'loop variable'),
+        ('for p in $(git diff --name-only | sed s,^,/x/,); do echo x > "$p"; done', 'loop variable'),
+        ('for p in $(git -C /tmp ls-files); do echo x > "$p"; done', 'loop variable'),
+    ],
+)
+def test_a_loop_variable_over_any_other_list_is_refused_with_a_door(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, line: str, cause: str
+) -> None:
+    """#1770: an unresolvable loop variable names itself as one, and every refusal names a door, never 'No door'."""
+    monkeypatch.delenv('p', raising=False)
+    reason = judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=())
+    assert reason is not None
+    assert cause in reason, reason
+    assert 'No door' not in reason, reason
+    assert 'Door:' in reason, reason
+
+
+def test_a_writer_after_a_loop_keyword_is_judged(family: dict[str, Path]) -> None:
+    """#1770: `do cp a /tmp/b` was a segment whose verb read `do`, so its write went unjudged."""
+    line = 'for p in a b; do cp a /tmp/b; done'
+    assert judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=()) is not None

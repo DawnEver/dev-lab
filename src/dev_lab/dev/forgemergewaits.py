@@ -262,3 +262,6 @@ def red_checks(
     }
     latest = {status.context: status for status in statuses}
     return tuple(c for c, s in latest.items() if s.state in RED and c not in hands)
+
+
+__provenance__ = ('original',)

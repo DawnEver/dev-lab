@@ -30,6 +30,8 @@ there restores the old venv instead of reinstalling the old commit. :data:`REBUI
 
 from __future__ import annotations
 
+import importlib.metadata
+import json
 import re
 import shutil
 import subprocess
@@ -61,6 +63,7 @@ __all__ = [
     'planned',
     'run',
     'run_check',
+    'running_commit',
     'subject',
     'upgrade_role',
 ]
@@ -200,6 +203,19 @@ def follow_uv(config: OpsConfig, probe: Runner = run_check) -> str:
     role = config.upgrade
     uv = (role.uv if role is not None else '') or shutil.which('uv')
     return follow_pin(uv, out.strip()) if uv else 'this host has no uv on PATH'
+
+
+def running_commit() -> str:
+    """The vcs commit of the dev-lab THIS interpreter runs (its ``direct_url.json``); empty when none is recordable.
+
+    The in-process twin of :func:`commit`'s probe (``_COMMIT`` runs the same read in ``[ops] python``): a server
+    names the version it answers with by it.
+    """
+    try:
+        found = importlib.metadata.distribution(_SELF).read_text('direct_url.json')
+    except importlib.metadata.PackageNotFoundError:
+        return ''
+    return str(json.loads(found).get('vcs_info', {}).get('commit_id', '')) if found else ''
 
 
 def commit(config: OpsConfig, probe: Runner = run_check) -> str:

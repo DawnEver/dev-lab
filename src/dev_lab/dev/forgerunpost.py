@@ -141,3 +141,6 @@ def killed(client: Client, run: Run, jobs: Sequence[Killed], say: Callable[[str]
         status_post(client, run.sha, context=f'slurm/{run.platform}', state='failure', description=description)
     except ForgeCallFailed as failed:  # a missed report is not a dead run
         say(f'{tag}: could not post the killed jobs: {failed}')
+
+
+__provenance__ = ('original',)
