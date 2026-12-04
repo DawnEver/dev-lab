@@ -235,6 +235,16 @@ def test_a_formatter_rewrite_names_the_paths_the_cause_and_the_door(
     assert walls.has_remedy(err)
 
 
+def test_the_format_restage_row_formats_the_staged_file_and_the_commit_proceeds(repo: Path) -> None:
+    """The restaging row leaves no unstaged diff, so the runner's rewrite guard passes and the index holds the fix."""
+    (repo / 'bad.py').write_text('x=1\n', encoding='utf-8')
+    _git(repo, 'add', 'bad.py')
+    run = ('python', '-m', 'dev_lab.dev.formatrestage')
+    row = Hook(stage='pre-commit', id='ruff-format', run=run, files=r'\.py$', pass_files=True, isolate=True)
+    assert run_stage('pre-commit', root=repo, hooks=(row,)) == 0
+    assert _git(repo, 'show', ':bad.py') == 'x = 1\n'
+
+
 def test_an_already_formatted_file_passes_the_formatter_silently(
     repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -805,7 +815,7 @@ def test_a_lint_row_declaring_a_remedy_prints_its_rule_and_door(repo: Path, caps
 def test_this_repos_ruff_rows_declare_their_door() -> None:
     rows = {hook.id: hook for hook in hook_table(Path(__file__).resolve().parents[1])['pre-commit']}
     assert (rows['ruff'].rule, rows['ruff'].remedy) == ('RUFF', 'ruff check --fix')
-    assert rows['ruff-format'].remedy == 'ruff format'
+    assert rows['ruff-format'].run == ('python', '-m', 'dev_lab.dev.formatrestage')
 
 
 def test_a_borrowed_refusal_prints_the_real_import_error(
