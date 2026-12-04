@@ -24,9 +24,9 @@ from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, w
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
 from dev_lab.dev.reclaim import (
-    _LIVE,
-    _removed,
+    LIVE_REASON,
     declared_generated,
+    delete_whole,
     occupancy,
     repository_at,
     scrap_unsaved,
@@ -114,7 +114,7 @@ def _rolled_back(main: Path, tree: Path, branch: str) -> str:
     """
     git_answer(main, 'worktree', 'remove', '--force', '--force', str(tree))
     if tree.exists():
-        _removed(tree)
+        delete_whole(tree)
     git_answer(main, 'worktree', 'prune')
     if _has_branch(main, branch):
         git_answer(main, 'branch', '-D', branch)
@@ -269,11 +269,11 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
         )
         or ('locked (git worktree unlock first)' if tree in locked else '')
         or scrap_unsaved(tree, base, declared_generated(main))
-        or (_LIVE if (occupied or occupancy())(tree) else '')
+        or (LIVE_REASON if (occupied or occupancy())(tree) else '')
     )
     if reason:
         return f'refused: {tree} ({reason})'
-    if refused := _removed(tree):
+    if refused := delete_whole(tree):
         return refused.replace('{label}', str(tree))
     git_out(main, 'worktree', 'prune')
     return f'removed  {tree}'
