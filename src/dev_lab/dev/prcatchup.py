@@ -155,7 +155,9 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
 
     When a worktree has *branch* checked out, that checkout is fast-forwarded to *new* (``git merge --ff-only``) so
     ref and files move together; refused, naming the worktree, when it is dirty. Refused by name when the local
-    branch holds commits *old* lacks (they would be published unasked).
+    branch holds commits *old* lacks (they would be published unasked) -- unless they are only merges adding
+    nothing *new* lacks (:func:`_only_redundant_merges`, an earlier catch-up whose push never happened): then *new*
+    is pushed straight and the local ref, which a seat may hold checked out, is never moved.
     """
     ref = f'refs/heads/{branch}'
     checkout = _checkout_of(root, ref)
@@ -174,8 +176,11 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
             [_GIT, '-C', str(root), 'merge-base', '--is-ancestor', held, old], check=False, timeout=_GIT_TIMEOUT_S
         ).returncode
     ):
-        msg = f'the local {branch} holds commits origin lacks; door: push or drop them, then re-queue'
-        raise CatchUpError(msg)
+        if not _only_redundant_merges(root, held, old, new):
+            msg = f'the local {branch} holds commits origin lacks; door: push or drop them, then re-queue'
+            raise CatchUpError(msg)
+        _publish(root, new, ref)
+        return
     if checkout is None:
         _git(root, 'update-ref', ref, new)
     elif _git(checkout, 'status', '--porcelain', '--untracked-files=no').strip():
@@ -185,7 +190,21 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
         raise CatchUpError(msg)
     else:
         _git(checkout, 'merge', '--ff-only', '--quiet', new)
-    report = run_network_verb([_GIT, 'push', '--quiet', 'origin', f'{ref}:{ref}'], cwd=root)
+    _publish(root, ref, ref)
+
+
+def _only_redundant_merges(root: Path, held: str, old: str, new: str) -> bool:
+    """Whether what *held* has beyond *old* is only merges: no non-merge commit outside *old* and *new*.
+
+    *new* holds *old* and the integration head, so an unpushed catch-up merge of integration passes and any real
+    local-only commit fails.
+    """
+    return not _git(root, 'rev-list', '--no-merges', held, f'^{old}', f'^{new}').strip()
+
+
+def _publish(root: Path, source: str, ref: str) -> None:
+    """Push *source* as origin's *ref*; RAISES :class:`CatchUpError` with the network door's remedy."""
+    report = run_network_verb([_GIT, 'push', '--quiet', 'origin', f'{source}:{ref}'], cwd=root)
     if not report.ok:
         raise CatchUpError(report.remedy)
 
