@@ -72,3 +72,6 @@ def assert_owners_name_modules(*, paths: Iterable[Path], key: str, root: Path, f
         listed = '\n'.join(f'  {one}' for one in found)
         msg = f'{len(found)} row {key}(s) name a task or seat, not the owning module:\n{listed}'
         raise AssertionError(msg)
+
+
+__provenance__ = ('original',)

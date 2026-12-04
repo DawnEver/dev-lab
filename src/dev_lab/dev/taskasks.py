@@ -302,3 +302,6 @@ def tick(
         return
     for one in alarms(root, now=now, table=table):
         sound(one)
+
+
+__provenance__ = ('original',)
