@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 ALL = Hygiene()
+BASE = 'integrate/main'
 LONG_AGO = '2026-09-01T00:00:00+00:00'
 RETIRED_BODY = '<!-- lab-commons:reserve:alpha -->\nheld'
 _FLOOD_BODY = f'One comment per serving host, edited in place each tick {HOSTS_ORIGIN}.'
@@ -54,7 +55,7 @@ def _states(forge: StateForge, named: dict[str, int]) -> dict[str, str]:
 
 def test_tidy_deletes_machine_duplicates_closes_the_rest_and_leaves_humans_alone() -> None:
     forge, named = _flooded()
-    lines = tidy(forge, ALL)
+    lines = tidy(forge, ALL, integration=BASE)
     assert _states(forge, named) == {
         'home': 'open',
         'dup': GONE,
@@ -77,13 +78,13 @@ def test_tidy_deletes_machine_duplicates_closes_the_rest_and_leaves_humans_alone
     assert 'comment deleted -- machine comment of retired marker kind reserve' in summary
     assert f'#{named["idle"]} `analyze the thing`: closed -- work issue idle 41 d, past 14 d' in summary
     assert lines[-1] == f'summary created on #{named["home"]}'
-    assert tidy(forge, ALL) == ['nothing to close'], 'a second pass changes nothing'
+    assert tidy(forge, ALL, integration=BASE) == ['nothing to close'], 'a second pass changes nothing'
 
 
 def test_a_token_without_delete_rights_closes_instead_and_says_so() -> None:
     forge, named = _flooded()
     forge.deny_delete = True
-    lines = tidy(forge, ALL)
+    lines = tidy(forge, ALL, integration=BASE)
     assert _states(forge, named)['dup'] == 'closed'
     assert _states(forge, named)['closed_dup'] == 'closed'
     assert f'#{named["dup"]}: delete refused (403), closed instead' in lines
@@ -91,7 +92,7 @@ def test_a_token_without_delete_rights_closes_instead_and_says_so() -> None:
 
 def test_a_dry_run_writes_nothing() -> None:
     forge, named = _flooded()
-    lines = tidy(forge, ALL, dry_run=True)
+    lines = tidy(forge, ALL, integration=BASE, dry_run=True)
     assert [line.split(' #')[0] for line in lines] == [
         'would delete comment 1 on',
         'would delete',
@@ -118,13 +119,17 @@ def test_a_failed_listing_removes_nothing() -> None:
     forge, named = _flooded()
     forge.fail_lists = True
     with pytest.raises(ForgeCallFailed):
-        tidy(forge, ALL)
+        tidy(forge, ALL, integration=BASE)
     assert len(forge.issues_by_number) == len(named)
 
 
 def test_planted_control_a_rule_that_is_off_removes_nothing_of_its_kind() -> None:
     forge, named = _flooded()
-    tidy(forge, Hygiene(green_areas=False, request_max_age=10_000 * 86400.0, work_max_idle=10_000 * 86400.0))
+    tidy(
+        forge,
+        Hygiene(green_areas=False, request_max_age=10_000 * 86400.0, work_max_idle=10_000 * 86400.0),
+        integration=BASE,
+    )
     assert _states(forge, named)['green'] == 'open'
     assert _states(forge, named)['old'] == 'open'
     assert _states(forge, named)['idle'] == 'open'
@@ -144,3 +149,14 @@ def test_the_declaration_is_read_from_pyproject_and_an_unknown_key_refused(tmp_p
     manifest.write_text('[tool.dev_lab.forge.issue_hygiene]\ndelete = true\n', encoding='utf-8')
     with pytest.raises(ValueError, match='unknown key'):
         load_hygiene(tmp_path)
+
+
+def test_a_home_too_long_to_list_skips_only_its_scan_and_its_summary_and_says_so() -> None:
+    """A consumer's hosts home held past 5000 comments: the bounded listing refused, and every rule with it."""
+    forge, named = _flooded()
+    home = forge.comments[named['home']]
+    home += [{'id': 100 + n, 'body': 'card', 'html_url': 'c', 'user': {'login': 'a'}} for n in range(50 * 100)]
+    lines = tidy(forge, ALL, integration=BASE)
+    assert _states(forge, named)['idle'] == 'closed', 'every other rule still ran'
+    assert any(line.startswith(f'retired markers on #{named["home"]} not scanned: ') for line in lines)
+    assert lines[-1].startswith(f'summary not said on #{named["home"]}: ')

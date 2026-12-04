@@ -557,10 +557,14 @@ def test_a_request_is_published_only_when_a_host_could_reproduce_it(tmp_path: Pa
         with pytest.raises(RequestRefused, match=why):
             publish(repo, forge, producer, at, label='forge:request')
     assert forge.calls == []
-    assert publish(repo, forge, 'femm_goldens', sha, label='forge:request').number == 9
+    for ref in ('', 'topic/asked'):  # HEAD elsewhere it names no branch; at its branch's head, that branch
+        if ref:
+            run_git(repo, 'checkout', '-q', '-B', ref, sha)
+        assert publish(repo, forge, 'femm_goldens', sha, label='forge:request').number == 9
+        asked = request_body('femm_goldens', sha, ref=ref)
+        assert ('CREATE', f'request femm_goldens at {sha[:12]}', asked) in forge.calls
+        assert ('POST', '/r/issues/9/labels', {'labels': [1]}) in forge.calls
     assert forge.labels == {'forge:request': 1, DONE_LABEL: 2}, 'the labels it needs, created'
-    assert ('CREATE', f'request femm_goldens at {sha[:12]}', request_body('femm_goldens', sha)) in forge.calls
-    assert forge.calls[-1] == ('POST', '/r/issues/9/labels', {'labels': [1]})
 
 
 def test_every_page_of_labeled_issues_is_read() -> None:

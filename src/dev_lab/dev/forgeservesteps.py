@@ -221,7 +221,7 @@ def tidy_runs(
 def hygiene(root: Path, built: Client, *, say: Callable[[str], None]) -> None:
     """The repo's issue hygiene, on the repo's poller (idempotent: a raced close is a no-op); a failure is said."""
     try:
-        for line in issue_tidy(built, load_hygiene(root)):
+        for line in issue_tidy(built, load_hygiene(root), integration=load_policy(root).integration):
             say(f'[serve] tidy: {line}')
     except (ForgeCallFailed, ListingIncomplete, ValueError) as failed:
         say(f'[serve] the issue hygiene did not run: {failed}')
