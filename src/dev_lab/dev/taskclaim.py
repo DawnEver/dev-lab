@@ -150,8 +150,8 @@ def _wait(left: timedelta) -> str:
     return f'{hours} h {minutes} min' if hours else f'{minutes} min'
 
 
-def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None) -> str:
-    """``task start [--take] <slug>/<feature>``: the task must be open in the ledger, then :func:`start` from *cwd*."""
+def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None, dry_run: bool = False) -> str:
+    """Validate an open task and base, then claim; a dry run does not check remote availability or leases."""
     slug, _, feature = target.partition('/')
     if not slug or not feature or '/' in feature:
         msg = f'{target!r} is no <slug>/<feature>: the branch claimed is pr/<slug>/<feature>'
@@ -164,6 +164,11 @@ def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None) -
     if (base := integration(cwd)) is None:
         msg = f'{cwd.as_posix()} declares no integration branch to cut a claim from.\nDoor: run it in a family checkout'
         raise TaskRefused(msg)
+    if dry_run:
+        branch = f'{PREFIX}{slug}/{feature}'
+        _must(cwd, 'check-ref-format', f'refs/heads/{branch}')
+        action = 'resume or take over' if take else f'claim from {base} and open a draft PR for'
+        return f'[task] dry-run: would {action} {branch}; no writes; remote availability and leases not checked'
     return start(cwd, slug, feature, base=base, opener=opener or _draft(cwd), take=take)
 
 

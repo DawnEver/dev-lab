@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import taskclaim, taskremind
+from dev_lab.dev import task, taskclaim, taskremind
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.labsession import holder
 
@@ -88,6 +88,28 @@ def test_a_claim_pushes_a_new_ref_held_by_its_session_and_opens_a_draft(forge: P
     place = one / '.claude' / 'worktrees' / 'demo-feat'
     assert _git(place, 'symbolic-ref', '--short', 'HEAD') == 'pr/demo/feat'
     assert place.as_posix() in said
+
+
+@pytest.mark.parametrize('take', [False, True])
+def test_task_start_dry_run_publishes_nothing(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], *, take: bool
+) -> None:
+    checkout = _clone(forge, tmp_path / 'one')
+    opener = _Opener()
+    monkeypatch.setattr(taskclaim, 'ledger', lambda: tmp_path)
+    monkeypatch.setattr(taskclaim, 'task_in', lambda *_: None)
+    monkeypatch.setattr(taskclaim, 'integration', lambda _: _BASE)
+    monkeypatch.setattr(taskclaim, '_draft', lambda _: opener)
+    refs = _git(forge, 'show-ref')
+    local = _git(checkout, 'show-ref')
+    worktrees = _git(checkout, 'worktree', 'list', '--porcelain')
+    args = ['start', 'demo/feat', '--dry-run', *(['--take'] if take else [])]
+    assert task.main(args, cwd=checkout) == 0
+    assert 'dry-run:' in capsys.readouterr().out
+    assert _git(forge, 'show-ref') == refs
+    assert _git(checkout, 'show-ref') == local
+    assert _git(checkout, 'worktree', 'list', '--porcelain') == worktrees
+    assert opener.opened == []
 
 
 def test_a_second_claim_is_refused_naming_the_holder(forge: Path, tmp_path: Path) -> None:
