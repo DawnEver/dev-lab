@@ -58,6 +58,23 @@ def test_a_row_not_in_the_users_words_is_refused() -> None:
     assert 'is not a user ruling' in said
 
 
+def test_a_proposed_batch_title_followed_by_user_is_a_user_ruling() -> None:
+    assert _problems('- 2026-12-03 D246: PROPOSED batch 4 (user, 2026-12-03, accepted as recommended): rows 1-9') == []
+
+
+def test_user_only_in_a_later_sentence_is_refused() -> None:
+    (said,) = _problems('- 2026-11-28 D246: Agent proposal. The user later said (user, 2026-11-29) nothing')
+    assert '(user' in said
+    assert 'first sentence' in said
+
+
+def test_a_quoted_user_marker_is_refused() -> None:
+    (said,) = _problems("- 2026-11-28 D246: Agent quotes '(user, 2026-11-28)' from another row")
+    assert 'is not a user ruling' in said
+    (said,) = _problems('- 2026-11-28 D246: Agent quotes "(user) yes" from another row')
+    assert 'is not a user ruling' in said
+
+
 _A = '[[adm]]  # RULED (D1)\ncarrier = ["mesh"]\n'
 _B = '[[adm]]  # RULED (D1)\ncarrier = ["cells"]\n'
 _P = '[[adm]]  # PROPOSED\ncarrier = ["new"]\n'
