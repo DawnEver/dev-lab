@@ -51,6 +51,7 @@ from dev_lab.dev._task_record import slug_of
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.harness import PYTHON_ENV, child_env
+from dev_lab.dev.hook_install import HookInstallError, declared_stages, install
 from dev_lab.dev.labsession import current, holder, trailers
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.taskledger import LEDGER_TABLE, PREFIX, ledger, task_in
@@ -343,6 +344,7 @@ def start(
     _must(root, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
     if _worktree_of(root, branch) is None:
         _must(root, 'worktree', 'add', '-q', str(place), branch)
+    _wire_claim(place, branch)
     title = f'{slug}: {feature}'
     try:
         url = opener(branch, base, title)
@@ -353,6 +355,21 @@ def start(
         )
         raise TaskRefused(msg) from failed
     return f'[task] claimed {branch} (draft PR {url}); work in {place.as_posix()}'
+
+
+def _wire_claim(place: Path, branch: str) -> None:
+    """Leave an adopted claim protected without bootstrapping its environment."""
+    try:
+        if declared_stages(place):
+            install(place)
+    except (HookInstallError, OSError, ValueError, subprocess.SubprocessError) as failed:
+        retry = branch.removeprefix(PREFIX)
+        msg = (
+            f'{branch} is claimed and its worktree is {place.as_posix()}, but Git hooks are not wired: {failed}.\n'
+            f'Door: `python -m dev_lab.dev.hook_install --repo "{place.as_posix()}" --install`, then rerun '
+            f'`python -m dev_lab.dev.task start {retry}` (add --take for a takeover)'
+        )
+        raise TaskRefused(msg) from failed
 
 
 def _draft_door(branch: str, base: str, title: str, when: str) -> str:
@@ -479,6 +496,7 @@ def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str) -> s
             _must(root, 'worktree', 'add', '-q', str(here), branch)
         else:
             _must(root, 'worktree', 'add', '-q', '-b', branch, str(here), f'refs/remotes/origin/{branch}')
+    _wire_claim(here, branch)
     _must(here, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
     code, said = _git(here, 'merge', '--ff-only', '-q', f'refs/remotes/origin/{branch}')
     if code != 0:
