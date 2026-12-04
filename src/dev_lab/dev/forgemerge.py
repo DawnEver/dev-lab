@@ -64,6 +64,8 @@ fifth conditions, which a serve host posts):
   merge is the one place no client can skip it; a repo declaring no such row is not judged on messages;
 * a head that adds a crate (a ``Cargo.toml``) carries a measured ``Port-Measured:`` trailer
   (:func:`dev_lab.dev.portmeasure.unmeasured`, MEASURE-BEFORE-PORTING);
+* integration's tip does not stand red: while its ``tests/cargo`` is failing or not yet run, only a fix PR naming
+  that tip (``Fixes-Red: <sha>``) merges (:mod:`dev_lab.dev.forgetipred`, TIP-RED-STOPS-MERGES, D125 (a));
 * every merge commit its head adds over integration declares each file its parents conflict on
   (:func:`dev_lab.dev.mergeresolution.unresolved`, MERGE-RESOLUTION-DECLARED) -- the one place no client and no
   web-UI merge can skip it.
@@ -95,6 +97,7 @@ from dev_lab.dev.forgereview_declared import load_review
 from dev_lab.dev.forgereview_gate import review_gate
 from dev_lab.dev.forgereview_independent import independence
 from dev_lab.dev.forgestatus import fingerprints_at, status_list
+from dev_lab.dev.forgetipred import tip_red
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.mergeresolution import unresolved
@@ -314,6 +317,8 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
     others = (*map(str, merge_walls(root, client, pull)), *others)  # D323-REVIEWER: contracts tier only (D335 (2))
     others = (*map(str, landing_walls(root, client, pull, breakglass=False)), *others)  # the landing gate
+    if (red := tip_red(root, client, policy, pull.body)) is not None:  # TIP-RED-STOPS-MERGES (D125 (a))
+        others = (red, *others)
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too
