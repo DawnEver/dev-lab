@@ -447,4 +447,5 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'branchcensus',  # the branch census and its two ref readers, split from branchset (2026-11-26)
     'repodeltas',  # loading a repo's DELTAS module, split from famfiles (2026-11-26)
     'standby',  # ORIGINAL: 2026-11-28, v1 ruling D218, a posted standby is a resting state
+    'diskfull',  # ORIGINAL: 2026-12-04, v1 #2743, DISK-FULL names the full volume, its holders and the door
 )

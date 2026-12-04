@@ -19,7 +19,8 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev._netverb_argv import is_network_verb
-from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.diskfull import DiskFull
+from dev_lab.dev.netverb import Diagnosis, run_network_verb
 
 __all__ = ['CHILD_WALL_S', 'init_submodules', 'run_change']
 
@@ -43,9 +44,12 @@ def run_change(
     """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT).
 
     *verb* is the command *argv* runs when *argv* wraps it (a box run): it decides whether *argv* resolves.
+    A child that wrote into a full volume raises :class:`~dev_lab.dev.diskfull.DiskFull`: ``dep`` names it DISK-FULL.
     """
     if is_network_verb(verb or argv):
         report = run_network_verb(argv, run=_read(run), timeout=timeout, cwd=cwd, env=environment)
+        if report.diagnosis is Diagnosis.DISK_FULL:
+            raise DiskFull.of(report.attempts[-1].output)
         if not report.ok:
             emit(f'[netverb] {report.remedy}', err=True)
         return report.returncode
