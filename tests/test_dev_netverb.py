@@ -708,6 +708,28 @@ def test_a_misfit_python_is_refused_naming_the_requirement_to_find() -> None:
     assert 'dev_lab.dev.dep --bootstrap' in report.remedy
 
 
+#: Measured 2026-12-04 downstream: `dep --sync` under the retry wrapper died on both shapes and
+#: was retried 3/3 as "unclassified -- looks transient" while the wall named no volume.
+_SQLITE_FULL = 'sqlite3.OperationalError: database or disk is full'
+_ENOSPC = 'OSError: [Errno 28] No space left on device'
+
+
+@pytest.mark.parametrize('output', [_SQLITE_FULL, _ENOSPC, 'There is not enough space on the disk.'])
+def test_a_full_volume_is_permanent_and_names_the_checks(output: str) -> None:
+    """A full volume (the file's, or SQLite's temp volume) is not cleared by a retry: refused once, naming checks."""
+    report = run_network_verb(
+        [sys.executable, '-c', f'import sys; sys.stderr.write({output!r}); sys.exit(1)'],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert classify(output) is Diagnosis.DISK_FULL
+    assert report.disposition is Disposition.REFUSED
+    assert report.attempt_count == 1
+    for named in ('TEMP', 'quota', 'integrity_check'):
+        assert named in report.remedy
+
+
 def test_a_planted_unrelated_missing_module_stays_unclassified() -> None:
     """PLANTED CONTROL: only the hook framework's module is the hook row; another missing module is unmeasured."""
     assert classify('No module named numpy') is Diagnosis.UNCLASSIFIED

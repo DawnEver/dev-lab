@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import lab_commons.launch as _door
 
+from dev_lab.dev import nativelane, venvcurrent, venvfollow
 from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
@@ -30,6 +31,7 @@ from dev_lab.dev.reclaim import (
 )
 from dev_lab.dev.sessioncheck import integration_wall
 from dev_lab.dev.venvpath import running_interpreter
+from dev_lab.dev.venvpointer import HOME, named
 from dev_lab.dev.worktreeplace import home as worktree_home
 
 if TYPE_CHECKING:
@@ -129,6 +131,41 @@ def bootstrap(tree: Path) -> int:
     return 0 if done.returncode == 0 else 1
 
 
+def _timed_out(tree: Path, branch: str, base: str) -> str:
+    """The ``TIMEOUT`` line of a lane whose bootstrap outran :data:`BOOTSTRAP_TIMEOUT_S` (v1 #2366): state, door.
+
+    The timer covers the whole bootstrap -- a native build queued for the box, a cross-volume copy, the bytecode
+    compile -- so a kit can land just before it fires, or a build it started can still be running. The line names the
+    tree and branch (kept), the published generation and whether it is current for the tree's inputs, and what the
+    wait was on (the build lock's holder, a build still marked :data:`~dev_lab.dev.venvcurrent.BUILDING`, or nothing).
+    A current kit is continued in place (its hooks wired); otherwise the door is the same lane's ``dep --bootstrap``
+    once the holder is gone -- never a discard, a second ``--add`` or a competing build.
+    """
+    env = named(tree)
+    current = env is not None and venvfollow.stale(tree) is None
+    builds = sorted(
+        str(mark.with_name(mark.name.removesuffix(venvcurrent.BUILDING)))
+        for mark in (tree / HOME).glob(f'*{venvcurrent.BUILDING}')
+        if venvcurrent.building(mark.with_name(mark.name.removesuffix(venvcurrent.BUILDING)))
+    )
+    holder = venvcurrent.build_holder(tree)
+    waits = holder or (f'a build still marked building: {", ".join(builds)}' if builds else 'nothing (no build runs)')
+    head = (
+        f'TIMEOUT  {tree} was made [{branch} from {base}, kept] but its bootstrap outran {BOOTSTRAP_TIMEOUT_S} s and '
+        f'was stopped; venv generation {env.name if env else "(none published)"} '
+        f'({"current" if current else "NOT current"}); waiting on: {waits}; never discard the lane or rerun --add'
+    )
+    dep = f'`{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}`'
+    then = f'{"wait for it, then " if holder or builds else ""}run {dep}'
+    if not current:
+        return f'{head}; {then} then `{running_interpreter()} -m dev_lab.dev.hook_install --repo {tree} --install`'
+    if wired := _wire(tree):
+        return f'{head}; {wired}'
+    pending = nativelane.refusal(tree, env) if env is not None else None
+    tail = f'; {pending}' if pending else (f'; natives still building -- {then}' if holder or builds else '')
+    return f'{head}; the published kit is current, so the lane continues: hooks wired{tail}'
+
+
 def _lane_refusal(main: Path, tree: Path, branch: str) -> str | None:
     """Why no lane is cut: the main checkout off its integration branch first, then a tree or branch that stands."""
     if (wall := integration_wall(main)) is not None:
@@ -158,7 +195,11 @@ def lane(
     added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
     if added is None:
         return f'refused: {why}{_rolled_back(main, tree, branch)}'
-    if (exited := venv(tree)) != 0:
+    try:
+        exited = venv(tree)
+    except subprocess.TimeoutExpired:
+        return _timed_out(tree, branch, base)
+    if exited != 0:
         return (
             f'FAILED   {tree} was made but its venv was not: the bootstrap exited {exited}; run '
             f'`{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}` then '

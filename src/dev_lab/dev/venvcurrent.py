@@ -60,6 +60,7 @@ __all__ = [
     'BuildBusy',
     'PublishRefused',
     'abandon',
+    'build_holder',
     'building',
     'exclusive_build',
     'fresh',
@@ -327,6 +328,15 @@ def _holder(lock: Path, *, census: Census) -> str:
         f'{lock} is held, but its recorded holder (pid {pid}, started {start}) is NOT running: a process it left '
         f'behind holds the lock. {door}'
     )
+
+
+def build_holder(root: Path, *, census: Census = processes) -> str:
+    """Who holds *root*'s :data:`BUILD_LOCK` now, named with its door; ``''`` when no run holds it (a probe only)."""
+    lock = Path(root) / HOME / BUILD_LOCK
+    if not lock.is_file():
+        return ''
+    with held(lock) as mine:
+        return '' if mine else _holder(lock, census=census)
 
 
 @contextlib.contextmanager

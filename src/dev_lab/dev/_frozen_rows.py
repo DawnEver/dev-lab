@@ -33,9 +33,11 @@ _DECIDED: Final = re.compile(r'^\s*decided_by\s*=\s*(.*?)\s*(#.*)?$')
 _IDENT: Final = re.compile(r'^\s*(?:id|name)\s*=')
 _STRINGS: Final = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
 _TRAILER: Final = re.compile(r'^User-Ruling:\s*(?:([a-z0-9]+(?:-[a-z0-9]+)*)(?:@\S+)?/)?D(\d+)\s*$', re.MULTILINE)
-#: A journal row in the user's own words: ``(user) ...``, ``user: ...``, optionally behind its own id, or a title whose
-#: first parenthesis opens ``(user`` (``Vendor words out of the case (user, 2026-11-28; ...``, #1872).
-_USER: Final = re.compile(r'^(D\d+\s+)?(?:[^(.:\n]*\()?user\b', re.IGNORECASE)
+#: A journal row in the user's own words: ``(user) ...``, ``user: ...`` or ``USER RULING ...``, optionally behind its
+#: own id, or a ``(user``/``(user,`` parenthesis inside the row's FIRST SENTENCE, e.g. a title's (``Vendor words out of
+#: the case (user, 2026-11-28; ...``, #1872). The prefix stops at a sentence end, a colon or any quote, so a later
+#: "(user" or one quoted from elsewhere never counts; this widens only WHERE the marker sits, never who writes it.
+_USER: Final = re.compile(r'^(D\d+\s+)?(?:[^(.:\n\'"`\u2018\u2019\u201c\u201d]*\()?user(?=[\s,):]|$)', re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -164,7 +166,8 @@ def citation_problems(cites: Iterable[Citation], branch_task: str | None, journa
             said = decisions[cite.n][:80]
             problems.append(
                 f'User-Ruling: {cite} is not a user ruling: {slug} D{cite.n} reads "{said}" -- cite a journal row in '
-                "the user's own words (opening `(user ...)`, `user:` or `USER RULING`, or a title followed by "
-                '`(user ...`) as `User-Ruling: D<n>` on a pr/<task>/... branch or `User-Ruling: <task>/D<n>` anywhere'
+                "the user's own words (opening `(user ...)`, `user:` or `USER RULING`, or an unquoted `(user` / "
+                '`(user,` in its first sentence, as a title parenthesis) as `User-Ruling: D<n>` on a pr/<task>/... '
+                'branch or `User-Ruling: <task>/D<n>` anywhere'
             )
     return problems
