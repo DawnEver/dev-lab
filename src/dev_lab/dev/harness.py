@@ -48,6 +48,8 @@ CLAUDE_CONFIG_ENV: Final = 'CLAUDE_CONFIG_DIR'
 CODEX_HOME_ENV: Final = 'CODEX_HOME'
 #: The machine name a harness declares for its forge claims, over the host name.
 MACHINE_ENV: Final = 'HARNESS_MACHINE'
+#: PROPOSED: the per-session seat name (``WS5-2``) the harness launch exports (:mod:`dev_lab.dev.taskseat`).
+SEAT_ENV: Final = 'LAB_SEAT'
 #: The account that ran a door under ``sudo``.
 SUDO_USER_ENV: Final = 'SUDO_USER'
 #: The interpreter request every uv this process starts inherits (:mod:`dev_lab.dev.uvpin` judges it).
@@ -87,6 +89,7 @@ class Harness:
     claude_config_dir: str = ''
     codex_home: str = ''
     machine: str = ''
+    seat: str = ''
     user: str = ''
     sudo_user: str = ''
     uv_python: str = ''
@@ -100,6 +103,7 @@ def context(env: Mapping[str, str] | None = None) -> Harness:
         claude_config_dir=env.get(CLAUDE_CONFIG_ENV, ''),
         codex_home=env.get(CODEX_HOME_ENV, ''),
         machine=env.get(MACHINE_ENV, '').strip(),
+        seat=env.get(SEAT_ENV, '').strip(),
         user=next((value for name in USER_ENVS if (value := env.get(name, ''))), ''),
         sudo_user=env.get(SUDO_USER_ENV, ''),
         uv_python=env.get(UV_PYTHON_ENV, '').strip(),

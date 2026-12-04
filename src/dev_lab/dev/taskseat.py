@@ -1,34 +1,60 @@
 """A SESSION LANDS IN ITS SEAT'S TASK: seat -> task is the inversion of each open task's ``seat`` field.
 
 The ledger is the single source (D427, batch 611d84; changed only by ``task seat``): each module task's ``TASK.md``
-declares its ``seat``; this module inverts that, it adds no table. A seat may hold several tasks (co-seats).
+declares its ``seat``; this module inverts that and adds no table. A seat may hold several tasks (co-seats).
 
-* :func:`seat_tasks` -- the open tasks whose ``seat`` is this session's seat (its machine,
-  :func:`dev_lab.dev.taskauthority.seat`).
+THE UMBRELLA (D477): the ONE open task whose ``TASK.md`` declares ``umbrella: true``; every other open task in the
+same ledger is its child. Its ``umbrella_features`` (feature prefixes, e.g. ``["frozen-", "main-red", "ledger-"]``)
+admit the integrator's cross-cutting work on it.
+
+THE SESSION'S SEAT (:func:`own_seat`) is a per-session name (``WS5-1``), not the machine (``WS5``). No declared
+per-session source exists yet; PROPOSED: the harness launch exports ``LAB_SEAT`` (:data:`SEAT_ENV`). Unset, the seat
+is unresolved and every answer LISTS the tasks seated on this machine's seats (``<machine>-*``), never guessing one.
+
 * :func:`resolve` -- ``task start <feature>``: the seat's ONE task, else refused listing the candidates.
-* :func:`umbrella_refusal` -- the pre-push ``session-branch`` P7 judges a NEW ``pr/<umbrella>/<feature>``: an
-  umbrella task is one that open module tasks name in their ``umbrella`` field (PROPOSED key); a new head on it is
-  refused naming the module door, unless the umbrella's own ``umbrella_seats`` or ``umbrella_features`` (PROPOSED
-  keys: comma lists of seats, and feature prefixes) admit it -- the integrator's cross-cutting work.
+* :func:`umbrella_refusal` -- the pre-push ``session-branch`` P7 judges a NEW ``pr/<umbrella>/<feature>``.
 * :func:`main` ``session-start`` -- the SessionStart line naming the seat's task(s) and the ``task start`` door.
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, NamedTuple
 
 from lab_commons.log import emit
 
+from dev_lab.dev import harness
 from dev_lab.dev._task_record import ARCHIVE
+from dev_lab.dev.harness import SEAT_ENV
 from dev_lab.dev.taskjournal import frontmatter
 
-__all__ = ['START_DOOR', 'main', 'modules_of', 'own_seat', 'resolve', 'seat_line', 'seat_tasks', 'umbrella_refusal']
+__all__ = [
+    'START_DOOR',
+    'Seat',
+    'candidates',
+    'main',
+    'own_seat',
+    'resolve',
+    'seat_line',
+    'umbrella_of',
+    'umbrella_refusal',
+]
 
 START_DOOR: Final = 'python -m dev_lab.dev.task start'
-_UMBRELLA: Final = 'umbrella'
+_QUOTES: Final = '\'"'
+
+
+class Seat(NamedTuple):
+    """A session's seat *name* (``None`` when undeclared) on its *machine*."""
+
+    name: str | None
+    machine: str
+
+    def label(self) -> str:
+        """The seat as a refusal names it: its name, else the machine marked unresolved."""
+        return self.name or f'{self.machine}-? ({SEAT_ENV} unset)'
 
 
 def _open_fields(tasks: Path) -> dict[str, dict[str, str]]:
@@ -49,74 +75,77 @@ def _open_fields(tasks: Path) -> dict[str, dict[str, str]]:
 
 
 def _items(value: str) -> list[str]:
-    return [one.strip() for one in value.split(',') if one.strip()]
+    """A frontmatter list, ``["a", "b"]`` or ``a, b``."""
+    return [one.strip().strip(_QUOTES) for one in value.strip().strip('[]').split(',') if one.strip().strip(_QUOTES)]
 
 
-def own_seat() -> str:
-    """The session's seat: its machine (:func:`dev_lab.dev.taskauthority.seat`)."""
-    from dev_lab.dev.taskauthority import seat  # noqa: PLC0415 -- the machine file, only when no seat is given
+def own_seat(env: Mapping[str, str] | None = None) -> Seat:
+    """The session's seat: :data:`SEAT_ENV`'s name (PROPOSED source) on this machine."""
+    from dev_lab.dev.native_session import machine_name  # noqa: PLC0415 -- the machine file, only when asked
 
-    return seat()[0]
-
-
-def seat_tasks(tasks: Path, seat: str) -> list[str]:
-    """The open tasks in *tasks* whose ``seat`` field is *seat* (case-insensitive), sorted."""
-    want = seat.strip().lower()
-    return [slug for slug, f in _open_fields(tasks).items() if want and f.get('seat', '').strip().lower() == want]
+    return Seat(harness.context(env).seat or None, machine_name(env))
 
 
-def modules_of(tasks: Path, umbrella: str) -> list[str]:
-    """The open module tasks in *tasks* whose ``umbrella`` field names *umbrella*, sorted."""
-    return [slug for slug, f in _open_fields(tasks).items() if f.get(_UMBRELLA, '').strip() == umbrella]
+def candidates(tasks: Path, seat: Seat) -> list[str]:
+    """The seat's tasks (its declared name), else the tasks seated on its machine's seats (``<machine>-*``)."""
+
+    def holds(declared: str) -> bool:
+        if seat.name is not None:
+            return declared == seat.name.lower()
+        machine = seat.machine.lower()
+        return declared == machine or declared.startswith(f'{machine}-')
+
+    return [s for s, f in _open_fields(tasks).items() if (d := f.get('seat', '').strip().lower()) and holds(d)]
 
 
-def _door(seat: str, mine: Sequence[str]) -> str:
-    task = mine[0] if len(mine) == 1 else '<module-task>'
-    own = f"seat {seat}'s task: {', '.join(mine)}" if mine else f'seat {seat} holds no module task in the ledger'
-    return f'Door: {START_DOOR} {task}/<feature> ({own})'
+def umbrella_of(tasks: Path) -> tuple[str, list[str], list[str]] | None:
+    """``(umbrella, its children, its admitted feature prefixes)`` of the ledger *tasks*, or ``None``."""
+    fields = _open_fields(tasks)
+    marked = [slug for slug, f in fields.items() if f.get('umbrella', '').strip().lower() == 'true']
+    if not marked:
+        return None
+    umbrella = marked[0]
+    return umbrella, [s for s in fields if s != umbrella], _items(fields[umbrella].get('umbrella_features', ''))
 
 
-def resolve(tasks: Path, feature: str, seat: str) -> str:
-    """``<task>/<feature>`` for ``task start <feature>``; ValueError naming the candidates when not exactly one."""
-    mine = seat_tasks(tasks, seat)
-    if len(mine) == 1:
+def _door(feature: str, seat: Seat, mine: Sequence[str]) -> str:
+    if seat.name is not None and len(mine) == 1:
+        return f"Door: {START_DOOR} {mine[0]}/{feature} (seat {seat.name}'s task)"
+    own = ', '.join(mine) or 'none'
+    whose = f"seat {seat.name}'s tasks" if seat.name else f'tasks seated on {seat.machine}-* ({SEAT_ENV} unset)'
+    return f'Door: {START_DOOR} <task>/{feature} ({whose}: {own})'
+
+
+def resolve(tasks: Path, feature: str, seat: Seat) -> str:
+    """``<task>/<feature>`` for ``task start <feature>``; ValueError listing the candidates unless exactly one."""
+    mine = candidates(tasks, seat)
+    if seat.name is not None and len(mine) == 1:
         return f'{mine[0]}/{feature}'
-    seated = sorted(f'{slug} ({f["seat"]})' for slug, f in _open_fields(tasks).items() if f.get('seat'))
-    why = f'seat {seat} holds {len(mine)} tasks ({", ".join(mine)})' if mine else f'seat {seat} holds no task'
-    msg = (
-        f'task start {feature}: {why}, so no task resolves.\nDoor: {START_DOOR} <task>/{feature}; '
-        f'seated tasks: {", ".join(seated) or "none"}'
-    )
+    why = f'seat {seat.label()} resolves {len(mine)} task(s), and a task is never guessed'
+    msg = f'task start {feature}: {why}.\n{_door(feature, seat, mine)}'
     raise ValueError(msg)
 
 
-def umbrella_refusal(tasks: Path, slug: str, feature: str, seat: str) -> str | None:
-    """Why a NEW head ``pr/<slug>/<feature>`` from *seat* is refused: *slug* is an umbrella; ``None`` otherwise."""
-    fields = _open_fields(tasks)
-    modules = modules_of(tasks, slug)
-    if not modules:
+def umbrella_refusal(tasks: Path, slug: str, feature: str, seat: Seat) -> str | None:
+    """Why a NEW head ``pr/<slug>/<feature>`` is refused: *slug* is the umbrella; ``None`` otherwise."""
+    found = umbrella_of(tasks)
+    if found is None or found[0] != slug or not found[1]:
         return None
-    own = fields.get(slug, {})
-    if seat.lower() in {s.lower() for s in _items(own.get('umbrella_seats', ''))}:
-        return None
-    if any(feature.startswith(prefix) for prefix in _items(own.get('umbrella_features', ''))):
+    _, children, admitted = found
+    if any(feature.startswith(prefix) for prefix in admitted):
         return None
     return (
-        f'{slug} is an umbrella task (its module tasks: {", ".join(modules)}); new work lands on a module task, '
-        f'not a new pr/{slug}/{feature}.\n{_door(seat, seat_tasks(tasks, seat))}'
+        f'{slug} is the umbrella task (children: {", ".join(children)}); new work lands on a module task, '
+        f'not a new pr/{slug}/{feature}.\n{_door("<feature>", seat, candidates(tasks, seat))}'
     )
 
 
-def seat_line(tasks: Path, seat: str) -> str:
+def seat_line(tasks: Path, seat: Seat) -> str:
     """The one SessionStart line: the seat's task(s) and the ``task start`` door."""
-    mine = seat_tasks(tasks, seat)
-    if not mine:
-        return (
-            f'[task] seat {seat} holds no seated task; {START_DOOR} <task>/<feature> (python -m dev_lab.dev.task list)'
-        )
-    if len(mine) == 1:
-        return f'[task] seat {seat} works task {mine[0]}: {START_DOOR} <feature> (or {mine[0]}/<feature>)'
-    return f'[task] seat {seat} works tasks {", ".join(mine)}: {START_DOOR} <task>/<feature>'
+    mine = candidates(tasks, seat)
+    if seat.name is not None and len(mine) == 1:
+        return f'[task] seat {seat.name} works task {mine[0]}: {START_DOOR} <feature> (or {mine[0]}/<feature>)'
+    return f'[task] seat {seat.label()}: {_door("<feature>", seat, mine)}'
 
 
 def main(argv: Sequence[str] | None = None) -> int:
