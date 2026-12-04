@@ -18,8 +18,12 @@ from __future__ import annotations
 import argparse
 from collections.abc import Callable, Sequence
 
-from dev_lab.dev.hpcaccount import look, tick
+from lab_commons.hpc.cluster import Runner
+
+from dev_lab.dev.hpcaccount import tick
+from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import declared_target, in_checkout
+from dev_lab.dev.hpcaccount.lookwords import REPO_NAME
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
 
@@ -35,16 +39,16 @@ def retry(
     user: str,
     repo: str,
     *,
-    connect: Callable[..., look.Runner] = grant_runner,
+    connect: Callable[..., Runner] = grant_runner,
     pin: Pin = on_host,
     say: Callable[[str], None] = tick.emit,
 ) -> int:
     """Run ``prep-retry-here <repo>`` on *user*'s declared login host; 2 refused or unreachable."""
-    if not look.REPO_NAME.fullmatch(repo):
+    if not REPO_NAME.fullmatch(repo):
         say(f'prep-retry: {repo!r} is not a repo name')
         return 2
     try:
-        grant = next(g for g in look.reached_machine([user]).grants if g.user == user)
+        grant = next(g for g in reached_machine([user]).grants if g.user == user)
         target = declared_target(grant, connect(grant))
         if isinstance(target, str):
             say(target)

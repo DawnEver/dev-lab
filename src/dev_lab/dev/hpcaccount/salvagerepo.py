@@ -34,7 +34,7 @@ BRANCH: Final = 'salvage/{day}-{name}'
 WORKTREE: Final = '@worktree'
 _GIT_S: Final = 120
 
-#: What joins a path's names into one (the home's own segment is ``~``): not a ``look.REPO_NAME`` character.
+#: What joins a path's names into one (the home's own segment is ``~``): not a ``lookwords.REPO_NAME`` character.
 JOIN: Final = '+'
 #: Any character a derived branch name never holds (git refuses most of them in a ref).
 _UNSAFE: Final = re.compile(r'[^A-Za-z0-9._+@-]')
