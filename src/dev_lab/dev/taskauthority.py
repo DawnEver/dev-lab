@@ -69,7 +69,7 @@ from typing import Final, cast
 from lab_commons.log import emit
 
 from dev_lab.dev.taskgrantstore import append, events, locked, store
-from dev_lab.dev.taskproof import harness_projects, off_harness, session_here, transcript_of, unproven
+from dev_lab.dev.taskproof import harness_projects, off_harness, session_here, transcript_of, typed_shell, unproven
 
 __all__ = [
     'TTL_S',
@@ -94,6 +94,20 @@ _APPROVE: Final = re.compile(
 )
 _ROW: Final = 'python -m dev_lab.dev.taskauthority hook'
 _APPROVE_DOOR: Final = 'python -m dev_lab.dev.taskauthority approve'
+
+
+def _approve_line(code: str) -> re.Pattern[str]:
+    """The approve door for *code* as the user may type it: ANY python interpreter path, or ``uv run python``.
+
+    The proof is that the user typed the line (D127), not which interpreter it names: a box with hooks off has no
+    bare ``python`` (the Windows Store stub), so the user types the venv's.
+    """
+    return re.compile(
+        r'(?:uv\s+run\s+)?\S*python(?:3(?:\.\d+)?)?(?:\.exe)?\s+-m\s+dev_lab\.dev\.taskauthority\s+approve\s+'
+        + re.escape(code)
+    )
+
+
 #: Why a prompt the user typed wrote no grant: the row that writes grants did not run in the session it was typed in.
 _NOT_LIVE: Final = (
     f"the UserPromptSubmit row `{_ROW}` is not live in that session: the session repo's .claude/settings.json runs "
@@ -254,10 +268,15 @@ def approve(
     if transcript is None:
         msg = f'no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}'
         raise AuthorityRefused(msg)
-    prompt = f'<bash-input>{_APPROVE_DOOR} {code}</bash-input>'
+    found = typed_shell(transcript, here, at, _approve_line(code))
+    prompt = found or f'<bash-input>{_APPROVE_DOOR} {code}</bash-input>'
     proof = {'prompt': prompt, 'session': here, 'transcript': str(transcript), 'at': at}
     if why := unproven(proof):
-        msg = f'{why}: only the user typing `! {_APPROVE_DOOR} {code}` in session {here!r} grants it'
+        door = f'{Path(sys.executable).as_posix()} -m dev_lab.dev.taskauthority approve {code}'
+        msg = (
+            f'{why}: only the user typing `! {door}` in session {here!r} grants it (any python of this box that '
+            'imports dev_lab; a bare `python` may be the Store stub)'
+        )
         raise AuthorityRefused(msg)
     if not (wanted := _asked(ledger, code, at)):
         why, _ = _unapproved(events(ledger), code, at)

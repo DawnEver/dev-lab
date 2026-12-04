@@ -128,6 +128,45 @@ def test_the_user_run_approve_door_grants_from_their_bash_input(ledger: Path) ->
 
 
 @pytest.mark.parametrize(
+    'shell',
+    [
+        # hooks off: no bare python (the Store stub), so the user types the venv's
+        '.venv/Scripts/python.exe -m dev_lab.dev.taskauthority approve {code}',
+        'D:/work/checkout/.venv/Scripts/python.exe -m dev_lab.dev.taskauthority approve {code}',
+        'uv run python -m dev_lab.dev.taskauthority approve {code}',
+        (  # two approves in one input, the second `!`-led
+            '.venv/Scripts/python.exe -m dev_lab.dev.taskauthority approve 0551fc\n! .venv/Scripts/python.exe -m '
+            'dev_lab.dev.taskauthority approve {code}'
+        ),
+    ],
+)
+def test_the_approve_door_takes_any_interpreter_the_user_typed(ledger: Path, shell: str) -> None:
+    """The proof is that the USER typed the approve line, not which interpreter path they typed (2026-12-04)."""
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'g'}])
+    typed(f'<bash-input>{shell.format(code=code)}</bash-input>', 'sess-i')
+    grants = taskauthority.approve(ledger, code, 'sess-i')
+    assert [(g['verb'], g['slug'], g['code']) for g in grants] == [('open', 'x', code)]
+    assert taskauthority.consume(ledger, 'open', 'x', session='sess-i') == grants[0]['id']
+
+
+@pytest.mark.parametrize(
+    'shell',
+    [
+        'echo python -m dev_lab.dev.taskauthority approve {code}',  # not the door: another command names it
+        'python -m dev_lab.dev.taskauthority approve {code} && rm -rf x',  # the door plus more
+        'python -m dev_lab.dev.taskauthority approve abcdef',  # another code
+    ],
+)
+def test_the_approve_door_refuses_a_line_that_is_not_exactly_the_door(ledger: Path, shell: str) -> None:
+    """PLANTED: only a line that IS the approve door for this code (any interpreter) proves the grant."""
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'g'}])
+    typed(f'<bash-input>{shell.format(code=code)}</bash-input>', 'sess-n')
+    with pytest.raises(taskauthority.AuthorityRefused, match='holds no message the user typed'):
+        taskauthority.approve(ledger, code, 'sess-n')
+    assert _granted(ledger) == []
+
+
+@pytest.mark.parametrize(
     ('line', 'why'),
     [
         (None, 'no transcript'),  # the user typed nothing in this session
