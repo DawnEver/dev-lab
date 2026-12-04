@@ -83,6 +83,12 @@ def _the_landing_gate_admits(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _the_session_is_the_integrator(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Break-glass is the integrator's alone; its refusal is pinned in test_dev_forgebreakglass, which plants none."""
+    monkeypatch.setattr('dev_lab.dev.forgebreakglass.roles', lambda: frozenset({'integrator'}))
+
+
+@pytest.fixture(autouse=True)
 def _not_inside_a_ci_job(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in [k for k in os.environ if _CI_JOB_ENV.fullmatch(k)]:
         monkeypatch.delenv(name)
