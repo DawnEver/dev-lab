@@ -440,31 +440,6 @@ def _log_line(path: Path, line: str, *, dry_run: bool) -> None:
             log.write(f'[deploy-fleet] {line}\n')
 
 
-def _from_the_kit(args: argparse.Namespace) -> int | None:
-    """The deploy runs the KIT's current code (:mod:`.fleetcurrent`): its exit when it must not go on, else ``None``.
-
-    ``--at-integration`` deploys from a worktree of the kit (dev-lab), never the consumer whose venv installs it,
-    cut at ONE resolved sha the inner run is judged against (``--pinned``). A refusal names every account it stops.
-    """
-    who = ', '.join(args.account) or 'every account'
-    found = fleetcurrent.kit_checkout()
-    if isinstance(found, str):
-        emit(f'deploy-fleet: refused, {who} not deployed -- {found}')
-        return 2
-    kit, running = found
-    if args.at_integration:
-        rest = [*(f'--account={a}' for a in args.account), *(['--dry-run'] if args.dry_run else [])]
-        return fleetcurrent.at_integration(kit, rest, say=emit, ref=args.ref)
-    why = fleetcurrent.kit_behind(kit, pinned=args.pinned) if running else (
-        f'{fleetcurrent.RULE}: this runs dev_lab installed in {sys.prefix}, not the kit checkout {kit}, so what it '
-        f'would deploy cannot be judged current: rerun with {fleetcurrent.AT_INTEGRATION}, or from {kit}'
-    )  # fmt: skip
-    if why:
-        emit(f'deploy-fleet: refused, {who} not deployed -- {why}')
-        return 2
-    return None
-
-
 def main(argv: Sequence[str] | None = None) -> int:
     """Parse ``deploy-fleet`` and start it."""
     parser = argparse.ArgumentParser(prog='dev_lab.dev.hpcaccount deploy-fleet', description=__doc__.splitlines()[0])
@@ -479,7 +454,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.ref and not args.at_integration:
         emit(f'deploy-fleet: refused -- --ref names the sha {fleetcurrent.AT_INTEGRATION} deploys; add that flag')
         return 2
-    if (gate := _from_the_kit(args)) is not None:
+    if (gate := fleetcurrent.deploy_gate(args)) is not None:
         return gate
     try:
         machine = reached_machine(args.account)
