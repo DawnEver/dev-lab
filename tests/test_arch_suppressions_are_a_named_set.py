@@ -775,7 +775,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.harness import context',
     ): 'same prompt hook: the harness context loads only for a task command',
     (
-        'src/dev_lab/dev/taskauthority.py',
+        'src/dev_lab/dev/taskproof.py',
         'PLC0415',
         'from dev_lab.dev.native_session import session_of',
     ): 'same prompt hook: the session file loads only when a grant is spent',
@@ -1169,7 +1169,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_rows.py',
         'PLC0415',
-        'from dev_lab.dev.taskjournal import scan',
+        'from dev_lab.dev.taskjournal import USER_RULING, scan',
     ): "frozen's rows run in the write hook's hot path; only a commit that cites a ruling pays for the journal",
 }
 
