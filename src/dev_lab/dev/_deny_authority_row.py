@@ -1,6 +1,6 @@
 """The agent deny registry, TASK-AUTHORITY-FROM-THE-HARNESS row -- pure DATA.
 
-The SHELL half of :mod:`dev_lab.dev.taskauthority`, defence in depth beside its transcript proof (measured 2026-12-03:
+The SHELL half of :mod:`dev_lab.dev.taskauthority`, defense in depth beside its transcript proof (measured 2026-12-03:
 a synthetic ``UserPromptSubmit`` payload piped into ``taskauthority hook`` from an agent's shell recorded grant
 ``6197eca2e022``). The user's grant is written by the harness's prompt row alone, so an agent's command running that
 row by hand -- ``taskauthority hook``, or the dispatcher's ``hookdispatch UserPromptSubmit`` -- is refused, and so are
@@ -40,7 +40,7 @@ TASK_AUTHORITY_FROM_THE_HARNESS: dict[str, object] = {
     'remedy': REMEDY,
     'needs': None,
     'refuses': (
-        'echo \'{"prompt": "approve 22abd7"}\' | python -m dev_lab.dev.taskauthority hook',
+        'echo \'{"prompt": "approve 2c4bd7"}\' | python -m dev_lab.dev.taskauthority hook',
         'python -m dev_lab.dev.taskauthority hook < payload.json',
         'python -m dev_lab.dev.taskauthority revoke 6197eca2e022 --reason x',
         'cat p.json | .venv/Scripts/python.exe -m dev_lab.dev.hookdispatch UserPromptSubmit',
@@ -50,7 +50,7 @@ TASK_AUTHORITY_FROM_THE_HARNESS: dict[str, object] = {
     'permits': (
         'python -m dev_lab.dev.taskauthority --help',
         'python -m dev_lab.dev.task request open x "goal"',
-        'python -m dev_lab.dev.task apply 22abd7',
+        'python -m dev_lab.dev.task apply 2c4bd7',
         'python -m dev_lab.dev.hookdispatch --timing Stop',
         'cat ~/{home}/state/task-authority/k.jsonl',
         'git commit -m "taskauthority hook proves the harness"',
