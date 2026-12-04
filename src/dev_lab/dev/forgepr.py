@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     import argparse
     from collections.abc import Collection, Sequence
 
+    from dev_lab.dev._forge_records import Issue
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
@@ -26,6 +27,7 @@ __all__ = [
     'pr_close',
     'pr_edit',
     'pr_retarget',
+    'reopen',
     'retarget_children',
     'retarget_refusal',
 ]
@@ -54,6 +56,22 @@ def pr_close(client: Client, number: int, reason: str) -> PullRequest:
         raise ValueError(said)
     client.issue_comment(number, f'closed: {reason.strip()}')
     return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', {'state': 'closed'}))
+
+
+def reopen(client: Client, number: int, reason: str, *, pull: bool) -> Issue | PullRequest:
+    """Reopen issue or pull request *number*, commenting *reason* first so the record says why it came back.
+
+    The close it undoes was a mistake someone must be able to read (a wrong fold, a wrong supersede); an empty
+    *reason* is refused before any call, like a close.
+    """
+    if not reason.strip():
+        said = f'{"pr" if pull else "issue"} reopen {number}: a reason is required (--reason "<why>")'
+        raise ValueError(said)
+    client.issue_comment(number, f'reopened: {reason.strip()}')
+    if pull:
+        return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', {'state': 'open'}))
+    client.call('PATCH', f'{client.repo}/issues/{number}', {'state': 'open'})
+    return client.issue_view(number)
 
 
 def pr_edit(
