@@ -72,6 +72,15 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('unable to find lockfile',),
     ),
     (
+        # A FULL VOLUME. Measured 2026-12-04 downstream: `dep --sync` died with `sqlite3.
+        # OperationalError: database or disk is full` and `[Errno 28] No space left on device` while C: showed 232 GB
+        # free, and was retried 3/3 as unclassified. SQLITE_FULL is raised for the database's volume OR SQLite's
+        # temp volume (TEMP/TMP on Windows); a retry writes into the same full disk, so only freeing it clears it.
+        'disk-full',
+        False,
+        ('database or disk is full', 'no space left on device', 'not enough space on the disk'),
+    ),
+    (
         # A GIT HOOK THAT CANNOT START. Measured 2026-11-26: a push failed on a retired pre-commit framework shim
         # (`No module named pre_commit`) and netverb called it transient 3/3; the hook file names a module its
         # interpreter lacks, so only reinstalling the hooks changes the answer.
@@ -304,6 +313,15 @@ REMEDIES: Final[dict[str, str]] = {
     'lock-absent': (
         'the project has no uv.lock, so there is nothing to build -- a repo with no Python environment (config '
         'only) needs no bootstrap; a Python project locks first (`uv lock`) and commits uv.lock'
+    ),
+    'disk-full': (
+        "a volume this command writes is full: the file's own volume, or SQLite's temp volume ($env:TEMP / $TMP, "
+        'often C: while the free space is on another drive), or a per-user NTFS quota (`fsutil quota query <drive>:`) '
+        'that `Get-PSDrive` does not show -- measure each (`Get-PSDrive -PSProvider FileSystem`, '
+        "`[IO.DriveInfo]::new('<drive>').AvailableFreeSpace`, `$env:TEMP`), and for the box ledger "
+        '(state/box.sqlite under the machine home, or $LAB_COMMONS_BOX) its size, its -wal size and '
+        '`PRAGMA integrity_check`; '
+        'free that volume or point TEMP/TMP at one with room, then rerun -- never retry it'
     ),
     'hook-unrunnable': (
         'a git hook could not start: it imports a module its interpreter lacks (a retired pre-commit framework '
