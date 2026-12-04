@@ -28,9 +28,10 @@ from dev_lab.ops.consent import serve
 from dev_lab.ops.consent.client import Register, public_key, remote_register
 from dev_lab.ops.consent.credential import ConsentRefused, public_text
 from dev_lab.ops.consent.issuer import Issuer, keygen
+from dev_lab.ops.consent.tap import TapDoor, bot_api
 from dev_lab.ops.consentrole import Consent, SshCa
 
-__all__ = ['VERBS', 'issuer', 'ready', 'run', 'visible']
+__all__ = ['VERBS', 'issuer', 'ready', 'run', 'tap_door', 'visible']
 
 #: Every ``ops consent`` verb.
 VERBS = ('serve', 'enroll', 'keygen', 'ca-keygen', 'ready')
@@ -48,6 +49,14 @@ def issuer(role: Consent, *, alert: Alert, ca: SshCa | None = None) -> Issuer:
 
     return Issuer(Path(role.totp), Path(role.key), Path(role.state), role.issuer, time.time,
                   role.lockout_after, role.lockout / 60, locked, role.max_grants, ca)  # fmt: skip
+
+
+def tap_door(role: Consent, found: Issuer) -> TapDoor | None:
+    """The Telegram tap door *role* declares over *found*, or ``None`` when it declares no ``telegram_token_file``."""
+    if not role.telegram_token_file:
+        return None
+    return TapDoor(found, bot_api(Path(role.telegram_token_file)), role.telegram_chat, role.telegram_user,
+                   role.telegram_window)  # fmt: skip
 
 
 def ends(config: OpsConfig, *, alert: Alert) -> tuple[Ed25519PublicKey, Register]:
@@ -160,11 +169,8 @@ def run(config: OpsConfig, verb: str, *, force: bool, alert: Alert, show: Callab
             emit(public_text(keygen(Path(role.key), force=force).public_key()))
         else:
             line = sys.stdin.readline()
-            emit(
-                serve.handle(
-                    issuer(role, alert=alert, ca=config.ssh_ca), line, derive=lambda argv: _derive(config, argv)
-                )
-            )
+            found = issuer(role, alert=alert, ca=config.ssh_ca)
+            emit(serve.handle(found, line, derive=lambda argv: _derive(config, argv), tap=tap_door(role, found)))
     except (ConsentRefused, totp.TotpRefused) as refused:
         emit(f'refused: {refused}', err=True)
         return 2

@@ -4,6 +4,11 @@ A payload on stdin proves nothing (an agent's shell can pipe one), so a grant is
 harness's own transcript of its session (:func:`off_harness`), and it is spent only when that transcript holds the
 prompt as a message the user typed, dated within :data:`TYPED_SLACK_S` of the grant (:func:`unproven`).
 :func:`transcript_of` finds a session's transcript for the user-run ``approve`` door (D127).
+
+A RULING'S PROOF is the same reading (the D487-D503 gap, 2026-12-04): :func:`user_said` finds words the user typed in
+a session's transcript, read directly so no hook need have run (hooks may be off, D500). A tool result, a meta line
+(a peer's cross-session message, a notification), a channel message and a block inside a typed prompt that the user
+did not word -- fenced, tagged or ``>``-quoted, i.e. pasted -- are not the user's words.
 """
 
 from __future__ import annotations
@@ -12,11 +17,24 @@ import contextlib
 import json
 import re
 from collections.abc import Mapping
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final, cast
 
-__all__ = ['SESSION', 'TYPED_SLACK_S', 'harness_projects', 'off_harness', 'transcript_of', 'unproven']
+__all__ = [
+    'REASON_WORDS',
+    'SESSION',
+    'TYPED_SLACK_S',
+    'Said',
+    'Unsaid',
+    'harness_projects',
+    'off_harness',
+    'session_here',
+    'transcript_of',
+    'unproven',
+    'user_said',
+]
 
 #: How far a typed message's transcript timestamp may lie from its grant's ``at``, in seconds (measured 2026-11-26:
 #: the hook recorded its grant 0.8 s after the message's timestamp).
@@ -24,6 +42,26 @@ TYPED_SLACK_S: Final = 120.0
 #: A harness session id's shape.
 SESSION: Final = re.compile(r'^[0-9A-Za-z][0-9A-Za-z_-]*$')
 _BASH_INPUT: Final = re.compile(r'\s*<bash-input>\s*(.*?)\s*</bash-input>\s*', re.DOTALL)
+#: Words fewer than this verify only as a WHOLE prompt: a fragment such as ``yes`` sits in any session.
+REASON_WORDS: Final = 3
+#: A block inside a typed prompt that the user did not word: fenced, tagged (a ``!`` bash input is the user's own) or
+#: a ``>`` quote line -- pasted text.
+_QUOTED: Final = re.compile(
+    r'```.*?```|<(?!bash-input\b)([A-Za-z][\w-]*)\b[^>]*>.*?</\1>|^[ \t]*>[^\n]*', re.DOTALL | re.MULTILINE
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Said:
+    """Words the user typed: the words (whitespace collapsed), the session and the UTC day of the prompt."""
+
+    words: str
+    session: str
+    day: str
+
+
+class Unsaid(ValueError):
+    """Why words are not proven typed by the user in a session."""
 
 
 def harness_projects() -> Path:
@@ -116,3 +154,67 @@ def transcript_of(session: str) -> Path | None:
         return None
     found = sorted(harness_projects().glob(f'*/{session}.jsonl'), key=lambda p: p.stat().st_mtime)
     return found[-1] if found else None
+
+
+def session_here() -> str:
+    """The native harness session of this process (:func:`~dev_lab.dev.native_session.session_of`), ``''`` outside."""
+    from dev_lab.dev.native_session import session_of  # noqa: PLC0415 -- the prompt hook imports nothing it does not use
+
+    try:
+        return session_of()
+    except ValueError:
+        return ''
+
+
+def _spaced(text: str) -> str:
+    return ' '.join(text.split())
+
+
+def _holds(text: str, words: str) -> bool:
+    """Whether typed *text* holds *words* in the user's own wording: a whole prompt, or a phrase of a long reason."""
+    if len(words.split()) < REASON_WORDS:
+        return _spaced(text) == words
+    return re.search(rf'(?<!\w){re.escape(words)}(?!\w)', _spaced(_QUOTED.sub(' ', text))) is not None
+
+
+def user_said(words: str, session: str | None = None) -> Said:
+    """*words* as the user typed them in *session* (default: this process's), read from its harness transcript.
+
+    Raises:
+        Unsaid: naming why -- no session, no transcript, or no main-thread prompt the user typed holding *words*.
+
+    """
+    here, plain = session_here() if session is None else session, _spaced(words)
+    if not plain:
+        msg = 'no words were given'
+        raise Unsaid(msg)
+    if not here:
+        msg = 'this process runs in no harness session (CLAUDE_CODE_SESSION_ID is unset)'
+        raise Unsaid(msg)
+    transcript = transcript_of(here)
+    if transcript is None:
+        msg = f'no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}'
+        raise Unsaid(msg)
+    try:
+        lines = transcript.read_text(encoding='utf-8').splitlines()
+    except OSError as failed:
+        msg = f'the transcript {transcript.as_posix()} is unreadable ({failed.strerror})'
+        raise Unsaid(msg) from failed
+    for line in reversed(lines):
+        with contextlib.suppress(ValueError):
+            entry: object = json.loads(line)
+            if not isinstance(entry, dict):
+                continue
+            typed = cast('dict[str, object]', entry)
+            text = _text(typed) if _human(typed, here) else None
+            if text is not None and _holds(text, plain):
+                stamp = datetime.fromisoformat(str(typed.get('timestamp', '')))
+                return Said(plain, here, stamp.astimezone(UTC).date().isoformat())
+    short = len(plain.split()) < REASON_WORDS
+    msg = (
+        f'session {here!r} holds no prompt the user typed containing {plain!r}'
+        + (f' ({REASON_WORDS - 1} words or fewer verify only as a whole prompt)' if short else '')
+        + '; a tool result, a peer or channel message, a notification and a pasted or quoted block are not the '
+        "user's words"
+    )
+    raise Unsaid(msg)
