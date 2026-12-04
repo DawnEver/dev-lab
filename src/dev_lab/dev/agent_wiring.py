@@ -254,6 +254,7 @@ WIRING: Final = (
     Wire(('Stop',), 'dev_lab.dev.scratch', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.scratchorphans', detached=True),
     Wire(('Stop',), 'dev_lab.dev.sessionwake', ('stop',), may_block=True),
+    Wire(('Stop',), 'dev_lab.dev.taskbacklog', ('stop',), may_block=True),
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
     Wire(('Stop',), 'dev_lab.dev.taskremind', ('stop',), detached=True),
