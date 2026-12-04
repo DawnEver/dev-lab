@@ -169,6 +169,10 @@ def parser() -> argparse.ArgumentParser:
         '--ready-when-current', action='store_true',
         help=f'open a DRAFT the serve marks ready once its head is current (`{forgedraft.READY_WHEN}` in the body)',
     )  # fmt: skip
+    opened.add_argument(
+        '--stacked-on', type=int, action='append', default=[], metavar='N',
+        help='declare PR N the lower layer: the serve marks this draft ready once N merges (`Stacked-On: #N`)',
+    )  # fmt: skip
     return built
 
 

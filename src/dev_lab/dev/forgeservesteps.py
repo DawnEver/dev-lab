@@ -31,7 +31,7 @@ from dev_lab.dev.forgebacklog import declared_wait
 from dev_lab.dev.forgeclaim import forge_now
 from dev_lab.dev.forgedataruns import serve_step as data_runs
 from dev_lab.dev.forgedraft import alarms as idle_drafts
-from dev_lab.dev.forgedraft import ready_when_current
+from dev_lab.dev.forgedraft import ready_when_current, upper_ready
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgehosts import HostCard
@@ -143,6 +143,8 @@ def prompt(
             say(f'[serve] integration: {line}')
         for line in ready_when_current(root, built, policy.integration, judge=ready_refusals, gates=ready_walls):
             say(f'[serve] ready-when: {line}')
+        for line in upper_ready(root, built, policy.integration, judge=ready_refusals, gates=ready_walls):
+            say(f'[serve] upper-ready: {line}')
         if not light:
             security_step(root, built, say=say)  # tests/security on each unjudged head: a merge condition
         glass = break_glass(root, policy, repo)
