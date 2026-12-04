@@ -13,6 +13,7 @@ from _roles_fixtures import EVERY_CI, HPC_REPO, carry
 from test_dev_forgemerge_ready import _pr
 
 from dev_lab.dev import forgecandidate
+from dev_lab.dev.forgegates import EVIDENCE, ready_walls
 from dev_lab.dev.forgeintegration import tick
 from dev_lab.dev.forgemerge import judged, merge_message
 from dev_lab.dev.forgestatus import status_list, status_post
@@ -124,3 +125,16 @@ def test_the_tick_publishes_a_clean_pr_s_candidate_and_a_closed_pr_s_is_pruned(t
     assert git_out(tmp_path / 'origin.git', 'rev-parse', forgecandidate.ref(number)) == candidate
     forge.pulls[number]['state'] = 'closed'
     assert f'merge candidates of closed PRs deleted: #{number}' in ticked()
+
+
+def test_evidence_at_head_takes_a_passing_part_of_the_current_candidate(tmp_path: Path) -> None:
+    """D125 (d): the candidate's parts are the evidence. PLANTED CONTROL: a candidate whose part failed is none."""
+    work, forge, number, head = _unbuilt(tmp_path)
+    with (work / 'pyproject.toml').open('a', encoding='utf-8') as manifest:
+        manifest.write('\n[tool.dev_lab.ready]\nevidence_at_head = true\n')
+    sha = _built(work, number, head)
+    forgecandidate.publish(work, forge, number, head=head, sha=sha, carry=_nothing)
+    status_post(forge, sha, context='tests/base', state='failure', description='scope=incremental ran=3 hands=-')
+    assert [wall.rule for wall in ready_walls(work, forge, forge.pr_view(number))] == [EVIDENCE]
+    status_post(forge, sha, context='tests/base', state='success', description='scope=incremental ran=3 hands=-')
+    assert ready_walls(work, forge, forge.pr_view(number)) == []

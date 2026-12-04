@@ -36,8 +36,9 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'ready with `forge pr ready <N>` when its own work is done; only a ready PR is reviewed or merged, a draft '
             'runs nothing on either forge -- no part, review or merge-ready (user ruling 2026-11-05) -- and a '
             'push after ready keeps it ready (D53, user ruling 2026-11-01; `forgedraft`); `pr ready` is refused, '
-            'naming the failed condition and with no override, unless the checkout is clean and the head is '
-            'current (PR-HEAD-IS-CURRENT, user ruling 2026-11-07).'
+            'naming the failed condition and with no override, only by the declared ready gates and TASK-SCOPE: a '
+            "head behind integration is readied, its merge candidate's parts being the evidence (D125 (d); "
+            'PR-HEAD-IS-CURRENT is no ready condition).'
         ),
         (
             'tests/test_dev_forgedraft.py',
@@ -60,10 +61,11 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         'EVIDENCE-AT-HEAD',
         (
             # Why: v1 ruling D320 (#442): the author's own run is the merge evidence, bound to the sha it ran on.
-            'A PR is marked ready only with its evidence at its head: on a repo declaring `[tool.dev_lab.ready] '
+            'A PR is marked ready only with its evidence: on a repo declaring `[tool.dev_lab.ready] '
             'evidence_at_head = true`, `forge pr ready <N>` is refused unless the head sha carries a `success` '
-            "commit status under `evidence/` or its body carries the author's passing `VERDICT` line, plus a cargo "
-            'test or clippy summary line when the diff touches Rust (D394) (`forgegates`).'
+            'commit status under `evidence/` or its current merge candidate a `success` `tests/<part>` -- the '
+            "candidate's parts are the evidence (D125 (d)); a body `VERDICT` line is evidence for no gate, ready or "
+            'landing (`forgegates`, `forgelanding`).'
         ),
         ('tests/test_dev_forgegates.py', 'tests/test_dev_forgeadmission.py'),
     ),

@@ -31,7 +31,9 @@ judges its own environment, so this is no status.
 Both name the one remedy, :data:`SYNC` (``forge sync`` merges integration, lock included, and commits no relock on
 a child, :mod:`dev_lab.dev.forgesync`). The judgment is read at three doors: the forge's ``pr-current`` status on
 every open PR head, an ALARM the merge never waits on (:mod:`dev_lab.dev.forgeheadgate`, W5 dev-lab#644: the
-trial merge at merge time decides mergeability), ``forge pr ready`` (:func:`ready_refusals`), and the
+trial merge at merge time decides mergeability), the serve's readying of a draft declaring ``ready when current``
+(:func:`ready_refusals`; ``forge pr ready`` itself never asks it, user ruling D125 (d): the merge candidate's parts
+are the evidence), and the
 ``pr-current`` pre-push row (:func:`main`, ``refs = '^refs/heads/pr/'``) -- a WARNING: the row is ``advisory``
 (dev-lab #661), because refusing a push on an alarm would be a merge gate that does not exist. The forge's own
 pushers' branches (:data:`dev_lab.dev.sessionbranch.MACHINE_BRANCHES`) are not judged (:func:`judged`): the relock

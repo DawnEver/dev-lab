@@ -21,7 +21,7 @@ from dev_lab.dev.forgegates import (
     ready_walls,
     substantive,
 )
-from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.forgestatus import status_list, status_post
 
 #: The a product repo's declared substantive globs (ruling D394): a fixture, never a dev-lab default.
 V1 = (
@@ -110,8 +110,8 @@ def _repo(root: Path) -> Path:
     return root
 
 
-def test_the_ready_gates_read_the_body_verdict_and_the_declared_globs(tmp_path: Path) -> None:
-    """EVIDENCE-AT-HEAD accepts the body's VERDICT line; D323-REVIEWER fires on exactly the declared globs."""
+def test_the_ready_gates_never_take_the_body_verdict_and_fire_on_the_declared_globs(tmp_path: Path) -> None:
+    """EVIDENCE-AT-HEAD takes no body VERDICT line (D125 (d)); D323-REVIEWER fires on exactly the declared globs."""
     forge = StateForge()
     root = _repo(tmp_path)
     (root / 'pyproject.toml').write_text(
@@ -122,6 +122,8 @@ def test_the_ready_gates_read_the_body_verdict_and_the_declared_globs(tmp_path: 
     forge.files[number] = ['src/pkg/contracts/x.py', 'tests/unit/test_x.py']
     assert [w.rule for w in ready_walls(root, forge, forge.pr_view(number))] == [EVIDENCE]
     forge.pulls[number]['body'] = VERDICT
+    assert [w.rule for w in ready_walls(root, forge, forge.pr_view(number))] == [EVIDENCE]
+    status_post(forge, HEAD, context='evidence/verify', state='success', description='green')
     assert ready_walls(root, forge, forge.pr_view(number)) == [], 'a contracts tree outside the globs is free'
     forge.files[number] = ['data/cases/a.toml']
     (wall,) = ready_walls(root, forge, forge.pr_view(number))

@@ -388,7 +388,7 @@ HINT: the hazard is minutes, not harm.
 
 ## PR-HEAD-IS-CURRENT
 
-- **Why it is refused.** `forge pr ready` (and, as a warning, the `pr-current` pre-push row and the forge's `pr-current` status; `dev_lab.dev.prcurrent`) reads the pushed `pr/*` head against `origin/<integration>`, fetched afresh. Two causes. BEHIND: the head lacks a first-parent landing of integration older than the lag window. ANOTHER LOCK: `uv.lock differs from <integration>'s` -- the head's `uv.lock` is not the blob integration holds, and the branch declares no dependency change of its own. A head whose `uv.lock` IS integration's blob is current however old its pins are: how far a lock lags its floated siblings (dev-lab, lab-commons, ...) is a property of the INTEGRATION branch, alarmed there (`lock/lag`) and fixed there by ONE relock pull request (`pr/relock`, `dev_lab.dev.relock`), never a per-PR condition (measured on a consumer 2026-11-30: a per-PR relock put a different lock on seven PRs, and a head holding integration's own lock was refused).
+- **Why it is refused.** The serve's readying of a draft declaring `ready when current` (and, as a warning, the `pr-current` pre-push row and the forge's `pr-current` status; `dev_lab.dev.prcurrent`) reads the pushed `pr/*` head against `origin/<integration>`, fetched afresh. Two causes. BEHIND: the head lacks a first-parent landing of integration older than the lag window. ANOTHER LOCK: `uv.lock differs from <integration>'s` -- the head's `uv.lock` is not the blob integration holds, and the branch declares no dependency change of its own. A head whose `uv.lock` IS integration's blob is current however old its pins are: how far a lock lags its floated siblings (dev-lab, lab-commons, ...) is a property of the INTEGRATION branch, alarmed there (`lock/lag`) and fixed there by ONE relock pull request (`pr/relock`, `dev_lab.dev.relock`), never a per-PR condition (measured on a consumer 2026-11-30: a per-PR relock put a different lock on seven PRs, and a head holding integration's own lock was refused).
 - **The exit.** Merge integration: `python -m dev_lab.dev.forge sync`, then push. The sync merges integration (and the watched refs) and commits NO relock on a child, so a lock the branch never moved is integration's afterwards. Where the refusal adds `the branch's own lock change declares no dependency change`, the branch itself moved the lock: revert that commit (`git log origin/<integration>..<head> -- uv.lock` names it), or declare it -- a dependency change is declared by the `pyproject.toml` it edits, a hand-carried relock by a `Relock-Scope: <full|in-house>` trailer on its commit. A relock belongs on `pr/relock`: a `forge sync` there merges integration and then relocks.
 
 ## LOSSLESS-DELETE
@@ -417,8 +417,8 @@ HINT: the hazard is minutes, not harm.
 
 ## EVIDENCE-AT-HEAD
 
-- **Why it is refused.** a ready head carries its evidence (v1 ruling D320): the author's own run, posted as a `success` commit status under `evidence/` on the head sha it ran on. On a repo declaring `[tool.dev_lab.ready] evidence_at_head = true`, `forge pr ready <N>` refuses a head with none -- evidence at an older head does not count, and a failed one is named.
-- **The exit.** Run the evidence on this head and post it (`verify --post`), then rerun `python -m dev_lab.dev.forge pr ready <N>`.
+- **Why it is refused.** a ready head carries its evidence (v1 ruling D320): a `success` commit status under `evidence/` on the head sha (the author's own run), or a `success` `tests/<part>` on its current merge candidate -- the candidate's parts are the evidence (user ruling D125 (d)); a body `VERDICT` line is none. On a repo declaring `[tool.dev_lab.ready] evidence_at_head = true`, `forge pr ready <N>` refuses a head with neither -- evidence at an older head does not count, and a failed one is named.
+- **The exit.** Let a part of its merge candidate pass (the serve produces them), or run the evidence on this head and post it (`verify --post`), then rerun `python -m dev_lab.dev.forge pr ready <N>`.
 
 ## D323-REVIEWER
 
@@ -432,8 +432,8 @@ HINT: the hazard is minutes, not harm.
 
 ## LANDING-NEEDS-ADMISSION
 
-- **Why it is refused.** Landing is the forge's server-side merge alone (user ruling 2026-12-02), and both of its doors -- the merge decision and `forge pr breakglass N [--queue]` -- ask ONE gate (`dev_lab.dev.forgelanding.landing_walls`). Its first condition is the PR's admission (D394, `forge admission`): no textual conflict with the target, and the evidence the diff asks for in the PR body (a passing `VERDICT` line; a cargo line on a Rust diff). Break-glass waives the tests, never this.
-- **The exit.** Supply what the refusal names -- sync a conflict, put the verify `VERDICT` line (and cargo line) in the PR body -- push, and `python -m dev_lab.dev.forge admission <N>` says the record; the forge merges it on its next tick, or rerun break-glass.
+- **Why it is refused.** Landing is the forge's server-side merge alone (user ruling 2026-12-02), and both of its doors -- the merge decision and `forge pr breakglass N [--queue]` -- ask ONE gate (`dev_lab.dev.forgelanding.landing_walls`). Its first condition is the PR's admission's conflict clause (D394, `forge admission`): no textual conflict with the target. The body evidence admission records (a `VERDICT` line) is no landing condition (user ruling D125 (d)): the merge candidate's parts are the evidence. Break-glass waives the tests, never this.
+- **The exit.** Merge the target into the branch (`python -m dev_lab.dev.forge sync`), resolve, push, and `python -m dev_lab.dev.forge admission <N>` says the record; the forge merges it on its next tick, or rerun break-glass.
 
 ## LANDING-NEEDS-HPC-VERDICTS
 

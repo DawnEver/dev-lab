@@ -38,7 +38,8 @@ Every change is a SHORT-LIVED branch cut from `integrate/main` and returned by a
 
    LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (user ruling 2026-12-02; no local train): the merge decision and
    break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --
-   admission passed, no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
+   admission's conflict clause passed (no body `VERDICT` line is asked: the merge candidate's parts are the
+   evidence, user ruling D125 (d)), no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
    decision's own reading), and a `tests/review` success on an admission-substantive head. Break-glass waives the
    last two, never the first two; a repo with no producer yet is refused by name, its door break-glass `--queue`.
    Every forge merge, either door, deletes the head branch LOSSLESSLY (`forgemergecall.delete_merged_head`): only
@@ -369,9 +370,9 @@ derived = [{ branch = "pr/relock", producer = "dev_lab.dev.relock" }]
 The base row `pr-current` (`dev_lab.dev.prcurrent`, user ruling 2026-11-07) WARNS on a `pr/*` push whose tip
 lacks `origin/<integration>` (fetched afresh; a failed fetch is named) or whose `uv.lock` is not the one
 `origin/<integration>` holds, naming `forge sync`, and never refuses it (`advisory = true`, dev-lab #661): on the forge `pr-current` is an
-ALARM, never a merge condition (W5, dev-lab#644; the trial merge at merge time decides). `forge pr ready` refuses on
-the same judgment of the pushed head -- never on the local tree, so it works from any checkout (user ruling
-2026-11-13). A head holding integration's lock is current however old its pins are: lock lag is the integration
+ALARM, never a merge condition (W5, dev-lab#644; the trial merge at merge time decides). `forge pr ready` does NOT
+ask it (user ruling D125 (d)): a head behind integration is readied, and its merge candidate's parts are the
+evidence; only a draft declaring `ready when current` is readied by the serve on this judgment. A head holding integration's lock is current however old its pins are: lock lag is the integration
 branch's, fixed by the one relock pull request, and `forge sync` on a child merges and commits no relock
 ([PR-HEAD-IS-CURRENT](refusals.md#pr-head-is-current)).
 
