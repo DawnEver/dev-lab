@@ -25,6 +25,7 @@ __all__ = [
     'STATUS_BYTES',
     'append_line',
     'archived',
+    'check_seat',
     'check_text',
     'clip',
     'current',
@@ -41,6 +42,10 @@ ARCHIVE: Final = 'archive'
 SLUG: Final = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 #: The status a verb prints stays under this many bytes.
 STATUS_BYTES: Final = 2048
+#: A seat value holding a second seat (a list) or a non-module split key: row-id parity or a row-id range.
+_SPLIT: Final = re.compile(
+    r'[,;+&]|\band\b|\b(?:odd|even|parity|rows?|row-?ids?|ranges?)\b|(?<![\w-])#?\d+\s*-\s*#?\d+', re.IGNORECASE
+)
 
 
 def slug_of(slug: str) -> str:
@@ -66,6 +71,19 @@ def check_text(text: str, what: str) -> str:
         msg = f'{what} holds no double quote'
         raise TaskRefused(msg)
     return text
+
+
+def check_seat(seat: str) -> str:
+    """*seat* as ONE task seat (ASSIGN-BY-MODULE, D488): no second seat, no row-id parity or other non-module split."""
+    check_text(seat, 'the task seat')
+    if found := _SPLIT.search(seat):
+        msg = (
+            f'task seat {seat!r} splits the task ({found.group(0).strip()!r}): ASSIGN-BY-MODULE -- one seat per task, '
+            'never split by row-id parity, a row range or any non-module key; a cross-module move of the whole task '
+            'needs a user ruling and `task seat <slug> <seat>`'
+        )
+        raise TaskRefused(msg)
+    return seat
 
 
 def open_record(root: Path, slug: str, *, strict: bool = True) -> Record:

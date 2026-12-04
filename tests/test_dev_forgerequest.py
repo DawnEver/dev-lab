@@ -93,11 +93,11 @@ def _locked(repo: Path) -> None:
     run_git(repo, 'add', 'uv.lock')
 
 
-def _request(repo: Path, tips: dict[str, str], producer: str, *, locked: bool = True) -> str:
+def _request(repo: Path, tips: dict[str, str], producer: str, *, locked: bool = True, declared: str = GOLDENS) -> str:
     """Pin a request (issue 9) to the commit declaring GOLDENS; the integration head moves past it, DONE."""
     if locked:
         _locked(repo)
-    pinned = _declare(repo, tips, GOLDENS)
+    pinned = _declare(repo, tips, declared)
     run_git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'after')
     head = git_out(repo, 'rev-parse', 'HEAD')
     run_git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', head)
@@ -165,6 +165,40 @@ def test_an_undeclared_producer_name_is_refused_not_run(server, tmp_path: Path) 
     assert (posted['body']['state'], posted['body']['context']) == ('error', request_context(9))
     assert posted['body']['description'].startswith(REFUSED_AT_COMMIT)
     assert '[tool.dev_lab.requests.rm_rf]' in posted['body']['description']
+
+
+_FEMM_LOCAL = GOLDENS + '[tool.dev_lab.parts]\noptional_needs = ["femm", "jmag"]\n'
+
+
+def test_a_request_needing_an_optional_need_is_refused_naming_its_local_door(tmp_path: Path) -> None:
+    """User ruling 2026-12-04: the forge never runs femm/jmag -- an ``optional_needs`` resource is a LOCAL need.
+
+    PLANTED CONTROL: the same row where only jmag is optional is declared as before.
+    """
+    repo, tips = _origin(tmp_path)
+    local = _declare(repo, tips, _FEMM_LOCAL)
+    with pytest.raises(UndeclaredRequest, match=r'femm.*local need.*dev_lab\.dev\.verify'):
+        declared_request(repo, local, 'femm_goldens')
+    served = _declare(repo, tips, GOLDENS + '[tool.dev_lab.parts]\noptional_needs = ["jmag"]\n')
+    assert declared_request(repo, served, 'femm_goldens').part == 'femm+windows'
+
+
+def test_a_seen_optional_need_request_is_refused_at_its_commit_never_left_unadmitted(server, tmp_path: Path) -> None:
+    """A filed femm request is settled ONCE as refused on its own context, naming the local door; never queued.
+
+    PLANTED CONTROL: without the optional declaration the same request is claimed (the size test below).
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _request(repo, tips, 'femm_goldens', declared=_FEMM_LOCAL)
+    answer('GET', f'{API}/statuses/{sha}', (200, []))
+    answer('POST', f'{API}/statuses/{sha}', (201, {}))
+    report = _tick(repo, server, supply=FEMM_HOST)
+    assert report.claimed == ()
+    assert report.queue == ()
+    (posted,) = [r for r in Recorder.received if r['method'] == 'POST']
+    assert (posted['body']['state'], posted['body']['context']) == ('error', request_context(9))
+    assert posted['body']['description'].startswith(REFUSED_AT_COMMIT)
+    assert 'local need' in posted['body']['description']
 
 
 def test_a_request_is_admitted_at_the_size_its_row_declares_never_the_whole_host(server, tmp_path: Path) -> None:
