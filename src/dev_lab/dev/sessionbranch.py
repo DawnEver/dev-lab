@@ -71,14 +71,15 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics
+from dev_lab.dev import metrics, taskmodules
+from dev_lab.dev._rename_door import rename_remedy, rename_to
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
-from dev_lab.dev.taskledger import DOOR, LedgerUnresolvedError, head_for, ledger, slug_of, task_in, task_of
+from dev_lab.dev.taskledger import DOOR, LedgerUnresolvedError, ledger, slug_of, task_in, task_of
 
 __all__ = [
     'HOOK_ID',
@@ -240,17 +241,6 @@ def _judge_ref(root: Path, policy: Policy, fields: Sequence[str]) -> list[str]:
     return found
 
 
-def rename_remedy(branch: str, task: str | None = None) -> str:
-    """The ONE exit for a feature on a local branch origin does not hold: rename it to its ``pr/`` name, push that.
-
-    ``fix/x`` becomes ``pr/x`` (the namespace dropped, the feature kept), so P6 and P2 name the same command
-    and the first remedy never walks into the second refusal (2026-11-02, dev-lab #68). A checkout working on task
-    *task* (a slug, :func:`dev_lab.dev.taskledger.task_of`) gets its task's head ``pr/<task>/x`` instead.
-    """
-    target = f'pr/{branch.split("/", 1)[-1]}' if task is None else head_for(task, branch.rsplit('/', 1)[-1])
-    return f'rename it and push: `git branch -m {branch} {target}` then `push -u origin {target}`'
-
-
 def _bound_slug() -> str | None:
     """The slug of the open task the cwd's branch works on, or ``None`` (no task branch, or none open)."""
     try:
@@ -260,7 +250,7 @@ def _bound_slug() -> str | None:
     return None if task is None else slug_of(task)
 
 
-def _undeclared(declared: BranchSet, branch: str) -> list[str]:
+def _undeclared(root: Path, declared: BranchSet, branch: str) -> list[str]:
     """P6 for a create or update of *branch*: refused unless the branch set admits it."""
     if declared.admits(branch):
         return []
@@ -269,13 +259,17 @@ def _undeclared(declared: BranchSet, branch: str) -> list[str]:
     return [
         (
             f'{P6}: origin holds only the declared branches ({names}) and the ephemeral namespaces ({globs}), '
-            f'not {branch}; {rename_remedy(branch, _bound_slug())}'
+            f'not {branch}; {rename_remedy(root, branch, _bound_slug())}'
         )
     ]
 
 
-def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str]) -> list[str]:
-    """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task."""
+def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
+    """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task.
+
+    A *new* head (none on origin) on the umbrella task is refused naming the module tasks
+    (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a head already on origin is exempt.
+    """
     namespace = declared.task_namespace
     try:
         judged = bool(namespace) and branch.startswith(namespace) and bool(session_of(env))
@@ -297,34 +291,8 @@ def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str]) -> list[
         return [f'{P7}: {branch} names task {slug}, and the task ledger cannot be read: {unresolved}']
     except ValueError as closed:
         return [f'{P7}: {branch} names task {slug}, which the task ledger does not hold open: {closed}.\nDoor: {DOOR}.']
-    return []
-
-
-def _holder(root: Path, branch: str) -> Path | None:
-    """The worktree of *root*'s repository that has *branch* checked out, or ``None``."""
-    tree: Path | None = None
-    for line in _git(root, 'worktree', 'list', '--porcelain').stdout.splitlines():
-        if line.startswith('worktree '):
-            tree = Path(line.removeprefix('worktree '))
-        elif line == f'branch {_HEADS}{branch}':
-            return tree
-    return None
-
-
-def _rename_to(root: Path, branch: str, target: str) -> str:
-    """The exit for *branch* pushed as *target*: rename it to *target* (v1 #1646: never to the name it has).
-
-    When another worktree has *target* checked out the rename cannot run, so that worktree and its door are named.
-    """
-    rename = f'rename it and push: `git branch -m {branch} {target}` then `push -u origin {target}`'
-    holder = _holder(root, target)
-    if holder is None or holder.resolve() == root.resolve():
-        return rename
-    return (
-        f'{target} is checked out in the worktree {holder}, so the rename cannot run: free the name with '
-        f'`python -m dev_lab.dev.worktrees --remove {holder.name}` (refused while it holds unlanded work: land or '
-        f'salvage that first), then {rename}'
-    )
+    umbrella = taskmodules.umbrella_refusal(ledger(), slug, feature) if new else None
+    return [] if umbrella is None else [f'{P7}: {umbrella}']
 
 
 def _misnamed(root: Path, local: str, target: str) -> list[str]:
@@ -335,7 +303,7 @@ def _misnamed(root: Path, local: str, target: str) -> list[str]:
     if named.startswith(_HEADS):
         branch = named[len(_HEADS) :]
         own = f'push `git push origin {branch}`'
-        exit_text = _rename_to(root, branch, target) if target.startswith('pr/') else own
+        exit_text = rename_to(root, branch, target) if target.startswith('pr/') else own
         return [f'{P2}: the local branch {branch} is published only as {branch}, not {target}; {exit_text}']
     if target in MACHINE_BRANCHES:
         return []
@@ -405,8 +373,8 @@ def refusals(root: Path, lines: str, env: Mapping[str, str] | None = None) -> li
             found.append(f'{P2}: {label} declares no readable integrator, so {fields[2]} cannot be judged: {exc}')
             policy = None
         if not _zero(fields[1]):
-            found += _undeclared(declared, fields[2][len(_HEADS) :])
-            found += _off_task(declared, fields[2][len(_HEADS) :], env)
+            found += _undeclared(root, declared, fields[2][len(_HEADS) :])
+            found += _off_task(declared, fields[2][len(_HEADS) :], env, new=_zero(fields[3]))
         if fields[2] in {f'{_HEADS}{name}' for name in declared.sessions | {declared.trunk}}:
             if (judged := _trusted(root, policy, fields[3])) is not None:
                 found += _judge_ref(root, judged, fields)

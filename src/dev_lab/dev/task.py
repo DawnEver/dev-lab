@@ -37,7 +37,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskpublish
+from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskmodules, taskpublish
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -55,6 +55,7 @@ from dev_lab.dev._task_read import bound, listing, shown
 from dev_lab.dev._task_record import (
     ARCHIVE,
     append_line,
+    check_seat,
     check_text,
     one_line,
     open_record,
@@ -89,12 +90,20 @@ VERBS: Final = (
         '<slug> ["<reason>"] [--journal-only D<n>,...]',
         'refused while a pr/<slug>/* head is unmerged; close its issue, archive, commit, prune its merged heads',
     ),
-    ('start', 'agent', '[--take] <slug>/<feature>', 'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR'),
+    (
+        'start',
+        'agent',
+        '[--take] <slug>/<feature>',
+        'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: refused listing the module tasks',
+    ),
     (
         'request',
         'agent',
         'open <slug> "<goal>" [--seat <seat>] | close <slug>... | seat <slug> <seat> | batch <file.toml>',
-        'ask the user: ONE `approve <code>` grants every item',
+        (
+            'ask the user: ONE `approve <code>` grants every item '
+            '(hooks off: `! python -m dev_lab.dev.taskauthority approve <code>`)'
+        ),
     ),
     ('apply', 'agent', '<code>', 'apply an approved request: every item checked first, then each in order'),
     ('log', 'branch', '"<progress>"', 'a progress line'),
@@ -134,7 +143,7 @@ def open_task(
     slug_of(slug)
     check_text(goal, 'the task goal')
     if seat:
-        check_text(seat, 'the task seat')
+        check_seat(seat)
     with locked(root):
         if (root / slug).exists():
             msg = f'task {slug} exists in the ledger {root.as_posix()}; a closed one is under {ARCHIVE}/'
@@ -238,6 +247,9 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return _dry(line, dry=dry)
     if verb == 'rulings':
         slug = bound(cwd, args.task)
+        if args.broadcast and dry:
+            issue = _task_broadcast.issue_of(open_record(ledger(), slug))
+            return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
         if args.broadcast:
             return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
         return rulings(slug, words, live_only=args.live_only)
@@ -276,7 +288,9 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
     if verb == 'start':
         if len(words) != 1:
             raise _usage(verb)
-        return taskclaim.claim(cwd, words[0], take=args.take)
+        if '/' not in words[0]:
+            raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
+        return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry), dry=dry)
     if verb == 'list':
         return listing()
     if verb in {'status', 'show'}:

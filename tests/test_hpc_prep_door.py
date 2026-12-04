@@ -130,9 +130,24 @@ def test_the_prep_route_derives_from_the_accounts_own_association() -> None:
     assert (costed.partitions, costed.qos, costed.account_qos) == (('costed',), {'costed': 'costed'}, 'costed')
 
 
+def test_a_partition_naming_no_held_qos_takes_the_associations_default() -> None:
+    """A partition with no declared QOS and no held namesake is asked with no --qos: the association's default.
+
+    Measured 2026-12-03: asking only named QOSes sent every free-account prep to the one GPU partition whose declared
+    QOS it held, and found the costed account no route. PLANTED CONTROL: a declared QOS is still asked by name.
+    """
+    for account in ('acct-free', 'acct-costed'):
+        cpu = prep.route(_grant(account, ('short', 'gpu'), {'gpu': 'free'}), ASSOC_FOUR)
+        assert isinstance(cpu, Grant)
+        assert (cpu.partitions, cpu.qos, cpu.account_qos) == (('short',), {}, '')
+    gpu = prep.route(_grant('acct-free', ('gpu',), {'gpu': 'free'}), ASSOC_FOUR)
+    assert isinstance(gpu, Grant)
+    assert (gpu.partitions, gpu.qos) == (('gpu',), {'gpu': 'free'})
+
+
 def test_no_legal_prep_route_is_refused_naming_the_association() -> None:
     """Refused before anything is submitted: the line names the account, its association rows and what was asked."""
-    said = prep.route(_grant('acct-free', ('costed',)), ASSOC_TWO)
+    said = prep.route(_grant('acct-free', ('costed',), {'costed': 'costed'}), ASSOC_TWO)
     assert isinstance(said, str)
     assert said.startswith(prep.NO_ROUTE)
     assert 'acct-free||dev,free,gpu-dev' in said

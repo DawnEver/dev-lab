@@ -37,6 +37,7 @@ from lab_commons.box import release
 from lab_commons.compute.admission import Admission
 from lab_commons.compute.learned import BOX_WALL_S
 from lab_commons.compute.model import REQUEST, Candidate, Job, Ranked, Resources, Schedule, Supply
+from lab_commons.compute.probe import OS_NAMES
 from lab_commons.compute.serves import EVERY, Serves
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
@@ -58,6 +59,7 @@ from dev_lab.dev.forgeclaim import (
 )
 from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgerequest import (
+    TESTS,
     Declared,
     UndeclaredRequest,
     declared_request,
@@ -138,6 +140,9 @@ class ClaimPass:
     #: Who holds a cluster account's files (:func:`dev_lab.dev.retentionheld.files_held`), counted once per pass and
     #: only for a ``files`` refusal: ``lacking files`` alone read as a silent stall (v1 #1 61252).
     files_held: Callable[[], str] = lambda: ''
+    #: Whether the family's roles binding names THIS cluster seat's grant role as the repo's ``tests`` executor
+    #: (:func:`dev_lab.dev.roles.performs_on`, D73): only then does the seat run the repo's test requests.
+    runs_tests: bool = False
     _held: str | None = None
     ahead: list[tuple[str, Mapping[str, float]]] = dataclasses.field(default_factory=list)  # (key, demand) to protect
     over: dict[str, tuple[Candidate, Mapping[str, float], Outlook]] = dataclasses.field(default_factory=dict)
@@ -260,8 +265,9 @@ class ClaimPass:
         """A request: refused at its commit when no host could ever reproduce it, waiting while THIS host cannot.
 
         The commit's own defects -- a sha origin does not serve, an undeclared producer, no lock -- are
-        refused on its context. This host's -- a cluster seat, an author it does not run for off the
-        trunks, a git source it cannot fetch -- leave it waiting, named, for a host that can.
+        refused on its context. This host's -- a cluster seat for any but the test requests it executes, an author
+        it does not run for off the trunks, a git source it cannot fetch -- leave it waiting, named, for a host that
+        can.
         """
         why, declared = wanted.refused or unserved(self.root, one.sha), None
         try:
@@ -271,14 +277,21 @@ class ClaimPass:
         why = why or unreproducible(self.root, one.sha)
         if why or declared is None:
             return one, f'{REFUSED_AT_COMMIT} {why}'
-        if why := self._not_here(one, wanted):
+        if why := self._not_here(one, wanted, declared):
             self.unservable.add(wanted.key)
             return one, why
         return dataclasses.replace(one, argv=declared.argv, producer=declared.name, wall_s=round(declared.wall)), ''
 
-    def _not_here(self, one: Work, wanted: Candidate) -> str:
-        """Why THIS host does not run the request *one*, ``''`` when it does (its sources probed once a tick)."""
-        if self.serve.hpc:
+    def _not_here(self, one: Work, wanted: Candidate, declared: Declared) -> str:
+        """Why THIS host does not run the request *one* (producing *declared*), ``''`` when it does.
+
+        A cluster seat runs ONE kind of request: the repository's own test producer (:data:`TESTS`) over a linux
+        need-set, and only when the family's roles binding names the seat's grant role as the repo's ``tests``
+        executor (:attr:`runs_tests`). Every other request -- a vendor or named producer, or any request on a seat
+        the binding does not name (a research seat) -- waits for a host off the cluster. Trust and reachability
+        then apply alike (its sources probed once a tick).
+        """
+        if self.serve.hpc and not (self.runs_tests and declared.name == TESTS and _linux(declared.needs)):
             return f'{NO_HOST} on a cluster seat runs a request'
         if why := untrusted(self.root, one.sha, wanted.origin, trunks=self.trunks, authors=self.authors):
             return why
@@ -385,8 +398,17 @@ class ClaimPass:
         return one, ''
 
 
+def _linux(needs: frozenset[str]) -> bool:
+    """Whether *needs* names no OS but linux: what a cluster seat can satisfy."""
+    return not (needs & (set(OS_NAMES.values()) - {OS_NAMES['linux']}))
+
+
 def _part_producer(root: Path, work: Work, *, hpc: bool) -> Work:
     """*work* carrying what produces its part: a cluster part on a cluster seat, else the sha's producer argv."""
     if hpc:
         return dataclasses.replace(work, cluster=cluster_part(root, work.sha))
     return dataclasses.replace(work, argv=tuple(producer_argv(root, work.platform, sha=work.sha)))
+
+
+# ORIGINAL: split out of forgetick/forgeserve inside the kit; no consumer held them.
+__provenance__ = ('original',)

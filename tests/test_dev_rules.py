@@ -96,6 +96,7 @@ _IDS = frozenset(
         'INTEGRATOR-PLANS-AND-DECIDES',
         'PRIOR-DECISIONS-FIRST',
         'ONE-TASK-ONE-OWNER-FAN-OUT',
+        'ASSIGN-BY-MODULE',
         'CLOSE-ON-VERIFIED-ORIGIN',
         'NO-STACKED-PRS',
         'DRAFT-UNTIL-READY',

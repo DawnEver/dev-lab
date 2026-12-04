@@ -37,6 +37,12 @@ other rule above (trusted sha and author, lock, reachability) applies unchanged.
 built-in is :data:`UNIT`: one compute unit, its bundle and size carried in ``paths``
 (:func:`dev_lab.dev.forgeunit.unit_request`).
 
+WHO RUNS A REQUEST: a host off the cluster runs any request it admits. A CLUSTER SEAT runs only :data:`TESTS`
+over a linux need-set, and only when the family's roles binding (``[roles.<forge>] tests = { hpc, role }``,
+:func:`dev_lab.dev.roles.performs_on`, D73) names the seat's grant role as the repo's ``tests`` executor; every
+other producer, and every request on a seat the binding does not name, waits there as ``no host on a cluster seat
+runs a request`` (:meth:`dev_lab.dev.forgetake.ClaimPass._not_here`). Trust and reachability apply unchanged.
+
 A request is pinned to its sha, so nothing supersedes it. Its producer knows nothing of the forge, so
 serve SETTLES it from the exit code (:mod:`dev_lab.dev.forgerequesthost`): 0 posts ``success`` and labels the
 issue ``request:done``, 1 posts ``failure``, every other code is released as a part's would be
@@ -82,6 +88,7 @@ from dev_lab.dev.forgerequestpaths import (
     test_roots,
 )
 from dev_lab.dev.platformparts import origin_url
+from dev_lab.dev.roles import local_need_refusal, optional_needs_at
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.verifybox import selection_files, selection_mem_gb, selection_width, wall_of
@@ -281,10 +288,20 @@ def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ())
     :data:`TESTS` is the repository's test producer over *paths* (validated; the module docstring).
 
     Raises:
-        UndeclaredRequest: absent, malformed, or the sha unreadable; the message names the key.
+        UndeclaredRequest: absent, malformed, or the sha unreadable; the message names the key. Also a
+            need-set holding an ``optional_needs`` resource: a local need the forge never runs (2026-12-04).
         OutdatedKit: the sha declares a table this kit does not know.
 
     """
+    found = _declared(root, sha, name, paths)
+    if sha and (local := local_need_refusal(found.needs, optional_needs_at(root, sha))):
+        msg = f'producer {name!r} at {sha[:12]} {local}'
+        raise UndeclaredRequest(msg)
+    return found
+
+
+def _declared(root: Path, sha: str, name: str, paths: Sequence[str]) -> Declared:
+    """The producer *name* as *sha* declares it, before the local-need refusal of :func:`declared_request`."""
     table = f'[tool.dev_lab.requests.{name}]'
     if sha and name in _BUILT_IN:
         return _BUILT_IN[name](root, sha, paths)
@@ -351,3 +368,6 @@ def offer_line(root: Path, head: str, arguments: tuple[str, ...]) -> str:
         'Or offer it to a host that admits it: '
         f'{running_interpreter()} -m dev_lab.dev.forge request {TESTS} --sha {head} --paths {" ".join(files)}'
     )
+
+
+__provenance__ = ('original',)

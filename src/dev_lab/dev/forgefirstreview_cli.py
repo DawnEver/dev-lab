@@ -103,3 +103,7 @@ def main(argv: Sequence[str] | None = None, *, client: Client | None = None, cwd
         emit(f'[review] refused: {e}', err=True)
         return 2
     return 0
+
+
+# ORIGINAL: forge review verdict|override|queue|lenses (D441/D442/D445)
+__provenance__ = ('original',)

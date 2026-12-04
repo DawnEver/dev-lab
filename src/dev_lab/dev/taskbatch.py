@@ -2,7 +2,9 @@
 
 ``python -m dev_lab.dev.task request ...`` records ONE request listing every item (:func:`items_of`):
 ``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, or ``batch
-<file.toml>`` holding ``[[open]] slug=.. goal=.. [seat=..]`` and ``[[close]] slug=..`` tables (:func:`parse_file`).
+<file.toml>`` holding ``[[open]] slug=.. goal=.. [seat=..]`` and
+``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]`` tables (:func:`parse_file`); ``journal_only`` keeps those
+decisions in the journal only, as ``task close --journal-only`` does.
 The user's ONE ``approve <code>`` grants every item (:func:`dev_lab.dev.taskauthority.grant_from_prompt`), and
 ``task apply <code>`` (:func:`apply`) applies them in order through the ordinary verbs, so each item lands as its own
 journal line and commit -- history reads exactly as N single requests.
@@ -25,13 +27,13 @@ from typing import Final, NamedTuple, cast
 
 from dev_lab.dev import taskauthority
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, commit, locked
-from dev_lab.dev._task_record import append_line, check_text, open_record, slug_of
+from dev_lab.dev._task_record import append_line, check_seat, check_text, open_record, slug_of
 from dev_lab.dev.taskledger import ledger
 
 __all__ = ['UsageError', 'apply', 'check', 'items_of', 'parse_file', 'run', 'set_seat']
 
 #: The fields each verb's item may carry, its slug first.
-_FIELDS: Final = {'open': ('slug', 'goal', 'seat'), 'close': ('slug',), 'seat': ('slug', 'seat')}
+_FIELDS: Final = {'open': ('slug', 'goal', 'seat'), 'close': ('slug', 'journal_only'), 'seat': ('slug', 'seat')}
 #: The tables a batch file may hold.
 _TABLES: Final = ('open', 'close')
 _OPEN_ARGS: Final = 3
@@ -72,9 +74,25 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
             msg = f'task {slug} exists in the ledger'
             raise TaskRefused(msg)
     else:
-        open_record(root, slug)
+        found = open_record(root, slug)
+        if verb == 'close':
+            _journal_only(item.get('journal_only', ''), slug, [n for n, _, _ in found.journal.decisions])
     if verb == 'seat' or item.get('seat'):
-        check_text(item.get('seat', ''), 'the task seat')
+        check_seat(item.get('seat', ''))
+
+
+def _journal_only(field: str, slug: str, decisions: Sequence[int]) -> list[int]:
+    """The decisions a close's ``journal_only`` field keeps in the journal only: ``all`` is every one of *decisions*."""
+    if field == 'all':
+        return list(decisions)
+    kept: list[int] = []
+    for word in filter(None, (w.strip() for w in field.split(','))):
+        n = int(word[1:]) if re.fullmatch(r'D\d+', word) else None
+        if n is None or n not in decisions:
+            msg = f'{word} is no decision of task {slug} (journal_only lists "D<n>" ids or is "all")'
+            raise TaskRefused(msg)
+        kept.append(n)
+    return kept
 
 
 def check(root: Path, items: Sequence[dict[str, str]]) -> None:
@@ -108,8 +126,15 @@ def parse_file(path: Path) -> list[dict[str, str]]:
         if not tables or len(tables) != len(listed):
             msg = f'{verb} in the batch file is an array of tables: [[{verb}]]'
             raise TaskRefused(msg)
-        items.extend({'verb': verb, **{k: str(v) for k, v in row.items()}} for row in tables)
+        items.extend({'verb': verb, **{k: _text(v) for k, v in row.items()}} for row in tables)
     return items
+
+
+def _text(value: object) -> str:
+    """A field's value as a request stores it: a TOML array is its items joined by commas."""
+    if isinstance(value, list):
+        return ','.join(str(v) for v in cast('list[object]', value))
+    return str(value)
 
 
 def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
@@ -129,7 +154,7 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
 def set_seat(slug: str, seat: str, *, date: str | None = None, dry_run: bool = False) -> str:
     """Set task *slug*'s ``seat:`` field, spending the user's ``seat`` grant; the journal line written."""
     root = ledger()
-    check_text(seat, 'the task seat')
+    check_seat(seat)
     with locked(root):
         found = open_record(root, slug)
         authority = taskauthority.consume(root, 'seat', slug, dry_run=dry_run)
@@ -155,7 +180,11 @@ def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -
                                dry_run=dry_run)  # fmt: skip
         return f'[task] opened {slug} at {where.as_posix()}'
     if verb == 'close':
-        where = task.close(slug, cwd=cwd, date=date, forge=through.forge, branches=through.branches, dry_run=dry_run)
+        found = open_record(ledger(), slug)
+        kept = _journal_only(item.get('journal_only', ''), slug, [n for n, _, _ in found.journal.decisions])
+        where = task.close(
+            slug, cwd=cwd, journal_only=kept, date=date, forge=through.forge, branches=through.branches, dry_run=dry_run
+        )
         return f'[task] closed {slug}; archived to {where.as_posix()}'
     return f'[task] {set_seat(slug, item["seat"], date=date, dry_run=dry_run)}'
 

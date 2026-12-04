@@ -6,12 +6,11 @@ conftest gives each test its own machine home, so the ledger planted here is nev
 from __future__ import annotations
 
 import io
-import json
 import re
 from pathlib import Path
 
 import pytest
-from _task_ledger import on_branch, plant_ledger
+from _task_ledger import on_branch, plant_ledger, typed_payload
 
 from dev_lab.dev import task, taskauthority, taskbatch
 from dev_lab.dev._task_io import TaskRefused
@@ -46,13 +45,13 @@ class _NoBranches:
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
     for key, value in {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@x', 'GIT_COMMITTER_NAME': 't',
-                       'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
+                       'GIT_COMMITTER_EMAIL': 't@x', 'CLAUDE_CODE_SESSION_ID': 's'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     return plant_ledger()
 
 
 def _hook(prompt: str) -> None:
-    stdin = io.StringIO(json.dumps({'prompt': prompt, 'session_id': 's'}))
+    stdin = io.StringIO(typed_payload(prompt))
     assert taskauthority.main(['hook'], stdin=stdin) == 0
 
 
@@ -141,3 +140,72 @@ def test_the_seat_changes_only_through_the_users_grant(
     capsys.readouterr()
     assert task.main(['show', 'toolchain'], cwd=tmp_path) == 0
     assert 'seat: seat-b' in capsys.readouterr().out
+
+
+def _close_batch(tmp_path: Path, extra: str, capsys: pytest.CaptureFixture[str]) -> str:
+    batch = tmp_path / 'close.toml'
+    batch.write_text(f'[[close]]\nslug = "kept"\n{extra}', encoding='utf-8')
+    capsys.readouterr()
+    assert task.main(['request', 'batch', str(batch)], cwd=tmp_path) == 0
+    code = _code(capsys.readouterr().out)
+    _hook(f'approve {code}')
+    return code
+
+
+@pytest.mark.parametrize(('extra', 'kept'), [('journal_only = ["D1", "D2"]\n', 'D1, D2'), ('journal_only = "all"\n',
+                                                                                         'D1, D2')])  # fmt: skip
+def test_a_batch_close_keeps_named_decisions_in_the_journal_only(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], extra: str, kept: str
+) -> None:
+    forge = _Forge()
+    _open('kept', forge)
+    task.append('kept', 'decide', 'use A')
+    task.append('kept', 'decide', 'use B')
+    checkout = on_branch(tmp_path / 'repo', 'main')
+    code = _close_batch(tmp_path, '', capsys)
+    with pytest.raises(TaskRefused, match=r'D1, D2 not distilled[\s\S]*journal_only'):
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    code = _close_batch(tmp_path, extra, capsys)
+    taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    journal = (ledger / 'archive' / _DAY / 'kept' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert f'(kept in the journal only: {kept})' in journal
+
+
+def test_a_batch_close_refuses_an_unknown_journal_only_decision(ledger: Path, tmp_path: Path) -> None:
+    del ledger
+    _open('kept', _Forge())
+    task.append('kept', 'decide', 'use A')
+    bad = tmp_path / 'b.toml'
+    bad.write_text('[[close]]\nslug = "kept"\njournal_only = ["D1", "D9"]\n', encoding='utf-8')
+    with pytest.raises(TaskRefused, match='D9 is no decision of task kept'):
+        taskbatch.run('request', ['batch', str(bad)], cwd=tmp_path)
+
+
+@pytest.mark.parametrize(
+    'seat',
+    [
+        'seat-a, seat-b',
+        'seat-a and seat-b',
+        'seat-a+seat-b',
+        'seat-a odd rows',
+        'seat-a (even)',
+        'seat-a parity',
+        'seat-a rows 1-40',
+        'seat-a #12-#30',
+    ],
+)
+def test_a_seat_splitting_a_task_is_refused_by_assign_by_module(ledger: Path, tmp_path: Path, seat: str) -> None:
+    forge = _Forge()
+    _open('live', forge, seat='seat-a')
+    before = taskauthority.events(ledger)
+    door = r'ASSIGN-BY-MODULE.*one seat per task.*user ruling.*task seat'
+    with pytest.raises(TaskRefused, match=door):
+        taskbatch.run('request', ['seat', 'live', seat], cwd=tmp_path)
+    with pytest.raises(TaskRefused, match=door):
+        taskbatch.set_seat('live', seat)
+    with pytest.raises(TaskRefused, match=door):
+        task.open_task('other', 'goal of other', seat=seat, forge=forge, date=_DAY)
+    assert taskauthority.events(ledger) == before, 'nothing was requested'
+    assert 'apply' in taskbatch.run('request', ['seat', 'live', 'seat-b'], cwd=tmp_path), (
+        'planted control: a whole-task move to one other seat is still requested'
+    )

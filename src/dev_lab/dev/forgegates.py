@@ -56,6 +56,7 @@ from dev_lab.dev.logref import MARKER
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from dev_lab.dev.forgestatus import CommitStatus
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
@@ -72,6 +73,7 @@ __all__ = [
     'admission',
     'breakglass_walls',
     'changed_paths',
+    'counts_as_verdict',
     'declares',
     'frozen_walls',
     'merge_walls',
@@ -331,11 +333,21 @@ def merge_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     return _reviewer(root, client, pull, REVIEWER) if declares(root, REVIEWER) else []
 
 
-def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
-    def counts(context: str) -> bool:
-        return context.startswith(EVIDENCE_PREFIX) or (context.startswith(CONTEXT_PREFIX) and context not in NOT_PARTS)
+def counts_as_verdict(status: CommitStatus) -> bool:
+    """Whether *status* is a success verdict break-glass reads: an evidence record or a ``tests/<part>``."""
+    context = status.context
+    judged = context.startswith(EVIDENCE_PREFIX) or (context.startswith(CONTEXT_PREFIX) and context not in NOT_PARTS)
+    return judged and status.state == 'success'
 
-    if any(counts(one.context) and one.state == 'success' for one in status_list(client, pull.head_sha)):
+
+def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
+    """No wall when a success verdict stands at the head itself.
+
+    A caught-up head stands only on a verdict carried onto it: a queued catch-up posts its old head's verdict on the
+    new head when :func:`dev_lab.dev.forgecarry.equivalent` judges it carries
+    (:func:`dev_lab.dev.forgebreakglass.carry_catch_up`).
+    """
+    if any(counts_as_verdict(one) for one in status_list(client, pull.head_sha)):
         return []
     return [Wall(
         BREAKGLASS,
@@ -363,3 +375,7 @@ def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[
     if not declares(root, BREAKGLASS):
         return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
     return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+
+
+# ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
+__provenance__ = ('original',)

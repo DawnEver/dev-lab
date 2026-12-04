@@ -146,3 +146,6 @@ def main(
         return 1
     emit(f'#{issue.number} {issue.url}')
     return 0
+
+
+__provenance__ = ('original',)

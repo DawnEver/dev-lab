@@ -72,7 +72,9 @@ def in_phases(
     back on; otherwise the second builds them boxed, from the env just published, and republishes when it lands.
     """
     rebuilt = buildidentity.reinstall(live, natives)  # natives whose inputs the live env's build does not carry
-    if not (first and rebuilt):
+    # A source-only lane never asks the box, first bootstrap or not: measured on a consumer 2026-12-03, a lane
+    # whose env already existed took the one-sync path, rebuilt its natives and waited on the 8 GB claim.
+    if not ((first or nativelane.opted_out(root)) and rebuilt):
         return sync(natives, rebuilt, census=census)
     if code := sync({}, nativelane.python_only(root, natives), census=census):
         return code

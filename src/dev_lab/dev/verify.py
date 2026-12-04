@@ -52,6 +52,7 @@ from lab_commons.outcomes import Conclusion
 from dev_lab.dev import cargostep, depneeds, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
+from dev_lab.dev._verify_tree import foreign_import_refusal
 from dev_lab.dev.changeselect import changed_paths, select
 from dev_lab.dev.footprint import Footprints
 from dev_lab.dev.forgeclaim import this_machine
@@ -212,7 +213,8 @@ def main(argv: list[str] | None = None) -> int:
     refused = (
         f'verify: refused -- selected path(s) not in the checkout {root}: {", ".join(missing)}' if missing else None
     )
-    refused = refused or (None if targeted else outside)
+    # #1429: verify tests THIS tree, never another checkout's src/ its interpreter would import
+    refused = refused or foreign_import_refusal(root) or (None if targeted else outside)
     refused = refused or _env_refusal(root, parsed.part, arguments, targeted=targeted)
     try:
         posted, arguments = (
@@ -267,7 +269,11 @@ def _lead(
         code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post)
         return json.dumps({'code': code, 'lines': lines})
 
-    answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
+    try:
+        answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
+    except Refused as exc:  # the Box refused before any leader (a free-space floor): its own cause and door, unchanged
+        code, _lines = _inconclusive(str(exc))
+        return unreachable(f'the box refused: {exc}', Owner.SCHEDULING) if post is not None else code
     shared = json.loads(answer)
     if attached:
         emit('verify: ATTACHED to the run already in flight for this tree, env and selection; its answer:')

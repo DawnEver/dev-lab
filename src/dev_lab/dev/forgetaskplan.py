@@ -308,3 +308,7 @@ def task_main(
         emit(f'[forge] {exc}', err=True)
         return 2
     return 0
+
+
+# a tracked task's plan, scope and verified closure, split from forgeissue (2026-11-30)
+__provenance__ = ('original',)

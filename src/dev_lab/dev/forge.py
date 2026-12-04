@@ -325,3 +325,7 @@ if __name__ == '__main__':
     from dev_lab.dev import forgecli
 
     raise SystemExit(forgecli.main(sys.argv[1:]))
+
+
+# See the module docstring above: declared original against a measured 2-name overlap.
+__provenance__ = ('original',)
