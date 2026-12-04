@@ -65,7 +65,7 @@ from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeschedule import NOT_ADMITTED, OVER_BUDGET, candidates, load_schedule
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgetick import tick
-from dev_lab.dev.forgewait import NEVER_FITS, Box
+from dev_lab.dev.forgewait import NEVER_FITS, RESEARCH_SEAT_DOOR, Box
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.producer import Owner, ProducerExit, release_reason
 from dev_lab.dev.testcost import NO_BUDGET_FITS
@@ -568,7 +568,7 @@ def test_a_box_holds_back_a_smaller_part_that_would_delay_a_waiting_larger_one(s
     blocked = {item.candidate.sha: item.blocked for item in report.queue}
     assert blocked[head] == (
         f'{NOT_ADMITTED}: lacking mem_gb (20 asked, 16 free); earliest start 2026-10-10T13:00Z (in 1.0 h), '
-        'after verify:lane (pid 4242) until 2026-10-10T13:00Z'
+        f'after verify:lane (pid 4242) until 2026-10-10T13:00Z; {RESEARCH_SEAT_DOOR}'
     )
     assert blocked[lane].startswith(f'{NOT_ADMITTED}: queued behind integrate/main@{head[:12]}:base, which ranks first')
     Recorder.received.clear()
@@ -598,7 +598,7 @@ def test_a_part_larger_than_every_live_host_is_refused_on_its_commit_at_once(ser
     waits = _tick(repo, server, supply=BOX, demand=_sized(head=8, topic_a=40), box=_box_of(32), cards=[big])
     assert not [r for r in Recorder.received if r['method'] == 'POST' and r['path'] == f'{API}/statuses/{lane}']
     (waiting,) = waits.queue
-    assert waiting.blocked.endswith(f'{NEVER_FITS} here: mem_gb 40 asked of a 32 size')
+    assert waiting.blocked.endswith(f'{NEVER_FITS} here: mem_gb 40 asked of a 32 size; {RESEARCH_SEAT_DOOR}')
 
 
 def test_a_part_no_live_hosts_test_budget_fits_is_refused_on_its_commit_naming_the_test(

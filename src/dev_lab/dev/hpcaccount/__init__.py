@@ -187,10 +187,11 @@ def _tick(argv: list[str]) -> int:
     parser.add_argument('repos', nargs='+')
     parser.add_argument('--lock', type=Path, help="this tick's lock; its holder record is written beside it")
     parser.add_argument('--wall-minutes', type=int, default=DEFAULT_TICK_WALL // 60)
+    parser.add_argument('--request', type=int, default=0, help='a research account: one pass claiming request N only')
     args = parser.parse_args(argv)
 
     def body(wall: tickwall.Wall | None) -> int:
-        return max(tick.tick(name, home=Path.home(), wall=wall) for name in args.repos)
+        return max(tick.tick(name, home=Path.home(), wall=wall, request=args.request) for name in args.repos)
 
     if args.lock is None:
         return body(None)
