@@ -25,8 +25,9 @@ __all__ = ['DOOR', 'MODE', 'Citation', 'citation_problems', 'citations', 'parse_
 MODE: Final = 'rows'
 DOOR: Final = (
     'cite `User-Ruling: D<n>` (bare on a pr/<task>/... branch, else `User-Ruling: <task>/D<n>`) in the commit '
-    "message, where D<n> is the task journal row recording the user's own words ruling this change; a PROPOSED row "
-    'needs none'
+    "message, where D<n> is the task journal row recording the user's own words ruling this change (no ruling yet: "
+    '`python -m dev_lab.dev.task ask "<question>" --option "<a>" --recommend a --frozen <path> --blocks <pr>`); a '
+    'PROPOSED row needs none'
 )
 _HEADER: Final = re.compile(r'^\s*(\[\[?)\s*([^\]#]+?)\s*\]\]?\s*(#.*)?$')
 _DECIDED: Final = re.compile(r'^\s*decided_by\s*=\s*(.*?)\s*(#.*)?$')

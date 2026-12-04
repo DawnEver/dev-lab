@@ -24,12 +24,16 @@ THE STABLE PYTHON API (other tools rely on exactly these):
   (:func:`ratify` marks a row already journaled, against a named session);
 * :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked.
 
+A question awaiting the user's ruling is ONE journal record ``Q<n>`` (PROPOSED): ``ask``, ``asks``, ``present``,
+``withdraw`` and ``decide --answers`` are :mod:`dev_lab.dev.taskasks`.
+
 Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger resolver) naming its cause and door.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import re
 import shutil
 import sys
@@ -38,9 +42,11 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.log import emit
+from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
     _task_broadcast,
+    taskasks,
     taskauthority,
     taskbacklog,
     taskbatch,
@@ -86,6 +92,8 @@ __all__ = [
 
 #: ``open <slug> <goal>`` and ``request open|close <slug>`` both need at least two words.
 _SLUG_AND_GOAL: Final = 2
+#: ``withdraw <slug>:Q<n> <why>`` needs the question and at least one word of why.
+_REF_AND_WHY: Final = 2
 #: Every verb: ``(verb, who, arguments, what it does)``; ``help`` prints it.
 VERBS: Final = (
     (
@@ -132,11 +140,12 @@ VERBS: Final = (
         'branch',
         (
             '"<decision>" [--reason "<the user words>"] [--supersedes D<n>[:<item>]]... [--standing] '
-            '[--broadcast [--replace-hand-edit]]'
+            '[--broadcast [--replace-hand-edit]] [--answers <slug>:Q<n>]...'
         ),
         (
             "a decision, numbered D<n>; --reason marks it the user's ruling when the session transcript shows the "
-            'user typed those words; --broadcast also regenerates the broadcast issue body and comments there'
+            'user typed those words; --broadcast also regenerates the broadcast issue body and comments there; '
+            '--answers closes each question as ruled by it, a user ruling only (PROPOSED)'
         ),
     ),
     (
@@ -150,6 +159,33 @@ VERBS: Final = (
         'agent',
         '[<topic words>...] [--live-only] [--broadcast]',
         'the decisions on a topic, live first, superseded marked; --broadcast regenerates the body from the journal',
+    ),
+    (
+        'ask',
+        'agent',
+        (
+            '"<question>" --option "<a>" [--option "<b>"]... --recommend <letter> [--blocks <#pr|#issue|row>]... '
+            '[--frozen <path>]... [--why "<one line>"]'
+        ),
+        "a question awaiting the user's ruling, numbered Q<n> (state asked); one tap answers it (PROPOSED)",
+    ),
+    (
+        'asks',
+        'agent',
+        '[--older <age>] [<slug>]',
+        'every open question of the ledger, oldest first: age, state, recommendation, what it blocks (PROPOSED)',
+    ),
+    (
+        'present',
+        'agent',
+        '',
+        'every asked question as ONE numbered batch for the user, each marked presented (PROPOSED)',
+    ),
+    (
+        'withdraw',
+        'agent',
+        '<slug>:Q<n> "<why>"',
+        'withdraw a question: a duplicate, moot, or answered by the D<n> it names (PROPOSED)',
     ),
     ('open-item', 'branch', '"<text>"', 'an open item, numbered O<n>'),
     ('close-item', 'branch', 'O<n> ["<how>"]', 'close an open item'),
@@ -288,10 +324,12 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         sent = _task_broadcast.ForgeBroadcast(cwd) if args.broadcast and not dry else None
         line = decide(slug, ' '.join(words), supersedes=args.supersedes or (), standing=args.standing,
                       broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry,
-                      reason=args.reason or '')  # fmt: skip
+                      reason=args.reason or '', answers=args.answers or ())  # fmt: skip
         return _dry(line, dry=dry)
     if verb in {'ratify', 'rulings'}:
         return _ruling_verbs(args, cwd)
+    if verb in {'ask', 'asks', 'present', 'withdraw'}:
+        return _ask_verbs(args, cwd)
     if verb in JOURNAL_VERBS:
         slug = bound(cwd, args.task)
         if verb == 'close-item':
@@ -361,6 +399,28 @@ def _ruling_verbs(args: argparse.Namespace, cwd: Path) -> str:
     return rulings(slug, words, live_only=args.live_only)
 
 
+def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
+    """The ruling-requests register (:mod:`dev_lab.dev.taskasks`, PROPOSED)."""
+    verb, words, dry = args.verb, args.words, args.dry_run
+    if verb == 'ask':
+        if not words:
+            raise _usage(verb)
+        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), options=args.option or (),
+                            recommend=args.recommend or '', blocks=args.blocks or (), frozen=args.frozen or (),
+                            why=args.why or '', dry_run=dry)  # fmt: skip
+        return _dry(line, dry=dry)
+    if verb == 'asks':
+        older = dt.timedelta(seconds=parse('--older', args.older, 'duration', positive=True)) if args.older else None
+        slug = slug_of(words[0]) if words else None
+        return taskasks.listed(ledger(), older=older, slug=slug) or '[task] no open question awaits the user'
+    if verb == 'present':
+        return taskasks.present(ledger(), dry_run=dry)
+    if len(words) < _REF_AND_WHY:
+        raise _usage(verb)
+    here = None if ':' in words[0] else bound(cwd, args.task)
+    return _dry(taskasks.withdraw(words[0], ' '.join(words[1:]), here=here, dry_run=dry), dry=dry)
+
+
 def _backlog(args: argparse.Namespace, cwd: Path) -> str:
     """The work-queue verbs (:mod:`dev_lab.dev.taskbacklog`)."""
     root = ledger()
@@ -419,11 +479,24 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--check', action='store_true')
     parser.add_argument('--source')
     parser.add_argument('--estimate')
+    parser.add_argument('--option', action='append')
+    parser.add_argument('--recommend')
+    parser.add_argument('--blocks', action='append')
+    parser.add_argument('--frozen', action='append')
+    parser.add_argument('--why')
+    parser.add_argument('--older')
+    parser.add_argument('--answers', action='append')
     parser.add_argument('--module')
     args = parser.parse_args(argv)
     try:
         said = _run(args, cwd or Path.cwd())
-    except (TaskRefused, taskjournal.RepeatedId, taskauthority.AuthorityRefused, LookupError) as refused:
+    except (
+        TaskRefused,
+        taskjournal.RepeatedId,
+        taskauthority.AuthorityRefused,
+        LookupError,
+        QuantityRefused,
+    ) as refused:
         emit(f'[task] {refused}', err=True)
         _warn_ahead()
         return 1
