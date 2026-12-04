@@ -158,11 +158,19 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('no default is configured', 'no default toolchain is configured', 'no default toolchain configured'),
     ),
     (
+        # RUST DID NOT COMPILE. Measured 2026-12-04 (v1 #2397): a boxed native `dep --sync` stopped three times at the
+        # same rustc E0063 and was retried as unclassified. Above the build row, whose `failed to build` uv prints
+        # around it: the source is the cause, so the remedy names the first error and the code's door.
+        'compile-failed',
+        False,
+        ('error[e', 'could not compile `'),
+    ),
+    (
         # A BUILD STEP FAILED -- a compiler error, a build backend that exited non-zero. Measured 2026-11-26 (v1 #1):
         # a C compile error was retried 3x as "transient"; the same sources compile the same way every attempt.
         'build-failed',
         False,
-        ('failed to build', 'subprocess-exited-with-error', 'fatal error c', 'could not compile `'),
+        ('failed to build', 'subprocess-exited-with-error', 'fatal error c'),
     ),
     (
         # THE NAMED REF DOES NOT EXIST on the remote or locally: no attempt creates it.
@@ -336,6 +344,10 @@ REMEDIES: Final[dict[str, str]] = {
         'rustup has toolchains and no default in this process, and nothing chose one -- declare it in the repo '
         '(`python -m dev_lab.dev.rusttoolchain render --repo <checkout>` writes the family rust-toolchain.toml; '
         'commit it), or give this host a default: `rustup default stable`'
+    ),
+    'compile-failed': (
+        'the same source fails to compile the same way on every attempt -- fix the code; if the base itself is red, '
+        'sync the repaired integration branch with `python -m dev_lab.dev.forge sync` and build that instead'
     ),
     'build-failed': 'a build step failed the same way it will fail again -- fix the error the build output names',
     'diverged': (
