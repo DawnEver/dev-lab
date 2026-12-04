@@ -7,7 +7,10 @@ was green: it proves, with no code, that the consent issuer and this server answ
 bounds by the very ceilings ``open`` judges (``max_merges_max``, ``wave_ceiling``) -- (a host key never enrolled is
 named with its ``devhost enroll`` door) and writes the receipt the ``--code`` call needs
 (:func:`dev_lab.ops.consent.client.preflight`); on it ``--code`` sends the code FIRST, and without one for the same
-hours and max-merges it is refused unspent. ``open --credential <id>`` opens on one already granted
+hours and max-merges it is refused unspent. Unnamed, ``--hours`` and ``--max-merges`` are a week and a thousand merges
+(:data:`dev_lab.ops.config.WAVE_HOURS` / ``WAVE_MERGES``, D495). ``open --via telegram`` asks no code: the user
+taps Approve on the message the consent issuer posts (PROPOSED, :mod:`dev_lab.ops.consent.tap`), then it opens.
+``open --credential <id>`` opens on one already granted
 (``python -m dev_lab.ops.consent grant <request.json>``) from the consent state directory. Inside the wave
 ``pr breakglass`` merges with no code -- the server sends ONE summary of what actually merged when the wave ends.
 ``pr breakglass N1 N2 ... --queue`` merges in order, each head first caught up with integration
@@ -18,6 +21,15 @@ The endpoint is the machine file's ``[breakglass]`` table (``endpoint = "<accoun
 ``identity = "<ssh key path>"``); every request is one JSON line over ``ssh -T``
 (:func:`dev_lab.ops.consent.door.endpoint_send`, the consent client's one transport). The client holds no secret and
 cannot authorize itself. A PR's head is pinned: one that moved after it was shown is refused server side.
+
+A FAILED SEND IS NAMED AND RETRIED ONCE (hosts-config #149/#150, 2026-12-04: a merge sent while the wave tick held
+the server's role lock crashed it, and the client said "unreachable"). Status 255 is the transport (unreachable);
+any other failure is the server's, said by its traceback's last line (:func:`failure`). An IDEMPOTENT request
+(``status``, the preflight, ``close``, and a ``merge`` while the forge still holds its PR unmerged -- the forge's PR
+state is the merge's dedup) is sent again once after a short backoff through the family's retry door
+(:func:`dev_lab.dev.netverb.run_network_verb`, NETWORK-RETRY-THEN-REPORT); ``open`` (it spends its credential),
+``promote`` (it counts a wave merge) and ``ack`` are sent once. A merge the forge holds merged after a failed send
+is MERGED, naming the wave audit to read.
 """
 
 from __future__ import annotations
@@ -26,6 +38,8 @@ import argparse
 import getpass
 import json
 import socket
+import subprocess
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,16 +55,21 @@ from dev_lab.dev.forgecarry import DocsOnly, equivalent
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgedraft import mark_ready
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import Wall, counts_as_verdict
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
+from dev_lab.dev.netverb import Attempt, run_network_verb
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
+from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
-from dev_lab.ops.consent.door import RECEIPT_FRESH_S, Send, endpoint_send, reached
+from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint_send, reached
+from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
+from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.totp import STEP
 
-__all__ = ['TABLE', 'carry_catch_up', 'merge_main', 'promote_trunk', 'wave_main']
+__all__ = ['TABLE', 'carry_catch_up', 'failure', 'merge_main', 'promote_trunk', 'retrying', 'wave_main']
 
 #: The machine-file table naming the endpoint.
 TABLE: Final = 'breakglass'
@@ -67,11 +86,71 @@ def _endpoint(table: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
 #: The transport status (and exit code) of a refusal.
 _REFUSED: Final = 2
 
+#: The wave verbs sent again after a failed send: nothing they do is spent or counted twice (a merge: see
+#: :meth:`_Door.merge`). ``open`` spends its credential, ``ack`` records once: each is sent once.
+_IDEMPOTENT: Final = frozenset({'status', 'close'})
+#: Attempts per idempotent send (one retry) and the pause before the retry: long enough for a crashed request's
+#: cause to pass (a role lock a wave tick held), short enough not to stall a queue.
+_ATTEMPTS: Final = 2
+_BACKOFF_S: Final = 5.0
+#: The first line of a Python traceback: the serve verb crashed, and its last line is the exception.
+_TRACEBACK: Final = 'Traceback (most recent call last):'
+
+
+def failure(status: int, said: str) -> str:
+    """What a send that neither answered (0) nor was refused (2) means: the transport's, or the server's failure.
+
+    255 is ssh's own status (and the https door's for a transport failure): the server was unreachable. Any other
+    status is the serve verb's: it ran and failed; a traceback is named by its LAST line, the exception.
+    """
+    text = said.strip()
+    if status == SSH_FAILED:
+        return f'the break-glass server was unreachable (status {status}){f": {text}" if text else ""}'
+    if _TRACEBACK in text:
+        text = text.splitlines()[-1].strip()
+    return f'the break-glass server failed (status {status}){f": {text}" if text else ""}'
+
+
+def retrying(send: Send, *, again: Callable[[], bool] = lambda: True,
+             sleep: Callable[[float], None] = time.sleep) -> Send:  # fmt: skip
+    """*send*, sent once more after a failure that is neither an answer nor a refusal, while *again* says so.
+
+    Through :func:`dev_lab.dev.netverb.run_network_verb` (NETWORK-RETRY-THEN-REPORT): one retry after
+    :data:`_BACKOFF_S`, never on a refusal or a failure its table says no retry changes. *again* is asked right
+    before the retry (a merge: whether the forge still holds the PR unmerged). A retry that fails too is REPORTED.
+    """
+
+    def wrapped(table: Mapping[str, Any], request: dict[str, Any]) -> tuple[int, str]:
+        action = str(request.get('action', '?'))
+
+        def once(argv: list[str], **_bounds: object) -> subprocess.CompletedProcess[str]:
+            status, said = send(table, request)
+            return subprocess.CompletedProcess(argv, status, stdout=said, stderr='')
+
+        def before_retry(attempt: Attempt) -> bool:
+            if attempt.returncode == _REFUSED or not again():
+                return False
+            emit(f'[breakglass] {action}: {failure(attempt.returncode, attempt.output)}; '
+                 f'retrying once in {_BACKOFF_S:g} s', err=True)  # fmt: skip
+            return True
+
+        report = run_network_verb(('breakglass', action), attempts=_ATTEMPTS, backoff_s=_BACKOFF_S, sleep=sleep,
+                                  before_retry=before_retry, run=once)  # fmt: skip
+        last = report.attempts[-1]
+        if report.attempt_count > 1 and not report.ok:
+            emit(f'[breakglass] {action}: the retry failed too -- {report.remedy}', err=True)
+        return last.returncode, last.output
+
+    return wrapped
+
+
 #: The consent action a wave opens on.
 WAVE: Final = 'breakglass.wave'
 
 #: Grants a request file into a credential file (:func:`dev_lab.ops.consent.client.grant`).
 Grant = Callable[..., Path]
+#: Grants a request on the user's Telegram press: ``(credential file, approver)`` (:func:`.tapgrant.tap_grant`).
+Tap = Callable[..., tuple[Path, str]]
 #: Proves a request can be granted and writes its receipt (:func:`dev_lab.ops.consent.client.preflight`).
 Preflight = Callable[..., Path]
 
@@ -97,20 +176,25 @@ def _refuse_open(held: Path) -> int:
 
 def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, home: Path | None,
                preflight_: Preflight) -> int:  # fmt: skip
-    """``open --preflight``: the consent issuer and this server answer, with no code; the receipt ``--code`` needs."""
-    if args.hours is None or args.max_merges is None:
-        emit(
-            '[breakglass] open --preflight needs --hours <H> and --max-merges <N>, the bounds --code will name',
-            err=True,
-        )
-        return 2
+    """``open --preflight``: the consent issuer and this server answer, with no code; the receipt ``--code`` needs.
 
+    *send* is already :func:`retrying`: a status read is idempotent.
+    """
     bounds = _wave_request(args.hours, args.max_merges)['params']
 
     def server_answers() -> None:  # and judges the bounds by open's own ceilings, so --code never meets one
         status, said = reached(send, 'the break-glass server')(config, {'action': 'status', 'params': bounds})
         if status != 0:
-            msg = f'no code asked: the break-glass server answered {status}: {said}'
+            cause = said if status == _REFUSED else failure(status, said)
+            msg = f'no code asked: the break-glass server answered {status}: {cause}'
+            raise ConsentRefused(msg)
+        if BOUNDS_JUDGED not in said:  # an old server ignores params and answers green: --code would meet a ceiling
+            msg = (
+                f'no code asked: the break-glass server runs dev-lab {server_version(said)}, older '
+                'than the bounds check -- it did not judge the bounds, so --code could still meet a ceiling; its '
+                'follow upgrade has not run: see its upgrade-follow audit / alert (`python -m dev_lab.ops upgrade '
+                '--follow` on that host)'
+            )
             raise ConsentRefused(msg)
 
     try:
@@ -125,18 +209,16 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
     return 0
 
 
-def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant) -> dict[str, Any] | None:
+def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant, tap_: Tap) -> dict[str, Any] | None:
     """Grant the wave on the user's code; the credential, or ``None`` (refused, said) before anything opens."""
-    if args.hours is None or args.max_merges is None:
-        emit(
-            '[breakglass] open --code needs --hours <H> and --max-merges <N>: the wave has no default bounds', err=True
-        )
-        return None
     request = state_dir(home) / 'breakglass-wave-request.json'
     request.parent.mkdir(parents=True, exist_ok=True)
     request.write_text(json.dumps(_wave_request(args.hours, args.max_merges)), encoding='utf-8')
     try:
-        written = grant_(request, code=args.code, home=home)
+        if args.via:
+            written, _approver = tap_(_wave_request(args.hours, args.max_merges), home=home)
+        else:
+            written = grant_(request, code=args.code, home=home)
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[breakglass] the {WAVE} grant was refused, nothing opened: {refused}', err=True)
         return None
@@ -144,8 +226,21 @@ def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant) -> dict
 
 
 def _answer(send: Send, table: Mapping[str, Any], request: dict[str, Any]) -> int:
+    """Send *request*; the server's words, then -- on a refusal or a failure -- ONE outcome line, last, naming why.
+
+    The ssh answer of a refusal is the server's stdout and stderr joined, its notices (a config-load warning) before
+    the ``refused:`` line; the outcome line lifts that refusal out so it is never lost behind them. Any other status
+    is named by :func:`failure` (unreachable, or the server's own exception), never as a refusal.
+    """
     status, said = send(table, request)
-    emit(said, err=status != 0)
+    if status in {0, _REFUSED}:
+        emit(said, err=status != 0)
+    if status == _REFUSED:
+        lines = said.strip().splitlines()
+        cause = next((line for line in reversed(lines) if line.startswith('refused:')), lines[-1] if lines else '')
+        emit(f'[breakglass] {request["action"]} REFUSED: {cause or "the server gave no cause"}', err=True)
+    elif status != 0:
+        emit(f'[breakglass] {request["action"]} NOT DONE: {failure(status, said)}', err=True)
     return {0: 0, 2: 2}.get(status, 1)
 
 
@@ -156,9 +251,14 @@ def wave_main(
     send: Send = endpoint_send,
     home: Path | None = None,
     grant_: Grant = grant,
+    tap_: Tap = tap_grant,
     preflight_: Preflight = preflight,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
-    """``breakglass open|close|ack|status``: exit 0 done, 2 refused, 1 the endpoint could not be reached."""
+    """``breakglass open|close|ack|status``: exit 0 done, 2 refused, 1 the server failed or could not be reached.
+
+    ``status`` (and the preflight's) and ``close`` are retried once (:func:`retrying`); ``open`` and ``ack`` never.
+    """
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forge breakglass', description=__doc__.splitlines()[0])
     parser.add_argument('action', choices=('open', 'close', 'ack', 'status'))
     parser.add_argument('id', nargs='?', default='', help='ack: the wave (default: the oldest unacknowledged)')
@@ -167,17 +267,19 @@ def wave_main(
     parser.add_argument(
         '--code', default='', help="open: the USER's code (after --preflight); grants and opens at once"
     )
-    parser.add_argument('--hours', type=float, default=None, help='open --code: the wave window in hours')
-    parser.add_argument('--max-merges', type=int, default=None, help='open --code: the merge cap of the wave')
+    parser.add_argument('--via', choices=(TELEGRAM,), default=None,
+                        help='open: no code; the user taps Approve in Telegram (PROPOSED)')  # fmt: skip
+    parser.add_argument('--hours', type=float, default=WAVE_HOURS, help='open: the wave window in hours (D495: a week)')
+    parser.add_argument('--max-merges', type=int, default=WAVE_MERGES, help='open: the merge cap of the wave (D495)')
     args = parser.parse_args(argv)
     if (config := _endpoint(table)) is None:
         return 2
     if args.action == 'open' and args.preflight:
-        return _preflight(args, config, send, home, preflight_)
+        return _preflight(args, config, retrying(send, sleep=sleep), home, preflight_)
     request: dict[str, Any] = {'action': args.action}
     if args.action == 'open':
-        if args.code:
-            if (credential := _granted(args, home, grant_)) is None:
+        if args.code or args.via:
+            if (credential := _granted(args, home, grant_, tap_)) is None:
                 return 2
             request['credential'] = credential
         else:
@@ -187,7 +289,7 @@ def wave_main(
             request['credential'] = json.loads(held.read_text(encoding='utf-8'))
     if args.action == 'ack':
         request |= {'id': args.id, 'by': f'{getpass.getuser()}@{socket.gethostname()}'}
-    return _answer(send, config, request)
+    return _answer(retrying(send, sleep=sleep) if args.action in _IDEMPOTENT else send, config, request)
 
 
 def promote_trunk(
@@ -224,6 +326,7 @@ def merge_main(
     gates: Callable[[Path, Client, PullRequest], Sequence[Wall]] | None = None,
     catch_up: Callable[..., CatchUp] = prcatchup.catch_up,
     carry: Callable[[Path, Client, str, str], tuple[str, ...]] | None = None,
+    sleep: Callable[[float], None] = time.sleep,
 ) -> int:
     """``pr breakglass N [N...] --reason R [--queue]``: merge inside the open wave; exit 0 merged or was, 2 refused.
 
@@ -231,7 +334,8 @@ def merge_main(
     tests; :func:`dev_lab.dev.forgelanding.breakglass_landing`, when *gates* is not given), the same for ``--queue``:
     each refusal is shown and recorded, and nothing is sent. ``--queue`` merges the PRs in order, each head first
     caught up with integration (:mod:`dev_lab.dev.prcatchup`), so a landing never makes the next one conflict; the
-    queue stops at the first PR that does not merge, naming it. 1 is unreachable.
+    queue stops at the first PR that does not merge, naming it. 1 is a server that failed or was unreachable, after
+    the one retry a merge the forge still holds unmerged gets (:func:`retrying`).
     """
     parser = argparse.ArgumentParser(
         prog='python -m dev_lab.dev.forge pr breakglass', description='merge PRs inside the open break-glass wave'
@@ -252,7 +356,7 @@ def merge_main(
         return 2
     root = Path.cwd() if cwd is None else cwd
     client = client or client_for(root)
-    door = _Door(root, client, config, send, gates or forgelanding.breakglass_landing, args.reason)
+    door = _Door(root, client, config, send, gates or forgelanding.breakglass_landing, args.reason, sleep)
     for number in args.numbers:
         sources = (*prcatchup.ONE_SOURCE, *args.one_source)
         catching = _CatchUp(catch_up, sources, carry or carry_catch_up) if args.queue else None
@@ -280,6 +384,7 @@ class _Door:
     send: Send
     gates: Callable[[Path, Client, PullRequest], Sequence[Wall]]
     reason: str
+    sleep: Callable[[float], None] = time.sleep
 
     def merge(self, number: int, catching: _CatchUp | None) -> int:
         """Merge PR *number* (caught up first when *catching*); exit 0 merged or was, 2 refused, 1 unreachable."""
@@ -311,26 +416,41 @@ class _Door:
             return 2
         emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at {head}')
         request = {'action': 'merge', 'repo': repo, 'pr': pull.number, 'head': head, 'reason': self.reason}
-        status, said = self.send(self.config, request)
+        send = retrying(self.send, again=lambda: self._merged(pull.number) is None, sleep=self.sleep)
+        status, said = send(self.config, request)
         return self._outcome(repo, pull.number, status, said)
+
+    def _merged(self, number: int) -> PullRequest | None:
+        """PR *number* when the forge holds it merged; ``None`` when it does not, or cannot say (never re-sent then)."""
+        try:
+            landed = self.client.pr_view(number)
+        except ForgeCallFailed:
+            return None
+        return landed if landed.merged else None
 
     def _outcome(self, repo: str, number: int, status: int, said: str) -> int:
         """Say ``MERGED`` with the sha the forge holds, else ``NOT MERGED`` with its cause; exit 0, 2 or 1.
 
         G-BG-BRANCH-GONE: a send once printed its header and no outcome. The forge is the judge: a server ``ok`` the
-        forge does not hold merged is refused too, so nothing downstream treats the head as landed.
+        forge does not hold merged is refused too, so nothing downstream treats the head as landed -- and a server
+        that failed after the forge merged it is MERGED, naming the wave audit that may lack it.
         """
+        landed = None if status == _REFUSED else self._merged(number)
+        if landed is not None:
+            if status != 0:
+                emit(f'[breakglass] {failure(status, said)} -- after the forge merged {repo}#{number}, so its wave '
+                     'may not record this merge: read it with `python -m dev_lab.dev.forge breakglass status`',
+                     err=True)  # fmt: skip
+            how = said if status == 0 else 'the forge holds it merged'
+            emit(f'[breakglass] MERGED {repo}#{number} as {landed.merge_sha[:12]}: {how}')
+            sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
+            return 0
         if status == 0:
-            landed = self.client.pr_view(number)
-            if landed.merged:
-                emit(f'[breakglass] MERGED {repo}#{number} as {landed.merge_sha[:12]}: {said}')
-                sessionprs.ended(forge_from_remote(self.root), number)  # TASK-HEARS-ITS-FORGE-EVENTS
-                return 0
             cause = f'the server answered {said or "(nothing)"!r} but the forge still holds it open'
         elif status == _REFUSED:
             cause = said or 'the server gave no cause; read its audit with `forge breakglass status`'
         else:
-            cause = f'the break-glass server was unreachable (status {status}){f": {said}" if said else ""}'
+            cause = failure(status, said)
         emit(f'[breakglass] NOT MERGED {repo}#{number}: {cause}', err=True)
         return _REFUSED if status in {0, _REFUSED} else 1
 
@@ -372,3 +492,6 @@ def carry_catch_up(root: Path, client: Client, head: str, caught_up: str) -> tup
     for one in verdicts:
         DocsOnly(head, one).post(client, caught_up, one.context.removeprefix(CONTEXT_PREFIX))
     return tuple(one.context for one in verdicts)
+
+
+__provenance__ = ('original',)

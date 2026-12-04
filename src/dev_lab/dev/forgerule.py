@@ -231,3 +231,7 @@ def apply_protection(
             transport=transport,
         )
     return assess(read_rule(forge, token, target, transport=transport), target)
+
+
+# ORIGINAL: branch protection vs a declaration, split out of `forge` by concept (2026-11-14); no consumer held it.
+__provenance__ = ('original',)

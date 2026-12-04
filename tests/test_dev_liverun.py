@@ -607,7 +607,7 @@ def test_a_deep_interpreter_is_counted_once_per_line_so_every_door_fits_the_budg
 
     PLANTED: the slot expands to a path outside the tree, so the stand-in does not shorten it.
     """
-    deep = 'C:/' + 'nested/' * 18 + '.venv/Scripts/python.exe'
+    deep = Path('/').absolute().as_posix() + 'nested/' * 18 + '.venv/Scripts/python.exe'  # absolute on every OS
     monkeypatch.setattr(sys, 'executable', deep)
     for holder in (
         _proc(4242, _venv_python(tree)),

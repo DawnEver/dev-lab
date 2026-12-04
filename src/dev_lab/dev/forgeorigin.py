@@ -137,3 +137,6 @@ def main(argv: Sequence[str] | None = None, *, root: Path | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+__provenance__ = ('original',)

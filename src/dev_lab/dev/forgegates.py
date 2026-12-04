@@ -44,7 +44,6 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, cast
 
 from dev_lab.dev import breakglassfrozen, breakglassstatic, frozen
-from dev_lab.dev._catchup_lineage import verified_heads
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
@@ -342,15 +341,15 @@ def counts_as_verdict(status: CommitStatus) -> bool:
     return judged and status.state == 'success'
 
 
-def _verdict(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
-    """No wall when a success verdict stands at the head or at a head only catch-up merges separate from it.
+def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
+    """No wall when a success verdict stands at the head itself.
 
-    A queued catch-up also posts its old head's verdict on the new head when :func:`dev_lab.dev.forgecarry.equivalent`
-    judges it carries (:func:`dev_lab.dev.forgebreakglass.carry_catch_up`).
+    A caught-up head stands only on a verdict carried onto it: a queued catch-up posts its old head's verdict on the
+    new head when :func:`dev_lab.dev.forgecarry.equivalent` judges it carries
+    (:func:`dev_lab.dev.forgebreakglass.carry_catch_up`).
     """
-    for sha in verified_heads(root, pull.head_sha, pull.base):
-        if any(counts_as_verdict(one) for one in status_list(client, sha)):
-            return []
+    if any(counts_as_verdict(one) for one in status_list(client, pull.head_sha)):
+        return []
     return [Wall(
         BREAKGLASS,
         f'head {pull.head_sha[:12]} carries no success verdict ({EVIDENCE_PREFIX}* or a {CONTEXT_PREFIX}<part>): '
@@ -386,4 +385,8 @@ def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[
     """
     if not declares(root, BREAKGLASS):
         return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
-    return [*_verdict(root, client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+    return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+
+
+# ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
+__provenance__ = ('original',)

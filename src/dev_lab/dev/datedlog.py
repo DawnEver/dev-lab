@@ -78,6 +78,7 @@ FAMILY_KINDS: Final[dict[str, dict[str, frozenset[str]]]] = {
     'consent': {'.': frozenset({'.json'})},  # devhostadmit, forgeenroll, frozen, ops.secretplace: requests
     'units': {'.': frozenset({'.json'})},  # unit_slices: the slice table
     'purge': {'.': frozenset({'.jsonl'})},  # purge: one line per removed directory
+    'land': {'.': frozenset({'.jsonl'})},  # forgeland: one line per PR outcome of a landing pass
     'merge-check': {'.': frozenset({'.jsonl'})},  # purge reads: one classification per parked path
     'prune': {'.': frozenset({'.log'})},  # branchprune --log
     'reclaim': {'.': frozenset({'.log'})},  # reclaimrun

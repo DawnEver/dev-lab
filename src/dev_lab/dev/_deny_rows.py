@@ -55,6 +55,7 @@ from __future__ import annotations
 
 from lab_commons.hpc.retired import RETIRED
 
+from dev_lab.dev._deny_authority_row import TASK_AUTHORITY_FROM_THE_HARNESS
 from dev_lab.dev._deny_background_row import BACKGROUND_BOUNDED, SLEEP_POLL
 from dev_lab.dev._deny_cargo_row import BOXED_CARGO
 from dev_lab.dev._deny_cicron_row import CI_CRON_NEEDS_CONSENT
@@ -78,6 +79,7 @@ from dev_lab.dev._deny_outputcode_row import OUTPUT_HOLDS_NO_CODE
 from dev_lab.dev._deny_push_rows import PUSH_ROWS
 from dev_lab.dev._deny_remote_row import REMOTE_WRITE
 from dev_lab.dev._deny_report_row import REPORTS_LIVE_IN_MEMORY
+from dev_lab.dev._deny_scratchrecord_row import RECORDS_NEVER_LAND_IN_SCRATCH
 from dev_lab.dev._deny_status_row import STATUS_VIA_DOORS
 from dev_lab.dev._deny_subagent_heavy_row import HEAVY_IS_THE_MAIN_SESSIONS
 from dev_lab.dev._deny_subagent_row import MAIN_ONLY_DOOR, SUBAGENT_NO_PUSH
@@ -128,6 +130,7 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     MAIN_ONLY_DOOR,
     HEAVY_IS_THE_MAIN_SESSIONS,
     CONSENT_CODE_FROM_THE_USER,
+    TASK_AUTHORITY_FROM_THE_HARNESS,
     USER_FROZEN_FILES,
     MACHINE_FILE_IS_RENDERED,
     COMMIT_HOOKS_RUN,
@@ -288,6 +291,7 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     OUTPUT_HOLDS_NO_CODE,
     NO_BACKUP_COPIES,
     WRITES_STAY_IN_THE_TREE,
+    RECORDS_NEVER_LAND_IN_SCRATCH,
     STATUS_VIA_DOORS,
     CI_CRON_NEEDS_CONSENT,
     HPC_THROUGH_THE_DOOR,

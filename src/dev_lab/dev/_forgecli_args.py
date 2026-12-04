@@ -21,7 +21,17 @@ from dev_lab.dev.forgepublish import body_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
-__all__ = ['PR_MEANINGS', 'STDIN_WAIT_S', 'parser', 'pr_verbs', 'refused', 'stdin_bytes', 'unknown_pr_verb']
+__all__ = [
+    'PR_MEANINGS',
+    'STDIN_WAIT_S',
+    'declared_body',
+    'labels',
+    'parser',
+    'pr_verbs',
+    'refused',
+    'stdin_bytes',
+    'unknown_pr_verb',
+]
 
 
 #: The help of every ``--body-file``: the door for text a console cannot carry through argv.
@@ -37,6 +47,7 @@ PR_MEANINGS: Final = {
     'edit': 'replace the body from a file, or append lines to it',
     'retarget': 'move a pull request to another declared base, with the reason',
     'close': 'close a pull request with a reason (no branch is deleted)',
+    'reopen': 'reopen a closed pull request with the reason it comes back',
     'ready': 'mark a DRAFT ready for review and merge',
     'draft': 'turn a READY pull request back into a draft: nothing reviews or merges it',
     'hold': 'keep a pull request out of the merge tick (where the forge refuses a draft)',
@@ -54,6 +65,16 @@ def _verb(group: argparse._SubParsersAction, name: str, said: str | None = None)
     sub = group.add_parser(name, help=said)
     sub.add_argument('--json', action='store_true', help='print the normalized result as JSON')
     return sub
+
+
+#: The verbs whose ``--reason`` must say why: a close and a reopen are records someone reads later.
+_REASONED: Final = frozenset({('pr', 'close'), ('pr', 'reopen'), ('issue', 'reopen')})
+
+
+def _reopen_args(reopening: argparse.ArgumentParser) -> None:
+    """``issue|pr reopen N --reason R``: what comes back, and why, posted as a comment first."""
+    reopening.add_argument('number', type=int)
+    reopening.add_argument('--reason', required=True, help='why it comes back; posted as a comment first')
 
 
 def _edit_args(editing: argparse.ArgumentParser) -> None:
@@ -109,6 +130,7 @@ def parser() -> argparse.ArgumentParser:
     listing.add_argument('--label', action='append', default=[], help='only issues carrying it (repeatable)')
     for name in ('view', 'close'):
         _issue_number(_verb(issue, name), name)
+    _reopen_args(_verb(issue, 'reopen'))
     create = _verb(issue, 'create')
     create.add_argument('--title', required=True)
     create.add_argument('--body', default='')
@@ -150,6 +172,7 @@ def parser() -> argparse.ArgumentParser:
     closing.add_argument(
         '--reason', required=True, help='why; posted as a comment before the close (no branch deleted)'
     )
+    _reopen_args(_verb(pr, 'reopen', PR_MEANINGS['reopen']))
     _edit_args(_verb(pr, 'edit', PR_MEANINGS['edit']))
     moving = _verb(pr, 'retarget', PR_MEANINGS['retarget'])
     moving.add_argument('number', type=int)
@@ -169,6 +192,10 @@ def parser() -> argparse.ArgumentParser:
         '--ready-when-current', action='store_true',
         help=f'open a DRAFT the serve marks ready once its head is current (`{forgedraft.READY_WHEN}` in the body)',
     )  # fmt: skip
+    opened.add_argument(
+        '--stacked-on', type=int, action='append', default=[], metavar='N',
+        help='declare PR N the lower layer: the serve marks this draft ready once N merges (`Stacked-On: #N`)',
+    )  # fmt: skip
     return built
 
 
@@ -184,8 +211,8 @@ def refused(
     Every verb in :data:`_PUBLISHED_TEXT` publishes what a person typed; a private repository is where private
     names belong, and an unreadable visibility is scanned (fail closed).
     """
-    if (args.noun, args.verb) == ('pr', 'close') and not args.reason.strip():
-        parser.error('pr close: --reason must say why')
+    if (args.noun, args.verb) in _REASONED and not args.reason.strip():
+        parser.error(f'{args.noun} {args.verb}: --reason must say why')
     if (args.noun, args.verb) == ('pr', 'edit') and not (args.title or args.body_file or args.append_line):
         parser.error('pr edit: nothing to write -- give --title T, --body-file F or --append-line L')
     if (args.noun, args.verb) == ('pr', 'create') and args.ready and args.ready_when_current:
@@ -214,6 +241,8 @@ def refused(
 _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace], tuple[str, ...]]]] = {
     ('pr', 'create'): ('PR title or body', lambda a: (a.title, a.body)),
     ('pr', 'close'): ('close reason', lambda a: (a.reason,)),
+    ('pr', 'reopen'): ('reopen reason', lambda a: (a.reason,)),
+    ('issue', 'reopen'): ('reopen reason', lambda a: (a.reason,)),
     ('pr', 'edit'): ('PR title or body', lambda a: (a.title or '', forgepr.edit_text(a))),
     ('pr', 'retarget'): ('retarget reason', lambda a: (a.reason,)),
     ('issue', 'create'): ('issue title or body', lambda a: (a.title, a.body)),
@@ -275,3 +304,19 @@ def _lost(what: str, texts: Iterable[str]) -> str | None:
         'carry a character such as " · " or CJK through argv), so it is not sent. Door: write the text to a UTF-8 '
         'file and pass --body-file <path> (or - for stdin)'
     )
+
+
+def labels(args: argparse.Namespace) -> Sequence[str]:
+    """The labels an issue verb names: ``label --add`` and ``list``/``create --label``; the other verbs name none."""
+    if args.verb == 'label':
+        return args.add
+    return args.label if args.verb in {'list', 'create'} else ()
+
+
+def declared_body(args: argparse.Namespace) -> str:
+    """*args*' PR body, ending with the declared :data:`~dev_lab.dev.forgedraft.STACKED_ON` and ``READY_WHEN`` lines."""
+    lines = [forgedraft.STACKED_ON.format(n=n) for n in args.stacked_on]
+    lines += [forgedraft.READY_WHEN] if args.ready_when_current else []
+    if not lines:
+        return args.body
+    return '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])

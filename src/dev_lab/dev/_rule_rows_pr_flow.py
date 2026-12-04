@@ -30,6 +30,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_pradmit.py',),
     ),
     (
+        'STACKED-ON-DECLARED',
+        (
+            # Why: user ruling D505 (2026-12-04); the --stacked-on flag is #1506's.
+            'A PR built on another open PR declares it with `forge pr create --stacked-on N`. It still targets '
+            'integration and lands only after N; `forge pr create` names a head holding another open PR`s unmerged '
+            'commits as stacked (`pradmit`, NO-STACKED-PRS). An undeclared stack is NOT ENFORCED until #1506 '
+            'refuses it (D505).'
+        ),
+        ('tests/test_dev_pradmit.py',),
+    ),
+    (
         'DRAFT-UNTIL-READY',
         (
             'A PR is opened as a draft (`forge pr create`; `--ready` only for finished work) and its author marks it '

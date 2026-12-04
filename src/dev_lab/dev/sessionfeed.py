@@ -118,3 +118,7 @@ def listeners(key: str, tasks: set[str], subs: dict[str, Subs] | None = None) ->
     held = subscribers() if subs is None else subs
     heard = {s for s, sub in held.items() if sub.tasks & tasks or key in sub.threads}
     return heard | _authors().get(key, set())
+
+
+# ORIGINAL: what each session hears -- tasks, threads, its PRs -- whatever its branch (D319)
+__provenance__ = ('original',)
