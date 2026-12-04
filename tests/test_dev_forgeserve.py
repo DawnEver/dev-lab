@@ -508,7 +508,7 @@ def test_a_producing_host_keeps_publishing_its_card_while_the_producer_runs(monk
     forge, cards = _Forge(), []
     local = Work('integrate/main', SHA, 'windows', 'mine', ME, argv=('verify',))
     _serve(monkeypatch, tmp_path, _claimed(local), {'verify': _Proc(0, beats=3)}, forge, cards=cards)
-    during = cards[:-1]  # the last card is the one published after the tick
+    during = cards[1:-1]  # the first is the round's card, the last the one published after the tick
     assert len(during) == 3, 'one card per heartbeat while producing'
     assert all(card.holds[0].startswith(f'{SHA[:12]} windows producing') for card in during)
     assert len([d for c, s, d in forge.posts if s == 'pending']) == 3, 'every beat inside the renew interval renews'
@@ -1447,11 +1447,12 @@ def test_a_cluster_host_publishes_its_card_before_each_run_it_advances(monkeypat
     """A run's gather, route, post or submit is slow; the card goes out before each, so a live host is never STALE.
 
     Ada 2026-10-17: one tick spent 47 min advancing runs with the card published only at its end, and
-    ``forge queue`` called the live host down. PLANTED CONTROL: a tick with no run publishes one card.
+    ``forge queue`` called the live host down. PLANTED CONTROL: a tick with no run publishes its round's card and
+    its tick card.
     """
     cards: list = []
     _serve(monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm, cards=cards, host='base')
-    assert len(cards) == 1
+    assert len(cards) == 2
     shas = _runs_on_disk(monkeypatch, tmp_path, 2)
     published_before: list[int] = []
 
@@ -1464,8 +1465,8 @@ def test_a_cluster_host_publishes_its_card_before_each_run_it_advances(monkeypat
     report, _said, _alarms = _serve(
         monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm, cards=cards, host='base'
     )
-    assert published_before == [1, 2], 'a fresh card before every run'
-    assert len(cards) == 3, 'and the tick card at its end'
+    assert published_before == [2, 3], 'the round card, then a fresh card before every run'
+    assert len(cards) == 4, 'and the tick card at its end'
     assert sorted(report.in_flight) == shas
 
 

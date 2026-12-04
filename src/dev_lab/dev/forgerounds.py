@@ -8,19 +8,27 @@ thread for each local part it claimed (:class:`Producing`,
 each one :func:`dev_lab.dev.forgeproduce.produce`). The next round comes one tick period later or when a
 producer ends; none comes after a producer was STOPPED on purpose (:mod:`dev_lab.dev.stoprun`). Every
 producer thread is joined before the rounds return or raise.
+
+THE HOST CARD IS PUBLISHED AFTER EVERY ROUND, and a serve asked to stop (SIGTERM: the tick at its wall, or
+``tick-stop``) raises a ``wall`` alarm naming its phase and publishes the card carrying it before it lets go
+(:meth:`Rounds.walled`), within :data:`WALL_CARD_S`. Measured 2026-12-04 (Ada): the card was published only after
+the rounds, a point a tick killed at its wall never reached -- its tick time froze, ``forge queue`` read the host
+dead, and no alarm surfaced for 11 h.
 """
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import os
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Final, cast
 
 from lab_commons.box import Capacity, Holding, Refused, take
 from lab_commons.box.ledger import Read
@@ -30,9 +38,9 @@ from lab_commons.compute.model import Demand, Supply
 from lab_commons.compute.presence import cached
 from lab_commons.hpc.account import ClusterAccount
 
-from dev_lab.dev import forgerun, forgerunstate
+from dev_lab.dev import forgerun, forgerunstate, tickholder
 from dev_lab.dev._forgeproduce_box import box_claim
-from dev_lab.dev.forgealarm import AUTH, Alarm
+from dev_lab.dev.forgealarm import AUTH, WALL, Alarm
 from dev_lab.dev.forgeclaim import Work
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgefleet import watch as fleet_watch
@@ -42,7 +50,11 @@ from dev_lab.dev.forgetick import TickReport, tick
 from dev_lab.dev.forgewait import Box
 from dev_lab.dev.partrows import needs_of_row
 
-__all__ = ['Producing', 'Rounds', 'box_now', 'locked_fetch', 'reserve', 'supply_now']
+__all__ = ['WALL_CARD_S', 'Producing', 'Rounds', 'box_now', 'locked_fetch', 'reserve', 'supply_now']
+
+#: How long a serve asked to stop may spend on its wall alarm and card, in seconds: well inside the grace the tick
+#: gives it before it is killed (:data:`dev_lab.dev.hpcaccount.tickwall.GRACE_S`).
+WALL_CARD_S: Final = 30.0
 
 
 def locked_fetch(fetch: Callable[[Path], None]) -> Callable[[Path], None]:
@@ -82,29 +94,32 @@ class Rounds:
     latest: dict[str, Any] = dataclasses.field(default_factory=dict)  # the last round: what the card shows
     room: Callable[[Sequence[Holding]], Box | None] = lambda _held: None
     cards: Sequence[HostCard] = ()
+    claimed: list[Work] = dataclasses.field(default_factory=list)  # every round's claims: what each card names
 
     def __post_init__(self) -> None:
         """The producers, publishing this host's card at every beat."""
         self.producing = Producing(self.produce, card=self.card)
+        self._walled = False
 
     def serve(self, beat_s: float) -> tuple[list[TickReport], list[Produced]]:
         """A round, then one per *beat_s* or per producer that ended, until none lives or one was stopped.
 
         Every producer is joined before this returns or raises. A platform none of *cards* serves alarms first
-        (:func:`dev_lab.dev.forgefleet.watch`).
+        (:func:`dev_lab.dev.forgefleet.watch`). Asked to stop, it publishes its wall card first (:meth:`walled`).
         """
         fleet_watch(self.cards, datetime.now(UTC), alarm=self.alarm, repo=self.repo)  # a platform with no live host
         rounds: list[TickReport] = []
         try:
-            rounds.append(self.one())
-            while self.producing.wait(beat_s) and not self.producing.stopped():
+            with self.walling():  # the wall card goes out before the producers are joined
                 rounds.append(self.one())
+                while self.producing.wait(beat_s) and not self.producing.stopped():
+                    rounds.append(self.one())
         finally:
             produced = self.producing.join()
         return rounds, produced
 
     def one(self) -> TickReport:
-        """One round: what this host admits against now, the tick, and a start for everything it claimed."""
+        """One round: what this host admits against now, the tick, a start for everything it claimed, its card."""
         held = tuple(self.holding())
         supply = self.supplied(held)
         # a run Slurm holds is in the standing already (every pending and running task): only an unsubmitted one is not
@@ -122,7 +137,44 @@ class Rounds:
         self.runs += [forgerun.start(item, item.holder) for item in ticked.claimed if item not in local and item.holder]
         for item in local:
             self.producing.start(item)
+        self.claimed += ticked.claimed
+        self.card(self.claimed)  # ONE upsert per round: a tick ended at its wall still leaves a fresh card
         return ticked
+
+    @contextlib.contextmanager
+    def walling(self) -> Iterator[None]:
+        """The block, publishing the wall card (:meth:`walled`) when SIGTERM ends it (forgeservesteps._terminated)."""
+        try:
+            yield
+        except SystemExit:
+            self.walled()
+            raise
+
+    def walled(self) -> None:
+        """Asked to stop: raise the ``wall`` alarm naming the phase, and publish the card carrying it; once.
+
+        Bounded by :data:`WALL_CARD_S` (a forge that hangs is said, never waited past the tick's grace). The phase is
+        the tick's holder record's (:mod:`dev_lab.dev.tickholder`); past its wall the stop is the wall's, else
+        ``tick-stop``'s.
+        """
+        if self._walled:
+            return
+        self._walled = True
+        path = os.environ.get(tickholder.ENV)
+        holder = tickholder.read(Path(path)) if path else None
+        doing = holder.phase if holder else 'an unrecorded phase'
+        why = 'ended at its wall' if holder and tickholder.age(holder) >= holder.wall_s else 'stopped'
+        body = 'the next tick resumes every run from its last saved step; a wall every tick needs a longer tick_wall'
+
+        def publish() -> None:
+            self.alarm(Alarm(WALL, self.repo, f'tick {why} in phase {doing}', body, about=doing))
+            self.card(self.claimed)
+
+        thread = threading.Thread(target=publish, name='wall-card', daemon=True)
+        thread.start()
+        thread.join(WALL_CARD_S)
+        if thread.is_alive():
+            self.say(f'[serve] the wall card was not published within {WALL_CARD_S:.0f} s; the serve lets go anyway')
 
     def card(self, claimed: Sequence[Work], progress: Mapping[tuple[str, str], str] | None = None) -> None:
         """Publish this host's card: *claimed* with their *progress*, and the last round's queue and supply.
@@ -131,13 +183,13 @@ class Rounds:
         advanced it has dropped its file and is not running (measured 2026-11-22: four runs settled "no job of
         this part was ever submitted; superseded by ..." were published as running by the tick that settled them).
         """
-        ticked = self.latest['ticked']
+        ticked = self.latest.get('ticked')  # none yet: a serve stopped inside its first round
         publish_card(
-            self.root, ticked.queue, claimed, **self.carding, artifacts=ticked.artifacts,
-            supply=self.latest['supply'], progress=progress,
+            self.root, ticked.queue if ticked else (), claimed, **self.carding,
+            artifacts=ticked.artifacts if ticked else '', supply=self.latest.get('supply'), progress=progress,
             size=self.latest['box'].size() if self.latest.get('box') else {},
             running=(*(f'{run.sha[:12]} {run.platform}' for run in self.runs if forgerunstate.held(run)),
-                     *(f'{one.what} (pid {one.pid})' for one in self.latest['held'])),
+                     *(f'{one.what} (pid {one.pid})' for one in self.latest.get('held', ()))),
         )  # fmt: skip
 
 
