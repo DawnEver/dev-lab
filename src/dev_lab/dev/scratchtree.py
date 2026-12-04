@@ -12,19 +12,21 @@ installs the hooks of its detached tree. A tree the door could not wire is repor
 from __future__ import annotations
 
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import lab_commons.launch as _door
+from lab_commons.proc import kill_process_tree
 
-from dev_lab.dev import nativelane, venvcurrent, venvfollow
+from dev_lab.dev import heavybox, nativelane, venvcurrent, venvfollow
 from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
 from dev_lab.dev.reclaim import (
-    _LIVE,
-    _removed,
+    LIVE_REASON,
     declared_generated,
+    delete_whole,
     occupancy,
     repository_at,
     scrap_unsaved,
@@ -112,7 +114,7 @@ def _rolled_back(main: Path, tree: Path, branch: str) -> str:
     """
     git_answer(main, 'worktree', 'remove', '--force', '--force', str(tree))
     if tree.exists():
-        _removed(tree)
+        delete_whole(tree)
     git_answer(main, 'worktree', 'prune')
     if _has_branch(main, branch):
         git_answer(main, 'branch', '-D', branch)
@@ -120,19 +122,47 @@ def _rolled_back(main: Path, tree: Path, branch: str) -> str:
     return f'; left standing: {", ".join(left)}' if left else '; rolled back, nothing left'
 
 
-#: Seconds a lane's venv bootstrap may take: a cold one resolves and installs the whole lock.
+#: Seconds of WORK a lane's venv bootstrap may take: a cold one resolves and installs the whole lock. The box queue is
+#: not work: the native build's wait for admission is bounded by the box itself (:data:`heavybox.BUILD_WAIT_S`).
 BOOTSTRAP_TIMEOUT_S = 1800
+#: Seconds between two reads of whether the child ended and whether the box admitted its native build.
+ADMISSION_POLL_S = 10.0
 
 
-def bootstrap(tree: Path) -> int:
-    """The tree's own venv, through the family door: ``<this python> -m dev_lab.dev.dep --bootstrap <tree>``."""
+def bootstrap(
+    tree: Path,
+    *,
+    admitted: Callable[[], bool] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    poll_s: float = ADMISSION_POLL_S,
+) -> int:
+    """The tree's own venv, through the family door: ``<this python> -m dev_lab.dev.dep --bootstrap <tree>``.
+
+    The deadline covers WORK, never the box queue (v1 #2366 122692: cargo was still compiling after a MEMORY-WAIT
+    when an 1800 s timer counting the wait fired). Until the box admits the native build (*admitted*, default
+    :func:`heavybox.build_admitted`) the bound is :data:`BOOTSTRAP_TIMEOUT_S` plus the box's own queue bound -- the
+    box decides admission and refuses past it, this only backstops; once admitted the work deadline restarts at
+    :data:`BOOTSTRAP_TIMEOUT_S`. Past it the child's tree is stopped and ``TimeoutExpired`` raised.
+    """
     argv = [running_interpreter(), '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)]
-    done: subprocess.CompletedProcess[bytes] = _door.run(argv, cwd=tree, check=False, timeout=BOOTSTRAP_TIMEOUT_S)
-    return 0 if done.returncode == 0 else 1
+    is_admitted = admitted or (lambda: heavybox.build_admitted(tree))
+    child = _door.popen(argv, cwd=tree)
+    deadline = clock() + BOOTSTRAP_TIMEOUT_S + heavybox.BUILD_WAIT_S
+    seen = False
+    while True:
+        try:
+            return 0 if child.wait(timeout=poll_s) == 0 else 1
+        except subprocess.TimeoutExpired:
+            pass
+        if not seen and is_admitted():
+            seen, deadline = True, clock() + BOOTSTRAP_TIMEOUT_S
+        if clock() >= deadline:
+            kill_process_tree(child.pid)
+            raise subprocess.TimeoutExpired(argv, BOOTSTRAP_TIMEOUT_S)
 
 
 def _timed_out(tree: Path, branch: str, base: str) -> str:
-    """The ``TIMEOUT`` line of a lane whose bootstrap outran :data:`BOOTSTRAP_TIMEOUT_S` (v1 #2366): state, door.
+    """The ``TIMEOUT`` line of a lane whose bootstrap outran its work deadline (v1 #2366): state, door.
 
     The timer covers the whole bootstrap -- a native build queued for the box, a cross-volume copy, the bytecode
     compile -- so a kit can land just before it fires, or a build it started can still be running. The line names the
@@ -151,8 +181,9 @@ def _timed_out(tree: Path, branch: str, base: str) -> str:
     holder = venvcurrent.build_holder(tree)
     waits = holder or (f'a build still marked building: {", ".join(builds)}' if builds else 'nothing (no build runs)')
     head = (
-        f'TIMEOUT  {tree} was made [{branch} from {base}, kept] but its bootstrap outran {BOOTSTRAP_TIMEOUT_S} s and '
-        f'was stopped; venv generation {env.name if env else "(none published)"} '
+        f'TIMEOUT  {tree} was made [{branch} from {base}, kept] but its bootstrap outran its '
+        f'{BOOTSTRAP_TIMEOUT_S} s work deadline (box queue not counted) and was stopped; '
+        f'venv generation {env.name if env else "(none published)"} '
         f'({"current" if current else "NOT current"}); waiting on: {waits}; never discard the lane or rerun --add'
     )
     dep = f'`{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}`'
@@ -238,11 +269,11 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
         )
         or ('locked (git worktree unlock first)' if tree in locked else '')
         or scrap_unsaved(tree, base, declared_generated(main))
-        or (_LIVE if (occupied or occupancy())(tree) else '')
+        or (LIVE_REASON if (occupied or occupancy())(tree) else '')
     )
     if reason:
         return f'refused: {tree} ({reason})'
-    if refused := _removed(tree):
+    if refused := delete_whole(tree):
         return refused.replace('{label}', str(tree))
     git_out(main, 'worktree', 'prune')
     return f'removed  {tree}'
