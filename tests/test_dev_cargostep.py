@@ -238,3 +238,25 @@ def test_a_selected_crate_runs_cargo_test_through_the_verify_native_steps(tmp_pa
     stepped = native_steps(tmp_path, (), (), (crate,), handle=io.StringIO(), cargo=False, tee=tee)
     assert [one.name for one in stepped] == [f'cargo test {crate}']
     assert [argv[-3:] for argv in seen] == [['--manifest-path', crate, '--locked']]
+
+
+def test_a_claim_larger_than_the_box_is_an_environment_outage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """dev-lab #1468: waiting never admits an oversized claim, so it is the producer's environment, not scheduling."""
+    posted: list[dict[str, Any]] = []
+    _producing(monkeypatch, posted)
+    outcome = tmp_path / 'producer.outcome'
+    monkeypatch.setenv(OUTCOME_VAR, str(outcome))
+    monkeypatch.setattr(cargostep, 'write_record', lambda _record, path: path, raising=False)
+    reason = 'cargo: larger than this box, refused at once -- cpu: 4 asked, 3 is all this box has'
+
+    def run(argv: list[str]) -> int:
+        child = argv[argv.index('--') + 1 :] if '--outcome' in argv else argv
+        if child[1] == 'fmt':
+            return _boxed(lambda _child: 0)(argv)
+        record(argv, Refused(reason))
+        return 1
+
+    assert cargostep.produce(_repo(tmp_path / 'repo'), run=run, cargo='cargo') == ProducerExit.UNREACHABLE
+    said = outcome.read_text(encoding='utf-8')
+    assert 'class=environment' in said
+    assert '4 asked, 3 is all this box has' in said

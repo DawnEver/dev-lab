@@ -43,6 +43,12 @@ def _clone(forge: Path, path: Path) -> Path:
     return path
 
 
+@pytest.fixture(autouse=True)
+def _no_landing_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The reads of origin after a push keep their count; only their waits are dropped here."""
+    monkeypatch.setattr(taskclaim, '_LANDING', tuple(0.0 for _ in taskclaim._LANDING))
+
+
 @pytest.fixture
 def forge(tmp_path: Path) -> Path:
     """A bare remote holding the integration branch with one commit."""
@@ -201,20 +207,32 @@ def test_a_claim_needs_an_open_task_and_a_slug_feature_target(
 
 
 _AS_ITSELF = """#!/bin/sh
-# The family's push gates in miniature: PUBLISH-IS-THE-LOCAL-REF (a ref is pushed from the local branch of its name)
-# and SESSION-COMMITS-UNDER-ITS-TASK (the pushing checkout's HEAD is that task branch).
-head=$(git symbolic-ref -q HEAD)
+# PUBLISH-IS-THE-LOCAL-REF in miniature: a ref is pushed from the local branch of its name, from any checkout.
 while read local sha remote old; do
-  if [ "$local" != "$remote" ] || [ "$head" != "$remote" ]; then
-    echo "REFUSED: GATE: $remote is published only from its own checked-out branch, not $local" >&2
+  if [ "$local" != "$remote" ]; then
+    echo "REFUSED: GATE: $remote is published only from the local branch of its name, not $local" >&2
     exit 1
   fi
 done
 """
 
+#: A native repo's pre-push in miniature (dev-lab #1472): a checkout with no venv of its own is refused.
+_OWN_ENV = """#!/bin/sh
+top=$(git rev-parse --show-toplevel)
+if [ ! -d "$top/.venvs" ] && [ "$(git rev-parse --git-dir)" != "$(git rev-parse --git-common-dir)" ]; then
+  echo "[githooks] pre-push: refused -- $top has no venv of its own that imports dev_lab. Bootstrap it" >&2
+  exit 1
+fi
+"""
 
-def _gate(clone: Path, script: str = _AS_ITSELF) -> None:
-    hook = clone / '.git' / 'hooks' / 'pre-push'
+#: The bootstrap post-checkout starts in a fresh worktree: it writes untracked build output into the directory.
+_BOOTSTRAPS = """#!/bin/sh
+mkdir -p "$(git rev-parse --show-toplevel)/.venvs/half-built" "$(git rev-parse --show-toplevel)/target"
+"""
+
+
+def _gate(clone: Path, script: str = _AS_ITSELF, stage: str = 'pre-push') -> None:
+    hook = clone / '.git' / 'hooks' / stage
     hook.write_text(script, encoding='utf-8', newline='\n')
     hook.chmod(0o755)
 
@@ -226,7 +244,7 @@ def _nothing_made(clone: Path, forge: Path) -> None:
     assert 'demo-feat' not in _git(clone, 'worktree', 'list', '--porcelain')
 
 
-def test_the_claim_is_pushed_as_its_own_checked_out_branch(forge: Path, tmp_path: Path) -> None:
+def test_the_claim_is_pushed_as_the_local_branch_of_its_name(forge: Path, tmp_path: Path) -> None:
     """v1 #705/#2387: the family gates refuse a bare-sha push from the integration checkout; the claim passes them."""
     one = _clone(forge, tmp_path / 'one')
     _gate(one)
@@ -251,6 +269,48 @@ def test_a_push_a_gate_refuses_says_the_gate_and_leaves_nothing(forge: Path, tmp
     assert 'fatal' not in said
     assert opener.opened == []
     _nothing_made(one, forge)
+
+
+def test_a_native_repo_claims_from_the_running_checkout_and_makes_the_worktree_after(
+    forge: Path, tmp_path: Path
+) -> None:
+    """dev-lab #1472: a fresh linked worktree lacks its own venv, so its pre-push refuses; the claim never asks it."""
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, _OWN_ENV)
+    _gate(one, _BOOTSTRAPS, 'post-checkout')
+    opener = _Opener()
+    said = _claim(one, 'session-one', opener)
+    assert 'claimed pr/demo/feat' in said
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    assert _git(place, 'symbolic-ref', 'HEAD') == 'refs/heads/pr/demo/feat'
+    assert _git(place, 'rev-parse', '--abbrev-ref', '@{u}') == 'origin/pr/demo/feat'
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_a_refused_claim_leaves_no_directory_though_a_bootstrap_would_write_into_one(
+    forge: Path, tmp_path: Path
+) -> None:
+    """dev-lab #1472: the worktree is made only after the claim landed, so a refusal leaves no orphan directory."""
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, '#!/bin/sh\necho "[githooks] pre-push: refused -- the hook says why" >&2\nexit 1\n')
+    _gate(one, _BOOTSTRAPS, 'post-checkout')
+    with pytest.raises(TaskRefused) as refused:
+        _claim(one, 'session-one')
+    assert 'the hook says why' in str(refused.value)
+    _nothing_made(one, forge)
+    assert not (one / '.claude' / 'worktrees').exists()
+    _gate(one, '#!/bin/sh\nexit 0\n')  # CONTROL: once the gate passes, the next claim is not refused a stale path
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one')
+
+
+def test_an_orphan_directory_at_the_place_is_refused_naming_the_reap_door(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    (one / '.claude' / 'worktrees' / 'demo-feat' / 'target').mkdir(parents=True)
+    with pytest.raises(TaskRefused, match='worktrees --reap-orphans'):
+        _claim(one, 'session-one')
+    assert not _git(forge, 'for-each-ref', 'refs/heads/pr/')
+    assert not _git(one, 'for-each-ref', 'refs/heads/pr/')
 
 
 def test_a_push_origin_never_shows_is_refused_after_bounded_reads(
@@ -317,3 +377,156 @@ def test_the_holding_session_takes_its_own_claim_at_once_from_any_checkout(forge
             three, 'demo', 'feat', base=_BASE, opener=_Opener(), take=True, now=tip, policy=_WINDOWS,
             env={_NATIVE: 'session-two'},
         )  # fmt: skip
+
+
+def _open_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task: str = 'status: open') -> None:
+    tasks = tmp_path / 'tasks'
+    (tasks / 'demo').mkdir(parents=True)
+    (tasks / 'demo' / 'TASK.md').write_text(f'---\n{task}\nauthority: a1\n---\n', encoding='utf-8')
+    monkeypatch.setattr(taskclaim, 'ledger', lambda: tasks)
+    monkeypatch.setattr(taskclaim, 'integration', lambda _cwd: _BASE)
+
+
+def _no_forge(_cwd: Path) -> object:
+    msg = 'a dry run reached the PR API'
+    raise AssertionError(msg)
+
+
+def test_a_dry_run_start_validates_and_makes_no_branch_worktree_ref_or_pr(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #2387: `task start --dry-run` published a claim; PLANTED CONTROL: the same start without it does publish."""
+    from dev_lab.dev import task  # noqa: PLC0415
+
+    _open_ledger(tmp_path, monkeypatch)
+    monkeypatch.setattr(taskclaim, 'client_for', _no_forge)
+    one = _clone(forge, tmp_path / 'one')
+    assert task.main(['start', 'demo/feat', '--dry-run'], cwd=one) == 0
+    out = capsys.readouterr().out
+    assert 'dry-run, nothing written' in out
+    assert 'would claim pr/demo/feat' in out
+    _nothing_made(one, forge)
+    opener = _Opener()
+    assert 'claimed pr/demo/feat' in taskclaim.claim(one, 'demo/feat', take=False, opener=opener)
+    assert _git(forge, 'for-each-ref', 'refs/heads/pr/')
+
+
+def test_a_dry_run_start_still_refuses_what_the_claim_would_refuse(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A claimed branch, a local branch of the name and an umbrella feature outside its prefixes are each refused."""
+    _open_ledger(tmp_path, monkeypatch, 'status: open\numbrella: true\numbrella_features: ["frozen-"]')
+    one = _clone(forge, tmp_path / 'one')
+    with pytest.raises(TaskRefused, match='umbrella task'):
+        taskclaim.claim(one, 'demo/feat', take=False, dry_run=True)
+    assert 'would claim pr/demo/frozen-x' in taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
+    _git(one, 'branch', 'pr/demo/frozen-x')
+    with pytest.raises(TaskRefused, match='local branch'):
+        taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
+    _git(one, 'push', '-q', 'origin', 'pr/demo/frozen-x')
+    _git(one, 'branch', '-q', '-D', 'pr/demo/frozen-x')
+    with pytest.raises(TaskRefused, match='already on origin'):
+        taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
+
+
+def test_a_dry_run_takeover_fetches_and_checks_out_nothing(forge: Path, tmp_path: Path) -> None:
+    _claim(_clone(forge, tmp_path / 'one'), 'session-one')
+    two = _clone(forge, tmp_path / 'two')
+    before = _git(two, 'for-each-ref')
+    said = taskclaim.planned(two, 'demo', 'feat', base=_BASE, take=True, now=_tip_time(forge) + timedelta(hours=5),
+                             policy=_WINDOWS)  # fmt: skip
+    assert 'would take over pr/demo/feat' in said
+    assert _git(two, 'for-each-ref') == before
+    assert not (two / '.claude' / 'worktrees' / 'demo-feat').exists()
+
+
+def _landed_but_timed_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #2544: the push LANDS on origin, yet its caller sees a timeout (a slow forge, an outer bound)."""
+    real = taskclaim._push
+
+    def slow(place: Path, branch: str) -> tuple[int, str]:
+        real(place, branch)
+        return 124, 'git push timed out after 120 s'
+
+    monkeypatch.setattr(taskclaim, '_push', slow)
+
+
+def test_a_timed_out_push_that_landed_keeps_the_claim(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    _landed_but_timed_out(monkeypatch)
+    opener = _Opener()
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one', opener)
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    assert _git(place, 'rev-parse', '--abbrev-ref', '@{upstream}') == 'origin/pr/demo/feat'
+    assert _git(place, 'rev-parse', 'HEAD') == _git(forge, 'rev-parse', 'pr/demo/feat')
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_a_timed_out_push_whose_ref_another_holds_is_a_race_and_leaves_nothing(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    two = _clone(forge, tmp_path / 'two')
+    _claim(_clone(forge, tmp_path / 'one'), 'session-one')
+    monkeypatch.setattr(taskclaim, '_exists', lambda *_: False)
+    monkeypatch.setattr(taskclaim, '_push', lambda *_: (124, 'git push timed out after 120 s'))
+    with pytest.raises(TaskRefused, match='held by codex:session-one'):
+        _claim(two, 'session-two')
+    assert not _git(two, 'for-each-ref', 'refs/heads/pr/')
+    assert not (two / '.claude' / 'worktrees' / 'demo-feat').exists()
+
+
+def test_a_push_that_really_times_out_and_never_lands_leaves_nothing(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, '#!/bin/sh\nsleep 5\nexit 1\n')
+    monkeypatch.setattr(taskclaim, '_PUSH_TIMEOUT_S', 1)
+    monkeypatch.setattr(taskclaim, '_LANDING', (0.0, 0.0))
+    with pytest.raises(TaskRefused, match=r'(?s)timed out after 1 s.*Door:'):
+        _claim(one, 'session-one')
+    _nothing_made(one, forge)
+
+
+class _Killed(BaseException):
+    """The outer process killed mid-claim: nothing of :func:`taskclaim.start` runs after it."""
+
+
+def _kill(*_: object) -> str:
+    raise _Killed
+
+
+def test_a_rerun_after_a_kill_past_the_push_resumes_the_own_claim(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    with pytest.raises(_Killed):
+        taskclaim.start(one, 'demo', 'feat', base=_BASE, opener=_kill, env={_NATIVE: 'session-one'})
+    said = _claim(one, 'session-one')
+    assert 'resumed pr/demo/feat' in said
+    assert 'forge pr create --head pr/demo/feat' in said  # the draft's door, since it may never have opened
+    assert 'resumed pr/demo/feat' in _claim(_clone(forge, tmp_path / 'two'), 'session-one')
+    with pytest.raises(TaskRefused, match='held by codex:session-one'):  # CONTROL: another session is refused
+        _claim(_clone(forge, tmp_path / 'three'), 'session-two')
+
+
+def test_a_rerun_after_a_kill_before_the_push_resumes_the_local_claim(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    with monkeypatch.context() as patched:
+        patched.setattr(taskclaim, '_push', _kill)
+        with pytest.raises(_Killed):
+            _claim(one, 'session-one')
+    opener = _Opener()
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one', opener)
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_a_warning_from_ls_remote_is_no_ref() -> None:
+    """v1 #2544: a stderr-only ls-remote (no ref) read as held, so the refusal masked the push's own words."""
+    branch = 'pr/t/f'
+    sha = 'a' * 40
+    assert taskclaim._head_sha('warning: redirecting to https://forge/x.git/', branch) == ''
+    assert taskclaim._head_sha(f'{sha}\trefs/heads/{branch}-other', branch) == ''
+    assert taskclaim._head_sha(f'warning: x\n{sha}\trefs/heads/{branch}\n', branch) == sha
