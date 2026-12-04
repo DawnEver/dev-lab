@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import dataclasses
+import io
 import json
 import re
 import threading
@@ -17,7 +18,8 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from _branch_repos import advance, clone_pair
@@ -33,6 +35,9 @@ from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.netverb import Report
 from dev_lab.dev.reviewgate import DeclarationUnread
+from dev_lab.dev.servelock import held
+from dev_lab.ops import breakglass as breakglass_module
+from dev_lab.ops import hostverbs
 from dev_lab.ops.breakglass import BreakglassRefused, Server, merge_message
 from dev_lab.ops.breakglassforge import ClientForge, NotFastForward, fast_forward
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES, Breakglass, OpsConfig
@@ -40,7 +45,9 @@ from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.served import app_of_forge
+from dev_lab.ops.statelock import StateBusy
 from dev_lab.ops.totp import STEP
+from dev_lab.ops.wavesweep import Pull
 
 HEAD = 'a' * 40
 KEY = 'SHA256:agentkey'
@@ -1052,6 +1059,75 @@ def test_a_preflight_status_refuses_a_bound_open_would_refuse(
 def test_status_params_must_be_an_object(host: Host) -> None:
     with pytest.raises(BreakglassRefused, match='params must be'):
         host.ask('status', params=[1])
+
+
+def test_a_request_the_role_lock_keeps_busy_is_audited_never_alerted(
+    host: Host, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """hosts-config #149/#150: a merge sent while the wave tick held the lock crashed with a traceback and an alert."""
+    host.open()
+
+    @contextlib.contextmanager
+    def busy(state: Path) -> Iterator[None]:
+        msg = f'another break-glass session held {state / "role.lock"} for 60 s'
+        raise StateBusy(msg)
+        yield  # pragma: no cover
+
+    monkeypatch.setattr(breakglass_module, 'exclusive', busy)
+    with pytest.raises(StateBusy):
+        host.merge()
+    assert host.forge.calls == []
+    assert host.alerts == []  # nothing happened: no FAILED alert for a request the next attempt serves
+    assert host.config.breakglass is not None
+    last = json.loads(Path(host.config.breakglass.log).read_text(encoding='utf-8').splitlines()[-1])
+    assert last['action'] == 'merge'
+    assert last['outcome'].startswith('busy: another break-glass session held')
+
+
+@dataclass
+class _Sweeping(FakeForge):
+    """A forge listing one PR, recording whether the role lock was free while the sweep read it."""
+
+    state_dir: Path = Path()
+    free_while_listing: list[bool] = field(default_factory=list)
+
+    def open_pulls(self) -> list[Pull]:
+        with held(self.state_dir / 'role.lock') as got:
+            self.free_while_listing.append(got)
+        return [Pull(7, self.base, self.head, draft=False)]
+
+
+def test_the_tick_holds_the_role_lock_only_around_each_landing_never_its_forge_reads(host: Host) -> None:
+    """The tick swept every served repo's forge under the lock, past a request's 60 s wait (hosts-config #149/#150)."""
+    assert host.config.breakglass is not None
+    host.forge = _Sweeping(state_dir=Path(host.config.breakglass.state))
+    host.open()
+    assert 'open' in host.server.tick()
+    assert host.forge.free_while_listing  # every served repo was listed ...
+    assert all(host.forge.free_while_listing)  # ... with the role lock free for a request
+
+
+def test_the_serve_verb_says_a_busy_lock_as_busy_exit_1_never_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    class Busy:
+        def __init__(self, *_args: object, **_kwargs: object) -> None:
+            pass
+
+        def handle(self, _line: str) -> str:
+            msg = 'another break-glass session held /var/lib/role.lock for 60 s'
+            raise StateBusy(msg)
+
+    monkeypatch.setattr(hostverbs.install, 'family_env', lambda _role: {})
+    monkeypatch.setattr(hostverbs.consentverbs, 'ends', lambda _config, **_kw: (None, None))
+    monkeypatch.setattr(hostverbs.breakglass, 'Server', Busy)
+    monkeypatch.setattr(hostverbs.sys, 'stdin', io.StringIO('{"action": "status"}\n'))
+    config = SimpleNamespace(breakglass=SimpleNamespace(), path='ops.toml')
+    assert hostverbs.breakglass_verb(cast('OpsConfig', config), 'serve') == 1
+    err = capsys.readouterr().err
+    assert err.startswith('busy: another break-glass session held /var/lib/role.lock for 60 s')
+    assert 'send it again' in err
+    assert 'Traceback' not in err
 
 
 def test_status_names_the_version_it_runs_and_the_bounds_it_judged(host: Host) -> None:

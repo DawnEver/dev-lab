@@ -193,7 +193,7 @@ def test_a_pr_closed_unmerged_is_refused_naming_the_door(tmp_path: Path, capsys:
 def test_no_endpoint_refuses_and_a_server_refusal_is_exit_2() -> None:
     assert wave_main(['status'], table={}, send=_Recorder()) == 2
     assert wave_main(['status'], table=_TABLE, send=_Recorder(status=2)) == 2
-    assert wave_main(['status'], table=_TABLE, send=_Recorder(status=255)) == 1
+    assert wave_main(['status'], table=_TABLE, send=_Recorder(status=255), sleep=_no_sleep) == 1
 
 
 def test_they_are_forge_verbs() -> None:
@@ -342,7 +342,7 @@ def _send_merge(tmp_path: Path, client: object, send: Send) -> int:
     git(tmp_path, 'init', '-q')
     git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
     return merge_main(['7', '--reason', 'review-bot is down'], cwd=tmp_path, client=cast('Client', client),
-                      table=_TABLE, send=send, gates=lambda *_: ())  # fmt: skip
+                      table=_TABLE, send=send, gates=lambda *_: (), sleep=_no_sleep)  # fmt: skip
 
 
 def test_a_merge_says_merged_with_the_sha_the_forge_holds(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -365,6 +365,133 @@ def test_a_merge_that_did_not_land_says_refused_with_its_cause(
     assert code != 0
     assert 'NOT MERGED forge.example/owner/alpha#7' in err
     assert cause in err
+
+
+#: What the serve verb said when it crashed (hosts-config #149/#150: the client called it "unreachable").
+_CRASH = (
+    'Traceback (most recent call last):\n  File "/opt/dev-lab/ops/statelock.py", line 41, in exclusive\n'
+    'dev_lab.ops.statelock.StateBusy: another break-glass session held /var/lib/role.lock for 60 s'
+)
+
+
+class _Answers:
+    """A send answering each request with the next of *answers*, recording what it was sent."""
+
+    def __init__(self, *answers: tuple[int, str]) -> None:
+        self.answers, self.sent = list(answers), []
+
+    def __call__(self, table: Mapping[str, Any], request: dict[str, Any]) -> tuple[int, str]:
+        del table
+        self.sent.append(request)
+        return self.answers.pop(0)
+
+
+def _no_sleep(_s: float) -> None:
+    return None
+
+
+def test_a_server_crash_is_named_failed_by_its_exception_never_unreachable(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    send = _Answers((1, _CRASH), (1, _CRASH))
+    code = merge_main(['7', '--reason', 'review-bot is down'], cwd=_origin(tmp_path),
+                      client=cast('Client', _AfterMerge(merged=False)), table=_TABLE, send=send,
+                      gates=lambda *_: (), sleep=_no_sleep)  # fmt: skip
+    err = capsys.readouterr().err
+    assert code == 1
+    assert 'unreachable' not in err
+    assert 'the break-glass server failed (status 1): dev_lab.ops.statelock.StateBusy: another' in err
+    assert len(send.sent) == 2, 'retried once, then reported'
+    assert 'retrying once' in err
+    assert 'NOT MERGED forge.example/owner/alpha#7' in err
+
+
+def test_a_merge_the_server_failed_before_is_retried_once_and_lands(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    slept: list[float] = []
+    send = _Answers((1, _CRASH), (0, 'merged'))
+    code = merge_main(['7', '--reason', 'review-bot is down'], cwd=_origin(tmp_path),
+                      client=cast('Client', _Landing(after=2)), table=_TABLE, send=send,
+                      gates=lambda *_: (), sleep=slept.append)  # fmt: skip
+    said = capsys.readouterr()
+    assert code == 0
+    assert [request['action'] for request in send.sent] == ['merge', 'merge']
+    assert len(slept) == 1
+    assert 0 < slept[0] <= 10, 'a short backoff'
+    assert 'MERGED forge.example/owner/alpha#7' in said.out
+
+
+def test_a_merge_the_forge_holds_merged_after_a_server_failure_is_never_sent_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The forge's PR state is the dedup: a server that failed AFTER merging is never asked to merge again."""
+    send = _Answers((1, _CRASH))
+    code = merge_main(['7', '--reason', 'review-bot is down'], cwd=_origin(tmp_path),
+                      client=cast('Client', _Landing(after=1)), table=_TABLE, send=send,
+                      gates=lambda *_: (), sleep=_no_sleep)  # fmt: skip
+    said = capsys.readouterr()
+    assert code == 0
+    assert len(send.sent) == 1
+    assert 'MERGED forge.example/owner/alpha#7' in said.out
+    assert 'forge breakglass status' in said.err  # the wave may not record it: the door to read it
+
+
+@pytest.mark.parametrize('status', [0, 2])
+def test_an_answer_or_a_refusal_is_never_retried(tmp_path: Path, status: int) -> None:
+    send = _Answers((status, 'said'))
+    _send_merge(tmp_path, _AfterMerge(merged=status == 0), send)
+    assert len(send.sent) == 1
+    send = _Answers((status, 'said'))
+    wave_main(['status'], table=_TABLE, send=send, sleep=_no_sleep)
+    assert len(send.sent) == 1
+
+
+def test_status_is_retried_once_and_open_never_is(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    send = _Answers((1, _CRASH), (0, 'no wave'))
+    assert wave_main(['status'], table=_TABLE, send=send, sleep=_no_sleep) == 0
+    assert len(send.sent) == 2
+    held = state_dir(tmp_path) / 'c0ffee.json'
+    held.parent.mkdir(parents=True)
+    held.write_text(json.dumps({'id': 'c0ffee'}), encoding='utf-8')
+    send = _Answers((1, _CRASH))
+    argv = ['open', '--credential', 'c0ffee']
+    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, sleep=_no_sleep) == 1
+    assert len(send.sent) == 1, 'an open spends its credential: never re-sent'
+    assert 'the break-glass server failed (status 1): dev_lab.ops.statelock.StateBusy' in capsys.readouterr().err
+
+
+def test_a_preflight_is_retried_once(tmp_path: Path) -> None:
+    send = _Answers((1, _CRASH), (0, version_line('d' * 40, {'hours': 24.0, 'max_merges': 150})))
+
+    def preflight_(request: dict[str, Any], *, checks: list[Any], home: Path | None) -> Path:
+        del request, home
+        for check in checks:
+            check()
+        return tmp_path / 'receipt'
+
+    argv = ['open', '--preflight', '--hours', '24', '--max-merges', '150']
+    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, preflight_=preflight_, sleep=_no_sleep) == 0
+    assert len(send.sent) == 2
+
+
+def _origin(tmp_path: Path) -> Path:
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    return tmp_path
+
+
+class _Landing:
+    """PR 7 open until its *after*-th read past the first, then merged (the forge's state, read fresh each time)."""
+
+    def __init__(self, *, after: int) -> None:
+        self.after, self.views = after, 0
+
+    def pr_view(self, number: int) -> PullRequest:
+        self.views += 1
+        done = self.views > self.after
+        return PullRequest(number, 'fix', 'closed' if done else 'open', '', 'u', 'a', 'pr/fix', 'integrate/main',
+                           head_sha='c' * 40, merged=done, merge_sha='d' * 40 if done else '')  # fmt: skip
 
 
 def test_preflight_refuses_an_old_server_that_ignores_the_bounds(
