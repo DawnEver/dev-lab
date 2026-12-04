@@ -1,4 +1,4 @@
-"""The ``look`` reads that load an Lmod module first: ``modules``, ``where``, ``licenses``, ``seats``, ``find``.
+"""The ``look`` reads that load an Lmod module first: modules, where, licenses, seats, find and tutorials.
 
 Each is a fixed shell line built from a validated module name (:mod:`~dev_lab.dev.hpcaccount.lookwords`); the
 license server source, ``lmutil`` and install roots are shared shell fragments, also used by ``checkout``
@@ -13,6 +13,8 @@ from typing import Final
 from dev_lab.dev.hpcaccount.lookwords import REPO_NAME, module_and, module_name
 
 __all__ = [
+    'FOAM_ENV',
+    'FOAM_UNSET',
     'LICENSE_RAW_LINES',
     'LICENSE_SOURCE',
     'LMOD',
@@ -25,6 +27,7 @@ __all__ = [
     'module_rows',
     'modules_command',
     'seats_command',
+    'tutorials_command',
     'where_command',
 ]
 
@@ -199,6 +202,48 @@ LSDYNA_SKIPPED: Final = (
     'lsdyna: skipped -- no LS-DYNA license info flag runs without starting a solve; under LSTC_LICENSE=ANSYS its '
     'seats are the ANSYS server above'
 )
+
+
+#: What an OpenFOAM read says when the module set no OpenFOAM environment to source (measured 2026-12-03 on Ada:
+#: ``openfoam-uoneasy/11-foss-2023a`` leaves ``$FOAM_TUTORIALS`` unset until its bashrc is sourced).
+FOAM_UNSET: Final = 'OpenFOAM environment not set: FOAM_BASH/WM_PROJECT_DIR unset'
+#: Sources the OpenFOAM environment a module names (``$FOAM_BASH``, else ``$WM_PROJECT_DIR/etc/bashrc``); stops
+#: with :data:`FOAM_UNSET` when ``$FOAM_TUTORIALS`` is still unset. Shared by ``tutorials`` and ``checkout openfoam``.
+FOAM_ENV: Final = (
+    'if [ -n "$FOAM_BASH" ]; then . "$FOAM_BASH"; elif [ -n "$WM_PROJECT_DIR" ]; then '
+    '. "$WM_PROJECT_DIR/etc/bashrc"; fi; if [ -z "$FOAM_TUTORIALS" ]; then '
+    f'echo "== {FOAM_UNSET}"; exit 1; fi; '
+)
+#: How many cases ``tutorials`` lists, and how long its walk may run.
+TUTORIALS_CAP: Final = 2000
+TUTORIALS_S: Final = 120
+#: ``tutorials``' walk of ``$FOAM_TUTORIALS``: each dir holding ``system/controlDict`` as ``<path>\t<solver>`` (its
+#: ``solver`` entry -- OpenFOAM 11 ``foamRun`` -- else ``application``, else ``-``), bounded, then a count line.
+TUTORIALS_WALK: Final = (
+    f'cd "$FOAM_TUTORIALS" || exit 1; timeout {TUTORIALS_S} find . -path "*/system/controlDict" -type f 2>/dev/null '
+    f'| LC_ALL=C sort | head -n {TUTORIALS_CAP + 1} | {{ n=0; while IFS= read -r f; do n=$((n + 1)); '
+    f'if [ "$n" -gt {TUTORIALS_CAP} ]; then n={TUTORIALS_CAP}; echo "== truncated at {TUTORIALS_CAP} cases"; break; '
+    'fi; c=${f%/system/controlDict}; c=${c#./}; '
+    'e() { sed -n "s/^[[:space:]]*$1[[:space:]][[:space:]]*\\([^;[:space:]]*\\)[[:space:]]*;.*/\\1/p" "$f" '
+    '| head -n 1; }; s=$(e solver); [ -n "$s" ] || s=$(e application); printf "%s\\t%s\\n" "$c" "${s:--}"; done; '
+    'echo "== $n cases under $FOAM_TUTORIALS"; }'
+)
+
+
+def tutorials_command(module: str) -> str:
+    """``module load <module>``, its OpenFOAM environment sourced, then every tutorial case and its solver.
+
+    Read-only, on the login host: no compute step and no scratch dir (:data:`TUTORIALS_WALK`).
+
+    Raises:
+        ValueError: a missing or malformed module -- named, nothing run.
+
+    """
+    if not module or ' ' in module:
+        msg = 'look: tutorials takes one <module>'
+        raise ValueError(msg)
+    module_name(module, 'module name')
+    return f'{LMOD}module load {module} > /dev/null 2>&1; {FOAM_ENV}{TUTORIALS_WALK}'
 
 
 def find_command(module: str, name: str) -> str:

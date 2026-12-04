@@ -416,7 +416,7 @@ def test_a_cluster_seat_claims_a_cluster_part_and_no_argv(server, tmp_path: Path
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{sha}', (200, []), (200, [_post(1, me)]))
     answer('POST', f'{API}/statuses/{sha}', (201, {}))
-    report = _tick(repo, server, seat=SEAT, host='linux')
+    report = _tick(repo, server, seat=SEAT, host='linux', verify=('tests/*',))
     (claimed,) = report.claimed
     assert (claimed.platform, claimed.state, claimed.holder, claimed.argv) == (BASE, MINE, me, ())
     assert claimed.cluster is not None
@@ -907,7 +907,7 @@ def test_no_working_remote_claims_no_part_whose_outputs_could_need_it(
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
     answer('GET', f'{API}/statuses/{sha}', (200, []), (200, [_post(1, me)]))
     answer('POST', f'{API}/statuses/{sha}', (201, {}))
-    report = _tick(repo, server, seat=SEAT, host='linux', probe=lambda _root: problem)
+    report = _tick(repo, server, seat=SEAT, host='linux', verify=('tests/*',), probe=lambda _root: problem)
     assert bool(report.claimed) is claims
     assert report.artifacts == problem, 'the host card states why'
     if not claims:
@@ -973,7 +973,7 @@ def test_a_cluster_claims_what_it_has_and_never_a_part_needing_workstation(serve
     answer('GET', f'{API}/statuses/{sha}', (200, [_base(hands)]), (200, [_base(hands), _post(2, me, 'linux')]))
     answer('POST', f'{API}/statuses/{sha}', (201, {}))
     account = Supply('ada/alice', Resources(cpu=8, mem_gb=64, linux=8), frozenset({'cpu', 'mem_gb', 'linux'}))
-    report = _tick(repo, server, seat=SEAT, host='linux', supply=account, demand=_one_core)
+    report = _tick(repo, server, seat=SEAT, host='linux', verify=('tests/*',), supply=account, demand=_one_core)
     assert [(w.platform, w.state) for w in report.claimed] == [('linux', MINE)]
     assert [item.blocked for item in report.queue] == [f'{NOT_ADMITTED}: lacking workstation']
 
@@ -1409,6 +1409,7 @@ _AFFINITY_CASES = {
     'affined-claims-at-once': (('tests/*',), False, True),
     'research-never-claims-it': ((), False, False),
     'research-claims-it-by-the-opt-in': ((), True, True),
+    'research-never-claims-it-with-no-live-verify-seat': ((), False, False),
 }
 
 
@@ -1423,7 +1424,8 @@ def test_a_cluster_seat_claims_a_verify_part_by_the_declared_affinity(server, tm
     answer('GET', f'{API}/statuses/{sha}', (200, []), (200, [_post(1, me)]))
     answer('POST', f'{API}/statuses/{sha}', (201, {}))
     v1 = HostCard('ada/v1', 'bot', 'linux', NOW.isoformat(), verify=('tests/*',))
-    report = _tick(repo, server, seat=SEAT, host='linux', verify=mine, borrow=borrow, cards=[v1])
+    cards = [] if case.endswith('no-live-verify-seat') else [v1]
+    report = _tick(repo, server, seat=SEAT, host='linux', verify=mine, borrow=borrow, cards=cards)
     assert bool(report.claimed) is claimed
     if not claimed:
         assert report.queue[0].blocked.startswith(DEFERRED)

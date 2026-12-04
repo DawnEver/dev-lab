@@ -25,7 +25,7 @@ const { spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { interpreter } = require('./venv_resolver.cjs');
+const { currentEnv, interpreter } = require('./venv_resolver.cjs');
 
 // Facts are shared with Python and installed unchanged beside this launcher.
 function nativeSession(env) {
@@ -84,6 +84,21 @@ if (!python) {
   // VENV-HAS-ITS-INTERPRETER (dev-lab #1288, 2026-12-02): an environment that lost its interpreter (endpoint
   // protection removed it; a reclaim stopped midway) silenced every hook behind one `skipped`. Still no block --
   // the cause and the bootstrap door are named, and the wall is recorded.
+  // VENV-INTERPRETER-QUARANTINED (2026-12-03): antivirus deletes the venv's python.exe and leaves the venv
+  // (pyvenv.cfg, pythonw.exe): that venv is rebuilt in place, not bootstrapped.
+  const gutted = roots.map(currentEnv).find((env) => fs.existsSync(path.join(env, 'pyvenv.cfg')));
+  if (gutted) {
+    const root = roots[roots.map(currentEnv).indexOf(gutted)];
+    process.stderr.write(
+      `[hook] VENV-INTERPRETER-QUARANTINED: ${gutted} lost its interpreter but not its files (likely antivirus ` +
+        `quarantine), so ${process.argv.slice(2).join(' ')} did not run; not a refusal, so it passed -- door: ` +
+        `rebuild that venv from ${root}: <an interpreter carrying dev_lab> -m dev_lab.dev.dep --sync ` +
+        `(ccc: node scripts/setup/setup.js); ask IT for a Sophos exclusion
+`,
+    );
+    recordWall(root, process.argv.slice(2), 'VENV-INTERPRETER-QUARANTINED');
+    process.exit(0);
+  }
   const lost = roots[roots.length - 1];
   process.stderr.write(
     `[hook] VENV-HAS-ITS-INTERPRETER: no interpreter in ${roots.map((root) => path.join(root, '.venv')).join(' or ')}, ` +
@@ -97,6 +112,19 @@ if (!python) {
 }
 
 const args = process.argv.slice(2);
+// BASE-PYTHON-QUARANTINED (2026-12-03): on-access antivirus deletes uv's base python.exe; the venv's interpreter
+// then cannot start and the hook dies unexplained. The venv's pyvenv.cfg names the base: absent, the cause and the
+// reinstall door are named, the wall recorded, and the hook passes.
+const base = baseMissing(python);
+if (base) {
+  process.stderr.write(
+    `[hook] BASE-PYTHON-QUARANTINED: the base python ${base.home} of ${python} has no interpreter (likely ` +
+      `antivirus quarantine), so ${args.join(' ')} did not run; not a refusal, so it passed -- door: ` +
+      `uv python install ${base.version} --reinstall; ask IT for a Sophos exclusion\n`,
+  );
+  recordWall(roots[0], args, 'BASE-PYTHON-QUARANTINED');
+  process.exit(0);
+}
 const run = spawnSync(python, args, { stdio: ['inherit', 'inherit', 'pipe'] });
 const stderr = run.stderr ? run.stderr.toString('utf8') : '';
 const fault = wiringFault(run.status, stderr);
@@ -216,4 +244,22 @@ function recordWall(root, argv, rule) {
     };
     fs.appendFileSync(path.join(dir, 'walls.jsonl'), `${JSON.stringify(line)}\n`);
   } catch {}
+}
+
+// The venv's base interpreter directory and version when pyvenv.cfg names a `home` that no longer exists, else null.
+function baseMissing(python) {
+  let cfg;
+  try {
+    cfg = fs.readFileSync(path.join(path.dirname(path.dirname(python)), 'pyvenv.cfg'), 'utf8');
+  } catch {
+    return null;
+  }
+  const keys = Object.fromEntries(
+    cfg.split(/\r?\n/).map((line) => line.match(/^\s*([\w-]+)\s*=\s*(.*?)\s*$/)).filter(Boolean)
+      .map((m) => [m[1], m[2]]),
+  );
+  // Sophos deletes the executable alone, so its directory standing proves nothing.
+  const exe = path.join(keys.home || '', process.platform === 'win32' ? 'python.exe' : 'python3');
+  if (!keys.home || fs.existsSync(exe)) return null;
+  return { home: keys.home, version: keys.version_info || keys.version || '<version>' };
 }
