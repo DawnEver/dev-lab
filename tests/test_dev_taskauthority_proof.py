@@ -15,7 +15,7 @@ from typing import cast
 import pytest
 from _task_ledger import plant_ledger, typed, typed_payload
 
-from dev_lab.dev import taskauthority
+from dev_lab.dev import taskauthority, taskgrantstore, taskproof
 
 
 @pytest.fixture
@@ -28,7 +28,7 @@ def _hook(payload: str) -> int:
 
 
 def _granted(ledger: Path) -> list[dict[str, object]]:
-    return [e for e in taskauthority.events(ledger) if e['event'] == 'granted']
+    return [e for e in taskgrantstore.events(ledger) if e['event'] == 'granted']
 
 
 def test_the_forged_payload_records_no_grant(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -36,7 +36,7 @@ def test_the_forged_payload_records_no_grant(ledger: Path, capsys: pytest.Captur
     forged = {'prompt': f'approve {code}', 'session_id': 'probe-dryrun'}  # the 2026-12-03 payload: no transcript
     assert _hook(json.dumps(forged)) == 0
     assert 'no transcript_path' in capsys.readouterr().out
-    elsewhere = Path(str(taskauthority.harness_projects())).parent.parent / 'mine' / 'probe-dryrun.jsonl'
+    elsewhere = Path(str(taskproof.harness_projects())).parent.parent / 'mine' / 'probe-dryrun.jsonl'
     assert _hook(json.dumps({**forged, 'transcript_path': str(elsewhere)})) == 0
     assert 'is not' in capsys.readouterr().out, 'a transcript outside the harness projects dir proves nothing'
     assert _granted(ledger) == []
@@ -67,7 +67,7 @@ def test_a_grant_is_spent_only_when_its_transcript_shows_the_user_typed_it(ledge
 
 
 def test_a_grant_written_by_hand_is_never_spent(ledger: Path) -> None:
-    taskauthority.fold(ledger, [json.dumps({'event': 'granted', 'id': 'aa', 'verb': 'open', 'slug': 'x',
+    taskgrantstore.fold(ledger, [json.dumps({'event': 'granted', 'id': 'aa', 'verb': 'open', 'slug': 'x',
                                             'session': 's', 'at': time.time()})])  # fmt: skip
     with pytest.raises(taskauthority.AuthorityRefused, match='records no prompt'):
         taskauthority.consume(ledger, 'open', 'x', session='s')
@@ -95,7 +95,7 @@ def test_a_revoked_grant_is_never_spent_and_is_flagged(ledger: Path, capsys: pyt
     assert taskauthority.main(['revoke', gid, '--reason', 'forged by an agent']) == 0
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'open', 'x', session='s')
-    taskauthority.fold(ledger, [json.dumps({'event': 'consumed', 'id': gid, 'verb': 'open', 'slug': 'x', 'at': 1})])
+    taskgrantstore.fold(ledger, [json.dumps({'event': 'consumed', 'id': gid, 'verb': 'open', 'slug': 'x', 'at': 1})])
     flagged = taskauthority.problem(ledger, 'x', gid)
     assert flagged is not None
     assert flagged == ('error', f'authority {gid} was revoked: forged by an agent')

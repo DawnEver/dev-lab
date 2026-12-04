@@ -12,7 +12,7 @@ import tomllib
 from collections.abc import Sequence
 from typing import Final
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskjournal
+from dev_lab.dev import _task_broadcast, taskdecider, taskjournal
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
 from dev_lab.dev.taskjournal import LINE
@@ -37,7 +37,7 @@ def append(
     """Append ONE line of *verb* (:data:`JOURNAL_VERBS`) to *slug*'s journal and commit it; the line.
 
     A decision carries *mark* (``standing; supersedes D78:5``) in its bracket and is refused from a *seat*
-    (default :func:`~dev_lab.dev.taskauthority.seat`) the task's ``deciders`` omits. *dry_run* validates and returns
+    (default :func:`~dev_lab.dev.taskdecider.seat`) the task's ``deciders`` omits. *dry_run* validates and returns
     the line it would write, writing nothing.
     """
     if verb not in JOURNAL_VERBS:
@@ -50,7 +50,7 @@ def append(
         journal = found.journal
         if verb == 'decide':
             if found.fields.get('deciders'):
-                taskauthority.refuse_undeclared_decider(slug, found.fields, seat or taskauthority.seat())
+                taskdecider.refuse_undeclared_decider(slug, found.fields, seat or taskdecider.seat())
             label = journal.next_free('D') + (f' [{mark}]' if mark else '')
         elif verb == 'open-item':
             label = f'{journal.next_free("O")} open'
