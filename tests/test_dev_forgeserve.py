@@ -1882,3 +1882,36 @@ def test_a_queued_integration_run_holds_the_seats_claims_and_releases_its_pr_run
         assert seen['yields'] is None
         assert sorted(report.in_flight) == sorted([SHA, pr_sha])
         assert slurm.withdrawn == []
+
+
+def test_a_cluster_serve_names_every_sub_phase_in_its_tick_holder_record(monkeypatch, tmp_path: Path) -> None:
+    """Ada 2026-12-04: the serve sat 40 min in its quota guard while the record said only 'serving <repo>'.
+
+    Every step the serve takes is named (:func:`dev_lab.dev.tickholder.phase`), so the wall names the one that ran long.
+    """
+    named: list[str] = []
+    monkeypatch.setattr(forgeserve, 'phase', named.append)
+    monkeypatch.setattr(forgerounds, 'phase', named.append)
+    monkeypatch.setattr(forgerun, 'advance', lambda _root, run, **_k: run)
+    cluster_claim = dataclasses.replace(ME, hpc='ada/alice')
+    work = Work(
+        'integrate/main',
+        SHA,
+        'base',
+        'mine',
+        cluster_claim,
+        cluster=ClusterPart('https://f/o/r.git', 'tests', tmp_path / 'p'),
+    )
+    _serve(monkeypatch, tmp_path, _claimed(work), seat=SEAT, cluster=_Slurm)
+    assert named[:4] == [
+        'reading the runs and the declaration', 'guarding the quota (retention when near it)',
+        'reading the cluster standing', 'reading host cards and reattaching',
+    ]  # fmt: skip
+    assert 'round 1: claiming' in named
+    assert 'waiting on producers' in named
+    assert 'advancing 1 cluster run(s)' in named
+    assert (
+        named.index('advancing 1 cluster run(s)')
+        < named.index('reading host pressure')
+        < named.index('the poller sweep')
+    )
