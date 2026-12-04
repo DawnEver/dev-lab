@@ -156,8 +156,9 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
     When a worktree has *branch* checked out, that checkout is fast-forwarded to *new* (``git merge --ff-only``) so
     ref and files move together; refused, naming the worktree, when it is dirty. Refused by name when the local
     branch holds commits *old* lacks (they would be published unasked) -- unless they are only merges adding
-    nothing *new* lacks (:func:`_only_redundant_merges`, an earlier catch-up whose push never happened): then *new*
-    is pushed straight and the local ref, which a seat may hold checked out, is never moved.
+    nothing *new* lacks (:func:`_only_redundant_merges`, an earlier catch-up whose push never happened): then the
+    local branch is moved to *new* all the same (``git reset --keep`` in a clean checkout), dropping only those
+    merges. The push is always the local branch as itself, never a bare sha (``PUBLISH-IS-THE-LOCAL-REF``).
     """
     ref = f'refs/heads/{branch}'
     checkout = _checkout_of(root, ref)
@@ -169,18 +170,16 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
         check=False,
         timeout=_GIT_TIMEOUT_S,
     ).stdout.strip()
-    if (
+    ahead = bool(
         held
         and held != old
         and _door.run(
             [_GIT, '-C', str(root), 'merge-base', '--is-ancestor', held, old], check=False, timeout=_GIT_TIMEOUT_S
         ).returncode
-    ):
-        if not _only_redundant_merges(root, held, old, new):
-            msg = f'the local {branch} holds commits origin lacks; door: push or drop them, then re-queue'
-            raise CatchUpError(msg)
-        _publish(root, new, ref)
-        return
+    )
+    if ahead and not _only_redundant_merges(root, held, old, new):
+        msg = f'the local {branch} holds commits origin lacks; door: push or drop them, then re-queue'
+        raise CatchUpError(msg)
     if checkout is None:
         _git(root, 'update-ref', ref, new)
     elif _git(checkout, 'status', '--porcelain', '--untracked-files=no').strip():
@@ -189,8 +188,8 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
         )
         raise CatchUpError(msg)
     else:
-        _git(checkout, 'merge', '--ff-only', '--quiet', new)
-    _publish(root, ref, ref)
+        _git(checkout, *(('reset', '--keep', '--quiet') if ahead else ('merge', '--ff-only', '--quiet')), new)
+    _publish(root, ref)
 
 
 def _only_redundant_merges(root: Path, held: str, old: str, new: str) -> bool:
@@ -202,9 +201,9 @@ def _only_redundant_merges(root: Path, held: str, old: str, new: str) -> bool:
     return not _git(root, 'rev-list', '--no-merges', held, f'^{old}', f'^{new}').strip()
 
 
-def _publish(root: Path, source: str, ref: str) -> None:
-    """Push *source* as origin's *ref*; RAISES :class:`CatchUpError` with the network door's remedy."""
-    report = run_network_verb([_GIT, 'push', '--quiet', 'origin', f'{source}:{ref}'], cwd=root)
+def _publish(root: Path, ref: str) -> None:
+    """Push the local branch *ref* as itself; RAISES :class:`CatchUpError` with the network door's remedy."""
+    report = run_network_verb([_GIT, 'push', '--quiet', 'origin', f'{ref}:{ref}'], cwd=root)
     if not report.ok:
         raise CatchUpError(report.remedy)
 
