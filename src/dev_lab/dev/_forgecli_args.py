@@ -179,6 +179,10 @@ def parser() -> argparse.ArgumentParser:
         '--ready-when-current', action='store_true',
         help=f'open a DRAFT the serve marks ready once its head is current (`{forgedraft.READY_WHEN}` in the body)',
     )  # fmt: skip
+    opened.add_argument(
+        '--stacked-on', type=int, action='append', default=[], metavar='N',
+        help='declare PR N the lower layer: the serve marks this draft ready once N merges (`Stacked-On: #N`)',
+    )  # fmt: skip
     return built
 
 
@@ -295,7 +299,9 @@ def labels(args: argparse.Namespace) -> Sequence[str]:
 
 
 def declared_body(args: argparse.Namespace) -> str:
-    """*args*' PR body, with :data:`~dev_lab.dev.forgedraft.READY_WHEN` as its last line when the author declared it."""
-    if not args.ready_when_current:
+    """*args*' PR body, ending with the declared :data:`~dev_lab.dev.forgedraft.STACKED_ON` and ``READY_WHEN`` lines."""
+    lines = [forgedraft.STACKED_ON.format(n=n) for n in args.stacked_on]
+    lines += [forgedraft.READY_WHEN] if args.ready_when_current else []
+    if not lines:
         return args.body
-    return '\n\n'.join([*([args.body] if args.body else []), forgedraft.READY_WHEN])
+    return '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])
