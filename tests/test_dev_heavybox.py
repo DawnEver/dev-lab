@@ -390,3 +390,18 @@ def test_an_out_of_reach_refusal_names_the_existing_doors(tmp_path: Path) -> Non
     assert 'mem = "<n> GiB"' in why
     record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
     assert 'tool.dev_lab.requests' not in heavybox.refused(outcome)[0], 'PLANTED CONTROL: a room refusal'
+
+
+def test_a_claim_larger_than_the_box_is_told_a_retry_cannot_help(tmp_path: Path) -> None:
+    """dev-lab #1468: a claim the box can never admit names its size and the doors, never 'wait for it to drain'."""
+    outcome = tmp_path / 'o.json'
+    said = 'cargo clippy:/r: larger than this box, refused at once -- cpu: 4 asked, 3 is all this box has'
+    record(['--outcome', str(outcome)], Refused(said))
+    (why,) = heavybox.refused(outcome)
+    assert '4 asked, 3 is all this box has' in why
+    assert 'drains' not in why
+    assert 'retry cannot' in why
+    assert 'heavybox.jobs' in why
+    assert heavybox.never_fits(why)
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
+    assert not heavybox.never_fits(heavybox.refused(outcome)[0]), 'PLANTED CONTROL: a room refusal'
