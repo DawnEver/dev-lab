@@ -45,6 +45,15 @@ same text, dated within :data:`_TYPED_SLACK_S` of the grant. The check runs at s
 the prompt to its transcript around the hook, not provably before it. An agent cannot write that transcript through its
 tools (WRITES-STAY-IN-THE-TREE refuses a Write/Edit and a shell redirect, ``cp``, ``tee``, ``Out-File`` there); an
 interpreter it starts can, as it can write this store -- the residual, closed only by a privilege boundary.
+
+THE USER-RUN APPROVE DOOR (user ruling D127): a session whose hooks are off has no prompt row, so the user grants a
+request from a ``!`` prompt instead: ``! python -m dev_lab.dev.taskauthority approve <code>`` (:func:`approve`). The
+session is this process's (:func:`~dev_lab.dev.native_session.session_of`, ``CLAUDE_CODE_SESSION_ID``) and its
+transcript is ``<harness config>/projects/*/<session>.jsonl``; the grant is recorded only when that transcript holds
+the user's bash input of exactly this command (``<bash-input>python -m dev_lab.dev.taskauthority approve
+<code></bash-input>``, the harness's shape, measured 2026-12-04) as a human, main-thread, non-tool line dated within
+:data:`_TYPED_SLACK_S`. Its ``prompt`` is that line, so :func:`consume` proves it the same way. An agent's own Bash
+call is refused by the deny row; were it not, its line in the transcript is a tool call and result, never bash input.
 """
 
 from __future__ import annotations
@@ -69,6 +78,7 @@ from lab_commons.log import emit
 __all__ = [
     'TTL_S',
     'AuthorityRefused',
+    'approve',
     'asks',
     'consume',
     'events',
@@ -84,6 +94,7 @@ __all__ = [
     'revoke',
     'seat',
     'store',
+    'transcript_of',
     'unproven',
 ]
 
@@ -102,6 +113,8 @@ _SESSION: Final = re.compile(r'^[0-9A-Za-z][0-9A-Za-z_-]*$')
 #: rem dated its events in epoch MILLISECONDS: an ``at`` above this is one (epoch seconds reach it in the year 5138).
 _MS_FLOOR: Final = 1e11
 _ROW: Final = 'python -m dev_lab.dev.taskauthority hook'
+_APPROVE_DOOR: Final = 'python -m dev_lab.dev.taskauthority approve'
+_BASH_INPUT: Final = re.compile(r'\s*<bash-input>\s*(.*?)\s*</bash-input>\s*', re.DOTALL)
 #: Why a prompt the user typed wrote no grant: the row that writes grants did not run in the session it was typed in.
 _NOT_LIVE: Final = (
     f"the UserPromptSubmit row `{_ROW}` is not live in that session: the session repo's .claude/settings.json runs "
@@ -159,6 +172,12 @@ def _text(entry: dict[str, object]) -> str | None:
     return content if isinstance(content, str) else None
 
 
+def _plain(text: str) -> str:
+    """*text* stripped; a ``!`` bash input with the padding the harness may put inside its tags removed too."""
+    shell = _BASH_INPUT.fullmatch(text)
+    return f'<bash-input>{shell[1]}</bash-input>' if shell else text.strip()
+
+
 def _typed(entry: object, grant: Mapping[str, object]) -> bool:
     """Whether transcript line *entry* is the user typing *grant*'s prompt in its session, around its time."""
     if not isinstance(entry, dict):
@@ -171,7 +190,7 @@ def _typed(entry: object, grant: Mapping[str, object]) -> bool:
         return False
     return (
         text is not None
-        and text.strip() == str(grant.get('prompt', '')).strip()
+        and _plain(text) == _plain(str(grant.get('prompt', '')))
         and abs(stamp - float(cast('float', grant.get('at', 0)))) <= _TYPED_SLACK_S
     )
 
@@ -352,16 +371,34 @@ def grant_from_prompt(
         raise AuthorityRefused(msg)
     if command := _COMMAND.match(prompt):
         wanted, code = [(command[1], command[2])], None
-    elif approve := _APPROVE.match(prompt):
-        code = approve[1].lower()
-        history = events(ledger)
-        used = {e.get('code') for e in history if e.get('event') == 'granted'}
-        asked = [e for e in _of(history, 'requested', code=code) if code not in used and _live(e, at)]
-        if not asked:
+    elif approval := _APPROVE.match(prompt):
+        code = approval[1].lower()
+        if not (wanted := _asked(ledger, code, at)):
             return None
-        wanted = [(i['verb'], i['slug']) for i in asks(asked[-1])]
     else:
         return None
+    return _record(ledger, wanted, code=code, prompt=prompt, session=session, transcript=transcript, at=at)
+
+
+def _asked(ledger: Path, code: str, at: float) -> list[tuple[str, str]]:
+    """The ``(verb, slug)`` items of live, ungranted request *code*; ``[]`` when there is none."""
+    history = events(ledger)
+    used = {e.get('code') for e in history if e.get('event') == 'granted'}
+    asked = [e for e in _of(history, 'requested', code=code) if code not in used and _live(e, at)]
+    return [(i['verb'], i['slug']) for i in asks(asked[-1])] if asked else []
+
+
+def _record(
+    ledger: Path,
+    wanted: Sequence[tuple[str, str]],
+    *,
+    code: str | None,
+    prompt: str,
+    session: str,
+    transcript: str,
+    at: float,
+) -> list[dict[str, object]]:
+    """Append one grant per *wanted* item, each carrying its proof (*prompt*, *session*, *transcript*)."""
     digest = hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]
     grants: list[dict[str, object]] = [
         {'event': 'granted', 'id': secrets.token_hex(6), 'verb': verb, 'slug': slug, 'session': session,
@@ -374,6 +411,48 @@ def grant_from_prompt(
         for grant in grants:
             _append(file, grant)
     return grants
+
+
+def transcript_of(session: str) -> Path | None:
+    """The harness transcript of *session*: ``<harness projects>/*/<session>.jsonl`` (newest), or ``None``."""
+    if not _SESSION.match(session):
+        return None
+    found = sorted(harness_projects().glob(f'*/{session}.jsonl'), key=lambda p: p.stat().st_mtime)
+    return found[-1] if found else None
+
+
+def approve(
+    ledger: Path, code: str, session: str | None = None, *, now: float | None = None
+) -> list[dict[str, object]]:
+    """The user-run door (D127): grant request *code* when *session*'s transcript shows the user's ``!`` input of it.
+
+    *session* defaults to this process's harness session (:func:`_spender`). :class:`AuthorityRefused` names why
+    nothing was granted: no session, no transcript, no such bash input of the user's within :data:`_TYPED_SLACK_S`, or
+    no live request *code*.
+    """
+    at = time.time() if now is None else now
+    here = _spender() if session is None else session
+    code = code.lower()
+    if not re.fullmatch(r'[0-9a-f]{6}', code):
+        msg = f'{code!r} is no request code (six hex digits)'
+        raise AuthorityRefused(msg)
+    if not here:
+        msg = 'this process runs in no harness session (CLAUDE_CODE_SESSION_ID is unset)'
+        raise AuthorityRefused(msg)
+    transcript = transcript_of(here)
+    if transcript is None:
+        msg = f'no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}'
+        raise AuthorityRefused(msg)
+    prompt = f'<bash-input>{_APPROVE_DOOR} {code}</bash-input>'
+    proof = {'prompt': prompt, 'session': here, 'transcript': str(transcript), 'at': at}
+    if why := unproven(proof):
+        msg = f'{why}: only the user typing `! {_APPROVE_DOOR} {code}` in session {here!r} grants it'
+        raise AuthorityRefused(msg)
+    if not (wanted := _asked(ledger, code, at)):
+        why, _ = _unapproved(events(ledger), code, at)
+        msg = f'approve {code} granted nothing: {why}'
+        raise AuthorityRefused(msg)
+    return _record(ledger, wanted, code=code, prompt=prompt, session=here, transcript=str(transcript), at=at)
 
 
 def _spender() -> str:
@@ -486,25 +565,45 @@ def revoke(ledger: Path, authority: str, reason: str, *, now: float | None = Non
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog='python -m dev_lab.dev.taskauthority',
-        description="The user's authority to open, seat or close a task. Both verbs belong to the harness and the "
-        'user; an agent running either is refused (TASK-AUTHORITY-FROM-THE-HARNESS).',
+        description="The user's authority to open, seat or close a task. Its verbs belong to the harness and the "
+        'user; an agent running any is refused (TASK-AUTHORITY-FROM-THE-HARNESS).',
     )
     verbs = parser.add_subparsers(dest='verb', required=True)
     verbs.add_parser('hook', help="the UserPromptSubmit row: reads the harness's payload on stdin")
+    door = verbs.add_parser('approve', help='grant a request: the user, from a `!` prompt, when hooks are off (D127)')
+    door.add_argument('code', help='the request code, e.g. 2c4bd7')
     gone = verbs.add_parser('revoke', help='revoke a recorded grant: the user, from a `!` prompt')
     gone.add_argument('authority', help='the grant id, e.g. 6197eca2e022')
     gone.add_argument('--reason', required=True, help='why, recorded with the revocation')
     return parser
 
 
+def _approve_door(code: str) -> int:
+    """``approve <code>``, the user's `!` door (D127): 0 with the grants named, 1 with why none was recorded."""
+    from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger  # noqa: PLC0415
+
+    try:
+        grants = approve(ledger(), code)
+    except (AuthorityRefused, ValueError, OSError, LedgerUnresolvedError, TimeoutError) as failed:
+        emit(f'[task] approve refused: {failed}')
+        return 1
+    for grant in grants:
+        verb, slug = grant['verb'], grant['slug']
+        emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {TTL_S // 60} min)')
+    emit(f'[task] apply them in order: python -m dev_lab.dev.task apply {code.lower()}')
+    return 0
+
+
 def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
-    """``hook``: the ``UserPromptSubmit`` row, always exit 0; ``revoke <id> --reason``. Usage never reads stdin."""
+    """``hook``: the ``UserPromptSubmit`` row, exit 0; ``approve <code>``; ``revoke <id>``. Usage never reads stdin."""
     try:
         args = _parser().parse_args(sys.argv[1:] if argv is None else list(argv))
     except SystemExit as done:  # --help or a usage error: argparse has said it, and stdin stays unread
         return int(done.code or 0)
     from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger  # noqa: PLC0415
 
+    if args.verb == 'approve':
+        return _approve_door(args.code)
     if args.verb == 'revoke':
         try:
             revoke(ledger(), args.authority, args.reason)
@@ -525,8 +624,8 @@ def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
                      f'python -m dev_lab.dev.task {verb} {slug} ...')  # fmt: skip
             if grants and 'code' in grants[0]:
                 emit(f'[task] or apply them in order: python -m dev_lab.dev.task apply {grants[0]["code"]}')
-            if grants is None and (approve := _APPROVE.match(prompt)):
-                code = approve[1].lower()
+            if grants is None and (approval := _APPROVE.match(prompt)):
+                code = approval[1].lower()
                 why, asked = _unapproved(events(ledger()), code, time.time())
                 emit(f'[task] approve {code} granted nothing: {why}.\nDoor: python -m dev_lab.dev.task request '
                      f'{asked} "<goal>", and the user approves the new code')  # fmt: skip

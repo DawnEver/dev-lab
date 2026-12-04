@@ -10,6 +10,7 @@ import io
 import json
 import time
 from pathlib import Path
+from typing import cast
 
 import pytest
 from _task_ledger import plant_ledger, typed, typed_payload
@@ -72,7 +73,9 @@ def test_a_grant_written_by_hand_is_never_spent(ledger: Path) -> None:
         taskauthority.consume(ledger, 'open', 'x', session='s')
 
 
-@pytest.mark.parametrize('argv', [['--help'], ['hook', '--help'], ['hook', 'extra'], ['bogus'], []])
+@pytest.mark.parametrize(
+    'argv', [['--help'], ['hook', '--help'], ['approve', '--help'], ['approve'], ['hook', 'extra'], ['bogus'], []]
+)
 def test_usage_never_reads_stdin(ledger: Path, argv: list[str]) -> None:
     class _Untouchable(io.StringIO):
         def read(self, *_: object) -> str:
@@ -108,3 +111,49 @@ def test_a_grant_is_spent_only_by_the_session_it_was_granted_to(ledger: Path) ->
     with pytest.raises(taskauthority.AuthorityRefused, match='runs in no harness session'):
         taskauthority.consume(ledger, 'seat', 'gaps', session='')
     assert taskauthority.consume(ledger, 'seat', 'gaps', session='probe-dryrun'), 'planted control: its own session'
+
+
+def _bash(code: str) -> str:
+    """The harness's transcript text of the user's ``! python -m dev_lab.dev.taskauthority approve <code>``."""
+    return f'<bash-input>python -m dev_lab.dev.taskauthority approve {code}</bash-input>'
+
+
+def test_the_user_run_approve_door_grants_from_their_bash_input(ledger: Path) -> None:
+    """D127: with hooks off, the user's `!` approve is proven by the session's own transcript and spent by it."""
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'g'}])
+    typed(_bash(code).replace('<bash-input>', '<bash-input> '), 'sess-u')  # the harness may pad the input
+    grants = taskauthority.approve(ledger, code, 'sess-u')
+    assert [(g['verb'], g['slug'], g['code']) for g in grants] == [('open', 'x', code)]
+    assert taskauthority.consume(ledger, 'open', 'x', session='sess-u') == grants[0]['id']
+
+
+@pytest.mark.parametrize(
+    ('line', 'why'),
+    [
+        (None, 'no transcript'),  # the user typed nothing in this session
+        ({'toolUseResult': {'stdout': ''}}, 'holds no message the user typed'),  # an agent's tool-call line
+        ({'type': 'assistant'}, 'holds no message the user typed'),
+        ({'isSidechain': True}, 'holds no message the user typed'),
+        ({'at': time.time() - 3600}, 'holds no message the user typed'),  # a stale line, replayed
+        ({'session': 'sess-other'}, 'no transcript'),  # another session's transcript
+    ],
+)
+def test_the_approve_door_refuses_without_the_users_own_bash_input(
+    ledger: Path,
+    line: dict[str, object] | None,
+    why: str,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'g'}])
+    if line is not None:
+        fields = dict(line)
+        session = str(fields.pop('session', 'sess-r'))
+        at = cast('float | None', fields.pop('at', None))
+        typed(_bash(code), session, at=at, **fields)
+    with pytest.raises(taskauthority.AuthorityRefused, match=why):
+        taskauthority.approve(ledger, code, 'sess-r')
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'sess-r')
+    assert taskauthority.main(['approve', code]) == 1
+    assert 'approve refused' in capsys.readouterr().out
+    assert _granted(ledger) == []
