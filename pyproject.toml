@@ -432,6 +432,7 @@ pending = [
     "src/dev_lab/dev/servelock.py",
     "src/dev_lab/dev/sessionbranch.py",
     "src/dev_lab/dev/shadow_build.py",
+    "src/dev_lab/dev/shellplace.py",
     "src/dev_lab/dev/storage.py",
     "src/dev_lab/dev/taskgate.py",
     "src/dev_lab/dev/taskkeys.py",
