@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import taskclaim, taskremind
+from dev_lab.dev import task, taskclaim, taskremind
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.labsession import holder
 
@@ -396,8 +396,6 @@ def test_a_dry_run_start_validates_and_makes_no_branch_worktree_ref_or_pr(
     forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """v1 #2387: `task start --dry-run` published a claim; PLANTED CONTROL: the same start without it does publish."""
-    from dev_lab.dev import task  # noqa: PLC0415
-
     _open_ledger(tmp_path, monkeypatch)
     monkeypatch.setattr(taskclaim, 'client_for', _no_forge)
     one = _clone(forge, tmp_path / 'one')

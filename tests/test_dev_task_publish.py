@@ -148,7 +148,11 @@ def test_a_fetch_head_with_two_merge_lines_cannot_mislead_the_publish(clone: Pat
     (clone / '.git' / 'FETCH_HEAD').write_text('\n'.join(lines) + '\n', encoding='utf-8')
     merged = [line.split('\t')[0] for line in lines]  # what `git pull` merges: every for-merge line
     planted = subprocess.run(
-        [_GIT, '-C', str(clone), 'merge', '--ff-only', *merged], check=False, capture_output=True, text=True
+        [_GIT, '-C', str(clone), 'merge', '--ff-only', *merged],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
     )
     assert planted.returncode != 0, 'the control: a pull merges every for-merge line, and no fast-forward reaches two'
     assert taskpublish.publish(clone) is None

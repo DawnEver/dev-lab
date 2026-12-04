@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import re
 import shutil
-import subprocess
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -69,6 +68,8 @@ _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 120
 #: The bound (s) on the claim push; a push past it may still have LANDED, so origin is read before anything goes.
 _PUSH_TIMEOUT_S = 120
+#: The exit the retry door reports for an attempt its bound stopped.
+_TIMED_OUT: Final = 124
 #: The waits (s) before each read of origin's claim ref after its push, whatever the push said (v1 #2544): a slow
 #: or timed-out push may have landed, and a forge or mirror may show it late. About 30 s with the reads themselves.
 #: A full object name as ls-remote prints it.
@@ -320,19 +321,20 @@ def _local_claim(root: Path, branch: str, me: str) -> tuple[str, Path]:
 
 
 def _push(root: Path, branch: str) -> tuple[int, str]:
-    """The claim push from *root*, as itself; a timeout is an exit like any other (124), never a raise.
+    """The claim push from *root*, as itself, through the retry door; a timeout is an exit like any other (124).
 
     From the checkout running the command, never the task's worktree: that is made only once the claim landed, since
-    a fresh worktree of a native repo has no venv for the push gates (dev-lab #1472).
+    a fresh worktree of a native repo has no venv for the push gates (dev-lab #1472). A retried push of the same sha
+    is idempotent, and origin is read after it whatever it said.
     """
-    try:
-        done = _door.run(
-            [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
-            capture_output=True, text=True, encoding='utf-8', check=False, timeout=_PUSH_TIMEOUT_S,
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
-        return 124, f'git push timed out after {_PUSH_TIMEOUT_S} s'
-    return done.returncode, (done.stdout.strip() or done.stderr.strip())
+    report = run_network_verb(
+        [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
+        timeout=_PUSH_TIMEOUT_S,
+    )  # fmt: skip
+    said = report.attempts[-1].output.strip() if report.attempts else ''
+    if not said and report.returncode == _TIMED_OUT:
+        said = f'git push timed out after {_PUSH_TIMEOUT_S} s'
+    return report.returncode, said
 
 
 def _last(said: str) -> str:
