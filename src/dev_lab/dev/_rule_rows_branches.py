@@ -262,7 +262,7 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
             'user ruling 2026-11-23: the branch IS the task, no binding store), one feature per PR. A flat '
             '`pr/<feature>`, the bare `pr/<task>` (which git cannot hold beside its heads) and a head naming a task '
             'the ledger does not hold open are refused at pre-push in the `session-branch` row, naming the door. '
-            'A human push and the forge are not judged.'
+            'A human push, the forge and a machine branch (`MACHINE_BRANCHES`, the rolling `pr/relock`) are not judged.'
         ),
         ('tests/test_dev_sessionbranch.py',),
     ),
