@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 from _forge_fake import git_out, run_git
@@ -22,6 +23,9 @@ from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgework import GITEA
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.platformparts import standing
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 _DECLARED = Policy(integration='integrate/main')  # every repo declares its integration branch (D83)
 
@@ -179,8 +183,9 @@ def test_an_optional_need_part_is_never_a_forge_candidate(tmp_path: Path, monkey
     monkeypatch.setattr(forgeschedule, '_part_refs', lambda *_a, **_k: refs)
     monkeypatch.setattr(forgeschedule, 'head_login', lambda *_a: 'bob')
     monkeypatch.setattr(forgeschedule, '_requests', lambda *_a, **_k: [])
+    client = cast('Client', SimpleNamespace(backend=GITEA))
     found = forgeschedule.candidates(
-        repo, SimpleNamespace(backend=GITEA), repo='o/r', parts=lambda _sha: ('base', 'jmag', 'jmag+windows'),
+        repo, client, repo='o/r', parts=lambda _sha: ('base', 'jmag', 'jmag+windows'),
         schedule=Schedule(), policy=_DECLARED, now=NOW,
     )  # fmt: skip
     assert {(one.ref, one.platform) for one in found} == {('pr/x', 'base'), ('integrate/main', 'base')}
