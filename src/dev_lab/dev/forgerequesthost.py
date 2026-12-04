@@ -84,7 +84,10 @@ def untrusted(root: Path, sha: str, author: str, *, trunks: Sequence[str], autho
             return ''
     who = author or 'its unresolved author'
     on = ' nor '.join(trunks)
-    return f"{sha[:12]} is on neither {on}, and {who} is not in this host's [{REQUESTS_TABLE}] authors"
+    return (
+        f"{sha[:12]} is on neither {on}, and {who} is not in this host's [{REQUESTS_TABLE}] authors: land it on "
+        f"{trunks[0]}, or add {who} to [{REQUESTS_TABLE}] authors in this account's hosts/<cluster>-<user>.toml"
+    )
 
 
 #: The mark of the one comment a request waiting past ``request_unadmitted`` gets.
