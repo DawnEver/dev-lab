@@ -211,3 +211,6 @@ def merge_outputs(texts: Sequence[str], range_: str) -> str:
         **({'disposed': list(gone.values())} if gone else {}),
     }  # fmt: skip
     return json.dumps(merged, ensure_ascii=False)
+
+
+__provenance__ = ('original',)

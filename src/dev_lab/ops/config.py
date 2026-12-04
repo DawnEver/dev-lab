@@ -133,6 +133,13 @@ class Upgrade:
     python_dir: str = '/opt/dev-lab/python'
 
 
+#: A break-glass wave's bounds (user ruling D495, 2026-12-04): a week and a thousand merges, BOTH the window and cap
+#: ``forge breakglass open`` asks for when none is named AND the role's default ceilings (``wave_ceiling``,
+#: ``max_merges_max``). The one source of either bound; a host may declare a lower ceiling.
+WAVE_HOURS: Final = 168.0
+WAVE_MERGES: Final = 1000
+
+
 @dataclass(frozen=True)
 class Breakglass(Placement, HttpsDoor):
     """The emergency merge: the restricted account and its keys, the repos it serves, a token per forge, the waves.
@@ -146,9 +153,9 @@ class Breakglass(Placement, HttpsDoor):
 
     ``state`` is a directory (the waves and their reports). A wave's window and merge cap are the params of the
     ``breakglass.wave`` consent credential that opens it (:mod:`dev_lab.ops.consent`); the role declares only their
-    CEILINGS (user ruling 2026-11-06): ``wave_ceiling`` the longest window (a duration, ``"24 h"``), ``max_merges_max``
-    the largest cap (``0`` = no ceiling). A non-positive or NaN window ceiling and a negative cap ceiling are refused at
-    load.
+    CEILINGS (user ruling 2026-11-06): ``wave_ceiling`` the longest window (a duration, default :data:`WAVE_HOURS`),
+    ``max_merges_max`` the largest cap (default :data:`WAVE_MERGES`; ``0`` = no ceiling). A non-positive or NaN window
+    ceiling and a negative cap ceiling are refused at load.
     ``tick`` is when the timer ends expired waves and resends a wave summary no alert channel delivered (a systemd
     ``OnCalendar``). ``family`` is the break-glass processes' lab-commons family layer, ``{source, file, max_age}``:
     a wave reads who produces each repo's tests from the family's roles binding (:mod:`dev_lab.dev.roles`, D73), so
@@ -165,8 +172,8 @@ class Breakglass(Placement, HttpsDoor):
     apps: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     keys: tuple[str, ...] = ()
     min_reason: int = 10
-    wave_ceiling: float = quantity('duration', 24 * 3600.0, retired=('wave_hours_max', 'h'))  # seconds
-    max_merges_max: int = 0
+    wave_ceiling: float = quantity('duration', WAVE_HOURS * 3600.0, retired=('wave_hours_max', 'h'))  # seconds
+    max_merges_max: int = WAVE_MERGES
     tick: str = 'hourly'
     family: Mapping[str, Any] = field(default_factory=dict)
 

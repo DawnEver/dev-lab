@@ -16,7 +16,10 @@ lost or deleted one), with no code: re-delivery, never a new grant (:meth:`.issu
 user certificate over the public key *K* (no code: the credential is the proof; :mod:`dev_lab.ops.sshca`), kept beside
 it; the next ssh call to an account it names presents it (``-o CertificateFile=``).
 
-``grant`` grants one credential. ``plan`` prints what a plan's ONE code would open and consent to, and the digest to
+``grant`` grants one credential; ``grant --via telegram`` asks no code -- the user taps Approve on the message the
+issuer posts to the declared chat, and the grant waits for it, bounded (:mod:`dev_lab.ops.consent.tap`, PROPOSED).
+
+``plan`` prints what a plan's ONE code would open and consent to, and the digest to
 name, and OFFERS it for a code only when :func:`dev_lab.ops.consent.door.offer` passes (a green ``planrun
 preflight`` of this plan, an issuer this client agrees with); else it exits 2 naming the blocker, and no code is
 asked. It needs no code, so it is the check to run right BEFORE asking: it says the seconds the preflight still
@@ -56,6 +59,7 @@ from dev_lab.ops.consent.door import (
     plan_preflights,
 )
 from dev_lab.ops.consent.plan import parsed, show
+from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
 
 __all__ = ['main']
 
@@ -69,6 +73,8 @@ def main(
     granting = verbs.add_parser('grant')
     granting.add_argument('request', type=Path, help='the request JSON an agent prepared')
     granting.add_argument('--code', default=None, help='the cluster code the USER gave (else stdin or a prompt)')
+    granting.add_argument('--via', choices=(TELEGRAM,), default=None,
+                          help='telegram: no code; the user taps Approve on the message the issuer posts')  # fmt: skip
     verbs.add_parser('preflight', help='prove a request can be granted, with no code; writes its receipt').add_argument(
         'request', type=Path, help='the request JSON an agent prepared'
     )
@@ -109,6 +115,8 @@ def main(
         if args.verb == 'certify':
             kept = certify(args.credential, args.principal, public_key_file=args.public_key, table=table, send=send)
             said = f'[consent] certified: {kept}'
+        elif args.via:
+            said = f'[consent] granted: {_tapped(args, table, send)}'
         else:
             said = f'[consent] granted: {grant(args.request, code=args.code)}'
     except (ConsentRefused, OSError, ValueError) as refused:
@@ -116,6 +124,15 @@ def main(
         return 2
     emit(said)
     return 0
+
+
+def _tapped(args: argparse.Namespace, table: Mapping[str, Any] | None, send: Send) -> Path:
+    """``grant --via telegram``: the credential the user's press approved; a code beside it is refused."""
+    if args.code is not None:
+        msg = 'a code and --via telegram are two ways to approve: give one'
+        raise ConsentRefused(msg)
+    request = json.loads(args.request.read_text(encoding='utf-8'))
+    return tap_grant(request, table=table, send=send)[0]
 
 
 def _receipts() -> int:

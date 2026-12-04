@@ -3,11 +3,13 @@
 A seat claims a ``forge try`` / ``forge request`` and runs it as a Slurm job through the path it runs a
 ``tests/<part>`` part (:mod:`dev_lab.dev.forgerun`): the request's selection is the run's ``collect``
 (:func:`seat_collect`). Only the repository's own test producer (:data:`~dev_lab.dev.forgerequest.TESTS`) maps onto
-that path; any other producer waits for a box. A research seat never claims one.
+that path; any other producer waits for a box. WHICH seat runs one is the family's roles binding: the seat whose
+grant role executes the repo's ``tests`` (:func:`dev_lab.dev.forgetake.seat_runs`, #1480); a research seat runs
+only a request its task pins to it (:func:`role_refusal`).
 
 THE BOUND KEEPS PART WORK FIRST. The seat's machine file declares what one request may ask and how many run at once::
 
-    [serve.requests]     # PROPOSED (2026-12-03); absent: the seat runs no request
+    [serve.requests]     # PROPOSED (2026-12-03); absent: no cap beyond the roles binding
     cpu = 4
     mem = "16 GiB"
     wall = "2 h"
@@ -34,7 +36,7 @@ from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared
 from dev_lab.dev.forgeschedule import NO_HOST
-from dev_lab.dev.hpcaccount.spec import RESEARCH, VERIFICATION
+from dev_lab.dev.hpcaccount.spec import RESEARCH
 
 __all__ = [
     'ASSIGN_DOOR',
@@ -130,12 +132,10 @@ def seat_refusal(
 
 
 def _unrunnable(bound: RequestBound | None, declared: Declared) -> str:
-    """Why this seat never runs *declared* as it stands: no bound, a producer off the part path, or over the bound."""
-    if bound is None:
-        return f'{NO_HOST} on this cluster seat runs a request: it declares no {TABLE} bound'
+    """Why this seat never runs *declared* as it stands: a producer off the part path, or over a declared bound."""
     if declared.name != TESTS:
         return f'{NO_HOST} on a cluster seat runs producer {declared.name!r}: a seat runs only the {TESTS!r} producer'
-    return bound.over(declared.cpu, declared.mem / GB, declared.wall)
+    return '' if bound is None else bound.over(declared.cpu, declared.mem / GB, declared.wall)
 
 
 def _waiting(
@@ -173,16 +173,15 @@ def pinned_task(labels: Sequence[str]) -> str:
 def role_refusal(role: str, account: str, pin: str, *, task: str, record: str | None, now: datetime) -> str:
     """Why a seat of *role* under *account* claims no request pinned to *pin* (``''``: unpinned) now.
 
-    A verification seat runs unpinned requests and those pinned to itself. A research seat runs ONLY a request
-    pinned to its own account by the session that owns it (*origin_host*, the request's vouched host card, against
-    ``[[hpc.grant]] session``; user ruling 2026-12-03, #705). Any other role runs none.
+    No seat runs a request pinned to another. A research seat runs ONLY a request pinned to its own account for the
+    task the allocation record assigns it (user ruling 2026-12-03, #705). Any other seat the roles binding admitted
+    (:func:`dev_lab.dev.forgetake.seat_runs`: the repo's ``tests`` executor, #1480) runs unpinned requests and those
+    pinned to itself.
     """
     if pin and pin != account:
         return f'{NO_HOST}: it is pinned to seat {pin}, not this seat ({account})'
-    if role == VERIFICATION:
-        return ''
     if role != RESEARCH:
-        return f'{NO_HOST} on a {role or "role-less"} cluster seat runs a request: only a verification seat does'
+        return ''
     return _research_refusal(account, pin, task=task, record=record, now=now)
 
 

@@ -90,3 +90,7 @@ def declaration(
         msg = f'released, not served this tick: {cause}'
         raise DeclarationRefused(msg) from unread
     return table, capable, priority, serves, verify, role
+
+
+# the declaration a serve reads, refused by name, split from forgeserve (2026-11-22)
+__provenance__ = ('original',)

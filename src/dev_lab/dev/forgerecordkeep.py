@@ -115,3 +115,7 @@ def doomed_of(
 def generationless_of(found: Sequence[Attachment]) -> tuple[Attachment, ...]:
     """The unit results of *found* named in the old, generation-less format; nothing else ever matches."""
     return tuple(item for item in found if GENERATIONLESS_UNIT_RESULT.match(item.name))
+
+
+# the prune selection split out of forgerecords (2026-11-15)
+__provenance__ = ('original',)

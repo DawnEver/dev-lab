@@ -85,6 +85,37 @@ work_max_idle = "14 d"       # close a WORK issue not updated for longer than th
 - lab-commons declares no table: it runs on the defaults. A downstream repo declares the table only to tune
   a value; the keys are refused by name when unknown.
 
+## Closing by cause (PROPOSED)
+
+Age (above) is the backstop. A family forge that opens hundreds of issues a day needs each artifact to close
+when its CAUSE is settled, not 14 days later. The user's ruling is that nothing is capped or refused at the open:
+the defect is the missing cleanup. These rules join `forge tidy` on the same tick, the same one listing, the same
+one summary comment, and `--dry-run`. Each close comments its cause on the issue, and a closed issue reopens to
+undo. A rule that closes another seat's item is listed by `forge tidy --dry-run` for one review round before it is
+switched on (`[tool.dev_lab.forge.issue_hygiene]` keys, default off until ratified).
+
+| # | closes | when | cites |
+|---|---|---|---|
+| 1 | a request (`forge:request`) | a newer request names the same head ref; its PR merged or closed; its ref is gone; or its requested status exists at its sha | the superseding issue and sha, the PR, or the verdict |
+| 2 | a `decision`/`question` issue | a task-ledger decision `D<n>` cites `#N` | the `D<n>` and its task |
+| 3 | any issue | a commit carrying `Fixes #N` / `Closes #N` reaches the INTEGRATION branch (today: only the default branch) | the commit and its PR |
+| 4 | a PR | its head is already in its base (`forge pr close-landed`, now run on the tick) | the base commit holding it |
+| 5 | a PR | another PR carries its content (`forge pr close-superseded N --by M`) and fold evidence holds: every commit of `N` is reachable from `M`'s head, or a patch-id match | `M` and the evidence |
+| 6 | a duplicate `wall` issue | a newer one with the same signature (check id plus message, values stripped); the newer one becomes a +1 comment on the oldest | the surviving issue |
+
+### Ownership follows the ledger (PROPOSED)
+
+Each open PR and issue maps to the task owning the module it touches (the ledger's `modules:`, D505), and so to
+that task's seat. When the authoring session shows no activity for `orphan_after` (default 6 h), the item joins the
+seat's queue: `task next` surfaces it first, and the seat syncs it, answers its comments and lands or closes it. A
+PR touching modules of several tasks goes to the task owning most of its changed lines.
+
+### A digest per seat (PROPOSED)
+
+The feed renders, per seat, ONE digest upserted in place on the seat's task issue: new comments on its items, its
+open questions (`Q<n>`, #1521), its reds, and its orphaned items. A seat reads one page per tick instead of every
+raw comment, so an order addressed to a seat reaches it.
+
 ## Labels the machinery reads
 
 | label | read by | effect |

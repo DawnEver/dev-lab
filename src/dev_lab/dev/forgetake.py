@@ -37,6 +37,7 @@ from lab_commons.box import release
 from lab_commons.compute.admission import Admission
 from lab_commons.compute.learned import BOX_WALL_S
 from lab_commons.compute.model import REQUEST, Candidate, Job, Ranked, Resources, Schedule, Supply
+from lab_commons.compute.probe import OS_NAMES
 from lab_commons.compute.serves import EVERY, Serves
 from lab_commons.hpc.declared import OutdatedKit
 from lab_commons.hpc.needsets import declared_at
@@ -59,6 +60,7 @@ from dev_lab.dev.forgeclaim import (
 from dev_lab.dev.forgecoalesce import behind
 from dev_lab.dev.forgerequest import (
     CONTEXT_PREFIX,
+    TESTS,
     Declared,
     UndeclaredRequest,
     declared_request,
@@ -80,11 +82,12 @@ from dev_lab.dev.forgeseatrequest import (
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.forgewait import RESEARCH_SEAT_DOOR, Box, Outlook
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.hpcaccount.spec import RESEARCH
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import UndeclaredPart, cluster_part, part_context, producer_argv
 from dev_lab.dev.testcost import Budget, beyond_budget, fits_nowhere, part_costs
 
-__all__ = ['ClaimPass', 'skips']
+__all__ = ['ClaimPass', 'seat_runs', 'skips']
 
 
 def skips(serves: Serves, kind: str, needs: Collection[str]) -> str:
@@ -149,6 +152,9 @@ class ClaimPass:
     #: Who holds a cluster account's files (:func:`dev_lab.dev.retentionheld.files_held`), counted once per pass and
     #: only for a ``files`` refusal: ``lacking files`` alone read as a silent stall (v1 #1 61252).
     files_held: Callable[[], str] = lambda: ''
+    #: Whether the family's roles binding names THIS cluster seat's grant role as the repo's ``tests`` executor
+    #: (:func:`dev_lab.dev.roles.performs_on`, D73): only then does the seat run the repo's test requests.
+    runs_tests: bool = False
     _held: str | None = None
     #: A cluster seat's ``[deploy] role``: only a verification seat claims a request (ruling 2026-12-03).
     seat_role: str = ''
@@ -285,8 +291,9 @@ class ClaimPass:
         """A request: refused at its commit when no host could ever reproduce it, waiting while THIS host cannot.
 
         The commit's own defects -- a sha origin does not serve, an undeclared producer, no lock -- are
-        refused on its context. This host's -- a cluster seat, an author it does not run for off the
-        trunks, a git source it cannot fetch -- leave it waiting, named, for a host that can.
+        refused on its context. This host's -- a cluster seat for any but the test requests it executes, an author
+        it does not run for off the trunks, a git source it cannot fetch -- leave it waiting, named, for a host that
+        can.
         """
         why, declared = wanted.refused or unserved(self.root, one.sha), None
         try:
@@ -296,7 +303,7 @@ class ClaimPass:
         why = why or unreproducible(self.root, one.sha)
         if why or declared is None:
             return one, f'{REFUSED_AT_COMMIT} {why}'
-        if why := self._not_here(one, wanted):
+        if why := self._not_here(one, wanted, declared):
             self.unservable.add(wanted.key)
             return one, why
         one = dataclasses.replace(one, argv=declared.argv, producer=declared.name, wall_s=round(declared.wall))
@@ -305,25 +312,40 @@ class ClaimPass:
             one = dataclasses.replace(one, cluster=dataclasses.replace(part, collect=seat_collect(wanted.paths)))
         return one, ''
 
-    def _not_here(self, one: Work, wanted: Candidate) -> str:
-        """Why THIS host does not run the request *one*, ``''`` when it does (its sources probed once a tick)."""
-        if self.serve.hpc and (why := self._seat_refusal(wanted)):
-            return why
+    def _not_here(self, one: Work, wanted: Candidate, declared: Declared) -> str:
+        """Why THIS host does not run the request *one* (producing *declared*), ``''`` when it does.
+
+        A cluster seat runs ONE kind of request: the repository's own test producer (:data:`TESTS`) over a linux
+        need-set, and only when the family's roles binding names the seat's grant role as the repo's ``tests``
+        executor (:attr:`runs_tests`) -- or, on a research seat, when the request is pinned to it (``forge request
+        tests --seat <account>``, user ruling 2026-12-03, #705). Every other request waits for a host off the
+        cluster. The seat's role, the allocation record and its ``[serve.requests]`` bound then decide
+        (:meth:`_seat_refusal`); trust and reachability apply alike (its sources probed once a tick).
+        """
+        if self.serve.hpc:
+            pinned_here = self.seat_role == RESEARCH and bool(pinned_seat(wanted.labels))
+            if not seat_runs(declared, runs_tests=self.runs_tests or pinned_here):
+                return f'{NO_HOST} on a cluster seat runs a request'
+            if why := self._seat_refusal(wanted, declared):
+                return why
         if why := untrusted(self.root, one.sha, wanted.origin, trunks=self.trunks, authors=self.authors):
             return why
         if one.sha not in self.reached:
             self.reached[one.sha] = unreachable_source(self.root, one.sha)
         return self.reached[one.sha]
 
-    def _seat_refusal(self, wanted: Candidate) -> str:
-        """Why THIS cluster seat does not claim the request *wanted* now, ``''`` when it does (ruling 2026-12-03)."""
+    def _seat_refusal(self, wanted: Candidate, declared: Declared | None = None) -> str:
+        """Why THIS cluster seat does not claim the request *wanted* (producing *declared*) now, ``''`` when it does.
+
+        Ruling 2026-12-03; *declared* defaults to the request's declaration read now.
+        """
         account = self.serve.hpc.rpartition('/')[2]
         pin = pinned_seat(wanted.labels)
         task = pinned_task(wanted.labels)
         if why := role_refusal(self.seat_role, account, pin, task=task, record=self.allocation, now=self.now):
             return why
         return seat_refusal(
-            self.request_bound, self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,
+            self.request_bound, declared or self._declared(wanted), sha=wanted.sha, runs=self.seat_runs,
             parts_waiting=self.parts_waiting, held_cores=self.request_cores,
         )  # fmt: skip
 
@@ -432,8 +454,26 @@ class ClaimPass:
         return one, ''
 
 
+def seat_runs(declared: Declared, *, runs_tests: bool) -> bool:
+    """Whether a cluster seat runs the request producing *declared*.
+
+    Only :data:`TESTS` over a linux need-set, on a seat the roles binding names as the repo's ``tests`` executor
+    (*runs_tests*, :func:`dev_lab.dev.roles.performs_on`).
+    """
+    return runs_tests and declared.name == TESTS and _linux(declared.needs)
+
+
+def _linux(needs: frozenset[str]) -> bool:
+    """Whether *needs* names no OS but linux: what a cluster seat can satisfy."""
+    return not (needs & (set(OS_NAMES.values()) - {OS_NAMES['linux']}))
+
+
 def _part_producer(root: Path, work: Work, *, hpc: bool) -> Work:
     """*work* carrying what produces its part: a cluster part on a cluster seat, else the sha's producer argv."""
     if hpc:
         return dataclasses.replace(work, cluster=cluster_part(root, work.sha))
     return dataclasses.replace(work, argv=tuple(producer_argv(root, work.platform, sha=work.sha)))
+
+
+# ORIGINAL: split out of forgetick/forgeserve inside the kit; no consumer held them.
+__provenance__ = ('original',)

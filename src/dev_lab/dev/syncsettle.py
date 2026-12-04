@@ -77,3 +77,7 @@ def settle(
         "conflicted file ('<path>: <class> -- <why>', MERGE-RESOLUTION-DECLARED) -- or drop it with git merge --abort"
     )
     return f'{STEP_FAILED}: {cause}\nDoor: {door}'
+
+
+# split from forgesync at the module-size band: a failed step's pending merge (#1861, 2026-12-03)
+__provenance__ = ('original',)

@@ -22,7 +22,7 @@ from lab_commons.log import emit
 from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import declared_target, in_checkout
-from dev_lab.dev.hpcaccount.look import REPO_NAME
+from dev_lab.dev.hpcaccount.lookwords import REPO_NAME
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
 

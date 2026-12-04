@@ -454,3 +454,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         return 1
     emit(f'[hosts] {args.host}: {outcome}')
     return 0
+
+
+__provenance__ = ('original',)

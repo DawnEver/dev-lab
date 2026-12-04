@@ -101,6 +101,10 @@ _EXACT: Final = re.compile(r'^\d+\.\d+\.\d+$')
 _UV_PINNED: Final = re.compile(r'^(?P<lead>version\s*=\s*)"(?P<version>[^"\n]*)"', re.MULTILINE)
 #: A release tag ``ls-remote`` lists: ``<sha>\trefs/tags/0.13.7``; a pre-release tag has a suffix and never matches.
 _UV_FOLLOW: Final = re.compile(r'^follow\s*=\s*"(?P<policy>[^"\n]*)"', re.MULTILINE)
+#: The refusal of a held requirement, naming its door: the reason the hold is kept.
+UNREASONED_HOLD: Final = (
+    'holds a requirement below the newest with no reason -- say why in a # comment on its line or the line above'
+)
 _RELEASE_TAG: Final = re.compile(r'\trefs/tags/v?(?P<version>\d+\.\d+\.\d+)$', re.MULTILINE)
 
 
@@ -368,5 +372,5 @@ def lock_problems(root: Path, sha: str) -> tuple[str, ...]:
     if _git(root, 'cat-file', '-e', f'{sha}:{LOCK}')[0] != 0:
         return (f'{sha[:12]} commits no {LOCK}: its environment would be whatever resolves on the day',)
     _, manifest = _git(root, 'show', f'{sha}:pyproject.toml')
-    holds = tuple(f'{hold} holds a requirement below the newest with no reason' for hold in unreasoned_holds(manifest))
+    holds = tuple(f'{hold} {UNREASONED_HOLD}' for hold in unreasoned_holds(manifest))
     return holds + toolchain_problems(root, sha)

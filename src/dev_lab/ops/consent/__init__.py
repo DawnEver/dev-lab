@@ -8,6 +8,8 @@ ruling 2026-11-08) -- only through the ONE door that refuses, before the code, a
 with or a plan no green preflight offered (:mod:`.door`); an irreversible action registers
 its use online (:func:`.client.redeem`). Break-glass waves open on ``breakglass.wave`` credentials
 (:mod:`dev_lab.ops.breakglass`).
+PROPOSED: a lone request may instead be approved by the user's Telegram press (:mod:`.tap` on the issuer,
+:mod:`.tapgrant` on the client), TOTP staying the alternative.
 """
 
 __all__: list[str] = []

@@ -25,17 +25,15 @@ __all__ = ['DOOR', 'MODE', 'Citation', 'citation_problems', 'citations', 'parse_
 MODE: Final = 'rows'
 DOOR: Final = (
     'cite `User-Ruling: D<n>` (bare on a pr/<task>/... branch, else `User-Ruling: <task>/D<n>`) in the commit '
-    "message, where D<n> is the task journal row recording the user's own words ruling this change; a PROPOSED row "
-    'needs none'
+    "message, where D<n> is the task journal row recording the user's own words ruling this change (no ruling yet: "
+    '`python -m dev_lab.dev.task ask "<question>" --option "<a>" --recommend a --frozen <path> --blocks <pr>`); a '
+    'PROPOSED row needs none'
 )
 _HEADER: Final = re.compile(r'^\s*(\[\[?)\s*([^\]#]+?)\s*\]\]?\s*(#.*)?$')
 _DECIDED: Final = re.compile(r'^\s*decided_by\s*=\s*(.*?)\s*(#.*)?$')
 _IDENT: Final = re.compile(r'^\s*(?:id|name)\s*=')
 _STRINGS: Final = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
 _TRAILER: Final = re.compile(r'^User-Ruling:\s*(?:([a-z0-9]+(?:-[a-z0-9]+)*)(?:@\S+)?/)?D(\d+)\s*$', re.MULTILINE)
-#: A journal row in the user's own words: ``(user) ...``, ``user: ...``, optionally behind its own id, or a title whose
-#: first parenthesis opens ``(user`` (``Vendor words out of the case (user, 2026-11-28; ...``, #1872).
-_USER: Final = re.compile(r'^(D\d+\s+)?(?:[^(.:\n]*\()?user\b', re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,9 +138,15 @@ def citations(messages: Iterable[str]) -> list[Citation]:
     return [Citation(m[1], int(m[2])) for text in messages for m in _TRAILER.finditer(text)]
 
 
-def citation_problems(cites: Iterable[Citation], branch_task: str | None, journal: Callable[[str], str]) -> list[str]:
-    """Why each citation is not a user ruling: *journal* reads a task slug's journal text (OSError: none)."""
-    from dev_lab.dev.taskjournal import scan  # noqa: PLC0415 -- only a citing commit pays for the journal
+def citation_problems(
+    cites: Iterable[Citation], branch_task: str | None, journal: Callable[[str], str], *, stale: str | None = None
+) -> list[str]:
+    """Why each citation is not a user ruling: *journal* reads a task slug's journal text (OSError: none).
+
+    *stale*: why the ledger *journal* reads may lag its origin (:func:`dev_lab.dev.taskpublish.refresh`), named
+    wherever a cited row is not found, so a ruling landed upstream is never reported missing without it.
+    """
+    from dev_lab.dev.taskjournal import USER_RULING, scan  # noqa: PLC0415 -- only a citing commit pays for the journal
 
     problems: list[str] = []
     for cite in cites:
@@ -158,13 +162,17 @@ def citation_problems(cites: Iterable[Citation], branch_task: str | None, journa
         if cite.n not in decisions:
             problems.append(
                 f'User-Ruling: {cite} -- task {slug} records no decision D{cite.n}: journal the user words '
-                'first (or fetch the ledger if it landed upstream), or cite another task as `User-Ruling: <task>/D<n>`'
+                'first, or cite another task as `User-Ruling: <task>/D<n>`' + (f'; but {stale}' if stale else '')
             )
-        elif not _USER.match(decisions[cite.n]):
+        elif not USER_RULING.match(decisions[cite.n]):
             said = decisions[cite.n][:80]
             problems.append(
-                f'User-Ruling: {cite} is not a user ruling: {slug} D{cite.n} reads "{said}" -- cite a journal row in '
-                "the user's own words (opening `(user ...)`, `user:` or `USER RULING`, or a title followed by "
-                '`(user ...`) as `User-Ruling: D<n>` on a pr/<task>/... branch or `User-Ruling: <task>/D<n>` anywhere'
+                f'User-Ruling: {cite} is not a user ruling: {slug} D{cite.n} reads "{said}" -- a user ruling opens '
+                '`(user ...)`, `user:` or `USER RULING`, or holds an unquoted `(user` / `(user,` in its first '
+                "sentence, and that marker is written only from the user's own words proven typed in a session's "
+                'transcript: the user states it in this session and '
+                '`python -m dev_lab.dev.task decide "<ruling>" --reason "<their words>"` marks '
+                f'a new row, or `python -m dev_lab.dev.task --task {slug} ratify D{cite.n} --reason "<their words>" '
+                '--session <the session they typed it in>` marks this one'
             )
     return problems

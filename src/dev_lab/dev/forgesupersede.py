@@ -26,12 +26,13 @@ from pathlib import Path
 from typing import Final
 
 from dev_lab.dev import forgerunpost
+from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.forgealarm import RUN, Alarm
 from dev_lab.dev.forgecarry import contained, data_only, equivalent
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgecoalesce import DRAINING, PUBLISHING, earlier_tips
 from dev_lab.dev.forgerunstate import Cluster, Draining, Run, drop
-from dev_lab.dev.forgeschedule import coalesced, tip_of
+from dev_lab.dev.forgeschedule import coalesced
 from dev_lab.dev.forgestatus import status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
@@ -254,3 +255,6 @@ def overdue(drain: Draining, *, since: float) -> list[str]:
     A task started just before supersession is never cut short below its own limit.
     """
     return [one.job_id for one in drain.tasks if drain.now > max(since, one.started_at) + one.limit_s]
+
+
+__provenance__ = ('original',)

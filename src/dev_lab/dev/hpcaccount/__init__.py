@@ -45,7 +45,9 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
 * ``look --account <user> {processes|ticks|log|crontab|failed|job <id|name>|stuck <path>|inventory <path>}``
   (:mod:`~dev_lab.dev.hpcaccount.look`) is a READ-ONLY look at one account through its rate-limited key ssh: a closed
   set of reads, no free-form command; ``inventory`` judges every git checkout under a path pushed or NOT PUSHED
-  (:mod:`~dev_lab.dev.hpcaccount.inventory`).
+  (:mod:`~dev_lab.dev.hpcaccount.inventory`). Its reads are built by :mod:`~.lookwords` (the argument grammar),
+  :mod:`~.lookmodule` (the Lmod and license reads), :mod:`~.lookcheckout` (the compute-node checkout) and
+  :mod:`~.lookslurm` (job, runs and preps).
 * ``archive --account <user> <path> [--as <name>] [--apply]`` / ``archive-clean ...``
   (:mod:`~dev_lab.dev.hpcaccount.archive`) send ``~/<path>`` to the family's run store as tar parts, each read back
   and its sha256 compared, under a manifest; then delete it through ``lab_commons.hpc clean`` only once that

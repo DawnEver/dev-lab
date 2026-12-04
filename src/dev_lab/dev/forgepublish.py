@@ -7,6 +7,10 @@ issue exists: it fetches origin, reads the producer at the sha (:func:`~dev_lab.
 declared_request`, its size included), checks origin serves the sha and the sha commits its lock, creates
 the request labels when missing, and only then opens the issue and labels it.
 
+A request asked at the head of the checked-out branch names that branch (``ref``), and opening it CLOSES every older
+open request for the same producer on that ref, each with a comment citing the new one
+(:func:`dev_lab.dev.forgerequestreap.close_superseded`): one open request per (ref, producer), never one per push.
+
 A hand-written request (``forge issue create --label forge:request``) is judged the same way first
 (:func:`body_refusal`, REQUEST-BODY-PARSES): consumer #1938 posted one from PowerShell, whose argv dropped the
 TOML quotes, so the serve host read no producer and nothing refused it.
@@ -46,7 +50,10 @@ from dev_lab.dev.forgerequest import (
     unserved,
 )
 from dev_lab.dev.forgerequesthost import DONE_LABEL
+from dev_lab.dev.forgerequestreap import close_superseded
 from dev_lab.dev.forgeschedule import load_schedule
+from dev_lab.dev.forgestamp import checkout_branch
+from dev_lab.dev.forgestatus import head_sha
 from dev_lab.dev.forgework import Client, Issue
 from dev_lab.dev.hpcaccount.runrequest import assigned_refusal, run_pass
 from dev_lab.dev.taskledger import task_of
@@ -106,6 +113,8 @@ def publish(
 ) -> Issue:
     """Open the request issue for *producer* at *sha*, labeled *label*, once every check passes, until *deadline*.
 
+    At the head of the checked-out branch it names that branch and closes the older requests it supersedes there.
+
     Raises:
         RequestRefused: the producer is undeclared or unsized at the sha, origin serves no ref containing it,
             or it commits no lock.
@@ -120,11 +129,18 @@ def publish(
     if run and (why := assigned_refusal(_record(client), seat, task_of(root), now=datetime.now(UTC))):
         raise RequestRefused(why)  # --run starts the seat's pass: the record must assign it to this task first
     ensure_labels(client, [label, DONE_LABEL])
+    ref = checkout_branch(root) if head_sha(root) == sha else ''
+    asked = (task_of(root) or '') if seat else ''
     issue = client.issue_create(
         f'request {producer} at {sha[:12]}',
-        request_body(producer, sha, paths, deadline=deadline, seat=seat, task=(task_of(root) or '') if seat else ''),
+        request_body(producer, sha, paths, deadline=deadline, ref=ref, seat=seat, task=asked),
     )
     add_label(client, issue.number, label)
+    try:
+        for line in close_superseded(client, issue.number, label) if ref else ():
+            emit(f'[request] {line}')
+    except ForgeCallFailed as failed:  # published all the same: the next `forge tidy` closes what this did not
+        emit(f'[request] #{issue.number} published; closing the requests it supersedes failed: {failed}', err=True)
     return issue
 
 
@@ -182,3 +198,6 @@ def _record(client: Client) -> str | None:
     """The allocation record's text; ``None`` when there is none."""
     raw = read_named(client, ALLOCATION)
     return None if raw is None else raw.decode('utf-8')
+
+
+__provenance__ = ('original',)

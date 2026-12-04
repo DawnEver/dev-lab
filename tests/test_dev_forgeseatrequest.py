@@ -25,11 +25,14 @@ from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared, pa
 from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR, RequestBound, bound_of, seat_collect
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgetry import room
+from dev_lab.dev.roles import HPC, Executor, Roles
 
 NOW = datetime(2026, 12, 3, 12, tzinfo=UTC)
 SHA = 'a' * 40
 PATHS = ('tests/test_a.py',)
 BOUND = RequestBound(cpu=4.0, mem_gb=16.0, wall_s=7200.0, max_cores=6.0)
+#: The roles binding the repo's tests to the verification seats of the cluster (#1480).
+_VERIFICATION_TESTS = Roles({'tests': Executor(HPC, cluster='ada', grant_role='verification')})
 REQ = Candidate('r', 'main', SHA, 'linux', REQUEST, NOW, 'slurm:u', number=7, producer=TESTS, paths=PATHS)
 PART = Candidate('r', 'main', 'b' * 40, 'base', 'part', NOW, 'slurm:u')
 
@@ -122,8 +125,10 @@ def test_a_verification_seat_leaves_a_request_pinned_elsewhere() -> None:
     assert _seat()._seat_refusal(_pinned('alice')) == '', 'PLANTED CONTROL: pinned to itself'
 
 
-def test_another_role_never_claims_a_request() -> None:
-    assert 'only a verification seat' in _seat(role='')._seat_refusal(REQ)
+def test_the_roles_binding_not_the_role_name_admits_a_non_research_seat() -> None:
+    """#1480: which seat runs a request is the roles binding (forgetake.seat_runs), judged before this refusal."""
+    assert _seat(role='')._seat_refusal(REQ) == ''
+    assert 'pinned to seat bob' in _seat(role='')._seat_refusal(_pinned('bob')), 'PLANTED CONTROL: a pin still binds'
 
 
 def test_the_seat_and_task_ride_the_body_onto_the_job() -> None:
@@ -133,8 +138,9 @@ def test_the_seat_and_task_ride_the_body_onto_the_job() -> None:
     assert pin_labels(request_body(TESTS, SHA, PATHS)) == ()
 
 
-def test_a_seat_without_a_bound_names_the_table() -> None:
-    assert '[serve.requests]' in _seat(bound=None)._seat_refusal(REQ)
+def test_a_seat_without_a_bound_is_capped_only_by_the_roles_binding() -> None:
+    assert _seat(bound=None)._seat_refusal(REQ) == ''
+    assert 'cpu 8 > 4' in _seat(declared=_declared(cpu=8.0))._seat_refusal(REQ), 'PLANTED CONTROL: a bound caps'
 
 
 def test_only_the_tests_producer_runs_as_a_cluster_part() -> None:
@@ -177,12 +183,12 @@ def test_try_judges_a_cluster_card_by_its_request_bound() -> None:
         _card('ada/rex', 'research', BOUND.card()),
         _card('ada/vic', 'verification'),
     )
-    fits, why = room(cards, _declared(), NOW)
-    assert fits == ['ada/alice']
-    said = '\n'.join(why)
-    assert 'ada/rex: a research seat runs only a request its session pins to it' in said
-    assert 'ada/vic:' in said
-    assert '[serve.requests]' in said
-    fits, why = room(cards[:1], _declared(mem_gb=32.0), NOW)
+    fits, why = room(cards, _declared(), NOW, roles=_VERIFICATION_TESTS)
+    assert fits == ['ada/alice', 'ada/vic'], 'a bound seat without [serve.requests] is capped by nothing more'
+    assert why == ['ada/rex: a cluster seat runs a request only as the tests executor the roles bind']
+    both = Roles({'tests': Executor(HPC, cluster='ada', grant_role='research')})
+    said = room(cards[1:2], _declared(), NOW, roles=both)[1]
+    assert 'ada/rex: a research seat runs only a request its session pins to it' in said[0]
+    fits, why = room(cards[:1], _declared(mem_gb=32.0), NOW, roles=_VERIFICATION_TESTS)
     assert fits == []
     assert 'mem 32 GiB > 16 GiB' in why[0]
