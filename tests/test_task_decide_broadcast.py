@@ -116,3 +116,13 @@ def test_a_dry_run_rebroadcast_names_its_issue_and_touches_no_forge(
     argv = ['rulings', '--broadcast', '--dry-run', '--task', 'v1-migration']
     assert task.main(argv, cwd=tmp_path) == 0
     assert 'would regenerate #10 from the v1-migration journal' in capsys.readouterr().out
+
+
+def test_a_decision_opening_with_its_own_id_is_journaled_without_it(ledger: Path) -> None:
+    """D505 pasted as ``D505: (user ...)``: the id is stripped so the ``(user`` marker still opens the row."""
+    from dev_lab.dev._frozen_rows import Citation, citation_problems  # noqa: PLC0415
+
+    line = task.decide('v1-migration', 'D505: (user, 2026-12-04) there is no goal file', date=_DAY)
+    assert line == '- 2026-11-30 D3: (user, 2026-12-04) there is no goal file'
+    journal = (ledger / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert citation_problems([Citation(None, 3)], 'v1-migration', lambda _slug: journal) == []

@@ -28,6 +28,9 @@ JOURNAL_VERBS: Final = {
     'close-item': 'closed',
     'handoff': 'handoff',
 }
+#: A decision text pasted with its own id in front (``D505: (user ...``): the id is the journal's to mint, and left in
+#: place it hides the ``(user`` marker that makes the row a user ruling.
+_OWN_ID: Final = re.compile(r'^\s*D\d+\s*:\s*')
 
 
 def append(
@@ -96,8 +99,10 @@ def decide(
     With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
     and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
     committed, the body regenerated from the journal and one comment ``D<n>: <text> (supersedes ...)`` posted. No
-    path broadcasts without the row. *dry_run* validates the row and reaches no forge.
+    path broadcasts without the row. *dry_run* validates the row and reaches no forge. A leading ``D<n>:`` in *text*
+    is stripped: the journal mints the id, and the user's words start after it.
     """
+    text = _OWN_ID.sub('', text, count=1)
     found = open_record(ledger(), slug)
     cited = tuple(_cited(found, c) for c in supersedes)
     mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
