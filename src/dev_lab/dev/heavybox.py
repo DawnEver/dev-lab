@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Sequence
+from math import ceil
 from pathlib import Path
 from typing import Final
 
@@ -96,12 +97,13 @@ def usable_cpus() -> float:
 
 
 def jobs() -> int:
-    """The cores a cargo build declares and runs: :data:`CARGO_CPUS`, at most the box's :func:`usable_cpus`.
+    """The Cargo width and claim, leaving spare capacity for activity outside the ledger.
 
-    A claim above the usable cores is never admitted: a hosted runner's 4 cores less the box margin left 3, and every
-    cargo clippy was refused before it ran (v1 #1276). Never below :data:`CARGO_FLOOR_CPUS`.
+    The greatest whole width strictly below usable capacity avoids claiming its entire partition:
+    on a hosted runner with three usable cores even small external load left only 2.99803 free.
+    Keep the normal width when it already fits with headroom, and the one-worker minimum.
     """
-    return max(CARGO_FLOOR_CPUS, min(CARGO_CPUS, int(usable_cpus())))
+    return max(CARGO_FLOOR_CPUS, min(CARGO_CPUS, ceil(usable_cpus()) - 1))
 
 
 #: A cargo build's declared claim on the box: what an unmeasured crate asks.

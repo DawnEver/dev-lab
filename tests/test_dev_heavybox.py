@@ -46,12 +46,16 @@ def test_a_cargo_build_runs_through_the_box_at_its_declared_cost(tmp_path: Path)
 def test_a_cargo_build_claims_no_more_cores_than_the_box_can_admit(monkeypatch: pytest.MonkeyPatch) -> None:
     """A hosted runner's 4 cores less the box margin are 3 usable: a 4-core claim was never admitted (v1 #1276).
 
-    The claim is the declared need capped at the box's USABLE cores (its capacity less ``[reserve]``), floored at one.
+    Leave room for activity outside the claim ledger if the desired job width would occupy the entire usable partition.
     """
     monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 4)
     monkeypatch.setattr(heavybox, 'section', lambda name: {'cpu_margin': 1} if name == 'reserve' else {})
     assert heavybox.usable_cpus() == 3.0
-    assert heavybox.jobs() == 3, 'the GitHub runner: 4 cores, 3 usable'
+    assert heavybox.jobs() == 2, 'the hosted runner had 2.99803 cores free after external activity'
+    with monkeypatch.context() as fractional:
+        fractional.setattr(heavybox, 'usable_cpus', lambda: 3.5)
+        assert heavybox.jobs() == 3, 'an already fractional remainder leaves headroom without removing another worker'
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 8)
     monkeypatch.setattr(heavybox, 'section', lambda _name: {'cpu_margin': 0})
     assert heavybox.jobs() == heavybox.CARGO_CPUS, 'PLANTED CONTROL: no margin, the declared need'
     monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 1)
