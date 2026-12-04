@@ -21,6 +21,7 @@ from lab_commons.compute.toolchecks import CHECKS
 from lab_commons.hpc.account import ClusterAccount
 
 from dev_lab.dev import ciworkflows, escapes, forgerunstate, forgeship, hostalarm, metrics, retention
+from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev.branchpolicy import prune_duty
 from dev_lab.dev.breakglass import notices as break_glass
 from dev_lab.dev.drift import step as drift_step
@@ -40,6 +41,7 @@ from dev_lab.dev.forgeintegration import tick as integration_tick
 from dev_lab.dev.forgeorphan import alarms as orphans
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgequeue import forge_queue, unadmitted
+from dev_lab.dev.forgerequesthost import NEED_VERIFY, answer_malformed
 from dev_lab.dev.forgereview import step as review_step
 from dev_lab.dev.forgescarce import red_alarms as scarce_red
 from dev_lab.dev.forgeschedule import load_schedule, starved_alarms
@@ -223,6 +225,17 @@ def hygiene(root: Path, built: Client, *, say: Callable[[str], None]) -> None:
         say(f'[serve] the issue hygiene did not run: {failed}')
 
 
+def malformed_requests(root: Path, built: Client, *, say: Callable[[str], None]) -> None:
+    """Tell each request or ``kind:need verify`` issue whose body is no request the request form, ONCE."""
+    label = load_schedule(root).request_label
+    try:
+        asks = {int(raw['number']): raw for named in (label, NEED_VERIFY) for raw in labeled_issues(built, named)}
+        for line in answer_malformed(built, tuple(asks.values()), label=label):
+            say(f'[serve] {line}')
+    except (ForgeCallFailed, ValueError) as failed:
+        say(f'[serve] the malformed-request reply did not run: {failed}')
+
+
 def retain_storage(
     root: Path,
     repo: str,
@@ -315,7 +328,8 @@ def repo_wide(
     """The repo-wide passes only the elected poller runs (:func:`dev_lab.dev.forgepoller.polls`).
 
     In order: open the continuations of landed branches (:mod:`dev_lab.dev.prcontinue`) -- before anything prunes a
-    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, starve, prompt,
+    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the malformed-request
+    reply (:func:`malformed_requests`), starve, prompt,
     relock, and the drift census (:mod:`dev_lab.dev.drift`) -- after the relock, so it reads what the relock left. The
     family watch is per machine, not here (:func:`family`). The prune duty is the ``prune`` role's, run here only
     where the family binds it to ``hpc`` (:mod:`dev_lab.dev.roles`, D70).
@@ -328,6 +342,7 @@ def repo_wide(
     else:
         prune_duty(root, client(root), repo, now=clock(), say=say, alarm=alarm)
     hygiene(root, client(root), say=say)
+    malformed_requests(root, client(root), say=say)
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
     relock(root, repo, client(root), say=say, alarm=alarm)
