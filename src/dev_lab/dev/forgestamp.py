@@ -13,7 +13,7 @@ import lab_commons.launch as _door
 
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 
-__all__ = ['provenance']
+__all__ = ['provenance', 'seat_of']
 
 #: The separator in the provenance line, spelled once.
 _DOT: Final = ' · '
@@ -36,3 +36,9 @@ def provenance(cwd: Path, env: Mapping[str, str]) -> str | None:
     )
     branch = done.stdout.strip() if done.returncode == 0 else ''
     return '[' + _DOT.join(part for part in (machine, agent, branch) if part) + ']'
+
+
+def seat_of(body: str) -> str:
+    """The seat (machine) of the provenance stamp opening *body*, else ``''``."""
+    first = body.splitlines()[0] if body else ''
+    return first.strip('[]').split(_DOT)[0] if first.startswith('[') and first.endswith(']') else ''

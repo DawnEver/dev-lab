@@ -6,21 +6,42 @@ session began -- the transcript's creation -- plus the session's own tree. The c
 a concurrent session's lane touched in the same window is reported too, which a report (never a block) may do.
 
 Each line names the lane, what it holds and its door: commit, then push through the retry wrapper.
+
+THE OPEN-PR REMINDER (the seat goal, 2026-12-03): a seat -- ``$HARNESS_MACHINE``, the first field of the provenance
+stamp opening every PR body it creates (:mod:`dev_lab.dev.forgestamp`) -- holding more than :data:`OPEN_PR_CAP`
+open PRs across the declared ``[repos]`` hears ONE ``WARN`` line naming the count and the cap. A reminder only
+(D474): it never refuses and never changes the hook's exit. The forge read is bounded by :data:`CENSUS_BOUND_S`; an
+answer that does not come in time, or a failure, says nothing.
 """
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import json
+import threading
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
 from typing import Final
 
+from lab_commons.config import section
+
+from dev_lab.dev import harness
 from dev_lab.dev.branchcensus import unpushed_count
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.sessioncheck import main_checkout
 
-__all__ = ['DOOR', 'leftovers', 'lines']
+__all__ = [
+    'CENSUS_BOUND_S', 'DOOR', 'OPEN_PR_CAP', 'cap_lines', 'leftovers', 'lines', 'own_open_prs', 'seat_open_prs',
+]  # fmt: skip
+
+#: The most open PRs a seat holds before Stop reminds it (seat goal step 5). D474: a reminder only, never a refusal;
+#: the number is pending the user's confirmation.
+OPEN_PR_CAP: Final = 5
+#: The bound of the Stop census's forge read, in seconds: past it the census says nothing.
+CENSUS_BOUND_S: Final = 10.0
 
 #: What clears a leftover: commit the edits on the lane's branch, then push it.
 DOOR: Final = 'commit it, then python -m dev_lab.dev.netverb -- git push -u origin {branch}'
@@ -79,8 +100,53 @@ def leftovers(tree: Path, *, since: float, own: Path | None = None) -> list[str]
 
 
 def lines(cwd: Path, transcript: Path | None) -> list[str]:
-    """The stop's leftover lines for a session at *cwd* whose transcript is *transcript* (its birth: the start)."""
-    return leftovers(cwd, since=_began(transcript), own=cwd)
+    """The stop's lines for a session at *cwd* whose transcript is *transcript* (its birth: the start).
+
+    Its leftover lanes, then the open-PR reminder of its seat (:func:`cap_lines`).
+    """
+    seat, count = own_open_prs()
+    return [*leftovers(cwd, since=_began(transcript), own=cwd), *cap_lines(count, seat=seat)]
+
+
+def cap_lines(count: int | None, *, seat: str) -> list[str]:
+    """One ``WARN`` line when *seat* holds more than :data:`OPEN_PR_CAP` open PRs; none when under or unknown."""
+    if count is None or count <= OPEN_PR_CAP:
+        return []
+    said = (
+        f'WARN: seat {seat} holds {count} open PRs, over the cap {OPEN_PR_CAP} (seat goal; D474: a reminder, not a '
+        'block). Land or close one before opening more; close a superseded PR with a pointer to its successor'
+    )
+    return [said]
+
+
+def seat_open_prs(seat: str, bodies: Callable[[], Iterable[Iterable[str]]], *, bound_s: float) -> int | None:
+    """How many open PR *bodies* (one iterable per repository) *seat* stamped; ``None`` past *bound_s* or on failure."""
+    found: list[int] = []
+
+    def count() -> None:
+        with contextlib.suppress(Exception):  # a reminder: any failure of the read says nothing
+            found.append(sum(seat_of(body) == seat for repo in bodies() for body in repo))
+
+    reader = threading.Thread(target=count, daemon=True)
+    reader.start()
+    reader.join(bound_s)
+    return found[0] if found else None
+
+
+def _declared_open_bodies() -> list[list[str]]:
+    """The body of every open PR of every declared ``[repos]`` checkout's forge."""
+    from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415 -- the forge only when a seat is named
+    from dev_lab.dev.forgepulls import pr_list  # noqa: PLC0415
+
+    return [[pull.body for pull in pr_list(client_for(Path(str(root))))] for root in (section('repos') or {}).values()]
+
+
+def own_open_prs() -> tuple[str, int | None]:
+    """``(seat, open PRs it stamped)`` for this session's seat; ``('', None)`` when no ``$HARNESS_MACHINE`` names it."""
+    seat = harness.context().machine
+    if not seat:
+        return '', None
+    return seat, seat_open_prs(seat, _declared_open_bodies, bound_s=CENSUS_BOUND_S)
 
 
 def _began(transcript: Path | None) -> float:
