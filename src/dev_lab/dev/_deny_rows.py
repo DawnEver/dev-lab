@@ -55,6 +55,7 @@ from __future__ import annotations
 
 from lab_commons.hpc.retired import RETIRED
 
+from dev_lab.dev._deny_authority_row import TASK_AUTHORITY_FROM_THE_HARNESS
 from dev_lab.dev._deny_background_row import BACKGROUND_BOUNDED, SLEEP_POLL
 from dev_lab.dev._deny_cargo_row import BOXED_CARGO
 from dev_lab.dev._deny_cicron_row import CI_CRON_NEEDS_CONSENT
@@ -128,6 +129,7 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     MAIN_ONLY_DOOR,
     HEAVY_IS_THE_MAIN_SESSIONS,
     CONSENT_CODE_FROM_THE_USER,
+    TASK_AUTHORITY_FROM_THE_HARNESS,
     USER_FROZEN_FILES,
     MACHINE_FILE_IS_RENDERED,
     COMMIT_HOOKS_RUN,

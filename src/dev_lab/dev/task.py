@@ -99,7 +99,10 @@ VERBS: Final = (
         'request',
         'agent',
         'open <slug> "<goal>" [--seat <seat>] | close <slug>... | seat <slug> <seat> | batch <file.toml>',
-        'ask the user: ONE `approve <code>` grants every item',
+        (
+            'ask the user: ONE `approve <code>` grants every item '
+            '(hooks off: `! python -m dev_lab.dev.taskauthority approve <code>`)'
+        ),
     ),
     ('apply', 'agent', '<code>', 'apply an approved request: every item checked first, then each in order'),
     ('log', 'branch', '"<progress>"', 'a progress line'),
