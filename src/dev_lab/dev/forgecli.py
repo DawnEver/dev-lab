@@ -408,3 +408,6 @@ def issue_and_pr(
     ):
         emit(said, err=True)
     return 0
+
+
+__provenance__ = ('original',)

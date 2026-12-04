@@ -392,3 +392,6 @@ def main(
     if (layout_refusal := scan_refusal(root)) is not None:
         emit(f'[tick] {layout_refusal}', err=True)
     return 0
+
+
+__provenance__ = ('original',)

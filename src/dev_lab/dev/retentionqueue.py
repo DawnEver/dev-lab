@@ -95,3 +95,7 @@ UNREAD_QUEUE: Final = (
     "runs' trees go; unfinished trees, artifacts, envs, native builds and toolchains are kept -- run retention "
     "inside the account's declared setup ([hpc.clusters.<c>] setup), where squeue answers"
 )
+
+
+# ORIGINAL: 2026-12-01, the queue half of retention's in-flight rule, split from retentionplan
+__provenance__ = ('original',)

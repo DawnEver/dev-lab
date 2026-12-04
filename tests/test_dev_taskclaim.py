@@ -198,3 +198,122 @@ def test_a_claim_needs_an_open_task_and_a_slug_feature_target(
     opener = _Opener()
     assert 'claimed pr/demo/feat' in taskclaim.claim(one, 'demo/feat', take=False, opener=opener)
     assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+_AS_ITSELF = """#!/bin/sh
+# The family's push gates in miniature: PUBLISH-IS-THE-LOCAL-REF (a ref is pushed from the local branch of its name)
+# and SESSION-COMMITS-UNDER-ITS-TASK (the pushing checkout's HEAD is that task branch).
+head=$(git symbolic-ref -q HEAD)
+while read local sha remote old; do
+  if [ "$local" != "$remote" ] || [ "$head" != "$remote" ]; then
+    echo "REFUSED: GATE: $remote is published only from its own checked-out branch, not $local" >&2
+    exit 1
+  fi
+done
+"""
+
+
+def _gate(clone: Path, script: str = _AS_ITSELF) -> None:
+    hook = clone / '.git' / 'hooks' / 'pre-push'
+    hook.write_text(script, encoding='utf-8', newline='\n')
+    hook.chmod(0o755)
+
+
+def _nothing_made(clone: Path, forge: Path) -> None:
+    assert not _git(forge, 'for-each-ref', 'refs/heads/pr/')
+    assert not _git(clone, 'for-each-ref', 'refs/heads/pr/', 'refs/remotes/origin/pr/')
+    assert not (clone / '.claude' / 'worktrees' / 'demo-feat').exists()
+    assert 'demo-feat' not in _git(clone, 'worktree', 'list', '--porcelain')
+
+
+def test_the_claim_is_pushed_as_its_own_checked_out_branch(forge: Path, tmp_path: Path) -> None:
+    """v1 #705/#2387: the family gates refuse a bare-sha push from the integration checkout; the claim passes them."""
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one)
+    opener = _Opener()
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one', opener)
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
+    assert _git(one, 'rev-parse', 'refs/remotes/origin/pr/demo/feat') == _git(forge, 'rev-parse', 'pr/demo/feat')
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_a_push_a_gate_refuses_says_the_gate_and_leaves_nothing(forge: Path, tmp_path: Path) -> None:
+    """The refusal carries the push's own words and the door, never a raw git fatal or a false 'held by'."""
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, '#!/bin/sh\necho "REFUSED: SOME-GATE: the reason it gives" >&2\nexit 1\n')
+    opener = _Opener()
+    with pytest.raises(TaskRefused) as refused:
+        _claim(one, 'session-one', opener)
+    said = str(refused.value)
+    assert 'SOME-GATE: the reason it gives' in said
+    assert 'Door:' in said
+    assert 'held by' not in said
+    assert 'fatal' not in said
+    assert opener.opened == []
+    _nothing_made(one, forge)
+
+
+def test_a_push_origin_never_shows_is_refused_after_bounded_reads(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1441: a push that exits zero but whose ref origin does not show (lag, a mirror) is read again, then refused."""
+    one = _clone(forge, tmp_path / 'one')
+    reads: list[str] = []
+    monkeypatch.setattr(taskclaim, '_LANDING', (0.0, 0.0, 0.0))
+    monkeypatch.setattr(taskclaim, '_origin_tip', lambda _root, branch: reads.append(branch) or '')
+    opener = _Opener()
+    with pytest.raises(TaskRefused, match=r'(?s)origin does not show pr/demo/feat.*3 reads.*Door:'):
+        _claim(one, 'session-one', opener)
+    assert len(reads) == 3
+    assert opener.opened == []
+    assert not _git(one, 'for-each-ref', 'refs/heads/pr/')
+    assert not (one / '.claude' / 'worktrees' / 'demo-feat').exists()
+
+
+def test_a_lagging_push_is_accepted_once_origin_shows_it(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    real = taskclaim._origin_tip
+    reads: list[str] = []
+
+    def lagging(root: Path, branch: str) -> str:
+        reads.append(branch)
+        return real(root, branch) if len(reads) > 1 else ''
+
+    monkeypatch.setattr(taskclaim, '_LANDING', (0.0, 0.0, 0.0))
+    monkeypatch.setattr(taskclaim, '_origin_tip', lagging)
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one')
+    assert len(reads) == 2
+
+
+def test_a_failed_draft_leaves_a_complete_claim_and_names_the_draft_door(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+
+    def broken(_head: str, _base: str, _title: str) -> str:
+        msg = 'forge said 502'
+        raise OSError(msg)
+
+    with pytest.raises(TaskRefused, match=r'(?s)forge said 502.*Door: .*forge pr create --head pr/demo/feat'):
+        taskclaim.start(one, 'demo', 'feat', base=_BASE, opener=broken, env={_NATIVE: 'session-one'})
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    assert _git(place, 'rev-parse', '--abbrev-ref', '@{upstream}') == 'origin/pr/demo/feat'
+    assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
+
+
+def test_the_holding_session_takes_its_own_claim_at_once_from_any_checkout(forge: Path, tmp_path: Path) -> None:
+    """v1 #2388: a claim whose worktree is not here is still the asking session's own: no window applies to it."""
+    _claim(_clone(forge, tmp_path / 'one'), 'session-one')
+    two = _clone(forge, tmp_path / 'two')
+    tip = _tip_time(forge)
+    own = taskclaim.start(
+        two, 'demo', 'feat', base=_BASE, opener=_Opener(), take=True, now=tip, policy=_WINDOWS,
+        env={_NATIVE: 'session-one'},
+    )  # fmt: skip
+    assert 'resumed pr/demo/feat' in own
+    three = _clone(forge, tmp_path / 'three')
+    with pytest.raises(TaskRefused, match='on another machine'):  # CONTROL: another session still waits
+        taskclaim.start(
+            three, 'demo', 'feat', base=_BASE, opener=_Opener(), take=True, now=tip, policy=_WINDOWS,
+            env={_NATIVE: 'session-two'},
+        )  # fmt: skip

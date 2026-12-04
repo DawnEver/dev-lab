@@ -191,3 +191,6 @@ def refresh_credential(
         attempted=True,
         reason='the verified provider supplied a different credential without reject',
     )
+
+
+__provenance__ = ('original',)

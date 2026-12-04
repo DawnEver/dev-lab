@@ -64,3 +64,7 @@ def bounded(verb: Callable[[], int], *, pause: Callable[[float], None] = time.sl
                 'and the credential store), then rerun the verb; a verb that already wrote reports it on rerun.',
             )
     return 1
+
+
+# ORIGINAL: 2026-11-30, a git timeout under a forge verb is retried, then named
+__provenance__ = ('original',)

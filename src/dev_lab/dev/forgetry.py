@@ -117,3 +117,6 @@ def main(
         return 1
     emit(f'#{issue.number} {issue.url} -- {declared.part} at {sha[:12]}; room on {", ".join(fits)}')
     return 0
+
+
+__provenance__ = ('original',)

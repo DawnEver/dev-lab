@@ -344,3 +344,6 @@ def _where_it_went(failed: BaseException, phases: Phases) -> str:
         return ''
     phase, seconds = phases.dominant()
     return f' -- most of it went to {phase} ({seconds:.1f} s)'
+
+
+__provenance__ = ('original',)

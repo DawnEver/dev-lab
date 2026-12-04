@@ -131,3 +131,6 @@ def _from_json(raw: dict[str, Any]) -> CommitStatus:
     """The status :func:`_as_json` kept, its post time a datetime again."""
     created = raw.get('created')
     return CommitStatus(**{**raw, 'created': datetime.fromisoformat(created) if created else None})
+
+
+__provenance__ = ('original',)

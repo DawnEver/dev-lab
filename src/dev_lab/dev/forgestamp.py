@@ -36,3 +36,7 @@ def provenance(cwd: Path, env: Mapping[str, str]) -> str | None:
     )
     branch = done.stdout.strip() if done.returncode == 0 else ''
     return '[' + _DOT.join(part for part in (machine, agent, branch) if part) + ']'
+
+
+# ORIGINAL: split out of `forgework` inside the kit by concept; no consumer held it.
+__provenance__ = ('original',)

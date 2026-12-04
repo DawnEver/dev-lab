@@ -112,3 +112,6 @@ def _judged(
     if unseen:
         said += (f'the heads of open PRs {", ".join(unseen)} are not here and were not judged: fetch origin',)
     return said
+
+
+__provenance__ = ('original',)

@@ -376,3 +376,6 @@ def main(
     for line in report.broken:
         emit(f'[serve] CONTRACT BROKEN -- {line}', err=True)
     return ProducerExit.USAGE if report.broken else 0
+
+
+__provenance__ = ('original',)

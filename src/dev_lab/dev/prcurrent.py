@@ -297,3 +297,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))
+
+
+# ORIGINAL: a stale pr/* head was caught only after the push, by the forge's alarm (2026-11-07).
+__provenance__ = ('original',)

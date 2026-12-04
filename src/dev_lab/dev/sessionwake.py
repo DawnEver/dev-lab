@@ -260,3 +260,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: an idle session woken from its one queue, one adapter per harness (D319)
+__provenance__ = ('original',)

@@ -411,3 +411,7 @@ def _read(args: argparse.Namespace, root: Path, env: Mapping[str, str] | None, t
     except ForgeCallFailed as failed:
         emit(f'[forge] ci: {refusal(failed, host, client)}', err=True)
         return 1
+
+
+# ORIGINAL: 2026-11-28, the hosted CI job log reader (#990) and the native wheel job render; no consumer had either.
+__provenance__ = ('original',)

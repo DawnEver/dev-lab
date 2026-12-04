@@ -475,3 +475,6 @@ def _ref_served(root: Path, wanted: Candidate, say: Callable[[str], None]) -> bo
 def repo_name(client: Client) -> str:
     """``owner/name`` -- how a host's weights and an alarm name a repository."""
     return f'{client.forge.owner}/{client.forge.repo}'
+
+
+__provenance__ = ('original',)

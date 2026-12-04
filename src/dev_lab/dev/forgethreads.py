@@ -228,3 +228,7 @@ def declared_seconds(table_name: str, key: str, default: float, table: object = 
     if key not in held:
         return float(default)
     return parse(f'[{table_name}] {key}', held[key], 'duration', positive=True)
+
+
+# the threads read, cursor and own comments, split from forgefeed (module-size band)
+__provenance__ = ('original',)
