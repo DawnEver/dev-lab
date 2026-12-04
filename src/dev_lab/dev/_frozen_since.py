@@ -117,14 +117,15 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
         return needs
     if message is None:
         return []
-    from dev_lab.dev import taskledger  # noqa: PLC0415 -- only a citing commit pays for the ledger
+    from dev_lab.dev import taskledger, taskpublish  # noqa: PLC0415 -- only a citing commit pays for the ledger
 
     task = taskledger.task_of(root)
+    stale = taskpublish.refresh(taskledger.ledger())  # a ruling landed on origin counts: fetch it first
 
     def journal(slug: str) -> str:
-        # The ledger checkout may lag its upstream: a ruling landed there counts too (its last-fetched tip).
+        # A clone that could not fast-forward still reads a ruling its last-fetched upstream tip holds.
         local = (taskledger.ledger() / slug / 'JOURNAL.md').read_text(encoding='utf-8')
         upstream = git_or_none(taskledger.ledger(), 'show', f'@{{u}}:{slug}/JOURNAL.md')
         return local if upstream is None else f'{local}\n{upstream.decode("utf-8")}'
 
-    return _frozen_rows.citation_problems(cites, taskledger.slug_of(task) if task else None, journal)
+    return _frozen_rows.citation_problems(cites, taskledger.slug_of(task) if task else None, journal, stale=stale)
