@@ -429,14 +429,15 @@ On a cluster seat only (a workstation and a request are never gated):
 
 - An affined seat orders a covered part before every other candidate and claims it at once. This is OR'd into its
   `[priority]`, which stays as each machine file declares it.
-- Any other seat (the research accounts) never claims a part some LIVE affined card covers: it waits as
-  `deferred to the verify accounts`. That is the claim side of the no-borrow rule; the rule, its no-live-card
-  exception and its one opt-in (`allocate --borrow verify->research`) are stated once in
+- Any other seat (the research accounts) never claims a `tests/<part>` (user ruling 2026-12-03): it waits as
+  `deferred to the verify accounts`, and when no live affined card covers the part as `deferred to the verify
+  accounts: no verification seat live for tests/<part>`. That is the claim side of the no-borrow rule; the rule
+  and its one opt-in (`allocate --borrow verify->research`) are stated once in
   [hpc.md](hpc.md#grants-the-machine-file). A deferred part is not idle work, so it raises no idle alarm.
 
 Picking it up: the code arrives with each seat's dev-lab rebuild on its cron tick. The `verify` key arrives when it
-is added to the affined accounts' own `[deploy]` rows. Until then no card declares an affinity, and every seat
-claims as before.
+is added to the affined accounts' own `[deploy]` rows. Until then no card declares an affinity, and a research seat
+claims no part: every part waits for a live verification seat.
 
 ### Admission
 

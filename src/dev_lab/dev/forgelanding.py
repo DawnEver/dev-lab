@@ -8,6 +8,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   forge, the record ``forge admission`` posts): no textual conflict with the target and the evidence its diff asks
   for in the body. Admission's review clause is judged by :data:`REVIEW` below, never twice.
 * ``USER-FROZEN-FILES`` -- no unreceipted change to a frozen path (:func:`dev_lab.dev.forgegates.frozen_walls`, #1269).
+* ``OWNER-DAG`` and ``DECLARED-LAYOUT`` at break-glass -- the trial-merge tree passes both static checks
+  (:func:`dev_lab.dev.forgegates.static_walls`, user ruling 2026-12-02); a normal landing meets them in the tests.
 * :data:`PRODUCER` -- the repo's ``tests`` role is bound to THE producer its forge accepts (:data:`ACCEPTED`, user
   ruling 2026-12-02, a standing principle): a gitea repo lands only on the HPC verification accounts' ``tests/<part>``
   verdicts, a GitHub repo only on GitHub CI's. Every required part standing PASS at the head is the merge decision's
@@ -20,7 +22,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
 
 BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
 :data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
-:func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause or the frozen check.
+:func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause, the frozen check
+or the owner-DAG and layout checks.
 """
 
 from __future__ import annotations
@@ -30,7 +33,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgefirstreview import FIRST_REVIEW, first_review_walls
-from dev_lab.dev.forgegates import Wall, breakglass_walls, frozen_walls
+from dev_lab.dev.forgegates import Wall, breakglass_walls, frozen_walls, static_walls
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
@@ -53,7 +56,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     """Why *pull*'s head may not land under *root*'s declarations; empty when nothing refuses.
 
     *breakglass*: the door is a user wave, which waives the tests (the producer and the body's test evidence) and the
-    review, never a merge conflict or frozen files.
+    review, never a merge conflict, frozen files, an owner-DAG or a layout violation.
     """
     head, record = admitted(root, client, pull.number)
     walls: list[Wall] = []
@@ -67,7 +70,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
         ))  # fmt: skip
     walls += frozen_walls(root, pull)
     if breakglass:
-        return [*walls, *breakglass_walls(root, client, pull)]
+        return [*walls, *static_walls(root, pull), *breakglass_walls(root, client, pull)]
     accepted = ACCEPTED.get(client.backend.name, HPC)
     # THE ONE DECLARED EXCEPTION (user ruling 2026-12-02): a manifest gated by its own merge_checks (the config repo,
     # rulings 2026-11-12/-16) lands on those checks, which the merge decision reads in place of the test parts.
@@ -93,7 +96,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
 
 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
-    """:func:`landing_walls` as break-glass asks it: no conflict, no frozen change; never tests, evidence or review."""
+    """:func:`landing_walls` as break-glass asks it: no conflict, frozen, DAG or layout fault; no tests, no review."""
     return landing_walls(root, client, pull, breakglass=True)
 
 
