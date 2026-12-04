@@ -13,7 +13,7 @@ import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
@@ -21,13 +21,16 @@ from dev_lab.dev import forgerounds, tickholder
 from dev_lab.dev.forgealarm import WALL, Alarm
 from dev_lab.dev.hpcaccount.tickwall import GRACE_S
 
+if TYPE_CHECKING:
+    from lab_commons.compute.model import Supply
+
 REPO = 'https://f/o/r.git'
 
 
 def _rounds(alarms: list[Alarm]) -> forgerounds.Rounds:
     return forgerounds.Rounds(
         Path(), REPO, alarms.append, [], slurm=None, say=lambda _line: None,
-        sized=lambda _needs: pytest.fail('no run is sized'), supplied=lambda _held: None,
+        sized=lambda _needs: pytest.fail('no run is sized'), supplied=lambda _held: cast('Supply', None),
         holding=lambda: (), ticking={}, carding={'alarms': alarms}, produce=lambda *_a, **_k: pytest.fail('none'),
     )  # fmt: skip
 

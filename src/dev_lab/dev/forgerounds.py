@@ -23,7 +23,7 @@ import dataclasses
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -90,10 +90,10 @@ class Rounds:
     ticking: Mapping[str, Any]
     carding: Mapping[str, Any]
     produce: Callable[..., Produced]
-    latest: dict[str, Any] = dataclasses.field(default_factory=dict)  # the last round: what the card shows
+    latest: dict[str, Any] = dataclasses.field(default_factory=dict[str, Any])  # the last round: what the card shows
     room: Callable[[Sequence[Holding]], Box | None] = lambda _held: None
     cards: Sequence[HostCard] = ()
-    claimed: list[Work] = dataclasses.field(default_factory=list)  # every round's claims: what each card names
+    claimed: list[Work] = dataclasses.field(default_factory=list[Work])  # every round's claims: what each card names
 
     def __post_init__(self) -> None:
         """The producers, publishing this host's card at every beat."""
@@ -141,7 +141,7 @@ class Rounds:
         return ticked
 
     @contextlib.contextmanager
-    def walling(self) -> Iterator[None]:
+    def walling(self) -> Generator[None]:
         """The block, publishing the wall card (:meth:`walled`) when SIGTERM ends it (forgeservesteps._terminated)."""
         try:
             yield
