@@ -78,6 +78,7 @@ from dev_lab.dev.forgesync import upstreams
 from dev_lab.dev.forgework import GITEA, Client, PullRequest
 from dev_lab.dev.labsession import sessions
 from dev_lab.dev.lanepolicy import Policy, load_policy
+from dev_lab.dev.lockcheck import LOCK
 from dev_lab.dev.platformparts import CONTEXT_PREFIX, standing
 from dev_lab.dev.reviewturn import review_turn
 from dev_lab.dev.roles import CI, MERGE, roles_at
@@ -286,14 +287,15 @@ def tick(
     gate: Callable[..., list[str]] = forgeheadgate.judge,
     monotonic: Callable[[], float] = time.monotonic,
     head_gates: bool = True,
+    relocked: Callable[..., str] = forgeautosync.relocked_tree,
 ) -> Ticked:
     """One pass over every child branch on *origin*: its open PRs into integration, then the classed lanes.
 
     Given the serving *host* and ``pr_merges_since`` declared (auto-sync rides auto-merge), a PR the forge did not
     merge is auto-synced (:mod:`dev_lab.dev.forgeautosync`), and every open PR head carries its lock and branch-set
     statuses (:mod:`dev_lab.dev.forgeheadgate`) -- unless *head_gates* is off: a Gitea light runner posts them
-    (:func:`dev_lab.dev.ciworkflows.light_gates`) -- and gets its merge candidate (:func:`_candidate`).
-    ``forge integration`` passes no host and only reports.
+    (:func:`dev_lab.dev.ciworkflows.light_gates`) -- and gets its merge candidate (:func:`_candidate`; *relocked*
+    builds the tree of one whose lock alone conflicts). ``forge integration`` passes no host and only reports.
     """
     lines: list[str] = []
     said: list[tuple[Child, Feedback]] = []
@@ -315,7 +317,7 @@ def tick(
     pulls = [forgeautosync.Open(c.pr, c.branch, c.head) for c in children if c.pr is not None]
     now = clock(origin) if host and pulls else None
     for child in children:
-        lines += _candidate(root, origin, policy, child, host=host)
+        lines += _candidate(root, origin, policy, child, host=host, relocked=relocked)
         one = settle(root, child, policy, feedback(root, child, policy))
         if (
             now is not None and policy.pr_merges_since and child.pr is not None and child.pr not in drafts
@@ -353,27 +355,40 @@ def _pruned(root: Path, policy: Policy, numbers: list[int], *, host: str) -> lis
     return ['merge candidates of closed PRs deleted: ' + ', '.join(f'#{number}' for number in pruned)]
 
 
-def _candidate(root: Path, client: Client, policy: Policy, child: Child, *, host: str) -> list[str]:
+def _candidate(
+    root: Path, client: Client, policy: Policy, child: Child, *, host: str, relocked: Callable[..., str]
+) -> list[str]:
     """Build and publish *child*'s merge candidate ``merge(tip, head)`` (D125 (b)): the line said, if any.
 
     Only a serving *host* where the forge merges builds one, and only for a PR. A head that conflicts with the tip has
-    none: the decision names its conflict.
+    none -- the decision names its conflict -- unless the lock ALONE conflicts: then the candidate holds the lock
+    relocked through auto-sync's door (*relocked*, :func:`forgeautosync.relocked_tree`, D125 (e)), so its parts run
+    while auto-sync relocks the head the same way.
     """
     if not host or not policy.pr_merges_since or child.pr is None:
         return []
-    said = _built(root, client, policy, child, child.pr)
+    said = _built(root, client, policy, child, child.pr, relocked=relocked)
     return [f'{child.branch} #{child.pr}: {said}'] if said else []
 
 
-def _built(root: Path, client: Client, policy: Policy, child: Child, number: int) -> str:
+def _built(
+    root: Path, client: Client, policy: Policy, child: Child, number: int, *, relocked: Callable[..., str]
+) -> str:
     head = child.head
     tip = rev(root, f'refs/remotes/origin/{policy.integration}')
     if tip is None:
         return ''
-    tried = trial(root, tip, head)
-    if not tried.clean:
+    tried, tree = trial(root, tip, head), ''
+    if tried.clean:
+        tree = tried.tree
+    elif tried.conflicts == (LOCK,):
+        try:
+            tree = relocked(root, tip, head)
+        except forgeautosync.SyncRefused as refused:
+            return f'its merge candidate could not relock {LOCK}: {refused}'
+    if not tree:
         return ''
-    sha = forgecandidate.build(root, tip, head, tried.tree, merge_message(child.branch, number, policy))
+    sha = forgecandidate.build(root, tip, head, tree, merge_message(child.branch, number, policy))
     return forgecandidate.publish(root, client, number, head=head, sha=sha, carry=carry_catch_up)
 
 

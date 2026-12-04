@@ -29,7 +29,6 @@ its parts whole: so only what the merge could change re-runs.
 
 from __future__ import annotations
 
-import os
 import shutil
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Final
@@ -39,6 +38,7 @@ import lab_commons.launch as _door
 from dev_lab.dev.forge import CANDIDATES
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, NOT_PARTS
 from dev_lab.dev.forgestatus import status_list, status_post
+from dev_lab.dev.harness import child_env
 from dev_lab.dev.netverb import run_network_verb
 
 if TYPE_CHECKING:
@@ -73,8 +73,8 @@ def build(root: Path, tip: str, head: str, tree: str, message: str) -> str:
     when = max(int(_git(root, 'show', '-s', '--format=%ct', one)[1]) for one in (tip, head))
     name, email = IDENTITY
     date = f'{when} +0000'
-    env = {**os.environ, 'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': date,
-           'GIT_COMMITTER_NAME': name, 'GIT_COMMITTER_EMAIL': email, 'GIT_COMMITTER_DATE': date}  # fmt: skip
+    env = child_env({'GIT_AUTHOR_NAME': name, 'GIT_AUTHOR_EMAIL': email, 'GIT_AUTHOR_DATE': date,
+                     'GIT_COMMITTER_NAME': name, 'GIT_COMMITTER_EMAIL': email, 'GIT_COMMITTER_DATE': date})  # fmt: skip
     code, sha = _git(root, 'commit-tree', tree, '-p', tip, '-p', head, '-m', message, env=env)
     if code:
         msg = f'the candidate of {tip[:12]} and {head[:12]} could not be written (git commit-tree exited {code})'

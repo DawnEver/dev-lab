@@ -101,6 +101,10 @@ a merge commit (`Merged-Branch: <integration>`, first parent the head), never a 
 the head's own name. The conflicted lock is relocked inside the merge commit through
 the dependency door. The new head gets its parts by the normal path, then merges like any other PR.
 
+- A conflict in `uv.lock` ALONE never refuses a merge (user ruling D125 (e)): the merge candidate is built with
+  integration's lock relocked through this same door (`forgeautosync.relocked_tree`, integration the first
+  parent), so its parts run at once, and the decision WAITS (`forgemerge.LOCK_ALONE`) while auto-sync relocks
+  the head; the synced head's candidate holds the same tree and takes those parts whole.
 - Once per integration tip per head: each outcome is an `integration/sync` status on the head naming the tip,
   and a serving host's `pending` claim keeps N hosts to one (a claim older than 1 h is presumed dead).
 - It never resolves a textual conflict outside `uv.lock`, never touches a head outside `ephemeral` or one

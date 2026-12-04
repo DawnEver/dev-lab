@@ -55,6 +55,12 @@ def _synced(**seams: object) -> functools.partial[str]:
     return functools.partial(sync, **({'resolve': _fresh, 'upgrade': _door, 'push': _push} | seams))
 
 
+def _relocked() -> functools.partial[str]:
+    """The merge candidate's relock (D125 (e)) with this file's seams: the door writes ``relocked``."""
+    seams: dict[str, object] = {'resolve': _fresh, 'upgrade': _door}
+    return functools.partial(forgeautosync.relocked_tree, **seams)
+
+
 def _world(tmp_path: Path, branch: str = 'pr/x') -> tuple[Path, str, str]:
     """``(clone, head, tip)``: *branch* one commit off main, integration one commit ahead of main."""
     _, work = clone_pair(tmp_path)
@@ -87,6 +93,7 @@ def _tick(work: Path, forge: StateForge, heads: dict[int, str], *, policy: Polic
         host=host,
         clock=lambda _c: now,
         sync=run or _synced(),
+        relocked=_relocked(),
     ).lines
 
 
