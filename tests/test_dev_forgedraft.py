@@ -23,6 +23,7 @@ from dev_lab.dev._ready_approval import declares_approval
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgedraft import (
     READY_WHEN,
+    STACKED_ON,
     STALE_DRAFT,
     NotReady,
     alarms,
@@ -30,6 +31,7 @@ from dev_lab.dev.forgedraft import (
     mark_ready,
     opened_line,
     ready_when_current,
+    upper_ready,
 )  # fmt: skip
 from dev_lab.dev.forgemergeready import READY, ready
 from dev_lab.dev.forgemessages import MESSAGES_NOT_DECLARED
@@ -212,9 +214,11 @@ def test_a_draft_declaring_ready_when_current_is_readied_once_current_and_an_und
 
 
 def test_pr_create_ready_when_current_writes_the_declaration_line() -> None:
-    args = argparse.Namespace(body='what and why', ready_when_current=True)
+    args = argparse.Namespace(body='what and why', ready_when_current=True, stacked_on=[])
     assert declared_body(args).splitlines()[-1] == READY_WHEN
-    assert declared_body(argparse.Namespace(body='b', ready_when_current=False)) == 'b', 'PLANTED CONTROL'
+    assert declared_body(argparse.Namespace(body='b', ready_when_current=False, stacked_on=[])) == 'b', (
+        'PLANTED CONTROL'
+    )
 
 
 def _declaring(tmp_path: Path, value: str = 'true') -> Path:
@@ -260,6 +264,48 @@ def test_d299_on_github_the_guard_reads_the_prs_comments_before_the_mutation(tmp
 def test_d299_a_declaration_that_is_not_a_boolean_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match='approval_at_head'):
         declares_approval(_declaring(tmp_path, '"yes"'))
+
+
+def test_upper_ready_readies_and_retargets_the_pr_stacked_on_a_landed_one() -> None:
+    """User 2026-11-26: the lower layer lands, the upper is ready at once.
+
+    PLANTED CONTROLS: a lower still open holds it; an undeclared one and an already-ready one are untouched.
+    """
+    forge = StateForge()
+    lower = forge.add_pull('pr/t/low', 'integrate/main', title='low', sha='a' * 40)
+    upper = forge.add_pull(
+        'pr/t/up', 'pr/t/low', title='WIP: up', body=f'why\n\n{STACKED_ON.format(n=lower)}', sha='b' * 40
+    )
+    silent = forge.add_pull('pr/t/other', 'pr/t/low', title='WIP: other', body='why', sha='c' * 40)
+    assert upper_ready(Path(), forge, 'integrate/main', judge=_current) == [], 'the lower is still open'
+    assert forge.pr_view(upper).draft
+    forge.pulls[lower] |= {'state': 'closed', 'merged': True, 'merge_commit_sha': 'e' * 40}
+    (line,) = upper_ready(Path(), forge, 'integrate/main', judge=_current)
+    assert line.startswith(f'#{upper} is ready for review: its predecessor #{lower} landed')
+    pull = forge.pr_view(upper)
+    assert (pull.draft, pull.base) == (False, 'integrate/main')
+    assert any(f'#{lower} landed' in c['body'] and 'ready' in c['body'] for c in forge.comments[upper]), 'audit'
+    assert forge.pr_view(silent).draft, 'a PR declaring no predecessor waits on its author'
+    assert upper_ready(Path(), forge, 'integrate/main', judge=_current) == [], 'a ready PR is not re-readied'
+
+
+def test_upper_ready_holds_a_pr_whose_predecessor_closed_unmerged_or_whose_ready_is_refused() -> None:
+    forge = StateForge()
+    lower = forge.add_pull('pr/t/low', 'integrate/main', title='low', sha='a' * 40)
+    upper = forge.add_pull('pr/t/up', 'integrate/main', title='WIP: up', body=STACKED_ON.format(n=lower), sha='b' * 40)
+    forge.pulls[lower] |= {'state': 'closed', 'merged': False}
+    (held,) = upper_ready(Path(), forge, 'integrate/main', judge=_current)
+    assert held == f'#{upper} stays a DRAFT: its predecessor #{lower} closed unmerged'
+    forge.pulls[lower] |= {'merged': True, 'merge_commit_sha': 'e' * 40}
+    (refused,) = upper_ready(Path(), forge, 'integrate/main', judge=lambda *_: ('unfetchable head',))
+    assert refused == f'#{upper} stays a DRAFT after #{lower} landed: unfetchable head'
+    assert forge.pr_view(upper).draft
+
+
+def test_pr_create_stacked_on_writes_the_predecessor_line() -> None:
+    args = argparse.Namespace(body='b', ready_when_current=False, stacked_on=[7])
+    assert declared_body(args).splitlines()[-1] == STACKED_ON.format(n=7)
+    assert declared_body(argparse.Namespace(body='b', ready_when_current=False, stacked_on=[])) == 'b'
 
 
 def test_a_ready_move_the_forge_did_not_make_is_refused_never_reported() -> None:

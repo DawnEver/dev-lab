@@ -32,6 +32,21 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_hook_budget.py',),
     ),
     (
+        'HOOKS-LIVE-OR-LOUD',
+        (
+            # Why: 2026-12-04 -- a session's hooks were dead (disabled by hand, a quarantined launcher) and nobody
+            # noticed; task authority could not see the user's approval. User ruling D500: a machine may declare
+            # its hooks off, and that is reported, never failed.
+            'No `[hooks] LIVE` banner at start means dead hooks: first run `-m dev_lab.dev.hookslive check`. It names '
+            'the cause and its door, or this machine`s declared disable. Every session whose hooks run starts with '
+            'that banner: the start writes a heartbeat and proves the deny engine refuses a planted '
+            'canary; the first prompt of a session whose start never ran is blocked once with the causes, and the '
+            'deny engine and the launcher, when they are what still runs, say so themselves; a machine`s host file '
+            'may declare `[dev] hooks = "disabled"` with its `hooks_ruling`, which is reported and never blocks.'
+        ),
+        ('tests/test_dev_hookslive.py',),
+    ),
+    (
         'IMAGES-BY-ABSOLUTE-PATH',
         (
             # Why: user ruling 2026-11-22.
