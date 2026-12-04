@@ -79,6 +79,7 @@ from dev_lab.dev._deny_outputcode_row import OUTPUT_HOLDS_NO_CODE
 from dev_lab.dev._deny_push_rows import PUSH_ROWS
 from dev_lab.dev._deny_remote_row import REMOTE_WRITE
 from dev_lab.dev._deny_report_row import REPORTS_LIVE_IN_MEMORY
+from dev_lab.dev._deny_scratchrecord_row import RECORDS_NEVER_LAND_IN_SCRATCH
 from dev_lab.dev._deny_status_row import STATUS_VIA_DOORS
 from dev_lab.dev._deny_subagent_heavy_row import HEAVY_IS_THE_MAIN_SESSIONS
 from dev_lab.dev._deny_subagent_row import MAIN_ONLY_DOOR, SUBAGENT_NO_PUSH
@@ -290,6 +291,7 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     OUTPUT_HOLDS_NO_CODE,
     NO_BACKUP_COPIES,
     WRITES_STAY_IN_THE_TREE,
+    RECORDS_NEVER_LAND_IN_SCRATCH,
     STATUS_VIA_DOORS,
     CI_CRON_NEEDS_CONSENT,
     HPC_THROUGH_THE_DOOR,

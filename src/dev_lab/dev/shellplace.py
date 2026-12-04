@@ -21,13 +21,13 @@ __all__ = ['LOOP_ITEM', 'loop_variables', 'place', 'unheld']
 _VARIABLE: Final = re.compile(r'\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%', flags=re.IGNORECASE)
 
 
-def place(target: str, cwd: str, base: Path, *, env: Mapping[str, str] | None = None) -> Path | None:
+def place(target: str, cwd: str, base: Path, *, env: Mapping[str, str]) -> Path | None:
     """The path *target* names (relative to *cwd* as spelled, itself relative to *base*); ``None`` if unplaceable.
 
     Expands ``$NAME``, ``${NAME}``, ``$env:NAME``, ``%NAME%`` and ``~``; a variable this process does not hold is
-    unplaceable. On Windows, Git Bash's ``/tmp`` is the OS temp dir and ``/c/...`` is ``C:/...``.
+    unplaceable. On Windows, Git Bash's ``/tmp`` is the OS temp dir and ``/c/...`` is ``C:/...``. The caller hands
+    *env* in (ENV-IS-READ-ONCE): this module never reads the process environment itself.
     """
-    env = os.environ if env is None else env
     folded = {key.casefold(): value for key, value in env.items()}
 
     def expand(text: str) -> str | None:

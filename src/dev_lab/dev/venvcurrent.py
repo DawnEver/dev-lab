@@ -20,9 +20,13 @@ its cause. The retired pointer file
 it names, and the file is removed. Every reclaim and every follow (:mod:`dev_lab.dev.venvfollow`) retries it.
 
 An old environment is reclaimed (:func:`reclaim`) only when no process executes from it -- the holder census
-of :func:`dev_lab.dev.liverun.removal_holders` -- and never while it is being built (its :data:`BUILDING`
-marker). ``dep`` runs the reclaim after each publish; :mod:`dev_lab.dev.reclaimrun` runs it with its worktree
-pass.
+of :func:`dev_lab.dev.liverun.removal_holders`, then on Windows the files themselves
+(:func:`dev_lab.dev.diskusage.held_file`), since a process launched through the ``.venv`` link keeps that launch path
+and the census of ``.venvs/<name>`` cannot see it -- and never while it is being built (its :data:`BUILDING`
+marker). A held environment is kept WHOLE under its own name, never half removed (measured 2026-12-04). While the
+published environment holds no interpreter (:func:`interpreterless`) nothing is reclaimed: its siblings are the
+interpreters left to rebuild it from. ``dep`` runs the reclaim after each publish; :mod:`dev_lab.dev.reclaimrun` runs
+it with its worktree pass.
 
 ONE PUBLISHER PER WORKTREE. Two ``dep`` runs on one worktree each build and publish, and the later publish
 re-points the pointer at an environment the other run's reclaim already removed. So a run that builds holds
@@ -45,7 +49,7 @@ from typing import Final
 from lab_commons.census import processes
 from lab_commons.log import emit
 
-from dev_lab.dev.diskusage import remove_tree
+from dev_lab.dev.diskusage import held_file, remove_tree
 from dev_lab.dev.liverun import Census, occupants, removal_holders
 from dev_lab.dev.processkinds import describe, label
 from dev_lab.dev.servelock import held
@@ -64,6 +68,7 @@ __all__ = [
     'building',
     'exclusive_build',
     'fresh',
+    'interpreterless',
     'migrate',
     'pending_migration',
     'publish',
@@ -212,19 +217,41 @@ def building(env: Path) -> bool:
 
 
 def reclaimed(env: Path) -> str:
-    """Remove *env*, MOVED ASIDE first.
+    """Remove *env* whole or not at all: kept untouched while a process holds a file of it, else MOVED ASIDE, removed.
 
-    A removal stopped at a holder's locked interpreter would leave half an environment; moved aside first, a holder
-    the census missed keeps a whole one under the reclaiming name, never resolvable.
+    Measured 2026-12-04: a holder the census missed (launched through the ``.venv`` link) ran from an environment
+    that was moved aside and removed around it -- ``[WinError 5] ... .reclaiming/Scripts/python.exe`` -- so it lost
+    its standard library mid-run. The files are probed first (:func:`dev_lab.dev.diskusage.held_file`); a held
+    environment keeps its name and every file. Moved aside, an unheld one is never resolvable while it goes; a
+    removal a holder still stops (one that started after the probe) stays under the reclaiming name for the next run.
     """
+    if held := held_file(env):
+        return f'kept     {env}  (a process holds {held}; reclaimed once it exits)'
     aside = env if env.name.endswith(RECLAIMING) else env.with_name(env.name + RECLAIMING)
     try:
         if aside != env:
             env.replace(aside)
         abandon(aside)
     except OSError as exc:
-        return f'kept     {env}  ({exc})'
+        return f'kept     {aside if aside.exists() else env}  ({exc}; the next reclaim retries it)'
     return f'reclaimed {env}'
+
+
+def interpreterless(root: Path) -> str:
+    """Why *root*'s PUBLISHED environment runs nothing, naming the rebuild door; ``''`` when it holds its interpreter.
+
+    Measured 2026-12-04: ``.venv`` linked to an environment whose ``python.exe`` was gone, and every launch through
+    it failed without a word. A checkout with nothing published answers ``''`` (its own doors name the bootstrap).
+    """
+    root = Path(root)
+    env = named(root)
+    if env is None or (python := env.joinpath(*VENV_LAYOUTS[os.name][1:])).is_file():
+        return ''
+    return (
+        f'{root / POINTER} -> {env} holds no interpreter ({python}): nothing launched through it runs. Rebuild it '
+        f'with an interpreter that imports dev_lab (another checkout`s):\n'
+        f'{sys.executable} -m dev_lab.dev.dep --bootstrap {root}'
+    )
 
 
 def reclaim(root: Path, *, census: Census = processes, building_here: bool = False) -> tuple[str, ...]:
@@ -251,6 +278,8 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     plain = live is None and (root / POINTER).is_dir() and not is_link(root / POINTER)
     if not home.is_dir() or (live is None and not plain):
         return tuple(lines)
+    if why := interpreterless(root):  # its siblings are the interpreters left to rebuild it from
+        return (*lines, f'kept     every environment of {root}: {why}')
     table = tuple(census())
     envs = sorted(env for env in home.iterdir() if env.is_dir())
     # A plain .venv is the live env (never published): the current key's newest build is the one a publish takes.

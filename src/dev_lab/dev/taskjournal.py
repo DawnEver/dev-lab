@@ -5,7 +5,9 @@ Pure reading, no writes: :mod:`dev_lab.dev.task` is the one writer. A journal li
 decision) or ``O<n> open`` / ``O<n> closed`` (an item). Only ``D<n>`` and ``O<n> open`` MINT an id. A decision may carry
 DATA in one bracket after its id, ``D<n> [standing; supersedes D78:5, D278]``: ``standing`` makes it a standing order
 (the broadcast body, :mod:`dev_lab.dev._task_broadcast`) and ``supersedes`` names the rows or items ``D<n>:<item>`` it
-replaces (workflow design 4.1). :func:`superseded` derives the latest replacement of every cited id and
+replaces (workflow design 4.1). A decision in the USER'S OWN WORDS carries the marker :data:`USER_RULING`, written only
+by :func:`ruled` from words proven typed by the user (:func:`dev_lab.dev.taskproof.user_said`), which keeps them at
+the row's end (:func:`words_of`). :func:`superseded` derives the latest replacement of every cited id and
 :func:`rulings` the topic read; the supersede link is never parsed from prose.
 
 THE LEDGER IS MERGED BY UNION (``.gitattributes``: ``JOURNAL.md merge=union``), so two machines' journals can mint
@@ -26,18 +28,22 @@ from typing import Final
 __all__ = [
     'CITED',
     'LINE',
+    'USER_RULING',
     'Item',
     'Journal',
     'Record',
     'RepeatedId',
     'amend_door',
+    'digest',
     'frontmatter',
     'parse',
     'record',
+    'ruled',
     'rulings',
     'scan',
     'stems',
     'superseded',
+    'words_of',
 ]
 
 #: THE grammar of one journal line.
@@ -46,6 +52,15 @@ LINE: Final = re.compile(
 )
 #: One cited id in a ``supersedes`` mark: a decision ``D<n>`` or one of its items ``D<n>:<item>``.
 CITED: Final = re.compile(r'D(\d+)(?::(\d+))?')
+#: A decision in the user's own words: ``(user) ...``, ``user: ...`` or ``USER RULING ...``, optionally behind its
+#: own id, or a ``(user``/``(user,`` parenthesis inside the row's FIRST SENTENCE, e.g. a title's (``Vendor words out of
+#: the case (user, 2026-11-28; ...``, #1872). The prefix stops at a sentence end, a colon or any quote, so a later
+#: "(user" or one quoted from elsewhere never counts; this widens only WHERE the marker sits, never who writes it.
+USER_RULING: Final = re.compile(
+    r'^(D\d+\s+)?(?:[^(.:\n\'"`\u2018\u2019\u201c\u201d]*\()?user(?=[\s,):]|$)', re.IGNORECASE
+)
+#: Where a user ruling keeps the words that ruled it: the row's end.
+_WORDS: Final = re.compile(r' -- user words: "(.*)"$')
 
 
 @dataclass(frozen=True, slots=True)
@@ -126,6 +141,16 @@ def scan(text: str) -> Journal:
     )
 
 
+def ruled(text: str, words: str, session: str, day: str) -> str:
+    """Decision *text* as the user's ruling: ``(user, <day>, session <id>) <text> -- user words: "<words>"``."""
+    return f'(user, {day}, session {session}) {_WORDS.sub("", text)} -- user words: "{words}"'
+
+
+def words_of(text: str) -> str | None:
+    """The user's words decision *text* keeps (:func:`ruled`), or ``None``."""
+    return m[1] if (m := _WORDS.search(text)) else None
+
+
 def superseded(journal: Journal) -> dict[str, int]:
     """Every cited id (``D78`` or ``D78:5``) to the LATEST decision whose ``supersedes`` names it."""
     latest: dict[str, int] = {}
@@ -180,6 +205,18 @@ def rulings(
         rank = 2 if whole else 0 if mark.startswith('LIVE') else 1
         hits.append((rank, -n, f'D{n} ({date}) {mark}: {text}'))
     return [line for _, _, line in sorted(hits)]
+
+
+def digest(journal: Journal, *, limit: int = 8, width: int = 160) -> list[str]:
+    """At most *limit* live rulings, one line of at most *width* characters each: standing ones, then the newest.
+
+    A wholly superseded ruling is never listed; the SessionStart digest (:mod:`dev_lab.dev.taskmodules`) reads it.
+    """
+    replaced = superseded(journal)
+    live = [d for d in journal.decisions if f'D{d[0]}' not in replaced]
+    order = sorted(live, key=lambda d: (d[0] not in journal.standing, -d[0]))[:limit]
+    lines = [f'D{n} ({date}): {text}' for n, date, text in order]
+    return [line if len(line) <= width else line[: width - 3] + '...' for line in lines]
 
 
 def amend_door(line: int, free: str, repeated: str) -> str:

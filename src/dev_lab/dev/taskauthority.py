@@ -69,7 +69,7 @@ from typing import Final, cast
 from lab_commons.log import emit
 
 from dev_lab.dev.taskgrantstore import append, events, locked, store
-from dev_lab.dev.taskproof import harness_projects, off_harness, transcript_of, unproven
+from dev_lab.dev.taskproof import harness_projects, off_harness, session_here, transcript_of, unproven
 
 __all__ = [
     'TTL_S',
@@ -237,12 +237,12 @@ def approve(
 ) -> list[dict[str, object]]:
     """The user-run door (D127): grant request *code* when *session*'s transcript shows the user's ``!`` input of it.
 
-    *session* defaults to this process's harness session (:func:`_spender`). :class:`AuthorityRefused` names why
+    *session* defaults to this process's harness session (:func:`session_here`). :class:`AuthorityRefused` names why
     nothing was granted: no session, no transcript, no such bash input of the user's within the typed slack, or
     no live request *code*.
     """
     at = time.time() if now is None else now
-    here = _spender() if session is None else session
+    here = session_here() if session is None else session
     code = code.lower()
     if not re.fullmatch(r'[0-9a-f]{6}', code):
         msg = f'{code!r} is no request code (six hex digits)'
@@ -266,16 +266,6 @@ def approve(
     return _record(ledger, wanted, code=code, prompt=prompt, session=here, transcript=str(transcript), at=at)
 
 
-def _spender() -> str:
-    """The native harness session spending a grant (:func:`~dev_lab.dev.native_session.session_of`); ``''`` outside."""
-    from dev_lab.dev.native_session import session_of  # noqa: PLC0415 -- the prompt hook imports nothing it does not use
-
-    try:
-        return session_of()
-    except ValueError:
-        return ''
-
-
 def _other_session(grant: Mapping[str, object], here: str) -> str | None:
     """Why *grant* may not be spent by session *here*: it was granted to another session, or *here* is none."""
     granted = str(grant.get('session', ''))
@@ -291,7 +281,7 @@ def consume(
 ) -> str:
     """Spend the newest live unspent grant for exactly *verb* and *slug*; its id. :class:`AuthorityRefused` else.
 
-    The grant must be the spending *session*'s (default: this process's harness session, :func:`_spender`) and
+    The grant must be the spending *session*'s (default: this process's harness session, :func:`session_here`) and
     proven typed by the user (:func:`unproven`). *dry_run* finds the grant and refuses the same way, but spends nothing.
     """
     at, file = time.time() if now is None else now, store(ledger)
@@ -299,7 +289,7 @@ def consume(
         history = events(ledger)
         spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
         live = [e for e in _of(history, 'granted', verb=verb, slug=slug) if e.get('id') not in spent and _live(e, at)]
-        here = _spender() if session is None else session
+        here = session_here() if session is None else session
         why = {str(e.get('id')): _other_session(e, here) or unproven(e) for e in live}
         if live and all(why.values()):
             last = str(max(live, key=lambda e: float(cast('float', e.get('at', 0)))).get('id'))

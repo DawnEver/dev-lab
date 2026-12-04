@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from _task_ledger import open_task, plant_ledger
+from _task_ledger import on_branch, open_task, plant_ledger
 
 from dev_lab.dev import task, taskclaim, taskmodules
 from dev_lab.dev._task_io import TaskRefused
@@ -117,3 +117,14 @@ def test_task_backlog_reads_a_consumer_rows_owner_module_to_its_task_and_seat(
     assert '- B1 open 1d D7 -- boundary tags' in said
     assert task.main(['backlog', '--module', 'docs/nowhere'], cwd=tmp_path) == 1
     assert 'no open task carries docs/nowhere' in capsys.readouterr().err
+
+
+def test_the_session_start_digest_names_the_bound_tasks_rulings_and_the_check_door(tmp_path: Path) -> None:
+    """U-RULINGS-MEMORY: a session on ``pr/<task>/...`` starts with its task's standing rulings and the check door."""
+    tasks = _ledger()
+    (tasks / 'cli' / 'JOURNAL.md').write_text('- 2026-12-03 D7 [standing]: skip routine progress\n', encoding='utf-8')
+    checkout = on_branch(tmp_path / 'c', 'pr/cli/feat')
+    said = taskmodules.rulings_digest(checkout)
+    assert 'D7 (2026-12-03): skip routine progress' in said
+    assert 'python -m dev_lab.dev.task rulings <term> --live-only' in said
+    assert taskmodules.rulings_digest(on_branch(tmp_path / 'd', 'main')) == ''

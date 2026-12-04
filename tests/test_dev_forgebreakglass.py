@@ -88,6 +88,23 @@ def test_open_with_a_code_grants_then_opens_once_each(tmp_path: Path) -> None:
     assert send.sent == [{'action': 'open', 'credential': {'id': 'g1'}}]
 
 
+def test_open_via_telegram_grants_on_the_press_then_opens(tmp_path: Path) -> None:
+    send, grant_, tapped = _Recorder(), _Grant(), []
+
+    def tap_(request: dict[str, Any], *, home: Path | None) -> tuple[Path, str]:
+        tapped.append(request)
+        written = state_dir(home) / 'g1.json'
+        written.parent.mkdir(parents=True, exist_ok=True)
+        written.write_text(json.dumps({'id': 'g1'}), encoding='utf-8')
+        return written, 'telegram:1'
+
+    argv = ['open', '--via', 'telegram', '--hours', '2', '--max-merges', '3']
+    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=grant_, tap_=tap_) == 0
+    assert grant_.calls == []
+    assert [request['params'] for request in tapped] == [{'max_merges': 3, 'hours': 2.0}]
+    assert send.sent == [{'action': 'open', 'credential': {'id': 'g1'}}]
+
+
 def test_an_expired_code_is_refused_before_anything_opens(tmp_path: Path) -> None:
     send, grant_ = _Recorder(), _Grant('the code is wrong or outside its 30-second window')
     argv = ['open', '--code', '000000', '--hours', '1', '--max-merges', '1']

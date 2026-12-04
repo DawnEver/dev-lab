@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-__all__ = ['command_segments', 'shell_assignments', 'shell_targets']
+__all__ = ['command_segments', 'shell_assignments', 'shell_targets', 'shell_writes']
 
 _TOKEN: Final = re.compile(r"""\d?>>?|&>>?|\|\||&&|[|;&\n]|<<?|(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s|;&<>"'])+""")
 _HEREDOC: Final = re.compile(r"""<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1""")
@@ -29,6 +29,8 @@ _CD: Final = frozenset({'cd', 'pushd', 'set-location', 'sl', 'chdir'})
 _EACH_OPERAND: Final = frozenset({'mkdir', 'touch', 'tee'})
 _LAST_OPERAND: Final = frozenset({'cp', 'mv', 'copy', 'move', 'rsync', 'install', 'copy-item', 'move-item'})
 _PS_WRITERS: Final = frozenset({'new-item', 'ni', 'out-file', 'set-content', 'add-content'})
+#: A verb or option that APPENDS to its target rather than replacing it (``tee -a``, ``Add-Content``, ``-Append``).
+_APPENDS: Final = frozenset({'-a', '--append', '-append'})
 _PS_PATH: Final = frozenset({'-path', '-filepath', '-literalpath', '-destination'})
 #: PowerShell writer options that take a value, which is no target.
 _PS_VALUED: Final = frozenset({'-itemtype', '-type', '-value', '-encoding', '-inputobject', '-name'})
@@ -85,30 +87,31 @@ def _shell_script(words: list[str]) -> str | None:
     return None
 
 
-def _segment_targets(words: list[str], cwd: str, found: list[tuple[str, str]]) -> str:
-    """Append the targets one command segment (*words*) writes to *found*; return the cwd after it."""
+def _segment_targets(words: list[str], cwd: str, found: list[tuple[str, str, bool]]) -> str:
+    """Append the (target, cwd, appends) one command segment (*words*) writes to *found*; return the cwd after it."""
     while words and words[0] in _KEYWORDS:
         words = words[1:]
     if not words:
         return cwd
     script = _shell_script(words)
     if script is not None:
-        found.extend((target, _join(cwd, where)) for target, where in shell_targets(script))
+        found.extend((target, _join(cwd, where), appends) for target, where, appends in shell_writes(script))
     verb = words[0].replace('\\', '/').rsplit('/', 1)[-1].casefold()
     operands = [one for one in words[1:] if not one.startswith('-')]
+    appends = verb == 'add-content' or any(one.casefold() in _APPENDS for one in words[1:])
     if verb in _CD and operands:
         return operands[0] if not cwd or _absolute(operands[0]) else f'{cwd}/{operands[0]}'
     if verb in _EACH_OPERAND:
-        found.extend((one, cwd) for one in operands)
+        found.extend((one, cwd, appends and verb == 'tee') for one in operands)
     elif verb in _LAST_OPERAND and len(operands) > 1:
-        found.append((operands[-1], cwd))
+        found.append((operands[-1], cwd, False))
     elif verb == 'dd':
-        found.extend((one[3:], cwd) for one in words[1:] if one.startswith('of='))
+        found.extend((one[3:], cwd, False) for one in words[1:] if one.startswith('of='))
     elif verb in _PS_WRITERS:
         named = [words[i + 1] for i, one in enumerate(words[:-1]) if one.casefold() in _PS_PATH]
         valued = {i + 1 for i, one in enumerate(words) if one.casefold() in _PS_VALUED}
         positional = [one for i, one in enumerate(words) if i and i not in valued and not one.startswith('-')]
-        found.extend((one, cwd) for one in (named or positional[:1]))
+        found.extend((one, cwd, appends) for one in (named or positional[:1]))
     return cwd
 
 
@@ -119,24 +122,35 @@ def shell_targets(command: str) -> list[tuple[str, str]]:
     copy or move, ``dd of=``, a PowerShell writer's ``-Path``/``-FilePath``/``-Destination`` or first operand; a
     ``cd``/``pushd``/``Set-Location`` moves the cwd later targets are relative to. A discard (``/dev/null``) is none.
     """
-    found: list[tuple[str, str]] = []
+    return [(target, where) for target, where, _ in shell_writes(command)]
+
+
+def shell_writes(command: str) -> list[tuple[str, str, bool]]:
+    """:func:`shell_targets` with whether each write APPENDS: ``>>``/``&>>``, ``tee -a``, ``Add-Content``, ``-Append``.
+
+    An append grows a file across calls -- a log, a queue, a poll state -- which is what RECORDS-NEVER-LAND-IN-SCRATCH
+    (:mod:`dev_lab.dev.scratchrecords`) reads it for.
+    """
+    found: list[tuple[str, str, bool]] = []
     cwd = ''
     segment: list[str] = []
-    redirect = False
+    redirect = ''
     for token in [*_TOKEN.findall(_without_heredoc_bodies(command)), '\n']:
         if redirect:
-            redirect = False
+            appends, redirect = redirect.endswith('>>'), ''
             if not token.startswith('&'):
                 word = _TARGET_WORD.match(token)  # a `*` pattern: it always matches, possibly empty
-                found.append((_unquote(word.group(0) if word else token), cwd))
+                found.append((_unquote(word.group(0) if word else token), cwd, appends))
         elif _REDIRECT.fullmatch(token):
-            redirect = True
+            redirect = token
         elif token in _SEPARATORS:
             cwd = _segment_targets([_unquote(one) for one in segment], cwd, found)
             segment = []
         elif token not in ('<', '<<'):
             segment.append(token)
-    return [(target, where) for target, where in found if target and target.casefold() not in _DISCARDS]
+    return [
+        (target, where, appends) for target, where, appends in found if target and target.casefold() not in _DISCARDS
+    ]
 
 
 def command_segments(command: str, cwd: str = '') -> list[tuple[list[str], str]]:
