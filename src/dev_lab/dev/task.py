@@ -286,7 +286,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             raise _usage(verb)
         if '/' not in words[0]:
             raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
-        return taskclaim.claim(cwd, words[0], take=args.take)
+        return taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry)
     if verb == 'list':
         return listing()
     if verb in {'status', 'show'}:
