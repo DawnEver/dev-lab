@@ -258,6 +258,13 @@ def start(
         _must(root, 'worktree', 'add', '-q', '-b', branch, str(place), sha)
     code, said = _push(place, branch)
     if (seen := _landed(root, branch)) != sha:  # the sha carries our Lab-Session trailer: equal sha, our claim
+        if code and not seen and me and _needs_bootstrap(said):
+            msg = (
+                f'{branch} was not published; its local worktree was kept at {place.as_posix()}:\n{said}\n'
+                f'Door: finish the named bootstrap and retry `python -m dev_lab.dev.task start {slug}/{feature}` '
+                'from the same session. No remote claim or draft exists yet.'
+            )
+            raise TaskRefused(msg)
         _unmake(root, place, branch)
         raise TaskRefused(_refusal(root, branch, detail=_last(said)) if seen else _unpushed(branch, code, said))
     _must(root, 'update-ref', f'refs/remotes/origin/{branch}', sha)
@@ -309,6 +316,13 @@ def _push(place: Path, branch: str) -> tuple[int, str]:
 
 def _last(said: str) -> str:
     return said.splitlines()[-1] if said else ''
+
+
+def _needs_bootstrap(said: str) -> bool:
+    """The pre-push runner needs this very worktree to survive for its environment door."""
+    return any(
+        line.startswith('[githooks] pre-push: refused -- ') and 'Bootstrap it:' in line for line in said.splitlines()
+    )
 
 
 def _origin_tip(root: Path, branch: str) -> str:

@@ -259,6 +259,31 @@ def test_a_push_a_gate_refuses_says_the_gate_and_leaves_nothing(forge: Path, tmp
     _nothing_made(one, forge)
 
 
+def test_a_bootstrap_refusal_keeps_its_own_worktree_for_the_claim_retry(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    _gate(
+        one,
+        '#!/bin/sh\n'
+        'if [ ! -f environment-ready ]; then\n'
+        '  echo "[githooks] pre-push: refused -- public-root runs only there. Bootstrap it: bootstrap this lane" >&2\n'
+        '  exit 1\n'
+        'fi\n',
+    )
+    opener = _Opener()
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    with pytest.raises(TaskRefused, match=r'(?s)worktree.*kept.*Bootstrap it:.*same session') as refused:
+        _claim(one, 'session-one', opener)
+    assert place.as_posix() in str(refused.value)
+    assert opener.opened == []
+    assert not _git(forge, 'for-each-ref', 'refs/heads/pr/')
+    sha = _git(place, 'rev-parse', 'HEAD')
+    assert holder(place, sha) == 'codex:session-one'
+    (place / 'environment-ready').touch()
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one', opener)
+    assert _git(forge, 'rev-parse', 'pr/demo/feat') == sha
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
 def test_a_push_origin_never_shows_is_refused_after_bounded_reads(
     forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
