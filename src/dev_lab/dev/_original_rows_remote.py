@@ -91,7 +91,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'prep',
     'prepretry',  # ORIGINAL: 2026-11-28, hpcaccount prep-retry, the door to a failed environment prep job
     'tickstop',  # ORIGINAL: 2026-11-23, hpcaccount tick-status and tick-stop, the door to a hung cluster tick
-    # ORIGINAL: 2026-11-25, hpcaccount inventory and archive: a path's results archived to the run store, verified.
+    # ORIGINAL: 2026-11-25, hpcaccount inventory and archive-clean: a path cleaned once its results are lock-named.
     'inventory',
     'archive',
     'archivestream',

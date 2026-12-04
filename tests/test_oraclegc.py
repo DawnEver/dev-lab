@@ -69,7 +69,7 @@ class FakeStore:
 
 
 def _row(sha: str, size: int, days: int) -> dict[str, Any]:
-    return {'Path': f'{sha[:2]}/{sha}', 'Size': size, 'ModTime': (NOW - timedelta(days=days)).isoformat()}
+    return {'Path': f'sha256/{sha}', 'Size': size, 'ModTime': (NOW - timedelta(days=days)).isoformat()}
 
 
 STORE = [_row(KEPT, 10, 3), _row(LOOSE, 2048, 40), _row(MAIN, 7, 1), {'Path': 'stray.txt', 'Size': 1,

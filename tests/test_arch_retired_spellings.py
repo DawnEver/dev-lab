@@ -248,6 +248,17 @@ RETIRED_SPELLINGS: Final = {
         ),
     ),
     **dict.fromkeys(
+        ('hpcaccount archive --account', 'PART_BYTES'),
+        (
+            (
+                'python -m dev_lab.dev.baselines put --lock <references.lock> --kind ... (results of record); '
+                "hpcaccount archive-clean ... --regenerable '<why>' for the rest"
+            ),
+            'user ruling 2026-12-03 (甲): Oracle holds lock-named objects only (D332); the directory upload retired',
+            'capability-dropped',
+        ),
+    ),
+    **dict.fromkeys(
         (
             'worktree_archive',
             'worktree-archive',
