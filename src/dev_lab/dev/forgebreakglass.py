@@ -48,6 +48,7 @@ from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, Send, endpoint_send, reached
+from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.totp import STEP
 
 __all__ = ['TABLE', 'carry_catch_up', 'merge_main', 'promote_trunk', 'wave_main']
@@ -112,6 +113,14 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
         if status != 0:
             msg = f'no code asked: the break-glass server answered {status}: {said}'
             raise ConsentRefused(msg)
+        if BOUNDS_JUDGED not in said:  # an old server ignores params and answers green: --code would meet a ceiling
+            msg = (
+                f'no code asked: the break-glass server runs dev-lab {server_version(said)}, older '
+                'than the bounds check -- it did not judge the bounds, so --code could still meet a ceiling; its '
+                'follow upgrade has not run: see its upgrade-follow audit / alert (`python -m dev_lab.ops upgrade '
+                '--follow` on that host)'
+            )
+            raise ConsentRefused(msg)
 
     try:
         preflight_(_wave_request(args.hours, args.max_merges), checks=[server_answers], home=home)
@@ -144,8 +153,18 @@ def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant) -> dict
 
 
 def _answer(send: Send, table: Mapping[str, Any], request: dict[str, Any]) -> int:
+    """Send *request*; the server's words, then -- on a refusal -- ONE outcome line, last, naming its cause.
+
+    The ssh answer of a refusal is the server's stdout and stderr joined, its notices (a config-load warning) before
+    the ``refused:`` line; the outcome line lifts that refusal out so it is never lost behind them.
+    """
     status, said = send(table, request)
     emit(said, err=status != 0)
+    if status != 0:
+        lines = said.strip().splitlines()
+        cause = next((line for line in reversed(lines) if line.startswith('refused:')), lines[-1] if lines else '')
+        verdict = 'REFUSED' if status == _REFUSED else f'NOT REACHED (status {status})'
+        emit(f'[breakglass] {request["action"]} {verdict}: {cause or "the server gave no cause"}', err=True)
     return {0: 0, 2: 2}.get(status, 1)
 
 

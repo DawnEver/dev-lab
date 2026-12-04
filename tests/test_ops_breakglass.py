@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import dataclasses
 import json
 import re
 import threading
@@ -37,6 +38,7 @@ from dev_lab.ops.breakglassforge import ClientForge, NotFastForward, fast_forwar
 from dev_lab.ops.config import Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
+from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.totp import STEP
 
@@ -689,7 +691,7 @@ def _outcomes(host: Host) -> list[str]:
 
 
 def _wave_id(host: Host) -> str:
-    return host.ask('status').split()[1][:-1]
+    return next(line for line in host.ask('status').splitlines() if line.startswith('wave ')).split()[1][:-1]
 
 
 def _summary(host: Host) -> str:
@@ -1024,10 +1026,20 @@ def test_a_preflight_status_refuses_a_bound_open_would_refuse(
 ) -> None:
     with pytest.raises(BreakglassRefused, match=ceiling):
         roomy.ask('status', params=params)
-    assert roomy.ask('status', params={'hours': 24, 'max_merges': 10}) == 'no wave'  # planted control: the ceilings
+    assert roomy.ask('status', params={'hours': 24, 'max_merges': 10}).endswith('no wave')  # control: the ceilings
     assert 'open for 24 h' in roomy.open(hours=24, max_merges=10)
 
 
 def test_status_params_must_be_an_object(host: Host) -> None:
     with pytest.raises(BreakglassRefused, match='params must be'):
         host.ask('status', params=[1])
+
+
+def test_status_names_the_version_it_runs_and_the_bounds_it_judged(host: Host) -> None:
+    """The preflight's proof the server is new enough: its sha, and that it judged the params it was given."""
+    judged = host.ask('status', params={'hours': 2, 'max_merges': 3})
+    assert BOUNDS_JUDGED in judged
+    assert server_version(judged) == 'unknown'  # a host with no recordable commit says so, never blank
+    assert BOUNDS_JUDGED not in host.ask('status')  # planted control: no params, nothing claimed judged
+    named = dataclasses.replace(host.server, version='d99d7f6e' * 5)
+    assert server_version(named.handle('{"action": "status"}')) == 'd99d7f6e' * 5
