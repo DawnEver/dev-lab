@@ -305,8 +305,7 @@ def tick(
     if serve.hpc:  # A RETURNING VERIFY SEAT OPENS STEP BY STEP, THEN HPC ACCOUNT AFFINITY: a workstation is never gated
         held = holds(claims_of(config_path(), origin_url(root)) if claims is None else claims, policy.integration)
         ranked = opened(ranked, held, lines)
-        live = any(card.verify and not card.stale(now) for card in cards)
-        opted = (live and opted_in(built, now)) if borrow is None else borrow
+        opted = (not mine and opted_in(built, now)) if borrow is None else borrow
         taken.defer = deferral(cards, now=now, borrow=opted, mine=mine)
     consider(taken, ranked, slice_s, lambda: clock() - began)
     answered = set()
