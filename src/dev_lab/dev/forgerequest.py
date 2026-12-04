@@ -88,6 +88,7 @@ from dev_lab.dev.forgerequestpaths import (
     test_roots,
 )
 from dev_lab.dev.platformparts import origin_url
+from dev_lab.dev.roles import local_need_refusal, optional_needs_at
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.verifybox import selection_files, selection_mem_gb, selection_width, wall_of
@@ -287,10 +288,20 @@ def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ())
     :data:`TESTS` is the repository's test producer over *paths* (validated; the module docstring).
 
     Raises:
-        UndeclaredRequest: absent, malformed, or the sha unreadable; the message names the key.
+        UndeclaredRequest: absent, malformed, or the sha unreadable; the message names the key. Also a
+            need-set holding an ``optional_needs`` resource: a local need the forge never runs (2026-12-04).
         OutdatedKit: the sha declares a table this kit does not know.
 
     """
+    found = _declared(root, sha, name, paths)
+    if sha and (local := local_need_refusal(found.needs, optional_needs_at(root, sha))):
+        msg = f'producer {name!r} at {sha[:12]} {local}'
+        raise UndeclaredRequest(msg)
+    return found
+
+
+def _declared(root: Path, sha: str, name: str, paths: Sequence[str]) -> Declared:
+    """The producer *name* as *sha* declares it, before the local-need refusal of :func:`declared_request`."""
     table = f'[tool.dev_lab.requests.{name}]'
     if sha and name in _BUILT_IN:
         return _BUILT_IN[name](root, sha, paths)
