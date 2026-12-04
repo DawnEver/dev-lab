@@ -11,7 +11,7 @@ from typing import Final
 
 from lab_commons.hpc.grants import Grant
 
-from dev_lab.dev.hpcaccount.lookmodule import LICENSE_SOURCE, LMOD, LMUTIL, ROOTS
+from dev_lab.dev.hpcaccount.lookmodule import FOAM_ENV, LICENSE_SOURCE, LMOD, LMUTIL, ROOTS
 from dev_lab.dev.hpcaccount.lookwords import module_name
 
 __all__ = ['CHECKOUT_DECKS', 'CHECKOUT_TOOLS', 'checkout_command', 'compute_step']
@@ -124,17 +124,12 @@ _CHECKOUT_RUNS: Final = {
 }
 #: The tools ``checkout`` runs: each licensed one's deck, and ``openfoam`` (no license: :data:`OPENFOAM_RUN`).
 CHECKOUT_TOOLS: Final = (*_CHECKOUT_RUNS, 'fluent-diag', 'openfoam')
-#: What ``openfoam`` says when the module set no OpenFOAM environment to source (measured 2026-12-03 on Ada:
-#: ``openfoam-uoneasy/11-foss-2023a`` leaves ``$FOAM_TUTORIALS`` unset until its bashrc is sourced).
-FOAM_UNSET: Final = 'OpenFOAM environment not set: FOAM_BASH/WM_PROJECT_DIR unset'
-#: ``openfoam``: its environment sourced (``$FOAM_BASH``, else ``$WM_PROJECT_DIR/etc/bashrc``), its case copied into
+#: ``openfoam``: its environment sourced (:data:`~.lookmodule.FOAM_ENV`), its case copied into
 #: the scratch dir with ``endTime`` set to two time steps, then ``blockMesh`` and the solver, each to its own log:
 #: OpenFOAM 11+ (``foamRun`` on ``PATH``) the ``incompressibleFluid/cavity`` tutorial under
 #: ``foamRun -solver incompressibleFluid``, else the icoFoam cavity, else simpleFoam's pitzDaily.
 OPENFOAM_RUN: Final = (
-    'if [ -n "$FOAM_BASH" ]; then . "$FOAM_BASH"; elif [ -n "$WM_PROJECT_DIR" ]; then '
-    '. "$WM_PROJECT_DIR/etc/bashrc"; fi; if [ -z "$FOAM_TUTORIALS" ]; then '
-    f'echo "== {FOAM_UNSET}"; exit 1; fi; '
+    f'{FOAM_ENV}'
     't=$FOAM_TUTORIALS; if command -v foamRun > /dev/null; then c=$t/incompressibleFluid/cavity; '
     's="foamRun -solver incompressibleFluid"; elif [ -d "$t/incompressible/icoFoam/cavity/cavity" ]; then '
     'c=$t/incompressible/icoFoam/cavity/cavity; s=icoFoam; else c=$t/incompressible/simpleFoam/pitzDaily; '
