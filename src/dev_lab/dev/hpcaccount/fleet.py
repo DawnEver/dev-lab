@@ -123,13 +123,19 @@ Launch = Callable[[str, str, IO[Any]], int | Started]
 
 @dataclass(frozen=True)
 class Target:
-    """Where one account deploys: its declared login host, checkout root and role (``''``: undeclared)."""
+    """Where one account deploys: its declared login host, checkout root and role (``''``: undeclared).
+
+    *undeployed* is the layer's ``[deploy] undeployed``: the reason (a ruling, ``"user 2026-12-04"``) an account
+    stays declared and reachable -- its host still read by ``look`` and the access doors -- while ``deploy-fleet``
+    skips it by name. ``''``: it deploys.
+    """
 
     host: str
     root: str
     role: str = ''
     repos: tuple[tuple[str, str, str], ...] = ()  # (name, https url, ref): what a first install clones
     tick_wall: int = DEFAULT_TICK_WALL  # seconds, the layer's [schedule] tick_wall: how long a live tick holds its lock
+    undeployed: str = ''
 
 
 def declared_target(grant: Grant, shell: Runner, *, as_deployed: bool = False) -> Target | str:
@@ -187,11 +193,18 @@ def _checked(
         return f'{grant.user}: refused -- its [deploy] host {host} is not a login host of its grant {list(grant.hosts)}'
     if len(named) > 1:
         return f'{grant.user}: refused -- its [deploy] host {host} is ambiguous: it names {named}; declare one in full'
+    undeployed = deploy.get('undeployed', '')
+    if not isinstance(undeployed, str):
+        return (
+            f'{grant.user}: refused -- [deploy] undeployed in {looked} is {undeployed!r}: state the reason it stays '
+            'undeployed (a ruling, "user 2026-12-04"), or delete the key to deploy it'
+        )
     root, refused = deploy_root(grant, deploy, as_deployed=as_deployed)
     if refused:
         return f'{grant.user}: refused -- {refused}'
     repos = tuple((r['name'], r['url'], r['ref']) for r in deploy.get('repos', ()) if {'name', 'url', 'ref'} <= set(r))
-    return Target(named[0], root, deploy.get('role') or grant.role, repos)  # unstated: the family grant's role
+    role = deploy.get('role') or grant.role  # unstated: the family grant's role
+    return Target(named[0], root, role, repos, undeployed=undeployed)
 
 
 @dataclass(frozen=True)
@@ -387,6 +400,9 @@ def deploy_fleet(
 ) -> int:
     """Start each account's deploy on its declared host, then say each outcome as it ends (:func:`outcomes`).
 
+    An account whose layer states ``[deploy] undeployed`` is skipped by name (user ruling 2026-12-04: Cirrus stays
+    accessible, not deployed); naming it with ``--account`` is a refusal.
+
     2 when any account was refused, else 1 when any remote did not exit 0, else 0. *nap* is the wait between polls.
     """
     if why := serving_twice_refusal(grants, accounts, division):
@@ -411,6 +427,12 @@ def deploy_fleet(
             say(target)
             _log_line(path, target, dry_run=dry_run)
             refused += 1
+            continue
+        if target.undeployed:  # declared, reachable, never deployed; named by --account it is a refusal
+            layer = host_file(account_host(grant))
+            say(f'{user}: declared accessible, not deployed ({target.undeployed}) -- delete [deploy] undeployed '
+                f'in {layer} to deploy it')  # fmt: skip
+            refused += user in accounts
             continue
         dest, command = f'{grant.user}@{target.host}', deploy_command(grant, target, source, division)
         role = (division.role_of(user) if division else '') or target.role or 'role undeclared'

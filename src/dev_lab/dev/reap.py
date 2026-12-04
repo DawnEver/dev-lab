@@ -1,13 +1,15 @@
 """THE REAPER: find the family's leaked processes, report each, and stop them with ``--apply``.
 
-``python -m dev_lab.dev.reap [--apply] [--session-start]`` reads ONE process census (:mod:`lab_commons.census`) and
+``python -m dev_lab.dev.reap [--apply]`` reads ONE process census (:mod:`lab_commons.census`) and
 names every process one of the declared signatures (:mod:`dev_lab.dev._reap_rows`) matches:
 
 * an ORPHAN -- a family hook, runner, ledger writer or monitor script whose parent is dead or recycled (the parent
   is gone from the census, or is younger than its child), older than its row's budget;
+  A tree that holds a box claim anywhere is never an orphan: a deliberate job's claim is judged by the ledger;
 * an ORPHANED BOX HOLDER -- any process holding a box claim (not a kept or external one, which outlive their launcher
   by design) whose parent is dead or recycled: a run forked under ``timeout`` outlived its shell and holds the room
-  (dev-lab #1222). It matches no family signature, so it is listed, and stopped only with ``--apply``;
+  (dev-lab #1222). It matches no family signature; USER RULING D503: ``--apply`` stops it like any orphan. A live
+  claim under a live parent is never a finding;
 * an IDLE SESSION -- an agent session root resumed by a handoff (``claude --resume <id>``) whose transcript
   (``~/.claude/projects/**/<id>.jsonl``) has not been written for the row's budget. A session whose transcript is
   live, or cannot be found, is never idle.
@@ -18,10 +20,15 @@ parent that matches no idle session, a command line no row names, and this proce
 session running the reaper) and everything under them.
 
 The launch door (:mod:`lab_commons.launch`) makes a new leak rare; the reaper makes an old one, and what a POSIX
-``SIGKILL`` leaves, visible. It runs at session start (``--session-start``: report, and stop the orphans, which are
-past budget by definition; an idle session is reported only) and is the remedy every ``stoprun`` refusal names.
-With ``--apply`` or ``--session-start`` it also clears the checkout's git index locks a killed hook left behind
-(:mod:`dev_lab.dev.indexlock`).
+``SIGKILL`` leaves, visible. USER RULING D496: it runs WITH ``--apply`` automatically -- at session start and at
+session stop (the ``SessionStart`` and ``Stop`` hooks, :data:`dev_lab.dev.agent_wiring.WIRING`) and on every tick of
+the machine hearer (:func:`sweep`, :mod:`dev_lab.dev.forgefeed`) -- and reports every stop it makes; it is also the
+remedy every ``stoprun`` refusal names. It stops ONLY what is past its bound or truly orphaned (D496): a harness
+background task whose parent shell exits by design is LIVE while its age is inside its own bound, read from the
+census -- the ``timeout N`` its command line starts with (``timeout 3000 bash land.sh``: spared until 3000 s) -- or
+from a box claim held anywhere in its tree, as long as the holder's own parent lives (an orphaned holder is
+stopped, D503). With ``--apply`` it also
+clears the checkout's git index locks a killed hook left behind (:mod:`dev_lab.dev.indexlock`).
 """
 
 from __future__ import annotations
@@ -47,7 +54,10 @@ from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS,
 from dev_lab.dev.harness import context
 from dev_lab.dev.venvpath import running_interpreter
 
-__all__ = ['BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'main', 'reap', 'transcript_age']
+__all__ = [
+    'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'main', 'reap', 'sweep',
+    'transcript_age',
+]  # fmt: skip
 
 
 #: The door, as every refusal that sends a reader here spells it.
@@ -66,11 +76,6 @@ class Finding:
     process: Process
     row: Signature
     why: str
-
-    @property
-    def orphan(self) -> bool:
-        """Whether an orphan row matched (an idle session or a box holder is reported, stopped only on ``--apply``)."""
-        return self.row not in (IDLE_SESSION, BOX_HOLDER)
 
     def line(self) -> str:
         """The report line: pid, row, why, and the command line."""
@@ -175,10 +180,12 @@ def find(
     transcripts: Path,
     now: float,
     held: Collection[int] = (),
+    claimed: Collection[int] = (),
 ) -> list[Finding]:
     """Every leaked ROOT in *census*: no finding sits inside another's tree, and none inside *me*'s own tree.
 
-    *held* are the pids holding a box claim that may not outlive their launcher (:func:`_held`).
+    *held* are the pids holding a box claim that may not outlive their launcher; *claimed* every pid holding any claim
+    (:func:`_claims`): no orphan row matches a tree that contains one.
     """
     table = {one.pid: one for one in census}
     chain = _ancestors(table, me)
@@ -189,7 +196,8 @@ def find(
     for one in table.values():
         if one.pid in spared or one.pid in mine:
             continue
-        hit = _orphan(table, one, rows) or _box_holder(table, one, held) or _idle(one, idle, transcripts, now)
+        orphan = None if claimed and _subtree(table, one.pid) & set(claimed) else _orphan(table, one, rows)
+        hit = orphan or _box_holder(table, one, held) or _idle(one, idle, transcripts, now)
         if hit is not None:
             found.append(hit)
     inner: set[int] = set()
@@ -204,41 +212,53 @@ def reap(findings: Iterable[Finding], *, kill: Callable[[int], frozenset[int]] =
             for hit in findings]  # fmt: skip
 
 
-def _held() -> set[int]:
-    """The pids holding a box claim that dies with its launcher: not kept (a handed-over vendor) and not external."""
+def _claims() -> tuple[set[int], set[int]]:
+    """Every pid holding a box claim, and those whose claim dies with its launcher (not kept, not external)."""
     try:
-        return {one.pid for one in holdings() if not one.kept and one.probe is None}
+        rows = holdings()
     except (OSError, sqlite3.Error, Refused) as unread:
         emit(f'reap: the box ledger could not be read, so no box holder was judged: {unread}', err=True)
-        return set()
+        return set(), set()
+    return {one.pid for one in rows}, {one.pid for one in rows if not one.kept and one.probe is None}
 
 
 def _transcripts() -> Path:
     return Path(context().claude_config_dir or Path.home() / '.claude') / 'projects'
 
 
-def main(argv: list[str] | None = None) -> int:
-    """``python -m dev_lab.dev.reap [--apply] [--session-start]``; exit 0 (a report is never a failure)."""
-    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.reap', description=(__doc__ or '').splitlines()[0])
-    parser.add_argument('--apply', action='store_true', help='stop every listed root and its tree')
-    parser.add_argument('--session-start', action='store_true', help='the SessionStart hook: stop orphans only')
-    args = parser.parse_args(argv)
+def _found() -> list[Finding] | None:
     census = processes()
     if not census:
         emit('reap: the process table could not be read; nothing was judged', err=True)
+        return None
+    claimed, held = _claims()
+    return find(census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=held, claimed=claimed)
+
+
+def sweep(*, kill: Callable[[int], frozenset[int]] = kill_process_tree) -> list[str]:
+    """``--apply`` without the report of what is left: the machine hearer runs this on every tick (D496)."""
+    return reap(_found() or (), kill=kill)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m dev_lab.dev.reap [--apply]``; exit 0 (a report is never a failure)."""
+    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.reap', description=(__doc__ or '').splitlines()[0])
+    parser.add_argument('--apply', action='store_true', help='stop every listed root past its bound, and its tree')
+    args = parser.parse_args(argv)
+    findings = _found()
+    if findings is None:
         return 0
-    findings = find(census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=_held())
     for hit in findings:
         emit(hit.line())
-    chosen = findings if args.apply else [hit for hit in findings if hit.orphan] if args.session_start else []
+    chosen = findings if args.apply else []
     for line in reap(chosen):
         emit(line)
-    if args.apply or args.session_start:
+    if args.apply:
         for line in indexlock.clear(Path.cwd()):
             emit(f'reap: {line}')
     kept = len(findings) - len(chosen)
     if kept:
-        emit(f'reap: {kept} listed and left running -- stop them with: python -m dev_lab.dev.reap --apply')
+        emit(f'reap: {kept} listed and left running -- {DOOR}')
     return 0
 
 
