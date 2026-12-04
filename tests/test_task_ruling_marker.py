@@ -119,6 +119,21 @@ def test_decide_refuses_a_hand_written_marker(ledger: Path, text: str) -> None:
     assert 'D2' not in _journal(ledger)
 
 
+def test_a_decision_opening_with_its_own_id_is_stripped_before_the_marker_is_composed(ledger: Path) -> None:
+    """D505 pasted as ``D505: ...``: the id is the journal's to mint; the marker still comes only from proven words."""
+    typed(f'Ruling: {_WORDS}.', 'sess', at=_AT)
+    line = task.decide(_SLUG, 'D505: Cirrus stays declared', reason=_WORDS, date=_DAY)
+    assert line == f'- {_DAY} D2: (user, 2026-12-03, session sess) Cirrus stays declared -- user words: "{_WORDS}"'
+    assert _ruling_problems(ledger, 2) == []
+
+
+def test_a_hand_written_marker_behind_a_pasted_id_is_refused(ledger: Path) -> None:
+    """PLANTED CONTROL: the strip runs first, so ``D505:`` never hides a typed marker from the refusal."""
+    with pytest.raises(TaskRefused, match='--reason'):
+        task.decide(_SLUG, 'D505: (user, 2026-12-04) there is no goal file', date=_DAY)
+    assert 'D2' not in _journal(ledger)
+
+
 def test_amend_refuses_to_stamp_or_reword_a_marker(ledger: Path) -> None:
     with pytest.raises(TaskRefused, match='ratify'):
         task.amend(_SLUG, 1, '- 2026-12-01 D1: (user) deploy-fleet skips Cirrus', reason='typo')
