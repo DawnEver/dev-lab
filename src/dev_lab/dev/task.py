@@ -246,6 +246,9 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         return _dry(line, dry=dry)
     if verb == 'rulings':
         slug = bound(cwd, args.task)
+        if args.broadcast and dry:
+            issue = _task_broadcast.issue_of(open_record(ledger(), slug))
+            return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
         if args.broadcast:
             return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
         return rulings(slug, words, live_only=args.live_only)
@@ -286,7 +289,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             raise _usage(verb)
         if '/' not in words[0]:
             raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
-        return taskclaim.claim(cwd, words[0], take=args.take)
+        return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry), dry=dry)
     if verb == 'list':
         return listing()
     if verb in {'status', 'show'}:
