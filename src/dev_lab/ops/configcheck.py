@@ -24,6 +24,10 @@ Seven checks, each generic (the repository's own facts arrive as the files it ho
 - a forge's ``write`` account covers every ``[ops.forge] repos`` entry or withholds it BY NAME (:func:`write_gaps`):
   agents push, open PRs and read the CI that gates them through it, and a repo it does not hold may refuse it
   that CI's logs;
+- a fact is declared once, a restatement refused (hosts-config #44): an account's ``[deploy] repos`` row naming a
+  ``[family_repos]`` row takes its url and ref from it (:func:`dev_lab.dev.accounthost.resolved_repos`), and a
+  forge login's ``repos`` equal to the forge's set less its ``withheld`` is refused at load
+  (:class:`dev_lab.ops.giteaadmin.Forge`);
 - a GitHub repo is tested by GitHub Actions alone (:mod:`dev_lab.dev.githubtests`, GITHUB-TESTS-ON-ACTIONS): a
   ``tests`` binding off ``"ci"`` for one, or an account's ``[deploy] repos`` row that would serve one, is refused;
 - a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configdoor.boundary`): merging it
@@ -42,6 +46,7 @@ from pathlib import Path
 from typing import Any, Final, cast
 from urllib.parse import urlsplit
 
+from lab_commons.box.machine import seat_count
 from lab_commons.log import emit
 
 from dev_lab.dev import (
@@ -71,6 +76,7 @@ __all__ = [
     'check_routes',
     'main',
     'needs_consent',
+    'vendor_seat_defects',
     'write_gaps',
 ]
 
@@ -103,6 +109,25 @@ def _undeclared(table: Mapping[str, Any], schema: Mapping[str, Any], prefix: str
             yield from _undeclared(value, schema[key], f'{prefix}{key}.')
 
 
+def vendor_seat_defects(dev: object, where: str = '[dev]') -> list[str]:
+    """Defects of every ``[dev.vendors.<name>] seats`` under *dev*: a positive int or "unlimited", by ``seat_count``.
+
+    Judged here and not in :mod:`dev_lab.dev.devschema`, which the hook path imports and the box may not ride on.
+    ``seats = 0`` is a ruled "none here" (ruling 2026-11-12): it renders no capability row; the tool stays withheld.
+    """
+    vendors: Any = cast('dict[str, Any]', dev).get('vendors') if isinstance(dev, dict) else None
+    rows = cast('dict[str, Any]', vendors) if isinstance(vendors, dict) else {}
+    found: list[str] = []
+    for name, vendor in rows.items():
+        seats: Any = cast('dict[str, Any]', vendor).get('seats', 0) if isinstance(vendor, dict) else 0
+        if seats != 0:
+            try:
+                seat_count(name, seats)
+            except ValueError as bad:
+                found.append(f'{where}.vendors.{name}.seats: {bad}')
+    return found
+
+
 def check_host(path: Path, family: Path | None = None) -> list[str]:
     """Defects of a host file as the live door would load it, judged by structure alone, plus undeclared keys."""
     try:
@@ -123,6 +148,7 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
                      f'declare a machine key as [dev] {clientkeys.DEV_KEY} in its own host file')  # fmt: skip
     if 'dev' in parsed:
         found += [f'{path.name}: {line}' for line in devschema.check(parsed, shared)]
+        found += [f'{path.name}: {line}' for line in vendor_seat_defects(parsed['dev'])]
         found += [f'{path.name}: {line}' for line in testcost.budget_defects(parsed.get(testcost.BUDGET_TABLE, {}))]
         if 'ssh' in parsed:
             found += [f'{path.name}: {line}' for line in devschema.ssh_defects(parsed['ssh'])]
@@ -246,6 +272,9 @@ def check_family(path: Path) -> list[str]:
     except tomllib.TOMLDecodeError as bad:
         return [f'{path.name}: not TOML: {bad}']
     found = [f'{path.name}: {line}' for line in devschema.check_family(parsed)]
+    dev = parsed.get('dev', {})
+    seats = vendor_seat_defects(dev) + vendor_seat_defects(dev.get('default'), '[dev].default')
+    found += [f'{path.name}: {line}' for line in seats]
     found += [f'{path.name}: {line}' for line in githubtests.family_refusals(parsed)]
     servers = parsed.get('dev', {}).get(devservers.KEY)
     if servers is not None and not devservers.defects(servers):  # a malformed one is devschema's line above

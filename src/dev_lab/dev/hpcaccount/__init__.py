@@ -21,8 +21,10 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
   (:mod:`~dev_lab.dev.hpcaccount.allocate`) writes, prints or deletes the ONE expiring allocation record on the forge
   (:mod:`lab_commons.hpc.allocation`); the forge's own submits read it (:mod:`dev_lab.dev.forgeslurm`).
 
-* ``deploy-fleet [--account <user>]... [--dry-run]`` (:mod:`~dev_lab.dev.hpcaccount.fleet`) starts, over the transport,
-  every declared account's own ``deploy``, one log per account.
+* ``deploy-fleet [--account <user>]... [--dry-run] [--at-integration]`` (:mod:`~dev_lab.dev.hpcaccount.fleet`) starts,
+  over the transport, every declared account's own ``deploy``, one log per account; a checkout behind
+  ``origin/<integration>`` or with a stale venv is refused, ``--at-integration`` deploys that tip instead
+  (:mod:`~dev_lab.dev.hpcaccount.fleetcurrent`).
 * ``drift-fleet (--cluster <name> | --account <user>)...`` (:mod:`~dev_lab.dev.hpcaccount.accountset`) runs, on each
   selected account, its own read-only ``drift`` (:mod:`~dev_lab.dev.hpcaccount.drift`): what the account holds that
   its config source cannot render. Neither filter given is refused. Nothing on an account is backed up: the config

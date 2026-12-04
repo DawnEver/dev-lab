@@ -64,6 +64,7 @@ from lab_commons.log import emit
 from dev_lab.dev import devdeclared
 from dev_lab.dev._hook_admit import refusal, write_targets
 from dev_lab.dev._netverb_argv import NotANetworkVerb, program_of, spelled
+from dev_lab.dev._netverb_diverged import diverged_door, repo_of
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.bounded import run_bounded
 from dev_lab.dev.pushwatch import heard_line, pushed_head
@@ -80,6 +81,7 @@ __all__ = [
     'is_retryable',
     'main',
     'run_network_verb',
+    'sanitized_tail',
 ]
 
 #: Three, and it is the number every repo in this family already states in prose. A ceiling on the
@@ -90,6 +92,25 @@ DEFAULT_ATTEMPTS: Final = 3
 #: DNS answer, not a server's maintenance window -- and a long backoff inside a five-minute deploy
 #: timer is a second way to miss the deploy.
 DEFAULT_BACKOFF_S: Final = 3.0
+
+#: How many trailing output lines a give-up report keeps: enough for git's cause, bounded for a sentence.
+TAIL_LINES: Final = 20
+
+#: What a git transcript can carry that must never reach a report: userinfo in a URL, a token in a
+#: query string, and an ``Authorization`` header's value (scheme and credential alike).
+_SECRETS: Final = (
+    (re.compile(r'(\b[a-z][a-z0-9+.-]*://)[^/\s@]+@', re.IGNORECASE), r'\1***@'),
+    (re.compile(r'([?&][\w-]*(?:token|key|secret|password)[\w-]*=)[^&\s]+', re.IGNORECASE), r'\1***'),
+    (re.compile(r'(authorization\s*[:=]\s*).*', re.IGNORECASE), r'\1***'),
+)
+
+
+def sanitized_tail(output: str, lines: int = TAIL_LINES) -> str:
+    """The last *lines* non-blank lines of *output*, credentials masked -- the cause, safe to repeat."""
+    text = '\n'.join([line.rstrip() for line in output.splitlines() if line.strip()][-lines:])
+    for pattern, mask in _SECRETS:
+        text = pattern.sub(mask, text)
+    return text
 
 
 class Diagnosis(StrEnum):
@@ -121,16 +142,28 @@ class Diagnosis(StrEnum):
     PYTHON_UNFIT = 'python-unfit'
     #: The project has no ``uv.lock``: a frozen sync has nothing to build.
     LOCK_ABSENT = 'lock-absent'
+    #: A volume is full -- the file's own, or SQLite's temp volume (TEMP/TMP): a retry writes into the same full disk.
+    DISK_FULL = 'disk-full'
     #: A git hook could not start (a module its interpreter lacks): only reinstalling the hooks changes it.
     HOOK_UNRUNNABLE = 'hook-unrunnable'
     #: The argv was refused by the program's own parser: the same argv is refused again.
     USAGE_REFUSED = 'usage-refused'
     #: The resolver proved no solution (or no wheel fits): the index answered, and answers the same.
     RESOLUTION_FAILED = 'resolution-failed'
+    #: rustup could not choose a toolchain (none declared, no default): the same process is answered the same.
+    TOOLCHAIN_UNCHOSEN = 'toolchain-unchosen'
+    #: rustc/cargo refused the source (``error[E....]``, ``could not compile``): the same source fails the same way.
+    COMPILE_FAILED = 'compile-failed'
     #: A compile or build-backend step failed: the same sources fail the same way.
     BUILD_FAILED = 'build-failed'
     #: The named ref does not exist where it was asked for.
     REF_ABSENT = 'ref-absent'
+    #: The branch and its upstream diverged: a fast-forward cannot move it, whatever the network does.
+    DIVERGED = 'diverged'
+    #: Another local process moved the ref between this command's read and its write: a later attempt can land.
+    REF_LOCK_CONTENTION = 'ref-lock-contention'
+    #: git found an index.lock: a live git finishes; one left behind is cleared by ``dev_lab.dev.indexlock``.
+    INDEX_LOCK = 'index-lock'
     STOPPED_BY_CALLER = 'stopped-by-caller'
 
 
@@ -160,6 +193,21 @@ _RETRYABLE: Final[frozenset[str]] = frozenset(name for name, retryable, _ in ROW
 
 #: The requirement uv names when no interpreter fits: ``... Python requirement: `>=3.13``` or ``for Python >=3.13``.
 _REQUIRES: Final = re.compile(r'(?i)python(?: requirement:)? `?(?P<spec>[<>=!~][^`\s]*)')
+#: The lines a refusing hook speaks in: the githooks runner's ``REFUSED:``/``Remedy:``, a family row's
+#: ``<RULE-ID>: <cause>`` with ``Door:``, and the runner's ``[githooks] ... failed: <ids>`` naming who refused.
+_HOOK_LINE: Final = re.compile(r'^(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)')
+#: How many trailing lines of an unrecognized hook refusal are quoted, so the cause is never dropped.
+_HOOK_TAIL: Final = 6
+#: A compiler's error line (rustc ``error[E0063]: ...``, cargo ``error: could not compile ...``) and the
+#: ``--> path:line:col`` that may follow it.
+_COMPILE_ERROR: Final = re.compile(r'^\s*(?P<error>error(?:\[E\d+\])?: .+?)\s*$(?:\n\s*--> (?P<at>\S+))?', re.MULTILINE)
+
+
+def _first_compile_error(output: str) -> str:
+    """The FIRST compiler error in *output* with its place (``error[E0063]: ... at src/lib.rs:1751:13``); ``''``."""
+    if (found := _COMPILE_ERROR.search(output)) is None:
+        return ''
+    return found['error'] + (f' at {found["at"]}' if found['at'] else '')
 
 
 def is_retryable(diagnosis: Diagnosis) -> bool:
@@ -256,9 +304,14 @@ class Report:
         return Disposition.EXHAUSTED
 
     def _hook_says(self) -> str:
-        """The hook's own ``REFUSED:``/``Remedy:`` lines from the last attempt -- its remedy, not ours."""
-        lines = (line.strip() for line in self.attempts[-1].output.splitlines())
-        return ' '.join(line for line in lines if line.startswith(('REFUSED:', 'Remedy:')))
+        """The hook's own cause and door lines from the last attempt (:data:`_HOOK_LINE`) -- its remedy, not ours.
+
+        A refusal in no known shape is quoted by its last :data:`_HOOK_TAIL` lines: a consumer measured a lease
+        delete refused with only "read the output", and no output (2026-12-01).
+        """
+        lines = [line.strip() for line in self.attempts[-1].output.splitlines() if line.strip()]
+        said = [line for line in lines if _HOOK_LINE.match(line)]
+        return ' | '.join(said or lines[-_HOOK_TAIL:])
 
     @property
     def remedy(self) -> str:
@@ -276,6 +329,8 @@ class Report:
             known = REMEDIES.get(self.diagnosis.value, 'read the output and fix what was refused')
             if self.diagnosis is Diagnosis.PYTHON_UNFIT and (wanted := _REQUIRES.search(self.attempts[-1].output)):
                 known = known.replace('<requires-python>', wanted['spec'])
+            if self.diagnosis is Diagnosis.COMPILE_FAILED and (first := _first_compile_error(self.attempts[-1].output)):
+                known = f'the first compile error: {first}; {known}'
             return (
                 f'{verb}: REFUSED on attempt {self.attempt_count} with diagnosis '
                 f'{self.diagnosis.value} -- retrying cannot change this answer; '
@@ -283,8 +338,13 @@ class Report:
             )
         return (
             f'{verb}: gave up after {self.attempt_count} of {self.allowed_attempts} attempts, last '
-            f'diagnosis {self.diagnosis.value} -- the failure looks transient and did not clear, so '
-            f'report it with this output rather than repeating it'
+            f'diagnosis {self.diagnosis.value} -- '
+            + REMEDIES.get(
+                self.diagnosis.value,
+                'the failure looks transient and did not clear, so report it with this output rather than repeating it',
+            )
+            + f'; final exit {self.returncode}, output tail:\n'
+            + (sanitized_tail(self.attempts[-1].output) if self.attempts else '(no attempt ran)')
         )
 
     def as_dict(self) -> dict[str, object]:
@@ -459,6 +519,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if attempt.output:
             emit(attempt.output.removesuffix('\n'), err=True)
     emit(f'[netverb] {report.remedy}', err=True)
+    if report.diagnosis is Diagnosis.DIVERGED:
+        emit(f'[netverb] {diverged_door(repo_of(command, Path(args.cwd or Path.cwd())))}', err=True)
     if report.returncode == 0 and (head := pushed_head(Path(args.cwd or Path.cwd()), shlex.join(command))):
         emit(f'[netverb] {heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED: who hears the pushed head
     if args.json:

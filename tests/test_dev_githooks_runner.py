@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 import pytest
@@ -51,7 +52,9 @@ class _Recorder:
         self.calls: list[tuple[list[str], str | None]] = []
         self.code = code
 
-    def __call__(self, argv: list[str], cwd: Path, stdin: str | None, env: dict | None = None) -> tuple[int, str]:
+    def __call__(
+        self, argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str] | None = None
+    ) -> tuple[int, str]:
         self.calls.append((argv, stdin))
         self.env = env
         return self.code, f'output of {argv[0]}\n'
@@ -83,6 +86,7 @@ def test_the_base_declares_the_family_stages_with_a_floor() -> None:
         'baseline-rewrite-quoted',
         'conventional-commit',
         'forge-host',
+        'frozen-rows',  # USER-FROZEN-FILES per row (D401): a RULED row's change needs a `User-Ruling:` trailer
         'issue-ref',
         'lab-session',
         'merge-audit',
@@ -714,8 +718,10 @@ def test_an_advisory_row_speaks_and_never_fails_the_stage(repo: Path, capsys, mo
 #: Owned by the task-gating lane, which judges a commit and a push apart; not this table test's to fold.
 _TWO_STAGES_OWNED_ELSEWHERE = frozenset({'dev_lab.dev.taskgate'})
 #: A tree moves by a merge OR a checkout (a rebase checks out); the check keeping untracked-now-ignored files
-#: must hear both, and git offers no one stage for the two.
-_TWO_STAGES_BY_NATURE = frozenset({'dev_lab.dev.keepignored'})
+#: must hear both, and git offers no one stage for the two. USER-FROZEN-FILES is two checks: a frozen file's bytes are
+#: refused at pre-commit, before the commit exists, while a RULED row's change (D401) is admitted only by the
+#: message's `User-Ruling:` trailer, which no stage before commit-msg can read.
+_TWO_STAGES_BY_NATURE = frozenset({'dev_lab.dev.keepignored', 'dev_lab.dev.frozen'})
 
 
 def _modules_at_two_stages(table: dict[str, tuple[Hook, ...]]) -> dict[str, list[str]]:
@@ -813,3 +819,98 @@ def test_a_borrowed_refusal_prints_the_real_import_error(
     assert "No module named 'lab_commons'" in said
     assert 'missing or half-built' not in said
     assert '-m dev_lab.dev.dep --bootstrap' in said
+
+
+def test_pushed_paths_skip_commits_a_remote_tracking_branch_holds_whatever_the_remote_is_named(repo: Path) -> None:
+    """v1 D394: a push to a URL matched no ``--remotes=<url>`` ref, so a new branch re-walked all merged history."""
+    (repo / 'old.py').write_text('x = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'old.py')
+    _git(repo, 'commit', '-qm', 'old', '--no-verify')
+    _git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    (repo / 'new.py').write_text('y = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'new.py')
+    _git(repo, 'commit', '-qm', 'new', '--no-verify')
+    head = _git(repo, 'rev-parse', 'HEAD').strip()
+    lines = parse_push_lines(f'refs/heads/main {head} refs/heads/pr/t/x {ZERO_SHA}\n')
+    assert _gitread.pushed_paths(repo, lines) == ('new.py',)
+
+
+def test_a_pre_push_stage_walks_each_pushed_range_once_however_many_hooks_read_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 D394: the walk ran once per hook; it is a fact of the push, read once per ref line."""
+    stdin = _push_line(repo, 'refs/heads/main')
+    walks: list[tuple[str, ...]] = []
+    real = _gitread.git
+
+    def counted(root: Path, *args: str) -> str:
+        if args[:1] == ('log',):
+            walks.append(args)
+        return real(root, *args)
+
+    monkeypatch.setattr(_gitread, 'git', counted)
+    hooks = tuple(Hook(stage='pre-push', id=f'py{n}', run=('tool',), files=r'\.py$') for n in range(3))
+    assert run_stage('pre-push', ['origin', 'url'], root=repo, stdin=stdin, hooks=hooks, runner=lambda *_: (0, '')) == 0
+    assert len(walks) == 1
+
+
+def _merging(repo: Path, *, clean: bool) -> None:
+    """*repo* mid-merge (``--no-commit``) of a side branch: a clean merge, or one whose resolution is hand-edited."""
+    (repo / 'a.txt').write_text('1\n2\n3\n4\n5\n6\n', encoding='utf-8')
+    _git(repo, 'add', 'a.txt')
+    _git(repo, 'commit', '-qm', 'base', '--no-verify')
+    _git(repo, 'checkout', '-qb', 'side')
+    (repo / 'a.txt').write_text('one\n2\n3\n4\n5\n6\n', encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'side', '--no-verify')
+    _git(repo, 'checkout', '-q', 'main')
+    (repo / 'a.txt').write_text('1\n2\n3\n4\n5\nsix\n', encoding='utf-8')
+    _git(repo, 'commit', '-qam', 'main', '--no-verify')
+    _git(repo, 'merge', '-q', '--no-commit', '--no-ff', 'side')
+    if not clean:
+        (repo / 'b.py').write_text('x = 1\n', encoding='utf-8')
+        _git(repo, 'add', 'b.py')
+
+
+@pytest.mark.parametrize('merge', ['clean', 'hand-edited'])
+def test_a_clean_merge_skips_the_rows_its_parents_content_already_decided(repo: Path, merge: str) -> None:
+    """v1 D394: a clean merge's hooks took ~4 min judging content its parents already held.
+
+    Clean is the index tree equal to ``git merge-tree --write-tree`` of the parents. PLANTED CONTROL: a hand edit
+    beyond the merged trees runs every row.
+    """
+    clean = merge == 'clean'
+    _merging(repo, clean=clean)
+    seen = _Recorder()
+    content = Hook(stage='pre-commit', id='content', run=('tool',), always_run=True)
+    assert run_stage('pre-commit', [], root=repo, hooks=(content,), runner=seen) == 0
+    staged = Hook(stage='commit-msg', id='staged', run=('staged',), skip_clean_merge=True)
+    message = Hook(stage='commit-msg', id='message', run=('message',))
+    assert run_stage('commit-msg', ['.git/MERGE_MSG'], root=repo, hooks=(staged, message), runner=seen) == 0
+    ran = [argv[0] for argv, _ in seen.calls]
+    assert ran == (['message'] if clean else ['tool', 'staged', 'message'])
+
+
+@pytest.mark.parametrize(
+    ('run', 'door'),
+    [
+        (('ruff', 'check', '--force-exclude'), '-m ruff check --fix x.py'),
+        (('ruff', 'format', '--check'), '-m ruff format x.py'),
+    ],
+)
+def test_a_ruff_row_with_no_declared_remedy_still_names_its_door(
+    repo: Path, capsys: pytest.CaptureFixture[str], run: tuple[str, ...], door: str
+) -> None:
+    """#1240: a consumer's ruff row declared no remedy and ended on `1 hook(s) failed: ruff` -- no door."""
+    (repo / 'x.py').write_text('import os\n', encoding='utf-8')
+    _git(repo, 'add', 'x.py')
+
+    def fail(_argv: list[str], _cwd: Path, _stdin: str | None, _env: object) -> tuple[int, str]:
+        return 1, 'x.py:1:8: F401 `os` imported but unused'
+
+    row = Hook(stage='pre-commit', id='ruff', run=run, files=r'\.py$', pass_files=True)
+    assert run_stage('pre-commit', root=repo, hooks=(row,), runner=fail) == 1
+    said = capsys.readouterr().err
+    assert door in said, said
+    assert 'git add' in said, 'the fixed files are staged again'
+    if 'check' in run:
+        assert 'not auto-fixable' in said, 'it says which findings --fix cannot fix'

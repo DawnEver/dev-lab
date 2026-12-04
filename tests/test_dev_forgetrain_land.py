@@ -1,0 +1,142 @@
+"""``forge train land``: publish a built train, merge its PR into the DECLARED integration, close and prune at landing.
+
+The train is built over REAL git repositories; the forge doors (:class:`~dev_lab.dev.integrate.LandDoors`) are
+fakes whose ``merge`` lands by a plain push to the bare origin, so the landing check reads real refs.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from pathlib import Path
+
+import pytest
+from _branch_repos import advance, clone_pair
+from _forge_fake import git_out, run_git
+
+from dev_lab.dev._forgetrain_land import LandDoors, land, train_body
+from dev_lab.dev._forgetrain_model import TrainRefused, train_show, train_tree
+from dev_lab.dev.forgetrain import main, train_build
+
+
+def _make(root: Path, name: str, branch: str, base: str) -> str:
+    tree = train_tree(root, name.removeprefix('train-'))
+    run_git(root, 'worktree', 'add', '-q', '-b', branch, str(tree), base)
+    return f'made     {tree}'
+
+
+def _built(tmp_path: Path) -> Path:
+    _, work = clone_pair(tmp_path)
+    advance(work, 'pr/demo/a', 'a.txt', 'a\n')
+    advance(work, 'pr/demo/b', 'b.txt', 'b\n')
+    train_build(work, 't1', [(41, 'pr/demo/a'), (45, 'pr/demo/b')], task='demo', resolutions={}, make=_make)
+    return work
+
+
+class _Forge:
+    """Records each door call; ``merge`` pushes the train head onto origin's integration when *lands*."""
+
+    def __init__(self, work: Path, *, lands: bool = True, refuse_delete: Sequence[str] = ()) -> None:
+        self.work, self.lands, self.refuse_delete = work, lands, set(refuse_delete)
+        self.calls: list[tuple[str, object]] = []
+        self.said: list[str] = []
+        self.opened: list[tuple[str, str, str, str]] = []
+
+    def doors(self, *, prune_merged: bool = True) -> LandDoors:
+        tree = train_tree(self.work, 't1')
+
+        def push(at: Path, branch: str) -> str:
+            run_git(at, 'push', '-q', '--no-verify', 'origin', f'HEAD:refs/heads/{branch}')
+            self.calls.append(('push', branch))
+            return ''
+
+        def open_pr(head: str, base: str, title: str, body: str) -> int:
+            self.calls.append(('open', head))
+            self.opened.append((head, base, title, body))
+            return 99
+
+        def merge(number: int, reason: str) -> str:
+            self.calls.append(('merge', (number, reason)))
+            if self.lands:
+                run_git(tree, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/integrate/main')
+            return 'merged' if self.lands else 'pending: checks'
+
+        def close(numbers: Sequence[int]) -> int:
+            self.calls.append(('close', tuple(numbers)))
+            return 0
+
+        def delete(branches: Sequence[str]) -> int:
+            self.calls.append(('delete', tuple(branches)))
+            for branch in self.refuse_delete & set(branches):
+                self.said.append(f'{branch}: refused -- 1 commit held nowhere else')
+            return 1 if self.refuse_delete & set(branches) else 0
+
+        return LandDoors(
+            push=push,
+            pull_of=lambda _branch: None,
+            open_pr=open_pr,
+            merge=merge,
+            fetch=lambda at: run_git(at, 'fetch', '-q', 'origin'),
+            close_landed=close,
+            delete=delete,
+            prune_merged=prune_merged,
+        )
+
+    def named(self, verb: str) -> list[object]:
+        return [args for name, args in self.calls if name == verb]
+
+
+def test_land_deletes_member_branches_after_close(tmp_path: Path) -> None:
+    work = _built(tmp_path)
+    forge = _Forge(work)
+    expected = train_body(train_show(work, 't1'))
+    assert land(work, 't1', forge.doors(), say=forge.said.append) == 0
+    head, base, title, body = forge.opened[0]
+    assert (head, base) == ('pr/demo/train-t1', 'integrate/main'), 'the PR targets the declared integration'
+    assert '#41' in title
+    assert '#45' in title
+    assert body == expected
+    assert [name for name, _ in forge.calls] == ['push', 'open', 'merge', 'close', 'delete']
+    assert forge.named('close') == [(41, 45)]
+    assert forge.named('delete') == [('pr/demo/a', 'pr/demo/b', 'pr/demo/train-t1')]
+    assert git_out(work, 'rev-parse', 'origin/integrate/main') == git_out(train_tree(work, 't1'), 'rev-parse', 'HEAD')
+
+
+def test_land_leaves_branch_with_unlanded_commits_named(tmp_path: Path) -> None:
+    work = _built(tmp_path)
+    forge = _Forge(work, refuse_delete=['pr/demo/b'])
+    assert land(work, 't1', forge.doors(), say=forge.said.append) == 1
+    assert 'pr/demo/b: refused -- 1 commit held nowhere else' in forge.said
+
+
+def test_land_waits_while_the_pr_is_not_merged(tmp_path: Path) -> None:
+    work = _built(tmp_path)
+    forge = _Forge(work, lands=False)
+    assert land(work, 't1', forge.doors(), say=forge.said.append) == 3
+    assert not forge.named('close'), 'nothing is closed or deleted before the train is on integration'
+    assert any('re-run train land t1 once it merges' in line for line in forge.said)
+
+
+def test_land_keeps_branches_where_prune_merged_is_not_declared(tmp_path: Path) -> None:
+    work = _built(tmp_path)
+    forge = _Forge(work)
+    assert land(work, 't1', forge.doors(prune_merged=False), say=forge.said.append) == 0
+    assert not forge.named('delete')
+    assert any('prune_merged = true (D324)' in line for line in forge.said)
+
+
+def test_land_refuses_an_unbuilt_train_naming_the_build(tmp_path: Path) -> None:
+    _, work = clone_pair(tmp_path)
+    tree = str(train_tree(work, 't1'))
+    run_git(work, 'worktree', 'add', '-q', '-b', 'pr/demo/train-t1', tree, 'origin/integrate/main')
+    with pytest.raises(TrainRefused, match=re.escape('Door: python -m dev_lab.dev.forge train build t1')):
+        land(work, 't1', _Forge(work).doors())
+
+
+def test_breakglass_needs_its_reason(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    work = _built(tmp_path)
+    assert main(['land', 't1', '--breakglass'], cwd=work, doors=_Forge(work).doors()) == 2
+    assert '--breakglass and --reason' in capsys.readouterr().err
+    forge = _Forge(work)
+    assert main(['land', 't1', '--breakglass', '--reason', 'outage'], cwd=work, doors=forge.doors()) == 0
+    assert forge.named('merge') == [(99, 'outage')]

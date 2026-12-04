@@ -19,7 +19,7 @@ from dev_lab.dev.hpcaccount import archive, archivestream
 from dev_lab.dev.hpcaccount.fleet import Target
 
 ROOT = '/scratch/u1/lab'
-DECLARED = SimpleNamespace(runs='vault:bucket', runs_remote='vault', reach=[SimpleNamespace(name='vault')])
+DECLARED = SimpleNamespace(objects='vault:bucket', objects_remote='vault', reach=[SimpleNamespace(name='vault')])
 
 
 class _Account:
@@ -60,11 +60,11 @@ def test_an_undeclared_run_store_is_refused_naming_where_it_is_declared_before_a
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     account, said = _Account({'ok': True}), []
-    undeclared = SimpleNamespace(runs=None, runs_remote=None, reach=[SimpleNamespace(name='vault')])
+    undeclared = SimpleNamespace(objects=None, objects_remote=None, reach=[SimpleNamespace(name='vault')])
     assert archive.archive('u1', 'work', apply=True, declared=undeclared, say=said.append,
                            **_wire(monkeypatch, account)) == 2  # fmt: skip
     assert '[storage]' in said[0]
-    assert 'runs = "<remote>:<path>"' in said[0]
+    assert 'objects = "<remote>:<path>"' in said[0]
     assert 'devhost render --write' in said[0]
     assert 'vault' in said[0], 'the remotes this machine reaches are named'
     assert account.ran == []

@@ -4,21 +4,47 @@
 A cursor is per session and persisted under the machine home, so an event read once is never replayed after either
 side restarts (D319 #5); it counts COMPLETE lines only, so an event the hearer is still appending is read on the
 next take rather than counted and lost (:func:`_complete`).
+
+A take is AT-MOST-ONCE: under the session's cursor lock it re-reads the cursor, moves it past what it read with an
+atomic replace (a reader never sees a truncated cursor and falls back to 0), and only then hands the events back to be
+printed. A take killed after the move loses its batch rather than replaying it; a replay of old news is the worse
+failure. The cursor never moves backward, so a slower concurrent take cannot rewind it.
 """
 
 from __future__ import annotations
 
 import contextlib
 import json
+import os
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from lab_commons import home as _home
 
 from dev_lab.dev import native_session
 from dev_lab.dev.forgethreads import feed_dir
+from dev_lab.dev.servelock import held
 
-__all__ = ['deliver', 'keep', 'queue', 'sessions', 'take_task_unread', 'take_unread', 'task_pending']
+__all__ = [
+    'Event',
+    'deliver',
+    'keep',
+    'queue',
+    'sessions',
+    'take_events',
+    'take_task_unread',
+    'take_unread',
+    'task_pending',
+]
+
+
+@dataclass(frozen=True)
+class Event:
+    """One inbox event: the *line* said, and the *thread* (``<forge>#<n>``) it is about; ``''`` when none."""
+
+    line: str
+    thread: str = ''
 
 
 def sessions() -> tuple[str, ...]:
@@ -44,30 +70,64 @@ def _complete(path: Path) -> list[str]:
     return text.split('\n')[:-1]
 
 
-def deliver(session: str, line: str, *, at: float | None = None) -> None:
-    """Append *line* to *session*'s inbox."""
+def deliver(session: str, line: str, *, at: float | None = None, thread: str = '') -> None:
+    """Append *line* to *session*'s inbox, naming the *thread* (``<forge>#<n>``) it is about when it is about one."""
     path = _inbox(session)
     path.parent.mkdir(parents=True, exist_ok=True)
+    row = {'at': time.time() if at is None else at, 'line': line} | ({'thread': thread} if thread else {})
     with path.open('a', encoding='utf-8') as out:
-        out.write(json.dumps({'at': time.time() if at is None else at, 'line': line}) + '\n')
+        out.write(json.dumps(row) + '\n')
 
 
 def take_unread(session: str) -> list[str]:
     """*session*'s inbox lines not yet read, oldest first; they are marked read."""
+    return [event.line for event in take_events(session)]
+
+
+def take_events(session: str) -> list[Event]:
+    """*session*'s inbox events not yet read, oldest first, each with its thread; marked read BEFORE returned."""
     if not native_session.valid(session):
         return []
-    lines = _complete(_inbox(session))
-    try:
-        done = int(_cursor(session).read_text(encoding='utf-8').strip() or 0)
-    except OSError, ValueError:
-        done = 0
-    fresh: list[str] = []
-    for raw in lines[done:]:
-        with contextlib.suppress(ValueError, TypeError):
-            fresh.append(str(json.loads(raw)['line']))
-    _cursor(session).parent.mkdir(parents=True, exist_ok=True)
-    _cursor(session).write_text(str(len(lines)), encoding='utf-8')
+    fresh: list[Event] = []
+    for raw in _advance(_cursor(session), _complete(_inbox(session))):
+        with contextlib.suppress(ValueError, TypeError, KeyError):
+            row = json.loads(raw)
+            fresh.append(Event(str(row['line']), str(row.get('thread') or '')))
     return fresh
+
+
+#: How long a take waits for another take of the same cursor.
+LOCK_WAIT_S = 10.0
+
+
+def _advance(cursor: Path, lines: list[str]) -> list[str]:
+    """*lines* past *cursor*; under its lock, the cursor is atomically moved past them first, never backward."""
+    deadline = time.monotonic() + LOCK_WAIT_S
+    while True:
+        with held(cursor.with_name(cursor.name + '.lock')) as mine:
+            if mine:
+                done = _count(cursor)
+                if len(lines) > done:
+                    _replace(cursor, str(len(lines)))
+                return lines[done:]
+        if time.monotonic() > deadline:
+            return []
+        time.sleep(0.02)
+
+
+def _count(cursor: Path) -> int:
+    try:
+        return int(cursor.read_text(encoding='utf-8').strip() or 0)
+    except OSError, ValueError:
+        return 0
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write *text* to *path* atomically: a reader sees the old content or the new, never an empty file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
+    tmp.write_text(text, encoding='utf-8')
+    tmp.replace(path)
 
 
 def queue(slug: str) -> Path:
@@ -88,15 +148,7 @@ def take_task_unread(session: str, slug: str) -> list[str]:
     """Task *slug*'s events *session* has not read yet, oldest first; marked read for *session* only."""
     if not native_session.valid(session):
         return []
-    found = task_pending(slug)
-    cursor = _home.home() / native_session.SESSIONS / f'{session}.{slug}.read'
-    try:
-        done = int(cursor.read_text(encoding='utf-8').strip() or 0)
-    except OSError, ValueError:
-        done = 0
-    cursor.parent.mkdir(parents=True, exist_ok=True)
-    cursor.write_text(str(len(found)), encoding='utf-8')
-    return found[done:]
+    return _advance(_home.home() / native_session.SESSIONS / f'{session}.{slug}.read', task_pending(slug))
 
 
 def keep(slug: str, line: str) -> None:

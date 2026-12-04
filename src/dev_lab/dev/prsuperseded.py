@@ -138,3 +138,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
         emit(f'[forge] pr close-superseded: {failed}', err=True)
         return 2
+
+
+__provenance__ = ('original',)

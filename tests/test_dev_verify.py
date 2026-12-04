@@ -48,6 +48,7 @@ from lab_commons.outcomes import Cell, Conclusion, Expectation, Reason, Record, 
 from dev_lab.dev import (
     _verify_coverage,
     forgerequest,
+    inflight,
     localpart,
     platformparts,
     serialpass,
@@ -855,6 +856,14 @@ class TestThePlantedControl:
             (('--deselect', 'tests/test_other.py'), '3 passed in 0.1s\n', Conclusion.PASS),
             (('--deselect=tests/test_other.py',), '3 passed in 0.1s\n', Conclusion.PASS),
             (('--unknown-selection',), '3 passed in 0.1s\n', Conclusion.INCONCLUSIVE),
+            (('tests/test_selected.py::test_a', '-n', '0'), '3 passed in 0.1s\n', Conclusion.PASS),
+            (('tests/test_selected.py::test_a[slab-7]', '-n', '0'), '3 passed in 0.1s\n', Conclusion.PASS),
+            (
+                ('tests/test_selected.py::test_a', '--timeout=0', '--durations=0', '-n', '0'),
+                '3 passed in 0.1s\n',
+                Conclusion.PASS,
+            ),
+            (('tests/test_selected.py::test_a', '-n'), '3 passed in 0.1s\n', Conclusion.INCONCLUSIVE),
         ],
         ids=[
             'three-nodes-not-a-global-census',
@@ -866,6 +875,10 @@ class TestThePlantedControl:
             'deselect-scope',
             'inline-deselect-scope',
             'unknown-scope-refuses',
+            'serial-one-node',
+            'serial-one-parametrized-node',
+            'price-one-node',
+            'a-width-with-no-value-refuses',
         ],
     )
     def test_verify_judges_skip_retirement_only_from_a_complete_census(
@@ -929,7 +942,7 @@ class TestThePlantedControl:
         assert coverage[0] == '--cov', coverage
         assert verdict.selector.spec == ' '.join(('verify', *selection))
         assert verdict.result.outcome is expected
-        if selection == ('--unknown-selection',):
+        if selection == ('--unknown-selection',) or selection[-1:] == ('-n',):
             assert 'cannot establish skip census scope' in verdict.result.reason
         elif selection and selection != ('-v',) and expected is Conclusion.INCONCLUSIVE:
             assert 'not declared' in verdict.result.reason
@@ -2276,3 +2289,50 @@ def test_the_ruff_lints_never_judge_the_declared_scratch_but_still_judge_code_be
         assert 'probe' not in said, said
         assert 'kept.py' in said, said  # PLANTED CONTROL: tracked code outside scratch is still judged
     assert verifysteps.lint_arguments(tmp_path, ('dev_lab.dev.spelling',)) == ('dev_lab.dev.spelling',)
+
+
+def _planted_hold(error: Exception) -> object:
+    @contextlib.contextmanager
+    def refusing(*_args: object, **_kwargs: object):  # noqa: ANN202 -- a context manager whose ENTER refuses
+        raise error
+        yield
+
+    return refusing
+
+
+def test_lead_passes_the_box_refusal_through_with_its_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A Box refusal from ledger.hold before any leader is the Box's own words on stderr, non-zero, no traceback.
+
+    MEASURED: consumer wall v1 #2139 -- the disk floor refusal never reached the seat as its cause and door.
+    """
+    door = 'inflight:x: refused at once, a volume it writes is below the free-space floor -- free disk, then re-run'
+    monkeypatch.setattr(inflight, 'hold', _planted_hold(Refused(door)))
+    monkeypatch.setattr(inflight, 'box_directory', lambda: tmp_path)
+    monkeypatch.setattr(verify, 'box_directory', lambda: tmp_path)
+    key = RunKey('t', 'e', 's')
+    code = verify._lead(tmp_path, (), key, tmp_path / 'cache', wait_s=0.0, post=None)
+    assert code != 0
+    assert door in capsys.readouterr().err
+
+
+def test_lead_still_waits_out_a_genuine_not_admitted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """CONTROL: NotAdmitted keeps meaning the seat is taken -- run_once waits for the leader, never prints it."""
+    calls: list[int] = []
+
+    @contextlib.contextmanager
+    def seat_taken_once(*_args: object, **_kwargs: object):  # noqa: ANN202
+        calls.append(1)
+        if len(calls) == 1:
+            msg = 'seat taken'
+            raise box.NotAdmitted(msg)
+        yield
+
+    monkeypatch.setattr(inflight, 'hold', seat_taken_once)
+    monkeypatch.setattr(inflight, 'leader_run', lambda _key: None)
+    monkeypatch.setattr(verify, 'box_directory', lambda: tmp_path)
+    monkeypatch.setattr(verify, '_judge', lambda *_a, **_k: (0, ['ok']))
+    monkeypatch.setattr(verify, 'POLL_S', 0.01)
+    assert verify._lead(tmp_path, (), RunKey('t', 'e', 's'), tmp_path / 'c', wait_s=0.0, post=None) == 0
+    assert calls == [1, 1]

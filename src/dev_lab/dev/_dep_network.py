@@ -10,6 +10,7 @@ one command, only when a submodule really is local.
 from __future__ import annotations
 
 import shutil
+import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -37,10 +38,14 @@ def run_change(
     timeout: float,
     cwd: Path | None,
     environment: dict[str, str] | None,
+    verb: Sequence[str] | None = None,
 ) -> int:
-    """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT)."""
-    if is_network_verb(argv):
-        report = run_network_verb(argv, run=run, timeout=timeout, cwd=cwd, env=environment)
+    """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT).
+
+    *verb* is the command *argv* runs when *argv* wraps it (a box run): it decides whether *argv* resolves.
+    """
+    if is_network_verb(verb or argv):
+        report = run_network_verb(argv, run=_read(run), timeout=timeout, cwd=cwd, env=environment)
         if not report.ok:
             emit(f'[netverb] {report.remedy}', err=True)
         return report.returncode
@@ -52,13 +57,29 @@ def run_change(
     return run(list(argv), **options).returncode
 
 
+def _read(run: Callable[..., Any]) -> Callable[..., Any]:
+    """*run* with the child's output CAPTURED for the retry door to classify, then echoed (v1 #2397).
+
+    The door's runner streams to the console, so the classifier read ``''`` and retried a deterministic rustc
+    error as unclassified; the output is now read once, both streams together, and still shown.
+    """
+
+    def attempt(argv: Sequence[str], **options: Any) -> Any:  # noqa: ANN401 -- subprocess.run's own signature
+        done = run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options)
+        if done.stdout:
+            emit(done.stdout.rstrip('\n'), err=True)
+        return done
+
+    return attempt
+
+
 def _local_submodule_urls(root: Path) -> bool:
     """Whether any submodule of *root* is fetched from a LOCAL path -- git's ``file`` transport.
 
     The effective URL is the repo config's (``git submodule init`` copies it there, and a worktree shares
     it), so a ``.gitmodules`` naming the forge can still clone from ``<main>/.git/modules/...``.
     """
-    urls = []
+    urls: list[str] = []
     for source in (['config'], ['config', '-f', str(root / '.gitmodules')]):
         done = _door.run(
             [shutil.which('git') or 'git', '-C', str(root), *source, '--get-regexp', r'^submodule\..*\.url$'],

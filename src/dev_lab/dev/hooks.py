@@ -37,9 +37,10 @@ from __future__ import annotations
 
 import importlib.util
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, Final
 
 from dev_lab.dev._deny_rows import DENY_ROWS
@@ -51,6 +52,7 @@ __all__ = [
     'ASKED',
     'DENY_RULES',
     'MATCH_KINDS',
+    'NEVER_BYPASSED',
     'PLACEHOLDER',
     'SCOPES',
     'SEVERITIES',
@@ -58,6 +60,7 @@ __all__ = [
     'DenyRule',
     'Remedy',
     'UnremediedRule',
+    'bypass_door',
     'denies',
     'fires',
     'rules_by_id',
@@ -108,6 +111,41 @@ ADMITS: Final = frozenset({'family-sibling-clone', 'file-operands', 'bound-workt
 #: prefilters. The engine runs it through the session checkout's interpreter after the pattern matched, so the
 #: common call spawns none; exit 1 with text refuses with that text, anything else admits.
 ASKED: Final = re.compile(r'dev_lab(?:\.\w+)+')
+#: THE ROWS NO USER GRANT BYPASSES (user ruling 2026-12-03), each with its class: publishing or merging, deleting or
+#: rewriting, credentials or secrets, and a row that already asks its own consent. A ``hook-bypass`` grant naming one is
+#: refused at preflight (:func:`dev_lab.dev.hookbypass.subject_problem`) and the engine never asks for it. Every other
+#: deny row WITHOUT a judge of its own (``asks``/``when``, whose refusal text is the judge's) is bypassable.
+NEVER_BYPASSED: Final[Mapping[str, str]] = MappingProxyType(
+    {
+        'SUBAGENT-NO-PUSH': 'publishes (a push)',
+        'PUSH-FORCE': 'publishes and rewrites history (a forced push)',
+        'PUSH-REMOTE-DELETE': 'deletes a published branch',
+        'PUSH-NO-VERIFY': 'publishes past a skipped hook',
+        'COMMIT-HOOKS-RUN': 'skips a commit hook',
+        'FORGE-WRITE-VIA-CLI': 'publishes or merges on the forge',
+        'FORGE-WRITE-VIA-GH-API': 'publishes or merges on the forge',
+        'FORGE-WRITE-VIA-HTTP': 'publishes or merges on the forge',
+        'GIT-COMMIT-AMEND': 'rewrites a commit',
+        'GIT-STASH': 'hides work destructively (a stash)',
+        'GIT-RESET': 'discards work (a reset)',
+        'GIT-STAGE-EVERYTHING': 'stages untracked files, secrets included',
+        'RECURSIVE-DELETE': 'deletes recursively',
+        'RAW-PROCESS-KILL': 'kills processes destructively',
+        'CONSENT-CODE-FROM-THE-USER': 'forges a credential',
+        'TASK-AUTHORITY-FROM-THE-HARNESS': "forges or destroys the user's task authority",
+        'CI-CRON-NEEDS-CONSENT': 'asks its own consent already',
+    }
+)
+#: The door every bypassable refusal names, its rule id in place of ``{rule}``: one line, rendered once, here.
+_BYPASS_DOOR: Final = (
+    "Bypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight "
+    '{rule}:<host-or-target> --hours <=8, then its grant --code <their code>.'
+)
+
+
+def bypass_door(rule_id: str) -> str:
+    """The refusal line naming the user-authorized bypass of *rule_id* (``{python}`` is the engine's token)."""
+    return _BYPASS_DOOR.replace('{rule}', rule_id)
 
 
 class UnremediedRule(RuntimeError):
@@ -191,6 +229,11 @@ class DenyRule:
     when: str | None = None
     admits: str | tuple[str, ...] | None = None
     asks: str | None = None
+
+    @property
+    def bypassable(self) -> bool:
+        """Whether a live ``hook-bypass`` grant of the user may admit a command this row refuses."""
+        return self.severity == 'deny' and self.asks is None and self.when is None and self.id not in NEVER_BYPASSED
 
     def admitted(self) -> tuple[str, ...]:
         """Every filesystem admission the row carries, in order (a row may carry several)."""
@@ -276,8 +319,9 @@ class DenyRule:
         return self._lines(self.remedy.replace(PLACEHOLDER, slotted(remedy.command)))
 
     def _lines(self, exit_text: str) -> str:
-        """The clause, the exit and the pointer, one per line; a row with no pointer renders two."""
-        return '\n'.join(line for line in (f'{self.id}: {self.hazard}', exit_text, self.details) if line)
+        """The clause, the exit, a bypassable row's bypass door, and the pointer, one per line."""
+        door = bypass_door(self.id) if self.bypassable else ''
+        return '\n'.join(line for line in (f'{self.id}: {self.hazard}', exit_text, door, self.details) if line)
 
     def rendered(self, remedy: Remedy | None = None) -> dict[str, str]:
         """The rule as the engine's own row: ``name``, ``pattern``, ``matches``, ``allow``, ``scope``, ``reason``.
@@ -287,7 +331,12 @@ class DenyRule:
         repo's exit), and either alone would close a door the other means to leave open.
         """
         openings = [text for text in (self.allow, remedy.allow if remedy else None) if text]
-        row = {'name': self.id, 'pattern': self.pattern, 'matches': self.matches, 'reason': self.reason(remedy)}
+        row = {
+            'name': self.id,
+            'pattern': self.pattern,
+            'matches': self.matches,
+            'reason': self.reason(remedy),
+        }
         if openings:
             row['allow'] = openings[0] if len(openings) == 1 else '|'.join(f'(?:{text})' for text in openings)
         if self.scope is not None:
@@ -302,6 +351,8 @@ class DenyRule:
             row['asks'] = self.asks
         if self.needs is not None:
             row['needs'] = self.needs  # the engine derives a door for a target repo that declares none
+        if self.bypassable:
+            row['bypass'] = 'true'  # the engine asks dev_lab.dev.hookbypassdoor --admit before it refuses
         return row
 
 
@@ -391,6 +442,7 @@ def denies(
     live: bool = False,
     background: bool = False,
     declared: bool = False,
+    granted: Callable[[str, str], bool] | None = None,
 ) -> str | None:
     """The ID of the first rule that REFUSES *segment*, or ``None`` -- openings applied; a hint row refuses nothing.
 
@@ -404,7 +456,8 @@ def denies(
     An opening is tested against the whole text, as the engine tests it against the whole command:
     an ``allow`` is a statement about the invocation, not about the token the pattern landed on.
     *scope* is who is asking, as the engine reads it: ``None`` for the main session, ``'subagent'``
-    inside one. A scoped row binds only its own scope.
+    inside one. A scoped row binds only its own scope. *granted* answers ``(rule id, segment)``: whether a live
+    ``hook-bypass`` grant of the user admits it, asked only of a :attr:`DenyRule.bypassable` row that refuses.
     """
     supplied = remedies or {}
     for rule in rules:
@@ -421,6 +474,8 @@ def denies(
         offered = supplied.get(rule.id)
         openings = [text for text in (rule.allow, offered.allow if offered else None) if text]
         if any(re.search(text, segment) for text in openings):
+            continue
+        if granted is not None and rule.bypassable and granted(rule.id, segment):
             continue
         return rule.id
     return None

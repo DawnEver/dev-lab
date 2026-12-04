@@ -260,8 +260,9 @@ def settle(root: Path, child: Child, policy: Policy, said: Feedback) -> Feedback
             line = f'{line}, WARNED -- {found.unreviewed}'
     elif found.ready:
         ephemeral = declared_branchset(root).is_ephemeral(child.branch)
-        merge(child.client, child.pr, head=child.head, message=found.message, delete_branch=ephemeral)
+        deleted = merge(child.client, child.pr, head=child.head, message=found.message, delete_branch=ephemeral)
         line, summary = f'merged by the forge into `{policy.integration}` (a merge commit)', _MERGED
+        line += f'; {deleted}' if deleted else ''
         if found.unreviewed:
             line = f'{line} WITHOUT a passing review -- {found.unreviewed}'
     elif EXTERNAL in found.missing:  # never merged by the forge: the rest is a maintainer's to read
@@ -296,7 +297,7 @@ def tick(
     said: list[tuple[Child, Feedback]] = []
     children: list[Child] = []
     listed_open = pr_list(origin)
-    drafts = {pr.number for pr in listed_open if pr.draft}  # a draft runs nothing: no sync, no gate (D53)
+    drafts = {pr.number for pr in listed_open if pr.draft}  # a draft is never synced or gated (D53)
     for listed in listed_open:
         pr = _retarget(origin, listed, policy) if listed.base == policy.trunk else listed
         if pr is not listed:
@@ -392,3 +393,6 @@ def main(
     for line in lines or ['no open child branch']:
         emit(f'[integration] {line}')
     return 0
+
+
+__provenance__ = ('original',)

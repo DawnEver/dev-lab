@@ -62,7 +62,7 @@ from dev_lab.dev._forgebackends import (
     backend_for,
 )
 from dev_lab.dev._forgework_kept import KeptReads
-from dev_lab.dev._forgework_verbs import Verbs
+from dev_lab.dev._forgework_verbs import ATTACH_MAX_BYTES, GITHUB_NO_ATTACH, Attached, AttachRefused, Verbs, bounded
 from dev_lab.dev.forge import (
     Forge,
     Transport,
@@ -85,16 +85,21 @@ from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 __all__ = [
     'ACTIONS_BOT',
+    'ATTACH_MAX_BYTES',
     'GITEA',
     'GITEA_ACTIONS_LOGIN',
     'GITHUB',
     'GITHUB_HOST',
+    'GITHUB_NO_ATTACH',
+    'AttachRefused',
+    'Attached',
     'Backend',
     'Client',
     'Comment',
     'Issue',
     'PullRequest',
     'backend_for',
+    'bounded',
     'comment_of',
     'is_pull',
     'pull_of',
@@ -303,7 +308,7 @@ class Client(Verbs):
             lambda: self._once(method, path, None, _OCTETS, host, accept=accept, authed=authed),
             diagnosis=lambda failed, text: self._diagnosis(failed, text, path),
             sleep=self.sleep,
-            failed=lambda report: ForgeCallFailed(report, credential_kept=self._kept),
+            failed=self._failed,
         )
         return cast('Answer', answer).payload  # no *landed*: only an Answer comes back
 
@@ -325,6 +330,10 @@ class Client(Verbs):
         self.journal.ack(key)
         return answer
 
+    def _failed(self, report: Report, resets_at: float | None) -> ForgeCallFailed:
+        """The failure :func:`~dev_lab.dev.forgefailure.retried` raises, carrying whether the credential was kept."""
+        return ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at)
+
     def _attempts(self, write: Write, data: bytes | None) -> Any:  # noqa: ANN401 -- JSON
         """*data* sent as *write* through :func:`~dev_lab.dev.forgefailure.retried`, a create's probe its *landed*."""
         got = retried(
@@ -333,7 +342,7 @@ class Client(Verbs):
             diagnosis=lambda failed, text: self._diagnosis(failed, text, write.path),
             sleep=self.sleep,
             landed=None if write.probe is None else lambda: self.landed(write),
-            failed=lambda report: ForgeCallFailed(report, credential_kept=self._kept),
+            failed=self._failed,
         )
         if not isinstance(got, Answer):
             return got
@@ -374,3 +383,6 @@ class Client(Verbs):
             if self.backend is GITHUB and _INTEGRATION in said:
                 return ACTIONS_BOT
             raise
+
+
+__provenance__ = ('original',)

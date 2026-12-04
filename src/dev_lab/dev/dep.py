@@ -59,6 +59,7 @@ failure exactly as it does on a success. The claim is then MEASURED instead of a
 from __future__ import annotations
 
 import argparse
+import functools
 import json
 import sys
 from collections.abc import Callable, Sequence
@@ -66,10 +67,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
-from dev_lab.dev.commonsfloor import importing, refused
+from dev_lab.dev import _dep_rescue
+from dev_lab.dev.commonsfloor import floor_exit, importing, refused
 from dev_lab.dev.harness import child_env
 
-with importing(entry=__name__ == '__main__'):
+
+def _rescue(missing: str, argv: Sequence[str] | None = None) -> int | None:
+    """A sync or bootstrap whose lab-commons is stale rebuilds from the lock with plain uv (:mod:`._dep_rescue`)."""
+    root = _dep_rescue.rescue_argv(sys.argv[1:] if argv is None else argv)
+    return None if root is None else _dep_rescue.rescue(root, missing)
+
+
+with importing(entry=__name__ == '__main__', rescue=_rescue):
     import lab_commons.launch as _door
     from lab_commons import envkey as envkey_module
     from lab_commons.box import Refused
@@ -78,23 +87,26 @@ with importing(entry=__name__ == '__main__'):
     from lab_commons.log import emit
 
     from dev_lab.dev import (
+        _dep_bootstrap,
         _dep_cli,
         _dep_local,
+        _dep_plan,
         _dep_project,
-        cargostep,
+        _dep_python,
+        buildidentity,
         depneeds,
         devdeclared,
-        heavybox,
-        toolchain,
         venvcurrent,
-        worktreeseeds,
+        venvprune,
     )
-    from dev_lab.dev._dep_aftersync import after_sync, retire_anchors
+    from dev_lab.dev._dep_aftersync import retire_anchors
+    from dev_lab.dev._dep_build import NativeBuild
     from dev_lab.dev._dep_network import CHILD_WALL_S, init_submodules, run_change
     from dev_lab.dev._dep_pip import Mode, Version, pip_argv
-    from dev_lab.dev._dep_publish import publish_built
+    from dev_lab.dev._dep_report import Report
     from dev_lab.dev.envseat import EnvironmentSeat
     from dev_lab.dev.liverun import Census, env_in_use, executing_from
+    from dev_lab.dev.nativelock import UnlockedNative
 
 __all__ = [
     'CHILD_WALL_S',
@@ -151,59 +163,6 @@ def current_env_key() -> str:
     return env_key(env_manifest())
 
 
-def _held_refusal(name: str, refused: Refused, prefix: str) -> HeldEnvironmentError:
-    """H1, PREVENTED: the seat was not granted; the refusal names who holds it, or the queue ahead when nobody does."""
-    if not EnvironmentSeat.holders(prefix):
-        return HeldEnvironmentError(
-            f'{name}: {refused}. Nothing holds this environment: the box queue is ahead of it. Re-issue when it '
-            f'drains; nothing else is required.'
-        )
-    return HeldEnvironmentError(
-        f'{name}: a verdict is running in this environment ({refused}). Its env_key is '
-        f'computed when the run ENDS, so mutating this environment now would make that verdict name '
-        f'an environment it never tested. Wait for that run to finish and re-issue; nothing else is '
-        f'required.'
-    )
-
-
-@dataclass(frozen=True, slots=True)
-class Report:
-    """What the door did, in the terms the invariant is stated in -- and what it could not check."""
-
-    repo: str
-    prefix: str
-    argv: tuple[str, ...]
-    returncode: int | None
-    before: str
-    after: str | None
-    retired: tuple[str, ...]
-    gaps: tuple[str, ...]
-
-    @property
-    def moved(self) -> bool:
-        """Did the environment change? ``False`` for a dry run, which changed nothing by construction."""
-        return self.after is not None and self.after != self.before
-
-    def render(self) -> str:
-        """The lines a caller prints. Every gap is rendered, because a silent skip is a vacuous green."""
-        if len(self.argv) > 1 and self.argv[1] == 'lock':
-            verb = 'would resolve' if self.returncode is None else 'resolved'
-        else:
-            verb = 'would install' if self.returncode is None else 'installed'
-        lines = [
-            f'{self.repo}: {verb} into {self.prefix}',
-            f'  command: {" ".join(self.argv)}',
-            f'  env_key: {self.before} -> {self.after or "(unchanged: nothing ran)"}',
-        ]
-        if self.returncode not in (None, 0):
-            lines.append(f'  the command FAILED with exit code {self.returncode}; the checks below still ran')
-        lines.extend(f'  retired {path} -- env_key has moved' for path in self.retired)
-        if self.moved and not self.retired:
-            lines.append('  env_key moved and no anchor existed to retire')
-        lines.extend(f'  {gap}' for gap in self.gaps)
-        return '\n'.join(lines)
-
-
 def mutate(
     requirements: Sequence[str],
     *,
@@ -230,13 +189,14 @@ def mutate(
     the enum member that implies it.
 
     A dry run performs every CHECK and no mutation -- including no retirement, because a dry run that
-    deleted an anchor would have mutated the very thing it reports on.
+    deleted an anchor would have mutated the very thing it reports on -- and takes no claim on the box: a held
+    environment is a line of its plan (:mod:`dev_lab.dev._dep_plan`), never a refusal.
 
     Raises:
         ValueError: *requirements* is empty. A bare ``pip install`` names nothing to change, so
             there is no change whose safety this could be deciding.
         HeldEnvironmentError: a run holds the target environment's seat, or any live process executes
-            from it; the refusal names it.
+            from it; the refusal names it. Never from a dry run.
 
     """
     if not requirements:
@@ -255,7 +215,7 @@ def mutate(
 def _snapshot(python: str | None) -> tuple[str, str]:
     """Read the target with stdlib only; an empty venv need not import lab_commons."""
     if python is None:
-        return sys.prefix, current_env_key()
+        return sys.prefix, current_env_key() + buildidentity.native_suffix(Path(sys.prefix))  # a rebuild moves it
     script = (
         'import json,runpy,sys; '
         'm=runpy.run_path(sys.argv[1]); '
@@ -270,7 +230,12 @@ def _snapshot(python: str | None) -> tuple[str, str]:
         timeout=60,
     )
     prefix, key = json.loads(completed.stdout)
-    return str(prefix), str(key)
+    return str(prefix), str(key) + buildidentity.native_suffix(Path(prefix))
+
+
+def _key(port: Port, target: str | None) -> str:
+    """The key of the environment *target* runs in (this interpreter's for ``None``); a missing one has none."""
+    return port.env_key(target) if target is None or Path(target).is_file() else 'missing-environment'
 
 
 def _change(
@@ -287,42 +252,47 @@ def _change(
     census: Census = processes,
     then: Callable[[], int] | None = None,
     base: str | None = None,
+    builds: bool = True,
 ) -> Report:
     """Hold the seat, refuse an environment any live process executes from, run *argv* (retried when it resolves).
 
     With *base* the change builds a NEW environment beside the live one whose interpreter *base* is (dev-lab #632):
     the key before is the live one's, and a build that failed is never published, so the key did not move.
+    A dry run CLAIMS NOTHING on the box -- no seat, no cores, no memory: its plan names what would refuse the run.
     """
     gaps: list[str] = []
-    declared = port.anchors()
-    if declared is None:
+    if (declared := port.anchors()) is None:
         gaps.append(NO_ANCHORS_DECLARED)
+    if dry_run:
+        users = executing_from(prefix, census=census)
+        gaps.extend(_dep_plan.blockers(prefix, env_in_use(port.name, prefix, users) if users else ''))
+        return Report(port.name, prefix, tuple(argv), None, _key(port, base or python), None, (), tuple(gaps))
+    build = NativeBuild.of(
+        list(argv), cwd, builds=builds
+    )  # a native build runs in the box at its measured cost; a seat asks none
     try:
-        cost = heavybox.build_cost(native=cwd is not None and bool(cargostep.tracked_workspaces(cwd)))
-        wait_s = heavybox.MEASURE_WAIT_S if cost else 0.0  # a native build queues behind heavy work; a seat never
-        with EnvironmentSeat(prefix, f'dep:{port.name}', wait_s=wait_s, cost=cost).held():
-
-            def key(target: str | None = python) -> str:
-                if target is not None and not Path(target).is_file():
-                    return 'missing-environment'
-                return port.env_key(target)
-
+        if build.env:  # cargo runs --locked at the cores it claimed, even for a caller that handed no env (v1 #1278)
+            environment = {**(child_env() if environment is None else environment), **build.env}
+        with EnvironmentSeat(prefix, f'dep:{port.name}').held():
             if users := executing_from(prefix, census=census):
                 raise HeldEnvironmentError(env_in_use(port.name, prefix, users))
-            before = key(base or python)
+            before = _key(port, base or python)
             returncode = None
-            if dry_run:
-                return Report(port.name, prefix, tuple(argv), None, before, None, (), tuple(gaps))
             try:
-                returncode = run_change(argv, run=run, timeout=timeout, cwd=cwd, environment=environment)
+                returncode = run_change(
+                    build.argv, verb=argv, run=run, timeout=timeout, cwd=cwd, environment=environment
+                )
+                if why := build.refusal():
+                    why = f'{port.name}: {why}'
+                    raise HeldEnvironmentError(why)
                 if not returncode and then is not None:
                     returncode = then()  # in the SAME seat: nothing runs between the sync and what lands on it
             finally:
-                after = before if base is not None and returncode != 0 else key()
+                after = before if base is not None and returncode != 0 else _key(port, python)
                 retired = retire_anchors(declared) if declared and after != before else ()
             return Report(port.name, prefix, tuple(argv), returncode, before, after, retired, tuple(gaps))
     except Refused as exc:
-        raise _held_refusal(port.name, exc, prefix) from exc
+        raise HeldEnvironmentError(_dep_plan.held(port.name, exc, prefix, 0.0)) from exc
 
 
 def main(
@@ -349,19 +319,14 @@ def main(
             return _run(args, root, locking=locking, run=run, census=census)
         with venvcurrent.exclusive_build(root, census=census):
             return _run(args, root, locking=locking, run=run, census=census)
+    except ImportError as missing:  # a lab-commons name imported INSIDE a function, past the load-time floor
+        if (code := floor_exit(missing, root, lambda what: _rescue(what, argv))) is None:
+            raise
+        return code
     except Exception as exc:  # a known refusal, or a kit that cannot read the family file (commonsfloor)
         if (code := refused(exc, root, (venvcurrent.BuildBusy, devdeclared.UvCacheRefused), say=emit)) is None:
             raise
         return code
-
-
-def _prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str, str]) -> str:
-    """A bootstrap's first step: seed the worktree, name every host gap, fetch a missing Python; why not, or ``''``."""
-    for line in worktreeseeds.seed(root):
-        emit(line)
-    for gap in toolchain.diagnose(root):
-        emit(gap.line())
-    return _dep_project.fetch_python(root, run=run, environment=environment)
 
 
 def _run(
@@ -379,11 +344,16 @@ def _run(
         msg = f'{base} does not execute in its own environment {live}'
         raise ValueError(msg)
     environment = devdeclared.uv_env(child_env(drop=('VIRTUAL_ENV',)), door='dep')  # the declared uv cache, else uv's
-    if why := init_submodules(root, dry_run=args.dry_run):
+    environment = _dep_python.declared_env(root, environment)  # the repo's interpreter, never an ambient UV_PYTHON
+    if why := (
+        init_submodules(root, dry_run=args.dry_run)
+        or _dep_bootstrap.unbuildable(root, environment, dry_run=args.dry_run)
+        or (None if args.dry_run else venvprune.make_room(root, census=census))  # under the floor: sweep, re-measure
+    ):
         emit(f'REFUSED: {why}')
         return 1
     bootstrapping = args.bootstrap is not None and not args.dry_run
-    if bootstrapping and (why := _prerequisites(root, run=run, environment=environment)):
+    if bootstrapping and (why := _dep_bootstrap.prerequisites(root, run=run, environment=environment)):
         emit(f'REFUSED: {why}')
         return 1
     if locking:
@@ -392,61 +362,77 @@ def _run(
         )
         if code:
             return code
+    natives = buildidentity.declared(root)
+    sync = functools.partial(
+        _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
+    )
+    return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping)
+
+
+def _sync(
+    args: argparse.Namespace,
+    root: Path,
+    natives: dict[str, str],
+    flags: list[str],
+    *,
+    base: str,
+    selected: Sequence[str],
+    paths: Sequence[Path],
+    environment: dict[str, str],
+    locking: bool,
+    run: Callable[..., Any],
+    census: Census,
+) -> int:
+    """One sync into a fresh env beside the live one, published on success; *flags* select what it installs.
+
+    A run that ends without reaching its publish -- a refusal, a raise -- drops the env it started (v1 #1319).
+    """
+    live = Path(base).parent.parent
     prefix, python = venvcurrent.target(root, base, live, side_by_side=not args.dry_run)
-    environment['UV_PROJECT_ENVIRONMENT'] = str(prefix)
+    environment = {**environment, 'UV_PROJECT_ENVIRONMENT': str(prefix)}
+    settled = False
     try:
-        command = _dep_project.uv_command(
-            root,
-            base,
-            selected,
-            frozen=args.bootstrap is not None or locking,
-        )
-        overlay = _dep_local.step(
-            root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
-        )
-    except (
-        _dep_project.OtherUvRefused,
-        _dep_project.ForeignEnvRefused,
-        _dep_project.UnfitEnvRefused,
-        _dep_local.OverlayRefused,
-    ) as exc:
-        emit(f'REFUSED: {exc}')
-        publish_built(root, prefix, live, ok=False, census=census)
-        return 1
-    port = Port(name=str(root), anchor_paths=lambda: paths)
-    try:
-        result = _change(
-            command,
-            port=port,
-            prefix=str(prefix),
-            python=python,
-            base=base if prefix != live else None,
-            run=run,
-            dry_run=args.dry_run,
-            cwd=root,
-            environment=environment,
-            census=census,
-            then=overlay,
-        )
-    except HeldEnvironmentError as exc:
-        emit(f'REFUSED: {exc}')
-        return 1
-    emit(result.render())
-    stale = publish_built(root, prefix, live, ok=not result.returncode, census=census)
-    _name_a_stale_lock(command, root, failed=bool(result.returncode), run=run, environment=environment)
-    synced = not args.dry_run and not result.returncode
-    return result.returncode or (after_sync(root, python, run=run) if synced else 0) or stale
-
-
-def _name_a_stale_lock(
-    command: Sequence[str], root: Path, *, failed: bool, run: Callable[..., Any], environment: dict[str, str]
-) -> None:
-    """After a failed ``--locked`` sync: when *root*'s lock no longer matches its manifest, name the relock door."""
-    if not failed or '--locked' not in command:
-        return
-    check = _dep_project.lock_check_command(command)
-    if run_change(check, run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment):
-        emit(_dep_project.stale_lock_note(root))
+        try:
+            command = _dep_project.uv_command(
+                root,
+                base,
+                selected,
+                frozen=args.bootstrap is not None or locking,
+            )
+            command += flags
+            overlay = _dep_local.step(
+                root, args.local, uv=command[0], python=python, prefix=prefix, run=run, env=environment
+            )
+        except (*_dep_project.REFUSALS, _dep_local.OverlayRefused) as exc:
+            emit(f'REFUSED: {exc}')
+            return 1
+        try:
+            result = _change(
+                command,
+                port=Port(name=str(root), anchor_paths=lambda: paths),
+                prefix=str(prefix),
+                python=python,
+                base=base if prefix != live else None,
+                run=run,
+                dry_run=args.dry_run,
+                cwd=root,
+                environment=environment,
+                census=census,
+                then=buildidentity.stamped(overlay, prefix, natives),
+                builds=any(flag.startswith('--reinstall-package') for flag in flags),  # unmoved: no claim
+            )
+        except (HeldEnvironmentError, UnlockedNative) as exc:
+            emit(f'REFUSED: {exc}')
+            return 1
+        emit(result.render())
+        settled = True
+        return _dep_bootstrap.settle(
+            root, prefix, live, command, result.returncode, dry_run=args.dry_run, relocked=locking, python=python,
+            run=run, environment=environment, census=census,
+        )  # fmt: skip
+    finally:
+        if not settled and prefix != live:
+            venvcurrent.abandon(prefix)
 
 
 if __name__ == '__main__':

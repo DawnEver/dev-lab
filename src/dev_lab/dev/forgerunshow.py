@@ -28,7 +28,7 @@ from typing import Any, Final
 from lab_commons.hpc.pytest_item import badness
 from lab_commons.log import emit
 
-from dev_lab.dev import forgesupersede
+from dev_lab.dev import forgesupersede, forgewithdraw
 from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -171,10 +171,12 @@ def main(
     env: Mapping[str, str] | None = None,
     transport: Transport = forge_transport,
 ) -> int:
-    """``run show <sha>`` / ``run supersede --ref <ref>``; exit 1 when the forge cannot be read or written.
+    """``run show <sha>`` / ``run supersede|withdraw --ref <ref>``; exit 1 when the forge cannot be read or written.
 
     ``supersede`` settles every claim on *ref*'s earlier heads ``superseded by <tip>``
-    (:func:`dev_lab.dev.forgesupersede.settle_superseded`) and names each one it settled.
+    (:func:`dev_lab.dev.forgesupersede.settle_superseded`) and names each one it settled. ``withdraw`` releases
+    the claims on *ref*'s own tip retryable and asks the serving seat to cancel its unstarted tasks
+    (:func:`dev_lab.dev.forgewithdraw.withdraw_tip`).
     """
     parser = argparse.ArgumentParser(prog='dev_lab.dev.forge run', description=__doc__.splitlines()[0])
     verbs = parser.add_subparsers(dest='verb', required=True)
@@ -183,6 +185,11 @@ def main(
     shown.add_argument('--repo', type=Path, help="the checkout whose forge's records home is read (default: here)")
     gone = verbs.add_parser('supersede', help="settle every claim on a ref's earlier heads superseded by its tip")
     gone.add_argument('--ref', required=True, help='the branch whose earlier heads are superseded (origin, as fetched)')
+    pulled = verbs.add_parser(
+        'withdraw', help="release a ref's tip claims retryable and cancel its unstarted cluster tasks"
+    )
+    pulled.add_argument('--ref', required=True, help='the pull-request head whose tip run is withdrawn (origin)')
+    pulled.add_argument('--reason', default='', help='why, recorded in the release')
     parser.set_defaults(repo=None)  # a verb without --repo reads here
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = args.repo or (Path.cwd() if cwd is None else cwd)
@@ -191,6 +198,10 @@ def main(
         if args.verb == 'supersede':
             for sha, context, by in forgesupersede.settle_superseded(root, client, args.ref):
                 emit(f'{sha[:12]} {context}: superseded by {by[:12]}')
+            return 0
+        if args.verb == 'withdraw':
+            for line in _withdraw_lines(root, client, args.ref, args.reason):
+                emit(line)
             return 0
         for line in show(client, args.sha):
             emit(line)
@@ -201,3 +212,23 @@ def main(
         emit(f'[run] {failed}', err=True)
         return 1
     return 0
+
+
+def _withdraw_lines(root: Path, client: Client, ref: str, reason: str) -> list[str]:
+    """What ``run withdraw`` did: each released claim and the cancel request, or the no-op."""
+    tip, released = forgewithdraw.withdraw_tip(root, client, ref, reason)
+    if not released:
+        return [f'{ref} at {tip[:12]}: no live claim -- nothing withdrawn']
+    lines = [f'{tip[:12]} {context}: claim released retryable' for context in released]
+    return [
+        *lines,
+        (
+            f"{tip[:12]}: the serving seat cancels its run's unstarted cluster tasks on its next tick (started ones "
+            'drain); this forge write is the request'
+        ),
+        f'{ref} is offered again on a later tick',
+    ]
+
+
+# a cluster run's findings published on the forge, new here
+__provenance__ = ('original',)

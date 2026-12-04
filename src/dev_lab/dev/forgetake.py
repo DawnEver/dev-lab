@@ -135,6 +135,10 @@ class ClaimPass:
     box: Box | None = None
     #: Why a cluster seat defers a candidate to the affined accounts (:mod:`dev_lab.dev.forgeaffinity`); '' claims.
     defer: Callable[[Candidate], str] = lambda _wanted: ''
+    #: Who holds a cluster account's files (:func:`dev_lab.dev.retentionheld.files_held`), counted once per pass and
+    #: only for a ``files`` refusal: ``lacking files`` alone read as a silent stall (v1 #1 61252).
+    files_held: Callable[[], str] = lambda: ''
+    _held: str | None = None
     ahead: list[tuple[str, Mapping[str, float]]] = dataclasses.field(default_factory=list)  # (key, demand) to protect
     over: dict[str, tuple[Candidate, Mapping[str, float], Outlook]] = dataclasses.field(default_factory=dict)
 
@@ -204,10 +208,14 @@ class ClaimPass:
 
     def _servable(self, wanted: Candidate) -> bool:
         """Whether every need of *wanted* is present on this host (an unreadable request declaration: no)."""
+        return (needs := self.need_set(wanted)) is not None and needs <= self.supply.present
+
+    def need_set(self, wanted: Candidate) -> frozenset[str] | None:
+        """The need-set of *wanted*; ``None`` when its request declaration is unreadable."""
         try:
-            return self._needs(wanted) <= self.supply.present
+            return self._needs(wanted)
         except UndeclaredRequest, OutdatedKit:
-            return False
+            return None
 
     def _declared(self, wanted: Candidate) -> Declared:
         """A request's producer as its sha declares it, read once a tick; raises :class:`UndeclaredRequest`."""
@@ -320,7 +328,10 @@ class ClaimPass:
         if verdict:
             return self._behind(wanted, demand)
         if self.box is None:
-            return f'{NOT_ADMITTED}: {verdict.why}'
+            if 'files' not in verdict.lacking:
+                return f'{NOT_ADMITTED}: {verdict.why}'
+            self._held = self.files_held() if self._held is None else self._held
+            return f'{NOT_ADMITTED}: {verdict.why}' + (f'; {self._held}' if self._held else '')
         seen = self.box.outlook(demand)
         if seen.over:
             self.over[wanted.key] = (wanted, demand, seen)
@@ -379,3 +390,7 @@ def _part_producer(root: Path, work: Work, *, hpc: bool) -> Work:
     if hpc:
         return dataclasses.replace(work, cluster=cluster_part(root, work.sha))
     return dataclasses.replace(work, argv=tuple(producer_argv(root, work.platform, sha=work.sha)))
+
+
+# ORIGINAL: split out of forgetick/forgeserve inside the kit; no consumer held them.
+__provenance__ = ('original',)

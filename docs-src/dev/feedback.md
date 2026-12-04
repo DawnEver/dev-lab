@@ -8,7 +8,7 @@ user ruling 2026-11-13). This page is the one description of the loop; the princ
 
 | layer | where it refuses | its door is written in |
 |---|---|---|
-| deny rows | `PreToolUse`: `.claude/hooks/deny-commands.js` judges each shell call | the row's `remedy` ([refusals.md](refusals.md)) |
+| deny rows | `PreToolUse`: `.claude/hooks/deny-commands.cjs` judges each shell call | the row's `remedy` ([refusals.md](refusals.md)) |
 | door refusals | a family door (`python -m dev_lab.dev.<door>`) refusing its own misuse | the door's message |
 | preflight | git hooks at `pre-commit`, `commit-msg`, `pre-push` (`dev_lab.dev.githooks.runner`) | the failed hook's own output |
 | stop hooks | `Stop`/`SubagentStop`: hand-back, pushed heads, scratch, walls | the block's reason |

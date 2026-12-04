@@ -16,8 +16,8 @@ ONE DECLARATION (``pyproject.toml``)::
   detached checkout); a checkout with local edits is refused, never overwritten.
 * :func:`stale` is the ONE reading of "the copy here is the pin": a consumer's test calls it and refuses a copy
   at any other commit, naming the sync.
-* :func:`relock` moves ``rev`` to ``line``'s current head -- ``forge sync`` calls it beside the lock relock, so a
-  data pin follows its line exactly the way a floated sibling does.
+* :func:`relock` moves ``rev`` to ``line``'s current head -- ``forge sync`` on the relock branch calls it beside the
+  lock relock, so a data pin follows its line exactly the way a floated sibling does.
 * ``tests = [...]`` (optional) names the consumer's tests that judge the data; absent, its whole suite does.
 * :data:`OVERRIDE` (``name=sha[,name=sha]``) replaces a pin for ONE run -- a data repo's PR is judged by its
   consumers at the PR head (:mod:`dev_lab.dev.dataconsumers`). :func:`relock` never reads it, so an override can

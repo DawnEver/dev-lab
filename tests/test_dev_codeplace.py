@@ -222,3 +222,31 @@ def test_a_malformed_retired_row_is_REFUSED(tmp_path, body) -> None:
     _declare(tmp_path, body)
     with pytest.raises(PlacementNotDeclared, match='retired'):
         declared_placement(tmp_path)
+
+
+#: A second repo declaring a crate source directory as a [layout] row and NO code_roots (a consumer's shape).
+_ROWS_ONLY = (
+    '[layout]\n"." = [".toml"]\n"src" = []\n"tests" = []\n"scratch" = []\n".claude" = []\n'
+    '"docs-src" = []\n"output" = []\n"rust" = []\n"rust/crates" = []\n"rust/crates/models" = []\n'
+    '"rust/crates/models/geometry" = ["Cargo.toml"]\n"rust/crates/models/geometry/src" = [".rs"]\n'
+)
+
+
+def test_a_file_in_another_repo_is_judged_by_that_repos_layout_rows(tmp_path) -> None:
+    """A source file the target repo's own [layout] rows admit is placed, though no code_roots names its root."""
+    session, other = tmp_path / 'session', tmp_path / 'other'
+    session.mkdir()
+    other.mkdir()
+    _declare(session, 'code_roots = []\n')
+    _declare(other, _ROWS_ONLY)
+    assert refuse_write(other / 'rust/crates/models/geometry/src/lib.rs') is None
+    assert refuse_write(other / 'rust/stray.rs') is not None, 'a directory no row admits for .rs is still refused'
+
+
+def test_the_scan_admits_every_declared_crate_file_and_still_convicts_a_misplaced_one(tmp_path) -> None:
+    """Consumer #1911: the scan fired on each file under a declared crate root; it judges by the hook's rows."""
+    _declare(tmp_path, _ROWS_ONLY.replace('"rust/crates/models/geometry/src"', '"rust/crates/*/*/src"'))
+    _plant(tmp_path, 'rust/crates/models/geometry/src/lib.rs')
+    _plant(tmp_path, 'rust/stray.rs')
+    _plant(tmp_path, 'output/logs/26/12/02/probe/probe.rs')
+    assert declared_misplaced(tmp_path) == ['output/logs/26/12/02/probe/probe.rs', 'rust/stray.rs']

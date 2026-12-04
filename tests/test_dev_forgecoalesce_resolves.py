@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import lab_commons.launch as door
 from _forge_fake import git_out, run_git
@@ -28,7 +28,7 @@ def test_a_resolved_ref_is_asked_once_and_a_missing_one_every_time(
     spawned: list[str] = []
     real = door.run
 
-    def counted(argv: list[str], *args: object, **kwargs: object) -> object:
+    def counted(argv: list[str], *args: object, **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         spawned.extend(str(one) for one in argv if one == 'rev-parse')
         return real(argv, *args, **kwargs)
 

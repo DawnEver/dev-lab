@@ -40,6 +40,7 @@ import time
 from pathlib import Path
 
 import pytest
+from _ops_fixtures import git
 from lab_commons.home import home as machine_home
 
 from dev_lab.dev._deny_consent_row import CONSENT_CODE_FROM_THE_USER
@@ -790,3 +791,34 @@ def test_family_rules_are_the_rows_every_repo_ships_and_judge_without_any_repo(t
     rules.write_text(proc.stdout, encoding='utf-8')
     assert agenthooks.decide('git reset --hard HEAD', rules, cwd=tmp_path) is not None
     assert agenthooks.decide('git status', rules, cwd=tmp_path) is None
+
+
+def _git_repo(at: Path) -> Path:
+    """A real repository at *at* with one commit, so ``git worktree add`` has a base."""
+    at.mkdir(parents=True)
+    git(at, 'init', '-q')
+    git(at, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'r')
+    return at
+
+
+def test_root_in_a_remedy_is_the_primary_checkout_of_the_repo_the_command_targets(tmp_path: Path) -> None:
+    """`{root}` names the repo HOLDING the targeted tree (its git common dir), never the cwd or the session's repo.
+
+    MEASURED in a consumer (2026-12-01): a session opened in an older sibling repo renaming a worktree of the newer
+    one was told to move it under the OLD repo's path, and from inside a linked worktree the remedy named a nested
+    destination, so no worktree there could be renamed.
+    """
+    old, new = _git_repo(tmp_path / 'old'), _git_repo(tmp_path / 'new')
+    lane = new / '.claude' / 'worktrees' / 'lane'
+    git(new, 'worktree', 'add', '-q', '--detach', str(lane), 'HEAD')
+    rules = tmp_path / 'rules.json'
+    rules.write_text(
+        json.dumps(
+            [{'name': 'MOVE', 'pattern': r'\bgit(?:\s+-C\s+\S+)?\s+worktree\s+move\b', 'reason': 'MOVE: to {root}/X'}]
+        ),
+        encoding='utf-8',
+    )
+    want = f'MOVE: to {new.as_posix()}/X'
+    assert agenthooks.decide('git worktree move a ../b', rules, cwd=lane) == want
+    assert agenthooks.decide(f'cd "{new.as_posix()}" && git worktree move a ../b', rules, cwd=old) == want
+    assert agenthooks.decide(f'git -C {lane.as_posix()} worktree move a ../b', rules, cwd=old) == want

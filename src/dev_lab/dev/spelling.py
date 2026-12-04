@@ -7,32 +7,43 @@ ONE CONFIG, DEV-LAB'S: :data:`CONFIG` ships in this package and every repo's run
 carries a copy, so the vocabulary moves for the whole family at one relock.
 
 WHAT IS CHECKED: every TRACKED file (issue #995: an untracked build artifact is never scanned) except dated memory
-written before the ruling (:data:`MEMORY_CUTOFF`). A memory entry is immutable history, so the ruling is not
-applied to it backwards; an entry written on or after the cutoff is checked like any other file. A BINARY file
+that is already history. A published memory entry is immutable (the memory rules refuse an edit), so it is checked
+only while it is NEW: an entry dated before the ruling (:data:`MEMORY_CUTOFF`) is never checked, and one dated on
+or after it is skipped once it sits byte-identical at the repo's declared integration branch
+(``[tool.dev_lab.integrator] integration``), read from ``origin/<integration>`` with no fetch (:func:`published`).
+A new or locally changed entry is checked like any other file; a repo declaring no integration branch, or whose
+ref is absent, falls back to the cutoff alone. A BINARY file
 (a NUL in its head: an ``.npz`` golden) is never handed to typos, so ``--write`` cannot rewrite one; the
 config's ``[files]`` excludes hold for the explicit file list too (``--force-exclude``), so declared data and
 rendered machine data are never checked nor written.
 
 Exit codes follow :func:`dev_lab.dev.reports.read_lint`: ``0`` clean, ``1`` findings (printed), ``2`` the
-checker did not run. ``--write`` lets typos fix every unambiguous finding in place.
+checker did not run. ``--write`` lets typos fix every unambiguous finding in place, except in CODE
+(:data:`CODE_SUFFIXES`): a finding there is reported and refused with the door ``spelling-ignore``
+(:data:`CODE_REFUSAL`), since a name in code may be a third-party API's.
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import re
 import shutil
 import sys
 import sysconfig
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import date
 from pathlib import Path
 from typing import IO, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev.lanepolicy import load_policy
+
 __all__ = [
     'CLEAN',
+    'CODE_REFUSAL',
+    'CODE_SUFFIXES',
     'CONFIG',
     'ERRORED',
     'FOUND',
@@ -44,6 +55,7 @@ __all__ = [
     'checked',
     'is_binary',
     'main',
+    'published',
 ]
 
 #: The family's one typos config.
@@ -64,16 +76,78 @@ _GIT: Final = shutil.which('git') or 'git'
 _TYPOS_FOUND: Final = 2
 #: How much of a file's head is read to call it binary: git's own heuristic, a NUL in the first 8000 bytes.
 _BINARY_HEAD: Final = 8000
+# spelling-off (the measured third-party name)
+#: Source files ``--write`` checks but never rewrites: a name in code may be a third-party API's (num-rational's
+#: ``numer``), which only its owner can rename, and a rewrite breaks the build.
+CODE_SUFFIXES: Final = frozenset({'.py', '.pyi', '.rs', '.js', '.mjs', '.ts', '.c', '.h', '.cpp', '.hpp', '.go'})
+#: What a finding in code under ``--write`` is refused with: its cause and its door.
+CODE_REFUSAL: Final = (
+    'spelling --write: the findings above are in code and were NOT rewritten (a third-party API name such as '
+    "num-rational's `numer` must keep its owner's spelling). Door: mark the line `spelling-ignore-line` (a block: "
+    '`spelling-off` ... `spelling-on`), or a family-wide name in typos.toml [default.extend-identifiers]; rename '
+    'your own name by hand.'
+)
+# spelling-on
 
 
-def checked(paths: Iterable[str]) -> tuple[str, ...]:
-    """*paths* (repo-relative, ``/``-separated) without the dated memory written before :data:`MEMORY_CUTOFF`."""
+def checked(
+    paths: Iterable[str], *, upstream: Mapping[str, str] | None = None, local: Mapping[str, str] | None = None
+) -> tuple[str, ...]:
+    """*paths* (repo-relative, ``/``-separated) without the dated memory that is history.
+
+    History is an entry dated before :data:`MEMORY_CUTOFF`, or one whose *local* blob id equals its *upstream* one
+    (the blob at ``origin/<integration>``): published and unchanged, so immutable.
+    """
+    upstream = upstream or {}
+    local = local or {}
 
     def kept(path: str) -> bool:
         dated = _DATED.match(path)
-        return dated is None or date(*map(int, dated.groups())) >= MEMORY_CUTOFF
+        if dated is None:
+            return True
+        if date(*map(int, dated.groups())) < MEMORY_CUTOFF:
+            return False
+        blob = upstream.get(path)
+        return blob is None or local.get(path) != blob
 
     return tuple(path for path in paths if kept(path))
+
+
+def published(root: Path) -> dict[str, str]:
+    """``{path: blob}`` of the dated memory at ``origin/<integration>``; empty when none is declared or present."""
+    try:
+        integration = load_policy(root).integration
+    except OSError, ValueError, RuntimeError:
+        return {}
+    done = _door.run(
+        [_GIT, '-C', str(root), 'ls-tree', '-r', '-z', f'refs/remotes/origin/{integration}', '--', '.claude/memory'],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        check=False,
+        timeout=120,
+    )
+    if done.returncode != 0:
+        return {}
+    rows = (row.split('\t', 1) for row in done.stdout.split('\0') if row)
+    return {path: meta.split()[2] for meta, path in rows if _DATED.match(path)}
+
+
+def _local_blobs(root: Path, paths: Iterable[str]) -> dict[str, str]:
+    """The blob id git would store for each of *paths* as it sits in the working tree (filters applied)."""
+    paths = list(paths)
+    if not paths:
+        return {}
+    done = _door.run(
+        [_GIT, '-C', str(root), 'hash-object', '--stdin-paths'],
+        input='\n'.join(paths),
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        check=True,
+        timeout=120,
+    )
+    return dict(zip(paths, done.stdout.split(), strict=True))
 
 
 def is_binary(path: Path) -> bool:
@@ -103,7 +177,10 @@ def _files(root: Path) -> tuple[str, ...]:
 
 def check(root: Path, *, handle: IO[str], write: bool = False) -> int:
     """Run typos over *root*'s checked files, its findings into *handle*; ``CLEAN``, ``FOUND`` or ``ERRORED``."""
-    return check_files(root, checked(_files(root)), handle=handle, write=write)
+    files = _files(root)
+    upstream = published(root)
+    local = _local_blobs(root, (path for path in files if path in upstream))
+    return check_files(root, checked(files, upstream=upstream, local=local), handle=handle, write=write)
 
 
 def check_files(root: Path, files: Iterable[str], *, handle: IO[str], write: bool = False) -> int:
@@ -113,6 +190,18 @@ def check_files(root: Path, files: Iterable[str], *, handle: IO[str], write: boo
         handle.write(f'typos is not installed in {sys.prefix}: {INSTALL_DOOR}\n')
         return ERRORED
     files = [path for path in files if not is_binary(root / path)]
+    code = [path for path in files if Path(path).suffix in CODE_SUFFIXES] if write else []
+    prose = [path for path in files if path not in code]
+    codes = [_typos(typos, root, prose, handle=handle, write=write)]
+    if code:
+        said = io.StringIO()
+        codes.append(_typos(typos, root, code, handle=said, write=False))
+        if found := said.getvalue():
+            handle.write(f'{found}{CODE_REFUSAL}\n')
+    return max(codes)
+
+
+def _typos(typos: Path, root: Path, files: list[str], *, handle: IO[str], write: bool) -> int:
     argv = [str(typos), '--config', str(CONFIG), '--force-exclude', '--format', 'brief', '--file-list', '-']
     done = _door.run(
         [*argv, *(('--write-changes',) * write)],

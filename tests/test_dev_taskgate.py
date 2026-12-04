@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import io
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -11,6 +13,7 @@ from _task_ledger import open_task, plant_ledger
 
 from dev_lab.dev import taskgate, walls
 from dev_lab.dev.githooks.table import base_rows
+from dev_lab.dev.refspec import pushed_refs
 
 SESSION_ENV = 'CLAUDE_CODE_SESSION_ID'
 
@@ -88,6 +91,7 @@ def test_the_branch_is_the_whole_input(tmp_path: Path, ledger: Path, monkeypatch
     root = _repo(tmp_path, required=True)
     monkeypatch.chdir(root)
     monkeypatch.setenv(SESSION_ENV, _SESSION)
+    monkeypatch.setattr(sys, 'stdin', io.StringIO(''))  # pre-push: git pipes its ref lines; none here
     assert taskgate.main([]) == 1, 'planted control: on main, the push is refused'
     _git(root, 'checkout', '-q', '-b', 'pr/toolchain/a')
     assert taskgate.main([]) == 0
@@ -242,3 +246,23 @@ def test_every_worktree_on_a_tasks_head_works_on_that_task(tmp_path: Path, ledge
     _close(ledger)
     for tree in (tree_a, tree_b):
         assert 'not open' in (taskgate.refusal(tree, env=AGENT) or '')
+
+
+def test_a_claim_push_publishes_no_work_so_it_is_not_judged_from_the_claiming_checkout(
+    tmp_path: Path, ledger: Path
+) -> None:
+    """dev-lab #1472: `task start` pushes its empty claim commit from the checkout running it, before any worktree."""
+    del ledger
+    root = _repo(tmp_path, required=True)
+    zero = '0' * 40
+    claim = _git(root, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'chore(claim): toolchain/x')
+    pushed = pushed_refs([f'refs/heads/pr/toolchain/x {claim} refs/heads/pr/toolchain/x {zero}'])
+    assert taskgate.refusal(root, env=AGENT, pushed=pushed) is None
+    (root / 'b.txt').write_text('b\n', encoding='utf-8')  # CONTROL: a new ref carrying a change is work
+    _git(root, 'add', 'b.txt')
+    _git(root, 'commit', '-q', '-m', 'feat: b')
+    work = _git(root, 'rev-parse', 'HEAD')
+    carried = pushed_refs([f'refs/heads/pr/toolchain/x {work} refs/heads/pr/toolchain/x {zero}'])
+    assert taskgate.refusal(root, env=AGENT, pushed=carried) is not None
+    onto = pushed_refs([f'refs/heads/pr/toolchain/x {claim} refs/heads/pr/toolchain/x {work}'])
+    assert taskgate.refusal(root, env=AGENT, pushed=onto) is not None  # CONTROL: an update is never a claim

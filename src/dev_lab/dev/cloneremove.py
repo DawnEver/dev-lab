@@ -12,6 +12,11 @@ checkout). This is that door. It refuses, naming each cause, while:
 Then it removes the linked worktrees, then the folder -- moved aside first, so a holder Windows reports refuses
 before a byte is gone -- and writes one line echoing the user's words, like ``branchset --discard --approved``.
 
+A PLAIN DIRECTORY (no ``.git`` at its root) the user approved goes through the same door (2026-12-03: a stray
+``.claude/worktrees/<name>/.venvs`` a failed bootstrap left had no door). It refuses, naming each cause, while it is a
+filesystem root or outside the user's home, holds any ``.git`` (a checkout or worktree) at any depth, holds files a
+checkout tracks, is or contains a declared ``[repos]`` root, or a live process holds it; the line adds its size.
+
 ``python -m dev_lab.dev.cloneremove <path> --approved "<the user's words>"``; exit 1 with every cause, else 0.
 """
 
@@ -32,7 +37,7 @@ from dev_lab.dev.checkout import git_out
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.liverun import Census, removal_holders
 
-__all__ = ['EVENT', 'RULE_ID', 'consumers', 'main', 'refusals', 'remove']
+__all__ = ['EVENT', 'RULE_ID', 'consumers', 'main', 'plain_refusals', 'refusals', 'remove', 'remove_plain']
 
 RULE_ID: Final = 'CLONE-REMOVE'
 EVENT: Final = 'dev_lab.clone-remove'
@@ -102,10 +107,69 @@ def refusals(clone: Path, *, census: Census, declared: Mapping[str, str]) -> lis
     return found
 
 
+def _size(path: Path) -> int:
+    return sum(one.stat().st_size for one in path.rglob('*') if one.is_file() and not one.is_symlink())
+
+
+def plain_refusals(path: Path, *, census: Census, declared: Mapping[str, str], home: Path) -> list[str]:
+    """Every reason the plain directory *path* must stay; ``[]`` when it is a removable plain directory."""
+    if not path.is_dir():
+        return [f'{path} does not exist or is not a directory']
+    where = path.resolve()
+    if where == Path(where.anchor) or where.parent == where:
+        return [f'{where} is a filesystem root: never removed']
+    if where == home.resolve() or not _inside(str(where), home):
+        return [f'{where} is outside the user home {home} or is the home itself: the user removes it']
+    found = [
+        f'{one} is a .git (a checkout or worktree inside): use worktrees --remove or the whole-clone door'
+        for one in sorted(where.rglob('.git'))
+    ]
+    top = git_out(where, 'rev-parse', '--show-toplevel')
+    if top and (tracked := git_out(where, 'ls-files', '--', '.')) and tracked.strip():
+        found.append(f'{where} holds files tracked by {top.strip()}: remove them through a commit')
+    found += [
+        f'{key} is declared at {at}: a declared repo root stays'
+        for key, at in sorted(declared.items())
+        if _inside(at, where)
+    ]
+    found += [
+        f'process {one.pid} ({one.command_line[:80]}) holds {where}: stop it first'
+        for one in removal_holders(where, census=census)
+    ]
+    return found
+
+
+def remove_plain(
+    path: Path,
+    approved: str,
+    *,
+    census: Census = processes,
+    declared: Mapping[str, str] | None = None,
+    home: Path | None = None,
+) -> tuple[int, str]:
+    """Remove the plain directory *path* the user approved; ``(exit code, the one line)``."""
+    if not approved.strip():
+        return 1, f'{RULE_ID}: refused -- removing a directory needs the user own words in --approved'
+    found = plain_refusals(
+        path, census=census, declared=consumers() if declared is None else declared, home=home or Path.home()
+    )
+    if found:
+        return 1, f'{RULE_ID}: {path} stays:\n' + '\n'.join(f'  {why}' for why in found)
+    size = _size(path)
+    remove_tree(path)
+    record = {'event': EVENT, 'path': str(path), 'kind': 'directory', 'bytes': size, 'approved': approved.strip()}
+    return 0, f'{json.dumps(record)}\nremoved directory {path} ({size} bytes) -- approved: "{approved.strip()}"'
+
+
 def remove(
     clone: Path, approved: str, *, census: Census = processes, declared: Mapping[str, str] | None = None
 ) -> tuple[int, str]:
-    """Remove *clone* the user approved (*approved*: their words); ``(exit code, the one line)``."""
+    """Remove *clone* the user approved (*approved*: their words); ``(exit code, the one line)``.
+
+    A path with no ``.git`` at its root is a plain directory: :func:`remove_plain`.
+    """
+    if not (clone / '.git').exists():
+        return remove_plain(clone, approved, census=census, declared=declared)
     if not approved.strip():
         return 1, f'{RULE_ID}: refused -- removing a whole clone needs the user own words in --approved'
     if found := refusals(clone, census=census, declared=consumers() if declared is None else declared):
@@ -123,7 +187,7 @@ def remove(
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``<path> --approved "<words>"``: remove a whole clone nothing unique lives in."""
+    """``<path> --approved "<words>"``: remove a whole clone nothing unique lives in, or a plain directory."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.cloneremove', description=main.__doc__)
     parser.add_argument('path', type=Path)
     parser.add_argument('--approved', required=True, help="the user's own words approving the removal")
@@ -135,3 +199,7 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: no door removed a whole redundant clone; RECURSIVE-DELETE refused it with no exit (2026-11-19).
+__provenance__ = ('original',)

@@ -73,6 +73,7 @@ __all__ = [
     'excluded_paths',
     'fixed_drives',
     'judge',
+    'loop_variables',
     'owned_globs',
     'place',
     'refuse_outside_tree',
@@ -81,10 +82,14 @@ __all__ = [
 
 RULE_ID: Final = 'WRITES-STAY-IN-THE-TREE'
 HAZARD: Final = 'outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.'
-REMEDY: Final = (
-    "No door: write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an "
+#: What to do instead, by hand: the deny row's remedy opens it with ``No door:`` (no command door exists), a live
+#: refusal with ``Door:`` and the literal path to use (#1770: a refusal reading "No door" taught nothing).
+_BY_HAND: Final = (
+    "write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an "
     'experiment to scratch/ of the checkout you work in (user ruling 2026-11-23: no job temp dir either).'
 )
+REMEDY: Final = f'No door: {_BY_HAND}'
+
 
 #: Directory names that are write-prone at a drive root and in the home, and the KIND each is.
 DRIVE_NAMES: Final[Mapping[str, Literal['temp', 'census']]] = {
@@ -256,21 +261,30 @@ def allowed_roots(
 
 
 def admitted_paths(
-    *, machine: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None, storage: Storage | None = None
+    *,
+    machine: Mapping[str, Any] | None = None,
+    env: Mapping[str, str] | None = None,
+    storage: Storage | None = None,
+    home: Path | None = None,
 ) -> tuple[Path, ...]:
     """Declared places a write may land outside the allowlist.
 
-    They are the tool caches, every bound storage root, ``[writeroots] excluded``, and the harness's plan directory
-    (the harness tells the agent to write its plan there). Never the harness's temp subtree: the harness writes there
-    itself, and an agent's write there (a ``$CLAUDE_JOB_DIR/tmp`` above all) is a stray like any other (ruling R8).
+    They are the tool caches, every bound storage root, ``[writeroots] excluded``, and each harness's own plan /
+    artifact directories (Claude ``<config>/plans``, and Antigravity
+    ``~/.gemini/{antigravity-cli,antigravity,antigravity-ide}/brain`` which the agy system prompt instructs the agent
+    to write artifacts into). Never a harness's temp subtree: the harness writes there itself, and an agent's write
+    there (a ``$CLAUDE_JOB_DIR/tmp`` above all) is a stray like any other (ruling R8).
     """
     env = os.environ if env is None else env
     machine = declared() if machine is None else machine
-    config = _claude_config(env)
+    home = Path.home() if home is None else home
+    config = _claude_config(env, home=home)
     found = [Path(env[var]) for var in _CACHE_VARS if env.get(var)]
     found += _paths(machine, 'excluded')
     found += storage_roots(storages.declared() if storage is None else storage)
-    found.append(config.expanduser() / 'plans')
+    found.append(config / 'plans')
+    for product in ('antigravity-cli', 'antigravity', 'antigravity-ide'):
+        found.append(home / '.gemini' / product / 'brain')
     return tuple(dict.fromkeys(found))
 
 
@@ -279,11 +293,12 @@ def _door(name: str, checkout: Path) -> str:
 
     EVERY-WALL-TEACHES (#1070, #997): the door is its own LINE, so :func:`dev_lab.dev.walls.has_remedy` sees it.
     """
-    return f'{REMEDY} Here: {(checkout / "scratch" / (name or "<name>")).as_posix()}.'
+    return f'Door: {_BY_HAND} Here: {(checkout / "scratch" / (name or "<name>")).as_posix()}.'
 
 
-def _claude_config(env: Mapping[str, str]) -> Path:
-    return Path(env['CLAUDE_CONFIG_DIR']).expanduser() if env.get('CLAUDE_CONFIG_DIR') else Path.home() / '.claude'
+def _claude_config(env: Mapping[str, str], *, home: Path | None = None) -> Path:
+    base = Path.home() if home is None else home
+    return Path(env['CLAUDE_CONFIG_DIR']).expanduser() if env.get('CLAUDE_CONFIG_DIR') else base / '.claude'
 
 
 #: Files outside every tree that are shared live state with a door of their own, by name in the Claude config dir:
@@ -346,6 +361,10 @@ def refuse_outside_tree(
     )
 
 
+#: A variable as a shell spells it in a path: ``${NAME}``, ``$env:NAME``, ``$NAME``, ``%NAME%``.
+_VARIABLE: Final = re.compile(r'\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%', flags=re.IGNORECASE)
+
+
 def place(target: str, cwd: str, base: Path, *, env: Mapping[str, str] | None = None) -> Path | None:
     """The path *target* names (relative to *cwd* as spelled, itself relative to *base*); ``None`` if unplaceable.
 
@@ -356,14 +375,11 @@ def place(target: str, cwd: str, base: Path, *, env: Mapping[str, str] | None = 
     folded = {key.casefold(): value for key, value in env.items()}
 
     def expand(text: str) -> str | None:
-        names = re.findall(r'\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%', text, flags=re.IGNORECASE)
+        names = _VARIABLE.findall(text)
         if any(''.join(one).casefold() not in folded for one in names):
             return None
-        text = re.sub(
-            r'\$\{(\w+)\}|\$env:(\w+)|\$(\w+)|%(\w+)%',
-            lambda m: folded[''.join(m.groups(default='')).casefold()].replace('\\', '/'),
-            text,
-            flags=re.IGNORECASE,
+        text = _VARIABLE.sub(
+            lambda m: folded[''.join(m.groups(default='')).casefold()].replace('\\', '/'), text
         ).replace('\\', '/')
         if os.name == 'nt':
             if text == '/tmp' or text.startswith('/tmp/'):  # noqa: S108 -- Git Bash's spelling, translated, never used
@@ -383,6 +399,41 @@ def place(target: str, cwd: str, base: Path, *, env: Mapping[str, str] | None = 
     return base / Path(where).expanduser() / path if where else base / path
 
 
+#: A ``for NAME in WORDS; do`` header (bash): NAME is a loop variable, not the environment's.
+_FOR: Final = re.compile(r'(?:^|[;&|\n(]\s*)for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*?)\s*[;\n]\s*do\b')
+#: A word list that is ONE repo-relative listing of the checkout the line runs in: ``git ls-files`` or a
+#: ``--name-only`` ``git diff``/``show``/``ls-tree``, no ``-C``/``--git-dir`` elsewhere, no pipe that could rewrite it.
+_REPO_LISTING: Final = re.compile(
+    r'^"?\$\(\s*git\s+(?:ls-files\b|(?:diff|show|ls-tree)\b(?=[^)]*\s--name-only\b))[^()|;&`$<>]*\)"?$'
+)
+#: What a repo-relative loop item stands for when the target is placed: a plain name below the line's cwd.
+_LOOP_ITEM: Final = 'loop-item'
+
+
+def loop_variables(command: str) -> dict[str, bool]:
+    """Each ``for`` variable *command* binds, and whether its word list is a repo-relative listing (#1770).
+
+    Such an item is a path git prints relative to the checkout, so a target spelled from it is placed as a plain name
+    below the line's cwd; any other word list (a literal, ``find``, a pipe, ``git -C <elsewhere>``) is unresolved.
+    """
+    return {name: bool(_REPO_LISTING.match(words.strip())) for name, words in _FOR.findall(command)}
+
+
+def _unheld(spelled: str, command: str, env: Mapping[str, str]) -> str:
+    """Why *spelled* is unplaceable: the first variable it names that *env* lacks, and whether *command* computes it."""
+    held = {key.casefold() for key in env}
+    names = [''.join(m.groups(default='')) for m in _VARIABLE.finditer(spelled)]
+    name = next((one for one in names if one.casefold() not in held), names[0] if names else '')
+    if name in loop_variables(command):
+        return (
+            f'${name}, a loop variable whose word list is no repo-relative listing (only `$(git ls-files ...)` or a '
+            f'`--name-only` `git diff`/`show`/`ls-tree` of this checkout is resolved)'
+        )
+    if re.search(rf'(?:^|[;&|\n]\s*){re.escape(name)}=', command):
+        return f'${name}, assigned on this line from a computed value that is not resolved'
+    return f'${name}, a variable neither this session nor a literal assignment on this line holds'
+
+
 def judge(
     payload: Mapping[str, Any], *, allowed: Allowance | None = None, admitted: Iterable[Path] | None = None
 ) -> str | None:
@@ -393,15 +444,22 @@ def judge(
         return None
     base = Path(str(payload.get('cwd') or Path.cwd()))
     env = {**os.environ, **shell_assignments(command)}
+    for name, listed in loop_variables(command).items():
+        env = {key: value for key, value in env.items() if key.casefold() != name.casefold()}
+        if listed:
+            env[name] = _LOOP_ITEM
     for target, cwd in shell_targets(command):
         path = place(target, cwd, base, env=env)
         if path is None:
             spelled = f'{cwd}/{target}' if cwd else target
             name = Path(target).name
             return (
-                f'{RULE_ID}: {spelled} names a variable this session does not hold, so no writable root can be '
-                f'shown to hold it.\n{_door("" if "$" in name or "%" in name else name, base)} '
-                f'Spell the target as a literal path.\n{details_for(RULE_ID)}'
+                f'{RULE_ID}: {spelled} names {_unheld(spelled, command, env)}, so no writable root can be shown to '
+                f'hold it.\nDoor: spell the target as a literal path (a same-line literal assignment `NAME=<literal>` '
+                f'is resolved before the write is judged; a computed one, `NAME=$(...)`, is not), loop over '
+                f'`$(git ls-files ...)` or a `--name-only` git listing, or write the files with a script under '
+                f'scratch/.\n'
+                f'{_door("" if "$" in name or "%" in name else name, base)}\n{details_for(RULE_ID)}'
             )
         if reason := refuse_outside_tree(path, allowed=allowed, admitted=admitted, checkout=base):
             return reason

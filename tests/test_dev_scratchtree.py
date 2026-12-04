@@ -13,16 +13,21 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
 
 from dev_lab.dev import scratchtree as door
+from dev_lab.dev import venvcurrent, venvfollow
 from dev_lab.dev.disposable import disposable_base
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
 from dev_lab.dev.hook_install import unwired
 from dev_lab.dev.reclaim import reclaim
 from dev_lab.dev.scratchtree import discard, lane, scratch
+from dev_lab.dev.servelock import held
+from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.worktrees import main
 
 _GIT = shutil.which('git') or 'git'
@@ -237,3 +242,138 @@ def test_a_lane_never_deletes_a_branch_it_did_not_create(tmp_path: Path) -> None
     made = lane(work, 'held', 'pr/x/held', 'HEAD', venv=lambda _: 0)
     assert _refused(made, 'already exists'), made
     assert _run(work, 'branch', '--list', 'pr/x/held').strip()
+
+
+def test_a_lane_from_a_main_checkout_off_its_integration_branch_is_refused_before_git_runs(tmp_path: Path) -> None:
+    """v1 #1187: ``--add`` made a lane while the main checkout sat on a wrong branch; the existing wall now gates it."""
+    work = _repo(tmp_path)
+    (work / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "main"\n', encoding='utf-8')
+    _run(work, 'checkout', '-q', '-b', 'pr/x/off')
+    branches, trees = _run(work, 'branch', '--list'), _registered(work)
+    made = lane(work, 'gated', 'pr/x/gated', 'absent-base', venv=lambda _: 0)
+    assert _refused(made, 'MAIN-CHECKOUT-ON-INTEGRATION'), made
+    assert f'git -C {work.as_posix()} switch main' in made, made
+    assert 'absent-base' not in made, 'refused before git is asked for the base'
+    assert _run(work, 'branch', '--list') == branches
+    assert _registered(work) == trees
+
+
+def _published(tree: Path) -> Path:
+    """Publish a current venv generation in *tree*, as a bootstrap that landed just before its timer does."""
+    env = venvcurrent.fresh(tree)
+    python = env.joinpath(*VENV_LAYOUTS[os.name][1:])
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b'')
+    venvcurrent.publish(tree, env)
+    venvfollow.stamp(tree, venvfollow.env_key(tree))
+    return env
+
+
+def _timed_out(then: Callable[[Path], object]) -> Callable[[Path], int]:
+    def venv(tree: Path) -> int:
+        then(tree)
+        raise subprocess.TimeoutExpired(['dep', '--bootstrap', str(tree)], door.BOOTSTRAP_TIMEOUT_S)
+
+    return venv
+
+
+def test_a_bootstrap_that_published_just_before_its_timer_names_the_kit_and_wires_the_lane(tmp_path: Path) -> None:
+    """v1 #2366: the completed-near-timeout case -- no stack trace; the current kit is named and the hooks wired."""
+    work = _repo(tmp_path)
+    published: list[Path] = []
+    made = lane(work, 'late', 'pr/x/late', 'HEAD', venv=_timed_out(lambda tree: published.append(_published(tree))))
+    tree = work / '.claude' / 'worktrees' / 'late'
+    assert made.startswith('TIMEOUT'), made
+    assert f'{tree} was made' in made, made
+    assert f'generation {published[0].name} (current)' in made, made
+    assert 'waiting on: nothing' in made, made
+    assert 'hooks wired' in made, made
+    assert 'never discard' in made, made
+    assert not unwired(tree)
+    assert _run(tree, 'branch', '--show-current').strip() == 'pr/x/late', 'the branch is kept'
+
+
+def test_a_bootstrap_cut_off_while_its_build_still_holds_the_lock_names_the_holder_and_the_dep_door(
+    tmp_path: Path,
+) -> None:
+    """v1 #2366: the still-staged case -- no kit published, the build lock held: name it, never a competing build."""
+    work = _repo(tmp_path)
+    tree = work / '.claude' / 'worktrees' / 'staged'
+    lock = tree / venvcurrent.HOME / venvcurrent.BUILD_LOCK
+    with ExitStack() as stack:
+
+        def building(here: Path) -> None:
+            venvcurrent.fresh(here)
+            lock.write_bytes(b'\x00' + f'{os.getpid()} 2026-12-03T23:00:00Z\n'.encode())
+            assert stack.enter_context(held(lock)), 'the planted build holds its lock'
+
+        made = lane(work, 'staged', 'pr/x/staged', 'HEAD', venv=_timed_out(building))
+    assert made.startswith('TIMEOUT'), made
+    assert 'generation (none published) (NOT current)' in made, made
+    assert f'pid {os.getpid()}' in made, made
+    assert f'wait for it, then run `{door.running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}`' in made, made
+    assert '-m dev_lab.dev.hook_install --repo' in made, made
+    assert tree.is_dir(), 'the lane is kept'
+    assert _run(tree, 'branch', '--show-current').strip() == 'pr/x/staged', 'its branch is kept'
+
+
+class _Child:
+    """A bootstrap child that runs for *runs_s* of the fake clock, then exits *code*."""
+
+    def __init__(self, clock: list[float], runs_s: float, code: int = 0) -> None:
+        self.clock, self.ends, self.code, self.pid = clock, clock[0] + runs_s, code, 4242
+
+    def wait(self, timeout: float) -> int:
+        if self.clock[0] >= self.ends:
+            return self.code
+        self.clock[0] += timeout
+        raise subprocess.TimeoutExpired(['dep'], timeout)
+
+
+def _bootstrapped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, *, runs_s: float, admitted_at: float
+) -> tuple[int | subprocess.TimeoutExpired, list[int]]:
+    clock = [0.0]
+    killed: list[int] = []
+    monkeypatch.setattr(door._door, 'popen', lambda *_a, **_k: _Child(clock, runs_s))
+    monkeypatch.setattr(door, 'kill_process_tree', lambda pid: killed.append(pid) or frozenset())
+    try:
+        got: int | subprocess.TimeoutExpired = door.bootstrap(
+            tmp_path, admitted=lambda: clock[0] >= admitted_at, clock=lambda: clock[0]
+        )
+    except subprocess.TimeoutExpired as expired:
+        got = expired
+    return got, killed
+
+
+def test_the_box_queue_does_not_count_against_the_bootstrap_work_deadline(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """v1 #2366 122692: a build queued in the box most of its bound, then working, is not cut by the outer timer."""
+    queued = door.heavybox.BUILD_WAIT_S - 60
+    got, killed = _bootstrapped(
+        monkeypatch, tmp_path, runs_s=queued + door.BOOTSTRAP_TIMEOUT_S - 60, admitted_at=queued
+    )
+    assert got == 0, got
+    assert not killed
+
+
+def test_a_bootstrap_working_past_its_deadline_after_admission_is_stopped_with_its_tree(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The work deadline starts at admission and still fires: the child's tree is killed and the timeout raised."""
+    got, killed = _bootstrapped(monkeypatch, tmp_path, runs_s=10 * door.BOOTSTRAP_TIMEOUT_S, admitted_at=30.0)
+    assert isinstance(got, subprocess.TimeoutExpired), got
+    assert killed == [4242]
+
+
+def test_a_bootstrap_never_admitted_is_backstopped_past_the_box_own_queue_bound(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Never admitted: the box refuses within its bound, so the outer timer fires only after work plus that bound."""
+    bound = door.BOOTSTRAP_TIMEOUT_S + door.heavybox.BUILD_WAIT_S
+    got, _ = _bootstrapped(monkeypatch, tmp_path, runs_s=bound - 30, admitted_at=float('inf'))
+    assert got == 0, got
+    got, killed = _bootstrapped(monkeypatch, tmp_path, runs_s=bound + 60, admitted_at=float('inf'))
+    assert isinstance(got, subprocess.TimeoutExpired), got
+    assert killed == [4242]

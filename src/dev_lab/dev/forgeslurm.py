@@ -46,7 +46,6 @@ from lab_commons.compute.presence import cached
 from lab_commons.config import config_path, section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.hpc.allocation import resolve
-from lab_commons.hpc.builds import builds_at
 from lab_commons.hpc.cluster import Runner, Unreachable, probe, scancel, submitter
 from lab_commons.hpc.config import Config
 from lab_commons.hpc.gather import gather_run
@@ -67,6 +66,7 @@ from lab_commons.resources import Engine
 from dev_lab.dev import cargostep, hpcusage, quotawatch
 from dev_lab.dev.diskusage import Usage, read_usage
 from dev_lab.dev.forgecarry import carry_from, env_carries, reached_tests, read_by
+from dev_lab.dev.forgedemand import seat_builds
 from dev_lab.dev.forgeoom import learn_floors, oom_floors, task_files, task_items
 from dev_lab.dev.forgerecords import read_allocation
 from dev_lab.dev.forgerunstate import Cluster, Draining, Killed, Run, Stalled, Standing, Started, Unrecorded
@@ -160,7 +160,7 @@ class SlurmCluster:
             vocabulary=vocabulary_at(self.root, run.sha),
             part=run.platform,
             pack_from=self.root,
-            builds=builds_at(self.root, run.sha, python=''),
+            builds=seat_builds(self.root, run.sha),
             only=scoped_files(self.root, run),
             **entry_of(run.platform),
         )
@@ -445,3 +445,6 @@ def standing_of(build: Callable[[], Cluster]) -> tuple[Cluster | None, Standing 
         return slurm, slurm.standing(), ''
     except (RuntimeError, OSError, ValueError) as why:  # Slurm did not answer: an empty supply claims nothing
         return slurm, Standing(unmeasured('slurm')), str(why)
+
+
+__provenance__ = ('original',)

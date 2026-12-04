@@ -16,11 +16,12 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import _layout_table, codeplace, datedlog, floors, layout
-from dev_lab.dev._layout_table import REQUIRED, LayoutNotDeclared, declared_layout
+from dev_lab.dev import codeplace, datedlog, floors, layout, layout_table
+from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.codeplace import main
 from dev_lab.dev.famtests.layout import assert_layout_holds
 from dev_lab.dev.layout import layout_violations, refuse_layout, scan_refusal
+from dev_lab.dev.layout_table import REQUIRED, LayoutNotDeclared, declared_layout
 
 _HOMES = """'.' = ['.toml', '.md']
 src = ['.py']
@@ -103,12 +104,12 @@ apps = []
 def test_declares_reads_the_rows_never_the_disk(tmp_path) -> None:
     """A row declares a path whether it exists or not; an undeclared one is refused (PLANTED CONTROLS both ways)."""
     table = declared_layout(_checkout(tmp_path, _MIRRORED))
-    assert _layout_table.declares('apps/motor/sim', table)  # declared, never created
-    assert _layout_table.declares('tests/unit/motor/sim', table)  # a mirrored twin
-    assert _layout_table.declares('apps/motor/sim/run.py', table)  # a file its directory allows
-    assert not _layout_table.declares('apps/pump', table)  # no row
-    assert not _layout_table.declares('apps/motor/sim/run.json', table)  # a format the row does not allow
-    assert not _layout_table.declares('tests/unit/pump', table)  # a twin of nothing
+    assert layout_table.declares('apps/motor/sim', table)  # declared, never created
+    assert layout_table.declares('tests/unit/motor/sim', table)  # a mirrored twin
+    assert layout_table.declares('apps/motor/sim/run.py', table)  # a file its directory allows
+    assert not layout_table.declares('apps/pump', table)  # no row
+    assert not layout_table.declares('apps/motor/sim/run.json', table)  # a format the row does not allow
+    assert not layout_table.declares('tests/unit/pump', table)  # a twin of nothing
 
 
 def test_a_mirror_row_declares_exactly_the_twins_of_its_mirrored_root(tmp_path) -> None:
@@ -655,3 +656,50 @@ def test_a_copy_deep_in_scratch_is_still_named_with_the_discard_door_of_its_entr
     assert refusal is not None
     assert 'scratch/hbprobe1/a/b/: NO-BACKUP-COPIES' in refusal
     assert 'python -m dev_lab.dev.scratch discard scratch/hbprobe1' in refusal
+
+
+def test_the_kit_installed_hook_files_pass_whatever_suffix_the_consumer_row_still_spells(tmp_path) -> None:
+    """A kit-installed .claude/hooks file passes whatever suffix the consumer's frozen row spells.
+
+    Their names are a KIT fact (agent_guard): a kit rename (.js -> .cjs) never reds a consumer's frozen layout.toml
+    row, while a non-kit file of a suffix the row does not allow is still refused.
+    """
+    hooks = "'.claude/hooks' = ['deny-commands.js', 'venv_resolver.js', 'py.js', 'deny-rules.json']\n"
+    root = _checkout(tmp_path, _TABLE + hooks)
+    assert any(rel.endswith('.cjs') for rel in KIT_INSTALLED)
+    for rel in KIT_INSTALLED:
+        _plant(root, rel)
+    assert layout_violations(root)[1] == []
+    _plant(root, '.claude/hooks/stray.cjs')
+    found = layout_violations(root)[1]
+    assert len(found) == 1, found
+    assert found[0].startswith('.claude/hooks/stray.cjs: .cjs is not allowed under .claude/hooks'), found
+
+
+def test_a_journalled_verdict_of_an_older_kit_is_never_replayed(tmp_path, monkeypatch) -> None:
+    """A verdict journalled by an older kit is rescanned once the kit changes (v1 #891, 2026-12-02).
+
+    A scan by the pre-#1262 kit journalled `.cjs is not allowed under .claude/hooks`; once the venv took the new
+    kit, the unchanged directory replayed that verdict, so one worktree refused and its sibling (never scanned by
+    the old kit) passed. The journal is keyed by the judge too, not only by the declaration.
+    """
+    hooks = "'.claude/hooks' = ['deny-commands.js', 'venv_resolver.js', 'py.js', 'deny-rules.json']\n"
+    root = _checkout(tmp_path, _TABLE + hooks)
+    for rel in KIT_INSTALLED:
+        _plant(root, rel)
+    monkeypatch.setattr(layout, 'KIT_INSTALLED', frozenset())
+    assert layout_violations(root, incremental=True)[1], 'PLANTED CONTROL: the old kit refused the .cjs files'
+    monkeypatch.setattr(layout, 'KIT_INSTALLED', KIT_INSTALLED)
+    assert layout_violations(root, incremental=True)[1] == []
+
+
+def test_an_undeclared_directory_alone_is_refused_under_declared_layout_only(tmp_path) -> None:
+    """v1 #1473: ".claude/hooks/ is not declared" was headed DECLARED-LAYOUT/NO-BACKUP-COPIES -- no copy was there."""
+    root = _checkout(tmp_path)
+    _plant(root, 'vendor-dump/x.log')
+    refusal = scan_refusal(root) or ''
+    assert refusal.startswith('DECLARED-LAYOUT: 1 violation(s)'), refusal
+    assert 'NO-BACKUP-COPIES' not in refusal
+    assert 'MERGE-OR-DELETE' not in refusal, 'the copy door is said only for a copy'
+    _plant(root, 'scratch/old.patch')  # PLANTED CONTROL: a parked backup beside it names both rules
+    assert (scan_refusal(root) or '').startswith('DECLARED-LAYOUT/NO-BACKUP-COPIES: 2 violation(s)')

@@ -15,6 +15,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -249,3 +250,17 @@ def test_planted_control_this_accounts_own_entries_are_never_called_foreign(tmp_
     probe = tmp_path / 'x'
     probe.write_text('x', encoding='utf-8')
     assert accountsweep.owner(probe) == ''
+
+
+def test_an_environment_being_built_is_kept_and_a_dead_builders_goes(tmp_path: Path) -> None:
+    """Measured 2026-12-01 (ezztz): retention judged a deploy's fresh build "not current" mid-build and deleted it."""
+    home, root, spec = _account(tmp_path)
+    envs = root / 'repos' / 'r' / '.venvs'
+    (envs / 'half-built.building').write_text('1', encoding='utf-8')
+    said = _sweep(home, root, spec | {'apply': True})
+    assert any('kept (venv-not-current)' in line and 'being built' in line for line in said), said
+    assert (envs / 'half-built').is_dir()
+    old = time.time() - spec['build_wall_s'] - 60
+    os.utime(envs / 'half-built.building', (old, old))
+    _sweep(home, root, spec | {'apply': True})
+    assert not (envs / 'half-built').exists(), 'PLANTED CONTROL: a marker older than the wall keeps nothing'

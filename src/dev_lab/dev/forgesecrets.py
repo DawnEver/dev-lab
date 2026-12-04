@@ -42,7 +42,7 @@ import hashlib
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 from lab_commons.credentials import NoCredential, credential_for, store_credential
@@ -133,7 +133,7 @@ def _gh(target: Target, name: str, bundle: str) -> None:
     """``gh secret set``, the bundle on stdin; a failure names the report's remedy, never the output (it may echo)."""
     argv = ['gh', 'secret', 'set', name, '-R', f'{target.forge.owner}/{target.forge.repo}']
 
-    def run(command: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:  # noqa: ANN401 -- subprocess keywords, passed through
         return _door.run(command, input=bundle, capture_output=True, check=False, **kwargs)
 
     report = run_network_verb(argv, run=run)
@@ -317,3 +317,6 @@ def _sync(
             continue
         emit(f'[secrets] {target.forge.identity}: {name} set ({said})')
     return 1 if failed or skipped else 0
+
+
+__provenance__ = ('original',)

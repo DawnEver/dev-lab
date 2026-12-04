@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dev_lab.dev._forge_records import pull_of
+from dev_lab.dev._forge_records import WIP_PREFIXES, draft_title, pull_of
 from dev_lab.dev.branchset import declared_branchset
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.lanepolicy import load_policy
@@ -56,18 +56,31 @@ def pr_close(client: Client, number: int, reason: str) -> PullRequest:
     return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', {'state': 'closed'}))
 
 
-def pr_edit(client: Client, number: int, *, body: str | None = None, append: Sequence[str] = ()) -> PullRequest:
-    """Set pull request *number*'s body to *body*, or add the *append* lines after the body the forge holds.
+def pr_edit(
+    client: Client, number: int, *, body: str | None = None, append: Sequence[str] = (), title: str | None = None
+) -> PullRequest:
+    """Retitle pull request *number* and/or set its body to *body* or add the *append* lines after the one it holds.
 
-    The body is READ before an append, so another writer's text stays; asking for neither is refused before any call.
+    The body is READ before an append, so another writer's text stays. At most one body change; nothing to write at
+    all is refused before any call (consumer v1 #1735: a retitle had no door). A retitle of a PR whose title holds
+    a work-in-progress prefix keeps it, so the edit never readies a Gitea draft.
     """
-    if (body is None) == (not append):
-        said = f'pr edit {number}: give exactly one of a body (--body-file F) or lines to add (--append-line L)'
+    retitle = (title or '').strip()
+    if body is not None and append:
+        said = f'pr edit {number}: give one body change, a body (--body-file F) or lines to add (--append-line L)'
         raise ValueError(said)
-    if body is None:
+    if body is None and not append and not retitle:
+        said = f'pr edit {number}: nothing to write -- give a title (--title T), a body (--body-file F) or lines'
+        raise ValueError(said)
+    if retitle and client.pr_view(number).title.upper().startswith(WIP_PREFIXES):
+        retitle = draft_title(retitle)  # a retitle never readies a draft: ready is its own decision
+    fields: dict[str, str] = {'title': retitle} if retitle else {}
+    if append:
         held = client.pr_view(number).body.rstrip('\n')
         body = '\n'.join([*([held] if held else []), *append]) + '\n'
-    return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', {'body': body}))
+    if body is not None:
+        fields['body'] = body
+    return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', fields))
 
 
 def edit_text(args: argparse.Namespace) -> str:
@@ -112,3 +125,7 @@ def retarget_children(client: Client, branch: str, *, onto: str, landed: int) ->
     children = tuple(pull for pull in pr_list(client) if pull.base == branch)
     why = f'its base `{branch}` landed in #{landed} and is deleted; PRS-TARGET-INTEGRATION'
     return tuple(pr_retarget(client, pull.number, onto, allowed=(onto,), reason=why) for pull in children)
+
+
+# ORIGINAL: pr close and pr edit, split from forgecli at the module-size band (2026-11-25)
+__provenance__ = ('original',)

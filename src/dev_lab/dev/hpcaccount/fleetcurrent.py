@@ -1,0 +1,199 @@
+"""DEPLOY-FROM-INTEGRATION: ``deploy-fleet`` ships what origin's integration holds, never a stale local checkout.
+
+THE INCIDENT (2026-12-01). ``deploy-fleet`` renders every remote line from the code of the checkout it runs in, so a
+workstation checkout behind ``origin/<integration>`` deployed the fixes it lacked as if they were landed: two failed
+redeploys before the checkout was pulled. A venv stamped at other lock inputs ships code its own environment cannot
+run either.
+
+So before any account is reached :func:`kit_behind` fetches ``origin/<integration>`` and refuses the run when the
+checkout's HEAD lacks that tip or its venv is stale against its lock (:func:`dev_lab.dev.venvfollow.stale`), naming
+both doors: pull and sync, or ``--at-integration``, which :func:`at_integration` serves by deploying from a
+temporary detached worktree of ``origin/<integration>``, bootstrapped by ``dep``, removed when the run ends.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import lab_commons.launch as _door
+from lab_commons.config import section
+
+from dev_lab.dev import venvfollow
+from dev_lab.dev.checkout import git_out
+from dev_lab.dev.checkoutfollow import integration
+from dev_lab.dev.diskusage import remove_tree
+from dev_lab.dev.familyroot import family_root
+from dev_lab.dev.hpcaccount.spec import KIT
+from dev_lab.dev.prcurrent import fetch_ref
+from dev_lab.dev.venvpath import VENV_LAYOUTS
+from dev_lab.dev.worktreeplace import home
+
+__all__ = ['AT_INTEGRATION', 'PINNED', 'RULE', 'at_integration', 'kit_behind', 'kit_checkout']
+
+RULE = 'DEPLOY-FROM-INTEGRATION'
+AT_INTEGRATION = '--at-integration'
+#: The inner run's flag carrying the sha :func:`at_integration` cut its worktree at.
+PINNED = '--pinned'
+Fetch = Callable[[Path, str], str | None]
+Integration = Callable[[Path], str | None]
+
+
+def _is_kit(path: Path) -> bool:
+    manifest = path / 'pyproject.toml'
+    if not manifest.is_file():
+        return False
+    return tomllib.loads(manifest.read_text(encoding='utf-8')).get('project', {}).get('name') == KIT
+
+
+def kit_checkout(
+    *, here: Path | None = None, repos: Mapping[str, Any] | None = None, family: Path | None = None
+) -> tuple[Path, bool] | str:
+    """The KIT's checkout (dev-lab) and whether this code runs from it; else why none is found.
+
+    Never the consumer repo whose venv merely installs dev_lab: measured 2026-12-03, ``deploy-fleet
+    --at-integration`` run from a consumer checkout took its ``uv.lock`` as the kit's, bootstrapped a worktree of
+    the CONSUMER (building its native wheel on a box that refused it), left both Ada hosts at the old kit. The running
+    source tree when it is the kit's (*here*: this file), else the machine file's ``[repos] dev-lab`` (*repos*),
+    else ``<family root>/dev-lab`` (*family*: the family root, default the cwd checkout's family root).
+    """
+    here = (here or Path(__file__)).resolve()
+    running = next((up for up in here.parents if (up / 'uv.lock').is_file() and _is_kit(up)), None)
+    if running is not None:
+        return running, True
+    repos = section('repos') if repos is None else repos
+    named = Path(str(repos[KIT])).expanduser() if KIT in repos else (family or family_root(Path.cwd())) / KIT
+    if _is_kit(named):
+        return named, False
+    return (
+        f'{RULE}: this deploy-fleet runs dev_lab installed in {sys.prefix}, and no checkout of {KIT} is at {named}: '
+        f'set [repos] {KIT} = "<path>" in the machine file, or run deploy-fleet from the {KIT} checkout'
+    )
+
+
+def kit_behind(
+    root: Path,
+    *,
+    fetch: Fetch = fetch_ref,
+    stale: Callable[[Path], str | None] = venvfollow.stale,
+    integration_of: Integration = integration,
+    pinned: str = '',
+) -> str:
+    """Why *root* cannot be the deploy's source (behind ``origin/<integration>``, a stale venv); ``''`` when it can.
+
+    *pinned*: the integration sha :func:`at_integration` resolved ONCE and cut *root* at -- judged against it, never
+    a fresh read of origin (measured 2026-12-03: integration moved during the worktree's env build and the re-read
+    refused the deploy it had just prepared).
+    """
+    if (name := integration_of(root)) is None:
+        return f'{RULE}: {root} declares no integration branch, so the deploy cannot be judged current'
+    if not pinned and (why := fetch(root, name)) is not None:
+        return f'{RULE}: origin/{name} could not be fetched, so {root} cannot be judged current: {why}'
+    tip = pinned or _sha(root, f'refs/remotes/origin/{name}')
+    head = (git_out(root, 'rev-parse', 'HEAD') or '').strip()
+    gaps: list[str] = []
+    if not tip or not head or git_out(root, 'merge-base', '--is-ancestor', tip, head) is None:
+        gaps.append(f'its HEAD {head[:12] or "?"} lacks origin/{name} {tip[:12] or "?"}')
+    if stale(root) is not None:
+        gaps.append('its venv is stale against its lock')
+    if not gaps:
+        return ''
+    return (
+        f'{RULE}: {root} would deploy what it holds, and {"; ".join(gaps)}. Pull and sync it, then rerun:\n'
+        f'git -C {root} pull --ff-only && {sys.executable} -m dev_lab.dev.dep --root {root} --sync\n'
+        f'or deploy origin/{name} itself: rerun with {AT_INTEGRATION}'
+    )
+
+
+def _sha(root: Path, ref: str) -> str:
+    return (git_out(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}') or '').strip()
+
+
+def _pin(root: Path, name: str, ref: str, fetch: Fetch) -> str:
+    """The ONE sha to deploy: origin/*name*'s tip, or *ref* when integration holds it; else why not (``RULE: ...``)."""
+    if (why := fetch(root, name)) is not None:
+        return f'{RULE}: origin/{name} could not be fetched: {why}'
+    tip = _sha(root, f'refs/remotes/origin/{name}')
+    pin = _sha(root, ref) if ref else tip
+    if not pin or git_out(root, 'merge-base', '--is-ancestor', pin, tip) is None:
+        return (
+            f'{RULE}: --ref {ref} is not a commit on origin/{name} {tip[:12]}: name a sha integration holds, or drop '
+            '--ref to deploy its tip'
+        )
+    return pin
+
+
+def at_integration(
+    root: Path,
+    argv: Sequence[str],
+    *,
+    say: Callable[[str], None],
+    fetch: Fetch = fetch_ref,
+    run: Callable[..., Any] = _door.run,
+    integration_of: Integration = integration,
+    ref: str = '',
+) -> int:
+    """Deploy ``origin/<integration>`` from a temporary worktree: bootstrap it, run ``deploy-fleet *argv*``, remove.
+
+    The sha is resolved ONCE (origin's tip, or *ref* when it is already on integration), the worktree is cut at it and
+    the inner run is judged against it (``--pinned``), so integration moving during the build refuses nothing.
+    """
+    if (name := integration_of(root)) is None:
+        say(f'deploy-fleet: refused -- {RULE}: {root} declares no integration branch')
+        return 2
+    pin = _pin(root, name, ref, fetch)
+    if pin.startswith(RULE):
+        say(f'deploy-fleet: refused -- {pin}')
+        return 2
+    common = (git_out(root, 'rev-parse', '--path-format=absolute', '--git-common-dir') or '').strip()
+    main = Path(common).parent if common else root
+    tree = home(main) / f'deploy-at-integration-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
+    git = ['git', '-C', str(main)]
+    if run([*git, 'worktree', 'add', '--detach', str(tree), pin], check=False).returncode:
+        say(f'deploy-fleet: refused -- {RULE}: could not add a worktree of origin/{name} {pin[:12]} at {tree}')
+        return 2
+    say(f'deploy-fleet: deploying origin/{name} {pin} from {tree}')
+    try:
+        bootstrap = [sys.executable, '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)]
+        if rc := run(bootstrap, check=False).returncode:
+            say(f'deploy-fleet: FAILED at bootstrap -- {RULE}: the worktree of origin/{name} at {tree} did not '
+                f'bootstrap (exit {rc}; its lines above name the step). Door: remove that cause, then rerun with '
+                f'{AT_INTEGRATION}')  # fmt: skip
+            return 2
+        python = tree.joinpath(*VENV_LAYOUTS[os.name])
+        if rc := run([str(python), '-c', 'import dev_lab.dev.hpcaccount'], cwd=tree, check=False).returncode:
+            say(f'deploy-fleet: FAILED at bootstrap -- {RULE}: the bootstrap of {tree} exited 0 but {python} cannot '
+                f'import dev_lab.dev.hpcaccount (exit {rc}), so nothing is deployed from it. Door: '
+                f'{" ".join(bootstrap)} to read why, then rerun with {AT_INTEGRATION}')  # fmt: skip
+            return 2
+        inner = [str(python), '-m', 'dev_lab.dev.hpcaccount', 'deploy-fleet', *argv, PINNED, pin]
+        rc = run(inner, cwd=tree, check=False).returncode
+        if rc:
+            say(f'deploy-fleet: FAILED -- the deploy of origin/{name} from {tree} exited {rc}; each account says why')
+        return rc
+    finally:
+        _remove(git, tree, say=say, run=run)
+
+
+def _remove(git: list[str], tree: Path, *, say: Callable[[str], None], run: Callable[..., Any]) -> None:
+    r"""Remove the temporary *tree* past MAX_PATH; a tree left behind is reported by name.
+
+    G-DEPLOY-TMP-LONGPATH: on Windows ``git worktree remove`` failed with 'Filename too long' on the tree's deep
+    ``.venv`` and left it. Git runs with ``core.longpaths``; what it leaves is removed through the ``\\?\`` path
+    (:func:`~dev_lab.dev.diskusage.remove_tree`) and its registration pruned.
+    """
+    if not run([*git, '-c', 'core.longpaths=true', 'worktree', 'remove', '--force', str(tree)], check=False).returncode:
+        return
+    try:
+        remove_tree(tree)
+    except OSError as why:
+        say(f'deploy-fleet: {why}')
+    run([*git, 'worktree', 'prune'], check=False)
+    if tree.exists():
+        say(f'deploy-fleet: LEFTOVER -- the temporary worktree {tree} could not be removed; delete it, then '
+            f'git -C {git[2]} worktree prune')  # fmt: skip

@@ -191,13 +191,23 @@ def test_a_declared_place_is_admitted_and_a_declared_list_names_itself(family: d
 
 
 def test_the_admitted_places_are_caches_storage_excluded_and_the_harness_plans(tmp_path: Path) -> None:
-    excluded, cache, config = tmp_path / 'vendor', tmp_path / 'uv', tmp_path / 'cfg'
+    excluded, cache, config, home = tmp_path / 'vendor', tmp_path / 'uv', tmp_path / 'cfg', tmp_path / 'home'
     found = writeroots.admitted_paths(
         machine={'excluded': [str(excluded)]},
         env={'UV_CACHE_DIR': str(cache), 'CLAUDE_CONFIG_DIR': str(config)},
         storage=Storage(roots={}),
+        home=home,
     )
-    assert set(found) == {excluded, cache, config / 'plans'}
+    assert set(found) == {
+        excluded,
+        cache,
+        config / 'plans',
+        home / '.gemini' / 'antigravity-cli' / 'brain',
+        home / '.gemini' / 'antigravity' / 'brain',
+        home / '.gemini' / 'antigravity-ide' / 'brain',
+    }
+    # Planted control: agy's worktrees / settings outside brain/ are NOT admitted.
+    assert home / '.gemini' / 'antigravity-cli' / 'worktrees' not in set(found)
 
 
 def test_an_unusable_declaration_refuses_by_name(monkeypatch: pytest.MonkeyPatch, family: dict[str, Path]) -> None:
@@ -402,7 +412,8 @@ def test_every_refusal_names_its_door_on_a_line_of_its_own(
     assert walls.has_remedy(reason), reason
     assert (family['repo'] / 'scratch').as_posix() + '/' in reason
     # Planted control: the same cause with its door dropped is door-less, so the assertion above can say no.
-    assert not walls.has_remedy('\n'.join(one for one in reason.splitlines() if 'scratch/' not in one))
+    doorless = (one for one in reason.splitlines() if 'scratch/' not in one and not one.startswith('Door:'))
+    assert not walls.has_remedy('\n'.join(doorless))
 
 
 def test_the_temp_refusal_names_the_literal_scratch_path(family: dict[str, Path]) -> None:
@@ -456,3 +467,68 @@ def test_the_shared_settings_file_is_refused_naming_its_own_door(family: dict[st
     other = refuse_outside_tree(synced / 'o.json', allowed=_fallback(family), admitted=(), config=config, repos=repos)
     assert other is not None
     assert 'settings.mjs' not in other
+
+
+@pytest.mark.parametrize(
+    ('line', 'cause'),
+    [
+        ('new=$(date +%s).log && mv OLD "$new"', 'assigned on this line from a computed value'),
+        ('mv OLD "$NO_SUCH_VARIABLE_1230/x"', 'neither this session nor a literal assignment on this line holds'),
+    ],
+)
+def test_an_unplaceable_variable_names_its_cause_and_the_literal_door(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, line: str, cause: str
+) -> None:
+    """#1230: the refusal said 'a variable this session does not hold' with 'No door' -- it names both now."""
+    monkeypatch.delenv('new', raising=False)
+    monkeypatch.delenv('NO_SUCH_VARIABLE_1230', raising=False)
+    reason = judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=())
+    assert reason is not None
+    assert cause in reason, reason
+    assert 'Door: spell the target as a literal path' in reason, reason
+    assert 'a same-line literal assignment' in reason, 'it says which assignments are resolved'
+
+
+@pytest.mark.parametrize(
+    'line',
+    [
+        'for p in $(git diff --cached --name-only); do git show ":$p" > "$p"; done',
+        'for f in $(git ls-files "*.py"); do sed s/a/b/ "$f" > "$f.new"; done',
+        'for f in $(git diff --name-only HEAD~1); do cp "$f" "scratch/$f"; done',
+    ],
+)
+def test_a_loop_over_a_repo_relative_listing_writes_inside_the_tree(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    """#1770: a `for` variable over a git listing is a repo-relative path, not an unheld environment variable."""
+    for name in ('p', 'f'):
+        monkeypatch.delenv(name, raising=False)
+    assert judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=()) is None
+
+
+@pytest.mark.parametrize(
+    ('line', 'cause'),
+    [
+        ('for p in $(git diff --name-only); do cp "$p" "/tmp/$p"; done', ''),
+        ('for p in $(find / -name x); do echo x > "$p"; done', 'loop variable'),
+        ('for p in a ../b; do echo x > "$p"; done', 'loop variable'),
+        ('for p in $(git diff --name-only | sed s,^,/x/,); do echo x > "$p"; done', 'loop variable'),
+        ('for p in $(git -C /tmp ls-files); do echo x > "$p"; done', 'loop variable'),
+    ],
+)
+def test_a_loop_variable_over_any_other_list_is_refused_with_a_door(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, line: str, cause: str
+) -> None:
+    """#1770: an unresolvable loop variable names itself as one, and every refusal names a door, never 'No door'."""
+    monkeypatch.delenv('p', raising=False)
+    reason = judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=())
+    assert reason is not None
+    assert cause in reason, reason
+    assert 'No door' not in reason, reason
+    assert 'Door:' in reason, reason
+
+
+def test_a_writer_after_a_loop_keyword_is_judged(family: dict[str, Path]) -> None:
+    """#1770: `do cp a /tmp/b` was a segment whose verb read `do`, so its write went unjudged."""
+    line = 'for p in a b; do cp a /tmp/b; done'
+    assert judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=()) is not None

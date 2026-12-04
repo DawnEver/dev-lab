@@ -105,6 +105,13 @@ def test_installing_twice_changes_nothing(repo: Path) -> None:
     assert (repo / agent_wiring.SETTINGS_REL).read_text(encoding='utf-8') == settings
 
 
+def test_an_install_without_rules_names_the_render_door(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A consumer's fresh install exited 1 on absent rules while naming only ``--install`` again -- a loop, no door."""
+    assert agent_guard.report_guard(['--repo', str(repo), '--install']) == 1
+    out = capsys.readouterr().out
+    assert f'-m dev_lab.dev.hook_adoption --repo {repo}' in out, out
+
+
 def test_a_hand_written_engine_is_foreign_and_refuses_to_be_overwritten(repo: Path) -> None:
     """STATE THREE: FOREIGN. Overwriting somebody's hook is a deletion, so it takes an explicit act."""
     engine = repo / agent_wiring.ENGINE_REL
@@ -165,7 +172,7 @@ def test_wiring_that_runs_the_engine_with_other_arguments_is_stale(repo: Path) -
     other = {
         'hooks': {
             'PreToolUse': [
-                {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'node .claude/hooks/deny-commands.js x'}]}
+                {'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'node .claude/hooks/deny-commands.cjs x'}]}
             ]
         }
     }
@@ -242,10 +249,30 @@ def test_the_installed_guard_actually_refuses_a_command(repo: Path) -> None:
     assert _ask(repo, wired, 'git status') is None, 'the installed guard refused an ordinary command'
 
 
+def test_the_installed_guard_runs_under_an_esm_ancestor_package(tmp_path: Path) -> None:
+    """A type=module ancestor package.json cannot turn the installed engine into ESM.
+
+    A CONSUMER'S ANCESTOR package.json SAID ``"type": "module"``: node ran the CommonJS engine as ESM, it died on
+    ``require is not defined``, and PreToolUse read "exited 1 without a door". Every shipped hook is ``.cjs``, which
+    no ancestor package.json can override. PLANTED: the install under a type=module package still refuses.
+    """
+    (tmp_path / 'package.json').write_text('{"type": "module"}', encoding='utf-8')
+    repo = tmp_path / 'consumer'
+    repo.mkdir()
+    _declare(repo)
+    agent_guard.install_guard(repo)
+    done = _run_hook(repo, _wired_line(repo), 'pytest tests/')
+    assert 'require is not defined' not in done.stderr, done.stderr
+    assert done.returncode == 0, done.stderr
+    assert 'dev_lab.dev.verify' in json.loads(done.stdout)['hookSpecificOutput']['permissionDecisionReason']
+    for name in ('deny-commands', 'venv_resolver', 'py'):
+        assert (repo / '.claude' / 'hooks' / f'{name}.cjs').is_file(), f'{name} is not shipped as .cjs'
+
+
 def test_the_installed_guard_refuses_from_a_session_cwd_without_hooks(repo: Path) -> None:
     """THE 2026-10-20 INCIDENT: the hook runs in the SESSION's cwd, not the repo root.
 
-    The wiring used to read `node .claude/hooks/deny-commands.js ...`, cwd-relative. From any session
+    The wiring used to read `node .claude/hooks/deny-commands.cjs ...`, cwd-relative. From any session
     cwd that holds no `.claude/hooks/` (a subdirectory, a sibling repo) node exited 1 on
     MODULE_NOT_FOUND, which the tool treats as a NON-BLOCKING hook error -- so every command ran
     unjudged, and bare `python -m pytest` lines spawned eight xdist workers each and filled 55 GB.
@@ -271,7 +298,7 @@ def test_a_missing_engine_fails_closed_with_a_blocking_exit(repo: Path) -> None:
     assert 'hook_install' not in done.stderr, 'the git-hook installer does not restore the agent guard'
 
 
-_REPAIR = 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/py.js" -m dev_lab.dev.agent_guard --install'
+_REPAIR = 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs" -m dev_lab.dev.agent_guard --install'
 
 
 @pytest.mark.parametrize('part', [agent_wiring.ENGINE_REL, agent_wiring.RULES_REL])
@@ -357,12 +384,12 @@ def test_the_stray_hook_never_blocks_a_checkout_without_a_venv(tmp_path: Path) -
 
 
 def test_the_engine_reads_the_live_run_absent_key_python_writes() -> None:
-    """``LIVE_RUN_ABSENT`` is written by ``run_engine`` and read by ``deny-commands.js``: one spelling, pinned here.
+    """``LIVE_RUN_ABSENT`` is written by ``run_engine`` and read by ``deny-commands.cjs``: one spelling, pinned here.
 
     The engine cannot import Python, so the two spellings are held equal by this test. PLANTED control: the
     engine reads SOME ``input.<key> === true`` gate, so a renamed key fails here rather than passing unread.
     """
-    engine = (Path(agenthooks.__file__).parent / 'deny-commands.js').read_text(encoding='utf-8')
+    engine = (Path(agenthooks.__file__).parent / 'deny-commands.cjs').read_text(encoding='utf-8')
     assert f'input.{agenthooks.LIVE_RUN_ABSENT} === true' in engine
     assert 'input.dev_lab_renamed_key === true' not in engine, 'CONTROL: the probe is a literal match'
 
@@ -576,7 +603,7 @@ def test_the_installed_node_launcher_and_python_share_the_exact_native_identity_
     if accepted:
         assert native_session.session_of({'CODEX_THREAD_ID': value}) == value
         assert done.returncode == 0, done.stderr
-        assert 'no .venv interpreter' in done.stderr
+        assert 'VENV-HAS-ITS-INTERPRETER: no interpreter in' in done.stderr
     else:
         with pytest.raises(ValueError, match='Door:'):
             native_session.session_of({'CODEX_THREAD_ID': value})
@@ -678,10 +705,10 @@ def test_the_renderer_owns_every_launcher_row_and_keeps_foreign_hooks() -> None:
     Planted: a retired handler, a hand-wired cwd-relative codeplace row beside a repo's own launcher script, a
     foreign hook. Only the foreign hook and the repo's own script survive; wiring twice changes nothing.
     """
-    own = {'type': 'command', 'command': 'node .claude/hooks/py.js scripts/hooks/doc_principles.py'}
+    own = {'type': 'command', 'command': 'node .claude/hooks/py.cjs scripts/hooks/doc_principles.py'}
     foreign = {'type': 'command', 'command': 'node log.js'}
-    retired = {'type': 'command', 'command': 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/py.js" -m dev_lab.dev.pushwatch'}
-    hand = {'type': 'command', 'command': 'node .claude/hooks/py.js -m dev_lab.dev.codeplace'}
+    retired = {'type': 'command', 'command': 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs" -m dev_lab.dev.pushwatch'}
+    hand = {'type': 'command', 'command': 'node .claude/hooks/py.cjs -m dev_lab.dev.codeplace'}
     planted = {
         'hooks': {
             'PreToolUse': [{'matcher': 'Edit|Write', 'hooks': [own, hand]}],
@@ -704,7 +731,7 @@ def test_a_drifted_or_extra_owned_row_is_stale_and_the_install_restores_it(repo:
     agent_guard.install_guard(repo)
     path = repo / agent_wiring.SETTINGS_REL
     rendered = json.loads(path.read_text(encoding='utf-8'))
-    extra = {'type': 'command', 'command': 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/py.js" -m dev_lab.dev.handback'}
+    extra = {'type': 'command', 'command': 'node "$CLAUDE_PROJECT_DIR/.claude/hooks/py.cjs" -m dev_lab.dev.handback'}
     plants = {
         'timeout': lambda s: s['hooks']['Stop'][-1]['hooks'][0].pop('timeout'),
         'event': lambda s: s['hooks'].pop('SubagentStop'),

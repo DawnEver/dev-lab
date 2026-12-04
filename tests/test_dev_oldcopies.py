@@ -106,7 +106,7 @@ def test_the_accounts_retention_is_a_dry_run_then_deletes_on_apply(
     monkeypatch.chdir(root / 'repos' / 'r')
     monkeypatch.setenv(ROOT_VAR, root.as_posix())
     monkeypatch.setattr(retention, 'section', lambda _name: {})
-    monkeypatch.setattr(retention, '_live_shas', set)
+    monkeypatch.setattr(retention, '_run_files', lambda *_: (set(), []))
     monkeypatch.setattr(retention, 'read_usage', lambda *_a, **_k: None)
     monkeypatch.setattr(retention, '_plan_for', lambda *_a, **_k: Plan(()))
     monkeypatch.setattr(retention, '_crontab', lambda: '')

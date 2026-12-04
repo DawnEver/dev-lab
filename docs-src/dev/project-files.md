@@ -35,8 +35,9 @@ re-render; never hand-edit a rendered file.
   narrows rows under `[[tool.dev_lab.hooks.<stage>]]` in `pyproject.toml` (the same `id` merges key by key,
   a new `id` appends). Keys: `id`, `run` (argv; a leading `python` is the repo venv's interpreter),
   `files`/`exclude` (regexes over repo paths), `pass_files`, `always_run`, `env`, `refs` (pre-push only),
-  `advisory` (the row only speaks: shown, never a refusal), `isolate` (a subprocess even for `python -m`) and
-  `bootstraps`. Stages: `pre-commit`, `commit-msg`, `post-commit`, `pre-push`, `post-merge`, `post-checkout`; a check
+  `advisory` (the row only speaks: shown, never a refusal), `isolate` (a subprocess even for `python -m`),
+  `bootstraps` and `kit_only` (the row needs the kit alone, so it runs for a checkout with no venv of its own).
+  Stages: `pre-commit`, `commit-msg`, `post-commit`, `pre-push`, `post-merge`, `post-checkout`; a check
   runs at ONE of them. `uv`/`uvx` as `run[0]` is refused.
 - **One runner**: `python -m dev_lab.dev.githooks run <stage> [git args]`. At commit it selects among the
   STAGED paths and fails a hook that rewrites the working tree; at commit-msg it appends the message file; at
@@ -56,8 +57,8 @@ re-render; never hand-edit a rendered file.
   own time with `nightly = "<5-field cron>"` in that table (D63), and a malformed cron is refused by name. GitHub
   starts a scheduled run ~6-8 h late (measured 2026-11-18, `.claude/memory/2026/11/18/`).
 - **A relock re-renders.** Every generated row of `_famfiles_registry.PROJECT_FILES` names its renderer, and
-  `_famfiles_registry.RENDERERS` is read off those rows. After a relock moves the lock, `forge sync` and the forge relock
-  run each renderer whose file the tree holds, with the tree's re-synced `.venv`, and commit the output with the
+  `_famfiles_registry.RENDERERS` is read off those rows. After a relock moves the lock, the relock
+  (`forge sync` on `pr/relock`, the forge relock) runs each renderer whose file the tree holds, with the tree's re-synced `.venv`, and commits the output with the
   lock (`relock.rerender`); a failing renderer restores the tree and refuses. What a renderer reads from the repo
   is declared under `[tool.dev_lab.render]`: `deltas` (the famfiles delta module), `adoption` (the module
   declaring the deny-rules `ADOPTION`) and `shell_doors` (the autodoors shell doors).
@@ -74,7 +75,7 @@ re-render; never hand-edit a rendered file.
 | `ruff.toml` / `[tool.ruff*]` | section bases `[tool.ruff]`, `[tool.ruff.lint]`, `[tool.ruff.format]` |
 | `pyproject.toml` | section bases for `[project]` and `[tool.pytest.ini_options]`; the rest declined in `PYPROJECT_DECLINED` |
 | `.claude/settings.json` | `agent_guard.wire_settings` and `allow_adoption`: one `hookdispatch` row per event, from `agent_wiring.WIRING` plus the repo's `[[tool.dev_lab.agent_hooks]]` rows (`events`, `module`, `args`, `tools`, `may_block`, `once`, `timeout`, `detached`), run in the same dispatcher; every row's `timeout` is 5 (`HOOK-UNDER-FIVE-SECONDS`) |
-| `.claude/hooks/deny-commands.js`, `deny-rules.json` | `agent_guard` install and `hook_adoption.render` |
+| `.claude/hooks/deny-commands.cjs`, `deny-rules.json` | `agent_guard` install and `hook_adoption.render` |
 | `docs-src/dev/index.md` pointer table | `devdocs.pointer_table`, asserted by `famtests.devdocs` |
 | always-loaded rule pages | rule IDs from `dev_lab.dev.rules`, `famtests.rulespages` |
 | `LICENSE`, `README.md`, `AGENTS.md`, `CLAUDE.md`, `CHANGELOG.md` | REPO-OWNED: their subject is the repo |

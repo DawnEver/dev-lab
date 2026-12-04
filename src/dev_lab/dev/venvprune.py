@@ -12,6 +12,12 @@ A HALF-BUILT environment (a ``<name>.building`` marker beside it, :func:`dev_lab
 every checkout with a ``.venvs/``, pointer or not (:func:`builds`): kept while its builder lives, else ABANDONED and
 removed with its marker; the ``build.lock`` no process holds then goes too.
 
+A BUILD UNDER THE DISK FLOOR SWEEPS ITSELF (user ruling: no manual door an agent's classifier denies): ``dep``
+calls :func:`make_room` before it builds and after each sync. When the checkout's volume is under the machine's
+``[storage]`` floor it runs this sweep in-process over the checkout's family (:func:`sweep`: the linked checkouts as
+above, a plain ``.venv`` checkout through :func:`dev_lab.dev.venvcurrent.reclaim`), re-measures, and refuses only
+when still short, naming what it reclaimed and what still holds the space.
+
 ``python -m dev_lab.dev.venvprune [--apply] [ROOT ...]``: each ROOT is a checkout, or a directory whose children
 (and their ``.claude/worktrees/*``) are; default the current directory. Dry run by default; always exits 0.
 """
@@ -21,20 +27,22 @@ from __future__ import annotations
 import argparse
 import re
 import sys
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
 
 from lab_commons.census import processes
+from lab_commons.log import emit
 
 from dev_lab.dev.diskusage import measure
 from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvcurrent import BUILD_LOCK, BUILDING, RECLAIMING, building, reclaimed
+from dev_lab.dev.venvcurrent import reclaim as reclaim_plain
 from dev_lab.dev.venvpointer import HOME, POINTER, is_link, named
 
-__all__ = ['Row', 'builds', 'checkouts', 'main', 'plan']
+__all__ = ['Row', 'builds', 'checkouts', 'main', 'make_room', 'plan', 'sweep']
 
 #: The ``<utc stamp>`` :func:`dev_lab.dev.venvcurrent.fresh` puts in every environment's name.
 _STAMP: Final = re.compile(r'\d{8}T\d{6}Z')
@@ -147,6 +155,66 @@ def _stale_lock(root: Path) -> str:
 
 def _gib(size: int) -> str:
     return f'{size / 2**30:.2f} GiB'
+
+
+def sweep(roots: Iterable[Path], *, census: Census = processes, own: Path | None = None) -> tuple[list[str], list[str]]:
+    """Remove every unkept environment and abandoned build of the checkouts under *roots*: (reclaimed, still kept).
+
+    *own* is the checkout whose build lock the caller already holds (its plain-``.venv`` reclaim runs inside it).
+    Never the current environment, the newest, one a live process runs from, or a live build.
+    """
+    table = tuple(census())
+    done: list[str] = []
+    kept: list[str] = []
+    for root in checkouts(roots):
+        plain = named(root) is None and (root / POINTER).is_dir() and not is_link(root / POINTER)
+        if plain:
+            said = reclaim_plain(root, census=lambda: table, building_here=own is not None and root == own)
+            done.extend(line for line in said if line.startswith('reclaimed'))
+            kept.extend(line.strip() for line in said if not line.startswith('reclaimed'))
+        for row in plan(root, census=lambda: table):
+            if row.keep.startswith('held'):
+                kept.append(f'{row.env}  ({row.keep})')
+            elif not row.keep:
+                done.append(f'{reclaimed(row.env)}  {_gib(row.bytes)}')
+        half = builds(root, census=lambda: table)
+        done.extend(f'{_abandon(row.env, apply=True)}  {_gib(row.bytes)}' for row in half if not row.keep)
+    return done, kept
+
+
+def _short(root: Path) -> str | None:
+    from lab_commons.box.disk import TREE, verdict  # noqa: PLC0415 -- read only by a build
+    from lab_commons.storage import free_floor  # noqa: PLC0415
+
+    return verdict({TREE: Path(root)}, free_floor())[0]
+
+
+def _family(root: Path) -> Path:
+    """The directory holding *root*'s main checkout and its siblings: what one volume's sweep covers."""
+    root = Path(root).resolve()
+    if root.parent.name == 'worktrees' and root.parent.parent.name == '.claude':
+        root = root.parent.parent.parent
+    return root.parent
+
+
+def make_room(
+    root: Path,
+    *,
+    census: Census = processes,
+    short: Callable[[Path], str | None] = _short,
+    family: Callable[[Path], Path] = _family,
+) -> str | None:
+    """Under the disk floor, sweep superseded environments in-process and re-measure; the refusal if still short."""
+    if not (why := short(root)):
+        return None
+    done, kept = sweep([family(root)], census=census, own=Path(root))
+    for line in done:
+        emit(f'[dep] under the disk floor: {line}')
+    if not (still := short(root)):
+        emit(f'[dep] the disk floor holds again after reclaiming {len(done)} superseded environment(s); proceeding')
+        return None
+    holding = '; '.join(kept) or 'no superseded environment is left; the space is held outside .venvs/'
+    return f'{still} (was: {why}). Reclaimed {len(done)} superseded environment(s); still holding: {holding}'
 
 
 def main(argv: Sequence[str] | None = None, *, census: Census = processes) -> int:

@@ -68,10 +68,14 @@ class Hook:
     pass_files: bool = False
     always_run: bool = False
     refs: str | None = None
-    env: dict[str, str] = field(default_factory=dict)
+    env: dict[str, str] = field(default_factory=dict[str, str])
     #: It CREATES the checkout's own venv, so it runs on whichever dev_lab interpreter the shim found: a checkout
     #: with no venv is the case it exists for (2026-11-13: a new worktree's hooks all skipped, the venv never came).
     bootstraps: bool = False
+    #: It judges git, the forge and tracked text with the kit alone -- no tool or package the checkout's own
+    #: environment installs -- so a judged stage whose every row is one runs on whichever dev_lab interpreter the
+    #: shim found (2026-12-01: committed work could not be pushed from a wired worktree with no venv of its own).
+    kit_only: bool = False
     #: Run as its own subprocess even when it is a ``python -m`` row the runner would run in process.
     isolate: bool = False
     #: It only SPEAKS (a notice, a warning): its output is shown whatever its exit, which never fails the stage.
@@ -81,6 +85,9 @@ class Hook:
     #: The door a failure of this row names, printed as ``<rule>: ...`` then ``Door: <remedy> [paths]`` (#842): a tool
     #: row (a linter) prints findings and no remedy line, so the row declares it.
     remedy: str = ''
+    #: commit-msg only: it judges what the commit WRITES, so a clean merge (its tree is the parents' own merge, every
+    #: side already judged) skips it. Every pre-commit row judges the staged content, so that whole stage skips.
+    skip_clean_merge: bool = False
 
     def wall_rule(self) -> str:
         """The rule this row's failure is recorded as when its output names none: :attr:`rule`, else the id."""
@@ -149,7 +156,7 @@ def _rows(table: dict[str, Any], origin: str) -> dict[str, tuple[dict[str, Any],
     if unknown:
         msg = f'{origin}: unknown hook stage(s) {sorted(unknown)}; the family runs {list(STAGES)}'
         raise HookTableError(msg)
-    out = {}
+    out: dict[str, tuple[dict[str, Any], ...]] = {}
     for stage, rows in table.items():
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             msg = f'{origin}: `{stage}` must be an array of tables ([[...{stage}]])'

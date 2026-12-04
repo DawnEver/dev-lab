@@ -585,6 +585,19 @@ def test_an_account_file_passes_and_renders_its_grant_role(tmp_path: Path) -> No
     assert rendered['hpc']['grant'][0]['user'] == 'u1', 'the family grants ride along unchanged'
 
 
+def test_an_account_render_drops_a_stale_local_copy_of_an_account_table(tmp_path: Path) -> None:
+    """User ruling 2026-12-02: an account table is its layer's, never local -- a research account renders no [schedule].
+
+    Measured 2026-12-02: four research accounts kept a pre-ruling ``[schedule] tick_minutes`` as a "local" table and
+    every deploy refused on it. PLANTED CONTROL: a truly local table (``[user]``) is still kept.
+    """
+    clone = _account(tmp_path)
+    live = {'schedule': {'tick_minutes': 15}, 'user': {'editor': 'vi'}}
+    rendered = tomllib.loads(devhost.render(clone, 'c-u1', live))
+    assert 'schedule' not in rendered
+    assert rendered['user'] == {'editor': 'vi'}
+
+
 @pytest.mark.parametrize(
     ('name', 'text', 'named'),
     [
@@ -787,3 +800,48 @@ def test_report_prints_the_row_or_names_the_searched_paths(
     (tmp_path / 'SolverX-1').mkdir()
     assert vendordetect.report(tmp_path) == 0
     assert '[dev.vendors.solverx]' in capsys.readouterr().out
+
+
+def test_an_account_repo_row_renders_its_family_remote_and_branch(tmp_path: Path) -> None:
+    """A ``[deploy] repos`` row naming a ``[family_repos]`` row renders whole: the deploy reads url and ref (#44).
+
+    PLANTED CONTROL: the stated ``verify`` stays, and the row keeps its declared order.
+    """
+    clone = _account(tmp_path, ACCOUNT.replace(
+        'repos = [{ name = "dev-lab", url = "https://forge.example/o/dev-lab.git", ref = "integrate/main" }]',
+        'repos = [{ name = "dev-lab", verify = ["tests/*"] }]',
+    ))  # fmt: skip
+    family = clone / 'family.toml'
+    row = '\n[family_repos]\ndev-lab = { remote = "https://forge.example/o/dev-lab.git", branch = "integrate/main" }\n'
+    family.write_text(family.read_text(encoding='utf-8') + row, encoding='utf-8')
+    rendered = tomllib.loads(devhost.render(clone, 'c-u1', {}))
+    want = {
+        'name': 'dev-lab',
+        'url': 'https://forge.example/o/dev-lab.git',
+        'ref': 'integrate/main',
+        'verify': ['tests/*'],
+    }
+    assert rendered['deploy']['repos'] == [want]
+
+
+@pytest.mark.parametrize(
+    ('seats', 'defect'),
+    [
+        ('"unlimited"', None),
+        ('3', None),
+        ('0', None),
+        ('"many"', 'declare a positive int'),
+        ('-1', 'declare a positive int'),
+    ],
+)
+def test_a_vendor_seat_count_is_a_positive_int_or_unlimited(tmp_path: Path, seats: str, defect: str | None) -> None:
+    """A free tool states no license cap (seats = "unlimited", lab_commons.box.machine.UNLIMITED) and renders it."""
+    clone = _clone(tmp_path, HOST + f'\n[dev.vendors.femm]\nseats = {seats}\nhome = "C:/femm"\n')
+    found = check_host(clone / 'hosts/ws.toml', clone / 'family.toml')
+    if defect is None:
+        assert found == []
+        rendered = tomllib.loads(devhost.render(clone, 'ws', tomllib.loads(LOCAL)))
+        declared = tomllib.loads(f's = {seats}')['s']
+        assert rendered.get('capabilities', {}).get('femm', {}).get('seats') == (declared or None)
+    else:
+        assert any('vendors.femm.seats' in line and defect in line for line in found), found

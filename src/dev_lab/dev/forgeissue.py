@@ -20,6 +20,9 @@ A CLAIM IS A COMMENT, ``claim <branch>``, with the provenance line the door alre
 agent on a box shares one forge account, so an assignee cannot say WHICH agent; the provenance line
 can. Two claims naming different branches are a CONFLICT this module reports and never resolves --
 that is the human's call.
+
+LEASED CLAIMS live in :mod:`dev_lab.dev.issueclaim`, comment reads in :mod:`dev_lab.dev.issuecomments`, a tracked
+task's plan, scope and verification in :mod:`dev_lab.dev.forgetaskplan`.
 """
 
 from __future__ import annotations
@@ -29,12 +32,10 @@ import dataclasses
 import json
 import re
 import sys
-import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from http import HTTPStatus
 from pathlib import Path
-from typing import Any, Final
+from typing import Final
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
@@ -43,8 +44,18 @@ from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S, Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import CommitStatus, status_list
-from dev_lab.dev.forgework import Client, Comment, Issue
+from dev_lab.dev.forgework import Client, Comment
 from dev_lab.dev.integrator import lane_ready
+from dev_lab.dev.issueclaim import DEFAULT_LEASE, Claim, claim, claims_of, lease_of
+from dev_lab.dev.issuecomments import (
+    COMMENT_PAGE,
+    IssueComment,
+    IssueThread,
+    comment_view,
+    comments_since,
+    issue_comments,
+    issue_thread,
+)
 from dev_lab.dev.issueref import CLOSING_VERBS, REF_VERBS
 
 __all__ = [
@@ -52,34 +63,34 @@ __all__ = [
     'IN_PROGRESS',
     'READY',
     'TODO',
-    'Claim',
-    'IssueComment',
+    'TRACKING',
     'IssueState',
-    'IssueThread',
     'Lane',
-    'claim',
-    'claims_of',
-    'comment_view',
-    'comments_since',
     'derive',
-    'issue_comments',
+    'git_read',
     'issue_status',
-    'issue_thread',
     'lanes_for',
     'main',
+    'mentions',
+    'shown',
 ]
 
 TODO: Final = 'todo'
+
+
 IN_PROGRESS: Final = 'in-progress'
+
+
 READY: Final = 'ready'
+
+
 DONE: Final = 'done'
 
+
 _REMOTE: Final = 'origin'
-_TRACKING: Final = f'refs/remotes/{_REMOTE}/'
-_CLAIM: Final = re.compile(r'^claim\s+(\S+)\s*$', re.MULTILINE)
-_COMMENT_PAGE: Final = 50
-_COMMENT_PAGES: Final = 20
-_ISSUE_OF: Final = re.compile(r'/issues/(\d+)/?$')
+
+
+TRACKING: Final = f'refs/remotes/{_REMOTE}/'
 
 
 @dataclass(frozen=True)
@@ -89,34 +100,6 @@ class Lane:
     branch: str
     tip: str
     ready: bool
-
-
-@dataclass(frozen=True)
-class Claim:
-    """A ``claim <branch>`` comment: the branch, who (the provenance line, empty for a human), where."""
-
-    branch: str
-    by: str
-    url: str
-
-
-@dataclass(frozen=True)
-class IssueComment:
-    """One comment, normalized across forges: which issue, its id, who, what, and when (ISO 8601)."""
-
-    issue: int
-    id: int
-    author: str
-    body: str
-    created: str
-
-
-@dataclass(frozen=True)
-class IssueThread:
-    """An issue and its comments, oldest first: what ``issue view N --comments`` shows."""
-
-    issue: Issue
-    comments: tuple[IssueComment, ...]
 
 
 @dataclass(frozen=True)
@@ -131,12 +114,14 @@ class IssueState:
     conflict: bool
 
 
-def _mentions(number: int, *, closing: bool) -> re.Pattern[str]:
+def mentions(number: int, *, closing: bool) -> re.Pattern[str]:
+    """The pattern of a commit message referencing issue *number* (closing verbs only when *closing*)."""
     verbs = '|'.join(CLOSING_VERBS if closing else REF_VERBS)
     return re.compile(rf'\b(?:{verbs})\s+#{number}\b', re.IGNORECASE)
 
 
-def _git(root: Path, *args: str) -> str:
+def git_read(root: Path, *args: str) -> str:
+    """Git's output in *root*; ``''`` when git fails (a ref absent here reads empty, never raises)."""
     done = _door.run(
         [_GIT, *args],
         cwd=root,
@@ -151,13 +136,13 @@ def _git(root: Path, *args: str) -> str:
 
 
 def _branches(root: Path) -> dict[str, str]:
-    listed = _git(root, 'for-each-ref', '--format=%(refname) %(objectname)', _TRACKING)
+    listed = git_read(root, 'for-each-ref', '--format=%(refname) %(objectname)', TRACKING)
     pairs = (line.split(' ', 1) for line in listed.splitlines() if line.strip())
-    return {ref.removeprefix(_TRACKING): sha for ref, sha in pairs if ref != f'{_TRACKING}HEAD'}
+    return {ref.removeprefix(TRACKING): sha for ref, sha in pairs if ref != f'{TRACKING}HEAD'}
 
 
 def _default(root: Path, branches: Mapping[str, str]) -> str | None:
-    named = _git(root, 'symbolic-ref', '-q', f'{_TRACKING}HEAD').strip().removeprefix(_TRACKING)
+    named = git_read(root, 'symbolic-ref', '-q', f'{TRACKING}HEAD').strip().removeprefix(TRACKING)
     return named or next((name for name in ('main', 'master') if name in branches), None)
 
 
@@ -169,38 +154,18 @@ def lanes_for(root: Path, number: int) -> tuple[tuple[tuple[str, str], ...], boo
     """
     branches = _branches(root)
     default = _default(root, branches)
-    mentions = _mentions(number, closing=False)
-    lanes = []
+    referencing = mentions(number, closing=False)
+    lanes: list[tuple[str, str]] = []
     for name, tip in sorted(branches.items()):
         if name == default:
             continue
-        span = f'{_TRACKING}{name}' if default is None else f'{_TRACKING}{default}..{_TRACKING}{name}'
-        if name.startswith(f'fix/{number}-') or mentions.search(_git(root, 'log', '--format=%B', span)):
+        span = f'{TRACKING}{name}' if default is None else f'{TRACKING}{default}..{TRACKING}{name}'
+        if name.startswith(f'fix/{number}-') or referencing.search(git_read(root, 'log', '--format=%B', span)):
             lanes.append((name, tip))
     closed = default is not None and bool(
-        _mentions(number, closing=True).search(_git(root, 'log', '--format=%B', f'{_TRACKING}{default}'))
+        mentions(number, closing=True).search(git_read(root, 'log', '--format=%B', f'{TRACKING}{default}'))
     )
     return tuple(lanes), closed
-
-
-def claims_of(comments: Sequence[Comment]) -> tuple[Claim, ...]:
-    """The LATEST claim per claimant, oldest first.
-
-    A claimant is the ``machine · agent`` of the provenance line -- NOT the whole line, whose third
-    part is the branch it was written from and so changes when the agent moves lanes. An unstamped
-    (human) claim is its own claimant.
-    """
-    latest: dict[str, Claim] = {}
-    for comment in comments:
-        found = _CLAIM.findall(comment.body)
-        if not found:
-            continue
-        first = comment.body.splitlines()[0] if comment.body else ''
-        by = first if first.startswith('[') and first.endswith(']') else ''
-        who = ' · '.join(by.strip('[]').split(' · ')[:2]) if by else comment.url
-        latest.pop(who, None)
-        latest[who] = Claim(found[-1], by, comment.url)
-    return tuple(latest.values())
 
 
 def derive(*, is_open: bool, closed_on_default: bool, lanes: Sequence[Lane]) -> str:
@@ -213,77 +178,9 @@ def derive(*, is_open: bool, closed_on_default: bool, lanes: Sequence[Lane]) -> 
 
 
 def _comments(client: Client, number: int) -> tuple[Comment, ...]:
-    path = f'{client.repo}/issues/{number}/comments?{client.backend.page_param}={_COMMENT_PAGE}'
+    path = f'{client.repo}/issues/{number}/comments?{client.backend.page_param}={COMMENT_PAGE}'
     listed = client.call('GET', path)
     return tuple(Comment(raw['id'], raw.get('body') or '', raw['html_url']) for raw in listed)
-
-
-def _comment(raw: Mapping[str, Any]) -> IssueComment:
-    matched = _ISSUE_OF.search(raw.get('issue_url') or '')
-    author = (raw.get('user') or {}).get('login') or ''
-    issue = int(matched.group(1)) if matched else 0
-    return IssueComment(issue, raw['id'], author, raw.get('body') or '', raw.get('created_at') or '')
-
-
-def _absent(failed: ForgeCallFailed, what: str, client: Client) -> ValueError | ForgeCallFailed:
-    """A 404 is the forge saying *what* does not exist: a refusal by name, never a retry report."""
-    if failed.report.attempts[-1].returncode != HTTPStatus.NOT_FOUND:
-        return failed
-    return ValueError(f'{what} does not exist on {client.forge.identity} (the forge answered 404)')
-
-
-def issue_thread(client: Client, number: int, *, since: str | None = None, last: int | None = None) -> IssueThread:
-    """Issue *number* and its comments, oldest first: those updated at or after *since*, or the newest *last*.
-
-    Raises:
-        ValueError: the issue does not exist.
-
-    """
-    try:
-        issue = client.issue_view(number)
-    except ForgeCallFailed as failed:
-        raise _absent(failed, f'issue #{number}', client) from failed
-    comments = issue_comments(client, number, since=since)
-    if last is not None:
-        comments = comments[len(comments) - max(last, 0) :]
-    return IssueThread(issue, comments)
-
-
-def comment_view(client: Client, comment: int) -> IssueComment:
-    """One issue comment by its *comment* id: ``issues/comments/{id}`` on GitHub and Gitea alike.
-
-    Raises:
-        ValueError: no comment has that id.
-
-    """
-    try:
-        return _comment(client.call('GET', f'{client.repo}/issues/comments/{comment}'))
-    except ForgeCallFailed as failed:
-        raise _absent(failed, f'comment {comment}', client) from failed
-
-
-def _listed(client: Client, collection: str, since: str | None) -> tuple[IssueComment, ...]:
-    query = {client.backend.page_param: str(_COMMENT_PAGE)} | ({'since': since} if since else {})
-    found: dict[int, IssueComment] = {}
-    for page in range(1, _COMMENT_PAGES + 1):
-        listed = client.call('GET', f'{client.repo}/{collection}?{urllib.parse.urlencode(query | {"page": page})}')
-        fresh = {raw['id']: _comment(raw) for raw in listed if raw['id'] not in found}
-        found |= fresh
-        # Gitea's issue-comments listing has no paging: every page answers the whole thread, so a page bringing
-        # nothing new is the end -- reading on repeated the thread once per page.
-        if len(listed) < _COMMENT_PAGE or not fresh:
-            break
-    return tuple(found.values())
-
-
-def issue_comments(client: Client, number: int, *, since: str | None = None) -> tuple[IssueComment, ...]:
-    """Issue *number*'s comments, oldest first, optionally only those updated at or after *since*."""
-    return tuple(dataclasses.replace(one, issue=number) for one in _listed(client, f'issues/{number}/comments', since))
-
-
-def comments_since(client: Client, since: str) -> tuple[IssueComment, ...]:
-    """Every comment on every issue updated at or after *since* (ISO 8601): the repo-wide listing."""
-    return _listed(client, 'issues/comments', since)
 
 
 def issue_status(
@@ -304,21 +201,7 @@ def issue_status(
 
 
 def _current_branch(root: Path) -> str | None:
-    return _git(root, 'symbolic-ref', '--short', '-q', 'HEAD').strip() or None
-
-
-def claim(client: Client, root: Path, number: int, *, branch: str | None = None) -> Comment:
-    """Comment ``claim <branch>`` on *number*; the door prepends the provenance line.
-
-    Raises:
-        ValueError: no *branch* was given and HEAD is detached, so there is nothing to claim WITH.
-
-    """
-    named = branch or _current_branch(root)
-    if not named:
-        msg = 'a claim names a branch: pass --branch, or run it on the lane branch (HEAD is detached)'
-        raise ValueError(msg)
-    return client.issue_comment(number, f'claim {named}')
+    return git_read(root, 'symbolic-ref', '--short', '-q', 'HEAD').strip() or None
 
 
 def _render(state: IssueState) -> str:
@@ -331,7 +214,8 @@ def _render(state: IssueState) -> str:
     return '\n'.join(lines)
 
 
-def _shown(comment: IssueComment) -> str:
+def shown(comment: IssueComment) -> str:
+    """*comment* as a reader sees it: a ``--- #<id> <author> <created>`` head over its body."""
     return f'--- #{comment.id} {comment.author} {comment.created}\n{comment.body}'
 
 
@@ -340,6 +224,9 @@ def _parser() -> argparse.ArgumentParser:
     verbs = parser.add_subparsers(dest='verb', required=True)
     claiming = verbs.add_parser('claim')
     claiming.add_argument('--branch', default=None)
+    claiming.add_argument(
+        '--lease', type=lease_of, default=DEFAULT_LEASE, help='how long the claim holds: 30m, 12h, 2d'
+    )
     status = verbs.add_parser('status')
     listing = verbs.add_parser('comments')
     listing.add_argument('--since', default=None)
@@ -373,7 +260,7 @@ def _run(client: Client, root: Path, args: argparse.Namespace) -> _Result:
     if args.verb == 'comments-since':
         return comments_since(client, args.since)
     if args.verb == 'claim':
-        return claim(client, root, args.number, branch=args.branch)
+        return claim(client, args.number, branch=args.branch or _current_branch(root), lease=args.lease)
     return issue_status(client, root, args.number)
 
 
@@ -411,9 +298,12 @@ def main(
         emit(json.dumps(dataclasses.asdict(result), indent=2))
     elif isinstance(result, IssueThread):
         head = f'#{result.issue.number} [{result.issue.state}] {result.issue.title}  {result.issue.url}'
-        emit('\n\n'.join([head, *map(_shown, result.comments)]))
+        emit('\n\n'.join([head, *map(shown, result.comments)]))
     elif isinstance(result, IssueComment):
-        emit(_shown(result))
+        emit(shown(result))
     else:
         emit(result.url if isinstance(result, Comment) else _render(result))
     return 0
+
+
+__provenance__ = ('original',)

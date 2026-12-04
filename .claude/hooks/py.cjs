@@ -2,9 +2,9 @@
 // Launcher shipped by dev-lab: dev_lab.dev.agent_guard (a repo's own launcher at this path is kept).
 //
 // A bare `python` in a hook resolves through PATH, and on Windows that is the Microsoft Store
-// alias. The interpreter is the project's own current environment (venv_resolver.js), or the main checkout's when a linked
-// worktree has none. No interpreter: one line on stderr and exit 0 -- a hook that cannot run
-// must not block the session it was meant to inform.
+// alias. The interpreter is the project's own current environment (venv_resolver.cjs), or the main checkout's when a linked
+// worktree has none. No interpreter: one line on stderr naming the bootstrap door, one walls-ledger line and exit 0
+// (VENV-HAS-ITS-INTERPRETER) -- a hook that cannot run must not block the session it was meant to inform.
 //
 // A STALE VENV NAMES ITS FIX (every-wall-teaches, 2026-11-13): a hook module the venv's dev-lab predates fails
 // `No module named dev_lab...`. When the installed dev-lab commit is not the one this checkout's uv.lock pins,
@@ -18,14 +18,14 @@
 // decision -- passed through, exit 2 blocked every prompt and looped every Stop. It becomes one line naming the fix
 // and exit 0, whether or not the venv is behind its lock. A deliberate refusal (exit 2 naming its rule) still blocks.
 //
-// ONE RESOLVER (dev-lab #641): the environment is venv_resolver.js's, installed beside this launcher. An upgrade
+// ONE RESOLVER (dev-lab #641): the environment is venv_resolver.cjs's, installed beside this launcher. An upgrade
 // publishes a new environment beside the live one, so a launch never waits for one and nothing is replayed here.
 'use strict';
 const { spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { interpreter } = require('./venv_resolver.js');
+const { interpreter } = require('./venv_resolver.cjs');
 
 // Facts are shared with Python and installed unchanged beside this launcher.
 function nativeSession(env) {
@@ -81,7 +81,16 @@ function withMain() {
 
 const python = interpreter(roots[0]) || withMain().slice(1).map(interpreter).find(Boolean);
 if (!python) {
-  process.stderr.write(`[hook] skipped ${process.argv.slice(2).join(' ')}: no .venv interpreter\n`);
+  // VENV-HAS-ITS-INTERPRETER (dev-lab #1288, 2026-12-02): an environment that lost its interpreter (endpoint
+  // protection removed it; a reclaim stopped midway) silenced every hook behind one `skipped`. Still no block --
+  // the cause and the bootstrap door are named, and the wall is recorded.
+  const lost = roots[roots.length - 1];
+  process.stderr.write(
+    `[hook] VENV-HAS-ITS-INTERPRETER: no interpreter in ${roots.map((root) => path.join(root, '.venv')).join(' or ')}, ` +
+      `so ${process.argv.slice(2).join(' ')} did not run; not a refusal, so it passed -- run: ` +
+      `<an interpreter carrying dev_lab> -m dev_lab.dev.dep --bootstrap ${lost}\n`,
+  );
+  recordWall(lost, process.argv.slice(2), 'VENV-HAS-ITS-INTERPRETER');
   process.exit(0);
 }
 

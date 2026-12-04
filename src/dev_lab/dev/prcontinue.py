@@ -197,3 +197,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, client: 
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+__provenance__ = ('original',)

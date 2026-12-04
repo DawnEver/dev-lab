@@ -31,6 +31,7 @@ if TYPE_CHECKING:  # a type-only import: `supersede` imports THIS module, and a 
 
 __all__ = [
     'ADOPTED_BY',
+    'MODULE_DECLARATION',
     'ORIGINAL',
     'ORIGINAL_ROWS',
     'PROVENANCE_ROWS',
@@ -50,10 +51,10 @@ _ROWS_NAME = 'PROVENANCE'
 
 #: The files of bare names declared :data:`ORIGINAL`, beside the claims: a name claims nothing, so it is no row.
 #: Split by responsibility (remote doors, memory and rem, the IR schema, machine declaration, the static checks,
-#: the verify run and its store, the toolchains and the lock apart) at the module-size band.
+#: the verify run and its store, the toolchains and the lock apart) at the module-size band. The forge file is
+#: gone: its modules declare themselves (:data:`MODULE_DECLARATION`, O54).
 ORIGINAL_ROWS = (
     '_original_rows.py',
-    '_original_rows_forge.py',
     '_original_rows_remote.py',
     '_original_rows_memory.py',
     '_original_rows_ir.py',
@@ -64,6 +65,11 @@ ORIGINAL_ROWS = (
     '_original_rows_toolchain.py',
 )
 _ORIGINALS_NAME = 'ORIGINAL_MODULES'
+
+#: The name a module binds its OWN provenance row to (O54, D87): ``__provenance__ = ('original',)`` or
+#: ``('supersedes', <consumer path>, ...)``. Declared where the module lives, so no PR appends to a central list;
+#: the central files above shrink as their modules move here, and one module declared in both is refused.
+MODULE_DECLARATION = '__provenance__'
 
 #: What a row may say, and only the first of them opens a provenance case. A consumer that DELEGATES
 #: has not been replaced, and folding the two together is the false positive already measured here:
@@ -76,7 +82,7 @@ _KINDS = frozenset({SUPERSEDES, ADOPTED_BY, ORIGINAL})
 
 
 def provenance_rows(directory: Path) -> dict[str, tuple[str, ...]]:
-    """Read :data:`PROVENANCE_ROWS` and :data:`ORIGINAL_ROWS` beside *directory* AS SOURCE.
+    """Read :data:`PROVENANCE_ROWS`, :data:`ORIGINAL_ROWS` and each module's :data:`MODULE_DECLARATION` AS SOURCE.
 
     An absent file is no rows. Absent is permitted because a kit directory is an argument here and a
     planted one has no registry. What is NOT permitted is a shipped registry that misses a module,
@@ -91,7 +97,32 @@ def provenance_rows(directory: Path) -> dict[str, tuple[str, ...]]:
     rows = {name: tuple(row) for name, row in claims.items()}
     if both := sorted(set(rows) & set(originals)):
         raise DeclaredTwice(both)
-    return rows | dict.fromkeys(originals, (ORIGINAL,))
+    rows |= dict.fromkeys(originals, (ORIGINAL,))
+    own = _own_declarations(directory)
+    if both := sorted(set(rows) & set(own)):
+        raise DeclaredTwice(both)
+    return rows | own
+
+
+def _own_declarations(directory: Path) -> dict[str, tuple[str, ...]]:
+    """Every published module's own :data:`MODULE_DECLARATION`, read as source (O54, D87).
+
+    Named as the census names it: a module by its stem, a package by its directory (its ``__init__``).
+    A private path declares nothing: it is not published, so it has no provenance to state.
+    """
+    out: dict[str, tuple[str, ...]] = {}
+    for path in sorted(directory.rglob('*.py')):
+        parts = path.relative_to(directory).parts
+        package = parts[-1] == '__init__.py'
+        if any(part.startswith('_') for part in (parts[:-1] if package else parts)):
+            continue
+        text = path.read_text(encoding='utf-8')
+        if MODULE_DECLARATION not in text:
+            continue
+        row = _literal(path, MODULE_DECLARATION, None)
+        if row is not None:
+            out[path.parent.name if package else path.stem] = tuple(cast('tuple[str, ...]', row))
+    return out
 
 
 class DeclaredTwice(ValueError):

@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from typing import Final
 
-__all__ = ['shell_assignments', 'shell_targets']
+__all__ = ['command_segments', 'shell_assignments', 'shell_targets']
 
 _TOKEN: Final = re.compile(r"""\d?>>?|&>>?|\|\||&&|[|;&\n]|<<?|(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s|;&<>"'])+""")
 _HEREDOC: Final = re.compile(r"""<<-?\s*(["']?)([A-Za-z_][A-Za-z0-9_]*)\1""")
@@ -23,6 +23,8 @@ _SEPARATORS: Final = frozenset({'|', '||', '&&', ';', '&', '\n'})
 _DISCARDS: Final = frozenset({'/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty', 'nul', '$null'})
 #: A shell whose ``-c`` script is a line of its own, read for its targets too.
 _SHELLS: Final = frozenset({'bash', 'sh', 'zsh', 'dash'})
+#: Shell keywords that may open a segment before its verb (``for ...; do cp a b; done``): skipped to the verb.
+_KEYWORDS: Final = frozenset({'do', 'then', 'else', 'elif', '{', '!', 'time'})
 _CD: Final = frozenset({'cd', 'pushd', 'set-location', 'sl', 'chdir'})
 _EACH_OPERAND: Final = frozenset({'mkdir', 'touch', 'tee'})
 _LAST_OPERAND: Final = frozenset({'cp', 'mv', 'copy', 'move', 'rsync', 'install', 'copy-item', 'move-item'})
@@ -85,6 +87,8 @@ def _shell_script(words: list[str]) -> str | None:
 
 def _segment_targets(words: list[str], cwd: str, found: list[tuple[str, str]]) -> str:
     """Append the targets one command segment (*words*) writes to *found*; return the cwd after it."""
+    while words and words[0] in _KEYWORDS:
+        words = words[1:]
     if not words:
         return cwd
     script = _shell_script(words)
@@ -133,6 +137,48 @@ def shell_targets(command: str) -> list[tuple[str, str]]:
         elif token not in ('<', '<<'):
             segment.append(token)
     return [(target, where) for target, where in found if target and target.casefold() not in _DISCARDS]
+
+
+def command_segments(command: str, cwd: str = '') -> list[tuple[list[str], str]]:
+    """Each command segment of *command* as (its unquoted words, the directory it runs in), in order.
+
+    The ONE reading of which tree a line targets (#1199), for every row that judges "the checkout": a leading
+    ``cd``/``pushd``/``Set-Location`` moves the directory later segments run in, and a ``[launcher ...] bash -c
+    '<script>'`` segment (``timeout 50m bash -c '...'``, BACKGROUND-SHELL-IS-BOUNDED's form) is followed by its
+    script's own segments, read from the directory it was launched in. A redirect stays a word of its segment
+    (``>`` and its target), so a caller reads it; ``2>&1`` is dropped. The directory is as spelled, joined onto
+    *cwd*; ``''`` is the call's own.
+    """
+    found: list[tuple[list[str], str]] = []
+    segment: list[str] = []
+    duplicating = False
+    for word in [*_TOKEN.findall(_without_heredoc_bodies(command)), '\n']:
+        if duplicating:
+            duplicating = False
+            if word.isdigit() or word == '-':
+                continue
+        if word == '&' and segment and _REDIRECT.fullmatch(segment[-1]):
+            segment.pop()
+            duplicating = True
+        elif word in _SEPARATORS:
+            cwd = _segment(segment, cwd, found)
+            segment = []
+        elif word not in ('<', '<<'):
+            segment.append(_unquote(word))
+    return found
+
+
+def _segment(words: list[str], cwd: str, found: list[tuple[list[str], str]]) -> str:
+    """Append one segment (and its ``bash -c`` script's) to *found*; return the directory after it."""
+    if not words:
+        return cwd
+    found.append((words, cwd))
+    script = _shell_script(words)
+    if script is not None:
+        found.extend(command_segments(script, cwd))
+    verb = words[0].replace('\\', '/').rsplit('/', 1)[-1].casefold()
+    operands = [one for one in words[1:] if not one.startswith('-')]
+    return _join(cwd, operands[0]) if verb in _CD and operands else cwd
 
 
 #: ``NAME=value`` opening a segment: an assignment a later target of the same line may name (#1070).

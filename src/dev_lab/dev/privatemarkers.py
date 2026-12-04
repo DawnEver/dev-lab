@@ -361,8 +361,9 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             for hit in _message_hits(args.root, message, markers, url=url)
         ]
         if said:
-            emit('PRIVATE-MARKERS: a pushed commit message names a private value; reword it before pushing:', err=True)
+            emit('PRIVATE-MARKERS: a pushed commit message names a private value; nothing was pushed:', err=True)
             emit('\n'.join(said), err=True)
+            emit(f'Door: re-commit the chain with each named marker neutralized: {REWORD_DOOR}', err=True)
         return 1 if said else 0
     found = [
         f"{rel}:{number}: '{match}' ({kind})"

@@ -101,23 +101,43 @@ def test_dry_run_names_the_signature_that_matched_and_kills_nothing() -> None:
     assert stop(30, table, dry_run=True)[0] == 3
 
 
-def test_a_declared_signature_stops_a_planted_tree_and_spares_a_bystander(tmp_path: Path) -> None:
-    parent_src = (
-        'import subprocess, sys, time; '
-        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); time.sleep(120)"
+def _announcing_sleeper(tmp_path: Path) -> tuple[Path, Path]:
+    """A script that writes its own pid to a file, then sleeps; ``(script, pid file)``.
+
+    The DEEPEST process of a planted tree announces itself, so a census is taken only once the whole tree exists:
+    on Windows a venv's ``sys.executable`` is a launcher whose real interpreter is a second, later process (the
+    windows runner: 'additional processes below the recorded parent identities: [8204]', and ``assert 3 == 0``).
+    """
+    announced = tmp_path / 'sleeper.pid'
+    script = tmp_path / 'sleeper.py'
+    script.write_text(
+        'import os, pathlib, time\n'
+        f'p = pathlib.Path({str(announced.with_suffix(".tmp"))!r})\n'
+        'p.write_text(str(os.getpid()))\n'
+        f'p.replace({str(announced)!r})\n'
+        'time.sleep(120)\n',
+        encoding='utf-8',
     )
+    return script, announced
+
+
+def _await(path: Path, seconds: float = 20) -> None:
+    deadline = time.monotonic() + seconds
+    while not path.is_file() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert path.is_file(), f'{path.name} never announced itself'
+
+
+def test_a_declared_signature_stops_a_planted_tree_and_spares_a_bystander(tmp_path: Path) -> None:
+    sleeper, announced = _announcing_sleeper(tmp_path)
+    parent_src = f'import subprocess, sys, time; subprocess.Popen([sys.executable, {str(sleeper)!r}]); time.sleep(120)'
     planted = subprocess.Popen([sys.executable, '-c', parent_src, 'jcwrap'])
     bystander = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)', 'jcwrap-not'])
     try:
-        children: list[int] = []
+        _await(announced)
         table = process_table()
-        for _ in range(100):
-            table = process_table()
-            children = [p for p, (ppid, *_) in table.items() if ppid == planted.pid]
-            if children:
-                break
-            time.sleep(0.1)
-        assert children
+        children = [p for p in subtree(table, planted.pid) if p != planted.pid]
+        assert int(announced.read_text(encoding='utf-8')) in children, 'the census holds the whole planted tree'
         assert stop(planted.pid, table, dry_run=False)[0] == 3
         signatures = declared_signatures(_declare(tmp_path, r'["\\sjcwrap$"]'))
         assert stop(bystander.pid, table, dry_run=False, signatures=signatures)[0] == 3
@@ -706,11 +726,12 @@ def test_a_controller_that_did_not_stop_does_not_license_stopping_its_children()
 
 
 def test_the_real_approved_python_controller_and_child_stop_without_stopping_a_bystander(tmp_path) -> None:
+    sleeper, announced = _announcing_sleeper(tmp_path)
     script = tmp_path / 'controller.py'
     receipt = tmp_path / 'pids.json'
     script.write_text(
         'import json, os, pathlib, subprocess, sys, time\n'
-        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)'])\n"
+        f'child = subprocess.Popen([sys.executable, {str(sleeper)!r}])\n'
         f'p = pathlib.Path({str(receipt.with_suffix(".tmp"))!r})\n'
         'p.write_text(json.dumps([os.getpid(), child.pid]))\n'
         f'p.replace({str(receipt)!r})\n'
@@ -725,6 +746,7 @@ def test_the_real_approved_python_controller_and_child_stop_without_stopping_a_b
         while not receipt.is_file() and time.monotonic() < deadline:
             time.sleep(0.05)
         controller, child = json.loads(receipt.read_text())
+        _await(announced)  # the child's own interpreter (a launcher's second process) exists before the census
         child_created = creation_stamp(child)
         table = process_table()
         created = creation_stamp(controller)
@@ -1013,3 +1035,81 @@ def test_a_venv_build_and_its_follow_are_runs_the_build_lock_wall_may_name() -> 
     assert identify('python.exe -m dev_lab.dev.dep --bootstrap D:/r/.claude/worktrees/w')
     assert identify('python.exe -m dev_lab.dev.venvfollow --root D:/r/.claude/worktrees/w')
     assert not identify('python.exe -m dev_lab.dev.depcites'), 'PLANTED CONTROL: a sibling module is no build'
+
+
+def test_the_orphans_of_a_dead_root_are_found_by_its_pid() -> None:
+    """dev-lab #1222: the agent's record names the root it started; the root died and its children did not."""
+    table = {31: (30, 'python -m app case sweep a'), 32: (30, 'python -m app case sweep b'), 33: (31, 'worker')}
+    born = {31: 200, 32: 201, 33: 300}.get
+    killed: list[int] = []
+    code, lines = stop(30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born=born)
+    assert code == 0, lines
+    assert sorted(killed) == [31, 32, 33]
+    assert killed.index(33) < killed.index(31), 'children first'
+
+
+def test_the_orphans_of_a_recycled_root_are_found_by_start_time_and_the_new_holder_is_spared() -> None:
+    """The root's pid now names a YOUNGER unrelated process: only the children born before it are the old root's."""
+    table = {30: (1, 'notepad.exe'), 31: (30, 'python -m app case sweep a'), 34: (30, 'notepad child')}
+    born = {30: 500, 31: 200, 34: 600, 1: 1}.get
+    killed: list[int] = []
+    code, lines = stop(30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born=born)
+    assert code == 0, lines
+    assert killed == [31]
+    assert any('recycled' in line for line in lines)
+
+
+def test_an_orphan_of_another_checkout_is_refused(tmp_path: Path) -> None:
+    table = {31: (30, 'python -m app case sweep a')}
+    killed: list[int] = []
+    code, lines = stop(
+        30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born={31: 200}.get,
+        checkout=tmp_path / 'mine', cwds={31: str(tmp_path / 'other')},
+    )  # fmt: skip
+    assert code == 3, lines
+    assert killed == []
+
+
+def test_a_real_root_killed_by_its_timeout_leaves_orphans_stoprun_finds() -> None:
+    """The repro with real processes: a root that forks two sleepers and is killed alone, as ``timeout`` does.
+
+    Each platform's own behavior, no skip: Windows keeps the dead root's pid as each orphan's parent, so stoprun
+    finds and stops them; POSIX hands each orphan to init, so nothing names the root and stoprun refuses it as gone.
+    """
+    sleeper = 'import time; time.sleep(120)'
+    # the base interpreter, not a venv shim: a shim's pid would not be the root's
+    base = Path(sys.base_prefix)
+    minor = f'python{sys.version_info[0]}.{sys.version_info[1]}'
+    real = str(base / 'python.exe' if os.name == 'nt' else base / 'bin' / minor)
+    spawn = (
+        'import subprocess, sys, time; d = subprocess.DEVNULL; '
+        f'[subprocess.Popen([sys.executable, "-c", "{sleeper}"], stdin=d, stdout=d, stderr=d) for _ in range(2)]; '
+        'time.sleep(120)'
+    )
+    root = subprocess.Popen([real, '-c', spawn])
+    kids: list[int] = []
+    try:
+        for _ in range(100):
+            kids = [p for p, (pp, *_) in process_table().items() if pp == root.pid]
+            if len(kids) == 2:
+                break
+            time.sleep(0.1)
+        assert len(kids) == 2
+        root.kill()
+        root.wait(timeout=30)
+        code, lines = stop(root.pid, process_table(), dry_run=False, claimed=_none_claimed)
+        if os.name != 'nt':
+            assert not any(pp == root.pid for pid, (pp, *_) in process_table().items() if pid in kids)
+            assert code == 3, lines
+            assert any(f'no process {root.pid}' in line for line in lines), lines
+            return
+        assert code == 0, lines
+        for _ in range(100):
+            if not any(pid_alive(kid) for kid in kids):
+                break
+            time.sleep(0.1)
+        assert not any(pid_alive(kid) for kid in kids)
+    finally:
+        for kid in kids:
+            with contextlib.suppress(OSError):
+                os.kill(kid, signal.SIGTERM)

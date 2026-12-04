@@ -6,6 +6,10 @@ and answers 201) all published "successfully" and never ran. This verb refuses e
 issue exists: it fetches origin, reads the producer at the sha (:func:`~dev_lab.dev.forgerequest.
 declared_request`, its size included), checks origin serves the sha and the sha commits its lock, creates
 the request labels when missing, and only then opens the issue and labels it.
+
+A hand-written request (``forge issue create --label forge:request``) is judged the same way first
+(:func:`body_refusal`, REQUEST-BODY-PARSES): consumer #1938 posted one from PowerShell, whose argv dropped the
+TOML quotes, so the serve host read no producer and nothing refused it.
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ from dev_lab.dev.forgelabels import add_label, ensure_labels
 from dev_lab.dev.forgerequest import (
     UndeclaredRequest,
     declared_request,
+    parse_body,
+    parse_paths,
     request_body,
     unreproducible,
     unserved,
@@ -34,11 +40,45 @@ from dev_lab.dev.forgerequesthost import DONE_LABEL
 from dev_lab.dev.forgeschedule import load_schedule
 from dev_lab.dev.forgework import Client, Issue
 
-__all__ = ['RequestRefused', 'main', 'publish']
+__all__ = ['RequestRefused', 'body_refusal', 'main', 'publish']
+
+#: The door a refused hand-written request body names.
+_BODY_DOOR = (
+    'write the body to a UTF-8 file and pass --body-file F (or pipe it: --body-file -), '
+    'or open it with `forge request <producer> --sha <sha>`'
+)
 
 
 class RequestRefused(ValueError):
     """A request no serve host could reproduce; the message names why. Nothing was published."""
+
+
+def body_refusal(root: Path, body: str, labels: Sequence[str]) -> str | None:
+    """Why an issue labeled the request label with *body* would post a request no serve host can read; else ``None``.
+
+    The body is parsed as serve parses it (:func:`~dev_lab.dev.forgerequest.parse_body`, ``parse_paths``), and the
+    producer it names is read at its sha (:func:`~dev_lab.dev.forgerequest.declared_request`).
+    """
+    if load_schedule(root).request_label not in labels:
+        return None
+    producer, sha = parse_body(body)
+    paths = parse_paths(body)
+    why = ''
+    if not producer or not sha:
+        why = 'it names no `producer = "<name>"` and `sha = "<40-hex>"` the serve host can read (a shell dropped '
+        why += 'the TOML quotes?)'
+    elif '<an unreadable paths list>' in paths:
+        why = 'its `paths = [...]` is no TOML array of strings'
+    else:
+        try:
+            declared_request(root, sha, producer, paths)
+        except UndeclaredRequest as undeclared:
+            why = str(undeclared)
+    return (
+        f'[forge] REQUEST-BODY-PARSES: the request body is refused before the post: {why}. Door: {_BODY_DOOR}'
+        if why
+        else None
+    )
 
 
 def publish(
@@ -106,3 +146,6 @@ def main(
         return 1
     emit(f'#{issue.number} {issue.url}')
     return 0
+
+
+__provenance__ = ('original',)

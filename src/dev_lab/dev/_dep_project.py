@@ -1,7 +1,6 @@
 """Target project declarations and commands for the dependency door."""
 
 import os
-import re
 import shutil
 import sys
 import tomllib
@@ -15,9 +14,11 @@ from lab_commons.log import emit
 
 from dev_lab.dev import uvrelease
 from dev_lab.dev._dep_network import CHILD_WALL_S, run_change
+from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python, env_fits, env_version, requires_python
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.lockcheck import (
     TOOLCHAIN,
+    UNREASONED_HOLD,
     UV_PIN,
     newest_stable,
     newest_uv,
@@ -169,99 +170,8 @@ class UnfitEnvRefused(ValueError):
     """A sync or relock would run under the checkout's own environment, built on an interpreter it refuses."""
 
 
-def requires_python(root: Path) -> str:
-    """*root*'s ``[project] requires-python``; ``''`` where it declares none (or has no manifest)."""
-    manifest = root / 'pyproject.toml'
-    data = tomllib.loads(manifest.read_text(encoding='utf-8')) if manifest.is_file() else {}
-    declared: dict[str, Any] = data.get('project', {})
-    return str(declared.get('requires-python') or '')
-
-
-def env_version(python: str) -> tuple[int, ...] | None:
-    """The Python release the environment of *python* was built on, from its ``pyvenv.cfg``; ``None`` unread."""
-    cfg = Path(python).parent.parent / 'pyvenv.cfg'
-    lines = cfg.read_text(encoding='utf-8', errors='replace').splitlines() if cfg.is_file() else []
-    for key, _, value in (line.partition('=') for line in lines):
-        if key.strip() in {'version_info', 'version'} and (release := re.findall(r'\d+', value)[:3]):
-            return tuple(int(part) for part in release)
-    return None
-
-
-def env_fits(root: Path, python: str) -> bool:
-    """Whether the environment of *python* fits *root*'s ``requires-python`` (an unread version is not refused)."""
-    spec, version = requires_python(root), env_version(python)
-    return not spec or version is None or _fits(version, spec)
-
-
-def bootstrap_python(root: Path, *, running: tuple[int, ...] = tuple(sys.version_info[:3])) -> str:
-    """The interpreter a first environment of *root* is built with: the caller when it fits, else the target's spec.
-
-    MEASURED 2026-11-24: a repo requiring 3.13 was bootstrapped from a 3.12 caller and ``uv sync --python
-    <caller>`` refused it. The TARGET declares what it runs on: a caller fitting its ``requires-python`` (or a repo
-    declaring none) builds under the caller, as before; otherwise uv is handed the specifier and finds a fitting
-    interpreter (:func:`fetch_python` fetched one first where the host had none).
-    """
-    spec = requires_python(root)
-    return sys.executable if not spec or _fits(running, spec) else spec
-
-
-def fetch_python(root: Path, *, run: Callable[..., Any], environment: dict[str, str] | None) -> str:
-    """Fetch an interpreter fitting *root*'s ``requires-python`` when uv finds none; ``''`` once one is there.
-
-    MEASURED 2026-11-27 (the family Python moved to 3.14, dev-lab #1045): a host holding only 3.15 and 3.13 cannot
-    build a family environment until uv installs 3.14. The fetch is a network verb, so it runs through the one retry
-    door (:func:`~dev_lab.dev._dep_network.run_change`); a fetch that fails answers why, with the door to rerun.
-    """
-    spec, uv = requires_python(root), shutil.which('uv')
-    if not spec or uv is None or _found(uv, spec):
-        return ''
-    emit(f'[dep] no interpreter on this host fits {root} (requires-python {spec}): uv fetches one')
-    if run_change([uv, 'python', 'install', spec], run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment):
-        return (
-            f'uv could not fetch a Python fitting {spec}, which {root} requires -- rerun the fetch once the network '
-            f'answers: {sys.executable} -m dev_lab.dev.netverb -- {uv} python install "{spec}"'
-        )
-    return ''
-
-
-def _found(uv: str, spec: str) -> bool:
-    """Whether *uv* finds an installed interpreter fitting *spec* (a local read, no download)."""
-    done = _door.run(
-        [uv, 'python', 'find', '--no-python-downloads', spec],
-        capture_output=True,
-        text=True,
-        encoding='utf-8',
-        check=False,
-        timeout=60,
-    )
-    return done.returncode == 0
-
-
-#: One requires-python clause: an operator and a dotted release, optionally ``.*``.
-_CLAUSE: Final = re.compile(r'^(>=|<=|==|!=|~=|>|<)\s*(\d+(?:\.\d+)*(?:\.\*)?)$')
-
-
-def _fits(version: tuple[int, ...], spec: str) -> bool:
-    """Whether *version* satisfies every comma-separated PEP 440 clause of *spec* (release segments only)."""
-    for clause in filter(None, (part.strip() for part in spec.split(','))):
-        match = _CLAUSE.match(clause)
-        if match is None:
-            return False
-        op, text = match.groups()
-        bound = tuple(int(n) for n in text.removesuffix('.*').split('.'))
-        have = version[: len(bound)] if text.endswith('.*') or op in {'==', '!='} else version
-        ok = {
-            '>=': have >= bound,
-            '>': have > bound,
-            '<=': have <= bound,
-            '<': have < bound,
-            '==': have == bound,
-            '!=': have != bound,
-            '~=': version >= bound and version[: len(bound) - 1] == bound[:-1],
-        }[op]
-        if not ok:
-            return False
-    return True
+#: Every refusal of this module the dependency door says and exits on (:mod:`dev_lab.dev.dep`).
+REFUSALS = (OtherUvRefused, ForeignEnvRefused, UnfitEnvRefused, NoFittingPythonRefused)
 
 
 def follow_pin(uv: str, required: str) -> str:
@@ -285,7 +195,7 @@ def uv_command(root: Path, python: str, selected: Sequence[str], *, frozen: bool
         msg = 'bootstrap/sync requires uv on PATH'
         raise FileNotFoundError(msg)
     built = Path(python).is_file() and env_fits(root, python)
-    interpreter = bootstrap_python(root) if frozen and not built else own_interpreter(root, python)
+    interpreter = bootstrap_python(root, uv=uv) if frozen and not built else own_interpreter(root, python)
     command = [uv, 'sync', '--project', str(root), '--python', interpreter]
     command.append('--compile-bytecode')  # D24: the first hook after a relock never compiles its imports
     for extra in selected:
@@ -392,7 +302,7 @@ def lock_upgrade(
     """
     holds = unreasoned_holds((root / 'pyproject.toml').read_text(encoding='utf-8'))
     if holds:
-        emit('REFUSED: ' + '; '.join(f'{hold} holds a requirement below the newest with no reason' for hold in holds))
+        emit('REFUSED: ' + '; '.join(f'{hold} {UNREASONED_HOLD}' for hold in holds))
         return 1
     try:
         required = uv_due(root, newest()) if (root / UV_PIN).is_file() and not packages else uv_version(root)
@@ -412,3 +322,14 @@ def lock_upgrade(
         moved = uvrelease.release(pin_file(root), required)
         pin_uv(root, required, {key: digest for key, (_asset, digest) in moved.assets.items()})
     return code
+
+
+def name_a_stale_lock(
+    command: Sequence[str], root: Path, *, failed: bool, run: Callable[..., Any], environment: dict[str, str]
+) -> None:
+    """After a failed ``--locked`` sync: when *root*'s lock no longer matches its manifest, name the relock door."""
+    if not failed or '--locked' not in command:
+        return
+    check = lock_check_command(command)
+    if run_change(check, run=run, timeout=CHILD_WALL_S, cwd=root, environment=environment):
+        emit(stale_lock_note(root))

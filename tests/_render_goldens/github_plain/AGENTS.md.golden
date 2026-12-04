@@ -45,8 +45,9 @@ _Rendered by `dev_lab.dev.agentsection` from `dev_lab.dev.principles`; a hand ed
 _Each rule is cited by ID; its full statement and refusing mechanism live in `dev_lab.dev.rules`._
 
 - `SHARED-CHECKOUT`: A box holds a SHARED, possibly concurrent checkout: there is NO single-agent mode, the remote IS
-  the only shared medium, pushing is the obligation rather than the last step of landing, and a verdict cannot be
-  delegated to someone who cannot see the code.
+  the only shared medium, pushing is the obligation rather than the last step of landing (a sync plus a normal
+  (non-force) push to a seat-owned branch proceeds by default and never waits for approval, while marking a PR ready and
+  merging stay separate decisions), and a verdict cannot be delegated to someone who cannot see the code.
 - `ONE-BRANCH-PER-SESSION`: The integration branch is the only long-lived branch a session works into: a pushed head is
   `pr/<task-slug>/<feature>`, one feature per PR, and every other branch is merged and then deleted, never left behind;
   a repo`s long-lived branches are DECLARED (the trunk plus the integration branch) so anything else on origin or on

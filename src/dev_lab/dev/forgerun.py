@@ -132,6 +132,7 @@ from dev_lab.dev.forgesupersede import (
     superseded_reason,
     superseding_tip,
 )
+from dev_lab.dev.forgewithdraw import withdrawn
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.platformparts import PartRefusal, part_context, run_tag
 from dev_lab.dev.producer import RETRYABLE, ProducerExit, release_reason
@@ -145,6 +146,7 @@ _ADVANCE: Final = 'advance'
 _WAIT: Final = 'wait'
 _GONE: Final = 'gone'
 _SETTLED_SUPERSEDED: Final = 'settled superseded'  # settled on the forge for a newer head: drained, never posted
+_WITHDRAWN: Final = 'withdrawn'  # released by forge run withdraw: drained, never posted
 
 
 def start(work: Work, owner: Claim) -> Run:
@@ -387,8 +389,8 @@ def _hold(
     history = status_history(client, run.sha)
     newest = newest_head(run.sha, tip_of(root, run.ref))
     state, holder = assess(history, part_context(run.platform), me=owner, now=now, newest=newest)
-    if state == DONE:
-        return _done(run, history, say=say, tag=tag), run
+    if (pulled := withdrawn(history, part_context(run.platform), owner)) or state == DONE:  # forge run withdraw
+        return (_WITHDRAWN if pulled else _done(run, history, say=say, tag=tag)), run
     foreign_host = not owner.same_owner(me) and owner.hpc == me.hpc
     if foreign_host and state == MINE:  # another login host of this account holds it live: one host per account
         say(f'{tag}: owned live by {owner.machine} under {owner.hpc} -- this host does nothing')
@@ -441,5 +443,10 @@ def _done(run: Run, history: Sequence[CommitStatus], *, say: Callable[[str], Non
 def _not_advanced(held: str, run: Run, *, cluster: Cluster, say: Callable[[str], None], tag: str) -> Run | None:
     """The run as a tick that does not advance it leaves it: waiting, gone, or drained after a forge settlement."""
     if held == _SETTLED_SUPERSEDED:  # forge run supersede settled it: the Slurm half, nothing posted
-        return drain_settled(run, cluster=cluster, say=say, tag=tag)
+        return drain_settled(run, cluster=cluster, say=say, tag=tag, settled='settled superseded on the forge')
+    if held == _WITHDRAWN:  # forge run withdraw released it retryable: the same Slurm half, nothing posted
+        return drain_settled(run, cluster=cluster, say=say, tag=tag, settled='withdrawn on the forge')
     return run if held == _WAIT else None
+
+
+__provenance__ = ('original',)

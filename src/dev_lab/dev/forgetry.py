@@ -58,8 +58,8 @@ def room(cards: Sequence[HostCard], declared: Declared, now: datetime) -> tuple[
     demand = {'cpu': declared.cpu, 'mem_gb': declared.mem / GB}
     fits, why = [], []
     for card in cards:
-        if card.stale(now):
-            why.append(f'{card.host}: card stale (ticked {card.ticked})')
+        if cause := card.staleness(now):
+            why.append(f'{card.host}: card stale: {cause}')
         elif '/' in card.host:  # card_host spells a cluster seat <cluster>/<account>: it runs no request
             why.append(f'{card.host}: a cluster seat runs no request')
         elif verdict := _admits(card, declared, demand):
@@ -117,3 +117,6 @@ def main(
         return 1
     emit(f'#{issue.number} {issue.url} -- {declared.part} at {sha[:12]}; room on {", ".join(fits)}')
     return 0
+
+
+__provenance__ = ('original',)

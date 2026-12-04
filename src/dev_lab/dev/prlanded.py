@@ -38,7 +38,7 @@ from dev_lab.dev.native_session import current
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['EVENT', 'close_landed', 'close_pr', 'landing', 'main', 'serve_close_landed']
+__all__ = ['EVENT', 'close_landed', 'close_pr', 'landing', 'main', 'moved_beyond', 'serve_close_landed']
 
 #: The ``event`` of the one structured line each close writes.
 EVENT: Final = 'lab_commons.forge.pr-close-landed'
@@ -58,13 +58,42 @@ def landing(root: Path, pr: PullRequest) -> str:
     return (path.split() or [sha])[0]
 
 
+def moved_beyond(root: Path, client: Client, pr: PullRequest, *, judged: str = '') -> str:
+    """The refusal when *pr*'s CURRENT head (re-read from the forge now) is not on origin's base, else ``''``.
+
+    v1 #796: a listing or a claim sha can be stale; closing on it dropped real work, so the decision reads the head
+    the forge holds at this moment and names the commits the base lacks. A head still at *judged* -- the sha its
+    caller judged landed, by ancestry or by content (a squash land: no ancestor of the base) -- has not moved.
+    """
+    now = client.pr_view(pr.number).head_sha
+    base = f'{_ORIGIN}{pr.base}'
+    if now and (now == judged or git_out(root, 'merge-base', '--is-ancestor', now, base) is not None):
+        return ''
+    lacks = (git_out(root, 'log', '--oneline', '--no-decorate', f'{base}..{now}') or '').strip() if now else ''
+    listed = '; '.join(lacks.splitlines()) or '(not fetched here: fetch origin and look)'
+    return (
+        f'#{pr.number}: NOT closed -- its current head {now[:12] or "(unknown)"} is not on {pr.base}; '
+        f'{pr.base} lacks: {listed}. Door: land the branch, then re-run pr close-landed {pr.number}'
+    )
+
+
 def close_pr(
-    client: Client, pr: PullRequest, *, head: str, merged_by: str, session: str, say: Callable[[str], None]
+    root: Path,
+    client: Client,
+    pr: PullRequest,
+    *,
+    head: str,
+    merged_by: str,
+    session: str,
+    say: Callable[[str], None],
 ) -> str:
     """Close *pr*, whose *head* landed on its base (*merged_by*: the commit or content holding it), commenting once.
 
-    ``''`` when the forge's answer holds it closed; else the refusal naming the state it answered and the door.
+    Every closer comes here; the PR's CURRENT head is re-read and must be on its base (:func:`moved_beyond`).
+    ``''`` when the forge's answer holds it closed; else the refusal naming what stopped it and the door.
     """
+    if moved := moved_beyond(root, client, pr, judged=head):
+        return moved
     text = f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
     comment_upsert(client, pr.number, kind=Marker.LANDED, key=head, text=text)
     answer = client.call('PATCH', f'{client.repo}/pulls/{pr.number}', {'state': 'closed'})
@@ -104,7 +133,9 @@ def close_landed(
             if numbers:
                 refused.append(f'#{pr.number}: refused -- head {_head_sha(root, pr)[:12]} is not on {pr.base}')
             continue
-        if unclosed := close_pr(client, pr, head=_head_sha(root, pr), merged_by=merged_by, session=session, say=say):
+        if unclosed := close_pr(
+            root, client, pr, head=_head_sha(root, pr), merged_by=merged_by, session=session, say=say
+        ):
             refused.append(unclosed)
             continue
         closed.append(pr.number)
@@ -150,3 +181,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+__provenance__ = ('original',)

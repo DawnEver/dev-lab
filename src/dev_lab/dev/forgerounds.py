@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from lab_commons.box import Capacity, Holding, Refused, take
 from lab_commons.box.ledger import Read
@@ -193,7 +193,7 @@ def reserve(
 def _tick(repo: str, root: Path, alarm: Callable[[Alarm], object], **kwargs: object) -> TickReport:
     """One :func:`~dev_lab.dev.forgetick.tick`; the forge refusing the stored credential alarms before it raises."""
     try:
-        return tick(root, **kwargs)
+        return tick(root, **cast('dict[str, Any]', kwargs))
     except ForgeCallFailed as failed:
         if failed.credential_refused:
             seat = kwargs.get('seat')
@@ -270,3 +270,6 @@ class Producing:
         if self._failed:
             raise self._failed[0]
         return [self._done[item.sha, item.platform] for item in self._order]
+
+
+__provenance__ = ('original',)

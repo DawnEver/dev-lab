@@ -8,11 +8,12 @@
  * is a rule in the JSON file passed as argv[2] (`.claude/hooks/deny-rules.json`), so adding or
  * retiring a rule is a data change, never an engine change.
  *
- * A rule is {name, pattern, matches?, allow?, scope?, severity?, asks?, reason}. `scope: 'subagent'` judges the rule only
+ * A rule is {name, pattern, matches?, allow?, scope?, severity?, asks?, bypass?, reason}. `scope: 'subagent'` judges the rule only
  * when the payload carries a non-empty `agent_id`. `severity: 'hint'` never denies: the call runs and the
  * reason reaches the agent as `additionalContext` -- unless a refusing rule also fires, which wins. `pattern` (JS regex source) denies a
  * command it matches, unless `allow` (regex source) also matches -- the sanctioned spelling.
- * `reason` is the rewrite hint shown to the agent; `{root}` in it expands to the tool call's cwd, and `{python}`
+ * `reason` is the rewrite hint shown to the agent; `{root}` in it expands to the PRIMARY checkout of the repository
+ * the command targets (the parent of its git common dir; the cwd when none is found), and `{python}`
  * (or a door's `<venv python>`) to the target checkout's interpreter by ABSOLUTE path. `asks` names the Python
  * module that judges a call the pattern only prefilters (A ROW WHOSE JUDGE IS A MODULE, below).
  *
@@ -509,11 +510,11 @@ const samePath = (a, b) => path.resolve(a).toLowerCase() === path.resolve(b).toL
  */
 /** The ONE resolver (dev-lab #641): installed beside this engine; in the package, one directory up. Loaded only
  * when a remedy names an interpreter, so a missing copy never stops a decision: the remedy names its door. */
-const MISSING_RESOLVER = 'venv_resolver.js is missing beside deny-commands.js -- run: python -m dev_lab.dev.agent_guard --install';
+const MISSING_RESOLVER = 'venv_resolver.cjs is missing beside deny-commands.cjs -- run: python -m dev_lab.dev.agent_guard --install';
 let resolver;
 function theResolver() {
   if (resolver === undefined) {
-    const file = [__dirname, path.dirname(__dirname)].map((dir) => path.join(dir, 'venv_resolver.js')).find(fs.existsSync);
+    const file = [__dirname, path.dirname(__dirname)].map((dir) => path.join(dir, 'venv_resolver.cjs')).find(fs.existsSync);
     resolver = file ? require(file) : null;
   }
   if (!resolver) throw new Error(MISSING_RESOLVER);
@@ -530,16 +531,18 @@ const doorEnv = (root) => path.join(root, theResolver().POINTER);
 const VENV_TAIL = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
 const posix = (p) => p.replace(/\\/g, '/');
 
-/** `root`'s own venv interpreter; else its main checkout's (a linked worktree); else the SESSION checkout's, which
- * exists (2026-11-03: a target with no venv was named `<target>/.venv/...python`, a command that cannot run); its
- * own spelling only when no interpreter exists anywhere. */
+/** The interpreter a remedy about `root` names: the first that EXISTS of `root`'s own venv interpreter, its main
+ * checkout's (a linked worktree), the SESSION checkout's (2026-11-03: a target with no venv was named
+ * `<target>/.venv/...python`; 2026-12-03, v1 #705: a lane whose main had no venv was named main's absent one).
+ * None exists: the bootstrap to run first, in the interpreter's place. The Python twin is
+ * dev_lab.dev.venvpath.remedy_interpreter. */
 function remedyPython(root) {
   const checkout = checkoutPython(root);
   if (checkout) return checkout;
-  const own = path.join(doorEnv(path.resolve(root)), ...VENV_TAIL);
   const session = sessionRoot && path.join(doorEnv(sessionRoot), ...VENV_TAIL);
   if (session && fs.existsSync(session)) return posix(session);
-  return posix(own);
+  const target = posix(path.resolve(root));
+  return `<no interpreter exists; bootstrap first: cd ${target} && <any python with dev_lab> -m dev_lab.dev.dep --bootstrap ${target}>`;
 }
 
 /** `root`'s own venv interpreter, else its main checkout's (a linked worktree), else null: never another repo's. */
@@ -613,9 +616,21 @@ function doorPython(checkout) {
   }
 }
 
-/** `text` with `{root}` as the cwd and the interpreter tokens as `checkout`'s absolute interpreter. */
+/** The primary checkout holding `checkout` -- the parent of its git common dir -- or null. MEASURED in a consumer
+ * (2026-12-01): `{root}` was the cwd, so a session opened in an older sibling repo, or inside a linked worktree, was
+ * told to move a worktree under the wrong repo's path, or nested inside the worktree itself. */
+function primaryCheckout(checkout) {
+  try {
+    const gitDir = checkout && commonGitDir(checkout);
+    return gitDir ? path.dirname(gitDir).replace(/\\/g, '/') : null;
+  } catch {
+    return null;
+  }
+}
+
+/** `text` with `{root}` as `checkout`'s primary checkout (else the cwd) and the interpreter tokens as its interpreter. */
 function expand(text, checkout) {
-  let out = String(text).replaceAll('{root}', root);
+  let out = String(text).replaceAll('{root}', primaryCheckout(checkout) || root);
   if (out.includes('{door}')) out = out.replaceAll('{door}', doorPython(checkout));
   if (!checkout || !/\{python\}|<venv python>/.test(out)) return out;
   let python;
@@ -765,6 +780,31 @@ function askedRefusal(module, sessionRoot) {
   });
   const said = String(done.stdout || '').trim();
   return done.status === 1 ? said : '';
+}
+
+/* ================================ A ROW THE USER'S TOTP GRANT MAY BYPASS ================================
+ *
+ * `bypass: true` (dev_lab.dev.hooks.DenyRule.bypassable, user ruling 2026-12-03): only AFTER the row refused, the
+ * session's Python runs `-m dev_lab.dev.hookbypassdoor --admit` with `{rule, command, session, cwd}` on stdin. Exit 0
+ * admits -- a held hook-bypass credential, verified and unexpired now, names this rule and the command's target -- and
+ * its stdout (the grant it rode, already written to the walls ledger) is shown as context. Anything else -- no
+ * interpreter, no kit, a crash, a timeout -- is no grant: the row refuses as before (fail closed).
+ */
+function bypassAdmitted(rule, sessionRoot) {
+  let python;
+  try {
+    python = venvPython(sessionRoot);
+  } catch {
+    return null;
+  }
+  if (!python) return null;
+  const done = spawnSync(python, ['-m', 'dev_lab.dev.hookbypassdoor', '--admit'], {
+    input: JSON.stringify({ rule: rule.name, command: cmd, session: input.session_id || '', cwd: input.cwd || '' }),
+    encoding: 'utf8',
+    timeout: 4000,
+    windowsHide: true,
+  });
+  return done.status === 0 ? String(done.stdout || '').trim() || `[hook-bypass] ${rule.name} admitted` : null;
 }
 
 /* ================================ A ROW THAT STILL ADMITS A FAMILY SIBLING CLONE ================================
@@ -1066,6 +1106,7 @@ const root = (input.cwd || '').replace(/\\/g, '/');
 const sessionRoot = repoRoot(path.resolve(path.dirname(process.argv[2]), '..', '..'));
 const texts = executedTexts(cmd);
 const hints = [];
+let admitted = null;
 
 for (const rule of rules) {
   if (rule.scope === 'subagent' && !subagent) continue;
@@ -1114,6 +1155,8 @@ for (const rule of rules) {
     // A hint names the TARGET's door as a refusal does (2026-11-22: a network verb in a sibling repo was handed the
     // session repo's wrapper, a file the sibling does not have).
     hints.push(reasonFor(rule, expand(rule.reason || rule.name, remedyCheckout(rule, cmd, input.cwd)), cmd, input.cwd || '', sessionRoot));
+  } else if (hit && rule.bypass === 'true' && (liveReason === '') && (admitted = bypassAdmitted(rule, sessionRoot)) !== null) {
+    hints.push(admitted);
   } else if (hit) {
     // A PROBE (run_engine) names where its refusal is logged, '' for nowhere; the tool never sends the key.
     const probed = typeof input.dev_lab_metrics_root === 'string';

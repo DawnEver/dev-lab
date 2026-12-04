@@ -124,3 +124,7 @@ def submit_one(repo: str, name: str, advance: Callable[[Run], object], say: Call
             return 0
         advance(run)
     return 0
+
+
+# ORIGINAL: a submit detached from the tick under its own lock was never done; split from forgeserve (2026-11-08).
+__provenance__ = ('original',)

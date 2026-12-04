@@ -18,9 +18,9 @@ A COMMIT IS REFUSED (:func:`lock_problems`, judged at a sha, never a dirty worki
 
 All read git objects only and never touch the network.
 
-THE PIN IS THE FORGE'S ALONE (user rulings 2026-10-22 and 2026-10-24); FRESHNESS AGAINST THE FLOATED SIBLINGS'
-HEADS is also read when a ``pr/*`` head is published or marked ready (user ruling 2026-11-07,
-:mod:`dev_lab.dev.prcurrent` through :func:`dev_lab.dev.locklag.within_window`). The forge judges the PIN in
+THE PIN IS THE FORGE'S ALONE (user rulings 2026-10-22 and 2026-10-24); a ``pr/*`` head published or marked ready
+is read only for holding INTEGRATION'S lock (:func:`dev_lab.dev.prcurrent.lock_differs`), never for freshness
+against the floated siblings' heads, which is integration's to carry (2026-11-30). The forge judges the PIN in
 the repo's own suite (:mod:`dev_lab.dev.famtests.lockpin`, at the checked-out ``HEAD``), and a PR head's
 lock as ONE status, ``lock/lag`` (:mod:`dev_lab.dev.forgeheadgate`): it renders from its manifest
 (:func:`unrendered`) and pins no floated sibling past the window -- a PR never chases the lock.
@@ -101,6 +101,10 @@ _EXACT: Final = re.compile(r'^\d+\.\d+\.\d+$')
 _UV_PINNED: Final = re.compile(r'^(?P<lead>version\s*=\s*)"(?P<version>[^"\n]*)"', re.MULTILINE)
 #: A release tag ``ls-remote`` lists: ``<sha>\trefs/tags/0.13.7``; a pre-release tag has a suffix and never matches.
 _UV_FOLLOW: Final = re.compile(r'^follow\s*=\s*"(?P<policy>[^"\n]*)"', re.MULTILINE)
+#: The refusal of a held requirement, naming its door: the reason the hold is kept.
+UNREASONED_HOLD: Final = (
+    'holds a requirement below the newest with no reason -- say why in a # comment on its line or the line above'
+)
 _RELEASE_TAG: Final = re.compile(r'\trefs/tags/v?(?P<version>\d+\.\d+\.\d+)$', re.MULTILINE)
 
 
@@ -368,5 +372,5 @@ def lock_problems(root: Path, sha: str) -> tuple[str, ...]:
     if _git(root, 'cat-file', '-e', f'{sha}:{LOCK}')[0] != 0:
         return (f'{sha[:12]} commits no {LOCK}: its environment would be whatever resolves on the day',)
     _, manifest = _git(root, 'show', f'{sha}:pyproject.toml')
-    holds = tuple(f'{hold} holds a requirement below the newest with no reason' for hold in unreasoned_holds(manifest))
+    holds = tuple(f'{hold} {UNREASONED_HOLD}' for hold in unreasoned_holds(manifest))
     return holds + toolchain_problems(root, sha)
