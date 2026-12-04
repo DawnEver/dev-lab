@@ -18,6 +18,7 @@ from typing import Final
 
 from dev_lab.dev.branchcensus import unpushed_count
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.gitdirs import git_dir
 from dev_lab.dev.sessioncheck import main_checkout
 
 __all__ = ['DOOR', 'leftovers', 'lines']
@@ -41,10 +42,12 @@ def _trees(main: Path) -> list[tuple[Path, str]]:
 
 
 def _touched(tree: Path, since: float) -> bool:
-    git_dir = git_out(tree, 'rev-parse', '--absolute-git-dir')
-    if git_dir is None:
+    if not (tree / '.git').exists():  # a missing listed worktree must not inherit its parent's stamps
         return False
-    stamps = (Path(git_dir.strip()) / name for name in _STAMPS)
+    own_dir = git_dir(tree)
+    if own_dir is None:
+        return False
+    stamps = (own_dir / name for name in _STAMPS)
     return any(stamp.is_file() and stamp.stat().st_mtime >= since for stamp in stamps)
 
 
@@ -74,6 +77,8 @@ def leftovers(tree: Path, *, since: float, own: Path | None = None) -> list[str]
         if not (mine or _touched(lane, since)) or not (left := _left(lane, branch)):
             continue
         door = DOOR.format(branch=branch) if branch else 'commit it on a branch (the tree is detached), then push'
+        if own is not None and not mine:
+            door = f'lane owner only: {door}'
         said.append(f'LEFTOVER: lane {lane.as_posix()} ({branch or "detached"}) has {" and ".join(left)}. Door: {door}')
     return said
 

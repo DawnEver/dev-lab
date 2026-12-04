@@ -709,6 +709,12 @@ that one table from the reviewed `[ops.config]` file -- the merged hosts-config 
 backs the live file up and prints the endpoint and the key's fingerprint (`configdoor.anchor`); every other boundary
 change in that file still needs consent. Once the table exists, changing it is a boundary change.
 
+PROPOSED: the issuer may also take an Approve press in Telegram instead of a typed code
+(`python -m dev_lab.ops.consent grant <request.json> --via telegram`, `breakglass open --via telegram`,
+`forge pr ready N --via telegram`). The issuer host declares `[ops.consent] telegram_token_file` (the bot token, root
+600), `telegram_chat`, `telegram_user` (the one numeric id whose press counts) and `telegram_window` ("5 min"), all
+boundary keys; the rules are `dev_lab.ops.consent.tap`.
+
 ## Making the forge's machine accounts
 
 A machine account is declared once, `[ops.forge.accounts] <login> = {role = "read"|"write"|"review"|"breakglass", repos = [...]}`,

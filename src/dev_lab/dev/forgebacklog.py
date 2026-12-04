@@ -62,3 +62,7 @@ def alarms(client: Client, base: str, repo: str, *, now: datetime, wait: timedel
             context=pull_context(pull),
         ))  # fmt: skip
     return out
+
+
+# a ready head unreviewed past the bound pages once, new here
+__provenance__ = ('original',)

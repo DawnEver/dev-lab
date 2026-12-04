@@ -68,3 +68,7 @@ def main(
         emit(f'[forge] {failed}', err=True)
         return 1
     return 0
+
+
+# ORIGINAL: the door's label verb (2026-11-10, a repo's needs-consent label); no consumer wrote a label.
+__provenance__ = ('original',)

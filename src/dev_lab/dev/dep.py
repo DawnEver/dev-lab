@@ -96,6 +96,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         buildidentity,
         depneeds,
         devdeclared,
+        diskfull,
         venvcurrent,
         venvprune,
     )
@@ -318,12 +319,17 @@ def main(
         if args.dry_run:
             return _run(args, root, locking=locking, run=run, census=census)
         with venvcurrent.exclusive_build(root, census=census):
+            for line in venvprune.prune_builds(root, census=census):  # abandoned kits go before the build (v1 #2743)
+                emit(f'[dep] before the build: {line}')
             return _run(args, root, locking=locking, run=run, census=census)
     except ImportError as missing:  # a lab-commons name imported INSIDE a function, past the load-time floor
         if (code := floor_exit(missing, root, lambda what: _rescue(what, argv))) is None:
             raise
         return code
-    except Exception as exc:  # a known refusal, or a kit that cannot read the family file (commonsfloor)
+    except Exception as exc:  # a full volume, a known refusal, or a kit that cannot read the family file (commonsfloor)
+        if diskfull.caused(exc):
+            emit(f'REFUSED: {diskfull.refusal(exc, root, census=census)}')
+            return 1
         if (code := refused(exc, root, (venvcurrent.BuildBusy, devdeclared.UvCacheRefused), say=emit)) is None:
             raise
         return code

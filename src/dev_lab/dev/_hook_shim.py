@@ -14,6 +14,7 @@ from typing import Final
 
 from dev_lab.dev.githooks.runner import IMPORT_ERROR_ENV
 from dev_lab.dev.githooks.table import ADVISORY
+from dev_lab.dev.harness import PYTHON_ENV
 from dev_lab.dev.venvpath import CANDIDATE_RELATIVE_PATHS
 from dev_lab.dev.venvpointer import env_checkout, shell_function
 
@@ -50,7 +51,8 @@ def shim(stage: str, fallback: str | None = None) -> str:
 
     Every candidate is PROBED (``import dev_lab.dev.githooks``), its own venv included: a half-built venv is
     passed over, never exec'd into a ``No module named``. A borrowed interpreter (the MAIN checkout's venv, else
-    *fallback*: the interpreter running the install, recorded in the file) runs the stage, and the runner
+    the one the tool spawning git handed down as ``LAB_PYTHON``, else *fallback*: the interpreter running the
+    install, recorded in the file) runs the stage, and the runner
     (:func:`dev_lab.dev.githooks.runner.borrowed_interpreter`) refuses a judged stage there naming the bootstrap
     door, running only the rows that create the venv at an advisory one (dev-lab #639). With no interpreter
     anywhere the commit or push is REFUSED naming the bootstrap and install doors: a commit no hook judged was
@@ -62,6 +64,7 @@ def shim(stage: str, fallback: str | None = None) -> str:
         for root in ('top', 'main')
         for parts in CANDIDATE_RELATIVE_PATHS
     )
+    found += f' "${{{PYTHON_ENV}:-}}"'
     return (
         '#!/bin/sh\n'
         f'{SHIM_MARKER} -- installed by `{INSTALL_COMMAND}`; the hooks are declared in TOML\n'

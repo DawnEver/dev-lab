@@ -112,7 +112,7 @@ from dev_lab.dev._retention_builds import needed_builds, undecided, unreferenced
 from dev_lab.dev._retention_home import home_rules, registry_rule, toolchains, uv_cache_bound, uv_prunes
 from dev_lab.dev._retention_paths import Doomed, age, entries, run_tree
 from dev_lab.dev.familymanifest import family_rows, remote_key
-from dev_lab.dev.forgecarry import read_by
+from dev_lab.dev.forgecarry import read_by_each
 from dev_lab.dev.retentionfailed import failed_shas
 from dev_lab.dev.retentionqueue import UNREAD_QUEUE
 from dev_lab.dev.storage import worktrees_root
@@ -295,11 +295,11 @@ def in_flight(ci: Path, policy: Policy, *, now: datetime, live: Iterable[str], o
 def carry_sources(root: Path, shas: Iterable[str], tips: Iterable[str]) -> set[str]:
     """The runs among *shas* a commit at or on top of any of *tips* would carry from (module docstring).
 
-    A tip's own :func:`~dev_lab.dev.forgecarry.read_by` covers a child's: the child reads the tip's run
+    A tip's own :func:`~dev_lab.dev.forgecarry.read_by` (every tip from one history read,
+    :func:`~dev_lab.dev.forgecarry.read_by_each`) covers a child's: the child reads the tip's run
     and the tip's nearest, a subset of what the tip reads.
     """
-    shas = set(shas)
-    return {sha for tip in set(tips) for sha in read_by(root, tip, shas)}
+    return {sha for read in read_by_each(root, tips, shas).values() for sha in read}
 
 
 def cluster_plan(

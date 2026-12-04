@@ -113,11 +113,13 @@ from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgeunit import ForgeResults, pending_dir
 from dev_lab.dev.forgewait import Box, card_budgets, nowhere
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.hpcaccount.spec import load as load_deployment
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.layout import scan_refusal
 from dev_lab.dev.partrows import this_platform
 from dev_lab.dev.platformparts import derived, origin_url
 from dev_lab.dev.retentionheld import account_files_held
+from dev_lab.dev.roles import TESTS, Unbound, performs_on, roles_at
 from dev_lab.dev.testcost import read_budget
 from dev_lab.dev.unproduced import unproduced_waived
 
@@ -167,6 +169,19 @@ def tip_first(ranked: Sequence[Ranked], integration: str) -> tuple[Ranked, ...]:
     return tuple(sorted(ranked, key=lambda one: one.candidate.ref != integration))
 
 
+def seat_runs_tests(root: Path) -> bool:
+    """Whether this cluster seat executes the ``tests`` role of the repo at *root*.
+
+    The family's roles binding decides (:func:`dev_lab.dev.roles.performs_on`) against the seat's ``[deploy] role``;
+    an unbound repo, no.
+    """
+    spec = load_deployment(config_path())
+    try:
+        return spec is not None and performs_on(roles_at(root), TESTS, spec.role)
+    except Unbound:
+        return False
+
+
 def tick(
     root: Path,
     *,
@@ -194,6 +209,7 @@ def tick(
     verify: Sequence[str] | None = None,
     borrow: bool | None = None,
     claims: str | None = None,
+    runs_tests: bool | None = None,
     yields: Callable[[Candidate], str] | None = None,
     slice_s: float | None = None,
     clock: Callable[[], float] = time.monotonic,
@@ -226,7 +242,8 @@ def tick(
     (:mod:`dev_lab.dev.forgeaffinity`). *borrow* is the user's unexpired ``verify->research`` opt-in (default: the
     allocation record on the forge, read only when a live affined card could defer something). *claims* narrows what
     a cluster seat claims (default: its ``[deploy]`` row's ``claims``, :func:`dev_lab.dev.forgeaffinity.claims_of`):
-    a held part is never considered here and waits, named (user ruling 2026-11-20). *yields* is why this seat
+    a held part is never considered here and waits, named (user ruling 2026-11-20). *runs_tests* says this cluster
+    seat executes the repo's test requests (default: :func:`seat_runs_tests`). *yields* is why this seat
     claims no part while its integration run waits queued (:mod:`dev_lab.dev.forgeyield`, user ruling 2026-12-02);
     a part it holds waits, named. ``None`` holds nothing. *slice_s* is the pass's TIME SLICE, counted on *clock* from
     the tick's start (G-REQ-STARVE: a 25 min pass never reached its requests): once spent, a part is not considered
@@ -276,6 +293,7 @@ def tick(
         test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
         files_held=account_files_held if serve.hpc else lambda: '',
+        runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches
     mine = (declared(config_path(), origin_url(root)) if verify is None else tuple(verify)) if serve.hpc else ()
@@ -391,3 +409,6 @@ def main(
     if (layout_refusal := scan_refusal(root)) is not None:
         emit(f'[tick] {layout_refusal}', err=True)
     return 0
+
+
+__provenance__ = ('original',)

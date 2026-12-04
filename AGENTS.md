@@ -37,8 +37,7 @@ imports them. Every constraint below follows from that one fact.
   `_detect_repo_root` is imported by name across the family: change what it returns and four
   architecture suites change verdict, so the change is a breaking one whatever its underscore says.
 
-Cites, from the shared registry: `LATEST-DEPENDENCIES`, `PUBLIC-SURFACE-DECLARED`,
-`FIX-THE-CAUSE`, `NO-LAZY-IMPORT`.
+Cites, from the shared registry: `LATEST-DEPENDENCIES`, `PUBLIC-SURFACE-DECLARED`, `FIX-THE-CAUSE`, `NO-LAZY-IMPORT`.
 
 ## A rule is shared; the thing that refuses one is not
 
@@ -114,6 +113,11 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
   the only shared medium, pushing is the obligation rather than the last step of landing (a sync plus a normal
   (non-force) push to a seat-owned branch proceeds by default and never waits for approval, while marking a PR ready and
   merging stay separate decisions), and a verdict cannot be delegated to someone who cannot see the code.
+- `NEVER-STOP`: Blocked is not a status: while one item waits, a seat takes the next one.
+- `WORK-FROM-THE-QUEUE`: A seat takes its work with `task next` and sees it with `task backlog`.
+- `ASSIGN-BY-MODULE`: The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`.
+- `PROPOSED-BEFORE-COMMIT`: A new term, verb, schema row or frozen change waits as PROPOSED for a user receipt.
+- `CHECK-RULINGS-BEFORE-ASKING`: Before asking the user, a seat reads `task rulings <term> --live-only`.
 - `ONE-BRANCH-PER-SESSION`: The integration branch is the only long-lived branch a session works into: a pushed head is
   `pr/<task-slug>/<feature>`, one feature per PR, and every other branch is merged and then deleted, never left behind;
   a repo`s long-lived branches are DECLARED (the trunk plus the integration branch) so anything else on origin or on
@@ -121,6 +125,7 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
 - `PRS-TARGET-INTEGRATION`: Every pull request targets the integration branch, one opened against the trunk is
   retargeted with a comment saying why, and each child branch carries ONE integration comment (or, without a PR, one
   `integration` commit status) updated in place by `forge integration`, never a new one per tick.
+- `STACKED-ON-DECLARED`: A PR built on another open PR declares it with `forge pr create --stacked-on N`.
 - `DOWNSTREAM-SYNCS-INTEGRATION`: A child branch (a lane, a feat branch, a pull-request head) merges ONLY the
   integration branch, so another child`s work reaches it once, through integration, unless the owner opts in to watch
   named refs recorded in the checkout`s own git config (`branch.<child>.labSyncFrom`), never in a file, and `forge sync`
@@ -140,6 +145,7 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
   names it to merge.
 - `AGENT-GUARD`: The shared deny machinery, not prose, refuses a hand-written test invocation and a stash; a bare
   network verb is hinted to the retry door (adoption severities raise it), alike in every adopting repo.
+- `HOOKS-LIVE-OR-LOUD`: No `[hooks] LIVE` banner at start means dead hooks: first run `-m dev_lab.dev.hookslive check`.
 - `NETWORK-RETRY-THEN-REPORT`: The forge is a REMOTE service: a network verb goes through the retry wrapper rather than
   being called directly, and a write that still fails is REPORTED with its diagnosis instead of hammered.
 - `PRODUCTION-ENTRY-POINT`: Reproduce a behavior through the PRODUCTION entry point, never an ad-hoc script handed out

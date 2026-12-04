@@ -55,3 +55,7 @@ def missed_lens(text: str) -> str:
         '`python -m dev_lab.dev.forge review lenses` prints, or say "NEW LENS: <question> -- taught by #N"'
     )
     raise ValueError(msg)
+
+
+# ORIGINAL: the family review lens table, read by the verdict door (D445 (6))
+__provenance__ = ('original',)

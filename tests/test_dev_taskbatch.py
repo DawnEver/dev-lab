@@ -6,14 +6,13 @@ conftest gives each test its own machine home, so the ledger planted here is nev
 from __future__ import annotations
 
 import io
-import json
 import re
 from pathlib import Path
 
 import pytest
-from _task_ledger import on_branch, plant_ledger
+from _task_ledger import on_branch, plant_ledger, typed_payload
 
-from dev_lab.dev import task, taskauthority, taskbatch
+from dev_lab.dev import task, taskauthority, taskbatch, taskgrantstore
 from dev_lab.dev._task_io import TaskRefused
 
 _DAY = '2026-12-02'
@@ -46,13 +45,13 @@ class _NoBranches:
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
     for key, value in {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@x', 'GIT_COMMITTER_NAME': 't',
-                       'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
+                       'GIT_COMMITTER_EMAIL': 't@x', 'CLAUDE_CODE_SESSION_ID': 's'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     return plant_ledger()
 
 
 def _hook(prompt: str) -> None:
-    stdin = io.StringIO(json.dumps({'prompt': prompt, 'session_id': 's'}))
+    stdin = io.StringIO(typed_payload(prompt))
     assert taskauthority.main(['hook'], stdin=stdin) == 0
 
 
@@ -87,7 +86,7 @@ def test_one_approval_applies_a_mixed_batch_in_order(
     _hook(f'approve {code}')
     granted = [
         (e['verb'], e['slug'])
-        for e in taskauthority.events(ledger)
+        for e in taskgrantstore.events(ledger)
         if e.get('code') == code and e['event'] == 'granted'
     ]
     assert granted == [('open', 'new-a'), ('open', 'new-b'), ('close', 'old-a'), ('close', 'old-b')]
@@ -103,12 +102,12 @@ def test_one_approval_applies_a_mixed_batch_in_order(
 def test_one_invalid_item_refuses_the_whole_batch_naming_it(ledger: Path, tmp_path: Path) -> None:
     forge = _Forge()
     _open('live', forge)
-    before = taskauthority.events(ledger)
+    before = taskgrantstore.events(ledger)
     with pytest.raises(TaskRefused, match=r'item 2 \(close gone\) refused, so the whole batch is'):
         taskbatch.run('request', ['close', 'live', 'gone'], cwd=tmp_path)
     with pytest.raises(TaskRefused, match='named twice'):
         taskbatch.run('request', ['close', 'live', 'live'], cwd=tmp_path)
-    assert taskauthority.events(ledger) == before, 'nothing was requested'
+    assert taskgrantstore.events(ledger) == before, 'nothing was requested'
     said = taskbatch.run('request', ['close', 'live'], cwd=tmp_path)
     assert 'apply' in said, 'planted control: a valid batch is recorded'
 
@@ -180,3 +179,71 @@ def test_a_batch_close_refuses_an_unknown_journal_only_decision(ledger: Path, tm
     bad.write_text('[[close]]\nslug = "kept"\njournal_only = ["D1", "D9"]\n', encoding='utf-8')
     with pytest.raises(TaskRefused, match='D9 is no decision of task kept'):
         taskbatch.run('request', ['batch', str(bad)], cwd=tmp_path)
+
+
+@pytest.mark.parametrize(
+    'seat',
+    [
+        'seat-a, seat-b',
+        'seat-a and seat-b',
+        'seat-a+seat-b',
+        'seat-a odd rows',
+        'seat-a (even)',
+        'seat-a parity',
+        'seat-a rows 1-40',
+        'seat-a #12-#30',
+    ],
+)
+def test_a_seat_splitting_a_task_is_refused_by_assign_by_module(ledger: Path, tmp_path: Path, seat: str) -> None:
+    forge = _Forge()
+    _open('live', forge, seat='seat-a')
+    before = taskgrantstore.events(ledger)
+    door = r'ASSIGN-BY-MODULE.*one seat per task.*user ruling.*task seat'
+    with pytest.raises(TaskRefused, match=door):
+        taskbatch.run('request', ['seat', 'live', seat], cwd=tmp_path)
+    with pytest.raises(TaskRefused, match=door):
+        taskbatch.set_seat('live', seat)
+    with pytest.raises(TaskRefused, match=door):
+        task.open_task('other', 'goal of other', seat=seat, forge=forge, date=_DAY)
+    assert taskgrantstore.events(ledger) == before, 'nothing was requested'
+    assert 'apply' in taskbatch.run('request', ['seat', 'live', 'seat-b'], cwd=tmp_path), (
+        'planted control: a whole-task move to one other seat is still requested'
+    )
+
+
+def test_the_modules_change_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D506: TASK.md ``modules:`` is the only home of assignment, written like the seat, under the user's grant."""
+    forge = _Forge()
+    _open('toolchain', forge, seat='seat-a')
+    with pytest.raises(taskauthority.AuthorityRefused, match='modules task toolchain'):
+        taskbatch.set_modules('toolchain', ['src/dev_lab/dev'])
+    assert task.main(['request', 'modules', 'toolchain', 'src/dev_lab/dev', 'tests/unit'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['modules', 'toolchain', 'src/dev_lab/dev', 'tests/unit'], cwd=tmp_path) == 0
+    head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
+    assert head.count('modules:') == 1
+    assert 'modules: ["src/dev_lab/dev", "tests/unit"]' in head
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: modules: src/dev_lab/dev, tests/unit (authority' in journal
+
+
+def test_a_module_another_open_task_claims_refuses_the_request_naming_both(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge = _Forge()
+    batch = tmp_path / 'batch.toml'
+    batch.write_text('[[open]]\nslug = "a"\ngoal = "build a"\nmodules = ["src/x", "src/y"]\n', encoding='utf-8')
+    assert task.main(['request', 'batch', str(batch)], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert taskbatch.apply(_code_of_last_request(ledger), tmp_path, forge=forge, date=_DAY)
+    assert 'modules: ["src/x", "src/y"]' in (ledger / 'a' / 'TASK.md').read_text(encoding='utf-8')
+    _open('b', forge)
+    assert task.main(['request', 'modules', 'b', 'src/y'], cwd=tmp_path) == 1
+    assert 'src/y is claimed by both a and b' in capsys.readouterr().err
+
+
+def _code_of_last_request(ledger: Path) -> str:
+    asked = [e for e in taskgrantstore.events(ledger) if e.get('event') == 'requested']
+    return str(asked[-1]['code'])

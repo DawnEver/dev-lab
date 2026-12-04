@@ -34,14 +34,14 @@ from pathlib import PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
 from dev_lab.dev import rustsource
-from dev_lab.dev._layout_table import allowed
 from dev_lab.dev.deptable import ALL, Declared, Grant, crate_key, hop
+from dev_lab.dev.layout_table import allowed
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
     from pathlib import Path
 
-    from dev_lab.dev._layout_table import Layout
+    from dev_lab.dev.layout_table import Layout
 
 __all__ = ['CRATES', 'Crate', 'crates', 'problems', 'stage_of', 'stages']
 
