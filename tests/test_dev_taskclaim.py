@@ -22,6 +22,7 @@ from dev_lab.dev import netverb, taskclaim, taskremind
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.hook_install import PROTECTED, hook_installation
 from dev_lab.dev.labsession import holder
+from dev_lab.dev.nativelane import KEY
 
 _GIT = shutil.which('git') or 'git'
 _BASE = 'integrate/main'
@@ -118,6 +119,21 @@ def test_a_new_claim_wires_the_target_worktree_before_opening_its_draft(forge: P
 
     opener = CheckedOpener()
     _claim(one, 'session-one', opener)
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_a_source_only_claim_declares_native_opt_out_before_post_checkout(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    hook = one / '.git' / 'hooks' / 'post-checkout'
+    hook.write_text(f'#!/bin/sh\ngit config --type=bool --get {KEY} > native-setting.txt\n', encoding='utf-8')
+    hook.chmod(0o755)
+    opener = _Opener()
+    taskclaim.start(one, 'demo', 'feat', base=_BASE, opener=opener, source_only=True, env={_NATIVE: 'session-one'})
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+    assert (place / 'native-setting.txt').read_text(encoding='utf-8').strip() == 'false'
+    assert _git(place, 'config', '--worktree', '--type=bool', '--get', KEY) == 'false'
+    names = _git(one, 'config', '--local', '--list')
+    assert KEY.lower() not in names
     assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
 
 
