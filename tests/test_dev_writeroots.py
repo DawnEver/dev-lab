@@ -277,7 +277,7 @@ def test_planted_control_a_real_out_of_tree_redirect_still_refuses_with_a_door(
     reason = judge(_payload(command, family['repo']), allowed=_fallback(family), admitted=())
     assert reason is not None, command
     assert 'elsewhere/f' in reason
-    assert writeroots.REMEDY in reason
+    assert f'Door: {writeroots.REMEDY.removeprefix("No door: ")}' in reason, reason
     assert 'scratch/f' in reason
 
 
