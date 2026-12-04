@@ -29,6 +29,7 @@ worktree, ``<worktree home>/<slug>-<feature>`` (:func:`dev_lab.dev.worktreeplace
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 import time
@@ -68,6 +69,8 @@ _GIT_TIMEOUT_S: Final = 120
 _PUSH_TIMEOUT_S = 120
 #: The waits (s) before each read of origin's claim ref after its push, whatever the push said (v1 #2544): a slow
 #: or timed-out push may have landed, and a forge or mirror may show it late. About 30 s with the reads themselves.
+#: A full object name as ls-remote prints it.
+_SHA: Final = re.compile(r'[0-9a-f]{40}')
 _LANDING: tuple[float, ...] = (0.0, 1.0, 3.0, 6.0, 10.0)
 #: Each read of origin goes through the retry door: its attempts, and the bound (s) on each.
 _READ_ATTEMPTS: Final = 2
@@ -138,8 +141,22 @@ def _worktree_of(root: Path, branch: str) -> Path | None:
     return None
 
 
+def _head_sha(listing: str, branch: str) -> str:
+    """The sha an ``ls-remote --heads`` *listing* names for *branch*; ``''`` when no line names it.
+
+    Only a ``<sha> TAB refs/heads/<branch>`` line counts: a forge or credential helper's warning (which :func:`_git`
+    returns when stdout is empty) is no ref, else a missing claim reads as held and its refusal masks the push's
+    own words (v1 #2544).
+    """
+    for line in listing.splitlines():
+        sha, _, ref = line.strip().partition('	')
+        if ref == f'refs/heads/{branch}' and _SHA.fullmatch(sha):
+            return sha
+    return ''
+
+
 def _exists(root: Path, branch: str) -> bool:
-    return bool(_must(root, 'ls-remote', '--heads', 'origin', f'refs/heads/{branch}'))
+    return bool(_head_sha(_must(root, 'ls-remote', '--heads', 'origin', f'refs/heads/{branch}'), branch))
 
 
 def _fetch(root: Path, branch: str) -> str:
@@ -317,8 +334,7 @@ def _origin_tip(root: Path, branch: str) -> str:
         [_GIT, '-C', str(root), 'ls-remote', '--heads', 'origin', f'refs/heads/{branch}'],
         attempts=_READ_ATTEMPTS, timeout=_READ_TIMEOUT_S,
     )  # fmt: skip
-    out = report.attempts[-1].output.strip() if report.ok and report.attempts else ''
-    return out.split()[0] if out else ''
+    return _head_sha(report.attempts[-1].output, branch) if report.ok and report.attempts else ''
 
 
 def _landed(root: Path, branch: str) -> str:

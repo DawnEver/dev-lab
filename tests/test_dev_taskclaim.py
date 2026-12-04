@@ -467,3 +467,12 @@ def test_a_rerun_after_a_kill_before_the_push_resumes_the_local_claim(
     assert 'claimed pr/demo/feat' in _claim(one, 'session-one', opener)
     assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
     assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_a_warning_from_ls_remote_is_no_ref() -> None:
+    """v1 #2544: a stderr-only ls-remote (no ref) read as held, so the refusal masked the push's own words."""
+    branch = 'pr/t/f'
+    sha = 'a' * 40
+    assert taskclaim._head_sha('warning: redirecting to https://forge/x.git/', branch) == ''
+    assert taskclaim._head_sha(f'{sha}\trefs/heads/{branch}-other', branch) == ''
+    assert taskclaim._head_sha(f'warning: x\n{sha}\trefs/heads/{branch}\n', branch) == sha
