@@ -371,3 +371,6 @@ def allowed(name: str, allows: frozenset[str]) -> bool:
     """Whether file *name* is one of *allows*: ``*``, its exact (lower-cased) name, or its suffix (``""``: none)."""
     lower = name.lower()
     return ANY in allows or lower in allows or Path(lower).suffix in allows
+
+
+__provenance__ = ('original',)
