@@ -17,6 +17,7 @@ from dev_lab.dev.forgebreakglass import merge_main, promote_trunk, wave_main
 from dev_lab.dev.forgecli import NOUNS, PR_VERBS
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.prcatchup import CatchUp
+from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent import door as consent_door
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import Send, ssh_send
@@ -94,11 +95,12 @@ def test_an_expired_code_is_refused_before_anything_opens(tmp_path: Path) -> Non
     assert send.sent == []
 
 
-def test_open_with_a_code_needs_its_bounds_and_spends_nothing(tmp_path: Path) -> None:
+def test_open_with_a_code_and_no_bounds_asks_for_the_d495_week(tmp_path: Path) -> None:
     send, grant_ = _Recorder(), _Grant()
-    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 2
-    assert grant_.calls == []
-    assert send.sent == []
+    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=send, home=tmp_path, grant_=grant_) == 0
+    [(request, _)] = grant_.calls
+    assert request['params'] == {'max_merges': WAVE_MERGES, 'hours': WAVE_HOURS}
+    assert (WAVE_HOURS, WAVE_MERGES) == (168.0, 1000)  # D495: a week, a thousand merges
 
 
 def test_close_and_status_send_no_credential() -> None:
