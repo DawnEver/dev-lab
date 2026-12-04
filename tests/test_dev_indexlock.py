@@ -107,10 +107,29 @@ def test_a_lane_reap_clears_only_that_lanes_stale_locks(tmp_path: Path) -> None:
 
 def test_a_lane_reap_keeps_a_lock_a_live_process_in_the_lane_may_hold(tmp_path: Path) -> None:
     lane, mine, _theirs = _lanes(tmp_path)
-    writer = Process(7, 1, 'C:/git/bin/git.exe', 'git commit', 10.0, str(lane))
+    writer = Process(7, 2, 'C:/git/bin/git.exe', 'git commit -m wip', 10.0, str(lane))
     lines = indexlock.reap(lane, census=lambda: (writer,), me=1)
     assert mine.exists()
-    assert any('pid 7' in line for line in lines)
+    assert any('pid 7' in line and 'git commit -m wip' in line for line in lines), 'the refusal names the holder'
+
+
+def test_a_lane_reap_never_counts_its_own_launch_family_as_the_holder(tmp_path: Path) -> None:
+    """v1#2033: ``uv run`` (args differ from the python it spawns) sat in the lane and refused the reap itself."""
+    lane, mine, _theirs = _lanes(tmp_path)
+    shell = Process(3, 2, 'C:/Windows/System32/cmd.exe', 'cmd /c uv run ...', 30.0, str(lane))
+    uv = Process(4, 3, 'C:/uv/uv.exe', 'uv run python -m dev_lab.dev.indexlock reap --lane .', 9.0, str(lane))
+    me = Process(5, 4, 'C:/py/python.exe', 'python -m dev_lab.dev.indexlock reap --lane .', 8.0, str(lane))
+    child = Process(6, 5, 'C:/git/bin/git.exe', 'git rev-parse --absolute-git-dir', 0.1, str(lane))
+    rows = (shell, uv, me, child)
+    lines = indexlock.reap(lane, census=lambda: rows, me=5)
+    assert not mine.exists(), 'the asker, its ancestors and its children hold nothing'
+    assert all(line.startswith('cleared') for line in lines)
+
+    other = Process(9, 2, 'C:/git/bin/git.exe', 'git commit -m real', 1.0, str(lane))
+    mine.write_bytes(b'')
+    lines = indexlock.reap(lane, census=lambda: (*rows, other), me=5)
+    assert mine.exists(), 'the planted control: an unrelated writer in the lane still refuses'
+    assert any('pid 9' in line and 'git commit -m real' in line for line in lines)
 
 
 def test_a_lane_reap_keeps_a_young_lock_with_content(tmp_path: Path) -> None:
