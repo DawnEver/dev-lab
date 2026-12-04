@@ -61,11 +61,11 @@ from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.footprint import ALWAYS, LOCK, Footprints, declared, test_files
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgeclaim import CLAIMED, Claim, assess
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND, earlier_tips
-from dev_lab.dev.forgeschedule import tip_of
 from dev_lab.dev.forgestatus import CARRIED_FROM, DOCS_ONLY, CommitStatus, status_history, status_post
 from dev_lab.dev.lockreach import resolve_lock
 from dev_lab.dev.platformparts import part_context, parts_of, post

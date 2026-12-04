@@ -103,6 +103,7 @@ from lab_commons.hpc.tree import NotSubmitted
 from dev_lab.dev import forgerunpost, forgerunshow, forgeship
 from dev_lab.dev.artifacts import MissingOutput, OutputBudgetRefused, run_id
 from dev_lab.dev.artifactstores import RECORD_ARCHIVES, RECORD_INDEXES, OutputIntegrityRefused, manifest_of
+from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
 from dev_lab.dev.forgecarry import publish
 from dev_lab.dev.forgeclaim import DONE, MINE, Claim, Work, assess, claim, forge_now
@@ -122,7 +123,6 @@ from dev_lab.dev.forgerunstate import (
     drop,
     save,
 )
-from dev_lab.dev.forgeschedule import tip_of
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, CommitStatus, status_history
 from dev_lab.dev.forgesupersede import (
     REF_GONE,
