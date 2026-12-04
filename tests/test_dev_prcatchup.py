@@ -149,3 +149,34 @@ def test_a_head_checked_out_in_a_dirty_worktree_is_refused_naming_it(clone: Path
         catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
     assert _origin_head(clone) == head
     assert git(clone, 'rev-parse', _HEAD) == head
+
+
+def _stale_local(work: Path, head: str, extra: dict[str, str] | None = None) -> str:
+    """A local head ahead of origin by an unpushed merge of integration (plus *extra* work); its tip."""
+    git(work, 'branch', _HEAD, head)
+    git(work, 'checkout', '-q', _HEAD)
+    git(work, 'merge', '-q', '--no-ff', '--no-edit', '--no-verify', _INTEGRATION)
+    if extra:
+        _commit(work, extra, 'feat: local only')
+    return git(work, 'rev-parse', 'HEAD')
+
+
+def test_a_local_head_ahead_only_by_integration_merges_is_built_past_and_never_moved(clone: Path) -> None:
+    """An earlier catch-up merge whose push never happened adds nothing: origin's head is caught up, the ref kept."""
+    head = _diverge(clone, _AHEAD, _MOVED)
+    local = _stale_local(clone, head)
+    done = catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
+    assert git(clone, 'rev-list', '--parents', '-n1', done.sha).split()[1] == head
+    assert _origin_head(clone) == done.sha
+    assert git(clone, 'rev-parse', _HEAD) == local, 'a seat may hold it checked out: never moved'
+    assert git(clone, 'rev-parse', 'HEAD') == local
+
+
+def test_a_local_head_holding_a_real_change_is_still_refused(clone: Path) -> None:
+    """PLANTED CONTROL: a local-only non-merge commit is work origin lacks, so the door stays."""
+    head = _diverge(clone, _AHEAD, _MOVED)
+    local = _stale_local(clone, head, {'b.py': 'mine\n'})
+    with pytest.raises(CatchUpError, match='holds commits origin lacks'):
+        catch_up(clone, _HEAD, head, _INTEGRATION, fetch=_fetch)
+    assert _origin_head(clone) == head
+    assert git(clone, 'rev-parse', _HEAD) == local
