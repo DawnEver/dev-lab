@@ -68,7 +68,7 @@ def test_the_retry_asks_the_prep_job_with_retry_for_the_current_key(
 def test_the_workstation_door_runs_the_accounts_own_kit_on_its_declared_host(monkeypatch: pytest.MonkeyPatch) -> None:
     """Through the transport, never raw ssh. PLANTED CONTROL: a repo that is not a name runs nothing."""
     grant = SimpleNamespace(user='u1')
-    monkeypatch.setattr(prepretry.look, 'reached_machine', lambda _u: SimpleNamespace(grants=[grant]))
+    monkeypatch.setattr(prepretry, 'reached_machine', lambda _u: SimpleNamespace(grants=[grant]))
     monkeypatch.setattr(prepretry, 'declared_target', lambda _g, _s: Target('login1', '/r'))
     ran: list[tuple[str, str]] = []
 

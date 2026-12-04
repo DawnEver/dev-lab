@@ -435,3 +435,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, client: 
         return 2
     emit(f'[security] {said}')
     return 0
+
+
+__provenance__ = ('original',)

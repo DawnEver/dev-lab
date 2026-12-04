@@ -129,3 +129,7 @@ def job_exit(
     if live_claim(latest, run_ended(client) if ended is None else ended):
         return 0
     return 0 if head and review_missing(status_list(client, head), forge_posted(client)) is None else 1
+
+
+# an in-kit split of forgetakeover: the forge's review job
+__provenance__ = ('original',)

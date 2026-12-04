@@ -106,6 +106,8 @@ if (!python) {
       `<an interpreter carrying dev_lab> -m dev_lab.dev.dep --bootstrap ${lost}\n`,
   );
   recordWall(lost, process.argv.slice(2), 'VENV-HAS-ITS-INTERPRETER');
+  loud(`VENV-HAS-ITS-INTERPRETER: no interpreter in ${roots.map((root) => path.join(root, '.venv')).join(' or ')} -- ` +
+    `door: <an interpreter carrying dev_lab> -m dev_lab.dev.dep --bootstrap ${lost}`);
   process.exit(0);
 }
 
@@ -141,6 +143,7 @@ if (!carriesDevLab(python)) {
       `(${fault}); not a refusal, so it passed -- run: ${bootstrap}\n`,
   );
   recordWall(main, args, 'VENV-CARRIES-DEV-LAB');
+  loud(`VENV-CARRIES-DEV-LAB: ${python} carries no dev_lab -- door: ${bootstrap}`);
   process.exit(0);
 }
 const behind = staleness(python);
@@ -155,7 +158,22 @@ process.stderr.write(
         `with ${python} -m dev_lab.dev.agent_guard --install)\n`,
 );
 if (behind) recordWall(main, args, 'VENV-FOLLOWS-THE-LOCK');
+loud(`${args.join(' ')} could not start (${fault}) -- door: ${door}`);
 process.exit(0);
+
+// HOOKS-LIVE-OR-LOUD (dev_lab.dev.hookslive): a hook this launcher could not start says so on stderr, which the session
+// never shows at SessionStart or UserPromptSubmit -- so there the cause and door are ALSO the JSON answer, to the user
+// (systemMessage) and the agent (additionalContext). Still exit 0: hooks that cannot run cannot be fixed from a
+// blocked prompt.
+function loud(text) {
+  const argv = process.argv.slice(2);
+  const at = argv.indexOf('dev_lab.dev.hookdispatch');
+  const event = at >= 0 ? argv.slice(at + 1).find((arg) => !arg.startsWith('--')) : '';
+  if (event !== 'SessionStart' && event !== 'UserPromptSubmit') return;
+  const said = `[hooks] NOT LIVE (HOOKS-LIVE-OR-LOUD): the ${event} hooks did not run. ${text}`;
+  const specific = { hookEventName: event, additionalContext: said };
+  process.stdout.write(JSON.stringify({ systemMessage: said, hookSpecificOutput: specific }));
+}
 
 // Whether `python`'s environment has a dev-lab distribution installed at all (the question staleness() and the deny
 // engine's carriesDevLab ask); a probe that cannot answer counts as carrying it, so the older lines still speak.

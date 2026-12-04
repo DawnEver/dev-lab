@@ -243,3 +243,7 @@ def render_main(root: Path, number: int, *, env: Mapping[str, str] | None, trans
         return 1
     emit(f'#{issue.number} rendered: {issue.url}')
     return 0
+
+
+# leased issue claims and the queue render, split from forgeissue (2026-11-30)
+__provenance__ = ('original',)

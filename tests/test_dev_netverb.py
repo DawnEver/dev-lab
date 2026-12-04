@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import _netverb_diverged, forge, hook_install, netverb, taskpublish
+from dev_lab.dev._dep_network import run_change
 from dev_lab.dev._netverb_argv import NotANetworkVerb, is_network_verb, spelled
 from dev_lab.dev._netverb_rows import ROWS
 from dev_lab.dev.netverb import (
@@ -708,6 +709,28 @@ def test_a_misfit_python_is_refused_naming_the_requirement_to_find() -> None:
     assert 'dev_lab.dev.dep --bootstrap' in report.remedy
 
 
+#: Measured 2026-12-04 downstream: `dep --sync` under the retry wrapper died on both shapes and
+#: was retried 3/3 as "unclassified -- looks transient" while the wall named no volume.
+_SQLITE_FULL = 'sqlite3.OperationalError: database or disk is full'
+_ENOSPC = 'OSError: [Errno 28] No space left on device'
+
+
+@pytest.mark.parametrize('output', [_SQLITE_FULL, _ENOSPC, 'There is not enough space on the disk.'])
+def test_a_full_volume_is_permanent_and_names_the_checks(output: str) -> None:
+    """A full volume (the file's, or SQLite's temp volume) is not cleared by a retry: refused once, naming checks."""
+    report = run_network_verb(
+        [sys.executable, '-c', f'import sys; sys.stderr.write({output!r}); sys.exit(1)'],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert classify(output) is Diagnosis.DISK_FULL
+    assert report.disposition is Disposition.REFUSED
+    assert report.attempt_count == 1
+    for named in ('TEMP', 'quota', 'integrity_check'):
+        assert named in report.remedy
+
+
 def test_a_planted_unrelated_missing_module_stays_unclassified() -> None:
     """PLANTED CONTROL: only the hook framework's module is the hook row; another missing module is unmeasured."""
     assert classify('No module named numpy') is Diagnosis.UNCLASSIFIED
@@ -776,7 +799,7 @@ _CERTAIN = (
         Diagnosis.RESOLUTION_FAILED,
     ),
     ('x.c(3): fatal error C1083: Cannot open include file\n  x Failed to build `x==1`', Diagnosis.BUILD_FAILED),
-    ('error: could not compile `wdg` (lib) due to 2 previous errors', Diagnosis.BUILD_FAILED),
+    ('error: could not compile `wdg` (lib) due to 2 previous errors', Diagnosis.COMPILE_FAILED),
     (
         # 2026-11-30 (a consumer): maturin's `cargo metadata` under a rustup with no default, as uv reports it.
         (
@@ -981,3 +1004,51 @@ def test_an_index_lock_refusal_is_classified_and_names_the_lane_door(tmp_path: P
     report = run_network_verb([sys.executable, str(script)], attempts=2, backoff_s=0.0, sleep=_Clock())
     assert 'python -m dev_lab.dev.indexlock reap --lane' in report.remedy
     assert 'looks transient' not in report.remedy
+
+
+#: v1 #2397: the boxed native sync's rustc output, as cargo prints it under maturin and uv.
+_RUSTC_E0063 = (
+    '   Compiling wdg_native v0.1.0 (C:/w/rust/pybind/wdg_native)\n'
+    'error[E0063]: missing fields `far_field` and `near_wall` in initializer of `ConformingOptions`\n'
+    '    --> rust/pybind/wdg_native/src/lib.rs:1751:13\n'
+    '     |\n'
+    'error[E0425]: cannot find value `later` in this scope\n'
+    'error: could not compile `wdg_native` (lib) due to 2 previous errors\n'
+    '  x Failed to build `wdg-native @ file:///C:/w/rust/pybind/wdg_native`\n'
+)
+
+
+def test_a_rust_compile_error_is_permanent_and_names_the_first_error_and_its_door() -> None:
+    """v1 #2397: a deterministic rustc error is never retried; the refusal quotes the FIRST error and its place."""
+    assert classify(_RUSTC_E0063) is Diagnosis.COMPILE_FAILED
+    assert classify('error: could not compile `wdg` (lib) due to 2 previous errors') is Diagnosis.COMPILE_FAILED
+    report = run_network_verb(
+        [sys.executable, '-c', f'import sys; sys.stderr.write({_RUSTC_E0063!r}); sys.exit(1)'],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert report.attempt_count == 1
+    assert report.disposition is Disposition.REFUSED
+    first = 'error[E0063]: missing fields `far_field` and `near_wall` in initializer of `ConformingOptions`'
+    assert f'{first} at rust/pybind/wdg_native/src/lib.rs:1751:13' in report.remedy, report.remedy
+    assert 'E0425' not in report.remedy.split('the first compile error:')[1], 'only the first error is named'
+    assert 'fix the code' in report.remedy, report.remedy
+    assert 'python -m dev_lab.dev.forge sync' in report.remedy, report.remedy
+
+
+def test_a_dependency_change_classifies_what_its_child_printed(capsys: pytest.CaptureFixture[str]) -> None:
+    """v1 #2397: dep's runner streamed the child, so netverb read '' and retried as UNCLASSIFIED; it reads it now."""
+    calls: list[dict[str, object]] = []
+
+    def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        calls.append(options)
+        captured = options.get('stdout') == subprocess.PIPE
+        return subprocess.CompletedProcess(argv, 1, _RUSTC_E0063 if captured else None, None)
+
+    code = run_change(['uv', 'sync', '--locked'], run=run, timeout=60, cwd=None, environment=None)
+    assert code == 1
+    assert len(calls) == 1, 'a compile error is not retried'
+    err = capsys.readouterr().err
+    assert 'compile-failed' in err, err
+    assert 'E0063' in err, err

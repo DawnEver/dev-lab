@@ -19,11 +19,12 @@ import sys
 import time
 from pathlib import Path
 
+import pytest
 from lab_commons.census import Process
 
 from dev_lab.dev.branchset import BranchSet, apply_local
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
-from dev_lab.dev.reclaim import occupancy, reclaim, reclaimable, runtime_of
+from dev_lab.dev.reclaim import delete_whole, occupancy, reclaim, reclaimable, runtime_of
 
 if sys.platform == 'win32':
     import _winapi  # a junction needs no symlink privilege
@@ -297,3 +298,29 @@ def _link_dir(link: Path, target: Path) -> None:
         _winapi.CreateJunction(str(target), str(link))
     else:
         link.symlink_to(target, target_is_directory=True)
+
+
+@pytest.mark.windows  # Windows refuses to delete a held file yet moves its directory; POSIX deletes it
+def test_a_tree_a_process_holds_an_image_of_is_kept_untouched(tmp_path: Path) -> None:
+    """Measured 2026-12-04: a directory whose ``python.exe`` ran was moved aside and gutted around it.
+
+    PLANTED CONTROL: released, the same tree is deleted whole.
+    """
+    import _winapi  # noqa: PLC0415 -- Windows only
+
+    tree = tmp_path / 'lane'
+    (tree / '.venvs' / 'x' / 'Scripts').mkdir(parents=True)
+    python = tree / '.venvs' / 'x' / 'Scripts' / 'python.exe'
+    python.write_bytes(b'')
+    (tree / 'notes.txt').write_text('untracked work', encoding='utf-8')
+    handle = _winapi.CreateFile(str(python), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+    try:
+        said = delete_whole(tree)
+        assert said.startswith('kept     {label}  (in use'), said
+        assert str(python) in said
+        assert (tree / 'notes.txt').is_file(), 'nothing of a held tree is deleted'
+        assert not tree.with_name('lane.reclaiming').exists(), 'nor moved aside'
+    finally:
+        _winapi.CloseHandle(handle)
+    assert delete_whole(tree) == ''
+    assert not tree.exists()

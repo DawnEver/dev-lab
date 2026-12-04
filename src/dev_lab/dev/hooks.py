@@ -132,6 +132,7 @@ NEVER_BYPASSED: Final[Mapping[str, str]] = MappingProxyType(
         'RECURSIVE-DELETE': 'deletes recursively',
         'RAW-PROCESS-KILL': 'kills processes destructively',
         'CONSENT-CODE-FROM-THE-USER': 'forges a credential',
+        'TASK-AUTHORITY-FROM-THE-HARNESS': "forges or destroys the user's task authority",
         'CI-CRON-NEEDS-CONSENT': 'asks its own consent already',
     }
 )

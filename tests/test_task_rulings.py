@@ -72,3 +72,14 @@ def test_the_bracket_is_read_back_as_data() -> None:
     assert journal.decisions == ((2, '2026-11-30', 'text'),)
     assert journal.supersedes == {2: ('D1:5', 'D0')}
     assert journal.standing == frozenset({2})
+
+
+def test_the_digest_lists_standing_then_latest_live_bounded() -> None:
+    """U-RULINGS-MEMORY: the SessionStart digest -- standing first, then the newest live, never a superseded one."""
+    rows = [f'- 2026-11-{n:02d} D{n}: ruling {n} ' + 'x' * 300 for n in range(1, 20)]
+    rows.append('- 2026-11-20 D20 [standing]: the standing one')
+    rows.append('- 2026-11-21 D21 [supersedes D19]: replaces nineteen')
+    lines = taskjournal.digest(taskjournal.parse('\n'.join(rows)), limit=4, width=60)
+    assert [line.split(' ', 1)[0] for line in lines] == ['D20', 'D21', 'D18', 'D17']
+    assert all(len(line) <= 60 for line in lines), 'each line is bounded'
+    assert lines[2].endswith('...')

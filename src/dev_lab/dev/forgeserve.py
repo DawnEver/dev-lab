@@ -189,6 +189,23 @@ class ServeReport:
     broken: tuple[str, ...]
 
 
+def _standing(
+    cluster: Callable[[], forgerunstate.Cluster],
+    repo: str,
+    seat: ClusterAccount | None,
+    alarm: Callable[[Alarm], object],
+) -> tuple[forgerunstate.Cluster | None, forgerunstate.Standing | None, str]:
+    """A cluster seat's queue and standing; its strays and stalled tasks cancelled, its untagged jobs alarmed."""
+    slurm, standing, why = standing_of(cluster) if seat is not None else (None, None, '')
+    if slurm is not None:
+        cancel_strays(slurm, repo, seat, alarm)
+        cancel_stalled(slurm, repo, seat, alarm)
+    if standing is not None and (untagged := standing.facts.get('untagged')):
+        body = 'set $LC_HPC_SESSION for every submitter: an untagged job holds a share no session can be throttled by'
+        alarm(Alarm(UNTAGGED, repo, f'{untagged} untagged job task(s) on {seat}', body, about=str(seat)))
+    return slurm, standing, why
+
+
 def serve(
     root: Path,
     *,
@@ -231,6 +248,7 @@ def serve(
     def refused(why: str) -> None:  # one unreadable run file is skipped and named; the other runs advance
         alarm(Alarm(RUN, repo, 'a live cluster run this tool cannot read', why, about=why.split(maxsplit=1)[0]))
 
+    phase('reading the runs and the declaration')
     runs = list(forgerunstate.live(repo, refused=refused)) if seat is not None else []
 
     def withheld(why: str) -> None:  # one vendor's undeclared seat count withholds that tool; the rest serves
@@ -239,16 +257,13 @@ def serve(
 
     table, capable, priority, serves, verify, role = declaration(repo, seat, table, withhold=withheld)  # refused: named
     tools = {name: one.row() for name, one in inventory(capable, present(root)).items()}
+    phase('guarding the quota (retention when near it)')
     guard_quota(root, repo, retain, seat=seat, who=card_host(machine, seat), say=say, alarm=alarm)
-    slurm, standing, why = standing_of(cluster) if seat is not None else (None, None, '')
-    if slurm is not None:
-        cancel_strays(slurm, repo, seat, alarm)
-        cancel_stalled(slurm, repo, seat, alarm)
+    phase('reading the cluster standing')
+    slurm, standing, why = _standing(cluster, repo, seat, alarm)
     runs, yields = seat_yields(root, runs, slurm, client=client, lease=lease, say=say, alarm=alarm)
-    if standing is not None and (untagged := standing.facts.get('untagged')):
-        body = 'set $LC_HPC_SESSION for every submitter: an untagged job holds a share no session can be throttled by'
-        alarm(Alarm(UNTAGGED, repo, f'{untagged} untagged job task(s) on {seat}', body, about=str(seat)))
     name = card_host(machine, seat)
+    phase('reading host cards and reattaching')
     cards, unbound = serving_cards(root, read_cards(client(root)))  # a seat the family binds no role to never serves
     for card in unbound:
         say(f'[serve] {card.host} is bound to no role of this repo: its card is not read -- {RETIRE} {card.host}')
@@ -280,17 +295,18 @@ def serve(
         ),
         room=(lambda _held: None) if seat is not None else boxed, cards=cards,
     )  # fmt: skip
-    phase('claiming and producing')
     rounds, produced = host_rounds.serve(beat_s)
     demote_unreachable(produced)
     runs, card, ticked = host_rounds.runs, host_rounds.card, rounds[-1]
     claimed = [item for one in rounds for item in one.claimed]
+    phase(f'advancing {len(runs)} cluster run(s)')
     runs_from = clock()  # the runs get a period of their own: rounds that ran long never starve them to one
     left = advance_runs(
         root, runs, client=client, machine=machine, seat=seat, lease=lease, slurm=slurm, why=why, say=say, alarm=alarm,
         beat=lambda: card(claimed), spent=lambda: clock() >= runs_from + timedelta(seconds=beat_s), submit=submit,
     )  # fmt: skip
     tidy_when_due(root, client, repo, retain, seat=seat, who=name, clock=clock, say=say, alarm=alarm)
+    phase('reading host pressure')
     pressed(root, repo, who=name, say=say, alarm=alarm)
     if ticked.pending and not claimed and not left:
         alarm(Alarm(IDLE, repo, f'{name} is idle with work pending', ticked.idle()))
@@ -376,3 +392,6 @@ def main(
     for line in report.broken:
         emit(f'[serve] CONTRACT BROKEN -- {line}', err=True)
     return ProducerExit.USAGE if report.broken else 0
+
+
+__provenance__ = ('original',)

@@ -74,3 +74,6 @@ def covers(subject: str, rule_id: str, command: str) -> bool:
     if granted != rule_id or subject_problem(subject):
         return False
     return re.search(rf'(?<![\w.@-]){re.escape(target)}(?![\w.-])', command) is not None
+
+
+__provenance__ = ('original',)

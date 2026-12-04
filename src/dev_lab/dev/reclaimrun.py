@@ -16,7 +16,9 @@ being too slow to run inline. So this module decides nothing; it RUNS that owner
 * a background run has no console, survives its parent, and holds a PER-REPO lock in the git common dir, so a
   second session's run is a no-op; a lock older than :data:`STALE_LOCK_S` is a crashed run's and is taken over;
 * each run removes at most :data:`BATCH` trees and writes every line -- removed, kept with its reason (a real
-  edit is listed, never deleted), deferred -- to ``output/logs/<yy>/<mm>/<dd>/reclaim/``.
+  edit is listed, never deleted), deferred -- to ``output/logs/<yy>/<mm>/<dd>/reclaim/``;
+* the same run is the repository's maintenance tick (:func:`dev_lab.dev.repomaint.tick`: over a threshold, once a
+  day per common dir).
 
 ``python -m dev_lab.dev.reclaimrun [--root R] [--batch N] [--background | --session-start]``; always exits 0.
 """
@@ -34,6 +36,7 @@ from typing import Final, TextIO
 
 from lab_commons.log import emit
 
+from dev_lab.dev import repomaint
 from dev_lab.dev.backgroundrun import detach_argv, held, main_checkout, repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset
 from dev_lab.dev.checkout import worktrees
@@ -61,7 +64,7 @@ def run(
             lines = apply_local(root, declared_branchset(root), occupied=occupied, limit=batch, quiet_s=quiet_s)
         except BranchSetNotDeclared as exc:
             lines = (f'nothing reclaimed: {exc}',)
-        lines = (*lines, *_envs(root)) if lines is not None else None
+        lines = (*lines, *_envs(root), *repomaint.tick(root)) if lines is not None else None
         now = datetime.now().astimezone()
         log = root / 'output' / 'logs' / now.strftime('%y/%m/%d') / 'reclaim' / f'{now:%H%M%S}-{os.getpid()}.log'
         log.parent.mkdir(parents=True, exist_ok=True)

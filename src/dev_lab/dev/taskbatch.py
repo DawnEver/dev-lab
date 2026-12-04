@@ -1,8 +1,8 @@
 """SEVERAL TASK DECISIONS UNDER ONE USER APPROVAL, and a task's SEAT (D426/D427, #1311): the request half of the door.
 
 ``python -m dev_lab.dev.task request ...`` records ONE request listing every item (:func:`items_of`):
-``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, or ``batch
-<file.toml>`` holding ``[[open]] slug=.. goal=.. [seat=..]`` and
+``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, ``modules <slug>
+<module>...``, or ``batch <file.toml>`` holding ``[[open]] slug=.. goal=.. [seat=..] [modules=[..]]`` and
 ``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]`` tables (:func:`parse_file`); ``journal_only`` keeps those
 decisions in the journal only, as ``task close --journal-only`` does.
 The user's ONE ``approve <code>`` grants every item (:func:`dev_lab.dev.taskauthority.grant_from_prompt`), and
@@ -15,6 +15,10 @@ each verb's own dry run, before the first item is applied; one invalid item refu
 A task's seat is its TASK.md front-matter field ``seat: <seat>``, written by ``task open --seat`` and changed by
 ``task seat <slug> <seat>`` (:func:`set_seat`), which spends the user's ``seat`` grant like open and close do. Who may
 approve is unchanged: only the user's own prompt grants.
+
+A task's MODULES (D506) are its TASK.md field ``modules: ["<path>", ...]``, the only home of assignment, written by
+``task open`` (a batch's ``modules``) and changed by ``task modules <slug> <module>...`` (:func:`set_modules`) under
+the user's ``modules`` grant; :func:`dev_lab.dev.taskmodules.check_modules` refuses a module another open task claims.
 """
 
 from __future__ import annotations
@@ -25,19 +29,26 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final, NamedTuple, cast
 
-from dev_lab.dev import taskauthority
+from dev_lab.dev import taskauthority, taskmodules
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, commit, locked
-from dev_lab.dev._task_record import append_line, check_text, open_record, slug_of
+from dev_lab.dev._task_record import append_line, check_seat, check_text, open_record, slug_of
 from dev_lab.dev.taskledger import ledger
 
-__all__ = ['UsageError', 'apply', 'check', 'items_of', 'parse_file', 'run', 'set_seat']
+__all__ = ['UsageError', 'apply', 'check', 'items_of', 'modules_field', 'parse_file', 'run', 'set_modules', 'set_seat']
 
 #: The fields each verb's item may carry, its slug first.
-_FIELDS: Final = {'open': ('slug', 'goal', 'seat'), 'close': ('slug', 'journal_only'), 'seat': ('slug', 'seat')}
+_FIELDS: Final = {
+    'open': ('slug', 'goal', 'seat', 'modules'),
+    'close': ('slug', 'journal_only'),
+    'seat': ('slug', 'seat'),
+    'modules': ('slug', 'modules'),
+}
 #: The tables a batch file may hold.
 _TABLES: Final = ('open', 'close')
 _OPEN_ARGS: Final = 3
 _SEAT_ARGS: Final = 3
+#: A modules item: the slug and at least one module.
+_MODULES_ARGS: Final = 2
 
 
 class _Through(NamedTuple):
@@ -78,7 +89,19 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
         if verb == 'close':
             _journal_only(item.get('journal_only', ''), slug, [n for n, _, _ in found.journal.decisions])
     if verb == 'seat' or item.get('seat'):
-        check_text(item.get('seat', ''), 'the task seat')
+        check_seat(item.get('seat', ''))
+    if verb == 'modules' or item.get('modules'):
+        taskmodules.check_modules(root, slug, _modules(item))
+
+
+def _modules(item: dict[str, str]) -> list[str]:
+    """The modules an item lists (stored comma-joined, as a batch file's TOML array is)."""
+    return [m.strip() for m in item.get('modules', '').split(',') if m.strip()]
+
+
+def modules_field(modules: Sequence[str]) -> str:
+    """The TASK.md ``modules:`` line holding *modules*."""
+    return 'modules: [' + ', '.join(f'"{m}"' for m in modules) + ']'
 
 
 def _journal_only(field: str, slug: str, decisions: Sequence[int]) -> list[int]:
@@ -146,6 +169,8 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
         return [{'verb': 'close', 'slug': slug} for slug in rest]
     if sub == 'seat' and len(words) == _SEAT_ARGS:
         return [{'verb': 'seat', 'slug': rest[0], 'seat': rest[1]}]
+    if sub == 'modules' and len(rest) >= _MODULES_ARGS and not seat:
+        return [{'verb': 'modules', 'slug': rest[0], 'modules': ','.join(rest[1:])}]
     if sub == 'batch' and len(rest) == 1 and not seat:
         return parse_file(Path(rest[0]))
     raise UsageError(sub)
@@ -154,7 +179,7 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
 def set_seat(slug: str, seat: str, *, date: str | None = None, dry_run: bool = False) -> str:
     """Set task *slug*'s ``seat:`` field, spending the user's ``seat`` grant; the journal line written."""
     root = ledger()
-    check_text(seat, 'the task seat')
+    check_seat(seat)
     with locked(root):
         found = open_record(root, slug)
         authority = taskauthority.consume(root, 'seat', slug, dry_run=dry_run)
@@ -171,13 +196,33 @@ def set_seat(slug: str, seat: str, *, date: str | None = None, dry_run: bool = F
     return line
 
 
+def set_modules(slug: str, modules: Sequence[str], *, date: str | None = None, dry_run: bool = False) -> str:
+    """Set task *slug*'s ``modules:`` field, spending the user's ``modules`` grant; the journal line written."""
+    root = ledger()
+    with locked(root):
+        found = open_record(root, slug)
+        taskmodules.check_modules(root, slug, modules)
+        authority = taskauthority.consume(root, 'modules', slug, dry_run=dry_run)
+        said = f'modules: {", ".join(modules)} (authority {authority})'
+        line = append_line(found, 'progress', said, date, dry_run=True)
+        if dry_run:
+            return line
+        head = found.dir / 'TASK.md'
+        front, sep, body = head.read_text(encoding='utf-8').partition('\n---\n')
+        front = re.sub(r'(?m)^modules: .*\n?', '', front).rstrip('\n') + '\n' + modules_field(modules)
+        head.write_text(front + sep + body, encoding='utf-8')
+        append_line(found, 'progress', said, date)
+        commit(root, f'chore(tasks): modules {slug}', slug)
+    return line
+
+
 def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -> str:
     from dev_lab.dev import task  # noqa: PLC0415 -- the door's verbs import this module
 
     verb, slug, date = item['verb'], item['slug'], through.date
     if verb == 'open':
-        where = task.open_task(slug, item['goal'], seat=item.get('seat', ''), date=date, forge=through.forge,
-                               dry_run=dry_run)  # fmt: skip
+        where = task.open_task(slug, item['goal'], seat=item.get('seat', ''), modules=_modules(item), date=date,
+                               forge=through.forge, dry_run=dry_run)  # fmt: skip
         return f'[task] opened {slug} at {where.as_posix()}'
     if verb == 'close':
         found = open_record(ledger(), slug)
@@ -186,6 +231,8 @@ def _one(item: dict[str, str], cwd: Path, *, dry_run: bool, through: _Through) -
             slug, cwd=cwd, journal_only=kept, date=date, forge=through.forge, branches=through.branches, dry_run=dry_run
         )
         return f'[task] closed {slug}; archived to {where.as_posix()}'
+    if verb == 'modules':
+        return f'[task] {set_modules(slug, _modules(item), date=date, dry_run=dry_run)}'
     return f'[task] {set_seat(slug, item["seat"], date=date, dry_run=dry_run)}'
 
 
@@ -212,7 +259,7 @@ def apply(
 
 
 def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False) -> str:
-    """The CLI's ``request``, ``apply`` and ``seat`` verbs; :class:`UsageError` when the words do not fit."""
+    """The CLI's ``request``, ``apply``, ``seat`` and ``modules`` verbs; :class:`UsageError` when words do not fit."""
     if verb == 'apply':
         if len(words) != 1:
             raise UsageError(verb)
@@ -221,6 +268,10 @@ def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: 
         if len(words) != _SEAT_ARGS - 1:
             raise UsageError(verb)
         return f'[task] {set_seat(words[0], words[1], dry_run=dry_run)}'
+    if verb == 'modules':
+        if len(words) < _MODULES_ARGS:
+            raise UsageError(verb)
+        return f'[task] {set_modules(words[0], words[1:], dry_run=dry_run)}'
     items = items_of(words, seat=seat)
     check(ledger(), items)
     listed = '\n'.join(f'  {_named(i)}' for i in items)
