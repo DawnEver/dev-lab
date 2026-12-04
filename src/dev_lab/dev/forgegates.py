@@ -9,9 +9,10 @@ in, :mod:`dev_lab.dev._ready_approval`); an undeclared repo is never asked:
 * ``one_pr_per_task = true`` -- ``ONE-PR-PER-TASK`` (D322): the task is the issue the PR body references
   (``Refs #N``, or a closing verb, :data:`dev_lab.dev.issueref.REF_VERBS`); a ready is refused while another open PR
   references the same issue. A body referencing none names no task and is not judged here.
-* ``evidence_at_head = true`` -- ``EVIDENCE-AT-HEAD`` (D320): a ready is refused unless the head carries a
+* ``evidence_at_head = true`` -- ``EVIDENCE-AT-HEAD`` (D320, D125 (d)): a ready is refused unless the head carries a
   ``success`` commit status under :data:`~dev_lab.dev.forgecontexts.EVIDENCE_PREFIX` -- the author's own run,
-  posted on the head sha.
+  posted on the head sha -- or its current MERGE CANDIDATE a ``success`` test part (:mod:`dev_lab.dev.forgecandidate`:
+  the candidate's parts are the evidence). The body's ``VERDICT`` line is no evidence for it (D125 (d)).
 * ``reviewer_at_head = true`` -- ``D323-REVIEWER``, CONTRACTS TIER ONLY (D335 (2)): a head changing a path the
   repo declares guarded (:func:`dev_lab.dev.forgereview_independent.guarded`: a frozen path, a declared IR schema,
   a contracts tree -- derived from the declarations, never listed here) is refused unless a forge review APPROVED
@@ -28,8 +29,9 @@ seat. Evidence is the author's local verification in the PR BODY -- a passing ``
 stamp, :data:`dev_lab.dev.logref.MARKER`), plus a cargo test or clippy summary line when the diff touches Rust. A
 review is required only where the diff touches a path matching ``[tool.dev_lab.ready] substantive`` (globs the repo
 declares; dev-lab hard-codes none). Behind never blocks; only a textual conflict with the target sends a PR back.
-``EVIDENCE-AT-HEAD`` accepts that body evidence beside an ``evidence/*`` status, and a repo declaring ``substantive``
-has ``D323-REVIEWER`` fire on those globs instead of the derived guarded set. ``forge admission`` posts the record.
+Neither the ready gates nor the landing gate ask that body evidence (D125 (d)); ``forge admission`` still records it.
+A repo declaring ``substantive`` has ``D323-REVIEWER`` fire on those globs instead of the derived guarded set.
+``forge admission`` posts the record.
 
 The changed paths and the reviews are read from the forge (``pulls/N/files``, ``pulls/N/reviews``), never the
 checkout, so both doors work from any checkout of the repo.
@@ -46,12 +48,14 @@ from typing import TYPE_CHECKING, Final, cast
 from dev_lab.dev import breakglassfrozen, frozen
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.forgecandidate import current, is_part
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
 from dev_lab.dev.forgepulls import pages, pr_list
 from dev_lab.dev.forgereview_independent import guarded
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.issueref import REF_VERBS
 from dev_lab.dev.logref import MARKER
+from dev_lab.dev.trialmerge import rev
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -286,20 +290,30 @@ def _one_pr(client: Client, pull: PullRequest) -> list[Wall]:
     return walls
 
 
-def _evidence(client: Client, pull: PullRequest) -> list[Wall]:
+def _evidence(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     statuses = status_list(client, pull.head_sha)
     if any(one.context.startswith(EVIDENCE_PREFIX) and one.state == 'success' for one in statuses):
         return []
-    if admission(changed_paths(client, pull.number), pull.body, conflict=False, substantive=()).evidence_present:
-        return []  # the author's local VERDICT line (and cargo line, on a Rust diff) in the body (D394)
+    if _candidate_passed(root, client, pull):
+        return []  # D125 (d): the merge candidate's parts are the evidence
     held = [f'{one.context}={one.state}' for one in statuses if one.context.startswith(EVIDENCE_PREFIX)]
     seen = f' (it carries {", ".join(held)})' if held else ''
     return [Wall(
         EVIDENCE,
-        f'head {pull.head_sha[:12]} carries no success {EVIDENCE_PREFIX}* status{seen}: no evidence at it (D320)',
-        f'run the evidence on this head and post it (verify --post), then rerun python -m dev_lab.dev.forge pr ready '
-        f'{pull.number}',
+        f'head {pull.head_sha[:12]} carries no success {EVIDENCE_PREFIX}* status{seen} and its merge candidate no '
+        f'success {CONTEXT_PREFIX}<part>: no evidence at it (D320, D125 (d))',
+        f'let a part of its merge candidate pass, or run the evidence on this head and post it (verify --post), then '
+        f'rerun python -m dev_lab.dev.forge pr ready {pull.number}',
     )]  # fmt: skip
+
+
+def _candidate_passed(root: Path, client: Client, pull: PullRequest) -> bool:
+    """Whether *pull*'s current merge candidate (:func:`dev_lab.dev.forgecandidate.current`) holds a passing part."""
+    tip = rev(root, f'refs/remotes/origin/{pull.base}')
+    candidate = current(root, pull.number, tip, pull.head_sha) if tip else None
+    return candidate is not None and any(
+        is_part(one.context) and one.state == 'success' for one in status_list(client, candidate)
+    )
 
 
 def _reviewer(root: Path, client: Client, pull: PullRequest, rule: str) -> list[Wall]:
@@ -323,7 +337,7 @@ def ready_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     if declares(root, ONE_PR):
         walls += _one_pr(client, pull)
     if declares(root, EVIDENCE):
-        walls += _evidence(client, pull)
+        walls += _evidence(root, client, pull)
     walls += merge_walls(root, client, pull)
     return walls
 

@@ -150,18 +150,15 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
 }
 
 
-def _ready_refusals(root: Path, client: Client, pull: PullRequest) -> list[str]:
-    """The ready door's judgment: a current head (:mod:`prcurrent`) inside its task's scope (TASK-SCOPE)."""
-    return [*prcurrent.ready_refusals(root, client, pull), *forgetaskplan.scope_refusals(root, client, pull)]
-
-
 #: The ``pr`` verbs owned by a door module of their own; every other ``pr`` verb is the issue/PR door's.
 PR_VERBS: dict[str, Callable[[list[str]], int]] = {
     'breakglass': forgebreakglass.merge_main,
     'close-landed': prlanded.main,
     'close-superseded': prsuperseded.main,
     'continue': prcontinue.main,
-    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=_ready_refusals, gates=ready_walls),
+    # D125 (d): a head inside its task's scope (TASK-SCOPE) is readied however far behind integration it is -- its
+    # merge candidate's parts are the evidence, judged at merge time (PR-HEAD-IS-CURRENT is no ready condition).
+    'ready': lambda argv: forgedraft.main(['ready', *argv], judge=forgetaskplan.scope_refusals, gates=ready_walls),
     'draft': lambda argv: forgedraft.main(['draft', *argv], judge=prcurrent.ready_refusals),
     'hold': lambda argv: forgehold.main(['hold', *argv]),
     'release': lambda argv: forgehold.main(['release', *argv]),

@@ -4,9 +4,11 @@ Landing is the forge's server-side merge alone -- the merge decision's (:func:`d
 serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N [--queue]``,
 :mod:`dev_lab.dev.forgebreakglass`); no local train. Both ask :func:`landing_walls`, so a condition is stated once:
 
-* :data:`ADMISSION` -- the PR passes its admission (:func:`dev_lab.dev.forgeadmission.admitted`, read live from the
-  forge, the record ``forge admission`` posts): no textual conflict with the target and the evidence its diff asks
-  for in the body. Admission's review clause is judged by :data:`REVIEW` below, never twice.
+* :data:`ADMISSION` -- the PR passes its admission's conflict clause (:func:`dev_lab.dev.forgeadmission.admitted`,
+  read live from the forge, the record ``forge admission`` posts): no textual conflict with the target. Its body
+  evidence clause (a ``VERDICT`` line) is no landing condition (user ruling D125 (d)): the merge candidate's parts
+  are the evidence (:mod:`dev_lab.dev.forgecandidate`), which the merge decision reads. Admission's review clause is
+  judged by :data:`REVIEW` below, never twice.
 * ``USER-FROZEN-FILES`` -- no unreceipted change to a frozen path (:func:`dev_lab.dev.forgegates.frozen_walls`, #1269).
 * :data:`PRODUCER` -- the repo's ``tests`` role is bound to THE producer its forge accepts (:data:`ACCEPTED`, user
   ruling 2026-12-02, a standing principle): a gitea repo lands only on the HPC verification accounts' ``tests/<part>``
@@ -18,8 +20,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
 * :data:`FIRST_REVIEW` -- no seat's first-review changes verdict stands (:mod:`dev_lab.dev.forgefirstreview`):
   with no verdict nothing is asked; a standing one is answered by that seat's approval or the integrator's override.
 
-BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
-:data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
+BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW` and
+:data:`FIRST_REVIEW` are not asked, its opt-in
 :func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause or the frozen check.
 """
 
@@ -52,17 +54,16 @@ ACCEPTED: Final = {'gitea': HPC, 'github': CI}
 def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: bool) -> list[Wall]:
     """Why *pull*'s head may not land under *root*'s declarations; empty when nothing refuses.
 
-    *breakglass*: the door is a user wave, which waives the tests (the producer and the body's test evidence) and the
-    review, never a merge conflict or frozen files.
+    *breakglass*: the door is a user wave, which waives the tests (the producer) and the review, never a merge
+    conflict or frozen files.
     """
     head, record = admitted(root, client, pull.number)
     walls: list[Wall] = []
-    if record.conflict or (not breakglass and not record.evidence_present):
-        said = record.conflict_line if breakglass else record.describe()
+    if record.conflict:
         walls.append(Wall(
             ADMISSION,
-            f'#{pull.number} head {head[:12]} is not admitted -- {said}',
-            f'supply what it names (sync a conflict; put the VERDICT line in the PR body), push; python -m '
+            f'#{pull.number} head {head[:12]} is not admitted -- {record.conflict_line}',
+            f'merge the target into the branch (python -m dev_lab.dev.forge sync), push; python -m '
             f'dev_lab.dev.forge admission {pull.number} says the record',
         ))  # fmt: skip
     walls += frozen_walls(root, pull)

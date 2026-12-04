@@ -51,17 +51,14 @@ def test_an_admitted_head_with_hpc_verdicts_meets_no_wall(tmp_path: Path, monkey
     assert _rules(tmp_path, forge, _pull(forge)) == []
 
 
-def test_a_head_without_its_evidence_is_refused_naming_admission(
+def test_a_head_without_a_verdict_line_lands_its_candidate_parts_being_the_evidence(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """D125 (d): the body VERDICT line is no landing condition. PLANTED CONTROL: a conflict still refuses (below)."""
     _repo(tmp_path)
     _bound(monkeypatch, HPC)
     forge = StateForge()
-    number = _pull(forge, body='trust me')
-    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=False)
-    assert wall.rule == ADMISSION
-    assert 'VERDICT line' in wall.cause
-    assert f'forge admission {number}' in wall.door
+    assert _rules(tmp_path, forge, _pull(forge, body='trust me')) == []
 
 
 def test_a_gitea_repo_lands_only_on_hpc_verdicts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,7 +163,7 @@ def test_one_gate_refuses_every_missing_condition_at_once(tmp_path: Path, monkey
     _bound(monkeypatch, CI)
     forge = StateForge()
     number = _pull(forge, body='', paths=(SCHEMA,))
-    assert _rules(tmp_path, forge, number) == [ADMISSION, PRODUCER, REVIEW]
+    assert _rules(tmp_path, forge, number) == [PRODUCER, REVIEW]
 
 
 def test_break_glass_names_the_files_git_finds_conflicted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

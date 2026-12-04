@@ -10,15 +10,36 @@ Every change is a SHORT-LIVED branch cut from `integrate/main` and returned by a
 1. Cut `pr/<topic>` from `origin/integrate/main` (`ephemeral = ['pr/*']` lets it be pushed with no row), push it,
    and open a PR into `integrate/main` (`forge pr create`). Sync with `forge sync`, never rebase.
 2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (user ruling 2026-11-04, after dev-lab#78
-   merged red): every part PASS at the head; promotion to `main` asks scope full. Each tick (`forge integration`,
+   merged red): every part PASS at the PR's MERGE CANDIDATE; promotion to `main` asks scope full.
+
+   THE MERGE CANDIDATE (user ruling D125 (b), `dev_lab.dev.forgecandidate`): each tick the forge builds
+   `merge(tip, head)` -- the tree its own trial merge writes, as a commit with parents (integration tip, head), a fixed
+   forge identity and a deterministic date -- and pushes it to `refs/merge-candidates/<N>`. That namespace is no
+   branch: ORIGIN-HOLDS-ONLY-DECLARED-BRANCHES judges `refs/heads/*` alone, so nothing is declared or listed as
+   branch debt, and the candidate is deleted with its PR. Every host's fetch mirrors it, and the schedule offers
+   the PR's CURRENT candidate in place of its head (same ref and class, so a newer candidate supersedes the older).
+   The head's verdicts are carried onto it where integration's changes reach no test (`forgecarry.equivalent`), a
+   rebuilt candidate of the same tree takes its parts whole, and its run is incremental like any PR's -- so only
+   what the merge could change re-runs. The decision reads the candidate's test parts and the head's every other
+   status (review, security, push gates). It is still the forge's server-side merge of the head that lands: the
+   candidate is evidence, never a local train (the 2026-12-02 ruling stands). A repo whose parts forge Actions
+   post (`merge_checks`, or `tests` bound to `ci`) reads them at the head. Each tick (`forge integration`,
    and every `forge serve`), a PR whose parts, review and `tests/security` stand, whose head merges cleanly into `integrate/main`, and whose merge passes the
    merge audit is MERGED BY THE FORGE: a merge commit carrying `Merged-Branch: <head>` and `Forge-Pull: <N>`
    (`dev_lab.dev.forgemerge`), the `pr/*` head deleted with it. Otherwise its one integration comment says
    what is missing -- on a conflict, "merge `integrate/main` into the branch".
 
+   TIP-RED-STOPS-MERGES (user ruling D125 (a), after #1368: two PRs green at their own heads broke integration
+   together): while the integration tip tracks a Cargo workspace and its `tests/cargo` is failing or NOT YET RUN, the
+   decision merges NO PR (`dev_lab.dev.forgetipred`). The wall names the last merged PR (the tip's `Forge-Pull:`)
+   and two doors -- revert it through the forge (a PR of `git revert -m 1 <tip>`), or a fix PR -- and either is
+   admitted by one PR body line, `Fixes-Red: <tip sha>`. The line names THAT tip, so it expires when the tip moves
+   and never waives the next red.
+
    LANDING IS THE FORGE'S SERVER-SIDE MERGE ALONE (user ruling 2026-12-02; no local train): the merge decision and
    break-glass (`forge pr breakglass N [--queue]`) ask ONE gate, `dev_lab.dev.forgelanding.landing_walls` --
-   admission passed, no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
+   admission's conflict clause passed (no body `VERDICT` line is asked: the merge candidate's parts are the
+   evidence, user ruling D125 (d)), no unreceipted frozen change, the repo's `tests` bound to an HPC producer (its parts PASS are the
    decision's own reading), and a `tests/review` success on an admission-substantive head. Break-glass waives the
    last two, never the first two; a repo with no producer yet is refused by name, its door break-glass `--queue`.
    Every forge merge, either door, deletes the head branch LOSSLESSLY (`forgemergecall.delete_merged_head`): only
@@ -81,6 +102,10 @@ a merge commit (`Merged-Branch: <integration>`, first parent the head), never a 
 the head's own name. The conflicted lock is relocked inside the merge commit through
 the dependency door. The new head gets its parts by the normal path, then merges like any other PR.
 
+- A conflict in `uv.lock` ALONE never refuses a merge (user ruling D125 (e)): the merge candidate is built with
+  integration's lock relocked through this same door (`forgeautosync.relocked_tree`, integration the first
+  parent), so its parts run at once, and the decision WAITS (`forgemerge.LOCK_ALONE`) while auto-sync relocks
+  the head; the synced head's candidate holds the same tree and takes those parts whole.
 - Once per integration tip per head: each outcome is an `integration/sync` status on the head naming the tip,
   and a serving host's `pending` claim keeps N hosts to one (a claim older than 1 h is presumed dead).
 - It never resolves a textual conflict outside `uv.lock`, never touches a head outside `ephemeral` or one
@@ -345,9 +370,9 @@ derived = [{ branch = "pr/relock", producer = "dev_lab.dev.relock" }]
 The base row `pr-current` (`dev_lab.dev.prcurrent`, user ruling 2026-11-07) WARNS on a `pr/*` push whose tip
 lacks `origin/<integration>` (fetched afresh; a failed fetch is named) or whose `uv.lock` is not the one
 `origin/<integration>` holds, naming `forge sync`, and never refuses it (`advisory = true`, dev-lab #661): on the forge `pr-current` is an
-ALARM, never a merge condition (W5, dev-lab#644; the trial merge at merge time decides). `forge pr ready` refuses on
-the same judgment of the pushed head -- never on the local tree, so it works from any checkout (user ruling
-2026-11-13). A head holding integration's lock is current however old its pins are: lock lag is the integration
+ALARM, never a merge condition (W5, dev-lab#644; the trial merge at merge time decides). `forge pr ready` does NOT
+ask it (user ruling D125 (d)): a head behind integration is readied, and its merge candidate's parts are the
+evidence; only a draft declaring `ready when current` is readied by the serve on this judgment. A head holding integration's lock is current however old its pins are: lock lag is the integration
 branch's, fixed by the one relock pull request, and `forge sync` on a child merges and commits no relock
 ([PR-HEAD-IS-CURRENT](refusals.md#pr-head-is-current)).
 

@@ -35,7 +35,9 @@ A PR IS MERGED WHEN, and only when, read from the object store and the forge (a 
 checks standing ``success`` (:func:`~dev_lab.dev.forgemergewaits.checks_wait`) IN PLACE of the first, fourth and
 fifth conditions, which a serve host posts):
 
-* its head's GATING test parts all stand PASS (:func:`~dev_lab.dev.forgemergewaits.parts_wait`): ``tests/base``,
+* its MERGE CANDIDATE's GATING test parts all stand PASS -- ``merge(tip, head)``, pushed by the integration tick to
+  ``refs/merge-candidates/<N>`` (:mod:`dev_lab.dev.forgecandidate`, D125 (b)); a repo whose parts Actions post reads
+  the head's (:func:`~dev_lab.dev.forgemergewaits.parts_wait`): ``tests/base``,
   ``tests/cargo``, its hosted parts, and ``tests/windows`` and ``tests/base@windows`` under the family's default
   ``merge_systems``; a hand part is
   named, never waited on (:func:`~dev_lab.dev.forgemergewaits.hand_parts`, user ruling 2026-11-10);
@@ -53,7 +55,9 @@ fifth conditions, which a serve host posts):
   never disarms it; absent, ``error`` or ``failure`` waits. ``pr-current``, ``lock/lag`` and ``hooks-wired`` are
   ALARMS, never waited on (W5, dev-lab#644): a stale head is judged by the trial merge below, at merge time;
 * its head merges into ``origin/<integration>`` with no conflict (it contains integration, or the
-  three-way merge is clean -- :func:`dev_lab.dev.trialmerge.trial`);
+  three-way merge is clean -- :func:`dev_lab.dev.trialmerge.trial`); a conflict in ``uv.lock`` ALONE is never a
+  refusal (D125 (e)) -- the candidate carries the lock relocked, and the PR waits (:data:`LOCK_ALONE`) while
+  auto-sync relocks its head the same way;
 * the merge commit the forge will write passes the merge audit
   (:func:`dev_lab.dev.mergeaudit.judge`, the same judgment the commit-msg hook makes) -- its message
   names the branch (``Merged-Branch:``), so INTEGRATION-IS-MERGES-ONLY holds of it too;
@@ -64,6 +68,8 @@ fifth conditions, which a serve host posts):
   merge is the one place no client can skip it; a repo declaring no such row is not judged on messages;
 * a head that adds a crate (a ``Cargo.toml``) carries a measured ``Port-Measured:`` trailer
   (:func:`dev_lab.dev.portmeasure.unmeasured`, MEASURE-BEFORE-PORTING);
+* integration's tip does not stand red: while its ``tests/cargo`` is failing or not yet run, only a fix PR naming
+  that tip (``Fixes-Red: <sha>``) merges (:mod:`dev_lab.dev.forgetipred`, TIP-RED-STOPS-MERGES, D125 (a));
 * every merge commit its head adds over integration declares each file its parents conflict on
   (:func:`dev_lab.dev.mergeresolution.unresolved`, MERGE-RESOLUTION-DECLARED) -- the one place no client and no
   web-UI merge can skip it.
@@ -82,6 +88,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal
+from dev_lab.dev.forgecandidate import current, on_candidate, ref
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import WAITING
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -95,14 +102,16 @@ from dev_lab.dev.forgereview_declared import load_review
 from dev_lab.dev.forgereview_gate import review_gate
 from dev_lab.dev.forgereview_independent import independence
 from dev_lab.dev.forgestatus import fingerprints_at, status_list
+from dev_lab.dev.forgetipred import tip_red
 from dev_lab.dev.hostedparts import pull_request_parts
+from dev_lab.dev.lockcheck import LOCK
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.mergeresolution import unresolved
 from dev_lab.dev.portmeasure import unmeasured
 from dev_lab.dev.reviewcap import unreviewed_waiver
-from dev_lab.dev.roles import REVIEW, TESTS, Unbound, roles_at
+from dev_lab.dev.roles import HPC, REVIEW, TESTS, Unbound, roles_at
 from dev_lab.dev.sessionbranch import MERGED_BRANCH
-from dev_lab.dev.trialmerge import trial
+from dev_lab.dev.trialmerge import rev, trial
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgestatus import CommitStatus
@@ -113,6 +122,7 @@ if TYPE_CHECKING:
 __all__ = [
     'EXTERNAL',
     'FORGE_PULL',
+    'LOCK_ALONE',
     'Decision',
     'decide',
     'external',
@@ -123,6 +133,12 @@ __all__ = [
 
 #: The merge decision's ``pending`` line for a PR the forge never merges (:func:`external`).
 EXTERNAL: Final = 'external PR: a maintainer merges it'
+
+#: The wait of a head whose merge conflicts in the lock ALONE (D125 (e)): a wait, never a refusal.
+LOCK_ALONE: Final = (
+    f'its {LOCK} relocked: it and `{{into}}` differ in {LOCK} alone -- the merge candidate carries it relocked, and '
+    f'auto-sync merges `{{into}}` into the head relocking it the same way; it then merges'
+)
 
 #: The trailer naming the pull request a forge merge closed.
 FORGE_PULL: Final = 'Forge-Pull'
@@ -169,12 +185,14 @@ def decide(
     reviewed: Reviewed,
     waiver: str | None = None,
     record: str = '',
+    parts_at: str = '',
 ) -> Decision:
     """What PR *number* (*branch* at *head*) lacks to be merged into ``origin/<integration>``; writes nothing.
 
     *waiver* (:func:`dev_lab.dev.reviewcap.unreviewed_waiver`) waives the review condition alone, and the message and
     the decision carry it. *record* is the PR body: a red test part it puts on record (``Red-On-Record:``) reads
-    as ran (RED-INTEGRATION-MERGES); every other red still waits, named with that door.
+    as ran (RED-INTEGRATION-MERGES); every other red still waits, named with that door. *parts_at* is the merge
+    candidate whose test parts *statuses* carry (:func:`dev_lab.dev.forgecandidate.on_candidate`); default *head*.
     """
     hosted = _hosted(root)
     unrecorded = off_record(statuses, record, systems=policy.merge_systems, hosted=hosted)
@@ -193,23 +211,13 @@ def decide(
         title, _, trailers = message.partition('\n\n')
         message = f'{title}\n\n{waiver}\n\n{trailers}'
     try:
-        waits = status_waits(policy, head, statuses, tests=roles_at(root).kind(TESTS), hosted=hosted)
+        waits = status_waits(policy, parts_at or head, statuses, tests=roles_at(root).kind(TESTS), hosted=hosted)
     except Unbound as undeclared:  # a malformed producer is named, never merged
         waits = [f'its producer: {undeclared}']
     missing += waits + unrecorded
-    tried = trial(root, base, head)
-    if not tried.clean:
-        files = ', '.join(f'`{name}`' for name in tried.conflicts)
-        missing.append(
-            f'a clean merge: it conflicts with `{into}` in {files} -- merge `{into}` '
-            f'into the branch (python -m dev_lab.dev.forge sync) and push it'
-        )
-    else:
-        try:
-            problems = judge(root, [base, head], tried.tree, message, roots=policy.test_roots, label=f'#{number}')
-        except MergeAuditError as error:
-            problems = (str(error),)
-        missing += [f'a merge the audit passes: {problem}' for problem in problems]
+    merging, lock_alone = _merge_waits(root, policy, base=base, head=head, message=message, number=number)
+    waits += lock_alone
+    missing += merging + lock_alone
     if (off := message_wait(root, base, head)) is not None:
         missing.append(f'conventional commit messages: {off}')
     try:
@@ -234,6 +242,28 @@ def decide(
     return Decision(tuple(missing), message, unreviewed, waived, notes, waiting)
 
 
+def _merge_waits(
+    root: Path, policy: Policy, *, base: str, head: str, message: str, number: int
+) -> tuple[list[str], list[str]]:
+    """What the merge itself lacks -- a clean merge the audit passes -- and, apart, the lock-alone wait (D125 (e))."""
+    into = policy.integration
+    tried = trial(root, base, head)
+    if tried.conflicts == (LOCK,):  # never a refusal: the candidate is relocked, auto-sync relocks the head
+        return [], [LOCK_ALONE.format(into=into)]
+    if not tried.clean:
+        files = ', '.join(f'`{name}`' for name in tried.conflicts)
+        conflicted = (
+            f'a clean merge: it conflicts with `{into}` in {files} -- merge `{into}` '
+            f'into the branch (python -m dev_lab.dev.forge sync) and push it'
+        )
+        return [conflicted], []
+    try:
+        problems = judge(root, [base, head], tried.tree, message, roots=policy.test_roots, label=f'#{number}')
+    except MergeAuditError as error:
+        problems = (str(error),)
+    return [f'a merge the audit passes: {problem}' for problem in problems], []
+
+
 def _hosted(root: Path) -> frozenset[str]:
     """The hosted parts *root*'s pull requests produce (:func:`pull_request_parts`); none without a pyproject."""
     pyproject = root / 'pyproject.toml'
@@ -248,6 +278,26 @@ def _notes(
     alarmed = alarms_said(statuses)
     alarm = f'alarms, never a merge condition: {alarmed}' if alarmed else None
     return (*unjudged, *filter(None, [hand_note(statuses, systems=systems, hosted=hosted), alarm]))
+
+
+def _candidate(root: Path, policy: Policy, *, number: int, head: str) -> tuple[str, tuple[str, ...]]:
+    """PR *number*'s current merge candidate (D125 (b)) and the wait when a serve-tested head merging cleanly has none.
+
+    Only a repo whose parts a serve host produces reads one: declared ``merge_checks`` and ``ci``-bound tests are
+    posted by forge Actions on the head. A conflicting head has no candidate; the decision names its conflict.
+    """
+    tip = rev(root, f'refs/remotes/origin/{policy.integration}')
+    if tip is None or policy.merge_checks or roles_at(root).kind(TESTS) != HPC:
+        return '', ()
+    if (found := current(root, number, tip, head)) is not None:
+        return found, ()
+    if (tried := trial(root, tip, head)).conflicts and tried.conflicts != (LOCK,):
+        return '', ()
+    unbuilt = (
+        f'its merge candidate: merge({tip[:12]}, {head[:12]}) is not yet published -- the integration tick '
+        f'pushes it to {ref(number)} and its parts are produced there'
+    )
+    return '', (unbuilt,)
 
 
 def external(client: Client, pull: PullRequest) -> bool:
@@ -283,6 +333,9 @@ def hidden_reds(
 def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: int, head: str) -> Decision:
     """:func:`decide` on PR *number*'s *head* as the forge holds it now: its statuses."""
     statuses = [one for one in status_list(client, head) if one.context != MERGE_READY_CONTEXT]
+    candidate, unbuilt = _candidate(root, policy, number=number, head=head)
+    if candidate:  # D125 (b): the test parts are the merge candidate's, every other status the head's
+        statuses = list(on_candidate(statuses, status_list(client, candidate)))
     try:
         reviewed = review_gate(client, base=policy.integration, by=roles_at(root).kind(REVIEW))
     except ValueError as config:  # a declaration that cannot gate is this PR's wait, never the tick's crash
@@ -302,10 +355,11 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         reviewed=reviewed,
         waiver=waiver,
         record=pull.body,
+        parts_at=candidate,
     )
-    others = found.others
+    others = (*unbuilt, *found.others)
     if (
-        hidden := hidden_reds(lambda ref: fingerprints_at(client, ref), head, policy.integration, statuses)
+        hidden := hidden_reds(lambda ref: fingerprints_at(client, ref), candidate or head, policy.integration, statuses)
     ) is not None:
         others = (hidden, *others)
     if external(client, pull):  # INTERNAL-ONLY (2026-11-05): never merged by the forge, whatever else is green
@@ -314,6 +368,8 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
     others = (*map(str, merge_walls(root, client, pull)), *others)  # D323-REVIEWER: contracts tier only (D335 (2))
     others = (*map(str, landing_walls(root, client, pull, breakglass=False)), *others)  # the landing gate
+    if (red := tip_red(root, client, policy, pull.body)) is not None:  # TIP-RED-STOPS-MERGES (D125 (a))
+        others = (red, *others)
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too

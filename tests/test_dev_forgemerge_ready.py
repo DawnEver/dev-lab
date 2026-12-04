@@ -9,9 +9,9 @@ from typing import Any
 import pytest
 from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, HPC_REVIEWED, carry
-from test_dev_forgemerge import _MANIFEST, _work
+from test_dev_forgemerge import _MANIFEST, _work, candidate_of
 
-from dev_lab.dev import forgecli, forgemergecall, forgemergeready
+from dev_lab.dev import forgecandidate, forgecli, forgemergecall, forgemergeready
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT, NOT_PARTS
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -46,8 +46,19 @@ def _pr(
     for context, description in _GREEN if green else _GREEN[:2]:
         forge.login = GITEA_ACTIONS_LOGIN if context == 'tests/review' else 'a'  # the review job: null creator
         status_post(forge, head, context=context, state='success', description=description)
+    if base == 'integrate/main':
+        _green_candidate(work, forge, number, head)
     forge.login = 'a'
     return work, forge, number, head
+
+
+def _green_candidate(work: Path, forge: StateForge, number: int, head: str, branch: str = 'pr/x') -> str:
+    """PR *number*'s merge candidate held here with every test part *head* carries posted on it too (D125 (b))."""
+    candidate = candidate_of(work, number, head, branch)
+    for one in status_list(forge, head):
+        if forgecandidate.is_part(one.context):
+            status_post(forge, candidate, context=one.context, state=one.state, description=one.description)
+    return candidate
 
 
 def _merge_ready(forge: StateForge, head: str) -> tuple[str, str]:
@@ -183,6 +194,7 @@ def _hub_pr(tmp_path: Path, *, green: bool = True) -> tuple[Path, StateForge, in
     for context, description in _GREEN if green else _GREEN[:2]:
         forge.login = 'github-actions[bot]' if context == 'tests/review' else 'a'
         status_post(forge, head, context=context, state='success', description=description)
+    _green_candidate(work, forge, number, head)
     forge.login = 'github-actions[bot]'
     return work, forge, number, head
 
@@ -410,6 +422,7 @@ def test_one_pr_whose_judgment_raises_never_stops_the_tick(tmp_path: Path, monke
     stuck = 'b' * 40
     second = forge.add_pull('pr/y', 'integrate/main', sha=stuck)
     third = forge.add_pull('pr/z', 'integrate/main', sha=head)
+    _green_candidate(work, forge, third, head, 'pr/z')
     judged, real = [], forgemergeready.ready
 
     def flaky(root: Path, client: Client, number: int) -> str:

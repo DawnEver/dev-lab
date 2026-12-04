@@ -31,9 +31,10 @@ A DRAFT NEVER STALLS SILENTLY -- a session that has not read this rule would not
 
 ``python -m dev_lab.dev.forge pr ready <N>`` / ``pr draft <N>`` (:func:`main`) move a PR between the two.
 
-READY IS EARNED (user ruling 2026-11-07): :func:`mark_ready` refuses, naming which condition failed, unless the
-PR head is CURRENT -- it contains integration's tip and its lock is fresh against the floated siblings' heads
-(:func:`dev_lab.dev.prcurrent.ready_refusals`, the one judgment the pre-push row reads too). There is no override.
+READY IS EARNED: :func:`mark_ready` refuses, naming which condition failed, on what its *judge* and the declared
+gates find -- for ``forge pr ready`` the task scope (TASK-SCOPE), never whether the head is current (user ruling
+D125 (d): its merge candidate's parts are the evidence); a draft declaring :data:`READY_WHEN` is readied by the
+serve only once CURRENT (:func:`dev_lab.dev.prcurrent.ready_refusals`). There is no override.
 The head's test statuses are NOT a condition: a draft is tested like any head (D395) yet never ready by them, and the
 merge gate already requires them to pass.
 

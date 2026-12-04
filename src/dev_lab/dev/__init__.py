@@ -701,9 +701,10 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
   (``continues #N``) the forge opens: Gitea's serve tick, GitHub's ``continue.yml``, and ``forge pr continue``.
 * :mod:`dev_lab.dev.branchreview` -- the ONE review record per branch: its PRs, oldest first, and every carried
   finding's disposition; what a continuation's review is scoped by and carries (``forge review carry``).
-* :mod:`dev_lab.dev.prcurrent` -- PR-HEAD-IS-CURRENT: ``pr ready`` is refused, and a ``pr/*`` push warned, when the
-  head lacks an ``origin/<integration>`` landing older than the TIME lag window or its lock is not integration's
-  (remedy ``forge sync``); the push is also warned when the pushing venv does not hold what that lock pins.
+* :mod:`dev_lab.dev.prcurrent` -- PR-HEAD-IS-CURRENT: a ``ready when current`` draft stays a draft, and a ``pr/*``
+  push is warned, when the head lacks an ``origin/<integration>`` landing older than the TIME lag window or its lock
+  is not integration's (remedy ``forge sync``); the push is also warned when the pushing venv does not hold what
+  that lock pins.
 * :mod:`dev_lab.dev.branchpolicy` -- BRANCH-POLICY-OBSERVED: an unlanded origin branch past ``max_ahead`` or
   ``max_idle`` keeps one stable-keyed integration issue, closed when it clears; ``prune_duty`` is the ``prune``
   role's one pass, run by its executor (an hpc tick, or the forge feed of the bound host).

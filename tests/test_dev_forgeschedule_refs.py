@@ -15,7 +15,7 @@ from typing import cast
 import pytest
 from lab_commons.compute.model import INTEGRATION, PR
 
-from dev_lab.dev import forgeschedule
+from dev_lab.dev import forgecandidate, forgeschedule
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.forgeschedule import _part_refs, coalesced, load_schedule
 from dev_lab.dev.forgework import Client
@@ -128,3 +128,29 @@ def test_a_declared_train_ref_is_served_as_a_pr_head_for_its_cargo_part_alone(tm
     served = {(ref, sha, kind) for ref, sha, kind, *_ in _served(repo, monkeypatch)}
     assert ('pr/t/train-bh', train, PR) in served
     assert not any(ref == 'pr/t/feature' for ref, *_ in served)
+
+
+def test_a_pr_is_served_as_its_current_merge_candidate_once_published(tmp_path, monkeypatch) -> None:
+    """D125 (b): seats claim the candidate's parts, under the PR's own ref and class.
+
+    PLANTED CONTROLS: before the candidate exists, and once the tip moved past it, the head itself is served.
+    """
+    repo = _repo(tmp_path)
+    _git(repo, 'checkout', '-q', '-b', 'pr/x/one')
+    head = _commit(repo, 'x', '2026-11-30T10:00:00+00:00')
+    _git(repo, 'checkout', '-q', _INTEGRATION)
+    _publish(repo)
+    pull = PullRequest(7, 't', 'open', '', 'u', 'me', 'pr/x/one', _INTEGRATION, head)
+    served = {(ref, sha, kind) for ref, sha, kind, *_ in _served(repo, monkeypatch, (pull,))}
+    assert ('pr/x/one', head, PR) in served
+    tip = _git(repo, 'rev-parse', _INTEGRATION)
+    tree = _git(repo, 'merge-tree', '--write-tree', tip, head)
+    candidate = forgecandidate.build(repo, tip, head, tree, 'chore(merge): pr/x/one')
+    _git(repo, 'update-ref', forgecandidate.ref(7), candidate)
+    served = {(ref, sha, kind) for ref, sha, kind, *_ in _served(repo, monkeypatch, (pull,))}
+    assert ('pr/x/one', candidate, PR) in served
+    assert not any(sha == head for _, sha, _ in served)
+    _commit(repo, 'moved', '2026-11-30T13:00:00+00:00')
+    _publish(repo)
+    served = {(ref, sha, kind) for ref, sha, kind, *_ in _served(repo, monkeypatch, (pull,))}
+    assert ('pr/x/one', head, PR) in served

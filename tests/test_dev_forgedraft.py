@@ -17,7 +17,7 @@ from _forge_state import StateForge
 from test_dev_forgemerge_ready import _merge_ready, _pr
 from test_dev_forgereview import _DECLARED, FakeCommand, _can, _forge, _work
 
-from dev_lab.dev import forgedraft
+from dev_lab.dev import forgecli, forgedraft, forgetaskplan, prcurrent
 from dev_lab.dev._ready_approval import declares_approval
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecli import _declared_body
@@ -259,3 +259,29 @@ def test_d299_on_github_the_guard_reads_the_prs_comments_before_the_mutation(tmp
 def test_d299_a_declaration_that_is_not_a_boolean_is_refused(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match='approval_at_head'):
         declares_approval(_declaring(tmp_path, '"yes"'))
+
+
+def test_the_ready_door_judges_the_task_scope_and_never_whether_the_head_is_current(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D125 (d): a behind head is readied, its merge candidate's parts being the evidence.
+
+    PLANTED CONTROL: the task-scope judgment the door keeps still refuses.
+    """
+    seen: dict[str, object] = {}
+
+    def door(argv: list[str], **kwargs: object) -> int:
+        seen.update(kwargs, argv=argv)
+        return 0
+
+    monkeypatch.setattr(forgedraft, 'main', door)
+    monkeypatch.setattr(prcurrent, 'ready_refusals', lambda *_a, **_k: ['PR-HEAD-IS-CURRENT: behind'])
+    monkeypatch.setattr(forgetaskplan, 'scope_refusals', lambda *_a: [])
+    assert forgecli.PR_VERBS['ready'](['7']) == 0
+    forge = StateForge()
+    pull = forge.pr_view(forge.add_pull('pr/x', 'integrate/main', sha='a' * 40))
+    judge = cast('forgedraft.Judge', seen['judge'])
+    assert judge(Path(), forge, pull) == []
+    monkeypatch.setattr(forgetaskplan, 'scope_refusals', lambda *_a: ['TASK-SCOPE: x.py'])
+    assert forgecli.PR_VERBS['ready'](['7']) == 0
+    assert cast('forgedraft.Judge', seen['judge'])(Path(), forge, pull) == ['TASK-SCOPE: x.py']
