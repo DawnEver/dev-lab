@@ -47,6 +47,8 @@ __all__ = [
     'AUTH_REFUSED',
     'AUTH_REMEDY',
     'AUTH_TRANSIENT',
+    'CANDIDATES',
+    'CANDIDATES_REFSPEC',
     'Connection',
     'Forge',
     'NoCredential',
@@ -269,12 +271,21 @@ def on_origin(root: Path, sha: str) -> bool:
     return done.returncode == 0 and bool(done.stdout.strip())
 
 
+#: Where the forge keeps each PR's merge candidate (:mod:`dev_lab.dev.forgecandidate`), on origin and every host.
+CANDIDATES: Final = 'refs/merge-candidates/'
+#: Origin's candidates, mirrored by every fetch (pruned with the rest).
+CANDIDATES_REFSPEC: Final = f'+{CANDIDATES}*:{CANDIDATES}*'
+
+
 def fetch_origin(root: Path, *, timeout: float = 300.0, deadline: float | None = None) -> None:
     """``git fetch --prune origin``, each attempt bounded by *timeout* s, retried then reported; raises on failure.
 
+    Origin's branches by its configured refspec, and the forge's merge candidates (``refs/merge-candidates/*``,
+    :mod:`dev_lab.dev.forgecandidate`, D125 (b)) mirrored, so every host can claim a candidate's parts.
+
     *deadline* (a :func:`time.monotonic` instant) bounds every attempt and backoff together.
     """
-    argv = [_GIT, 'fetch', '--prune', '--quiet', 'origin']
+    argv = [_GIT, 'fetch', '--prune', '--quiet', 'origin', '+refs/heads/*:refs/remotes/origin/*', CANDIDATES_REFSPEC]
     report = run_network_verb(argv, cwd=root, timeout=timeout, deadline=deadline)
     if not report.ok:
         raise OSError(report.remedy)

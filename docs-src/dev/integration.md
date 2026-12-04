@@ -10,7 +10,20 @@ Every change is a SHORT-LIVED branch cut from `integrate/main` and returned by a
 1. Cut `pr/<topic>` from `origin/integrate/main` (`ephemeral = ['pr/*']` lets it be pushed with no row), push it,
    and open a PR into `integrate/main` (`forge pr create`). Sync with `forge sync`, never rebase.
 2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (user ruling 2026-11-04, after dev-lab#78
-   merged red): every part PASS at the head; promotion to `main` asks scope full. Each tick (`forge integration`,
+   merged red): every part PASS at the PR's MERGE CANDIDATE; promotion to `main` asks scope full.
+
+   THE MERGE CANDIDATE (user ruling D125 (b), `dev_lab.dev.forgecandidate`): each tick the forge builds
+   `merge(tip, head)` -- the tree its own trial merge writes, as a commit with parents (integration tip, head), a fixed
+   forge identity and a deterministic date -- and pushes it to `refs/merge-candidates/<N>`. That namespace is no
+   branch: ORIGIN-HOLDS-ONLY-DECLARED-BRANCHES judges `refs/heads/*` alone, so nothing is declared or listed as
+   branch debt, and the candidate is deleted with its PR. Every host's fetch mirrors it, and the schedule offers
+   the PR's CURRENT candidate in place of its head (same ref and class, so a newer candidate supersedes the older).
+   The head's verdicts are carried onto it where integration's changes reach no test (`forgecarry.equivalent`), a
+   rebuilt candidate of the same tree takes its parts whole, and its run is incremental like any PR's -- so only
+   what the merge could change re-runs. The decision reads the candidate's test parts and the head's every other
+   status (review, security, push gates). It is still the forge's server-side merge of the head that lands: the
+   candidate is evidence, never a local train (the 2026-12-02 ruling stands). A repo whose parts forge Actions
+   post (`merge_checks`, or `tests` bound to `ci`) reads them at the head. Each tick (`forge integration`,
    and every `forge serve`), a PR whose parts, review and `tests/security` stand, whose head merges cleanly into `integrate/main`, and whose merge passes the
    merge audit is MERGED BY THE FORGE: a merge commit carrying `Merged-Branch: <head>` and `Forge-Pull: <N>`
    (`dev_lab.dev.forgemerge`), the `pr/*` head deleted with it. Otherwise its one integration comment says

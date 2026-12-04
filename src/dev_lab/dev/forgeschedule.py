@@ -13,11 +13,12 @@ EVERY HOST SERVES EVERY CLASS, from this one queue: ORDER is the rank, FIT is th
 (:mod:`lab_commons.compute.priority`). A candidate's class comes from where it is: the declared
 integration branch is ``integration`` -- its TIP alone (user ruling 2026-12-02, replacing D395's every
 first-parent commit: an older head is superseded like any coalesced ref's, :mod:`dev_lab.dev.forgesupersede`) --,
-the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never readiness), a pushed branch a
-declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs: :func:`train_refs`) ``pr`` too,
-for its cargo part alone -- the integrator's train runs ``cargo test`` and clippy on the fleet, its verdict read by
-``forge watch <sha>`` --, an issue carrying the request label ``request``, and any other origin branch the class
-ONE ORDERED RULE names (``classes_by_ref``, first match); a branch no pattern matches is not served.
+the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never readiness) -- served as its
+MERGE CANDIDATE ``merge(tip, head)`` once the forge published it (:mod:`dev_lab.dev.forgecandidate`, D125 (b)), a
+pushed branch a declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs: :func:`train_refs`)
+``pr`` too, for its cargo part alone -- the integrator's train runs ``cargo test`` and clippy on the fleet, its
+verdict read by ``forge watch <sha>`` --, an issue carrying the request label ``request``, and any other origin
+branch the class ONE ORDERED RULE names (``classes_by_ref``, first match); a branch no pattern matches is not served.
 
 ``base`` is an OPEN table of classes (``integration``, ``pr``, ``feature``, ``branch``, ``request`` by family default),
 ``boost`` is what the user attached on the forge (a declared label such as ``priority:user``, or an
@@ -94,6 +95,7 @@ from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgealarm import STARVED, Alarm
+from dev_lab.dev.forgecandidate import current
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND
 from dev_lab.dev.forgeorigin import head_login, origin_hosts
 from dev_lab.dev.forgepulls import pr_list
@@ -307,6 +309,8 @@ def _part_refs(
     # A draft is served as any PR (D395 overrides D53 for queuing): it gets a verdict, never readiness.
     for pull in optional('open pull requests', lambda: pr_list(client), say):
         sha = tips.get(pull.head, pull.head_sha)
+        if integration and sha:  # D125 (b): its parts are produced on its merge candidate, once one is published
+            sha = current(root, pull.number, integration, sha) or sha
         if pull.base == policy.integration and pull.head != policy.integration and sha:
             refs.append((pull.head, sha, PR, pull.labels, pull.number, pull.author))
     served = {ref for ref, *_ in refs}

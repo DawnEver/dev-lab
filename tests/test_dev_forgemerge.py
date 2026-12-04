@@ -17,7 +17,7 @@ from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, HPC_REPO, carry
 from test_dev_githook_scripts import _plant_checker
 
-from dev_lab.dev import forgeintegration, forgemessages
+from dev_lab.dev import forgecandidate, forgeintegration, forgemessages
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeintegration import Ticked, tick
 from dev_lab.dev.forgemerge import FORGE_PULL, Decision, decide, merge_message
@@ -28,6 +28,7 @@ from dev_lab.dev.forgework import ACTIONS_BOT
 from dev_lab.dev.lanepolicy import FAMILY_MERGE_SYSTEMS, Policy, policy_from
 from dev_lab.dev.reviewgate import github_posted, status_gate
 from dev_lab.dev.sessionbranch import MERGED_BRANCH, merged_branch
+from dev_lab.dev.trialmerge import trial
 
 _DECLARED = Policy(integration='integrate/main')  # every repo declares its integration branch (D83)
 
@@ -74,6 +75,20 @@ def _work(tmp_path: Path) -> tuple[Path, str]:
     head = advance(work, 'pr/x', 'x.txt', 'x\n', 'feat: x')
     (work / 'pyproject.toml').write_text(_MANIFEST, encoding='utf-8')
     return work, head
+
+
+def candidate_of(work: Path, number: int, head: str, branch: str = 'pr/x') -> str:
+    """The merge candidate the tick builds for PR *number* at *head* (D125 (b)), held locally as the tick would."""
+    tip = git_out(work, 'rev-parse', 'origin/integrate/main')
+    message = merge_message(branch, number, _DECLARED)
+    sha = forgecandidate.build(work, tip, head, trial(work, tip, head).tree, message)
+    run_git(work, 'update-ref', forgecandidate.ref(number), sha)
+    return sha
+
+
+def _parts(raw: list[dict[str, object]]) -> list[dict[str, object]]:
+    """The test parts of *raw*: what the candidate carries (the head keeps every other status)."""
+    return [r for r in raw if forgecandidate.is_part(str(r['context']))]
 
 
 # --- the decision ---------------------------------------------------------------------------------
@@ -344,6 +359,7 @@ def test_the_tick_merges_a_green_pr_once_declared_and_never_without(tmp_path: Pa
     forge = StateForge()
     number = forge.add_pull('pr/x', 'integrate/main', sha=head)
     forge.statuses[head] = _green()
+    forge.statuses[candidate_of(work, number, head)] = _parts(_green())
     _tick(work, forge, head, _DECLARED)
     assert forge.merges == []
     _tick(work, forge, head, POLICY)
@@ -376,7 +392,8 @@ def test_a_pr_with_a_failed_part_stays_open(tmp_path: Path) -> None:
     forge = StateForge()
     number = forge.add_pull('pr/x', 'integrate/main', sha=head)
     red = {'id': 1, 'context': 'tests/base', 'status': 'failure', 'description': 'scope=full ran=3 hands=-'}
-    forge.statuses[head] = [red, *(r for r in _green() if r['context'] != 'tests/base')]
+    forge.statuses[head] = _green()  # green at its head: the candidate's red part holds it (D125 (b))
+    forge.statuses[candidate_of(work, number, head)] = [red]
     _tick(work, forge, head, POLICY)
     assert forge.merges == []
     assert forge.pulls[number]['state'] == 'open'
@@ -388,6 +405,7 @@ def test_an_unsafe_pr_stays_open_with_what_is_missing_in_its_one_comment(tmp_pat
     number = forge.add_pull('pr/x', 'integrate/main', sha=head)
     unsafe = {'id': 3, 'context': 'tests/security', 'status': 'failure', 'description': 'B602 shell=True'}
     forge.statuses[head] = [*(r for r in _green() if r['context'] != 'tests/security'), unsafe]
+    forge.statuses[candidate_of(work, number, head)] = _parts(_green())
     _tick(work, forge, head, POLICY)
     _tick(work, forge, head, POLICY)
     assert forge.merges == []

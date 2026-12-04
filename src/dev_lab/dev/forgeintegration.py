@@ -50,16 +50,17 @@ from lab_commons.compute.model import Schedule
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import forgeautosync, forgeheadgate, forgenotice
+from dev_lab.dev import forgeautosync, forgecandidate, forgeheadgate, forgenotice
 from dev_lab.dev.branchprune import listing
 from dev_lab.dev.branchset import BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm
+from dev_lab.dev.forgebreakglass import carry_catch_up
 from dev_lab.dev.forgeclaim import forge_now
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgelanes import TRACKING, fetch_pull, open_lanes, read_git, tracked
-from dev_lab.dev.forgemerge import EXTERNAL, judged
+from dev_lab.dev.forgemerge import EXTERNAL, judged, merge_message
 from dev_lab.dev.forgemergecall import merge
 from dev_lab.dev.forgepulls import (
     ListingIncomplete,
@@ -291,7 +292,8 @@ def tick(
     Given the serving *host* and ``pr_merges_since`` declared (auto-sync rides auto-merge), a PR the forge did not
     merge is auto-synced (:mod:`dev_lab.dev.forgeautosync`), and every open PR head carries its lock and branch-set
     statuses (:mod:`dev_lab.dev.forgeheadgate`) -- unless *head_gates* is off: a Gitea light runner posts them
-    (:func:`dev_lab.dev.ciworkflows.light_gates`). ``forge integration`` passes no host and only reports.
+    (:func:`dev_lab.dev.ciworkflows.light_gates`) -- and gets its merge candidate (:func:`_candidate`).
+    ``forge integration`` passes no host and only reports.
     """
     lines: list[str] = []
     said: list[tuple[Child, Feedback]] = []
@@ -313,6 +315,7 @@ def tick(
     pulls = [forgeautosync.Open(c.pr, c.branch, c.head) for c in children if c.pr is not None]
     now = clock(origin) if host and pulls else None
     for child in children:
+        lines += _candidate(root, origin, policy, child, host=host)
         one = settle(root, child, policy, feedback(root, child, policy))
         if (
             now is not None and policy.pr_merges_since and child.pr is not None and child.pr not in drafts
@@ -330,6 +333,7 @@ def tick(
         said.append((child, one))
         where = f'#{child.pr}' if child.pr is not None else child.head[:12]
         lines.append(f'{child.branch} {where}: {one.summary} -- {_publish(child, one)}')
+    lines += _pruned(root, policy, [pull.number for pull in listed_open], host=host)
     if host and head_gates:
         lines += forgeheadgate.judge_heads(
             root,
@@ -340,6 +344,37 @@ def tick(
             integration=policy.integration,
         )
     return Ticked(tuple(lines), tuple(said))
+
+
+def _pruned(root: Path, policy: Policy, numbers: list[int], *, host: str) -> list[str]:
+    """Delete the merge candidates of PRs no longer open (:func:`forgecandidate.prune`): the line said, if any."""
+    if not host or not policy.pr_merges_since or not (pruned := forgecandidate.prune(root, numbers)):
+        return []
+    return ['merge candidates of closed PRs deleted: ' + ', '.join(f'#{number}' for number in pruned)]
+
+
+def _candidate(root: Path, client: Client, policy: Policy, child: Child, *, host: str) -> list[str]:
+    """Build and publish *child*'s merge candidate ``merge(tip, head)`` (D125 (b)): the line said, if any.
+
+    Only a serving *host* where the forge merges builds one, and only for a PR. A head that conflicts with the tip has
+    none: the decision names its conflict.
+    """
+    if not host or not policy.pr_merges_since or child.pr is None:
+        return []
+    said = _built(root, client, policy, child, child.pr)
+    return [f'{child.branch} #{child.pr}: {said}'] if said else []
+
+
+def _built(root: Path, client: Client, policy: Policy, child: Child, number: int) -> str:
+    head = child.head
+    tip = rev(root, f'refs/remotes/origin/{policy.integration}')
+    if tip is None:
+        return ''
+    tried = trial(root, tip, head)
+    if not tried.clean:
+        return ''
+    sha = forgecandidate.build(root, tip, head, tried.tree, merge_message(child.branch, number, policy))
+    return forgecandidate.publish(root, client, number, head=head, sha=sha, carry=carry_catch_up)
 
 
 def _noticed(root: Path, child: Child, policy: Policy, said: Feedback, *, number: int, now: datetime | None) -> str:

@@ -6,7 +6,7 @@ a red tip, and the red is nobody's. So while the declared integration branch's t
 (:func:`dev_lab.dev.forgemerge.judged`) holds EVERY PR with one wall (:func:`tip_red`) naming the last merged PR (the
 tip's ``Forge-Pull:`` trailer) and the two doors: revert it through the forge, or a fix PR.
 
-A FIX PR is recognised by one line in its body, ``Fixes-Red: <tip sha>`` (:data:`FIXES_RED`, at least
+A FIX PR is recognized by one line in its body, ``Fixes-Red: <tip sha>`` (:data:`FIXES_RED`, at least
 :data:`_MIN_SHA` hex digits of the tip). The body, not a commit trailer: it is where the PR's other record lines
 already live (``Red-On-Record:``, :mod:`dev_lab.dev.forgemergewaits`), the author edits it without rewriting
 history, and it is read by the decision that holds the PR. Naming the SHA, not just "a fix", binds the door to
