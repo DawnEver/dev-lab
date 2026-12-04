@@ -844,3 +844,36 @@ def test_an_undeployed_that_is_not_a_reason_is_refused_naming_the_key(tmp_path: 
     why = layer_target(_FLEET[1], _source(tmp_path, deploy=bad))
     assert isinstance(why, str)
     assert '[deploy] undeployed' in why
+
+
+def test_a_run_that_deploys_no_account_is_a_refusal_naming_why(tmp_path: Path) -> None:
+    """2026-12-04: a deploy-fleet run was read as exit 0 with no account touched. Zero started is never a success.
+
+    PLANTED CONTROL: one account started is the success it was.
+    """
+    every_undeployed: dict[str, str] = dict.fromkeys(
+        ('alice', 'bob', 'carol'), _DEPLOY['bob'] + 'undeployed = "user 2026-12-04"\n'
+    )
+    code, started, said = _run(tmp_path / 'none', (), every_undeployed)
+    assert (code, started) == (2, [])
+    assert said[-1].startswith('deploy-fleet: refused -- no account was deployed')
+    assert 'alice, bob, carol declared accessible, not deployed' in said[-1]
+    code, started, said = _run(tmp_path / 'one', (), every_undeployed | {'carol': _DEPLOY['bob']})
+    assert (code, len(started)) == (0, 1)
+    assert said[-1] == 'deploy-fleet: 1 started (carol): 1 exit 0'
+
+
+def test_a_dry_run_that_would_start_nothing_is_a_refusal(tmp_path: Path) -> None:
+    said: list[str] = []
+    code = deploy_fleet(
+        _FLEET, ('carol',), home=tmp_path, source=_source(tmp_path), dry_run=True, say=said.append,
+    )  # fmt: skip
+    assert code == 2
+    assert said[-1].startswith('deploy-fleet: refused -- no account would be deployed')
+    assert 'carol' in said[-1]
+
+
+def test_the_closing_line_counts_each_outcome(tmp_path: Path) -> None:
+    code, said, _ = _outcome(tmp_path, {'alice': 3, 'bob': 0})
+    assert code == 1
+    assert said[-1] == 'deploy-fleet: 2 started (alice, bob): 1 exit 0, 1 not 0'
