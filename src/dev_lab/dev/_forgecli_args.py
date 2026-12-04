@@ -21,7 +21,17 @@ from dev_lab.dev.forgepublish import body_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
-__all__ = ['PR_MEANINGS', 'STDIN_WAIT_S', 'parser', 'pr_verbs', 'refused', 'stdin_bytes', 'unknown_pr_verb']
+__all__ = [
+    'PR_MEANINGS',
+    'STDIN_WAIT_S',
+    'declared_body',
+    'labels',
+    'parser',
+    'pr_verbs',
+    'refused',
+    'stdin_bytes',
+    'unknown_pr_verb',
+]
 
 
 #: The help of every ``--body-file``: the door for text a console cannot carry through argv.
@@ -279,3 +289,19 @@ def _lost(what: str, texts: Iterable[str]) -> str | None:
         'carry a character such as " · " or CJK through argv), so it is not sent. Door: write the text to a UTF-8 '
         'file and pass --body-file <path> (or - for stdin)'
     )
+
+
+def labels(args: argparse.Namespace) -> Sequence[str]:
+    """The labels an issue verb names: ``label --add`` and ``list``/``create --label``; the other verbs name none."""
+    if args.verb == 'label':
+        return args.add
+    return args.label if args.verb in {'list', 'create'} else ()
+
+
+def declared_body(args: argparse.Namespace) -> str:
+    """*args*' PR body, ending with the declared :data:`~dev_lab.dev.forgedraft.STACKED_ON` and ``READY_WHEN`` lines."""
+    lines = [forgedraft.STACKED_ON.format(n=n) for n in args.stacked_on]
+    lines += [forgedraft.READY_WHEN] if args.ready_when_current else []
+    if not lines:
+        return args.body
+    return '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])

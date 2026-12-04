@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from typing import Final
 
 from dev_lab.dev.agent_wiring import BACKGROUND_BOUND_S
+from dev_lab.dev.backgroundrun import STALE_LOCK_S
 
 __all__ = ['BOX_HOLDER', 'HOOK_ROWS', 'IDLE_SESSION', 'ORPHANS', 'Signature']
 
@@ -43,6 +44,10 @@ ORPHANS: Final = (
     _row('walls', r'-m dev_lab\.dev\.walls ', _HOOK_S),
     _row('usage-record', r'-m ai_lab\.usage record ', 5 * _HOOK_S),
     _row('node-hook', r'[\\/](?:py|deny-commands|hud-hook|claude-hook|codex-hook|agy-hook)\.m?js\b', _HOOK_S),
+    # A reclaim run is detached on purpose and judges every worktree of its repo: MEASURED 2026-12-04, ~250 trees on
+    # a consumer kept one running past 18 min, and the catch-all's 600 s killed it at the next session start before
+    # it wrote its log. Its own lock calls it crashed only at STALE_LOCK_S; the reaper agrees.
+    _row('reclaim-run', r'-m dev_lab\.dev\.reclaimrun\b', STALE_LOCK_S),
     # Any family module run by a family venv's interpreter, a RETIRED ``.venvs/<name>`` included (2026-12-01: one
     # hung hook from an old checkout's retired venv was read as a live run and blocked every git change). A forge
     # watch is detached on purpose and holds its venv open: its orphan is live work, never a leak.
@@ -58,7 +63,7 @@ ORPHANS: Final = (
 #: gone. Two rows are excluded, and the live-run guard keeps protecting their tree while the reaper still lists them
 #: past their budget: a scratch script (an orphan may be a run detached on purpose, ``nohup``) and the catch-all
 #: family module (a ``dep --bootstrap`` whose launcher exited still builds and holds the worktree's build lock, #1002).
-HOOK_ROWS: Final = tuple(row for row in ORPHANS if row.name not in {'scratch-monitor', 'family-module'})
+HOOK_ROWS: Final = tuple(row for row in ORPHANS if row.name not in {'scratch-monitor', 'family-module', 'reclaim-run'})
 
 #: An agent session root resumed by a handoff (``claude --resume <id>``): idle when its transcript is this old.
 IDLE_SESSION: Final = _row('idle-session', r'\bclaude(?:\.exe)?"?\s(?:.*\s)?--resume[ =](\S+)', 6 * 3600.0)

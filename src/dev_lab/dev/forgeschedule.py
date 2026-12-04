@@ -69,11 +69,10 @@ import fnmatch
 import subprocess
 import tomllib
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Final, cast
 
-import lab_commons.launch as _door
 from lab_commons.compute.model import (
     INTEGRATION,
     PR,
@@ -92,7 +91,7 @@ from dev_lab.dev import cargostep
 from dev_lab.dev._forgeschedule_issues import labeled_issues, optional
 from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
-from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
+from dev_lab.dev.fetchedrefs import commit_times, origin_tips, ref_usage
 from dev_lab.dev.forgealarm import STARVED, Alarm
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND
 from dev_lab.dev.forgeorigin import head_login, origin_hosts
@@ -122,10 +121,8 @@ __all__ = [
     'host_weights',
     'load_schedule',
     'over_budget',
-    'ref_usage',
     'repo_name',
     'starved_alarms',
-    'tip_of',
     'train_refs',
 ]
 
@@ -141,8 +138,6 @@ SLICE_SPENT: Final = "this tick's time slice is spent"
 #: is small and a person waits on it; ranked below every PR head it waited hours behind a seat's PR runs. A repository
 #: still declares its own ``served_first``.
 SERVED_FIRST: Final = (INTEGRATION, REQUEST, PR)
-
-_TRACKING: Final = 'refs/remotes/origin/'
 
 
 def load_schedule(root: Path) -> Schedule:
@@ -238,19 +233,6 @@ def coalesced(root: Path, ref: str) -> bool:
     return kind in schedule.coalesce
 
 
-def tip_of(root: Path, ref: str) -> str:
-    """*ref*'s tip on ``origin`` as last fetched, ``''`` when it has none."""
-    return _git(root, 'rev-parse', '--verify', '-q', f'{_TRACKING}{ref}')
-
-
-def ref_usage(root: Path, ref: str, used: Mapping[str, float]) -> float:
-    """Core-hours *ref*'s recent commits used in the last day (*used* keyed by sha12)."""
-    if not used:
-        return 0.0
-    shas = _git(root, 'rev-list', '-n', '100', f'{_TRACKING}{ref}').split()
-    return sum(used.get(sha[:12], 0.0) for sha in shas)
-
-
 def train_refs(root: Path) -> tuple[str, ...]:
     """*root*'s ``[tool.dev_lab.forge] train_refs``: globs naming a pushed train branch served for cargo."""
     manifest = root / 'pyproject.toml'
@@ -272,34 +254,11 @@ def _is_train(ref: str, trains: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(ref, one) for one in trains)
 
 
-def _git(root: Path, *args: str) -> str:
-    done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
-                     timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
-    return done.stdout.strip() if done.returncode == 0 else ''
-
-
-def _whens(root: Path, shas: Iterable[str]) -> dict[str, datetime]:
-    """The commit time of each of *shas* this clone holds, read in ONE ``git log --no-walk`` (not one per row)."""
-    asked = ''.join(f'{sha}\n' for sha in dict.fromkeys(shas))
-    if not asked:
-        return {}
-    done = _door.run([_GIT, '-C', str(root), 'log', '--no-walk=unsorted', '--ignore-missing', '--stdin',
-                      '--format=%H %cI'], input=asked, capture_output=True, text=True, encoding='utf-8',
-                     timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
-    rows = (line.split(' ', 1) for line in done.stdout.splitlines() if ' ' in line)
-    return {sha: datetime.fromisoformat(stamp).astimezone(UTC) for sha, stamp in rows}
-
-
-def _tips(root: Path) -> dict[str, str]:
-    listed = _git(root, 'for-each-ref', '--format=%(refname) %(objectname)', _TRACKING)
-    return {ref.removeprefix(_TRACKING): sha for ref, sha in (line.split(' ') for line in listed.splitlines() if line)}
-
-
 def _part_refs(
     root: Path, client: Client, schedule: Schedule, policy: Policy, *, say: Callable[[str], None]
 ) -> list[tuple[str, str, str, tuple[str, ...], int, str]]:
     """``(ref, newest sha, class, labels, PR number, PR author)`` of every served ref (module docstring)."""
-    tips = _tips(root)
+    tips = origin_tips(root)
     integration = tips.get(policy.integration, '')  # the tip alone (user ruling 2026-12-02)
     refs: list[tuple[str, str, str, tuple[str, ...], int, str]] = (
         [(policy.integration, integration, INTEGRATION, (), 0, '')] if integration else []
@@ -391,7 +350,7 @@ def candidates(
     )
     prefetch(sha for _, sha, *_ in served)
     trains = train_refs(root)
-    whens = _whens(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
+    whens = commit_times(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
     hosts = origin_hosts(root, (sha for _, sha, *_ in served))
     unjudged = 0
     for ref, sha, kind, labels, number, pr_author in served:

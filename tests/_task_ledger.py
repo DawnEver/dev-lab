@@ -18,7 +18,7 @@ from typing import TypedDict
 
 from lab_commons.home import part
 
-from dev_lab.dev import taskauthority
+from dev_lab.dev import taskproof
 from dev_lab.dev.taskledger import LEDGER_DIR
 
 _GIT = shutil.which('git') or 'git'
@@ -61,7 +61,7 @@ def typed(prompt: str, session: str = 's', *, at: float | None = None, **fields:
 
     *fields* override the transcript line's (a planted forgery: ``isSidechain=True``, ``origin={'kind': 'agent'}``).
     """
-    transcript = taskauthority.harness_projects() / 'C--repo' / f'{session}.jsonl'
+    transcript = taskproof.harness_projects() / 'C--repo' / f'{session}.jsonl'
     transcript.parent.mkdir(parents=True, exist_ok=True)
     stamp = datetime.fromtimestamp(time.time() if at is None else at, UTC).isoformat().replace('+00:00', 'Z')
     line = {'type': 'user', 'isSidechain': False, 'sessionId': session, 'timestamp': stamp,

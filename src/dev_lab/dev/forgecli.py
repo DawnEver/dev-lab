@@ -219,7 +219,7 @@ def _dispatch(
         ),
         ('issue', 'label'): lambda: _relabeled(client, args),
         ('pr', 'create'): lambda: client.pr_create(
-            args.title, _declared_body(args), head=args.head, base=args.base, draft=not args.ready
+            args.title, _forgecli_args.declared_body(args), head=args.head, base=args.base, draft=not args.ready
         ),
         ('pr', 'list'): lambda: _pulls(client, args),
         ('pr', 'view'): lambda: client.pr_view(args.number),
@@ -297,13 +297,6 @@ def _relabeled(client: Client, args: argparse.Namespace) -> Issue:
     return client.issue_view(args.number)
 
 
-def _labels(args: argparse.Namespace) -> Sequence[str]:
-    """The labels an issue verb names: ``label --add`` and ``list``/``create --label``; the other verbs name none."""
-    if args.verb == 'label':
-        return args.add
-    return args.label if args.verb in {'list', 'create'} else ()
-
-
 def _show(args: argparse.Namespace, result: Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]) -> None:
     """Print *result* (JSON with ``--json``); an issue verb that subscribed a task nobody hears says so."""
     items = result if isinstance(result, tuple) else (result,)
@@ -313,7 +306,7 @@ def _show(args: argparse.Namespace, result: Issue | PullRequest | Comment | tupl
     else:
         for item in items:
             emit(_render(item))
-    if args.noun == 'issue' and (said := unheard_notice(_labels(args))):
+    if args.noun == 'issue' and (said := unheard_notice(_forgecli_args.labels(args))):
         emit(f'[forge] {said}', err=True)  # TASK-HEARS-ITS-FORGE-EVENTS: a subscription nobody hears is said
 
 
@@ -321,15 +314,6 @@ def _record_standby(args: argparse.Namespace, result: object, root: Path, env: M
     """A standby comment this session posted is recorded for the stop hook (STANDBY-IS-RESTING)."""
     if isinstance(result, Comment) and standby.posted(args.body) and (who := session_of(env)):
         walls.standby(root, issue=result.url, session=who)
-
-
-def _declared_body(args: argparse.Namespace) -> str:
-    """*args*' PR body, ending with the declared :data:`~dev_lab.dev.forgedraft.STACKED_ON` and ``READY_WHEN`` lines."""
-    lines = [forgedraft.STACKED_ON.format(n=n) for n in args.stacked_on]
-    lines += [forgedraft.READY_WHEN] if args.ready_when_current else []
-    if not lines:
-        return args.body
-    return '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])
 
 
 def _render(item: Issue | PullRequest | Comment) -> str:
