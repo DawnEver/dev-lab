@@ -1,7 +1,7 @@
 """``forge review verdict|override|queue|lenses``: the seat first review's doors (:mod:`dev_lab.dev.forgefirstreview`).
 
 * ``verdict <pr> --approve | --changes "<findings>" --missed-lens "<lens | NEW LENS: q -- taught by #N>"`` -- the
-  session's seat (:func:`dev_lab.dev.taskauthority.seat`) posts its verdict on the PR's head.
+  session's seat (:func:`dev_lab.dev.taskdecider.seat`) posts its verdict on the PR's head.
 * ``override <pr> --seat S --reason R`` -- the integrator (the session or task holding the
   integrator role, :func:`dev_lab.dev.hpcaccount.session.holder`) answers seat S's standing changes verdict,
   recorded on the PR.
@@ -31,7 +31,7 @@ from dev_lab.dev.forgefirstreview import (
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.hpcaccount.session import holder
 from dev_lab.dev.reviewlenses import lenses, new_lens
-from dev_lab.dev.taskauthority import seat
+from dev_lab.dev.taskdecider import seat
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
