@@ -132,7 +132,8 @@ def _family(table: Iterable[Process], me: int) -> set[int]:
             if one.ppid in below and one.pid not in below and one.pid != one.ppid:
                 below.add(one.pid)
                 grew = True
-    above, at = set(), me
+    above: set[int] = set()
+    at = me
     while (up := parent.get(at)) is not None and up not in above and up not in below:
         above.add(up)
         at = up
