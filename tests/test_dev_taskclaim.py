@@ -317,3 +317,64 @@ def test_the_holding_session_takes_its_own_claim_at_once_from_any_checkout(forge
             three, 'demo', 'feat', base=_BASE, opener=_Opener(), take=True, now=tip, policy=_WINDOWS,
             env={_NATIVE: 'session-two'},
         )  # fmt: skip
+
+
+def _open_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task: str = 'status: open') -> None:
+    tasks = tmp_path / 'tasks'
+    (tasks / 'demo').mkdir(parents=True)
+    (tasks / 'demo' / 'TASK.md').write_text(f'---\n{task}\nauthority: a1\n---\n', encoding='utf-8')
+    monkeypatch.setattr(taskclaim, 'ledger', lambda: tasks)
+    monkeypatch.setattr(taskclaim, 'integration', lambda _cwd: _BASE)
+
+
+def _no_forge(_cwd: Path) -> object:
+    msg = 'a dry run reached the PR API'
+    raise AssertionError(msg)
+
+
+def test_a_dry_run_start_validates_and_makes_no_branch_worktree_ref_or_pr(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #2387: `task start --dry-run` published a claim; PLANTED CONTROL: the same start without it does publish."""
+    from dev_lab.dev import task  # noqa: PLC0415
+
+    _open_ledger(tmp_path, monkeypatch)
+    monkeypatch.setattr(taskclaim, 'client_for', _no_forge)
+    one = _clone(forge, tmp_path / 'one')
+    assert task.main(['start', 'demo/feat', '--dry-run'], cwd=one) == 0
+    out = capsys.readouterr().out
+    assert 'dry-run, nothing written' in out
+    assert 'would claim pr/demo/feat' in out
+    _nothing_made(one, forge)
+    opener = _Opener()
+    assert 'claimed pr/demo/feat' in taskclaim.claim(one, 'demo/feat', take=False, opener=opener)
+    assert _git(forge, 'for-each-ref', 'refs/heads/pr/')
+
+
+def test_a_dry_run_start_still_refuses_what_the_claim_would_refuse(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A claimed branch, a local branch of the name and an umbrella feature outside its prefixes are each refused."""
+    _open_ledger(tmp_path, monkeypatch, 'status: open\numbrella: true\numbrella_features: ["frozen-"]')
+    one = _clone(forge, tmp_path / 'one')
+    with pytest.raises(TaskRefused, match='umbrella task'):
+        taskclaim.claim(one, 'demo/feat', take=False, dry_run=True)
+    assert 'would claim pr/demo/frozen-x' in taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
+    _git(one, 'branch', 'pr/demo/frozen-x')
+    with pytest.raises(TaskRefused, match='local branch'):
+        taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
+    _git(one, 'push', '-q', 'origin', 'pr/demo/frozen-x')
+    _git(one, 'branch', '-q', '-D', 'pr/demo/frozen-x')
+    with pytest.raises(TaskRefused, match='already on origin'):
+        taskclaim.claim(one, 'demo/frozen-x', take=False, dry_run=True)
+
+
+def test_a_dry_run_takeover_fetches_and_checks_out_nothing(forge: Path, tmp_path: Path) -> None:
+    _claim(_clone(forge, tmp_path / 'one'), 'session-one')
+    two = _clone(forge, tmp_path / 'two')
+    before = _git(two, 'for-each-ref')
+    said = taskclaim.planned(two, 'demo', 'feat', base=_BASE, take=True, now=_tip_time(forge) + timedelta(hours=5),
+                             policy=_WINDOWS)  # fmt: skip
+    assert 'would take over pr/demo/feat' in said
+    assert _git(two, 'for-each-ref') == before
+    assert not (two / '.claude' / 'worktrees' / 'demo-feat').exists()

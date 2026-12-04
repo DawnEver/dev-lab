@@ -43,6 +43,7 @@ from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.labsession import current, holder, trailers
 from dev_lab.dev.taskledger import LEDGER_TABLE, PREFIX, ledger, task_in
+from dev_lab.dev.taskmodules import umbrella_refusal
 from dev_lab.dev.worktreeplace import home
 
 __all__ = [
@@ -141,6 +142,15 @@ def _held(root: Path, branch: str) -> tuple[str, datetime]:
     return who, datetime.fromtimestamp(int(_must(root, 'log', '-1', '--format=%ct', ref)), UTC)
 
 
+def _held_remote(root: Path, branch: str) -> tuple[str, datetime]:
+    """:func:`_held` writing no ref: origin's tip by ``ls-remote``, judged only when that commit is already here."""
+    tip = _origin_tip(root, branch)
+    if _git(root, 'cat-file', '-e', f'{tip}^{{commit}}')[0] != 0:
+        return 'unknown (its tip is not fetched; a dry run fetches nothing)', datetime.fromtimestamp(0, UTC)
+    who = holder(root, tip) or 'no Lab-Session (its tip was committed outside a session)'
+    return who, datetime.fromtimestamp(int(_must(root, 'log', '-1', '--format=%ct', tip)), UTC)
+
+
 def _when(moment: datetime) -> str:
     return moment.strftime('%Y-%m-%d %H:%M UTC')
 
@@ -150,8 +160,12 @@ def _wait(left: timedelta) -> str:
     return f'{hours} h {minutes} min' if hours else f'{minutes} min'
 
 
-def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None) -> str:
-    """``task start [--take] <slug>/<feature>``: the task must be open in the ledger, then :func:`start` from *cwd*."""
+def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None, dry_run: bool = False) -> str:
+    """``task start [--take] <slug>/<feature>``: the task must be open in the ledger, then :func:`start` from *cwd*.
+
+    A NEW claim of the umbrella task must pass its feature rule (:func:`dev_lab.dev.taskmodules.umbrella_refusal`).
+    *dry_run* validates only (:func:`planned`) and writes nothing: no branch, worktree, push or PR.
+    """
     slug, _, feature = target.partition('/')
     if not slug or not feature or '/' in feature:
         msg = f'{target!r} is no <slug>/<feature>: the branch claimed is pr/<slug>/<feature>'
@@ -164,7 +178,40 @@ def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None) -
     if (base := integration(cwd)) is None:
         msg = f'{cwd.as_posix()} declares no integration branch to cut a claim from.\nDoor: run it in a family checkout'
         raise TaskRefused(msg)
+    if not take and (why := umbrella_refusal(ledger(), slug, feature)):
+        raise TaskRefused(why)
+    if dry_run:
+        return planned(cwd, slug, feature, base=base, take=take)
     return start(cwd, slug, feature, base=base, opener=opener or _draft(cwd), take=take)
+
+
+def planned(
+    root: Path, slug: str, feature: str, *, base: str, take: bool = False,
+    now: datetime | None = None, policy: Windows | None = None, env: Mapping[str, str] | None = None,
+) -> str:  # fmt: skip
+    """What :func:`start` WOULD do, after its read-only checks (``ls-remote``, local refs); it writes nothing."""
+    branch = f'{PREFIX}{slug}/{feature}'
+    place = _place(root, branch)
+    if take:
+        _take_check(root, branch, now or datetime.now(UTC), policy or windows(), current(env), fetch=False)
+        here = _worktree_of(root, branch) or place
+        return f'[task] would take over {branch} from origin and continue in {here.as_posix()}'
+    if _exists(root, branch):
+        msg = (
+            f'{branch} is already on origin: it is claimed.\nDoor: claim another feature, or take this one over once '
+            f'its lease lapses: `python -m dev_lab.dev.task start --take {branch.removeprefix(PREFIX)}`'
+        )
+        raise TaskRefused(msg)
+    if _git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0] == 0:
+        msg = f'{branch} already exists as a local branch here.\nDoor: merge or delete it (MERGE-OR-DELETE), then claim'
+        raise TaskRefused(msg)
+    if place.exists():
+        msg = f'{place.as_posix()} already exists.\nDoor: remove that stale directory, then claim'
+        raise TaskRefused(msg)
+    return (
+        f'[task] would claim {branch}: cut from {base}, worktree {place.as_posix()}, push to origin, '
+        f'open draft PR "{slug}: {feature}" against {base}'
+    )
 
 
 def _draft(cwd: Path) -> Opener:
@@ -259,14 +306,15 @@ def _refusal(root: Path, branch: str, *, detail: str = '') -> str:
     )
 
 
-def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str) -> str:
+def _take_check(root: Path, branch: str, now: datetime, policy: Windows, me: str, *, fetch: bool = True) -> str:
+    """The holder of *branch* once a takeover by *me* is admitted; *fetch* False reads origin with ``ls-remote``."""
     if not _exists(root, branch):
         msg = (
             f'{branch} is not on origin: there is nothing to take over.\n'
             f'Door: claim it, `python -m dev_lab.dev.task start {branch.removeprefix(PREFIX)}`'
         )
         raise TaskRefused(msg)
-    who, since = _held(root, branch)
+    who, since = _held(root, branch) if fetch else _held_remote(root, branch)
     here = _worktree_of(root, branch)
     window, where = (policy.local, 'on this machine') if here else (policy.remote, 'on another machine')
     own = bool(me) and who == me  # the session id owns the claim; the machine only picks another's window
@@ -277,6 +325,13 @@ def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str) -> s
             f'claim another feature of the task'
         )
         raise TaskRefused(msg)
+    return who
+
+
+def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str) -> str:
+    who = _take_check(root, branch, now, policy, me)
+    own = bool(me) and who == me
+    here = _worktree_of(root, branch)
     if here is None:
         here = _place(root, branch)
         if _git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0] == 0:
