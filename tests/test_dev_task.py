@@ -102,9 +102,21 @@ def test_open_needs_the_users_grant_and_spends_it_once(ledger: Path) -> None:
     assert f'opened: build the door (authority {found.authority})' in (ledger / 'toolchain' / 'JOURNAL.md').read_text()
     assert _log(ledger) == ['chore(tasks): open toolchain']
     assert taskauthority.problem(ledger, 'toolchain', found.authority) is None
-    assert taskauthority.problem(ledger, 'toolchain', 'forged')[0] == 'error'
+    assert taskauthority.problem(ledger, 'toolchain', 'forged')[0] == 'warning', 'unseen here: unverifiable'
+    assert taskauthority.problem(ledger, 'other', found.authority)[0] == 'error', 'a local grant spent elsewhere'
     with pytest.raises(TaskRefused, match='exists'):
         task.open_task('toolchain', 'again', forge=_Forge())
+
+
+def test_status_names_a_foreign_grant_unverifiable_not_missing(ledger: Path) -> None:
+    """#2379: a task opened on another seat, read where unrelated local grants exist, is unverifiable, not an error."""
+    _open(ledger)
+    taskauthority.grant_from_prompt(ledger, '/task open unrelated')
+    level, why = taskauthority.problem(ledger, 'toolchain', 'b4141dd91e47')
+    assert level == 'warning'
+    assert 'not in this machine' in why
+    assert 'granted on another seat' in why
+    assert 'Door: python -m dev_lab.dev.task status toolchain' in why, 'it names the door: the opening seat'
 
 
 def test_a_prompt_that_merely_mentions_the_command_grants_nothing(ledger: Path) -> None:

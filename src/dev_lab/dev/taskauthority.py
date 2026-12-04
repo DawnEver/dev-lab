@@ -293,13 +293,21 @@ def consume(ledger: Path, verb: str, slug: str, *, now: float | None = None, dry
 
 
 def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:
-    """``(level, why)`` when *authority* does not hold up for opening *slug*; ``None`` when it does."""
-    history = events(ledger)
-    if not history:
-        return 'warning', 'no local authority history for this ledger -- cannot be checked on this machine'
-    mine = [e for e in history if e.get('id') == authority]
+    """``(level, why)`` when *authority* does not hold up for opening *slug*; ``None`` when it does.
+
+    The history is machine-local, so an id this machine never saw was granted on another seat (or is forged): it is
+    UNVERIFIABLE here, a warning naming the opening seat as the door -- never a missing grant (#2379). Only an id this
+    machine holds can be judged, and it is an error when it was not granted or not spent opening *slug*.
+    """
+    mine = [e for e in events(ledger) if e.get('id') == authority]
+    if not mine:
+        return 'warning', (
+            f"authority {authority} is not in this machine's authority history (machine-local) -- granted on another "
+            f'seat, so unverifiable here; the journal stays usable. Door: python -m dev_lab.dev.task status {slug} on '
+            'the seat that opened it verifies the grant'
+        )
     if not any(e.get('event') == 'granted' for e in mine):
-        return 'error', f'authority {authority} is not in the authority history'
+        return 'error', f"authority {authority} is in this machine's history but was never granted"
     if not any(e.get('event') == 'consumed' and e.get('verb') == 'open' and e.get('slug') == slug for e in mine):
         return 'error', f'authority {authority} was not consumed by opening {slug}'
     return None
