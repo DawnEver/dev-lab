@@ -166,7 +166,7 @@ def _text(entry: dict[str, object]) -> str | None:
     content = cast('dict[str, object]', message).get('content') if isinstance(message, dict) else None
     if isinstance(content, list):
         blocks = cast('list[object]', content)
-        if not all(isinstance(b, dict) and b.get('type') == 'text' for b in blocks):
+        if not all(isinstance(b, dict) and cast('dict[str, object]', b).get('type') == 'text' for b in blocks):
             return None
         return ''.join(str(cast('dict[str, object]', b).get('text', '')) for b in blocks)
     return content if isinstance(content, str) else None
@@ -491,7 +491,7 @@ def consume(
         here = _spender() if session is None else session
         why = {str(e.get('id')): _other_session(e, here) or unproven(e) for e in live}
         if live and all(why.values()):
-            last = str(max(live, key=lambda e: float(e.get('at', 0))).get('id'))
+            last = str(max(live, key=lambda e: float(cast('float', e.get('at', 0)))).get('id'))
             msg = (
                 f'no user authority to {verb} task {slug}: grant {last} cannot be spent here -- {why[last]}.\n'
                 f'Door: the user types `/task {verb} {slug}` in the spending session, or that session runs '
@@ -613,8 +613,9 @@ def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
         emit(f'[task] grant {args.authority} revoked: it is never spent')
         return 0
     try:
-        payload = json.load(stdin or sys.stdin)  # type: ignore[arg-type]
-        prompt = payload.get('prompt') if isinstance(payload, dict) else None
+        raw: object = json.load(stdin or sys.stdin)  # type: ignore[arg-type]
+        payload = cast('dict[str, object]', raw) if isinstance(raw, dict) else {}
+        prompt = payload.get('prompt')
         if isinstance(prompt, str) and (_COMMAND.match(prompt) or _APPROVE.match(prompt)):
             grants = grant_from_prompt(ledger(), prompt, str(payload.get('session_id', '')),
                                        transcript=str(payload.get('transcript_path', '')))  # fmt: skip
