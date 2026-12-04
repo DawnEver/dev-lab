@@ -19,7 +19,9 @@ THE STABLE PYTHON API (other tools rely on exactly these):
   :data:`JOURNAL_VERBS` (``close-item`` takes *item*, the ``O<n>`` number); the line written is returned. A decision
   of a task declaring ``deciders`` is refused from any other seat (TASK-DECIDER-DECLARED, :mod:`taskauthority`);
 * :func:`decide` -- a decision with its DATA (``--supersedes``, ``--standing``) and, with ``--broadcast``, the
-  regenerated standing-orders body of the task's broadcast issue in the same step (:mod:`._task_broadcast`);
+  regenerated standing-orders body of the task's broadcast issue in the same step (:mod:`._task_broadcast`); with
+  ``--reason "<the user's words>"`` it is a USER RULING when this session's transcript shows the user typed them
+  (:func:`ratify` marks a row already journaled, against a named session);
 * :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked.
 
 Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger resolver) naming its cause and door.
@@ -59,7 +61,7 @@ from dev_lab.dev._task_io import (
     locked,
     today,
 )
-from dev_lab.dev._task_journal import JOURNAL_VERBS, amend, append, decide, rebroadcast, rulings
+from dev_lab.dev._task_journal import JOURNAL_VERBS, amend, append, decide, ratify, rebroadcast, rulings
 from dev_lab.dev._task_read import bound, listing, shown
 from dev_lab.dev._task_record import (
     ARCHIVE,
@@ -119,8 +121,20 @@ VERBS: Final = (
     (
         'decide',
         'branch',
-        '"<decision>" [--supersedes D<n>[:<item>]]... [--standing] [--broadcast [--replace-hand-edit]]',
-        'a decision, numbered D<n>; --broadcast also regenerates the broadcast issue body and comments there',
+        (
+            '"<decision>" [--reason "<the user words>"] [--supersedes D<n>[:<item>]]... [--standing] '
+            '[--broadcast [--replace-hand-edit]]'
+        ),
+        (
+            "a decision, numbered D<n>; --reason marks it the user's ruling when the session transcript shows the "
+            'user typed those words; --broadcast also regenerates the broadcast issue body and comments there'
+        ),
+    ),
+    (
+        'ratify',
+        'branch',
+        'D<n> [--reason "<the user words>"] [--session <id>]',
+        "mark D<n> the user's ruling when that session's transcript (default this one) shows the user typed its words",
     ),
     (
         'rulings',
@@ -259,16 +273,11 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             _task_broadcast.issue_of(open_record(ledger(), slug))
         sent = _task_broadcast.ForgeBroadcast(cwd) if args.broadcast and not dry else None
         line = decide(slug, ' '.join(words), supersedes=args.supersedes or (), standing=args.standing,
-                      broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry)  # fmt: skip
+                      broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry,
+                      reason=args.reason or '')  # fmt: skip
         return _dry(line, dry=dry)
-    if verb == 'rulings':
-        slug = bound(cwd, args.task)
-        if args.broadcast and dry:
-            issue = _task_broadcast.issue_of(open_record(ledger(), slug))
-            return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
-        if args.broadcast:
-            return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
-        return rulings(slug, words, live_only=args.live_only)
+    if verb in {'ratify', 'rulings'}:
+        return _ruling_verbs(args, cwd)
     if verb in JOURNAL_VERBS:
         slug = bound(cwd, args.task)
         if verb == 'close-item':
@@ -320,6 +329,24 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
     return _help()
 
 
+def _ruling_verbs(args: argparse.Namespace, cwd: Path) -> str:
+    """``ratify`` and ``rulings``: the verbs that read or ratify the task journal's rulings."""
+    verb, words, dry = args.verb, args.words, args.dry_run
+    if verb == 'ratify':
+        if len(words) != 1 or not re.fullmatch(r'D?\d+', words[0]):
+            raise _usage(verb)
+        number = int(words[0].lstrip('D'))
+        return _dry(ratify(bound(cwd, args.task), number, reason=args.reason or '', session=args.session,
+                           dry_run=dry), dry=dry)  # fmt: skip
+    slug = bound(cwd, args.task)
+    if args.broadcast and dry:
+        issue = _task_broadcast.issue_of(open_record(ledger(), slug))
+        return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
+    if args.broadcast:
+        return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
+    return rulings(slug, words, live_only=args.live_only)
+
+
 def _backlog(args: argparse.Namespace, cwd: Path) -> str:
     """The work-queue verbs (:mod:`dev_lab.dev.taskbacklog`)."""
     root, words = ledger(), args.words
@@ -351,6 +378,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
     parser.add_argument('--seat')
+    parser.add_argument('--session')
     parser.add_argument('--supersedes', action='append')
     parser.add_argument('--standing', action='store_true')
     parser.add_argument('--broadcast', action='store_true')

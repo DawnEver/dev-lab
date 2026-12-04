@@ -29,12 +29,14 @@ from typing import Any, Final
 import lab_commons.launch as _door
 
 __all__ = [
+    'MAPPED_SUFFIXES',
     'MMLSQUOTA',
     'Usage',
     'consumers',
     'count_files',
     'extended',
     'files_first',
+    'held_file',
     'measure',
     'parse_mmlsquota',
     'parse_quota',
@@ -219,6 +221,33 @@ def remove_tree(path: Path) -> None:
     target = extended(path)
     if os.path.lexists(target):
         shutil.rmtree(target, onexc=writable)
+
+
+#: What a running process maps on Windows: a held one refuses its deletion -- after rmtree removed what came before it.
+MAPPED_SUFFIXES: Final = frozenset({'.exe', '.dll', '.pyd'})
+
+
+def held_file(tree: Path) -> Path | None:
+    """The first executable image under *tree* a process holds, else ``None``: removing *tree* would stop midway.
+
+    Windows refuses to delete -- and to open for writing -- an image a process maps (a running ``python.exe``, a
+    loaded ``.dll`` or ``.pyd``), yet lets its directory be renamed and every other file be deleted, so a removal
+    that meets one has already gutted the tree (measured 2026-12-04: a venv left with only its running interpreter).
+    Opening for writing is the probe; it changes nothing. A read-only file is not probed (:func:`writable` makes it
+    writable for the removal). POSIX deletes a held file and its holder keeps the inode: nothing to probe, ``None``.
+    """
+    if os.name != 'nt' or not Path(tree).is_dir():
+        return None
+    for path in Path(tree).rglob('*'):
+        if path.suffix.lower() not in MAPPED_SUFFIXES or not os.access(path, os.W_OK) or not path.is_file():
+            continue
+        try:
+            os.close(os.open(extended(path), os.O_RDWR | os.O_BINARY))
+        except PermissionError:
+            return path
+        except OSError:
+            continue
+    return None
 
 
 def writable(func: Callable[..., Any], path: str, _exc: BaseException) -> None:

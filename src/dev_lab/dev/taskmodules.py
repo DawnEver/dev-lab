@@ -11,6 +11,9 @@ same ledger is a module task under it. Its ``umbrella_features`` (feature prefix
 * :func:`umbrella_refusal` -- the pre-push ``session-branch`` P7 judges a NEW ``pr/<umbrella>/<feature>``.
 * :func:`unnamed` -- ``task start <feature>`` with no task: refused listing the open module tasks.
 * :func:`main` ``session-start`` -- the SessionStart line: the open module tasks and the ``task start`` door.
+* :func:`rulings_digest` -- THE RULINGS REACH EVERY SESSION (U-RULINGS-MEMORY, PROPOSED): a session on
+  ``pr/<task>/...`` starts with its task's standing and newest live rulings (bounded, one line each), the check
+  door to run BEFORE asking the user for a decision (:data:`CHECK_DOOR`) and the door to the full ruling.
 """
 
 from __future__ import annotations
@@ -23,11 +26,26 @@ from typing import Final
 from lab_commons.log import emit
 
 from dev_lab.dev._task_record import ARCHIVE
-from dev_lab.dev.taskjournal import frontmatter
+from dev_lab.dev.taskjournal import digest, frontmatter, record
 
-__all__ = ['START_DOOR', 'main', 'module_tasks', 'start_line', 'umbrella_of', 'umbrella_refusal', 'unnamed']
+__all__ = [
+    'CHECK_DOOR',
+    'START_DOOR',
+    'main',
+    'module_tasks',
+    'rulings_digest',
+    'start_line',
+    'umbrella_of',
+    'umbrella_refusal',
+    'unnamed',
+]
 
 START_DOOR: Final = 'python -m dev_lab.dev.task start'
+#: The cheap "is there a ruling on X?" check, run before asking the user for a decision.
+CHECK_DOOR: Final = 'python -m dev_lab.dev.task rulings <term> --live-only'
+#: The digest's bounds: at most this many rulings, each one line of at most this many characters.
+DIGEST_LIMIT: Final = 8
+DIGEST_WIDTH: Final = 160
 _QUOTES: Final = '\'"'
 
 
@@ -95,6 +113,21 @@ def start_line(tasks: Path) -> str:
     return f'[task] new work lands on a module task, named: {_door("<feature>", tasks)[len("Door: ") :]}'
 
 
+def rulings_digest(cwd: Path) -> str:
+    """The SessionStart rulings digest of the open task *cwd*'s branch names; ``''`` when it names none."""
+    from dev_lab.dev._task_record import current  # noqa: PLC0415
+    from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
+
+    if (slug := current(cwd)) is None or (found := record(ledger() / slug, strict=False)) is None:
+        return ''
+    lines = digest(found.journal, limit=DIGEST_LIMIT, width=DIGEST_WIDTH)
+    head = (
+        f'[task] {slug} rulings already made -- never ask the user again what one rules. Before asking for a '
+        f'decision: {CHECK_DOOR}; the full journal: python -m dev_lab.dev.task show {slug}'
+    )
+    return '\n'.join([head, *(f'  {line}' for line in lines)])
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """``session-start``: print :func:`start_line`; silent when no ledger resolves. Always exit 0."""
     words = list(sys.argv[1:] if argv is None else argv)
@@ -105,6 +138,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         emit(start_line(ledger()))
+        if said := rulings_digest(Path.cwd()):
+            emit(said)
     except LookupError, OSError:
         return 0
     return 0
