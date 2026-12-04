@@ -42,3 +42,7 @@ def review_gate(client: Client, *, base: str, by: str) -> Reviewed:
         if JUDGE_HOST in ADVISORY:  # posted as information, never waited on (user ruling 2026-11-11)
             return lambda _statuses: None
     return status_gate(forge_posted(client))
+
+
+# the one review gate every merge door reads, split from forgereview_declared
+__provenance__ = ('original',)

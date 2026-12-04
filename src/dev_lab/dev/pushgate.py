@@ -222,3 +222,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL in the kit: it absorbs consumer-local push-admission bodies, which live in other trees.
+__provenance__ = ('original',)

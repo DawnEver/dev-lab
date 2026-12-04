@@ -95,3 +95,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     """:func:`landing_walls` as break-glass asks it: no conflict, no frozen change; never tests, evidence or review."""
     return landing_walls(root, client, pull, breakglass=True)
+
+
+# ORIGINAL: 2026-12-02, the one landing gate of the forge merge and break-glass
+__provenance__ = ('original',)

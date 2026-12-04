@@ -145,3 +145,7 @@ def bounded(
         return verb()
     finally:
         timer.cancel()
+
+
+# ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
+__provenance__ = ('original',)

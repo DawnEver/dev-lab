@@ -329,3 +329,6 @@ def comment_upsert(
     if found.body.strip() == body.strip():
         return 'unchanged', found
     return 'updated', comment_of(client.call('PATCH', f'{client.repo}/issues/comments/{found.id}', {'body': body}))
+
+
+__provenance__ = ('original',)

@@ -252,3 +252,6 @@ def overdue(drain: Draining, *, since: float) -> list[str]:
     A task started just before supersession is never cut short below its own limit.
     """
     return [one.job_id for one in drain.tasks if drain.now > max(since, one.started_at) + one.limit_s]
+
+
+__provenance__ = ('original',)

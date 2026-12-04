@@ -123,3 +123,7 @@ def issue_comments(client: Client, number: int, *, since: str | None = None) -> 
 def comments_since(client: Client, since: str) -> tuple[IssueComment, ...]:
     """Every comment on every issue updated at or after *since* (ISO 8601): the repo-wide listing."""
     return _listed(client, 'issues/comments', since)
+
+
+# issue comment reads, split from forgeissue (2026-11-30)
+__provenance__ = ('original',)

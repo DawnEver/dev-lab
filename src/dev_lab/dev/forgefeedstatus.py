@@ -324,3 +324,7 @@ def status(
         kept = pending(slug)
         lines.append(f'queue: {len(kept)} event(s) kept for {slug} (forgefeed task-pending {slug})')
     return lines
+
+
+# the hearer's liveness, stable interpreter and a task's subscription (v1 #2)
+__provenance__ = ('original',)

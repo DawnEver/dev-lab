@@ -234,3 +234,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     for line in lines:
         emit(f'[tidy] {line}')
     return 0
+
+
+__provenance__ = ('original',)

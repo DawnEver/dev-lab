@@ -270,3 +270,6 @@ class Producing:
         if self._failed:
             raise self._failed[0]
         return [self._done[item.sha, item.platform] for item in self._order]
+
+
+__provenance__ = ('original',)

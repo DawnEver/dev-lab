@@ -266,3 +266,7 @@ def catch_up(
         sha = relock(root, sha)
     push(root, branch, head, sha)
     return CatchUp(sha, taken=conflicted)
+
+
+# ORIGINAL: 2026-12-01, a queued break-glass head catches up with integration first (D394)
+__provenance__ = ('original',)

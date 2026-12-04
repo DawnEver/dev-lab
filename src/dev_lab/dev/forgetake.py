@@ -390,3 +390,7 @@ def _part_producer(root: Path, work: Work, *, hpc: bool) -> Work:
     if hpc:
         return dataclasses.replace(work, cluster=cluster_part(root, work.sha))
     return dataclasses.replace(work, argv=tuple(producer_argv(root, work.platform, sha=work.sha)))
+
+
+# ORIGINAL: split out of forgetick/forgeserve inside the kit; no consumer held them.
+__provenance__ = ('original',)

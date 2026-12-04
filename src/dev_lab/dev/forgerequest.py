@@ -351,3 +351,6 @@ def offer_line(root: Path, head: str, arguments: tuple[str, ...]) -> str:
         'Or offer it to a host that admits it: '
         f'{running_interpreter()} -m dev_lab.dev.forge request {TESTS} --sha {head} --paths {" ".join(files)}'
     )
+
+
+__provenance__ = ('original',)

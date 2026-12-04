@@ -203,3 +203,7 @@ def first_review_walls(client: Client, pull: PullRequest) -> list[Wall]:
         )
         for one in standing_changes(client, pull.number)
     ]
+
+
+# ORIGINAL: seat first review, any seat's verdict on a PR head (D441/D442, 2026-12-02)
+__provenance__ = ('original',)

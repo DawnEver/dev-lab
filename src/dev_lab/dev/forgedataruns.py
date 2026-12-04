@@ -111,3 +111,7 @@ def serve_step(root: Path, *, say: Callable[[str], None], alarm: Callable[[Alarm
         )  # fmt: skip
     except (datadeps.DataRefused, ForgeCallFailed, ListingIncomplete, OSError) as failed:
         alarm(Alarm(INTEGRATION, origin_url(root), 'a data PR could not run its consumer tests', str(failed)))
+
+
+# ORIGINAL: the serve step that carries out a data PR's consumer runs (2026-11-11); no consumer held it.
+__provenance__ = ('original',)
