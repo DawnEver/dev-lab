@@ -73,7 +73,7 @@ def test_the_owner_is_the_owner_record_else_the_seat_tag(checkout: Path, monkeyp
     assert entries['scratch/magnetics-refs'].owner == 'session 0b5e5510-0000-4000-8000-000000000001'
 
 
-def test_the_cli_lists_and_summarises_and_moves_nothing(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_the_cli_lists_and_summarizes_and_moves_nothing(checkout: Path, capsys: pytest.CaptureFixture[str]) -> None:
     before = _files(checkout)
     assert main([str(checkout), '--top', '2']) == 0
     out = capsys.readouterr().out

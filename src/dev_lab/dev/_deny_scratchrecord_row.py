@@ -14,7 +14,7 @@ from dev_lab.dev.scratchrecords import DOOR, HAZARD, RULE_ID
 __all__ = ['RECORDS_NEVER_LAND_IN_SCRATCH']
 
 #: Something on the line WRITES: a redirect that is no fd duplication, ``tee``, or a PowerShell writer.
-_WRITES = r'(?:>(?!&)|\btee\b|\b(?:[Oo]ut-[Ff]ile|[Ss]et-[Cc]ontent|[Aa]dd-[Cc]ontent)\b)'
+_WRITES = r'(?:>(?!&)|\btee\b|\b(?:Out-File|Set-Content|Add-Content|out-file|set-content|add-content)\b)'
 #: A ``scratch`` path segment: ``scratch/...``, ``.../scratch``, or ``cd scratch``.
 _SCRATCH = r"""(?:^|[\s"'=/\\])scratch(?:[/\\\s"';&|)]|$)"""
 
