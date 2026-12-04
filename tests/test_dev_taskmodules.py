@@ -8,6 +8,7 @@ import pytest
 from _task_ledger import open_task, plant_ledger
 
 from dev_lab.dev import task, taskclaim, taskmodules
+from dev_lab.dev._task_io import TaskRefused
 
 _UMBRELLA = 'umbrella: true\numbrella_features: ["frozen-", "main-red", "ledger-"]\n'
 
@@ -61,3 +62,58 @@ def test_task_start_names_its_task_and_a_bare_feature_is_refused(
     assert task.main(['start', 'feat'], cwd=tmp_path) == 1
     assert claimed == ['cli/feat']
     assert 'open module tasks: accuracy, cli' in capsys.readouterr().err
+
+
+def _owned() -> Path:
+    """A ledger whose open tasks carry modules (D506): geometry nests a narrower claim inside models."""
+    tasks = plant_ledger()
+    open_task(tasks, 'models', extra='seat: seat-a\nmodules: ["src/pkg/models", "rust/crates/models"]\n')
+    open_task(tasks, 'geometry', extra='seat: seat-b\nmodules: ["src/pkg/models/geometry"]\n')
+    open_task(tasks, 'gone', status='closed', extra='seat: seat-c\nmodules: ["src/pkg/cli"]\n')
+    return tasks
+
+
+def test_a_module_derives_its_task_and_seat_by_the_longest_module_prefix() -> None:
+    tasks = _owned()
+    assert taskmodules.module_owner(tasks, 'src/pkg/models/geometry/mesh') == taskmodules.Owner(
+        'src/pkg/models/geometry', 'geometry', 'seat-b'
+    )
+    assert taskmodules.module_owner(tasks, 'src/pkg/models/materials').task == 'models'  # type: ignore[union-attr]
+    assert taskmodules.module_owner(tasks, 'src/pkg/models') == taskmodules.Owner('src/pkg/models', 'models', 'seat-a')
+    assert taskmodules.module_owner(tasks, 'src/pkg/modelsx') is None, 'a prefix is whole path components'
+    assert taskmodules.module_owner(tasks, 'src/pkg/cli') is None, 'a closed task carries no module'
+
+
+def test_a_module_two_open_tasks_claim_is_refused_naming_both() -> None:
+    tasks = _owned()
+    open_task(tasks, 'rival', extra='modules: ["src/pkg/models"]\n')
+    with pytest.raises(TaskRefused, match=r'src/pkg/models is claimed by both models and rival'):
+        taskmodules.module_owner(tasks, 'src/pkg/models/x')
+
+
+def test_check_modules_refuses_a_claim_held_by_another_open_task_and_a_non_path() -> None:
+    tasks = _owned()
+    assert taskmodules.check_modules(tasks, 'geometry', ['src/pkg/models/geometry', 'src/pkg/new']) == [
+        'src/pkg/models/geometry',
+        'src/pkg/new',
+    ]
+    with pytest.raises(TaskRefused, match=r'src/pkg/models is claimed by both models and geometry'):
+        taskmodules.check_modules(tasks, 'geometry', ['src/pkg/models'])
+    for bad in ('geometry-assembly', '/src/pkg', 'src/../pkg', r'src\pkg', 'src/pkg/', 'src/p kg'):
+        with pytest.raises(TaskRefused, match='is no module path'):
+            taskmodules.check_modules(tasks, 'geometry', [bad])
+    with pytest.raises(TaskRefused, match='names no module'):
+        taskmodules.check_modules(tasks, 'geometry', [])
+
+
+def test_task_backlog_reads_a_consumer_rows_owner_module_to_its_task_and_seat(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tasks = _owned()
+    (tasks / 'geometry' / 'BACKLOG.md').write_text('- B1 open 1d D7 -- boundary tags\n', encoding='utf-8')
+    assert task.main(['backlog', '--module', 'src/pkg/models/geometry/tags'], cwd=tmp_path) == 0
+    said = capsys.readouterr().out
+    assert 'src/pkg/models/geometry/tags -> module src/pkg/models/geometry -> task geometry -> seat seat-b' in said
+    assert '- B1 open 1d D7 -- boundary tags' in said
+    assert task.main(['backlog', '--module', 'docs/nowhere'], cwd=tmp_path) == 1
+    assert 'no open task carries docs/nowhere' in capsys.readouterr().err

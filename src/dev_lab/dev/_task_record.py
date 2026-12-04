@@ -155,10 +155,12 @@ def read(slug: str) -> Record | None:
     return found if found is not None and found.status == 'open' else None
 
 
-def task_head(slug: str, goal: str, authority: str, issue: str, date: str, *, seat: str = '') -> str:
+def task_head(slug: str, goal: str, authority: str, issue: str, date: str, *, seat: str = '', modules: str = '') -> str:
+    """TASK.md as ``task open`` writes it; *modules* is its whole ``modules:`` line, ``''`` for none."""
     return '\n'.join((
         '---', f'name: {slug}', f'description: "{goal}"', 'kind: task', 'opened_by: user', f'authority: {authority}',
-        f'issue: {issue}', f'created: {date}', 'status: open', *([f'seat: {seat}'] if seat else []), '---', '',
+        f'issue: {issue}', f'created: {date}', 'status: open', *([f'seat: {seat}'] if seat else []),
+        *([modules] if modules else []), '---', '',
         f'# {slug}', '', f'Goal: {goal}', '',
         f'Identity: {issue} -- this directory journals that one issue.', '',
         'Progress, decisions (Dn), open items (On) and handoffs are in JOURNAL.md (append-only).', '',

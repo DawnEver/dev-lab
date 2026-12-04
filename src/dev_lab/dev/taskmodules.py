@@ -11,24 +11,62 @@ same ledger is a module task under it. Its ``umbrella_features`` (feature prefix
 * :func:`umbrella_refusal` -- the pre-push ``session-branch`` P7 judges a NEW ``pr/<umbrella>/<feature>``.
 * :func:`unnamed` -- ``task start <feature>`` with no task: refused listing the open module tasks.
 * :func:`main` ``session-start`` -- the SessionStart line: the open module tasks and the ``task start`` door.
+
+THE MODULES A TASK CARRIES (D506): ``TASK.md`` is the ONLY home of assignment. Its ``modules:`` key lists the
+repo-relative module paths the task carries (``modules: ["src/pkg/models", "rust/crates/models"]``), beside its one
+``seat:``; a locked document's row names only its owning MODULE (:mod:`dev_lab.dev.famtests.moduleowners`), and
+row -> module -> task -> seat is derived here:
+
+* :func:`module_owner` -- the open task whose module is the longest whole-component prefix of a path, and its seat;
+* :func:`check_modules` -- a ``modules:`` value as the write door admits it: module paths, none another open task
+  claims (refused naming both); written by ``task modules`` (:func:`dev_lab.dev.taskbatch.set_modules`).
 """
 
 from __future__ import annotations
 
+import re
 import sys
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, NamedTuple
 
 from lab_commons.log import emit
 
+from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev._task_record import ARCHIVE
 from dev_lab.dev.taskjournal import frontmatter
 
-__all__ = ['START_DOOR', 'main', 'module_tasks', 'start_line', 'umbrella_of', 'umbrella_refusal', 'unnamed']
+__all__ = [
+    'MODULES_DOOR',
+    'START_DOOR',
+    'Owner',
+    'check_modules',
+    'claims',
+    'is_module_path',
+    'main',
+    'module_owner',
+    'module_tasks',
+    'modules_of',
+    'start_line',
+    'umbrella_of',
+    'umbrella_refusal',
+    'unnamed',
+]
 
 START_DOOR: Final = 'python -m dev_lab.dev.task start'
+#: The door that writes a task's ``modules:`` (under the user's grant, as ``task seat`` does).
+MODULES_DOOR: Final = 'python -m dev_lab.dev.task request modules <slug> <module path>...'
 _QUOTES: Final = '\'"'
+#: A module path: repo-relative, ``/``-separated, two or more components, none of them ``.`` or ``..``.
+_MODULE: Final = re.compile(r'(?!(?:.*/)?\.\.?(?:/|$))[\w.-]+(?:/(?!\.\.?(?:/|$))[\w.-]+)+')
+
+
+class Owner(NamedTuple):
+    """What a module path derives to: the claimed module that covers it, its task and that task's seat."""
+
+    module: str
+    task: str
+    seat: str
 
 
 def _open_fields(tasks: Path) -> dict[str, dict[str, str]]:
@@ -65,6 +103,67 @@ def module_tasks(tasks: Path) -> list[str]:
     """The open tasks of *tasks* other than the umbrella, sorted."""
     found = umbrella_of(tasks)
     return [slug for slug in _open_fields(tasks) if found is None or slug != found[0]]
+
+
+def is_module_path(text: str) -> bool:
+    """Whether *text* is a module path: repo-relative, two or more ``/``-separated components, no ``.`` or ``..``."""
+    return _MODULE.fullmatch(text) is not None
+
+
+def modules_of(fields: dict[str, str]) -> list[str]:
+    """The ``modules:`` a task's frontmatter *fields* declare, in order; ``[]`` when none."""
+    return _items(fields.get('modules', ''))
+
+
+def _claimed(found: dict[str, dict[str, str]]) -> dict[str, str]:
+    """Map module -> task over the frontmatters *found*; refused naming both tasks when two claim one module."""
+    owners: dict[str, str] = {}
+    for slug, fields in found.items():
+        for module in modules_of(fields):
+            if (other := owners.setdefault(module, slug)) != slug:
+                msg = (
+                    f'{module} is claimed by both {other} and {slug}: a module belongs to ONE open task (D506).\n'
+                    f'Door: {MODULES_DOOR} moves it, under the user`s grant'
+                )
+                raise TaskRefused(msg)
+    return owners
+
+
+def claims(tasks: Path) -> dict[str, str]:
+    """Every module an OPEN task of the ledger *tasks* claims, to that task; refused when two claim one module."""
+    return _claimed(_open_fields(tasks))
+
+
+def module_owner(tasks: Path, path: str) -> Owner | None:
+    """The open task carrying *path*: its claimed module with the LONGEST whole-component prefix of *path* wins.
+
+    ``None`` when no open task's ``modules:`` covers *path*; refused when two open tasks claim one module.
+    """
+    found = _open_fields(tasks)
+    owners = _claimed(found)
+    wanted = path.strip().strip('/')
+    covering = [m for m in owners if wanted == m or wanted.startswith(m + '/')]
+    if not covering:
+        return None
+    module = max(covering, key=lambda m: m.count('/'))
+    return Owner(module, owners[module], found[owners[module]].get('seat', '').strip())
+
+
+def check_modules(tasks: Path, slug: str, modules: Sequence[str]) -> list[str]:
+    """*modules* as task *slug*'s ``modules:`` value: module paths, none another open task claims; the list."""
+    if not modules:
+        msg = f'task modules {slug} names no module: list the module paths it carries ({MODULES_DOOR})'
+        raise TaskRefused(msg)
+    for module in modules:
+        if not is_module_path(module):
+            msg = (
+                f'{module!r} is no module path: a module is a repo-relative path such as src/pkg/models '
+                '(two or more /-separated components; no leading or trailing slash, backslash, blank or ..)'
+            )
+            raise TaskRefused(msg)
+    found = {k: v for k, v in _open_fields(tasks).items() if k != slug}
+    _claimed({**found, slug: {'modules': ', '.join(modules)}})
+    return list(modules)
 
 
 def _door(feature: str, tasks: Path) -> str:
