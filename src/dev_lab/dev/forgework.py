@@ -308,7 +308,7 @@ class Client(Verbs):
             lambda: self._once(method, path, None, _OCTETS, host, accept=accept, authed=authed),
             diagnosis=lambda failed, text: self._diagnosis(failed, text, path),
             sleep=self.sleep,
-            failed=lambda report, resets_at: ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at),
+            failed=self._failed,
         )
         return cast('Answer', answer).payload  # no *landed*: only an Answer comes back
 
@@ -330,6 +330,10 @@ class Client(Verbs):
         self.journal.ack(key)
         return answer
 
+    def _failed(self, report: Report, resets_at: float | None) -> ForgeCallFailed:
+        """The failure :func:`~dev_lab.dev.forgefailure.retried` raises, carrying whether the credential was kept."""
+        return ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at)
+
     def _attempts(self, write: Write, data: bytes | None) -> Any:  # noqa: ANN401 -- JSON
         """*data* sent as *write* through :func:`~dev_lab.dev.forgefailure.retried`, a create's probe its *landed*."""
         got = retried(
@@ -338,7 +342,7 @@ class Client(Verbs):
             diagnosis=lambda failed, text: self._diagnosis(failed, text, write.path),
             sleep=self.sleep,
             landed=None if write.probe is None else lambda: self.landed(write),
-            failed=lambda report, resets_at: ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at),
+            failed=self._failed,
         )
         if not isinstance(got, Answer):
             return got

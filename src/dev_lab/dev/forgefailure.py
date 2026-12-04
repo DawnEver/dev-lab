@@ -316,12 +316,13 @@ def retried(
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.time,
     landed: Callable[[], object] | None = None,
-    failed: Callable[..., Exception] = ForgeCallFailed,
+    failed: Callable[[Report, float | None], Exception] | None = None,
 ) -> object:
     """*once* until it answers below :data:`HTTP_ERROR_FLOOR`, is refused, or the attempts run out.
 
-    The answering :class:`Answer` (or what *landed* found) is returned; otherwise ``failed(report)`` is raised
-    after at most :data:`~dev_lab.dev.netverb.DEFAULT_ATTEMPTS`, given ``resets_at`` (epoch seconds) when a rate
+    The answering :class:`Answer` (or what *landed* found) is returned; otherwise ``failed(report, resets_at)`` (default
+    :class:`ForgeCallFailed`) is raised after at most :data:`~dev_lab.dev.netverb.DEFAULT_ATTEMPTS`,
+    given ``resets_at`` (epoch seconds) when a rate
     limit's reset was past :data:`RATE_WAIT_CAP_S`, else ``None``. *diagnosis* reads a failed answer (default
     :func:`diagnose`); a dropped connection (``OSError``) is status 0 and transient. Before each retry the loop
     waits :func:`pause`, then asks *landed* whether the lost attempt landed: what it returns, unless ``None``, is
@@ -330,6 +331,8 @@ def retried(
     """
     read = diagnosis or (lambda answer, text: diagnose(answer.status, text, answer.headers))
     made: list[Attempt] = []
+    answer = Answer(0, b'')
+    wait: float | None = DEFAULT_BACKOFF_S
     for index in range(1, DEFAULT_ATTEMPTS + 1):
         try:
             answer = once()
@@ -359,7 +362,8 @@ def retried(
         at = now()
         named = _seconds_until(answer.headers.get('Retry-After', ''), answer.headers.get('X-RateLimit-Reset', ''), at)
         resets_at = at + (named or 0.0)
-    raise failed(Report(label, tuple(made), DEFAULT_ATTEMPTS), resets_at=resets_at)
+    report = Report(label, tuple(made), DEFAULT_ATTEMPTS)
+    raise ForgeCallFailed(report, resets_at=resets_at) if failed is None else failed(report, resets_at)
 
 
 __provenance__ = ('original',)
