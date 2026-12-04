@@ -812,3 +812,35 @@ def _link(link: Path, target: Path) -> None:
         import _winapi  # noqa: PLC0415 -- Windows only
 
         _winapi.CreateJunction(str(target), str(link))
+
+
+#: bob's layer declared accessible but not deployed (user ruling 2026-12-04: Cirrus stays reachable, undeployed).
+_UNDEPLOYED = {**_DEPLOY, 'bob': _DEPLOY['bob'] + 'undeployed = "user 2026-12-04"\n'}
+
+
+def test_an_undeployed_account_is_skipped_by_name_and_the_rest_deploy(tmp_path: Path) -> None:
+    code, started, said = _run(tmp_path, (), _UNDEPLOYED | {'carol': _DEPLOY['bob']})
+    assert code == 0, 'a declared skip is no refusal'
+    assert [argv[0] for argv in started] == ['alice@login02.example', 'carol@login01.example']
+    assert any(line.startswith('bob: declared accessible, not deployed (user 2026-12-04)') for line in said)
+    assert any('[deploy] undeployed' in line and 'c1-bob.toml' in line for line in said), 'the door to deploy it'
+
+
+def test_an_undeployed_account_named_by_account_is_refused_and_never_started(tmp_path: Path) -> None:
+    code, started, said = _run(tmp_path, ('bob',), _UNDEPLOYED)
+    assert (code, started) == (2, [])
+    assert any(line.startswith('bob: declared accessible, not deployed') for line in said)
+
+
+def test_an_undeployed_layer_stays_reachable_at_its_declared_host(tmp_path: Path) -> None:
+    """The account file keeps its [deploy] host: look and the access doors still read it (user ruling 2026-12-04)."""
+    target = layer_target(_FLEET[1], _source(tmp_path, deploy=_UNDEPLOYED))
+    assert isinstance(target, Target)
+    assert (target.host, target.undeployed) == ('login01.example', 'user 2026-12-04')
+
+
+def test_an_undeployed_that_is_not_a_reason_is_refused_naming_the_key(tmp_path: Path) -> None:
+    bad = {**_DEPLOY, 'bob': _DEPLOY['bob'] + 'undeployed = true\n'}
+    why = layer_target(_FLEET[1], _source(tmp_path, deploy=bad))
+    assert isinstance(why, str)
+    assert '[deploy] undeployed' in why

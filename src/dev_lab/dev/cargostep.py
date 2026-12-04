@@ -170,8 +170,9 @@ def workspaces(root: Path, tracked: Iterable[str]) -> tuple[str, ...]:
 
 
 def argv(cargo: str, manifest: str, command: str) -> list[str]:
-    """The cargo argv of one :data:`COMMANDS` entry for *manifest*'s workspace."""
+    """The cargo argv of one :data:`COMMANDS` entry -- or ``check``, ``forge land``'s compile gate -- for *manifest*."""
     tail = {
+        'check': ['--workspace', '--all-targets', '--locked'],
         'fmt': ['--all', '--', '--check'],
         'clippy': ['--workspace', '--all-targets', '--locked', '--', '-D', 'warnings'],
         # rustdoc's own flags as a --config, so the deny rides the argv on every host, not an env to forget.
