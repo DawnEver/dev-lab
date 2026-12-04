@@ -1,4 +1,4 @@
-"""``forge breakglass open|close|ack|status`` and ``forge pr breakglass <N> --reason "..."``: the client of the waves.
+"""``forge breakglass open|close|ack|status|audit`` and ``forge pr breakglass <N> --reason "..."``: the waves' client.
 
 The client half of :mod:`dev_lab.ops.breakglass`. A WAVE opens on a ``breakglass.wave`` consent credential the USER
 granted. ``open --code <code> --hours H --max-merges N`` grants it AND opens in ONE call (the code lives one 30-second
@@ -15,7 +15,9 @@ taps Approve on the message the consent issuer posts (PROPOSED, :mod:`dev_lab.op
 ``pr breakglass`` merges with no code -- the server sends ONE summary of what actually merged when the wave ends.
 ``pr breakglass N1 N2 ... --queue`` merges in order, each head first caught up with integration
 (:mod:`dev_lab.dev.prcatchup`), stopping at the first PR that does not merge. ``close`` ends the wave early;
-``ack [ID]`` records who acknowledged an audit report (no code; it never blocks a wave).
+``ack [ID]`` records who acknowledged an audit report (no code; it never blocks a wave). ``audit`` asks no server:
+read-only, it lists every ``merged`` comment whose head its target branch does not hold
+(:mod:`dev_lab.dev.breakglassaudit`).
 
 ONLY THE INTEGRATOR OPENS BREAK-GLASS (the seat goal, 2026-12-03): ``breakglass open`` (its preflight included) and
 ``pr breakglass`` refuse a session that does not hold the integrator role -- proved by a consent credential, never
@@ -44,6 +46,7 @@ import getpass
 import json
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -53,7 +56,7 @@ from typing import Any, Final
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import forgelanding, prcatchup, sessionprs, walls
+from dev_lab.dev import breakglassaudit, forgelanding, prcatchup, sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgecarry import DocsOnly, equivalent
@@ -277,9 +280,12 @@ def wave_main(
     """``breakglass open|close|ack|status``: exit 0 done, 2 refused, 1 the server failed or could not be reached.
 
     ``status`` (and the preflight's) and ``close`` are retried once (:func:`retrying`); ``open`` and ``ack`` never.
+    ``audit`` asks no server: it is :mod:`dev_lab.dev.breakglassaudit`, read-only.
     """
+    if (asked := list(sys.argv[1:] if argv is None else argv))[:1] == ['audit']:
+        return breakglassaudit.main(asked[1:])
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forge breakglass', description=__doc__.splitlines()[0])
-    parser.add_argument('action', choices=('open', 'close', 'ack', 'status'))
+    parser.add_argument('action', choices=('open', 'close', 'ack', 'status', 'audit'))
     parser.add_argument('id', nargs='?', default='', help='ack: the wave (default: the oldest unacknowledged)')
     parser.add_argument('--credential', default='', help='open: the id of the breakglass.wave credential granted')
     parser.add_argument('--preflight', action='store_true', help='open: prove, with no code, that --code can succeed')
