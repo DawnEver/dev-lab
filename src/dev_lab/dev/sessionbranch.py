@@ -71,7 +71,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics, taskseat
+from dev_lab.dev import metrics, taskmodules
 from dev_lab.dev._rename_door import rename_remedy, rename_to
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, branchset_at
 from dev_lab.dev.breakglass import BREAK_GLASS, reason
@@ -267,8 +267,8 @@ def _undeclared(root: Path, declared: BranchSet, branch: str) -> list[str]:
 def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: bool = False) -> list[str]:
     """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task.
 
-    A *new* head (none on origin) on an umbrella task is refused naming the seat's module task
-    (:func:`dev_lab.dev.taskseat.umbrella_refusal`); a head already on origin is exempt.
+    A *new* head (none on origin) on the umbrella task is refused naming the module tasks
+    (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a head already on origin is exempt.
     """
     namespace = declared.task_namespace
     try:
@@ -291,7 +291,7 @@ def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: 
         return [f'{P7}: {branch} names task {slug}, and the task ledger cannot be read: {unresolved}']
     except ValueError as closed:
         return [f'{P7}: {branch} names task {slug}, which the task ledger does not hold open: {closed}.\nDoor: {DOOR}.']
-    umbrella = taskseat.umbrella_refusal(ledger(), slug, feature, taskseat.own_seat()) if new else None
+    umbrella = taskmodules.umbrella_refusal(ledger(), slug, feature) if new else None
     return [] if umbrella is None else [f'{P7}: {umbrella}']
 
 

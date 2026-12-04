@@ -25,7 +25,6 @@ from dev_lab.dev.native_session import harness_keys
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.sessionbranch import MACHINE_BRANCHES, P2, P3, P5, P6, P7, head_refusals, refusals
 from dev_lab.dev.taskledger import DOOR
-from dev_lab.dev.taskseat import Seat
 
 _GIT = shutil.which('git') or 'git'
 _BASE = 'integrate/main'  # the integration branch whose declaration names the forge
@@ -726,17 +725,13 @@ def test_task_heads_is_policy_in_the_branch_set() -> None:
         branchset_from(table + "task_heads = 'pr/<feature>'\n", 't')
 
 
-def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) -> None:
     ledger = _tasks()
     open_task(ledger, 'toolchain', extra='umbrella: true\numbrella_features: ["frozen-"]\n')
-    open_task(ledger, 'module', extra='seat: BOX-1\n')
-    monkeypatch.setattr('dev_lab.dev.taskseat.own_seat', lambda: Seat('BOX-1', 'BOX'))
     [said] = _p7(repo, 'pr/toolchain/x', _AGENT)
-    assert said.endswith("Door: python -m dev_lab.dev.task start module/<feature> (seat BOX-1's task)")
+    assert said.endswith('(open module tasks: other)')
     assert _p7(repo, 'pr/toolchain/frozen-receipt', _AGENT) == [], 'a declared feature prefix'
-    assert _p7(repo, 'pr/module/x', _AGENT) == []
+    assert _p7(repo, 'pr/other/x', _AGENT) == [], 'a module task: no seat check'
     tip = _git(repo, 'rev-parse', 'stable')
     updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
     assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'

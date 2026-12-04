@@ -37,7 +37,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskpublish, taskseat
+from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskmodules, taskpublish
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -92,8 +92,8 @@ VERBS: Final = (
     (
         'start',
         'agent',
-        '[--take] [<slug>/]<feature>',
-        "claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: the seat's one task",
+        '[--take] <slug>/<feature>',
+        'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: refused listing the module tasks',
     ),
     (
         'request',
@@ -281,13 +281,9 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
     if verb == 'start':
         if len(words) != 1:
             raise _usage(verb)
-        target = words[0]
-        if '/' not in target:
-            try:
-                target = taskseat.resolve(ledger(), target, taskseat.own_seat())
-            except ValueError as unresolved:
-                raise TaskRefused(str(unresolved)) from None
-        return taskclaim.claim(cwd, target, take=args.take)
+        if '/' not in words[0]:
+            raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
+        return taskclaim.claim(cwd, words[0], take=args.take)
     if verb == 'list':
         return listing()
     if verb in {'status', 'show'}:
