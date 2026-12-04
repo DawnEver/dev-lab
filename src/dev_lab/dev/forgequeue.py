@@ -24,17 +24,17 @@ import os
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from lab_commons.box import Capacity
 from lab_commons.compute.learned import learned
 from lab_commons.compute.model import REQUEST, Candidate, Ranked, Schedule, expected_cost, rank, starved
 from lab_commons.compute.serves import Serves
 from lab_commons.config import section
 from lab_commons.hpc.declared import OutdatedKit
-from lab_commons.hpc.needsets import declared_at
 from lab_commons.log import emit
 
 from dev_lab.dev import issueclaim
@@ -44,13 +44,14 @@ from dev_lab.dev.forge import NoCredential, Transport, UnreadableRemote, fetch_o
 from dev_lab.dev.forgecarry import docs_only, part_standing
 from dev_lab.dev.forgeclaim import CLAIMED, DONE, Claim, assess, forge_now
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgecoalesce import behind
+from dev_lab.dev.forgecoalesce import behind, tips_held
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, within
 from dev_lab.dev.forgehosts import HostCard, read_cards, serving_cards
 from dev_lab.dev.forgephases import FETCH, Phases
 from dev_lab.dev.forgeprovides import supplied, unserved
 from dev_lab.dev.forgequeueshow import render
 from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request, request_context
+from dev_lab.dev.forgescarce import prefetch as prefetch_scarce
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import (
     NO_HOST,
@@ -67,6 +68,7 @@ from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.platformparts import derived, origin_url, part_context
 from dev_lab.dev.unproduced import unproduced_waived
+from dev_lab.dev.vocabularies import declared
 
 #: The queue's whole forge read, seconds: past it the queue names the call it waited on (NETWORK-RETRY-THEN-REPORT).
 QUEUE_BUDGET_S = 90.0
@@ -152,11 +154,18 @@ def forge_queue(
     policy = load_policy(root)
     declare = _declared_once()
     until = clock() + judge_s  # ONE local git budget: the listing's per-ref reads, then each row's judgment
+
+    def prefetch(shas: Iterable[str]) -> None:
+        """Every served sha's statuses, and its declaration and fork in one git walk each (never one per sha)."""
+        shas = list(shas)
+        history.prefetch(shas)
+        prefetch_scarce(root, policy.integration, shas)
+
     found = candidates(
         root, client, repo=repo, parts=lambda sha: derived(history(sha)), schedule=schedule, policy=policy, now=now,
         waived=lambda sha: unreached(root, client, policy.integration, sha, history(sha))
         | unproduced_waived(root, sha, history(sha)),
-        prefetch=history.prefetch,
+        prefetch=prefetch,
         declare=declare,
         judging=lambda: clock() < until,
     )  # fmt: skip
@@ -169,14 +178,16 @@ def forge_queue(
         if one.kind == REQUEST:
             return _refused(lambda: declare(root, one.sha, one.producer, one.paths) and '')
         if one.sha not in read:
-            read[one.sha] = _refused(lambda: declared_at(root, one.sha)[1] if one.sha else '')
+            read[one.sha] = _refused(lambda: declared(root, one.sha)[1] if one.sha else '')
         return read[one.sha]
 
     def carried_hold(one: Candidate) -> str:
         """Why *one* is never claimed: its part carries from a docs-only ancestor (DOCS-ONLY-CARRIES)."""
         if one.kind == REQUEST:
             return ''
-        carry = docs_only(root, one.sha, part_standing(history, part_context(one.platform), now))
+        carry = docs_only(
+            root, one.sha, part_standing(history, part_context(one.platform), now), prefetch=history.prefetch
+        )
         return carry.hold if carry is not None else ''
 
     weights = host_weights(section('schedule'))
@@ -193,10 +204,11 @@ def forge_queue(
         except subprocess.TimeoutExpired:
             return unjudged
 
-    ranked = [
-        dataclasses.replace(item, blocked=judged(item.candidate))
-        for item in rank(waiting, {repo: schedule}, now, cost_h={repo: cost}, weights=weights)
-    ]
+    with tips_held():  # a sha has one row per part: its first-parent history is read once for all of them
+        ranked = [
+            dataclasses.replace(item, blocked=judged(item.candidate))
+            for item in rank(waiting, {repo: schedule}, now, cost_h={repo: cost}, weights=weights)
+        ]
     return ranked, in_flight
 
 
@@ -205,15 +217,17 @@ def _declared_once() -> Callable[..., Declared]:
 
     The listing (:func:`~dev_lab.dev.forgeschedule.candidates`) and the refusal (:func:`forge_queue`) both ask of
     every request; each answer reads git and the learned table, and asked twice it cost ``forge queue`` ~21 s
-    of a 91 s read (2026-11-18). Held for ONE read only: the learned price it carries moves between reads.
+    of a 91 s read (2026-11-18). Held for ONE read only: the learned price it carries moves between reads. The box's
+    size is read ONCE for the read too: per request it probed the GPUs 72 times (19 s, 2026-12-03).
     """
     held: dict[tuple[str, str, tuple[str, ...]], Declared | UndeclaredRequest | OutdatedKit] = {}
+    capacity = functools.cache(Capacity.read)
 
     def declare(root: Path, sha: str, producer: str, paths: Sequence[str] = ()) -> Declared:
         key = (sha, producer, tuple(paths))
         if key not in held:
             try:
-                held[key] = declared_request(root, sha, producer, paths)
+                held[key] = declared_request(root, sha, producer, paths, capacity=capacity)
             except (UndeclaredRequest, OutdatedKit) as why:
                 held[key] = why
         answer = held[key]

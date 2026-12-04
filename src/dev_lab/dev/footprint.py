@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import ast
 import tomllib
+from collections import OrderedDict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from fnmatch import fnmatchcase
@@ -53,7 +54,7 @@ from dev_lab.dev.forge import _GIT
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['ALWAYS', 'EVERYTHING', 'IMPORT', 'LOCK', 'Footprint', 'Footprints', 'declared', 'test_files']
+__all__ = ['ALWAYS', 'EVERYTHING', 'IMPORT', 'LOCK', 'PARSES_HELD', 'Footprint', 'Footprints', 'declared', 'test_files']
 
 #: Paths in every footprint: pytest's own configuration and the interpreter pin.
 ALWAYS: Final = frozenset({'pyproject.toml', 'pytest.ini', 'setup.cfg', 'tox.ini', '.python-version'})
@@ -85,6 +86,12 @@ _PATH_NAMES: Final = frozenset(
 _DEFAULT_TEST_FILES: Final = ('test_*.py', '*_test.py')
 
 _GIT_TIMEOUT_S: Final = 120
+#: How many module parses :data:`_PARSES` holds: a repo's Python files across the trees one serve reads, bounded.
+PARSES_HELD: Final = 50_000
+#: ``(path, blob id, top-level names) -> parse``: a module's parse depends on nothing else, so every commit carrying
+#: the same blob at the same path shares ONE parse (a consumer 2026-12-03: one footprint parse per earlier sha,
+#: ~1.8 s each, bounded ``forge queue``). Least recently used dropped past :data:`PARSES_HELD`.
+_PARSES: OrderedDict[tuple[str, str, frozenset[str]], _Parsed] = OrderedDict()
 
 
 def _git(root: Path, *args: str, stdin: str | None = None) -> str:
@@ -251,20 +258,43 @@ class Footprints:
     everywhere: tuple[str, ...]
     reads: Mapping[str, tuple[str, ...]]
     pyproject: str
+    #: Each module's blob id (:meth:`at`), its text read only when no commit parsed it yet; a module without one
+    #: (:meth:`working`) is parsed for this object alone.
+    oids: Mapping[str, str] = field(default_factory=dict)
     _parsed: dict[str, _Parsed] = field(default_factory=dict)
     _taint: dict[tuple[str, ...], frozenset[str]] = field(default_factory=dict)
     _graph: frozenset[str] | None = None
     _top: frozenset[str] | None = None
+    _modules: frozenset[str] | None = None
 
     @classmethod
     def at(cls, root: Path, sha: str) -> Footprints:
-        """The footprints of commit *sha* of *root*; raises :class:`ValueError` on a malformed declaration."""
-        tracked = frozenset(_git(root, 'ls-tree', '-r', '--name-only', '-z', sha).split('\0')) - {''}
-        pyproject = _git(root, 'show', f'{sha}:pyproject.toml') if 'pyproject.toml' in tracked else ''
+        """The footprints of commit *sha* of *root*; raises :class:`ValueError` on a malformed declaration.
+
+        TWO git processes: ``ls-tree`` names every path and blob id, and ONE ``cat-file --batch`` reads the
+        pyproject and only the modules no commit parsed yet (:data:`_PARSES`); a held parse is taken into this
+        object at once, so a later eviction never loses it. A forge read builds this at one earlier sha per
+        head, and reading every module's text each time cost most of a carry judgment (a consumer, 2026-12-03).
+        """
+        tracked: set[str] = set()
+        oids: dict[str, str] = {}
+        for entry in _git(root, 'ls-tree', '-r', '-z', sha).split('\0'):
+            meta, _, path = entry.partition('\t')
+            if not path:
+                continue
+            tracked.add(path)
+            kind, _, oid = meta.partition(' ')[2].partition(' ')
+            if kind == 'blob' and (path.endswith('.py') or path == 'pyproject.toml'):
+                oids[path] = oid
+        top = frozenset(path.split('/', 1)[0] for path in tracked)
+        held = {path: parse for path, oid in oids.items() if (parse := _held_parse(path, oid, top)) is not None}
+        wanted = sorted({oid for path, oid in oids.items() if path not in held})
+        read = _read_blobs(root, wanted)
+        pyproject = read.get(oids.get('pyproject.toml', ''), '')
         everywhere, reads = declared(pyproject)
-        return cls(
-            tracked, _blobs(root, sha, sorted(p for p in tracked if p.endswith('.py'))), everywhere, reads, pyproject
-        )
+        modules = {path: oid for path, oid in oids.items() if path.endswith('.py') and (path in held or oid in read)}
+        texts = {path: read[oid] for path, oid in modules.items() if path not in held and oid in read}
+        return cls(frozenset(tracked), texts, everywhere, reads, pyproject, modules, _parsed=held, _top=top)
 
     @classmethod
     def working(cls, root: Path) -> Footprints:
@@ -284,6 +314,13 @@ class Footprints:
         }
         return cls(tracked, texts, everywhere, reads, pyproject)
 
+    @property
+    def modules(self) -> frozenset[str]:
+        """Every Python module of this commit: those with a blob id, else those with a text (built once)."""
+        if self._modules is None:
+            self._modules = frozenset(self.oids or self.texts)
+        return self._modules
+
     def tests(self) -> tuple[str, ...]:
         """The test files of this commit (:func:`test_files`)."""
         return test_files(self.pyproject, sorted(self.tracked))
@@ -296,7 +333,7 @@ class Footprints:
         paths, globs, todo, seen = set(seeds) | ALWAYS | {LOCK}, list(self.everywhere), sorted(seeds), set()
         while todo:
             module = todo.pop()
-            if module in seen or module not in self.texts:
+            if module in seen or module not in self.modules:
                 continue
             seen.add(module)
             parsed = self._parse(module)
@@ -328,7 +365,7 @@ class Footprints:
         if any(fnmatchcase(path, glob) for path in hit for glob in self.everywhere):
             return True
         graph = self._closures()
-        if not {seed for seed in seeds if seed in self.texts} <= graph:  # not a test file this commit names
+        if not {seed for seed in seeds if seed in self.modules} <= graph:  # not a test file this commit names
             return self.of(test).reaches_any(hit)
         return not self._tainted(hit).isdisjoint(seeds)
 
@@ -338,7 +375,7 @@ class Footprints:
             changed, importers, tainted = frozenset(hit), {}, set()
             for module in self._closures():
                 parsed = self._parse(module)
-                for imported in parsed.candidates & self.texts.keys():
+                for imported in parsed.candidates & self.modules:
                     importers.setdefault(imported, []).append(module)
                 if not changed.isdisjoint(parsed.candidates) or (parsed.by_path and self._reads_reach(module, hit)):
                     tainted.add(module)
@@ -363,12 +400,12 @@ class Footprints:
         """Every module in some test file's closure, each walked once: the union of :meth:`of`'s walks."""
         if self._graph is None:
             seen: set[str] = set()
-            todo = [seed for test in self.tests() for seed in _seeds(test) if seed in self.texts]
+            todo = [seed for test in self.tests() for seed in _seeds(test) if seed in self.modules]
             while todo:
                 module = todo.pop()
                 if module not in seen:
                     seen.add(module)
-                    todo += [m for m in self._parse(module).candidates if m in self.texts and m not in seen]
+                    todo += [m for m in self._parse(module).candidates if m in self.modules and m not in seen]
             self._graph = frozenset(seen)
         return self._graph
 
@@ -376,29 +413,52 @@ class Footprints:
         if module not in self._parsed:
             if self._top is None:  # once: it is every tracked path's top level
                 self._top = frozenset(path.split('/', 1)[0] for path in self.tracked)
-            self._parsed[module] = _parse(module, self.texts[module], self._top)
+            self._parsed[module] = _shared_parse(module, self.texts[module], self._top, self.oids.get(module, ''))
         return self._parsed[module]
 
 
-def _blobs(root: Path, sha: str, paths: list[str]) -> dict[str, str]:
-    """The text of each of *paths* at *sha*, through ONE ``git cat-file --batch``."""
-    if not paths:
+def _shared_parse(path: str, text: str, top: frozenset[str], oid: str) -> _Parsed:
+    """:func:`_parse`, shared across commits through :data:`_PARSES` when the blob id *oid* is known."""
+    if not oid:
+        return _parse(path, text, top)
+    key = (path, oid, top)
+    if key in _PARSES:
+        _PARSES.move_to_end(key)
+        return _PARSES[key]
+    parsed = _PARSES[key] = _parse(path, text, top)
+    while len(_PARSES) > PARSES_HELD:
+        _PARSES.popitem(last=False)
+    return parsed
+
+
+def _held_parse(path: str, oid: str, top: frozenset[str]) -> _Parsed | None:
+    """The parse :data:`_PARSES` holds for *path* at blob *oid*, marked recently used; ``None`` when none."""
+    key = (path, oid, top)
+    if key not in _PARSES:
+        return None
+    _PARSES.move_to_end(key)
+    return _PARSES[key]
+
+
+def _read_blobs(root: Path, oids: list[str]) -> dict[str, str]:
+    """The text of each blob of *oids*, by its id, through ONE ``git cat-file --batch``."""
+    if not oids:
         return {}
     done = _door.run(
         [_GIT, '-C', str(root), 'cat-file', '--batch'],
-        input=''.join(f'{sha}:{path}\n' for path in paths).encode('utf-8'),
+        input=''.join(f'{oid}\n' for oid in oids).encode('utf-8'),
         capture_output=True,
         timeout=_GIT_TIMEOUT_S,
         check=True,
     )
-    out, texts, at = done.stdout, {}, 0
-    for path in paths:
+    out, texts, at = done.stdout, dict[str, str](), 0
+    for oid in oids:
         end = out.index(b'\n', at)
         header = out[at:end].split()
         at = end + 1
-        if header[1:2] != [b'blob']:  # 'missing' (a submodule, a race): no text, nothing parsed
+        if header[1:2] != [b'blob']:  # 'missing' (a race): no text, nothing parsed
             continue
         size = int(header[2])
-        texts[path] = out[at : at + size].decode('utf-8', errors='replace')
+        texts[oid] = out[at : at + size].decode('utf-8', errors='replace')
         at += size + 1
     return texts

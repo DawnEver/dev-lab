@@ -87,7 +87,7 @@ from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.verifybox import selection_files, selection_mem_gb, selection_width, wall_of
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 __all__ = [
@@ -216,7 +216,9 @@ def prefetch_requests(root: Path, requests: Sequence[tuple[str, str, Sequence[st
     prefetch(root, [(sha, _selection(paths)) for sha, producer, paths in requests if producer == TESTS and paths])
 
 
-def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
+def _tests_request(
+    root: Path, sha: str, paths: Sequence[str], capacity: Callable[[], Capacity] = Capacity.read
+) -> Declared:
     """The repository's test producer over *paths*, each validated at *sha* (D5)."""
     if not paths:
         msg = f'producer {TESTS!r} runs named test files: the body names `paths = ["tests/test_x.py", ...]`'
@@ -254,7 +256,7 @@ def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
         needs = placement(files, sha, resources)
     except ValueError as why:
         raise UndeclaredRequest(str(why)) from why
-    size = Capacity.read()
+    size = capacity()
     room = Resources(cpu=size.cpu, mem_gb=size.mem_bytes / GB)
     workers = selection_width(room, files=len(paths), per_gb=selection_mem_gb(repo, paths, 1))
     mem_gb = selection_mem_gb(repo, paths, workers)
@@ -265,7 +267,9 @@ def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
     return Declared(TESTS, (*door, '--', *paths), needs, float(workers), mem_gb * GB, float(wall_s))
 
 
-def _unit_request(_root: Path, _sha: str, paths: Sequence[str]) -> Declared:
+def _unit_request(
+    _root: Path, _sha: str, paths: Sequence[str], _capacity: Callable[[], Capacity] = Capacity.read
+) -> Declared:
     from dev_lab.dev.forgeunit import unit_request  # noqa: PLC0415 -- forgeunit publishes through this module
 
     return unit_request(paths)
@@ -275,10 +279,13 @@ def _unit_request(_root: Path, _sha: str, paths: Sequence[str]) -> Declared:
 _BUILT_IN: Final = {TESTS: _tests_request, UNIT: _unit_request}
 
 
-def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ()) -> Declared:
+def declared_request(
+    root: Path, sha: str, name: str, paths: Sequence[str] = (), *, capacity: Callable[[], Capacity] = Capacity.read
+) -> Declared:
     """The producer *name* as commit *sha* declares it under ``[tool.dev_lab.requests.<name>]``.
 
     :data:`TESTS` is the repository's test producer over *paths* (validated; the module docstring).
+    *capacity* reads this box's size (a reader asking many requests passes one that reads it once).
 
     Raises:
         UndeclaredRequest: absent, malformed, or the sha unreadable; the message names the key.
@@ -287,7 +294,7 @@ def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ())
     """
     table = f'[tool.dev_lab.requests.{name}]'
     if sha and name in _BUILT_IN:
-        return _BUILT_IN[name](root, sha, paths)
+        return _BUILT_IN[name](root, sha, paths, capacity)
     if paths:
         msg = f'only producers {TESTS!r} and {UNIT!r} take paths; {name!r} runs exactly what its row declares'
         raise UndeclaredRequest(msg)

@@ -51,6 +51,7 @@ carry (``carried 0`` of 55k cells); 427 of 5124 test files reach a memory path t
 from __future__ import annotations
 
 import dataclasses
+import re
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -77,6 +78,7 @@ __all__ = [
     'NEAREST',
     'RUNNING',
     'SETTLED',
+    'STANDING_WINDOW',
     'DocsOnly',
     'carried',
     'carry_from',
@@ -97,6 +99,8 @@ __all__ = [
 #: The states that are a part's verdict; ``pending`` is a claim and ``error`` a release.
 SETTLED: Final = frozenset({'success', 'failure'})
 
+#: How many earlier tips :func:`docs_only` hands its *prefetch* at once: a small pool, never the whole history.
+STANDING_WINDOW: Final = 4
 #: How many ancestor runs B looks back at, nearest first -- each costs one footprint parse.
 NEAREST: Final = 3
 
@@ -176,7 +180,21 @@ def reached_tests(root: Path, integration: str, head: str) -> frozenset[str] | N
 
 
 def equivalent(root: Path, a: str, b: str) -> bool:
-    """Whether EVERY test file at *a* carries to its descendant *b* and *b* adds no test file (module docstring)."""
+    """Whether EVERY test file at *a* carries to its descendant *b* and *b* adds no test file (module docstring).
+
+    Two full object ids name immutable trees, so their answer is held for the process: ``forge queue`` asks it of
+    every part of a sha, and each answer parses the footprints (~1.8 s on a consumer, 2026-12-03).
+    """
+    key = (str(root), a, b)
+    if key in _EQUIVALENT:
+        return _EQUIVALENT[key]
+    answer = _equivalent(root, a, b)
+    if _FULL_SHA.fullmatch(a) and _FULL_SHA.fullmatch(b):  # a ref moves: never held
+        _EQUIVALENT[key] = answer
+    return answer
+
+
+def _equivalent(root: Path, a: str, b: str) -> bool:
     judged = _judged(root, a, b)
     if judged is None:
         return False
@@ -185,6 +203,10 @@ def equivalent(root: Path, a: str, b: str) -> bool:
     if not tests or test_files(prints.pyproject, sorted(set(changed) - prints.tracked)):
         return False
     return not any(prints.reaches(test, changed) for test in tests)
+
+
+_EQUIVALENT: dict[tuple[str, str, str], bool] = {}
+_FULL_SHA: Final = re.compile(r'[0-9a-f]{40}')
 
 
 def env_carries(root: Path, a: str, b: str, *, env_a: str, env_b: str) -> bool:
@@ -312,7 +334,12 @@ class DocsOnly:
 
 
 def docs_only(
-    root: Path, b: str, standing: Callable[[str], CommitStatus | str], *, data_waits: bool = True
+    root: Path,
+    b: str,
+    standing: Callable[[str], CommitStatus | str],
+    *,
+    data_waits: bool = True,
+    prefetch: Callable[[Sequence[str]], None] = lambda _shas: None,
 ) -> DocsOnly | None:
     """DOCS-ONLY-CARRIES: what *b* takes instead of a run, ``None`` when *b* runs itself.
 
@@ -323,8 +350,15 @@ def docs_only(
     docstring) -- a test part's rule only: a review (*data_waits* off) carries nothing per outcome.
     An untested head in between is read through: when it touched code, the diff from the tested
     head holds that code, and *b* runs.
+
+    *prefetch* is handed the next :data:`STANDING_WINDOW` earlier tips before *standing* asks of them, so a reader
+    reads their statuses concurrently and stops at the window holding the first tested one -- one by one, they cost
+    a consumer's queue read 15.6 s (2026-12-03).
     """
-    for sha in earlier_tips(root, b):
+    tips = earlier_tips(root, b)
+    for at, sha in enumerate(tips):
+        if at % STANDING_WINDOW == 0:
+            prefetch(tips[at : at + STANDING_WINDOW])
         stood = standing(sha)
         if stood:
             if equivalent(root, sha, b):

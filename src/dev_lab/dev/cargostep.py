@@ -29,6 +29,7 @@ Rust change gets a verdict without the producer-only full part. ``--part cargo``
 from __future__ import annotations
 
 import shutil
+import subprocess
 import tempfile
 import tomllib
 from collections.abc import Callable, Iterable
@@ -47,6 +48,7 @@ from dev_lab.dev.harness import child_env
 from dev_lab.dev.platformparts import origin_url, part_context, record_directory
 from dev_lab.dev.producer import Owner, ProducerExit, full_suite_refusal, unreachable
 from dev_lab.dev.reports import StepReport
+from dev_lab.dev.trialmerge import present
 
 if TYPE_CHECKING:
     from lab_commons.hpc.testcells import TestCell
@@ -63,6 +65,7 @@ __all__ = [
     'handed',
     'items',
     'node',
+    'prefetch',
     'produce',
     'run_item',
     'step',
@@ -84,6 +87,11 @@ ITEMS_ENTRY: Final = 'dev_lab.dev.cargostep:items'
 _GIT_TIMEOUT_S: Final = 60.0
 #: Words in a ``cat-file --batch`` header that a body follows: ``<oid> blob <size>``.
 _BLOB_HEADER: Final = 3
+#: A manifest line opening a workspace table (``[workspace]``, ``[workspace.dependencies]``): ``git grep -E``.
+_WORKSPACE_HEADER: Final = r'^[[:space:]]*\[workspace[].]'
+#: ``git grep`` exits 1 when nothing matched -- an answer, not a failure.
+_NO_MATCH: Final = 1
+_HELD: dict[tuple[str, str], tuple[str, ...]] = {}  # (root, sha) -> its workspaces, per process (prefetch)
 
 
 def node(manifest: str, command: str) -> str:
@@ -112,6 +120,8 @@ def workspaces_at(root: Path, sha: str, *, timeout_s: float = _GIT_TIMEOUT_S) ->
     --batch`` -- each bounded by *timeout_s*: a ``git show`` per manifest per candidate spent most of ``forge
     queue``'s 900 s deadline on a 16-crate consumer (a consumer, 2026-12-03).
     """
+    if (str(root), sha) in _HELD:
+        return _HELD[str(root), sha]
     git = shutil.which('git') or 'git'
     listed = _door.run([git, '-C', str(root), 'ls-tree', '-r', '-z', sha], capture_output=True, text=True,
                        encoding='utf-8', input='', timeout=timeout_s, check=False)  # fmt: skip
@@ -129,20 +139,67 @@ def workspaces_at(root: Path, sha: str, *, timeout_s: float = _GIT_TIMEOUT_S) ->
     return tuple(sorted(found))
 
 
-def _blobs(git: str, root: Path, oids: list[str], timeout_s: float) -> dict[str, str]:
-    """Every blob of *oids* by its id, read in ONE ``git cat-file --batch``; one git cannot read is absent."""
-    if not oids:
+def prefetch(root: Path, shas: Iterable[str], *, timeout_s: float = _GIT_TIMEOUT_S) -> None:
+    """Hold :func:`workspaces_at` for every one of *shas* from FOUR git processes, whatever their count.
+
+    One ``cat-file --batch-check`` keeps the shas this store holds (one it lacks has none), one ``git grep`` over
+    every sha's manifests names those with a ``[workspace`` header, one ``cat-file --batch``
+    confirms each parses as a workspace, and one ``--batch-check`` finds the root package manifest of the shas
+    with none. ``forge queue`` asked two git processes of every served sha (a consumer, 2026-12-03). When git cannot
+    answer, nothing is held and each sha is read alone when asked.
+    """
+    asked = [sha for sha in dict.fromkeys(shas) if sha and (str(root), sha) not in _HELD]
+    if not asked:
+        return
+    git = shutil.which('git') or 'git'
+    try:
+        held = present(root, asked, timeout_s=timeout_s)  # one sha git lacks would fail the whole grep
+        _HELD.update({(str(root), sha): () for sha in asked if sha not in held})
+        asked = [sha for sha in asked if sha in held]
+        if not asked:
+            return
+        grep = _door.run([git, '-C', str(root), 'grep', '-l', '-E', _WORKSPACE_HEADER, *asked, '--', '*Cargo.toml'],
+                         capture_output=True, text=True, encoding='utf-8', errors='replace', input='',
+                         timeout=timeout_s, check=False)  # fmt: skip
+        if grep.returncode not in {0, _NO_MATCH}:
+            return
+        named = [line for line in grep.stdout.splitlines() if PurePosixPath(line).name == 'Cargo.toml']
+        texts = _blobs(git, root, named, timeout_s)
+        found: dict[str, list[str]] = {sha: [] for sha in asked}
+        for name in named:
+            sha, _, path = name.partition(':')
+            if sha in found and 'workspace' in _table(texts.get(name)):
+                found[sha].append(path)
+        bare = [sha for sha in asked if not found[sha]]
+        rooted = _blobs(git, root, [f'{sha}:Cargo.toml' for sha in bare], timeout_s, check=True)
+    except subprocess.TimeoutExpired:
+        return
+    for sha in asked:
+        workspaces = found[sha] or (['Cargo.toml'] if f'{sha}:Cargo.toml' in rooted else [])
+        _HELD[str(root), sha] = tuple(sorted(workspaces))
+
+
+def _blobs(git: str, root: Path, names: list[str], timeout_s: float, *, check: bool = False) -> dict[str, str]:
+    """Every blob *names* (an id or ``<sha>:<path>``) names, by that name, in ONE ``git cat-file --batch``.
+
+    One git cannot read is absent. *check* asks only whether each is a blob (``--batch-check``): its text is ``''``.
+    """
+    if not names:
         return {}
-    done = _door.run([git, '-C', str(root), 'cat-file', '--batch'], input=''.join(f'{oid}\n' for oid in oids).encode(),
-                     capture_output=True, timeout=timeout_s, check=False)  # fmt: skip
+    done = _door.run([git, '-C', str(root), 'cat-file', '--batch-check' if check else '--batch'],
+                     input=''.join(f'{name}\n' for name in names).encode(), capture_output=True, timeout=timeout_s,
+                     check=False)  # fmt: skip
     out: bytes = done.stdout
     at, texts = 0, dict[str, str]()
-    while (end := out.find(b'\n', at)) >= 0:
+    for name in names:  # one answer per name asked, in order
+        end = out.find(b'\n', at)
+        if end < 0:
+            break
         header, at = out[at:end].decode().split(), end + 1
-        if len(header) == _BLOB_HEADER:  # '<oid> missing' has two words and no body
-            size = int(header[2])
-            texts[header[0]] = out[at : at + size].decode('utf-8', errors='replace')
-            at += size + 1
+        if len(header) == _BLOB_HEADER and header[1] == 'blob':  # '<name> missing' has no body
+            size = 0 if check else int(header[2])
+            texts[name] = out[at : at + size].decode('utf-8', errors='replace')
+            at += 0 if check else size + 1
     return texts
 
 
