@@ -8,7 +8,8 @@ run records, ``run show <sha>`` for what a cluster run published (each round's l
 failing ids), ``run supersede|withdraw --ref <ref>`` to settle or withdraw a ref's claims,
 ``tick`` for requests and claims, ``queue`` for the read-only status view, ``route <record>``
 for failure routing and ``serve`` for the whole harness sequence, ``sync`` / ``integration``
-for the branch flow, ``tidy`` for declared issue hygiene, ``hosts retire HOST`` to drop a host card,
+for the branch flow, ``land N...`` (PROPOSED) to land PRs one at a time -- gated, checked, merged, re-checked,
+``tidy`` for declared issue hygiene, ``hosts retire HOST`` to drop a host card,
 ``request <producer> --sha <sha>`` to publish a request,
 ``pr close-landed [N...]`` to close landed PRs, ``pr close-superseded N... --by <M|sha>``
 to close salvaged ones (neither deletes a branch),
@@ -55,6 +56,7 @@ from dev_lab.dev import (
     forgeintegration,
     forgeissue,
     forgelabel,
+    forgeland,
     forgelandingboard,
     forgemergecall,
     forgemergeready,
@@ -132,6 +134,7 @@ NOUNS: dict[str, Callable[[list[str]], int]] = {
     'task': forgetaskplan.task_main,
     'sync': forgesync.main,
     'integration': forgeintegration.main,
+    'land': forgeland.main,
     'landing': forgelandingboard.main,
     'merge': forgemergeready.main,
     'notices': forgenotice.main,

@@ -8,7 +8,9 @@ bounds by the very ceilings ``open`` judges (``max_merges_max``, ``wave_ceiling`
 named with its ``devhost enroll`` door) and writes the receipt the ``--code`` call needs
 (:func:`dev_lab.ops.consent.client.preflight`); on it ``--code`` sends the code FIRST, and without one for the same
 hours and max-merges it is refused unspent. Unnamed, ``--hours`` and ``--max-merges`` are a week and a thousand merges
-(:data:`dev_lab.ops.config.WAVE_HOURS` / ``WAVE_MERGES``, D495). ``open --credential <id>`` opens on one already granted
+(:data:`dev_lab.ops.config.WAVE_HOURS` / ``WAVE_MERGES``, D495). ``open --via telegram`` asks no code: the user
+taps Approve on the message the consent issuer posts (PROPOSED, :mod:`dev_lab.ops.consent.tap`), then it opens.
+``open --credential <id>`` opens on one already granted
 (``python -m dev_lab.ops.consent grant <request.json>``) from the consent state directory. Inside the wave
 ``pr breakglass`` merges with no code -- the server sends ONE summary of what actually merged when the wave ends.
 ``pr breakglass N1 N2 ... --queue`` merges in order, each head first caught up with integration
@@ -50,6 +52,8 @@ from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, Send, endpoint_send, reached
+from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
+from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.totp import STEP
 
 __all__ = ['TABLE', 'carry_catch_up', 'merge_main', 'promote_trunk', 'wave_main']
@@ -74,6 +78,8 @@ WAVE: Final = 'breakglass.wave'
 
 #: Grants a request file into a credential file (:func:`dev_lab.ops.consent.client.grant`).
 Grant = Callable[..., Path]
+#: Grants a request on the user's Telegram press: ``(credential file, approver)`` (:func:`.tapgrant.tap_grant`).
+Tap = Callable[..., tuple[Path, str]]
 #: Proves a request can be granted and writes its receipt (:func:`dev_lab.ops.consent.client.preflight`).
 Preflight = Callable[..., Path]
 
@@ -107,6 +113,14 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
         if status != 0:
             msg = f'no code asked: the break-glass server answered {status}: {said}'
             raise ConsentRefused(msg)
+        if BOUNDS_JUDGED not in said:  # an old server ignores params and answers green: --code would meet a ceiling
+            msg = (
+                f'no code asked: the break-glass server runs dev-lab {server_version(said)}, older '
+                'than the bounds check -- it did not judge the bounds, so --code could still meet a ceiling; its '
+                'follow upgrade has not run: see its upgrade-follow audit / alert (`python -m dev_lab.ops upgrade '
+                '--follow` on that host)'
+            )
+            raise ConsentRefused(msg)
 
     try:
         preflight_(_wave_request(args.hours, args.max_merges), checks=[server_answers], home=home)
@@ -120,13 +134,16 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
     return 0
 
 
-def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant) -> dict[str, Any] | None:
+def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant, tap_: Tap) -> dict[str, Any] | None:
     """Grant the wave on the user's code; the credential, or ``None`` (refused, said) before anything opens."""
     request = state_dir(home) / 'breakglass-wave-request.json'
     request.parent.mkdir(parents=True, exist_ok=True)
     request.write_text(json.dumps(_wave_request(args.hours, args.max_merges)), encoding='utf-8')
     try:
-        written = grant_(request, code=args.code, home=home)
+        if args.via:
+            written, _approver = tap_(_wave_request(args.hours, args.max_merges), home=home)
+        else:
+            written = grant_(request, code=args.code, home=home)
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[breakglass] the {WAVE} grant was refused, nothing opened: {refused}', err=True)
         return None
@@ -134,8 +151,18 @@ def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant) -> dict
 
 
 def _answer(send: Send, table: Mapping[str, Any], request: dict[str, Any]) -> int:
+    """Send *request*; the server's words, then -- on a refusal -- ONE outcome line, last, naming its cause.
+
+    The ssh answer of a refusal is the server's stdout and stderr joined, its notices (a config-load warning) before
+    the ``refused:`` line; the outcome line lifts that refusal out so it is never lost behind them.
+    """
     status, said = send(table, request)
     emit(said, err=status != 0)
+    if status != 0:
+        lines = said.strip().splitlines()
+        cause = next((line for line in reversed(lines) if line.startswith('refused:')), lines[-1] if lines else '')
+        verdict = 'REFUSED' if status == _REFUSED else f'NOT REACHED (status {status})'
+        emit(f'[breakglass] {request["action"]} {verdict}: {cause or "the server gave no cause"}', err=True)
     return {0: 0, 2: 2}.get(status, 1)
 
 
@@ -146,6 +173,7 @@ def wave_main(
     send: Send = endpoint_send,
     home: Path | None = None,
     grant_: Grant = grant,
+    tap_: Tap = tap_grant,
     preflight_: Preflight = preflight,
 ) -> int:
     """``breakglass open|close|ack|status``: exit 0 done, 2 refused, 1 the endpoint could not be reached."""
@@ -157,6 +185,8 @@ def wave_main(
     parser.add_argument(
         '--code', default='', help="open: the USER's code (after --preflight); grants and opens at once"
     )
+    parser.add_argument('--via', choices=(TELEGRAM,), default=None,
+                        help='open: no code; the user taps Approve in Telegram (PROPOSED)')  # fmt: skip
     parser.add_argument('--hours', type=float, default=WAVE_HOURS, help='open: the wave window in hours (D495: a week)')
     parser.add_argument('--max-merges', type=int, default=WAVE_MERGES, help='open: the merge cap of the wave (D495)')
     args = parser.parse_args(argv)
@@ -166,8 +196,8 @@ def wave_main(
         return _preflight(args, config, send, home, preflight_)
     request: dict[str, Any] = {'action': args.action}
     if args.action == 'open':
-        if args.code:
-            if (credential := _granted(args, home, grant_)) is None:
+        if args.code or args.via:
+            if (credential := _granted(args, home, grant_, tap_)) is None:
                 return 2
             request['credential'] = credential
         else:
