@@ -1,4 +1,4 @@
-"""``forge land N [N...] [--wave] [--dry-run]``: land PRs one at a time, each gated, checked, merged and re-checked.
+"""``forge land N [N...] [--batch] [--wave] [--dry-run]``: land PRs, each gated, checked, merged, re-checked.
 
 PROPOSED (D267, D384): the ``forge land`` noun is new vocabulary awaiting the user's review. It is the integrator's
 landing pass made a production verb (PRODUCTION-ENTRY-POINT), composing the existing doors -- it judges nothing twice.
@@ -28,6 +28,19 @@ past it is ``REFUSED`` naming the phase. RESUMABLE: every outcome is appended as
 check recorded there today for the same head and integration tip is reused, not rerun. ``--dry-run`` merges nothing:
 a PR every gate and check clears is ``WOULD-LAND``. Exit 0 no PR refused, 2 one was (or the declaration is
 malformed), 3 a landing broke integration.
+
+``--batch`` checks the PRs as ONE group. Every PR passes the same gates up to the check; the ones they clear are folded,
+in order, into ONE combined commit on the integration tip by git plumbing alone (:func:`dev_lab.dev.prcatchup.fold`:
+``git merge-tree --write-tree``, then ``git commit-tree`` -- no porcelain merge, so no hook refuses it in a detached
+check tree). A PR whose fold conflicts with the batch so far is ``SKIPPED`` naming the paths, and the batch goes on
+without it. The combined tree is checked ONCE (each check of a combined tree has ``--deadline-s``):
+
+* GREEN -- every PR is merged through the merge door, in order, each recorded as it lands, and integration's tip is
+  judged ONCE after the last (red: ``BROKE`` naming the batch, exit 3);
+* RED -- the batch is BISECTED: each half is folded on what is already proven green and checked again, a green half
+  joins it, a red one is halved again, down to the single PR whose addition turns a green group red. That PR is
+  ``SKIPPED`` with the failing check and the group it was checked with -- no PR is blamed without a red check that
+  differs from a green one by it alone -- and the proven-green rest lands as above.
 """
 
 from __future__ import annotations
@@ -60,7 +73,7 @@ from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgelanding import breakglass_landing, landing_walls
 from dev_lab.dev.forgemergeready import NotMerged, ready
 from dev_lab.dev.forgepulls import comment_list
-from dev_lab.dev.prcatchup import CatchUp, CatchUpError
+from dev_lab.dev.prcatchup import CatchUp, CatchUpError, fold
 from dev_lab.dev.privatemarkers import added_lines
 from dev_lab.dev.trialmerge import rev, touched
 
@@ -148,6 +161,8 @@ class Outcome:
     head: str = ''
     base: str = ''
     precheck: str = ''
+    #: ``--batch``: the combined commit the PR was checked in.
+    combined: str = ''
     at: str = field(default_factory=lambda: datetime.now(UTC).isoformat())
 
     def line(self) -> str:
@@ -177,6 +192,8 @@ class Doors:
     merge: Callable[[int], int]
     #: The commit ``origin/<branch>`` names after the fetch.
     tip: Callable[[Path, str], str]
+    #: ``--batch``: a commit merged onto another by plumbing alone, or its real conflicts (:func:`prcatchup.fold`).
+    fold: Callable[[Path, str, str], CatchUp]
     now: Callable[[], float] = time.monotonic
 
 
@@ -199,8 +216,22 @@ class _Record:
             self.green.add((outcome.head, outcome.base))
 
 
+#: ``--batch``: the pre-merge check outcome of a PR checked green inside a combined tree (never reused alone).
+BATCH_GREEN: Final = 'batch-green'
+
+
 class _Broke(Exception):
     """The post-merge check of a landing is red: integration is broken, the pass stops."""
+
+
+@dataclass(frozen=True)
+class _Member:
+    """A PR every gate before the check cleared: the merge integration would make of it, its paths, what is said."""
+
+    pull: PullRequest
+    merge: str
+    paths: tuple[str, ...]
+    said: dict[str, str]
 
 
 @dataclass(frozen=True)
@@ -223,7 +254,8 @@ class _Pass:
                            door=f'rerun `{_RERUN} {number}` (a green pre-merge check is reused) or raise '
                                 f'--deadline-s', head=pull.head_sha)  # fmt: skip
 
-    def _judged(self, pull: PullRequest, until: float) -> Outcome:
+    def admitted(self, pull: PullRequest) -> _Member | Outcome:
+        """*pull* past every gate before the check, or the outcome of the first gate that holds it."""
         if (held := self._held(pull)) is not None:
             return held
         self.doors.fetch(self.root)
@@ -231,7 +263,13 @@ class _Pass:
         merge, gated = self._gated(pull, said)
         if gated is not None:
             return gated
-        paths = self.doors.touched(self.root, pull)
+        return _Member(pull, merge, self.doors.touched(self.root, pull), said)
+
+    def _judged(self, pull: PullRequest, until: float) -> Outcome:
+        member = self.admitted(pull)
+        if isinstance(member, Outcome):
+            return member
+        merge, paths, said = member.merge, member.paths, member.said
         if (pull.head_sha, said['base']) not in self.record.green:
             checked = self.doors.check(self.root, merge, paths, until)
             if not checked.green:
@@ -318,13 +356,167 @@ class _Pass:
             raise _Broke(msg)
 
 
-def land(root: Path, numbers: Sequence[int], doors: Doors, *, dry_run: bool = False,
+class _Batch:
+    """``--batch``: the gated PRs folded into one combined tree, checked once, bisected when red (module docstring)."""
+
+    def __init__(self, run: _Pass, members: list[_Member], tip: str) -> None:
+        self.run, self.doors, self.tip = run, run.doors, tip
+        self.members = members
+        self.said: set[int] = set()
+        self.refused = False
+        self.green = tip  # the last combined commit checked green
+
+    def say(self, outcome: Outcome) -> None:
+        self.said.add(outcome.number)
+        self.refused = self.refused or outcome.kind == REFUSED
+        self.run.record.write(outcome)
+        emit(outcome.line(), flush=True)
+
+    def combine(self, group: list[_Member]) -> tuple[str, list[_Member]]:
+        """*group* folded in order onto the tip: the combined commit and the members it holds (a conflict is said)."""
+        sha, kept = self.tip, list[_Member]()
+        for member in group:
+            number, said = member.pull.number, member.said
+            try:
+                done = self.doors.fold(self.run.root, sha, member.merge)
+            except CatchUpError as failed:
+                self.say(Outcome(number, REFUSED, cause=f'its fold into the batch could not be made: {failed}',
+                                 door='clear the named cause, then rerun', **said))  # fmt: skip
+                continue
+            if done.conflicts:
+                others = ' '.join(f'#{one.pull.number}' for one in kept) or 'the tip'
+                cause = f'conflict with the batch so far ({others}) on {", ".join(done.conflicts)}'
+                self.say(Outcome(number, SKIPPED, cause=cause, door=f'land it after the batch: `{_RERUN} {number}`',
+                                 **said))  # fmt: skip
+                continue
+            sha = done.sha
+            kept.append(member)
+        return sha, kept
+
+    def check(self, sha: str, group: list[_Member]) -> Checked:
+        paths = tuple(dict.fromkeys(path for member in group for path in member.paths))
+        return self.doors.check(self.run.root, sha, paths, self.doors.now() + self.run.deadline_s)
+
+    def grow(self, accepted: list[_Member], group: list[_Member]) -> list[_Member]:
+        """*accepted* (proven green) grown by every member of *group* whose addition keeps it green."""
+        sha, kept = self.combine([*accepted, *group])
+        group = [member for member in group if member in kept]
+        if not group:
+            return accepted
+        checked = self.check(sha, [*accepted, *group])
+        if checked.green:
+            self.green = sha
+            return [*accepted, *group]
+        return self.narrow(accepted, group, checked)
+
+    def narrow(self, accepted: list[_Member], group: list[_Member], red: Checked) -> list[_Member]:
+        """*accepted* + *group* is *red*: halve *group* down to the PRs whose addition turns it red; the green rest."""
+        if len(group) == 1:
+            (culprit,) = group
+            with_ = ' '.join(f'#{one.pull.number}' for one in accepted)
+            self.say(Outcome(culprit.pull.number, SKIPPED, precheck='red', **culprit.said,
+                             cause=f'it turns the batch red: {"; ".join(red.failed)} (on {self.tip[:12]}'
+                                   f'{f" with {with_}, green without it" if with_ else " alone"})',
+                             door=f'fix it on {culprit.pull.head}, push, then rerun'))  # fmt: skip
+            return accepted
+        half = (len(group) + 1) // 2
+        first = self.grow(accepted, group[:half])
+        if first == [*accepted, *group[:half]]:  # the first half is green: the second alone turns it red
+            return self.narrow(first, group[half:], red)
+        return self.grow(first, group[half:])
+
+    def run_batch(self) -> int:
+        """Check, bisect, land and judge the batch; exit as :func:`land` (2 when a PR is refused)."""
+        try:
+            green = self.grow([], self.members)
+        except DeadlineSpent as spent:
+            for member in self.members:
+                if member.pull.number not in self.said:
+                    self.say(Outcome(member.pull.number, REFUSED, **member.said,
+                                     cause=f'the batch check ran out of its {self.run.deadline_s:g} s deadline {spent}',
+                                     door='rerun with fewer PRs or a larger --deadline-s'))  # fmt: skip
+            return 2
+        landed: list[_Member] = []
+        for member in green:
+            outcome = self.land(member)
+            landed += [member] if outcome.kind == LANDED else []
+            self.say(outcome)
+        if landed:
+            self.post_check(landed)
+        return 2 if self.refused else 0
+
+    def land(self, member: _Member) -> Outcome:
+        number, said = member.pull.number, member.said
+        if self.run.dry_run:
+            return Outcome(number, WOULD_LAND, sha=member.merge, precheck=BATCH_GREEN, combined=self.green, **said)
+        try:
+            code = self.doors.merge(number)
+            merged = self.doors.client.pr_view(number)
+        except ForgeCallFailed as failed:
+            return Outcome(number, REFUSED, cause=f'the forge failed: {" ".join(str(failed).split())[:300]}',
+                           door=f'rerun `{_RERUN} {number}` once the forge answers', **said)  # fmt: skip
+        if not merged.merged:
+            return Outcome(number, REFUSED, cause=f'the merge door did not merge it (exit {code}; its line above)',
+                           door='a wave: `forge breakglass status`; the forge merge: `forge landing board` names its '
+                                'gate', precheck=BATCH_GREEN, combined=self.green, **said)  # fmt: skip
+        return Outcome(number, LANDED, sha=merged.merge_sha, precheck=BATCH_GREEN, combined=self.green, **said)
+
+    def post_check(self, landed: list[_Member]) -> None:
+        """Judge integration's tip ONCE after the batch; red RAISES :class:`_Broke` naming the batch."""
+        self.doors.fetch(self.run.root)
+        base = landed[0].pull.base
+        tip = self.doors.tip(self.run.root, base)
+        try:
+            checked = self.check(tip, landed)
+        except DeadlineSpent as spent:
+            checked = Checked((f'the post-merge check ran out of time {spent}',))
+        if not checked.green:
+            names = ' '.join(f'#{one.pull.number}' for one in landed)
+            msg = (f'the batch {names} BROKE {base} at {tip[:12]}: {"; ".join(checked.failed)} -- door: fix '
+                   f'{base} first (a fix or revert PR), then rerun the rest')  # fmt: skip
+            raise _Broke(msg)
+
+
+def _land_batch(run: _Pass, numbers: Sequence[int]) -> int:
+    """``--batch``: gate each PR, then check, bisect and land the cleared ones as one group (module docstring)."""
+    members: list[_Member] = []
+    refused = False
+    for number in numbers:
+        try:
+            admitted = run.admitted(run.doors.client.pr_view(number))
+        except ForgeCallFailed as failed:
+            admitted = Outcome(number, REFUSED, cause=f'the forge failed: {" ".join(str(failed).split())[:300]}',
+                               door=f'rerun `{_RERUN} {number}` once the forge answers')  # fmt: skip
+        if isinstance(admitted, _Member) and members and admitted.pull.base != members[0].pull.base:
+            cause = f'it targets {admitted.pull.base}, the batch {members[0].pull.base}'
+            admitted = Outcome(number, SKIPPED, cause=cause, door='land it in a batch of its own base', **admitted.said)
+        if isinstance(admitted, Outcome):
+            run.record.write(admitted)
+            emit(admitted.line(), flush=True)
+            refused = refused or admitted.kind == REFUSED
+        else:
+            members.append(admitted)
+    if not members:
+        return 2 if refused else 0
+    batch = _Batch(run, members, members[0].said['base'])
+    try:
+        code = batch.run_batch()
+    except _Broke as broke:
+        emit(str(broke), err=True, flush=True)
+        return 3
+    return 2 if refused or code else 0
+
+
+def land(root: Path, numbers: Sequence[int], doors: Doors, *, dry_run: bool = False, batch: bool = False,
          deadline_s: float = DEADLINE_S) -> int:  # fmt: skip
     """Land *numbers* in order, one outcome line each (module docstring); exit 0, 2 a PR refused, 3 integration broke.
 
-    RAISES ValueError on a malformed ``[[tool.dev_lab.land.skip]]`` row, before any PR is read.
+    *batch*: check them as one group (``--batch``). RAISES ValueError on a malformed ``[[tool.dev_lab.land.skip]]``
+    row, before any PR is read.
     """
     run = _Pass(root, doors, skip_rules(root), _Record(output_dir(root, LOG_KIND)), dry_run, deadline_s)
+    if batch:
+        return _land_batch(run, numbers)
     refused = False
     for at, number in enumerate(numbers):
         try:
@@ -392,13 +584,15 @@ def real_doors(root: Path, client: Client, *, wave: bool, reason: str) -> Doors:
         ),
         merge=merge,
         tip=lambda at, branch: rev(at, f'refs/remotes/origin/{branch}') or '',
+        fold=fold,
     )
 
 
 def main(argv: Sequence[str], *, cwd: Path | None = None, doors: Doors | None = None) -> int:
-    """``forge land N [N...] [--wave [--reason R]] [--dry-run] [--deadline-s S]``: exit as :func:`land`."""
+    """``forge land N [N...] [--batch] [--wave [--reason R]] [--dry-run] [--deadline-s S]``: exit as :func:`land`."""
     parser = argparse.ArgumentParser(prog=_RERUN, description='land PRs: gated, checked, merged, re-checked')
     parser.add_argument('numbers', type=int, nargs='+', metavar='N')
+    parser.add_argument('--batch', action='store_true', help='check them as one combined tree, bisect when red')
     parser.add_argument('--wave', action='store_true', help='merge inside the open break-glass wave (--queue)')
     parser.add_argument('--reason', default=_REASON, help='--wave: the break-glass reason kept in the history')
     parser.add_argument('--dry-run', action='store_true', help='judge and check every PR, merge none')
@@ -407,7 +601,7 @@ def main(argv: Sequence[str], *, cwd: Path | None = None, doors: Doors | None = 
     root = Path.cwd() if cwd is None else cwd
     try:
         doors = doors or real_doors(root, client_for(root), wave=args.wave, reason=args.reason)
-        return land(root, args.numbers, doors, dry_run=args.dry_run, deadline_s=args.deadline_s)
+        return land(root, args.numbers, doors, dry_run=args.dry_run, batch=args.batch, deadline_s=args.deadline_s)
     except (ValueError, OSError) as refused:
         emit(f'[land] REFUSED: {refused} -- door: fix the named cause, then rerun `{_RERUN} ...`', err=True)
         return 2

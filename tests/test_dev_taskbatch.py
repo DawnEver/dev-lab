@@ -209,3 +209,41 @@ def test_a_seat_splitting_a_task_is_refused_by_assign_by_module(ledger: Path, tm
     assert 'apply' in taskbatch.run('request', ['seat', 'live', 'seat-b'], cwd=tmp_path), (
         'planted control: a whole-task move to one other seat is still requested'
     )
+
+
+def test_the_modules_change_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D506: TASK.md ``modules:`` is the only home of assignment, written like the seat, under the user's grant."""
+    forge = _Forge()
+    _open('toolchain', forge, seat='seat-a')
+    with pytest.raises(taskauthority.AuthorityRefused, match='modules task toolchain'):
+        taskbatch.set_modules('toolchain', ['src/dev_lab/dev'])
+    assert task.main(['request', 'modules', 'toolchain', 'src/dev_lab/dev', 'tests/unit'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['modules', 'toolchain', 'src/dev_lab/dev', 'tests/unit'], cwd=tmp_path) == 0
+    head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
+    assert head.count('modules:') == 1
+    assert 'modules: ["src/dev_lab/dev", "tests/unit"]' in head
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: modules: src/dev_lab/dev, tests/unit (authority' in journal
+
+
+def test_a_module_another_open_task_claims_refuses_the_request_naming_both(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge = _Forge()
+    batch = tmp_path / 'batch.toml'
+    batch.write_text('[[open]]\nslug = "a"\ngoal = "build a"\nmodules = ["src/x", "src/y"]\n', encoding='utf-8')
+    assert task.main(['request', 'batch', str(batch)], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert taskbatch.apply(_code_of_last_request(ledger), tmp_path, forge=forge, date=_DAY)
+    assert 'modules: ["src/x", "src/y"]' in (ledger / 'a' / 'TASK.md').read_text(encoding='utf-8')
+    _open('b', forge)
+    assert task.main(['request', 'modules', 'b', 'src/y'], cwd=tmp_path) == 1
+    assert 'src/y is claimed by both a and b' in capsys.readouterr().err
+
+
+def _code_of_last_request(ledger: Path) -> str:
+    asked = [e for e in taskgrantstore.events(ledger) if e.get('event') == 'requested']
+    return str(asked[-1]['code'])

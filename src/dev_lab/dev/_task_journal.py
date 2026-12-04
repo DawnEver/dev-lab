@@ -8,6 +8,10 @@ whose text carries :data:`~dev_lab.dev.taskjournal.USER_RULING` is refused. :fun
 when :func:`~dev_lab.dev.taskproof.user_said` finds those words typed by the user in this session's transcript, and
 otherwise journals an agent decision and says why; :func:`ratify` marks a row already journaled the same way,
 against a named session.
+
+EVERY READ HERE ANSWERS FROM A FRESH LEDGER (:func:`~dev_lab.dev.taskpublish.refresh`): :func:`decide` refuses to
+number from a clone it cannot make fresh (its D<n> would collide with origin's), and :func:`rulings` and
+:func:`ratify` never answer "not found" from one -- that answer becomes a refusal naming how far behind it is.
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskdecider, taskjournal, taskproof
+from dev_lab.dev import _task_broadcast, taskasks, taskdecider, taskjournal, taskproof, taskpublish
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
 from dev_lab.dev.taskjournal import LINE
@@ -37,6 +41,10 @@ JOURNAL_VERBS: Final = {
     'close-item': 'closed',
     'handoff': 'handoff',
 }
+#: A decision text pasted with its own id in front (``D505: (user ...``): the id is the journal's to mint, and left in
+#: place it hides a hand-typed ``(user`` marker from the refusal. :func:`decide` strips it FIRST, before the marker
+#: check and before the marker is composed from proven words.
+_OWN_ID: Final = re.compile(r'^\s*D\d+\s*:\s*')
 #: How a user ruling is journaled: from the user's words, proven typed, never by hand.
 _DOORS: Final = (
     'the user states it in this session, then `python -m dev_lab.dev.task decide "<ruling>" --reason "<their '
@@ -117,7 +125,7 @@ def decide(
     slug: str, text: str, *, supersedes: Sequence[str] = (), standing: bool = False,
     broadcast: _task_broadcast.Broadcast | None = None, replace_hand_edit: bool = False,
     seat: tuple[str, str] | None = None, date: str | None = None, dry_run: bool = False, reason: str = '',
-    say: Callable[[str], None] = _STDERR,
+    say: Callable[[str], None] = _STDERR, answers: Sequence[str] = (),
 ) -> str:  # fmt: skip
     """Journal decision *text* of *slug*, its supersede links and standing mark as DATA; the line written.
 
@@ -125,13 +133,26 @@ def decide(
     them (:func:`~dev_lab.dev.taskproof.user_said`); otherwise the row is an agent decision and *say* (stderr)
     names why.
 
+    *answers* (``<slug>:Q<n>``, PROPOSED) closes each open question as ``ruled`` by the new ``<slug>:D<n>``
+    (:mod:`dev_lab.dev.taskasks`). Only a user ruling closes a question, so *answers* refuses, writing nothing,
+    unless *reason* is proven the user's words.
+
     With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
     and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
     committed, the body regenerated from the journal and one comment ``D<n>: <text> (supersedes ...)`` posted. No
-    path broadcasts without the row. *dry_run* validates the row and reaches no forge.
+    path broadcasts without the row. *dry_run* validates the row and reaches no forge. A leading ``D<n>:`` in *text*
+    is stripped: the journal mints the id, and the user's words start after it.
     """
+    text = _OWN_ID.sub('', text, count=1)
+    if stale := taskpublish.refresh(ledger()):
+        msg = f"decide refused: a decision is numbered from a fresh ledger, or its D<n> collides with origin's. {stale}"
+        raise TaskRefused(msg)
     found = open_record(ledger(), slug)
     cited = tuple(_cited(found, c) for c in supersedes)
+    questions = taskasks.answered(answers, slug) if answers else ()
+    if questions and not reason:
+        msg = 'decide refused: --answers needs --reason "<the user words>": a question is closed only by a user ruling'
+        raise TaskRefused(msg)
     mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
     number = _task_broadcast.issue_of(found) if broadcast is not None else 0
     if broadcast is not None and not dry_run and not replace_hand_edit:
@@ -141,8 +162,16 @@ def decide(
         try:
             said = taskproof.user_said(reason)
         except taskproof.Unsaid as why:
+            if questions:
+                msg = (
+                    f'decide refused, nothing written: a question is closed only by a user ruling ({why}). '
+                    f'Door: {_DOORS}'
+                )
+                raise TaskRefused(msg) from why
             say(f'[task] recorded as an AGENT decision, without the user marker: {why}. Door: {_DOORS}')
     line = append(slug, 'decide', text, date=date, dry_run=dry_run, mark=mark, seat=seat, said=said)
+    if questions and not dry_run and (minted := LINE.match(line)) is not None:
+        taskasks.rule(questions, f'{slug}:D{minted[3]}', text, date=date)
     if broadcast is not None and not dry_run:
         after = open_record(ledger(), slug)
         minted = max(n for n, _, _ in after.journal.decisions)
@@ -151,13 +180,24 @@ def decide(
     return line
 
 
-def rulings(slug: str, words: Sequence[str], *, live_only: bool = False) -> str:
-    """The decisions of *slug* on the topic *words* (``topics.toml`` in the task folder declares synonyms)."""
+def rulings(slug: str, words: Sequence[str], *, live_only: bool = False, say: Callable[[str], None] = _STDERR) -> str:
+    """The decisions of *slug* on the topic *words* (``topics.toml`` in the task folder declares synonyms).
+
+    Read from a fresh ledger: one that cannot be made fresh refuses where it would match nothing, and *say* (stderr)
+    names it beside what it does match.
+    """
+    stale = taskpublish.refresh(ledger())
     found = open_record(ledger(), slug, strict=False)
     table = found.dir / 'topics.toml'
     synonyms = tomllib.loads(table.read_text(encoding='utf-8')) if table.is_file() else {}
     lines = taskjournal.rulings(found.journal, words, synonyms, live_only=live_only)
-    return '\n'.join(lines) if lines else f'no ruling of {slug} matches {" ".join(words) or "(any)"}'
+    none = f'no ruling of {slug} matches {" ".join(words) or "(any)"}'
+    if stale and not lines:
+        msg = f'{none} in a ledger that may lack it: {stale}'
+        raise TaskRefused(msg)
+    if stale:
+        say(stale)
+    return '\n'.join(lines) if lines else none
 
 
 def rebroadcast(slug: str, *, broadcast: _task_broadcast.Broadcast) -> str:
@@ -191,6 +231,7 @@ def ratify(
     The words are *reason*, else the ones the row keeps (:func:`~dev_lab.dev.taskjournal.words_of`); *session*
     defaults to this process's. Anything unproven refuses and the row stays unchanged; the audit line is returned.
     """
+    stale = taskpublish.refresh(ledger())
     found = open_record(ledger(), slug, strict=False)
     rows = [
         (at, line, m)
@@ -202,7 +243,7 @@ def ratify(
         if rows:
             door = taskjournal.amend_door(rows[1][0], found.journal.next_free('D'), f'D{number}')
         msg = f'ratify refused: {slug} holds {len(rows)} rows minting D{number}. Door: {door}'
-        raise TaskRefused(msg)
+        raise TaskRefused(f'{msg}\n{stale}' if stale else msg)
     ((at, old, m),) = rows
     old, text = old.rstrip('\r'), m[7]
     if taskjournal.USER_RULING.match(text):
@@ -236,7 +277,7 @@ def _rewrite(
             raise TaskRefused(msg)
         prefix = old[: len(old) - len(m[7])]
         repeat = next((rid for rid, at in found.journal.repeats if at == number), None)
-        renumbered = repeat and re.sub(r'[DO]\d+', found.journal.next_free(repeat[0]), prefix, count=1)
+        renumbered = repeat and re.sub(r'[DOQ]\d+', found.journal.next_free(repeat[0]), prefix, count=1)
         keeps = replacement.startswith(prefix) or (renumbered and replacement.startswith(renumbered))
         if not keeps or not (new := LINE.match(replacement)) or replacement == old:
             also = f' or renumber it to the next free id ("{renumbered}")' if renumbered else ''
