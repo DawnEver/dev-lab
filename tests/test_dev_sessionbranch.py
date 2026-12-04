@@ -723,3 +723,15 @@ def test_task_heads_is_policy_in_the_branch_set() -> None:
     assert branchset_from(table + "task_heads = ''\n", 't').task_namespace == ''
     with pytest.raises(ValueError, match='task_heads'):
         branchset_from(table + "task_heads = 'pr/<feature>'\n", 't')
+
+
+def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='umbrella: true\numbrella_features: ["frozen-"]\n')
+    [said] = _p7(repo, 'pr/toolchain/x', _AGENT)
+    assert said.endswith('(open module tasks: other)')
+    assert _p7(repo, 'pr/toolchain/frozen-receipt', _AGENT) == [], 'a declared feature prefix'
+    assert _p7(repo, 'pr/other/x', _AGENT) == [], 'a module task: no seat check'
+    tip = _git(repo, 'rev-parse', 'stable')
+    updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
+    assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'

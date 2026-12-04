@@ -43,3 +43,7 @@ def _renice(proc: object) -> None:
         return
     with contextlib.suppress(OSError):
         os.setpriority(os.PRIO_PROCESS, cast('subprocess.Popen[bytes]', proc).pid, BELOW_NORMAL_NICE)
+
+
+# below-normal producer process priority, split from forgeproduce (2026-11-26)
+__provenance__ = ('original',)

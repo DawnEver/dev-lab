@@ -1,0 +1,262 @@
+"""A TASK GRANT'S PROOF: the harness transcript shows the user typed its prompt (:mod:`dev_lab.dev.taskauthority`).
+
+A payload on stdin proves nothing (an agent's shell can pipe one), so a grant is recorded only when it names the
+harness's own transcript of its session (:func:`off_harness`), and it is spent only when that transcript holds the
+prompt as a message the user typed, dated within :data:`TYPED_SLACK_S` of the grant (:func:`unproven`).
+:func:`transcript_of` finds a session's transcript for the user-run ``approve`` door (D127).
+
+A RULING'S PROOF is the same reading (the D487-D503 gap, 2026-12-04): :func:`user_said` finds words the user typed in
+a session's transcript, read directly so no hook need have run (hooks may be off, D500). A tool result, a meta line
+(a peer's cross-session message, a notification), a channel message and a block inside a typed prompt that the user
+did not word -- fenced, tagged or ``>``-quoted, i.e. pasted -- are not the user's words; the user's own line beside
+such a block is (a short reason then verifies as the whole of the prompt outside its pasted blocks).
+
+A MID-TURN MESSAGE IS THE USER'S WORDS ONLY IN THE HARNESS'S OWN LINE (:func:`_queued`). Read off real transcripts
+(2026-12-04): a message typed while a turn runs is written as its OWN top-level transcript line, ``type:
+attachment`` with ``attachment: {type: queued_command, commandMode: prompt, origin: {kind: human}, humanTurn: true,
+prompt: <the raw words>}``; the wrapping the model sees ("The user sent a new message while you were working: ...")
+lives only in that line's ``rendered`` copy and in ``api-request-blob`` lines, neither read here. A tool's output
+is a string nested inside a ``user`` line's ``tool_result`` block (and its ``toolUseResult``) and never becomes a
+top-level line, so a command printing that sentence proves nothing. A peer's, a channel's, a coordinator's or a
+task notification's queued line carries another ``origin`` kind and no ``humanTurn``, and is refused.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Final, cast
+
+__all__ = [
+    'REASON_WORDS',
+    'SESSION',
+    'TYPED_SLACK_S',
+    'Said',
+    'Unsaid',
+    'harness_projects',
+    'off_harness',
+    'session_here',
+    'transcript_of',
+    'unproven',
+    'user_said',
+]
+
+#: How far a typed message's transcript timestamp may lie from its grant's ``at``, in seconds (measured 2026-11-26:
+#: the hook recorded its grant 0.8 s after the message's timestamp).
+TYPED_SLACK_S: Final = 120.0
+#: A harness session id's shape.
+SESSION: Final = re.compile(r'^[0-9A-Za-z][0-9A-Za-z_-]*$')
+_BASH_INPUT: Final = re.compile(r'\s*<bash-input>\s*(.*?)\s*</bash-input>\s*', re.DOTALL)
+#: Words fewer than this verify only as a WHOLE prompt: a fragment such as ``yes`` sits in any session.
+REASON_WORDS: Final = 3
+#: A block inside a typed prompt that the user did not word: fenced, tagged (a ``!`` bash input is the user's own) or
+#: a ``>`` quote line -- pasted text.
+_QUOTED: Final = re.compile(
+    r'```.*?```|<(?!bash-input\b)([A-Za-z][\w-]*)\b[^>]*>.*?</\1>|^[ \t]*>[^\n]*', re.DOTALL | re.MULTILINE
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Said:
+    """Words the user typed: the words (whitespace collapsed), the session and the UTC day of the prompt."""
+
+    words: str
+    session: str
+    day: str
+
+
+class Unsaid(ValueError):
+    """Why words are not proven typed by the user in a session."""
+
+
+def harness_projects() -> Path:
+    """Where the Claude Code harness keeps its session transcripts: ``<CLAUDE_CONFIG_DIR or ~/.claude>/projects``."""
+    from dev_lab.dev.harness import context  # noqa: PLC0415 -- the prompt hook imports nothing it does not use
+
+    config = context().claude_config_dir
+    return (Path(config).expanduser() if config else Path.home() / '.claude') / 'projects'
+
+
+def off_harness(transcript: str, session: str) -> str | None:
+    """Why *transcript* is not the harness's transcript of *session*, or ``None`` when it is."""
+    if not SESSION.match(session):
+        return f'the payload names no harness session id ({session!r})'
+    if not transcript:
+        return 'the payload names no transcript_path'
+    projects, path = harness_projects().resolve(), Path(transcript).resolve()
+    if path.parent.parent != projects or path.name != f'{session}.jsonl':
+        return f'transcript_path {Path(transcript).as_posix()} is not {projects.as_posix()}/<project>/{session}.jsonl'
+    return None
+
+
+def _human(entry: dict[str, object], session: object) -> bool:
+    """Whether transcript line *entry* is a main-thread user message of *session*, no meta line or tool result."""
+    origin = entry.get('origin')
+    return (
+        entry.get('type') == 'user'
+        and entry.get('sessionId') == session
+        and not (entry.get('isSidechain') or entry.get('isMeta') or entry.get('toolUseResult') is not None)
+        and (origin is None or (isinstance(origin, dict) and cast('dict[str, object]', origin).get('kind') == 'human'))
+    )
+
+
+def _queued(entry: dict[str, object], session: object) -> str | None:
+    """The words of *entry* when it is the harness's line for a message the user typed MID-TURN in *session*."""
+    attachment = entry.get('attachment')
+    if (
+        entry.get('type') != 'attachment'
+        or entry.get('sessionId') != session
+        or entry.get('isSidechain')
+        or entry.get('isMeta')
+        or not isinstance(attachment, dict)
+    ):
+        return None
+    queued = cast('dict[str, object]', attachment)
+    prompt = queued.get('prompt')
+    human = (
+        queued.get('type') == 'queued_command'
+        and queued.get('commandMode') == 'prompt'
+        and queued.get('origin') == {'kind': 'human'}
+        and queued.get('humanTurn') is True
+    )
+    return prompt if human and isinstance(prompt, str) else None
+
+
+def _said_in(entry: object, session: object) -> str | None:
+    """The words the user typed in transcript line *entry* of *session*: a top-level prompt or a mid-turn message."""
+    if not isinstance(entry, dict):
+        return None
+    line = cast('dict[str, object]', entry)
+    return _text(line) if _human(line, session) else _queued(line, session)
+
+
+def _text(entry: dict[str, object]) -> str | None:
+    """The typed text of message line *entry*: its string content or its text blocks (a tool_result block: none)."""
+    message = entry.get('message')
+    content = cast('dict[str, object]', message).get('content') if isinstance(message, dict) else None
+    if isinstance(content, list):
+        blocks = cast('list[object]', content)
+        if not all(isinstance(b, dict) and cast('dict[str, object]', b).get('type') == 'text' for b in blocks):
+            return None
+        return ''.join(str(cast('dict[str, object]', b).get('text', '')) for b in blocks)
+    return content if isinstance(content, str) else None
+
+
+def _plain(text: str) -> str:
+    """*text* stripped; a ``!`` bash input with the padding the harness may put inside its tags removed too."""
+    shell = _BASH_INPUT.fullmatch(text)
+    return f'<bash-input>{shell[1]}</bash-input>' if shell else text.strip()
+
+
+def _typed(entry: object, grant: Mapping[str, object]) -> bool:
+    """Whether transcript line *entry* is the user typing *grant*'s prompt in its session, around its time."""
+    if not isinstance(entry, dict):
+        return False
+    line = cast('dict[str, object]', entry)
+    text = _text(line) if _human(line, grant.get('session')) else None
+    try:
+        stamp = datetime.fromisoformat(str(line.get('timestamp', ''))).timestamp()
+    except ValueError:
+        return False
+    return (
+        text is not None
+        and _plain(text) == _plain(str(grant.get('prompt', '')))
+        and abs(stamp - float(cast('float', grant.get('at', 0)))) <= TYPED_SLACK_S
+    )
+
+
+def unproven(grant: Mapping[str, object]) -> str | None:
+    """Why *grant* is not proven typed by the user to the harness, or ``None`` when its transcript proves it."""
+    transcript, session = str(grant.get('transcript', '')), str(grant.get('session', ''))
+    if 'prompt' not in grant:
+        return 'it records no prompt and no transcript (written before grants carried proof, or by hand)'
+    if why := off_harness(transcript, session):
+        return why
+    try:
+        lines = Path(transcript).read_text(encoding='utf-8').splitlines()
+    except OSError as failed:
+        return f'its transcript {Path(transcript).as_posix()} is unreadable ({failed.strerror})'
+    for line in reversed(lines):
+        with contextlib.suppress(ValueError):
+            if _typed(json.loads(line), grant):
+                return None
+    return f'its transcript {Path(transcript).as_posix()} holds no message the user typed reading {grant["prompt"]!r}'
+
+
+def transcript_of(session: str) -> Path | None:
+    """The harness transcript of *session*: ``<harness projects>/*/<session>.jsonl`` (newest), or ``None``."""
+    if not SESSION.match(session):
+        return None
+    found = sorted(harness_projects().glob(f'*/{session}.jsonl'), key=lambda p: p.stat().st_mtime)
+    return found[-1] if found else None
+
+
+def session_here() -> str:
+    """The native harness session of this process (:func:`~dev_lab.dev.native_session.session_of`), ``''`` outside."""
+    from dev_lab.dev.native_session import session_of  # noqa: PLC0415 -- the prompt hook imports nothing it does not use
+
+    try:
+        return session_of()
+    except ValueError:
+        return ''
+
+
+def _spaced(text: str) -> str:
+    return ' '.join(text.split())
+
+
+def _holds(text: str, words: str) -> bool:
+    """Whether typed *text* holds *words* in the user's own wording, outside its pasted blocks.
+
+    A short reason must be all of the prompt's own words; a long one a phrase of them.
+    """
+    own = _spaced(_QUOTED.sub(' ', text))
+    if len(words.split()) < REASON_WORDS:
+        return own == words
+    return re.search(rf'(?<!\w){re.escape(words)}(?!\w)', own) is not None
+
+
+def user_said(words: str, session: str | None = None) -> Said:
+    """*words* as the user typed them in *session* (default: this process's), read from its harness transcript.
+
+    Raises:
+        Unsaid: naming why -- no session, no transcript, or no main-thread prompt or mid-turn message the user
+            typed holding *words*.
+
+    """
+    here, plain = session_here() if session is None else session, _spaced(words)
+    if not plain:
+        msg = 'no words were given'
+        raise Unsaid(msg)
+    if not here:
+        msg = 'this process runs in no harness session (CLAUDE_CODE_SESSION_ID is unset)'
+        raise Unsaid(msg)
+    transcript = transcript_of(here)
+    if transcript is None:
+        msg = f'no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}'
+        raise Unsaid(msg)
+    try:
+        lines = transcript.read_text(encoding='utf-8').splitlines()
+    except OSError as failed:
+        msg = f'the transcript {transcript.as_posix()} is unreadable ({failed.strerror})'
+        raise Unsaid(msg) from failed
+    for line in reversed(lines):
+        with contextlib.suppress(ValueError):
+            entry: object = json.loads(line)
+            text = _said_in(entry, here)
+            if text is not None and _holds(text, plain):
+                stamp = datetime.fromisoformat(str(cast('dict[str, object]', entry).get('timestamp', '')))
+                return Said(plain, here, stamp.astimezone(UTC).date().isoformat())
+    short = len(plain.split()) < REASON_WORDS
+    msg = (
+        f'session {here!r} holds no prompt the user typed containing {plain!r}, top-level or mid-turn'
+        + (f' ({REASON_WORDS - 1} words or fewer verify only as a whole prompt)' if short else '')
+        + "; a tool result (even one printing the harness's mid-turn sentence), a peer or channel message, a "
+        "notification and a pasted or quoted block are not the user's words"
+    )
+    raise Unsaid(msg)

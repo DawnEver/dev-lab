@@ -415,3 +415,6 @@ def main(
         emit(f'{verb} {item.name}')
     emit(f'[records] {verb} {len(doomed)} record(s); kept every record of {len(keep)} live sha(s)')
     return 0
+
+
+__provenance__ = ('original',)

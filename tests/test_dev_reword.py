@@ -7,6 +7,7 @@ chain onto a fresh branch. Planted controls: a pushed sha, a shared branch and a
 
 from __future__ import annotations
 
+import io
 import re
 from pathlib import Path
 
@@ -90,3 +91,26 @@ def test_reword_refuses_a_pushed_sha_a_shared_branch_and_a_stranger(tmp_path: Pa
     with pytest.raises(reword.Refused, match='not an ancestor'):
         reword.reword(root, target, 'x\n')
     assert 'reworded' not in _git(root, 'branch', '--list')
+
+
+def test_the_pre_push_refusal_quotes_the_marker_and_names_the_reword_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The pushed-message refusal quotes its token and names the reword door (O53 / #1391).
+
+    It said "reword it before pushing" while GIT-COMMIT-AMEND refuses the amend. PLANTED: a clean chain pushes.
+    """
+    root = _repo(tmp_path)
+    monkeypatch.setattr(privatemarkers, 'repo_is_private', lambda *_a, **_k: (False, ''))
+    monkeypatch.setattr(privatemarkers, 'public_names', lambda *_a, **_k: ())
+    monkeypatch.setattr(privatemarkers, 'load_markers', lambda *_a, **_k: MARKER)
+    head = _git(root, 'rev-parse', 'HEAD').strip()
+    ref_line = f'refs/heads/x {head} refs/heads/x {"0" * 40}\n'
+    assert privatemarkers.main(['--root', str(root), '--push'], stdin=io.StringIO(ref_line)) == 1
+    err = capsys.readouterr().err
+    assert "'secretbox'" in err, err
+    assert 'amend' not in err.lower(), err
+    assert any(line.startswith('Door: ') and 'dev_lab.dev.reword' in line for line in err.splitlines()), err
+    first = _git(root, 'rev-list', '--max-parents=0', 'HEAD').strip()
+    clean = f'refs/heads/x {first} refs/heads/x {"0" * 40}\n'
+    assert privatemarkers.main(['--root', str(root), '--push'], stdin=io.StringIO(clean)) == 0

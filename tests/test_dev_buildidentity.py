@@ -342,6 +342,7 @@ def test_a_targeted_test_whose_closure_imports_the_native_is_still_refused(tmp_p
         why, note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
         assert why is not None
         assert '--sync' in why
+        assert 'tests/test_native.py reaches native import(s): native' in why
         assert note is None
 
 
@@ -355,7 +356,21 @@ def test_an_untargeted_run_over_a_stale_native_is_still_refused(tmp_path: Path) 
 def test_a_selection_whose_closure_cannot_be_read_fails_closed(tmp_path: Path) -> None:
     """A test reading the repo by path has an EVERYTHING footprint; a non-Python selection has none at all."""
     root, dists = _scoped(tmp_path)
-    (root / 'tests' / 'test_path.py').write_text('X = __file__\n', encoding='utf-8')
+    (root / 'lib' / 'pathprobe.py').write_text('X = __file__\n', encoding='utf-8')
+    (root / 'tests' / 'test_path.py').write_text('from lib import pathprobe\n', encoding='utf-8')
     for selected in (('tests/test_path.py',), ('README',)):
         why, _note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
         assert why is not None
+        if selected == ('tests/test_path.py',):
+            assert 'tests/test_path.py has an unbounded test footprint' in why
+            assert 'lib/pathprobe.py' in why
+            assert 'prove the test reads' in why
+            assert '[tool.dev_lab.carry.reads]' in why
+
+    why, note = nativescope.refusal(
+        root, ('tests/test_path.py', 'tests/test_native.py', 'tests/test_path.py'), targeted=True, distributions=dists
+    )
+    assert why is not None
+    assert why.count('tests/test_path.py has an unbounded test footprint') == 1
+    assert 'tests/test_native.py reaches native import(s): native' in why
+    assert note is None

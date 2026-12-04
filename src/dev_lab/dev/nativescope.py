@@ -83,10 +83,21 @@ def refusal(
         return why, None
     if tests is None:
         return why, None
-    for test in tests:
+    details: list[str] = []
+    for test in dict.fromkeys(tests):
         footprint = footprints.of(test)
-        if EVERYTHING in footprint.globs or any(IMPORT + name in footprint.paths for name in names):
-            return why, None
+        native_imports = sorted(name for name in names if IMPORT + name in footprint.paths)
+        if native_imports:
+            details.append(f'{test} reaches native import(s): {", ".join(native_imports)}.')
+        elif EVERYTHING in footprint.globs:
+            source = f' through undeclared reads in {footprint.unbounded_module}' if footprint.unbounded_module else ''
+            details.append(
+                f'{test} has an unbounded test footprint{source}; no native import has been established. '
+                'For a source-only measure, prove the test reads before declaring them in '
+                'pyproject.toml [tool.dev_lab.carry.reads]; keep reads that cannot be bounded unbounded.'
+            )
+    if details:
+        return '\n'.join([why, *(f'Native scope: {detail}' for detail in details)]), None
     shown = ', '.join(sorted(names))
     return (
         None,
