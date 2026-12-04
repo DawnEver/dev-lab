@@ -8,7 +8,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from dev_lab.dev._forge_records import pull_of
+from dev_lab.dev._forge_records import WIP_PREFIXES, draft_title, pull_of
 from dev_lab.dev.branchset import declared_branchset
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.lanepolicy import load_policy
@@ -62,7 +62,8 @@ def pr_edit(
     """Retitle pull request *number* and/or set its body to *body* or add the *append* lines after the one it holds.
 
     The body is READ before an append, so another writer's text stays. At most one body change; nothing to write at
-    all is refused before any call (consumer v1 #1735: a retitle had no door).
+    all is refused before any call (consumer v1 #1735: a retitle had no door). A retitle of a PR whose title holds
+    a work-in-progress prefix keeps it, so the edit never readies a Gitea draft.
     """
     retitle = (title or '').strip()
     if body is not None and append:
@@ -71,6 +72,8 @@ def pr_edit(
     if body is None and not append and not retitle:
         said = f'pr edit {number}: nothing to write -- give a title (--title T), a body (--body-file F) or lines'
         raise ValueError(said)
+    if retitle and client.pr_view(number).title.upper().startswith(WIP_PREFIXES):
+        retitle = draft_title(retitle)  # a retitle never readies a draft: ready is its own decision
     fields: dict[str, str] = {'title': retitle} if retitle else {}
     if append:
         held = client.pr_view(number).body.rstrip('\n')
