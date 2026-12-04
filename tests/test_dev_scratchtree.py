@@ -13,16 +13,21 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
+from contextlib import ExitStack
 from pathlib import Path
 
 import pytest
 
 from dev_lab.dev import scratchtree as door
+from dev_lab.dev import venvcurrent, venvfollow
 from dev_lab.dev.disposable import disposable_base
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
 from dev_lab.dev.hook_install import unwired
 from dev_lab.dev.reclaim import reclaim
 from dev_lab.dev.scratchtree import discard, lane, scratch
+from dev_lab.dev.servelock import held
+from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.worktrees import main
 
 _GIT = shutil.which('git') or 'git'
@@ -251,3 +256,62 @@ def test_a_lane_from_a_main_checkout_off_its_integration_branch_is_refused_befor
     assert 'absent-base' not in made, 'refused before git is asked for the base'
     assert _run(work, 'branch', '--list') == branches
     assert _registered(work) == trees
+
+
+def _published(tree: Path) -> Path:
+    """Publish a current venv generation in *tree*, as a bootstrap that landed just before its timer does."""
+    env = venvcurrent.fresh(tree)
+    python = env.joinpath(*VENV_LAYOUTS[os.name][1:])
+    python.parent.mkdir(parents=True)
+    python.write_bytes(b'')
+    venvcurrent.publish(tree, env)
+    venvfollow.stamp(tree, venvfollow.env_key(tree))
+    return env
+
+
+def _timed_out(then: Callable[[Path], object]) -> Callable[[Path], int]:
+    def venv(tree: Path) -> int:
+        then(tree)
+        raise subprocess.TimeoutExpired(['dep', '--bootstrap', str(tree)], door.BOOTSTRAP_TIMEOUT_S)
+
+    return venv
+
+
+def test_a_bootstrap_that_published_just_before_its_timer_names_the_kit_and_wires_the_lane(tmp_path: Path) -> None:
+    """v1 #2366: the completed-near-timeout case -- no stack trace; the current kit is named and the hooks wired."""
+    work = _repo(tmp_path)
+    published: list[Path] = []
+    made = lane(work, 'late', 'pr/x/late', 'HEAD', venv=_timed_out(lambda tree: published.append(_published(tree))))
+    tree = work / '.claude' / 'worktrees' / 'late'
+    assert made.startswith('TIMEOUT'), made
+    assert f'{tree} was made' in made, made
+    assert f'generation {published[0].name} (current)' in made, made
+    assert 'waiting on: nothing' in made, made
+    assert 'hooks wired' in made, made
+    assert 'never discard' in made, made
+    assert not unwired(tree)
+    assert _run(tree, 'branch', '--show-current').strip() == 'pr/x/late', 'the branch is kept'
+
+
+def test_a_bootstrap_cut_off_while_its_build_still_holds_the_lock_names_the_holder_and_the_dep_door(
+    tmp_path: Path,
+) -> None:
+    """v1 #2366: the still-staged case -- no kit published, the build lock held: name it, never a competing build."""
+    work = _repo(tmp_path)
+    tree = work / '.claude' / 'worktrees' / 'staged'
+    lock = tree / venvcurrent.HOME / venvcurrent.BUILD_LOCK
+    with ExitStack() as stack:
+
+        def building(here: Path) -> None:
+            venvcurrent.fresh(here)
+            lock.write_bytes(b'\x00' + f'{os.getpid()} 2026-12-03T23:00:00Z\n'.encode())
+            assert stack.enter_context(held(lock)), 'the planted build holds its lock'
+
+        made = lane(work, 'staged', 'pr/x/staged', 'HEAD', venv=_timed_out(building))
+    assert made.startswith('TIMEOUT'), made
+    assert 'generation (none published) (NOT current)' in made, made
+    assert f'pid {os.getpid()}' in made, made
+    assert f'wait for it, then run `{door.running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}`' in made, made
+    assert '-m dev_lab.dev.hook_install --repo' in made, made
+    assert tree.is_dir(), 'the lane is kept'
+    assert _run(tree, 'branch', '--show-current').strip() == 'pr/x/staged', 'its branch is kept'
