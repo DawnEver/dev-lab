@@ -163,7 +163,6 @@ def test_job_reads_its_sacct_row_and_the_log_its_kind_writes(job: str) -> None:
     assert not _WRITES.search(line)
 
 
-@pytest.mark.skipif(shutil.which('bash') is None, reason='the read is a POSIX shell line')
 def test_a_prep_job_shows_its_log_and_every_step_output_from_its_workdir(tmp_path: Path) -> None:
     """A prep job's read shows its log and every step's output, never "--output=/dev/null".
 
@@ -180,8 +179,9 @@ def test_a_prep_job_shows_its_log_and_every_step_output_from_its_workdir(tmp_pat
     sacct = 'sacct() { case "$*" in *WorkDir*) echo "' + prep.as_posix() + '";; *JobName*) echo run-abc-base;; '
     sacct += '*) echo 7;; esac; }; '
     line = look.command_of('job', '7', tmp_path.as_posix())
-    bash = shutil.which('bash') or 'bash'
-    done = subprocess.run([bash, '-c', sacct + line], capture_output=True, text=True, check=False)
+    bash = shutil.which('bash')
+    assert bash, 'the read is a POSIX shell line'
+    done = subprocess.run([bash, '-c', sacct + line], capture_output=True, text=True, encoding='utf-8', check=False)
     assert 'slurm said' in done.stdout, done.stdout
     assert "cannot lock ref 'refs/remotes/origin/main'" in done.stdout, done.stdout
     assert '/dev/null' not in done.stdout, 'a prep job keeps its output; the read never says it was discarded'
@@ -342,9 +342,10 @@ _ANSYSLMD_INI = 'SERVER=1055@lic01\r\nSERVER=1055@lic02\r\nANSYSLI_SERVERS=2325@
 def _bash(script: str, cwd: str) -> str:
 
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash on this machine to run the read')
-    done = subprocess.run([bash, '-c', script], cwd=cwd, capture_output=True, text=True, check=False, timeout=30)
+    assert bash, 'the line runs in bash on the account'
+    done = subprocess.run(
+        [bash, '-c', script], cwd=cwd, capture_output=True, text=True, encoding='utf-8', check=False, timeout=30
+    )
     return done.stdout
 
 
@@ -489,24 +490,23 @@ def test_checkout_takes_a_module_and_one_of_the_three_tools(arg: str) -> None:
 
 
 @pytest.mark.parametrize(('log', 'verdict'), [
-    ('== exit status 0\n', 'CHECKED_OUT'),
-    ('License server machine is down or not responding (-96,7:2)\n', 'UNREACHABLE'),
-    ('Licensed number of users already reached (-4,342)\n', 'DENIED'),
-    ('*** ERROR *** singular matrix\n', 'SOLVER_FAILED'),
+    ('== exit status 0\n', look.CHECKED_OUT),
+    ('License server machine is down or not responding (-96,7:2)\n', look.UNREACHABLE),
+    ('Licensed number of users already reached (-4,342)\n', look.DENIED),
+    ('*** ERROR *** singular matrix\n', look.SOLVER_FAILED),
 ])  # fmt: skip
 def test_the_verdict_separates_checkout_unreachable_denied_and_solver_failure(
     tmp_path: Path, log: str, verdict: str
 ) -> None:
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     (tmp_path / 'solver.log').write_text(log, encoding='utf-8')
     rc = '0' if 'status 0' in log else '1'
     out = subprocess.run(
         [bash, '-c', f'cd {tmp_path.as_posix()} && rc={rc} && logfeats= && seats= && {look.CHECKOUT_VERDICT}'],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding='utf-8', check=False,
     ).stdout  # fmt: skip
-    assert getattr(look, verdict) in out
+    assert verdict in out
 
 
 def test_checkout_always_runs_on_a_compute_node(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -521,13 +521,12 @@ def test_checkout_always_runs_on_a_compute_node(monkeypatch: pytest.MonkeyPatch)
 
 def test_checkout_names_the_feature_from_the_solver_log_and_says_when_lmstat_cannot_count(tmp_path: Path) -> None:
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     (tmp_path / 'solver.log').write_text('Checked out license feature: acfd_solver\n', encoding='utf-8')
     out = subprocess.run(
         [bash, '-c', (f'cd {tmp_path.as_posix()} && rc=0 && logfeats=$({look.LOG_FEATURES}) '
          f'&& seats="{look.LMSTAT_UNKNOWN}" && {look.CHECKOUT_VERDICT}')],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding='utf-8', check=False,
     ).stdout  # fmt: skip
     assert f'{look.CHECKED_OUT} (features: acfd_solver; lmstat: {look.LMSTAT_UNKNOWN})' in out
 
@@ -541,11 +540,10 @@ def test_checkout_reads_lmstat_down_as_unknown_never_as_the_verdict() -> None:
 
 def _verdict(tmp_path: Path, log: str, rc: int) -> str:
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     (tmp_path / 'solver.log').write_text(log, encoding='utf-8')
     script = f'cd {tmp_path.as_posix()} && rc={rc} && logfeats= && seats= && {look.CHECKOUT_VERDICT}'
-    return subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout
+    return subprocess.run([bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False).stdout
 
 
 def test_a_crash_after_the_license_reads_as_solver_failed_never_unreachable_or_refused(tmp_path: Path) -> None:
@@ -595,11 +593,13 @@ def test_seats_tries_each_read_only_path_and_never_checks_a_seat_out() -> None:
 ])  # fmt: skip
 def test_each_seats_path_is_marked_ok_or_failed_with_its_error(out: str, rc: int, said: str) -> None:
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     probe = look.shlex.quote(f'echo {look.shlex.quote(out)}; exit {rc}')
     script = f'{look._ATTEMPT}attempt probe sh -c {probe}'
-    assert said in subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout
+    assert (
+        said
+        in subprocess.run([bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False).stdout
+    )
 
 
 def test_seats_runs_on_a_compute_node_and_summarizes_features(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -635,10 +635,11 @@ def test_openfoam_sources_its_environment_and_names_it_when_unset(tmp_path: Path
     assert line.index('. "$FOAM_BASH"') < line.index('command -v foamRun')
     assert '. "$WM_PROJECT_DIR/etc/bashrc"' in line
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     env = {'PATH': os.environ.get('PATH', '')}
-    done = subprocess.run([bash, '-c', line], capture_output=True, text=True, check=False, cwd=tmp_path, env=env)
+    done = subprocess.run(
+        [bash, '-c', line], capture_output=True, text=True, encoding='utf-8', check=False, cwd=tmp_path, env=env
+    )
     assert done.returncode == 1
     assert look.FOAM_UNSET in done.stdout
     assert 'cp:' not in done.stdout + done.stderr
@@ -662,22 +663,25 @@ def test_fluent_diag_reads_ldd_libstdcxx_display_and_gl_libs_and_solves_nothing(
 ])  # fmt: skip
 def test_glibcxx_versions_compare_numerically(bmax: str, smax: str, rel: str) -> None:
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     script = f'{look._GMAX}bmax={bmax}; smax={smax}; {look._GLIBCXX_RELATION}; echo "$rel"'
-    assert subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout.strip() == rel
+    assert (
+        subprocess.run(
+            [bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False
+        ).stdout.strip()
+        == rel
+    )
 
 
 def test_gmax_reads_the_highest_glibcxx_without_binutils(tmp_path: Path) -> None:
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     lib = tmp_path / 'libstdc++.so.6.0.33'
     lib.write_bytes(b'\x00GLIBCXX_3.4.9\x00GLIBCXX_3.4.33\x00GLIBCXX_3.4.25\x00')
     script = f'{look._GMAX}gmax {lib.as_posix()}'
-    assert subprocess.run([bash, '-c', script], capture_output=True, text=True, check=False).stdout.strip() == (
-        'GLIBCXX_3.4.33'
-    )
+    assert subprocess.run(
+        [bash, '-c', script], capture_output=True, text=True, encoding='utf-8', check=False
+    ).stdout.strip() == ('GLIBCXX_3.4.33')
 
 
 def test_fluent_diag_reruns_ldd_under_fluents_environment_and_names_cortexs_glibcxx() -> None:
@@ -690,14 +694,15 @@ def test_fluent_diag_reruns_ldd_under_fluents_environment_and_names_cortexs_glib
 
 def test_the_bundled_libstdcxx_is_the_real_so_never_its_gdb_py(tmp_path: Path) -> None:
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     syslib = tmp_path / 'lnamd64' / 'syslib'
     syslib.mkdir(parents=True)
     (syslib / 'libstdc++.so.6.0.33-gdb.py').write_text('# gdb', encoding='utf-8')
     (syslib / 'libstdc++.so.6.0.33').write_bytes(b'\x00GLIBCXX_3.4.33\x00')
     find = look._GLIBCXX.split('bundled=$(', 1)[1].split('); ', 1)[0].replace('"$top"', tmp_path.as_posix())
-    out = subprocess.run([bash, '-c', find], capture_output=True, text=True, check=False).stdout.strip()
+    out = subprocess.run(
+        [bash, '-c', find], capture_output=True, text=True, encoding='utf-8', check=False
+    ).stdout.strip()
     assert out.endswith('lnamd64/syslib/libstdc++.so.6.0.33')
 
 
@@ -724,8 +729,7 @@ def test_fluent_diag_reports_facts_only() -> None:
 def test_every_deck_line_survives_intact_through_the_step_shells(tmp_path: Path, tool: str) -> None:
     """Measured 2026-12-03 on Ada: Fluent reported ``/define/m`` + ``odels/...``; the writer must not split a line."""
     bash = shutil.which('bash')
-    if bash is None:
-        pytest.skip('no bash')
+    assert bash, 'the line runs in bash on the account'
     name, deck = look.CHECKOUT_DECKS[tool]
     write = f'printf %s {look.shlex.quote(deck)} > {name}'
     assert write in look.command_of('checkout', f'ansys-uon/2026R1 {tool}', ROOT)

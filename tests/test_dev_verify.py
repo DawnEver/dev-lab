@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Final
@@ -2293,7 +2294,7 @@ def test_the_ruff_lints_never_judge_the_declared_scratch_but_still_judge_code_be
 
 def _planted_hold(error: Exception) -> object:
     @contextlib.contextmanager
-    def refusing(*_args: object, **_kwargs: object):  # noqa: ANN202 -- a context manager whose ENTER refuses
+    def refusing(*_args: object, **_kwargs: object) -> Iterator[None]:  # a context manager whose ENTER refuses
         raise error
         yield
 
@@ -2322,7 +2323,7 @@ def test_lead_still_waits_out_a_genuine_not_admitted(tmp_path: Path, monkeypatch
     calls: list[int] = []
 
     @contextlib.contextmanager
-    def seat_taken_once(*_args: object, **_kwargs: object):  # noqa: ANN202
+    def seat_taken_once(*_args: object, **_kwargs: object) -> Iterator[None]:
         calls.append(1)
         if len(calls) == 1:
             msg = 'seat taken'

@@ -24,6 +24,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev._task_record import ARCHIVE
 from dev_lab.dev.taskjournal import frontmatter
+from dev_lab.dev.taskledger import ledger
 
 __all__ = ['START_DOOR', 'main', 'module_tasks', 'start_line', 'umbrella_of', 'umbrella_refusal', 'unnamed']
 
@@ -101,13 +102,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     if words[:1] != ['session-start']:
         emit('usage: python -m dev_lab.dev.taskmodules session-start', err=True)
         return 2
-    from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
-
     try:
         emit(start_line(ledger()))
     except LookupError, OSError:
         return 0
     return 0
+
+
+__provenance__ = ('original',)
 
 
 if __name__ == '__main__':
