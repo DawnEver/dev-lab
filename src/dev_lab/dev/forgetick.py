@@ -177,6 +177,11 @@ def _parts_first(ranked: Sequence[Ranked], *, seat: bool) -> list[Ranked]:
     return sorted(ranked, key=lambda one: one.candidate.kind == REQUEST) if seat else list(ranked)
 
 
+def only_request(number: int, found: Sequence[Candidate]) -> list[Candidate]:
+    """*found*, or only request *number* of it when *number* is set (a research seat's on-demand pass)."""
+    return [one for one in found if not number or (one.kind == REQUEST and one.number == number)]
+
+
 def _allocation(client: Client) -> str | None:
     """The allocation record's text, ``None`` when absent or unreadable: a research seat then claims no pin."""
     try:
@@ -230,6 +235,7 @@ def tick(
     slice_s: float | None = None,
     role: str = '',
     seat_runs: tuple[Mapping[str, str], float] | None = None,
+    only: int = 0,
     clock: Callable[[], float] = time.monotonic,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
@@ -268,7 +274,8 @@ def tick(
     *role* is a cluster seat's ``[deploy] role`` and *seat_runs* every run it holds, sha -> context, with the cores
     its requests hold (default: its run files, :func:`dev_lab.dev.forgerunstate.live`): a verification seat claims a
     request within its ``[serve.requests]`` bound
-    (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first.
+    (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first. *only*, a request number, narrows the
+    pass to that one request (D124(1): a research seat's one on-demand pass, ``forge request --run``).
     """
     began = clock()
     lines = status_flushed(root, client)
@@ -282,22 +289,25 @@ def tick(
     serve = serving(host or this_platform(), seat)
     me = Claim(machine, login, now + lease, serve.hpc)
     schedule, repo, policy = load_schedule(root), repo_name(built), load_policy(root)
-    found = vouched(
-        candidates(
-            root,
-            built,
-            repo=repo,
-            parts=lambda sha: derived(history(sha)),
-            schedule=schedule,
-            policy=policy,
-            now=now,
-            say=lines.append,
-            waived=lambda sha: (
-                unreached(root, built, policy.integration, sha, history(sha))
-                | unproduced_waived(root, sha, history(sha))
+    found = only_request(
+        only,
+        vouched(
+            candidates(
+                root,
+                built,
+                repo=repo,
+                parts=lambda sha: derived(history(sha)),
+                schedule=schedule,
+                policy=policy,
+                now=now,
+                say=lines.append,
+                waived=lambda sha: (
+                    unreached(root, built, policy.integration, sha, history(sha))
+                    | unproduced_waived(root, sha, history(sha))
+                ),
             ),
+            owners or {},
         ),
-        owners or {},
     )
     cores = 1 if serve.hpc else os.cpu_count() or 1
     learned_now = learned(origin_url(root)) if measured is None else measured

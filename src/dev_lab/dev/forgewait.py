@@ -58,7 +58,7 @@ NEVER_FITS: Final = 'never fits'
 #: The door a box names when a native build or solve never fits it or lacks memory: the session's research seat
 #: (user ruling 2026-12-03, #705), a request pinned to the account the session owns.
 RESEARCH_SEAT_DOOR: Final = (
-    "run it on this session's research seat: forge request tests --sha <sha> --paths <files> --seat <account>"
+    "run it on this task's research seat: forge request tests --sha <sha> --paths <files> --seat <account> --run"
 )
 #: The status context prefix a waiting part is told on; never ``tests/``, so never read as a part.
 WAITS_PREFIX: Final = 'waits/'
