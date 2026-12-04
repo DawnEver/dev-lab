@@ -85,6 +85,7 @@ __all__ = [
     'optional_needs_from',
     'optional_parts',
     'performs',
+    'performs_on',
     'producible',
     'retired_placement',
     'roles_at',
@@ -355,6 +356,12 @@ def performs(roles: Roles, role: str, machine: str) -> bool:
     """Whether *machine* (a host name) is the :data:`HOST` executor *roles* binds *role* to."""
     executor = roles.of(role)
     return executor.kind == HOST and executor.host == machine
+
+
+def performs_on(roles: Roles, role: str, grant_role: str) -> bool:
+    """Whether the cluster accounts of *grant_role* are the :data:`HPC` executor *roles* binds *role* to."""
+    executor = roles.of(role)
+    return bool(grant_role) and executor.kind == HPC and executor.grant_role == grant_role
 
 
 def _bindings(layer: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
