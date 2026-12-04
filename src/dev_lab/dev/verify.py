@@ -49,7 +49,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, nativescope, ownerdag, passthrough, verifiedby
+from dev_lab.dev import cargostep, depneeds, diskfull, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev._verify_tree import foreign_import_refusal
@@ -132,7 +132,22 @@ def project_root(start: Path | None = None) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python -m dev_lab.dev.verify [-- pytest args]``. Returns the process exit code.
+    """``python -m dev_lab.dev.verify [-- pytest args]``: :func:`_main`, a full volume refused as DISK-FULL.
+
+    A write that failed for want of space -- the box ledger, the run cache, a log -- measured nothing: one
+    :mod:`dev_lab.dev.diskfull` line naming the volume, its holders and the door, and INCONCLUSIVE.
+    """
+    try:
+        return _main(argv)
+    except Exception as exc:
+        if not diskfull.caused(exc):
+            raise
+        emit(f'verify: inconclusive -- nothing was measured: {diskfull.refusal(exc, project_root())}', err=True)
+        return EXIT_CODES[Conclusion.INCONCLUSIVE]
+
+
+def _main(argv: list[str] | None) -> int:
+    """Run the verdict. Returns the process exit code.
 
     Output goes through :func:`lab_commons.log.emit` rather than ``print``: this family never
     waives ruff's T201, and ``emit`` is the shared one-line idiom that exists for exactly this --
