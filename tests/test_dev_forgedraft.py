@@ -18,9 +18,9 @@ from test_dev_forgemerge_ready import _merge_ready, _pr
 from test_dev_forgereview import _DECLARED, FakeCommand, _can, _forge, _work
 
 from dev_lab.dev import forgedraft
+from dev_lab.dev._forgecli_args import declared_body
 from dev_lab.dev._ready_approval import declares_approval
 from dev_lab.dev.forge import Forge
-from dev_lab.dev.forgecli import _declared_body
 from dev_lab.dev.forgedraft import (
     READY_WHEN,
     STALE_DRAFT,
@@ -212,8 +212,8 @@ def test_a_draft_declaring_ready_when_current_is_readied_once_current_and_an_und
 
 def test_pr_create_ready_when_current_writes_the_declaration_line() -> None:
     args = argparse.Namespace(body='what and why', ready_when_current=True)
-    assert _declared_body(args).splitlines()[-1] == READY_WHEN
-    assert _declared_body(argparse.Namespace(body='b', ready_when_current=False)) == 'b', 'PLANTED CONTROL'
+    assert declared_body(args).splitlines()[-1] == READY_WHEN
+    assert declared_body(argparse.Namespace(body='b', ready_when_current=False)) == 'b', 'PLANTED CONTROL'
 
 
 def _declaring(tmp_path: Path, value: str = 'true') -> Path:
