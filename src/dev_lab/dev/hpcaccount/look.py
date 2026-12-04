@@ -56,6 +56,9 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   university seats), each path marked ok or failed with its error (:func:`seats_command`): Ansys's own
   ``ansysli_util -printavail`` and ``-liusage``, ``lmstat -a`` against the server's resolved IP, ``lmdiag`` naming
   the failing daemon port; LS-DYNA has no info flag that cannot start a solve, so it is skipped, said;
+* ``tutorials <module>`` -- on the login host, read-only: after ``module load`` and the OpenFOAM environment
+  sourced as ``openfoam`` does, each case under ``$FOAM_TUTORIALS`` (a dir with ``system/controlDict``) as
+  ``<path> TAB <solver>``, bounded (:data:`TUTORIALS_WALK`), then a count;
 * ``find <module> <name>`` -- after ``module load <module>``: every executable file named *name* under the module's
   install roots (``find -maxdepth 6``, bounded; ``ansysedt`` also ``*edt*``, case-insensitive), then
   every ``AnsysEM/*/Linux64`` executable. Measured 2026-12-03: the vendor seats must be measured, and after
@@ -114,6 +117,7 @@ __all__ = [
     'module_rows',
     'modules_command',
     'seats_command',
+    'tutorials_command',
     'where_command',
 ]
 
@@ -146,6 +150,7 @@ READS: Final = {
     'licenses': "license seats per feature, total and in use, of a module's license servers (licenses <module>)",
     'seats': 'measured seat counts per feature, every read-only path marked ok or failed (seats <module>)',
     'checkout': 'a tiny deck run on a compute node: license checked out, status, wall (checkout <module> <tool>)',
+    'tutorials': 'every OpenFOAM tutorial case and its solver, after module load (tutorials <module>)',
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
@@ -170,6 +175,7 @@ EMPTY: Final = {
     'checkout': 'the compute step printed nothing',
     'seats': 'the compute step printed nothing',
     'find': 'module load printed nothing and no install root was found',
+    'tutorials': 'module load and the walk printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
 }
@@ -448,10 +454,15 @@ FOAM_UNSET: Final = 'OpenFOAM environment not set: FOAM_BASH/WM_PROJECT_DIR unse
 #: the scratch dir with ``endTime`` set to two time steps, then ``blockMesh`` and the solver, each to its own log:
 #: OpenFOAM 11+ (``foamRun`` on ``PATH``) the ``incompressibleFluid/cavity`` tutorial under
 #: ``foamRun -solver incompressibleFluid``, else the icoFoam cavity, else simpleFoam's pitzDaily.
-OPENFOAM_RUN: Final = (
+#: Sources the OpenFOAM environment a module names (``$FOAM_BASH``, else ``$WM_PROJECT_DIR/etc/bashrc``); stops
+#: with :data:`FOAM_UNSET` when ``$FOAM_TUTORIALS`` is still unset.
+_FOAM_ENV: Final = (
     'if [ -n "$FOAM_BASH" ]; then . "$FOAM_BASH"; elif [ -n "$WM_PROJECT_DIR" ]; then '
     '. "$WM_PROJECT_DIR/etc/bashrc"; fi; if [ -z "$FOAM_TUTORIALS" ]; then '
     f'echo "== {FOAM_UNSET}"; exit 1; fi; '
+)
+OPENFOAM_RUN: Final = (
+    f'{_FOAM_ENV}'
     't=$FOAM_TUTORIALS; if command -v foamRun > /dev/null; then c=$t/incompressibleFluid/cavity; '
     's="foamRun -solver incompressibleFluid"; elif [ -d "$t/incompressible/icoFoam/cavity/cavity" ]; then '
     'c=$t/incompressible/icoFoam/cavity/cavity; s=icoFoam; else c=$t/incompressible/simpleFoam/pitzDaily; '
@@ -610,6 +621,38 @@ LSDYNA_SKIPPED: Final = (
 )
 
 
+#: How many cases ``tutorials`` lists, and how long its walk may run.
+TUTORIALS_CAP: Final = 2000
+TUTORIALS_S: Final = 120
+#: ``tutorials``' walk of ``$FOAM_TUTORIALS``: each dir holding ``system/controlDict`` as ``<path>\t<solver>`` (its
+#: ``solver`` entry -- OpenFOAM 11 ``foamRun`` -- else ``application``, else ``-``), bounded, then a count line.
+TUTORIALS_WALK: Final = (
+    f'cd "$FOAM_TUTORIALS" || exit 1; timeout {TUTORIALS_S} find . -path "*/system/controlDict" -type f 2>/dev/null '
+    f'| LC_ALL=C sort | head -n {TUTORIALS_CAP + 1} | {{ n=0; while IFS= read -r f; do n=$((n + 1)); '
+    f'if [ "$n" -gt {TUTORIALS_CAP} ]; then n={TUTORIALS_CAP}; echo "== truncated at {TUTORIALS_CAP} cases"; break; '
+    'fi; c=${f%/system/controlDict}; c=${c#./}; '
+    'e() { sed -n "s/^[[:space:]]*$1[[:space:]][[:space:]]*\\([^;[:space:]]*\\)[[:space:]]*;.*/\\1/p" "$f" '
+    '| head -n 1; }; s=$(e solver); [ -n "$s" ] || s=$(e application); printf "%s\\t%s\\n" "$c" "${s:--}"; done; '
+    'echo "== $n cases under $FOAM_TUTORIALS"; }'
+)
+
+
+def tutorials_command(module: str) -> str:
+    """``module load <module>``, its OpenFOAM environment sourced, then every tutorial case and its solver.
+
+    Read-only, on the login host: no compute step and no scratch dir (:data:`TUTORIALS_WALK`).
+
+    Raises:
+        ValueError: a missing or malformed module -- named, nothing run.
+
+    """
+    if not module or ' ' in module:
+        msg = 'look: tutorials takes one <module>'
+        raise ValueError(msg)
+    _module(module, 'module name')
+    return f'{_LMOD}module load {module} > /dev/null 2>&1; {_FOAM_ENV}{TUTORIALS_WALK}'
+
+
 def find_command(module: str, name: str) -> str:
     """``module load <module>``, then every executable *name* under its install roots and each ``AnsysEM`` binary.
 
@@ -648,6 +691,7 @@ _MODULE_READS: Final[dict[str, Callable[[str], str]]] = {
     'modules': modules_command,
     'where': lambda arg: where_command(*arg.partition(' ')[::2]),
     'licenses': licenses_command,
+    'tutorials': tutorials_command,
     'find': lambda arg: find_command(*_module_and(arg, 'find', 'name')),
 }
 

@@ -708,3 +708,52 @@ def test_every_deck_line_survives_intact_through_the_step_shells(tmp_path: Path,
     step = f'bash -lc {look.shlex.quote(write)}'  # as the srun step nests it
     subprocess.run([bash, '-c', step], cwd=tmp_path, check=True)
     assert (tmp_path / name).read_bytes().decode('utf-8').splitlines() == deck.splitlines()
+
+
+def _tutorials(tmp_path: Path, cases: dict[str, str]) -> str:
+    bash = shutil.which('bash')
+    if bash is None:
+        pytest.skip('no bash')
+    for case, text in cases.items():
+        (tmp_path / case / 'system').mkdir(parents=True)
+        (tmp_path / case / 'system' / 'controlDict').write_text(text, encoding='utf-8')
+    env = {'PATH': os.environ.get('PATH', ''), 'FOAM_TUTORIALS': tmp_path.as_posix()}
+    return subprocess.run(
+        [bash, '-c', look.TUTORIALS_WALK], capture_output=True, text=True, check=False, env=env
+    ).stdout
+
+
+def test_tutorials_lists_each_case_with_its_solver_else_application_else_dash(tmp_path: Path) -> None:
+    out = _tutorials(tmp_path, {
+        'incompressibleFluid/cavity': 'solver          incompressibleFluid;\napplication foamRun;\n',
+        'incompressible/icoFoam/cavity/cavity': 'application     icoFoam;\n',
+        'misc/bare': 'startFrom latestTime;\n',
+    })  # fmt: skip
+    assert out.splitlines() == [
+        'incompressible/icoFoam/cavity/cavity\ticoFoam',
+        'incompressibleFluid/cavity\tincompressibleFluid',
+        'misc/bare\t-',
+        f'== 3 cases under {tmp_path.as_posix()}',
+    ]
+
+
+def test_tutorials_stops_at_its_cap_and_says_so(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(look, 'TUTORIALS_WALK', look.TUTORIALS_WALK.replace(str(look.TUTORIALS_CAP), '2'))
+    out = _tutorials(tmp_path, {f'c{i}': 'application a;\n' for i in range(3)}).splitlines()
+    assert out[-2:] == ['== truncated at 2 cases', f'== 2 cases under {tmp_path.as_posix()}']
+
+
+def test_tutorials_is_a_bounded_read_only_login_read() -> None:
+    line = look.command_of('tutorials', 'openfoam-uoneasy/11-foss-2023a', ROOT)
+    assert 'module load openfoam-uoneasy/11-foss-2023a' in line
+    assert f'echo "== {look.FOAM_UNSET}"; exit 1' in line
+    assert f'timeout {look.TUTORIALS_S} find' in line
+    for write in ('mktemp', 'srun', 'cp ', 'sed -i'):
+        assert write not in line
+    assert not _WRITES.search(line.replace('> /dev/null', ''))
+
+
+@pytest.mark.parametrize('arg', ['', 'a b', '$(id)', '../x'])
+def test_tutorials_takes_one_module(arg: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: '):
+        look.command_of('tutorials', arg, ROOT)
