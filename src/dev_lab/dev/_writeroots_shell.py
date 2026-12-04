@@ -23,6 +23,8 @@ _SEPARATORS: Final = frozenset({'|', '||', '&&', ';', '&', '\n'})
 _DISCARDS: Final = frozenset({'/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty', 'nul', '$null'})
 #: A shell whose ``-c`` script is a line of its own, read for its targets too.
 _SHELLS: Final = frozenset({'bash', 'sh', 'zsh', 'dash'})
+#: Shell keywords that may open a segment before its verb (``for ...; do cp a b; done``): skipped to the verb.
+_KEYWORDS: Final = frozenset({'do', 'then', 'else', 'elif', '{', '!', 'time'})
 _CD: Final = frozenset({'cd', 'pushd', 'set-location', 'sl', 'chdir'})
 _EACH_OPERAND: Final = frozenset({'mkdir', 'touch', 'tee'})
 _LAST_OPERAND: Final = frozenset({'cp', 'mv', 'copy', 'move', 'rsync', 'install', 'copy-item', 'move-item'})
@@ -85,6 +87,8 @@ def _shell_script(words: list[str]) -> str | None:
 
 def _segment_targets(words: list[str], cwd: str, found: list[tuple[str, str]]) -> str:
     """Append the targets one command segment (*words*) writes to *found*; return the cwd after it."""
+    while words and words[0] in _KEYWORDS:
+        words = words[1:]
     if not words:
         return cwd
     script = _shell_script(words)
