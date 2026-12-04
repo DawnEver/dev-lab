@@ -27,7 +27,7 @@ from typing import Final, NamedTuple, cast
 
 from dev_lab.dev import taskauthority
 from dev_lab.dev._task_io import Branches, Forge, TaskRefused, commit, locked
-from dev_lab.dev._task_record import append_line, check_text, open_record, slug_of
+from dev_lab.dev._task_record import append_line, check_seat, check_text, open_record, slug_of
 from dev_lab.dev.taskledger import ledger
 
 __all__ = ['UsageError', 'apply', 'check', 'items_of', 'parse_file', 'run', 'set_seat']
@@ -78,7 +78,7 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
         if verb == 'close':
             _journal_only(item.get('journal_only', ''), slug, [n for n, _, _ in found.journal.decisions])
     if verb == 'seat' or item.get('seat'):
-        check_text(item.get('seat', ''), 'the task seat')
+        check_seat(item.get('seat', ''))
 
 
 def _journal_only(field: str, slug: str, decisions: Sequence[int]) -> list[int]:
@@ -154,7 +154,7 @@ def items_of(words: Sequence[str], *, seat: str = '') -> list[dict[str, str]]:
 def set_seat(slug: str, seat: str, *, date: str | None = None, dry_run: bool = False) -> str:
     """Set task *slug*'s ``seat:`` field, spending the user's ``seat`` grant; the journal line written."""
     root = ledger()
-    check_text(seat, 'the task seat')
+    check_seat(seat)
     with locked(root):
         found = open_record(root, slug)
         authority = taskauthority.consume(root, 'seat', slug, dry_run=dry_run)

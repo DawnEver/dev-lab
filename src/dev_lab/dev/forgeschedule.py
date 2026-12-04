@@ -107,7 +107,7 @@ from dev_lab.dev.forgework import GITEA, Client
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
-from dev_lab.dev.roles import HPC, TESTS, roles_at
+from dev_lab.dev.roles import HPC, TESTS, optional_needs_at, optional_parts, roles_at
 
 __all__ = [
     'NOT_ADMITTED',
@@ -375,6 +375,9 @@ def candidates(
     On Gitea a commit tracking a Cargo workspace also needs :data:`~dev_lab.dev.cargostep.PART` (:func:`_with_cargo`):
     no Actions job derives it there (user ruling 2026-11-27).
 
+    A part needing a resource the sha's ``[tool.dev_lab.parts] optional_needs`` names is a LOCAL need, never a
+    candidate (user ruling 2026-12-04, :func:`~dev_lab.dev.roles.optional_needs_at`): never claimed nor starved.
+
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
     """
@@ -401,6 +404,8 @@ def candidates(
             needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
         else:
             needed = _with_cargo(root, client, sha, parts(sha))
+        local = optional_parts(needed, optional_needs_at(root, sha))  # a local need: never forge work (2026-12-04)
+        needed = [row for row in needed if row not in local]
         if kind == PR and judged:
             skipped = waived(sha)
             needed = [part for part in needed if part not in skipped]

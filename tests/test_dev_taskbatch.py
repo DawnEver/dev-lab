@@ -179,3 +179,33 @@ def test_a_batch_close_refuses_an_unknown_journal_only_decision(ledger: Path, tm
     bad.write_text('[[close]]\nslug = "kept"\njournal_only = ["D1", "D9"]\n', encoding='utf-8')
     with pytest.raises(TaskRefused, match='D9 is no decision of task kept'):
         taskbatch.run('request', ['batch', str(bad)], cwd=tmp_path)
+
+
+@pytest.mark.parametrize(
+    'seat',
+    [
+        'seat-a, seat-b',
+        'seat-a and seat-b',
+        'seat-a+seat-b',
+        'seat-a odd rows',
+        'seat-a (even)',
+        'seat-a parity',
+        'seat-a rows 1-40',
+        'seat-a #12-#30',
+    ],
+)
+def test_a_seat_splitting_a_task_is_refused_by_assign_by_module(ledger: Path, tmp_path: Path, seat: str) -> None:
+    forge = _Forge()
+    _open('live', forge, seat='seat-a')
+    before = taskauthority.events(ledger)
+    door = r'ASSIGN-BY-MODULE.*one seat per task.*user ruling.*task seat'
+    with pytest.raises(TaskRefused, match=door):
+        taskbatch.run('request', ['seat', 'live', seat], cwd=tmp_path)
+    with pytest.raises(TaskRefused, match=door):
+        taskbatch.set_seat('live', seat)
+    with pytest.raises(TaskRefused, match=door):
+        task.open_task('other', 'goal of other', seat=seat, forge=forge, date=_DAY)
+    assert taskauthority.events(ledger) == before, 'nothing was requested'
+    assert 'apply' in taskbatch.run('request', ['seat', 'live', 'seat-b'], cwd=tmp_path), (
+        'planted control: a whole-task move to one other seat is still requested'
+    )
