@@ -308,7 +308,7 @@ class Client(Verbs):
             lambda: self._once(method, path, None, _OCTETS, host, accept=accept, authed=authed),
             diagnosis=lambda failed, text: self._diagnosis(failed, text, path),
             sleep=self.sleep,
-            failed=lambda report: ForgeCallFailed(report, credential_kept=self._kept),
+            failed=lambda report, resets_at: ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at),
         )
         return cast('Answer', answer).payload  # no *landed*: only an Answer comes back
 
@@ -338,7 +338,7 @@ class Client(Verbs):
             diagnosis=lambda failed, text: self._diagnosis(failed, text, write.path),
             sleep=self.sleep,
             landed=None if write.probe is None else lambda: self.landed(write),
-            failed=lambda report: ForgeCallFailed(report, credential_kept=self._kept),
+            failed=lambda report, resets_at: ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at),
         )
         if not isinstance(got, Answer):
             return got
