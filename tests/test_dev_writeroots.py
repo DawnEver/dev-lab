@@ -284,7 +284,7 @@ def test_planted_control_a_real_out_of_tree_redirect_still_refuses_with_a_door(
 @pytest.mark.parametrize('target', ['D:/var/x.txt', 'C:\\tmp\\out.csv'])
 def test_a_drive_spelled_target_is_absolute_on_every_os(tmp_path: Path, target: str) -> None:
     """A drive letter names a root outside the call's cwd even where the OS has no drives (CI's POSIX runner)."""
-    placed = shellplace.place(target, '', tmp_path)
+    placed = shellplace.place(target, '', tmp_path, env={})
     assert placed is not None
     assert placed.is_absolute()
     assert not placed.is_relative_to(tmp_path)

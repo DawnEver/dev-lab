@@ -37,6 +37,7 @@ from dev_lab.dev.forgeclaim import MINE, REFUSED_AT_COMMIT, Claim, Work
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import (
+    TESTS,
     UndeclaredRequest,
     declared_request,
     git_sources,
@@ -634,3 +635,27 @@ def test_a_spent_time_slice_still_reaches_the_requests(server, tmp_path: Path) -
     (cut,) = [row for row in report.queue if row.candidate.ref == 'integrate/main']
     assert cut.blocked.startswith(SLICE_SPENT)
     assert not [r for r in Recorder.received if r['method'] == 'POST' and head in r['path']]
+
+
+def test_a_free_text_need_verify_issue_is_told_the_request_form_once() -> None:
+    """A ``kind:need verify`` issue in free text gets ONE reply naming the exact ``forge:request`` TOML form.
+
+    PLANTED CONTROL: a body that IS a request is never answered; a second tick finds the marked reply and says nothing.
+    """
+    posted: dict[int, str] = {}
+
+    def upsert(_client: object, number: int, *, kind: object, text: str) -> tuple[str, object]:
+        done = 'unchanged' if number in posted else 'created'
+        posted[number] = f'{kind}:{text}'
+        return done, None
+
+    free = {'number': 7, 'body': 'please verify tests/test_x.py on HEAD', 'labels': [{'name': 'kind:need verify'}]}
+    good = {'number': 8, 'body': request_body(TESTS, 'a' * 40, ['tests/test_x.py'])}
+    said = forgerequesthost.answer_malformed(object(), [free, good], label='forge:request', upsert=upsert)  # type: ignore[arg-type]
+    assert said == ['told issue/7 the request form (its body is no request)']
+    assert set(posted) == {7}, 'a request body is never answered'
+    assert posted[7].startswith('request-form:')
+    form = posted[7].split('```toml\n')[1].split('```')[0]
+    assert parse_body(form.replace('<40-hex commit>', 'b' * 40)) == (TESTS, 'b' * 40), 'the form parses as a request'
+    assert 'labeled `forge:request`' in posted[7]
+    assert forgerequesthost.answer_malformed(object(), [free], label='forge:request', upsert=upsert) == []  # type: ignore[arg-type]
