@@ -7,7 +7,8 @@ was green: it proves, with no code, that the consent issuer and this server answ
 bounds by the very ceilings ``open`` judges (``max_merges_max``, ``wave_ceiling``) -- (a host key never enrolled is
 named with its ``devhost enroll`` door) and writes the receipt the ``--code`` call needs
 (:func:`dev_lab.ops.consent.client.preflight`); on it ``--code`` sends the code FIRST, and without one for the same
-hours and max-merges it is refused unspent. ``open --credential <id>`` opens on one already granted
+hours and max-merges it is refused unspent. Unnamed, ``--hours`` and ``--max-merges`` are a week and a thousand merges
+(:data:`dev_lab.ops.config.WAVE_HOURS` / ``WAVE_MERGES``, D495). ``open --credential <id>`` opens on one already granted
 (``python -m dev_lab.ops.consent grant <request.json>``) from the consent state directory. Inside the wave
 ``pr breakglass`` merges with no code -- the server sends ONE summary of what actually merged when the wave ends.
 ``pr breakglass N1 N2 ... --queue`` merges in order, each head first caught up with integration
@@ -45,6 +46,7 @@ from dev_lab.dev.forgegates import Wall, counts_as_verdict
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
+from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, Send, endpoint_send, reached
@@ -98,13 +100,6 @@ def _refuse_open(held: Path) -> int:
 def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, home: Path | None,
                preflight_: Preflight) -> int:  # fmt: skip
     """``open --preflight``: the consent issuer and this server answer, with no code; the receipt ``--code`` needs."""
-    if args.hours is None or args.max_merges is None:
-        emit(
-            '[breakglass] open --preflight needs --hours <H> and --max-merges <N>, the bounds --code will name',
-            err=True,
-        )
-        return 2
-
     bounds = _wave_request(args.hours, args.max_merges)['params']
 
     def server_answers() -> None:  # and judges the bounds by open's own ceilings, so --code never meets one
@@ -127,11 +122,6 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
 
 def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant) -> dict[str, Any] | None:
     """Grant the wave on the user's code; the credential, or ``None`` (refused, said) before anything opens."""
-    if args.hours is None or args.max_merges is None:
-        emit(
-            '[breakglass] open --code needs --hours <H> and --max-merges <N>: the wave has no default bounds', err=True
-        )
-        return None
     request = state_dir(home) / 'breakglass-wave-request.json'
     request.parent.mkdir(parents=True, exist_ok=True)
     request.write_text(json.dumps(_wave_request(args.hours, args.max_merges)), encoding='utf-8')
@@ -167,8 +157,8 @@ def wave_main(
     parser.add_argument(
         '--code', default='', help="open: the USER's code (after --preflight); grants and opens at once"
     )
-    parser.add_argument('--hours', type=float, default=None, help='open --code: the wave window in hours')
-    parser.add_argument('--max-merges', type=int, default=None, help='open --code: the merge cap of the wave')
+    parser.add_argument('--hours', type=float, default=WAVE_HOURS, help='open: the wave window in hours (D495: a week)')
+    parser.add_argument('--max-merges', type=int, default=WAVE_MERGES, help='open: the merge cap of the wave (D495)')
     args = parser.parse_args(argv)
     if (config := _endpoint(table)) is None:
         return 2

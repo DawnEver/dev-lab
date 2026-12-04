@@ -34,7 +34,7 @@ from dev_lab.dev.netverb import Report
 from dev_lab.dev.reviewgate import DeclarationUnread
 from dev_lab.ops.breakglass import BreakglassRefused, Server, merge_message
 from dev_lab.ops.breakglassforge import ClientForge, NotFastForward, fast_forward
-from dev_lab.ops.config import Breakglass, OpsConfig
+from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES, Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.served import app_of_forge
@@ -203,7 +203,7 @@ def test_a_credential_opens_one_wave_only(host: Host) -> None:
 def test_a_tampered_credential_is_refused_and_opens_nothing(host: Host) -> None:
     credential = host.grant()
     with pytest.raises(BreakglassRefused, match='signature'):
-        host.ask('open', credential=credential | {'params': {'hours': 4, 'max_merges': 0}})
+        host.ask('open', credential=credential | {'params': {'hours': 4, 'max_merges': 5}})
     assert 'no wave' in host.ask('status')
     assert 'open for' in host.ask('open', credential=credential)  # the control: the untouched one opens
 
@@ -490,6 +490,25 @@ def test_break_glass_serves_its_own_repos_not_the_promoted_ones(tmp_path: Path) 
     with pytest.raises(BreakglassRefused, match='beta is not a repository'):
         planted.merge(repo='gitea.example/owner/beta')
     planted.merge(repo=MIRROR)  # control: a repo break-glass declares, promoted here or not
+
+
+def test_an_undeclared_ceiling_is_the_d495_week(tmp_path: Path) -> None:
+    host = Host(config(tmp_path, []))
+    role = host.config.breakglass
+    assert role is not None
+    assert (role.wave_ceiling, role.max_merges_max) == (WAVE_HOURS * 3600, WAVE_MERGES)
+    assert 'open for 168 h, at most 1000 merge(s)' in host.open(hours=WAVE_HOURS, max_merges=WAVE_MERGES)
+
+
+@pytest.mark.parametrize(
+    ('fields', 'ceiling'),
+    [({'hours': 168.5}, 'wave_ceiling = 168 h'), ({'max_merges': 1001}, 'max_merges_max = 1000')],
+)
+def test_a_request_above_the_d495_week_is_refused_naming_it(
+    tmp_path: Path, fields: dict[str, float], ceiling: str
+) -> None:
+    with pytest.raises(BreakglassRefused, match=ceiling):
+        Host(config(tmp_path, [])).open(**fields)
 
 
 @pytest.mark.parametrize(
