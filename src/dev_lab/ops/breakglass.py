@@ -48,7 +48,9 @@ One request is one JSON line with an ``action``:
 * ``close`` -- end the open wave; ``ack {id?, by}`` -- record who acknowledged an audit (the oldest unacknowledged
   when no id), no code;
 * ``status {params?}`` -- every wave's state; with ``params`` (``hours``, ``max_merges``) it first judges them by
-  ``open``'s own ceilings, so ``forge breakglass open --preflight`` refuses a bound before any code is asked;
+  ``open``'s own ceilings, so ``forge breakglass open --preflight`` refuses a bound before any code is asked; the
+  answer (and every refusal) names the dev-lab sha the server runs, and with params says it judged them
+  (:func:`dev_lab.ops.request.version_line`), so a client refuses an old server that ignores them;
   :meth:`Server.tick` (a timer) ends an expired wave and resends a summary no channel delivered.
 
 ALERTS (user rulings 2026-11-04, "one final acceptance is enough"): a wave sends ONE alert -- its summary (id, the
@@ -84,7 +86,7 @@ from dev_lab.ops.config import Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
-from dev_lab.ops.statelock import exclusive
+from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
 
@@ -159,8 +161,10 @@ def _bounds(params: object, role: Breakglass) -> tuple[float, int]:
 class Server:
     """The role over one configuration; *forge_for* builds the forge of a repo URL, *alert* sends ``(title, body)``.
 
-    Every request and every tick runs under the role's one exclusive lock (:mod:`dev_lab.ops.statelock`), so the
-    waves are read and written by one session at a time. *consent_key* verifies a ``breakglass.wave`` credential and
+    Every request, and each step of a tick that reads or writes the waves, runs under the role's one exclusive lock
+    (:mod:`dev_lab.ops.statelock`), so the waves are read and written by one session at a time. The tick's forge
+    reads run OUTSIDE it (hosts-config #149/#150, 2026-12-04: a tick sweeping every served repo held it past a
+    request's wait, and the request crashed). *consent_key* verifies a ``breakglass.wave`` credential and
     *register* records its one use with the issuer (:mod:`dev_lab.ops.consent`).
     """
 
@@ -173,6 +177,8 @@ class Server:
     register: Register
     #: The fingerprint of the ssh key this session authenticated with (:mod:`dev_lab.ops.sshkey`), ``''`` unknown.
     key: str = ''
+    #: The dev-lab sha this server runs (:func:`dev_lab.ops.upgrade.running_commit`), ``''`` unknown.
+    version: str = ''
 
     @property
     def role(self) -> Breakglass:
@@ -240,7 +246,9 @@ class Server:
         """Parse, then judge and perform one request under the role lock.
 
         Refusals (a malformed request included) are audited, alerted and raised as :class:`BreakglassRefused`; an
-        internal failure is audited and alerted too, and re-raised as itself -- never relabeled.
+        internal failure is audited and alerted too, and re-raised as itself -- never relabeled. A lock another
+        session held past its wait (:class:`~dev_lab.ops.statelock.StateBusy`) is audited and re-raised, never
+        alerted: nothing was done, and the client sends it again.
         """
         try:
             parsed = requests.parse(line)
@@ -255,6 +263,9 @@ class Server:
         try:
             with exclusive(self.state):
                 return verbs[parsed.action](parsed.fields)
+        except StateBusy as busy:
+            self._audit({'action': parsed.action, 'outcome': f'busy: {busy}'})
+            raise
         except BreakglassRefused as refused:
             line_ = {'action': parsed.action, 'outcome': f'refused: {refused}'}
             self._announce(line_, f'break-glass {parsed.action} REFUSED', str(refused))
@@ -397,20 +408,23 @@ class Server:
         return f'wave {found.id} acknowledged by {found.acked_by}'
 
     def _status(self, asked: requests.Status | None) -> str:
-        if asked is not None and asked.params is not None:
-            _bounds(asked.params, self.role)  # a preflight: the ceilings open will judge, judged before any code
+        params = None if asked is None else asked.params
+        if params is not None:
+            _bounds(params, self.role)  # a preflight: the ceilings open will judge, judged before any code
         self._current()
         listed = [f'wave {w.id}: {w.state(self.now())}, {len(w.merges)} merge(s)' for w in waves.held(self.state)]
-        return '\n'.join(listed) or 'no wave'
+        return '\n'.join([requests.version_line(self.version, params), *(listed or ['no wave'])])
 
     def tick(self) -> str:
-        """The timer's step, under the role lock: land what is green, end an expired wave, resend unsent summaries.
+        """The timer's step: land what is green, end an expired wave, resend unsent summaries.
 
         An open wave lands each green, non-draft PR it serves (:mod:`dev_lab.ops.wavesweep`) through :meth:`_merge`.
+        Only each wave read and each landing hold the role lock; the sweep's forge reads between them do not, so a
+        request waits for one landing at most, never for the whole sweep.
         """
+        landed = sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
+                       refused=BreakglassRefused)  # fmt: skip
         with exclusive(self.state):
-            landed = sweep(self.role.repos, self.forge_for, wave=self._open_id, land=self._sweep_land,
-                           refused=BreakglassRefused)  # fmt: skip
             for wave in waves.held(self.state):
                 if wave.closed is not None:
                     self._summarize(wave)
@@ -428,6 +442,14 @@ class Server:
                 emit(f'[breakglass] wave {held.id}: {seen} skipped: {wanted}', err=True)
                 self._audit({'wave': held.id, 'outcome': f'skipped: {wanted}', 'repo': asked.repo, 'pr': asked.pr})
             return None
+
+    def _locked_land(self, asked: requests.Merge) -> str | None:
+        with exclusive(self.state):
+            return self._sweep_land(asked)
+
+    def _locked_open_id(self) -> str | None:
+        with exclusive(self.state):
+            return self._open_id()
 
     def _open_id(self) -> str | None:
         held = self._current()

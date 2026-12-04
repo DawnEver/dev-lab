@@ -19,7 +19,9 @@ THE STABLE PYTHON API (other tools rely on exactly these):
   :data:`JOURNAL_VERBS` (``close-item`` takes *item*, the ``O<n>`` number); the line written is returned. A decision
   of a task declaring ``deciders`` is refused from any other seat (TASK-DECIDER-DECLARED, :mod:`taskauthority`);
 * :func:`decide` -- a decision with its DATA (``--supersedes``, ``--standing``) and, with ``--broadcast``, the
-  regenerated standing-orders body of the task's broadcast issue in the same step (:mod:`._task_broadcast`);
+  regenerated standing-orders body of the task's broadcast issue in the same step (:mod:`._task_broadcast`); with
+  ``--reason "<the user's words>"`` it is a USER RULING when this session's transcript shows the user typed them
+  (:func:`ratify` marks a row already journaled, against a named session);
 * :func:`rulings` ``(slug, words) -> str`` -- the decisions on a topic, the live one first, a superseded one marked.
 
 Every refusal is a :class:`TaskRefused` (or a ``LookupError`` from the ledger resolver) naming its cause and door.
@@ -37,7 +39,16 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskbatch, taskclaim, taskjournal, taskmodules, taskpublish
+from dev_lab.dev import (
+    _task_broadcast,
+    taskauthority,
+    taskbacklog,
+    taskbatch,
+    taskclaim,
+    taskjournal,
+    taskmodules,
+    taskpublish,
+)
 from dev_lab.dev._task_distill import undistilled, undistilled_door
 from dev_lab.dev._task_io import (
     Branches,
@@ -50,11 +61,12 @@ from dev_lab.dev._task_io import (
     locked,
     today,
 )
-from dev_lab.dev._task_journal import JOURNAL_VERBS, amend, append, decide, rebroadcast, rulings
+from dev_lab.dev._task_journal import JOURNAL_VERBS, amend, append, decide, ratify, rebroadcast, rulings
 from dev_lab.dev._task_read import bound, listing, shown
 from dev_lab.dev._task_record import (
     ARCHIVE,
     append_line,
+    check_seat,
     check_text,
     one_line,
     open_record,
@@ -109,8 +121,20 @@ VERBS: Final = (
     (
         'decide',
         'branch',
-        '"<decision>" [--supersedes D<n>[:<item>]]... [--standing] [--broadcast [--replace-hand-edit]]',
-        'a decision, numbered D<n>; --broadcast also regenerates the broadcast issue body and comments there',
+        (
+            '"<decision>" [--reason "<the user words>"] [--supersedes D<n>[:<item>]]... [--standing] '
+            '[--broadcast [--replace-hand-edit]]'
+        ),
+        (
+            "a decision, numbered D<n>; --reason marks it the user's ruling when the session transcript shows the "
+            'user typed those words; --broadcast also regenerates the broadcast issue body and comments there'
+        ),
+    ),
+    (
+        'ratify',
+        'branch',
+        'D<n> [--reason "<the user words>"] [--session <id>]',
+        "mark D<n> the user's ruling when that session's transcript (default this one) shows the user typed its words",
     ),
     (
         'rulings',
@@ -122,6 +146,13 @@ VERBS: Final = (
     ('close-item', 'branch', 'O<n> ["<how>"]', 'close an open item'),
     ('handoff', 'branch', '"<text>"', 'what the next session picks up'),
     ('amend', 'branch', '--line <n> "<line>" --reason "<why>"', 'correct a wrong line; renumber a repeated id'),
+    (
+        'backlog',
+        'agent',
+        '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | --check]',
+        "the task's work queue (PROPOSED); --check names every open task holding under a week of work",
+    ),
+    ('next', 'agent', '', "this session's claimed item, else the first open one, claimed (PROPOSED)"),
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
@@ -142,7 +173,7 @@ def open_task(
     slug_of(slug)
     check_text(goal, 'the task goal')
     if seat:
-        check_text(seat, 'the task seat')
+        check_seat(seat)
     with locked(root):
         if (root / slug).exists():
             msg = f'task {slug} exists in the ledger {root.as_posix()}; a closed one is under {ARCHIVE}/'
@@ -242,16 +273,11 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             _task_broadcast.issue_of(open_record(ledger(), slug))
         sent = _task_broadcast.ForgeBroadcast(cwd) if args.broadcast and not dry else None
         line = decide(slug, ' '.join(words), supersedes=args.supersedes or (), standing=args.standing,
-                      broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry)  # fmt: skip
+                      broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry,
+                      reason=args.reason or '')  # fmt: skip
         return _dry(line, dry=dry)
-    if verb == 'rulings':
-        slug = bound(cwd, args.task)
-        if args.broadcast and dry:
-            issue = _task_broadcast.issue_of(open_record(ledger(), slug))
-            return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
-        if args.broadcast:
-            return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
-        return rulings(slug, words, live_only=args.live_only)
+    if verb in {'ratify', 'rulings'}:
+        return _ruling_verbs(args, cwd)
     if verb in JOURNAL_VERBS:
         slug = bound(cwd, args.task)
         if verb == 'close-item':
@@ -290,6 +316,8 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if '/' not in words[0]:
             raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
         return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry), dry=dry)
+    if verb in {'backlog', 'next'}:
+        return _backlog(args, cwd)
     if verb == 'list':
         return listing()
     if verb in {'status', 'show'}:
@@ -299,6 +327,43 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             raise _usage(verb)
         return migrate(*map(Path, words), dry_run=args.dry_run)
     return _help()
+
+
+def _ruling_verbs(args: argparse.Namespace, cwd: Path) -> str:
+    """``ratify`` and ``rulings``: the verbs that read or ratify the task journal's rulings."""
+    verb, words, dry = args.verb, args.words, args.dry_run
+    if verb == 'ratify':
+        if len(words) != 1 or not re.fullmatch(r'D?\d+', words[0]):
+            raise _usage(verb)
+        number = int(words[0].lstrip('D'))
+        return _dry(ratify(bound(cwd, args.task), number, reason=args.reason or '', session=args.session,
+                           dry_run=dry), dry=dry)  # fmt: skip
+    slug = bound(cwd, args.task)
+    if args.broadcast and dry:
+        issue = _task_broadcast.issue_of(open_record(ledger(), slug))
+        return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
+    if args.broadcast:
+        return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
+    return rulings(slug, words, live_only=args.live_only)
+
+
+def _backlog(args: argparse.Namespace, cwd: Path) -> str:
+    """The work-queue verbs (:mod:`dev_lab.dev.taskbacklog`)."""
+    root, words = ledger(), args.words
+    if args.verb == 'backlog' and args.check:
+        return taskbacklog.check(root) or '[task] every open task holds a week of work'
+    slug = bound(cwd, args.task)
+    if args.verb == 'next':
+        item = taskbacklog.claim(root, slug, taskbacklog.session())
+        return f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+    if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
+        item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate)
+        return f'[task] {slug} backlog: {item.line}'
+    if words[:1] == ['done'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+        return f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1]).line}'
+    if not words:
+        return taskbacklog.listed(root, slug)
+    raise _usage(args.verb)
 
 
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
@@ -313,11 +378,15 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
     parser.add_argument('--seat')
+    parser.add_argument('--session')
     parser.add_argument('--supersedes', action='append')
     parser.add_argument('--standing', action='store_true')
     parser.add_argument('--broadcast', action='store_true')
     parser.add_argument('--replace-hand-edit', action='store_true')
     parser.add_argument('--live-only', action='store_true')
+    parser.add_argument('--check', action='store_true')
+    parser.add_argument('--source')
+    parser.add_argument('--estimate')
     args = parser.parse_args(argv)
     try:
         said = _run(args, cwd or Path.cwd())

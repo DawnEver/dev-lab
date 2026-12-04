@@ -16,9 +16,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgecoalesce import PUBLISHING
-from dev_lab.dev.forgeschedule import tip_of
 from dev_lab.dev.forgestatus import status_history, status_post
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.producer import RETRYABLE, Owner, owned

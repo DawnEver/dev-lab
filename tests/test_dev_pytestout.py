@@ -161,6 +161,25 @@ def test_a_marker_a_TEST_printed_is_not_a_marker_the_RUN_reported() -> None:
     assert markers_in(echoed + '[gw3] node down: Not properly terminated\n') == ('node down', 'Not properly terminated')
 
 
+def test_a_marker_in_a_failed_tests_captured_output_is_the_tests_not_the_runs() -> None:
+    """A pytester child's INTERNALERROR, echoed unindented under ``Captured stdout call``, is the subject's voice.
+
+    Live 2026-12-04: one failing test's child INTERNALERROR made a finished 33-failed run read truncated, so a
+    deterministic red was released INCONCLUSIVE class=environment. Planted both ways in the same text.
+    """
+    captured = (
+        '___________________________ test_child ___________________________\n'
+        '------------------------ Captured stdout call ------------------------\n'
+        'INTERNALERROR> Traceback (most recent call last):\n'
+        '______________________ test_next ______________________\n'
+        'E   assert False\n'
+        '=========================== short test summary info ============================\n'
+        'FAILED test_x.py::test_child\n'
+    )
+    assert markers_in(captured) == ()
+    assert markers_in(captured + 'INTERNALERROR> Traceback (most recent call last):\n') == ('INTERNALERROR',)
+
+
 def test_the_readers_are_pure_and_a_text_is_never_mutated() -> None:
     """A reading that changed its subject would make the CITED log a different text from the JUDGED one."""
     before = COMPLETE

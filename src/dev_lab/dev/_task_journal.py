@@ -2,6 +2,12 @@
 
 Split from :mod:`dev_lab.dev.task` (MODULE-SIZE-ALARM): every verb that writes ONE journal line of an open task, and
 the decision reads (rulings, the broadcast regenerated from the journal).
+
+THE USER MARKER IS THE USER'S CONSENT (the D487-D503 gap, 2026-12-04), so no agent types it: a decision or amendment
+whose text carries :data:`~dev_lab.dev.taskjournal.USER_RULING` is refused. :func:`decide` with *reason* writes it
+when :func:`~dev_lab.dev.taskproof.user_said` finds those words typed by the user in this session's transcript, and
+otherwise journals an agent decision and says why; :func:`ratify` marks a row already journaled the same way,
+against a named session.
 """
 
 from __future__ import annotations
@@ -9,16 +15,19 @@ from __future__ import annotations
 import hashlib
 import re
 import tomllib
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from functools import partial
 from typing import Final
 
-from dev_lab.dev import _task_broadcast, taskauthority, taskjournal
+from lab_commons.log import emit
+
+from dev_lab.dev import _task_broadcast, taskdecider, taskjournal, taskproof
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
 from dev_lab.dev.taskjournal import LINE
 from dev_lab.dev.taskledger import ledger
 
-__all__ = ['JOURNAL_VERBS', 'amend', 'append', 'decide', 'rebroadcast', 'rulings']
+__all__ = ['JOURNAL_VERBS', 'amend', 'append', 'decide', 'ratify', 'rebroadcast', 'rulings']
 
 #: The append verbs and the tag each writes.
 JOURNAL_VERBS: Final = {
@@ -28,29 +37,47 @@ JOURNAL_VERBS: Final = {
     'close-item': 'closed',
     'handoff': 'handoff',
 }
+#: How a user ruling is journaled: from the user's words, proven typed, never by hand.
+_DOORS: Final = (
+    'the user states it in this session, then `python -m dev_lab.dev.task decide "<ruling>" --reason "<their '
+    'words>"`; words they typed in another session: `python -m dev_lab.dev.task ratify D<n> --reason "<their '
+    'words>" --session <that session id>`'
+)
+_HAND_MARKER: Final = (
+    "the text carries the user-ruling marker, which is the user's consent and is never typed by an agent. Door: "
+    + _DOORS
+)
+#: Where :func:`decide` says a reason did not verify.
+_STDERR: Final = partial(emit, err=True)
 
 
 def append(
     slug: str, verb: str, text: str, *, item: int | None = None, date: str | None = None, dry_run: bool = False,
-    mark: str = '', seat: tuple[str, str] | None = None,
+    mark: str = '', seat: tuple[str, str] | None = None, said: taskproof.Said | None = None,
 ) -> str:  # fmt: skip
     """Append ONE line of *verb* (:data:`JOURNAL_VERBS`) to *slug*'s journal and commit it; the line.
 
     A decision carries *mark* (``standing; supersedes D78:5``) in its bracket and is refused from a *seat*
-    (default :func:`~dev_lab.dev.taskauthority.seat`) the task's ``deciders`` omits. *dry_run* validates and returns
-    the line it would write, writing nothing.
+    (default :func:`~dev_lab.dev.taskdecider.seat`) the task's ``deciders`` omits; its text never carries the user
+    marker, which only *said* (the user's words proven typed) writes. *dry_run* validates and returns the line it
+    would write, writing nothing.
     """
     if verb not in JOURNAL_VERBS:
         msg = f'{verb!r} is no journal verb; the verbs: {", ".join(JOURNAL_VERBS)}'
         raise TaskRefused(msg)
     root = ledger()
     one_line(text, 'a journal line')
+    if verb == 'decide' and taskjournal.USER_RULING.match(text):
+        msg = f'decide refused: {_HAND_MARKER}'
+        raise TaskRefused(msg)
+    if verb == 'decide' and said is not None:
+        text = taskjournal.ruled(text, said.words, said.session, said.day)
     with locked(root):
         found = open_record(root, slug)
         journal = found.journal
         if verb == 'decide':
             if found.fields.get('deciders'):
-                taskauthority.refuse_undeclared_decider(slug, found.fields, seat or taskauthority.seat())
+                taskdecider.refuse_undeclared_decider(slug, found.fields, seat or taskdecider.seat())
             label = journal.next_free('D') + (f' [{mark}]' if mark else '')
         elif verb == 'open-item':
             label = f'{journal.next_free("O")} open'
@@ -89,9 +116,14 @@ def _cited(found: taskjournal.Record, cited: str) -> str:
 def decide(
     slug: str, text: str, *, supersedes: Sequence[str] = (), standing: bool = False,
     broadcast: _task_broadcast.Broadcast | None = None, replace_hand_edit: bool = False,
-    seat: tuple[str, str] | None = None, date: str | None = None, dry_run: bool = False,
+    seat: tuple[str, str] | None = None, date: str | None = None, dry_run: bool = False, reason: str = '',
+    say: Callable[[str], None] = _STDERR,
 ) -> str:  # fmt: skip
     """Journal decision *text* of *slug*, its supersede links and standing mark as DATA; the line written.
+
+    *reason*, the user's words, makes the row a user ruling when this session's transcript shows the user typed
+    them (:func:`~dev_lab.dev.taskproof.user_said`); otherwise the row is an agent decision and *say* (stderr)
+    names why.
 
     With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
     and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
@@ -104,7 +136,13 @@ def decide(
     number = _task_broadcast.issue_of(found) if broadcast is not None else 0
     if broadcast is not None and not dry_run and not replace_hand_edit:
         _task_broadcast.refuse_hand_edit(number, broadcast.view(number))
-    line = append(slug, 'decide', text, date=date, dry_run=dry_run, mark=mark, seat=seat)
+    said = None
+    if reason:
+        try:
+            said = taskproof.user_said(reason)
+        except taskproof.Unsaid as why:
+            say(f'[task] recorded as an AGENT decision, without the user marker: {why}. Door: {_DOORS}')
+    line = append(slug, 'decide', text, date=date, dry_run=dry_run, mark=mark, seat=seat, said=said)
     if broadcast is not None and not dry_run:
         after = open_record(ledger(), slug)
         minted = max(n for n, _, _ in after.journal.decisions)
@@ -134,12 +172,60 @@ def amend(
 ) -> str:
     """Rewrite journal line *number* of *slug*: same prefix, or a REPEATED id renumbered to the next free one.
 
-    One audit line records the reason and the old line's digest. A changed mind is a new decision, never an amend.
+    One audit line records the reason and the old line's digest. A changed mind is a new decision, never an amend;
+    a user marker is neither stamped nor reworded here (:func:`ratify` is its door).
     """
     if not reason or re.search(r'[\r\n"]', reason):
         msg = 'an amendment names its reason (--reason), one line without "'
         raise TaskRefused(msg)
     one_line(replacement, 'the amended line')
+    return _rewrite(slug, number, replacement, reason, date=date, dry_run=dry_run, ratified=False)
+
+
+def ratify(
+    slug: str, number: int, *, reason: str = '', session: str | None = None, date: str | None = None,
+    dry_run: bool = False,
+) -> str:  # fmt: skip
+    """Mark decision D*number* of *slug* the user's ruling when *session*'s transcript shows the user typed its words.
+
+    The words are *reason*, else the ones the row keeps (:func:`~dev_lab.dev.taskjournal.words_of`); *session*
+    defaults to this process's. Anything unproven refuses and the row stays unchanged; the audit line is returned.
+    """
+    found = open_record(ledger(), slug, strict=False)
+    rows = [
+        (at, line, m)
+        for at, line in enumerate(found.dir.joinpath('JOURNAL.md').read_text(encoding='utf-8').split('\n'), 1)
+        if (m := LINE.match(line.rstrip('\r'))) and m[3] == str(number)
+    ]
+    if len(rows) != 1:
+        door = 'python -m dev_lab.dev.task rulings'
+        if rows:
+            door = taskjournal.amend_door(rows[1][0], found.journal.next_free('D'), f'D{number}')
+        msg = f'ratify refused: {slug} holds {len(rows)} rows minting D{number}. Door: {door}'
+        raise TaskRefused(msg)
+    ((at, old, m),) = rows
+    old, text = old.rstrip('\r'), m[7]
+    if taskjournal.USER_RULING.match(text):
+        msg = f'ratify refused: D{number} of {slug} is already a user ruling'
+        raise TaskRefused(msg)
+    words = reason or taskjournal.words_of(text)
+    if not words:
+        msg = f'ratify refused: D{number} stores no user words. Door: --reason "<the user\'s words>" --session <id>'
+        raise TaskRefused(msg)
+    try:
+        said = taskproof.user_said(words, session)
+    except taskproof.Unsaid as why:
+        msg = f'ratify refused, D{number} unchanged: {why}. Door: {_DOORS}'
+        raise TaskRefused(msg) from why
+    replacement = old[: len(old) - len(text)] + taskjournal.ruled(text, said.words, said.session, said.day)
+    audit = f'D{number} ratified: the user typed its words in session {said.session}'
+    return _rewrite(slug, at, replacement, audit, date=date, dry_run=dry_run, ratified=True)
+
+
+def _rewrite(
+    slug: str, number: int, replacement: str, reason: str, *, date: str | None, dry_run: bool, ratified: bool
+) -> str:
+    """Rewrite line *number* (:func:`amend`'s rules); only *ratified* may stamp or reword a user marker."""
     root = ledger()
     with locked(root):
         found = open_record(root, slug, strict=False)
@@ -152,9 +238,12 @@ def amend(
         repeat = next((rid for rid, at in found.journal.repeats if at == number), None)
         renumbered = repeat and re.sub(r'[DO]\d+', found.journal.next_free(repeat[0]), prefix, count=1)
         keeps = replacement.startswith(prefix) or (renumbered and replacement.startswith(renumbered))
-        if not keeps or not LINE.match(replacement) or replacement == old:
+        if not keeps or not (new := LINE.match(replacement)) or replacement == old:
             also = f' or renumber it to the next free id ("{renumbered}")' if renumbered else ''
             msg = f'the amendment must keep the prefix byte-identical ("{prefix}"){also} and change the line'
+            raise TaskRefused(msg)
+        if not ratified and new[3] and taskjournal.USER_RULING.match(new[7]) and new[7] != m[7]:
+            msg = f'amend refused: {_HAND_MARKER}'
             raise TaskRefused(msg)
         digest = hashlib.sha256(old.encode('utf-8')).hexdigest()[:12]
         audit = f'line {number} amended: {reason} (was sha256:{digest})'

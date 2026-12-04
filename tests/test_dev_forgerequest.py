@@ -37,6 +37,7 @@ from dev_lab.dev.forgeclaim import MINE, REFUSED_AT_COMMIT, Claim, Work
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import (
+    TESTS,
     UndeclaredRequest,
     declared_request,
     git_sources,
@@ -93,11 +94,11 @@ def _locked(repo: Path) -> None:
     run_git(repo, 'add', 'uv.lock')
 
 
-def _request(repo: Path, tips: dict[str, str], producer: str, *, locked: bool = True) -> str:
+def _request(repo: Path, tips: dict[str, str], producer: str, *, locked: bool = True, declared: str = GOLDENS) -> str:
     """Pin a request (issue 9) to the commit declaring GOLDENS; the integration head moves past it, DONE."""
     if locked:
         _locked(repo)
-    pinned = _declare(repo, tips, GOLDENS)
+    pinned = _declare(repo, tips, declared)
     run_git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'after')
     head = git_out(repo, 'rev-parse', 'HEAD')
     run_git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', head)
@@ -165,6 +166,40 @@ def test_an_undeclared_producer_name_is_refused_not_run(server, tmp_path: Path) 
     assert (posted['body']['state'], posted['body']['context']) == ('error', request_context(9))
     assert posted['body']['description'].startswith(REFUSED_AT_COMMIT)
     assert '[tool.dev_lab.requests.rm_rf]' in posted['body']['description']
+
+
+_FEMM_LOCAL = GOLDENS + '[tool.dev_lab.parts]\noptional_needs = ["femm", "jmag"]\n'
+
+
+def test_a_request_needing_an_optional_need_is_refused_naming_its_local_door(tmp_path: Path) -> None:
+    """User ruling 2026-12-04: the forge never runs femm/jmag -- an ``optional_needs`` resource is a LOCAL need.
+
+    PLANTED CONTROL: the same row where only jmag is optional is declared as before.
+    """
+    repo, tips = _origin(tmp_path)
+    local = _declare(repo, tips, _FEMM_LOCAL)
+    with pytest.raises(UndeclaredRequest, match=r'femm.*local need.*dev_lab\.dev\.verify'):
+        declared_request(repo, local, 'femm_goldens')
+    served = _declare(repo, tips, GOLDENS + '[tool.dev_lab.parts]\noptional_needs = ["jmag"]\n')
+    assert declared_request(repo, served, 'femm_goldens').part == 'femm+windows'
+
+
+def test_a_seen_optional_need_request_is_refused_at_its_commit_never_left_unadmitted(server, tmp_path: Path) -> None:
+    """A filed femm request is settled ONCE as refused on its own context, naming the local door; never queued.
+
+    PLANTED CONTROL: without the optional declaration the same request is claimed (the size test below).
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _request(repo, tips, 'femm_goldens', declared=_FEMM_LOCAL)
+    answer('GET', f'{API}/statuses/{sha}', (200, []))
+    answer('POST', f'{API}/statuses/{sha}', (201, {}))
+    report = _tick(repo, server, supply=FEMM_HOST)
+    assert report.claimed == ()
+    assert report.queue == ()
+    (posted,) = [r for r in Recorder.received if r['method'] == 'POST']
+    assert (posted['body']['state'], posted['body']['context']) == ('error', request_context(9))
+    assert posted['body']['description'].startswith(REFUSED_AT_COMMIT)
+    assert 'local need' in posted['body']['description']
 
 
 def test_a_request_is_admitted_at_the_size_its_row_declares_never_the_whole_host(server, tmp_path: Path) -> None:
@@ -448,7 +483,8 @@ def test_a_request_off_the_trunks_runs_only_for_an_author_this_host_allows(serve
     assert not [r for r in Recorder.received if r['method'] == 'POST'], 'another host may allow the author'
     (waiting,) = [item for item in report.queue if item.candidate.kind == REQUEST]
     assert waiting.blocked == (
-        f"{sha[:12]} is on neither integrate/main nor main, and mallory is not in this host's [requests] authors"
+        f"{sha[:12]} is on neither integrate/main nor main, and mallory is not in this host's [requests] authors: "
+        "land it on integrate/main, or add mallory to [requests] authors in this account's hosts/<cluster>-<user>.toml"
     )
     mine = {'id': 2, 'context': 'request/9', 'status': 'pending', 'description': ME.description()}
     answer('GET', f'{API}/statuses/{sha}', (200, [done]), (200, [done, mine]))
@@ -600,3 +636,27 @@ def test_a_spent_time_slice_still_reaches_the_requests(server, tmp_path: Path) -
     (cut,) = [row for row in report.queue if row.candidate.ref == 'integrate/main']
     assert cut.blocked.startswith(SLICE_SPENT)
     assert not [r for r in Recorder.received if r['method'] == 'POST' and head in r['path']]
+
+
+def test_a_free_text_need_verify_issue_is_told_the_request_form_once() -> None:
+    """A ``kind:need verify`` issue in free text gets ONE reply naming the exact ``forge:request`` TOML form.
+
+    PLANTED CONTROL: a body that IS a request is never answered; a second tick finds the marked reply and says nothing.
+    """
+    posted: dict[int, str] = {}
+
+    def upsert(_client: object, number: int, *, kind: object, text: str) -> tuple[str, object]:
+        done = 'unchanged' if number in posted else 'created'
+        posted[number] = f'{kind}:{text}'
+        return done, None
+
+    free = {'number': 7, 'body': 'please verify tests/test_x.py on HEAD', 'labels': [{'name': 'kind:need verify'}]}
+    good = {'number': 8, 'body': request_body(TESTS, 'a' * 40, ['tests/test_x.py'])}
+    said = forgerequesthost.answer_malformed(object(), [free, good], label='forge:request', upsert=upsert)  # type: ignore[arg-type]
+    assert said == ['told issue/7 the request form (its body is no request)']
+    assert set(posted) == {7}, 'a request body is never answered'
+    assert posted[7].startswith('request-form:')
+    form = posted[7].split('```toml\n')[1].split('```')[0]
+    assert parse_body(form.replace('<40-hex commit>', 'b' * 40)) == (TESTS, 'b' * 40), 'the form parses as a request'
+    assert 'labeled `forge:request`' in posted[7]
+    assert forgerequesthost.answer_malformed(object(), [free], label='forge:request', upsert=upsert) == []  # type: ignore[arg-type]
