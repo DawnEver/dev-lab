@@ -257,6 +257,7 @@ def _serve(
         forgeservesteps, 'orphans', lambda *_a, **_k: []
     )  # reads open PRs: tests/test_dev_forgeorphan.py
     monkeypatch.setattr(forgeservesteps, 'ready_when_current', lambda *_a, **_k: [])  # its own tests
+    monkeypatch.setattr(forgeservesteps, 'upper_ready', lambda *_a, **_k: [])  # tests/test_dev_forgedraft.py
     monkeypatch.setattr(forgeservesteps, 'integration_tick', lambda *_a, **_k: Ticked((), tuple(children)))
     monkeypatch.setattr(
         forgeservesteps,
@@ -274,6 +275,7 @@ def _serve(
         monkeypatch.setattr(branchpolicy, name, stub)  # the prune duty's steps
     monkeypatch.setattr(forgeservesteps, 'security_step', lambda _root, _client, **_kw: None)  # its own tests
     monkeypatch.setattr(forgeservesteps, 'issue_tidy', issue_tidy)
+    monkeypatch.setattr(forgeservesteps, 'labeled_issues', lambda *_a: ())  # requests: test_dev_forgerequest.py
     monkeypatch.setattr(forgeservesteps, 'forge_queue', lambda *_a, **_k: (list(starving), []))
     monkeypatch.setattr(forgeserve, 'read_cards', lambda _client: on_forge)
     monkeypatch.setattr(forgepoller, 'elect', lambda _client, **_kw: elected)

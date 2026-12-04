@@ -227,6 +227,8 @@ def _dispatch(
         ('pr', 'list'): lambda: _pulls(client, args),
         ('pr', 'view'): lambda: client.pr_view(args.number),
         ('pr', 'close'): lambda: forgepr.pr_close(client, args.number, args.reason),
+        ('pr', 'reopen'): lambda: forgepr.reopen(client, args.number, args.reason, pull=True),
+        ('issue', 'reopen'): lambda: forgepr.reopen(client, args.number, args.reason, pull=False),
         ('pr', 'retarget'): lambda: forgepr.pr_retarget(
             client, args.number, args.base, allowed=forgepr.declared_bases(root), reason=args.reason
         ),
