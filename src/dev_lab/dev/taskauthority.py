@@ -13,8 +13,10 @@ path), holding four events:
   :func:`main`) when the WHOLE prompt is ``/task open|close <slug> ...`` or ``approve <code>`` naming a live request
   (:func:`grant_from_prompt`): ONE grant per item of the request. A grant lives :data:`TTL_S` and names exactly one
   verb (``open``, ``close`` or ``seat``) and slug;
-* ``consumed`` -- :func:`consume`, by the task door's open/close: the newest live unspent grant for exactly that verb
-  and slug, under a lock; its id goes into ``TASK.md`` ``authority:`` and the opened/closed journal line;
+* ``consumed`` -- :func:`consume`, by the task door's open/close: the newest live unspent PROVEN grant for exactly
+  that verb and slug, under a lock; its id goes into ``TASK.md`` ``authority:`` and the opened/closed journal line;
+* ``revoked`` -- ``python -m dev_lab.dev.taskauthority revoke <id> --reason "<why>"``, the USER's (an agent's call is
+  refused by the TASK-AUTHORITY-FROM-THE-HARNESS deny row): the grant is never spent, and :func:`problem` flags it;
 * ``folded`` history from the retired rem store arrives verbatim (:func:`fold`, the migration's), except that rem's
   millisecond ``at`` becomes seconds: unconverted, an unspent folded grant read as live forever (measured 2026-11-25).
   A request or grant is live only while dated no later than now and less than :data:`TTL_S` ago (:func:`_live`).
@@ -31,10 +33,23 @@ THE DECIDER SEAT (TASK-DECIDER-DECLARED, workflow design section 1): a task whos
 
 :func:`problem` is the detection: an id the history does not hold as granted and consumed is an error; no history at
 all (another machine) is only a warning.
+
+A GRANT PROVES THE HARNESS (measured 2026-12-03: a synthetic ``UserPromptSubmit`` payload piped into the hook from an
+agent's shell recorded grant ``6197eca2e022``). The payload on stdin is the agent's to write, and a pipe from the hook
+runner cannot be told from a pipe from an agent's shell (both are children of the harness, same user, same env), so
+the payload alone proves nothing. The proof is the harness's own TRANSCRIPT: a grant is recorded only when the
+payload's ``transcript_path`` is ``<harness config>/projects/<project>/<session_id>.jsonl`` (:func:`harness_projects`),
+and it is SPENT only when that transcript holds the prompt as a message the user typed (:func:`unproven`): ``type:
+user``, same ``sessionId``, no sidechain, meta or tool result, ``origin.kind: human`` where the harness writes one, the
+same text, dated within :data:`_TYPED_SLACK_S` of the grant. The check runs at spend time because the harness writes
+the prompt to its transcript around the hook, not provably before it. An agent cannot write that transcript through its
+tools (WRITES-STAY-IN-THE-TREE refuses a Write/Edit and a shell redirect, ``cp``, ``tee``, ``Out-File`` there); an
+interpreter it starts can, as it can write this store -- the residual, closed only by a privilege boundary.
 """
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import getpass
 import hashlib
@@ -43,7 +58,8 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Final, cast
 
@@ -58,14 +74,17 @@ __all__ = [
     'events',
     'fold',
     'grant_from_prompt',
+    'harness_projects',
     'key_of',
     'main',
     'problem',
     'refuse_undeclared_decider',
     'request',
     'requested',
+    'revoke',
     'seat',
     'store',
+    'unproven',
 ]
 
 #: How long a grant or request lives, in seconds.
@@ -76,6 +95,10 @@ _APPROVE: Final = re.compile(
     re.IGNORECASE,
 )
 _LOCK_WAIT_S: Final = 30.0
+#: How far a typed message's transcript timestamp may lie from its grant's ``at``, in seconds (measured 2026-11-26:
+#: the hook recorded its grant 0.8 s after the message's timestamp).
+_TYPED_SLACK_S: Final = 120.0
+_SESSION: Final = re.compile(r'^[0-9A-Za-z][0-9A-Za-z_-]*$')
 #: rem dated its events in epoch MILLISECONDS: an ``at`` above this is one (epoch seconds reach it in the year 5138).
 _MS_FLOOR: Final = 1e11
 _ROW: Final = 'python -m dev_lab.dev.taskauthority hook'
@@ -91,6 +114,84 @@ _NOT_LIVE: Final = (
 
 class AuthorityRefused(PermissionError):
     """No live, unspent grant of the user's for this verb and slug."""
+
+
+def harness_projects() -> Path:
+    """Where the Claude Code harness keeps its session transcripts: ``<CLAUDE_CONFIG_DIR or ~/.claude>/projects``."""
+    from dev_lab.dev.harness import context  # noqa: PLC0415 -- the prompt hook imports nothing it does not use
+
+    config = context().claude_config_dir
+    return (Path(config).expanduser() if config else Path.home() / '.claude') / 'projects'
+
+
+def _off_harness(transcript: str, session: str) -> str | None:
+    """Why *transcript* is not the harness's transcript of *session*, or ``None`` when it is."""
+    if not _SESSION.match(session):
+        return f'the payload names no harness session id ({session!r})'
+    if not transcript:
+        return 'the payload names no transcript_path'
+    projects, path = harness_projects().resolve(), Path(transcript).resolve()
+    if path.parent.parent != projects or path.name != f'{session}.jsonl':
+        return f'transcript_path {Path(transcript).as_posix()} is not {projects.as_posix()}/<project>/{session}.jsonl'
+    return None
+
+
+def _human(entry: dict[str, object], session: object) -> bool:
+    """Whether transcript line *entry* is a main-thread user message of *session*, no meta line or tool result."""
+    origin = entry.get('origin')
+    return (
+        entry.get('type') == 'user'
+        and entry.get('sessionId') == session
+        and not (entry.get('isSidechain') or entry.get('isMeta') or entry.get('toolUseResult') is not None)
+        and (origin is None or (isinstance(origin, dict) and cast('dict[str, object]', origin).get('kind') == 'human'))
+    )
+
+
+def _text(entry: dict[str, object]) -> str | None:
+    """The typed text of message line *entry*: its string content or its text blocks (a tool_result block: none)."""
+    message = entry.get('message')
+    content = cast('dict[str, object]', message).get('content') if isinstance(message, dict) else None
+    if isinstance(content, list):
+        blocks = cast('list[object]', content)
+        if not all(isinstance(b, dict) and b.get('type') == 'text' for b in blocks):
+            return None
+        return ''.join(str(cast('dict[str, object]', b).get('text', '')) for b in blocks)
+    return content if isinstance(content, str) else None
+
+
+def _typed(entry: object, grant: Mapping[str, object]) -> bool:
+    """Whether transcript line *entry* is the user typing *grant*'s prompt in its session, around its time."""
+    if not isinstance(entry, dict):
+        return False
+    line = cast('dict[str, object]', entry)
+    text = _text(line) if _human(line, grant.get('session')) else None
+    try:
+        stamp = datetime.fromisoformat(str(line.get('timestamp', ''))).timestamp()
+    except ValueError:
+        return False
+    return (
+        text is not None
+        and text.strip() == str(grant.get('prompt', '')).strip()
+        and abs(stamp - float(cast('float', grant.get('at', 0)))) <= _TYPED_SLACK_S
+    )
+
+
+def unproven(grant: Mapping[str, object]) -> str | None:
+    """Why *grant* is not proven typed by the user to the harness, or ``None`` when its transcript proves it."""
+    transcript, session = str(grant.get('transcript', '')), str(grant.get('session', ''))
+    if 'prompt' not in grant:
+        return 'it records no prompt and no transcript (written before grants carried proof, or by hand)'
+    if why := _off_harness(transcript, session):
+        return why
+    try:
+        lines = Path(transcript).read_text(encoding='utf-8').splitlines()
+    except OSError as failed:
+        return f'its transcript {Path(transcript).as_posix()} is unreadable ({failed.strerror})'
+    for line in reversed(lines):
+        with contextlib.suppress(ValueError):
+            if _typed(json.loads(line), grant):
+                return None
+    return f'its transcript {Path(transcript).as_posix()} holds no message the user typed reading {grant["prompt"]!r}'
 
 
 def seat() -> tuple[str, str]:
@@ -238,10 +339,17 @@ def requested(ledger: Path, code: str) -> list[dict[str, str]]:
 
 
 def grant_from_prompt(
-    ledger: Path, prompt: str, session: str = '', *, now: float | None = None
+    ledger: Path, prompt: str, session: str = '', *, transcript: str = '', now: float | None = None
 ) -> list[dict[str, object]] | None:
-    """The grants the user's *prompt* makes (written to the store, one per item), or ``None`` for any other prompt."""
+    """The grants the user's *prompt* makes (written to the store, one per item), or ``None`` for any other prompt.
+
+    :class:`AuthorityRefused` when *transcript* is not the harness's transcript of *session*: a payload naming none
+    was not handed over by the harness. The grant records both, and :func:`consume` spends it only once proven.
+    """
     at = time.time() if now is None else now
+    if (_COMMAND.match(prompt) or _APPROVE.match(prompt)) and (why := _off_harness(transcript, session)):
+        msg = f"no grant recorded: {why}; a grant is recorded only from the harness's own prompt (its transcript)"
+        raise AuthorityRefused(msg)
     if command := _COMMAND.match(prompt):
         wanted, code = [(command[1], command[2])], None
     elif approve := _APPROVE.match(prompt):
@@ -257,7 +365,8 @@ def grant_from_prompt(
     digest = hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]
     grants: list[dict[str, object]] = [
         {'event': 'granted', 'id': secrets.token_hex(6), 'verb': verb, 'slug': slug, 'session': session,
-         'promptHash': digest, 'at': at, **({'code': code} if code else {})}
+         'promptHash': digest, 'prompt': prompt, 'transcript': transcript, 'at': at,
+         **({'code': code} if code else {})}
         for verb, slug in wanted
     ]  # fmt: skip
     file = store(ledger)
@@ -267,16 +376,50 @@ def grant_from_prompt(
     return grants
 
 
-def consume(ledger: Path, verb: str, slug: str, *, now: float | None = None, dry_run: bool = False) -> str:
+def _spender() -> str:
+    """The native harness session spending a grant (:func:`~dev_lab.dev.native_session.session_of`); ``''`` outside."""
+    from dev_lab.dev.native_session import session_of  # noqa: PLC0415 -- the prompt hook imports nothing it does not use
+
+    try:
+        return session_of()
+    except ValueError:
+        return ''
+
+
+def _other_session(grant: Mapping[str, object], here: str) -> str | None:
+    """Why *grant* may not be spent by session *here*: it was granted to another session, or *here* is none."""
+    granted = str(grant.get('session', ''))
+    if here == granted:
+        return None
+    if not here:
+        return f'it was granted to session {granted!r} and this process runs in no harness session'
+    return f'it was granted to session {granted!r}, and session {here!r} spends it: only the granting session may'
+
+
+def consume(
+    ledger: Path, verb: str, slug: str, *, now: float | None = None, dry_run: bool = False, session: str | None = None
+) -> str:
     """Spend the newest live unspent grant for exactly *verb* and *slug*; its id. :class:`AuthorityRefused` else.
 
-    *dry_run* finds the grant and refuses the same way, but spends nothing.
+    The grant must be the spending *session*'s (default: this process's harness session, :func:`_spender`) and
+    proven typed by the user (:func:`unproven`). *dry_run* finds the grant and refuses the same way, but spends nothing.
     """
     at, file = time.time() if now is None else now, store(ledger)
     with _locked(file):
         history = events(ledger)
-        spent = {e.get('id') for e in history if e.get('event') == 'consumed'}
+        spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
         live = [e for e in _of(history, 'granted', verb=verb, slug=slug) if e.get('id') not in spent and _live(e, at)]
+        here = _spender() if session is None else session
+        why = {str(e.get('id')): _other_session(e, here) or unproven(e) for e in live}
+        if live and all(why.values()):
+            last = str(max(live, key=lambda e: float(e.get('at', 0))).get('id'))
+            msg = (
+                f'no user authority to {verb} task {slug}: grant {last} cannot be spent here -- {why[last]}.\n'
+                f'Door: the user types `/task {verb} {slug}` in the spending session, or that session runs '
+                f'`python -m dev_lab.dev.task request {verb} {slug} "<goal>"` and the user replies `approve <code>`'
+            )
+            raise AuthorityRefused(msg)
+        live = [e for e in live if why[str(e.get('id'))] is None]
         if not live:
             msg = (
                 f"no user authority to {verb} task {slug}: a grant comes only from the user's own prompt, live "
@@ -300,6 +443,8 @@ def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:
     mine = [e for e in history if e.get('id') == authority]
     if not any(e.get('event') == 'granted' for e in mine):
         return 'error', f'authority {authority} is not in the authority history'
+    if revoked := [e for e in mine if e.get('event') == 'revoked']:
+        return 'error', f'authority {authority} was revoked: {revoked[-1].get("reason", "")}'
     if not any(e.get('event') == 'consumed' and e.get('verb') == 'open' and e.get('slug') == slug for e in mine):
         return 'error', f'authority {authority} was not consumed by opening {slug}'
     return None
@@ -327,16 +472,53 @@ def fold(ledger: Path, lines: Sequence[str]) -> int:
     return added
 
 
+def revoke(ledger: Path, authority: str, reason: str, *, now: float | None = None) -> None:
+    """Record that grant *authority* is revoked for *reason*: it is never spent. ``LookupError`` for an unknown id."""
+    file = store(ledger)
+    with _locked(file):
+        if not _of(events(ledger), 'granted', id=authority):
+            msg = f'no grant {authority} in {file.as_posix()}: nothing to revoke'
+            raise LookupError(msg)
+        _append(file, {'event': 'revoked', 'id': authority, 'reason': reason, 'by': getpass.getuser(),
+                       'at': time.time() if now is None else now})  # fmt: skip
+
+
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='python -m dev_lab.dev.taskauthority',
+        description="The user's authority to open, seat or close a task. Both verbs belong to the harness and the "
+        'user; an agent running either is refused (TASK-AUTHORITY-FROM-THE-HARNESS).',
+    )
+    verbs = parser.add_subparsers(dest='verb', required=True)
+    verbs.add_parser('hook', help="the UserPromptSubmit row: reads the harness's payload on stdin")
+    gone = verbs.add_parser('revoke', help='revoke a recorded grant: the user, from a `!` prompt')
+    gone.add_argument('authority', help='the grant id, e.g. 6197eca2e022')
+    gone.add_argument('--reason', required=True, help='why, recorded with the revocation')
+    return parser
+
+
 def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
-    """``hook``: the ``UserPromptSubmit`` row -- a prompt that IS a task command grants; always exit 0."""
-    del argv
+    """``hook``: the ``UserPromptSubmit`` row, always exit 0; ``revoke <id> --reason``. Usage never reads stdin."""
+    try:
+        args = _parser().parse_args(sys.argv[1:] if argv is None else list(argv))
+    except SystemExit as done:  # --help or a usage error: argparse has said it, and stdin stays unread
+        return int(done.code or 0)
     from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger  # noqa: PLC0415
 
+    if args.verb == 'revoke':
+        try:
+            revoke(ledger(), args.authority, args.reason)
+        except (LookupError, OSError, LedgerUnresolvedError, TimeoutError) as failed:
+            emit(f'[task] revoke refused: {failed}')
+            return 1
+        emit(f'[task] grant {args.authority} revoked: it is never spent')
+        return 0
     try:
         payload = json.load(stdin or sys.stdin)  # type: ignore[arg-type]
         prompt = payload.get('prompt') if isinstance(payload, dict) else None
         if isinstance(prompt, str) and (_COMMAND.match(prompt) or _APPROVE.match(prompt)):
-            grants = grant_from_prompt(ledger(), prompt, str(payload.get('session_id', '')))
+            grants = grant_from_prompt(ledger(), prompt, str(payload.get('session_id', '')),
+                                       transcript=str(payload.get('transcript_path', '')))  # fmt: skip
             for grant in grants or ():
                 verb, slug = grant['verb'], grant['slug']
                 emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {TTL_S // 60} min): '

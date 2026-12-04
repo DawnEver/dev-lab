@@ -8,12 +8,17 @@ checkout on a branch, which is the only thing that says which task it works on.
 
 from __future__ import annotations
 
+import json
 import shutil
 import subprocess
+import time
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 from lab_commons.home import part
 
+from dev_lab.dev import taskauthority
 from dev_lab.dev.taskledger import LEDGER_DIR
 
 _GIT = shutil.which('git') or 'git'
@@ -42,3 +47,31 @@ def on_branch(root: Path, branch: str) -> Path:
         subprocess.run([_GIT, 'init', '-q', str(root)], check=True, capture_output=True)
     subprocess.run([_GIT, 'symbolic-ref', 'HEAD', f'refs/heads/{branch}'], cwd=root, check=True, capture_output=True)
     return root
+
+
+class Proof(TypedDict):
+    """Where a grant's proof is: the harness session and its transcript."""
+
+    session: str
+    transcript: str
+
+
+def typed(prompt: str, session: str = 's', *, at: float | None = None, **fields: object) -> Proof:
+    """Append *prompt* to the harness transcript of *session* as the user typing it; the grant's proof locator.
+
+    *fields* override the transcript line's (a planted forgery: ``isSidechain=True``, ``origin={'kind': 'agent'}``).
+    """
+    transcript = taskauthority.harness_projects() / 'C--repo' / f'{session}.jsonl'
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.fromtimestamp(time.time() if at is None else at, UTC).isoformat().replace('+00:00', 'Z')
+    line = {'type': 'user', 'isSidechain': False, 'sessionId': session, 'timestamp': stamp,
+            'origin': {'kind': 'human'}, 'message': {'role': 'user', 'content': prompt}, **fields}  # fmt: skip
+    with transcript.open('a', encoding='utf-8') as out:
+        out.write(json.dumps(line) + '\n')
+    return Proof(session=session, transcript=str(transcript))
+
+
+def typed_payload(prompt: str, session: str = 's') -> str:
+    """The harness's ``UserPromptSubmit`` payload for *prompt*, its transcript holding the user typing it."""
+    proof = typed(prompt, session)
+    return json.dumps({'prompt': prompt, 'session_id': session, 'transcript_path': proof['transcript']})

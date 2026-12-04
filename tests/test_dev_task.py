@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 import pytest
-from _task_ledger import on_branch, plant_ledger
+from _task_ledger import on_branch, plant_ledger, typed, typed_payload
 from lab_commons.home import part
 
 from dev_lab.dev import ledgerguard, task, taskauthority, taskjournal, taskledger
@@ -57,7 +57,7 @@ class _NoBranches:
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
     for key, value in {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@x', 'GIT_COMMITTER_NAME': 't',
-                       'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
+                       'GIT_COMMITTER_EMAIL': 't@x', 'CLAUDE_CODE_SESSION_ID': 's'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     root = plant_ledger()
     assert str(root).startswith(str(part('repos'))), 'the ledger is the isolated machine home'
@@ -65,7 +65,7 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _grant(root: Path, verb: str, slug: str) -> None:
-    payload = json.dumps({'prompt': f'/task {verb} {slug}', 'session_id': 's'})
+    payload = typed_payload(f'/task {verb} {slug}')
     assert taskauthority.main(['hook'], stdin=io.StringIO(payload)) == 0
     assert any(e['event'] == 'granted' and e['slug'] == slug for e in taskauthority.events(root))
 
@@ -111,13 +111,16 @@ def test_a_prompt_that_merely_mentions_the_command_grants_nothing(ledger: Path) 
     for prompt in ('please /task open x', 'task open x', '/task opened x'):
         assert taskauthority.grant_from_prompt(ledger, prompt) is None
     code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'goal'}])
-    assert taskauthority.grant_from_prompt(ledger, 'approve 000000') is None, 'planted: an unknown code'
-    grants = taskauthority.grant_from_prompt(ledger, f'approve {code}')
+    unknown = taskauthority.grant_from_prompt(ledger, 'approve 000000', **typed('approve 000000'))
+    assert unknown is None, 'planted: an unknown code'
+    grants = taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}'))
     assert grants is not None
     grant = grants[0]
     assert grant is not None
     assert (grant['verb'], grant['slug']) == ('open', 'x')
-    assert taskauthority.grant_from_prompt(ledger, f'approve {code}') is None, 'a code approves once'
+    assert taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}')) is None, (
+        'a code approves once'
+    )
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'close', 'x')  # exactly one verb
     assert taskauthority.consume(ledger, 'open', 'x') == grant['id']
@@ -126,13 +129,13 @@ def test_a_prompt_that_merely_mentions_the_command_grants_nothing(ledger: Path) 
 
 
 def test_a_grant_expires(ledger: Path) -> None:
-    taskauthority.grant_from_prompt(ledger, '/task open x', now=0.0)
+    taskauthority.grant_from_prompt(ledger, '/task open x', now=0.0, **typed('/task open x', at=0.0))
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'open', 'x', now=taskauthority.TTL_S + 1.0)
 
 
 def _hook(prompt: str) -> int:
-    return taskauthority.main(['hook'], stdin=io.StringIO(json.dumps({'prompt': prompt, 'session_id': 's'})))
+    return taskauthority.main(['hook'], stdin=io.StringIO(typed_payload(prompt)))
 
 
 def test_an_approve_that_grants_nothing_says_why(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -183,7 +186,7 @@ def test_a_grant_dated_in_the_future_is_not_live(ledger: Path) -> None:
         out.write(json.dumps(ahead) + '\n')
     with pytest.raises(taskauthority.AuthorityRefused):
         taskauthority.consume(ledger, 'close', 'b', now=now)
-    taskauthority.grant_from_prompt(ledger, '/task close c', now=now)
+    taskauthority.grant_from_prompt(ledger, '/task close c', now=now, **typed('/task close c', at=now))
     assert taskauthority.consume(ledger, 'close', 'c', now=now + 1.0), 'planted control: a fresh grant is live'
 
 
