@@ -82,3 +82,7 @@ def open_hosts_issue(client: Client) -> int:
         msg = f'the {HOSTS_TITLE!r} issue just created is not in the listing; refusing to open another'
         raise HostsIssueLost(msg)
     return number
+
+
+# the hosts issue (identity, lookup, opening), split from forgehosts (2026-11-26)
+__provenance__ = ('original',)

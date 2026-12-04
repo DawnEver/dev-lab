@@ -379,3 +379,6 @@ class Client(Verbs):
             if self.backend is GITHUB and _INTEGRATION in said:
                 return ACTIONS_BOT
             raise
+
+
+__provenance__ = ('original',)

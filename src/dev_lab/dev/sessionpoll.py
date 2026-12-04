@@ -157,3 +157,7 @@ def poll_session(
             if faults is not None:
                 faults.append(f'session {session} row {row.key} branch {row.branch}: {type(failed).__name__}: {first}')
     return live
+
+
+# ORIGINAL: split from forgewatch: one read of a session's PRs, shared by both watchers (2026-11-15)
+__provenance__ = ('original',)

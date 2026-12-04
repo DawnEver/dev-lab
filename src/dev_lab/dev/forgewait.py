@@ -217,3 +217,6 @@ def tell(
             post(client, work.sha, context=context, state='success', description=f'claimed by {host}')
             said.append(f'settled {work.ref}@{work.sha[:12]} {context}: claimed by {host}')
     return said
+
+
+__provenance__ = ('original',)

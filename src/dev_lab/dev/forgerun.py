@@ -447,3 +447,6 @@ def _not_advanced(held: str, run: Run, *, cluster: Cluster, say: Callable[[str],
     if held == _WITHDRAWN:  # forge run withdraw released it retryable: the same Slurm half, nothing posted
         return drain_settled(run, cluster=cluster, say=say, tag=tag, settled='withdrawn on the forge')
     return run if held == _WAIT else None
+
+
+__provenance__ = ('original',)

@@ -361,3 +361,6 @@ def part_standing(
         return RUNNING if assess(posts, context, me=nobody, now=now)[0] == CLAIMED else ''
 
     return stood
+
+
+__provenance__ = ('original',)

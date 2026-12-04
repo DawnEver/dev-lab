@@ -130,3 +130,7 @@ def import_keys(text: str, root: Path, env: Mapping[str, str] | None, transport:
         return 1
     emit(f'[forge] stored {len(keys)} credential(s): {", ".join(f"{k.username}@{k.host}" for k in keys)}')
     return 0
+
+
+# ORIGINAL: split out of `forgeauth` inside the kit (2026-11-10); no consumer held it.
+__provenance__ = ('original',)

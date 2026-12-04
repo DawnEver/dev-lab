@@ -436,3 +436,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: one machine hearer reads declared repos' updated issues into task inboxes (D79, D81)
+__provenance__ = ('original',)

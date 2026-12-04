@@ -290,3 +290,6 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (RuntimeError, OSError, ValueError, KeyError) as failed:
         emit(f'cancel-stuck: {failed}', err=True)
         return 2
+
+
+__provenance__ = ('original',)

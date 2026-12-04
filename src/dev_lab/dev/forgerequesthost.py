@@ -179,3 +179,6 @@ def settle(
     if state == 'success':
         add_label(client, number, DONE_LABEL)
         client.issue_close(number)
+
+
+__provenance__ = ('original',)

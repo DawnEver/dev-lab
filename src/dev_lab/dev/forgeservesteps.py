@@ -378,3 +378,6 @@ def host_failure(root: Path, failure: BaseException) -> None:
     metrics.record(
         metrics.HOST_FAILURE, root=root, repo=metrics.repo_of(root), rule='serve', reason=type(failure).__name__
     )
+
+
+__provenance__ = ('original',)

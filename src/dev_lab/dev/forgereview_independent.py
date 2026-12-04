@@ -132,3 +132,7 @@ def independence(root: Path, client: Client, number: int, *, base: str, head: st
         return Independence()
     touched = guarded(root, _changed(root, base, head))
     return judge(approved, signatures(root, base, head), touched, head)
+
+
+# an author's own session never approves its head, new here
+__provenance__ = ('original',)

@@ -67,3 +67,6 @@ def settled(deployed: str, grant: Grant, root: str, rows: Sequence[Row]) -> str:
     if not rows:
         return deployed
     return f'{{ {deployed} ; }} ; rc=$? ; {left_behind(grant, root, rows)} || [ $rc -ne 0 ] || rc=3 ; ( exit $rc )'
+
+
+__provenance__ = ('original',)
