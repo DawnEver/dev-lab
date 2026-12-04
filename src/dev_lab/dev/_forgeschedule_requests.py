@@ -15,11 +15,15 @@ from lab_commons.compute.model import REQUEST, Candidate
 from lab_commons.hpc.shell import FULL
 
 from dev_lab.dev.forgerequest import (
+    SEAT_LABEL,
+    TASK_LABEL,
     UndeclaredRequest,
     declared_request,
     parse_body,
     parse_deadline,
     parse_paths,
+    parse_seat,
+    parse_task,
     prefetch_requests,
 )
 
@@ -38,6 +42,12 @@ _REQUEST_HOST: Final = re.compile(r'^\s*host\s*=\s*["\'](?P<host>[\w./-]+)["\']'
 def issue_labels(raw: Mapping[str, Any]) -> tuple[str, ...]:
     """The label names a raw forge issue carries."""
     return tuple(str(label['name']) for label in raw.get('labels') or ())
+
+
+def pin_labels(body: str) -> tuple[str, ...]:
+    """The labels a request pinned to a research seat rides on: its seat and its task (``forge request --seat``)."""
+    seat, task = parse_seat(body), parse_task(body)
+    return ((f'{SEAT_LABEL}{seat}',) if seat else ()) + ((f'{TASK_LABEL}{task}',) if task else ())
 
 
 def request_candidates(
@@ -86,7 +96,7 @@ def request_candidates(
                 REQUEST,
                 since,
                 FULL,
-                labels=issue_labels(raw),
+                labels=issue_labels(raw) + pin_labels(body),
                 number=number,
                 origin=str((raw.get('user') or {}).get('login', '')),
                 origin_host=host['host'] if host else '',
