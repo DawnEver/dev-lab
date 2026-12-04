@@ -10,11 +10,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from lab_commons.box import Refused
+from lab_commons.hpc.builds import INCREMENTAL
 
 from dev_lab.dev import cargostep, localpart
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
-from dev_lab.dev.producer import PRODUCING_VAR, ProducerExit, producing
+from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, ProducerExit, producing
 from tests._box_fake import ended, record
 
 
@@ -142,6 +144,39 @@ def test_the_cargo_part_posts_one_cell_per_workspace_as_tests_cargo(
     assert record['cells']['cargo clippy rust/Cargo.toml']['status'] == 'ok'
     assert record['cells']['cargo doc rust/Cargo.toml']['status'] == 'ok'
     assert record['cells']['cargo test rust/Cargo.toml']['status'] == 'ok'
+
+
+@pytest.mark.parametrize('fmt_code', [0, 101])
+def test_box_refusals_leave_a_diagnostic_record_but_no_full_verdict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fmt_code: int
+) -> None:
+    posted: list[dict[str, Any]] = []
+    captured: list[dict[str, Any]] = []
+    _producing(monkeypatch, posted)
+    outcome = tmp_path / 'producer.outcome'
+    monkeypatch.setenv(OUTCOME_VAR, str(outcome))
+    monkeypatch.setattr(cargostep, 'write_record', lambda record, path: captured.append(record) or path, raising=False)
+    reason = 'cargo: not admitted -- lacking cpu (4 asked, 3 free)'
+
+    def run(argv: list[str]) -> int:
+        child = argv[argv.index('--') + 1 :] if '--outcome' in argv else argv
+        if child[1] == 'fmt':
+            return _boxed(lambda _child: fmt_code)(argv)
+        record(argv, Refused(reason))
+        return 1
+
+    assert cargostep.produce(_repo(tmp_path / 'repo'), run=run, cargo='cargo') == ProducerExit.UNREACHABLE
+    assert not posted
+    (diagnostic,) = captured
+    assert diagnostic['scope'] == INCREMENTAL
+    cells = diagnostic['cells']
+    assert cells['cargo fmt rust/Cargo.toml']['status'] == ('ok' if fmt_code == 0 else 'rejected')
+    for command in ('clippy', 'doc', 'test'):
+        cell = cells[f'cargo {command} rust/Cargo.toml']
+        assert cell['status'] == 'infra'
+        assert reason in cell['reason']['text']
+    assert 'class=scheduling' in outcome.read_text(encoding='utf-8')
+    assert 'lacking cpu' in outcome.read_text(encoding='utf-8')
 
 
 def test_the_cargo_part_is_refused_outside_its_producer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
