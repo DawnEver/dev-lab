@@ -447,3 +447,56 @@ def test_await_names_the_subscribe_door_when_no_task_resolves(
     assert forgefeed.main(['await', '--session', 's7', '--timeout', '1 s']) == 0
     assert 'forgefeed subscribe --session s7 task:<slug>' in capsys.readouterr().out
     assert not sessionfeed.subscriptions('s7').tasks
+
+
+# --- WS5 2026-12-04: the hearer said "running" for 3.6 h while no tick ended (unbounded ticks under a rate limit) -----
+
+
+def test_a_tick_past_its_budget_beats_and_resumes_the_next_tick_where_it_stopped() -> None:
+    """One tick reads at most its budget; the sessions it did not reach are read first by the next tick."""
+    forge = StateForge()
+    first, second = _open(forge, 's1'), _open(forge, 's2', 'pr/y')
+    status_post(forge, SHA, context='tests/base', state='failure', description='boom')
+    ticks = iter(range(1000))
+    forgefeed.poll_once(clients=lambda _f: forge, now=100.0, budget_s=0.5, clock=lambda: float(next(ticks)))
+    beat = json.loads(forgefeedstatus.beat_path().read_text(encoding='utf-8'))
+    assert beat['at'] == 100.0, 'a tick past its budget still beats'
+    assert beat['resume'] == 's2'
+    assert any('budget' in fault and 's2' in fault for fault in beat['faults']), 'the deferral is said, with whom'
+    assert any(line.startswith(first) for line in _forgefeed_inbox.take_unread('s1'))
+    assert _forgefeed_inbox.take_unread('s2') == [], 'PLANTED CONTROL: the budget stopped before s2'
+    forgefeed.poll_once(clients=lambda _f: forge, now=200.0, budget_s=0.5, clock=lambda: float(next(ticks)))
+    assert any(line.startswith(second) for line in _forgefeed_inbox.take_unread('s2')), 'the next tick starts at s2'
+    forgefeed.poll_once(clients=lambda _f: forge, now=300.0)
+    beat = json.loads(forgefeedstatus.beat_path().read_text(encoding='utf-8'))
+    assert 'resume' not in beat, 'a whole tick resumes none'
+
+
+def test_the_budget_stops_inside_a_session_before_its_next_row() -> None:
+    forge = StateForge()
+    _open(forge, 's1')
+    _open(forge, 's1', 'pr/y')
+    read: list[str] = []
+    real = sessionpoll.pull_of
+
+    def pull_of(session: str, row: sessionprs.Row, client: Client) -> tuple[sessionprs.Row, PullRequest | None]:
+        read.append(row.branch)
+        return real(session, row, client)
+
+    ticks = iter(range(1000))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(sessionpoll, 'pull_of', pull_of)
+        forgefeed.poll_once(clients=lambda _f: forge, now=100.0, budget_s=0.5, clock=lambda: float(next(ticks)))
+    assert len(read) == 1, 'one row read, then the budget was spent'
+
+
+def test_run_holds_the_lock_with_its_start_and_its_watchdog() -> None:
+    seen: list[dict] = []
+
+    def yielding() -> str:
+        seen.append(json.loads(forgefeedstatus.lock_path().read_text(encoding='utf-8')))
+        return 'stop'
+
+    forgefeed.run(clients=lambda _f: StateForge(), every_s=7, sleep=lambda _s: None, yielding=yielding)
+    assert seen[0]['stall_s'] == forgefeed.STALL_INTERVALS * 7
+    assert isinstance(seen[0]['at'], float)
