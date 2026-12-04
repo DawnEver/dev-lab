@@ -79,6 +79,12 @@ def forget(record: Path) -> None:
     record.unlink(missing_ok=True)
 
 
+def running(env: Mapping[str, str] | None = None) -> Holder | None:
+    """The running tick's holder record, the one :data:`ENV` names; ``None`` outside a tick or when unreadable."""
+    path = (os.environ if env is None else env).get(ENV)
+    return read(Path(path)) if path else None
+
+
 def phase(
     text: str,
     *,
