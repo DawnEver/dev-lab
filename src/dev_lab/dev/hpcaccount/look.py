@@ -670,7 +670,8 @@ def command_of(what: str, repo: str, root: str) -> str:
         module, _, tool = repo.partition(' ')
         return checkout_command(module, tool, root)
     if (what in _TAKES) != bool(repo):
-        msg = 'look: stuck and inventory take one home-relative path; no other read takes one'
+        takes = '; '.join(f'{read} takes one {kind} ({read} <{kind}>)' for read, kind in _TAKES.items())
+        msg = f'look: {what} {"needs" if what in _TAKES else "takes no"} argument -- {takes}; no other read takes one'
         raise ValueError(msg)
     if repo:
         home_path(repo, _TAKES[what])
