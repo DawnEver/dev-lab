@@ -72,6 +72,7 @@ from dev_lab.dev.taskgrantstore import append, events, locked, store
 from dev_lab.dev.taskproof import harness_projects, off_harness, session_here, transcript_of, typed_shell, unproven
 
 __all__ = [
+    'APPROVE_DOOR',
     'TTL_S',
     'AuthorityRefused',
     'approve',
@@ -80,6 +81,7 @@ __all__ = [
     'grant_from_prompt',
     'main',
     'problem',
+    'proof_missing',
     'request',
     'requested',
     'revoke',
@@ -230,13 +232,14 @@ def _record(
     session: str,
     transcript: str,
     at: float,
+    door: str = '',
 ) -> list[dict[str, object]]:
-    """Append one grant per *wanted* item, each carrying its proof (*prompt*, *session*, *transcript*)."""
+    """Append one grant per *wanted* item, each carrying its proof (*prompt*, *session*, *transcript*, *door*)."""
     digest = hashlib.sha256(prompt.encode('utf-8')).hexdigest()[:16]
     grants: list[dict[str, object]] = [
         {'event': 'granted', 'id': secrets.token_hex(6), 'verb': verb, 'slug': slug, 'session': session,
          'promptHash': digest, 'prompt': prompt, 'transcript': transcript, 'at': at,
-         **({'code': code} if code else {})}
+         **({'code': code} if code else {}), **({'door': door} if door else {})}
         for verb, slug in wanted
     ]  # fmt: skip
     file = store(ledger)
@@ -268,21 +271,45 @@ def approve(
     if transcript is None:
         msg = f'no transcript {harness_projects().as_posix()}/*/{here}.jsonl of session {here!r}'
         raise AuthorityRefused(msg)
-    found = typed_shell(transcript, here, at, _approve_line(code))
-    prompt = found or f'<bash-input>{_APPROVE_DOOR} {code}</bash-input>'
-    proof = {'prompt': prompt, 'session': here, 'transcript': str(transcript), 'at': at}
-    if why := unproven(proof):
-        door = f'{Path(sys.executable).as_posix()} -m dev_lab.dev.taskauthority approve {code}'
-        msg = (
-            f'{why}: only the user typing `! {door}` in session {here!r} grants it (any python of this box that '
-            'imports dev_lab; a bare `python` may be the Store stub)'
-        )
-        raise AuthorityRefused(msg)
     if not (wanted := _asked(ledger, code, at)):
         why, _ = _unapproved(events(ledger), code, at)
         msg = f'approve {code} granted nothing: {why}'
         raise AuthorityRefused(msg)
-    return _record(ledger, wanted, code=code, prompt=prompt, session=here, transcript=str(transcript), at=at)
+    # The harness writes a `!` input to the transcript only AFTER its command exits (measured 2026-12-04), so the
+    # line this run was started by is not there yet: the grant is recorded PENDING its proof, which every spend
+    # re-checks (:func:`proof_missing`) -- a grant no typed line ever backs is never spent.
+    prompt = (
+        typed_shell(transcript, here, at, _approve_line(code)) or f'<bash-input>{_APPROVE_DOOR} {code}</bash-input>'
+    )
+    return _record(
+        ledger, wanted, code=code, prompt=prompt, session=here, transcript=str(transcript), at=at, door=APPROVE_DOOR
+    )
+
+
+#: The ``door`` field of a grant :func:`approve` recorded: proven at spend time by the user's typed approve line.
+APPROVE_DOOR: Final = 'approve'
+
+
+def proof_missing(grant: Mapping[str, object]) -> str | None:
+    """Why *grant* is not proven typed by the user, ``None`` when it is.
+
+    A grant of the approve door (:data:`APPROVE_DOOR`) is proven by the user's ``!`` input of the door for its code
+    -- any interpreter path, matched whole (:func:`_approve_line`) -- within the typed slack of its time; every other
+    grant by its recorded prompt (:func:`~dev_lab.dev.taskproof.unproven`).
+    """
+    if grant.get('door') != APPROVE_DOOR:
+        return unproven(grant)
+    transcript, session, code = str(grant.get('transcript', '')), str(grant.get('session', '')), str(grant.get('code'))
+    if why := off_harness(transcript, session):
+        return why
+    if typed_shell(Path(transcript), session, float(cast('float', grant.get('at', 0))), _approve_line(code)):
+        return None
+    door = f'{Path(sys.executable).as_posix()} -m dev_lab.dev.taskauthority approve {code}'
+    return (
+        f'its transcript {Path(transcript).as_posix()} holds no `!` input the user typed reading the approve door for '
+        f'{code}: only the user typing `! {door}` in session {session!r} grants it (any python of this box that '
+        'imports dev_lab; a bare `python` may be the Store stub)'
+    )
 
 
 def _other_session(grant: Mapping[str, object], here: str) -> str | None:
@@ -301,7 +328,8 @@ def consume(
     """Spend the newest live unspent grant for exactly *verb* and *slug*; its id. :class:`AuthorityRefused` else.
 
     The grant must be the spending *session*'s (default: this process's harness session, :func:`session_here`) and
-    proven typed by the user (:func:`unproven`). *dry_run* finds the grant and refuses the same way, but spends nothing.
+    proven typed by the user (:func:`proof_missing`). *dry_run* finds the grant and refuses the same way, but spends
+    nothing.
     """
     at, file = time.time() if now is None else now, store(ledger)
     with locked(file):
@@ -309,7 +337,7 @@ def consume(
         spent = {e.get('id') for e in history if e.get('event') in {'consumed', 'revoked'}}
         live = [e for e in _of(history, 'granted', verb=verb, slug=slug) if e.get('id') not in spent and _live(e, at)]
         here = session_here() if session is None else session
-        why = {str(e.get('id')): _other_session(e, here) or unproven(e) for e in live}
+        why = {str(e.get('id')): _other_session(e, here) or proof_missing(e) for e in live}
         if live and all(why.values()):
             last = str(max(live, key=lambda e: float(cast('float', e.get('at', 0)))).get('id'))
             msg = (
