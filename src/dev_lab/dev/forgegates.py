@@ -375,3 +375,7 @@ def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[
     if not declares(root, BREAKGLASS):
         return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
     return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+
+
+# ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
+__provenance__ = ('original',)

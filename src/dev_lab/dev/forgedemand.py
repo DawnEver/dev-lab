@@ -133,3 +133,7 @@ def part_demand(repo_url: str, *, ceiling_gb: float | None) -> learned.ClusterAs
         return Demand({**demand, 'mem_gb': min(demand['mem_gb'], bar)})
 
     return ask
+
+
+# ORIGINAL: shared demand derived from the forge's run records; no consumer read them (D4).
+__provenance__ = ('original',)

@@ -1086,6 +1086,55 @@ function fires(rule, texts, cmd) {
   return texts.some(({ text, kind }) => (kind === 'segment' ? atSegment.test(text) : atLine.test(withoutStrings(text))));
 }
 
+/**
+ * HOOKS-LIVE-OR-LOUD (dev_lab.dev.hookslive): this engine needs no Python, so it is the hook still running when the
+ * launcher is quarantined or the interpreter lost. A session whose SessionStart wrote no heartbeat in the repository's
+ * common git dir is told ONCE, with the cause this engine can see and its door: the agent reads it as the context of
+ * the first call this engine lets through, which writes a `.said` mark beside the heartbeats (`hooksLiveSaid`); a
+ * refused call carries it to the user alone, so a refusal's own reason stays what it was. A payload without a session
+ * id (a probe) is never told.
+ */
+function hooksLiveDir(root) {
+  const common = commonGitDir(root);
+  return common ? path.join(common, 'dev-lab-hooks-live') : null;
+}
+
+function hooksLiveNotice(session, root) {
+  if (typeof session !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(session) || !root) return '';
+  try {
+    const dir = hooksLiveDir(root);
+    if (!dir) return '';
+    if (fs.existsSync(path.join(dir, `${session}.json`)) || fs.existsSync(path.join(dir, `${session}.said`))) return '';
+  } catch {
+    return '';
+  }
+  let cause;
+  if (!fs.existsSync(path.join(root, '.claude', 'hooks', 'py.cjs'))) {
+    cause = `LAUNCHER-ABSENT: .claude/hooks/py.cjs is absent, so no Python hook can start -- door: git -C ${posix(root)} ` +
+      'restore -- .claude/hooks/py.cjs (likely antivirus quarantine: ask IT to exclude it)';
+  } else {
+    let python = null;
+    try {
+      python = theResolver().interpreter(root);
+    } catch {}
+    cause = python
+      ? `the cause is not visible from here -- door: ${posix(python)} -m dev_lab.dev.hookslive check`
+      : `VENV-HAS-ITS-INTERPRETER: no interpreter in ${posix(path.join(root, '.venv'))} -- door: <an interpreter ` +
+        `carrying dev_lab> -m dev_lab.dev.dep --bootstrap ${posix(root)}`;
+  }
+  return '[hooks] NOT LIVE (HOOKS-LIVE-OR-LOUD): SessionStart wrote no heartbeat for this session, ' +
+    'so its Python hooks (the write guard, task authority, the stop checks) are not running; only this deny engine ' +
+    `is. ${cause}`;
+}
+
+function hooksLiveSaid(session, root) {
+  try {
+    const dir = hooksLiveDir(root);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${session}.said`), '');
+  } catch {}
+}
+
 let input;
 let rules;
 try {
@@ -1106,6 +1155,7 @@ const root = (input.cwd || '').replace(/\\/g, '/');
 const sessionRoot = repoRoot(path.resolve(path.dirname(process.argv[2]), '..', '..'));
 const texts = executedTexts(cmd);
 const hints = [];
+const notLive = hooksLiveNotice(input.session_id, sessionRoot);
 let admitted = null;
 
 for (const rule of rules) {
@@ -1167,15 +1217,27 @@ for (const rule of rules) {
     if (where) logRefusal(rule.name, where, reason);
     process.stdout.write(
       JSON.stringify({
-        hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: reason,
+        },
+        ...(notLive ? { systemMessage: notLive } : {}),
       })
     );
     process.exit(0);
   }
 }
+if (notLive) {
+  hints.push(notLive);
+  hooksLiveSaid(input.session_id, sessionRoot);
+}
 if (hints.length) {
   process.stdout.write(
-    JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: hints.join('\n') } })
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: hints.join('\n') },
+      ...(notLive ? { systemMessage: notLive } : {}),
+    })
   );
 }
 process.exit(0);

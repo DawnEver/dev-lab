@@ -153,3 +153,62 @@ def test_a_fetch_head_with_two_merge_lines_cannot_mislead_the_publish(clone: Pat
     assert planted.returncode != 0, 'the control: a pull merges every for-merge line, and no fast-forward reaches two'
     assert taskpublish.publish(clone) is None
     assert (clone / 'theirs.md').read_text(encoding='utf-8') == 'theirs'
+
+
+def _racing(monkeypatch: pytest.MonkeyPatch, clone: Path, tmp_path: Path, rounds: int) -> list[int]:
+    """Another seat's push lands between our merge and our push, for the first *rounds* rounds (v1 #2117)."""
+    other = tmp_path / 'racer'
+    subprocess.run([_GIT, 'clone', '-q', _git(clone, 'remote', 'get-url', 'origin'), str(other)], check=True)
+    merged, raced = taskpublish._merged, [0]
+
+    def merge_then_race(root: Path) -> str | None:
+        said = merged(root)
+        if raced[0] < rounds:
+            raced[0] += 1
+            _git(other, 'pull', '-q', '--no-rebase', 'origin', 'HEAD')
+            _local_commit(other, f'race{raced[0]}.md')
+            _git(other, 'push', '-q', 'origin', 'HEAD')
+        return said
+
+    monkeypatch.setattr(taskpublish, '_merged', merge_then_race)
+    return raced
+
+
+def test_a_race_that_settles_on_the_second_round_publishes(
+    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raced = _racing(monkeypatch, clone, tmp_path, rounds=1)
+    _local_commit(clone, 'mine.md')
+    assert taskpublish.publish(clone) is None
+    assert raced == [1], 'the control: the first push really was raced'
+    origin = Path(_git(clone, 'remote', 'get-url', 'origin'))
+    assert set(_git(origin, 'ls-tree', '--name-only', 'HEAD').split()) >= {'mine.md', 'race1.md'}
+
+
+def test_an_endless_race_exhausts_and_refuses_naming_cause_commits_and_door(
+    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raced = _racing(monkeypatch, clone, tmp_path, rounds=10**6)
+    _local_commit(clone, 'mine.md')
+    said = taskpublish.publish(clone)
+    assert said is not None
+    assert raced == [taskpublish.RACE_ATTEMPTS], 'bounded: one race per round'
+    assert 'kept moving' in said
+    assert 'local commit(s)' in said
+    assert taskpublish.door(clone) in said
+    origin = Path(_git(clone, 'remote', 'get-url', 'origin'))
+    assert 'race1.md' in _git(origin, 'ls-tree', '--name-only', 'HEAD').split(), 'never force-pushed over the racer'
+
+
+def test_a_conflict_is_refused_at_once_and_never_retried(
+    clone: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _other_writer(clone, tmp_path, 'same.md', 'theirs')
+    _local_commit(clone, 'same.md')
+    pushes: list[list[str]] = []
+    real = taskpublish._merged
+    monkeypatch.setattr(taskpublish, '_merged', lambda root: pushes.append([]) or real(root))
+    said = taskpublish.publish(clone)
+    assert said is not None
+    assert 'conflicts' in said
+    assert len(pushes) == 1, 'one round: a conflict is not retried'

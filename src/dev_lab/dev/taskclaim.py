@@ -5,11 +5,22 @@ COORDINATION is the forge branch ``pr/<slug>/<feature>`` and its PR: THE CLAIM I
 worktree, ``<worktree home>/<slug>-<feature>`` (:func:`dev_lab.dev.worktreeplace.home`).
 
 * :func:`start` (``python -m dev_lab.dev.task start <slug>/<feature>``): a claim commit (empty, on the integration
-  tip, carrying the session's trailers) is pushed as a NEW ref -- never forced, so the forge refusing an existing
-  ref IS the atomic claim -- then the worktree is made and a DRAFT PR opened. A branch already there is refused
-  naming its holder, since when, and the door. (The task door checks the task is open first.)
+  tip, carrying the session's trailers) is made as the local branch, pushed as itself (PUBLISH-IS-THE-LOCAL-REF;
+  a claim publishes no work, so SESSION-COMMITS-UNDER-ITS-TASK does not ask it of the pushing checkout's HEAD) FROM
+  the checkout running the command as a NEW ref -- never forced, so the forge refusing an existing ref IS the atomic
+  claim -- and only once it LANDED is its worktree made and a DRAFT PR opened. A fresh worktree of a native repo has
+  no venv for the push gates, and a refused claim must leave no directory (dev-lab #1472). The push
+  LANDED only when origin shows the claim sha (read again over :data:`_LANDING` for a lagging forge). The push's
+  exit, refusal or timeout, decides nothing: origin is read first (v1 #2544). Our sha there is the claim, kept;
+  another sha is a lost race, refused naming its holder; nothing there means nothing is kept here and the refusal
+  says the push's own words (v1 #705/#2387, dev-lab #1441).
+* A RERUN after the process was killed mid-claim resumes it: a local claim branch held by this session is pushed
+  again, and an origin branch held by this session is resumed as by ``--take``. A branch already there is
+  refused naming its holder, since when, and the door. (The task door checks the task is open first.)
 * OWNER is the tip commit's ``Lab-Session`` trailer (:func:`dev_lab.dev.labsession.holder`, the one reader);
   nothing else records ownership. LEASE is the tip's time; there is NO heartbeat.
+* RESUME: the holding session itself takes its own claim at once, from any checkout (v1 #2388): ownership is
+  the session id; the machine only picks the window for ANOTHER session.
 * TAKEOVER (``start --take``): once the tip is older than ``[tasks] takeover_after`` (the family layer, a duration
   with its unit, default :data:`TAKEOVER_AFTER`). LOCAL FIRST: a branch with a worktree on THIS machine is taken in
   that worktree (its unpushed work is visible there); one held elsewhere waits ``[tasks] remote_takeover_after``
@@ -20,7 +31,11 @@ worktree, ``<worktree home>/<slug>-<feature>`` (:func:`dev_lab.dev.worktreeplace
 
 from __future__ import annotations
 
+import re
 import shutil
+import subprocess
+import sys
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -35,8 +50,12 @@ from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev._task_record import slug_of
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.labsession import holder, trailers
+from dev_lab.dev.harness import PYTHON_ENV, child_env
+from dev_lab.dev.hook_install import HookInstallError, declared_stages, install
+from dev_lab.dev.labsession import current, holder, trailers
+from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.taskledger import LEDGER_TABLE, PREFIX, ledger, task_in
+from dev_lab.dev.taskmodules import umbrella_refusal
 from dev_lab.dev.worktreeplace import home
 
 __all__ = [
@@ -51,6 +70,24 @@ __all__ = [
 
 _GIT: Final = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S: Final = 120
+#: The bound (s) on the claim push; a push past it may still have LANDED, so origin is read before anything goes.
+_PUSH_TIMEOUT_S = 120
+#: The waits (s) before each read of origin's claim ref after its push, whatever the push said (v1 #2544): a slow
+#: or timed-out push may have landed, and a forge or mirror may show it late. About 30 s with the reads themselves.
+#: A full object name as ls-remote prints it.
+_SHA: Final = re.compile(r'[0-9a-f]{40}')
+_LANDING: tuple[float, ...] = (0.0, 1.0, 3.0, 6.0, 10.0)
+#: Each read of origin goes through the retry door: its attempts, and the bound (s) on each.
+_READ_ATTEMPTS: Final = 2
+_READ_TIMEOUT_S: Final = 10
+#: The narrow fetch of ONE branch whose tip is not here yet: the bound (s) on each attempt, and on all of them.
+_FETCH_TIMEOUT_S: Final = 60
+_FETCH_DEADLINE_S: Final = 150
+#: What a read of origin that did not answer is told to do.
+_READ_DOOR: Final = (
+    'Door: check origin answers through the retry door (`python -m dev_lab.dev.netverb -- git ls-remote origin '
+    '<ref>`), then run the same `python -m dev_lab.dev.task start` again'
+)
 #: The default lease of a claim: a branch with no push for this long may be taken (``[tasks] takeover_after``).
 TAKEOVER_AFTER: Final = '2 h'
 
@@ -117,13 +154,75 @@ def _worktree_of(root: Path, branch: str) -> Path | None:
     return None
 
 
+def _head_sha(listing: str, branch: str) -> str:
+    """The sha an ``ls-remote --heads`` *listing* names for *branch*; ``''`` when no line names it.
+
+    Only a ``<sha> TAB refs/heads/<branch>`` line counts: a forge or credential helper's warning (which :func:`_git`
+    returns when stdout is empty) is no ref, else a missing claim reads as held and its refusal masks the push's
+    own words (v1 #2544).
+    """
+    for line in listing.splitlines():
+        sha, _, ref = line.strip().partition('	')
+        if ref == f'refs/heads/{branch}' and _SHA.fullmatch(sha):
+            return sha
+    return ''
+
+
+def _network(root: Path, phase: str, args: list[str], *, timeout: float, deadline_s: float | None = None) -> str:
+    """``git <args>`` against origin through the retry door; its output, or a refusal naming *phase*, time and door.
+
+    No read of origin waits unbounded or ends as a bare "timed out": a seat on a large repo saw the claim's fetch
+    time out twice after 120 s with nothing said but that.
+    """
+    began = time.monotonic()
+    report = run_network_verb(
+        [_GIT, '-C', str(root), *args], attempts=_READ_ATTEMPTS, timeout=timeout,
+        deadline=None if deadline_s is None else began + deadline_s,
+    )  # fmt: skip
+    if report.ok:
+        return report.attempts[-1].output
+    msg = (
+        f"the claim's {phase} (`git {' '.join(args)}`) did not answer: {report.diagnosis.value} after "
+        f'{time.monotonic() - began:.0f} s over {report.attempt_count} of {report.allowed_attempts} attempts; '
+        f'nothing was claimed or pushed by it.\n{report.remedy}\n{_READ_DOOR}'
+    )
+    raise TaskRefused(msg)
+
+
+def _tips(root: Path, phase: str, *branches: str) -> dict[str, str]:
+    """Origin's sha of each of *branches* (``''`` when absent): ONE ``ls-remote`` naming only their refs."""
+    refs = [f'refs/heads/{branch}' for branch in branches]
+    listing = _network(root, phase, ['ls-remote', 'origin', *refs], timeout=_READ_TIMEOUT_S)
+    return {branch: _head_sha(listing, branch) for branch in branches}
+
+
 def _exists(root: Path, branch: str) -> bool:
-    return bool(_must(root, 'ls-remote', '--heads', 'origin', f'refs/heads/{branch}'))
+    return bool(_tips(root, f'read of {branch}', branch)[branch])
 
 
-def _fetch(root: Path, branch: str) -> str:
-    _must(root, 'fetch', '-q', 'origin', f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
-    return f'refs/remotes/origin/{branch}'
+def _fetch(root: Path, branch: str, tip: str = '') -> str:
+    """``refs/remotes/origin/<branch>`` at origin's tip (*tip*, else read by :func:`_tips`); its ref.
+
+    Nothing is fetched when the tip commit is already here. Otherwise only that branch's refspec is fetched -- no
+    tags, no other ref, haves negotiated from its own tracking ref, no auto-maintenance -- since the claim needs
+    only that one commit, and a full fetch of a repo with hundreds of branches outlasts any bound.
+    """
+    ref = f'refs/remotes/origin/{branch}'
+    tip = tip or _tips(root, f'read of {branch}', branch)[branch]
+    if not tip:
+        msg = f'origin shows no {branch}.\nDoor: check the branch name and origin, then run the same command again'
+        raise TaskRefused(msg)
+    if _git(root, 'cat-file', '-e', f'{tip}^{{commit}}')[0] == 0:
+        _must(root, 'update-ref', ref, tip)
+        return ref
+    args = ['fetch', '--quiet', '--no-tags', '--no-auto-maintenance', '--no-write-fetch-head']
+    if _git(root, 'rev-parse', '--verify', '-q', ref)[0] == 0:
+        args.append(f'--negotiation-tip={ref}')
+    _network(
+        root, f'fetch of {branch}', [*args, 'origin', f'+refs/heads/{branch}:{ref}'],
+        timeout=_FETCH_TIMEOUT_S, deadline_s=_FETCH_DEADLINE_S,
+    )  # fmt: skip
+    return ref
 
 
 def _held(root: Path, branch: str) -> tuple[str, datetime]:
@@ -131,6 +230,15 @@ def _held(root: Path, branch: str) -> tuple[str, datetime]:
     ref = _fetch(root, branch)
     who = holder(root, ref) or 'no Lab-Session (its tip was committed outside a session)'
     return who, datetime.fromtimestamp(int(_must(root, 'log', '-1', '--format=%ct', ref)), UTC)
+
+
+def _held_remote(root: Path, branch: str) -> tuple[str, datetime]:
+    """:func:`_held` writing no ref: origin's tip by ``ls-remote``, judged only when that commit is already here."""
+    tip = _origin_tip(root, branch)
+    if _git(root, 'cat-file', '-e', f'{tip}^{{commit}}')[0] != 0:
+        return 'unknown (its tip is not fetched; a dry run fetches nothing)', datetime.fromtimestamp(0, UTC)
+    who = holder(root, tip) or 'no Lab-Session (its tip was committed outside a session)'
+    return who, datetime.fromtimestamp(int(_must(root, 'log', '-1', '--format=%ct', tip)), UTC)
 
 
 def _when(moment: datetime) -> str:
@@ -142,8 +250,12 @@ def _wait(left: timedelta) -> str:
     return f'{hours} h {minutes} min' if hours else f'{minutes} min'
 
 
-def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None) -> str:
-    """``task start [--take] <slug>/<feature>``: the task must be open in the ledger, then :func:`start` from *cwd*."""
+def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None, dry_run: bool = False) -> str:
+    """``task start [--take] <slug>/<feature>``: the task must be open in the ledger, then :func:`start` from *cwd*.
+
+    A NEW claim of the umbrella task must pass its feature rule (:func:`dev_lab.dev.taskmodules.umbrella_refusal`).
+    *dry_run* validates only (:func:`planned`) and writes nothing: no branch, worktree, push or PR.
+    """
     slug, _, feature = target.partition('/')
     if not slug or not feature or '/' in feature:
         msg = f'{target!r} is no <slug>/<feature>: the branch claimed is pr/<slug>/<feature>'
@@ -156,7 +268,40 @@ def claim(cwd: Path, target: str, *, take: bool, opener: Opener | None = None) -
     if (base := integration(cwd)) is None:
         msg = f'{cwd.as_posix()} declares no integration branch to cut a claim from.\nDoor: run it in a family checkout'
         raise TaskRefused(msg)
+    if not take and (why := umbrella_refusal(ledger(), slug, feature)):
+        raise TaskRefused(why)
+    if dry_run:
+        return planned(cwd, slug, feature, base=base, take=take)
     return start(cwd, slug, feature, base=base, opener=opener or _draft(cwd), take=take)
+
+
+def planned(
+    root: Path, slug: str, feature: str, *, base: str, take: bool = False,
+    now: datetime | None = None, policy: Windows | None = None, env: Mapping[str, str] | None = None,
+) -> str:  # fmt: skip
+    """What :func:`start` WOULD do, after its read-only checks (``ls-remote``, local refs); it writes nothing."""
+    branch = f'{PREFIX}{slug}/{feature}'
+    place = _place(root, branch)
+    if take:
+        _take_check(root, branch, now or datetime.now(UTC), policy or windows(), current(env), fetch=False)
+        here = _worktree_of(root, branch) or place
+        return f'[task] would take over {branch} from origin and continue in {here.as_posix()}'
+    if _exists(root, branch):
+        msg = (
+            f'{branch} is already on origin: it is claimed.\nDoor: claim another feature, or take this one over once '
+            f'its lease lapses: `python -m dev_lab.dev.task start --take {branch.removeprefix(PREFIX)}`'
+        )
+        raise TaskRefused(msg)
+    if _git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0] == 0:
+        msg = f'{branch} already exists as a local branch here.\nDoor: merge or delete it (MERGE-OR-DELETE), then claim'
+        raise TaskRefused(msg)
+    if place.exists():
+        msg = f'{place.as_posix()} already exists.\nDoor: remove that stale directory, then claim'
+        raise TaskRefused(msg)
+    return (
+        f'[task] would claim {branch}: cut from {base}, worktree {place.as_posix()}, push to origin, '
+        f'open draft PR "{slug}: {feature}" against {base}'
+    )
 
 
 def _draft(cwd: Path) -> Opener:
@@ -175,22 +320,138 @@ def start(
     process's session environment (:func:`dev_lab.dev.labsession.trailers`).
     """
     branch = f'{PREFIX}{slug}/{feature}'
+    me = current(env)
     if take:
-        return _take(root, branch, now or datetime.now(UTC), policy or windows())
-    if _exists(root, branch):
+        return _take(root, branch, now or datetime.now(UTC), policy or windows(), me)
+    tips = _tips(root, 'pre-claim read (the feature ref, and the integration tip to cut from)', branch, base)
+    if tips[branch]:
+        held = _fetch(root, branch, tips[branch])
+        if me and holder(root, held) == me:  # a rerun after a kill past the push: our own claim
+            resumed = _take(root, branch, now or datetime.now(UTC), policy or windows(), me)
+            return f'{resumed}\n{_draft_door(branch, base, f"{slug}: {feature}", "if its draft PR is missing")}'
         raise TaskRefused(_refusal(root, branch))
-    tip = _fetch(root, base)
-    message = '\n'.join([f'chore(claim): {slug}/{feature}', '', *trailers(env)])
-    sha = _must(root, 'commit-tree', f'{tip}^{{tree}}', '-p', tip, '-m', message)
-    code, said = _git(root, 'push', 'origin', f'{sha}:refs/heads/{branch}')
-    if code != 0:  # the forge refused a ref that appeared since the check: another session claimed it first
-        raise TaskRefused(_refusal(root, branch, detail=said.splitlines()[-1] if said else ''))
-    place = _place(root, branch)
-    _fetch(root, branch)
-    _must(root, 'worktree', 'add', '-q', '-b', branch, str(place), sha)
-    _must(place, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
-    url = opener(branch, base, f'{slug}: {feature}')
+    sha, place = _local_claim(root, branch, me)
+    if not sha:
+        tip = _fetch(root, base, tips[base])
+        message = '\n'.join([f'chore(claim): {slug}/{feature}', '', *trailers(env)])
+        sha = _must(root, 'commit-tree', f'{tip}^{{tree}}', '-p', tip, '-m', message)
+        _must(root, 'branch', '-q', branch, sha)
+    code, said = _push(root, branch)
+    if (seen := _landed(root, branch)) != sha:  # the sha carries our Lab-Session trailer: equal sha, our claim
+        _git(root, 'branch', '-q', '-D', branch)  # it holds only the empty claim commit; no worktree exists yet
+        raise TaskRefused(_refusal(root, branch, detail=_last(said)) if seen else _unpushed(branch, code, said))
+    _must(root, 'update-ref', f'refs/remotes/origin/{branch}', sha)
+    _must(root, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
+    if _worktree_of(root, branch) is None:
+        _must(root, 'worktree', 'add', '-q', str(place), branch)
+    _wire_claim(place, branch)
+    title = f'{slug}: {feature}'
+    try:
+        url = opener(branch, base, title)
+    except Exception as failed:  # any opener: the claim stands complete, only its draft is missing
+        msg = (
+            f'{branch} is claimed and its worktree is {place.as_posix()}, but its draft PR did not open: {failed}.\n'
+            f'{_draft_door(branch, base, title, "open it")}'
+        )
+        raise TaskRefused(msg) from failed
     return f'[task] claimed {branch} (draft PR {url}); work in {place.as_posix()}'
+
+
+def _wire_claim(place: Path, branch: str) -> None:
+    """Leave an adopted claim protected without bootstrapping its environment."""
+    try:
+        if declared_stages(place):
+            install(place)
+    except (HookInstallError, OSError, ValueError, subprocess.SubprocessError) as failed:
+        retry = branch.removeprefix(PREFIX)
+        msg = (
+            f'{branch} is claimed and its worktree is {place.as_posix()}, but Git hooks are not wired: {failed}.\n'
+            f'Door: `python -m dev_lab.dev.hook_install --repo "{place.as_posix()}" --install`, then rerun '
+            f'`python -m dev_lab.dev.task start {retry}` (add --take for a takeover)'
+        )
+        raise TaskRefused(msg) from failed
+
+
+def _draft_door(branch: str, base: str, title: str, when: str) -> str:
+    return f'Door: {when}, `python -m dev_lab.dev.forge pr create --head {branch} --base {base} --title "{title}"`'
+
+
+def _local_claim(root: Path, branch: str, me: str) -> tuple[str, Path]:
+    """A claim a killed run left here unpushed: its sha (``''`` when none) and the place of its worktree-to-be."""
+    code, sha = _git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')
+    here = _worktree_of(root, branch)
+    place = here or _place(root, branch)
+    if here is None and place.exists():
+        msg = (
+            f'{place.as_posix()} already exists and git lists no worktree there (an orphan of an earlier claim).\n'
+            'Door: `python -m dev_lab.dev.worktrees --reap-orphans` (it records any unreachable work first), then '
+            'claim again'
+        )
+        raise TaskRefused(msg)
+    if code != 0:
+        return '', place
+    if not me or holder(root, sha) != me:
+        msg = f'{branch} already exists as a local branch here.\nDoor: merge or delete it (MERGE-OR-DELETE), then claim'
+        raise TaskRefused(msg)
+    return sha, place
+
+
+def _push(root: Path, branch: str) -> tuple[int, str]:
+    """The claim push from *root*, as itself; a timeout is an exit like any other (124), never a raise.
+
+    From the checkout running the command, never the task's worktree: that is made only once the claim landed, since
+    a fresh worktree of a native repo has no venv for the push gates (dev-lab #1472). The push hands this
+    interpreter to the hooks as ``LAB_PYTHON``: the one that runs this command imports dev_lab, so a checkout with
+    no venv of its own borrows it rather than an older recorded one (v1 #2376).
+    """
+    try:
+        done = _door.run(
+            [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
+            capture_output=True, text=True, encoding='utf-8', check=False, timeout=_PUSH_TIMEOUT_S,
+            env=child_env({PYTHON_ENV: sys.executable}),
+        )  # fmt: skip
+    except subprocess.TimeoutExpired:
+        return 124, f'git push timed out after {_PUSH_TIMEOUT_S} s'
+    return done.returncode, (done.stdout.strip() or done.stderr.strip())
+
+
+def _last(said: str) -> str:
+    return said.splitlines()[-1] if said else ''
+
+
+def _origin_tip(root: Path, branch: str) -> str:
+    """The sha origin shows for *branch*, read through the retry door; ``''`` when it shows none."""
+    report = run_network_verb(
+        [_GIT, '-C', str(root), 'ls-remote', '--heads', 'origin', f'refs/heads/{branch}'],
+        attempts=_READ_ATTEMPTS, timeout=_READ_TIMEOUT_S,
+    )  # fmt: skip
+    return _head_sha(report.attempts[-1].output, branch) if report.ok and report.attempts else ''
+
+
+def _landed(root: Path, branch: str) -> str:
+    """Origin's sha for the just-pushed *branch*, read once per :data:`_LANDING` wait until it shows one."""
+    for wait in _LANDING:
+        time.sleep(wait)
+        if seen := _origin_tip(root, branch):
+            return seen
+    return ''
+
+
+def _unpushed(branch: str, code: int, said: str) -> str:
+    """Why the claim push did not land (origin shows no ref after every read), and its door; nothing was kept."""
+    again = f'`python -m dev_lab.dev.task start {branch.removeprefix(PREFIX)}`'
+    if code != 0:
+        return (
+            f'the claim push of {branch} failed and origin shows no {branch} after {len(_LANDING)} reads, so '
+            f'nothing was claimed and no branch, worktree or PR was kept:\n'
+            f'{said}\nDoor: clear what the push names above, then claim again: {again}'
+        )
+    return (
+        f'origin does not show {branch} at the claim commit after {len(_LANDING)} reads, though its push exited 0 '
+        f'({said or "no output"}); no branch, worktree or PR was kept here.\nDoor: claim again, {again}; if the ref '
+        f'appears on origin meanwhile, it is your own claim: `python -m dev_lab.dev.task start --take '
+        f'{branch.removeprefix(PREFIX)}` resumes it at once'
+    )
 
 
 def _refusal(root: Path, branch: str, *, detail: str = '') -> str:
@@ -203,29 +464,39 @@ def _refusal(root: Path, branch: str, *, detail: str = '') -> str:
     )
 
 
-def _take(root: Path, branch: str, now: datetime, policy: Windows) -> str:
+def _take_check(root: Path, branch: str, now: datetime, policy: Windows, me: str, *, fetch: bool = True) -> str:
+    """The holder of *branch* once a takeover by *me* is admitted; *fetch* False reads origin with ``ls-remote``."""
     if not _exists(root, branch):
         msg = (
             f'{branch} is not on origin: there is nothing to take over.\n'
             f'Door: claim it, `python -m dev_lab.dev.task start {branch.removeprefix(PREFIX)}`'
         )
         raise TaskRefused(msg)
-    who, since = _held(root, branch)
+    who, since = _held(root, branch) if fetch else _held_remote(root, branch)
     here = _worktree_of(root, branch)
     window, where = (policy.local, 'on this machine') if here else (policy.remote, 'on another machine')
-    if (age := now - since) < window:
+    own = bool(me) and who == me  # the session id owns the claim; the machine only picks another's window
+    if not own and (age := now - since) < window:
         msg = (
             f'{branch} is held by {who} {where}, last pushed {_when(since)}: it may be taken over after {window} '
             f'without a push, {_wait(window - age)} from now.\nDoor: ask its holder to push and hand it over, or '
             f'claim another feature of the task'
         )
         raise TaskRefused(msg)
+    return who
+
+
+def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str) -> str:
+    who = _take_check(root, branch, now, policy, me)
+    own = bool(me) and who == me
+    here = _worktree_of(root, branch)
     if here is None:
         here = _place(root, branch)
         if _git(root, 'rev-parse', '--verify', '-q', f'refs/heads/{branch}')[0] == 0:
             _must(root, 'worktree', 'add', '-q', str(here), branch)
         else:
             _must(root, 'worktree', 'add', '-q', '-b', branch, str(here), f'refs/remotes/origin/{branch}')
+    _wire_claim(here, branch)
     _must(here, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
     code, said = _git(here, 'merge', '--ff-only', '-q', f'refs/remotes/origin/{branch}')
     if code != 0:
@@ -234,4 +505,6 @@ def _take(root: Path, branch: str, now: datetime, policy: Windows) -> str:
             f'Door: merge origin/{branch} there (never force), then push'
         )
         raise TaskRefused(msg)
+    if own:
+        return f'[task] resumed {branch}, your own claim; continue in {here.as_posix()}'
     return f'[task] took over {branch} from {who}; continue in {here.as_posix()} (your next commit records the handoff)'

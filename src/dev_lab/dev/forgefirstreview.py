@@ -4,7 +4,7 @@
   (:func:`dev_lab.dev.reviewlenses.missed_lens`). ANY seat may post -- no roster, no count -- except the PR's own
   author seat (:func:`author_seat`, the provenance stamp opening the PR body). It is ONE comment per seat and head
   (seat, verdict, findings, missed lens, head sha, own change), the seat being the session's machine
-  (:func:`dev_lab.dev.taskauthority.seat`).
+  (:func:`dev_lab.dev.taskdecider.seat`).
 * WHAT STANDS: a seat's LATEST verdict. A ``changes`` verdict stands across pushes until the same seat approves a
   later head or the integrator (the session or task holding the integrator consent credential,
   :func:`dev_lab.dev.hpcaccount.session.holder`) overrides it by name with a reason (:func:`override`, recorded
@@ -203,3 +203,7 @@ def first_review_walls(client: Client, pull: PullRequest) -> list[Wall]:
         )
         for one in standing_changes(client, pull.number)
     ]
+
+
+# ORIGINAL: seat first review, any seat's verdict on a PR head (D441/D442, 2026-12-02)
+__provenance__ = ('original',)

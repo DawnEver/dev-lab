@@ -171,3 +171,6 @@ def unable(client: Client, pull: PullRequest, host: str, why: str) -> str:
     if latest is None or (latest.state, latest.description) != ('error', said):
         post_review(client, head, state='error', description=said)
     return f'#{pull.number} {head[:12]}: {said}'
+
+
+__provenance__ = ('original',)
