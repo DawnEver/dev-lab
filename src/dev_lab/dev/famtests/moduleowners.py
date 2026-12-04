@@ -37,20 +37,21 @@ def _values(node: object, where: str, key: str) -> Iterator[tuple[str, object]]:
             if name == key and not isinstance(value, (dict, list)):
                 yield where, value
             else:
-                yield from _values(value, f'{where}.{name}' if where else name, key)
+                yield from _values(cast('object', value), f'{where}.{name}' if where else name, key)
     elif isinstance(node, list):
         for n, value in enumerate(cast('list[object]', node)):
-            ident = cast('dict[str, object]', value).get('id') if isinstance(value, dict) else None
+            row = cast('dict[str, object]', value) if isinstance(value, dict) else {}
+            ident = row.get('id')
             label = str(ident) if ident is not None and '.' not in where else f'{where}[{n}]'
-            yield from _values(value, label, key)
+            yield from _values(cast('object', value), label, key)
 
 
 def owner_problems(paths: Iterable[Path], *, key: str, root: Path) -> tuple[int, list[str]]:
     """``(owner values read, one line per value naming a task or seat)`` over the TOML *paths*."""
-    read, found = 0, []
+    read, found = 0, list[str]()
     for path in paths:
         rel = path.relative_to(root).as_posix()
-        for where, value in _values(tomllib.loads(path.read_text(encoding='utf-8')), '', key):
+        for where, value in _values(cast('object', tomllib.loads(path.read_text(encoding='utf-8'))), '', key):
             read += 1
             if not (isinstance(value, str) and is_module_path(value)):
                 found.append(f'{rel}: row {where}: {key} = "{value}" names a task or seat: {DOOR}')
