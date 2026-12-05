@@ -6,8 +6,8 @@ Split from :mod:`dev_lab.dev.retentionplan` (MODULE-SIZE-ALARM); its module docs
 
 * ``build-cache-finished``: a run tree retention KEEPS although its run is FINISHED (every part recorded, not live, no
   job of it queued or running -- a failed run cited within ``failed_keep``) still holds what its jobs built:
-  :data:`TREE_CACHES` and every ``__pycache__``. A verdict never reads them, and a re-run rebuilds them, so they go and
-  the tree's sources and streams stay. A tree in flight is never entered.
+  :data:`TREE_CACHES` (``output/`` among them) and every ``__pycache__``. A verdict never reads them, and a re-run
+  rebuilds them, so they go and the tree's sources and streams stay. A tree in flight is never entered.
 * ``venv-not-current`` (the streamed rule of :mod:`dev_lab.dev.accountsweep`, now every tick too): a
   ``<root>/repos/<repo>/.venvs/<name>`` the repo's ``.venv`` pointer does not name, past ``min_age`` and not being
   built. A checkout holding a commit on no remote is SALVAGED, never touched (``hpcaccount salvage``): none of its
@@ -35,12 +35,13 @@ __all__ = [
 
 CACHE_RULE: Final = 'build-cache-finished'
 VENV_RULE: Final = 'venv-not-current'
-#: What a run's jobs build inside its tree, relative to it: the cargo target and the checkout's native build.
-TREE_CACHES: Final = ('rust/target', '.lab-native')
+#: What a run's jobs build inside its tree, relative to it: the cargo target, the checkout's native build, and the
+#: run's ``output/`` (records, stores, exports a verdict never reads -- user order 2026-12-05).
+TREE_CACHES: Final = ('rust/target', '.lab-native', 'output')
 #: Python's bytecode cache, wherever it lies in a tree.
 PYCACHE: Final = '__pycache__'
 #: Never walked for a bytecode cache: git's own, and what goes whole by :data:`TREE_CACHES`.
-_UNWALKED: Final = frozenset({'.git', 'target', '.lab-native', '.lab-ci'})
+_UNWALKED: Final = frozenset({'.git', 'target', '.lab-native', 'output', '.lab-ci'})
 
 
 def _pycaches(tree: Path) -> list[Path]:
