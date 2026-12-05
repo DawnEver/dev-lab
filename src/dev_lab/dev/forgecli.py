@@ -235,7 +235,7 @@ def _dispatch(
         ('pr', 'edit'): lambda: forgepr.pr_edit(
             client,
             args.number,
-            body=forgepr.edit_text(args) if args.body_file else None,
+            body=args.body,
             append=args.append_line,
             title=args.title,
         ),
