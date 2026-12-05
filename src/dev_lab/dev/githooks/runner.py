@@ -62,15 +62,17 @@ from dev_lab.dev.githooks._gitread import (
     worktree_diff,
 )
 from dev_lab.dev.githooks._rowdoor import door_lines, known_door
-from dev_lab.dev.githooks.gitfailure import git_failed
+from dev_lab.dev.githooks.gitfailure import git_failed, git_timed_out
 from dev_lab.dev.githooks.table import ADVISORY, STAGES, Hook, hook_table
 
 __all__ = [
     'IMPORT_ERROR_ENV',
     'PUSH_URL_ENV',
+    'ROW_TIMEOUT_S',
     'borrowed_interpreter',
     'in_process',
     'resolve',
+    'row_timed_out',
     'run_stage',
 ]
 
@@ -112,19 +114,37 @@ def _chunks(paths: Sequence[str]) -> list[list[str]]:
 Runner = Callable[[list[str], Path, str | None, Mapping[str, str]], tuple[int, str]]
 
 
-def _subprocess_runner(argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str]) -> tuple[int, str]:
-    done = _door.run(
-        argv,
-        cwd=cwd,
-        input=stdin,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        check=False,
-        env={**os.environ, **env},
+#: The wall on one hook row's command: a row is a lint or a gate, never a build; a row that outruns it is stuck.
+ROW_TIMEOUT_S: Final = 900
+
+
+def row_timed_out(argv: Sequence[str], wall: float) -> str:
+    """The one line a row's command that outran *wall* leaves: the command, the wall, the door."""
+    return (
+        f'[githooks] GITHOOKS-ROW-TIMEOUT -- `{" ".join(argv)}` outran its {wall:g}s wall and was stopped. '
+        f'Door: run that command alone to see where it stalls (a lock, a network read, a prompt), fix it, '
+        f'and retry the git command.\n'
     )
+
+
+def _subprocess_runner(argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str]) -> tuple[int, str]:
+    try:
+        done = _door.run(
+            argv,
+            cwd=cwd,
+            input=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            check=False,
+            env={**os.environ, **env},
+            timeout=ROW_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as slow:
+        said = slow.output if isinstance(slow.output, str) else ''
+        return 1, f'{said}{row_timed_out(argv, ROW_TIMEOUT_S)}'
     return done.returncode, done.stdout or ''
 
 
@@ -309,6 +329,9 @@ def run_stage(
         )
     except subprocess.CalledProcessError as failed:
         emit(git_failed(stage, failed), err=True)
+        return 1
+    except subprocess.TimeoutExpired as slow:
+        emit(git_timed_out(stage, slow), err=True)
         return 1
 
 

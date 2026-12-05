@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -290,3 +291,19 @@ def test_a_host_with_no_fitting_python_is_refused_before_any_bootstrap_starts(tm
     assert 'python install ">=9.0"' in said
     assert boot.ran == []
     assert not (root / '.venvs' / 'build.lock').exists()
+
+
+def test_a_bootstrap_that_outruns_its_wall_fails_with_one_line_naming_the_step(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """The post-checkout follow never waits on a bootstrap forever, nor ends silently when it stops one."""
+
+    def slow(argv: list[str], **kwargs: object) -> object:
+        assert kwargs['timeout'] == venvfollow.BOOTSTRAP_TIMEOUT_S
+        raise subprocess.TimeoutExpired(argv, venvfollow.BOOTSTRAP_TIMEOUT_S)
+
+    monkeypatch.setattr(venvfollow._door, 'run', slow)
+    assert venvfollow._bootstrap(tmp_path) == 1
+    said = capsys.readouterr().err
+    assert f'outran its {venvfollow.BOOTSTRAP_TIMEOUT_S}s wall' in said
+    assert 'Door:' in said
