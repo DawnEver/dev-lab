@@ -287,3 +287,44 @@ def test_a_consent_code_watcher_inside_its_timeout_bound_is_never_reaped(tmp_pat
     assert _find(census, tmp_path) == []
     orphan = _p(204, 999, grant, age=700.0)
     assert _find([orphan], tmp_path) == [204], 'PLANTED CONTROL: the same module unbounded, past its budget, is reaped'
+
+
+_CLAUDE = 'C:/npm/claude-code/bin/claude.exe'
+_BREAKGLASS = f'{_OLD_VENV} -m dev_lab.dev.forge pr breakglass 3156 --queue'
+
+
+def _owned(census: list[Process], tmp_path: Path, owners: dict[int, int], me: int = 1) -> list[int]:
+    found = reap.find(census, me=me, transcripts=tmp_path, now=time.time(), owner=owners.get)
+    return [hit.process.pid for hit in found]
+
+
+def test_a_background_run_of_a_live_session_is_kept_though_its_shell_is_dead(tmp_path: Path) -> None:
+    """2026-12-05: a harness's per-call shell exits by design; the run's environment names its live session."""
+    census = [_p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE), _p(48996, 46696, _BREAKGLASS)]
+    assert _owned(census, tmp_path, {48996: 5}) == []
+
+
+def test_a_reaper_in_one_session_spares_another_live_sessions_run(tmp_path: Path) -> None:
+    census = [
+        _p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE), _p(6, 2, _CLAUDE, age=90000.0, exe=_CLAUDE),
+        _p(7, 6, _SHELL), _p(48996, 46696, _BREAKGLASS),
+    ]  # fmt: skip
+    assert _owned(census, tmp_path, {48996: 5, 7: 6}, me=7) == []
+
+
+def test_a_run_whose_owning_session_is_gone_is_judged_by_its_budget(tmp_path: Path) -> None:
+    census = [_p(48996, 46696, _BREAKGLASS)]
+    assert _owned(census, tmp_path, {48996: 5}) == [48996]
+
+
+def test_an_owner_pid_recycled_or_no_session_does_not_spare(tmp_path: Path) -> None:
+    young = _p(5, 2, _CLAUDE, age=10.0, exe=_CLAUDE)
+    editor = _p(5, 2, 'C:/x/editor.exe', age=90000.0)
+    for owner in (young, editor):
+        assert _owned([owner, _p(48996, 46696, _BREAKGLASS)], tmp_path, {48996: 5}) == [48996]
+
+
+def test_a_hung_hook_is_reaped_even_inside_a_live_session(tmp_path: Path) -> None:
+    """A hook's orphan answers no one, whichever session it inherited."""
+    census = [_p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE), _p(10, 999, _WALLS)]
+    assert _owned(census, tmp_path, {10: 5}) == [10]
