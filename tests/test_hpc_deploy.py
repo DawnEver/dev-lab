@@ -439,6 +439,23 @@ def test_a_token_the_api_refuses_is_refused_before_anything_changes(
     assert box.run(*DECLARE) == 0
 
 
+def test_an_account_wide_phase_that_fails_alarms_every_repo_it_would_serve(box: Box) -> None:
+    """A failed upgrade is never only a log line: the stopped phase raises one ``run`` alarm per repo it would serve.
+
+    PLANTED CONTROL: the same deploy with the API allowed raises none.
+    """
+    box.refused_api['beta'] = 'GET /api/v1/user refused'
+    assert box.run(*DECLARE) == 2
+    alarmed = [repo for repo, _subject, _body in box.alarms]
+    assert len(alarmed) == 3, 'the kit and both repos'
+    assert {f'{URL}/alpha.git', f'{URL}/beta.git'} <= set(alarmed)
+    assert all('[credentials]' in subject for _repo, subject, _body in box.alarms)
+    box.refused_api.clear()
+    box.alarms.clear()
+    assert box.run(*DECLARE) == 0
+    assert box.alarms == []
+
+
 def test_a_repo_the_family_binds_elsewhere_is_never_api_checked_even_before_its_first_clone(
     box: Box, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

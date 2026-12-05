@@ -877,3 +877,25 @@ def test_the_closing_line_counts_each_outcome(tmp_path: Path) -> None:
     code, said, _ = _outcome(tmp_path, {'alice': 3, 'bob': 0})
     assert code == 1
     assert said[-1] == 'deploy-fleet: 2 started (alice, bob): 1 exit 0, 1 not 0'
+
+
+def test_a_fleet_deploy_that_refuses_or_breaks_an_account_raises_one_run_alarm(tmp_path: Path) -> None:
+    """A failed upgrade is never only a log line: one ``run`` alarm keyed ``deploy-fleet`` carries the closing line.
+
+    PLANTED CONTROL: the same run where every account exits 0 raises none, and a dry run never alarms.
+    """
+    from dev_lab.dev.forgealarm import RUN, Alarm  # noqa: PLC0415 -- local to the one test that needs it
+
+    def run(code: int, *, dry_run: bool = False) -> list[Alarm]:
+        raised: list[Alarm] = []
+        deploy_fleet(
+            _FLEET, ('alice',), home=tmp_path, source=_source(tmp_path), dry_run=dry_run, say=lambda _l: None,
+            launch=lambda _dest, _command, _log: code, alarm=raised.append,
+        )  # fmt: skip
+        return raised
+
+    assert run(0) == [], 'CONTROL: every account exited 0'
+    assert run(1, dry_run=True) == [], 'CONTROL: a dry run deploys nothing and alarms nothing'
+    (alarm,) = run(1)
+    assert (alarm.kind, alarm.about, alarm.repo) == (RUN, 'deploy-fleet', _URL)
+    assert '1 not 0' in alarm.body

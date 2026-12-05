@@ -58,6 +58,7 @@ __all__ = [
     'load_enrollment',
     'missing',
     'ops_door',
+    'ops_door_of',
     'prepare',
     'run',
 ]
@@ -101,9 +102,25 @@ def ops_door(forge_config: Path, verb: tuple[str, ...] = ('forge',)) -> OpsDoor:
 
     """
     try:
-        access = tomllib.loads(forge_config.read_text(encoding='utf-8')).get('ops', {}).get('access', {})
-    except (OSError, tomllib.TOMLDecodeError) as failed:
+        text = forge_config.read_text(encoding='utf-8')
+    except OSError as failed:
         msg = f'the forge host file {forge_config} could not be read: {failed}'
+        raise EnrollRefused(msg) from failed
+    return ops_door_of(str(forge_config), text, verb)
+
+
+def ops_door_of(name: str, text: str, verb: tuple[str, ...] = ('forge',)) -> OpsDoor:
+    """:func:`ops_door` of host file text *text* (named *name* in a refusal), read wherever it lives (the forge).
+
+    Raises:
+        EnrollRefused: *text* is no TOML, or declares no such ``[ops.access]`` line.
+
+    """
+    forge_config = name
+    try:
+        access = tomllib.loads(text).get('ops', {}).get('access', {})
+    except tomllib.TOMLDecodeError as failed:
+        msg = f'the forge host file {name} could not be read: {failed}'
         raise EnrollRefused(msg) from failed
     account = str(access.get('account') or '')
     for line in access.get('commands', []):

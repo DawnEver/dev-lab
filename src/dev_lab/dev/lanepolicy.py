@@ -90,6 +90,11 @@ class Policy:
     #: How many commits behind ``origin/<integration>`` a branch may sit: ``forge serve`` raises an
     #: ``integration`` alarm for a child branch past it; no local push reads it (:mod:`dev_lab.dev.forgeintegration`).
     behind_max: int = 20
+    #: How many commits ``origin/<integration>`` may stand ahead of ``origin/<trunk>`` before ``forge serve`` raises
+    #: the ``integration`` alarm ``trunk behind`` (:mod:`dev_lab.dev.trunkbehind`, PROPOSED); it refuses nothing.
+    trunk_behind_max: int = 50
+    #: How old integration's oldest commit the trunk lacks may grow before that alarm (a duration).
+    trunk_behind_age: str = '48 h'
     #: INTEGRATION-TAKES-ONLY-FORGE-MERGES from this sha on: the forge merges a PR into the integration branch
     #: server-side once it is green (:mod:`dev_lab.dev.forgemerge`), and a client push adding any commit to
     #: it is refused (:mod:`dev_lab.dev.sessionbranch`). ``''``: the integrator merges and pushes.
