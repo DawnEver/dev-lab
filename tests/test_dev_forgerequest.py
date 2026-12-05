@@ -550,6 +550,7 @@ def test_a_request_is_published_only_when_a_host_could_reproduce_it(tmp_path: Pa
     unlocked = _request(repo, tips, 'femm_goldens', locked=False)
     forge = _Publisher()
     for producer, at, why in (
+        ('femm_goldens', sha[:12], 'full 40-hex commit SHA'),
         ('rm_rf', sha, 'declares no'),
         ('femm_goldens', _orphan(repo, sha), 'origin serves no ref'),
         ('femm_goldens', unlocked, 'commits no uv.lock'),

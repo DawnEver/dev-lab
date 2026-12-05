@@ -235,11 +235,16 @@ def parse_deadline(body: str) -> datetime | None:
     return when if when.tzinfo is not None else None
 
 
+def is_full_sha(value: str) -> bool:
+    """Whether *value* is a complete commit SHA accepted by a request host."""
+    return _SHA.fullmatch(value.lower()) is not None
+
+
 def parse_body(body: str) -> tuple[str, str]:
     """``(producer, sha)`` a request body names; ``''`` for one it does not name well."""
     found = {match['key']: match['value'] for match in _LINE.finditer(body or '')}
     producer, sha = found.get('producer', ''), found.get('sha', '').lower()
-    return (producer if RESOURCE_NAME.match(producer) else '', sha if _SHA.match(sha) else '')
+    return (producer if RESOURCE_NAME.match(producer) else '', sha if is_full_sha(sha) else '')
 
 
 def parse_paths(body: str) -> tuple[str, ...]:
