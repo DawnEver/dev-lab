@@ -22,7 +22,7 @@ from dev_lab.dev._netverb_argv import is_network_verb
 from dev_lab.dev.diskfull import DiskFull
 from dev_lab.dev.netverb import Diagnosis, run_network_verb
 
-__all__ = ['CHILD_WALL_S', 'init_submodules', 'run_change']
+__all__ = ['CHILD_WALL_S', 'failure_line', 'init_submodules', 'run_change']
 
 #: A HANG DETECTOR on the child process, not a performance bound. Thirty minutes is the wall the
 #: family's `gate` tier already declares for a whole verdict run: a dependency change still running
@@ -52,6 +52,8 @@ def run_change(
             raise DiskFull.of(report.attempts[-1].output)
         if not report.ok:
             emit(f'[netverb] {report.remedy}', err=True)
+            said = [line.strip() for line in report.attempts[-1].output.splitlines() if line.strip()]
+            _FAILED[:] = said[-1:] or [f'exit code {report.returncode}, no output']
         return report.returncode
     options: dict[str, Any] = {'check': False, 'timeout': timeout}
     if cwd is not None:
@@ -59,6 +61,15 @@ def run_change(
     if environment is not None:
         options['env'] = environment
     return run(list(argv), **options).returncode
+
+
+#: The last line a failed resolving child printed: the cause a bootstrap's closing refusal names.
+_FAILED: list[str] = []
+
+
+def failure_line() -> str:
+    """The last line the most recent failed resolving command printed; ``''`` when none failed."""
+    return _FAILED[-1] if _FAILED else ''
 
 
 def _read(run: Callable[..., Any]) -> Callable[..., Any]:

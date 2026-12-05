@@ -289,7 +289,7 @@ def refused(record: Path | None) -> tuple[str, ...]:
                 'job as a `[tool.dev_lab.requests.<name>]` row with `mem = "<n> GiB"` (dev_lab.dev.forgerequest); '
                 f'{door}'
             )
-        return (f'not run -- the box did not admit it: {ended}; {door}',)
+        return (f'NOT RUN -- it never ran: the box did not admit it: {ended}; {door}',)
     if ended is None:
         return (f'the box crashed: it left no record at {record} of how cargo ended',)
     if ended.reason == 'memory':
