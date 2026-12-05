@@ -95,6 +95,7 @@ from dev_lab.dev import (
     pushwatch,
     servelock,
     standby,
+    taskledger,
     walls,
 )
 from dev_lab.dev._forgecli_stop import stopped_said
@@ -215,7 +216,7 @@ def _dispatch(
     verbs: dict[tuple[str, str], Callable[[], Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]]] = {
         ('issue', 'list'): lambda: client.issue_list(state=args.state, limit=args.limit, labels=args.label),
         ('issue', 'view'): lambda: client.issue_view(args.number),
-        ('issue', 'create'): lambda: _created(client, args),
+        ('issue', 'create'): lambda: _created(client, args, root),
         ('issue', 'comment'): lambda: _commented(client, args),
         ('issue', 'close'): lambda: issuetracked.close(
             client, root, args.number, args.verified, load_policy(root).integration
@@ -284,11 +285,17 @@ def _pulls(client: Client, args: argparse.Namespace) -> tuple[PullRequest, ...]:
     return listed[: args.limit]
 
 
-def _created(client: Client, args: argparse.Namespace) -> Issue:
+def _created(client: Client, args: argparse.Namespace, root: Path) -> Issue:
     """Open the issue; one labeled :data:`~dev_lab.dev.issuetracked.TRACKED` only when its body is a plan."""
     if issuetracked.TRACKED in args.label and (said := issuetracked.plan_refusal('the issue', args.body)):
         raise issuetracked.TrackedRefused(said)
-    return issuekind.create(client, args.title, args.body, args.kind, args.label)
+    return issuekind.create(client, args.title, args.body, args.kind, [*args.label, *_subscription(root)])
+
+
+def _subscription(root: Path) -> tuple[str, ...]:
+    """``task:<slug>`` when *root* is on a head ``pr/<slug>/<feature>``: the task hears the issue it opened."""
+    slug = taskledger.slug_on(taskledger.branch_of(root))
+    return () if slug is None else (f'task:{slug}',)
 
 
 def _relabeled(client: Client, args: argparse.Namespace) -> Issue:

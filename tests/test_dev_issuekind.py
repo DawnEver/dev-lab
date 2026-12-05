@@ -184,3 +184,22 @@ def test_create_then_view_returns_its_labels_through_the_cli(monkeypatch, capsys
     plain = forge.add_issue('plain')
     assert forgecli.issue_and_pr(['issue', 'view', str(plain), '--json'], cwd=tmp_path, env={}) == 0
     assert json.loads(capsys.readouterr().out)['labels'] == [], 'PLANTED CONTROL: an unlabeled issue lists none'
+
+
+@pytest.mark.parametrize(
+    ('branch', 'expected'),
+    [
+        ('pr/v1-migration/thermal-ladder', ['kind:need', 'a', 'task:v1-migration']),
+        ('integrate/main', ['kind:need', 'a']),
+    ],
+)
+def test_an_issue_created_on_a_task_head_subscribes_that_task(monkeypatch, tmp_path, branch, expected) -> None:
+    # TASK-HEARS-ITS-FORGE-EVENTS: a question or wall a seat opens from pr/<slug>/<feature> must reach that task's
+    # queue (v1 #842: 1073 events queued, none of the seat's own issues labeled). The control: no task head, no label.
+    forge = StateForge()
+    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
+    monkeypatch.setattr(_forgecli_args, 'refused', lambda *_a: None)
+    monkeypatch.setattr(forgecli.taskledger, 'branch_of', lambda _cwd: branch)
+    argv = ['issue', 'create', '--title', 't', '--kind', 'need', '--label', 'a']
+    assert forgecli.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
+    assert [name for _n, name in forge.labeled] == expected

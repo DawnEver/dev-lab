@@ -7,9 +7,10 @@ file, and the old bytes copied into a dated backup first, so every door's change
 
 from __future__ import annotations
 
-import os
 from datetime import UTC, datetime
 from pathlib import Path
+
+from lab_commons.compute.durable import durable_text
 
 __all__ = ['backups_dir', 'replace_backed_up']
 
@@ -29,7 +30,5 @@ def replace_backed_up(path: Path, text: str, backups: Path) -> Path:
     backup = backups / f'{path.name}.{datetime.now(UTC):%Y%m%dT%H%M%SZ}'
     if path.is_file():
         backup.write_bytes(path.read_bytes())
-    staged = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-    staged.write_text(text, encoding='utf-8')
-    staged.replace(path)
+    durable_text(path, text)
     return backup

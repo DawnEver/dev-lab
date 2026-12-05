@@ -86,6 +86,7 @@ from importlib import metadata
 from pathlib import Path
 from typing import Final
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.log import emit
 
 from dev_lab.dev import floors, gitdirs
@@ -272,10 +273,7 @@ def _write_journal(path: Path | None, digest: str, dirs: dict[str, list]) -> Non
     if path is None:
         return
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix('.tmp')
-        tmp.write_text(json.dumps({'digest': digest, 'dirs': dirs}), encoding='utf-8')
-        tmp.replace(path)
+        durable_text(path, json.dumps({'digest': digest, 'dirs': dirs}))
     except OSError:
         return  # a journal is a cache: an unwritable one costs the next scan a full walk, never a verdict
 
