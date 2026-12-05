@@ -56,6 +56,7 @@ from lab_commons.proc import kill_process_tree
 from dev_lab.dev import indexlock
 from dev_lab.dev._reap_rows import BOX_HOLDER, HOOK_ROWS, IDLE_SESSION, ORPHANS, Signature
 from dev_lab.dev.harness import context
+from dev_lab.dev.sessionowner import owner
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
@@ -195,6 +196,22 @@ def _inside_bound(table: Mapping[int, Process], one: Process) -> float | None:
     return None
 
 
+def _session_lives(table: Mapping[int, Process], one: Process, owner: Callable[[int], int | None]) -> int | None:
+    """The live agent session *one*'s environment names as its owner (:mod:`dev_lab.dev.sessionowner`); else ``None``.
+
+    A harness backgrounds a run under a per-call shell that exits by design, so a live session's background run
+    always has a dead parent (2026-12-05: four integrator landings, ``timeout 1500 python -m dev_lab.dev.forge pr
+    breakglass``, were reaped as family-module orphans). While the session it names lives -- this reaper's or any
+    other -- the tree is no one's leak, whatever its parent chain or budget says.
+    """
+    pid = owner(one.pid)
+    session = table.get(pid) if pid is not None else None
+    if session is None or not _is_session(session):
+        return None
+    recycled = session.age_s is not None and one.age_s is not None and session.age_s < one.age_s
+    return None if recycled else session.pid
+
+
 def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature]) -> Finding | None:
     """A matched process past its budget whose parent is gone.
 
@@ -251,11 +268,14 @@ def find(
     now: float,
     held: Collection[int] = (),
     claimed: Collection[int] = (),
+    owner: Callable[[int], int | None] = lambda _pid: None,
 ) -> list[Finding]:
     """Every leaked ROOT in *census*: no finding sits inside another's tree, and none inside *me*'s own tree.
 
     *held* are the pids holding a box claim that may not outlive their launcher; *claimed* every pid holding any claim
-    (:func:`_claims`): no orphan row matches a tree that contains one.
+    (:func:`_claims`): no orphan row matches a tree that contains one. *owner* names the session pid a process's
+    environment inherited (:func:`dev_lab.dev.sessionowner.owner`): a tree whose owning session lives is never an
+    orphan or a stray box holder -- a hook row excepted, whose orphan answers no one.
     """
     table = {one.pid: one for one in census}
     chain = _ancestors(table, me)
@@ -268,6 +288,8 @@ def find(
             continue
         orphan = None if claimed and _subtree(table, one.pid) & set(claimed) else _orphan(table, one, rows)
         hit = orphan or _box_holder(table, one, held) or _idle(one, idle, transcripts, now)
+        if hit is not None and hit.row not in HOOK_ROWS and hit.row is not idle and _session_lives(table, one, owner):
+            continue
         if hit is not None:
             found.append(hit)
     inner: set[int] = set()
@@ -314,7 +336,9 @@ def _found() -> tuple[list[Finding], int] | None:
         emit('reap: the process table could not be read; nothing was judged', err=True)
         return None
     claimed, held = _claims()
-    found = find(census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=held, claimed=claimed)
+    found = find(
+        census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=held, claimed=claimed, owner=owner
+    )
     return found, len(census)
 
 
