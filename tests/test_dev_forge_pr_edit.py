@@ -83,11 +83,11 @@ def test_an_edit_naming_neither_a_body_nor_a_line_is_refused_before_any_call(ser
         pr_edit(_client(Forge('f.example', 'o', 'r'), _Loopback(server)), 9)
     assert _Recorder.received == []
     body = tmp_path / 'body.md'
-    body.write_text('from a file\n', encoding='utf-8')
+    body.write_bytes(b'from a file\r\n')
     _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     argv = ['pr', 'edit', '9', '--body-file', str(body)]
     assert issue_and_pr(argv, cwd=repo, env=env, transport=_Loopback(server)) == 0
-    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'body': 'from a file\n'})]
+    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'body': 'from a file\r\n'})]
 
 
 @pytest.mark.parametrize(('forge', 'host', 'root'), CASES)
