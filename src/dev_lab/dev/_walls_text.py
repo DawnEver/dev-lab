@@ -41,8 +41,10 @@ _DOOR: Final = re.compile(r'(?im)^[ \t]*([a-z][\w.-]*):[ \t]+(?:refused|denied|b
 _DENIAL: Final = re.compile(r'(?i)\b(?:hook error|denied|refused|blocked|not permitted|not allowed)\b')
 #: A refusal line as the deny engine and the refusal printers emit one: ``<RULE-ID>: ...`` at the start of a line,
 #: after the harness's ``<Event>:<Tool> hook error:`` prefix if any. An id anywhere else is tool OUTPUT (a grep hit,
-#: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall.
-_RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
+#: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall. The bare
+#: FIRST-REVIEW marker introduces review prose, even when that prose describes a refusal. A wrapped hook refusal or
+#: the actual LANDING-NEEDS-FIRST-REVIEW-ANSWERED rule still counts.
+_RULE_LINE: Final = re.compile(r'(?m)^(?!FIRST-REVIEW:)(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
 #: The harness's first line of a failed shell call, before the program's own text.
 _EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
 #: The git hook runner's own refusal line (:mod:`dev_lab.dev.githooks.runner`), at a line start.
