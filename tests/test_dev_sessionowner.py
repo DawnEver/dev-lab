@@ -29,4 +29,4 @@ def test_a_childs_inherited_owner_is_read_from_its_environment() -> None:
 
 def test_an_unreadable_or_absent_process_names_no_owner() -> None:
     assert sessionowner.owner(2**22 + 7) is None
-    assert sessionowner._parse('A=1\0=C:=x\0CLAUDE_PID=9\0') == {'A': '1', 'CLAUDE_PID': '9'}
+    assert sessionowner._parse('A=1\0=C:=x\0CLAUDE_PID=9\0') == {'A': '1', '=C:': 'x', 'CLAUDE_PID': '9'}

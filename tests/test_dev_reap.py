@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 from lab_commons.census import Process
 
+from dev_lab.dev import _reap_rows as reap_rows
 from dev_lab.dev import liverun, reap, stoprun
 
 _OLD_VENV = 'C:/old/.venvs/abc-20261101T000000Z/Scripts/python.exe'
@@ -328,3 +329,15 @@ def test_a_hung_hook_is_reaped_even_inside_a_live_session(tmp_path: Path) -> Non
     """A hook's orphan answers no one, whichever session it inherited."""
     census = [_p(5, 2, _CLAUDE, age=90000.0, exe=_CLAUDE), _p(10, 999, _WALLS)]
     assert _owned(census, tmp_path, {10: 5}) == [10]
+
+
+@pytest.mark.parametrize(
+    'verb',
+    ['forge pr breakglass 3156 --queue', 'forge breakglass 3156', 'integrate promote', 'consent grant req.json'],
+)
+def test_a_detached_family_verb_outlives_the_catch_all_until_its_ceiling(tmp_path: Path, verb: str) -> None:
+    """A verb designed to outlive its launcher is no leak at 1 h; past DETACHED_VERB_S it is."""
+    pkg = 'ops' if verb.startswith('consent') else 'dev'
+    cmd = f'{_OLD_VENV} -m dev_lab.{pkg}.{verb}'
+    assert _find([_p(48996, 46696, cmd, age=3600.0)], tmp_path) == []
+    assert _find([_p(48996, 46696, cmd, age=reap_rows.DETACHED_VERB_S + 1)], tmp_path) == [48996]

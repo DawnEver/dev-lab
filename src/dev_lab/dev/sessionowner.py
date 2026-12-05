@@ -22,7 +22,9 @@ _WORD: Final = 8
 
 
 def _parse(block: str) -> dict[str, str]:
-    return dict(item.split('=', 1) for item in block.split('\0') if '=' in item[1:])
+    """``NAME=value`` entries of a NUL-separated block; Windows' ``=C:=...`` drive entries kept."""
+    cuts = ((item, item.find('=', 1)) for item in block.split('\0'))
+    return {item[:at]: item[at + 1 :] for item, at in cuts if at > 0}
 
 
 def _linux(pid: int) -> dict[str, str] | None:
