@@ -62,6 +62,8 @@ LEDGER_DIR: Final = 'tasks'
 _SLUG: Final = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 #: The namespace a task's PR heads live under: ``pr/<slug>/<feature>``.
 PREFIX: Final = 'pr/'
+#: The namespace of a module's integration branch, ``train/<slug>`` (D553, D555): it names the module's task itself.
+TRAIN_PREFIX: Final = 'train/'
 #: The one door to working on a task, named by every refusal that finds none.
 DOOR: Final = (
     'work on a branch pr/<slug>/<feature> of a task open in the task ledger (`git switch -c pr/<slug>/<feature>`, '
@@ -153,7 +155,13 @@ def slug_of(task: str) -> str:
 
 
 def slug_on(branch: str | None) -> str | None:
-    """The task slug a branch ``pr/<slug>/<feature>`` names, else ``None`` (any other branch, or detached)."""
+    """The task slug a branch ``pr/<slug>/<feature>`` or ``train/<slug>`` names, else ``None`` (any other, or detached).
+
+    A module integration branch ``train/<slug>`` (D553, D555) carries its module's task: seats commit there directly.
+    """
+    if branch and branch.startswith(TRAIN_PREFIX):
+        slug = branch[len(TRAIN_PREFIX) :]
+        return slug if re.fullmatch(_SLUG, slug) else None
     if not branch or not branch.startswith(PREFIX):
         return None
     slug, _, feature = branch[len(PREFIX) :].partition('/')
