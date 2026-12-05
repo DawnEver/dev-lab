@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 from _task_ledger import plant_ledger
 
-from dev_lab.dev import _task_io, task, taskpublish
+from dev_lab.dev import _task_io, netverb, task, taskpublish
 from dev_lab.dev._task_io import commit
 from dev_lab.dev.servelock import held
 
@@ -212,3 +213,26 @@ def test_a_conflict_is_refused_at_once_and_never_retried(
     assert said is not None
     assert 'conflicts' in said
     assert len(pushes) == 1, 'one round: a conflict is not retried'
+
+
+def test_every_publish_network_step_is_bounded_and_announced(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dead remote must never hang the door silently: each fetch and push carries a timeout and a deadline."""
+    seen: list[tuple[float | None, float | None]] = []
+    real = netverb.run_network_verb
+
+    def spy(
+        argv: list[str], *, cwd: Path, sleep: Callable[[float], None], timeout: float | None, deadline: float | None
+    ) -> netverb.Report:
+        seen.append((timeout, deadline))
+        return real(argv, cwd=cwd, sleep=sleep, timeout=timeout, deadline=deadline)
+
+    monkeypatch.setattr(netverb, 'run_network_verb', spy)
+    _local_commit(clone, 'bounded')
+    assert taskpublish.publish(clone) is None
+    assert seen
+    assert all(timeout == taskpublish.PUBLISH_TIMEOUT_S and deadline is not None for timeout, deadline in seen)
+    said = capsys.readouterr().err
+    assert 'fetching origin' in said
+    assert 'pushing to origin' in said

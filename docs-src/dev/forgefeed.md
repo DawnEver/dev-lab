@@ -33,7 +33,7 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   them by the checkout's origin, no task binding needed, and warns with the door while one is still unheard (hearer
   down, stale or not ticking; the repository under no `[repos]` entry): `dev_lab.dev.forumthreads`.
 - **Heard at the next prompt.** Each change lands in its task's queue (`python -m dev_lab.dev.forgefeed
-  task-pending <slug>` lists it); every session whose checkout is on a head `pr/<slug>/<feature>` of the task reads
+  task-pending <slug>` lists it); every session whose checkout is on the task's branch `pr/<slug>/integration` reads
   it once, through its own cursor. A cursor is per session and persisted under the machine home: an event
   read once is never replayed after the hearer or the session restarts, and one still being appended is read on
   the next take, never counted and lost (D319).

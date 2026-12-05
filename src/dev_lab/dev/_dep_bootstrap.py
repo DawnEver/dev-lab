@@ -22,6 +22,7 @@ from dev_lab.dev import (
     worktreeseeds,
 )
 from dev_lab.dev._dep_aftersync import after_sync
+from dev_lab.dev._dep_network import failure_line
 from dev_lab.dev._dep_publish import publish_built
 
 if TYPE_CHECKING:
@@ -30,7 +31,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.liverun import Census
 
-__all__ = ['floor_after', 'in_phases', 'prerequisites', 'settle', 'unbuildable']
+__all__ = ['floor_after', 'in_phases', 'prerequisites', 'settle', 'sync_refusal', 'unbuildable']
 
 
 def unbuildable(root: Path, environment: dict[str, str], *, dry_run: bool) -> str | None:
@@ -110,4 +111,19 @@ def settle(
     synced = not dry_run and not returncode
     if synced:
         floor_after(root, census)
+    elif not dry_run:
+        emit(sync_refusal(root, prefix, returncode, failure_line()))
     return returncode or (after_sync(root, python, run=run, relocked=relocked) if synced else 0) or stale
+
+
+def sync_refusal(root: Path, prefix: Path, returncode: int | None, cause: str) -> str:
+    """The ONE closing line of a failed sync: its cause (uv's last line) and its door, so no run ends on a warning.
+
+    Measured 2026-12-05: uv's ``Failed to bytecode-compile ... received: ""`` (endpoint protection holding the fresh
+    files) ended a bootstrap with no ``.venv`` and only uv's warning on screen.
+    """
+    said = cause or f'exit code {returncode}'
+    door = f're-run `dep --bootstrap {root}`; if it repeats, ask for an endpoint-protection exclusion of {prefix}'
+    if 'bytecode-compile' not in said:
+        door = f're-run `dep --bootstrap {root}`; if it repeats, fix the cause uv named above'
+    return f'REFUSED: uv sync exited {returncode} and {prefix} was not published -- cause: {said} -- door: {door}'

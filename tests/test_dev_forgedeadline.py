@@ -226,3 +226,11 @@ def test_an_unknown_pr_verb_is_answered_with_every_verb_and_its_meaning(capsys: 
     for verb, meaning in _forgecli_args.PR_MEANINGS.items():
         assert f'{verb:<17} {meaning}' in said
     assert _forgecli_args.unknown_pr_verb(['draft']) is None, 'PLANTED CONTROL: a real verb is not refused'
+
+
+def test_pr_comment_is_refused_naming_issue_comment_as_its_door(capsys: pytest.CaptureFixture[str]) -> None:
+    assert forgecli.main(['pr', 'comment', '5', '--body', 'x']) == 2
+    said = capsys.readouterr().err
+    assert '[forge] pr comment is not a verb' in said
+    assert 'Door: python -m dev_lab.dev.forge issue comment N --body B' in said
+    assert 'Door:' not in (_forgecli_args.unknown_pr_verb(['undraft']) or ''), 'PLANTED CONTROL: no door invented'

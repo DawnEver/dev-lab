@@ -145,6 +145,8 @@ class Admission:
     conflict: bool
     #: What git's own merge of the exact shas said when the forge flagged a conflict: its files, or a stale flag.
     conflict_note: str = ''
+    #: The head changes no path against its base: only claim commits (``task start``'s empty one) or a net-empty diff.
+    empty: bool = False
 
     @property
     def conflict_line(self) -> str:
@@ -198,7 +200,7 @@ def admission(
     missing = _verdict_gap(body)
     if any(_rust(p) for p in paths) and not _CARGO_LINE.search(body):
         missing.append(_NO_CARGO)
-    return Admission(review, reviewed, tuple(missing), conflict, conflict_note)
+    return Admission(review, reviewed, tuple(missing), conflict, conflict_note, empty=not paths)
 
 
 def _table(root: Path) -> dict[str, object]:

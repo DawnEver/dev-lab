@@ -63,7 +63,7 @@ def test_an_agent_on_no_task_branch_is_refused_naming_the_branch_door(tmp_path: 
     assert said is not None
     assert taskgate.RULE in said
     assert 'main is none' in said, 'the refusal names the branch it judged'
-    assert 'pr/<slug>/<feature>' in said
+    assert 'pr/<slug>/integration' in said
     assert '/task open' in said
 
 
@@ -167,8 +167,8 @@ def test_every_refusal_puts_its_door_on_a_line_of_its_own(tmp_path: Path, ledger
     """
     said = _every_refusal(tmp_path, ledger)
     assert all(text is not None and text.startswith(f'{taskgate.RULE}:') for text in said.values()), said
-    assert {name for name, text in said.items() if not walls.has_remedy(text or '')} == set()
-    assert {name for name, text in said.items() if walls.has_remedy(' '.join((text or '').splitlines()))} == set()
+    assert {name for name, text in said.items() if not walls.names_its_door(text or '')} == set()
+    assert {name for name, text in said.items() if walls.names_its_door(' '.join((text or '').splitlines()))} == set()
 
 
 def test_an_opened_pr_is_appended_through_the_task_door_to_the_branches_task(

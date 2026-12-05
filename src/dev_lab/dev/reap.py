@@ -18,6 +18,9 @@ Each is stopped with its WHOLE tree (:func:`lab_commons.proc.kill_process_tree`,
 session's bridge, its MCP servers and the monitor scripts it started go with it. NEVER TOUCHED: a process with a live
 parent that matches no idle session, a command line no row names, and this process's own tree -- its ancestors (the
 session running the reaper) and everything under them.
+A finding whose tree runs a writing git command (push, merge, rebase, cherry-pick, commit) or sits in a checkout
+holding ``index.lock`` or a merge, rebase or cherry-pick in progress is REPORTED, never stopped: a kill would leave
+the checkout half-done.
 
 The launch door (:mod:`lab_commons.launch`) makes a new leak rare; the reaper makes an old one, and what a POSIX
 ``SIGKILL`` leaves, visible. USER RULING D496: it runs WITH ``--apply`` automatically -- at session start and at
@@ -25,7 +28,8 @@ session stop (the ``SessionStart`` and ``Stop`` hooks, :data:`dev_lab.dev.agent_
 the machine hearer (:func:`sweep`, :mod:`dev_lab.dev.forgefeed`) -- and reports every stop it makes; it is also the
 remedy every ``stoprun`` refusal names. It stops ONLY what is past its bound or truly orphaned (D496): a harness
 background task whose parent shell exits by design is LIVE while its age is inside its own bound, read from the
-census -- the ``timeout N`` its command line starts with (``timeout 3000 bash land.sh``: spared until 3000 s) -- or
+census -- the ``timeout N`` its command line or an ancestor's starts with (``timeout 3000 bash land.sh``: spared
+until 3000 s, whatever row's budget matches) -- or
 from a box claim held anywhere in its tree, as long as the holder's own parent lives (an orphaned holder is
 stopped, D503). With ``--apply`` it also
 clears the checkout's git index locks a killed hook left behind (:mod:`dev_lab.dev.indexlock`).
@@ -39,7 +43,7 @@ import re
 import sqlite3
 import time
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
 
@@ -55,7 +59,8 @@ from dev_lab.dev.harness import context
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
-    'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'main', 'nothing_line', 'reap', 'sweep',
+    'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'git_busy', 'main', 'nothing_line',
+    'reap', 'sweep',
     'transcript_age',
 ]  # fmt: skip
 
@@ -64,8 +69,16 @@ __all__ = [
 #: Named by the printing interpreter, absolute: a bare ``python`` runs whatever PATH chose (BARE-PYTHON).
 DOOR: Final = f'{running_interpreter()} -m dev_lab.dev.reap (report; --apply stops what it lists)'
 _CMD_SHOWN: Final = 160
-#: The ``timeout [options] N[smhd]`` a command line starts with: the bound its launcher declared for it.
-_BOUND: Final = re.compile(r'^"?(?:\S*[\\/])?timeout(?:\.exe)?"?\s+(?:-\S+\s+)*(\d+(?:\.\d+)?)([smhd]?)\s')
+#: The ``timeout [options] N[smhd]`` a command line starts with: the bound its launcher declared for it. The launcher
+#: is ``timeout`` or ``timeout.exe``, bare or by path, quoted when the path holds a space (Git for Windows':
+#: ``"C:\Program Files\Git\usr\bin\timeout.exe" 50m ...``); ``-k``/``-s``/``--kill-after``/``--signal`` may take
+#: their value as the next word.
+_BOUND: Final = re.compile(
+    r'^(?:"(?:[^"]*[\\/])?timeout(?:\.exe)?"|(?:\S*[\\/])?timeout(?:\.exe)?)\s+'
+    r'(?:(?:-[ks]|--kill-after|--signal)\s+\S+\s+|-\S+\s+)*'
+    r'(\d+(?:\.\d*)?|\.\d+)([smhd]?)\s',
+    re.IGNORECASE,
+)
 _UNIT_S: Final = {'': 1.0, 's': 1.0, 'm': 60.0, 'h': 3600.0, 'd': 86400.0}
 
 
@@ -76,10 +89,14 @@ class Finding:
     process: Process
     row: Signature
     why: str
+    #: Why the tree is reported but never stopped (a git operation mid-way in it); empty when it may be stopped.
+    kept: str = ''
 
     def line(self) -> str:
         """The report line: pid, row, why, and the command line."""
-        return f'reap: {self.process.pid} {self.row.name} -- {self.why}: {self.process.command_line[:_CMD_SHOWN]!r}'
+        held = f'; NOT STOPPED: {self.kept}' if self.kept else ''
+        shown = self.process.command_line[:_CMD_SHOWN]
+        return f'reap: {self.process.pid} {self.row.name} -- {self.why}{held}: {shown!r}'
 
 
 def transcript_age(session: str, root: Path, now: float) -> float | None:
@@ -125,6 +142,59 @@ def declared_bound(command_line: str) -> float | None:
     return float(found.group(1)) * _UNIT_S[found.group(2)] if found else None
 
 
+#: A git command a kill would leave half-done: an index, a ref update or a remote mid-way.
+_GIT_WRITE: Final = re.compile(
+    r'(?:^|[\\/\s"])git(?:\.exe)?"?\s+(?:-\S+\s+(?:\S+\s+)?)*(push|merge|rebase|cherry-pick|commit|am|revert|pull)\b'
+    r'|(?:^|[\\/\s"])git-(?:remote-\S+|receive-pack|send-pack)\b'
+)
+#: What a checkout's git dir holds while an operation is in progress there.
+_GIT_MID: Final = ('index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'REVERT_HEAD', 'rebase-merge', 'rebase-apply')
+
+
+def _git_dir(cwd: str) -> Path | None:
+    """The git dir of the checkout holding *cwd* (a worktree's ``.git`` file followed); ``None`` outside one."""
+    if not cwd:
+        return None
+    start = Path(cwd)
+    for at in (start, *start.parents):
+        dot = at / '.git'
+        try:
+            if dot.is_file():
+                return (at / dot.read_text(encoding='utf-8').strip().removeprefix('gitdir:').strip()).resolve()
+            if dot.is_dir():
+                return dot
+        except OSError:
+            return None
+    return None
+
+
+def git_busy(one: Process) -> str | None:
+    """Why stopping *one* would break a git operation: a writing git command, or its checkout mid-operation."""
+    if found := _GIT_WRITE.search(one.command_line):
+        return f'pid {one.pid} runs git {found.group(1) or "transport"}'
+    gitdir = _git_dir(one.cwd)
+    mid = [name for name in _GIT_MID if gitdir is not None and (gitdir / name).exists()]
+    return f'pid {one.pid} sits in {gitdir} holding {", ".join(mid)}' if mid else None
+
+
+def _inside_bound(table: Mapping[int, Process], one: Process) -> float | None:
+    """The ``timeout N`` bound *one* or an ancestor declares while that launcher is still inside it; else ``None``.
+
+    The bound takes precedence over every row's budget (D496): ``timeout 50m bash scratch/x.sh`` is live for 50 min
+    whichever row (scratch-monitor's 60 s included) its root or its children match.
+    """
+    seen: set[int] = set()
+    at: Process | None = one
+    while at is not None and at.pid not in seen:
+        seen.add(at.pid)
+        bound = declared_bound(at.command_line)
+        if bound is not None and at.age_s is not None and at.age_s <= bound:
+            return bound
+        parent = table.get(at.ppid)
+        at = parent if parent is not None and (parent.age_s or 0.0) >= (at.age_s or 0.0) else None
+    return None
+
+
 def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature]) -> Finding | None:
     """A matched process past its budget whose parent is gone.
 
@@ -133,7 +203,7 @@ def _orphan(table: Mapping[int, Process], one: Process, rows: Sequence[Signature
     """
     row = next((row for row in rows if row.pattern.search(one.command_line)), None)
     budget = max(row.budget_s, declared_bound(one.command_line) or 0.0) if row is not None else 0.0
-    if row is None or one.age_s is None or one.age_s <= budget:
+    if row is None or one.age_s is None or one.age_s <= budget or _inside_bound(table, one) is not None:
         return None
     gone = _parent_gone(table, one)
     if gone is None:
@@ -203,12 +273,23 @@ def find(
     inner: set[int] = set()
     for hit in found:
         inner |= _subtree(table, hit.process.pid) - {hit.process.pid}
-    return [hit for hit in found if hit.process.pid not in inner]
+    return [_keep_git(table, hit) for hit in found if hit.process.pid not in inner]
+
+
+def _keep_git(table: Mapping[int, Process], hit: Finding) -> Finding:
+    """*hit*, marked reported-not-stopped when a git operation is mid-way anywhere in its tree."""
+    busy = next(filter(None, (git_busy(table[pid]) for pid in sorted(_subtree(table, hit.process.pid)))), None)
+    return replace(hit, kept=busy) if busy else hit
 
 
 def reap(findings: Iterable[Finding], *, kill: Callable[[int], frozenset[int]] = kill_process_tree) -> list[str]:
-    """Stop each finding's whole tree; one line per root naming how many processes it took."""
-    return [f'reap: stopped {hit.process.pid} {hit.row.name} and its tree ({len(kill(hit.process.pid))} gone)'
+    """Stop each finding's whole tree; one line per root naming how many processes it took.
+
+    A finding with a git operation mid-way in its tree is reported, never stopped: a kill would leave the checkout
+    half-merged or its index locked.
+    """
+    return [f'reap: left {hit.process.pid} {hit.row.name} running -- {hit.kept}' if hit.kept
+            else f'reap: stopped {hit.process.pid} {hit.row.name} and its tree ({len(kill(hit.process.pid))} gone)'
             for hit in findings]  # fmt: skip
 
 

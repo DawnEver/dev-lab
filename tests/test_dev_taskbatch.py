@@ -247,3 +247,34 @@ def test_a_module_another_open_task_claims_refuses_the_request_naming_both(
 def _code_of_last_request(ledger: Path) -> str:
     asked = [e for e in taskgrantstore.events(ledger) if e.get('event') == 'requested']
     return str(asked[-1]['code'])
+
+
+def test_a_batch_cut_by_a_lock_timeout_keeps_its_request_and_resumes(
+    ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured 2026-12-05: a 30 s ledger lock cut an approved batch part way and its request was burned."""
+    forge = _Forge()
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'one', 'goal': 'g1'},
+                                          {'verb': 'open', 'slug': 'two', 'goal': 'g2'}])  # fmt: skip
+    _hook(f'approve {code}')
+    real = task.open_task
+
+    def _cut(slug: str, *args: object, **kwargs: object) -> Path:
+        if slug == 'two' and not kwargs.get('dry_run'):
+            msg = 'the task ledger stayed locked 30 s by another task verb; retry'
+            raise TaskRefused(msg)
+        return real(slug, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(task, 'open_task', _cut)
+    checkout = on_branch(tmp_path / 'repo', 'main')
+    with pytest.raises(TaskRefused, match=rf'stays pending.*task apply {code} resumes there') as cut:
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    assert 'open two' in str(cut.value)
+    assert (ledger / 'one').is_dir()
+    assert taskauthority.applied(ledger, code) == {('open', 'one')}
+    monkeypatch.setattr(task, 'open_task', real)
+    said = taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    assert said[0] == '[task] already applied: open one'
+    assert said[1].startswith('[task] opened two')
+    with pytest.raises(TaskRefused, match='fully applied'):
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)

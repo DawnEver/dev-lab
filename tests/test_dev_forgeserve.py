@@ -276,6 +276,7 @@ def _serve(
     monkeypatch.setattr(forgeservesteps, 'security_step', lambda _root, _client, **_kw: None)  # its own tests
     monkeypatch.setattr(forgeservesteps, 'issue_tidy', issue_tidy)
     monkeypatch.setattr(forgeservesteps, 'labeled_issues', lambda *_a: ())  # requests: test_dev_forgerequest.py
+    monkeypatch.setattr(forgeservesteps, 'request_statuses', lambda *_a, **_k: None)  # test_dev_forgerequestreap.py
     monkeypatch.setattr(forgeservesteps, 'forge_queue', lambda *_a, **_k: (list(starving), []))
     monkeypatch.setattr(forgeserve, 'read_cards', lambda _client: on_forge)
     monkeypatch.setattr(forgepoller, 'elect', lambda _client, **_kw: elected)
@@ -1089,15 +1090,14 @@ def test_every_tick_offers_the_records_prune_its_rate_limit_decides(monkeypatch,
 
 def test_the_poller_tidies_the_repos_issues(monkeypatch, tmp_path: Path) -> None:
     """Issues never rot: every served repo is tidied each poll, by its defaults when it declares nothing."""
-    given: list[tuple[Hygiene, str]] = []
+    given: list[Hygiene] = []
 
-    def issue_tidy(_client: object, hygiene: Hygiene, *, integration: str) -> list[str]:
-        given.append((hygiene, integration))
+    def issue_tidy(_client: object, hygiene: Hygiene) -> list[str]:
+        given.append(hygiene)
         return ['#7: closed']
 
     _report, said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ()), issue_tidy=issue_tidy)
-    assert [hygiene for hygiene, _ in given] == [Hygiene()]
-    assert all(integration for _, integration in given), 'its PRs into the integration branch govern requests'
+    assert given == [Hygiene()]
     assert '[serve] tidy: #7: closed' in said
 
 

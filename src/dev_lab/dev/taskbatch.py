@@ -245,7 +245,12 @@ def apply(
     *date*, *forge* and *branches* reach :func:`dev_lab.dev.task.open_task` and ``close``.
     """
     root, through = ledger(), _Through(date, forge, branches)
-    items = taskauthority.requested(root, code)
+    asked = taskauthority.requested(root, code)
+    done = taskauthority.applied(root, code)
+    items = [i for i in asked if (i['verb'], i['slug']) not in done]
+    if not items:
+        msg = f'request {code} is fully applied: every item spent its grant'
+        raise TaskRefused(msg)
     check(root, items)
     for n, item in enumerate(items, 1):
         try:
@@ -253,9 +258,20 @@ def apply(
         except (TaskRefused, taskauthority.AuthorityRefused) as refused:
             msg = f'item {n} ({_named(item)}) of request {code} refused, so nothing is applied: {refused}'
             raise TaskRefused(msg) from None
+    kept = [f'[task] already applied: {_named(i)}' for i in asked if (i['verb'], i['slug']) in done]
     if dry_run:
-        return [f'[task] would {_named(i)}' for i in items]
-    return [_one(item, cwd, dry_run=False, through=through) for item in items]
+        return [*kept, *(f'[task] would {_named(i)}' for i in items)]
+    out = list(kept)
+    for item in items:
+        try:
+            out.append(_one(item, cwd, dry_run=False, through=through))
+        except (TaskRefused, TimeoutError) as failed:
+            msg = (
+                f'{_named(item)} of request {code} failed: {failed}\nRequest {code} stays pending for its '
+                f'unapplied items\nDoor: python -m dev_lab.dev.task apply {code} resumes there'
+            )
+            raise TaskRefused(msg) from None
+    return out
 
 
 def run(verb: str, words: Sequence[str], *, cwd: Path, seat: str = '', dry_run: bool = False) -> str:
