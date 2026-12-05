@@ -293,7 +293,7 @@ def _role[
     if unknown := sorted(set(declared) - known - {'enabled'}):
         msg = f'{where} has unknown keys {unknown}; known: {sorted(known)}'
         raise ValueError(msg)
-    values = {
+    values: dict[str, Any] = {
         key: tuple(value) if isinstance(value, list) else value for key, value in declared.items() if key != 'enabled'
     }
     try:
