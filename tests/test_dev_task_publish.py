@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -218,18 +219,20 @@ def test_every_publish_network_step_is_bounded_and_announced(
     clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A dead remote must never hang the door silently: each fetch and push carries a timeout and a deadline."""
-    seen: list[dict[str, object]] = []
+    seen: list[tuple[float | None, float | None]] = []
     real = netverb.run_network_verb
 
-    def spy(argv: list[str], **kw: object) -> netverb.Report:
-        seen.append(kw)
-        return real(argv, **kw)
+    def spy(
+        argv: list[str], *, cwd: Path, sleep: Callable[[float], None], timeout: float | None, deadline: float | None
+    ) -> netverb.Report:
+        seen.append((timeout, deadline))
+        return real(argv, cwd=cwd, sleep=sleep, timeout=timeout, deadline=deadline)
 
     monkeypatch.setattr(netverb, 'run_network_verb', spy)
     _local_commit(clone, 'bounded')
     assert taskpublish.publish(clone) is None
     assert seen
-    assert all(kw['timeout'] == taskpublish.PUBLISH_TIMEOUT_S and kw['deadline'] is not None for kw in seen)
+    assert all(timeout == taskpublish.PUBLISH_TIMEOUT_S and deadline is not None for timeout, deadline in seen)
     said = capsys.readouterr().err
     assert 'fetching origin' in said
     assert 'pushing to origin' in said

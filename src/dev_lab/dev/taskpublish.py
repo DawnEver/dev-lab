@@ -85,16 +85,19 @@ def publish(root: Path) -> str | None:
         return None
     unpublished = '[task] the ledger write committed locally but was not published'
     deadline = time.monotonic() + PUBLISH_DEADLINE_S
-    bounds = {'cwd': root, 'sleep': _sleep, 'timeout': PUBLISH_TIMEOUT_S, 'deadline': deadline}
     for attempt in range(1, RACE_ATTEMPTS + 1):
         emit(f'[task] publishing {root.as_posix()}: fetching {REMOTE} (round {attempt}/{RACE_ATTEMPTS})', err=True)
-        fetched = run_network_verb([GIT, 'fetch', '-q', REMOTE], **bounds)
+        fetched = run_network_verb(
+            [GIT, 'fetch', '-q', REMOTE], cwd=root, sleep=_sleep, timeout=PUBLISH_TIMEOUT_S, deadline=deadline
+        )
         if not fetched.ok:
             return f'{unpublished}: the fetch failed: {fetched.remedy}\nDoor: {door(root)}'
         if refused := _merged(root):
             return refused
         emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE}', err=True)
-        report = run_network_verb([GIT, 'push', '-q', REMOTE, 'HEAD'], **bounds)
+        report = run_network_verb(
+            [GIT, 'push', '-q', REMOTE, 'HEAD'], cwd=root, sleep=_sleep, timeout=PUBLISH_TIMEOUT_S, deadline=deadline
+        )
         if report.ok:
             return None
         if report.diagnosis is not Diagnosis.REF_REJECTED:
