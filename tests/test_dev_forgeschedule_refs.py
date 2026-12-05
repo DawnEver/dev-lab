@@ -17,7 +17,7 @@ from lab_commons.compute.model import INTEGRATION, PR
 
 from dev_lab.dev import forgeschedule
 from dev_lab.dev._forge_records import PullRequest
-from dev_lab.dev.forgeschedule import _part_refs, coalesced, load_schedule
+from dev_lab.dev.forgeschedule import coalesced, load_schedule, served_refs
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
 
@@ -70,7 +70,7 @@ def _served(
     repo: Path, monkeypatch: pytest.MonkeyPatch, pulls: tuple[PullRequest, ...] = ()
 ) -> list[tuple[str, str, str, tuple[str, ...], int, str]]:
     monkeypatch.setattr(forgeschedule, 'pr_list', lambda _client: pulls)
-    return _part_refs(repo, cast('Client', object()), load_schedule(repo), load_policy(repo), say=lambda _: None)
+    return served_refs(repo, cast('Client', object()), load_schedule(repo), load_policy(repo), say=lambda _: None)
 
 
 def test_only_the_integration_tip_is_served_not_the_heads_it_superseded(tmp_path, monkeypatch) -> None:

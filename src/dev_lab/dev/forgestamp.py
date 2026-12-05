@@ -1,7 +1,6 @@
 """The provenance stamp a created issue, PR body or comment opens with: ``[<machine> · <agent> · <branch>]``.
 
-Read from the ``HARNESS_*`` variables and the checkout's branch; :func:`dev_lab.dev.forgeclient.client_for` stamps it,
-and :func:`stamped_branch` reads the branch back (a request's ref, :func:`dev_lab.dev.forgerequest.parse_ref`).
+Read from the ``HARNESS_*`` variables and the checkout's branch; :func:`dev_lab.dev.forgeclient.client_for` stamps it.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ import lab_commons.launch as _door
 
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 
-__all__ = ['checkout_branch', 'provenance', 'seat_of', 'stamped_branch']
+__all__ = ['checkout_branch', 'provenance', 'seat_of']
 
 #: The separator in the provenance line, spelled once.
 _DOT: Final = ' · '
@@ -41,16 +40,6 @@ def checkout_branch(cwd: Path) -> str:
         check=False,
     )
     return done.stdout.strip() if done.returncode == 0 else ''
-
-
-def stamped_branch(text: str) -> str:
-    """The ``<branch>`` of the stamp *text* opens with; ``''`` with no stamp or one of a detached head."""
-    first = (text or '').lstrip().partition('\n')[0].strip()
-    if not (first.startswith('[') and first.endswith(']')):
-        return ''
-    machine_agent_branch = 3
-    parts = first[1:-1].split(_DOT)
-    return parts[2].strip() if len(parts) == machine_agent_branch else ''
 
 
 def seat_of(body: str) -> str:

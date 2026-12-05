@@ -86,9 +86,9 @@ def test_a_research_tick_serves_only_the_named_request(monkeypatch: pytest.Monke
     assert (code, argvs) == (2, []), 'PLANTED CONTROL: no --request, a research account serves nothing'
 
 
-def test_only_request_narrows_the_pass_to_one_request() -> None:
-    one = Candidate('r', 'issue/7', 'a' * 40, 'linux', REQUEST, NOW, 'full', number=7)
-    other = Candidate('r', 'issue/8', 'a' * 40, 'linux', REQUEST, NOW, 'full', number=8)
+def test_only_request_narrows_the_pass_to_the_requests_on_one_pr_head() -> None:
+    one = Candidate('r', 'request/tests', 'a' * 40, 'linux', REQUEST, NOW, 'full', number=7)
+    other = Candidate('r', 'request/tests', 'c' * 40, 'linux', REQUEST, NOW, 'full', number=8)
     part = Candidate('r', 'main', 'b' * 40, 'base', 'part', NOW, 'full')
     assert only_request(7, [one, other, part]) == [one]
     assert only_request(0, [one, other, part]) == [one, other, part]

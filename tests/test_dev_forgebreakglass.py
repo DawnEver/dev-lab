@@ -13,7 +13,7 @@ from _ops_fixtures import git
 from dev_lab.dev import remote
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.consentguard import state_dir
-from dev_lab.dev.forgebreakglass import merge_main, promote_trunk, wave_main
+from dev_lab.dev.forgebreakglass import await_code, merge_main, promote_trunk, wave_main
 from dev_lab.dev.forgecli import NOUNS, PR_VERBS
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.prcatchup import CatchUp
@@ -599,3 +599,30 @@ def test_an_open_refusal_is_the_last_line_named_as_the_outcome(
     assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=_Grant()) == 2
     last = capsys.readouterr().err.strip().splitlines()[-1]
     assert last == f'[breakglass] open REFUSED: {refusal}'
+
+
+def test_code_from_says_ready_first_then_sends_the_code_the_moment_it_lands(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The client is warm BEFORE the user reads a code, so a code is never dead on arrival."""
+    send, grant_, polls = _Recorder(), _Grant(), []
+    drop = tmp_path / 'code.txt'
+    drop.write_text('999999\n', encoding='utf-8')  # a stale code from an earlier run: never sent
+
+    def sleep(seconds: float) -> None:
+        polls.append(seconds)
+        if len(polls) == 3:  # the user answers while the client waits
+            assert 'READY' in capsys.readouterr().err, 'READY is said before the code is asked'
+            drop.write_text('123456\n', encoding='utf-8')
+
+    argv = ['open', '--code-from', str(drop), '--hours', '2', '--max-merges', '3']
+    assert wave_main(argv, table=_TABLE, send=send, home=tmp_path, grant_=grant_, sleep=sleep) == 0
+    assert [code for _request, code in grant_.calls] == ['123456']
+    assert not drop.exists(), 'a spent code is removed'
+    assert send.sent == [{'action': 'open', 'credential': {'id': 'g1'}}]
+
+
+def test_code_from_with_no_code_in_time_spends_nothing_and_names_the_door() -> None:
+    clock = iter(range(0, 10_000, 100))
+    with pytest.raises(ConsentRefused, match='none was spent; door: run open --code-from again'):
+        await_code(Path('never-written.txt'), wait_s=300, sleep=lambda _s: None, clock=lambda: float(next(clock)))

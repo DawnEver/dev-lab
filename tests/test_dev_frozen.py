@@ -127,7 +127,7 @@ def test_commit_refuses_a_modified_frozen_file(repo: Path, monkeypatch: pytest.M
     assert f'{_SETTINGS} is frozen and its blob changed' in said
     assert 'Only the USER approves' in said
     assert '-m dev_lab.dev.frozen request' in said  # the door
-    assert walls.has_remedy(said)
+    assert walls.names_its_door(said)
 
 
 def test_commit_refuses_a_deleted_frozen_file(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -451,7 +451,7 @@ def test_a_ruled_row_changed_without_a_citation_is_refused_naming_it(rows_repo: 
     assert 'schema/case.toml [enum.Kind]' in said
     assert 'RULED D90' in said
     assert 'User-Ruling: D' in said
-    assert walls.has_remedy(said)
+    assert walls.names_its_door(said)
     with pytest.raises(AssertionError, match=r'\[enum\.Kind\]'):
         frozen.check(rows_repo)
 
