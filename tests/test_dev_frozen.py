@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_index, codeplace, frozen
+from dev_lab.dev import _frozen_index, codeplace, frozen, walls
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev.famtests import alwayson
 from dev_lab.ops.consent.actions import ACTIONS
@@ -127,6 +127,7 @@ def test_commit_refuses_a_modified_frozen_file(repo: Path, monkeypatch: pytest.M
     assert f'{_SETTINGS} is frozen and its blob changed' in said
     assert 'Only the USER approves' in said
     assert '-m dev_lab.dev.frozen request' in said  # the door
+    assert walls.has_remedy(said)
 
 
 def test_commit_refuses_a_deleted_frozen_file(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -450,6 +451,7 @@ def test_a_ruled_row_changed_without_a_citation_is_refused_naming_it(rows_repo: 
     assert 'schema/case.toml [enum.Kind]' in said
     assert 'RULED D90' in said
     assert 'User-Ruling: D' in said
+    assert walls.has_remedy(said)
     with pytest.raises(AssertionError, match=r'\[enum\.Kind\]'):
         frozen.check(rows_repo)
 
