@@ -166,7 +166,9 @@ def main(
     parser = argparse.ArgumentParser(prog='dev_lab.dev.forge request', description=__doc__.splitlines()[0])
     parser.add_argument('producer', help='a name the sha declares under [tool.dev_lab.requests]')
     parser.add_argument('--sha', required=True, help='the 40-hex commit to run it at')
-    parser.add_argument('--paths', nargs='+', default=(), help='producer `tests` only: the test files to run')
+    parser.add_argument(
+        '--paths', nargs='+', action='extend', help='producer `tests` only: the test files to run (repeatable)'
+    )
     parser.add_argument(
         '--seat', default='', help='a research account assigned to this task: only that seat claims it (`tests` only)'
     )
@@ -186,7 +188,7 @@ def main(
             args.producer,
             args.sha.lower(),
             label=load_schedule(root).request_label,
-            paths=tuple(args.paths),
+            paths=tuple(args.paths or ()),
             seat=args.seat,
             run=args.run,
         )
