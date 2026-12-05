@@ -20,8 +20,8 @@ on this machine's box ledger at exactly the demand the tick admitted it at
 :data:`~lab_commons.compute.learned.BOX_WALL_S`, a request's declared ``wall_h``). A box with no
 room releases the claim retryable; a kill is released naming it -- both read from the box's record
 beside the run's tree, never from the exit code, which is the producer's own. A REQUEST (context
-``request/<n>``) is the same job on the same path; its producer knows nothing of the forge, so its result
-is SETTLED here from the exit code (:func:`dev_lab.dev.forgerequesthost.settle`).
+``request/<producer>``) is the same job on the same path; its producer knows nothing of the forge, so its result
+is SETTLED here from the exit code, the verdict naming its record (:func:`dev_lab.dev.forgerequesthost.verdict`).
 
 THE PART IS JUDGED AT THE CLAIMED SHA, in a tree this producer owns (:mod:`dev_lab.dev.shatree`):
 the declared argv (read at the sha) runs with that tree's own interpreter, cwd = the tree, and the tree
@@ -70,8 +70,7 @@ from dev_lab.dev.forgecarry import SETTLED, carry_target
 from dev_lab.dev.forgeclaim import Claim, Work, forge_now, publish
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeintent import Intent, forget, journal
-from dev_lab.dev.forgelabels import LabelMissing
-from dev_lab.dev.forgerequesthost import result, settle
+from dev_lab.dev.forgerequesthost import result, verdict
 from dev_lab.dev.forgestatus import CommitStatus, status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.harness import child_env
@@ -235,7 +234,7 @@ def _run(
             client(root),
             item,
             (returncode, boxed_out, said),
-            (''.join(heard), record_manifest(root, item.sha, item.context)),
+            record_manifest(root, item.sha, item.context),
             say,
         )  # a request: its producer posts nothing
     elif posts and posts[-1].state == 'pending':
@@ -321,21 +320,19 @@ def _settle(
     client: Client,
     item: Work,
     ended: tuple[int, str | None, Owner | None],
-    made: tuple[str, tuple[str, tuple[tuple[str, str], ...]]],
+    record: tuple[str, tuple[tuple[str, str], ...]],
     say: Callable[[str], None],
 ) -> None:
-    """A request's result -- the box's release when it ended the run, else the exit code's -- commented, then posted."""
+    """A request's result -- the box's release when it ended the run, else the exit code's -- posted on its context.
+
+    The verdict overwrites the request's own ``request/<producer>`` status (D525), naming where *record*
+    (:func:`~dev_lab.dev.shatree.record_manifest`) is kept.
+    """
     returncode, boxed_out, said = ended
-    log, record = made  # the run's log, and its record (shatree.record_manifest)
     host = (item.holder.machine or item.holder.login) if item.holder else '-'
     named = _named(returncode, record)
     state, description = ('error', boxed_out) if boxed_out else result(returncode, host, outage=said, detail=named)
-    try:
-        number = int(item.context.removeprefix(forgerequest.CONTEXT_PREFIX))
-        settle(client, number, state, description, log=log, host=host, record=record)
-    except (ForgeCallFailed, LabelMissing) as failed:
-        say(f'{run_tag(item.platform, item.sha)} could not comment the result: {failed}')
-    _post(client, item, state, description, say)
+    _post(client, item, state, verdict(description, host=host, record=record), say)
 
 
 def _post(client: Client, item: Work, state: str, description: str, say: Callable[[str], None]) -> None:
