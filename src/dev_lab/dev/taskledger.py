@@ -18,9 +18,9 @@ ledger: while one with content is left in the checkout at a cwd (or its main che
 name with the one-time migration (:func:`refuse_retired_store`). The path is built from its parts at runtime, the
 one registration ``tests/test_arch_no_checkout_task_ledger.py`` admits.
 
-A landed PR ends a feature, never the task, so the next feature is ``pr/<slug>/<next>``. A task never publishes a bare
-``pr/<slug>``: git keeps a ref and the refs below it apart (``refs/heads/pr/<slug>`` is a file,
-``refs/heads/pr/<slug>/x`` needs it to be a directory), so the bare branch would refuse every feature of its task.
+A task keeps ONE branch, ``pr/<slug>/integration`` (D558): a land never ends it, the branch continues from the landed
+tip. A task never publishes a bare ``pr/<slug>``: git keeps a ref and the refs below it apart (``refs/heads/pr/<slug>``
+is a file, ``refs/heads/pr/<slug>/integration`` needs it to be a directory).
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from lab_commons.home import part
 
 __all__ = [
     'DOOR',
+    'INTEGRATION_FEATURE',
     'LEDGER_DIR',
     'LEDGER_TABLE',
     'PREFIX',
@@ -62,12 +63,13 @@ LEDGER_DIR: Final = 'tasks'
 _SLUG: Final = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 #: The namespace a task's PR heads live under: ``pr/<slug>/<feature>``.
 PREFIX: Final = 'pr/'
-#: The namespace of a module's integration branch, ``train/<slug>`` (D553, D555): it names the module's task itself.
-TRAIN_PREFIX: Final = 'train/'
+#: The feature name of a task's ONE integration branch, ``pr/<slug>/integration`` (D558): seats commit there directly.
+INTEGRATION_FEATURE: Final = 'integration'
 #: The one door to working on a task, named by every refusal that finds none.
 DOOR: Final = (
-    'work on a branch pr/<slug>/<feature> of a task open in the task ledger (`git switch -c pr/<slug>/<feature>`, '
-    'or a worktree on one); a new task is opened by the user: `/task open <slug>` in their prompt, then '
+    'work on the task`s one integration branch pr/<slug>/integration of a task open in the task ledger (D558: '
+    '`git switch pr/<slug>/integration`, created from origin/integrate/main when absent, or a worktree on it); '
+    'a new task is opened by the user: `/task open <slug>` in their prompt, then '
     '`python -m dev_lab.dev.task open <slug> "<goal>"`'
 )
 #: The retired per-checkout task store's parts below a checkout -- refused by name, never read.
@@ -155,13 +157,11 @@ def slug_of(task: str) -> str:
 
 
 def slug_on(branch: str | None) -> str | None:
-    """The task slug a branch ``pr/<slug>/<feature>`` or ``train/<slug>`` names, else ``None`` (any other, or detached).
+    """The task slug a branch ``pr/<slug>/<feature>`` names, else ``None`` (any other, or detached).
 
-    A module integration branch ``train/<slug>`` (D553, D555) carries its module's task: seats commit there directly.
+    The task's one integration branch is ``pr/<slug>/integration`` (D558, :data:`INTEGRATION_FEATURE`); another
+    feature head still names its task so the integrator can fold it into that branch.
     """
-    if branch and branch.startswith(TRAIN_PREFIX):
-        slug = branch[len(TRAIN_PREFIX) :]
-        return slug if re.fullmatch(_SLUG, slug) else None
     if not branch or not branch.startswith(PREFIX):
         return None
     slug, _, feature = branch[len(PREFIX) :].partition('/')
