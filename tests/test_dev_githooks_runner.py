@@ -232,7 +232,7 @@ def test_a_formatter_rewrite_names_the_paths_the_cause_and_the_door(
     assert run_stage('pre-commit', root=repo, hooks=(_ruff_format_row(),)) == 1
     err = capsys.readouterr().err
     assert 'commit aborted: bad.py changed by pre-commit row ruff-format; git add bad.py and commit again' in err
-    assert walls.has_remedy(err)
+    assert walls.names_its_door(err)
 
 
 def test_an_already_formatted_file_passes_the_formatter_silently(
@@ -428,8 +428,8 @@ def test_a_refusing_stage_logs_one_refusal_per_hook_and_a_push_is_counted(repo: 
 
 
 def test_a_refusing_hook_is_a_wall_whose_remedy_is_read_off_its_own_output(repo: Path) -> None:
-    """WALLS-ARE-RECORDED: a one-line failure names no door; one that says what to do does."""
-    said = {'bare': 'no', 'told': 'cz: the subject is not conventional.\nWrite `feat(x): y`.'}
+    """WALLS-ARE-RECORDED: a one-line failure names no door; one with its own ``Door:`` line does."""
+    said = {'bare': 'no', 'told': 'cz: the subject is not conventional.\nDoor: write `feat(x): y`.'}
 
     def fail(argv: list[str], _cwd: Path, _stdin: str | None, _env: object) -> tuple[int, str]:
         return 1, said[argv[0]]

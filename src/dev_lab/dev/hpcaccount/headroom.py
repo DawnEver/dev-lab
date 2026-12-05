@@ -5,7 +5,8 @@ cache and seven venvs, 12-30k files each) and died at the hard limit, leaving ha
 half-checked-out clone. So BEFORE any checkout or venv is written, this phase:
 
 1. states the account's quota -- files AND bytes, each with its headroom (:func:`dev_lab.dev.quotawatch.lines`);
-2. at the declared warning line (``[retention] pressure``) runs the account's own retention first, then re-reads;
+2. runs the account's own retention EVERY deploy (user order 2026-12-05: an account filled to 1001/1000 GB between
+   passes; waiting for the warning line let it), then re-reads;
 3. refuses the deploy by name -- :data:`REFUSED`, the cause and the door -- when the file headroom left is below
    :func:`estimate`, the files the deploy may write. A refusal writes nothing, so nothing is left half-built.
 
@@ -73,13 +74,13 @@ def check(step: Step, spec: Deployment, home: Path, *, read: Reader = _read) -> 
     usage = read(home)
     for line in quotawatch.lines(usage, policy):
         emit(f'  {line}')
-    if usage is None:
-        return 0
-    if quotawatch.judge(usage, policy).near and not step.dry:
+    if not step.dry:  # every deploy, the quota read or not
         _retention(step, spec.root)
         usage = read(home) or usage
         for line in quotawatch.lines(usage, policy):
             emit(f'  after retention: {line}')
+    if usage is None:
+        return 0
     need, priced = estimate(spec)
     left = usage.files_left
     for line in priced:

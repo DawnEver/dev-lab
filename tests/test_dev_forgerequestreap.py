@@ -1,143 +1,105 @@
-"""A request closes once nothing waits on it: superseded on its ref, its ref finished, or its verdict posted.
+"""What becomes of a request status (user ruling D525): carried onto a moved head, expired, and the old issues drained.
 
-The flood this closes (a consumer forge, 2026-12-04): 138 open request issues, 12 of them for the current head of an
-open PR -- each push opened one more and nothing closed the last.
+A request is ONE ``request/<producer>`` status on its PR head, so nothing piles up to close; what remains is a head
+that moves on (its waiting and failed requests follow it), a deadline that passes, and the issues older kits opened.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from _forge_state import StateForge
 
-from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT
-from dev_lab.dev.forgerequest import TESTS, UNIT, parse_ref, request_body, request_context
-from dev_lab.dev.forgerequestreap import close_superseded, superseded
+from dev_lab.dev._forge_records import PullRequest
+from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, Claim
+from dev_lab.dev.forgerequest import TESTS, request_context, request_line
+from dev_lab.dev.forgerequestreap import MIGRATED, carry_requests, expire
+from dev_lab.dev.forgestatus import status_history, status_list, status_post
 from dev_lab.dev.forgetidy import Hygiene, tidy
 
-LABEL = 'forge:request'
 BASE = 'integrate/main'
 FEAT = 'pr/task/feat'
-A, B, C, D, E, F = (ch * 40 for ch in 'abcdef')
-ALL = Hygiene()
+OLD, NEW = 'a' * 40, 'b' * 40
+NOW = datetime(2026, 12, 5, 12, tzinfo=UTC)
+CLAIM = Claim('G', 'alice', NOW + timedelta(hours=6))
 
 
-def _ask(forge: StateForge, sha: str, *, ref: str = FEAT, producer: str = TESTS, paths: tuple[str, ...] = ()) -> int:
-    body = request_body(producer, sha, paths or ('tests/test_a.py',), ref=ref)
-    return forge.add_issue(f'request {producer} at {sha[:12]}', body, labels=[{'name': LABEL}])
+def _pull(forge: StateForge, head: str) -> PullRequest:
+    number = forge.add_pull(FEAT, BASE, sha=head)
+    return PullRequest(number, 't', 'open', '', 'u', 'a', FEAT, BASE, head_sha=head)
 
 
-def _open(forge: StateForge) -> list[int]:
-    return sorted(n for n, raw in forge.issues_by_number.items() if raw['state'] == 'open')
+def _post(forge: StateForge, sha: str, producer: str, state: str, said: str) -> None:
+    status_post(forge, sha, context=request_context(producer), state=state, description=said)  # type: ignore[arg-type]
 
 
-def _said(forge: StateForge, number: int) -> str:
-    return '\n'.join(c['body'] for c in forge.comments[number])
+def _posts(forge: StateForge, sha: str) -> list[tuple[str, str, str]]:
+    return [(one['context'], one['status'], one['description']) for one in forge.statuses.get(sha, [])]
 
 
-def test_a_request_names_its_ref_by_its_ref_line_else_by_its_provenance_stamp() -> None:
-    assert parse_ref(request_body(TESTS, A, ref='pr/x/y')) == 'pr/x/y'
-    assert parse_ref(f'[WS5 · codex · pr/x/z]\n\n{request_body(TESTS, A)}') == 'pr/x/z'
-    assert parse_ref(f'[WS5 · codex]\n\n{request_body(TESTS, A)}') == '', 'a stamp of a detached head names none'
-    assert parse_ref(request_body(TESTS, A)) == ''
+def test_a_head_change_carries_waiting_and_failed_requests_but_not_settled_ones() -> None:
+    """A pending-unclaimed and a failed request follow the PR's new head, their asker lines verbatim.
 
-
-def test_only_the_newest_request_per_ref_and_producer_stays_open_and_a_duplicate_goes() -> None:
+    PLANTED CONTROL: a succeeded, a claimed and a refused request stay on the old head; a second carry posts nothing.
+    """
     forge = StateForge()
-    old = _ask(forge, A)
-    dup = _ask(forge, B)
-    newest = _ask(forge, B)
-    other_ref = _ask(forge, C, ref='pr/task/other')
-    unit_old = _ask(forge, D, producer=UNIT, paths=('unit-1',))
-    unit_new = _ask(forge, E, producer=UNIT, paths=('unit-2',))
-    sibling = _ask(forge, B, paths=('tests/test_b.py',))
-    why = {number: cause for number, (_newer, cause) in superseded(tuple(forge.issues_by_number.values())).items()}
-    assert why == {
-        old: f'superseded by #{sibling} at {B[:12]}: a newer {TESTS} request on {FEAT}',
-        dup: f'duplicate of #{newest}: the same {TESTS} request at {B[:12]}',
-    }
-    assert {newest, other_ref, unit_old, unit_new, sibling}.isdisjoint(why), 'a unit is its own job, never a version'
+    waiting = request_line('bob', ('tests/test_a.py',))
+    _post(forge, OLD, TESTS, 'pending', waiting)
+    for producer in ('femm', 'done', 'held', 'refused'):
+        _post(forge, OLD, producer, 'pending', 'asked by bob')
+    _post(forge, OLD, 'femm', 'failure', 'request failed: exit 1 on host-g')
+    _post(forge, OLD, 'done', 'success', 'request done: exit 0 on host-g')
+    _post(forge, OLD, 'held', 'pending', CLAIM.description())
+    _post(forge, OLD, 'refused', 'error', f'{REFUSED_AT_COMMIT} commits no uv.lock')
+    pull = _pull(forge, NEW)
+    lines = carry_requests(forge, pull, OLD)  # type: ignore[arg-type]
+    assert _posts(forge, NEW) == [
+        (request_context('femm'), 'pending', 'asked by bob'),
+        (request_context(TESTS), 'pending', waiting),
+    ]
+    assert lines == [
+        f'carried request/femm of PR #{pull.number} from {OLD[:12]} to {NEW[:12]}',
+        f'carried request/tests of PR #{pull.number} from {OLD[:12]} to {NEW[:12]}',
+    ]
+    again = carry_requests(forge, pull, OLD)  # type: ignore[arg-type]
+    assert again == [], 'idempotent: the new head already carries them'
+    assert carry_requests(forge, pull, NEW) == [], 'an unmoved head carries nothing'  # type: ignore[arg-type]
+    assert carry_requests(forge, pull, '') == [], 'a head never seen before carries nothing'  # type: ignore[arg-type]
 
 
-def test_publishing_a_newer_request_closes_the_older_ones_on_its_ref_naming_the_newer() -> None:
+def test_an_unclaimed_request_past_its_deadline_is_settled_error_once() -> None:
+    """``until`` bounds the wait: past it an unclaimed request is refused at its commit as ``no room``.
+
+    PLANTED CONTROL: one still within its deadline, and a claimed one past it, are left alone.
+    """
     forge = StateForge()
-    older = [_ask(forge, A), _ask(forge, B)]
-    kept = _ask(forge, C, ref='pr/task/other')
-    newest = _ask(forge, D)
-    lines = close_superseded(forge, newest, LABEL)
-    assert _open(forge) == [kept, newest]
-    for number in older:
-        assert f'superseded by #{newest} at {D[:12]}' in _said(forge, number)
-    assert len(lines) == 2
+    _post(forge, OLD, 'late', 'pending', request_line('bob', deadline=NOW - timedelta(minutes=1)))
+    _post(forge, OLD, 'early', 'pending', request_line('bob', deadline=NOW + timedelta(minutes=1)))
+    _post(forge, OLD, 'held', 'pending', request_line('bob', deadline=NOW - timedelta(minutes=1)))
+    _post(forge, OLD, 'held', 'pending', CLAIM.description())
+    lines = expire(forge, OLD, status_history(forge, OLD), NOW)  # type: ignore[arg-type]
+    assert lines == [f'expired request/late at {OLD[:12]}: unclaimed at its deadline']
+    latest = {one.context: one for one in status_list(forge, OLD)}  # type: ignore[arg-type]
+    assert latest[request_context('late')].state == 'error'
+    assert latest[request_context('late')].description.startswith(f'{REFUSED_AT_COMMIT} no room: unclaimed')
+    assert latest[request_context('early')].state == 'pending'
+    assert latest[request_context('held')].description == CLAIM.description()
+    assert expire(forge, OLD, status_history(forge, OLD), NOW) == [], 'settled once'  # type: ignore[arg-type]
 
 
-def _flood() -> tuple[StateForge, dict[str, int]]:
+def test_the_drain_closes_every_open_request_issue_once_naming_the_migration() -> None:
+    """D525: no host reads a request issue any more; each open one is closed ONCE, its comment naming why.
+
+    PLANTED CONTROL: an issue without the label stays open, and a second pass closes nothing.
+    """
     forge = StateForge()
-    forge.add_pull('pr/task/merged', BASE, sha=B)
-    forge.pulls[max(forge.pulls)] |= {'state': 'closed', 'merged': True}
-    forge.add_pull('pr/task/refused', BASE, sha=C)
-    forge.pulls[max(forge.pulls)] |= {'state': 'closed'}
-    forge.add_pull(FEAT, BASE, sha=F)
-    forge.add_pull('pr/task/moved', BASE, sha=C)
-    forge.branches['pr/task/no-pr'] = False
-    named = {
-        'superseded': _ask(forge, A),
-        'merged': _ask(forge, B, ref='pr/task/merged'),
-        'refused_pr': _ask(forge, C, ref='pr/task/refused'),
-        'gone': _ask(forge, D, ref='pr/task/deleted'),
-        'passed': _ask(forge, E, ref='pr/task/no-pr'),
-        'failed': _ask(forge, A, ref='', paths=('tests/test_f.py',)),
-        'refused_sha': _ask(forge, D, ref='', paths=('tests/test_r.py',)),
-        'released': _ask(forge, C, ref='', paths=('tests/test_e.py',)),
-        'current': _ask(forge, F),
-        'moved': _ask(forge, B, ref='pr/task/moved', paths=('tests/test_m.py',)),
-    }
-    for key, state, said in (
-        ('passed', 'success', 'request done: exit 0 on h'),
-        ('failed', 'failure', 'request failed: exit 1 on h'),
-        ('refused_sha', 'error', f'{REFUSED_AT_COMMIT} commits no uv.lock'),
-        ('released', 'error', 'released: the host went away'),
-    ):
-        sha = forge.issues_by_number[named[key]]['body'].split('sha = "')[1][:40]
-        forge.call('POST', f'{forge.repo}/statuses/{sha}', {
-            'state': state, 'context': request_context(named[key]), 'description': said,
-        })  # fmt: skip
-    return forge, named
-
-
-def test_tidy_closes_every_request_nothing_waits_on_and_says_why_on_each() -> None:
-    forge, named = _flood()
-    lines = tidy(forge, ALL, integration=BASE)
-    states = {key: forge.issues_by_number[n]['state'] for key, n in named.items()}
-    assert states == {
-        'superseded': 'closed',
-        'merged': 'closed',
-        'refused_pr': 'closed',
-        'gone': 'closed',
-        'passed': 'closed',
-        'failed': 'closed',
-        'refused_sha': 'closed',
-        'released': 'open',  # a released run is queued again: no verdict yet
-        'current': 'open',  # the head of an open PR, unjudged: the one request still wanted
-        'moved': 'closed',
-    }
-    assert f'superseded by #{named["current"]} at {F[:12]}' in _said(forge, named['superseded'])
-    assert f'its pull request #{min(forge.pulls)} into {BASE} was merged' in _said(forge, named['merged'])
-    assert 'was closed unmerged' in _said(forge, named['refused_pr'])
-    moved = max(forge.pulls)
-    assert f'superseded: its pull request #{moved} head moved on to {C[:12]}' in _said(forge, named['moved'])
-    assert 'its branch pr/task/deleted is gone from origin' in _said(forge, named['gone'])
-    assert f'its verdict is posted: {request_context(named["passed"])} success' in _said(forge, named['passed'])
-    assert f'failure at {A[:12]} -- request failed: exit 1 on h' in _said(forge, named['failed'])
-    assert 'commits no uv.lock' in _said(forge, named['refused_sha'])
-    assert any('reopen to undo' in _said(forge, n).lower() for n in named.values())
-    assert tidy(forge, ALL, integration=BASE) == ['nothing to close'], lines
-
-
-def test_a_dry_run_lists_each_request_it_would_close_and_why_and_writes_nothing() -> None:
-    forge, named = _flood()
-    lines = tidy(forge, ALL, integration=BASE, dry_run=True)
-    assert f"would close #{named['gone']} 'request tests at {D[:12]}': its branch pr/task/deleted is gone" in '\n'.join(
-        lines
-    )
-    assert len(lines) == 8
-    assert all(raw['state'] == 'open' for raw in forge.issues_by_number.values())
-    assert not any(forge.comments[n] for n in named.values())
+    asked = [forge.add_issue(f'request tests at {n}', labels=[{'name': 'forge:request'}]) for n in range(3)]
+    other = forge.add_issue('a human question')
+    lines = tidy(forge, Hygiene())
+    assert [forge.issues_by_number[n]['state'] for n in asked] == ['closed'] * 3
+    assert forge.issues_by_number[other]['state'] == 'open'
+    for number in asked:
+        (said,) = [c['body'] for c in forge.comments[number]]
+        assert said == f'Closed by `forge tidy`: {MIGRATED}. Reopen to undo.'
+    assert lines[:3] == [f'close #{n} {forge.issues_by_number[n]["title"]!r}: {MIGRATED}' for n in asked]
+    assert tidy(forge, Hygiene()) == ['nothing to close']

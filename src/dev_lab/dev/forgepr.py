@@ -5,7 +5,6 @@ Split from :mod:`dev_lab.dev.forgecli` at the module-size band (2026-11-25); the
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from dev_lab.dev._forge_records import WIP_PREFIXES, draft_title, pull_of
@@ -14,8 +13,8 @@ from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.lanepolicy import load_policy
 
 if TYPE_CHECKING:
-    import argparse
     from collections.abc import Collection, Sequence
+    from pathlib import Path
 
     from dev_lab.dev._forge_records import Issue
     from dev_lab.dev.forgework import Client, PullRequest
@@ -23,7 +22,6 @@ if TYPE_CHECKING:
 __all__ = [
     'create_refused',
     'declared_bases',
-    'edit_text',
     'pr_close',
     'pr_edit',
     'pr_retarget',
@@ -99,11 +97,6 @@ def pr_edit(
     if body is not None:
         fields['body'] = body
     return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', fields))
-
-
-def edit_text(args: argparse.Namespace) -> str:
-    """The text ``pr edit`` publishes: the body file's, or the lines it adds."""
-    return Path(args.body_file).read_text(encoding='utf-8') if args.body_file else '\n'.join(args.append_line)
 
 
 def pr_retarget(client: Client, number: int, base: str, *, allowed: Collection[str], reason: str) -> PullRequest:

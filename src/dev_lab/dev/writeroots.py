@@ -291,7 +291,7 @@ def admitted_paths(
 def _door(name: str, checkout: Path) -> str:
     """The door line a refusal ends on: :data:`REMEDY` and the literal path under *checkout* to write instead.
 
-    EVERY-WALL-TEACHES (#1070, #997): the door is its own LINE, so :func:`dev_lab.dev.walls.has_remedy` sees it.
+    EVERY-WALL-TEACHES (#1070, #997): the door is its own LINE, so :func:`dev_lab.dev.walls.names_its_door` sees it.
     """
     return f'Door: {_BY_HAND} Here: {(checkout / "scratch" / (name or "<name>")).as_posix()}.'
 
