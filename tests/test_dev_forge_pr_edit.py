@@ -22,7 +22,7 @@ from _forge_fake import make_repo as _repo
 
 from dev_lab.dev import _forgecli_args
 from dev_lab.dev.forge import Forge
-from dev_lab.dev.forgecli import issue_and_pr
+from dev_lab.dev.forgeissuepr import issue_and_pr
 from dev_lab.dev.forgepr import pr_edit
 
 CASES = (

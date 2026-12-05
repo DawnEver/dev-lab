@@ -14,7 +14,7 @@ from dev_lab.dev import remote
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forgebreakglass import merge_main, promote_trunk, wave_main
-from dev_lab.dev.forgecli import NOUNS, PR_VERBS
+from dev_lab.dev.forgecli import NOUNS, PR_VERBS, Door
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.prcatchup import CatchUp
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
@@ -197,8 +197,12 @@ def test_no_endpoint_refuses_and_a_server_refusal_is_exit_2() -> None:
 
 
 def test_they_are_forge_verbs() -> None:
-    assert PR_VERBS['breakglass'] is merge_main
-    assert NOUNS['breakglass'] is wave_main
+    door = PR_VERBS['breakglass']
+    assert isinstance(door, Door)
+    assert door.target() is merge_main
+    door = NOUNS['breakglass']
+    assert isinstance(door, Door)
+    assert door.target() is wave_main
 
 
 def test_ssh_send_goes_through_the_one_remote_transport(monkeypatch: pytest.MonkeyPatch) -> None:
