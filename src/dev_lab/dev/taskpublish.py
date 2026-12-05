@@ -34,7 +34,18 @@ from lab_commons.log import emit
 from dev_lab.dev._task_io import GIT, git, locked
 from dev_lab.dev.taskledger import ledger
 
-__all__ = ['READ_ATTEMPTS', 'READ_TIMEOUT_S', 'REMOTE', 'ahead_warning', 'door', 'main', 'publish', 'refresh']
+__all__ = [
+    'PUBLISH_DEADLINE_S',
+    'PUBLISH_TIMEOUT_S',
+    'READ_ATTEMPTS',
+    'READ_TIMEOUT_S',
+    'REMOTE',
+    'ahead_warning',
+    'door',
+    'main',
+    'publish',
+    'refresh',
+]
 
 #: The remote the ledger clone publishes to.
 REMOTE: Final = 'origin'
@@ -45,6 +56,10 @@ RACE_BACKOFF_S: Final = (0.5, 4.0)
 #: A reader's fetch: at most this many tries, each bounded, so a reader never hangs on a dead remote.
 READ_ATTEMPTS: Final = 2
 READ_TIMEOUT_S: Final = 30.0
+#: A publish's fetch or push: each attempt bounded, and the whole publish under one deadline, so the door can never
+#: hang silently on a dead remote, a stalled transfer or a held connection; the overrun is refused by name.
+PUBLISH_TIMEOUT_S: Final = 60.0
+PUBLISH_DEADLINE_S: Final = 240.0
 _sleep = time.sleep
 
 
@@ -69,13 +84,20 @@ def publish(root: Path) -> str | None:
     if not _has_origin(root):
         return None
     unpublished = '[task] the ledger write committed locally but was not published'
+    deadline = time.monotonic() + PUBLISH_DEADLINE_S
     for attempt in range(1, RACE_ATTEMPTS + 1):
-        fetched = run_network_verb([GIT, 'fetch', '-q', REMOTE], cwd=root, sleep=_sleep)
+        emit(f'[task] publishing {root.as_posix()}: fetching {REMOTE} (round {attempt}/{RACE_ATTEMPTS})', err=True)
+        fetched = run_network_verb(
+            [GIT, 'fetch', '-q', REMOTE], cwd=root, sleep=_sleep, timeout=PUBLISH_TIMEOUT_S, deadline=deadline
+        )
         if not fetched.ok:
             return f'{unpublished}: the fetch failed: {fetched.remedy}\nDoor: {door(root)}'
         if refused := _merged(root):
             return refused
-        report = run_network_verb([GIT, 'push', '-q', REMOTE, 'HEAD'], cwd=root, sleep=_sleep)
+        emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE}', err=True)
+        report = run_network_verb(
+            [GIT, 'push', '-q', REMOTE, 'HEAD'], cwd=root, sleep=_sleep, timeout=PUBLISH_TIMEOUT_S, deadline=deadline
+        )
         if report.ok:
             return None
         if report.diagnosis is not Diagnosis.REF_REJECTED:
@@ -179,6 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     """``python -m dev_lab.dev.taskpublish``: merge origin into this machine's ledger clone and push it (0), else 2."""
     del argv
     root = ledger()
+    emit(f'[task] publishing {root.as_posix()}: waiting for its write lock', err=True)
     with locked(root):  # the lock every ledger write holds across its commit and publish
         said = publish(root)
     if said:
