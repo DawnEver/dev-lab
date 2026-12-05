@@ -11,6 +11,7 @@ import os
 import stat
 import sys
 import time
+from pathlib import Path
 
 import pytest
 from lab_commons import hostenv, launch
@@ -118,6 +119,27 @@ def test_list_names_only_untracked_top_level_entries_with_sizes(tmp_path) -> Non
     _plant(tmp_path, 'scratch/run/b.txt', 'ef')
     entries = {rel: size for rel, size, _ in untracked_scratch(tmp_path)}
     assert entries == {'scratch/probe.py': 3, 'scratch/run': 6}
+
+
+def test_an_entry_removed_mid_scan_is_skipped_not_a_crash(tmp_path, monkeypatch) -> None:
+    """#1442: an entry vanishing between the listing and its lstat is already cleared, never a FileNotFoundError."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/gone.py', 'abc')
+    _plant(tmp_path, 'scratch/kept.py', 'ab')
+    real = _scratch_clear._size
+
+    def vanishing(path: Path) -> int:
+        if path.name == 'gone.py':
+            path.unlink()
+        return real(path)
+
+    monkeypatch.setattr(_scratch_clear, '_size', vanishing)
+    assert {rel for rel, _, _ in untracked_scratch(tmp_path)} == {'scratch/kept.py'}
+
+
+def test_an_orphan_removed_before_its_quiet_check_is_not_reported(tmp_path, monkeypatch) -> None:
+    monkeypatch.setattr(scratchorphans, 'by_owner', lambda *_a, **_k: ([], [('scratch/gone', None)]))
+    assert scratchorphans.orphan_entries(tmp_path, 'sess') == []
 
 
 def test_a_command_names_entries_by_either_slash_and_never_a_lookalike() -> None:
