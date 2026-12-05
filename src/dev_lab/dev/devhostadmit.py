@@ -56,7 +56,7 @@ type Check = Callable[[Path, Path], tuple[bool, list[str]]]
 
 def _issuer(source: str, readers: planrunpreflight.Readers) -> tuple[str, str]:
     """``(host, text)`` of the one host file at *source*'s main declaring ``[ops.consent]``, read on the forge."""
-    found = []
+    found: list[tuple[str, str]] = []
     for name in sorted(n for n in readers.listed(source, 'hosts', 'main') if n.endswith('.toml')):
         text = readers.text(source, f'hosts/{name}', 'main')
         try:

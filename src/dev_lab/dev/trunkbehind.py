@@ -6,26 +6,29 @@ tick (:func:`dev_lab.dev.forgeservesteps.repo_wide`) reads ``origin/<trunk>..ori
 repo's ``[tool.dev_lab.integrator] trunk_behind_max`` commits (default 50), or an oldest unpromoted commit older
 than ``trunk_behind_age`` (default ``48 h``), raises an ``integration`` alarm keyed ``trunk behind``. Its body is
 what :func:`dev_lab.dev.integrate.newest` decides on integration's tip -- the parts that do not stand PASS and the
-emergency door -- so the alarm names what is missing, never a second judgement. It refuses nothing: a lane opens
+emergency door -- so the alarm names what is missing, never a second judgment. It refuses nothing: a lane opens
 and merges as before (a user ruling forbids limits on opening work).
 """
 
 from __future__ import annotations
 
+import shutil
 import subprocess
 from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
+from typing import Final
 
 import lab_commons.launch as _door
 
-from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgealarm import INTEGRATION, Alarm
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgenotice import duration
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.integrate import IntegrateRefused, Promotion, newest
 from dev_lab.dev.lanepolicy import Policy, load_policy
+
+GIT: Final = shutil.which('git') or 'git'
 
 __all__ = ['ABOUT', 'alarm_of', 'behind', 'step']
 
@@ -37,7 +40,7 @@ type Decide = Callable[[Path, Client, Policy, str], Promotion]
 
 def _git(root: Path, *args: str) -> str:
     done = _door.run(
-        [_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', check=False, timeout=300
+        [GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', check=False, timeout=300
     )
     return done.stdout.strip() if done.returncode == 0 else ''
 
