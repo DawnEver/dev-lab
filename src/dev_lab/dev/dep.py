@@ -365,7 +365,13 @@ def _run(
         return 1
     if locking:
         code = _dep_project.lock_upgrade(
-            root, base, run=run, dry_run=args.dry_run, environment=environment, packages=args.upgrade_package
+            root,
+            base,
+            run=run,
+            dry_run=args.dry_run,
+            environment=environment,
+            packages=args.upgrade_package,
+            lock_only=args.lock_only,
         )
         if code or args.lock_only:
             return code
