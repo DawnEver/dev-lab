@@ -494,8 +494,11 @@ def _collect_over_budget(store: Path, policy: Policy, now: datetime) -> list[Doo
     return [Doomed(e, 'collect-over-budget') for e in entries(store) if e not in kept and age(e, now) >= young]
 
 
-def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime) -> Plan:
-    """The plan for a workstation: each checkout's stale ``forge-*`` trees, then ``git worktree prune``."""
+def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime, uv_cache: Path | None = None) -> Plan:
+    """The plan for a workstation: each checkout's stale ``forge-*`` trees, ``git worktree prune``, uv prunes.
+
+    *uv_cache* is the machine's own cache (:func:`dev_lab.dev.devdeclared.uv_cache`), pruned beside uv's default.
+    """
     young = timedelta(seconds=policy.min_age)
     doomed: list[Doomed] = []
     commands: list[tuple[str, ...]] = []
@@ -507,4 +510,4 @@ def workstation_plan(checkouts: Sequence[Path], policy: Policy, *, now: datetime
         ]
         doomed += stale
         commands += [(_GIT, '-C', str(checkout), 'worktree', 'prune')] if stale else []
-    return Plan(tuple(doomed), (), (*commands, *uv_prunes(policy)))
+    return Plan(tuple(doomed), (), (*commands, *uv_prunes(policy, *([uv_cache] if uv_cache else []))))

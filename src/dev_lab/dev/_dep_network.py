@@ -18,6 +18,7 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev import devdeclared
 from dev_lab.dev._netverb_argv import is_network_verb
 from dev_lab.dev.diskfull import DiskFull
 from dev_lab.dev.netverb import Diagnosis, run_network_verb
@@ -50,6 +51,10 @@ def run_change(
         report = run_network_verb(argv, run=_read(run), timeout=timeout, cwd=cwd, env=environment)
         if report.diagnosis is Diagnosis.DISK_FULL:
             raise DiskFull.of(report.attempts[-1].output)
+        said_output = '\n'.join(attempt.output for attempt in report.attempts)
+        if not _NOTICED and (notice := devdeclared.hardlink_notice(said_output, environment or {})):
+            _NOTICED.append(notice)
+            emit(f'[dep] {notice}', err=True)
         if not report.ok:
             emit(f'[netverb] {report.remedy}', err=True)
             said = [line.strip() for line in report.attempts[-1].output.splitlines() if line.strip()]
@@ -62,6 +67,9 @@ def run_change(
         options['env'] = environment
     return run(list(argv), **options).returncode
 
+
+#: The off-volume cache notice, once said this process (a run spawns several uv commands; it is said once).
+_NOTICED: list[str] = []
 
 #: The last line a failed resolving child printed: the cause a bootstrap's closing refusal names.
 _FAILED: list[str] = []
