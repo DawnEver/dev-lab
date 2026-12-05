@@ -515,6 +515,14 @@ def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str, *, s
             _add_worktree(root, here, str(here), branch, source_only=source_only)
         else:
             _add_worktree(root, here, '-b', branch, str(here), f'refs/remotes/origin/{branch}', source_only=source_only)
+    elif source_only and not nativelane.opted_out(here):
+        msg = (
+            f'{branch} already has a build-enabled worktree at {here.as_posix()}; --source-only cannot prevent its '
+            'creation-time build retroactively.\n'
+            f'Door: resume without --source-only, or explicitly run python -m dev_lab.dev.nativelane off "{here}" '
+            'before resuming.'
+        )
+        raise TaskRefused(msg)
     _wire_claim(here, branch)
     _must(here, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
     code, said = _git(here, 'merge', '--ff-only', '-q', f'refs/remotes/origin/{branch}')

@@ -137,6 +137,20 @@ def test_a_source_only_claim_declares_native_opt_out_before_post_checkout(forge:
     names = _git(one, 'config', '--local', '--list')
     assert KEY.lower() not in names
     assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+    resumed = taskclaim.start(
+        one, 'demo', 'feat', base=_BASE, opener=opener, source_only=True, env={_NATIVE: 'session-one'}
+    )
+    assert 'resumed pr/demo/feat' in resumed
+
+
+def test_source_only_resume_refuses_a_build_enabled_worktree(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    opener = _Opener()
+    _claim(one, 'session-one', opener)
+    with pytest.raises(TaskRefused, match='already has a build-enabled worktree'):
+        taskclaim.start(one, 'demo', 'feat', base=_BASE, opener=opener, source_only=True, env={_NATIVE: 'session-one'})
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+    assert 'resumed pr/demo/feat' in _claim(one, 'session-one', opener)
 
 
 def test_a_second_claim_is_refused_naming_the_holder(forge: Path, tmp_path: Path) -> None:
