@@ -41,12 +41,14 @@ from typing import Final
 from lab_commons.census import processes
 from lab_commons.log import emit
 
+from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.diskusage import measure
 from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvcurrent import BUILD_LOCK, BUILDING, RECLAIMING, building, reclaimed
 from dev_lab.dev.venvcurrent import reclaim as reclaim_plain
 from dev_lab.dev.venvpointer import HOME, POINTER, is_link, named
+from dev_lab.dev.venvshare import borrowers
 
 __all__ = ['Row', 'builds', 'checkouts', 'family_dir', 'main', 'make_room', 'plan', 'prune_builds', 'sweep']
 
@@ -98,12 +100,15 @@ def plan(root: Path, *, census: Census = processes) -> tuple[Row, ...]:
         return ()
     newest = max(envs, key=lambda p: (not p.name.endswith(RECLAIMING), _stamp(p), p.name))
     table = tuple(census())
+    trees = tuple(path for path, _ in worktrees(root) or ()) or (root,)
     rows = []
     for env in envs:
         if env.name == live.name:
             keep = 'current'
         elif env == newest:
             keep = 'newest'
+        elif lent := borrowers(env, checkouts=trees):
+            keep = f'lent to {len(lent)} overlay(s)'
         elif users := removal_holders(env, census=lambda: table):
             keep = f'held by {len(users)} process(es)'
         else:

@@ -25,7 +25,9 @@ of :func:`dev_lab.dev.liverun.removal_holders`, then on Windows the files themse
 and the census of ``.venvs/<name>`` cannot see it -- and never while it is being built (its :data:`BUILDING`
 marker). A held environment is kept WHOLE under its own name, never half removed (measured 2026-12-04). While the
 published environment holds no interpreter (:func:`interpreterless`) nothing is reclaimed: its siblings are the
-interpreters left to rebuild it from. ``dep`` runs the reclaim after each publish; :mod:`dev_lab.dev.reclaimrun` runs
+interpreters left to rebuild it from. An environment another worktree's overlay borrows
+(:func:`dev_lab.dev.venvshare.borrowers`) is lent, never reclaimed. ``dep`` runs the reclaim after each publish;
+:mod:`dev_lab.dev.reclaimrun` runs
 it with its worktree pass.
 
 ONE PUBLISHER PER WORKTREE. Two ``dep`` runs on one worktree each build and publish, and the later publish
@@ -48,12 +50,14 @@ from typing import Final
 
 from lab_commons.census import processes
 
+from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.diskusage import held_file, remove_tree
 from dev_lab.dev.liverun import Census, occupants, removal_holders
 from dev_lab.dev.processkinds import describe, label
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import HOME, POINTER, RETIRED_POINTER, is_link, lock_digest, named, swap
+from dev_lab.dev.venvshare import borrowers
 
 __all__ = [
     'BUILDING',
@@ -281,8 +285,12 @@ def _reclaim(root: Path, *, census: Census) -> tuple[str, ...]:
     # A plain .venv is the live env (never published): the current key's newest build is the one a publish takes.
     key = lock_digest(root)
     spare = next((env for env in reversed(envs) if plain and env.name.startswith(f'{key}-')), None)
+    checkouts = tuple(path for path, _ in worktrees(root) or ()) or (root,)
     for env in envs:
         if (live is not None and env.name == live.name) or building(env):
+            continue
+        if lent := borrowers(env, checkouts=checkouts):  # another worktree's overlay reads it (venvshare)
+            lines.append(f'kept     {env}  (lent: {len(lent)} overlay(s) borrow it, first {lent[0]})')
             continue
         if env == spare:
             lines.append(
