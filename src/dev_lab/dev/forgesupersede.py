@@ -76,6 +76,8 @@ def superseding_tip(root: Path, run: Run) -> str:
     A STARTED run of the INTEGRATION branch (a job submitted) is never superseded (D111): it is the only verdict
     ``integrate promote`` can read, and the branch moves faster than one run finishes.
     """
+    if run.request:  # a request is pinned to its sha (dev_lab.dev.forgerequest): nothing supersedes it
+        return ''
     integration = _integration(root)
     if run.ref != integration and (landed := _landed(root, run.sha, integration)):
         return landed

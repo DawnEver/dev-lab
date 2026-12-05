@@ -50,6 +50,7 @@ from dev_lab.ops.totp import STEP
 from dev_lab.ops.wavesweep import Pull
 
 HEAD = 'a' * 40
+TIP = 'c' * 40
 KEY = 'SHA256:agentkey'
 HOUR = 3600.0
 DECLARED = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
@@ -103,9 +104,15 @@ class FakeForge:
     def comment(self, number: int, body: str) -> None:
         self.calls.append(('comment', number, body))
 
-    def merge(self, number: int, *, head: str, message: str) -> None:
+    def merge(self, number: int, *, head: str, message: str) -> str:
         del head
         self.calls.append(('merge', number, message))
+        return ''
+
+    def contains(self, branch: str, sha: str) -> tuple[str, bool]:
+        """The integration branch re-read after a merge: it holds the merged head (a planted one may not)."""
+        self.calls.append(('contains', 0, f'{branch}@{sha}'))
+        return TIP, True
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         if self.refuse_ff:
@@ -190,8 +197,8 @@ def host(tmp_path: Path) -> Host:
 def test_a_wave_merges_without_a_code_and_summarizes_on_close(host: Host) -> None:
     assert 'open for 4 h, at most 3' in host.open()
     assert host.merge().startswith(f'merged {ALPHA}#7')
-    assert [call[0] for call in host.forge.calls] == ['comment', 'merge']
-    assert reason(host.forge.calls[1][2]) == 'review-bot is down'  # the existing Break-Glass notice reads it
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']  # merged, re-read, then said
+    assert reason(host.forge.calls[0][2]) == 'review-bot is down'  # the existing Break-Glass notice reads it
     report = host.ask('close')
     [(_title, summary)] = host.alerts
     assert HEAD in summary  # the SERVER's summary names the head that actually merged
@@ -311,7 +318,7 @@ def test_a_merge_beyond_the_cap_is_refused(host: Host) -> None:
     host.merge()
     with pytest.raises(BreakglassRefused, match='no break-glass wave is open'):  # the cap ended the wave
         host.merge()
-    assert len(host.forge.calls) == 2
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']  # the one merge only
 
 
 def test_an_unacknowledged_audit_never_blocks_the_next_wave(host: Host) -> None:
@@ -482,7 +489,7 @@ def test_the_declaration_is_read_at_the_prs_base_not_the_default_branch(host: Ho
     host.forge = FakeForge()  # the default branch ``main`` declares nothing; the base ``integrate/main`` does
     host.open()
     assert 'merged' in host.merge()
-    assert [call[0] for call in host.forge.calls] == ['comment', 'merge']
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']
 
 
 def test_each_repo_is_merged_on_its_own_forge(host: Host) -> None:

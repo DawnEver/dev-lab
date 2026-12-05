@@ -123,6 +123,8 @@ from lab_commons.box import Holding, holdings
 from lab_commons.box.providers import inventory
 from lab_commons.compute.model import Supply
 from lab_commons.compute.presence import Presence, declared_versions, refresh
+from lab_commons.compute.serves import SERVE_TABLE
+from lab_commons.config import section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.log import emit
 
@@ -152,6 +154,7 @@ from dev_lab.dev.forgepoller import POLL_LEASE_TICKS, polls
 from dev_lab.dev.forgeproduce import Produced, produce
 from dev_lab.dev.forgerounds import Rounds, box_now, locked_fetch, reserve, supply_now
 from dev_lab.dev.forgeschedule import host_weights
+from dev_lab.dev.forgeseatrequest import bound_of
 from dev_lab.dev.forgeservedeclared import DeclarationRefused, declaration
 from dev_lab.dev.forgeservesteps import (
     cancel_stalled,
@@ -229,6 +232,7 @@ def serve(
     reserving: Callable[..., int | str] = reserve,
     boxed: Callable[[Sequence[Holding]], Box | None] = box_now,
     submit: Callable[[forgerunstate.Run], str] | None = None,
+    only: int = 0,
 ) -> ServeReport:
     """The module docstring's sequence. *table* is the machine file's ``[schedule]`` (weights, tick).
 
@@ -281,13 +285,15 @@ def serve(
             'client': client, 'machine': machine, 'seat': seat, 'lease': lease, 'fetch': fetched, 'host': host,
             'usage': standing.usage if standing else None, 'weights': host_weights(table),
             'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify, 'yields': yields,
-            'reserve': None if seat is not None else functools.partial(reserving, root=root), 'slice_s': beat_s,
+            'role': role, 'slice_s': beat_s, 'only': only,
+            'reserve': None if seat is not None else functools.partial(reserving, root=root),
         },
         carding={
             'client': client, 'machine': machine, 'seat': seat, 'host': host, 'standing': standing, 'table': table,
             'say': say, 'alarms': raised, 'tools': tools, 'priority': priority.row(),
             'serves': serves.parts, 'withholds': sorted(serves.withholds), 'verify': verify, 'role': role,
             'test_s': budget.test if (budget := read_budget()) else 0.0,
+            'requests': bound.card() if seat is not None and (bound := bound_of(section(SERVE_TABLE))) else {},
         },
         produce=functools.partial(
             produce, root, client=client, spawn=spawn, clock=clock, say=say, lease=lease, renew_s=every,
@@ -338,6 +344,9 @@ def main(
     parser.add_argument('--lease-hours', type=float, default=DEFAULT_LEASE.total_seconds() / 3600)
     parser.add_argument('--json', action='store_true', help='print the whole report as JSON')
     parser.add_argument('--submit', metavar='RUN', help='submit only this run, under its own lock (forgesubmit)')
+    parser.add_argument(
+        '--only-request', type=int, default=0, metavar='N', help='claim only request N (a research seat, --run)'
+    )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd().resolve() if cwd is None else cwd
     if cwd is None:
@@ -366,6 +375,7 @@ def main(
             lease=timedelta(hours=args.lease_hours),
             say=lambda line: emit(line, err=args.json, flush=True),
             submit=functools.partial(forgesubmit.detach, root),
+            only=args.only_request,
         )
     except NoCredential as missing:
         sound(

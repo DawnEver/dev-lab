@@ -20,6 +20,7 @@ import pytest
 
 from dev_lab.dev import netverb, taskclaim, taskremind
 from dev_lab.dev._task_io import TaskRefused
+from dev_lab.dev.hook_install import PROTECTED, hook_installation
 from dev_lab.dev.labsession import holder
 
 _GIT = shutil.which('git') or 'git'
@@ -94,6 +95,30 @@ def test_a_claim_pushes_a_new_ref_held_by_its_session_and_opens_a_draft(forge: P
     place = one / '.claude' / 'worktrees' / 'demo-feat'
     assert _git(place, 'symbolic-ref', '--short', 'HEAD') == 'pr/demo/feat'
     assert place.as_posix() in said
+
+
+def test_a_new_claim_wires_the_target_worktree_before_opening_its_draft(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    (one / 'pyproject.toml').write_text(
+        '[[tool.dev_lab.hooks.pre-push]]\nid = "admission"\nrun = ["python", "-m", "example"]\n',
+        encoding='utf-8',
+    )
+    _git(one, 'add', 'pyproject.toml')
+    _git(one, 'commit', '-q', '-m', 'declare hooks')
+    _git(one, 'push', '-q', 'origin', _BASE)
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+
+    class CheckedOpener(_Opener):
+        def __call__(self, head: str, base: str, title: str) -> str:
+            report = hook_installation(place)
+            assert report.verdict == PROTECTED
+            assert (report.hooks_dir / 'pre-push').is_file()
+            assert not (place / '.venv').exists()
+            return super().__call__(head, base, title)
+
+    opener = CheckedOpener()
+    _claim(one, 'session-one', opener)
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
 
 
 def test_a_second_claim_is_refused_naming_the_holder(forge: Path, tmp_path: Path) -> None:

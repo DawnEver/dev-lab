@@ -12,6 +12,7 @@ from typing import Any, cast
 
 from lab_commons.compute.model import Candidate, Resources, Supply
 
+from dev_lab.dev.forgeclaim import Serving
 from dev_lab.dev.forgetake import ClaimPass
 
 NOW = datetime(2026, 11, 30, tzinfo=UTC)
@@ -25,7 +26,7 @@ def _pass(files: float, held: list[int]) -> ClaimPass:
 
     none = cast('Any', None)
     return ClaimPass(
-        Path(), none, none, none, NOW, none, None, dry_run=True, repo='r',
+        Path(), none, Serving('linux', 'ada/u'), none, NOW, none, None, dry_run=True, repo='r',
         supply=Supply('slurm:u', Resources({'files': files})),
         size=lambda _w, _n: {'files': 44_263.0}, files_held=counted,
     )  # fmt: skip
