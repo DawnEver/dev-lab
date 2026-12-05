@@ -22,10 +22,6 @@ from dev_lab.ops import configdoor
 
 _SOURCE = 'https://forge.example/team/config.git'
 _KEY = 'ssh-ed25519 AAAAC3NzaPLANTED'
-_HOSTS = {
-    'hosts/ws9.toml': f'[dev]\nclient_keys = ["{_KEY} ws9"]\n',
-    'hosts/forgehost.toml': f'[ops.config]\nsource = "{_SOURCE}"\npath = "hosts/forgehost.toml"\n',
-}
 _ISSUER = """
 [ops.consent]
 account = "consent"
@@ -34,25 +30,42 @@ account = "consent"
 account = "ops"
 commands = ["/opt/v/bin/python -m dev_lab.ops --config /etc/x/supervise.toml config apply *"]
 """
+#: The config source AT MAIN ON THE FORGE: the issuer's host file is read here, never from a local clone.
+_HOSTS = {
+    'hosts/ws9.toml': f'[dev]\nclient_keys = ["{_KEY} ws9"]\n',
+    'hosts/forgehost.toml': f'[ops.config]\nsource = "{_SOURCE}"\npath = "hosts/forgehost.toml"\n{_ISSUER}',
+}
 
 
-def _readers(refusal: str | None, subject: str | None = None) -> Readers:
+def _readers(refusal: str | None, subject: str | None = None, hosts: dict[str, str] = _HOSTS) -> Readers:
     def text(_source: str, path: str, _ref: str) -> str:
-        return _HOSTS[path]
+        return hosts[path]
+
+    def listed(_source: str, where: str, _ref: str) -> list[str]:
+        return [path.split('/', 1)[1] for path in hosts if path.startswith(f'{where}/')]
 
     derived = configdoor.local_subject(_SOURCE, 'hosts/forgehost.toml', text)
     return Readers(
-        text=text, listed=lambda *_: [], config_source=lambda: _SOURCE,
+        text=text, listed=listed, config_source=lambda: _SOURCE,
         issued=lambda _dest, _action, _argv: (subject or derived, refusal),
     )  # fmt: skip
 
 
+def test_the_issuer_is_read_at_main_on_the_forge_never_from_a_local_clone(tmp_path: Path) -> None:
+    """Preflight judges against the LIVE server: a second consent host file at main refuses before any plan.
+
+    PLANTED CONTROL: the green test below reads one issuer at main.
+    """
+    said: list[str] = []
+    hosts = {**_HOSTS, 'hosts/other.toml': _ISSUER}
+    assert _admit(tmp_path, _readers(None, hosts=hosts), said) == 2
+    assert f'at {_SOURCE} main declare [ops.consent]' in '\n'.join(said)
+    assert not (tmp_path / 'out').exists()
+
+
 def _admit(tmp_path: Path, readers: Readers, said: list[str]) -> int:
-    issuer = tmp_path / 'clone' / 'hosts' / 'forgehost.toml'
-    issuer.parent.mkdir(parents=True)
-    issuer.write_text(_ISSUER, encoding='utf-8')
     return devhostadmit.offer(
-        machine='ws9', clone=tmp_path / 'clone', endpoint='consent@forgehost.example', readers=readers,
+        machine='ws9', endpoint='consent@forgehost.example', readers=readers,
         out=tmp_path / 'out', check=lambda _plan, _steps: (True, ['preflight: GREEN']), say=said.append,
     )  # fmt: skip
 
