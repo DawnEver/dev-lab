@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 from collections.abc import Iterator
 from http.server import ThreadingHTTPServer
+from io import BytesIO, TextIOWrapper
 from pathlib import Path
 
 import pytest
@@ -97,6 +98,27 @@ def test_a_title_alone_retitles_in_one_patch_leaving_the_body(server, forge, hos
     _answer('PATCH', f'{root}/pulls/9', (200, {**_PR, 'title': 'fix(x): what it does now'}))
     pr_edit(_client(forge, _Loopback(server)), 9, title='fix(x): what it does now')
     assert _writes() == [('PATCH', f'{root}/pulls/9', {'title': 'fix(x): what it does now'})]
+
+
+def test_pr_edit_reads_stdin_once_and_sends_the_exact_utf8_body(server, tmp_path: Path, monkeypatch) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    body = 'Review \u00b7 \u540c\u610f\r\nsecond line\n'
+    with TextIOWrapper(BytesIO(body.encode('utf-8')), encoding='ascii') as stdin:
+        monkeypatch.setattr('sys.stdin', stdin)
+        _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
+        argv = ['pr', 'edit', '9', '--body-file', '-']
+        assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
+    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'body': body})]
+
+
+def test_pr_edit_refuses_invalid_utf8_stdin_before_writing(server, tmp_path: Path, monkeypatch, capsys) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    with TextIOWrapper(BytesIO(b'\xff')) as stdin:
+        monkeypatch.setattr('sys.stdin', stdin)
+        argv = ['pr', 'edit', '9', '--body-file', '-']
+        assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    assert '--body-file - cannot be read as UTF-8' in capsys.readouterr().err
+    assert _writes() == []
 
 
 def test_the_cli_retitles_and_scans_the_title_for_private_markers(server, tmp_path: Path) -> None:
