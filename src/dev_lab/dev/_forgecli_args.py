@@ -149,10 +149,11 @@ def parser() -> argparse.ArgumentParser:
     comment.add_argument(
         '--attach',
         nargs='+',
+        action='extend',
         default=[],
         metavar='PATH',
         help=f'files attached to the comment (Gitea; at most {ATTACH_MAX_BYTES >> 20} MiB each); '
-        'each prints its link and sha256',
+        'repeatable, each prints its link and sha256',
     )
     pr = nouns.add_parser(
         'pr',
