@@ -43,6 +43,7 @@ from dev_lab.dev.forgerecords import read_named
 from dev_lab.dev.forgerequest import (
     UndeclaredRequest,
     declared_request,
+    is_full_sha,
     parse_body,
     parse_paths,
     request_body,
@@ -65,6 +66,7 @@ _BODY_DOOR = (
     'write the body to a UTF-8 file and pass --body-file F (or pipe it: --body-file -), '
     'or open it with `forge request <producer> --sha <sha>`'
 )
+_FULL_SHA_DOOR = 'supply the full 40-hex commit SHA to --sha (use git rev-parse <ref>)'
 
 
 class RequestRefused(ValueError):
@@ -116,10 +118,13 @@ def publish(
     At the head of the checked-out branch it names that branch and closes the older requests it supersedes there.
 
     Raises:
-        RequestRefused: the producer is undeclared or unsized at the sha, origin serves no ref containing it,
-            or it commits no lock.
+        RequestRefused: the SHA is not complete, the producer is undeclared or unsized at the sha,
+            origin serves no ref containing it, or it commits no lock.
 
     """
+    if not is_full_sha(sha):
+        raise RequestRefused(_FULL_SHA_DOOR)
+    sha = sha.lower()
     try:
         declared_request(root, sha, producer, paths)
     except UndeclaredRequest as why:
