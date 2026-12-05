@@ -525,17 +525,68 @@ class _Landing:
                            head_sha='c' * 40, merged=done, merge_sha='d' * 40 if done else '')  # fmt: skip
 
 
-def test_preflight_refuses_an_old_server_that_ignores_the_bounds(
+def _recording(calls: list[dict[str, Any]]) -> Callable[..., Path]:
+    def preflight_(request: dict[str, Any], *, checks: list[Any], home: Path | None) -> Path:
+        calls.append(request)
+        for check in checks:
+            check()
+        return consent_door.record_receipt(request, home=home)
+
+    return preflight_
+
+
+def test_preflight_refuses_an_old_server_asked_above_the_old_limits(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """2026-12-04: forge-a1 ran pre-bounds-check code, answered a 168 h / 1000 preflight green, and two codes died."""
-    old = _Recorder(said='no wave')  # an old server: ignores params, names no version
+    """2026-12-04: a pre-bounds-check server answered a 168 h / 1000 preflight green, and two codes died."""
+    old, calls = _Recorder(said='no wave'), []  # an old server: ignores params, names no version
     argv = ['open', '--preflight', '--hours', '168', '--max-merges', '1000']
-    assert wave_main(argv, table=_TABLE, send=old, home=tmp_path, preflight_=_run_checks(tmp_path, [])) == 2
+    assert wave_main(argv, table=_TABLE, send=old, home=tmp_path, preflight_=_recording(calls)) == 2
     err = capsys.readouterr().err
     assert 'ask the user for no code' in err
-    assert 'runs dev-lab unknown, older than the bounds check' in err
-    assert 'upgrade-follow audit' in err
+    assert 'predates the bounds check' in err
+    assert '--hours 168 > 24' in err
+    assert '--max-merges 1000 > 100' in err
+    assert 'ask within them, or upgrade the server' in err
+    assert calls == [], 'no receipt is written'
+
+
+def test_preflight_clamps_a_wave_to_an_old_servers_limits_and_open_says_it_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    old, calls = _Recorder(said='no wave'), []
+    assert wave_main(['open', '--preflight'], table=_TABLE, send=old, home=tmp_path,
+                     preflight_=_recording(calls)) == 0  # fmt: skip
+    assert calls[0]['params'] == {'hours': 24.0, 'max_merges': 100}
+    out = capsys.readouterr().out
+    assert 'the wave is clamped to them' in out
+    assert '--hours 24 --max-merges 100' in out
+    stamp = json.loads(consent_door.receipt_path(calls[0]['action'], calls[0]['subject'], home=tmp_path)
+                       .read_text(encoding='utf-8'))  # fmt: skip
+    assert 'clamped to them' in stamp['clamped']
+    grant_ = _Grant()
+    assert wave_main(['open', '--code', '123456'], table=_TABLE, send=_Recorder(), home=tmp_path, grant_=grant_) == 0
+    assert 'the wave is clamped to them: sending 24 h, 100 merges' in capsys.readouterr().out
+    assert grant_.calls[0][0]['params'] == {'hours': 24.0, 'max_merges': 100}
+
+
+def test_preflight_within_the_old_limits_keeps_the_asked_bounds(tmp_path: Path) -> None:
+    old, calls = _Recorder(said='no wave'), []
+    argv = ['open', '--preflight', '--hours', '12', '--max-merges', '40']
+    assert wave_main(argv, table=_TABLE, send=old, home=tmp_path, preflight_=_recording(calls)) == 0
+    assert calls[0]['params'] == {'hours': 12.0, 'max_merges': 40}
+
+
+def test_preflight_on_a_new_server_is_not_clamped(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    new = _Recorder(said=version_line('d' * 40, {'hours': 168.0, 'max_merges': 1000}))
+    calls: list[dict[str, Any]] = []
+    argv = ['open', '--preflight', '--hours', '168', '--max-merges', '1000']
+    assert wave_main(argv, table=_TABLE, send=new, home=tmp_path, preflight_=_recording(calls)) == 0
+    assert calls[0]['params'] == {'hours': 168.0, 'max_merges': 1000}
+    assert 'clamped' not in capsys.readouterr().out
+    stamp = json.loads(consent_door.receipt_path(calls[0]['action'], calls[0]['subject'], home=tmp_path)
+                       .read_text(encoding='utf-8'))  # fmt: skip
+    assert 'clamped' not in stamp
 
 
 def test_an_open_refusal_is_the_last_line_named_as_the_outcome(

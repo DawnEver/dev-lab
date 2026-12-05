@@ -51,7 +51,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from lab_commons.config import section
 from lab_commons.log import emit
@@ -73,10 +73,10 @@ from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent.client import grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
-from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint_send, reached
+from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint_send, reached, receipt_path
 from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
 from dev_lab.ops.request import BOUNDS_JUDGED, server_version
-from dev_lab.ops.totp import STEP
+from dev_lab.ops.totp import STEP, write_private
 
 __all__ = ['TABLE', 'carry_catch_up', 'failure', 'merge_main', 'promote_trunk', 'retrying', 'wave_main']
 
@@ -197,40 +197,94 @@ def _refuse_open(held: Path) -> int:
     return 2
 
 
+#: The wave limits a server older than the bounds check enforces itself: at most a day and at most 100 merges.
+OLD_WAVE_HOURS: Final = 24.0
+OLD_WAVE_MERGES: Final = 100
+#: Said by preflight, recorded in its receipt and said again by ``open --code`` when the wave is clamped.
+CLAMPED: Final = (
+    f'the server predates the bounds check: it judges only the old limits (<={OLD_WAVE_HOURS:g} h, '
+    f'<={OLD_WAVE_MERGES} merges); the wave is clamped to them'
+)
+
+
+def _clamped(args: argparse.Namespace) -> tuple[float, int]:
+    """The wave bounds within the old limits: an unnamed bound becomes its limit; a named one above it is refused."""
+    above = [f'{name} {asked:g} > {limit:g}' for name, asked, limit in
+             (('--hours', args.hours, OLD_WAVE_HOURS), ('--max-merges', args.max_merges, OLD_WAVE_MERGES))
+             if asked is not None and asked > limit]  # fmt: skip
+    if above:
+        msg = (
+            f'no code asked: {CLAMPED}, but you asked for more ({", ".join(above)}): ask within them, or upgrade '
+            'the server (`python -m dev_lab.ops upgrade --follow` on that host) so it judges the newer ceilings'
+        )
+        raise ConsentRefused(msg)
+    hours = OLD_WAVE_HOURS if args.hours is None else args.hours
+    return hours, OLD_WAVE_MERGES if args.max_merges is None else args.max_merges
+
+
 def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, home: Path | None,
                preflight_: Preflight) -> int:  # fmt: skip
     """``open --preflight``: the consent issuer and this server answer, with no code; the receipt ``--code`` needs.
 
-    *send* is already :func:`retrying`: a status read is idempotent.
+    A server older than the bounds check judges only the old limits itself, so the wave is clamped to them
+    (:func:`_clamped`) and the receipt records it. *send* is already :func:`retrying`: a status read is idempotent.
     """
-    bounds = _wave_request(args.hours, args.max_merges)['params']
-
-    def server_answers() -> None:  # and judges the bounds by open's own ceilings, so --code never meets one
-        status, said = reached(send, 'the break-glass server')(config, {'action': 'status', 'params': bounds})
-        if status != 0:
-            cause = said if status == _REFUSED else failure(status, said)
-            msg = f'no code asked: the break-glass server answered {status}: {cause}'
-            raise ConsentRefused(msg)
-        if BOUNDS_JUDGED not in said:  # an old server ignores params and answers green: --code would meet a ceiling
-            msg = (
-                f'no code asked: the break-glass server runs dev-lab {server_version(said)}, older '
-                'than the bounds check -- it did not judge the bounds, so --code could still meet a ceiling. The '
-                'server follows the TRUNK: when the trunk lacks the bounds check, the door is promoting the trunk '
-                '(`python -m dev_lab.dev.integrate promote <sha>`); when the trunk has it, its follow upgrade has '
-                'not run: see its upgrade-follow audit / alert (`python -m dev_lab.ops upgrade --follow` on that host)'
-            )
-            raise ConsentRefused(msg)
-
+    hours, merges = _bounds(args)
     try:
-        preflight_(_wave_request(args.hours, args.max_merges), checks=[server_answers], home=home)
+        said = _status_said(send, config, hours, merges)
+        clamped = BOUNDS_JUDGED not in said  # an old server ignores params: it enforces only the old limits
+        if clamped:
+            hours, merges = _clamped(args)
+            emit(f'[breakglass] {CLAMPED} (dev-lab {server_version(said)} there): {hours:g} h, {merges} merges')
+        request = _wave_request(hours, merges)
+        receipt = preflight_(request, checks=[], home=home)
+        if clamped:
+            stamp = json.loads(Path(receipt).read_text(encoding='utf-8'))
+            write_private(Path(receipt), json.dumps(stamp | {'clamped': CLAMPED}) + '\n')
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[breakglass] preflight refused, ask the user for no code: {refused}', err=True)
         return 2
     emit(f'[breakglass] preflight green: start the warm client FIRST, in the background -- python -m dev_lab.dev.forge '
-         f'breakglass open --code-from <file> --hours {args.hours:g} --max-merges {args.max_merges} -- and only when '
+         f'breakglass open --code-from <file> --hours {hours:g} --max-merges {merges} -- and only when '
          f'it says READY ask the user for the code and write it to <file>: it is sent the moment it lands (starting '
          f"the client costs more than the code's {STEP} s). Receipt: {RECEIPT_FRESH_S:.0f} s")  # fmt: skip
     return 0
+
+
+def _bounds(args: argparse.Namespace) -> tuple[float, int]:
+    """The wave bounds asked; an unnamed one is the D495 default."""
+    return (WAVE_HOURS if args.hours is None else args.hours,
+            WAVE_MERGES if args.max_merges is None else args.max_merges)  # fmt: skip
+
+
+def _status_said(send: Send, config: Mapping[str, Any], hours: float, merges: int) -> str:
+    """The server's ``status`` answer to the asked bounds; :class:`ConsentRefused` naming why when not 0."""
+    status, said = reached(send, 'the break-glass server')(
+        config, {'action': 'status', 'params': _wave_request(hours, merges)['params']}
+    )
+    if status != 0:
+        cause = said if status == _REFUSED else failure(status, said)
+        msg = f'no code asked: the break-glass server answered {status}: {cause}'
+        raise ConsentRefused(msg)
+    return said
+
+
+def _code_bounds(args: argparse.Namespace, home: Path | None) -> tuple[float, int]:
+    """``open --code`` bounds: a fresh clamped receipt supplies the unnamed ones, and its clamp line is said again."""
+    hours, merges = _bounds(args)
+    path = receipt_path(WAVE, _wave_request(0, 0)['subject'], home=home)
+    try:
+        stamp = json.loads(path.read_text(encoding='utf-8'))
+    except OSError, ValueError:
+        return hours, merges
+    if not isinstance(stamp, dict) or 'clamped' not in stamp:
+        return hours, merges
+    receipt = cast('dict[str, Any]', stamp)
+    held = cast('dict[str, Any]', receipt.get('params') or {})
+    hours = float(held.get('hours', hours)) if args.hours is None else args.hours
+    merges = int(held.get('max_merges', merges)) if args.max_merges is None else args.max_merges
+    emit(f'[breakglass] {receipt["clamped"]}: sending {hours:g} h, {merges} merges')
+    return hours, merges
 
 
 #: How long ``--code-from`` waits for the code once the client is warm (a user reads a phone and types six digits).
@@ -276,10 +330,11 @@ def _granted(
     """Grant the wave on the user's code; the credential, or ``None`` (refused, said) before anything opens."""
     request = state_dir(home) / 'breakglass-wave-request.json'
     request.parent.mkdir(parents=True, exist_ok=True)
-    request.write_text(json.dumps(_wave_request(args.hours, args.max_merges)), encoding='utf-8')
+    wave = _wave_request(*(_code_bounds(args, home) if args.code or args.code_from else _bounds(args)))
+    request.write_text(json.dumps(wave), encoding='utf-8')
     try:
         if args.via:
-            written, _approver = tap_(_wave_request(args.hours, args.max_merges), home=home)
+            written, _approver = tap_(wave, home=home)
         else:
             code = await_code(Path(args.code_from), sleep=sleep) if args.code_from else args.code
             written = grant_(request, code=code, home=home)
@@ -338,8 +393,8 @@ def wave_main(
                         help='open: start warm, say READY, send the code once written to FILE')  # fmt: skip
     parser.add_argument('--via', choices=(TELEGRAM,), default=None,
                         help='open: no code; the user taps Approve in Telegram (PROPOSED)')  # fmt: skip
-    parser.add_argument('--hours', type=float, default=WAVE_HOURS, help='open: the wave window in hours (D495: a week)')
-    parser.add_argument('--max-merges', type=int, default=WAVE_MERGES, help='open: the merge cap of the wave (D495)')
+    parser.add_argument('--hours', type=float, default=None, help='open: the wave window in hours (D495: a week)')
+    parser.add_argument('--max-merges', type=int, default=None, help='open: the merge cap of the wave (D495)')
     args = parser.parse_args(argv)
     if (args.action == 'open' and not _integrator_or_refuse('breakglass open')) or (config := _endpoint(table)) is None:
         return _REFUSED
