@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
@@ -223,10 +223,16 @@ def test_every_publish_network_step_is_bounded_and_announced(
     real = netverb.run_network_verb
 
     def spy(
-        argv: list[str], *, cwd: Path, sleep: Callable[[float], None], timeout: float | None, deadline: float | None
+        argv: list[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str] | None,
+        sleep: Callable[[float], None],
+        timeout: float | None,
+        deadline: float | None,
     ) -> netverb.Report:
         seen.append((timeout, deadline))
-        return real(argv, cwd=cwd, sleep=sleep, timeout=timeout, deadline=deadline)
+        return real(argv, cwd=cwd, env=env, sleep=sleep, timeout=timeout, deadline=deadline)
 
     monkeypatch.setattr(netverb, 'run_network_verb', spy)
     _local_commit(clone, 'bounded')
@@ -236,3 +242,25 @@ def test_every_publish_network_step_is_bounded_and_announced(
     said = capsys.readouterr().err
     assert 'fetching origin' in said
     assert 'pushing to origin' in said
+
+
+def test_a_hook_inherited_git_dir_never_redirects_the_ledger_reads(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A git hook names ITS repository in GIT_DIR and GIT_INDEX_FILE; the ledger fetch and reads still hit the ledger.
+
+    Seen 2026-12-05: the frozen-rows commit-msg hook's ledger refresh fetched the CALLER'S repository (GIT_DIR wins
+    over ``git -C``), timed out on its 923 refs, and refused every commit as "unverified against origin".
+    """
+    other = clone.parent / 'ahead'
+    _git(tmp_path, 'clone', '-q', _git(clone, 'remote', 'get-url', 'origin'), str(other))
+    _local_commit(other, 'remote-only')
+    _git(other, 'push', '-q', 'origin', 'HEAD')
+    decoy = tmp_path / 'decoy'
+    _git(tmp_path, 'init', '-q', str(decoy))
+    monkeypatch.setenv('GIT_DIR', str(decoy / '.git'))
+    monkeypatch.setenv('GIT_INDEX_FILE', str(decoy / '.git' / 'index'))
+    assert taskpublish.refresh(clone) is None
+    monkeypatch.delenv('GIT_DIR')
+    monkeypatch.delenv('GIT_INDEX_FILE')
+    assert (clone / 'remote-only').exists()
