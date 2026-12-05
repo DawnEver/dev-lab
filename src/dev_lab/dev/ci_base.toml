@@ -598,7 +598,7 @@ mkdir -p "${MIRROR%/*}"
   find "$MIRROR" -maxdepth 2 -name '*.lock' -type f -delete
   git -C "$MIRROR" remote set-url origin "$REPO"
   git -C "$MIRROR" -c gc.auto=0 fetch -q --prune --no-tags --filter=blob:none origin '+refs/heads/*:refs/heads/*'
-  git -C "$MIRROR" repack -q -d --geometric=2
+  git -C "$MIRROR" repack -q -d --geometric=2 || echo "::warning::the mirror repack failed (a partial mirror's promisor packs can refuse --geometric); the fetch stands and the merge goes on"
 ) 9>"$MIRROR.lock"
 git clone -q --shared --no-checkout --template= "$MIRROR" .
 git remote set-url origin "$REPO"
