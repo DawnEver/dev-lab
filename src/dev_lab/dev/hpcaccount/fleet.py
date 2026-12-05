@@ -71,6 +71,7 @@ from dev_lab.dev.datedlog import dated_log
 from dev_lab.dev.devdeclared import OWN_TABLE
 from dev_lab.dev.devhost import host_file
 from dev_lab.dev.devsource import config_source
+from dev_lab.dev.forgealarm import RUN, Alarm, sound
 from dev_lab.dev.hpcaccount import fleetcurrent
 from dev_lab.dev.hpcaccount._fleet_kit import first_install, move_kit, uv_cache_of
 from dev_lab.dev.hpcaccount.cimark import paused_guard
@@ -396,6 +397,7 @@ def deploy_fleet(
     launch: Launch = start,
     division: Division | None = None,
     nap: Callable[[float], None] = time.sleep,
+    alarm: Callable[[Alarm], object] = sound,
 ) -> int:
     """Start each account's deploy on its declared host, then say each outcome as it ends (:func:`outcomes`).
 
@@ -404,7 +406,8 @@ def deploy_fleet(
 
     2 when any account was refused, else 1 when any remote did not exit 0, else 0. *nap* is the wait between polls.
     A run that starts no account is a refusal naming why (2026-12-04: a run read as exit 0 had touched none), and
-    the last line counts what started and how each ended.
+    the last line counts what started and how each ended. A run that refused or broke any account (not a dry run)
+    raises one ``run`` alarm keyed ``deploy-fleet`` carrying that last line (*alarm*): a failed upgrade reaches a human.
     """
     if why := serving_twice_refusal(grants, accounts, division):
         say(f'deploy-fleet: refused -- {why}')
@@ -447,11 +450,44 @@ def deploy_fleet(
             started.append((user, path, handle))
         (refused if not dry_run and handle is None else chosen).append(user)
     if not chosen:
-        say(_none_deployed(refused, skipped, dry_run=dry_run))
-        return 2
+        return _none_chosen(refused, skipped, url=source.url, dry_run=dry_run, say=say, alarm=alarm)
     broke = outcomes(started, say, kind=KIND, nap=nap)
-    say(_closing(chosen, broke, refused, dry_run=dry_run))
+    _say_closing(chosen, broke, refused, url=source.url, dry_run=dry_run, say=say, alarm=alarm)
     return 2 if refused else 1 if broke else 0
+
+
+def _none_chosen(
+    refused: list[str],
+    skipped: list[str],
+    *,
+    url: str,
+    dry_run: bool,
+    say: Callable[[str], None],
+    alarm: Callable[[Alarm], object],
+) -> int:
+    """Say why no account started and, when any was refused (not a dry run), raise the ``deploy-fleet`` alarm; 2."""
+    none = _none_deployed(refused, skipped, dry_run=dry_run)
+    say(none)
+    if refused and not dry_run:
+        alarm(Alarm(RUN, url, 'deploy-fleet deployed no account', none, about='deploy-fleet'))
+    return 2
+
+
+def _say_closing(
+    chosen: list[str],
+    broke: int,
+    refused: list[str],
+    *,
+    url: str,
+    dry_run: bool,
+    say: Callable[[str], None],
+    alarm: Callable[[Alarm], object],
+) -> None:
+    """Say the closing count and, when any account was refused or broke (not a dry run), raise the alarm."""
+    closing = _closing(chosen, broke, refused, dry_run=dry_run)
+    say(closing)
+    if (refused or broke) and not dry_run:
+        alarm(Alarm(RUN, url, 'deploy-fleet did not deploy every account', closing, about='deploy-fleet'))
 
 
 def _launched(
