@@ -55,10 +55,10 @@ HINT: a bare network verb loses only the retry; force, delete and no-verify push
 - **Why it is refused.** `dev_lab.dev.dep` is the one writer of a checkout's environment: it selects the declared extras, builds a side-by-side prefix and publishes it, and runs `uv sync` through the network door itself. A bare `uv sync` -- raw, or behind `netverb --` -- builds a plain `.venv` with none of that. Measured 2026-11-26: such a sync built a checkout's environment and nothing refused it.
 - **The exit.** `{python} -m dev_lab.dev.dep --bootstrap <checkout>` for a new tree, or `{python} -m dev_lab.dev.dep --root <checkout> --sync [--extra X]` to resync one.
 
-## REQUEST-BODY-PARSES
+## REQUEST-IS-A-STATUS
 
-- **Why it is refused.** A `forge issue create` labeled the request label (`forge:request`) IS a request, and the serve host reads its body with `dev_lab.dev.forgerequest.parse_body` and `parse_paths`. Consumer #1938: a request posted from PowerShell lost its TOML quotes in argv (`producer = femm_goldens`), so the host read no producer, and nothing refused the post. `dev_lab.dev.forgepublish.body_refusal` now parses the body exactly as the host will, and reads the producer it names at its sha, before anything is posted.
-- **The exit.** Write the body to a UTF-8 file and pass `--body-file F` (or pipe it: `--body-file -`), which no shell re-quotes; or open the request with `{python} -m dev_lab.dev.forge request <producer> --sha <sha>`, which writes the body itself.
+- **Why it is refused.** A request is no issue (user ruling D525): it is ONE `request/<producer>` commit status on its PR head, updated in place, and no serve host reads an issue any more. A `forge issue create` labeled the request label (`forge:request`) would post a request nothing runs; `dev_lab.dev.forgepublish.issue_refusal` refuses it before the post, and `forge tidy` drains any still open.
+- **The exit.** `{python} -m dev_lab.dev.forge try <paths>` (the `tests` producer over named test files, at your pushed PR head), or `{python} -m dev_lab.dev.forge request <producer> --sha <head sha>`.
 
 ## BOXED-CARGO
 

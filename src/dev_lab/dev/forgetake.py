@@ -64,7 +64,6 @@ from dev_lab.dev.forgerequest import (
     Declared,
     UndeclaredRequest,
     declared_request,
-    request_context,
     unreachable_source,
     unreproducible,
     unserved,
@@ -194,7 +193,7 @@ class ClaimPass:
     def consider(self, item: Ranked) -> None:
         """Assess *item*, claim it when nothing blocks it, and keep it in the queue while it waits."""
         wanted = item.candidate
-        context = request_context(wanted.number) if wanted.kind == REQUEST else part_context(wanted.platform)
+        context = wanted.ref if wanted.kind == REQUEST else part_context(wanted.platform)
         state, holder = assess(self.history(wanted.sha), context, me=self.me, now=self.now, newest=True)
         one = Work(wanted.ref, wanted.sha, wanted.platform, state, holder, request=context, scope=wanted.scope)
         blocked, needed = '', frozenset[str]()

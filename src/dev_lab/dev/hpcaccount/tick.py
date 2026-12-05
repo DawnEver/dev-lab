@@ -18,7 +18,7 @@ the key and what the job door said.
 ONLY A VERIFICATION ACCOUNT SERVES (user ruling 2026-11-06): a tick on an account whose ``[deploy] role`` is not
 ``"verification"`` -- a research account a stale cron line survived on -- refreshes, then refuses to serve, exit 2
 naming the role; its own ``hpcaccount deploy`` removes the line (:func:`dev_lab.dev.hpcaccount.spec.ticked`). The
-one exception is a research account's ON-DEMAND pass, ``tick <repo> --request <n>`` (user ruling D124(1)): the
+one exception is a research account's ON-DEMAND pass, ``tick <repo> --request <PR n>`` (user ruling D124(1)): the
 session holding the allocation starts it (``forge request --run``), and it claims only that request.
 """
 
