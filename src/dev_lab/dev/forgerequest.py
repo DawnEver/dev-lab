@@ -72,6 +72,7 @@ from lab_commons.hpc.declared import OutdatedKit, kit_tables, pyproject_at
 from lab_commons.hpc.needsets import part_name, read_vocabulary
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
+from dev_lab.dev import roles
 from dev_lab.dev._forgesource import (
     LOCK_FILE,
     git_sources,
@@ -80,6 +81,7 @@ from dev_lab.dev._forgesource import (
     unserved,
 )
 from dev_lab.dev.family import declared_in, declared_table
+from dev_lab.dev.forge import UnreadableRemote
 from dev_lab.dev.forgerequestpaths import (
     NOT_A_PATH,
     blobs,
@@ -90,7 +92,7 @@ from dev_lab.dev.forgerequestpaths import (
     test_roots,
 )
 from dev_lab.dev.platformparts import origin_url
-from dev_lab.dev.roles import local_need_refusal, optional_needs_at
+from dev_lab.dev.roles import local_need_refusal, optional_needs_at, optional_needs_from
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.verifybox import selection_files, selection_mem_gb, selection_width, wall_of
@@ -109,6 +111,7 @@ __all__ = [
     'Asked',
     'Declared',
     'UndeclaredRequest',
+    'ci_tests_door',
     'context_producer',
     'declared_request',
     'git_sources',
@@ -321,8 +324,10 @@ def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
         raise UndeclaredRequest(msg) from why
     try:
         needs = placement(files, sha, resources)
+        optional = optional_needs_from(text)
     except ValueError as why:
         raise UndeclaredRequest(str(why)) from why
+    _refuse_local_needs(TESTS, sha, needs, optional)
     size = Capacity.read()
     room = Resources(cpu=size.cpu, mem_gb=size.mem_bytes / GB)
     workers = selection_width(room, files=len(paths), per_gb=selection_mem_gb(repo, paths, 1))
@@ -356,10 +361,15 @@ def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ())
 
     """
     found = _declared(root, sha, name, paths)
-    if sha and (local := local_need_refusal(found.needs, optional_needs_at(root, sha))):
+    if sha and name != TESTS:  # selected tests already read and checked their batched manifest
+        _refuse_local_needs(name, sha, found.needs, optional_needs_at(root, sha))
+    return found
+
+
+def _refuse_local_needs(name: str, sha: str, needs: frozenset[str], optional: frozenset[str]) -> None:
+    if local := local_need_refusal(needs, optional):
         msg = f'producer {name!r} at {sha[:12]} {local}'
         raise UndeclaredRequest(msg)
-    return found
 
 
 def _declared(root: Path, sha: str, name: str, paths: Sequence[str]) -> Declared:
@@ -418,11 +428,30 @@ def _positive(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
 
 
+#: The one door to a verdict where the forge's CI performs the ``tests`` role (user ruling 2026-12-05).
+CI_TESTS_DOOR: Final = "push; the CI produces the verdict (this repo's tests role is CI: no host request runs it)"
+
+
+def ci_tests_door(root: Path) -> str:
+    """:data:`CI_TESTS_DOOR` when the forge's CI performs *root*'s ``tests`` role, else ``''``.
+
+    A repo whose CI is GitHub (or Gitea) Actions is verified by its Actions, never by a host request (user ruling
+    2026-12-05). An unbound role is no CI binding: the offer stands and the request names the binding gap itself.
+    """
+    try:
+        kind = roles.roles_at(root).kind(roles.TESTS)
+    except roles.Unbound, UnreadableRemote:
+        return ''
+    return CI_TESTS_DOOR if kind == roles.CI else ''
+
+
 def offer_line(root: Path, head: str, arguments: tuple[str, ...]) -> str:
     """The OFFER of this selection to a host that can admit it (D5), or why it cannot be offered.
 
     Only committed test files at a pushed sha can run elsewhere: a dirty tree is this box's alone.
     """
+    if door := ci_tests_door(root):
+        return f'Or {door}.'
     files = selection_files(root, arguments)
     if not files or status_paths(root):
         return 'It cannot be offered elsewhere: commit and push the files it selects first.'

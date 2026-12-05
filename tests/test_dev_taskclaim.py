@@ -223,6 +223,25 @@ def test_the_stop_row_says_the_reminder_as_a_system_message_never_a_block(
     assert 'never been pushed' in said['systemMessage']
 
 
+def test_a_stalled_git_skips_the_reminder_with_one_line_never_stalling_the_stop_row(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A slow object store timed ``git`` out after 30 s in the Stop hook; the branch now comes from HEAD."""
+    one = _clone(forge, tmp_path / 'one')
+    _git(one, 'switch', '-q', '-c', 'pr/demo/local')
+    calls: list[list[str]] = []
+
+    def stalled(cmd: list[str], **kwargs: object) -> object:
+        calls.append(cmd)
+        raise subprocess.TimeoutExpired(cmd, float(kwargs['timeout']))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(taskremind._door, 'run', stalled)
+    assert taskremind.main(['stop'], stdin=io.StringIO(json.dumps({'cwd': str(one / 'sub')}))) == 0
+    said = json.loads(capsys.readouterr().out)['systemMessage']
+    assert said.startswith('[task] reminder skipped: `status --porcelain` took over')
+    assert 'symbolic-ref' not in ' '.join(calls[0])
+
+
 def test_a_claim_needs_an_open_task_and_a_slug_feature_target(
     forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

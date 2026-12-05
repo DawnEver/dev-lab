@@ -44,7 +44,7 @@ PR_MEANINGS: Final = {
     'list': 'list pull requests (--state, --head, --limit)',
     'view': 'show one pull request',
     'create': 'open a pull request: a DRAFT unless --ready',
-    'edit': 'replace the body from a file, or append lines to it',
+    'edit': 'replace the body from a file or stdin, or append lines to it',
     'retarget': 'move a pull request to another declared base, with the reason',
     'close': 'close a pull request with a reason (no branch is deleted)',
     'reopen': 'reopen a closed pull request with the reason it comes back',
@@ -81,8 +81,9 @@ def _edit_args(editing: argparse.ArgumentParser) -> None:
     """``pr edit N``: a retitle (``--title``), one body change (``--body-file`` or ``--append-line``), or both."""
     editing.add_argument('number', type=int)
     editing.add_argument('--title', help='retitle the PR (with or without a body change)')
+    editing.set_defaults(body=None)
     edits = editing.add_mutually_exclusive_group()
-    edits.add_argument('--body-file', help='replace the body with this UTF-8 file')
+    edits.add_argument('--body-file', help=_BODY_FILE)
     edits.add_argument(
         '--append-line', action='append', default=[], help='add this line after the current body (repeatable)'
     )
@@ -148,10 +149,11 @@ def parser() -> argparse.ArgumentParser:
     comment.add_argument(
         '--attach',
         nargs='+',
+        action='extend',
         default=[],
         metavar='PATH',
         help=f'files attached to the comment (Gitea; at most {ATTACH_MAX_BYTES >> 20} MiB each); '
-        'each prints its link and sha256',
+        'repeatable, each prints its link and sha256',
     )
     pr = nouns.add_parser(
         'pr',
@@ -243,7 +245,10 @@ _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace],
     ('pr', 'close'): ('close reason', lambda a: (a.reason,)),
     ('pr', 'reopen'): ('reopen reason', lambda a: (a.reason,)),
     ('issue', 'reopen'): ('reopen reason', lambda a: (a.reason,)),
-    ('pr', 'edit'): ('PR title or body', lambda a: (a.title or '', forgepr.edit_text(a))),
+    ('pr', 'edit'): (
+        'PR title or body',
+        lambda a: (a.title or '', a.body if a.body_file else '\n'.join(a.append_line)),
+    ),
     ('pr', 'retarget'): ('retarget reason', lambda a: (a.reason,)),
     ('issue', 'create'): ('issue title or body', lambda a: (a.title, a.body)),
     ('issue', 'comment'): ('comment body', lambda a: (a.body,)),
@@ -251,8 +256,8 @@ _PUBLISHED_TEXT: dict[tuple[str, str], tuple[str, Callable[[argparse.Namespace],
 }
 
 
-#: The verbs whose ``--body-file`` loads into ``--body``; ``pr edit`` has no ``--body`` and reads its file itself.
-_BODY_FROM_FILE = frozenset({('pr', 'create'), ('issue', 'create'), ('issue', 'comment')})
+#: The verbs whose ``--body-file`` loads the text once before checking and publishing it.
+_BODY_FROM_FILE = frozenset({('pr', 'create'), ('pr', 'edit'), ('issue', 'create'), ('issue', 'comment')})
 
 
 def stdin_bytes(stream: TextIO | None = None, wait_s: float = STDIN_WAIT_S) -> bytes:

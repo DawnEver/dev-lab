@@ -4,6 +4,9 @@ Landing is the forge's server-side merge alone -- the merge decision's (:func:`d
 serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N [--queue]``,
 :mod:`dev_lab.dev.forgebreakglass`); no local train. Both ask :func:`landing_walls`, so a condition is stated once:
 
+* :data:`CLAIM_ONLY` -- the head changes some path against its base: a head holding only ``task start``'s empty claim
+  commit has nothing to land, and landing it would close the PR under the seat still testing its feature commits.
+  Asked first and alone, and never waived by break-glass.
 * :data:`ADMISSION` -- the PR passes its admission (:func:`dev_lab.dev.forgeadmission.admitted`, read live from the
   forge, the record ``forge admission`` posts): no textual conflict with the target and the evidence its diff asks
   for in the body. Admission's review clause is judged by :data:`REVIEW` below, never twice.
@@ -43,9 +46,19 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['ACCEPTED', 'ADMISSION', 'FIRST_REVIEW', 'PRODUCER', 'REVIEW', 'breakglass_landing', 'landing_walls']
+__all__ = [
+    'ACCEPTED',
+    'ADMISSION',
+    'CLAIM_ONLY',
+    'FIRST_REVIEW',
+    'PRODUCER',
+    'REVIEW',
+    'breakglass_landing',
+    'landing_walls',
+]
 
 ADMISSION: Final = 'LANDING-NEEDS-ADMISSION'
+CLAIM_ONLY: Final = 'CLAIM-ONLY-HEAD'
 PRODUCER: Final = 'LANDING-NEEDS-HPC-VERDICTS'
 REVIEW: Final = 'LANDING-NEEDS-REVIEW'
 #: The ONE tests producer each forge's repos land on (user ruling 2026-12-02): gitea -> HPC verification, GitHub -> CI.
@@ -59,6 +72,13 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     review, never a merge conflict, frozen files, an owner-DAG or a layout violation.
     """
     head, record = admitted(root, client, pull.number)
+    if record.empty:  # never waived, not even by a wave: there is nothing to land, and landing closes the PR
+        return [Wall(
+            CLAIM_ONLY,
+            f'#{pull.number} head {head[:12]} changes nothing against {pull.base}: nothing to land yet (only the '
+            f'claim commit `task start` makes, or a net-empty diff)',
+            'push the feature commits to the branch; the PR lands once its head carries them',
+        )]  # fmt: skip
     walls: list[Wall] = []
     if record.conflict or (not breakglass and not record.evidence_present):
         said = record.conflict_line if breakglass else record.describe()

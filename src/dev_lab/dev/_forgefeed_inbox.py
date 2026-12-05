@@ -15,12 +15,12 @@ from __future__ import annotations
 
 import contextlib
 import json
-import os
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from lab_commons import home as _home
+from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev import native_session
 from dev_lab.dev.forgethreads import feed_dir
@@ -124,10 +124,7 @@ def _count(cursor: Path) -> int:
 
 def _replace(path: Path, text: str) -> None:
     """Write *text* to *path* atomically: a reader sees the old content or the new, never an empty file."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-    tmp.write_text(text, encoding='utf-8')
-    tmp.replace(path)
+    durable_text(path, text)
 
 
 def queue(slug: str) -> Path:

@@ -36,7 +36,9 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgerecords import read_named
 from dev_lab.dev.forgerequest import (
+    TESTS,
     UndeclaredRequest,
+    ci_tests_door,
     declared_request,
     is_full_sha,
     request_context,
@@ -110,6 +112,9 @@ def publish(
     if not is_full_sha(sha):
         raise RequestRefused(_FULL_SHA_DOOR)
     sha = sha.lower()
+    if producer == TESTS and (door := ci_tests_door(root)):
+        msg = f'the forge CI produces {TESTS} here, so no host request is published: {door}'
+        raise RequestRefused(msg)
     try:
         declared_request(root, sha, producer, paths)
     except UndeclaredRequest as why:
@@ -145,7 +150,9 @@ def main(
     parser = argparse.ArgumentParser(prog='dev_lab.dev.forge request', description=__doc__.splitlines()[0])
     parser.add_argument('producer', help='a name the sha declares under [tool.dev_lab.requests]')
     parser.add_argument('--sha', required=True, help='the 40-hex commit to run it at')
-    parser.add_argument('--paths', nargs='+', default=(), help='producer `tests` only: the test files to run')
+    parser.add_argument(
+        '--paths', nargs='+', action='extend', help='producer `tests` only: the test files to run (repeatable)'
+    )
     parser.add_argument(
         '--seat', default='', help='a research account assigned to this task: only that seat claims it (`tests` only)'
     )
@@ -165,7 +172,7 @@ def main(
             built,
             args.producer,
             args.sha.lower(),
-            paths=tuple(args.paths),
+            paths=tuple(args.paths or ()),
             seat=args.seat,
             run=args.run,
             host=args.host,
