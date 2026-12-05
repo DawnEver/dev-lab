@@ -38,7 +38,6 @@ from lab_commons.config import section
 from dev_lab.dev.ask import AskRefused
 from dev_lab.dev.ask import code as asked_code
 from dev_lab.dev.consentguard import state_dir
-from dev_lab.dev.hookbypass import subject_problem
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.taskledger import ledger, task_in
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, public_key_from, verify
@@ -105,11 +104,20 @@ def _task_current(subject: str) -> str:
             f'(`python -m dev_lab.dev.hpcaccount.session request --task {slug}`)')  # fmt: skip
 
 
+def _bypass_current(subject: str) -> str:
+    """A hook-bypass subject's problem (:func:`dev_lab.dev.hookbypass.subject_problem`), ``''`` when grantable."""
+    # Deferred: hookbypass reaches the whole deny table (5 s of imports, measured 2026-12-05) and only a hook-bypass
+    # request reads it; every other consent verb must start in under a second.
+    from dev_lab.dev.hookbypass import subject_problem  # noqa: PLC0415
+
+    return subject_problem(subject)
+
+
 #: Per action, whether a request's subject is still CURRENT: ``''`` when it is, else why and how to write it again.
 SUBJECTS: Final[Mapping[str, Callable[[str], str]]] = {
     'session.integrator': _session_current,
     'task.integrator': _task_current,
-    'hook-bypass': subject_problem,
+    'hook-bypass': _bypass_current,
 }
 
 #: Registers one use of a credential with the issuer: ``(credential, amount)``; raises :class:`ConsentRefused`.

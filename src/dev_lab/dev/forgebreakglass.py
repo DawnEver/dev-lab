@@ -56,7 +56,7 @@ from typing import Any, Final, cast
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import breakglassaudit, forgelanding, prcatchup, sessionprs, walls
+from dev_lab.dev import prcatchup, sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgecarry import DocsOnly, equivalent
@@ -380,6 +380,8 @@ def wave_main(
     ``audit`` asks no server: it is :mod:`dev_lab.dev.breakglassaudit`, read-only.
     """
     if (asked := list(sys.argv[1:] if argv is None else argv))[:1] == ['audit']:
+        from dev_lab.dev import breakglassaudit  # noqa: PLC0415 -- 5 s of imports only `audit` reads (2026-12-05)
+
         return breakglassaudit.main(asked[1:])
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forge breakglass', description=__doc__.splitlines()[0])
     parser.add_argument('action', choices=('open', 'close', 'ack', 'status', 'audit'))
@@ -482,7 +484,11 @@ def merge_main(
         return 2
     root = Path.cwd() if cwd is None else cwd
     client = client or client_for(root)
-    door = _Door(root, client, config, send, gates or forgelanding.breakglass_landing, args.reason, sleep)
+    if gates is None:
+        from dev_lab.dev import forgelanding  # noqa: PLC0415 -- 4 s of imports, read only when a merge is gated
+
+        gates = forgelanding.breakglass_landing
+    door = _Door(root, client, config, send, gates, args.reason, sleep)
     for number in args.numbers:
         sources = (*prcatchup.ONE_SOURCE, *args.one_source)
         catching = _CatchUp(catch_up, sources, carry or carry_catch_up) if args.queue else None
