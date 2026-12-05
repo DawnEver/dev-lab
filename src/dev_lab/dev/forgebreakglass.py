@@ -188,8 +188,9 @@ def _refuse_open(held: Path) -> int:
     emit(
         f"[breakglass] open needs the user's code or a granted {WAVE} credential ({held} is not one). The code lives "
         f'about {STEP} s, so spend it in ONE call after a green preflight: python -m dev_lab.dev.forge breakglass '
-        'open --preflight --hours <H> --max-merges <N>, then ask, then open --code <code> '
-        f'--hours <H> --max-merges <N> (preferred). Or grant first -- write {ready} to <request.json>, run python -m '
+        'open --preflight --hours <H> --max-merges <N>, then start open --code-from <file> --hours <H> --max-merges '
+        '<N> in the background and ask for the code when it says READY (preferred: starting the client costs more '
+        f'than the code lives). Or grant first -- write {ready} to <request.json>, run python -m '
         'dev_lab.ops.consent grant <request.json> --code <code>, then open --credential <id>',
         err=True,
     )
@@ -243,10 +244,10 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[breakglass] preflight refused, ask the user for no code: {refused}', err=True)
         return 2
-    emit(f'[breakglass] preflight green: ask the user for the code now, then run '
-         f'python -m dev_lab.dev.forge breakglass open --code <code> --hours {hours:g} '
-         f'--max-merges {merges} -- the same bounds: it sends the code first, with no round trip before '
-         f'it, on this receipt for {RECEIPT_FRESH_S:.0f} s)')  # fmt: skip
+    emit(f'[breakglass] preflight green: start the warm client FIRST, in the background -- python -m dev_lab.dev.forge '
+         f'breakglass open --code-from <file> --hours {hours:g} --max-merges {merges} -- and only when '
+         f'it says READY ask the user for the code and write it to <file>: it is sent the moment it lands (starting '
+         f"the client costs more than the code's {STEP} s). Receipt: {RECEIPT_FRESH_S:.0f} s")  # fmt: skip
     return 0
 
 
@@ -286,17 +287,57 @@ def _code_bounds(args: argparse.Namespace, home: Path | None) -> tuple[float, in
     return hours, merges
 
 
-def _granted(args: argparse.Namespace, home: Path | None, grant_: Grant, tap_: Tap) -> dict[str, Any] | None:
+#: How long ``--code-from`` waits for the code once the client is warm (a user reads a phone and types six digits).
+CODE_WAIT_S: Final = 600.0
+#: How often ``--code-from`` looks for the code file.
+CODE_POLL_S: Final = 0.2
+
+
+def await_code(
+    path: Path,
+    *,
+    wait_s: float = CODE_WAIT_S,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> str:
+    """The code written to *path* AFTER this client is warm, read the moment it appears; the file is removed.
+
+    A TOTP code lives one 30 s step, and starting this client (its imports, the transport) costs more than that
+    (incident lessons 6 and 12: codes dead on arrival). So the client starts first, says READY, and only then is the
+    code asked of the user and written to *path*; it is sent within the poll interval plus one round trip.
+
+    Raises:
+        ConsentRefused: nothing was written within *wait_s* -- no code was spent, so the door is to run again.
+
+    """
+    path.unlink(missing_ok=True)  # a stale code from an earlier run is never sent
+    emit(f'[breakglass] READY: warm and waiting {wait_s:.0f} s -- ask the user for a code NOW and write its six digits '
+         f'to {path} (one line); it is sent the moment it lands', err=True)  # fmt: skip
+    deadline = clock() + wait_s
+    while clock() < deadline:
+        if path.is_file() and (text := path.read_text(encoding='utf-8').strip()):
+            path.unlink(missing_ok=True)
+            return text
+        sleep(CODE_POLL_S)
+    msg = (f'no code reached {path} within {wait_s:.0f} s, so none was spent; door: run open --code-from again, then '
+           'ask the user once it says READY')  # fmt: skip
+    raise ConsentRefused(msg)
+
+
+def _granted(
+    args: argparse.Namespace, home: Path | None, grant_: Grant, tap_: Tap, sleep: Callable[[float], None] = time.sleep
+) -> dict[str, Any] | None:
     """Grant the wave on the user's code; the credential, or ``None`` (refused, said) before anything opens."""
     request = state_dir(home) / 'breakglass-wave-request.json'
     request.parent.mkdir(parents=True, exist_ok=True)
-    wave = _wave_request(*(_code_bounds(args, home) if args.code else _bounds(args)))
+    wave = _wave_request(*(_code_bounds(args, home) if args.code or args.code_from else _bounds(args)))
     request.write_text(json.dumps(wave), encoding='utf-8')
     try:
         if args.via:
             written, _approver = tap_(wave, home=home)
         else:
-            written = grant_(request, code=args.code, home=home)
+            code = await_code(Path(args.code_from), sleep=sleep) if args.code_from else args.code
+            written = grant_(request, code=code, home=home)
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[breakglass] the {WAVE} grant was refused, nothing opened: {refused}', err=True)
         return None
@@ -348,6 +389,8 @@ def wave_main(
     parser.add_argument(
         '--code', default='', help="open: the USER's code (after --preflight); grants and opens at once"
     )
+    parser.add_argument('--code-from', default='', metavar='FILE',
+                        help='open: start warm, say READY, send the code once written to FILE')  # fmt: skip
     parser.add_argument('--via', choices=(TELEGRAM,), default=None,
                         help='open: no code; the user taps Approve in Telegram (PROPOSED)')  # fmt: skip
     parser.add_argument('--hours', type=float, default=None, help='open: the wave window in hours (D495: a week)')
@@ -359,8 +402,8 @@ def wave_main(
         return _preflight(args, config, retrying(send, sleep=sleep), home, preflight_)
     request: dict[str, Any] = {'action': args.action}
     if args.action == 'open':
-        if args.code or args.via:
-            if (credential := _granted(args, home, grant_, tap_)) is None:
+        if args.code or args.code_from or args.via:
+            if (credential := _granted(args, home, grant_, tap_, sleep)) is None:
                 return 2
             request['credential'] = credential
         else:
