@@ -22,6 +22,7 @@ from dev_lab.dev import milestonebase, venvpointer, walls
 from dev_lab.dev.githooks import _gitread, runner
 from dev_lab.dev.githooks import main as githooks_main
 from dev_lab.dev.githooks._gitread import ZERO_SHA, parse_push_lines
+from dev_lab.dev.githooks.gitfailure import git_failed
 from dev_lab.dev.githooks.runner import IMPORT_ERROR_ENV, PUSH_URL_ENV, borrowed_interpreter, resolve, run_stage
 from dev_lab.dev.githooks.table import STAGES, Hook, HookTableError, base_rows, hook_table, merge
 from dev_lab.dev.metrics import PUSH, REFUSAL, read
@@ -914,3 +915,69 @@ def test_a_ruff_row_with_no_declared_remedy_still_names_its_door(
     assert 'git add' in said, 'the fixed files are staged again'
     if 'check' in run:
         assert 'not auto-fixable' in said, 'it says which findings --fix cannot fix'
+
+
+def test_a_known_remote_ref_walks_only_its_first_parent_range_never_every_remote_ref() -> None:
+    """MEASURED: ``--not --remotes`` outran the git wall on a large repo; a pushed range costs only itself."""
+    line = parse_push_lines(f'refs/heads/l {"a" * 40} refs/heads/l {"b" * 40}\n')[0]
+    walked = _gitread.push_range(line, known=True)
+    assert '--remotes' not in walked
+    assert walked[-2:] == ('--not', 'b' * 40)
+    assert walked.index('--first-parent') < walked.index('--cc')
+    assert '--remotes' in _gitread.push_range(line, known=False)
+
+
+def test_a_merged_integration_commit_is_not_this_pushs_without_reading_remote_refs(repo: Path) -> None:
+    """The first-parent range keeps what a merge brings in behind it: the lane's own files only."""
+    (repo / 'base.py').write_text('x = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'base.py')
+    _git(repo, 'commit', '-qm', 'base', '--no-verify')
+    pushed = _git(repo, 'rev-parse', 'HEAD').strip()
+    _git(repo, 'checkout', '-qb', 'side')
+    (repo / 'theirs.py').write_text('y = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'theirs.py')
+    _git(repo, 'commit', '-qm', 'theirs', '--no-verify')
+    _git(repo, 'checkout', '-q', '-')
+    (repo / 'mine.py').write_text('z = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'mine.py')
+    _git(repo, 'commit', '-qm', 'mine', '--no-verify')
+    _git(repo, 'merge', '-q', '--no-edit', '--no-verify', 'side')
+    head = _git(repo, 'rev-parse', 'HEAD').strip()
+    lines = parse_push_lines(f'refs/heads/l {head} refs/heads/l {pushed}\n')
+    assert _gitread.pushed_paths(repo, lines) == ('mine.py',)
+
+
+def test_a_git_read_that_outruns_its_wall_names_the_read_and_the_doors(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(root: Path, *args: str) -> str:
+        raise subprocess.TimeoutExpired(['git', '-C', str(root), *args], _gitread.GIT_TIMEOUT_S)
+
+    monkeypatch.setattr(_gitread, 'git', slow)
+    stdin = _push_line(repo, 'refs/heads/main')
+    hooks = (Hook(stage='pre-push', id='py', run=('tool',), files=r'\.py$'),)
+    code = run_stage('pre-push', ['origin', 'url'], root=repo, stdin=stdin, hooks=hooks, runner=lambda *_: (0, ''))
+    said = capsys.readouterr().err
+    assert code == 1
+    assert 'GITHOOKS-GIT-FAILED' in said
+    assert f'{_gitread.GIT_TIMEOUT_S}s wall' in said
+    assert 'git maintenance run' in said
+
+
+def test_a_git_read_killed_by_a_signal_names_the_wall_not_an_unfinished_merge() -> None:
+    said = git_failed('pre-push', subprocess.CalledProcessError(143, ['git', '-C', 'r', 'log', 'a', '--not', 'b']))
+    assert '`git log a --not b` was killed (exit 143)' in said
+    assert 'git maintenance run' in said
+
+
+def test_a_row_command_that_outruns_its_wall_fails_with_one_line_naming_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    def slow(argv: list[str], **kwargs: object) -> object:
+        assert kwargs['timeout'] == runner.ROW_TIMEOUT_S
+        raise subprocess.TimeoutExpired(argv, runner.ROW_TIMEOUT_S, output='partial\n')
+
+    monkeypatch.setattr(runner._door, 'run', slow)
+    code, out = runner._subprocess_runner(['lint', 'x.py'], Path(), None, {})
+    assert code == 1
+    assert out.startswith('partial\n')
+    assert f'GITHOOKS-ROW-TIMEOUT -- `lint x.py` outran its {runner.ROW_TIMEOUT_S}s wall' in out
+    assert 'Door:' in out

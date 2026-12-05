@@ -59,7 +59,8 @@ from dev_lab.dev.harness import context
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
-    'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'git_busy', 'main', 'reap', 'sweep',
+    'BOX_HOLDER', 'DOOR', 'Finding', 'declared_bound', 'family_orphan', 'find', 'git_busy', 'main', 'nothing_line',
+    'reap', 'sweep',
     'transcript_age',
 ]  # fmt: skip
 
@@ -306,18 +307,29 @@ def _transcripts() -> Path:
     return Path(context().claude_config_dir or Path.home() / '.claude') / 'projects'
 
 
-def _found() -> list[Finding] | None:
+def _found() -> tuple[list[Finding], int] | None:
+    """The findings and how many processes were scanned; ``None`` when the table could not be read."""
     census = processes()
     if not census:
         emit('reap: the process table could not be read; nothing was judged', err=True)
         return None
     claimed, held = _claims()
-    return find(census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=held, claimed=claimed)
+    found = find(census, me=os.getpid(), transcripts=_transcripts(), now=time.time(), held=held, claimed=claimed)
+    return found, len(census)
+
+
+def nothing_line(scanned: int) -> str:
+    """The report of a scan that found nothing: what was scanned, so silence is never the answer."""
+    return (
+        f'reap: nothing to reap -- scanned {scanned} processes against {len(ORPHANS)} orphan signatures, box claims '
+        f'and the idle-session bound'
+    )
 
 
 def sweep(*, kill: Callable[[int], frozenset[int]] = kill_process_tree) -> list[str]:
     """``--apply`` without the report of what is left: the machine hearer runs this on every tick (D496)."""
-    return reap(_found() or (), kill=kill)
+    found = _found()
+    return reap(found[0] if found else (), kill=kill)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -325,9 +337,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.reap', description=(__doc__ or '').splitlines()[0])
     parser.add_argument('--apply', action='store_true', help='stop every listed root past its bound, and its tree')
     args = parser.parse_args(argv)
-    findings = _found()
-    if findings is None:
+    found = _found()
+    if found is None:
         return 0
+    findings, scanned = found
+    if not findings:
+        emit(nothing_line(scanned))
     for hit in findings:
         emit(hit.line())
     chosen = findings if args.apply else []

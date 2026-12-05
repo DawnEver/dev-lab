@@ -1,6 +1,6 @@
 """THE ISSUE/PR DOOR'S ARGUMENTS: the ``issue`` and ``pr`` verb parser, and what a write verb refuses to publish.
 
-Read by :func:`dev_lab.dev.forgecli.issue_and_pr` before any forge call.
+Read by :func:`dev_lab.dev.forgeissuepr.issue_and_pr` before any forge call.
 """
 
 from __future__ import annotations
@@ -104,11 +104,19 @@ def pr_verbs(names: Iterable[str]) -> str:
     return '\n'.join(f'  {name:<17} {PR_MEANINGS[name]}' for name in names)
 
 
+#: ``pr`` words that are ``issue`` verbs, which act on a PR by its number (the forge numbers both alike).
+PR_BY_ISSUE: Final = {'comment': 'issue comment N --body B (a PR is an issue: it comments on PR N)'}
+
+
 def unknown_pr_verb(words: Sequence[str]) -> str | None:
-    """The refusal for ``forge pr <word>`` naming no verb: every verb with its meaning; ``None`` for a verb."""
+    """The refusal for ``forge pr <word>`` naming no verb: every verb with its meaning; ``None`` for a verb.
+
+    A word that is an ``issue`` verb serving PRs (:data:`PR_BY_ISSUE`) is answered with that door first.
+    """
     if not words or words[0].startswith('-') or words[0] in PR_MEANINGS:
         return None
-    return f'[forge] pr {words[0]} is not a verb; the `forge pr` verbs are:\n{pr_verbs(PR_MEANINGS)}'
+    door = f'\nDoor: python -m dev_lab.dev.forge {PR_BY_ISSUE[words[0]]}' if words[0] in PR_BY_ISSUE else ''
+    return f'[forge] pr {words[0]} is not a verb{door}\nThe `forge pr` verbs are:\n{pr_verbs(PR_MEANINGS)}'
 
 
 def parser() -> argparse.ArgumentParser:

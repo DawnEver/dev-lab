@@ -18,8 +18,8 @@ import pytest
 from _forge_fake import run_git
 
 from dev_lab.dev import privatemarkers, walls
-from dev_lab.dev.forgecli import issue_and_pr
 from dev_lab.dev.forgehosts import public_siblings
+from dev_lab.dev.forgeissuepr import issue_and_pr
 from dev_lab.dev.privatemarkers import main
 
 _MARKERS = (re.compile('zorblaxhost', re.IGNORECASE),)

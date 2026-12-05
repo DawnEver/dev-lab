@@ -261,6 +261,14 @@ def test_a_detached_deploy_fleet_is_live_work_up_to_its_own_wall(tmp_path: Path)
     assert _find([_p(82, 999, line, age=3 * DEPLOY_S)], tmp_path) == [82]
 
 
+def test_a_scan_that_finds_nothing_says_so_and_what_it_scanned(monkeypatch: pytest.MonkeyPatch, capsys) -> None:
+    """Silence is never the answer: an empty report names the scan."""
+    monkeypatch.setattr(reap, '_found', lambda: ([], 42))
+    assert reap.main([]) == 0
+    said = ''.join(capsys.readouterr())
+    assert 'reap: nothing to reap -- scanned 42 processes' in said
+
+
 def test_a_consent_code_watcher_inside_its_timeout_bound_is_never_reaped(tmp_path: Path) -> None:
     """2026-12-05 night retro: the reaper stopped consent-code watchers as "family-module, parent dead".
 

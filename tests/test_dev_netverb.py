@@ -139,12 +139,12 @@ def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
         'PLANTED-CAUSE-1942 Connection reset\nAuthorization: token sekrit-hdr-456\n'
     )
     argv, counter = _child(tmp_path, fails=99, message=said, code=128)
-    real = forge.run_network_verb
+    real = netverb.run_network_verb
 
     def fake_git(_argv: list[str], *, cwd: Path, timeout: float, deadline: float | None) -> netverb.Report:
         return real(argv, backoff_s=0.0, sleep=_Clock(), cwd=cwd, timeout=timeout, deadline=deadline)
 
-    monkeypatch.setattr(forge, 'run_network_verb', fake_git)
+    monkeypatch.setattr(netverb, 'run_network_verb', fake_git)
     with pytest.raises(OSError, match='gave up after 3 of 3') as raised:
         forge.fetch_origin(tmp_path)
     message = str(raised.value)
