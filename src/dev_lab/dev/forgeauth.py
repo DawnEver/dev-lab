@@ -424,3 +424,8 @@ def _status(forge: Forge, root: Path, env: Mapping[str, str] | None, transport: 
         emit(_EXPIRING.format(host=forge.host, login=running_interpreter()), err=True)
         return 1
     return 0
+
+
+# No consumer had issue/PR verbs or a token installer to fork: each box ran ``gh``/``tea`` or a
+# browser. Checked 2026-10-01 against every consumer's tracked files.
+__provenance__ = ('original',)

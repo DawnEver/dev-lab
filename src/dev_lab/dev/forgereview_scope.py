@@ -381,3 +381,6 @@ _ONE_PARENT: Final = 2
 
 def _contains(root: Path, tip: str, head: str) -> bool:
     return git(root, 'merge-base', '--is-ancestor', head, tip, ok=(0, 1))[0] == 0
+
+
+__provenance__ = ('original',)

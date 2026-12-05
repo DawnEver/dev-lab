@@ -28,6 +28,7 @@ from lab_commons.hpc.account import ClusterAccount
 from lab_commons.hpc.retired import refuse_retired_keys
 
 from dev_lab.dev.forgeaffinity import declared
+from dev_lab.dev.forgeseatrequest import bound_of
 from dev_lab.dev.hpcaccount.grantslice import refused_with_door
 from dev_lab.dev.hpcaccount.spec import load, schedule_tick
 
@@ -81,6 +82,7 @@ def declaration(
         capable = supplied(section('capabilities'), withhold)
         priority = Priority.of(section(PRIORITY_TABLE))
         serves = Serves.of(section(SERVE_TABLE))
+        bound_of(section(SERVE_TABLE))  # [serve.requests], refused here by name rather than mid-tick
         verify = declared(config_path(), repo) if seat is not None else ()  # HPC account affinity
         role = deployed.role if seat is not None and (deployed := load(config_path())) else ''  # its card shows it
     except ValueError as unread:
@@ -88,3 +90,7 @@ def declaration(
         msg = f'released, not served this tick: {cause}'
         raise DeclarationRefused(msg) from unread
     return table, capable, priority, serves, verify, role
+
+
+# the declaration a serve reads, refused by name, split from forgeserve (2026-11-22)
+__provenance__ = ('original',)

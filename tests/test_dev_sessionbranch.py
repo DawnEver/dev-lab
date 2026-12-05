@@ -16,6 +16,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
+from dev_lab.dev._rename_door import rename_remedy
 from dev_lab.dev.branchset import branchset_from
 from dev_lab.dev.breakglass import notices
 from dev_lab.dev.lanepolicy import load_policy
@@ -150,6 +151,33 @@ def test_a_target_name_held_by_another_worktree_names_that_worktree_and_its_door
     assert 'pr/t/x-pinn is checked out in the worktree' in done.stderr
     assert holder.name in done.stderr
     assert 'dev_lab.dev.worktrees --remove holder' in done.stderr
+
+
+def test_a_target_name_held_by_a_local_branch_names_it_and_a_free_name(repo: Path) -> None:
+    """v1 #1646: ``git branch -m`` fails on a name a local branch holds; the refusal names it and two doors."""
+    _git(repo, 'branch', 'pr/t/x-pinn')
+    _git(repo, 'checkout', '-b', 'pr/t/x-sync')
+    _git(repo, 'commit', '--allow-empty', '-m', 'feat: x')
+    done = _push(repo, 'HEAD:pr/t/x-pinn')
+    assert done.returncode != 0, done.stderr
+    assert 'the local branch pr/t/x-pinn already holds that name' in done.stderr
+    assert 'dev_lab.dev.branchprune' in done.stderr
+    assert '`git branch -m pr/t/x-sync pr/t/x-pinn-2` then `push -u origin pr/t/x-pinn-2`' in done.stderr
+    _git(repo, 'branch', '-D', 'pr/t/x-pinn')
+    control = _push(repo, 'HEAD:pr/t/x-pinn')
+    assert 'already holds' not in control.stderr, 'PLANTED: a free name is renamed to directly'
+
+
+def test_the_p6_rename_never_names_the_current_name_and_skips_a_held_one(repo: Path) -> None:
+    """v1 #1646: a target equal to the branch is no door; one origin or a local branch holds gets a free suffix."""
+    assert 'git branch -m pr/x pr/x' not in rename_remedy(repo, 'pr/x')
+    _git(repo, 'branch', 'pr/y')
+    _git(repo, 'branch', 'pr/y-2')
+    held = rename_remedy(repo, 'fix/y')
+    assert '`git branch -m fix/y pr/y-3`' in held, held
+    assert 'the local branch pr/y already holds' in held
+    assert 'dev_lab.dev.branchprune delete pr/y' in held
+    assert '`git branch -m fix/z pr/z`' in rename_remedy(repo, 'fix/z'), 'PLANTED: a free target is named as is'
 
 
 # --- P3 SESSION-HISTORY-ONLY-GROWS ------------------------------------------------------------------
@@ -695,3 +723,15 @@ def test_task_heads_is_policy_in_the_branch_set() -> None:
     assert branchset_from(table + "task_heads = ''\n", 't').task_namespace == ''
     with pytest.raises(ValueError, match='task_heads'):
         branchset_from(table + "task_heads = 'pr/<feature>'\n", 't')
+
+
+def test_a_new_umbrella_head_is_refused_and_one_on_origin_is_exempt(repo: Path) -> None:
+    ledger = _tasks()
+    open_task(ledger, 'toolchain', extra='umbrella: true\numbrella_features: ["frozen-"]\n')
+    [said] = _p7(repo, 'pr/toolchain/x', _AGENT)
+    assert said.endswith('(open module tasks: other)')
+    assert _p7(repo, 'pr/toolchain/frozen-receipt', _AGENT) == [], 'a declared feature prefix'
+    assert _p7(repo, 'pr/other/x', _AGENT) == [], 'a module task: no seat check'
+    tip = _git(repo, 'rev-parse', 'stable')
+    updated = f'refs/heads/pr/toolchain/x {tip} refs/heads/pr/toolchain/x {tip}'
+    assert not [line for line in refusals(repo, updated, env=_AGENT) if line.startswith(P7)], 'on origin: exempt'

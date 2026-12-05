@@ -52,9 +52,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
-from lab_commons.launch import run
-
 from dev_lab.dev import _frozen_rows
+from dev_lab.dev._frozen_index import InspectionFailed, index_object
 from dev_lab.dev._frozen_shell import shell_targets
 from dev_lab.dev._frozen_since import git, row_problems, rows_parse
 from dev_lab.dev.family import declared_table
@@ -73,6 +72,7 @@ __all__ = [
     'RULE_ID',
     'SELF',
     'Freeze',
+    'InspectionFailed',
     'check',
     'declared',
     'frozen_paths',
@@ -100,7 +100,9 @@ HAZARD: Final = 'a file or directory the user finalized is frozen: its content c
 REMEDY: Final = (
     f'Only the USER approves: edit {FREEZE_FILE} (`[frozen]` `"<path>" = "<object id>"`), run '
     '`{python} -m dev_lab.dev.frozen request`, ask the user for the code, run its grant, then '
-    f'`{{python}} -m dev_lab.dev.frozen receipt <credential.json>`; commit {FREEZE_FILE} with {RECEIPT_FILE}.'
+    f'`{{python}} -m dev_lab.dev.frozen receipt <credential.json>`; commit {FREEZE_FILE} with {RECEIPT_FILE}. '
+    'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
+    '--recommend a --frozen <path> --blocks <pr>`.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
@@ -160,7 +162,11 @@ def judge(freeze: Freeze, object_id: Callable[[str], tuple[str, str] | None]) ->
     for path, oid in sorted(freeze.frozen.items()):
         if oid == SELF:
             continue
-        found = object_id(path)
+        try:
+            found = object_id(path)
+        except InspectionFailed as failed:
+            problems.append(f'{path} is frozen and could not be inspected ({failed}); retry with the guard on')
+            continue
         if found is None:
             problems.append(f'{path} is frozen and was deleted')
         elif found[1] != oid:
@@ -235,19 +241,6 @@ def repo_name(root: Path) -> str:
         msg = f'[tool.dev_lab.{_TABLE}] must name the repo (`repo = "<name>"`): it is half the consent subject'
         raise ValueError(msg)
     return repo
-
-
-def index_object(root: Path, path: str) -> tuple[str, str] | None:
-    """*path*'s ``(kind, id)`` in *root*'s index: a file's blob, a directory's tree; ``None`` when it holds neither."""
-    staged = git(root, '-c', 'core.quotepath=off', 'ls-files', '-s', '-z', '--', path).decode('utf-8')
-    for entry in filter(None, staged.split('\0')):
-        meta, name = entry.split('\t', 1)
-        if name == path:
-            return 'blob', meta.split()[1]
-    if not staged:
-        return None
-    tree = run(['git', 'write-tree', f'--prefix={path}/'], cwd=root, capture_output=True, check=False, timeout=60)
-    return ('tree', tree.stdout.decode().strip()) if tree.returncode == 0 else None
 
 
 def _staged(root: Path, path: str) -> bytes | None:

@@ -111,3 +111,6 @@ def retired_table(
         tables = ', '.join(f'[capabilities.{n}]' for n in stale)
         return f'the machine file still spells {tables}; run workstation deploy to move it to [{RUNTIMES_TABLE}]'
     return None
+
+
+__provenance__ = ('original',)

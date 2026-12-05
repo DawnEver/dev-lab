@@ -103,3 +103,6 @@ def _resolves(root: Path, ref: str) -> bool:
     if done.returncode == 0:
         _RESOLVED.add((str(root), ref))
     return done.returncode == 0
+
+
+__provenance__ = ('original',)

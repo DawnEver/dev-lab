@@ -142,6 +142,8 @@ class Diagnosis(StrEnum):
     PYTHON_UNFIT = 'python-unfit'
     #: The project has no ``uv.lock``: a frozen sync has nothing to build.
     LOCK_ABSENT = 'lock-absent'
+    #: A volume is full -- the file's own, or SQLite's temp volume (TEMP/TMP): a retry writes into the same full disk.
+    DISK_FULL = 'disk-full'
     #: A git hook could not start (a module its interpreter lacks): only reinstalling the hooks changes it.
     HOOK_UNRUNNABLE = 'hook-unrunnable'
     #: The argv was refused by the program's own parser: the same argv is refused again.
@@ -150,12 +152,18 @@ class Diagnosis(StrEnum):
     RESOLUTION_FAILED = 'resolution-failed'
     #: rustup could not choose a toolchain (none declared, no default): the same process is answered the same.
     TOOLCHAIN_UNCHOSEN = 'toolchain-unchosen'
+    #: rustc/cargo refused the source (``error[E....]``, ``could not compile``): the same source fails the same way.
+    COMPILE_FAILED = 'compile-failed'
     #: A compile or build-backend step failed: the same sources fail the same way.
     BUILD_FAILED = 'build-failed'
     #: The named ref does not exist where it was asked for.
     REF_ABSENT = 'ref-absent'
     #: The branch and its upstream diverged: a fast-forward cannot move it, whatever the network does.
     DIVERGED = 'diverged'
+    #: Another local process moved the ref between this command's read and its write: a later attempt can land.
+    REF_LOCK_CONTENTION = 'ref-lock-contention'
+    #: git found an index.lock: a live git finishes; one left behind is cleared by ``dev_lab.dev.indexlock``.
+    INDEX_LOCK = 'index-lock'
     STOPPED_BY_CALLER = 'stopped-by-caller'
 
 
@@ -190,6 +198,16 @@ _REQUIRES: Final = re.compile(r'(?i)python(?: requirement:)? `?(?P<spec>[<>=!~][
 _HOOK_LINE: Final = re.compile(r'^(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)')
 #: How many trailing lines of an unrecognized hook refusal are quoted, so the cause is never dropped.
 _HOOK_TAIL: Final = 6
+#: A compiler's error line (rustc ``error[E0063]: ...``, cargo ``error: could not compile ...``) and the
+#: ``--> path:line:col`` that may follow it.
+_COMPILE_ERROR: Final = re.compile(r'^\s*(?P<error>error(?:\[E\d+\])?: .+?)\s*$(?:\n\s*--> (?P<at>\S+))?', re.MULTILINE)
+
+
+def _first_compile_error(output: str) -> str:
+    """The FIRST compiler error in *output* with its place (``error[E0063]: ... at src/lib.rs:1751:13``); ``''``."""
+    if (found := _COMPILE_ERROR.search(output)) is None:
+        return ''
+    return found['error'] + (f' at {found["at"]}' if found['at'] else '')
 
 
 def is_retryable(diagnosis: Diagnosis) -> bool:
@@ -311,6 +329,8 @@ class Report:
             known = REMEDIES.get(self.diagnosis.value, 'read the output and fix what was refused')
             if self.diagnosis is Diagnosis.PYTHON_UNFIT and (wanted := _REQUIRES.search(self.attempts[-1].output)):
                 known = known.replace('<requires-python>', wanted['spec'])
+            if self.diagnosis is Diagnosis.COMPILE_FAILED and (first := _first_compile_error(self.attempts[-1].output)):
+                known = f'the first compile error: {first}; {known}'
             return (
                 f'{verb}: REFUSED on attempt {self.attempt_count} with diagnosis '
                 f'{self.diagnosis.value} -- retrying cannot change this answer; '
@@ -318,8 +338,12 @@ class Report:
             )
         return (
             f'{verb}: gave up after {self.attempt_count} of {self.allowed_attempts} attempts, last '
-            f'diagnosis {self.diagnosis.value} -- the failure looks transient and did not clear, so '
-            f'report it with this output rather than repeating it; final exit {self.returncode}, output tail:\n'
+            f'diagnosis {self.diagnosis.value} -- '
+            + REMEDIES.get(
+                self.diagnosis.value,
+                'the failure looks transient and did not clear, so report it with this output rather than repeating it',
+            )
+            + f'; final exit {self.returncode}, output tail:\n'
             + (sanitized_tail(self.attempts[-1].output) if self.attempts else '(no attempt ran)')
         )
 

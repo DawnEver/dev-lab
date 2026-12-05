@@ -1,6 +1,6 @@
 """AN INHERITED UV INTERPRETER PIN THE REPO REFUSES IS HEARD AT SESSION START (dev_lab.dev.uvpin).
 
-A consumer seat's Windows User environment set ``UV_PYTHON=3.13`` while its repo requires ``>=3.14,<3.15``: every uv
+A consumer seat's Windows User environment set ``UV_PYTHON=3.13`` while its repo requires ``==3.14.*``: every uv
 warned and picked the wrong interpreter, and no hook said why.
 """
 
@@ -10,7 +10,7 @@ from pathlib import Path
 
 from dev_lab.dev import harness, uvpin
 
-_SPEC = '[project]\nname = "x"\nrequires-python = ">=3.14,<3.15"\n'
+_SPEC = '[project]\nname = "x"\nrequires-python = "==3.14.*"\n'
 
 
 def _repo(tmp_path: Path) -> Path:
@@ -22,7 +22,7 @@ def test_an_inherited_uv_python_the_repo_refuses_is_named_with_both_doors(tmp_pa
     said = uvpin.notice(_repo(tmp_path), harness.context({'UV_PYTHON': '3.13'}).uv_python, intended='')
     assert said is not None
     assert 'UV_PYTHON=3.13' in said
-    assert '>=3.14,<3.15' in said
+    assert '==3.14.*' in said
     assert 'user environment' in said
     assert '[dev] uv_python' in said
 

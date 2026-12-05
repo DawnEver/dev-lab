@@ -133,10 +133,10 @@ class RefusingForge(ListingForge):
 
     refuses: int = 0
 
-    def merge(self, number: int, *, head: str, message: str) -> None:
+    def merge(self, number: int, *, head: str, message: str) -> str:
         if number == self.refuses:
             raise ForgeCallFailed(Report(f'PUT /pulls/{number}/merge', (), 1))
-        super().merge(number, head=head, message=message)
+        return super().merge(number, head=head, message=message)
 
 
 def test_a_refused_merge_is_skipped_and_the_next_pr_still_merges(tmp_path) -> None:  # PLANTED CONTROL

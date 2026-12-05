@@ -305,3 +305,7 @@ def main(
         return 2
     emit(_render_train(found))
     return 0
+
+
+# ORIGINAL: 2026-11-30, forge train build, show and land -- N PRs composed into one branch
+__provenance__ = ('original',)

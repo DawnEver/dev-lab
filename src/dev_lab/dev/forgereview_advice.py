@@ -255,3 +255,6 @@ def post_review_comment(
     post_review(client, head, state=state, target_url=comment.url if comment else '',
                 description=f'{by}: {said}'[:_DESCRIPTION])  # fmt: skip
     return f'#{pull.number} {head[:12]}: {by}, {state}: {said}'
+
+
+__provenance__ = ('original',)

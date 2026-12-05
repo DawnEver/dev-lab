@@ -368,3 +368,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit(f'[protect] {refused}', err=True)
         return 2
     return _one(args.verb, client, wanted)
+
+
+# branch protection declared, planned and applied on both forges, new here
+__provenance__ = ('original',)

@@ -44,9 +44,11 @@ THE JOB'S PARTITION AND QOS ARE THE ACCOUNT'S OWN (:func:`route`, G-PREP-QOS). T
 ``Invalid qos specification`` (measured 2026-12-02: research accounts holding only the free association were asked
 the costed QOS). Before a submit, this user's associations are read (:data:`ASSOC_COMMAND`) and each grant is
 narrowed to the first declared partition its DECLARED slurm_account's association admits, on a QOS that
-association holds -- the declared QOS when it does, else the partition's namesake, else none when the association
-names no QOS (the account default). No legal pair refuses before anything is submitted (:data:`NO_ROUTE`), naming
-the association.
+association holds: a partition's declared QOS when the association holds it (one it lacks passes the partition
+over); undeclared, the partition's namesake when held, else no ``--qos`` at all -- the association's own default
+(measured 2026-12-03: asking only named QOSes sent every free-account prep to the one GPU partition whose declared
+QOS it held, and found the costed account no route). No legal pair refuses before anything is submitted
+(:data:`NO_ROUTE`), naming the association.
 """
 
 from __future__ import annotations
@@ -165,8 +167,10 @@ def route(grant: Grant, assoc: str) -> Grant | str:
         if not admits:
             continue
         allowed = frozenset[str]().union(*admits)
-        asked = grant.qos.get(partition) or grant.account_qos
-        qos = next((one for one in (asked, partition) if one and one in allowed), None if allowed else '')
+        if asked := grant.qos.get(partition) or grant.account_qos:
+            qos = asked if asked in allowed else (None if allowed else '')
+        else:
+            qos = partition if partition in allowed else ''
         if qos is not None:
             narrowed = (partition,) if partition else ()
             return dataclasses.replace(grant, partitions=narrowed, qos={partition: qos} if partition and qos else {},
