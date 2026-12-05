@@ -15,6 +15,10 @@ a commit no ``origin`` branch has, a local-only ref, a modified tracked file of 
 half-clone has none, so its missing files are not "deletions") -- is REPORTED FIRST, every commit and ref by name
 (:func:`salvage_report`: the salvage record, recoverable from the clone's reflog by its sha), and then the clone is
 reset to ``origin`` all the same: the local-only branches are deleted and the work tree forced to the ref.
+
+AN HPC CLONE IS READ-ONLY (user ruling 2026-12-05): the deploy is its ONLY writer. :func:`read_only` points the
+clone's ``core.hooksPath`` at hooks the deploy owns (:data:`READ_ONLY_HOOKS` under the home) whose ``pre-commit``,
+``pre-merge-commit`` and ``pre-push`` refuse with :data:`READ_ONLY`; a worktree of the clone inherits them.
 """
 
 from __future__ import annotations
@@ -35,7 +39,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.hpcaccount.spec import Repo
     from dev_lab.dev.hpcaccount.steps import Step
 
-__all__ = ['TICK_HELD', 'clone', 'converge', 'salvage_report', 'unticked']
+__all__ = ['READ_ONLY', 'READ_ONLY_HOOKS', 'TICK_HELD', 'clone', 'converge', 'read_only', 'salvage_report', 'unticked']
 
 #: How many modified files a refusal lists.
 _SHOWN = 5
@@ -45,6 +49,27 @@ TICK_HELD: Final = 75
 
 #: Seconds between two tries of a held tick lock.
 _POLL_S: Final = 5.0
+
+#: What a commit or push from an HPC clone is refused with (user ruling 2026-12-05).
+READ_ONLY: Final = 'HPC is read-only; change code on a workstation and deploy'
+#: The deploy-owned hooks directory under the account's home every HPC clone's ``core.hooksPath`` names.
+READ_ONLY_HOOKS: Final = '.lab-deploy/read-only-hooks'
+_GUARDED: Final = ('pre-commit', 'pre-merge-commit', 'pre-push')
+
+
+def read_only(step: Step, home: Path, checkout: Path) -> int:
+    """Make *checkout* refuse a commit, a merge commit and a push naming :data:`READ_ONLY`; the hooks written once."""
+    hooks = home / READ_ONLY_HOOKS
+    script = f'#!/bin/sh\necho "refused: {READ_ONLY}" >&2\nexit 1\n'
+    if not step.dry:
+        hooks.mkdir(parents=True, exist_ok=True)
+        for name in _GUARDED:
+            (hooks / name).write_text(script, encoding='utf-8', newline='\n')
+            (hooks / name).chmod(0o755)
+    return step.change(
+        f'{checkout.name}: read-only (core.hooksPath -> {hooks})',
+        [*step.tools.git, '-C', str(checkout), 'config', 'core.hooksPath', str(hooks)],
+    )
 
 
 def clone(step: Step, checkout: Path, repo: Repo) -> int:

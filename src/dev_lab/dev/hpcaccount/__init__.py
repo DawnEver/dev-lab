@@ -90,7 +90,9 @@ Everything else about the cluster -- plan, submit, run, gather, clean -- stays `
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
+import time
 from pathlib import Path
 
 from lab_commons.hpc.retired import refusal as retired_refusal
@@ -104,7 +106,7 @@ _USAGE = (
     'ci-resume[-fleet] [...] | forget [...] | retention [...] | credential [...] | keys [...] | look [...] | '
     'archive [...] | archive-clean [...] | salvage [...] | '
     'reclaim-foreign [...] | storage-check [...] | '
-    'tick-status [...] | tick-stop [...] | prep-retry [...] | '
+    'tick-status [...] | tick-stop [...] | prep-retry [...] | pass [...] | '
     'tick <repo>... [--lock <path> --wall-minutes <m>] | prep-build <repo> | femm-build | allocate [...]}'
 )
 
@@ -126,6 +128,7 @@ def main(argv: list[str] | None = None) -> int:
         prepretry,
         reclaim,
         salvage,
+        seatpass,
         storage,
         storagecheck,
         tickstop,
@@ -162,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
         'retention': storage.main,
         'storage-check': storagecheck.main,
         'allocate': allocate.allocate,
+        'pass': seatpass.main,
     }
     if verb in verbs:
         return verbs[verb](rest)
@@ -195,6 +199,13 @@ def _tick(argv: list[str]) -> int:
 
     if args.lock is None:
         return body(None)
+    from dev_lab.dev.hpcaccount import cronowner  # noqa: PLC0415 -- the package imports no verb
+
+    node = socket.gethostname().split('.', 1)[0]
+    stale = 3 * args.wall_minutes * 60.0  # the owner ticks at least once a wall; three silent walls: it died
+    if why := cronowner.claim(cronowner.stamp_of(args.lock), node, now=time.time(), stale_after=stale):
+        emit(f'tick refused: {why}', err=True)
+        return 2
 
     def held(holder: tickholder.Holder) -> None:
         for name in args.repos:
