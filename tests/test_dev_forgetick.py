@@ -41,7 +41,7 @@ from lab_commons.hpc.config import Cost
 from lab_commons.hpc.needsets import BASE
 from lab_commons.hpc.retired import RETIRED
 
-from dev_lab.dev import _forgeproduce_box, _tick_demand, forgeproduce, forgerounds, forgeschedule, forgetick
+from dev_lab.dev import _forgeproduce_box, _tick_demand, forgeproduce, forgerounds, forgetick
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeaffinity import DEFERRED, HELD
 from dev_lab.dev.forgeclaim import (
@@ -62,8 +62,9 @@ from dev_lab.dev.forgeclaim import (
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND, behind
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehosts import HostCard
+from dev_lab.dev.forgerequest import request_context, request_line
 from dev_lab.dev.forgeschedule import NOT_ADMITTED, OVER_BUDGET, candidates, load_schedule
-from dev_lab.dev.forgestatus import CommitStatus
+from dev_lab.dev.forgestatus import CommitStatus, status_history
 from dev_lab.dev.forgetick import tick
 from dev_lab.dev.forgewait import NEVER_FITS, RESEARCH_SEAT_DOOR, Box
 from dev_lab.dev.lanepolicy import Policy
@@ -662,18 +663,11 @@ def test_every_host_names_every_class_one_candidate_per_ref(server, tmp_path: Pa
     repo, tips = _origin(tmp_path)
     (repo / 'pyproject.toml').write_text(PRODUCE + _RULE, 'utf-8')
     answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', tips['topic/a'], 'priority:user')]))
-    request = {
-        'number': 9,
-        'body': f'producer = "femm_goldens"\nsha = "{tips["integrate/main"]}"\n',
-        'created_at': '2026-10-10T00:00:00Z',
-        'labels': [{'name': 'forge:request'}],
-    }
-    answer('GET', f'{API}/issues', (200, [request]))
     forge = Forge('forge.example.org', 'o', 'r')
     built = client(forge, Loopback(server))
     found = candidates(
         repo, built, repo='o/r', parts=lambda _sha: (BASE,), schedule=load_schedule(repo),
-        policy=_DECLARED, now=NOW,
+        policy=_DECLARED, now=NOW, history=_requested(tips['integrate/main']),
     )  # fmt: skip
     got = {(c.ref, c.sha, c.kind, c.labels) for c in found}
     assert got == {
@@ -681,7 +675,7 @@ def test_every_host_names_every_class_one_candidate_per_ref(server, tmp_path: Pa
         ('topic/a', tips['topic/a'], PR, ('priority:user',)),
         ('wip/b', tips['wip/b'], FEATURE, ()),
         ('other', tips['other'], 'branch', ()),
-        ('issue/9', tips['integrate/main'], REQUEST, ('forge:request',)),
+        (request_context('femm_goldens'), tips['integrate/main'], REQUEST, ()),
     }, 'topic/a is a PR head, so it is served once, as pr'
 
 
@@ -698,14 +692,11 @@ def test_a_feature_branch_sha_is_never_a_candidate_for_a_full_part_its_refs_excl
     refs = '[tool.dev_lab.parts.refs.windows]\nfull = ["integrate/main", "main"]\n'
     (repo / 'pyproject.toml').write_text(PRODUCE + refs + _RULE, 'utf-8')
     answer('GET', f'{API}/pulls', (200, [_pull(7, 'topic/a', tips['topic/a'])]))
-    body = f'producer = "femm_goldens"\nsha = "{tips["integrate/main"]}"\n'
-    request = {'number': 9, 'body': body, 'labels': [{'name': 'forge:request'}]}
-    answer('GET', f'{API}/issues', (200, [request]))
     notes: list[str] = []
     found = candidates(
         repo, client(Forge('forge.example.org', 'o', 'r'), Loopback(server)), repo='o/r',
         parts=lambda _sha: ('windows', 'jmag'), schedule=load_schedule(repo), policy=_DECLARED, now=NOW,
-        say=notes.append,
+        say=notes.append, history=_requested(tips['integrate/main']),
     )  # fmt: skip
     assert {(c.ref, c.platform) for c in found} == {
         ('integrate/main', 'windows'),
@@ -713,7 +704,7 @@ def test_a_feature_branch_sha_is_never_a_candidate_for_a_full_part_its_refs_excl
         ('topic/a', 'jmag'),
         ('wip/b', 'jmag'),
         ('other', 'jmag'),
-        ('issue/9', ''),
+        (request_context('femm_goldens'), ''),
     }
     assert sorted(note for note in notes if 'tests/windows' in note) == sorted(
         f'[serve] {ref} is not served tests/windows at full: [tool.dev_lab.parts.refs.windows] full '
@@ -749,6 +740,12 @@ def test_a_ref_filter_names_a_resource_and_binds_every_part_that_needs_it(server
         '[serve] topic/a is not served tests/femm+heavy at full: [tool.dev_lab.parts.refs.heavy] full '
         "admits ['integrate/main', 'main']"
     ) in notes
+
+
+def _requested(head: str, description: str = '') -> object:
+    """A head's statuses holding one request for ``femm_goldens`` (D525: a status on its head); others hold none."""
+    asked = CommitStatus(request_context('femm_goldens'), 'pending', description or request_line('bob'), '', 1, 'bob')
+    return lambda sha: (asked,) if sha == head else ()
 
 
 def _whole_box(*_args: object) -> Demand:
@@ -839,40 +836,42 @@ def test_a_repo_with_pull_requests_disabled_has_no_pr_candidates(server, tmp_pat
     assert 'pull requests' in notes[0]
 
 
-def test_a_request_naming_no_full_sha_is_skipped_and_said_never_served(server, tmp_path: Path) -> None:
-    """A FLEET OUTAGE (2026-10-22): consumer-a issue #4727 named ``sha = "3d27380859"`` -- ten hex digits.
+def test_a_request_status_that_is_no_asker_line_is_never_a_candidate(server, tmp_path: Path) -> None:
+    """A ``request/<producer>`` status whose description is no asker line (free text) asks nothing: never served.
 
-    It became a candidate at sha ``''``, its statuses were read at ``GET .../statuses/`` (refused), and every
-    host's tick of the repository exited 1. The one unreadable request is now SKIPPED and SAID, one line
-    naming the issue; the rest of the queue is served. PLANTED CONTROL: the same body with the full sha is a
-    candidate (:func:`test_every_host_names_every_class_one_candidate_per_ref`).
+    PLANTED CONTROL: the same context with an asker line is a candidate
+    (:func:`test_every_host_names_every_class_one_candidate_per_ref`).
     """
-    repo, _tips = _origin(tmp_path)
+    repo, tips = _origin(tmp_path)
     (repo / 'pyproject.toml').write_text(PRODUCE, 'utf-8')
-    body = 'producer = "tests"\nsha = "3d27380859"\n'
-    answer('GET', f'{API}/issues', (200, [{'number': 4727, 'body': body, 'labels': [{'name': 'forge:request'}]}]))
-    notes: list[str] = []
     found = candidates(
         repo, client(Forge('forge.example.org', 'o', 'r'), Loopback(server)), repo='o/r',
-        parts=lambda _sha: (BASE,), schedule=load_schedule(repo), policy=_DECLARED, now=NOW, say=notes.append,
+        parts=lambda _sha: (BASE,), schedule=load_schedule(repo), policy=_DECLARED, now=NOW,
+        history=_requested(tips['integrate/main'], 'please run the goldens'),
     )  # fmt: skip
     assert [c.ref for c in found] == ['integrate/main']
-    assert notes == ['[serve] skipped request issue #4727: its body names no 40-hex `sha` (got "3d27380859")']
 
 
 def test_a_candidate_without_a_sha_is_refused_at_construction() -> None:
     """An empty sha is never carried: it would be formatted into ``statuses/<sha>`` as ``statuses/``."""
-    with pytest.raises(ValueError, match=r'issue/9 .*no commit sha'):
-        Candidate('o/r', 'issue/9', '', '', REQUEST, NOW, 'full')
+    with pytest.raises(ValueError, match=r'request/tests .*no commit sha'):
+        Candidate('o/r', 'request/tests', '', '', REQUEST, NOW, 'full')
 
 
 def test_a_failed_optional_listing_never_hides_the_integration_head(server, tmp_path: Path) -> None:
-    """The request issues fail with 500: said, and the head still a candidate."""
-    answer('GET', f'{API}/issues', (500, 'boom'), (500, 'boom'), (500, 'boom'))
+    """The request statuses fail with 500: said, and the head still a candidate."""
+    repo, tips = _origin(tmp_path)
+    head = tips['integrate/main']
+    answer('GET', f'{API}/statuses/{head}', (500, 'boom'), (500, 'boom'), (500, 'boom'))
+    built = client(Forge('forge.example.org', 'o', 'r'), Loopback(server))
     notes: list[str] = []
-    assert ('integrate/main', INTEGRATION) in _integrate(server, tmp_path, notes)
+    found = candidates(
+        repo, built, repo='o/r', parts=lambda _sha: (BASE,), schedule=load_schedule(repo), policy=_DECLARED, now=NOW,
+        say=notes.append, history=lambda sha: status_history(built, sha),
+    )  # fmt: skip
+    assert ('integrate/main', INTEGRATION) in {(c.ref, c.kind) for c in found}
     assert len(notes) == 1, notes
-    assert 'request issues' in notes[0]
+    assert 'request statuses' in notes[0]
 
 
 def test_a_credential_refusal_on_an_optional_listing_still_raises(server, tmp_path: Path) -> None:
@@ -1482,9 +1481,7 @@ def test_a_seat_whose_integration_run_is_queued_claims_nothing_its_yields_hold(
         assert not [r for r in Recorder.received if r['method'] == 'POST'], 'a held part posts nothing'
 
 
-def test_the_request_issues_are_read_before_the_per_ref_sweep(
-    server, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_the_request_statuses_are_read_before_the_per_ref_sweep(server, tmp_path: Path) -> None:
     """v1 #1433: ``forge queue --json`` spent its 90 s budget in the per-ref sweep before the first request page.
 
     The request listing is one page read, the sweep one read per sha: the cheap answer comes first, so a spent
@@ -1493,12 +1490,10 @@ def test_the_request_issues_are_read_before_the_per_ref_sweep(
     repo, _ = _origin(tmp_path)
     (repo / 'pyproject.toml').write_text(PRODUCE + _RULE, 'utf-8')
     order: list[str] = []
-    listed = forgeschedule.labeled_issues
-    monkeypatch.setattr(forgeschedule, 'labeled_issues', lambda *a: order.append('requests') or listed(*a))
     built = client(Forge('forge.example.org', 'o', 'r'), Loopback(server))
     candidates(
         repo, built, repo='o/r', parts=lambda _sha: order.append('sweep') or (BASE,), schedule=load_schedule(repo),
-        policy=_DECLARED, now=NOW,
+        policy=_DECLARED, now=NOW, history=lambda _sha: order.append('requests') or (),
     )  # fmt: skip
     assert order[0] == 'requests', order
     assert 'sweep' in order

@@ -18,10 +18,9 @@ from lab_commons.box import GB
 from lab_commons.compute.model import REQUEST, Candidate, Resources, Supply
 from lab_commons.hpc.allocation import Allocation, render
 
-from dev_lab.dev._forgeschedule_requests import pin_labels
 from dev_lab.dev.forgeclaim import Serving
 from dev_lab.dev.forgehosts import HostCard
-from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared, parse_seat, parse_task, request_body
+from dev_lab.dev.forgerequest import SEAT_LABEL, TASK_LABEL, TESTS, Declared, parse_line, request_line
 from dev_lab.dev.forgeseatrequest import ASSIGN_DOOR, RequestBound, bound_of, seat_collect
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgetry import room
@@ -131,11 +130,14 @@ def test_the_roles_binding_not_the_role_name_admits_a_non_research_seat() -> Non
     assert 'pinned to seat bob' in _seat(role='')._seat_refusal(_pinned('bob')), 'PLANTED CONTROL: a pin still binds'
 
 
-def test_the_seat_and_task_ride_the_body_onto_the_job() -> None:
-    body = request_body(TESTS, SHA, PATHS, seat='rsa1', task='toolchain')
-    assert (parse_seat(body), parse_task(body)) == ('rsa1', 'toolchain')
-    assert pin_labels(body) == (f'{SEAT_LABEL}rsa1', f'{TASK_LABEL}toolchain')
-    assert pin_labels(request_body(TESTS, SHA, PATHS)) == ()
+def test_the_seat_and_task_ride_the_asker_line_onto_the_job() -> None:
+    pinned = parse_line(request_line('bob', PATHS, seat='rsa1', task='toolchain'))
+    assert pinned is not None
+    assert (pinned.seat, pinned.task) == ('rsa1', 'toolchain')
+    assert pinned.labels == (f'{SEAT_LABEL}rsa1', f'{TASK_LABEL}toolchain')
+    plain = parse_line(request_line('bob', PATHS))
+    assert plain is not None
+    assert plain.labels == ()
 
 
 def test_a_seat_without_a_bound_is_capped_only_by_the_roles_binding() -> None:

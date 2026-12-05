@@ -161,6 +161,11 @@ _FILES_AT = ((40, '/.cargo/bin'), (900, '/.cache/uv'), (300, '/ci/envs'), (50, '
 _FILES = '\n'.join(f'{n} {_HOME}{p}' for n, p in (*_FILES_AT, (420, '/ci'), (60, '/.cargo'), (1430, '')))
 
 
+_KIB = '\n'.join(
+    f'{kib}\t{_HOME}{p}' for kib, p in ((2 * 1024**2, '/ci'), (1024**2 // 2, '/.cache'), (3 * 1024**2, ''))
+)
+
+
 def _census_account(seen: list[str], *, slow: bool = False) -> Runner:
     def shell(cmd: str, _stdin: str | None = None) -> str:
         seen.append(cmd)
@@ -168,6 +173,8 @@ def _census_account(seen: list[str], *, slow: bool = False) -> Runner:
             if slow:
                 raise subprocess.TimeoutExpired(cmd, 3600)
             return _FILES
+        if cmd == storage.CENSUS_BYTES:
+            return _KIB
         if cmd.startswith('crontab'):
             return '2'
         if cmd.startswith('quota'):
@@ -198,7 +205,8 @@ def test_a_census_counts_files_per_directory_in_one_walk_and_deletes_nothing() -
     # PLANTED: a census is read-only -- no retention run, no apply, no deletion verb reaches the account
     assert not any('dev_lab.dev.retention' in cmd or '--apply' in cmd or 'rm ' in cmd for cmd in seen)
     assert [cmd for cmd in seen if 'du --inodes' in cmd] == [storage.CENSUS]  # ONE walk of the home
-    rows = said[said.index('alice: census (files, path; most files first)') + 1 :]
+    start, end = said.index('alice: census (files, path; most files first)'), said.index(_BYTES_HEAD)
+    rows = said[start + 1 : end]
     assert rows[0].split() == ['1430', '~']
     assert rows[1].split() == ['950', '~/.cache']  # dotdirs are counted
     assert [row.split()[-1] for row in rows] == [
@@ -211,6 +219,17 @@ def test_a_census_counts_files_per_directory_in_one_walk_and_deletes_nothing() -
         '~/ci/trees',
         '~/.cargo/bin',
     ]
+
+
+_BYTES_HEAD = 'alice: census (bytes, path; most bytes first)'
+
+
+def test_a_census_names_what_holds_the_bytes_most_bytes_first() -> None:
+    code, said, seen = _census()
+    assert code == 0
+    assert storage.CENSUS_BYTES in seen
+    rows = said[said.index(_BYTES_HEAD) + 1 :]
+    assert rows == ['3.0 GB  ~', '2.0 GB  ~/ci', '0.5 GB  ~/.cache']
 
 
 def test_a_walk_that_outlasts_the_timeout_is_one_line_naming_the_door() -> None:

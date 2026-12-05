@@ -345,8 +345,9 @@ def main(
     parser.add_argument('--json', action='store_true', help='print the whole report as JSON')
     parser.add_argument('--submit', metavar='RUN', help='submit only this run, under its own lock (forgesubmit)')
     parser.add_argument(
-        '--only-request', type=int, default=0, metavar='N', help='claim only request N (a research seat, --run)'
-    )
+        '--only-request', type=int, default=0, metavar='N',
+        help="claim only the requests on PR N's head (a research seat, --run)",
+    )  # fmt: skip
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd().resolve() if cwd is None else cwd
     if cwd is None:
