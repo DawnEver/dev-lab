@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import cast
 
@@ -107,7 +108,8 @@ def test_a_grant_is_spent_only_by_the_session_it_was_granted_to(ledger: Path) ->
     taskauthority.grant_from_prompt(ledger, f'approve {code}', **typed(f'approve {code}', 'probe-dryrun'))
     with pytest.raises(taskauthority.AuthorityRefused) as other:
         taskauthority.consume(ledger, 'seat', 'gaps', session='real-session')
-    assert "granted to session 'probe-dryrun', and session 'real-session' spends it" in str(other.value)
+    assert "granted to session 'probe-dryrun' (transcript " in str(other.value)
+    assert "and session 'real-session' spends it" in str(other.value)
     with pytest.raises(taskauthority.AuthorityRefused, match='runs in no harness session'):
         taskauthority.consume(ledger, 'seat', 'gaps', session='')
     assert taskauthority.consume(ledger, 'seat', 'gaps', session='probe-dryrun'), 'planted control: its own session'
@@ -218,3 +220,57 @@ def test_the_approve_door_refuses_a_session_with_no_transcript(
     assert taskauthority.main(['approve', code]) == 1
     assert 'approve refused' in capsys.readouterr().out
     assert _granted(ledger) == []
+
+
+def _resumed(prompt: str, old: str, new: str) -> str:
+    """*prompt* typed MID-TURN in session *new*, resumed from *old*: the harness writes on ``<old>.jsonl``.
+
+    The shape is read off a real transcript (2026-12-05): ``sessionId`` stays the old id, ``session_id`` is the new.
+    """
+    transcript = taskproof.harness_projects() / 'C--repo' / f'{old}.jsonl'
+    transcript.parent.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.fromtimestamp(time.time(), UTC).isoformat().replace('+00:00', 'Z')
+    line = {'type': 'attachment', 'isSidechain': False, 'sessionId': old, 'session_id': new, 'timestamp': stamp,
+            'attachment': {'type': 'queued_command', 'prompt': prompt, 'commandMode': 'prompt',
+                           'origin': {'kind': 'human'}, 'humanTurn': True}}  # fmt: skip
+    with transcript.open('a', encoding='utf-8') as out:
+        out.write(json.dumps(line, separators=(',', ':')) + '\n')
+    return str(transcript)
+
+
+def test_a_session_resumed_under_a_new_id_grants_and_spends_from_its_first_transcript(ledger: Path) -> None:
+    """Measured 2026-12-05: `approve` typed in session 1cbf808f, resumed from 141a77d8, was refused at apply."""
+    code = taskauthority.request(ledger, [{'verb': 'seat', 'slug': 'gaps', 'seat': 'WS5-2'}])
+    transcript = _resumed(f'approve {code}', 'old-141a', 'new-1cbf')
+    assert taskproof.transcript_of('new-1cbf') == Path(transcript)
+    assert taskproof.off_harness(transcript, 'new-1cbf') is None
+    assert taskproof.off_harness(transcript, 'stranger') is not None, 'PLANTED CONTROL: another session'
+    taskauthority.grant_from_prompt(ledger, f'approve {code}', 'new-1cbf', transcript=transcript)
+    assert taskauthority.consume(ledger, 'seat', 'gaps', session='new-1cbf')
+
+
+def test_a_refusal_names_the_transcript_the_live_session_reads(ledger: Path) -> None:
+    typed('hello', 'live-s')
+    with pytest.raises(taskauthority.AuthorityRefused) as refused:
+        taskauthority.consume(ledger, 'open', 'nothing', session='live-s')
+    assert "the live session 'live-s' reads the transcript" in str(refused.value)
+    assert 'live-s.jsonl' in str(refused.value)
+    with pytest.raises(taskauthority.AuthorityRefused, match=r'reads the transcript none \(no .*ghost\.jsonl'):
+        taskauthority.consume(ledger, 'open', 'nothing', session='ghost')
+
+
+def test_a_lock_timeout_at_the_prompt_says_the_request_is_kept(
+    ledger: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'x', 'goal': 'g'}])
+
+    def _stuck(*_: object, **__: object) -> None:
+        msg = 'the authority store stayed locked 30 s; retry'
+        raise TimeoutError(msg)
+
+    monkeypatch.setattr(taskauthority, '_record', _stuck)
+    assert _hook(typed_payload(f'approve {code}')) == 0
+    said = capsys.readouterr().out
+    assert 'still pending' in said
+    assert 'types the same prompt again' in said
+    assert taskauthority.requested(ledger, code), 'the request is kept'
