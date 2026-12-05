@@ -91,7 +91,7 @@ from dev_lab.dev.forgerequestpaths import (
 )
 from dev_lab.dev.forgestamp import stamped_branch
 from dev_lab.dev.platformparts import origin_url
-from dev_lab.dev.roles import local_need_refusal, optional_needs_at
+from dev_lab.dev.roles import local_need_refusal, optional_needs_at, optional_needs_from
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.verifybox import selection_files, selection_mem_gb, selection_width, wall_of
@@ -319,8 +319,10 @@ def _tests_request(root: Path, sha: str, paths: Sequence[str]) -> Declared:
         raise UndeclaredRequest(msg) from why
     try:
         needs = placement(files, sha, resources)
+        optional = optional_needs_from(text)
     except ValueError as why:
         raise UndeclaredRequest(str(why)) from why
+    _refuse_local_needs(TESTS, sha, needs, optional)
     size = Capacity.read()
     room = Resources(cpu=size.cpu, mem_gb=size.mem_bytes / GB)
     workers = selection_width(room, files=len(paths), per_gb=selection_mem_gb(repo, paths, 1))
@@ -354,10 +356,15 @@ def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ())
 
     """
     found = _declared(root, sha, name, paths)
-    if sha and (local := local_need_refusal(found.needs, optional_needs_at(root, sha))):
+    if sha and name != TESTS:  # selected tests already read and checked their batched manifest
+        _refuse_local_needs(name, sha, found.needs, optional_needs_at(root, sha))
+    return found
+
+
+def _refuse_local_needs(name: str, sha: str, needs: frozenset[str], optional: frozenset[str]) -> None:
+    if local := local_need_refusal(needs, optional):
         msg = f'producer {name!r} at {sha[:12]} {local}'
         raise UndeclaredRequest(msg)
-    return found
 
 
 def _declared(root: Path, sha: str, name: str, paths: Sequence[str]) -> Declared:
