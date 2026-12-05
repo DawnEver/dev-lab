@@ -20,6 +20,8 @@ from dev_lab.dev import machinehooks, sessioncheck, sessionlanes
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 _GIT = shutil.which('git') or 'git'
 _DECLARED = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
 
@@ -114,6 +116,27 @@ def test_lane_untouched_since_the_session_began_is_not_this_sessions(tmp_path: P
     _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
     (lane / 'pyproject.toml').write_text('dirty\n', encoding='utf-8')
     assert sessionlanes.leftovers(root, since=4e9) == []
+
+
+def test_stop_reads_untouched_stamps_without_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path)
+    first = tmp_path / 'lane with spaces'
+    second = tmp_path / 'second'
+    for lane in (first, second):
+        _git(root, 'worktree', 'add', '-q', '--detach', str(lane))
+    (first / 'pyproject.toml').write_text('dirty\n', encoding='utf-8')
+    original = sessionlanes.git_out
+    calls: list[Path] = []
+
+    def counted(tree: Path, *args: str) -> str | None:
+        calls.append(tree)
+        return original(tree, *args)
+
+    monkeypatch.setattr(sessionlanes, 'git_out', counted)
+    assert sessionlanes.leftovers(root, since=4e9) == []
+    assert not {first, second}.intersection(calls)
+    shared = sessionlanes.leftovers(root, since=0.0, own=root)
+    assert any(first.as_posix() in line and 'lane owner only' in line for line in shared)
 
 
 def test_trampoline_runs_the_machine_checks_in_the_stable_interpreter(tmp_path: Path) -> None:

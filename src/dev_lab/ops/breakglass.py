@@ -5,7 +5,7 @@ authorization is a ``breakglass.wave`` CONSENT CREDENTIAL (:mod:`dev_lab.ops.con
 cluster code at the issuer: it opens a WAVE (:mod:`dev_lab.ops.wave`) bounded by its signed params; merges
 inside it need none, and this server -- never the client -- sends the wave's summary through the configuration's
 ``[alerts]`` when it ends.
-The client is ``forge pr breakglass`` / ``forge breakglass open|close|ack|status``
+The client is ``forge pr breakglass`` / ``forge breakglass open|close|ack|status|audit``
 (:mod:`dev_lab.dev.forgebreakglass`); the transport is the restricted account's ssh ForceCommand,
 whose key authorizes nothing by itself.
 
@@ -35,10 +35,11 @@ One request is one JSON line with an ``action``:
   merge time (:func:`dev_lab.ops.wave.tests_at`) is
   named in the comment, the audit line and the wave's summary. A red naming a failure subject the base's same red
   does not (:mod:`dev_lab.dev.failprint`, finding D13) is admitted ON RECORD too (user ruling D18, 2026-11-17): the
-  new subjects join that test state by name; then comment, merge at that
-  head with a
+  new subjects join that test state by name; then merge at that head with a
   ``Break-Glass: <reason>`` trailer (so :func:`dev_lab.dev.breakglass.notices` opens the follow-up issue every use
-  owes), audit ``(repo, pr, head, reason)`` under the id of the consent credential that opened the wave -- the
+  owes), RE-READ the integration branch and comment ``merged`` only when it holds the head -- else ``NOT MERGED``
+  with its cause, and refused (:mod:`dev_lab.ops.breakglassrecord`) -- and audit ``(repo, pr, head, reason)`` under
+  the id of the consent credential that opened the wave -- the
   wave's one grant has no subject, so each use is tied to it here; the merge that reaches the cap ends the wave;
 * ``promote {repo, sha, reason}`` -- the user's EMERGENCY trunk move (``integrate promote <sha> --breakglass``):
   refused outside an open wave, for a repository not served, a short reason, a sha off the integration branch or a
@@ -82,6 +83,7 @@ from dev_lab.dev.roles import TESTS, roles_of_url
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
 from dev_lab.ops.breakglassforge import Forge, NotFastForward
+from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
 from dev_lab.ops.config import Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
@@ -308,22 +310,38 @@ class Server:
         hosted = pull_request_parts(forge.declaration(integration))
         tests = tests_at(posted, head, tests=by, systems=policy.merge_systems, hosted=hosted)
         tests += f'; {hidden}' if hidden else ''  # D18: on record
-        forge.comment(pr, f'BREAK-GLASS merge (wave {held.id}) of {head[:12]} into {integration}, '
-                          f'{merged_label(tests)}. Reason: {reason}. Tests: {tests}')  # fmt: skip
+        deleted, failed = '', None
         try:
             deleted = forge.merge(pr, head=head, message=merge_message(pr, integration, reason, held.id))
-        except MergeRefused as refused:  # its cause and door, said as a refusal, never a traceback
-            raise BreakglassRefused(str(refused)) from refused
+        except (OSError, ValueError) as error:  # judged by the re-read branch below, never by the call's answer
+            failed = error
+        tip, cause = judged(forge.contains, integration, head, failed)
+        if cause:  # the branch does not hold it: said so on the PR, then refused (MergeRefused: its cause and door)
+            self._comment(forge, pr, not_merged_text(held.id, head, integration, cause))
+            if failed is None or isinstance(failed, MergeRefused):
+                raise BreakglassRefused(cause if failed is None else str(failed)) from failed
+            raise failed
         held.merges.append(waves.Merge(repo, pr, head, reason, self.now(), self.key, tests))
         waves.save(self.state, held)
         said = f'{merged_label(tests)} {repo}#{pr} at {head[:12]} into {integration} (wave {held.id})'
         said += f'; {deleted}' if deleted else ''
         self._audit({'wave': held.id, 'outcome': 'merged', 'consent': held.consent, 'repo': repo, 'pr': pr,
-                     'head': head, 'reason': reason, 'tests': tests})  # fmt: skip
+                     'head': head, 'reason': reason, 'tests': tests, 'tip': tip})  # fmt: skip
+        body = merged_text(held.id, head, integration, tip, label=merged_label(tests), reason=reason, tests=tests)
+        said += '' if self._comment(forge, pr, body) else '; its PR comment failed (audited)'
         if held.full():
             self._close(held)
             said += f'; the cap of {held.max_merges} ended the wave'
         return said
+
+    def _comment(self, forge: Forge, pr: int, body: str) -> bool:
+        """Post *body* on PR *pr*; a failure is audited and never undoes what the branch holds."""
+        try:
+            forge.comment(pr, body)
+        except OSError as failed:
+            self._audit({'pr': pr, 'outcome': f'comment failed: {type(failed).__name__}: {failed}', 'body': body})
+            return False
+        return True
 
     def _promote(self, asked: requests.Promote) -> str:
         """Fast-forward a served repository's trunk to an integration commit past its parts, inside the open wave.

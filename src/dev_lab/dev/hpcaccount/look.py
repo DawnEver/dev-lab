@@ -57,6 +57,9 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
   university seats), each path marked ok or failed with its error (:func:`~.lookmodule.seats_command`): Ansys's own
   ``ansysli_util -printavail`` and ``-liusage``, ``lmstat -a`` against the server's resolved IP, ``lmdiag`` naming
   the failing daemon port; LS-DYNA has no info flag that cannot start a solve, so it is skipped, said;
+* ``tutorials <module>`` -- on the login host, read-only: after ``module load`` and the OpenFOAM environment
+  sourced as ``checkout openfoam`` does (:data:`~.lookmodule.FOAM_ENV`), each case under ``$FOAM_TUTORIALS`` (a dir
+  with ``system/controlDict``) as ``<path> TAB <solver>``, bounded (:data:`~.lookmodule.TUTORIALS_WALK`), then a count;
 * ``find <module> <name>`` -- after ``module load <module>``: every executable file named *name* under the module's
   install roots (``find -maxdepth 6``, bounded; ``ansysedt`` also ``*edt*``, case-insensitive), then
   every ``AnsysEM/*/Linux64`` executable. Measured 2026-12-03: the vendor seats must be measured, and after
@@ -95,6 +98,7 @@ from dev_lab.dev.hpcaccount.lookmodule import (
     module_rows,
     modules_command,
     seats_command,
+    tutorials_command,
     where_command,
 )
 from dev_lab.dev.hpcaccount.lookslurm import LOG_LINES, job_command, preps_command, runs_command
@@ -127,6 +131,7 @@ READS: Final = {
     'licenses': "license seats per feature, total and in use, of a module's license servers (licenses <module>)",
     'seats': 'measured seat counts per feature, every read-only path marked ok or failed (seats <module>)',
     'checkout': 'a tiny deck run on a compute node: license checked out, status, wall (checkout <module> <tool>)',
+    'tutorials': 'every OpenFOAM tutorial case and its solver, after module load (tutorials <module>)',
     'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
@@ -151,6 +156,7 @@ EMPTY: Final = {
     'checkout': 'the compute step printed nothing',
     'seats': 'the compute step printed nothing',
     'find': 'module load printed nothing and no install root was found',
+    'tutorials': 'module load and the walk printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
 }
@@ -162,6 +168,7 @@ _MODULE_READS: Final[dict[str, Callable[[str], str]]] = {
     'modules': modules_command,
     'where': lambda arg: where_command(*arg.partition(' ')[::2]),
     'licenses': licenses_command,
+    'tutorials': tutorials_command,
     'find': lambda arg: find_command(*module_and(arg, 'find', 'name')),
 }
 

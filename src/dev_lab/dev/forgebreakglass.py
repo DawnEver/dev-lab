@@ -1,4 +1,4 @@
-"""``forge breakglass open|close|ack|status`` and ``forge pr breakglass <N> --reason "..."``: the client of the waves.
+"""``forge breakglass open|close|ack|status|audit`` and ``forge pr breakglass <N> --reason "..."``: the waves' client.
 
 The client half of :mod:`dev_lab.ops.breakglass`. A WAVE opens on a ``breakglass.wave`` consent credential the USER
 granted. ``open --code <code> --hours H --max-merges N`` grants it AND opens in ONE call (the code lives one 30-second
@@ -15,7 +15,14 @@ taps Approve on the message the consent issuer posts (PROPOSED, :mod:`dev_lab.op
 ``pr breakglass`` merges with no code -- the server sends ONE summary of what actually merged when the wave ends.
 ``pr breakglass N1 N2 ... --queue`` merges in order, each head first caught up with integration
 (:mod:`dev_lab.dev.prcatchup`), stopping at the first PR that does not merge. ``close`` ends the wave early;
-``ack [ID]`` records who acknowledged an audit report (no code; it never blocks a wave).
+``ack [ID]`` records who acknowledged an audit report (no code; it never blocks a wave). ``audit`` asks no server:
+read-only, it lists every ``merged`` comment whose head its target branch does not hold
+(:mod:`dev_lab.dev.breakglassaudit`).
+
+ONLY THE INTEGRATOR OPENS BREAK-GLASS (the seat goal, 2026-12-03): ``breakglass open`` (its preflight included) and
+``pr breakglass`` refuse a session that does not hold the integrator role -- proved by a consent credential, never
+self-claimed (:func:`dev_lab.dev.hpcaccount.session.roles`) -- naming the seat's door: mark the PR ready; the
+integrator lands it.
 
 The endpoint is the machine file's ``[breakglass]`` table (``endpoint = "<account>@<host>"``, optional
 ``identity = "<ssh key path>"``); every request is one JSON line over ``ssh -T``
@@ -39,6 +46,7 @@ import getpass
 import json
 import socket
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -48,7 +56,7 @@ from typing import Any, Final
 from lab_commons.config import section
 from lab_commons.log import emit
 
-from dev_lab.dev import forgelanding, prcatchup, sessionprs, walls
+from dev_lab.dev import breakglassaudit, forgelanding, prcatchup, sessionprs, walls
 from dev_lab.dev.consentguard import state_dir
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgecarry import DocsOnly, equivalent
@@ -59,6 +67,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import Wall, counts_as_verdict
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
+from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
 from dev_lab.dev.netverb import Attempt, run_network_verb
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
@@ -153,6 +162,19 @@ Grant = Callable[..., Path]
 Tap = Callable[..., tuple[Path, str]]
 #: Proves a request can be granted and writes its receipt (:func:`dev_lab.ops.consent.client.preflight`).
 Preflight = Callable[..., Path]
+
+
+def _integrator_or_refuse(verb: str) -> bool:
+    """Whether this session holds the integrator role (:func:`roles`); if not, say the refusal and the seat's door."""
+    if INTEGRATOR in roles():
+        return True
+    emit(
+        f'[breakglass] {verb} belongs to the integrator alone and this session does not hold the {INTEGRATOR} role (a '
+        'consent credential: python -m dev_lab.dev.hpcaccount.session status). A seat lands by its own door: mark '
+        'the PR ready (`python -m dev_lab.dev.forge pr ready <n>`); the integrator lands it',
+        err=True,
+    )
+    return False
 
 
 def _wave_request(hours: float | str, max_merges: int | str) -> dict[str, Any]:
@@ -258,9 +280,12 @@ def wave_main(
     """``breakglass open|close|ack|status``: exit 0 done, 2 refused, 1 the server failed or could not be reached.
 
     ``status`` (and the preflight's) and ``close`` are retried once (:func:`retrying`); ``open`` and ``ack`` never.
+    ``audit`` asks no server: it is :mod:`dev_lab.dev.breakglassaudit`, read-only.
     """
+    if (asked := list(sys.argv[1:] if argv is None else argv))[:1] == ['audit']:
+        return breakglassaudit.main(asked[1:])
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forge breakglass', description=__doc__.splitlines()[0])
-    parser.add_argument('action', choices=('open', 'close', 'ack', 'status'))
+    parser.add_argument('action', choices=('open', 'close', 'ack', 'status', 'audit'))
     parser.add_argument('id', nargs='?', default='', help='ack: the wave (default: the oldest unacknowledged)')
     parser.add_argument('--credential', default='', help='open: the id of the breakglass.wave credential granted')
     parser.add_argument('--preflight', action='store_true', help='open: prove, with no code, that --code can succeed')
@@ -272,8 +297,8 @@ def wave_main(
     parser.add_argument('--hours', type=float, default=WAVE_HOURS, help='open: the wave window in hours (D495: a week)')
     parser.add_argument('--max-merges', type=int, default=WAVE_MERGES, help='open: the merge cap of the wave (D495)')
     args = parser.parse_args(argv)
-    if (config := _endpoint(table)) is None:
-        return 2
+    if (args.action == 'open' and not _integrator_or_refuse('breakglass open')) or (config := _endpoint(table)) is None:
+        return _REFUSED
     if args.action == 'open' and args.preflight:
         return _preflight(args, config, retrying(send, sleep=sleep), home, preflight_)
     request: dict[str, Any] = {'action': args.action}
@@ -352,6 +377,8 @@ def merge_main(
     args = parser.parse_args(argv)
     if len(args.numbers) > 1 and not args.queue:
         parser.error('several PRs merge only as a queue: add --queue')
+    if not _integrator_or_refuse('pr breakglass'):
+        return _REFUSED
     if (config := _endpoint(table)) is None:
         return 2
     root = Path.cwd() if cwd is None else cwd
