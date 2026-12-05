@@ -69,10 +69,12 @@ issues only through `python -m dev_lab.dev.forge issue ...` ([the forge](forge.m
 [tool.dev_lab.forge.issue_hygiene]
 host_duplicates = true       # DELETE every machine-made `forge hosts` issue but the oldest (the one home)
 green_areas = true           # close an `area:*` issue with no `- [ ]` row
-request_max_age = "14 d"     # close a `forge:request` issue older than this
+request_max_age = "14 d"     # retired by D525: every `forge:request` issue is drained (below); still read
 work_max_idle = "14 d"       # close a WORK issue not updated for longer than this
 ```
 
+- A REQUEST issue (`forge:request`) is drained: a request is now its PR head's `request/<producer>` status (D525), so
+  each open one is closed once, its comment naming the migration.
 - A WORK issue is one no machinery keeps: not the hosts issue, not `area:*`, not a request, and with no hidden marker in
   its body. Alarms (`integration`, `starved`, ...) are never issues: they ride the host card (`forge queue`). A comment, a claim or an edit counts as an update.
 - A comment carrying a hidden `<!-- lab-commons:<kind>... -->` marker whose kind is no `forgepulls.Marker`
@@ -96,7 +98,7 @@ switched on (`[tool.dev_lab.forge.issue_hygiene]` keys, default off until ratifi
 
 | # | closes | when | cites |
 |---|---|---|---|
-| 1 | a request (`forge:request`) | a newer request names the same head ref; its PR merged or closed; its ref is gone; or its requested status exists at its sha | the superseding issue and sha, the PR, or the verdict |
+| 1 | a request (`forge:request`) | retired by D525: a request is a status on its PR head, and every request issue is drained | `migrated D525` |
 | 2 | a `decision`/`question` issue | a task-ledger decision `D<n>` cites `#N` | the `D<n>` and its task |
 | 3 | any issue | a commit carrying `Fixes #N` / `Closes #N` reaches the INTEGRATION branch (today: only the default branch) | the commit and its PR |
 | 4 | a PR | its head is already in its base (`forge pr close-landed`, now run on the tick) | the base commit holding it |
@@ -122,8 +124,7 @@ raw comment, so an order addressed to a seat reaches it.
 |---|---|---|
 | `priority:user` | the scheduler | adds the declared boost to a PR or issue |
 | `priority:<n>` | the scheduler | adds `n` |
-| `forge:request` | the scheduler | makes the issue a queued request (`producer = "<declared name>"` and `sha = "<40-hex>"` in its body) |
-| `request:done` | serve | a request whose producer exited 0; the host closes it as it labels it |
+| `forge:request` | `forge tidy` | drained: a request is a `request/<producer>` status on its PR head (D525), never an issue |
 | `keep` | the artifact store | pins its sha's artifacts past retention ([artifacts](artifacts.md)) |
 
 No other label carries state.

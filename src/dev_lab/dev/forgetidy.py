@@ -6,12 +6,12 @@ only TUNES them, once, as data in its pyproject -- absent, the defaults below ap
     [tool.dev_lab.forge.issue_hygiene]
     host_duplicates = true         # DELETE every machine-made `forge hosts` issue but the OLDEST (the one home)
     green_areas = true             # close an open `area:<name>` issue with no `- [ ]` red row left
-    request_max_age = "14 d"       # close an open request issue (`forge:request`) older than this
-                                   # (a backstop: a request closes as soon as nothing waits on it, below)
+    request_max_age = "14 d"       # retired by D525 (every request issue is drained, below); still read
     work_max_idle = "14 d"         # close an open WORK issue not updated for longer than this
 
-A REQUEST closes as soon as nothing waits on it, whatever its age: superseded on its ref, its ref finished, or its
-verdict posted (:mod:`dev_lab.dev.forgerequestreap`), with a comment on the issue naming the cause.
+A REQUEST ISSUE is drained: a request is now its PR head's ``request/<producer>`` status (user ruling D525), so
+every open issue still labeled the request label is closed ONCE, whatever its age, with a comment naming the cause
+(:data:`~dev_lab.dev.forgerequestreap.MIGRATED`).
 
 A WORK issue is one no machinery keeps: not a hosts issue, not an ``area:`` issue, not a request, and carrying
 no hidden marker. A comment, a claim or an edit updates it, so only an issue nobody touched goes.
@@ -52,11 +52,10 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, Marker, comment_list, comment_upsert, forget_issue, marker_kinds
 from dev_lab.dev.forgepulls import issues as list_issues
-from dev_lab.dev.forgerequestreap import close_request, finished, superseded
+from dev_lab.dev.forgerequestreap import MIGRATED, close_request
 from dev_lab.dev.forgeroute import still_red, title_of
 from dev_lab.dev.forgework import Client, Comment
 from dev_lab.dev.hostsissue import HOSTS_MARKER, HOSTS_ORIGIN, is_hosts
-from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.tablequantity import quantity, values
 
 __all__ = ['Closing', 'Hygiene', 'apply', 'load_hygiene', 'main', 'plan', 'retired_markers', 'tidy']
@@ -149,16 +148,15 @@ def plan(
     hygiene: Hygiene,
     now: datetime,
     comments: Mapping[int, Sequence[Comment]] | None = None,
-    requests: Mapping[int, str] | None = None,
 ) -> tuple[Closing, ...]:
     """What *hygiene* removes, lowest number first; *issues* is the full listing in every state.
 
-    *comments* are the open issues' comments, by number; *requests* why each open request nothing waits on closes
-    (:mod:`dev_lab.dev.forgerequestreap`), by number. A machine-made hosts duplicate is DELETED, open
+    *comments* are the open issues' comments, by number. An open request issue is drained (D525,
+    :data:`~dev_lab.dev.forgerequestreap.MIGRATED`), told on itself. A machine-made hosts duplicate is DELETED, open
     or closed (user ruling 2026-10-13: useless issues go outright); a retired-marker comment is DELETED;
     every other issue is only ever closed, and only while open.
     """
-    comments, requests = comments or {}, requests or {}
+    comments = comments or {}
     hosts = sorted(raw['number'] for raw in issues if is_hosts(raw))
     closing: list[Closing] = []
     for raw in sorted(issues, key=lambda raw: raw['number']):
@@ -171,16 +169,11 @@ def plan(
         if raw['state'] != 'open':
             continue
         closing += retired_markers(number, title, comments.get(number, ()))
-        age = now - datetime.fromisoformat(raw['created_at'])
         idle = now - datetime.fromisoformat(raw.get('updated_at') or raw['created_at'])
         if hygiene.green_areas and title.startswith(_AREA_PREFIX) and not still_red(body):
             closing.append(Closing(number, title, 'area issue with no red row left'))
-        elif number in requests:
-            closing.append(Closing(number, title, requests[number], notice=True))
-        elif hygiene.request_label in _labels(raw) and age > timedelta(seconds=hygiene.request_max_age):
-            closing.append(
-                Closing(number, title, f'request open {age.days} d, past {hygiene.request_max_age / _DAY:g} d')
-            )
+        elif hygiene.request_label in _labels(raw):
+            closing.append(Closing(number, title, MIGRATED, notice=True))
         elif _work(raw, hygiene) and idle > timedelta(seconds=hygiene.work_max_idle):
             closing.append(
                 Closing(number, title, f'work issue idle {idle.days} d, past {hygiene.work_max_idle / _DAY:g} d')
@@ -228,17 +221,8 @@ def apply(client: Client, issues: Sequence[Mapping[str, Any]], closing: Sequence
     return [*lines, f'summary {action} on #{hosts[0]}']
 
 
-def _requests(
-    client: Client, issues: Sequence[Mapping[str, Any]], hygiene: Hygiene, integration: str
-) -> dict[int, str]:
-    """Why each open request in *issues* nothing waits on closes (:mod:`dev_lab.dev.forgerequestreap`)."""
-    asked = [raw for raw in issues if raw['state'] == 'open' and hygiene.request_label in _labels(raw)]
-    why = {number: cause for number, (_newer, cause) in superseded(asked).items()}
-    return why | finished(client, asked, integration=integration, skip=why.__contains__)
-
-
-def tidy(client: Client, hygiene: Hygiene, *, integration: str, dry_run: bool = False) -> list[str]:
-    """One pass: the plan as lines, applied unless *dry_run*; PRs into *integration* govern requests' refs."""
+def tidy(client: Client, hygiene: Hygiene, *, dry_run: bool = False) -> list[str]:
+    """One pass: the plan as lines, applied unless *dry_run*."""
     issues = list_issues(client, state='all')
     now = forge_now(client)
     comments: dict[int, Sequence[Comment]] = {}
@@ -248,7 +232,7 @@ def tidy(client: Client, hygiene: Hygiene, *, integration: str, dry_run: bool = 
             comments[number] = comment_list(client, number)
         except ListingIncomplete as unread:  # a partial read deletes less, never more: only this scan is skipped
             lines.append(f'retired markers on #{number} not scanned: {unread}')
-    closing = plan(issues, hygiene, now, comments, _requests(client, issues, hygiene, integration))
+    closing = plan(issues, hygiene, now, comments)
     lines += [f'{"would " if dry_run else ""}{one.verb} #{one.number} {one.title!r}: {one.why}' for one in closing]
     if closing and not dry_run:
         lines += apply(client, issues, closing, now.isoformat(timespec='seconds'))
@@ -262,9 +246,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd() if cwd is None else cwd
     try:
-        lines = tidy(
-            client_for(root), load_hygiene(root), integration=load_policy(root).integration, dry_run=args.dry_run
-        )
+        lines = tidy(client_for(root), load_hygiene(root), dry_run=args.dry_run)
     except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
         emit(f'[tidy] {failed}', err=True)
         return 1

@@ -1,0 +1,114 @@
+"""``[ops.gitea] app_ini``: declared Gitea app.ini keys merged by the install door (user approval 2026-12-05)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from dev_lab.ops.config import load
+from dev_lab.ops.giteaini import merged, plan, restart, restart_step
+from dev_lab.ops.install import install
+
+_INI = """APP_NAME = Forge
+RUN_USER = git
+
+[server]
+ROOT_URL = https://gitea.example/
+; a comment kept
+
+[git.timeout]
+DEFAULT = 360
+MIGRATE = 600
+
+[security]
+SECRET_KEY = s3cret
+"""
+
+_TABLE = """
+[ops.gitea]
+file = "/var/lib/gitea/custom/conf/app.ini"
+[ops.gitea.app_ini."git.timeout"]
+DEFAULT = 900
+GC = 3600
+[ops.gitea.app_ini."git.config"]
+"core.commitGraph" = true
+[ops.gitea.app_ini."cron.git_gc_repos"]
+ENABLED = true
+SCHEDULE = "30 3 * * *"
+"""
+
+
+def _config(tmp_path: Path, table: str = _TABLE) -> Path:
+    path = tmp_path / 'supervise.toml'
+    path.write_text(f'[ops]\nhome = "/h"\npython = "/opt/ops/bin/python"\nrepos = []\n{table}', encoding='utf-8')
+    return path
+
+
+def _root(tmp_path: Path, text: str = _INI) -> tuple[Path, Path]:
+    root = tmp_path / 'root'
+    live = root / 'var/lib/gitea/custom/conf/app.ini'
+    live.parent.mkdir(parents=True)
+    live.write_text(text, encoding='utf-8', newline='\n')
+    return root, live
+
+
+def test_merge_moves_only_the_declared_keys() -> None:
+    out = merged(_INI, {'git.timeout': {'DEFAULT': '900', 'GC': '3600'}, 'cron.x': {'ENABLED': 'true'}})
+    assert 'DEFAULT = 900\nMIGRATE = 600\nGC = 3600\n\n[security]' in out
+    assert out.endswith('SECRET_KEY = s3cret\n\n[cron.x]\nENABLED = true\n')
+    expected = _INI.replace('DEFAULT = 360\n', 'DEFAULT = 900\n')
+    expected = expected.replace('MIGRATE = 600\n', 'MIGRATE = 600\nGC = 3600\n')
+    assert out == f'{expected}\n[cron.x]\nENABLED = true\n', 'every unrelated byte kept'
+    assert merged(out, {'git.timeout': {'DEFAULT': '900', 'GC': '3600'}, 'cron.x': {'ENABLED': 'true'}}) == out
+
+
+def test_unknown_or_unplain_keys_under_the_table_are_refused(tmp_path: Path) -> None:
+    """PLANTED CONTROLS: an unknown [ops.gitea] key, a nested table, a key that could widen the file, a line break."""
+    with pytest.raises(ValueError, match=r"\[ops.gitea\] has unknown keys \['restart'\]"):
+        load(_config(tmp_path, '[ops.gitea]\nrestart = true\n[ops.gitea.app_ini.server]\nX = 1\n'))
+    with pytest.raises(ValueError, match='string, number or boolean'):
+        load(_config(tmp_path, '[ops.gitea.app_ini.server.nested]\nX = 1\n'))
+    with pytest.raises(ValueError, match='not plain'):
+        load(_config(tmp_path, '[ops.gitea.app_ini.server]\n"X]\\n[evil" = 1\n'))
+    with pytest.raises(ValueError, match='line break'):
+        load(_config(tmp_path, '[ops.gitea.app_ini.server]\nX = "a\\nB = c"\n'))
+    with pytest.raises(ValueError, match='declares no section'):
+        load(_config(tmp_path, '[ops.gitea]\nservice = "gitea"\n'))
+
+
+def test_a_changed_file_is_backed_up_and_restarted_once(tmp_path: Path) -> None:
+    config = load(_config(tmp_path))
+    assert config.gitea is not None
+    root, live = _root(tmp_path)
+    assert '+GC = 3600' in plan(config.gitea, root)
+    done = install(config, root)
+    assert done.paths['var/lib/gitea/custom/conf/app.ini'] == 'written'
+    assert live.with_name('app.ini.bak-dev-lab').read_text(encoding='utf-8') == _INI
+    assert 'core.commitGraph = true' in live.read_text(encoding='utf-8')
+    assert done.next_steps.count(restart_step(config.gitea)) == 1
+    calls: list[list[str]] = []
+    assert restart(config.gitea, root, lambda argv: calls.append(argv) or 0)
+    assert calls == [['systemctl', 'restart', 'gitea']]
+    # unchanged and the restart stamped: no write, no restart owed
+    again = install(config, root)
+    assert again.paths['var/lib/gitea/custom/conf/app.ini'] == 'unchanged'
+    assert restart_step(config.gitea) not in again.next_steps
+    assert not plan(config.gitea, root)
+
+
+def test_an_unchanged_file_owes_no_restart_once_stamped_and_a_missing_file_is_refused(tmp_path: Path) -> None:
+    config = load(_config(tmp_path))
+    assert config.gitea is not None
+    root, live = _root(tmp_path)
+    install(config, root)
+    held = live.read_text(encoding='utf-8')
+    # the write's restart never ran: the next install names it again (an unchanged FILE is not a live config)
+    assert install(config, root).next_steps.count(restart_step(config.gitea)) == 1
+    # a failed restart stamps nothing
+    assert not restart(config.gitea, root, lambda _argv: 1)
+    assert restart_step(config.gitea) in install(config, root).next_steps
+    assert live.read_text(encoding='utf-8') == held
+    live.unlink()
+    with pytest.raises(ValueError, match=r'\[ops.gitea\] file .* does not exist'):
+        install(config, root)

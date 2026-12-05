@@ -122,7 +122,12 @@ def _door_ends(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, what: ProcessEnd
 @pytest.mark.usefixtures('enforced')
 @pytest.mark.parametrize(
     ('what', 'said'),
-    [(Refused('cargo: not admitted -- OUT OF REACH -- needs 8.0 GB'), 'not run'), (None, 'the box crashed')],
+    [
+        (Refused('cargo: not admitted -- OUT OF REACH -- needs 8.0 GB'), 'NOT RUN'),
+        # v1 gap D: a STUCK AT THE HEAD wait that then left the queue never ran cargo -- NOT RUN, never 0
+        (Refused('cargo: not admitted -- no room within the queue limit -- 8 cores held'), 'NOT RUN'),
+        (None, 'the box crashed'),
+    ],
 )
 def test_a_refusal_or_a_missing_record_exits_nonzero_even_when_the_box_exits_0(
     monkeypatch: pytest.MonkeyPatch,

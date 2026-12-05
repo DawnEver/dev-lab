@@ -6,10 +6,11 @@ base -- where the change began, the commits it carries, and the citations they h
 
 from __future__ import annotations
 
-from subprocess import CalledProcessError
+from subprocess import CalledProcessError, TimeoutExpired
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.launch import run
+from lab_commons.log import emit
 
 from dev_lab.dev import _frozen_rows
 
@@ -18,11 +19,22 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.frozen import Freeze
 
-__all__ = ['change_base', 'git', 'git_or_none', 'row_problems', 'rows_parse']
+__all__ = ['GIT_TIMEOUT_S', 'GitTimedOut', 'change_base', 'git', 'git_or_none', 'row_problems', 'rows_parse']
+
+#: The budget of one git read of the frozen judgment (v1 #3027: a cold `git log` on a busy box overran it).
+GIT_TIMEOUT_S: Final = 60
+
+
+class GitTimedOut(Exception):
+    """A git read overran :data:`GIT_TIMEOUT_S`: the judgment is UNKNOWN, never absent (so not a RuntimeError)."""
 
 
 def git(root: Path, *args: str) -> bytes:
-    done = run(['git', *args], cwd=root, capture_output=True, check=False, timeout=60)
+    try:
+        done = run(['git', *args], cwd=root, capture_output=True, check=False, timeout=GIT_TIMEOUT_S)
+    except TimeoutExpired as expired:
+        msg = f'`git {" ".join(args)}` timed out after {GIT_TIMEOUT_S} s in {root}'
+        raise GitTimedOut(msg) from expired
     if done.returncode != 0:
         msg = f'git {" ".join(args)} failed in {root}: {done.stderr.decode("utf-8", "replace").strip()}'
         raise RuntimeError(msg)
@@ -71,14 +83,17 @@ def change_base(root: Path) -> str:
     return _EMPTY_TREE
 
 
-def _branch_log(root: Path, base: str) -> bytes:
-    """The messages of the commits this change carries past *base*: both parents' side of a merge in progress."""
+def _branch_log(root: Path, base: str, *, exclude: str | None = None) -> bytes:
+    """The messages of the commits this change carries past *base* (and past *exclude*, the pushed tip, if named).
+
+    Both parents' side of a merge in progress.
+    """
     if base == _EMPTY_TREE:
         return b''
     tips = ['HEAD']
     if (merging := git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')) is not None:
         tips.append(merging.decode().strip())
-    return git(root, 'log', '--format=%B%x00', *tips, f'^{base}')
+    return git(root, 'log', '--format=%B%x00', *tips, f'^{base}', *([f'^{exclude}'] if exclude else []))
 
 
 def git_or_none(root: Path, *args: str) -> bytes | None:
@@ -92,6 +107,32 @@ def _at(root: Path, ref: str, path: str) -> str | None:
     """*path*'s text at *ref* (``''``: the index); ``None`` when absent there."""
     found = git_or_none(root, 'show', f'{ref}:{path}')
     return None if found is None else found.decode('utf-8')
+
+
+def _row_of(need: str) -> str:
+    """The ``<path> <row>`` a need names: what it says before its verdict (``is RULED`` / ``is promoted``)."""
+    return need.split(' is RULED (', 1)[0].split(' is promoted to RULED (', 1)[0]
+
+
+def _merge_made(root: Path, needs: list[str]) -> list[str]:
+    """*needs* a merge in progress MAKES: a row the index holds exactly as a parent carries it changes nothing frozen.
+
+    Each parent's rows were judged (under its own ``User-Ruling`` receipt) when that parent was committed, so a fold
+    of receipted PRs into a non-integration branch (v1 D558, 2026-12-05) that only brings a parent's rows in needs no
+    second receipt; a row the merge resolution itself changes -- differing from EVERY parent -- is still judged.
+    """
+    merging = git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')
+    if not needs or merging is None:
+        return needs
+    paths = {need.split(' ', 1)[0] for need in needs}
+    for parent in ('HEAD', merging.decode().strip()):
+        changed = {
+            _row_of(need)
+            for path in paths
+            for need in _frozen_rows.row_changes(path, _at(root, parent, path), _at(root, '', path))
+        }
+        needs = [need for need in needs if _row_of(need) in changed]
+    return needs
 
 
 def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
@@ -109,7 +150,7 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
         for path in sorted(p for p in names.decode('utf-8').split('\0') if p.endswith('.toml'))
         for need in _frozen_rows.row_changes(path, _at(root, base, path), _at(root, '', path))
     ]
-    if not needs:
+    if not (needs := _merge_made(root, needs)):
         return []
     log = _branch_log(root, base)
     cites = _frozen_rows.citations([message or '', *log.decode('utf-8').split('\0')])
@@ -117,6 +158,14 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
         return needs
     if message is None:
         return []
+    # Only the citations this push ADDS are judged: one already on the remote-tracking ref was judged when it was
+    # pushed, so a later rename or stale row there is a NOTICE, never a wall on every later commit (v1 D558).
+    pushed = git_or_none(root, 'rev-parse', '--verify', '-q', '@{u}')
+    fresh = cites
+    if pushed is not None:
+        new_log = _branch_log(root, base, exclude=pushed.decode().strip())
+        fresh = _frozen_rows.citations([message, *new_log.decode('utf-8').split('\0')])
+    old = [cite for cite in cites if cite not in fresh]
     from dev_lab.dev import taskledger, taskpublish  # noqa: PLC0415 -- only a citing commit pays for the ledger
 
     task = taskledger.task_of(root)
@@ -128,4 +177,7 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
         upstream = git_or_none(taskledger.ledger(), 'show', f'@{{u}}:{slug}/JOURNAL.md')
         return local if upstream is None else f'{local}\n{upstream.decode("utf-8")}'
 
-    return _frozen_rows.citation_problems(cites, taskledger.slug_of(task) if task else None, journal, stale=stale)
+    branch_task = taskledger.slug_of(task) if task else None
+    for notice in _frozen_rows.citation_problems(old, branch_task, journal, stale=stale):
+        emit(f'notice (USER-FROZEN-FILES, already pushed, not judged again): {notice}', err=True)
+    return _frozen_rows.citation_problems(fresh, branch_task, journal, stale=stale)

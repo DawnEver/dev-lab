@@ -61,7 +61,7 @@ from typing import Any, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import devdeclared
+from dev_lab.dev import _netverb_push, devdeclared
 from dev_lab.dev._hook_admit import refusal, write_targets
 from dev_lab.dev._netverb_argv import NotANetworkVerb, program_of, spelled
 from dev_lab.dev._netverb_diverged import diverged_door, repo_of
@@ -273,6 +273,7 @@ class Report:
     argv: tuple[str, ...]
     attempts: tuple[Attempt, ...]
     allowed_attempts: int
+    bound: float | None = None
 
     @property
     def ok(self) -> bool:
@@ -336,9 +337,14 @@ class Report:
                 f'{self.diagnosis.value} -- retrying cannot change this answer; '
                 + (f'the hook says: {said}' if said else known)
             )
+        walled = (
+            f'each attempt ran past its {self.bound:g} s bound and was killed (pass --timeout above it); '
+            if self.diagnosis is Diagnosis.TIMED_OUT and self.bound is not None
+            else ''
+        )
         return (
             f'{verb}: gave up after {self.attempt_count} of {self.allowed_attempts} attempts, last '
-            f'diagnosis {self.diagnosis.value} -- '
+            f'diagnosis {self.diagnosis.value} -- {walled}'
             + REMEDIES.get(
                 self.diagnosis.value,
                 'the failure looks transient and did not clear, so report it with this output rather than repeating it',
@@ -357,6 +363,7 @@ class Report:
             'diagnosis': self.diagnosis.value,
             'attempt_count': self.attempt_count,
             'allowed_attempts': self.allowed_attempts,
+            'bound': self.bound,
             'remedy': self.remedy,
             'attempts': [attempt.as_dict() for attempt in self.attempts],
         }
@@ -444,7 +451,7 @@ def run_network_verb(
             break
         if index < attempts:
             sleep(backoff_s if deadline is None else max(0.0, min(backoff_s, deadline - time.monotonic())))
-    return Report(argv=argv, attempts=tuple(made), allowed_attempts=attempts)
+    return Report(argv=argv, attempts=tuple(made), allowed_attempts=attempts, bound=timeout)
 
 
 def _attempt(
@@ -460,7 +467,8 @@ def _attempt(
     try:
         done = run(list(argv), cwd=cwd, env=dict(env), text=True, encoding='utf-8', errors='replace', timeout=timeout)
     except subprocess.TimeoutExpired as expired:
-        return Attempt(index, 124, str(expired.output or ''), Diagnosis.TIMED_OUT)
+        said = str(expired.output or '') or f'(killed at its {timeout or 0:g} s bound before it printed anything)'
+        return Attempt(index, 124, said, Diagnosis.TIMED_OUT)
     output = (done.stdout or '') + (done.stderr or '')
     if done.returncode == 0:
         return Attempt(index, 0, output, Diagnosis.SUCCEEDED)
@@ -478,6 +486,33 @@ def _unwired_push(command: Sequence[str], cwd: Path) -> str | None:
         if tree.is_dir() and unwired(tree):
             return refusal(tree.resolve(), running_interpreter())
     return None
+
+
+def _chunked(report: Report, push: _netverb_push.Push, args: argparse.Namespace) -> Report:
+    """A timed-out push named by what it carried, then landed in first-parent chunks when its range is large.
+
+    Each chunk is ``git push <remote> <sha>:<dst>`` at an intermediate first-parent commit, retried as any push; the
+    original push runs last. The report returned is the original's (or the first chunk's that failed).
+    """
+    emit(f'[netverb] the push timed out carrying {_netverb_push.scope(push)}', err=True)
+    steps = _netverb_push.chunks(push)
+    git = report.argv[0]
+    if not steps:
+        bound = f'{report.bound:g} s' if report.bound is not None else 'no'
+        emit(f'[netverb] door: a larger bound (it ran with {bound} bound; pass --timeout N), or push in chunks: '
+             f'{git} -C {push.repo.as_posix()} push {push.remote} <sha>:{push.dst} at intermediate first-parent '
+             'commits', err=True)  # fmt: skip
+        return report
+    emit(f'[netverb] retrying in {len(steps)} first-parent chunk(s) of {_netverb_push.CHUNK_COMMITS} commits, '
+         'then the push itself', err=True)  # fmt: skip
+    for sha in steps:
+        chunk = [git, '-C', str(push.repo), 'push', push.remote, f'{sha}:{push.dst}']
+        done = run_network_verb(chunk, attempts=args.attempts, backoff_s=args.backoff, timeout=args.timeout)
+        emit(f'[netverb] chunk {sha[:12]}: {done.disposition.value}', err=True)
+        if not done.ok:
+            return done
+    return run_network_verb(report.argv, attempts=args.attempts, backoff_s=args.backoff, timeout=args.timeout,
+                            cwd=args.cwd)  # fmt: skip
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -498,15 +533,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     try:
         command = spelled(args.command)
+    # A REFUSAL is stdout's FIRST line and a non-zero exit, so a caller piping stdout through grep or head still sees
+    # it (v1 #3239 gap B); stderr alone vanished behind `2>/dev/null` and a pipe's exit status.
     except NotANetworkVerb as refused:
-        emit(str(refused), err=True)
+        emit(str(refused))
         return 2
     if unwired_refusal := _unwired_push(command, Path(args.cwd or Path.cwd())):
-        emit(unwired_refusal, err=True)
+        emit(unwired_refusal)
         return 2
     report = run_network_verb(
         command, attempts=args.attempts, backoff_s=args.backoff, timeout=args.timeout, cwd=args.cwd
     )
+    if report.diagnosis is Diagnosis.TIMED_OUT and (push := _netverb_push.parse(command, Path(args.cwd or '.'))):
+        report = _chunked(report, push, args)
     # The narrative goes to stderr and the machine-readable report to stdout, which is the split a
     # shell caller branches on; a logger here would send a CLI's own output through a sink nobody
     # asked for. Both halves go through ``emit`` rather than ``print``, which is what retired the

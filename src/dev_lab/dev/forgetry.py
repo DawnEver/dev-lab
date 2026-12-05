@@ -12,7 +12,7 @@ only when it is a verification seat and the try fits the request bound its card 
 (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03) -- admits its need-set and size now
 (:func:`lab_commons.resources.admits`, the claim pass's own rule). None does: it prints ``no room``,
 publishes nothing and exits 3. A published try carries a ``deadline`` (``--deadline``, default 15 min): a host
-that has not claimed it by then refuses it on ``request/<n>`` as ``no room`` (:data:`dev_lab.dev.forgeschedule.
+that has not claimed it by then refuses it on ``request/tests`` as ``no room`` (:data:`dev_lab.dev.forgeschedule.
 NO_ROOM`), so the session keeps working and reads the answer later (``forge status list <sha>``).
 """
 
@@ -39,7 +39,6 @@ from dev_lab.dev.forgehosts import HostCard, read_cards
 from dev_lab.dev.forgenotice import duration
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import TESTS, Declared, UndeclaredRequest, declared_request
-from dev_lab.dev.forgeschedule import load_schedule
 from dev_lab.dev.forgeseatrequest import RequestBound
 from dev_lab.dev.forgetake import seat_runs
 from dev_lab.dev.hpcaccount.spec import RESEARCH
@@ -122,17 +121,14 @@ def main(
             for line in why:
                 emit(f'  {line}')
             return NO_ROOM_EXIT
-        issue = publish(
-            root, client, TESTS, sha, label=load_schedule(root).request_label, paths=tuple(args.paths),
-            deadline=now + wait,
-        )  # fmt: skip
+        posted = publish(root, client, TESTS, sha, paths=tuple(args.paths), deadline=now + wait)
     except (UndeclaredRequest, RequestRefused, ValueError) as refused:
         emit(f'[try] refused, nothing published: {refused}', err=True)
         return 2
     except (ForgeCallFailed, NoCredential, UnreadableRemote, OSError) as failed:
         emit(f'[try] {failed}', err=True)
         return 1
-    emit(f'#{issue.number} {issue.url} -- {declared.part} at {sha[:12]}; room on {", ".join(fits)}')
+    emit(f'{posted.context} pending at {sha[:12]} -- {declared.part}; room on {", ".join(fits)}')
     return 0
 
 
