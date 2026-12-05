@@ -9,9 +9,10 @@ grant's own login hosts (never an agent's own ssh -- HPC-THROUGH-THE-DOOR):
 * whether its crontab carries the deploy's tick lines (``# lab-commons-deploy:``), i.e. whether serve ticks at all;
 * with ``--census`` instead of a retention run, the FILES of every top-level entry of the home (dotdirs
   included: the uv cache, toolchains, the account root) and the :data:`CENSUS_DEEP` largest one level below, most files
-  first -- ONE read-only walk (``du --inodes -x``). Files are what binds a cluster home, so bytes, a second walk
-  of the same tree, are not taken. ``du`` counts a hard-linked file once: uv links envs from its cache, so an env
-  costs few files of its own;
+  first (``du --inodes -x``), then the same rows in BYTES, most bytes first (:data:`CENSUS_BYTES`, ``du -k -x``): a
+  home binds on either quota (measured 2026-12-05: 1001/1000 GB while the files census named nothing big), so the
+  census names what holds each. Both walks are read only. ``du`` counts a hard-linked file once: uv links envs from
+  its cache, so an env costs few files of its own;
 * otherwise, a dry run or the deletion itself with ``--apply``, in two parts. FIRST THE CALLER'S RULES, STREAMED
   (:func:`streamed_rules_command`, :mod:`dev_lab.dev.accountsweep`): old copies, environments no pointer names, uv's
   interrupted-install leftovers -- this workstation's version, run by the account's interpreter from stdin, nothing
@@ -58,6 +59,7 @@ from dev_lab.dev.venvpointer import HOME as ENVS_HOME
 from dev_lab.dev.venvpointer import POINTER, RETIRED_POINTER, shell_interpreter
 
 __all__ = [
+    'CENSUS_BYTES',
     'CENSUS_DEEP',
     'QUOTA',
     'SWEEP_SOURCE',
@@ -111,6 +113,11 @@ CENSUS: Final = (
     'n[h "/" a[1]]++; if (k > 1) n[h "/" a[1] "/" a[2]]++ } END { for (p in n) print n[p], p }\'; '
     'echo "# find rc=$?"; fi'
 )
+#: The census's BYTES walk, in KiB two levels deep on one filesystem (``du -k``, which every ``du`` has).
+CENSUS_BYTES: Final = (
+    'out=$(du -k -x -d 2 "$HOME" 2>/dev/null); rc=$?; echo "$out"; '
+    '[ "$rc" -eq 0 ] || echo "# du rc=$rc: some directories were unreadable, so their sizes are partial"'
+)
 #: A remote command's default ceiling: a walk of a home of millions of files on a parallel filesystem is slow.
 TIMEOUT: Final = 3600.0
 
@@ -131,8 +138,12 @@ def _sizes(text: str) -> tuple[dict[str, int], list[str]]:
     return found, notes
 
 
-def census_rows(files_text: str) -> list[str]:
-    """``files  path`` per home entry (the home as ``~``), most files first.
+def _gb(kib: int) -> str:
+    return f'{kib / 1024**2:.1f} GB'
+
+
+def census_rows(files_text: str, *, kib: bool = False) -> list[str]:
+    """``files  path`` per home entry (the home as ``~``), most first; *kib*: :data:`CENSUS_BYTES`'s text, in GB.
 
     Every top-level entry is listed, and the :data:`CENSUS_DEEP` largest second-level ones.
     """
@@ -147,8 +158,9 @@ def census_rows(files_text: str) -> list[str]:
 
     deep = sorted((p for p in files if depth(p) == _SECOND), key=lambda p: -files[p])[:CENSUS_DEEP]
     keep = sorted([p for p in files if depth(p) < _SECOND] + deep, key=lambda p: (-files[p], p))
-    width = len(str(files[home]))
-    return [*head, *(f'{files[p]:>{width}}  ~{p[len(home) :]}' for p in keep)]
+    shown = {p: _gb(files[p]) if kib else str(files[p]) for p in keep}
+    width = max(len(text) for text in shown.values())
+    return [*head, *(f'{shown[p]:>{width}}  ~{p[len(home) :]}' for p in keep)]
 
 
 def _too_slow(slow: subprocess.TimeoutExpired) -> str:
@@ -252,6 +264,8 @@ def _one(grant: Grant, shell: Runner, pin: Pin, *, apply: bool, census: bool, se
     if census:
         lines.append(f'{grant.user}: census (files, path; most files first)')
         lines.extend(census_rows(shell(CENSUS, None)))
+        lines.append(f'{grant.user}: census (bytes, path; most bytes first)')
+        lines.extend(census_rows(shell(CENSUS_BYTES, None), kib=True))
         return True, lines
     mode = '--apply' if apply else '(dry run)'
     # the caller's rules first, streamed: they need nothing of the account's kit, which may be the thing that is full
@@ -308,7 +322,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     who.add_argument('--fleet', action='store_true', help='every [[hpc.grant]] account this session reaches')
     what = parser.add_mutually_exclusive_group()
     what.add_argument('--apply', action='store_true', help="run the account's retention for real; default: dry run")
-    what.add_argument('--census', action='store_true', help='files per home directory, read only, one walk')
+    what.add_argument('--census', action='store_true', help='files and bytes per home directory, read only')
     parser.add_argument('--timeout', type=float, default=TIMEOUT, help='seconds per remote command (default 3600)')
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     try:

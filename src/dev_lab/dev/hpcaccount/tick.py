@@ -40,7 +40,7 @@ from dev_lab.dev.forgeclaim import this_machine, this_seat
 from dev_lab.dev.forgefleet import serve_off
 from dev_lab.dev.forgehosts import card_host, mark_held
 from dev_lab.dev.forgeoutbox import unprompted_client
-from dev_lab.dev.hpcaccount import prep
+from dev_lab.dev.hpcaccount import prep, tickquota
 from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, follow_uv, runs, tool_plan
 from dev_lab.dev.hpcaccount.grantslice import RERENDER
 from dev_lab.dev.hpcaccount.spec import (
@@ -230,6 +230,9 @@ def tick(
     With a *wall* (:mod:`dev_lab.dev.hpcaccount.tickwall`) each phase is named in the tick's holder record and the
     serve runs within what is left of it; a refresh that spent the whole wall serves nothing this tick.
 
+    BEFORE THE REFRESH the account's quota is judged (:mod:`~dev_lab.dev.hpcaccount.tickquota`): ``storage`` alarm at
+    ``[retention] pressure``, and the account's own ``retention --cluster --apply`` at ``refuse``.
+
     THE SHARED KIT HAS ONE WRITER: only the kit's own refresh moves the host checkout, and the account's one tick
     holds the one lock (ONE-LOGIN-POLLER); every other repo's refresh reads it. Measured 2026-10-19 (Ada): every
     repo's tick also updated it, each under only its own repo's flock, and concurrent ticks collided on
@@ -242,6 +245,8 @@ def tick(
         return 2
     spec, repo = found
     step = Step(tools or Tools(), dry=False)
+    checkout = checkout_of(spec, repo)
+    tickquota.guard(step, root=spec.root, checkout=checkout, home=home, repo=repo.url, who=account(), alarm=alarm)
     if wall is not None:
         wall.phase(f'refreshing {name}')
     if why := _refresh(step, spec, home, repo, submit):
@@ -261,7 +266,7 @@ def tick(
         serve_off({one.name: one.name in here for one in spec.repos}, account(), alarm=alarm, repo=repo.url)
     if not ours:
         return 0  # checked out and fresh; its producer is not the HPC, so this account never serves its queue
-    return _serve(name, checkout_of(spec, repo), run, wall, only=request if on_demand else 0)
+    return _serve(name, checkout, run, wall, only=request if on_demand else 0)
 
 
 def _serve(name: str, checkout: Path, run: Callable[..., Any], wall: Wall | None, *, only: int = 0) -> int:
