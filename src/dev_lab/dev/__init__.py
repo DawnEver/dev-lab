@@ -159,6 +159,8 @@ are too unqualified to survive being flattened into a namespace this wide.
   ``origin/<integration>`` fast-forwards onto it when that loses no commit; anything else is reported.
 * :mod:`dev_lab.dev.filechecks` -- the base pre-commit rows' per-file checks (stdlib, report and
   never rewrite).
+* :mod:`dev_lab.dev.formatrestage` -- the pre-commit row that ruff-formats the staged Python and restages it,
+  refusing a partially staged file by name.
 * :mod:`dev_lab.dev.ciworkflows` -- GitHub workflows declared in TOML (``ci_base.toml`` plus
   ``[tool.dev_lab.ci]``) and rendered to ``.github/workflows``; ``check`` refuses a hand edit.
 * :mod:`dev_lab.dev.ciworkflowshape` -- a rendered workflow's pure transforms: layers merged, jobs placed by role.

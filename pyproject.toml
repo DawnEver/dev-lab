@@ -174,13 +174,13 @@ pass_files = true
 rule = "RUFF"
 remedy = "ruff check --fix"
 
+# Formats the staged Python and restages it; a partially staged file is refused by name (dev_lab.dev.formatrestage).
 [[tool.dev_lab.hooks.pre-commit]]
 id = "ruff-format"
-run = ["ruff", "format", "--check", "--force-exclude"]
+run = ["python", "-m", "dev_lab.dev.formatrestage"]
 files = '\.pyi?$'
 pass_files = true
 rule = "RUFF-FORMAT"
-remedy = "ruff format"
 
 # PRIVATE-MARKERS at commit time: an irreversible-harm row -- a pushed marker is public for good, and the forge has
 # no denylist to catch it (absent there, the row judges the generic layer only).
