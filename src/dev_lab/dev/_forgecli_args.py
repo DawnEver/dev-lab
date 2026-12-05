@@ -1,6 +1,6 @@
 """THE ISSUE/PR DOOR'S ARGUMENTS: the ``issue`` and ``pr`` verb parser, and what a write verb refuses to publish.
 
-Read by :func:`dev_lab.dev.forgecli.issue_and_pr` before any forge call.
+Read by :func:`dev_lab.dev.forgeissuepr.issue_and_pr` before any forge call.
 """
 
 from __future__ import annotations

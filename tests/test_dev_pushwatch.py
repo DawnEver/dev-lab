@@ -14,7 +14,7 @@ from _branch_repos import clone_pair, commit
 from _forge_fake import run_git
 from _forge_state import StateForge
 
-from dev_lab.dev import forgecli, netverb, pushwatch
+from dev_lab.dev import forgeissuepr, netverb, pushwatch
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.forgewatch import watch
 from dev_lab.dev.pushwatch import RULE, heard_line, pushed_ref
@@ -117,12 +117,12 @@ def test_forge_pr_create_prints_the_heard_line_for_the_pr_head(tmp_path: Path, m
     work, head = _work(tmp_path)
     run_git(work, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/pr/w')
     forge = StateForge()
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
-    monkeypatch.setattr(forgecli.pradmit, 'create_advice', lambda *_a, **_k: ())
-    monkeypatch.setattr(forgecli.forgemergecall, 'auto_merge', lambda *_a: 'auto-merge enabled')
-    monkeypatch.setattr(forgecli.branchnotices, 'report', lambda *_a, **_k: '')
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    monkeypatch.setattr(forgeissuepr.pradmit, 'create_advice', lambda *_a, **_k: ())
+    monkeypatch.setattr(forgeissuepr.forgemergecall, 'auto_merge', lambda *_a: 'auto-merge enabled')
+    monkeypatch.setattr(forgeissuepr.branchnotices, 'report', lambda *_a, **_k: '')
     argv = ['pr', 'create', '--title', 't', '--head', 'pr/w', '--base', 'integrate/main']
-    assert forgecli.issue_and_pr(argv, cwd=work, env={}) == 0
+    assert forgeissuepr.issue_and_pr(argv, cwd=work, env={}) == 0
     assert heard_line(head) in capsys.readouterr().err
 
 

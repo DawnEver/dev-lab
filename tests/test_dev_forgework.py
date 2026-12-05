@@ -34,9 +34,9 @@ from dev_lab.dev import _forgework_verbs, branchnotices, forge, forgecred, pradm
 from dev_lab.dev.family.forgefacts import ClientFacts
 from dev_lab.dev.forge import Forge, NoCredential
 from dev_lab.dev.forgeclaim import forge_now
-from dev_lab.dev.forgecli import issue_and_pr
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgeissuepr import issue_and_pr
 from dev_lab.dev.forgememo import ReadMemo
 from dev_lab.dev.forgepages import ISSUE_PAGE
 from dev_lab.dev.forgepr import pr_close
