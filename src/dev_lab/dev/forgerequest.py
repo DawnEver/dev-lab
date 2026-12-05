@@ -183,17 +183,18 @@ def request_body(
     paths: Sequence[str] = (),
     *,
     deadline: datetime | None = None,
-    ref: str = '',
+    ref: str | None = None,
     seat: str = '',
     task: str = '',
 ) -> str:
     """The issue body that IS a request for *producer* at *sha* (for :data:`TESTS`, its *paths*), until *deadline*.
 
     *ref* is the branch *sha* headed when it was asked: a newer request on it supersedes this one (:func:`parse_ref`).
+    An empty string explicitly binds no branch; ``None`` leaves the field absent for legacy unstated requests.
     *seat* pins it to one research account (:mod:`dev_lab.dev.forgeseatrequest`); *task* is the requester's task (its
     branch ``pr/<task>/<feature>``), which the seat checks against the allocation record's ``accounts``.
     """
-    on = f'ref = "{ref}"\n' if ref else ''
+    on = f'ref = "{ref}"\n' if ref is not None else ''
     listed = f'paths = [{", ".join(f"{p!r}".replace(chr(39), chr(34)) for p in paths)}]\n' if paths else ''
     until = f'deadline = "{deadline.isoformat(timespec="seconds")}"\n' if deadline is not None else ''
     pinned = f'seat = "{seat}"\n' if seat else ''
@@ -204,8 +205,8 @@ def request_body(
 def parse_ref(body: str) -> str:
     """The branch a request body was asked on: its ``ref`` line, else its provenance stamp's branch; ``''`` for none.
 
-    The stamp (:mod:`dev_lab.dev.forgestamp`) is the same fact written by the same client: an agent's request names
-    its branch there even when its body predates the ``ref`` line.
+    Modern requests explicitly send an empty ``ref`` when the requested commit is not the caller's branch head.
+    Only bodies without that field fall back to legacy provenance stamps (:mod:`dev_lab.dev.forgestamp`).
     """
     found = _REF.search(body or '')
     return found['value'] if found else stamped_branch(body)
