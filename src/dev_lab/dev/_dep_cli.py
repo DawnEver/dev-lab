@@ -17,6 +17,7 @@ def parser(description: str) -> argparse.ArgumentParser:
     targets.add_argument('--root', type=Path)
     targets.add_argument('--lock-upgrade', nargs='?', const=Path(), type=Path, metavar='ROOT')
     parser.add_argument('--sync', action='store_true')
+    parser.add_argument('--lock-only', action='store_true', help='relock without syncing an environment')
     parser.add_argument('--extra', action='append')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--upgrade-package', action='append', default=[])
@@ -26,6 +27,8 @@ def parser(description: str) -> argparse.ArgumentParser:
 
 def argv_error(args: argparse.Namespace, *, locking: bool) -> str:
     """Why *args* name no change this door makes, else ``''``."""
+    if args.lock_only and (not locking or args.sync or args.extra or args.local):
+        return '--lock-only requires --lock-upgrade and does not install extras, overlays, or sync an environment'
     if args.upgrade_package and not locking:
         # A sync installs the committed lock and never moves it (user ruling 2026-11-27): ONE path moves a package.
         return 'a sync installs the committed lock; move a package with --lock-upgrade [ROOT] --upgrade-package NAME'
