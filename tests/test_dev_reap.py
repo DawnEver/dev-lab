@@ -141,6 +141,72 @@ def test_a_detached_root_younger_than_its_own_timeout_bound_is_live_work(tmp_pat
     assert reap.declared_bound('bash x.sh') is None
 
 
+@pytest.mark.parametrize(
+    ('line', 'bound'),
+    [
+        (r'"C:\Program Files\Git\usr\bin\timeout.exe" 50m /d/v/python.exe -m dev_lab.dev.forgefeed await', 3000.0),
+        ('/usr/bin/timeout 2h bash x.sh', 7200.0),
+        ('TIMEOUT.EXE 30s bash x.sh', 30.0),
+        ('timeout 1.5h bash x.sh', 5400.0),
+        ('timeout 1d bash x.sh', 86400.0),
+        ('timeout 120 bash x.sh', 120.0),
+        ('timeout -k 10s 50m bash x.sh', 3000.0),
+        ('timeout --signal=TERM 50m bash x.sh', 3000.0),
+        ('timeout -s KILL --foreground 5m bash x.sh', 300.0),
+        ('C:/Git/usr/bin/timeout.exe --kill-after 10s 1m x', 60.0),
+        ('timeoutx 50m bash x.sh', None),
+        (r'"C:\a b\bash.exe" timeout 5m x', None),
+    ],
+)
+def test_every_timeout_launcher_shape_declares_its_bound(line: str, bound: float | None) -> None:
+    """Git for Windows' quoted ``timeout.exe`` with a unit suffix and POSIX paths after it is a bound (D496)."""
+    assert reap.declared_bound(line) == bound
+
+
+def test_a_git_for_windows_timeout_wake_is_live_inside_its_bound_reaped_past_it(tmp_path: Path) -> None:
+    """The deliberate background wake the reaper kept stopping at 0.3 h: live to start + 50 min, a leak after."""
+    wake = r'"C:\Program Files\Git\usr\bin\timeout.exe" 50m '
+    wake += '/d/r/.venv/Scripts/python.exe -m dev_lab.dev.forgefeed await'
+    assert _find([_p(110, 999, wake, age=1080.0)], tmp_path) == []
+    assert _find([_p(111, 999, wake, age=3100.0)], tmp_path) == [111], 'PLANTED CONTROL: past its bound it is reaped'
+
+
+def test_a_timeout_bound_outranks_the_scratch_monitor_budget_for_the_root_and_its_children(tmp_path: Path) -> None:
+    """2026-12-05: ``timeout 50m bash <checkout>/scratch/x.sh`` was stopped as scratch-monitor (60 s budget)."""
+    run = 'timeout 50m bash /d/repo/scratch/fit/x.sh --steps 9'
+    shell = f'{_SHELL} /d/repo/scratch/fit/x.sh --steps 9'
+    assert _find([_p(120, 999, run, age=600.0)], tmp_path) == []
+    child = [_p(121, 999, run, age=600.0), _p(122, 121, shell, age=599.0), _p(123, 122, shell, age=1.0)]
+    assert _find(child, tmp_path) == []
+    assert _find([_p(124, 999, run, age=3100.0)], tmp_path) == [124], 'PLANTED CONTROL: past its bound it is reaped'
+
+
+def test_a_tree_mid_git_operation_is_reported_never_stopped(tmp_path: Path) -> None:
+    """A kill inside a merge, rebase, cherry-pick or push, or holding index.lock, leaves the checkout broken."""
+    checkout = tmp_path / 'co'
+    (checkout / '.git').mkdir(parents=True)
+    script = f'{_SHELL} /d/repo/scratch/integrator/land.sh 12'
+    root = _p(130, 999, script)
+    killed: list[int] = []
+    for marker in ('index.lock', 'MERGE_HEAD', 'CHERRY_PICK_HEAD', 'rebase-merge'):
+        target = checkout / '.git' / marker
+        target.mkdir() if marker.startswith('rebase') else target.write_text('', encoding='utf-8')
+        census = [root, _p(131, 130, 'sh -c true', cwd=str(checkout / 'src'))]
+        found = reap.find(census, me=1, transcripts=tmp_path, now=time.time())
+        assert [hit.process.pid for hit in found] == [130]
+        assert marker in found[0].kept
+        assert reap.reap(found, kill=lambda pid: killed.append(pid) or frozenset({pid}))[0].startswith('reap: left 130')
+        assert killed == [], marker
+        assert 'NOT STOPPED' in found[0].line()
+        target.rmdir() if target.is_dir() else target.unlink()
+    for git in ('git push origin pr/a/b', 'C:/Git/cmd/git.exe -C /d/r rebase origin/x', 'git-remote-https origin u'):
+        found = reap.find([root, _p(132, 130, git)], me=1, transcripts=tmp_path, now=time.time())
+        assert found[0].kept, git
+    found = reap.find([root, _p(133, 130, 'git status --porcelain', cwd=str(checkout))], me=1, transcripts=tmp_path,
+                      now=time.time())  # fmt: skip
+    assert found[0].kept == '', 'PLANTED CONTROL: a read-only git in a quiet checkout is stopped'
+
+
 def test_a_reclaim_run_is_live_work_up_to_its_lock_staleness(tmp_path: Path) -> None:
     """A detached reclaim judges every worktree (~250 on a consumer, MEASURED 2026-12-04): minutes past 600 s."""
     run = _p(70, 999, f'{_OLD_VENV} -m dev_lab.dev.reclaimrun --root C:/repo --batch 10', age=1800.0)
