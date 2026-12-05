@@ -21,6 +21,7 @@ from dev_lab.dev import (
     native_session,
     sessionfeed,
     sessionreceipt,
+    sessionwake,
     taskledger,
 )
 from dev_lab.dev.forge import Forge
@@ -50,6 +51,35 @@ def task_here(root: Path) -> str | None:
         if task is not None:
             return taskledger.slug_of(task)
     return None
+
+
+def await_events(words: Sequence[str]) -> int:
+    """``await``: the session first hears the task its checkout works on (:func:`hear_task`), then waits."""
+    if said := hear_task(session_named(words), Path.cwd()):
+        emit(said)
+    return sessionwake.cli(words, unread=unread)
+
+
+def session_named(words: Sequence[str]) -> str:
+    """The session ``--session <id>`` in *words* names, else the running one."""
+    words = list(words)
+    return words[words.index('--session') + 1] if '--session' in words[:-1] else running_session()
+
+
+def hear_task(session: str, root: Path) -> str | None:
+    """Subscribe *session* to the task *root*'s checkout works on when it hears no task; the one line saying so.
+
+    A session started elsewhere, or on a branch naming no task, would await deaf to its task's board and requests
+    (v1 #705); ``None`` when it already hears a task. When no task resolves, the line is the door instead.
+    """
+    if not native_session.valid(session) or sessionfeed.subscriptions(session).tasks:
+        return None
+    slug = task_here(root)
+    if slug is None:
+        door = f'python -m dev_lab.dev.forgefeed subscribe --session {session} task:<slug>'
+        return f'{RULE}: session {session} hears no task and {root} works on none -- DEAF-TO-ITS-TASK; door: {door}'
+    sessionfeed.subscribe(session, tasks=(slug,))
+    return f'{RULE}: session {session} heard no task; subscribed it to task:{slug} (the task {root} works on)'
 
 
 def forum_here(root: Path) -> tuple[str, ...]:

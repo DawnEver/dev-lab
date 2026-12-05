@@ -28,7 +28,9 @@ __all__ = [
 ]
 
 
-_ISSUE_OF: Final = re.compile(r'/issues/(\d+)/?$')
+#: The issue a comment is on: its ``issue_url`` -- or, on Gitea's repo-wide listing, which leaves that empty for a
+#: pull request's comment, its ``pull_request_url``.
+_ISSUE_OF: Final = re.compile(r'/(?:issues|pulls)/(\d+)/?$')
 
 
 COMMENT_PAGE: Final = 50
@@ -57,7 +59,7 @@ class IssueThread:
 
 
 def _comment(raw: Mapping[str, Any]) -> IssueComment:
-    matched = _ISSUE_OF.search(raw.get('issue_url') or '')
+    matched = _ISSUE_OF.search(raw.get('issue_url') or raw.get('pull_request_url') or '')
     user: Mapping[str, Any] = raw.get('user') or {}
     author = str(user.get('login') or '')
     issue = int(matched.group(1)) if matched else 0
@@ -101,10 +103,12 @@ def comment_view(client: Client, comment: int) -> IssueComment:
         raise _absent(failed, f'comment {comment}', client) from failed
 
 
-def _listed(client: Client, collection: str, since: str | None) -> tuple[IssueComment, ...]:
+def _listed(
+    client: Client, collection: str, since: str | None, pages: int = _COMMENT_PAGES
+) -> tuple[IssueComment, ...]:
     query = {client.backend.page_param: str(COMMENT_PAGE)} | ({'since': since} if since else {})
     found: dict[int, IssueComment] = {}
-    for page in range(1, _COMMENT_PAGES + 1):
+    for page in range(1, pages + 1):
         listed = client.call('GET', f'{client.repo}/{collection}?{urllib.parse.urlencode(query | {"page": page})}')
         fresh = {raw['id']: _comment(raw) for raw in listed if raw['id'] not in found}
         found |= fresh
@@ -120,6 +124,10 @@ def issue_comments(client: Client, number: int, *, since: str | None = None) -> 
     return tuple(dataclasses.replace(one, issue=number) for one in _listed(client, f'issues/{number}/comments', since))
 
 
-def comments_since(client: Client, since: str) -> tuple[IssueComment, ...]:
-    """Every comment on every issue updated at or after *since* (ISO 8601): the repo-wide listing."""
-    return _listed(client, 'issues/comments', since)
+def comments_since(client: Client, since: str, *, pages: int = _COMMENT_PAGES) -> tuple[IssueComment, ...]:
+    """Every comment on every issue updated at or after *since* (ISO 8601): the repo-wide listing, *pages* at most."""
+    return _listed(client, 'issues/comments', since, pages)
+
+
+# issue comment reads, split from forgeissue (2026-11-30)
+__provenance__ = ('original',)

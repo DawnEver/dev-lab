@@ -37,12 +37,20 @@ other rule above (trusted sha and author, lock, reachability) applies unchanged.
 built-in is :data:`UNIT`: one compute unit, its bundle and size carried in ``paths``
 (:func:`dev_lab.dev.forgeunit.unit_request`).
 
-A request is pinned to its sha, so nothing supersedes it. Its producer knows nothing of the forge, so
-serve SETTLES it from the exit code (:mod:`dev_lab.dev.forgerequesthost`): 0 posts ``success`` and labels the
-issue ``request:done``, 1 posts ``failure``, every other code is released as a part's would be
+WHO RUNS A REQUEST: a host off the cluster runs any request it admits. A CLUSTER SEAT runs only :data:`TESTS`
+over a linux need-set, and only when the family's roles binding (``[roles.<forge>] tests = { hpc, role }``,
+:func:`dev_lab.dev.roles.performs_on`, D73) names the seat's grant role as the repo's ``tests`` executor; every
+other producer, and every request on a seat the binding does not name, waits there as ``no host on a cluster seat
+runs a request`` (:meth:`dev_lab.dev.forgetake.ClaimPass._not_here`). Trust and reachability apply unchanged.
+
+A request is pinned to its sha; asked at a branch's head it also names that branch (``ref = "<branch>"``,
+:func:`parse_ref`), and a newer request for the same producer on it SUPERSEDES it. Its producer knows nothing
+of the forge, so serve SETTLES it from the exit code (:mod:`dev_lab.dev.forgerequesthost`): 0 posts ``success``
+and labels the issue ``request:done``, 1 posts ``failure``, every other code is released as a part's would be
 (:func:`dev_lab.dev.producer.release_reason`). The issue gets a comment naming the outcome, the host,
 where the record is kept there, each file's sha256 and the log's tail -- a failure is on record, never
-silent. Nothing closes it: the REQUESTER closes it to sign off on what was made.
+silent. Once nothing waits on it -- superseded, its ref finished, or its verdict posted -- it is CLOSED with a
+comment naming why (:mod:`dev_lab.dev.forgerequestreap`).
 
 A DEADLINE (``deadline = "<ISO 8601>"``, :func:`parse_deadline`) bounds how long a request may wait to be
 claimed: past it, an unclaimed request is refused on its own context as ``no room`` -- an answer, never a wait
@@ -81,7 +89,9 @@ from dev_lab.dev.forgerequestpaths import (
     prefetch,
     test_roots,
 )
+from dev_lab.dev.forgestamp import stamped_branch
 from dev_lab.dev.platformparts import origin_url
+from dev_lab.dev.roles import local_need_refusal, optional_needs_at
 from dev_lab.dev.treedirt import status_paths
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.verifybox import selection_files, selection_mem_gb, selection_width, wall_of
@@ -93,6 +103,8 @@ if TYPE_CHECKING:
 __all__ = [
     'CONTEXT_PREFIX',
     'LOCK_FILE',
+    'SEAT_LABEL',
+    'TASK_LABEL',
     'TESTS',
     'UNIT',
     'Declared',
@@ -103,6 +115,9 @@ __all__ = [
     'parse_body',
     'parse_deadline',
     'parse_paths',
+    'parse_ref',
+    'parse_seat',
+    'parse_task',
     'prefetch_requests',
     'request_body',
     'request_context',
@@ -117,6 +132,13 @@ CONTEXT_PREFIX: Final = 'request/'
 _LINE: Final = re.compile(r'^\s*(?P<key>producer|sha)\s*=\s*["\'](?P<value>[^"\']*)["\']\s*$', re.MULTILINE)
 _SHA: Final = re.compile(r'^[0-9a-f]{40}$')
 _PATHS: Final = re.compile(r'^\s*paths\s*=\s*(?P<value>\[.*\])\s*$', re.MULTILINE)
+_SEAT: Final = re.compile(r'^\s*seat\s*=\s*["\'](?P<value>[\w.-]+)["\']\s*$', re.MULTILINE)
+#: The label a request pinned to a research seat's account carries on its job (:func:`parse_seat`).
+SEAT_LABEL: Final = 'seat:'
+_TASK: Final = re.compile(r'^\s*task\s*=\s*["\'](?P<value>[\w.-]+)["\']\s*$', re.MULTILINE)
+#: The label a pinned request's task rides on its job (:func:`parse_task`).
+TASK_LABEL: Final = 'task:'
+_REF: Final = re.compile(r'^\s*ref\s*=\s*["\'](?P<value>[^"\'\n]*)["\']\s*$', re.MULTILINE)
 _DEADLINE: Final = re.compile(r'^\s*deadline\s*=\s*["\'](?P<value>[^"\'\n]*)["\']\s*$', re.MULTILINE)
 
 #: The reserved producer name of the repository's own test producer over named test files (D5).
@@ -155,11 +177,51 @@ def request_context(number: int) -> str:
     return f'{CONTEXT_PREFIX}{number}'
 
 
-def request_body(producer: str, sha: str, paths: Sequence[str] = (), *, deadline: datetime | None = None) -> str:
-    """The issue body that IS a request for *producer* at *sha* (for :data:`TESTS`, its *paths*), until *deadline*."""
+def request_body(
+    producer: str,
+    sha: str,
+    paths: Sequence[str] = (),
+    *,
+    deadline: datetime | None = None,
+    ref: str | None = None,
+    seat: str = '',
+    task: str = '',
+) -> str:
+    """The issue body that IS a request for *producer* at *sha* (for :data:`TESTS`, its *paths*), until *deadline*.
+
+    *ref* is the branch *sha* headed when it was asked: a newer request on it supersedes this one (:func:`parse_ref`).
+    An empty string explicitly binds no branch; ``None`` leaves the field absent for legacy unstated requests.
+    *seat* pins it to one research account (:mod:`dev_lab.dev.forgeseatrequest`); *task* is the requester's task (its
+    branch ``pr/<task>/<feature>``), which the seat checks against the allocation record's ``accounts``.
+    """
+    on = f'ref = "{ref}"\n' if ref is not None else ''
     listed = f'paths = [{", ".join(f"{p!r}".replace(chr(39), chr(34)) for p in paths)}]\n' if paths else ''
     until = f'deadline = "{deadline.isoformat(timespec="seconds")}"\n' if deadline is not None else ''
-    return f'producer = "{producer}"\nsha = "{sha}"\n{listed}{until}'
+    pinned = f'seat = "{seat}"\n' if seat else ''
+    asked = f'task = "{task}"\n' if task else ''
+    return f'producer = "{producer}"\nsha = "{sha}"\n{on}{listed}{until}{pinned}{asked}'
+
+
+def parse_ref(body: str) -> str:
+    """The branch a request body was asked on: its ``ref`` line, else its provenance stamp's branch; ``''`` for none.
+
+    Modern requests explicitly send an empty ``ref`` when the requested commit is not the caller's branch head.
+    Only bodies without that field fall back to legacy provenance stamps (:mod:`dev_lab.dev.forgestamp`).
+    """
+    found = _REF.search(body or '')
+    return found['value'] if found else stamped_branch(body)
+
+
+def parse_task(body: str) -> str:
+    """The task a pinned request names (``task = "<slug>"``); ``''`` when it names none."""
+    found = _TASK.search(body or '')
+    return found['value'] if found else ''
+
+
+def parse_seat(body: str) -> str:
+    """The research account a request body pins it to (``seat = "<account>"``); ``''`` when it pins none."""
+    found = _SEAT.search(body or '')
+    return found['value'] if found else ''
 
 
 def parse_deadline(body: str) -> datetime | None:
@@ -174,11 +236,16 @@ def parse_deadline(body: str) -> datetime | None:
     return when if when.tzinfo is not None else None
 
 
+def is_full_sha(value: str) -> bool:
+    """Whether *value* is a complete commit SHA accepted by a request host."""
+    return _SHA.fullmatch(value.lower()) is not None
+
+
 def parse_body(body: str) -> tuple[str, str]:
     """``(producer, sha)`` a request body names; ``''`` for one it does not name well."""
     found = {match['key']: match['value'] for match in _LINE.finditer(body or '')}
     producer, sha = found.get('producer', ''), found.get('sha', '').lower()
-    return (producer if RESOURCE_NAME.match(producer) else '', sha if _SHA.match(sha) else '')
+    return (producer if RESOURCE_NAME.match(producer) else '', sha if is_full_sha(sha) else '')
 
 
 def parse_paths(body: str) -> tuple[str, ...]:
@@ -281,10 +348,20 @@ def declared_request(root: Path, sha: str, name: str, paths: Sequence[str] = ())
     :data:`TESTS` is the repository's test producer over *paths* (validated; the module docstring).
 
     Raises:
-        UndeclaredRequest: absent, malformed, or the sha unreadable; the message names the key.
+        UndeclaredRequest: absent, malformed, or the sha unreadable; the message names the key. Also a
+            need-set holding an ``optional_needs`` resource: a local need the forge never runs (2026-12-04).
         OutdatedKit: the sha declares a table this kit does not know.
 
     """
+    found = _declared(root, sha, name, paths)
+    if sha and (local := local_need_refusal(found.needs, optional_needs_at(root, sha))):
+        msg = f'producer {name!r} at {sha[:12]} {local}'
+        raise UndeclaredRequest(msg)
+    return found
+
+
+def _declared(root: Path, sha: str, name: str, paths: Sequence[str]) -> Declared:
+    """The producer *name* as *sha* declares it, before the local-need refusal of :func:`declared_request`."""
     table = f'[tool.dev_lab.requests.{name}]'
     if sha and name in _BUILT_IN:
         return _BUILT_IN[name](root, sha, paths)
@@ -351,3 +428,6 @@ def offer_line(root: Path, head: str, arguments: tuple[str, ...]) -> str:
         'Or offer it to a host that admits it: '
         f'{running_interpreter()} -m dev_lab.dev.forge request {TESTS} --sha {head} --paths {" ".join(files)}'
     )
+
+
+__provenance__ = ('original',)

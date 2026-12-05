@@ -10,7 +10,13 @@ pointer is the legacy layout and is left alone.
 
 A HALF-BUILT environment (a ``<name>.building`` marker beside it, :func:`dev_lab.dev.venvcurrent.fresh`) is read in
 every checkout with a ``.venvs/``, pointer or not (:func:`builds`): kept while its builder lives, else ABANDONED and
-removed with its marker; the ``build.lock`` no process holds then goes too.
+removed with its marker; the ``build.lock`` no process holds then goes too. One a live process executes from is
+kept and named, abandoned or not.
+
+A BUILD PRUNES ITS OWN ABANDONED KITS FIRST (v1 #2743: 10 GiB of ``.building`` kits filled a seat's disk and the
+seat stopped on ENOSPC). ``dep --bootstrap/--sync`` calls :func:`prune_builds` first thing inside
+:func:`dev_lab.dev.venvcurrent.exclusive_build`: holding the checkout's ``build.lock`` proves no other ``dep`` builds
+there (one that does is refused by name before this runs), and :func:`builds` spares any other live builder.
 
 A BUILD UNDER THE DISK FLOOR SWEEPS ITSELF (user ruling: no manual door an agent's classifier denies): ``dep``
 calls :func:`make_room` before it builds and after each sync. When the checkout's volume is under the machine's
@@ -42,7 +48,7 @@ from dev_lab.dev.venvcurrent import BUILD_LOCK, BUILDING, RECLAIMING, building, 
 from dev_lab.dev.venvcurrent import reclaim as reclaim_plain
 from dev_lab.dev.venvpointer import HOME, POINTER, is_link, named
 
-__all__ = ['Row', 'builds', 'checkouts', 'main', 'make_room', 'plan', 'sweep']
+__all__ = ['Row', 'builds', 'checkouts', 'family_dir', 'main', 'make_room', 'plan', 'prune_builds', 'sweep']
 
 #: The ``<utc stamp>`` :func:`dev_lab.dev.venvcurrent.fresh` puts in every environment's name.
 _STAMP: Final = re.compile(r'\d{8}T\d{6}Z')
@@ -111,20 +117,38 @@ def builds(root: Path, *, census: Census = processes) -> tuple[Row, ...]:
 
     A build is kept only while its builder is ALIVE: the pid the marker names is in the census and the marker is
     younger than :data:`BUILD_WALL_S` (an older one is a dead builder's, its pid possibly reused). Else it is
-    abandoned, ``keep == ''``. Read for any checkout with a :data:`HOME`, pointer or not.
+    abandoned, ``keep == ''`` -- unless a live process executes from it, then kept as held. Read for any checkout
+    with a :data:`HOME`, pointer or not.
     """
     home = Path(root) / HOME
     if not home.is_dir():
         return ()
-    pids = {p.pid for p in census()}
+    table = tuple(census())
+    pids = {p.pid for p in table}
     rows = []
     for marker in sorted(home.glob(f'*{BUILDING}')):
         env = marker.with_name(marker.name.removesuffix(BUILDING))
         pid = marker.read_text(encoding='utf-8', errors='replace').strip()
         alive = building(env) and (not pid.isdigit() or int(pid) in pids)
         size = measure(env)[0] if env.is_dir() else 0
-        rows.append(Row(env, size, f'builder pid {pid or "?"} alive' if alive else ''))
+        users = () if alive else removal_holders(env, census=lambda: table)
+        keep = f'builder pid {pid or "?"} alive' if alive else f'held by {len(users)} process(es)' if users else ''
+        rows.append(Row(env, size, keep))
     return tuple(rows)
+
+
+def prune_builds(root: Path, *, census: Census = processes) -> tuple[str, ...]:
+    """Remove *root*'s abandoned builds before a build starts; a line per build reclaimed or held.
+
+    Called holding *root*'s :data:`BUILD_LOCK`; a live build is never touched and gets no line.
+    """
+    lines: list[str] = []
+    for row in builds(root, census=census):
+        if row.keep.startswith('held'):
+            lines.append(f'kept     {row.env}  (an abandoned build, {row.keep})')
+        elif not row.keep:
+            lines.append(f'{_abandon(row.env, apply=True)}  {_gib(row.bytes)}')
+    return tuple(lines)
 
 
 def _abandon(env: Path, *, apply: bool) -> str:
@@ -177,8 +201,8 @@ def sweep(roots: Iterable[Path], *, census: Census = processes, own: Path | None
                 kept.append(f'{row.env}  ({row.keep})')
             elif not row.keep:
                 done.append(f'{reclaimed(row.env)}  {_gib(row.bytes)}')
-        half = builds(root, census=lambda: table)
-        done.extend(f'{_abandon(row.env, apply=True)}  {_gib(row.bytes)}' for row in half if not row.keep)
+        for line in prune_builds(root, census=lambda: table):
+            (done if line.startswith('reclaimed') else kept).append(line.removeprefix('kept').strip())
     return done, kept
 
 
@@ -189,7 +213,7 @@ def _short(root: Path) -> str | None:
     return verdict({TREE: Path(root)}, free_floor())[0]
 
 
-def _family(root: Path) -> Path:
+def family_dir(root: Path) -> Path:
     """The directory holding *root*'s main checkout and its siblings: what one volume's sweep covers."""
     root = Path(root).resolve()
     if root.parent.name == 'worktrees' and root.parent.parent.name == '.claude':
@@ -202,7 +226,7 @@ def make_room(
     *,
     census: Census = processes,
     short: Callable[[Path], str | None] = _short,
-    family: Callable[[Path], Path] = _family,
+    family: Callable[[Path], Path] = family_dir,
 ) -> str | None:
     """Under the disk floor, sweep superseded environments in-process and re-measure; the refusal if still short."""
     if not (why := short(root)):

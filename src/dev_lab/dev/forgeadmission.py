@@ -109,3 +109,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, client: 
         return 2
     emit(f'[admission] #{args.pr} at {head[:12]} ({done}): verdict={record.describe()}')
     return 0
+
+
+# ORIGINAL: 2026-12-01, a PR's admission gates computed from its live diff (D394)
+__provenance__ = ('original',)

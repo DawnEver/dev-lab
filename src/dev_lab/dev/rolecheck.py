@@ -13,7 +13,11 @@ D73 (:mod:`dev_lab.dev.roles`). :func:`repo_refusals` reads a repo's working tre
   declares for the tooling it ships;
 * a GitHub repo's ``tests`` is bound to ``ci`` (GITHUB-TESTS-ON-ACTIONS, :mod:`~dev_lab.dev.githubtests`);
 * every required part (``base`` and ``[tool.dev_lab.parts] required``) is one the ``tests`` executor's kind posts
-  (:func:`~dev_lab.dev.roles.producible`), and none needs an ``optional_needs`` resource.
+  (:func:`~dev_lab.dev.roles.producible`), and none needs an ``optional_needs`` resource;
+* every ``[tool.lab_commons.tests] resources`` marker naming a third-party program -- a name of the lab-commons tool
+  catalogue, the family's one program list (:mod:`lab_commons.tools.catalogue`) -- is an ``optional_needs``
+  resource (user ruling D524 on D510: a vendor program never runs in a forge part). The catalogue is read from the
+  installed lab-commons, so a program it does not yet name is not refused until the lock carries it.
 
 :func:`host_refusals` reads a host card: a ``[serve]`` table belongs only to an HPC account (``[deploy]``) -- a
 workstation never serves a merge's parts.
@@ -28,7 +32,8 @@ from pathlib import Path
 from typing import Any, Final
 
 from lab_commons.compute.serves import SERVE_TABLE
-from lab_commons.hpc.needsets import BASE
+from lab_commons.hpc.needsets import BASE, read_vocabulary
+from lab_commons.tools.catalogue import CATALOGUE, load
 
 from dev_lab.dev import githubtests
 from dev_lab.dev.ciworkflows import placed
@@ -103,6 +108,18 @@ def _required_refusals(text: str, origin: str, tests: str, forge: str) -> list[s
     ]
 
 
+def _program_refusals(text: str, origin: str) -> list[str]:
+    programs = set(load(CATALOGUE.read_text(encoding='utf-8')))
+    optional = optional_needs_from(text)
+    return [
+        f'{origin}: [tool.lab_commons.tests] resources names {name}, a catalogued third-party program '
+        f'(lab_commons.tools) -- add {name} to [tool.dev_lab.parts] optional_needs (D510: a vendor program never '
+        'runs in a forge part)'
+        for name in read_vocabulary(text).resources
+        if name in programs and name not in optional
+    ]
+
+
 def repo_refusals(root: Path, forge: str, roles: Roles | None = None) -> list[str]:
     """Every fact of *root*'s working tree contradicting its roles; *forge* is where it is hosted.
 
@@ -130,7 +147,7 @@ def repo_refusals(root: Path, forge: str, roles: Roles | None = None) -> list[st
             for path, why in HPC_ONLY.items()
             if _declares(data, path)
         ]
-    return found + _required_refusals(text, origin, tests, forge)
+    return found + _required_refusals(text, origin, tests, forge) + _program_refusals(text, origin)
 
 
 def host_refusals(name: str, card: Mapping[str, Any]) -> list[str]:

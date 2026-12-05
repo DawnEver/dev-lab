@@ -1,6 +1,6 @@
 """AN INHERITED UV INTERPRETER PIN THE REPO REFUSES IS HEARD AT SESSION START, not as a uv warning.
 
-A consumer seat's Windows User environment set ``UV_PYTHON=3.13`` while its repo requires ``>=3.14,<3.15``: every uv
+A consumer seat's Windows User environment set ``UV_PYTHON=3.13`` while its repo requires ``==3.14.*``: every uv
 the seat ran warned and resolved a wrong interpreter, and nothing said where the pin came from. :func:`notice` reads
 the inherited ``UV_PYTHON`` (:attr:`dev_lab.dev.harness.Harness.uv_python`, read once at the harness entry) against
 the checkout's ``[project] requires-python`` and says one line naming the two doors: remove it from the user

@@ -42,3 +42,7 @@ def remembering(client: Callable[[Path], Client]) -> Callable[[Path], Client]:
         return made
 
     return built
+
+
+# ORIGINAL: the poller pass's read memo (2026-11-04); no consumer polled the forge.
+__provenance__ = ('original',)

@@ -624,6 +624,21 @@ def test_a_rule_line_reporting_a_pass_is_never_a_wall(tmp_path: Path, payload_of
     assert [line['rule'] for line in _lines(tmp_path)] == ['TYPES-RATCHET']  # PLANTED CONTROL
 
 
+#: LIVE 2026-12-03 (consumer #2346): cargolints' CLEAN line, above an unrelated gate's refusal in a failed verify.
+_RUST_LINTS_CLEAN = 'RUST-LINTS: every workspace holds the family lints and every member inherits them'
+
+
+def test_a_clean_rule_line_never_names_the_wall_another_gate_refused(tmp_path: Path) -> None:
+    """The wall is the line that DENIES: a pass summary above another gate's refusal is not that gate's rule."""
+    unrelated = f'{_RUST_LINTS_CLEAN}\nbox: refused -- no room within the queue limit\n'
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(_stated('verify', 1, unrelated, tmp_path)))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-BOX']
+    walls.ledger(tmp_path).unlink()
+    denied = f'{_RUST_LINTS_CLEAN}\nRUST-LINTS: refused -- crate x does not inherit\nbox: refused -- full\n'
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(_stated('verify', 1, denied, tmp_path)))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['RUST-LINTS']  # PLANTED CONTROL
+
+
 #: LIVE 2026-12-02: a rule id quoted from a peer's report inside an Agent prompt the session wrote.
 _QUOTED = 'SCRATCH-IS-NEVER-COMMITTED: refused -- the peer reported scratch/probe.py staged'
 

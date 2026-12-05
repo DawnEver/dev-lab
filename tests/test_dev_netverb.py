@@ -29,6 +29,7 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import _netverb_diverged, forge, hook_install, netverb, taskpublish
+from dev_lab.dev._dep_network import run_change
 from dev_lab.dev._netverb_argv import NotANetworkVerb, is_network_verb, spelled
 from dev_lab.dev._netverb_rows import ROWS
 from dev_lab.dev.netverb import (
@@ -708,6 +709,28 @@ def test_a_misfit_python_is_refused_naming_the_requirement_to_find() -> None:
     assert 'dev_lab.dev.dep --bootstrap' in report.remedy
 
 
+#: Measured 2026-12-04 downstream: `dep --sync` under the retry wrapper died on both shapes and
+#: was retried 3/3 as "unclassified -- looks transient" while the wall named no volume.
+_SQLITE_FULL = 'sqlite3.OperationalError: database or disk is full'
+_ENOSPC = 'OSError: [Errno 28] No space left on device'
+
+
+@pytest.mark.parametrize('output', [_SQLITE_FULL, _ENOSPC, 'There is not enough space on the disk.'])
+def test_a_full_volume_is_permanent_and_names_the_checks(output: str) -> None:
+    """A full volume (the file's, or SQLite's temp volume) is not cleared by a retry: refused once, naming checks."""
+    report = run_network_verb(
+        [sys.executable, '-c', f'import sys; sys.stderr.write({output!r}); sys.exit(1)'],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert classify(output) is Diagnosis.DISK_FULL
+    assert report.disposition is Disposition.REFUSED
+    assert report.attempt_count == 1
+    for named in ('TEMP', 'quota', 'integrity_check'):
+        assert named in report.remedy
+
+
 def test_a_planted_unrelated_missing_module_stays_unclassified() -> None:
     """PLANTED CONTROL: only the hook framework's module is the hook row; another missing module is unmeasured."""
     assert classify('No module named numpy') is Diagnosis.UNCLASSIFIED
@@ -776,7 +799,7 @@ _CERTAIN = (
         Diagnosis.RESOLUTION_FAILED,
     ),
     ('x.c(3): fatal error C1083: Cannot open include file\n  x Failed to build `x==1`', Diagnosis.BUILD_FAILED),
-    ('error: could not compile `wdg` (lib) due to 2 previous errors', Diagnosis.BUILD_FAILED),
+    ('error: could not compile `wdg` (lib) due to 2 previous errors', Diagnosis.COMPILE_FAILED),
     (
         # 2026-11-30 (a consumer): maturin's `cargo metadata` under a rustup with no default, as uv reports it.
         (
@@ -933,3 +956,99 @@ def test_the_ledger_publisher_door_merges_and_pushes(tmp_path: Path, monkeypatch
     behind = subprocess.run([git, '-C', str(repo), 'rev-list', '--count', 'HEAD..origin/main'],
                             capture_output=True, text=True, encoding='utf-8', check=True).stdout.strip()  # fmt: skip
     assert behind == '0'
+
+
+#: git's own words when another LOCAL process moved a ref between this fetch's read and its write (v1 #705).
+REF_LOCK_RACE = (
+    "error: cannot lock ref 'refs/remotes/origin/main': is at 1111111 but expected 2222222\n"
+    ' ! 2222222..3333333  main       -> origin/main  (unable to update local ref)\n'
+)
+
+
+def test_a_local_ref_lock_race_is_named_contention_not_a_network_failure() -> None:
+    """v1 #705: seats fetching one ledger clone at once raced on its ref lock; it read as 'looks transient'."""
+    assert classify(REF_LOCK_RACE) is Diagnosis.REF_LOCK_CONTENTION
+    assert is_retryable(Diagnosis.REF_LOCK_CONTENTION), 'the other process finishes: a later attempt can land'
+    assert classify(UNMEASURED) is Diagnosis.UNCLASSIFIED, 'the planted control: an unrelated output stays default'
+
+
+def test_an_exhausted_ref_lock_race_names_the_local_cause_and_the_serialized_door(tmp_path: Path) -> None:
+    script = tmp_path / 'race.py'
+    script.write_text(f'import sys\nsys.stderr.write({REF_LOCK_RACE!r})\nsys.exit(1)\n', 'utf-8')
+    report = run_network_verb([sys.executable, str(script)], attempts=2, backoff_s=0.0, sleep=_Clock())
+    assert report.attempt_count == 2
+    assert 'another process on this machine' in report.remedy
+    assert 'python -m dev_lab.dev.taskpublish' in report.remedy
+    assert 'looks transient' not in report.remedy
+
+
+def test_a_pull_misled_by_a_shared_fetch_head_names_the_ref_based_door() -> None:
+    """v1 #2117: concurrent fetches in one clone left FETCH_HEAD with several merge lines for `git pull`."""
+    said = 'fatal: Cannot fast-forward to multiple branches.\n'
+    assert classify(said) is Diagnosis.REF_LOCK_CONTENTION
+
+
+#: git's exact words when an index.lock stands in the worktree (v1 #1556).
+INDEX_LOCK_REFUSAL = (
+    "fatal: Unable to create 'D:/r/.git/worktrees/lane/index.lock': File exists.\n\n"
+    'Another git process seems to be running in this repository'
+)
+
+
+def test_an_index_lock_refusal_is_classified_and_names_the_lane_door(tmp_path: Path) -> None:
+    """v1 #1556: a network verb surfacing a stale index.lock names indexlock's lane door, not 'looks transient'."""
+    assert classify(INDEX_LOCK_REFUSAL) is Diagnosis.INDEX_LOCK
+    assert classify("fatal: Unable to create 'D:/r/.git/config.lock': File exists.") is not Diagnosis.INDEX_LOCK
+    script = tmp_path / 'locked.py'
+    script.write_text(f'import sys\nsys.stderr.write({INDEX_LOCK_REFUSAL!r})\nsys.exit(128)\n', 'utf-8')
+    report = run_network_verb([sys.executable, str(script)], attempts=2, backoff_s=0.0, sleep=_Clock())
+    assert 'python -m dev_lab.dev.indexlock reap --lane' in report.remedy
+    assert 'looks transient' not in report.remedy
+
+
+#: v1 #2397: the boxed native sync's rustc output, as cargo prints it under maturin and uv.
+_RUSTC_E0063 = (
+    '   Compiling wdg_native v0.1.0 (C:/w/rust/pybind/wdg_native)\n'
+    'error[E0063]: missing fields `far_field` and `near_wall` in initializer of `ConformingOptions`\n'
+    '    --> rust/pybind/wdg_native/src/lib.rs:1751:13\n'
+    '     |\n'
+    'error[E0425]: cannot find value `later` in this scope\n'
+    'error: could not compile `wdg_native` (lib) due to 2 previous errors\n'
+    '  x Failed to build `wdg-native @ file:///C:/w/rust/pybind/wdg_native`\n'
+)
+
+
+def test_a_rust_compile_error_is_permanent_and_names_the_first_error_and_its_door() -> None:
+    """v1 #2397: a deterministic rustc error is never retried; the refusal quotes the FIRST error and its place."""
+    assert classify(_RUSTC_E0063) is Diagnosis.COMPILE_FAILED
+    assert classify('error: could not compile `wdg` (lib) due to 2 previous errors') is Diagnosis.COMPILE_FAILED
+    report = run_network_verb(
+        [sys.executable, '-c', f'import sys; sys.stderr.write({_RUSTC_E0063!r}); sys.exit(1)'],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert report.attempt_count == 1
+    assert report.disposition is Disposition.REFUSED
+    first = 'error[E0063]: missing fields `far_field` and `near_wall` in initializer of `ConformingOptions`'
+    assert f'{first} at rust/pybind/wdg_native/src/lib.rs:1751:13' in report.remedy, report.remedy
+    assert 'E0425' not in report.remedy.split('the first compile error:')[1], 'only the first error is named'
+    assert 'fix the code' in report.remedy, report.remedy
+    assert 'python -m dev_lab.dev.forge sync' in report.remedy, report.remedy
+
+
+def test_a_dependency_change_classifies_what_its_child_printed(capsys: pytest.CaptureFixture[str]) -> None:
+    """v1 #2397: dep's runner streamed the child, so netverb read '' and retried as UNCLASSIFIED; it reads it now."""
+    calls: list[dict[str, object]] = []
+
+    def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        calls.append(options)
+        captured = options.get('stdout') == subprocess.PIPE
+        return subprocess.CompletedProcess(argv, 1, _RUSTC_E0063 if captured else None, None)
+
+    code = run_change(['uv', 'sync', '--locked'], run=run, timeout=60, cwd=None, environment=None)
+    assert code == 1
+    assert len(calls) == 1, 'a compile error is not retried'
+    err = capsys.readouterr().err
+    assert 'compile-failed' in err, err
+    assert 'E0063' in err, err

@@ -241,3 +241,24 @@ def test_a_delivered_batch_is_never_replayed_after_the_await_is_killed_and_resta
     assert capsys.readouterr().out == '', 'nor does a restarted --follow'
     _forgefeed_inbox.deliver('s7', 'forge#7 (pr) opened')
     assert [e.line for e in sessionwake.await_events('s7', timeout_s=0)] == ['forge#7 (pr) opened']
+
+
+def test_await_follow_flushes_each_line_so_a_piped_follower_hears_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #705: --follow into a pipe printed nothing for 50 min -- block-buffered lines never left the process."""
+
+    class Pipe(io.StringIO):
+        flushed: str = ''
+
+        def flush(self) -> None:
+            self.flushed = self.getvalue()
+
+    pipe = Pipe()
+    monkeypatch.setattr('sys.stdout', pipe)
+    _forgefeed_inbox.deliver('s8', 'forge#1 (pr) changed: a')
+
+    def sleep(_seconds: float) -> None:
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        sessionwake.follow('s8', sleep=sleep)
+    assert 'forge#1 (pr) changed: a' in pipe.flushed, 'the line is flushed before the follower sleeps'

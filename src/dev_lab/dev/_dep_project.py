@@ -18,6 +18,7 @@ from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python, en
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.lockcheck import (
     TOOLCHAIN,
+    UNREASONED_HOLD,
     UV_PIN,
     newest_stable,
     newest_uv,
@@ -301,7 +302,7 @@ def lock_upgrade(
     """
     holds = unreasoned_holds((root / 'pyproject.toml').read_text(encoding='utf-8'))
     if holds:
-        emit('REFUSED: ' + '; '.join(f'{hold} holds a requirement below the newest with no reason' for hold in holds))
+        emit('REFUSED: ' + '; '.join(f'{hold} {UNREASONED_HOLD}' for hold in holds))
         return 1
     try:
         required = uv_due(root, newest()) if (root / UV_PIN).is_file() and not packages else uv_version(root)

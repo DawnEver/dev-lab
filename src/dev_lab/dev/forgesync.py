@@ -471,3 +471,6 @@ def main(
     did = ', '.join([*(f'merged {ref}' for ref in merged), *(['relocked'] if relocked else [])])
     emit(f'[sync] {did}; now measure what you touched, then push {found.branch}; the forge produces its parts')
     return 0
+
+
+__provenance__ = ('original',)

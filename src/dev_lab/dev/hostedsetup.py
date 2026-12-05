@@ -89,3 +89,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: 2026-11-27, a hosted part's setup posts its own failure class (dev-lab#998)
+__provenance__ = ('original',)
