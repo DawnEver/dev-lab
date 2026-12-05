@@ -115,7 +115,8 @@ def publish(
 ) -> Issue:
     """Open the request issue for *producer* at *sha*, labeled *label*, once every check passes, until *deadline*.
 
-    At the head of the checked-out branch it names that branch and closes the older requests it supersedes there.
+    At the head of the checked-out branch it names that branch and closes older requests it supersedes there.
+    Otherwise it explicitly binds no branch; the provenance stamp identifies only the caller.
 
     Raises:
         RequestRefused: the SHA is not complete, the producer is undeclared or unsized at the sha,

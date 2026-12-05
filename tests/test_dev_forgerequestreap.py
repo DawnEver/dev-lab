@@ -57,6 +57,19 @@ def test_only_the_newest_request_per_ref_and_producer_stays_open_and_a_duplicate
     assert {newest, other_ref, unit_old, unit_new, sibling}.isdisjoint(why), 'a unit is its own job, never a version'
 
 
+def test_tidy_does_not_treat_the_publishing_checkout_as_the_requested_ref() -> None:
+    forge = StateForge()
+    forge.add_pull(FEAT, BASE, sha=C)
+    stamp = f'[WS5 · codex · {FEAT}]\n\n'
+    first = _ask(forge, A, ref='', paths=('tests/test_a.py',))
+    second = _ask(forge, B, ref='', paths=('tests/test_b.py',))
+    for number in (first, second):
+        forge.issues_by_number[number]['body'] = stamp + forge.issues_by_number[number]['body']
+    current = _ask(forge, C)
+    tidy(forge, ALL, integration=BASE)
+    assert _open(forge) == [first, second, current]
+
+
 def test_publishing_a_newer_request_closes_the_older_ones_on_its_ref_naming_the_newer() -> None:
     forge = StateForge()
     older = [_ask(forge, A), _ask(forge, B)]
