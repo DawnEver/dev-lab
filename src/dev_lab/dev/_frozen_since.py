@@ -83,17 +83,21 @@ def change_base(root: Path) -> str:
     return _EMPTY_TREE
 
 
-def _branch_log(root: Path, base: str, *, exclude: str | None = None) -> bytes:
+def _branch_log(root: Path, base: str, *, exclude: str | None = None, unpublished: bool = False) -> bytes:
     """The messages of the commits this change carries past *base* (and past *exclude*, the pushed tip, if named).
 
-    Both parents' side of a merge in progress.
+    Both parents' side of a merge in progress. *unpublished*: only commits no remote-tracking ref holds -- a commit
+    merged in from origin was judged under its own branch's task when it was pushed, and its bare ``User-Ruling:
+    D<n>`` names THAT task, so judging it against this branch's task refuses a valid ruling.
     """
     if base == _EMPTY_TREE:
         return b''
     tips = ['HEAD']
     if (merging := git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')) is not None:
         tips.append(merging.decode().strip())
-    return git(root, 'log', '--format=%B%x00', *tips, f'^{base}', *([f'^{exclude}'] if exclude else []))
+    hidden = [f'^{exclude}'] if exclude else []
+    published = ['--not', '--remotes'] if unpublished else []
+    return git(root, 'log', '--format=%B%x00', *tips, f'^{base}', *hidden, *published)
 
 
 def git_or_none(root: Path, *args: str) -> bytes | None:
@@ -160,11 +164,11 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
         return []
     # Only the citations this push ADDS are judged: one already on the remote-tracking ref was judged when it was
     # pushed, so a later rename or stale row there is a NOTICE, never a wall on every later commit (v1 D558).
+    # A commit a remote ref already holds (merged in from another branch) was judged under ITS branch's task.
     pushed = git_or_none(root, 'rev-parse', '--verify', '-q', '@{u}')
-    fresh = cites
-    if pushed is not None:
-        new_log = _branch_log(root, base, exclude=pushed.decode().strip())
-        fresh = _frozen_rows.citations([message, *new_log.decode('utf-8').split('\0')])
+    exclude = pushed.decode().strip() if pushed is not None else None
+    new_log = _branch_log(root, base, exclude=exclude, unpublished=True)
+    fresh = _frozen_rows.citations([message, *new_log.decode('utf-8').split('\0')])
     old = [cite for cite in cites if cite not in fresh]
     from dev_lab.dev import taskledger, taskpublish  # noqa: PLC0415 -- only a citing commit pays for the ledger
 

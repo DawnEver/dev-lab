@@ -686,3 +686,23 @@ def test_a_new_commit_with_a_stale_citation_is_still_refused(pushed_stale: Path)
     """PLANTED CONTROL: a citation this push adds is judged."""
     said = _message_refusal(pushed_stale, 'feat: later work\n\nUser-Ruling: v1-migration/D402\n')
     assert 'not a user ruling' in said
+
+
+@pytest.fixture
+def foreign_fold(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A merge from origin brings in a commit citing ANOTHER task's ruling bare (judged there when it was pushed)."""
+    monkeypatch.setattr('dev_lab.dev.checkoutfollow.integration', lambda _root: 'integ')
+    _git(rows_repo, 'update-ref', 'refs/remotes/origin/integ', 'HEAD')
+    _git(rows_repo, 'branch', '-q', 'pr/v1-migration/fold')
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"z"'))
+    _commit(rows_repo, 'feat: change a ruled row' + NL + NL + 'User-Ruling: D457')
+    _git(rows_repo, 'update-ref', 'refs/remotes/origin/pr/other-task/integration', 'HEAD')
+    _git(rows_repo, 'switch', '-q', 'pr/v1-migration/fold')
+    _git(rows_repo, 'merge', '-q', '--no-commit', '--no-ff', 'origin/pr/other-task/integration')
+    _stage_schema(rows_repo, _RULED.replace('"b"', '"q"'))  # the resolution changes the row itself
+    return rows_repo
+
+
+def test_a_merged_in_published_citation_is_not_judged_against_this_task(foreign_fold: Path) -> None:
+    """2026-12-05: a merged-in commit's bare `User-Ruling: D457` was judged as this task's D457 and refused."""
+    assert _message_refusal(foreign_fold, 'Merge other-task' + NL + NL + 'User-Ruling: D401' + NL) == ''
