@@ -11,7 +11,7 @@ from lab_commons.launch import popen
 from dev_lab.dev import sessionowner
 
 
-def test_a_childs_inherited_owner_is_read_from_its_environment() -> None:
+def test_an_inherited_owner_is_read_from_its_environment() -> None:
     """A real child inherits ``CLAUDE_PID``; the reader names it where this platform can read another environment."""
     child = popen([sys.executable, '-c', 'import time; time.sleep(20)'], env_set={'CLAUDE_PID': '424242'})
     try:
