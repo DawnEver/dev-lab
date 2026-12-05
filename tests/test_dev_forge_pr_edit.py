@@ -93,6 +93,7 @@ def test_an_edit_naming_neither_a_body_nor_a_line_is_refused_before_any_call(ser
 def test_a_title_alone_retitles_in_one_patch_leaving_the_body(server, forge, host, root) -> None:
     """Consumer v1 #1735: a first review asking for a retitle had no door."""
     del host
+    _answer('GET', f'{root}/pulls/9', (200, _PR))
     _answer('PATCH', f'{root}/pulls/9', (200, {**_PR, 'title': 'fix(x): what it does now'}))
     pr_edit(_client(forge, _Loopback(server)), 9, title='fix(x): what it does now')
     assert _writes() == [('PATCH', f'{root}/pulls/9', {'title': 'fix(x): what it does now'})]
@@ -102,6 +103,7 @@ def test_the_cli_retitles_and_scans_the_title_for_private_markers(server, tmp_pa
     """`pr edit N --title T` reaches the forge; the title is published text, so the private-marker scan reads it."""
     repo = _repo(tmp_path, 'https://f.example/o/r.git')
     env = credential_env(tmp_path)
+    _answer('GET', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     assert (
         issue_and_pr(['pr', 'edit', '9', '--title', 'fix: plain'], cwd=repo, env=env, transport=_Loopback(server)) == 0
@@ -110,3 +112,13 @@ def test_the_cli_retitles_and_scans_the_title_for_private_markers(server, tmp_pa
     what, texts = _forgecli_args._PUBLISHED_TEXT['pr', 'edit']
     assert 'title' in what
     assert 'fix: plain' in texts(argparse.Namespace(title='fix: plain', body_file=None, append_line=[]))
+
+
+@pytest.mark.parametrize(('forge', 'host', 'root'), CASES)
+def test_a_retitle_of_a_draft_keeps_its_wip_prefix(server, forge, host, root) -> None:
+    """A retitle never readies a Gitea draft: marking ready is its own decision (``forge pr ready``)."""
+    del host
+    _answer('GET', f'{root}/pulls/9', (200, {**_PR, 'title': 'WIP: a fix'}))
+    _answer('PATCH', f'{root}/pulls/9', (200, _PR))
+    pr_edit(_client(forge, _Loopback(server)), 9, title='fix(x): what it does now')
+    assert _writes() == [('PATCH', f'{root}/pulls/9', {'title': 'WIP: fix(x): what it does now'})]

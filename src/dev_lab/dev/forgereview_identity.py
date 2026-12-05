@@ -84,3 +84,7 @@ def self_review(reviewer: Identity, authors: frozenset[str], what: str) -> None:
             'the forge, or another session, does'
         )
         raise ReviewerRefused(msg)
+
+
+# who reviews: the forge's status, never a head's author, new here
+__provenance__ = ('original',)

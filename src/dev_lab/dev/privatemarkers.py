@@ -48,6 +48,7 @@ __all__ = [
     'MARKERS_FILE',
     'PUBLIC_MASK',
     'REWORD_DOOR',
+    'added_lines',
     'load_markers',
     'public_names',
     'pushed_messages',
@@ -174,10 +175,14 @@ def staged_added_lines(root: Path, paths: list[str]) -> list[tuple[str, int, str
     if not paths:
         return []
     argv = ['git', '-c', 'core.quotePath=false', 'diff', '--cached', '-U0', '--no-color', '--no-ext-diff', '--', *paths]
-    out = _door.run(argv, cwd=root, capture_output=True, check=True).stdout.decode('utf-8', errors='replace')
+    return added_lines(_door.run(argv, cwd=root, capture_output=True, check=True).stdout.decode('utf-8', 'replace'))
+
+
+def added_lines(diff: str) -> list[tuple[str, int, str]]:
+    """``(path, line, text)`` for every line unified *diff* ADDS: the one reader of a diff's added side."""
     added: list[tuple[str, int, str]] = []
     rel, number, in_hunk = '', 0, False
-    for line in out.splitlines():
+    for line in diff.splitlines():
         if line.startswith('diff --git '):
             in_hunk = False
         elif not in_hunk and line.startswith('+++ '):
@@ -361,8 +366,9 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             for hit in _message_hits(args.root, message, markers, url=url)
         ]
         if said:
-            emit('PRIVATE-MARKERS: a pushed commit message names a private value; reword it before pushing:', err=True)
+            emit('PRIVATE-MARKERS: a pushed commit message names a private value; nothing was pushed:', err=True)
             emit('\n'.join(said), err=True)
+            emit(f'Door: re-commit the chain with each named marker neutralized: {REWORD_DOOR}', err=True)
         return 1 if said else 0
     found = [
         f"{rel}:{number}: '{match}' ({kind})"

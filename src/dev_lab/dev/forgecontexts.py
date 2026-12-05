@@ -62,3 +62,8 @@ EVIDENCE_PREFIX: Final = 'evidence/'
 NOT_PARTS: Final = frozenset(
     {REVIEW_CONTEXT, FIRST_REVIEW_CONTEXT, HOLD_CONTEXT, SECURITY_CONTEXT, MERGE_READY_CONTEXT}
 )
+
+
+# ORIGINAL: the forge's review/security gate, new here; and the in-kit splits of `metrics` and
+# `forge` (a split of a kit module supersedes no CONSUMER file, so it inherits the parent's kind).
+__provenance__ = ('original',)

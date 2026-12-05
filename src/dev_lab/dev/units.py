@@ -5,7 +5,7 @@ is a unitless float, so nothing downstream can convert it, and the unit is recov
 the flag's name. The user's ruling -- "all units must go through pint; forbid any spelling like this: --slot-pitch-
 mm|slot_pitch_mm|conductor-width-mm" -- bans the SPELLING, and that is what makes pint non-optional: once a name may
 not carry a unit, the value is the only place left for one. This module is the naming half; :mod:`lab_commons.quantity`
-is the pint half. The token table is DATA, in :mod:`dev_lab.dev._unit_tokens`, for the reason
+is the pint half. The token table is DATA, in :mod:`dev_lab.dev.unit_tokens`, for the reason
 ``tests/architecture/docs/test_enforced_registry.py`` keeps its table out of its checks: a table edited through the
 module that reads it drifts from what it describes.
 
@@ -96,7 +96,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, NamedTuple
 
-from dev_lab.dev._unit_tokens import EXCLUDED_TOKENS, UNIT_TOKENS
+from dev_lab.dev.unit_tokens import EXCLUDED_TOKENS, UNIT_TOKENS
 
 __all__ = [
     'SCANNED_SUFFIXES',
@@ -172,7 +172,7 @@ class Scan:
     """What a scan found, TOGETHER WITH WHAT IT SEARCHED FOR -- the two facts are one answer.
 
     *tokens* is the token set this scan actually used, sorted, so a run whose set was narrowed (or
-    widened for a domain repo -- see :mod:`dev_lab.dev._unit_tokens`) cannot be mistaken for a run that covered
+    widened for a domain repo -- see :mod:`dev_lab.dev.unit_tokens`) cannot be mistaken for a run that covered
     the default set. *files_read* is how many files were PARSED to produce these records, and *skipped* NAMES every
     file that was handed in and not read, because its suffix is not a scanned surface: a caller that passes a tree of
     ``.rs`` files gets ``files_read == 0``, and that is the signal -- not a clean tree.
@@ -262,7 +262,7 @@ def trailing_token(name: str, tokens: Collection[str] = _TOKENS) -> str | None:
     anywhere in a name is a different (and much noisier) claim the scan does not make.
 
     *tokens* is a parameter because the default set is the SHARED one and a domain repo's profile is
-    not: see :mod:`dev_lab.dev._unit_tokens` for the measurement that makes the single letters an opt-in rather
+    not: see :mod:`dev_lab.dev.unit_tokens` for the measurement that makes the single letters an opt-in rather
     than a default.
     """
     segment = _SEPARATORS.split(name.strip())[-1].strip('"\'').lower()

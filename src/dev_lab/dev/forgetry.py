@@ -6,8 +6,10 @@ request (:data:`dev_lab.dev.forgerequest.TESTS`), PLACED by the markers its file
 selection holding a ``jmag`` test.
 
 ROOM IS READ, NOT WAITED FOR. The hosts' cards (:mod:`dev_lab.dev.forgehosts`) say what each host admitted against
-on its last tick; a try is published only when some fresh card that RUNS requests -- a cluster seat runs none
-(:meth:`dev_lab.dev.forgetake.ClaimPass._not_here`) -- admits its need-set and size now
+on its last tick; a try is published only when some fresh card that RUNS it -- a cluster seat runs one only as the
+repo's ``tests`` executor the roles bind, over a linux need-set (:func:`dev_lab.dev.forgetake.seat_runs`, #1480), and
+only when it is a verification seat and the try fits the request bound its card carries
+(:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03) -- admits its need-set and size now
 (:func:`lab_commons.resources.admits`, the claim pass's own rule). None does: it prints ``no room``,
 publishes nothing and exits 3. A published try carries a ``deadline`` (``--deadline``, default 15 min): a host
 that has not claimed it by then refuses it on ``request/<n>`` as ``no room`` (:data:`dev_lab.dev.forgeschedule.
@@ -38,6 +40,11 @@ from dev_lab.dev.forgenotice import duration
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import TESTS, Declared, UndeclaredRequest, declared_request
 from dev_lab.dev.forgeschedule import load_schedule
+from dev_lab.dev.forgeseatrequest import RequestBound
+from dev_lab.dev.forgetake import seat_runs
+from dev_lab.dev.hpcaccount.spec import RESEARCH
+from dev_lab.dev.roles import TESTS as TESTS_ROLE
+from dev_lab.dev.roles import Roles, performs_on, roles_at
 
 __all__ = ['NO_ROOM_EXIT', 'main', 'room']
 
@@ -53,15 +60,25 @@ def _admits(card: HostCard, declared: Declared, demand: dict[str, float]) -> Adm
     return admits(free, demand, present=present, needs=declared.needs, what=declared.name)
 
 
-def room(cards: Sequence[HostCard], declared: Declared, now: datetime) -> tuple[list[str], list[str]]:
-    """``(hosts with room, why each other card has none)`` for *declared* on *cards* as of *now*."""
+def _seat(card: HostCard, declared: Declared, *, roles: Roles) -> str:
+    """Why the cluster seat *card* runs no try of *declared*: ``''`` when the roles bind it and any bound admits it."""
+    if not seat_runs(declared, runs_tests=performs_on(roles, TESTS_ROLE, card.role)):
+        return 'a cluster seat runs a request only as the tests executor the roles bind'
+    if card.role == RESEARCH:
+        return 'a research seat runs only a request its session pins to it: forge request tests --seat <account>'
+    bound = RequestBound.of_card(card.requests)
+    return '' if bound is None else bound.over(declared.cpu, declared.mem / GB, declared.wall)
+
+
+def room(cards: Sequence[HostCard], declared: Declared, now: datetime, *, roles: Roles) -> tuple[list[str], list[str]]:
+    """``(hosts with room, why each other card has none)`` for *declared* on *cards* as of *now*, under *roles*."""
     demand = {'cpu': declared.cpu, 'mem_gb': declared.mem / GB}
     fits, why = [], []
     for card in cards:
         if cause := card.staleness(now):
             why.append(f'{card.host}: card stale: {cause}')
-        elif '/' in card.host:  # card_host spells a cluster seat <cluster>/<account>: it runs no request
-            why.append(f'{card.host}: a cluster seat runs no request')
+        elif '/' in card.host and (refused := _seat(card, declared, roles=roles)):  # a seat is <cluster>/<account>
+            why.append(f'{card.host}: {refused}')
         elif verdict := _admits(card, declared, demand):
             fits.append(card.host)
         else:
@@ -98,7 +115,7 @@ def main(
         declared = declared_request(root, sha, TESTS, tuple(args.paths))
         client = client_for(root, env=dict(os.environ) if env is None else env, transport=transport)
         now = clock()
-        fits, why = room(read_cards(client), declared, now)
+        fits, why = room(read_cards(client), declared, now, roles=roles_at(root))
         if not fits:
             size = f'{declared.cpu:g} cpu, {declared.mem / GB:g} GiB'
             emit(f'[try] no room for {declared.part} ({size}); nothing published')
@@ -117,3 +134,6 @@ def main(
         return 1
     emit(f'#{issue.number} {issue.url} -- {declared.part} at {sha[:12]}; room on {", ".join(fits)}')
     return 0
+
+
+__provenance__ = ('original',)

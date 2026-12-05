@@ -76,7 +76,8 @@ ACTIONS: Final[Mapping[str, Action]] = MappingProxyType({
         Action('budget.approve', {}, CAMPAIGN, 15 * _MINUTE, 24 * _HOUR, boundary=False),
         # One raise of a review cap to ``cap``.
         Action('review.raise-cap', {'cap': int}, SINGLE, 15 * _MINUTE, 15 * _MINUTE, boundary=False),
-        # One break-glass wave: its merge cap (0 = none) and window (user ruling 2026-11-07: up to 24 h).
+        # One break-glass wave: its merge cap (0 = none) and window, each up to the role's
+        # ceilings (ops.config.WAVE_HOURS, D495); the 24 h here is the credential's own life, outlasting only the open.
         Action('breakglass.wave', {'max_merges': int, 'hours': float}, SINGLE, 15 * _MINUTE, 24 * _HOUR, boundary=True),
         # One change of a host's security boundary through `ops config apply`; subject = the candidate's SHA-256.
         Action('ops.config', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=True,
@@ -124,5 +125,11 @@ ACTIONS: Final[Mapping[str, Action]] = MappingProxyType({
         # `<repo> <sha256 of the new freeze.toml>`. The credential is committed as the repo's receipt and verified
         # offline at its issue time (dev_lab.dev.frozen), so the ttl is only the window to grant it.
         Action('repo.freeze.change', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=False),
+        # One PR ready-mark approved by the user (PROPOSED, `forge pr ready N --via telegram`); subject =
+        # `<owner>/<repo>#<N>@<head sha>`, redeemed once by the ready door before it marks the PR ready.
+        Action('pr.ready', {}, SINGLE, 15 * _MINUTE, 1 * _HOUR, boundary=False),
+        # One deny row bypassed for one target until expiry (user ruling 2026-12-03); subject = `<RULE-ID>:<target>`
+        # (dev_lab.dev.hookbypass), verified offline at each admission. Eight hours at most; no renewal, a new grant.
+        Action('hook-bypass', {}, SINGLE, 1 * _HOUR, 8 * _HOUR, boundary=True),
     )
 })  # fmt: skip

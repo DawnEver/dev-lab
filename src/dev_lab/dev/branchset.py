@@ -48,6 +48,7 @@ from lab_commons.hpc.retired import RETIRED
 from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
+from dev_lab.dev._branch_lines import BranchLines, branch_summary, drop_tag, header
 from dev_lab.dev.branchcensus import short_refs, unpushed_count
 from dev_lab.dev.branchfate import discard, settle
 from dev_lab.dev.checkout import authority_for, git_out, origin_branches
@@ -295,8 +296,14 @@ ORIGIN_DOOR: Final = 'python -m dev_lab.dev.branchprune delete'
 """The agent's exit for a landed origin branch: LOSSLESS-DELETE re-judges it after a fresh fetch, then lease-deletes."""
 
 
-def merge_candidates(root: Path, branchset: BranchSet) -> tuple[Candidate, ...] | None:
-    """Every undeclared branch (local, origin) and parked tag, and whether its tip is held by a declared one."""
+def merge_candidates(
+    root: Path, branchset: BranchSet, *, say: Callable[[Candidate], None] | None = None
+) -> tuple[Candidate, ...] | None:
+    """Every undeclared branch (local, origin) and parked tag, and whether its tip is held by a declared one.
+
+    *say* hears each candidate as it is judged: on a degraded store one ancestry check takes seconds, and hundreds
+    of branches judged silently read as a door that did nothing (measured 2026-12-02, v1: 337 branches).
+    """
     remote = origin_branches(root, protected=frozenset({'HEAD'}))
     local = short_refs(root, 'refs/heads/')
     parked = short_refs(root, f'refs/tags/{ARCHIVE_PREFIX}')
@@ -314,6 +321,8 @@ def merge_candidates(root: Path, branchset: BranchSet) -> tuple[Candidate, ...] 
                 continue
             held = any(git_out(root, 'merge-base', '--is-ancestor', f'{prefix}{name}', h) is not None for h in held_by)
             rows.append(Candidate(name, where, held))
+            if say:
+                say(rows[-1])
     return tuple(rows)
 
 
@@ -331,6 +340,7 @@ def apply_local(
     occupied: Callable[[Path], bool] | None = None,
     limit: int | None = None,
     quiet_s: float = QUIET_S,
+    say: Callable[[str], None] | None = None,
 ) -> tuple[str, ...] | None:
     """THE LOCAL CLEANUP DOOR: delete every deletable LOCAL candidate; one line per branch. ``None``: unread.
 
@@ -347,50 +357,45 @@ def apply_local(
     removed per run and *quiet_s* how long a tree's index must be still; a tree's run outputs move home, verified,
     before it goes (:func:`dev_lab.dev.reclaim.reclaim`). LAST, TWO-FATES (:func:`dev_lab.dev.branchfate.settle`,
     ruling 2026-11-15): every local branch and tree still standing is kept for a named live owner, cleaned when
-    merged and holding nothing unlanded, or listed with its doors (D31: never parked).
+    merged and holding nothing unlanded, or listed with its doors (D31: never parked). *say* hears every line the
+    moment it is decided (every wall teaches: a run over hundreds of trees is never silent), and the last line counts
+    the branch verdicts (:func:`branch_summary`).
     """
     held_by = holders(root, branchset)
-    trees = reclaim(root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s)
+    trees = reclaim(root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say)
     rows = merge_candidates(root, branchset)
     if rows is None or trees is None:
         return None
     busy = checked_out(root)
     out: list[str] = list(trees)
+    branch_lines = BranchLines(out, say)
     for row in rows:
         if row.where == 'origin':
             hint = f'(agent: {ORIGIN_DOOR} {row.name})' if row.deletable else '(merge first)'
-            out.append(f'listed   origin  {row.name}  {hint}')
+            branch_lines.append(f'listed   origin  {row.name}  {hint}')
             continue
         if row.where == 'tag':
-            out.append(_drop_tag(root, row, held_by))
+            branch_lines.append(drop_tag(root, row.name, held_by, deletable=row.deletable))
             continue
         ref = f'refs/heads/{row.name}'
         sha = (git_out(root, 'rev-parse', '--verify', '--quiet', ref) or '').strip()
         if not row.deletable or row.name in branchset.declared or not sha:
-            out.append(f'kept     local   {row.name}  (not held by a declared branch)')
+            branch_lines.append(f'kept     local   {row.name}  (not held by a declared branch)')
         elif row.name in busy or unpushed_count(root, row.name) != 0:
-            out.append(f'kept     local   {row.name}  (checked out in a worktree, or holds commits origin lacks)')
+            why = 'checked out in a worktree, or holds commits origin lacks'
+            branch_lines.append(f'kept     local   {row.name}  ({why})')
         elif not any(git_out(root, 'merge-base', '--is-ancestor', sha, h) is not None for h in held_by):
-            out.append(f'kept     local   {row.name}  (ancestry re-check failed)')
+            branch_lines.append(f'kept     local   {row.name}  (ancestry re-check failed)')
         else:
             done = git_out(root, 'update-ref', '-d', ref, sha) is not None
-            out.append(f'{"deleted " if done else "FAILED  "} local   {row.name}  ({sha[:10]})')
-    fates = settle(root, held_by, branchset.declared, occupied=occupied, quiet_s=quiet_s, limit=limit)
-    return None if fates is None else (*out, *fates)
-
-
-def _drop_tag(root: Path, row: Candidate, holders: tuple[str, ...]) -> str:
-    """A parked ``archive/*`` tag: deleted when merged (fresh ancestry, pinned sha), else listed to MERGE."""
-    ref = f'refs/tags/{row.name}'
-    sha = (git_out(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}') or '').strip()
-    if not row.deletable or not sha:
-        return f'kept     tag     {row.name}  (unmerged: merge it into a declared branch, then delete the tag)'
-    if not any(git_out(root, 'merge-base', '--is-ancestor', sha, h) is not None for h in holders):
-        return f'kept     tag     {row.name}  (ancestry re-check failed)'
-    tag_sha = (git_out(root, 'rev-parse', '--verify', '--quiet', ref) or '').strip()
-    done = git_out(root, 'update-ref', '-d', ref, tag_sha) is not None
-    hint = f'(human, if pushed: git push origin --delete refs/tags/{row.name})'
-    return f'{"deleted " if done else "FAILED  "} tag     {row.name}  {hint}'
+            branch_lines.append(f'{"deleted " if done else "FAILED  "} local   {row.name}  ({sha[:10]})')
+    fates = settle(root, held_by, branchset.declared, occupied=occupied, quiet_s=quiet_s, limit=limit, say=say)
+    if fates is None:
+        return None
+    summary = branch_summary((*branch_lines.said, *fates))
+    if say:
+        say(summary)
+    return (*out, *fates, summary)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -415,19 +420,23 @@ def main(argv: list[str] | None = None) -> int:
         emit(line)
         return code
     if args.apply:
-        lines = apply_local(root, declared_branchset(root))
+        emit(header(root), flush=True)
+        lines = apply_local(root, declared_branchset(root), say=lambda line: emit(line, flush=True))
         if lines is None:
             emit(f'git could not read the branches of {root}; nothing was deleted')
             return 2
-        for line in lines:
-            emit(line)
         return 1 if any(line.startswith('FAILED') for line in lines) else 0
-    rows = merge_candidates(root, declared_branchset(root))
+    emit(header(root, 'branchset').replace('removed/deleted, or kept with why', 'delete, or merge first'), flush=True)
+    rows = merge_candidates(
+        root,
+        declared_branchset(root),
+        say=lambda row: emit(f'{"delete" if row.deletable else "merge "}  {row.where:<7} {row.name}', flush=True),
+    )
     if rows is None:
         emit(f'git could not read the branches of {root}; an unread repo is not a clean one')
-    for row in rows or ():
-        emit(f'{"delete" if row.deletable else "merge "}  {row.where:<7} {row.name}')
-    return 2 if rows is None else 0
+        return 2
+    emit(f'summary  delete {sum(r.deletable for r in rows)}, merge {sum(not r.deletable for r in rows)}')
+    return 0
 
 
 if __name__ == '__main__':

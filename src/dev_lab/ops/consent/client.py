@@ -38,6 +38,7 @@ from lab_commons.config import section
 from dev_lab.dev.ask import AskRefused
 from dev_lab.dev.ask import code as asked_code
 from dev_lab.dev.consentguard import state_dir
+from dev_lab.dev.hookbypass import subject_problem
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.taskledger import ledger, task_in
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, public_key_from, verify
@@ -70,6 +71,7 @@ __all__ = [
     'remote_register',
     'spent_ids',
     'verify_held',
+    'written',
 ]
 
 #: The machine-file table.
@@ -107,6 +109,7 @@ def _task_current(subject: str) -> str:
 SUBJECTS: Final[Mapping[str, Callable[[str], str]]] = {
     'session.integrator': _session_current,
     'task.integrator': _task_current,
+    'hook-bypass': subject_problem,
 }
 
 #: Registers one use of a credential with the issuer: ``(credential, amount)``; raises :class:`ConsentRefused`.
@@ -265,10 +268,18 @@ def _issued(
     plan grants it (one pair on two hosts is two grants).
     Every answer signs *plan*, the digest of the plan asked for (``None``: a lone request), or it is refused.
     """
-    key = public_key(found)
     status, said = send(found, payload)
     if status != 0:
         raise ConsentRefused(said)
+    return written(found, said, home=home, now=now, within=within, plan=plan)
+
+
+def written(
+    found: Mapping[str, Any], said: str, *, home: Path | None, now: float,
+    within: Counter[tuple[str, str]] | None = None, plan: str | None = None,
+) -> list[Path]:  # fmt: skip
+    """Each credential the issuer's answer *said* holds, verified and written private, by path (see :func:`_issued`)."""
+    key = public_key(found)
     # The issuer's host may print notices (an upgrade-on-read warning) around its one JSON answer: the answer is
     # the one line that parses as JSON, never the whole output.
     answers = [parsed for line in said.splitlines() if isinstance(parsed := _json_line(line), (list, dict))]

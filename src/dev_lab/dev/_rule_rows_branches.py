@@ -135,11 +135,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PR-HEAD-IS-CURRENT',
         (
-            '`forge pr ready` refuses a `pr/*` head whose tip lacks a first-parent landing of `origin/<integration>` '
-            '(fetched afresh) older than `locklag.LAG_WINDOW` (a failed fetch refuses with its '
-            'reason), or whose `uv.lock` is not the blob `origin/<integration>` holds unless the branch declares '
-            'its own dependency change (`prcurrent.lock_differs`): lock lag is the integration branch`s, fixed there '
-            'by ONE relock PR, never per PR. A `pr/*` push is WARNED at pre-push on the same judgment '
+            'A `pr/*` head is STALE when its tip lacks a first-parent landing of `origin/<integration>` '
+            '(fetched afresh) older than `locklag.LAG_WINDOW`, or its `uv.lock` is not the blob '
+            '`origin/<integration>` holds unless the branch declares its own dependency change '
+            '(`prcurrent.lock_differs`): lock lag is the integration branch`s, fixed there by ONE relock PR, never '
+            'per PR. Staleness alone never refuses (D452, dev-lab #1372): `forge pr ready` refuses only a head '
+            'origin cannot serve, and the landing catches a stale head up itself (`prcatchup`, relocking after a '
+            'declared dependency change). A `pr/*` push is WARNED at pre-push on the judgment '
             'and on a stale pushing kit (`prcurrent.kit_stale`): the forge status `pr-current` is an alarm, never a '
             'merge gate (dev-lab #661). Each names `forge sync`, which merges integration and relocks only on the '
             'relock branch, never on a child.'

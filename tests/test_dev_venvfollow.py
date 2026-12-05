@@ -95,6 +95,32 @@ def test_the_session_start_hook_detaches_only_when_stale(tmp_path: Path, monkeyp
     assert len(started) == 1, 'PLANTED CONTROL: a current venv detaches nothing'
 
 
+def test_the_session_start_names_a_published_environment_that_lost_its_interpreter(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Measured 2026-12-04: ``.venv`` linked to an environment without ``python.exe``, and nothing said so.
+
+    PLANTED CONTROL: whole, the session start says nothing of it.
+    """
+    root = tmp_path / 'repo'
+    root.mkdir()
+    env = linked_env(root, 'x')
+    monkeypatch.setattr(venvfollow, 'detach_argv', lambda _r, _args: True)
+    monkeypatch.setattr(venvfollow, 'toplevel', lambda cwd: cwd)
+    monkeypatch.setattr(venvfollow, 'behind_notice', lambda _r: None)
+
+    def start() -> str:
+        payload = io.StringIO(json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(root)}))
+        assert venvfollow.main(['--session-start'], stdin=payload) == 0
+        return capsys.readouterr().out
+
+    assert 'holds no interpreter' not in start()
+    env.joinpath(*VENV_LAYOUTS[os.name][1:]).unlink()
+    said = start()
+    assert 'holds no interpreter' in said, said
+    assert f'-m dev_lab.dev.dep --bootstrap {root}' in said
+
+
 def test_a_checkout_runs_the_follow_as_its_one_advisory_git_hook() -> None:
     """post-checkout is the one event a new worktree fires. PLANTED CONTROL: no other stage carries the row."""
     table = merge(base_rows(), {})

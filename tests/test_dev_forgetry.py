@@ -24,6 +24,7 @@ from dev_lab.dev.forgerequest import (
     request_body,
 )
 from dev_lab.dev.forgetry import room
+from dev_lab.dev.roles import HPC, Executor, Roles
 
 _PYPROJECT = """
 [tool.lab_commons.tests]
@@ -66,7 +67,7 @@ def test_a_selection_needing_another_tool_keeps_it_and_no_card_without_it_admits
     wanted = declared_request(*repo, TESTS, ('tests/test_femm.py',))
     assert wanted.needs == frozenset({'femm', 'linux'})
     cards = (_card('g', 'windows', cpu=16, mem_gb=64, femm=1), _card('box', 'linux', cpu=8, mem_gb=32))
-    fits, why = room(cards, wanted, NOW)
+    fits, why = room(cards, wanted, NOW, roles=_ROLES)
     assert fits == []
     assert len(why) == 2, 'each card says why it cannot hold femm on Linux'
 
@@ -85,11 +86,11 @@ def test_room_admits_a_fresh_host_and_names_why_every_other_card_does_not() -> N
         _card('box-full', 'linux', cpu=1, mem_gb=32),
         _card('g', 'windows', cpu=16, mem_gb=64),
     )
-    fits, why = room(cards, wanted, NOW)
+    fits, why = room(cards, wanted, NOW, roles=_ROLES)
     assert fits == ['box-a']
     said = '\n'.join(why)
     assert 'box-old: card stale' in said
-    assert 'ada/alice: a cluster seat runs no request' in said
+    assert 'ada/alice: a cluster seat runs a request only as the tests executor the roles bind' in said
     assert 'box-full:' in said
     assert 'g:' in said
 
@@ -97,7 +98,10 @@ def test_room_admits_a_fresh_host_and_names_why_every_other_card_does_not() -> N
 def test_a_jmag_try_needs_a_windows_card_with_jmag() -> None:
     wanted = Declared(TESTS, (), frozenset({'jmag', 'windows'}), 1.0, 2.0 * GB, 3600.0)
     fits, _ = room(
-        (_card('g', 'windows', cpu=8, mem_gb=32, jmag=2), _card('w', 'windows', cpu=8, mem_gb=32)), wanted, NOW
+        (_card('g', 'windows', cpu=8, mem_gb=32, jmag=2), _card('w', 'windows', cpu=8, mem_gb=32)),
+        wanted,
+        NOW,
+        roles=_ROLES,
     )
     assert fits == ['g']
 
@@ -107,3 +111,28 @@ def test_a_deadline_round_trips_through_the_body_and_a_naive_one_is_none() -> No
     assert parse_deadline(body) == NOW
     assert parse_deadline('deadline = "2026-10-24T12:00:00"\n') is None
     assert parse_deadline(request_body(TESTS, 'a' * 40)) is None
+
+
+#: The roles a repo binds: its tests on the cluster seats of grant role ``vera``; every other role elsewhere.
+_ROLES = Roles({'tests': Executor(HPC, cluster='ada', grant_role='vera')})
+
+
+def _seat(host: str, role: str) -> HostCard:
+    return HostCard(
+        host=host, login='x', platform='linux', ticked=NOW.isoformat(), supply={'cpu': 64, 'mem_gb': 256}, role=role
+    )
+
+
+def test_a_seat_the_roles_bind_as_tests_executor_has_room_for_a_linux_tests_try() -> None:
+    """#1480: a seat bound as the repo's ``tests`` executor runs ``producer = "tests"`` over a linux need-set.
+
+    PLANTED CONTROL: a seat of another grant role, and a non-linux or named producer on the bound seat, have none.
+    """
+    linux = Declared(TESTS, (), frozenset({'linux'}), 2.0, 4.0 * GB, 3600.0)
+    fits, why = room((_seat('ada/vera', 'vera'), _seat('ada/rhea', 'rhea')), linux, NOW, roles=_ROLES)
+    assert fits == ['ada/vera']
+    assert why == ['ada/rhea: a cluster seat runs a request only as the tests executor the roles bind']
+    named = Declared('femm_goldens', (), frozenset({'linux'}), 2.0, 4.0 * GB, 3600.0)
+    windows = Declared(TESTS, (), frozenset({'windows'}), 2.0, 4.0 * GB, 3600.0)
+    assert room((_seat('ada/vera', 'vera'),), named, NOW, roles=_ROLES)[0] == []
+    assert room((_seat('ada/vera', 'vera'),), windows, NOW, roles=_ROLES)[0] == []

@@ -45,7 +45,9 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
 * ``look --account <user> {processes|ticks|log|crontab|failed|job <id|name>|stuck <path>|inventory <path>}``
   (:mod:`~dev_lab.dev.hpcaccount.look`) is a READ-ONLY look at one account through its rate-limited key ssh: a closed
   set of reads, no free-form command; ``inventory`` judges every git checkout under a path pushed or NOT PUSHED
-  (:mod:`~dev_lab.dev.hpcaccount.inventory`).
+  (:mod:`~dev_lab.dev.hpcaccount.inventory`). Its reads are built by :mod:`~.lookwords` (the argument grammar),
+  :mod:`~.lookmodule` (the Lmod and license reads), :mod:`~.lookcheckout` (the compute-node checkout) and
+  :mod:`~.lookslurm` (job, runs and preps).
 * ``archive --account <user> <path> [--as <name>] [--apply]`` / ``archive-clean ...``
   (:mod:`~dev_lab.dev.hpcaccount.archive`) send ``~/<path>`` to the family's run store as tar parts, each read back
   and its sha256 compared, under a manifest; then delete it through ``lab_commons.hpc clean`` only once that
@@ -185,10 +187,11 @@ def _tick(argv: list[str]) -> int:
     parser.add_argument('repos', nargs='+')
     parser.add_argument('--lock', type=Path, help="this tick's lock; its holder record is written beside it")
     parser.add_argument('--wall-minutes', type=int, default=DEFAULT_TICK_WALL // 60)
+    parser.add_argument('--request', type=int, default=0, help='a research account: one pass claiming request N only')
     args = parser.parse_args(argv)
 
     def body(wall: tickwall.Wall | None) -> int:
-        return max(tick.tick(name, home=Path.home(), wall=wall) for name in args.repos)
+        return max(tick.tick(name, home=Path.home(), wall=wall, request=args.request) for name in args.repos)
 
     if args.lock is None:
         return body(None)

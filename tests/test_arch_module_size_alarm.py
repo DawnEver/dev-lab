@@ -33,7 +33,7 @@ and both directions were live:
 
 THE BAND IS RE-CALIBRATED WITH ITS OWN EVIDENCE, because changing the unit invalidates the old
 number. MEASURED 2026-09-19 over all 115 tracked source modules, the code-line distribution has a
-GAP between 278 (``_doorcensus_rows.py``) and 310 (``_unit_tokens.py``); 300 sits in it. That is a
+GAP between 278 (``_doorcensus_rows.py``) and 310 (``unit_tokens.py``); 300 sits in it. That is a
 knee in the data rather than a preference, and it is deliberately NOT placed just above the largest
 module landing today -- a band chosen to admit its author's own file is the digit being edited to
 meet the table, which is the defect the rest of this file is about. The blanker is
@@ -79,7 +79,7 @@ DEBT: dict[str, int] = {
     # hooks rows, its subject, after its statement grew a line past the pin (345 over 344); 2026-12-02:
     # SHARED-CHECKOUT's seat-push clause grew it to 334, HOOKS-ARE-WIRED's mechanism tuple spends three lines back
     'src/dev_lab/dev/_rule_rows.py': 331,
-    'src/dev_lab/dev/_unit_tokens.py': 310,  # 408 raw; a token registry, 10 lines over
+    'src/dev_lab/dev/unit_tokens.py': 310,  # 408 raw; a token registry, 10 lines over
 }
 
 #: The ceiling on the escape hatch: total pinned debt in CODE lines. It went UP exactly once, on

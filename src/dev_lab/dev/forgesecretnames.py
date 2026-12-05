@@ -71,3 +71,7 @@ def listed(client: Reader, *, org: bool) -> int:
     for name in found:
         emit(name)
     return 0
+
+
+# ORIGINAL: the read-only secret-name list (2026-11-10); no consumer listed names.
+__provenance__ = ('original',)
