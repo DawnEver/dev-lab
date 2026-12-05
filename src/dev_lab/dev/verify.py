@@ -52,6 +52,7 @@ from lab_commons.outcomes import Conclusion
 from dev_lab.dev import cargostep, depneeds, diskfull, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
+from dev_lab.dev._verify_native import native_selection
 from dev_lab.dev._verify_tree import foreign_import_refusal
 from dev_lab.dev.changeselect import changed_selection
 from dev_lab.dev.forgeclaim import this_machine
@@ -346,8 +347,13 @@ def _env_refusal(root: Path, part: str, asked: tuple[str, ...], *, targeted: boo
 
     A native built from other inputs than the tree's (:mod:`dev_lab.dev.buildidentity`), so neither the run cache
     nor pytest ever judges a stale binary -- unless a targeted run's tests never import it
-    (:mod:`dev_lab.dev.nativescope`, which names why); or a part whose need maps to an extra it lacks (D78).
+    (:mod:`dev_lab.dev.nativescope`, which names why), or the runner routes the whole selection to Cargo.
+    A part may also require an extra this environment lacks (D78).
     """
+    if targeted and not part:
+        pytest_args, scripts, crates = native_selection(root, asked)
+        if crates and not (pytest_args or scripts):
+            return None
     stale = nativescope.gate(root, asked, targeted=targeted)
     try:
         return stale or (depneeds.missing_for_part(root, part) if part else None)

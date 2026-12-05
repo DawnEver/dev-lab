@@ -60,6 +60,20 @@ def test_a_valid_selection_runs_the_declared_door_over_exactly_its_files(repo: t
     assert declared.wall > 0
 
 
+def test_a_test_request_refuses_the_local_need_in_its_pinned_manifest(repo: tuple[Path, str]) -> None:
+    root, plain_sha = repo
+    manifest = root / 'pyproject.toml'
+    manifest.write_text(f'{_PYPROJECT}\n[tool.dev_lab.parts]\noptional_needs = ["linux"]\n', encoding='utf-8')
+    run_git(root, 'add', 'pyproject.toml')
+    run_git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'local only')
+    local_sha = git_out(root, 'rev-parse', 'HEAD')
+    manifest.write_text(_PYPROJECT, encoding='utf-8')
+    paths = ('tests/test_a.py',)
+    assert declared_request(root, plain_sha, TESTS, paths).needs == frozenset({'linux'})
+    with pytest.raises(UndeclaredRequest, match=rf'{local_sha[:12]} needs linux, a local need'):
+        declared_request(root, local_sha, TESTS, paths)
+
+
 @pytest.mark.parametrize(
     ('path', 'named'),
     [
