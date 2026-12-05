@@ -33,7 +33,19 @@ from lab_commons.log import emit
 
 from dev_lab.dev import buildidentity
 
-__all__ = ['KEY', 'adopt', 'held_back', 'main', 'missing', 'opted_out', 'pending', 'python_only', 'queued', 'refusal']
+__all__ = [
+    'KEY',
+    'adopt',
+    'held_back',
+    'main',
+    'missing',
+    'opted_out',
+    'pending',
+    'python_only',
+    'queued',
+    'refusal',
+    'set_source_only',
+]
 
 #: The per-worktree git config key; ``false`` declares a source-only lane.
 KEY: Final = 'lab.nativeBuild'
@@ -66,15 +78,15 @@ def _declared_here(root: Path) -> bool:
     return code == 0 and value == 'false'
 
 
-def _declare(root: Path, state: str) -> str:
-    """Write *state* (``on``/``off``) into *root*'s worktree config; the refusal naming a failed step, else ``''``."""
-    if state == 'off':
+def set_source_only(root: Path, *, enabled: bool) -> str:
+    """Set or clear the source-only declaration in *root*'s own config; a refusal, else ``''``."""
+    if enabled:
         steps = [('config', 'extensions.worktreeConfig', 'true'), ('config', '--worktree', KEY, 'false')]
     else:
         steps = [('config', '--worktree', '--unset-all', KEY)]
     for step in steps:
         code, said = _git(root, *step)
-        if code and not (state == 'on' and code == _UNSET):  # 5: the key was not set -- already on
+        if code and not (not enabled and code == _UNSET):  # 5: the key was not set -- already on
             return f'REFUSED: git {" ".join(step)} in {root} failed ({said}); {root} must be a git worktree.'
     return ''
 
@@ -83,7 +95,8 @@ def adopt(root: Path) -> str:
     """Keep a creation-time ``git -c lab.nativeBuild=false worktree add`` in *root*'s own config; the line it says."""
     if not opted_out(root) or _declared_here(root):
         return ''
-    return _declare(root, 'off') or f'[dep] {root} is a source-only lane: its creation-time {KEY}=false is kept.'
+    kept = f'[dep] {root} is a source-only lane: its creation-time {KEY}=false is kept.'
+    return set_source_only(root, enabled=True) or kept
 
 
 def _door_line(root: Path, state: str) -> str:
@@ -168,7 +181,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('root', nargs='?', type=Path, default=Path())
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    if refused := _declare(root, args.state):
+    if refused := set_source_only(root, enabled=args.state == 'off'):
         emit(refused)
         return 1
     emit(f'{root}: native build {"skipped (source-only lane)" if args.state == "off" else "on"}')

@@ -112,7 +112,7 @@ VERBS: Final = (
     (
         'start',
         'agent',
-        '[--take] <slug>/<feature>',
+        '[--take | --source-only] <slug>/<feature>',
         'claim pr/<slug>/<feature>: a new ref, a worktree, a draft PR; no slug: refused listing the module tasks',
     ),
     (
@@ -367,7 +367,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
             raise _usage(verb)
         if '/' not in words[0]:
             raise TaskRefused(taskmodules.unnamed(ledger(), words[0]))
-        return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry), dry=dry)
+        return _dry(taskclaim.claim(cwd, words[0], take=args.take, dry_run=dry, source_only=args.source_only), dry=dry)
     if verb in {'backlog', 'next'}:
         return _backlog(args, cwd)
     if verb == 'list':
@@ -469,6 +469,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--journal-only')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
+    parser.add_argument('--source-only', action='store_true')
     parser.add_argument('--seat')
     parser.add_argument('--session')
     parser.add_argument('--supersedes', action='append')
@@ -488,6 +489,8 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--answers', action='append')
     parser.add_argument('--module')
     args = parser.parse_args(argv)
+    if args.source_only and args.verb != 'start':
+        parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
     try:
         said = _run(args, cwd or Path.cwd())
     except (
