@@ -136,6 +136,7 @@ def test_a_foreign_denial_seen_after_a_tool_call_is_an_unremedied_wall(tmp_path:
         ('box: refused -- verify:x: not admitted -- no room within the queue limit', 'UNNAMED-BOX'),
         ('Exit code 1\nsomething was refused upstream', 'UNNAMED-REFUSAL'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
+        ('FIRST-REVIEW: fix -- the earlier mesh was refused\nbox: refused -- no room', 'UNNAMED-BOX'),
     ],
 )
 def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
@@ -540,6 +541,7 @@ _UNKNOWN_QUIET = {
     'netverb narration': _NETVERB,
     'merge-tree': _MERGE_TREE,
     'review verdict line': 'FIRST-REVIEW: land -- the seat approves\nfindings: none\n',
+    'review verdict describing a refusal': 'FIRST-REVIEW: fix -- the earlier mesh was refused\n',
 }
 
 
@@ -558,6 +560,7 @@ def test_a_statusless_codex_call_is_unknown_and_nothing_is_inferred_from_what_it
     [
         ('OTHER-RULE: refused -- a family refusal that names no door', 'OTHER-RULE'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
+        ('LANDING-NEEDS-FIRST-REVIEW-ANSWERED: refused -- unresolved review', 'LANDING-NEEDS-FIRST-REVIEW-ANSWERED'),
         ('[githooks] pre-commit: refused -- the checkout has no venv of its own', 'UNNAMED-REFUSAL'),
     ],
 )
