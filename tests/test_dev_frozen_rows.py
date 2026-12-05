@@ -2,7 +2,15 @@
 
 from __future__ import annotations
 
+from dev_lab.dev import frozen, walls
 from dev_lab.dev._frozen_rows import Citation, citation_problems, row_changes
+
+
+def test_rows_refusal_names_a_door_the_wall_ledger_can_see() -> None:
+    refusal = frozen._rows_refusal(['schema.toml [record.Solution] is RULED'])
+    assert walls.has_remedy(refusal)
+    assert '\nDoor: cite `User-Ruling: D<n>`' in refusal
+
 
 #: v1-migration D246 exactly as journaled (#1872): a titled row whose title is followed by ``(user, <date>; ...``.
 D246 = (
