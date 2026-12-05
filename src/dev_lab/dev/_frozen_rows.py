@@ -25,7 +25,11 @@ __all__ = ['DOOR', 'MODE', 'Citation', 'citation_problems', 'citations', 'parse_
 MODE: Final = 'rows'
 DOOR: Final = (
     'cite `User-Ruling: D<n>` (bare on a pr/<task>/... branch, else `User-Ruling: <task>/D<n>`) in the commit '
-    "message, where D<n> is the task journal row recording the user's own words ruling this change (no ruling yet: "
+    "message, where D<n> is the task journal row recording the user's own words ruling this change, written by "
+    '`python -m dev_lab.dev.task decide "<ruling>" --reason "<their words>"` (or `task ratify D<n> --reason '
+    '"<their words>" --session <id>`) -- every RULED-row edit counts, a moved evidence path included; folding a PR '
+    'that already carries its trailer, `git merge` it (a row exactly as a parent holds it needs no second ruling), '
+    'a squash or cherry-pick repeats its `User-Ruling` line (no ruling yet: '
     '`python -m dev_lab.dev.task ask "<question>" --option "<a>" --recommend a --frozen <path> --blocks <pr>`); a '
     'PROPOSED row needs none'
 )
