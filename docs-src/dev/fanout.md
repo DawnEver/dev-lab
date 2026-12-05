@@ -21,7 +21,9 @@ forge's job, not yours.
 - `--sync` installs exactly the committed `uv.lock` and never writes it (`uv sync --locked`); a lock that no longer
   matches `pyproject.toml` is refused naming the relock. Moving the lock -- a family kit included -- is
   `dep --lock-upgrade <tree> [--upgrade-package <kit>]`, which moves lab-commons with any `*-lab` kit and then
-  builds the new lock; commit the `uv.lock` it writes. The lock-lag check names that door when a kit falls behind.
+  builds the new lock; commit the `uv.lock` it writes. For a relock to be measured on the forge rather than built
+  on the workstation, add `--lock-only`: it writes the lock without updating the worktree environment. The lock-lag
+  check names the relock door when a kit falls behind.
 - Extras are installed ON DEMAND (D78). With no `--extra` and nothing declared, a sync installs the base
   dependencies and NO extra -- never every available one. A consumer declares the extras every worktree needs, and
   maps each test need (a resource marker, the need-set a part is named for) to the extra that serves it; explicit

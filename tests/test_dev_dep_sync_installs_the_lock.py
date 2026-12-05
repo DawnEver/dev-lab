@@ -73,6 +73,29 @@ def test_planted_control_a_relock_does_move_the_lock(tmp_path: Path, monkeypatch
     assert '--check' not in lock
 
 
+def test_lock_only_uses_the_lock_writer_without_syncing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _project(tmp_path)
+    monkeypatch.setattr(_dep_project, 'installed_uv_version', lambda _uv: uv_version())
+    monkeypatch.setattr(dep._dep_bootstrap, 'unbuildable', lambda *_a, **_kw: 'no local native builder')
+    calls: list[tuple[str, ...]] = []
+    argv = ['--lock-upgrade', '--upgrade-package', 'dev-lab', '--lock-only']
+    assert dep.main(argv, cwd=tmp_path, run=_runner(calls)) == 0
+    (lock,) = _verb(calls, 'lock')
+    moved = {lock[i + 1] for i, word in enumerate(lock) if word == '--upgrade-package'}
+    assert moved == {'dev-lab', 'lab-commons'}
+    assert not _verb(calls, 'sync')
+    assert not (tmp_path / '.venv').exists()
+
+
+@pytest.mark.parametrize('argv', [['--sync'], ['--lock-upgrade', '--extra', 'dev']])
+def test_lock_only_refuses_install_options(tmp_path: Path, argv: list[str], capsys: pytest.CaptureFixture[str]) -> None:
+    calls: list[tuple[str, ...]] = []
+    with pytest.raises(SystemExit):
+        dep.main([*argv, '--lock-only'], cwd=tmp_path, run=_runner(calls))
+    assert '--lock-only requires --lock-upgrade' in capsys.readouterr().err
+    assert not calls
+
+
 def test_a_stale_lock_is_refused_by_name_with_the_relock_door(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
