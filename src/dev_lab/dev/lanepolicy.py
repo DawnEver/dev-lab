@@ -16,7 +16,7 @@ import dataclasses
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from lab_commons.compute.probe import OS_NAMES
 from lab_commons.hpc.declared import pyproject_at
@@ -182,8 +182,9 @@ def policy_from(text: str, origin: str) -> Policy:
 def _derived(rows: object, origin: str) -> tuple[Derived, ...]:
     """The declared ``derived`` rows; a row naming no branch or no producer, or any other key, is refused."""
     found: list[Derived] = []
-    for row in rows if isinstance(rows, list) else [rows]:
-        fields = row if isinstance(row, dict) else {}
+    listed: list[object] = cast('list[object]', rows) if isinstance(rows, list) else [rows]
+    for row in listed:
+        fields: dict[str, object] = cast('dict[str, object]', row) if isinstance(row, dict) else {}
         named = [fields.get(key) for key in ('branch', 'producer')]
         if set(fields) != {'branch', 'producer'} or not all(isinstance(one, str) and one.strip() for one in named):
             msg = (
@@ -191,5 +192,6 @@ def _derived(rows: object, origin: str) -> tuple[Derived, ...]:
                 f'regenerates it, each row {_DERIVED_ROW}'
             )
             raise ValueError(msg)
-        found.append(Derived(fields['branch'].strip(), fields['producer'].strip()))
+        branch, producer = (str(one).strip() for one in named)
+        found.append(Derived(branch, producer))
     return tuple(found)

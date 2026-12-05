@@ -158,7 +158,7 @@ def _fix_helpers(
     store: Path | None,
 ) -> list[str]:
     """Switch each declared host to the store once it holds every declared login -- never before (cut-off forge)."""
-    said = []
+    said: list[str] = []
     lines = forgecredential.store_lines(forgecredential.STORE if store is None else store)
     for host in sorted(dev.get('forges', {})):
         if (
@@ -273,9 +273,9 @@ def complete(
 def load_enrollment(plan: Path, steps: Path) -> Enrollment:
     """The enrollment a written plan and steps file describe (the mints read back from the steps)."""
     body = json.loads(plan.read_text(encoding='utf-8'))
-    mints = []
+    mints: list[tuple[str, str]] = []
     for step in json.loads(steps.read_text(encoding='utf-8')).get('steps', []):
-        argv = step.get('argv', [])
+        argv: list[str] = [str(one) for one in step.get('argv', [])]
         mints.append((argv[argv.index('--login') + 1], argv[argv.index('--name') + 1]))
     return Enrollment(plan, steps, digest(body), tuple(mints))
 
@@ -299,7 +299,7 @@ def _forge_file(source: Path, given: Path | None, dev: Mapping[str, Any]) -> Pat
     if given is not None:
         return given
     wanted = set(dev.get('forges', {}))
-    found = []
+    found: list[Path] = []
     for path in sorted((source / 'hosts').glob('*.toml')):
         try:
             sites = tomllib.loads(path.read_text(encoding='utf-8')).get('ops', {}).get('caddy', {}).get('sites', [])

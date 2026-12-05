@@ -390,7 +390,9 @@ def _admitted(args: argparse.Namespace, path: Path) -> tuple[Deployment, Mapping
         return str(broken)
     if isinstance(spec, str):
         return spec
-    semantics = {} if args.remove else account_role(spec.role, args.fleet_role, args.role_table)
+    semantics: Mapping[str, Any] | str = (
+        {} if args.remove else account_role(spec.role, args.fleet_role, args.role_table)
+    )
     if isinstance(semantics, str):
         return semantics
     # CI-PAUSED gates the serving cron; a research deploy has none

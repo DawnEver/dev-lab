@@ -667,7 +667,9 @@ def test_a_repo_row_declares_the_parts_this_account_produces_first_and_it_reads_
     spec = deploy_spec.Deployment('h', '/r/src', '3.13', (affined, deploy_spec.Repo('b', 'https://x/b', 'r')))
     path = _write(tmp_path / 'config.toml', deploy_spec.render(spec))
     assert deploy_spec.load(path) == spec
-    assert [repo.verify for repo in deploy_spec.load(path).repos] == [('tests/*',), ()], 'PLANTED CONTROL: b has none'
+    loaded = deploy_spec.load(path)
+    assert loaded is not None
+    assert [repo.verify for repo in loaded.repos] == [('tests/*',), ()], 'PLANTED CONTROL: b has none'
 
 
 def test_the_retired_serve_key_is_refused_by_name_with_its_remedy(tmp_path: Path) -> None:
@@ -878,7 +880,9 @@ def test_a_tick_whose_refresh_spent_its_wall_serves_nothing_and_says_so(
     left = tickwall.Wall(record, 3600.0)
     assert tick.tick('alpha', home=box.home, config=box.machine, tools=box.tools, run=run, wall=left) == 0
     assert served == [left]
-    assert tickholder.read(record).phase == 'serving alpha'
+    held = tickholder.read(record)
+    assert held is not None
+    assert held.phase == 'serving alpha'
 
 
 def test_the_tick_wall_is_the_schedule_tick_wall_default_40_minutes(tmp_path: Path) -> None:
@@ -1278,7 +1282,9 @@ def _alias_declare(role: str) -> tuple[str, ...]:
 def test_a_research_deploy_through_the_login_alias_passes_on_any_node_and_records_the_alias(box: Box) -> None:
     """A research account installs no cron line, so it needs no node pin: its host is the grant's alias."""
     assert box.run(*_alias_declare(deploy_spec.RESEARCH), host='login04.int.cluster') == 0
-    assert deploy_spec.load(box.machine).host == 'login.example'
+    loaded = deploy_spec.load(box.machine)
+    assert loaded is not None
+    assert loaded.host == 'login.example'
     assert box.run(host='login07.int.cluster') == 0, 'the alias landed on another node: still the same account'
 
 

@@ -61,7 +61,7 @@ _SRC = ConfigSource(Path('unread'), _URL)
 def _division(hpc: dict[str, Any]) -> Division:
     """The division of a machine reaching *hpc*'s grants, through the one reader (:func:`division_of`)."""
     grants = tuple(
-        Grant(user=g['user'], hosts=('login01.example',), slurm_account='acct', qos='', role=g.get('role', ''))
+        Grant(user=g['user'], hosts=('login01.example',), slurm_account='acct', qos={}, role=g.get('role', ''))
         for g in hpc.get('grant', [])
     )
     return division_of(Machine(session=None, grants=grants, roles=hpc.get('roles') or {}))
