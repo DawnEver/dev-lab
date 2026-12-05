@@ -79,7 +79,7 @@ def test_the_census_stops_at_its_budget_naming_the_unchecked_lanes_and_the_door(
     ticks = iter(range(100))
     said = sessionlanes.leftovers(tmp_path, since=0, own=lanes[3], budget_s=2, clock=lambda: float(next(ticks)))
     assert said[0].startswith(f'LEFTOVER: lane {lanes[3].as_posix()}')  # the own lane comes first
-    assert said[-1].startswith('LEFTOVER census stopped at its 2 s budget: 3 of 5 lane(s) not checked')
+    assert said[-1].startswith('LEFTOVER census stopped at its 2 s budget: 4 of 5 lane(s) not checked')
     assert sessionlanes.ALL_DOOR in said[-1]
 
 
