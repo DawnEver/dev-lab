@@ -7,6 +7,8 @@ of :mod:`dev_lab.dev.nativelane`: a bootstrap whose declared natives must build 
 
 from __future__ import annotations
 
+import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from lab_commons.log import emit
@@ -17,21 +19,23 @@ from dev_lab.dev import (
     buildidentity,
     nativelane,
     toolchain,
+    venvcurrent,
     venvfollow,
     venvprune,
+    venvshare,
     worktreeseeds,
 )
 from dev_lab.dev._dep_aftersync import after_sync
 from dev_lab.dev._dep_network import failure_line
 from dev_lab.dev._dep_publish import publish_built
+from dev_lab.dev.venvpointer import POINTER
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
-    from pathlib import Path
 
     from dev_lab.dev.liverun import Census
 
-__all__ = ['floor_after', 'in_phases', 'prerequisites', 'settle', 'sync_refusal', 'unbuildable']
+__all__ = ['borrow', 'floor_after', 'in_phases', 'prerequisites', 'settle', 'sync_refusal', 'unbuildable']
 
 
 def unbuildable(root: Path, environment: dict[str, str], *, dry_run: bool) -> str | None:
@@ -56,6 +60,30 @@ def prerequisites(root: Path, *, run: Callable[..., Any], environment: dict[str,
     for gap in toolchain.diagnose(root):
         emit(gap.line())
     return _dep_python.fetch_python(root, run=run, environment=environment)
+
+
+def borrow(root: Path, *, run: Callable[..., Any], census: Census) -> int | None:
+    """Publish an overlay on another worktree's built env of *root*'s key (:mod:`.venvshare`); ``None``: build.
+
+    Runs inside the bootstrap's :func:`~dev_lab.dev.venvcurrent.exclusive_build`. A borrow that fails to lay is
+    dropped and named, and the bootstrap builds as before: borrowing only ever saves a build.
+    """
+    key = venvfollow.env_key(root)
+    if (found := venvshare.donor(root, key, stamp=venvfollow.ENV_STAMP)) is None:
+        return None
+    donor_root, env = found
+    prefix = venvcurrent.fresh(root)
+    try:
+        venvshare.lay_overlay(root, prefix, donor_root, env)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        venvcurrent.abandon(prefix)
+        emit(f'[dep] could not borrow {env} ({exc}); building {root}`s own environment instead')
+        return None
+    emit(f'[dep] borrowing {env} (built in {donor_root} at this env key): an overlay, no resolution built')
+    if code := publish_built(root, prefix, Path(root) / POINTER, ok=True, census=census):
+        return code
+    venvfollow.stamp(root, key)
+    return after_sync(root, str(venvfollow.venv_python(root)), run=run)
 
 
 def in_phases(

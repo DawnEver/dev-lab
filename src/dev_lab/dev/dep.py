@@ -362,13 +362,21 @@ def _run(
     if bootstrapping and (why := _dep_bootstrap.prerequisites(root, run=run, environment=environment)):
         emit(f'REFUSED: {why}')
         return 1
+    natives = buildidentity.declared(root)
+    # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source.
+    if (
+        bootstrapping
+        and not locking
+        and not natives
+        and (code := _dep_bootstrap.borrow(root, run=run, census=census)) is not None
+    ):
+        return code
     if locking:
         code = _dep_project.lock_upgrade(
             root, base, run=run, dry_run=args.dry_run, environment=environment, packages=args.upgrade_package
         )
         if code:
             return code
-    natives = buildidentity.declared(root)
     sync = functools.partial(
         _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
     )
