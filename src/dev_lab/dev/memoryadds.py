@@ -46,6 +46,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -92,7 +93,16 @@ class MemoryAddsError(RuntimeError):
 
 
 def _run(root: Path, *args: str) -> tuple[int, str, str]:
-    done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, check=False, timeout=_GIT_TIMEOUT_S)
+    try:
+        done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, check=False, timeout=_GIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired as error:
+        msg = (
+            f'git {" ".join(args[:2])} did not finish in {_GIT_TIMEOUT_S} s, so nothing could be judged. '
+            'Remedy: a slow or locked repo (a concurrent gc, an antivirus scan, a network drive) is the usual cause; '
+            'retry the push once it is idle. If it recurs, the judgment itself is the defect: report '
+            '`dev_lab.dev.memoryadds` with the ref and path counts (`git for-each-ref refs/remotes/origin`).'
+        )
+        raise MemoryAddsError(msg) from error
     return done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace').strip()
 
 
@@ -286,26 +296,33 @@ def _published(root: Path, head: str, rows: list[tuple[str, str, str]]) -> set[s
 
     Such a path was judged where it was published; a range that carries it (a merge-base fallen back past an
     integration merge commit, #6602) neither adds nor edits it.
+
+    One ``ls-tree`` per revision lists the memory blobs under the memory roots the paths sit in: a
+    ``<ref>:<path>`` probe that misses costs a quarter second on Windows, and a branch adding 45 entries
+    against 50 origin refs made 2,295 of them -- 8 minutes, past the git timeout.
     """
     paths = sorted({new for status, _, new in rows if status in 'ACM' and is_memory(new)})
     refs = _git(root, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').split()
     if not paths or not refs:
         return set()
-    queries = [f'{rev}:{path}' for rev in (head, *refs) for path in paths]
-    done = _door.run(
-        [_GIT, '-C', str(root), 'cat-file', '--batch-check=%(objectname)'],
-        input='\n'.join(queries).encode('utf-8'),
-        capture_output=True,
-        check=False,
-        timeout=_GIT_TIMEOUT_S,
-    )
-    if done.returncode != 0:
-        msg = f'git cat-file --batch-check failed: {done.stderr.decode("utf-8", "replace").strip()}'
-        raise MemoryAddsError(msg)
-    blobs = [line.split()[0] for line in done.stdout.decode('utf-8', 'replace').splitlines()]
-    ours = dict(zip(paths, blobs[: len(paths)], strict=True))
-    held = {(paths[i % len(paths)], blob) for i, blob in enumerate(blobs[len(paths) :])}
-    return {path for path, blob in ours.items() if (path, blob) in held}
+    wanted = set(paths)
+    roots = sorted({path[: path.index(MEMORY_DIR) + len(MEMORY_DIR) - 1] for path in paths})
+
+    def blobs(rev: str) -> dict[str, str]:
+        out = _git(root, 'ls-tree', '-r', '-z', '--full-tree', rev, '--', *roots)
+        held: dict[str, str] = {}
+        for record in filter(None, out.split('\0')):
+            meta, path = record.split('\t', 1)
+            if path in wanted:
+                held[path] = meta.split()[2]
+        return held
+
+    ours = blobs(head)
+    published: set[str] = set()
+    for ref in refs:
+        theirs = blobs(ref)
+        published |= {path for path, blob in ours.items() if theirs.get(path) == blob}
+    return published
 
 
 def pushed(root: Path, ref_lines: str) -> tuple[str, ...]:
