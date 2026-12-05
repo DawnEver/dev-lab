@@ -129,7 +129,8 @@ def _python() -> str:
 
 def _refusal(what: str) -> str:
     remedy = REMEDY.replace('{python}', _python())
-    return f'{RULE_ID}: {what} -- {HAZARD} {remedy}\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
+    cause = f'{RULE_ID}: {what} -- {HAZARD}'
+    return f'{cause}\nDoor: {remedy}\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
 
 
 def parse(text: str) -> Freeze:
@@ -258,7 +259,7 @@ def _staged_freeze(root: Path) -> Freeze | None:
 def _rows_refusal(problems: list[str]) -> str:
     return (
         f'{RULE_ID}: {"; ".join(problems)} -- a RULED row of a rows-mode path changes, and a row is promoted to '
-        f'RULED, only under a user ruling (v1-migration D401). Door: {_frozen_rows.DOOR}.\n'
+        f'RULED, only under a user ruling (v1-migration D401).\nDoor: {_frozen_rows.DOOR}.\n'
         'details: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
     )
 
