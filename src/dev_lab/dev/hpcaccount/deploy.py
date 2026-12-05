@@ -103,7 +103,17 @@ from dev_lab.dev.hpcaccount.spec import (
     tick_environment,
     tick_wait,
 )
-from dev_lab.dev.hpcaccount.steps import Step, Tools, crontab, declared, env_key, login, uncrontab, update
+from dev_lab.dev.hpcaccount.steps import (
+    RESEARCH_NO_CRON,
+    Step,
+    Tools,
+    crontab,
+    declared,
+    env_key,
+    login,
+    uncrontab,
+    update,
+)
 from dev_lab.dev.venvpointer import shell_interpreter
 
 __all__ = ['deploy', 'femm_in_job', 'main', 'slurm_dirs']
@@ -252,7 +262,13 @@ def _cron(
     slurm: Sequence[str],
     setup: Sequence[str],
 ) -> int:
-    """The one marked line, ticking every repo not refused: a refused repo is left out, so a broken one never runs."""
+    """The one marked line, ticking every repo not refused: a refused repo is left out, so a broken one never runs.
+
+    A role that does not serve is refused before any line is written: research hosts carry no scheduled task.
+    """
+    if not serves:
+        emit(f'  [cron] refused: {RESEARCH_NO_CRON} ({spec.role} account)', err=True)
+        return 2
     emit(
         f'[cron] the one marked line, every served repo ({spec.role} account: {"serves" if serves else "never serves"})'
     )
