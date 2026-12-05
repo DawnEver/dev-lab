@@ -259,3 +259,23 @@ def test_a_detached_deploy_fleet_is_live_work_up_to_its_own_wall(tmp_path: Path)
     inner = 'C:/k/.claude/worktrees/deploy-at-integration-x/.venv/Scripts/python.exe -m dev_lab.dev.hpcaccount '
     assert _find([_p(81, 999, inner + 'deploy-fleet --account=u1 --pinned abc', age=DEPLOY_S)], tmp_path) == []
     assert _find([_p(82, 999, line, age=3 * DEPLOY_S)], tmp_path) == [82]
+
+
+def test_a_consent_code_watcher_inside_its_timeout_bound_is_never_reaped(tmp_path: Path) -> None:
+    """2026-12-05 night retro: the reaper stopped consent-code watchers as "family-module, parent dead".
+
+    The exact line: ``timeout 15m bash -c "tail -f output/logs/<d>/consent/code.txt | ..."`` -- a bounded watcher, so
+    the ``bash -c`` under ``timeout 15m`` and every child of it are live until the bound (D496, #1587).
+    """
+    code = 'output/logs/26/12/05/consent/code.txt'
+    grant = f'{_OLD_VENV} -m dev_lab.ops.consent grant output/logs/26/12/05/consent/freeze-abc.json --code -'
+    watcher = f'timeout 15m bash -c "tail -f {code} | head -1 | {grant}"'
+    census = [
+        _p(200, 999, watcher, age=700.0),
+        _p(201, 200, f'{_SHELL} -c "tail -f {code} | head -1 | {grant}"', age=699.0),
+        _p(202, 201, f'tail -f {code}', age=698.0),
+        _p(203, 201, grant, age=698.0),
+    ]
+    assert _find(census, tmp_path) == []
+    orphan = _p(204, 999, grant, age=700.0)
+    assert _find([orphan], tmp_path) == [204], 'PLANTED CONTROL: the same module unbounded, past its budget, is reaped'

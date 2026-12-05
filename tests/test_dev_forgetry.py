@@ -20,8 +20,8 @@ from dev_lab.dev.forgerequest import (
     TESTS,
     Declared,
     declared_request,
-    parse_deadline,
-    request_body,
+    parse_line,
+    request_line,
 )
 from dev_lab.dev.forgetry import room
 from dev_lab.dev.roles import HPC, Executor, Roles
@@ -106,11 +106,14 @@ def test_a_jmag_try_needs_a_windows_card_with_jmag() -> None:
     assert fits == ['g']
 
 
-def test_a_deadline_round_trips_through_the_body_and_a_naive_one_is_none() -> None:
-    body = request_body(TESTS, 'a' * 40, ('tests/test_plain.py',), deadline=NOW)
-    assert parse_deadline(body) == NOW
-    assert parse_deadline('deadline = "2026-10-24T12:00:00"\n') is None
-    assert parse_deadline(request_body(TESTS, 'a' * 40)) is None
+def test_a_deadline_round_trips_through_the_asker_line_and_a_naive_one_is_no_request() -> None:
+    timed = parse_line(request_line('bob', ('tests/test_plain.py',), deadline=NOW))
+    assert timed is not None
+    assert timed.deadline == NOW
+    assert parse_line('asked by bob; until 2026-10-24T12:00:00') is None, 'a deadline without its zone is no line'
+    untimed = parse_line(request_line('bob'))
+    assert untimed is not None
+    assert untimed.deadline is None
 
 
 #: The roles a repo binds: its tests on the cluster seats of grant role ``vera``; every other role elsewhere.

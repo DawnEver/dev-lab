@@ -80,7 +80,9 @@ def test_a_retired_session_record_is_never_read(tmp_path: Path, monkeypatch: pyt
 
 def test_a_task_slug_is_read_from_a_nested_head_only() -> None:
     assert taskledger.slug_on('pr/toolchain/a') == 'toolchain'
-    assert taskledger.slug_on('train/vendor-programs') == 'vendor-programs', 'a module branch names its task (D553)'
+    assert taskledger.slug_on(f'pr/vendor-programs/{taskledger.INTEGRATION_FEATURE}') == 'vendor-programs', (
+        "a task's one integration branch names its task (D558)"
+    )
     for other in (
         'pr/toolchain',
         'pr/toolchain/',
@@ -88,9 +90,8 @@ def test_a_task_slug_is_read_from_a_nested_head_only() -> None:
         'lane/x/y',
         None,
         'pr/Bad_Slug/a',
-        'train/',
-        'train/a/b',
-        'train/Bad_Slug',
+        'train/vendor-programs',
+        'pr/Bad_Slug/integration',
     ):
         assert taskledger.slug_on(other) is None, other
 
@@ -147,7 +148,7 @@ def test_dev_lab_binds_nothing_so_its_venv_cannot_block_a_prompt() -> None:
     names = module_names(taskledger)
     assert 'task_of' in names, 'planted control: the reader the module keeps is found'
     assert not {'bind', 'main', 'binding', 'binding_path'} & names
-    assert 'pr/<slug>/<feature>' in taskledger.DOOR
+    assert 'pr/<slug>/integration' in taskledger.DOOR
 
 
 def _store(checkout: Path) -> Path:

@@ -533,11 +533,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     try:
         command = spelled(args.command)
+    # A REFUSAL is stdout's FIRST line and a non-zero exit, so a caller piping stdout through grep or head still sees
+    # it (v1 #3239 gap B); stderr alone vanished behind `2>/dev/null` and a pipe's exit status.
     except NotANetworkVerb as refused:
-        emit(str(refused), err=True)
+        emit(str(refused))
         return 2
     if unwired_refusal := _unwired_push(command, Path(args.cwd or Path.cwd())):
-        emit(unwired_refusal, err=True)
+        emit(unwired_refusal)
         return 2
     report = run_network_verb(
         command, attempts=args.attempts, backoff_s=args.backoff, timeout=args.timeout, cwd=args.cwd

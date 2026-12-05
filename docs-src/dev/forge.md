@@ -344,21 +344,25 @@ The cluster serve (`lab_commons.hpc`) does not read the registry.
 ## Scheduling
 
 One work queue, derived from git and the forge every tick and never stored. Each candidate is a part a ref's
-newest commit lacks, or a request issue.
+newest commit lacks, or a request status on a served head (user ruling D525).
 
 - **Candidates** (`forgeschedule.candidates`), the same on every host: the integration branch
   (`integration`), every open PR into it (`pr`), every other origin branch the ONE CLASS RULE names
   (`classes_by_ref`, ordered, first match: `feat/*` and `fix/*` are `feature`, `lane/*` is `branch` by
-  default; a branch no pattern matches is not served), and every open issue labeled `forge:request`
-  (`request`: a body naming `producer = "<name>"` and `sha = "<40-hex>"`; the producer is declared at that
-  sha under `[tool.dev_lab.requests.<name>]` with `argv`, its need-set `needs` and its size `cpu`,
-  `mem_gb`, `wall_h` (an unsized row is refused), admitted like a part and claimed on context `request/<n>`
-  -- `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>`, which refuses
-  a sha origin does not serve or that commits no `uv.lock`. A host runs a request off origin's integration
-  branch and trunk only for a login its machine file lists in `[requests] authors`; it waits, named, while a
-  git source of its lock or submodules is unreachable here, and is told once on its issue after
-  `request_unadmitted`. A success is labeled `request:done` with its record path and sha256s, and
-  closed (user ruling 2026-11-19); a failure stays open. A ref's tip is one candidate per
+  default; a branch no pattern matches is not served), and every request those heads carry (`request`: ONE
+  `pending` commit status in context `request/<producer>` on the head, its description the asker line
+  `asked by <user>; paths a,b; until <iso>`, continued past the forge's limit; the producer is declared at that
+  sha under `[tool.dev_lab.requests.<name>]` with `argv`, its need-set `needs` and its size `cpu`, `mem`,
+  `wall` (an unsized row is refused), admitted like a part, claimed and settled in the same context --
+  `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>` or `forge try <paths>`,
+  which refuse a sha origin does not serve, that commits no `uv.lock`, or that no served ref heads; asking again
+  overwrites the record in place. A host runs a request off origin's integration branch and trunk only for a
+  login its machine file lists in `[requests] authors` (the login the forge recorded posting the request); it
+  waits, named, while a git source of its lock or submodules is unreachable here, and its PR is told once after
+  `request_unadmitted`. Its verdict (`success`, `failure`) overwrites the request status, naming the host and
+  its record. When a PR head moves on, the poller carries each request still waiting unclaimed or failed onto
+  the new head, and settles an unclaimed one past its deadline `error` (`dev_lab.dev.forgerequestreap`). A
+  ref's tip is one candidate per
   part it needs (`base`, and every part its posted parts hand to). The same rule names those
   children ([the integration branch](integration.md)).
 - **Value** is `base[class] + boost + aging_rate * wait_hours`; a claimer takes the highest
@@ -395,7 +399,7 @@ classes_by_ref = {"feat/*" = "feature", "fix/*" = "feature", "lane/*" = "branch"
 coalesce = ["integration", "feature", "pr"]       # one run per (ref, part) in flight; the tip waits behind it
 served_first = ["integration", "pr"]              # served strictly before every other class, in this order
 oldest_first = ["pr"]                             # ordered by age, not score
-request_label = "forge:request"
+request_label = "forge:request"                   # read only to refuse and drain a request issue (D525)
 prior_cost = "4 h"
 request_unadmitted = "6 h"
 ```

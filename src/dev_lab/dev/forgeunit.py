@@ -70,7 +70,6 @@ from dev_lab.dev.forgepublish import publish
 from dev_lab.dev.forgerecordkeep import UNIT_RESULT
 from dev_lab.dev.forgerecords import attach, listing
 from dev_lab.dev.forgerequest import UNIT, Declared, UndeclaredRequest
-from dev_lab.dev.forgeschedule import load_schedule
 from dev_lab.dev.forgework import Client
 
 __all__ = [
@@ -362,8 +361,8 @@ def offering(
             ref = store.put(run_id(sha, UNIT, unit_hash[:16], now()), bundle)
         vendor = () if env is not None else (unit.engine.name,)
         job = UnitJob(unit_hash, ref, unit.demand, unit.wall_s, tuple(sorted({*vendor, *seats(unit.demand)})))
-        issue = publish(root, client, UNIT, sha, label=load_schedule(root).request_label, paths=job.paths())
-        return f'#{issue.number}'
+        posted = publish(root, client, UNIT, sha, paths=job.paths(), key=unit_hash[:16])
+        return f'{posted.context} at {sha[:12]}'
 
     return offer
 

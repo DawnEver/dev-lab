@@ -1,108 +1,128 @@
-"""Request issues as :class:`~lab_commons.compute.model.Candidate` jobs, for :mod:`dev_lab.dev.forgeschedule`.
+"""Request statuses as :class:`~lab_commons.compute.model.Candidate` jobs, for :mod:`dev_lab.dev.forgeschedule`.
 
-Every request's producer and sha come from its body, its need-set from what that sha declares; the declarations
-of every listed request are prefetched in ONE git child. Carved out of ``forgeschedule`` to keep it inside the
-module-size band.
+A request is ONE ``request/<producer>`` commit status on a served head (user ruling D525): :func:`requests_on` reads
+every one a head's status history holds, its asker line kept from the post that asked it (a claim and a verdict
+overwrite the head's latest status, never the history). :func:`request_candidates` turns the waiting ones into jobs,
+their need-sets as their sha declares them; the declarations of every listed request are prefetched in ONE git child.
+Carved out of ``forgeschedule`` to keep it inside the module-size band.
 """
 
 from __future__ import annotations
 
-import re
-from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Final
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from lab_commons.compute.model import REQUEST, Candidate
 from lab_commons.hpc.shell import FULL
 
+from dev_lab.dev.forgeclaim import REFUSED_AT_COMMIT, Claim
 from dev_lab.dev.forgerequest import (
-    SEAT_LABEL,
-    TASK_LABEL,
+    CONTEXT_PREFIX,
+    Asked,
     UndeclaredRequest,
+    context_producer,
     declared_request,
-    parse_body,
-    parse_deadline,
-    parse_paths,
-    parse_seat,
-    parse_task,
+    parse_line,
     prefetch_requests,
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Sequence
+    from datetime import datetime
     from pathlib import Path
 
     from dev_lab.dev.forgerequest import Declared
+    from dev_lab.dev.forgestatus import CommitStatus
 
-__all__ = ['issue_labels', 'request_candidates']
-
-_REQUEST_SHA: Final = re.compile(r'^\s*sha\s*=\s*["\'](?P<sha>[^"\'\n]*)["\']', re.MULTILINE)
-_REQUEST_HOST: Final = re.compile(r'^\s*host\s*=\s*["\'](?P<host>[\w./-]+)["\']', re.MULTILINE)
+__all__ = ['Request', 'request_candidates', 'requests_on']
 
 
-def issue_labels(raw: Mapping[str, Any]) -> tuple[str, ...]:
-    """The label names a raw forge issue carries."""
-    return tuple(str(label['name']) for label in raw.get('labels') or ())
+@dataclass(frozen=True)
+class Request:
+    """One request a head carries: its context, what its asker line says, the post that asked, and its latest post."""
+
+    context: str
+    asked: Asked
+    asking: CommitStatus
+    latest: CommitStatus
+
+    @property
+    def producer(self) -> str:
+        """The producer it asks for: its context's ``request/<producer>[:<key>]``."""
+        return context_producer(self.context)
+
+    @property
+    def unclaimed(self) -> bool:
+        """Pending and no claim: its latest post is the asker line itself (nobody took it yet)."""
+        return self.latest.state == 'pending' and Claim.parse(self.latest.description) is None
+
+    @property
+    def failed(self) -> bool:
+        """Settled ``failure``: a need its asker still holds (carried onto a new head)."""
+        return self.latest.state == 'failure'
+
+    @property
+    def waiting(self) -> bool:
+        """Not settled: pending (asked or claimed), or an ``error`` release that is no refusal at its commit."""
+        if self.latest.state == 'pending':
+            return True
+        return self.latest.state == 'error' and REFUSED_AT_COMMIT not in self.latest.description
 
 
-def pin_labels(body: str) -> tuple[str, ...]:
-    """The labels a request pinned to a research seat rides on: its seat and its task (``forge request --seat``)."""
-    seat, task = parse_seat(body), parse_task(body)
-    return ((f'{SEAT_LABEL}{seat}',) if seat else ()) + ((f'{TASK_LABEL}{task}',) if task else ())
+def requests_on(statuses: Sequence[CommitStatus]) -> tuple[Request, ...]:
+    """Every request a head's *statuses* (its history, oldest first) carry, by context; one never asked is none."""
+    asking: dict[str, tuple[Asked, CommitStatus]] = {}
+    latest: dict[str, CommitStatus] = {}
+    for status in sorted(statuses, key=lambda one: one.id):
+        if not status.context.startswith(CONTEXT_PREFIX):
+            continue
+        latest[status.context] = status
+        if status.state == 'pending' and (asked := parse_line(status.description)) is not None:
+            asking[status.context] = (asked, status)
+    return tuple(Request(context, asked, post, latest[context]) for context, (asked, post) in sorted(asking.items()))
 
 
 def request_candidates(
     root: Path,
-    issues: Sequence[Mapping[str, Any]],
+    heads: Sequence[tuple[str, int]],
+    history: Callable[[str], Sequence[CommitStatus]],
     repo: str,
     now: datetime,
     *,
     late: str,
-    say: Callable[[str], None],
     declare: Callable[..., Declared] = declared_request,
 ) -> list[Candidate]:
-    """Every request issue in *issues* as a job; one past its deadline is refused with the *late* reason.
+    """Every waiting request on *heads* (``(sha, PR number)``) as a job; one unclaimed past its deadline refused.
 
-    A request whose producer is undeclared is still listed (part ``''``): the claim pass refuses it by name.
-    One naming no full sha is work at no commit: it is SKIPPED and said, one line naming the issue.
+    A request whose producer is undeclared is still listed (part ``''``): the claim pass refuses it by name. Its
+    origin is the login the forge recorded posting its asker line, never the line's own text.
     """
-    found = []
-    asks = [(parse_body(body), parse_paths(body)) for body in (raw.get('body') or '' for raw in issues)]
-    prefetch_requests(root, [(sha, producer, paths) for (producer, sha), paths in asks if sha])  # ONE git child
-    for raw in issues:
-        body = raw.get('body') or ''
-        producer, sha = parse_body(body)
-        if not sha:
-            named = _REQUEST_SHA.search(body)
-            got = f' (got "{named["sha"]}")' if named else ''
-            say(f'[serve] skipped request issue #{raw["number"]}: its body names no 40-hex `sha`{got}')
-            continue
-        paths = parse_paths(body)
-        created = raw.get('created_at') or ''
-        since = datetime.fromisoformat(created).astimezone(UTC) if created else now
+    found = [(sha, number, one) for sha, number in heads for one in requests_on(history(sha)) if one.waiting]
+    prefetch_requests(root, [(sha, one.producer, one.asked.paths) for sha, _number, one in found])  # ONE git child
+    jobs = []
+    for sha, number, one in found:
         try:
-            platform = declare(root, sha, producer, paths).part
+            platform = declare(root, sha, one.producer, one.asked.paths).part
         except UndeclaredRequest:
             platform = ''
-        number = int(raw['number'])
-        host = _REQUEST_HOST.search(body)
-        deadline = parse_deadline(body)
-        refused = f'{late}: unclaimed at its deadline {deadline.isoformat()}' if deadline and now > deadline else ''
-        found.append(
+        deadline = one.asked.deadline
+        late_now = deadline is not None and now > deadline and one.unclaimed
+        jobs.append(
             Candidate(
                 repo,
-                f'issue/{number}',
+                one.context,
                 sha,
                 platform,
                 REQUEST,
-                since,
+                one.asking.created or now,
                 FULL,
-                labels=issue_labels(raw) + pin_labels(body),
+                labels=one.asked.labels,
                 number=number,
-                origin=str((raw.get('user') or {}).get('login', '')),
-                origin_host=host['host'] if host else '',
-                producer=producer,
-                paths=paths,
-                refused=refused,
+                origin=one.asking.creator,
+                origin_host=one.asked.host,
+                producer=one.producer,
+                paths=one.asked.paths,
+                refused=f'{late}: unclaimed at its deadline {deadline.isoformat()}' if late_now and deadline else '',
             )
         )
-    return found
+    return jobs

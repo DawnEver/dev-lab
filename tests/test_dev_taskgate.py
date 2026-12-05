@@ -63,7 +63,7 @@ def test_an_agent_on_no_task_branch_is_refused_naming_the_branch_door(tmp_path: 
     assert said is not None
     assert taskgate.RULE in said
     assert 'main is none' in said, 'the refusal names the branch it judged'
-    assert 'pr/<slug>/<feature>' in said
+    assert 'pr/<slug>/integration' in said
     assert '/task open' in said
 
 
