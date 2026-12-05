@@ -103,6 +103,8 @@ if TYPE_CHECKING:
 __all__ = [
     'CONTEXT_PREFIX',
     'LOCK_FILE',
+    'SEAT_LABEL',
+    'TASK_LABEL',
     'TESTS',
     'UNIT',
     'Declared',
@@ -114,6 +116,8 @@ __all__ = [
     'parse_deadline',
     'parse_paths',
     'parse_ref',
+    'parse_seat',
+    'parse_task',
     'prefetch_requests',
     'request_body',
     'request_context',
@@ -128,6 +132,12 @@ CONTEXT_PREFIX: Final = 'request/'
 _LINE: Final = re.compile(r'^\s*(?P<key>producer|sha)\s*=\s*["\'](?P<value>[^"\']*)["\']\s*$', re.MULTILINE)
 _SHA: Final = re.compile(r'^[0-9a-f]{40}$')
 _PATHS: Final = re.compile(r'^\s*paths\s*=\s*(?P<value>\[.*\])\s*$', re.MULTILINE)
+_SEAT: Final = re.compile(r'^\s*seat\s*=\s*["\'](?P<value>[\w.-]+)["\']\s*$', re.MULTILINE)
+#: The label a request pinned to a research seat's account carries on its job (:func:`parse_seat`).
+SEAT_LABEL: Final = 'seat:'
+_TASK: Final = re.compile(r'^\s*task\s*=\s*["\'](?P<value>[\w.-]+)["\']\s*$', re.MULTILINE)
+#: The label a pinned request's task rides on its job (:func:`parse_task`).
+TASK_LABEL: Final = 'task:'
 _REF: Final = re.compile(r'^\s*ref\s*=\s*["\'](?P<value>[^"\'\n]*)["\']\s*$', re.MULTILINE)
 _DEADLINE: Final = re.compile(r'^\s*deadline\s*=\s*["\'](?P<value>[^"\'\n]*)["\']\s*$', re.MULTILINE)
 
@@ -168,26 +178,50 @@ def request_context(number: int) -> str:
 
 
 def request_body(
-    producer: str, sha: str, paths: Sequence[str] = (), *, deadline: datetime | None = None, ref: str = ''
+    producer: str,
+    sha: str,
+    paths: Sequence[str] = (),
+    *,
+    deadline: datetime | None = None,
+    ref: str | None = None,
+    seat: str = '',
+    task: str = '',
 ) -> str:
     """The issue body that IS a request for *producer* at *sha* (for :data:`TESTS`, its *paths*), until *deadline*.
 
     *ref* is the branch *sha* headed when it was asked: a newer request on it supersedes this one (:func:`parse_ref`).
+    An empty string explicitly binds no branch; ``None`` leaves the field absent for legacy unstated requests.
+    *seat* pins it to one research account (:mod:`dev_lab.dev.forgeseatrequest`); *task* is the requester's task (its
+    branch ``pr/<task>/<feature>``), which the seat checks against the allocation record's ``accounts``.
     """
-    on = f'ref = "{ref}"\n' if ref else ''
+    on = f'ref = "{ref}"\n' if ref is not None else ''
     listed = f'paths = [{", ".join(f"{p!r}".replace(chr(39), chr(34)) for p in paths)}]\n' if paths else ''
     until = f'deadline = "{deadline.isoformat(timespec="seconds")}"\n' if deadline is not None else ''
-    return f'producer = "{producer}"\nsha = "{sha}"\n{on}{listed}{until}'
+    pinned = f'seat = "{seat}"\n' if seat else ''
+    asked = f'task = "{task}"\n' if task else ''
+    return f'producer = "{producer}"\nsha = "{sha}"\n{on}{listed}{until}{pinned}{asked}'
 
 
 def parse_ref(body: str) -> str:
     """The branch a request body was asked on: its ``ref`` line, else its provenance stamp's branch; ``''`` for none.
 
-    The stamp (:mod:`dev_lab.dev.forgestamp`) is the same fact written by the same client: an agent's request names
-    its branch there even when its body predates the ``ref`` line.
+    Modern requests explicitly send an empty ``ref`` when the requested commit is not the caller's branch head.
+    Only bodies without that field fall back to legacy provenance stamps (:mod:`dev_lab.dev.forgestamp`).
     """
     found = _REF.search(body or '')
     return found['value'] if found else stamped_branch(body)
+
+
+def parse_task(body: str) -> str:
+    """The task a pinned request names (``task = "<slug>"``); ``''`` when it names none."""
+    found = _TASK.search(body or '')
+    return found['value'] if found else ''
+
+
+def parse_seat(body: str) -> str:
+    """The research account a request body pins it to (``seat = "<account>"``); ``''`` when it pins none."""
+    found = _SEAT.search(body or '')
+    return found['value'] if found else ''
 
 
 def parse_deadline(body: str) -> datetime | None:
@@ -202,11 +236,16 @@ def parse_deadline(body: str) -> datetime | None:
     return when if when.tzinfo is not None else None
 
 
+def is_full_sha(value: str) -> bool:
+    """Whether *value* is a complete commit SHA accepted by a request host."""
+    return _SHA.fullmatch(value.lower()) is not None
+
+
 def parse_body(body: str) -> tuple[str, str]:
     """``(producer, sha)`` a request body names; ``''`` for one it does not name well."""
     found = {match['key']: match['value'] for match in _LINE.finditer(body or '')}
     producer, sha = found.get('producer', ''), found.get('sha', '').lower()
-    return (producer if RESOURCE_NAME.match(producer) else '', sha if _SHA.match(sha) else '')
+    return (producer if RESOURCE_NAME.match(producer) else '', sha if is_full_sha(sha) else '')
 
 
 def parse_paths(body: str) -> tuple[str, ...]:

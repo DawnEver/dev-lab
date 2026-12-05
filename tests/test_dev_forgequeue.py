@@ -55,7 +55,7 @@ def _comment(comment_id: int, card: HostCard) -> dict[str, object]:
 
 
 def _card(host: str, platform: str, ticked: datetime, **extra: object) -> HostCard:
-    return HostCard(host, 'alice', platform, ticked.isoformat(), **extra)
+    return dataclasses.replace(HostCard(host, 'alice', platform, ticked.isoformat()), **extra)
 
 
 def test_the_first_card_opens_the_hosts_issue_and_the_next_edits_it_in_place(server) -> None:

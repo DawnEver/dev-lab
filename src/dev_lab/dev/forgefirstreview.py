@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.dev.forgecontexts import FIRST_REVIEW_CONTEXT
 from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.forgepulls import Marker, comment_list, comment_upsert, marker
+from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.reviewlenses import missed_lens
 
@@ -78,8 +79,7 @@ class Verdict:
 
 def author_seat(pull: PullRequest) -> str:
     """The seat that opened *pull*: the machine of the ``[machine · agent · branch]`` stamp opening its body."""
-    first = pull.body.splitlines()[0] if pull.body else ''
-    return first.strip('[]').split(' · ')[0] if first.startswith('[') and first.endswith(']') else ''
+    return seat_of(pull.body)
 
 
 def own_change(client: Client, number: int) -> str:

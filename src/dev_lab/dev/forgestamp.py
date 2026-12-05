@@ -14,7 +14,7 @@ import lab_commons.launch as _door
 
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 
-__all__ = ['checkout_branch', 'provenance', 'stamped_branch']
+__all__ = ['checkout_branch', 'provenance', 'seat_of', 'stamped_branch']
 
 #: The separator in the provenance line, spelled once.
 _DOT: Final = ' · '
@@ -51,6 +51,12 @@ def stamped_branch(text: str) -> str:
     machine_agent_branch = 3
     parts = first[1:-1].split(_DOT)
     return parts[2].strip() if len(parts) == machine_agent_branch else ''
+
+
+def seat_of(body: str) -> str:
+    """The seat (machine) of the provenance stamp opening *body*, else ``''``."""
+    first = body.splitlines()[0] if body else ''
+    return first.strip('[]').split(_DOT)[0] if first.startswith('[') and first.endswith(']') else ''
 
 
 # ORIGINAL: split out of `forgework` inside the kit by concept; no consumer held it.

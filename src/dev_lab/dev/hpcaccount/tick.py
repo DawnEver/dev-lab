@@ -17,7 +17,9 @@ the key and what the job door said.
 
 ONLY A VERIFICATION ACCOUNT SERVES (user ruling 2026-11-06): a tick on an account whose ``[deploy] role`` is not
 ``"verification"`` -- a research account a stale cron line survived on -- refreshes, then refuses to serve, exit 2
-naming the role; its own ``hpcaccount deploy`` removes the line (:func:`dev_lab.dev.hpcaccount.spec.ticked`).
+naming the role; its own ``hpcaccount deploy`` removes the line (:func:`dev_lab.dev.hpcaccount.spec.ticked`). The
+one exception is a research account's ON-DEMAND pass, ``tick <repo> --request <n>`` (user ruling D124(1)): the
+session holding the allocation starts it (``forge request --run``), and it claims only that request.
 """
 
 from __future__ import annotations
@@ -42,6 +44,7 @@ from dev_lab.dev.hpcaccount import prep
 from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, follow_uv, runs, tool_plan
 from dev_lab.dev.hpcaccount.grantslice import RERENDER
 from dev_lab.dev.hpcaccount.spec import (
+    RESEARCH,
     VERIFICATION,
     Deployment,
     Repo,
@@ -213,6 +216,7 @@ def tick(
     alarm: Callable[[Alarm], object] = sound,
     submit: prep.Submit = prep.submit,
     wall: Wall | None = None,
+    request: int = 0,
 ) -> int:
     """One cron tick of served repo *name*: THE HOST refreshes, then serves it with its own kit.
 
@@ -243,29 +247,32 @@ def tick(
     if why := _refresh(step, spec, home, repo, submit):
         emit(f'[tick] {name} released, not served this tick: {why}', err=True)
         return 2
-    if spec.role != VERIFICATION:
+    on_demand = bool(request) and spec.role == RESEARCH  # D124(1): one pass of one pinned request, no cron
+    if spec.role != VERIFICATION and not on_demand:
         role = spec.role or 'undeclared'
         emit(f'[tick] {name} refused to serve: [deploy] role is {role}; only a {VERIFICATION} account serves', err=True)
         return 2
-    ours = _ours(spec, repo)
+    ours = True if on_demand else _ours(spec, repo)
     if isinstance(ours, str):
         emit(f'[tick] {name} released, not served this tick: {ours}', err=True)
         return 2
-    here = served(spec)
-    serve_off({one.name: one.name in here for one in spec.repos}, account(), alarm=alarm, repo=repo.url)
+    if not on_demand:
+        here = served(spec)
+        serve_off({one.name: one.name in here for one in spec.repos}, account(), alarm=alarm, repo=repo.url)
     if not ours:
         return 0  # checked out and fresh; its producer is not the HPC, so this account never serves its queue
-    return _serve(name, checkout_of(spec, repo), run, wall)
+    return _serve(name, checkout_of(spec, repo), run, wall, only=request if on_demand else 0)
 
 
-def _serve(name: str, checkout: Path, run: Callable[..., Any], wall: Wall | None) -> int:
+def _serve(name: str, checkout: Path, run: Callable[..., Any], wall: Wall | None, *, only: int = 0) -> int:
     """The host kit's ``forge serve`` in *checkout*, within what is left of *wall*; nothing when it is spent."""
     if wall is not None:
         if not wall.left():
             emit(wall.ended('ended at its wall'), err=True)
             return WALL
         wall.phase(f'serving {name}')
-    return run(host_serve_argv(), cwd=checkout, check=False, wall=wall).returncode
+    argv = host_serve_argv() + (['--only-request', str(only)] if only else [])
+    return run(argv, cwd=checkout, check=False, wall=wall).returncode
 
 
 def announce_held(
