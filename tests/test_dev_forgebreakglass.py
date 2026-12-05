@@ -13,12 +13,13 @@ from _ops_fixtures import git
 from dev_lab.dev import remote
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.consentguard import state_dir
-from dev_lab.dev.forgebreakglass import await_code, merge_main, promote_trunk, wave_main
+from dev_lab.dev.forgebreakglass import merge_main, promote_trunk, wave_main
 from dev_lab.dev.forgecli import NOUNS, PR_VERBS, Door
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.prcatchup import CatchUp
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
 from dev_lab.ops.consent import door as consent_door
+from dev_lab.ops.consent.client import await_code
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import Send, ssh_send
 from dev_lab.ops.request import version_line
@@ -628,5 +629,11 @@ def test_code_from_says_ready_first_then_sends_the_code_the_moment_it_lands(
 
 def test_code_from_with_no_code_in_time_spends_nothing_and_names_the_door() -> None:
     clock = iter(range(0, 10_000, 100))
-    with pytest.raises(ConsentRefused, match='none was spent; door: run open --code-from again'):
-        await_code(Path('never-written.txt'), wait_s=300, sleep=lambda _s: None, clock=lambda: float(next(clock)))
+    with pytest.raises(ConsentRefused, match='none was spent; door: run breakglass open --code-from again'):
+        await_code(
+            Path('never-written.txt'),
+            who='breakglass',
+            wait_s=300,
+            sleep=lambda _s: None,
+            clock=lambda: float(next(clock)),
+        )
