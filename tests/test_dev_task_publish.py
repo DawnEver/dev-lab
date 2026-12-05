@@ -264,3 +264,26 @@ def test_a_hook_inherited_git_dir_never_redirects_the_ledger_reads(
     monkeypatch.delenv('GIT_DIR')
     monkeypatch.delenv('GIT_INDEX_FILE')
     assert (clone / 'remote-only').exists()
+
+
+def test_the_frozen_rows_journal_read_targets_the_ledger_under_a_hook_git_dir(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The commit-msg hook's upstream JOURNAL read (``git show @{u}:...``) hits the ledger, not GIT_DIR's repository."""
+    from dev_lab.dev._frozen_since import ledger_journal  # noqa: PLC0415
+
+    other = clone.parent / 'ruled'
+    _git(tmp_path, 'clone', '-q', _git(clone, 'remote', 'get-url', 'origin'), str(other))
+    (other / 'slug').mkdir()
+    (other / 'slug' / 'JOURNAL.md').write_text('upstream ruling\n', encoding='utf-8')
+    _git(other, 'add', 'slug')
+    _git(other, 'commit', '-q', '-m', 'ruling')
+    _git(other, 'push', '-q', 'origin', 'HEAD')
+    _git(clone, 'fetch', '-q', 'origin')
+    (clone / 'slug').mkdir()
+    (clone / 'slug' / 'JOURNAL.md').write_text('local\n', encoding='utf-8')
+    decoy = tmp_path / 'decoy'
+    _git(tmp_path, 'init', '-q', str(decoy))
+    monkeypatch.setenv('GIT_DIR', str(decoy / '.git'))
+    monkeypatch.setenv('GIT_INDEX_FILE', str(decoy / '.git' / 'index'))
+    assert 'upstream ruling' in ledger_journal(clone, 'slug')

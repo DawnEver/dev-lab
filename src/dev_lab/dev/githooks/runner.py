@@ -191,13 +191,24 @@ def _run_hook(
     run = runner or (_in_process_runner if in_process(hook) else _subprocess_runner)
     code, output = 0, ''
     for argv in argvs:
-        code, out = run(argv, root, stdin, {**env, **hook.env})
+        try:
+            code, out = run(argv, root, stdin, {**env, **hook.env})
+        except FileNotFoundError:
+            code, out = 1, missing_executable(hook, argv[0], root)
         output += out
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
         return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after))}\n', after
     return code, output, tree
+
+
+def missing_executable(hook: Hook, executable: str, root: Path) -> str:
+    """Row *hook* names an *executable* that is not there (a half-built venv): the row, the file, the door."""
+    return (
+        f'{hook.wall_rule()}: {hook.stage} row {hook.id} could not start: its executable {executable} does not exist '
+        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --sync in {root.as_posix()}\n'
+    )
 
 
 def rewrote_lines(hook: Hook, paths: Sequence[str]) -> str:

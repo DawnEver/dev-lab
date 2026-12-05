@@ -210,7 +210,7 @@ def grant_from_prompt(
     was not handed over by the harness. The grant records both, and :func:`consume` spends it only once proven.
     """
     at = time.time() if now is None else now
-    if (_COMMAND.match(prompt) or _APPROVE.match(prompt)) and (why := off_harness(transcript, session)):
+    if (_COMMAND.match(prompt) or _APPROVE.match(prompt)) and (why := off_harness(transcript, session, prompting=True)):
         msg = f"no grant recorded: {why}; a grant is recorded only from the harness's own prompt (its transcript)"
         raise AuthorityRefused(msg)
     if command := _COMMAND.match(prompt):

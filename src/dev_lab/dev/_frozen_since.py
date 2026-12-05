@@ -41,6 +41,19 @@ def git(root: Path, *args: str) -> bytes:
     return done.stdout
 
 
+def ledger_journal(ledger: Path, slug: str) -> str:
+    """*slug*'s JOURNAL.md in the ledger clone at *ledger*, plus its last-fetched upstream copy when one exists.
+
+    A clone that could not fast-forward still reads a ruling its upstream tip holds. The read targets ANOTHER
+    repository from inside a hook, so it runs through :func:`dev_lab.dev._task_io.git`: no inherited ``GIT_DIR``.
+    """
+    from dev_lab.dev._task_io import git as ledger_git  # noqa: PLC0415 -- only a citing commit reads the ledger
+
+    local = (ledger / slug / 'JOURNAL.md').read_text(encoding='utf-8')
+    code, upstream = ledger_git(ledger, 'show', f'@{{u}}:{slug}/JOURNAL.md')
+    return local if code != 0 else f'{local}\n{upstream}'
+
+
 def rows_parse(root: Path, freeze: Freeze) -> list[str]:
     """Every staged TOML file under a rows-mode path that does not parse: the pre-commit judgment of rows."""
     if not freeze.rows:
@@ -172,10 +185,7 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
     stale = taskpublish.refresh(taskledger.ledger())  # a ruling landed on origin counts: fetch it first
 
     def journal(slug: str) -> str:
-        # A clone that could not fast-forward still reads a ruling its last-fetched upstream tip holds.
-        local = (taskledger.ledger() / slug / 'JOURNAL.md').read_text(encoding='utf-8')
-        upstream = git_or_none(taskledger.ledger(), 'show', f'@{{u}}:{slug}/JOURNAL.md')
-        return local if upstream is None else f'{local}\n{upstream.decode("utf-8")}'
+        return ledger_journal(taskledger.ledger(), slug)
 
     branch_task = taskledger.slug_of(task) if task else None
     for notice in _frozen_rows.citation_problems(old, branch_task, journal, stale=stale):
