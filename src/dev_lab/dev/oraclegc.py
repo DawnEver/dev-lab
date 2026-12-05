@@ -230,7 +230,7 @@ def patterns_of(table: object, where: str) -> tuple[Pattern, ...]:
     held = cast('dict[str, object]', table) if isinstance(table, dict) else None
     roots = None if held is None else held.get('roots', [])
     locks = None if held is None else held.get('locks', [])
-    bad_locks = not isinstance(locks, list) or not all(isinstance(g, str) and g for g in locks)
+    bad_locks = not isinstance(locks, list) or not all(isinstance(g, str) and g for g in cast('list[object]', locks))
     if held is None or set(held) - {'roots', 'locks'} or not isinstance(roots, list) or bad_locks:
         msg = (
             f'{where}: the table holds only roots = [{{ glob = ..., key = ... }}, ...] '
@@ -249,10 +249,11 @@ def declared_locks(table: object) -> tuple[str, ...] | None:
 
 def undeclared_locks(repos: Mapping[str, Path]) -> list[str]:
     """Each repo whose checked-out pyproject declares no explicit lock list (:data:`LOCKS_KEY`), with its door."""
-    refused = []
+    refused: list[str] = []
     for name, checkout in sorted(repos.items()):
         shown = _git(checkout, 'show', 'HEAD:pyproject.toml')
-        own = tomllib.loads(shown.stdout).get('tool', {}).get('dev_lab', {}) if shown.returncode == 0 else {}
+        parsed: dict[str, Any] = tomllib.loads(shown.stdout) if shown.returncode == 0 else {}
+        own = cast('dict[str, Any]', cast('dict[str, Any]', parsed.get('tool', {})).get('dev_lab', {}))
         if declared_locks(own.get('oraclegc')) is None:
             refused.append(
                 f'{name}: declares no {LOCKS_KEY} -- declare it in its pyproject.toml, '
@@ -454,7 +455,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         family = family_patterns(section('oraclegc'))
         found = report(
-            repos(), GitForge(), _RunStore(tree), now=now, names=(*LOCK_NAMES, *(args.lock or ())), family=family
+            repos(),
+            GitForge(),
+            _RunStore(tree),
+            now=now,
+            names=(*LOCK_NAMES, *cast('list[str]', args.lock or [])),
+            family=family,
         )
     except RootsUnread as cause:
         emit(f'REFUSED: {cause}', err=True)
