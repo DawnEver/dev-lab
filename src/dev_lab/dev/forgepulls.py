@@ -46,6 +46,7 @@ __all__ = [
     'issues',
     'marker',
     'marker_kinds',
+    'open_pr_on',
     'pages',
     'pr_by_head',
     'pr_list',
@@ -204,6 +205,10 @@ class Marker(StrEnum):
     LANDED = 'landed'  #: a landed PR's one closing comment, keyed by the head sha (:mod:`dev_lab.dev.prlanded`)
     POLLER = 'poller'  #: the hosts issue's one poller lease (:mod:`dev_lab.dev.forgepoller`)
     BRANCH_REVIEW = 'branch-review'  #: a branch's one review record issue, keyed by the branch (branchreview)
+    FIRST_REVIEW = 'first-review'  #: a seat's first-review verdict, keyed by seat and head (forgefirstreview)
+    FIRST_REVIEW_OVERRIDE = 'first-review-override'  #: the integrator's override of a standing changes verdict
+    LANDING_BOARD = 'landing-board'  #: the integration thread's one D452 overdue list (forgelandingboard)
+    REQUEST_FORM = 'request-form'  #: the one reply naming the request form to a malformed ask (forgerequesthost)
 
 
 def marker(kind: Marker, key: str = '') -> str:
@@ -231,6 +236,15 @@ def pr_list(client: Client, *, state: str = 'open') -> tuple[PullRequest, ...]:
     return tuple(sorted((pull_of(item) for item in raw), key=lambda pr: pr.number))
 
 
+def open_pr_on(client: Client, head: str) -> PullRequest | None:
+    """The open pull request whose head is branch *head*, read NOW; ``None`` with none.
+
+    G-BG-BRANCH-GONE: a deleter that trusted an earlier listing deleted the head of a PR opened since, leaving it
+    open on a branch origin no longer holds. Every origin-branch deleter asks this at delete time.
+    """
+    return next((pr for pr in pr_list(client) if pr.head == head), None)
+
+
 def pr_by_head(client: Client, head: str, base: str) -> PullRequest | None:
     """The PR that governs branch *head* into *base*: its newest OPEN one (draft or not), else its last closed one.
 
@@ -239,7 +253,8 @@ def pr_by_head(client: Client, head: str, base: str) -> PullRequest | None:
     (``GET /pulls/{base}/{head}``, 404 when none) answers the pair's OLDEST PR -- measured 2026-11-10, closed
     #6078 over open draft #6151 -- so it only says whether the pair has a PR; the open listing then finds an open
     one, and failing that the closed listing, most recently updated first, is read up to the pair's first entry.
-    Neither forge lists every closed PR.
+    When no listing holds it -- a PR whose head branch was deleted lists ``head.ref`` as ``refs/pull/<n>/head``
+    (v1 #1116, measured 2026-12-02 on #995) -- the pair route's own PR is the forge's answer.
     """
     if client.backend is GITHUB:
         query = {'state': 'all', 'head': f'{client.forge.owner}:{head}', 'base': base}
@@ -248,20 +263,22 @@ def pr_by_head(client: Client, head: str, base: str) -> PullRequest | None:
         return max((pull_of(raw) for raw in listed), key=lambda pull: (pull.state == 'open', pull.number), default=None)
     path = f'{client.repo}/pulls/{urllib.parse.quote(base, safe="")}/{urllib.parse.quote(head, safe="/")}'
     try:
-        client.call('GET', path)
+        paired = client.call('GET', path)
     except ForgeCallFailed as failed:
         if failed.report.attempts and failed.report.attempts[-1].returncode == _NOT_FOUND:
             return None
         raise
     opened = [pull for pull in pr_list(client) if _of_pair(pull, head, base)]
-    return max(opened, key=lambda pull: pull.number) if opened else _last_closed(client, head, base)
+    if opened:
+        return max(opened, key=lambda pull: pull.number)
+    return _last_closed(client, head, base) or pull_of(paired)
 
 
 def _of_pair(pull: PullRequest, head: str, base: str) -> bool:
     return pull.head == head and pull.base == base and not pull.fork
 
 
-def _last_closed(client: Client, head: str, base: str) -> PullRequest:
+def _last_closed(client: Client, head: str, base: str) -> PullRequest | None:
     """Gitea's most recently updated closed PR of *head* into *base*, read page by page up to its first entry."""
     for page in range(1, _PAGES + 1):
         params = {'state': 'closed', 'sort': 'recentupdate', client.backend.page_param: str(_PAGE), 'page': str(page)}
@@ -271,8 +288,7 @@ def _last_closed(client: Client, head: str, base: str) -> PullRequest:
                 return pull
         if len(listed) < _PAGE:
             break
-    msg = f'{client.repo}/pulls lists no closed PR of {head} into {base}, which its pair route answered'
-    raise ListingIncomplete(msg)
+    return None
 
 
 def pulls_off(client: Client, failed: ForgeCallFailed) -> bool:
@@ -314,3 +330,6 @@ def comment_upsert(
     if found.body.strip() == body.strip():
         return 'unchanged', found
     return 'updated', comment_of(client.call('PATCH', f'{client.repo}/issues/comments/{found.id}', {'body': body}))
+
+
+__provenance__ = ('original',)

@@ -40,7 +40,7 @@ beside a ``src/`` (an exported tree), or a :data:`BACKUP_SUFFIXES` file (a bundl
 its door MERGE-OR-DELETE: land the work through its branch, or delete it; and THE FAMILY'S DATED KINDS
 (:data:`dev_lab.dev.datedlog.FAMILY_KINDS`, the kinds dev-lab's own mechanisms write under
 ``output/logs/<yy>/<mm>/<dd>/``) are rows of every repo's table without being listed there
-(:data:`~dev_lab.dev._layout_table.FAMILY_ROWS`, with the dated levels above them): a repo row naming one is
+(:data:`~dev_lab.dev.layout_table.FAMILY_ROWS`, with the dated levels above them): a repo row naming one is
 refused, and inside one only the family's rows judge, so a repo's open ``<day>/*`` row never widens it. A repo
 lists only its own kinds.
 
@@ -89,7 +89,12 @@ from typing import Final
 from lab_commons.log import emit
 
 from dev_lab.dev import floors, gitdirs
-from dev_lab.dev._layout_table import (
+from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
+from dev_lab.dev.agent_wiring import KIT_INSTALLED
+from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
+from dev_lab.dev.disclosure import details_for
+from dev_lab.dev.kitretired import RETIRED, door
+from dev_lab.dev.layout_table import (
     RULE_ID,
     TABLE,
     AmbiguousRowError,
@@ -100,10 +105,6 @@ from dev_lab.dev._layout_table import (
     declared_layout,
     row_for,
 )
-from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
-from dev_lab.dev.agent_wiring import KIT_INSTALLED
-from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
-from dev_lab.dev.disclosure import details_for
 
 __all__ = [
     'BACKUP_SUFFIXES',
@@ -135,6 +136,8 @@ _SCOPED_CAUSE: Final = (
 )
 #: How many violations a run entry's refusal lists before it counts the rest.
 _SHOWN: Final = 20
+#: The cause of a file an earlier agent-kit layout wrote: the kit's follow removes it (:mod:`dev_lab.dev.kitretired`).
+RETIRED_CAUSE: Final = 'a file an earlier agent-kit layout wrote, which the checkout follow removes'
 _JOURNAL: Final = ('dev-lab', 'layout-scan.json')
 COPY_DOOR: Final = (
     'The door is MERGE-OR-DELETE: commit the work on its branch and land it through a PR, or delete it; a second '
@@ -209,6 +212,8 @@ def judge(rel: str, layout: Layout) -> str | None:
 
 def _row_verdict(rel_dir: str, name: str, layout: Layout) -> str | None:
     """Why the row judging *rel_dir* refuses file *name*: undeclared, ambiguous, or a format it does not allow."""
+    if f'{rel_dir}/{name}' in RETIRED:
+        return RETIRED_CAUSE
     try:
         row = row_for(rel_dir, layout)
     except AmbiguousRowError as exc:
@@ -244,7 +249,7 @@ def _journal_key(layout: Layout) -> str:
         judge_version = metadata.version('dev-lab')
     except metadata.PackageNotFoundError:
         judge_version = ''
-    text = json.dumps([layout.digest, judge_version, sorted(KIT_INSTALLED)])
+    text = json.dumps([layout.digest, judge_version, sorted(KIT_INSTALLED), sorted(RETIRED)])
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
@@ -386,6 +391,8 @@ def scan_refusal(root: Path) -> str | None:
     """The incremental scan as a one-paragraph refusal for a run entry (``verify``, a tick); ``None`` when clean.
 
     A checkout declaring no layout has not adopted the rule and is not judged here (its famtest reds instead).
+    Its heading and doors name only the rules its violations break: an undeclared directory is DECLARED-LAYOUT
+    alone, never NO-BACKUP-COPIES (v1 #1473).
     """
     try:
         _, found = layout_violations(root, incremental=True)
@@ -395,10 +402,19 @@ def scan_refusal(root: Path) -> str | None:
         return None
     shown = '\n'.join(f'  {line}' for line in found[:_SHOWN])
     more = f'\n  ... and {len(found) - _SHOWN} more' if len(found) > _SHOWN else ''
+    copies = sum(f'{COPY_RULE_ID}:' in line for line in found)
+    retired = sum(RETIRED_CAUSE in line for line in found)
+    placed = copies < len(found)
+    rules = '/'.join(rule for rule, broken in ((RULE_ID, placed), (COPY_RULE_ID, copies > 0)) if broken)
+    doors = [
+        *([f'the retired kit files go by the checkout follow: {door(root)}'] if retired else []),
+        *(['Move each file home or delete it'] if copies + retired < len(found) else []),
+        *([f'a copy or backup is merged or deleted ({COPY_DOOR})'] if copies else []),
+        *([f'a new directory or format is declared in {TABLE} first'] if placed else []),
+    ]
     return (
-        f'{RULE_ID}/{COPY_RULE_ID}: {len(found)} violation(s) in {root.as_posix()}:\n{shown}{more}\nMove each '
-        f'file home or delete it; a copy or backup is merged or deleted ({COPY_DOOR}); a new directory or format '
-        f'is declared in {TABLE} first.\n{details_for(RULE_ID)}'
+        f'{rules}: {len(found)} violation(s) in {root.as_posix()}:\n{shown}{more}\n{"; ".join(doors)}.\n'
+        f'{details_for(RULE_ID if placed else COPY_RULE_ID)}'
     )
 
 

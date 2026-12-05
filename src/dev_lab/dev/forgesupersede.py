@@ -26,12 +26,13 @@ from pathlib import Path
 from typing import Final
 
 from dev_lab.dev import forgerunpost
+from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.forgealarm import RUN, Alarm
 from dev_lab.dev.forgecarry import contained, data_only, equivalent
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgecoalesce import DRAINING, PUBLISHING, earlier_tips
 from dev_lab.dev.forgerunstate import Cluster, Draining, Run, drop
-from dev_lab.dev.forgeschedule import coalesced, tip_of
+from dev_lab.dev.forgeschedule import coalesced
 from dev_lab.dev.forgestatus import status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
@@ -75,6 +76,8 @@ def superseding_tip(root: Path, run: Run) -> str:
     A STARTED run of the INTEGRATION branch (a job submitted) is never superseded (D111): it is the only verdict
     ``integrate promote`` can read, and the branch moves faster than one run finishes.
     """
+    if run.request:  # a request is pinned to its sha (dev_lab.dev.forgerequest): nothing supersedes it
+        return ''
     integration = _integration(root)
     if run.ref != integration and (landed := _landed(root, run.sha, integration)):
         return landed
@@ -185,8 +188,8 @@ def supersede(
     return None
 
 
-def drain_settled(run: Run, *, cluster: Cluster, say: Callable[[str], None], tag: str) -> Run | None:
-    """A run whose part was settled :data:`SUPERSEDED_BY` on the forge: its Slurm half, POSTING NOTHING.
+def drain_settled(run: Run, *, cluster: Cluster, say: Callable[[str], None], tag: str, settled: str) -> Run | None:
+    """A run whose part was *settled* on the forge (superseded, or withdrawn): its Slurm half, POSTING NOTHING.
 
     Its pending tasks are withdrawn and its started ones drain to their deadline (:func:`overdue`), past which
     each is cancelled alone. The run is kept while any task runs -- so the stray sweep never cancels it
@@ -195,7 +198,7 @@ def drain_settled(run: Run, *, cluster: Cluster, say: Callable[[str], None], tag
     """
     started = cluster.withdraw(run)
     if not started:
-        say(f'{tag}: settled superseded on the forge -- pending tasks withdrawn, nothing runs')
+        say(f'{tag}: {settled} -- pending tasks withdrawn, nothing runs')
         drop(run)
         return None
     drain = cluster.started_tasks(run)
@@ -204,10 +207,10 @@ def drain_settled(run: Run, *, cluster: Cluster, say: Callable[[str], None], tag
     late = overdue(drain, since=run.superseded_at)
     cut = cluster.cancel_tasks(run, late) if late else []
     if cut:
-        say(f'{tag}: settled superseded on the forge -- past their deadline, tasks {" ".join(cut)} cancelled')
+        say(f'{tag}: {settled} -- past their deadline, tasks {" ".join(cut)} cancelled')
     left = [one.job_id for one in drain.tasks if one.job_id not in cut]
     if left or not drain.tasks:  # an unread task is never judged late: it drains
-        say(f'{tag}: settled superseded on the forge -- draining jobs {" ".join(started)}')
+        say(f'{tag}: {settled} -- draining jobs {" ".join(started)}')
         return run
     drop(run)
     return None
@@ -252,3 +255,6 @@ def overdue(drain: Draining, *, since: float) -> list[str]:
     A task started just before supersession is never cut short below its own limit.
     """
     return [one.job_id for one in drain.tasks if drain.now > max(since, one.started_at) + one.limit_s]
+
+
+__provenance__ = ('original',)

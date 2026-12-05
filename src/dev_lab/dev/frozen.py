@@ -50,13 +50,12 @@ import tomllib
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from subprocess import CalledProcessError
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
-from lab_commons.launch import run
-
 from dev_lab.dev import _frozen_rows
+from dev_lab.dev._frozen_index import InspectionFailed, index_object
 from dev_lab.dev._frozen_shell import shell_targets
+from dev_lab.dev._frozen_since import git, row_problems, rows_parse
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -73,6 +72,7 @@ __all__ = [
     'RULE_ID',
     'SELF',
     'Freeze',
+    'InspectionFailed',
     'check',
     'declared',
     'frozen_paths',
@@ -100,7 +100,9 @@ HAZARD: Final = 'a file or directory the user finalized is frozen: its content c
 REMEDY: Final = (
     f'Only the USER approves: edit {FREEZE_FILE} (`[frozen]` `"<path>" = "<object id>"`), run '
     '`{python} -m dev_lab.dev.frozen request`, ask the user for the code, run its grant, then '
-    f'`{{python}} -m dev_lab.dev.frozen receipt <credential.json>`; commit {FREEZE_FILE} with {RECEIPT_FILE}.'
+    f'`{{python}} -m dev_lab.dev.frozen receipt <credential.json>`; commit {FREEZE_FILE} with {RECEIPT_FILE}. '
+    'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
+    '--recommend a --frozen <path> --blocks <pr>`.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
@@ -160,7 +162,11 @@ def judge(freeze: Freeze, object_id: Callable[[str], tuple[str, str] | None]) ->
     for path, oid in sorted(freeze.frozen.items()):
         if oid == SELF:
             continue
-        found = object_id(path)
+        try:
+            found = object_id(path)
+        except InspectionFailed as failed:
+            problems.append(f'{path} is frozen and could not be inspected ({failed}); retry with the guard on')
+            continue
         if found is None:
             problems.append(f'{path} is frozen and was deleted')
         elif found[1] != oid:
@@ -237,29 +243,8 @@ def repo_name(root: Path) -> str:
     return repo
 
 
-def _git(root: Path, *args: str) -> bytes:
-    done = run(['git', *args], cwd=root, capture_output=True, check=False, timeout=60)
-    if done.returncode != 0:
-        msg = f'git {" ".join(args)} failed in {root}: {done.stderr.decode("utf-8", "replace").strip()}'
-        raise RuntimeError(msg)
-    return done.stdout
-
-
-def index_object(root: Path, path: str) -> tuple[str, str] | None:
-    """*path*'s ``(kind, id)`` in *root*'s index: a file's blob, a directory's tree; ``None`` when it holds neither."""
-    staged = _git(root, '-c', 'core.quotepath=off', 'ls-files', '-s', '-z', '--', path).decode('utf-8')
-    for entry in filter(None, staged.split('\0')):
-        meta, name = entry.split('\t', 1)
-        if name == path:
-            return 'blob', meta.split()[1]
-    if not staged:
-        return None
-    tree = run(['git', 'write-tree', f'--prefix={path}/'], cwd=root, capture_output=True, check=False, timeout=60)
-    return ('tree', tree.stdout.decode().strip()) if tree.returncode == 0 else None
-
-
 def _staged(root: Path, path: str) -> bytes | None:
-    return _git(root, 'show', f':{path}') if index_object(root, path) else None
+    return git(root, 'show', f':{path}') if index_object(root, path) else None
 
 
 def _staged_freeze(root: Path) -> Freeze | None:
@@ -268,107 +253,6 @@ def _staged_freeze(root: Path) -> Freeze | None:
         return parse(text.decode('utf-8')) if text is not None else None
     except ValueError:
         return None
-
-
-def _rows_parse(root: Path, freeze: Freeze) -> list[str]:
-    """Every staged TOML file under a rows-mode path that does not parse: the pre-commit judgment of rows."""
-    if not freeze.rows:
-        return []
-    listed = _git(root, '-c', 'core.quotepath=off', 'ls-files', '-z', '--', *sorted(freeze.rows)).decode('utf-8')
-    paths = [p for p in listed.split('\0') if p.endswith('.toml')]
-    found = (_frozen_rows.parse_problem(p, _git(root, 'show', f':{p}').decode('utf-8')) for p in paths)
-    return [p for p in found if p]
-
-
-#: git's empty tree: the base of a checkout with no commit.
-_EMPTY_TREE: Final = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
-
-
-def _base(root: Path) -> str:
-    """Where *root*'s change began, the side whose rows are taken as already judged.
-
-    A merge in progress (``MERGE_HEAD``) begins at its INTEGRATION parent -- the parent that is, or is an ancestor
-    of, ``origin/<integration>`` -- so rows integration already landed (and judged) pass and only the rows the branch
-    itself changes are judged. Otherwise ``merge-base(HEAD, origin/<integration>)``, else ``HEAD``, else the empty
-    tree.
-    """
-    from dev_lab.dev.checkoutfollow import integration  # noqa: PLC0415 -- only a rows judgment pays for it
-
-    try:
-        name = integration(root)
-    except CalledProcessError:  # no origin declaration to read: the change is judged since HEAD
-        name = None
-    upstream = f'refs/remotes/origin/{name}' if name is not None else None
-    if upstream is not None and (merging := _git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')):
-        for parent in (merging.decode().strip(), 'HEAD'):
-            if _git_or_none(root, 'merge-base', '--is-ancestor', parent, upstream) is not None:
-                return _git(root, 'rev-parse', parent).decode().strip()
-    tries = [['rev-parse', '--verify', '-q', 'HEAD']]
-    if upstream is not None:
-        tries.insert(0, ['merge-base', 'HEAD', upstream])
-    for args in tries:
-        if (found := _git_or_none(root, *args)) is not None:
-            return found.decode().strip()
-    return _EMPTY_TREE
-
-
-def _branch_log(root: Path, base: str) -> bytes:
-    """The messages of the commits this change carries past *base*: both parents' side of a merge in progress."""
-    if base == _EMPTY_TREE:
-        return b''
-    tips = ['HEAD']
-    if (merging := _git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')) is not None:
-        tips.append(merging.decode().strip())
-    return _git(root, 'log', '--format=%B%x00', *tips, f'^{base}')
-
-
-def _git_or_none(root: Path, *args: str) -> bytes | None:
-    try:
-        return _git(root, *args)
-    except RuntimeError:
-        return None
-
-
-def _at(root: Path, ref: str, path: str) -> str | None:
-    """*path*'s text at *ref* (``''``: the index); ``None`` when absent there."""
-    found = _git_or_none(root, 'show', f'{ref}:{path}')
-    return None if found is None else found.decode('utf-8')
-
-
-def _row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
-    """The row changes in *root*'s index since :func:`_base` that lack a user ruling.
-
-    *message*: the commit's own message, whose citations (with those of ``base..HEAD``) are judged against the task
-    journal; ``None`` (the always-on check, where a host may hold no ledger) requires a citation present only.
-    """
-    if not freeze.rows:
-        return []
-    base = _base(root)
-    names = _git(root, '-c', 'core.quotepath=off', 'diff', '--cached', '--name-only', '-z', base, '--', *freeze.rows)
-    needs = [
-        need
-        for path in sorted(p for p in names.decode('utf-8').split('\0') if p.endswith('.toml'))
-        for need in _frozen_rows.row_changes(path, _at(root, base, path), _at(root, '', path))
-    ]
-    if not needs:
-        return []
-    log = _branch_log(root, base)
-    cites = _frozen_rows.citations([message or '', *log.decode('utf-8').split('\0')])
-    if not cites:
-        return needs
-    if message is None:
-        return []
-    from dev_lab.dev import taskledger  # noqa: PLC0415 -- only a citing commit pays for the ledger
-
-    task = taskledger.task_of(root)
-
-    def journal(slug: str) -> str:
-        # The ledger checkout may lag its upstream: a ruling landed there counts too (its last-fetched tip).
-        local = (taskledger.ledger() / slug / 'JOURNAL.md').read_text(encoding='utf-8')
-        upstream = _git_or_none(taskledger.ledger(), 'show', f'@{{u}}:{slug}/JOURNAL.md')
-        return local if upstream is None else f'{local}\n{upstream.decode("utf-8")}'
-
-    return _frozen_rows.citation_problems(cites, taskledger.slug_of(task) if task else None, journal)
 
 
 def _rows_refusal(problems: list[str]) -> str:
@@ -394,7 +278,7 @@ def _problems(root: Path) -> list[str]:
         return [f'{exc} -- {UNREADABLE}, re-bootstrap the venv to the lock`s dev-lab first: {door}']
     receipt = _staged(root, RECEIPT_FILE)
     found = receipt_problems(repo, text, receipt, issuer_key()) + judge(freeze, lambda p: index_object(root, p))
-    return found + _rows_parse(root, freeze)
+    return found + rows_parse(root, freeze)
 
 
 def check(root: Path) -> None:
@@ -402,7 +286,7 @@ def check(root: Path) -> None:
     if problems := _problems(root):
         raise AssertionError(_refusal('; '.join(problems)))
     freeze = _staged_freeze(root) if declared(root) else None
-    if freeze is not None and (problems := _row_problems(root, freeze, None)):
+    if freeze is not None and (problems := row_problems(root, freeze, None)):
         raise AssertionError(_rows_refusal(problems))
 
 
@@ -445,15 +329,15 @@ def pinned_files(root: Path, path: str) -> dict[str, bytes]:
         msg = f'{path} is under no [frozen] row of {FREEZE_FILE} in {root}: rows {sorted(rows)}'
         raise ValueError(msg)
     oid = rows[row]
-    if _git(root, 'cat-file', '-t', oid).strip() == b'blob':
-        return {row: _git(root, 'cat-file', 'blob', oid)}
-    listed = _git(root, '-c', 'core.quotepath=off', 'ls-tree', '-r', '-z', oid).decode('utf-8')
+    if git(root, 'cat-file', '-t', oid).strip() == b'blob':
+        return {row: git(root, 'cat-file', 'blob', oid)}
+    listed = git(root, '-c', 'core.quotepath=off', 'ls-tree', '-r', '-z', oid).decode('utf-8')
     found: dict[str, bytes] = {}
     for entry in filter(None, listed.split('\0')):
         meta, name = entry.split('\t', 1)
         rel = f'{row}/{name}'
         if (rel == path or rel.startswith(f'{path}/')) and meta.split()[1] == 'blob':
-            found[rel] = _git(root, 'cat-file', 'blob', meta.split()[2])
+            found[rel] = git(root, 'cat-file', 'blob', meta.split()[2])
     return found
 
 
@@ -537,7 +421,7 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
         root = Path.cwd()
         freeze = _staged_freeze(root) if declared(root) else None
         message = args.file.read_text(encoding='utf-8')
-        problems = _row_problems(root, freeze, message) if freeze is not None else []
+        problems = row_problems(root, freeze, message) if freeze is not None else []
         reason = _rows_refusal(problems) if problems else None
     elif args.mode == 'receipt' and args.file is not None:
         problems = _receipt(Path.cwd(), args.file)

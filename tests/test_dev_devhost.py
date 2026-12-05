@@ -585,6 +585,19 @@ def test_an_account_file_passes_and_renders_its_grant_role(tmp_path: Path) -> No
     assert rendered['hpc']['grant'][0]['user'] == 'u1', 'the family grants ride along unchanged'
 
 
+def test_an_account_render_drops_a_stale_local_copy_of_an_account_table(tmp_path: Path) -> None:
+    """User ruling 2026-12-02: an account table is its layer's, never local -- a research account renders no [schedule].
+
+    Measured 2026-12-02: four research accounts kept a pre-ruling ``[schedule] tick_minutes`` as a "local" table and
+    every deploy refused on it. PLANTED CONTROL: a truly local table (``[user]``) is still kept.
+    """
+    clone = _account(tmp_path)
+    live = {'schedule': {'tick_minutes': 15}, 'user': {'editor': 'vi'}}
+    rendered = tomllib.loads(devhost.render(clone, 'c-u1', live))
+    assert 'schedule' not in rendered
+    assert rendered['user'] == {'editor': 'vi'}
+
+
 @pytest.mark.parametrize(
     ('name', 'text', 'named'),
     [

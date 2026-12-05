@@ -166,6 +166,8 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     layered = family_facts_stay_home(layered, shared, clone, door=RENDER_DOOR)
     # a local table never holds a family table: an older render's copy of one is dropped, not kept as local
     local = {k: v for k, v in live.items() if k not in layered and k not in shared and k != OWN_TABLE}
+    if accounthost.is_account(parsed):  # an account table is its layer's: a stale copy (a research [schedule]) drops
+        local = {k: v for k, v in local.items() if k not in accounthost.TABLES}
     own = {'host': host, 'source': clone.resolve().as_posix()}  # absolute: never the reader's CWD (#556)
     own |= {devprofile.UNMANAGED: host} if unmanaged else {}
     own = {OWN_TABLE: {**layered.pop(OWN_TABLE, {}), **own}}
@@ -376,17 +378,6 @@ def _local_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) -
     return 0
 
 
-def _vendor_row_verb(args: argparse.Namespace) -> int:
-    proposal = vendorrow.Proposal(args.host, args.program, args.program_version, args.home)
-    try:
-        tree, sha = vendorrow.write(args.clone, proposal, confirmed=args.confirmed, base=args.base)
-    except (vendorrow.Unconfirmed, ValueError, RuntimeError) as refused:
-        emit(f'refused: {refused}', err=True)
-        return 2
-    emit(f'vendor-row: {vendorrow.branch_for(proposal)} at {sha[:12]} in {tree}; push it and open its pull request')
-    return 0
-
-
 def main(argv: list[str] | None = None) -> int:
     """The verbs: drift, render, detect, vendor-row, session-start, channels, use-store, enroll, admit, bringup."""
     args = parser(main.__doc__).parse_args(argv)
@@ -412,7 +403,7 @@ def main(argv: list[str] | None = None) -> int:
         'drift': lambda: _drift(path, live, args.clone),
         'use-store': lambda: forgecredential.use_declared(declared_by(live.get(OWN_TABLE, {})), args.host),
         'bringup': lambda: bringup.main(live),
-        'vendor-row': lambda: _vendor_row_verb(args),
+        'vendor-row': lambda: vendorrow.run(args),
         'admit': lambda: devhostadmit.run(args, live, live.get(OWN_TABLE, {})),
         'enroll': lambda: forgeenroll.run(args, live.get(OWN_TABLE, {}), declared_by(live.get(OWN_TABLE, {}))),
     }

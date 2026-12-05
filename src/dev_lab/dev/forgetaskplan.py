@@ -14,7 +14,7 @@ import re
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final, cast
 
@@ -119,8 +119,9 @@ class TaskPlan:
     def body(self) -> str:
         """The issue body: one ``<Field>: <text>`` line per key, the shape :mod:`issuetracked` reads."""
         lines: list[str] = []
+        fields = asdict(self)
         for key, name in _PLAN_KEYS:
-            value: str | tuple[str, ...] = getattr(self, key)
+            value: str | tuple[str, ...] = fields[key]
             lines.append(f'{name}: {value if isinstance(value, str) else ", ".join(value)}')
         return '\n'.join(lines)
 
@@ -307,3 +308,7 @@ def task_main(
         emit(f'[forge] {exc}', err=True)
         return 2
     return 0
+
+
+# a tracked task's plan, scope and verified closure, split from forgeissue (2026-11-30)
+__provenance__ = ('original',)

@@ -54,7 +54,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.githooks import runner
 from dev_lab.dev.githooks.table import STAGES
-from dev_lab.dev.harness import child_env
+from dev_lab.dev.harness import PYTHON_ENV, child_env
 
 __all__ = [
     'FRAGMENT',
@@ -62,7 +62,6 @@ __all__ = [
     'HOOKS',
     'HOOK_SUFFIX',
     'KINDS',
-    'PYTHON_ENV',
     'SCRIPTS',
     'WRAPPER',
     'HookNotShipped',
@@ -107,13 +106,6 @@ KINDS: Final[dict[str, str]] = {
 #: The subset that is wired as a git hook entry -- derived from both, so a script whose kind changes
 #: leaves this set without anyone editing it.
 HOOKS: Final[tuple[str, ...]] = tuple(name for name in SCRIPTS if KINDS.get(name) == HOOK)
-
-#: THE INTERPRETER HANDSHAKE. ``run_hook`` exports this variable and a shipped script that needs
-#: this package reads it: a bash hook cannot recover ``sys.executable``, and guessing one from
-#: ``PATH`` would let an ImportError be reported as a policy refusal. Named here, once, because the
-#: dispatcher that sets it and the script that reads it must agree, and a second spelling of the
-#: name is how they stop agreeing.
-PYTHON_ENV: Final = 'LAB_PYTHON'
 
 
 class HookNotShipped(LookupError):

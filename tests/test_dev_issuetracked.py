@@ -21,7 +21,9 @@ _INTEGRATION = 'integrate/main'
 
 
 def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run([_GIT, *args], cwd=cwd, check=True, capture_output=True, text=True, timeout=60)
+    done = subprocess.run(
+        [_GIT, *args], cwd=cwd, check=True, capture_output=True, text=True, encoding='utf-8', timeout=60
+    )
     return done.stdout.strip()
 
 

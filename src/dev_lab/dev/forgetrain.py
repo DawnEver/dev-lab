@@ -27,124 +27,55 @@ It COMPOSES what exists and adds only the ordering and the record; the record is
 from __future__ import annotations
 
 import argparse
-import re
 import shutil
-import subprocess
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import frozen
-from dev_lab.dev.branchdelete import delete
-from dev_lab.dev.branchset import BranchSetNotDeclared, declared_branchset
+from dev_lab.dev import _forgetrain_land, frozen
+from dev_lab.dev._forgetrain_model import (
+    TRAIN_SUBJECT,
+    Member,
+    Train,
+    TrainRefused,
+    launch,
+    train_show,
+    train_tree,
+    tree_git,
+)
 from dev_lab.dev.cargostep import workspaces_at
-from dev_lab.dev.checkout import worktrees
 from dev_lab.dev.family import declared_table
-from dev_lab.dev.forge import fetch_origin
-from dev_lab.dev.forgebreakglass import merge_main
 from dev_lab.dev.forgeclient import client_for
-from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgemergeready import NotMerged, ready
-from dev_lab.dev.forgepulls import pr_list
-from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.mergeresolution import CLASSES, conflicted
-from dev_lab.dev.native_session import current
-from dev_lab.dev.netverb import run_network_verb
-from dev_lab.dev.prlanded import close_landed
 from dev_lab.dev.scratchtree import lane
 from dev_lab.dev.trialmerge import contains, rev, touched, trial
 from dev_lab.dev.venvpath import running_interpreter
-from dev_lab.dev.worktreeplace import home as worktree_home
 
 __all__ = [
-    'TRAIN_SUBJECT',
     'TRAIN_TABLE',
-    'LandDoors',
-    'Member',
-    'Train',
-    'TrainRefused',
-    'land',
-    'land_doors',
     'main',
     'parse_resolution',
-    'train_body',
     'train_build',
     'train_guard',
-    'train_show',
-    'train_tree',
 ]
 
-#: The subject of a member's merge into a train: the train's members are READ BACK from it (:func:`train_show`).
-TRAIN_SUBJECT: Final = 'chore(merge): #{number} ({branch}) into train {name}'
-_MEMBER: Final = re.compile(r'^chore\(merge\): #(?P<number>\d+) \((?P<branch>[^)\s]+)\) into train (?P<name>\S+)$')
 #: ``[tool.dev_lab.train]``: ``records`` names the TOML holding each IR record's ``[record.<name>] producers =
 #: [...], consumers = [...]`` (its directory is the schema whose frozen files are records), ``frozen_tests`` the test
 #: paths every frozen batch runs (D327).
 TRAIN_TABLE: Final = 'train'
 _RECORDS: Final = '[tool.dev_lab.train] records = "<path of the TOML holding [record.<name>] producers/consumers>"'
 _CARGO: Final = shutil.which('cargo') or 'cargo'
-_GIT_EXE: Final = shutil.which('git') or 'git'
-
-
-class TrainRefused(RuntimeError):
-    """A train step was refused; the message names the cause and its door."""
-
-
-@dataclass(frozen=True)
-class Member:
-    """One member PR of a train: its number, its head branch, and the head commit merged."""
-
-    number: int
-    branch: str
-    head: str
-    #: The merge's MERGE-RESOLUTION-DECLARED lines, one per conflicted file (none for a clean merge).
-    resolved: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class Train:
-    """A train as git holds it: its worktree and branch, the integration it targets, its members, what it touches."""
-
-    name: str
-    tree: Path
-    branch: str
-    integration: str
-    members: tuple[Member, ...]
-    touched: tuple[str, ...]
-
-
-def _launch(command: Sequence[str], cwd: Path, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    """Run *command* in *cwd* through the process door, its output captured as text."""
-    return _door.run(
-        list(command), cwd=cwd, input=stdin, capture_output=True, text=True, encoding='utf-8', errors='replace'
-    )
 
 
 def _gate_run(command: Sequence[str], cwd: Path) -> int:
-    done = _launch(command, cwd)
+    done = launch(command, cwd)
     if done.returncode:
         emit(done.stdout + done.stderr, err=True)
     return done.returncode
-
-
-def _tree_git(tree: Path, *args: str, stdin: str | None = None) -> tuple[int, str]:
-    done = _launch([_GIT_EXE, *args], tree, stdin)
-    return done.returncode, (done.stdout if done.returncode == 0 else done.stderr).strip()
-
-
-def train_tree(root: Path, name: str) -> Path:
-    """The worktree of train *name*: ``train-<name>`` under the repository's worktree home (named for its task)."""
-    trees = worktrees(root)
-    if not trees:
-        msg = f'git cannot read the worktrees of {root}: run from the repository'
-        raise TrainRefused(msg)
-    return worktree_home(trees[0][0].resolve()) / f'train-{name}'
 
 
 def parse_resolution(spec: str) -> tuple[str, str]:
@@ -172,20 +103,20 @@ def _undeclared(member: Member, files: Sequence[str]) -> TrainRefused:
 
 def _finish_pending(tree: Path, name: str, members: Sequence[Member], resolutions: Mapping[str, str]) -> None:
     """Commit the member merge a previous build left for its declared resolutions, once each file is resolved."""
-    code, pending = _tree_git(tree, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD')
+    code, pending = tree_git(tree, 'rev-parse', '--verify', '--quiet', 'MERGE_HEAD')
     if code:
         return
     member = next((one for one in members if one.head == pending), None)
     if member is None:
         msg = f'{tree} holds a merge of {pending[:12]}, no member of this train: finish or abort it there'
         raise TrainRefused(msg)
-    if unmerged := _tree_git(tree, 'diff', '--name-only', '--diff-filter=U')[1].split():
+    if unmerged := tree_git(tree, 'diff', '--name-only', '--diff-filter=U')[1].split():
         msg = f'#{member.number} still has unresolved {", ".join(unmerged)} in {tree}: resolve, git add, re-run build'
         raise TrainRefused(msg)
     conflicts = conflicted(tree, ['HEAD', pending])
     if missing := [path for path in conflicts if path not in resolutions]:
         raise _undeclared(member, missing)
-    code, said = _tree_git(tree, 'commit', '-q', '-F', '-', stdin=_message(name, member, conflicts, resolutions))
+    code, said = tree_git(tree, 'commit', '-q', '-F', '-', stdin=_message(name, member, conflicts, resolutions))
     if code:
         msg = f'committing #{member.number} into train {name} failed: {said}'
         raise TrainRefused(msg)
@@ -196,11 +127,11 @@ def _merge(tree: Path, name: str, member: Member, resolutions: Mapping[str, str]
     conflicts = trial(tree, 'HEAD', member.head).conflicts
     if missing := [path for path in conflicts if path not in resolutions]:
         raise _undeclared(member, missing)
-    code, said = _tree_git(tree, 'merge', '--no-ff', '-q', '-m', _message(name, member, (), {}), member.head)
+    code, said = tree_git(tree, 'merge', '--no-ff', '-q', '-m', _message(name, member, (), {}), member.head)
     if not code:
         return
     if not conflicts:
-        _tree_git(tree, 'merge', '--abort')
+        tree_git(tree, 'merge', '--abort')
         msg = f'merging #{member.number} into train {name} failed: {said}'
         raise TrainRefused(msg)
     msg = (
@@ -214,7 +145,7 @@ def _frozen_keys(tree: Path, *revs: str) -> frozenset[str]:
     """The ``[frozen]`` keys of ``freeze.toml`` at each of *revs*: the protected set is DERIVED, never listed."""
     keys: set[str] = set()
     for at in revs:
-        code, text = _tree_git(tree, 'show', f'{at}:{frozen.FREEZE_FILE}')
+        code, text = tree_git(tree, 'show', f'{at}:{frozen.FREEZE_FILE}')
         if code:
             continue
         try:
@@ -318,28 +249,6 @@ def train_build(
     return train_show(root, name)
 
 
-def train_show(root: Path, name: str) -> Train:
-    """Train *name* as its worktree holds it: the members are read back from its merge subjects, never stored."""
-    tree = train_tree(root, name)
-    if not tree.exists():
-        msg = f'no train {name} at {tree}. Door: python -m dev_lab.dev.forge train build {name} --task <slug> --pr <N>'
-        raise TrainRefused(msg)
-    integration = load_policy(tree).integration
-    base = f'origin/{integration}'
-    _, branch = _tree_git(tree, 'symbolic-ref', '--short', 'HEAD')
-    _, listed = _tree_git(
-        tree, 'log', '--first-parent', '--merges', '--reverse', '--format=%P%x00%B%x1e', f'{base}..HEAD'
-    )
-    members: list[Member] = []
-    for entry in filter(None, (one.strip() for one in listed.split('\x1e'))):
-        parents, _, message = entry.partition('\0')
-        subject, *body = message.splitlines()
-        if (found := _MEMBER.match(subject)) and found['name'] == name:
-            lines = tuple(one for one in body if one.partition(': ')[2].split(' ', 1)[0] in CLASSES)
-            members.append(Member(int(found['number']), found['branch'], parents.split()[1], lines))
-    return Train(name, tree, branch, integration, tuple(members), touched(tree, base, 'HEAD'))
-
-
 def _render_train(train: Train) -> str:
     rows = [f'train {train.name}  {train.branch} -> {train.integration}  ({train.tree})']
     rows += [f'  #{one.number}  {one.branch}  {one.head[:12]}' for one in train.members]
@@ -365,14 +274,14 @@ def main(
     *,
     cwd: Path | None = None,
     head_of: Callable[[int], str] | None = None,
-    doors: LandDoors | None = None,
+    doors: _forgetrain_land.LandDoors | None = None,
 ) -> int:
     """``forge train build <name> --task T --pr N [--pr N=<branch>]... [--resolve P=C:W]... [--frozen]`` | ``show``.
 
     Exit 0 built (or shown), 2 refused naming the door; ``land`` exits as :func:`land`.
     """
     if list(argv[:1]) == ['land']:
-        return _land_main(argv, cwd=cwd, doors=doors)
+        return _forgetrain_land.land_main(argv, cwd=cwd, doors=doors)
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forge train', description='compose a merge train')
     verbs = parser.add_subparsers(dest='verb', required=True)
     building = verbs.add_parser('build', help='merge member PRs into the train worktree; re-run resumes')
@@ -398,124 +307,5 @@ def main(
     return 0
 
 
-@dataclass(frozen=True)
-class LandDoors:
-    """The forge and git doors ``train land`` composes; :func:`land_doors` wires the real ones."""
-
-    #: Publish the train branch from its tree: ``''``, or the remedy of the failed push.
-    push: Callable[[Path, str], str]
-    #: The open PR whose head is the branch, or ``None``.
-    pull_of: Callable[[str], int | None]
-    #: Open a PR ``(head branch, base, title, body)``; its number.
-    open_pr: Callable[[str, str, str, str], int]
-    #: Ask the forge to merge PR N (a non-empty reason: inside the break-glass wave); the line it said.
-    merge: Callable[[int, str], str]
-    fetch: Callable[[Path], None]
-    #: Close the member PRs whose heads landed (prlanded's ancestor criterion); 0 when every one closed.
-    close_landed: Callable[[Sequence[int]], int]
-    #: LOSSLESS-DELETE the branches (branchdelete judges containment); 0 when every one was deleted.
-    delete: Callable[[Sequence[str]], int]
-    #: ``[tool.dev_lab.branchset] prune_merged``: landing deletes the landed branches only where it is declared.
-    prune_merged: bool
-
-
-def train_body(train: Train) -> str:
-    """The train PR's GENERATED body: each member with its merged head and its declared resolutions."""
-    rows = [f'Merge train `{train.name}` into `{train.integration}`, built by `forge train build`.', '', 'Members:']
-    for one in train.members:
-        rows.append(f'- #{one.number} `{one.branch}` at {one.head}')
-        rows += [f'  - {line}' for line in one.resolved]
-    return '\n'.join([*rows, '', f'Touches {len(train.touched)} file(s).'])
-
-
-def land(root: Path, name: str, doors: LandDoors, *, reason: str = '', say: Callable[[str], None] = emit) -> int:
-    """``train land``: publish train *name*, open (or reuse) its PR into the DECLARED integration, ask the merge.
-
-    Once origin's integration holds the train head: close the member PRs, then -- where ``prune_merged`` is declared
-    (D324) -- LOSSLESS-DELETE every member branch and the train branch. Exit 0 landed and pruned, 3 the PR is open but
-    not merged yet (re-run once it merges), 1 a member PR or branch was refused (each said, naming why).
-    """
-    train = train_show(root, name)
-    if not train.members:
-        msg = f'train {name} holds no member merge. Door: python -m dev_lab.dev.forge train build {name} ...'
-        raise TrainRefused(msg)
-    if rev(train.tree, 'MERGE_HEAD') is not None:
-        msg = f'train {name} has a member merge in progress in {train.tree}: finish it with the same train build'
-        raise TrainRefused(msg)
-    head = rev(train.tree, 'HEAD') or ''
-    if why := doors.push(train.tree, train.branch):
-        msg = f'{train.branch} was not published: {why}'
-        raise TrainRefused(msg)
-    number = doors.pull_of(train.branch)
-    if number is None:
-        title = f'chore(merge): train {name} (' + ' '.join(f'#{one.number}' for one in train.members) + ')'
-        number = doors.open_pr(train.branch, train.integration, title, train_body(train))
-    say(f'[train] #{number}: {doors.merge(number, reason)}')
-    doors.fetch(train.tree)
-    if not contains(train.tree, f'origin/{train.integration}', head):
-        say(f'[train] #{number} is not on {train.integration} yet: re-run train land {name} once it merges')
-        return 3
-    unclosed = doors.close_landed([one.number for one in train.members])
-    if not doors.prune_merged:
-        say('[train] branches kept: the repo declares no [tool.dev_lab.branchset] prune_merged = true (D324)')
-        return 1 if unclosed else 0
-    undeleted = doors.delete([*(one.branch for one in train.members), train.branch])
-    return 1 if unclosed or undeleted else 0
-
-
-def land_doors(root: Path, client: Client) -> LandDoors:
-    """The real doors: the network door's push, the forge's PR verbs, prlanded, branchdelete (LOSSLESS-DELETE)."""
-
-    def push(tree: Path, branch: str) -> str:
-        report = run_network_verb([_GIT_EXE, 'push', 'origin', f'HEAD:refs/heads/{branch}'], cwd=tree)
-        return '' if report.ok else report.remedy
-
-    def merge(number: int, why: str) -> str:
-        if why:
-            return f'break-glass merge exited {merge_main([str(number), "--reason", why], cwd=root, client=client)}'
-        try:
-            return ready(root, client, number)
-        except NotMerged as refused:
-            return str(refused)
-
-    try:
-        prune = declared_branchset(root).prune_merged
-    except BranchSetNotDeclared:
-        prune = False
-    session = current()
-
-    def say(line: str) -> None:
-        emit(line)
-
-    return LandDoors(
-        push=push,
-        pull_of=lambda branch: next((pr.number for pr in pr_list(client) if pr.head == branch), None),
-        open_pr=lambda head, base, title, body: client.pr_create(title, body, head=head, base=base, draft=False).number,
-        merge=merge,
-        fetch=fetch_origin,
-        close_landed=lambda numbers: close_landed(root, client, numbers, session=session, fetch=fetch_origin, say=say),
-        delete=lambda branches: delete(root, branches, client=client, session=session, fetch=fetch_origin, say=say),
-        prune_merged=prune,
-    )
-
-
-def _land_main(argv: Sequence[str], *, cwd: Path | None = None, doors: LandDoors | None = None) -> int:
-    """``forge train land <name> [--breakglass --reason R]``: exit as :func:`land`, 2 refused naming the door."""
-    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forge train land', description='land a merge train')
-    parser.add_argument('verb', choices=['land'])
-    parser.add_argument('name')
-    parser.add_argument('--breakglass', action='store_true', help='EMERGENCY: merge inside the open break-glass wave')
-    parser.add_argument('--reason', default='', help='--breakglass: why the forge merge flow cannot be used')
-    args = parser.parse_args(list(argv))
-    root = Path.cwd() if cwd is None else cwd
-    if args.breakglass != bool(args.reason.strip()):
-        emit('[train] REFUSED: --breakglass and --reason "<why>" go together', err=True)
-        return 2
-    try:
-        return land(root, args.name, doors or land_doors(root, client_for(root)), reason=args.reason.strip())
-    except TrainRefused as refused:
-        emit(f'[train] REFUSED: {refused}', err=True)
-        return 2
-    except (ForgeCallFailed, OSError) as failed:
-        emit(f'[train] {failed}', err=True)
-        return 1
+# ORIGINAL: 2026-11-30, forge train build, show and land -- N PRs composed into one branch
+__provenance__ = ('original',)

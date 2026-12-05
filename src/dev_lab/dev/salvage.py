@@ -2,7 +2,7 @@
 
 Wall 2026-11-24 (a user-ruled cleanup of ~150 old worktrees): saving a dirty tree's work as a COMMIT ran the lint
 hooks, which judged scratch probes as a landing and refused every one without naming a door; and ``*.reclaiming``
-directories -- deletions :func:`dev_lab.dev.reclaim._removed` moved aside whose git record then vanished -- were
+directories -- deletions :func:`dev_lab.dev.reclaim.delete_whole` moved aside whose git record then vanished -- were
 refused by ``--remove`` because git lists no such tree, with no door at all.
 
 * :func:`salvage` SNAPSHOTS a tree -- tracked and untracked, what git ignores excluded -- into a commit on
@@ -29,8 +29,9 @@ from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev.checkout import linked, worktrees
 from dev_lab.dev.harness import child_env
-from dev_lab.dev.liverun import Census, describe, removal_holders
-from dev_lab.dev.reclaim import _removed, repository_at
+from dev_lab.dev.liverun import Census, removal_holders
+from dev_lab.dev.processkinds import describe
+from dev_lab.dev.reclaim import delete_whole, repository_at
 
 __all__ = ['BRANCH', 'reap_orphans', 'salvage', 'salvaged', 'snapshot']
 
@@ -231,7 +232,7 @@ def _reaped(main: Path, directory: Path, reachable: frozenset[str], census: Cens
         lines.append(
             f'salvaged {directory.name} -> {BRANCH.format(name=directory.name)} {sha[:10]} ({len(unheld)} files)'
         )
-    if refused := repository_at(main, directory) or _removed(directory):
+    if refused := repository_at(main, directory) or delete_whole(directory):
         return [*lines, refused.replace('{label}', str(directory))]
     return [*lines, f'removed  {directory}  (an orphan: its gitdir vanished, every file reachable)']
 

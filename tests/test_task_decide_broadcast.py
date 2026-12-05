@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import open_task, plant_ledger
 
-from dev_lab.dev import task
+from dev_lab.dev import task, taskjournal
 from dev_lab.dev._task_broadcast import render
 from dev_lab.dev._task_io import TaskRefused
 
@@ -51,8 +51,6 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def _generated(root: Path) -> str:
-    from dev_lab.dev import taskjournal  # noqa: PLC0415
-
     found = taskjournal.record(root / 'v1-migration')
     assert found is not None
     return render(found)
@@ -102,3 +100,19 @@ def test_a_task_naming_no_broadcast_issue_refuses_the_broadcast(ledger: Path) ->
     (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\n---\n', encoding='utf-8')
     with pytest.raises(TaskRefused, match=r'(?s)names no broadcast issue.*Door: add `broadcast: <issue number>`'):
         task.decide('v1-migration', 'x', broadcast=_Forge(), date=_DAY)
+
+
+def test_a_dry_run_rebroadcast_names_its_issue_and_touches_no_forge(
+    ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`rulings --broadcast --dry-run` edited the issue; it now only names what it would regenerate."""
+    del ledger
+
+    def _no_forge(_cwd: Path) -> object:
+        msg = 'a dry run reached the forge'
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(task._task_broadcast, 'ForgeBroadcast', _no_forge)
+    argv = ['rulings', '--broadcast', '--dry-run', '--task', 'v1-migration']
+    assert task.main(argv, cwd=tmp_path) == 0
+    assert 'would regenerate #10 from the v1-migration journal' in capsys.readouterr().out

@@ -3,8 +3,8 @@
 //
 // A bare `python` in a hook resolves through PATH, and on Windows that is the Microsoft Store
 // alias. The interpreter is the project's own current environment (venv_resolver.cjs), or the main checkout's when a linked
-// worktree has none. No interpreter: one line on stderr and exit 0 -- a hook that cannot run
-// must not block the session it was meant to inform.
+// worktree has none. No interpreter: one line on stderr naming the bootstrap door, one walls-ledger line and exit 0
+// (VENV-HAS-ITS-INTERPRETER) -- a hook that cannot run must not block the session it was meant to inform.
 //
 // A STALE VENV NAMES ITS FIX (every-wall-teaches, 2026-11-13): a hook module the venv's dev-lab predates fails
 // `No module named dev_lab...`. When the installed dev-lab commit is not the one this checkout's uv.lock pins,
@@ -25,7 +25,7 @@ const { spawnSync, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-const { interpreter } = require('./venv_resolver.cjs');
+const { currentEnv, interpreter } = require('./venv_resolver.cjs');
 
 // Facts are shared with Python and installed unchanged beside this launcher.
 function nativeSession(env) {
@@ -81,11 +81,50 @@ function withMain() {
 
 const python = interpreter(roots[0]) || withMain().slice(1).map(interpreter).find(Boolean);
 if (!python) {
-  process.stderr.write(`[hook] skipped ${process.argv.slice(2).join(' ')}: no .venv interpreter\n`);
+  // VENV-HAS-ITS-INTERPRETER (dev-lab #1288, 2026-12-02): an environment that lost its interpreter (endpoint
+  // protection removed it; a reclaim stopped midway) silenced every hook behind one `skipped`. Still no block --
+  // the cause and the bootstrap door are named, and the wall is recorded.
+  // VENV-INTERPRETER-QUARANTINED (2026-12-03): antivirus deletes the venv's python.exe and leaves the venv
+  // (pyvenv.cfg, pythonw.exe): that venv is rebuilt in place, not bootstrapped.
+  const gutted = roots.map(currentEnv).find((env) => fs.existsSync(path.join(env, 'pyvenv.cfg')));
+  if (gutted) {
+    const root = roots[roots.map(currentEnv).indexOf(gutted)];
+    process.stderr.write(
+      `[hook] VENV-INTERPRETER-QUARANTINED: ${gutted} lost its interpreter but not its files (likely antivirus ` +
+        `quarantine), so ${process.argv.slice(2).join(' ')} did not run; not a refusal, so it passed -- door: ` +
+        `rebuild that venv from ${root}: <an interpreter carrying dev_lab> -m dev_lab.dev.dep --sync ` +
+        `(ccc: node scripts/setup/setup.js); ask IT for a Sophos exclusion
+`,
+    );
+    recordWall(root, process.argv.slice(2), 'VENV-INTERPRETER-QUARANTINED');
+    process.exit(0);
+  }
+  const lost = roots[roots.length - 1];
+  process.stderr.write(
+    `[hook] VENV-HAS-ITS-INTERPRETER: no interpreter in ${roots.map((root) => path.join(root, '.venv')).join(' or ')}, ` +
+      `so ${process.argv.slice(2).join(' ')} did not run; not a refusal, so it passed -- run: ` +
+      `<an interpreter carrying dev_lab> -m dev_lab.dev.dep --bootstrap ${lost}\n`,
+  );
+  recordWall(lost, process.argv.slice(2), 'VENV-HAS-ITS-INTERPRETER');
+  loud(`VENV-HAS-ITS-INTERPRETER: no interpreter in ${roots.map((root) => path.join(root, '.venv')).join(' or ')} -- ` +
+    `door: <an interpreter carrying dev_lab> -m dev_lab.dev.dep --bootstrap ${lost}`);
   process.exit(0);
 }
 
 const args = process.argv.slice(2);
+// BASE-PYTHON-QUARANTINED (2026-12-03): on-access antivirus deletes uv's base python.exe; the venv's interpreter
+// then cannot start and the hook dies unexplained. The venv's pyvenv.cfg names the base: absent, the cause and the
+// reinstall door are named, the wall recorded, and the hook passes.
+const base = baseMissing(python);
+if (base) {
+  process.stderr.write(
+    `[hook] BASE-PYTHON-QUARANTINED: the base python ${base.home} of ${python} has no interpreter (likely ` +
+      `antivirus quarantine), so ${args.join(' ')} did not run; not a refusal, so it passed -- door: ` +
+      `uv python install ${base.version} --reinstall; ask IT for a Sophos exclusion\n`,
+  );
+  recordWall(roots[0], args, 'BASE-PYTHON-QUARANTINED');
+  process.exit(0);
+}
 const run = spawnSync(python, args, { stdio: ['inherit', 'inherit', 'pipe'] });
 const stderr = run.stderr ? run.stderr.toString('utf8') : '';
 const fault = wiringFault(run.status, stderr);
@@ -104,6 +143,7 @@ if (!carriesDevLab(python)) {
       `(${fault}); not a refusal, so it passed -- run: ${bootstrap}\n`,
   );
   recordWall(main, args, 'VENV-CARRIES-DEV-LAB');
+  loud(`VENV-CARRIES-DEV-LAB: ${python} carries no dev_lab -- door: ${bootstrap}`);
   process.exit(0);
 }
 const behind = staleness(python);
@@ -118,7 +158,22 @@ process.stderr.write(
         `with ${python} -m dev_lab.dev.agent_guard --install)\n`,
 );
 if (behind) recordWall(main, args, 'VENV-FOLLOWS-THE-LOCK');
+loud(`${args.join(' ')} could not start (${fault}) -- door: ${door}`);
 process.exit(0);
+
+// HOOKS-LIVE-OR-LOUD (dev_lab.dev.hookslive): a hook this launcher could not start says so on stderr, which the session
+// never shows at SessionStart or UserPromptSubmit -- so there the cause and door are ALSO the JSON answer, to the user
+// (systemMessage) and the agent (additionalContext). Still exit 0: hooks that cannot run cannot be fixed from a
+// blocked prompt.
+function loud(text) {
+  const argv = process.argv.slice(2);
+  const at = argv.indexOf('dev_lab.dev.hookdispatch');
+  const event = at >= 0 ? argv.slice(at + 1).find((arg) => !arg.startsWith('--')) : '';
+  if (event !== 'SessionStart' && event !== 'UserPromptSubmit') return;
+  const said = `[hooks] NOT LIVE (HOOKS-LIVE-OR-LOUD): the ${event} hooks did not run. ${text}`;
+  const specific = { hookEventName: event, additionalContext: said };
+  process.stdout.write(JSON.stringify({ systemMessage: said, hookSpecificOutput: specific }));
+}
 
 // Whether `python`'s environment has a dev-lab distribution installed at all (the question staleness() and the deny
 // engine's carriesDevLab ask); a probe that cannot answer counts as carrying it, so the older lines still speak.
@@ -189,4 +244,22 @@ function recordWall(root, argv, rule) {
     };
     fs.appendFileSync(path.join(dir, 'walls.jsonl'), `${JSON.stringify(line)}\n`);
   } catch {}
+}
+
+// The venv's base interpreter directory and version when pyvenv.cfg names a `home` that no longer exists, else null.
+function baseMissing(python) {
+  let cfg;
+  try {
+    cfg = fs.readFileSync(path.join(path.dirname(path.dirname(python)), 'pyvenv.cfg'), 'utf8');
+  } catch {
+    return null;
+  }
+  const keys = Object.fromEntries(
+    cfg.split(/\r?\n/).map((line) => line.match(/^\s*([\w-]+)\s*=\s*(.*?)\s*$/)).filter(Boolean)
+      .map((m) => [m[1], m[2]]),
+  );
+  // Sophos deletes the executable alone, so its directory standing proves nothing.
+  const exe = path.join(keys.home || '', process.platform === 'win32' ? 'python.exe' : 'python3');
+  if (!keys.home || fs.existsSync(exe)) return null;
+  return { home: keys.home, version: keys.version_info || keys.version || '<version>' };
 }

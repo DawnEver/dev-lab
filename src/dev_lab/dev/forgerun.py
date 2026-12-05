@@ -103,12 +103,14 @@ from lab_commons.hpc.tree import NotSubmitted
 from dev_lab.dev import forgerunpost, forgerunshow, forgeship
 from dev_lab.dev.artifacts import MissingOutput, OutputBudgetRefused, run_id
 from dev_lab.dev.artifactstores import RECORD_ARCHIVES, RECORD_INDEXES, OutputIntegrityRefused, manifest_of
+from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.forgealarm import LEASE, RUN, Alarm
 from dev_lab.dev.forgecarry import publish
 from dev_lab.dev.forgeclaim import DONE, MINE, Claim, Work, assess, claim, forge_now
 from dev_lab.dev.forgecoalesce import PUBLISHING
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeoom import budget_alarm, budget_spent
+from dev_lab.dev.forgerequest import CONTEXT_PREFIX
 from dev_lab.dev.forgeroute import pyproject_at, route
 from dev_lab.dev.forgerunstate import (
     CLAIMED_PHASE,
@@ -122,7 +124,6 @@ from dev_lab.dev.forgerunstate import (
     drop,
     save,
 )
-from dev_lab.dev.forgeschedule import tip_of
 from dev_lab.dev.forgestatus import DESCRIPTION_LIMIT, CommitStatus, status_history
 from dev_lab.dev.forgesupersede import (
     REF_GONE,
@@ -132,8 +133,9 @@ from dev_lab.dev.forgesupersede import (
     superseded_reason,
     superseding_tip,
 )
+from dev_lab.dev.forgewithdraw import withdrawn
 from dev_lab.dev.forgework import Client
-from dev_lab.dev.platformparts import PartRefusal, part_context, run_tag
+from dev_lab.dev.platformparts import PartRefusal, run_tag
 from dev_lab.dev.producer import RETRYABLE, ProducerExit, release_reason
 from dev_lab.dev.requeue import newest_head
 from dev_lab.supervise.notice import Context
@@ -145,6 +147,7 @@ _ADVANCE: Final = 'advance'
 _WAIT: Final = 'wait'
 _GONE: Final = 'gone'
 _SETTLED_SUPERSEDED: Final = 'settled superseded'  # settled on the forge for a newer head: drained, never posted
+_WITHDRAWN: Final = 'withdrawn'  # released by forge run withdraw: drained, never posted
 
 
 def start(work: Work, owner: Claim) -> Run:
@@ -156,6 +159,8 @@ def start(work: Work, owner: Claim) -> Run:
     run = Run(
         repo_url=part.repo_url, sha=work.sha, ref=work.ref, collect=part.collect, output=str(part.output),
         owner=owner.description(), platform=work.platform, outputs=part.outputs, scope=work.scope,
+        request=work.request if work.request.startswith(CONTEXT_PREFIX) else '',
+        cpu=float(work.demand.get('cpu', 0.0)),
     )  # fmt: skip
     save(run)
     return run
@@ -191,13 +196,7 @@ def advance(
                 return gathered
             run = gathered
         if run.phase == GATHERED:
-            # routed BEFORE the part is posted: an INCONCLUSIVE record is refused a part, yet each red it
-            # reported is real (dev_lab.dev.forgeroute); re-routing an unchanged record writes nothing.
-            for one in route(client, read_record(Path(run.record)), pyproject_at(root, run.sha)):
-                say(f'{tag}: routed {one.area} {one.action}' + (f' #{one.number}' if one.number else ''))
-            run = _ship(root, run, client=client, cluster=cluster, say=say, tag=tag)
-            say(publish(root, Path(run.record), client=client, ref=run.ref, sha=run.sha, platform=run.platform))
-            run = forgerunpost.step(run, phase=PUBLISHED)
+            run = _published(root, run, client=client, cluster=cluster, say=say, tag=tag)
     except (MissingOutput, OutputBudgetRefused, OutputIntegrityRefused, NotSubmitted, PartRefusal, RetiredTable) as why:
         say(f'{tag}: {why}')
         forgerunpost.release(client, run, forgerunpost.release_reason_for(run, why, alarm), say)
@@ -206,6 +205,20 @@ def advance(
     drop(run)
     say(f'{tag}: published and released')
     return None
+
+
+def _published(root: Path, run: Run, *, client: Client, cluster: Cluster, say: Callable[[str], None], tag: str) -> Run:
+    """A gathered run posted: a part's record routed, shipped and published; a seat's request settled on its context."""
+    if run.request:  # a request (dev_lab.dev.forgeseatrequest) is no part: its own context, no route, no part posted
+        forgerunpost.settle_request(client, run, say)
+        return forgerunpost.step(run, phase=PUBLISHED)
+    # routed BEFORE the part is posted: an INCONCLUSIVE record is refused a part, yet each red it
+    # reported is real (dev_lab.dev.forgeroute); re-routing an unchanged record writes nothing.
+    for one in route(client, read_record(Path(run.record)), pyproject_at(root, run.sha)):
+        say(f'{tag}: routed {one.area} {one.action}' + (f' #{one.number}' if one.number else ''))
+    run = _ship(root, run, client=client, cluster=cluster, say=say, tag=tag)
+    say(publish(root, Path(run.record), client=client, ref=run.ref, sha=run.sha, platform=run.platform))
+    return forgerunpost.step(run, phase=PUBLISHED)
 
 
 def _gather(
@@ -386,9 +399,9 @@ def _hold(
     owner = run.claim
     history = status_history(client, run.sha)
     newest = newest_head(run.sha, tip_of(root, run.ref))
-    state, holder = assess(history, part_context(run.platform), me=owner, now=now, newest=newest)
-    if state == DONE:
-        return _done(run, history, say=say, tag=tag), run
+    state, holder = assess(history, run.context, me=owner, now=now, newest=newest)
+    if (pulled := withdrawn(history, run.context, owner)) or state == DONE:  # forge run withdraw
+        return (_WITHDRAWN if pulled else _done(run, history, say=say, tag=tag)), run
     foreign_host = not owner.same_owner(me) and owner.hpc == me.hpc
     if foreign_host and state == MINE:  # another login host of this account holds it live: one host per account
         say(f'{tag}: owned live by {owner.machine} under {owner.hpc} -- this host does nothing')
@@ -397,7 +410,7 @@ def _hold(
         return _ADVANCE, run
     renewal = dataclasses.replace(me, until=now + lease, progress=run.progress)  # a renewal keeps showing progress
     try:
-        held = claim(client, Work(run.ref, run.sha, run.platform, state), renewal)
+        held = claim(client, Work(run.ref, run.sha, run.platform, state, request=run.context), renewal)
     except ForgeCallFailed as failed:
         alarm(
             Alarm(
@@ -431,7 +444,7 @@ def _settled_superseded(history: Sequence[CommitStatus], context: str) -> bool:
 
 def _done(run: Run, history: Sequence[CommitStatus], *, say: Callable[[str], None], tag: str) -> str:
     """What becomes of *run* whose part is settled on the forge: drained when settled superseded, else dropped."""
-    if _settled_superseded(history, part_context(run.platform)):
+    if _settled_superseded(history, run.context):
         return _SETTLED_SUPERSEDED
     say(f'{tag}: the part is already settled on the forge -- released')
     drop(run)
@@ -441,5 +454,10 @@ def _done(run: Run, history: Sequence[CommitStatus], *, say: Callable[[str], Non
 def _not_advanced(held: str, run: Run, *, cluster: Cluster, say: Callable[[str], None], tag: str) -> Run | None:
     """The run as a tick that does not advance it leaves it: waiting, gone, or drained after a forge settlement."""
     if held == _SETTLED_SUPERSEDED:  # forge run supersede settled it: the Slurm half, nothing posted
-        return drain_settled(run, cluster=cluster, say=say, tag=tag)
+        return drain_settled(run, cluster=cluster, say=say, tag=tag, settled='settled superseded on the forge')
+    if held == _WITHDRAWN:  # forge run withdraw released it retryable: the same Slurm half, nothing posted
+        return drain_settled(run, cluster=cluster, say=say, tag=tag, settled='withdrawn on the forge')
     return run if held == _WAIT else None
+
+
+__provenance__ = ('original',)

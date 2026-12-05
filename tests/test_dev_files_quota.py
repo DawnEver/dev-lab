@@ -20,9 +20,10 @@ from lab_commons.hpc.provider import SlurmAccount
 from lab_commons.hpc.slurm import Node, Quota, Snapshot
 
 from dev_lab.dev import forgeslurm, retention
+from dev_lab.dev._retention_paths import Doomed
 from dev_lab.dev.diskusage import Usage, consumers, parse_mmlsquota, parse_quota, pressure_text, storage_text
 from dev_lab.dev.retention import apply
-from dev_lab.dev.retentionplan import Doomed, Plan, Policy
+from dev_lab.dev.retentionplan import Plan, Policy
 
 NOW = datetime(2026, 10, 14, 9, tzinfo=UTC)
 REPO = 'https://g/files.git'

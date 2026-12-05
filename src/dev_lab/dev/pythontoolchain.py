@@ -8,7 +8,7 @@
   (:data:`RESTATED_KEY`) is a second declaration (a consumer's T45 refused it), removed by the render and named by
   :func:`drift`;
 * every venv ``dep --bootstrap`` builds: it builds under the target's ``requires-python``, which only this
-  interpreter fits (:func:`dev_lab.dev._dep_project.bootstrap_python`);
+  interpreter fits (:func:`dev_lab.dev._dep_python.bootstrap_python`);
 * every ``uv sync`` a rendered CI workflow runs (``ci_base.toml``'s ``@python@``, :data:`RUNNER_SYNC_FLAGS`): ONE
   interpreter per OS, the one the job's setup provisions -- Homebrew's on macOS (:data:`MACOS_PROVISION`, with the
   system Tk a GUI capture needs, dev-lab #1105: uv's standalone build bundles Tk 8.6), uv-managed everywhere else;
@@ -19,12 +19,14 @@
 * the interpreter a rendered wheels workflow builds and smoke-imports on (:mod:`dev_lab.dev.nativewheels`);
 * a cluster deployment's default interpreter (:data:`dev_lab.dev.hpcaccount.spec.DEFAULT_PYTHON`).
 
-WHY ``requires-python`` CARRIES A CEILING (``>=3.14,<3.15``). The family runs ONE minor, so the ceiling is the
-ruling itself, not a resolver accident inherited by four trees. MEASURED 2026-11-27: with ``>=3.12`` uv picked the
-newest interpreter installed (3.15.2 on a workstation, Homebrew 3.15 on the macOS runner, 3.13 on the Windows one),
-so the floor alone let every host choose its own. With the ceiling, every plain ``uv sync``/``uv run`` in a family
-tree selects this interpreter (fetching it when absent), and a lock resolves only this minor's wheels. Moving the
-family is one edit to :data:`VERSION`, then a relock and a re-render in each repo.
+WHY ``requires-python`` PINS ONE MINOR (``==3.14.*``). The family runs ONE minor, so the pin is the ruling itself,
+spelled as what it does, not a resolver accident inherited by four trees. MEASURED 2026-11-27: with ``>=3.12`` uv
+picked the newest interpreter installed (3.15.2 on a workstation, Homebrew 3.15 on the macOS runner, 3.13 on the
+Windows one), so the floor alone let every host choose its own. With the pin, every plain ``uv sync``/``uv run`` in a
+family tree selects this interpreter (fetching it when absent), and a lock resolves only this minor's wheels. The pin
+is a hold, so the render writes its ``#`` reason (:data:`PIN_REASON`) on its line, as
+:func:`dev_lab.dev.lockcheck.unreasoned_holds` requires. Moving the family is one edit to :data:`VERSION`, then a
+relock and a re-render in each repo.
 
 ``python -m dev_lab.dev.pythontoolchain render|check [--repo PATH]``
 """
@@ -39,10 +41,12 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Final, cast
 
+import tomlkit
 from lab_commons.log import emit
 
 from dev_lab.dev.ciworkflowshape import WORKFLOW_DIRS
 from dev_lab.dev.famconfig import OWNED, SectionBase, SectionDelta, inspect_section
+from dev_lab.dev.lockcheck import unreasoned_holds
 from dev_lab.dev.sectionrender import render_section
 
 __all__ = [
@@ -51,6 +55,7 @@ __all__ = [
     'MACOS_PROVISION',
     'MACOS_SYNC_FLAGS',
     'MANIFEST',
+    'PIN_REASON',
     'RENDER_COMMAND',
     'REQUIRES_PYTHON',
     'RESTATED_KEY',
@@ -71,9 +76,10 @@ __all__ = [
 #: THE family interpreter, as ``<major>.<minor>``: the one place the number is typed.
 VERSION: Final = '3.14'
 
-_MAJOR, _MINOR = (int(part) for part in VERSION.split('.'))
-#: ``[project] requires-python``: this minor and no other (the ceiling is the ruling; see the module docstring).
-REQUIRES_PYTHON: Final = f'>={VERSION},<{_MAJOR}.{_MINOR + 1}'
+#: ``[project] requires-python``: this minor, any patch, and no other (the pin is the ruling; module docstring).
+REQUIRES_PYTHON: Final = f'=={VERSION}.*'
+#: The ``#`` reason the render writes on the pin's line: an exact pin is a hold, and lockcheck refuses one unreasoned.
+PIN_REASON: Final = 'the one family interpreter (dev_lab.dev.pythontoolchain, user ruling 2026-11-27)'
 #: ``[tool.ruff] target-version``: a restatement of the version ruff already infers from ``requires-python``.
 RESTATED_KEY: Final = ('tool', 'ruff', 'target-version')
 #: What every rendered ``uv sync`` carries: this interpreter, uv-managed -- never the runner's own.
@@ -181,6 +187,11 @@ def drift(root: Path) -> list[str]:
         if report.status != OWNED:
             said = '; '.join(report.offending) or report.detail
             out.append(f'{MANIFEST} {base.artifact}: {said} -- {RENDER_COMMAND}')
+    if _unreasoned(root / MANIFEST):
+        out.append(
+            f'{MANIFEST} requires-python: the pin carries no `#` reason (lockcheck refuses a hold without one) '
+            f'-- {RENDER_COMMAND} writes it'
+        )
     if _restates(root / MANIFEST):
         out.append(
             f'{MANIFEST} [tool.ruff] target-version: restates the version ruff infers from requires-python '
@@ -212,6 +223,18 @@ def _restates(path: Path) -> bool:
     return table is not None
 
 
+def _unreasoned(path: Path) -> bool:
+    """Whether the manifest at *path* holds :data:`REQUIRES_PYTHON` with no ``#`` reason on its line or above."""
+    return path.is_file() and any(f'"{REQUIRES_PYTHON}"' in hold for hold in unreasoned_holds(path.read_text('utf-8')))
+
+
+def _reason(path: Path) -> None:
+    """Write :data:`PIN_REASON` as the ``requires-python`` line's trailing comment in *path*."""
+    document = tomlkit.parse(path.read_text(encoding='utf-8'))
+    document['project']['requires-python'].comment(PIN_REASON)  # pyright: ignore[reportAttributeAccessIssue,reportIndexIssue]
+    path.write_text(tomlkit.dumps(document), encoding='utf-8', newline='')
+
+
 def _drop_restated(path: Path) -> None:
     """Remove the ``[tool.ruff]`` table's ``target-version`` line (and its render comment) from *path*."""
     kept: list[str] = []
@@ -234,10 +257,16 @@ def write(root: Path) -> str:
     if not path.is_file():
         msg = f'{path}: no manifest to render the family Python into'
         raise FileNotFoundError(msg)
-    if not _restates(path) and all(inspect_section(path, base, _NO_DELTA).status == OWNED for base in SECTIONS):
+    if (
+        not _restates(path)
+        and not _unreasoned(path)
+        and all(inspect_section(path, base, _NO_DELTA).status == OWNED for base in SECTIONS)
+    ):
         return f'{MANIFEST}: current'
     for base in SECTIONS:
         render_section(path, base)
+    if _unreasoned(path):
+        _reason(path)
     if _restates(path):
         _drop_restated(path)
     return f'{MANIFEST}: rendered'

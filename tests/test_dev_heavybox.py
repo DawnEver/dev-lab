@@ -25,7 +25,7 @@ def outside_a_claim(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """A session's own shell: no enclosing claim, an enforced platform, a ledger of the test's own."""
     monkeypatch.delenv(INSIDE_ENV, raising=False)
     monkeypatch.setenv(BOX_ENV, str(tmp_path / 'box.sqlite'))
-    monkeypatch.setattr(sys, 'platform', 'win32')
+    monkeypatch.setattr(heavybox, 'UNENFORCED_PLATFORMS', frozenset())  # enforced here; sys.platform stays real
 
 
 @pytest.mark.usefixtures('outside_a_claim')
@@ -41,6 +41,36 @@ def test_a_cargo_build_runs_through_the_box_at_its_declared_cost(tmp_path: Path)
     assert spelled[spelled.index('--what') + 1].startswith('cargo test:')
     child = spelled[spelled.index('--') + 1 :]
     assert child == ['cargo', 'test', '-j', cores, *_CARGO_TEST[2:]]  # declared == used
+
+
+def test_a_cargo_build_claims_no_more_cores_than_the_box_can_admit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A hosted runner's 4 cores less the box margin are 3 usable: a 4-core claim was never admitted (v1 #1276).
+
+    Leave room for activity outside the claim ledger if the desired job width would occupy the entire usable partition.
+    """
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 4)
+    monkeypatch.setattr(heavybox, 'section', lambda name: {'cpu_margin': 1} if name == 'reserve' else {})
+    assert heavybox.usable_cpus() == 3.0
+    assert heavybox.jobs() == 2, 'the hosted runner had 2.99803 cores free after external activity'
+    with monkeypatch.context() as fractional:
+        fractional.setattr(heavybox, 'usable_cpus', lambda: 3.5)
+        assert heavybox.jobs() == 3, 'an already fractional remainder leaves headroom without removing another worker'
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 8)
+    monkeypatch.setattr(heavybox, 'section', lambda _name: {'cpu_margin': 0})
+    assert heavybox.jobs() == heavybox.CARGO_CPUS, 'PLANTED CONTROL: no margin, the declared need'
+    monkeypatch.setattr(heavybox.os, 'cpu_count', lambda: 1)
+    monkeypatch.setattr(heavybox, 'section', lambda _name: {'cpu_margin': 1, 'cpu_margin_share': 0.5})
+    assert heavybox.jobs() == heavybox.CARGO_FLOOR_CPUS
+
+
+@pytest.mark.usefixtures('outside_a_claim')
+def test_a_cargo_step_runs_at_exactly_the_cores_its_cost_claims(tmp_path: Path) -> None:
+    """v1 #1278: declared == used -- the ``-j`` is the claim's cpu, whatever cost the step was priced at."""
+    cost = {'cpu': 2, 'mem_gb': 3.0}
+    spelled, _ = heavybox.boxed(_CARGO_TEST, 'test', root=tmp_path, queue_s=60, outcome=tmp_path / 'o.json', cost=cost)
+    child = spelled[spelled.index('--') + 1 :]
+    assert spelled[spelled.index('--cpu') + 1] == '2'
+    assert child[child.index('-j') + 1] == '2'
 
 
 def test_a_native_sync_declares_one_crate_build_at_the_cores_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -351,3 +381,31 @@ def test_a_crate_step_killed_twice_is_cut_once_naming_the_memory_holders(
     assert 'memory' in why
     assert 'verify:/other (pid 7) holds 6.0 GB' in why
     assert 'python -m lab_commons.box claims' in why
+
+
+def test_an_out_of_reach_refusal_names_the_existing_doors(tmp_path: Path) -> None:
+    """dev-lab #1381: a crate the box can never admit cold is told the doors that exist, never an invented table."""
+    outcome = tmp_path / 'o.json'
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- OUT OF REACH -- needs 8.0 GB'))
+    (why,) = heavybox.refused(outcome)
+    assert '-p <crate> --lib' in why
+    assert 'verify -- <paths>' in why
+    assert '[tool.dev_lab.requests.<name>]' in why
+    assert 'mem = "<n> GiB"' in why
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
+    assert 'tool.dev_lab.requests' not in heavybox.refused(outcome)[0], 'PLANTED CONTROL: a room refusal'
+
+
+def test_a_claim_larger_than_the_box_is_told_a_retry_cannot_help(tmp_path: Path) -> None:
+    """dev-lab #1468: a claim the box can never admit names its size and the doors, never 'wait for it to drain'."""
+    outcome = tmp_path / 'o.json'
+    said = 'cargo clippy:/r: larger than this box, refused at once -- cpu: 4 asked, 3 is all this box has'
+    record(['--outcome', str(outcome)], Refused(said))
+    (why,) = heavybox.refused(outcome)
+    assert '4 asked, 3 is all this box has' in why
+    assert 'drains' not in why
+    assert 'retry cannot' in why
+    assert 'heavybox.jobs' in why
+    assert heavybox.never_fits(why)
+    record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
+    assert not heavybox.never_fits(heavybox.refused(outcome)[0]), 'PLANTED CONTROL: a room refusal'

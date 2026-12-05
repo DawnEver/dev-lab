@@ -79,6 +79,9 @@ from dev_lab.dev._scratch_clearcli import clear_verb
 from dev_lab.dev._scratch_owners import owners
 from dev_lab.dev.codeplace import PRUNED_NAMES, PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.native_session import session_of
+from dev_lab.dev.scratchrecords import DOOR as RECORDS_DOOR
+from dev_lab.dev.scratchrecords import RULE_ID as RECORDS_RULE
+from dev_lab.dev.scratchrecords import record_kind
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -180,18 +183,31 @@ def assert_scratch_never_committed(root: Path) -> None:
 
 
 def scratch_reminder(root: Path) -> str | None:
-    """The SessionStart notice naming every one-off past the declared age, with both exits; ``None`` when none."""
+    """The SessionStart notice: one-offs past the declared age with both exits, and the RECORDS under scratch.
+
+    A record (:func:`dev_lab.dev.scratchrecords.record_kind`) is named with its door whatever its age: scratch is
+    cleared, and the record with it (RECORDS-NEVER-LAND-IN-SCRATCH, PROPOSED). ``None`` when there is neither.
+    """
     try:
         placement = scratch_placement(root)
     except PlacementNotDeclared:
         return None
-    late = overdue_scratch(root / placement.scratch, root=root, max_age_days=placement.max_age / 86400)
-    if not late:
-        return None
-    return (
-        f'SCRATCH-IS-NEVER-COMMITTED: {len(late)} one-off(s) older than {placement.max_age / 86400:g} days: '
-        f'{", ".join(late[:_SHOWN])}{" ..." if len(late) > _SHOWN else ""}. For each: {_EXITS}'
-    )
+    scratch = root / placement.scratch
+    late = overdue_scratch(scratch, root=root, max_age_days=placement.max_age / 86400)
+    held = [path for path, _ in pending_scratch(scratch, root=root) if record_kind(Path(path).name)]
+    said: list[str] = []
+    if late:
+        said.append(
+            f'SCRATCH-IS-NEVER-COMMITTED: {len(late)} one-off(s) older than {placement.max_age / 86400:g} days: '
+            f'{", ".join(late[:_SHOWN])}{" ..." if len(late) > _SHOWN else ""}. For each: {_EXITS}'
+        )
+    if held:
+        said.append(
+            f'{RECORDS_RULE}: {len(held)} record(s) under scratch, lost when it is cleared: '
+            f'{", ".join(held[:_SHOWN])}{" ..." if len(held) > _SHOWN else ""}. Door: {RECORDS_DOOR} '
+            'Census: python -m dev_lab.dev.scratchcensus (read-only).'
+        )
+    return '\n'.join(said) or None
 
 
 def discard_scratch(paths: Iterable[str], *, root: Path, session: str = '') -> list[str]:

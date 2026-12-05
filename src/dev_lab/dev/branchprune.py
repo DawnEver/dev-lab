@@ -55,9 +55,10 @@ from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev._branch_sweep import sweep
 from dev_lab.dev._branch_tags import delete_contained_tags
 from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hours
-from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_task, discard, sweep
+from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_task, discard
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, landed, would_discard
@@ -65,7 +66,7 @@ from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgealarm import PRUNED, STALE_BRANCH, Alarm
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
+from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.native_session import current
 
@@ -215,6 +216,9 @@ def _delete(client: Client, row: Row, say: Callable[[str], None], merged_now: Ca
         return False
     if not merged_now(row.sha):
         say(f'[prune] kept {row.ref}: {row.sha[:12]} is no longer held by integration or the trunk at delete time')
+        return False
+    if (holder := open_pr_on(client, row.ref)) is not None:
+        say(f'[prune] kept {row.ref}: open PR #{holder.number} has it as head since the survey')
         return False
     path = client.backend.branch_delete.format(name=urllib.parse.quote(row.ref, safe='/'))
     try:

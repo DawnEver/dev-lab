@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from dev_lab.dev._guard_repair import REPAIR_SEQUENCE, repair_check
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -92,25 +93,19 @@ KIT_INSTALLED: Final = frozenset({ENGINE_REL, LAUNCHER_REL, RESOLVER_REL, CATALO
 #: AND IT FAILS CLOSED (2026-10-21): a missing engine, a missing ``node`` or an engine that crashed exits
 #: nonzero-but-not-2, which the tool reads as a NON-BLOCKING error -- the same fail-open by another door.
 #: So the line is a POSIX wrapper: any engine exit but 0 exits 2 (blocking) naming why.
-#: ONE POLICY FOR A MISSING PART (dev-lab #639): no engine and no rules are the same broken guard -- the repair
-#: (:data:`REINSTALL_COMMAND`, one plain command matched by :data:`_REPAIR_CHECK`) passes, everything else is refused
-#: naming it. The repair always passes, engine or not: a guard that refuses its own reinstall has no door.
+#: ONE POLICY FOR A BROKEN GUARD (dev-lab #639, #1193, #1195): no engine, no rules, a pre-rename ``.js`` engine or an
+#: engine that crashed are the same broken guard -- the kit's repair invocations
+#: (:func:`dev_lab.dev._guard_repair.repair_check`) pass, everything else is refused naming the repair sequence. A
+#: guard that refuses its own repair has no door. A LIVE engine judges every command, repairs included.
 REINSTALL_COMMAND: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.agent_guard --install'
 
-#: Exit 0 when the hook payload's command is the reinstall alone: an interpreter or the launcher, the module, and
-#: ``--install [--force]`` -- no shell operator or newline, so nothing rides along with the repair.
-_REPAIR_CHECK: Final = (
-    r"""node -e 'let s="";process.stdin.on("data",(d)=>s+=d).on("end",()=>{let c="";"""
-    r"""try{c=String(JSON.parse(s).tool_input.command||"")}catch{}"""
-    r"""process.exit(/^[^;&|<>`()\n\r]*-m dev_lab\.dev\.agent_guard --install( --force)?$/.test(c.trim())?0:1)})'"""
-)
 HOOK_COMMAND: Final = (
     f'e="$CLAUDE_PROJECT_DIR/{ENGINE_REL}"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; i=$(cat); '
-    f'case "$i" in *"agent_guard --install"*) printf %s "$i" | {_REPAIR_CHECK} && exit 0;; esac; '
-    '[ -f "$e" ] && [ -f "$r" ] || { echo "agent-guard: no engine at $e or no rules at $r -- refused (fail closed); '
-    'repair: ' + REINSTALL_COMMAND.replace('"', '\\"') + '" >&2; exit 2; }; '
-    'printf %s "$i" | node "$e" "$r" || '
-    '{ echo "agent-guard: the engine exited $? -- refused (fail closed)" >&2; exit 2; }'
+    'if [ -f "$e" ] && [ -f "$r" ]; then printf %s "$i" | node "$e" "$r"; x=$?; [ $x = 0 ] && exit 0; '
+    'w="the engine exited $x"; else w="no engine at $e or no rules at $r"; '
+    '[ -f "${e%.cjs}.js" ] && w="$w (a stale .js engine predates the .cjs rename)"; fi; '
+    f'printf %s "$i" | {repair_check()} && exit 0; '
+    'echo "agent-guard: $w -- refused (fail closed); repair: ' + REPAIR_SEQUENCE.replace('"', '\\"') + '" >&2; exit 2'
 )
 
 
@@ -129,9 +124,33 @@ WRITE_TOOLS: Final = ('Write', 'Edit', 'MultiEdit', 'NotebookEdit')
 DISPATCH_MODULE: Final = 'dev_lab.dev.hookdispatch'
 
 
+#: The event whose row restores a quarantined launcher from the git index before it runs.
+SELF_HEAL_EVENT: Final = 'SessionStart'
+
+
 def dispatch_command(event: str) -> str:
-    """The settings command for *event*: the launcher, the dispatcher, the event -- nothing a release can move."""
-    return f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m {DISPATCH_MODULE} {event}'
+    """The settings command for *event*: the launcher, the dispatcher, the event -- nothing a release can move.
+
+    LAUNCHER-QUARANTINED (2026-12-03): on-access antivirus deletes the tracked launcher, and node's bare
+    ``Cannot find module`` named neither cause nor door. The row checks the launcher in the shell first: absent, it
+    names the cause and the door and passes (exit 0); at :data:`SELF_HEAL_EVENT` it first restores the launcher
+    from the git index and says so.
+    """
+    name = Path(LAUNCHER_REL).name
+    heal = (
+        f'git -C "$CLAUDE_PROJECT_DIR" restore -- {LAUNCHER_REL} 2>/dev/null && [ -f "$l" ] && '
+        f'echo "[hook] restored {name} (likely antivirus quarantine)" >&2; '
+        if event == SELF_HEAL_EVENT
+        else ''
+    )
+    absent = (
+        f'echo "[hook] LAUNCHER-QUARANTINED: {name} absent (likely antivirus quarantine), so {event} hooks did not '
+        f'run -- door: git restore {LAUNCHER_REL}; ask IT for a Sophos exclusion" >&2; exit 0'
+    )
+    return (
+        f'l="$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}"; [ -f "$l" ] || {{ {heal}[ -f "$l" ] || {{ {absent}; }}; }}; '
+        f'node "$l" -m {DISPATCH_MODULE} {event}'
+    )
 
 
 class WireRefused(ValueError):
@@ -240,6 +259,9 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 #: that does not load them itself (inline: they must be in the first context) and the retired-rem notice
 #: (REM-RETIRED: a repo's leftovers, a machine's install). One row per event is the machine's own
 #: (:mod:`dev_lab.dev.machinehooks`): its checks run from the machine's dev-lab environment, not this checkout's kit.
+#: HOOKS-LIVE-OR-LOUD (:mod:`dev_lab.dev.hookslive`): the session start writes its heartbeat and its banner, and the
+#: prompt guard blocks once the first prompt of a session whose start never ran -- both inline guards: the banner must
+#: be in the first context, and a heartbeat written later would race the prompt that reads it.
 #: INLINE ONLY A GUARD OR A CHEAP READ (HOOK-UNDER-FIVE-SECONDS, D24; measured 2026-11-17: the prompt's two readers
 #: imported 0.5-0.8 s, the session start's rows took 10-20 s, the shell reaper 1-3 s). Every row reaching the
 #: network, git beyond one listing, a bootstrap, a process census, a render or a heavy import chain is ``detached``:
@@ -251,6 +273,7 @@ WIRING: Final = (
     Wire(('PreToolUse',), 'dev_lab.dev.scratch', ('claim', 'write'), tools=WRITE_TOOLS),
     Wire(('PostToolUse', 'PostToolUseFailure'), 'dev_lab.dev.walls', ('post-tool',), tools=SHELL_TOOLS),
     Wire(('PostToolUse', 'PostToolUseFailure'), 'dev_lab.dev.scratch', ('claim', 'shell'), tools=SHELL_TOOLS),
+    Wire(('UserPromptSubmit',), 'dev_lab.dev.hookslive', ('prompt',), may_block=True),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.taskauthority', ('hook',)),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.hostalarm', ('hook',), detached=True),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.forgefeed', ('inbox',), detached=True),
@@ -259,10 +282,14 @@ WIRING: Final = (
     Wire(('Stop',), 'dev_lab.dev.scratch', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.scratchorphans', detached=True),
     Wire(('Stop',), 'dev_lab.dev.sessionwake', ('stop',), may_block=True),
+    Wire(('Stop',), 'dev_lab.dev.taskbacklog', ('stop',), may_block=True),
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
+    Wire(('Stop',), 'dev_lab.dev.reap', ('--apply',), detached=True),  # D496: past-bound leaks stop at every stop
     Wire(('Stop',), 'dev_lab.dev.taskremind', ('stop',), detached=True),
     Wire(('Stop',), 'dev_lab.dev.machinehooks', ('Stop',), detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.hookslive', ('session-start',), may_block=True),
+    Wire(('SessionStart',), 'dev_lab.dev.reap', ('--apply',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.reclaimrun', ('--session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.devhost', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.venvfollow', ('--session-start',), detached=True),
@@ -270,6 +297,7 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.automode', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.forgefeed', ('session-start',), detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
+    Wire(('SessionStart',), 'dev_lab.dev.taskmodules', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.machinehooks', ('SessionStart',), once=True, detached=True),
 )
 

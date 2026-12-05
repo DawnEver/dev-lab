@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
 from dev_lab.dev._task_io import TaskRefused
+from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.taskjournal import superseded
 
 if TYPE_CHECKING:
@@ -58,8 +59,6 @@ class ForgeBroadcast:
     """The default :class:`Broadcast`: the forge client of the checkout at *cwd* (the repository holding the issue)."""
 
     def __init__(self, cwd: Path, *, client: Client | None = None) -> None:
-        from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415 -- the network client, only for a broadcast
-
         self._client = client if client is not None else client_for(Path(cwd))
 
     def view(self, number: int) -> str:

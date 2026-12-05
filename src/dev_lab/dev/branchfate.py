@@ -178,10 +178,11 @@ def settle(
     abandoned_s: float = ABANDONED_S,
     limit: int | None = None,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
+    say: Callable[[str], None] | None = None,
 ) -> tuple[str, ...] | None:
     """Give every judged branch and tree its fate; one line each. ``None``: git could not answer, nothing touched.
 
-    *limit* bounds the cleanups per run; the rest are ``deferred`` to the next.
+    *limit* bounds the cleanups per run; the rest are ``deferred`` to the next. *say* hears each line as decided.
     """
     fates = judge(
         root, holders, declared, occupied=occupied, quiet_s=quiet_s, abandoned_s=abandoned_s, runtimes=runtimes
@@ -189,25 +190,31 @@ def settle(
     if fates is None:
         return None
     out: list[str] = []
+
+    def add(line: str) -> None:
+        out.append(line)
+        if say:
+            say(line)
+
     done = 0
     for fate in fates:
         where = f'  [{fate.tree}]' if fate.tree else ''
         if fate.owner:
-            out.append(f'{_OWNED} {fate.label}{where}  ({fate.owner})')
+            add(f'{_OWNED} {fate.label}{where}  ({fate.owner})')
             continue
         if kept := _unlanded(fate):
             named = fate.branch if fate.branch != _DETACHED else '<a branch made at its HEAD>'
             doors = kept.replace('<branch>', named).replace('<name>', fate.tree.name if fate.tree else '<name>')
-            out.append(f'unlanded  {fate.label}{where}  ({doors})')
+            add(f'unlanded  {fate.label}{where}  ({doors})')
             continue
         if limit is not None and done >= limit:
-            out.append(f'deferred  {fate.label}{where}  (batch of {limit} reached)')
+            add(f'deferred  {fate.label}{where}  (batch of {limit} reached)')
             continue
         if why := _cleaned(root, fate, quiet_s):
-            out.append(f'FAILED    {fate.label}{where}  ({why})')
+            add(f'FAILED    {fate.label}{where}  ({why})')
             continue
         done += 1
-        out.append(f'merged    {fate.label} ({fate.sha[:10]})  cleaned up')
+        add(f'merged    {fate.label} ({fate.sha[:10]})  cleaned up')
     return tuple(out)
 
 

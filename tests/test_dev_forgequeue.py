@@ -7,6 +7,7 @@ import http.client
 import json
 import re
 import socket
+import subprocess
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import asdict
@@ -21,7 +22,8 @@ from lab_commons.compute.model import Candidate
 from lab_commons.hpc.shell import FULL
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import forgehosts, forgequeue, forgeschedule
+from dev_lab.dev import forgehosts, forgequeue, forgequeueshow, forgeschedule
+from dev_lab.dev.branchactivity import UNKNOWN
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgeclaim import Claim
 from dev_lab.dev.forgehosts import HostCard, card_owners, publish, read_cards
@@ -53,7 +55,7 @@ def _comment(comment_id: int, card: HostCard) -> dict[str, object]:
 
 
 def _card(host: str, platform: str, ticked: datetime, **extra: object) -> HostCard:
-    return HostCard(host, 'alice', platform, ticked.isoformat(), **extra)
+    return dataclasses.replace(HostCard(host, 'alice', platform, ticked.isoformat()), **extra)
 
 
 def test_the_first_card_opens_the_hosts_issue_and_the_next_edits_it_in_place(server) -> None:
@@ -95,7 +97,7 @@ def test_a_stale_hosts_supply_reads_as_none_and_its_holds_as_lapsing() -> None:
     stale = _card('HOST2', 'windows', NOW - timedelta(days=1), supply={'jmag': 1}, holds=('abc tests/jmag',))
     fresh = _card('G', 'windows', NOW, supply={'jmag': 1}, holds=('def tests/jmag',))
     hosts = [{**asdict(c), 'holds': list(c.holds), 'alarms': [], 'stale': c.stale(NOW)} for c in (stale, fresh)]
-    lines = forgequeue.render({'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': hosts, 'starved': []})
+    lines = forgequeueshow.render({'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': hosts, 'starved': []})
     host2, g = (next(line for line in lines if line.startswith(f'  {h}')) for h in ('HOST2', 'G'))
     assert 'jmag' not in host2.split('supply ', 1)[1].split('  holds', 1)[0]
     assert 'supply none (stale)' in host2
@@ -117,7 +119,7 @@ def test_a_stale_card_whose_tick_is_held_names_the_holder_instead_of_guessing(se
     cards = read_cards(built)
     assert cards[0].held == held.held, 'the holder round-trips through the comment'
     hosts = [{**asdict(c), 'holds': [], 'alarms': [], 'stale': c.stale(NOW)} for c in cards]
-    lines = forgequeue.render({'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': hosts, 'starved': []})
+    lines = forgequeueshow.render({'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': hosts, 'starved': []})
     alice, bob = (next(line for line in lines if line.startswith(f'  {h}')) for h in ('ada/alice', 'ada/bob'))
     assert f'tick held 1 h 03 min in serving a (pid 4242 since {since})' in alice
     assert 'STALE' not in alice
@@ -136,7 +138,7 @@ def test_a_cards_alarms_and_a_stale_cards_silence_are_shown_by_the_queue(server)
     cards = read_cards(built)
     assert cards[0].alarms == (alarm,), 'the alarm round-trips through the comment'
     hosts = [{**asdict(c), 'holds': list(c.holds), 'alarms': list(c.alarms), 'stale': c.stale(NOW)} for c in cards]
-    lines = forgequeue.render({'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': hosts, 'starved': []})
+    lines = forgequeueshow.render({'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': hosts, 'starved': []})
     assert '    ALARM run: the cluster run of abc cannot advance -- sbatch refused' in lines
     assert sum('ALARM' in line for line in lines) == 1
     stale = [line for line in lines if 'STALE' in line]
@@ -205,7 +207,7 @@ def test_the_queue_shows_progress_hosts_and_why_work_waits(server, tmp_path: Pat
     _forge_of(tips, [_card('box-g', 'windows', NOW, waiting={key: 'not admitted: lacking cpu'})])
     again = forgequeue.view(repo, built, fetch=lambda _root: None)
     assert again['queue'][0]['blocked'] == 'no host admits it -- box-g lacking cpu'
-    lines = forgequeue.render(again)
+    lines = forgequeueshow.render(again)
     assert any('running 40/93 done 12/93' in line for line in lines)
     assert any(line.strip().startswith('pr') and 'box-g lacking cpu' in line for line in lines)
 
@@ -222,7 +224,7 @@ def test_a_candidate_no_host_admits_names_each_host_and_what_it_lacks(server, tm
     seen = forgequeue.view(repo, built, fetch=lambda _root: None)
     blocked = next(row['blocked'] for row in seen['queue'] if row['candidate'] == key)
     assert blocked == 'no host admits it -- box-g lacking cpu; box-h lacking mem_gb'
-    lines = forgequeue.render(seen)
+    lines = forgequeueshow.render(seen)
     assert any('supply cpu=0.5' in line for line in lines)
     assert any(line.strip() == 'running gate measure' for line in lines)
     calm = dataclasses.replace(h, waiting={key: 'over budget: feat/a used 9 of 8 core-h in 24 h'})
@@ -248,14 +250,14 @@ def test_the_queue_reads_no_unbound_seat_and_names_the_door_that_retires_its_car
     seen = forgequeue.view(repo, built, fetch=lambda _root: None)
     assert [h['host'] for h in seen['hosts']] == ['box-g']
     assert seen['unbound'] == ['ada/rhea']
-    lines = forgequeue.render(seen)
+    lines = forgequeueshow.render(seen)
     assert '  ada/rhea -- retire its card: python -m dev_lab.dev.forge hosts retire ada/rhea' in lines
     monkeypatch.setattr(forgehosts, 'machine_layer', lambda: seats_family('verification'))
     _forge_of(tips, [_card('box-g', 'windows', NOW), seat])
     again = forgequeue.view(repo, built, fetch=lambda _root: None)
     assert [h['host'] for h in again['hosts']] == ['box-g', 'ada/rhea']
     assert again['unbound'] == []
-    assert not any('hosts retire' in line for line in forgequeue.render(again))
+    assert not any('hosts retire' in line for line in forgequeueshow.render(again))
 
 
 def test_the_queue_cli_prints_json(server, tmp_path: Path, monkeypatch, capsys) -> None:
@@ -285,7 +287,7 @@ def test_the_queue_shows_the_origin_branches_a_human_may_delete() -> None:
         {'action': 'stale', 'ref': 'lane/left', 'sha': 'b' * 40, 'rule': 'unmerged-stale', 'idle_h': 96.0},
     ]
     view = {'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': [], 'starved': [], 'branches': rows}
-    lines = forgequeue.render(view)
+    lines = forgequeueshow.render(view)
     assert f'  deletable lane/done  {"a" * 12}  merged-idle, idle 30 h' in lines
     assert f'  stale     lane/left  {"b" * 12}  unmerged-stale, idle 96 h' in lines
 
@@ -330,7 +332,7 @@ def test_a_card_and_the_queue_show_a_hosts_claim_restriction() -> None:
     assert 'serves:' not in _card('ada/alice', 'linux', NOW).text()
     row = {**dataclasses.asdict(card), 'holds': [], 'alarms': [], 'running': [], 'stale': False}
     view = {'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': [row], 'starved': [], 'branches': []}
-    assert any(line.startswith('    serves only parts needing a resource') for line in forgequeue.render(view))
+    assert any(line.startswith('    serves only parts needing a resource') for line in forgequeueshow.render(view))
 
 
 def test_the_queue_explains_a_part_every_live_host_skips_by_its_restriction() -> None:
@@ -524,7 +526,58 @@ def test_an_in_flight_run_that_lost_ids_names_the_whole_command_that_reads_them(
     lost = row | {'progress': 'running 1/1 done 0/1; 4649 ids lost over 3 rounds'}
     clean = row | {'progress': 'running 1/1 done 0/1'}
     view_ = {'now': NOW.isoformat(), 'queue': [], 'in_flight': [lost, clean], 'hosts': [], 'starved': []}
-    lines = forgequeue.render(view_)
+    lines = forgequeueshow.render(view_)
     flying = lines[lines.index('in flight:') + 1 :][:2]
     assert flying[0].endswith(f'4649 ids lost over 3 rounds -- read them: python -m dev_lab.dev.forge run show {sha}')
     assert flying[1].endswith('running 1/1 done 0/1')
+
+
+def test_a_candidate_whose_commit_this_clone_lacks_waits_named_never_raises() -> None:
+    """A PR head the serve clone never fetched is a WAIT naming its cause, never a crash of the whole queue read.
+
+    Ada 2026-12-02: ``git ls-tree <pr head>`` exited 128 in the starved pass and the poller's later steps (security on
+    the integration head among them) never ran. PLANTED CONTROL: a readable declaration still answers as before.
+    """
+
+    def unfetched() -> str:
+        raise subprocess.CalledProcessError(128, ['git', 'ls-tree', 'f' * 40], stderr='fatal: not a tree object')
+
+    said = forgequeue._refused(unfetched)
+    assert 'not in this clone' in said
+    assert 'ls-tree' in said, 'the failing git call is named'
+    assert forgequeue._refused(lambda: '') == ''
+
+
+def test_a_slow_local_judgment_is_not_judged_never_the_verb_deadline(server, tmp_path: Path, monkeypatch) -> None:
+    """A consumer 2026-12-03: ``forge queue`` was stopped twice at its 900 s deadline in phase ``git``.
+
+    The per-candidate git judgment has ITS OWN bound (as ``pr create``'s trial walk, #1923): a git read that times
+    out, or a budget spent before a row is judged, leaves that row ``not judged (timed out after N s)`` and the
+    read completes. PLANTED CONTROL: with the budget left and git answering, the same row is judged as before.
+    """
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'home' / 'config.toml'))
+    repo, tips = _origin(tmp_path)
+    _forge_of(tips, [_card('box-g', 'windows', NOW)])
+    built = client(FORGE, Loopback(server))
+    judged = forgequeue.view(repo, built, fetch=lambda _root: None)
+    assert [row['blocked'] for row in judged['queue']] == [''], 'control: judged, nothing blocks it'
+
+    def stalled(*_args: object, **_kwargs: object) -> str:
+        raise subprocess.TimeoutExpired(['git', 'merge-base'], 60)
+
+    monkeypatch.setattr(forgequeue, 'behind', stalled)
+    timed_out = forgequeue.view(repo, built, fetch=lambda _root: None)
+    assert [row['blocked'] for row in timed_out['queue']] == [
+        f'not judged (timed out after {forgequeue.JUDGE_BUDGET_S:g} s)'
+    ]
+    spent = forgequeue.view(repo, built, fetch=lambda _root: None, judge_s=0.0)
+    assert [row['blocked'] for row in spent['queue']] == ['not judged (timed out after 0 s)']
+
+
+def test_a_branch_whose_idle_time_is_unknown_renders_unknown() -> None:
+    """v1 #1433: a branch row with ``idle_h`` None (the forge could not date it) crashed the text view."""
+    branch = {'action': 'delete', 'ref': 'pr/x/y', 'sha': 'a' * 40, 'rule': 'over-ahead', 'idle_h': None}
+    lines = forgequeueshow.render(
+        {'now': NOW.isoformat(), 'queue': [], 'in_flight': [], 'hosts': [], 'starved': [], 'branches': [branch]}
+    )
+    assert any('pr/x/y' in line and line.endswith(f'idle {UNKNOWN}') for line in lines), lines

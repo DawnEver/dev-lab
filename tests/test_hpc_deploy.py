@@ -104,7 +104,7 @@ with pathlib.Path(sys.argv[1]).open('a') as f: f.write(sys.argv[2] + ' ' + ' '.j
 """
 
 #: The job's shell: logs as FAKE_LOGGER does, and a ``uv sync`` leaves its interpreter as uv does -- publish refuses an
-#: environment holding none (#1252). argv[1] is the interpreter's path inside an environment on this box.
+#: environment holding none (#1252), and runs (#1252's reds on Linux). argv[1] is its path inside an environment.
 FAKE_SH: Final = r"""
 import os, pathlib, sys
 with pathlib.Path(sys.argv[2]).open('a') as f: f.write(sys.argv[3] + ' ' + ' '.join(sys.argv[4:]) + '\n')
@@ -112,7 +112,8 @@ env = os.environ.get('UV_PROJECT_ENVIRONMENT')
 if env and 'uv sync' in ' '.join(sys.argv[4:]):
     python = pathlib.Path(env, sys.argv[1])
     python.parent.mkdir(parents=True, exist_ok=True)
-    python.touch()
+    python.write_text('#!/bin/sh\nexit 1\n', encoding='utf-8')  # runs and knows no verb: the migration skips
+    python.chmod(0o755)  # the deploy's box-ledger migration probes it: an empty file exec's as PermissionError
 """
 
 
@@ -150,8 +151,11 @@ class Box:
             submit=self.submit,
         )
 
-    def submit(self, checkout: Path, key: str, **kw: str) -> str:
-        self.jobs.append((checkout, key, kw['script']))
+    def submit(  # prep.submit's own signature: a caller missing a keyword fails here too
+        self, checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool = False
+    ) -> str:
+        del python, root, kit, retry
+        self.jobs.append((checkout, key, script))
         return f'submitted job {len(self.jobs)}'
 
     def prep(self, name: str) -> int:
@@ -345,6 +349,34 @@ def test_the_deploy_builds_nothing_and_asks_each_prep_job_once(box: Box) -> None
     assert box.jobs == [], 'every environment is current: no job is asked'
 
 
+def test_a_prep_job_sbatch_refused_refuses_that_repo_naming_why(
+    box: Box, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """EVERY-WALL-TEACHES: ``sbatch`` refusing the prep job refuses THAT repo with sbatch's words, the rest go on.
+
+    Measured 2026-12-02 (three research accounts): the job door's RuntimeError escaped the deploy as a traceback
+    whose block-buffered stdout landed after it, so the log ended at the [prep] title. PLANTED CONTROL: alpha alone
+    is refused; the others are still asked and the deploy reports the refusal at its end.
+    """
+    said = 'bash exited 1: sbatch: error: Batch job submission failed: Invalid account or account/partition'
+
+    asked = Box.submit
+
+    def submit(  # Box.submit's own signature, forwarded
+        self: Box, checkout: Path, key: str, *, python: str, root: str, script: str, kit: str, retry: bool = False
+    ) -> str:
+        if checkout.name == 'alpha':
+            raise RuntimeError(said)
+        return asked(self, checkout, key, python=python, root=root, script=script, kit=kit, retry=retry)
+
+    monkeypatch.setattr(Box, 'submit', submit)
+    assert box.run(*DECLARE) == 2
+    err = capsys.readouterr().err
+    assert f'alpha: its prep job could not be asked: {said}' in err
+    assert f'deploy refused alpha (not served, no crontab line): prep job not asked: {said}' in err
+    assert sorted(path.name for path, _key, _script in box.jobs) == ['beta', 'dev-lab']
+
+
 def test_a_changed_key_builds_beside_and_publishes_never_syncing_the_live_venv(box: Box) -> None:
     """W2: a build goes into a FRESH ``.venvs/<name>`` and only then becomes current; the live one is never touched.
 
@@ -466,7 +498,9 @@ def test_a_missing_tool_is_installed_or_refused_by_name(
     monkeypatch.setattr(tick, 'declared', lambda _c: deploy_steps.Builds(install='uv sync', needs=('cargo',)))
     start = len(box.logged())
     assert box.prep('alpha') == 0
-    installs = [line for line in box.logged()[start:].splitlines() if line.startswith('sh curl')]
+    installs = [
+        line for line in box.logged()[start:].splitlines() if 'curl ' in line
+    ]  # behind the uv cache lock (14c4094f)
     assert len(installs) == 2
     assert 'UV_NO_MODIFY_PATH=1' in installs[0]
     assert '--no-modify-path' in installs[1]
@@ -854,6 +888,19 @@ def test_a_tick_wall_that_is_no_positive_whole_minute_duration_is_refused(
         _cron_spec(f'\n[schedule]\ntick_wall = {wall}\n', tmp_path)
 
 
+def test_a_research_account_never_reads_a_stale_schedule(tmp_path: Path) -> None:
+    """User ruling 2026-12-02: a research account has no cron, so a stale [schedule] (even a retired key) is not read.
+
+    PLANTED CONTROL: the same table on a verification account is refused (the test below).
+    """
+    lab = deploy_spec.Repo(deploy_spec.KIT, f'{URL}/dev-lab.git', 'trunk')
+    base = deploy_spec.render(deploy_spec.Deployment('h', '/r/src', '3.13', (lab,), role=deploy_spec.RESEARCH))
+    spec = deploy_spec.load(_write(tmp_path / 'config.toml', base + '\n[schedule]\ntick_minutes = 15\n'))
+    assert spec is not None
+    assert spec.role == deploy_spec.RESEARCH
+    assert (spec.tick, spec.tick_wall) == (deploy_spec.DEFAULT_TICK, deploy_spec.DEFAULT_TICK_WALL)
+
+
 def test_the_retired_tick_keys_are_refused_with_their_new_line(tmp_path: Path) -> None:
     """FORMATS-MIGRATE-ONCE (user ruling 2026-11-25): the old keys are never read; the refusal is the migration."""
     with pytest.raises(ValueError, match=r'tick_minutes = 15 is retired.*write tick = "15 min"'):
@@ -1015,12 +1062,12 @@ def _marked(box: Box) -> set[str]:
     return _ticked_names(box.crontab.read_text(encoding='utf-8').splitlines() if box.crontab.exists() else [])
 
 
-def test_a_research_account_carries_no_serve_line_and_leaves_crontab_untouched(
+def test_a_research_deploy_installs_no_cron_and_removes_a_marked_line(
     box: Box, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """User ruling 2026-11-06: only a Forge Verification account serves; a research deploy never touches crontab.
+    """User rulings 2026-11-06 and 2026-12-02: only a Forge Verification account serves; a research account has NO cron.
 
-    A role switched away from verification drops its lines through the explicit door (``deploy --remove``).
+    Its deploy installs no marked line and REMOVES one a former role left, every other line kept.
     PLANTED CONTROL: verification writes them.
     """
     _write(box.crontab, '0 1 * * * echo mine\n')
@@ -1031,11 +1078,11 @@ def test_a_research_account_carries_no_serve_line_and_leaves_crontab_untouched(
     box.calls.unlink(missing_ok=True)
     assert box.run() == 0
     calls = box.logged()
-    assert 'crontab' not in calls
     assert 'hpcaccount tick' not in calls, 'a research account is never ticked'
     assert 'fetch -q origin' in calls, 'its checkouts are still kept for research'
-    assert box.run('--remove') == 0
     assert _marked(box) == set()
+    assert 'crontab: remove' in capsys.readouterr().out
+    assert box.run() == 0, 'a second research deploy finds nothing to remove'
     assert box.crontab.read_text(encoding='utf-8') == '0 1 * * * echo mine\n', 'every other line kept'
 
 
@@ -1102,7 +1149,11 @@ def test_a_role_beyond_the_defaults_needs_the_workstations_table(box: Box, capsy
     assert 'deploy-fleet' in capsys.readouterr().err
     box.calls.unlink(missing_ok=True)
     assert box.run(*_fleet('batch', serves=False, read_only=True)) == 0
-    assert 'crontab' not in box.logged(), 'its table says it does not serve: no scheduler step at all'
+    assert _marked(box) == set(), 'its table says it does not serve: the line its verification past left is removed'
+    box.calls.unlink(missing_ok=True)
+    assert box.run(*_fleet('batch', serves=False, read_only=True)) == 0
+    written = [line for line in box.logged().splitlines() if line.strip() == 'crontab -']
+    assert written == [], 'no line written, nothing left to remove'
 
 
 def test_a_serve_tick_on_a_research_account_refuses_naming_the_role(
@@ -1286,8 +1337,9 @@ def test_a_research_deploy_has_nothing_of_serving(
     assert box.run() == 0
     out = capsys.readouterr().out
     calls = box.logged()
-    assert 'crontab' not in calls
-    assert '[cron]' not in out
+    written = [line for line in calls.splitlines() if line.strip() == 'crontab -']
+    assert written == [], 'a forbidden crontab holds no line: nothing written'
+    assert 'none removed' in out, 'the refusal is said, never a deploy failure'
     assert '[tick]' not in out
     assert 'merge-tree' not in calls
     assert 'fetch -q origin' in calls, 'its checkouts are still kept for research'

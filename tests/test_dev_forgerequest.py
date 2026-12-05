@@ -6,6 +6,8 @@ request's sha), and through :func:`forgeproduce.produce` for the result a reques
 
 from __future__ import annotations
 
+import dataclasses
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,13 +20,24 @@ from lab_commons.box import Capacity
 from lab_commons.compute.learned import LOCAL, Run, run_of
 from lab_commons.compute.model import REQUEST, Demand, Resources, Supply
 from lab_commons.hpc.declared import OutdatedKit
-from test_dev_forgetick import API, LATER, PRODUCE, RETIRED_TABLE, _declare, _origin, _tick
+from test_dev_forgetick import (  # the autouse fixture applies here too: a request is judged beside one tip
+    API,
+    LATER,
+    PRODUCE,
+    RETIRED_TABLE,
+    _declare,
+    _origin,
+    _tick,
+)
 
 from dev_lab.dev import _forgeproduce_box, forgeclaim, forgeproduce, forgerequesthost
 from dev_lab.dev._forgebackends import GITEA
+from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev.forgeclaim import MINE, REFUSED_AT_COMMIT, Claim, Work
+from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgepublish import RequestRefused, publish
 from dev_lab.dev.forgerequest import (
+    TESTS,
     UndeclaredRequest,
     declared_request,
     git_sources,
@@ -35,7 +48,7 @@ from dev_lab.dev.forgerequest import (
     unserved,
 )
 from dev_lab.dev.forgerequesthost import DONE_LABEL, UNADMITTED
-from dev_lab.dev.forgeschedule import NOT_ADMITTED, labeled_issues
+from dev_lab.dev.forgeschedule import NOT_ADMITTED, SLICE_SPENT
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.producer import Owner, owned
 
@@ -81,11 +94,11 @@ def _locked(repo: Path) -> None:
     run_git(repo, 'add', 'uv.lock')
 
 
-def _request(repo: Path, tips: dict[str, str], producer: str, *, locked: bool = True) -> str:
+def _request(repo: Path, tips: dict[str, str], producer: str, *, locked: bool = True, declared: str = GOLDENS) -> str:
     """Pin a request (issue 9) to the commit declaring GOLDENS; the integration head moves past it, DONE."""
     if locked:
         _locked(repo)
-    pinned = _declare(repo, tips, GOLDENS)
+    pinned = _declare(repo, tips, declared)
     run_git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'after')
     head = git_out(repo, 'rev-parse', 'HEAD')
     run_git(repo, 'update-ref', 'refs/remotes/origin/integrate/main', head)
@@ -153,6 +166,40 @@ def test_an_undeclared_producer_name_is_refused_not_run(server, tmp_path: Path) 
     assert (posted['body']['state'], posted['body']['context']) == ('error', request_context(9))
     assert posted['body']['description'].startswith(REFUSED_AT_COMMIT)
     assert '[tool.dev_lab.requests.rm_rf]' in posted['body']['description']
+
+
+_FEMM_LOCAL = GOLDENS + '[tool.dev_lab.parts]\noptional_needs = ["femm", "jmag"]\n'
+
+
+def test_a_request_needing_an_optional_need_is_refused_naming_its_local_door(tmp_path: Path) -> None:
+    """User ruling 2026-12-04: the forge never runs femm/jmag -- an ``optional_needs`` resource is a LOCAL need.
+
+    PLANTED CONTROL: the same row where only jmag is optional is declared as before.
+    """
+    repo, tips = _origin(tmp_path)
+    local = _declare(repo, tips, _FEMM_LOCAL)
+    with pytest.raises(UndeclaredRequest, match=r'femm.*local need.*dev_lab\.dev\.verify'):
+        declared_request(repo, local, 'femm_goldens')
+    served = _declare(repo, tips, GOLDENS + '[tool.dev_lab.parts]\noptional_needs = ["jmag"]\n')
+    assert declared_request(repo, served, 'femm_goldens').part == 'femm+windows'
+
+
+def test_a_seen_optional_need_request_is_refused_at_its_commit_never_left_unadmitted(server, tmp_path: Path) -> None:
+    """A filed femm request is settled ONCE as refused on its own context, naming the local door; never queued.
+
+    PLANTED CONTROL: without the optional declaration the same request is claimed (the size test below).
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _request(repo, tips, 'femm_goldens', declared=_FEMM_LOCAL)
+    answer('GET', f'{API}/statuses/{sha}', (200, []))
+    answer('POST', f'{API}/statuses/{sha}', (201, {}))
+    report = _tick(repo, server, supply=FEMM_HOST)
+    assert report.claimed == ()
+    assert report.queue == ()
+    (posted,) = [r for r in Recorder.received if r['method'] == 'POST']
+    assert (posted['body']['state'], posted['body']['context']) == ('error', request_context(9))
+    assert posted['body']['description'].startswith(REFUSED_AT_COMMIT)
+    assert 'local need' in posted['body']['description']
 
 
 def test_a_request_is_admitted_at_the_size_its_row_declares_never_the_whole_host(server, tmp_path: Path) -> None:
@@ -436,7 +483,8 @@ def test_a_request_off_the_trunks_runs_only_for_an_author_this_host_allows(serve
     assert not [r for r in Recorder.received if r['method'] == 'POST'], 'another host may allow the author'
     (waiting,) = [item for item in report.queue if item.candidate.kind == REQUEST]
     assert waiting.blocked == (
-        f"{sha[:12]} is on neither integrate/main nor main, and mallory is not in this host's [requests] authors"
+        f"{sha[:12]} is on neither integrate/main nor main, and mallory is not in this host's [requests] authors: "
+        "land it on integrate/main, or add mallory to [requests] authors in this account's hosts/<cluster>-<user>.toml"
     )
     mine = {'id': 2, 'context': 'request/9', 'status': 'pending', 'description': ME.description()}
     answer('GET', f'{API}/statuses/{sha}', (200, [done]), (200, [done, mine]))
@@ -462,6 +510,7 @@ def test_a_request_no_host_admits_is_said_once_on_its_issue(server, tmp_path: Pa
     assert posted['path'] == comments
     assert UNADMITTED in posted['body']['body']
     assert 'G: not admitted: lacking femm' in posted['body']['body']
+    assert 'no live host has its needs (femm, windows)' in posted['body']['body'], 'why NO host took it'
     Recorder.received.clear()
     answer('GET', comments, (200, [{**said, 'body': posted['body']['body']}]))
     _tick(repo, server, supply=PLAIN_HOST, demand=_one_core)
@@ -501,6 +550,7 @@ def test_a_request_is_published_only_when_a_host_could_reproduce_it(tmp_path: Pa
     unlocked = _request(repo, tips, 'femm_goldens', locked=False)
     forge = _Publisher()
     for producer, at, why in (
+        ('femm_goldens', sha[:12], 'full 40-hex commit SHA'),
         ('rm_rf', sha, 'declares no'),
         ('femm_goldens', _orphan(repo, sha), 'origin serves no ref'),
         ('femm_goldens', unlocked, 'commits no uv.lock'),
@@ -508,10 +558,14 @@ def test_a_request_is_published_only_when_a_host_could_reproduce_it(tmp_path: Pa
         with pytest.raises(RequestRefused, match=why):
             publish(repo, forge, producer, at, label='forge:request')
     assert forge.calls == []
-    assert publish(repo, forge, 'femm_goldens', sha, label='forge:request').number == 9
+    for ref in ('', 'topic/asked'):  # HEAD elsewhere it names no branch; at its branch's head, that branch
+        if ref:
+            run_git(repo, 'checkout', '-q', '-B', ref, sha)
+        assert publish(repo, forge, 'femm_goldens', sha, label='forge:request').number == 9
+        asked = request_body('femm_goldens', sha, ref=ref)
+        assert ('CREATE', f'request femm_goldens at {sha[:12]}', asked) in forge.calls
+        assert ('POST', '/r/issues/9/labels', {'labels': [1]}) in forge.calls
     assert forge.labels == {'forge:request': 1, DONE_LABEL: 2}, 'the labels it needs, created'
-    assert ('CREATE', f'request femm_goldens at {sha[:12]}', request_body('femm_goldens', sha)) in forge.calls
-    assert forge.calls[-1] == ('POST', '/r/issues/9/labels', {'labels': [1]})
 
 
 def test_every_page_of_labeled_issues_is_read() -> None:
@@ -543,3 +597,71 @@ def test_a_host_pin_its_author_does_not_publish_is_refused_by_name(server, tmp_p
         f'{REFUSED_AT_COMMIT} host = "H2" pins a host card bob does not publish (published by carol): '
         'drop the pin, or ask its publisher',
     )
+
+
+def test_a_request_a_busy_host_could_take_is_said_to_wait_for_a_slot(server, tmp_path: Path) -> None:
+    """G-REQ-STARVE: the once-comment names WHY no host took it -- here, every host with its needs is busy.
+
+    PLANTED CONTROL: a live host lacking one of its needs is no host that could take it.
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _request(repo, tips, 'femm_goldens')
+    answer('GET', f'{API}/statuses/{sha}', (200, []))
+    comments = f'{API}/issues/9/comments'
+    answer('GET', comments, (200, []))
+    answer('POST', comments, (201, {'id': 5, 'body': 'x', 'html_url': 'u', 'user': {'login': 'alice'}}))
+    live = HostCard('femm-box', 'bob', 'windows', datetime.now(UTC).isoformat(), supply={'cpu': 4, 'femm': 1})
+    _tick(repo, server, supply=PLAIN_HOST, demand=_one_core, cards=(live,))
+    (posted,) = [r for r in Recorder.received if r['method'] == 'POST']
+    assert 'all slots busy on every live host with its needs (femm-box)' in posted['body']['body']
+    Recorder.received.clear()
+    answer('GET', comments, (200, []))
+    lacking = dataclasses.replace(live, supply={'cpu': 4})
+    _tick(repo, server, supply=PLAIN_HOST, demand=_one_core, cards=(lacking,))
+    (posted,) = [r for r in Recorder.received if r['method'] == 'POST']
+    assert 'no live host has its needs (femm, windows)' in posted['body']['body']
+
+
+def test_a_spent_time_slice_still_reaches_the_requests(server, tmp_path: Path) -> None:
+    """G-REQ-STARVE: a 25 min serve pass never reached its requests; past its time slice a request is still claimed.
+
+    PLANTED CONTROL: the integration part, ranked first, is not considered once the slice is spent -- it waits,
+    named, and nothing is posted on its commit.
+    """
+    repo, tips = _origin(tmp_path)
+    sha = _request(repo, tips, 'femm_goldens')
+    head = git_out(repo, 'rev-parse', 'refs/remotes/origin/integrate/main')
+    answer('GET', f'{API}/statuses/{head}', (200, []))  # its base part is open
+    mine = {'id': 2, 'context': 'request/9', 'status': 'pending', 'description': ME.description()}
+    answer('GET', f'{API}/statuses/{sha}', (200, []), (200, [mine]))
+    answer('POST', f'{API}/statuses/{sha}', (201, {}))
+    report = _tick(repo, server, supply=FEMM_HOST, demand=_one_core, slice_s=0.0)
+    (claimed,) = report.claimed
+    assert claimed.context == 'request/9'
+    (cut,) = [row for row in report.queue if row.candidate.ref == 'integrate/main']
+    assert cut.blocked.startswith(SLICE_SPENT)
+    assert not [r for r in Recorder.received if r['method'] == 'POST' and head in r['path']]
+
+
+def test_a_free_text_need_verify_issue_is_told_the_request_form_once() -> None:
+    """A ``kind:need verify`` issue in free text gets ONE reply naming the exact ``forge:request`` TOML form.
+
+    PLANTED CONTROL: a body that IS a request is never answered; a second tick finds the marked reply and says nothing.
+    """
+    posted: dict[int, str] = {}
+
+    def upsert(_client: object, number: int, *, kind: object, text: str) -> tuple[str, object]:
+        done = 'unchanged' if number in posted else 'created'
+        posted[number] = f'{kind}:{text}'
+        return done, None
+
+    free = {'number': 7, 'body': 'please verify tests/test_x.py on HEAD', 'labels': [{'name': 'kind:need verify'}]}
+    good = {'number': 8, 'body': request_body(TESTS, 'a' * 40, ['tests/test_x.py'])}
+    said = forgerequesthost.answer_malformed(object(), [free, good], label='forge:request', upsert=upsert)  # type: ignore[arg-type]
+    assert said == ['told issue/7 the request form (its body is no request)']
+    assert set(posted) == {7}, 'a request body is never answered'
+    assert posted[7].startswith('request-form:')
+    form = posted[7].split('```toml\n')[1].split('```')[0]
+    assert parse_body(form.replace('<40-hex commit>', 'b' * 40)) == (TESTS, 'b' * 40), 'the form parses as a request'
+    assert 'labeled `forge:request`' in posted[7]
+    assert forgerequesthost.answer_malformed(object(), [free], label='forge:request', upsert=upsert) == []  # type: ignore[arg-type]

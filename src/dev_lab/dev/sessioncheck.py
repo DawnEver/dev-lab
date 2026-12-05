@@ -6,7 +6,8 @@ still hears it. Each check is silent when it holds:
 * ``MAIN-CHECKOUT-ON-INTEGRATION`` (user ruling 2026-11-30) -- the MAIN checkout of the repo stays on its declared
   integration branch and lanes are worktrees. A main checkout detached or on another branch is said with its door:
   remove the worktree holding the integration branch, when one does, then switch the main checkout to it;
-* ``ENV-FITS-ITS-PROJECT`` -- the checkout's own environment runs a Python its ``requires-python`` admits.
+* ``ENV-FITS-ITS-PROJECT`` -- the checkout's own environment runs a Python its ``requires-python`` admits;
+* the repository's object store within its pack and loose thresholds (:func:`dev_lab.dev.repomaint.wall`).
 
 The checkout volume's ``[storage]`` floor is :mod:`dev_lab.dev.volumefloor`'s, said by ``devhost session-start``.
 """
@@ -16,7 +17,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Final
 
-from dev_lab.dev._dep_project import env_fits, env_version, requires_python
+from dev_lab.dev import repomaint
+from dev_lab.dev._dep_python import env_fits, env_version, requires_python
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.venvfollow import venv_python
@@ -86,4 +88,4 @@ def lines(cwd: Path) -> list[str]:
     if top is None:
         return []
     root = Path(top.strip())
-    return [said for said in (integration_wall(root), env_wall(root, venv_python(root))) if said]
+    return [said for said in (integration_wall(root), env_wall(root, venv_python(root)), repomaint.wall(root)) if said]

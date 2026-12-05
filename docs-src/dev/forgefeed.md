@@ -16,6 +16,10 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **A break-glass wave awaiting review is news, never an issue.** Where the machine file declares a `[breakglass]`
   endpoint, the hearer asks its status at most every 30 minutes and each session is told each wave in `audit`
   once, with its door (`forge breakglass status`, then `forge breakglass ack <wave>`): `dev_lab.dev.forgewaves`.
+- **A question awaiting the user alarms (PROPOSED).** Each tick reads the ledger's open questions
+  (`task ask`, `Q<n>`, `dev_lab.dev.taskasks`): one still `asked` past `[asks] alarm` (a duration; default `"2 h"`)
+  sounds an `asks` alarm to the declared `[alerts]` channels, and one `presented` re-alarms every `[asks] stale`
+  (default `"24 h"`); `task present` hands the user the batch, `task decide --answers <slug>:Q<n>` closes one.
 - **Delivered per session, on any branch (D319).** Each session hears its own subscription
   (`<home>/sessions/<session>.subs`): `python -m dev_lab.dev.forgefeed subscribe task:<slug> <forge>/<o>/<r>#<n>`
   names tasks and threads (e.g. a coordination issue addressed to its role); a PR it authored is heard without
@@ -44,7 +48,9 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   refused with this door (`SLEEP-POLL`). The session-start hook names the running harness's adapter and its arm line (`dev_lab.dev.sessionwake`).
   Claude Code re-invokes a session with a GOAL when such a command exits, so the Stop hook (`sessionwake stop`) holds a
   session whose transcript records an unmet goal and no live await for its own id, once, naming the exact arm line;
-  a session without a goal is never held. The Codex and agy surfaces live in the bridge (cc-config).
+  a session without a goal is never held. Any live process running `forgefeed await --session <id>` counts, whoever
+  launched it (a Monitor, PowerShell, Bash). `await --follow` streams each event as one line and never exits, so a
+  Monitor arms it once per session instead of re-arming after every event. The Codex and agy surfaces live in the bridge (cc-config).
 - **One stable hearer, and a question that answers it.** `forgefeed start` and the session-start hook run the
   hearer from the DECLARED dev-lab tool environment -- the current environment of the checkout the machine file
   names as `[repos] dev-lab` -- on every host layout: the caller's main tree may be an empty root with no

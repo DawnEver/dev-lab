@@ -5,9 +5,9 @@ description = "The family development system: forge, hooks, gate, verify. Depend
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Mingyang Bao" }]
-# The family Python (dev_lab.dev.pythontoolchain), rendered here as in every family repo; the ceiling is the
+# The family Python (dev_lab.dev.pythontoolchain), rendered here as in every family repo; the one-minor pin is the
 # one-interpreter ruling of 2026-11-27, not a resolver bound.
-requires-python = ">=3.14,<3.15"
+requires-python = "==3.14.*"
 # dev-lab IS the development system, so what lab-commons shipped as its `dev` extra is this package's base
 # install: the lab-commons runtime it is built on (logging, paths, config, units for the duration/quantity
 # parsers) plus the tools it DRIVES as executables (pytest, ruff, `cz check` for the base commit-msg hook).
@@ -224,6 +224,14 @@ BARE-TEST-INVOCATION = "<venv python> -m dev_lab.dev.verify -- <paths>  (the mea
 PUSH-NO-VERIFY = "push without skipping the hook; no hook runs a test, and the forge produces the part"
 NETWORK-VERB = "<venv python> -m dev_lab.dev.netverb -- <git push|fetch|pull|clone|ls-remote|submodule update ...  or  uv lock|add|remove ...>  (retries 3x, then reports a diagnosis); an environment change is <venv python> -m dev_lab.dev.dep --sync (installs the committed lock) and a lock change <venv python> -m dev_lab.dev.dep --lock-upgrade . [--upgrade-package NAME], both retrying inside"
 
+[tool.dev_lab.hook_adoption]
+# This repo's half of the deny registry (dev_lab.dev.hook_adoption), as data like every adopting repo: the kit's own
+# doors live in this tree. Rendered into .claude/hooks/deny-rules.json by agent_guard --install / famfiles (v1 #1195).
+remedies.BARE-TEST-INVOCATION = { kind = "verdict-entry-point", command = "{python} -m dev_lab.dev.verify -- <paths: a measurement, never a verdict; the forge produces the verdict after the push>", path = "src/dev_lab/dev/verify.py" }
+remedies.PUSH-NO-VERIFY = { kind = "verdict-entry-point", command = "{python} -m dev_lab.dev.verify -- <paths: a measurement, never a verdict; the forge produces the verdict after the push>", path = "src/dev_lab/dev/verify.py" }
+remedies.NETWORK-VERB = { kind = "retry-wrapper", command = "{python} -m dev_lab.dev.netverb -- git <push|fetch|pull|clone|ls-remote> <args>", allow = '\bdev_lab\.dev\.netverb\b', path = "src/dev_lab/dev/netverb.py" }
+remedies.RAW-PROCESS-KILL = { kind = "process-tree-killer", command = "{python} -m dev_lab.dev.stoprun --pid <root-pid; --dry-run first>", allow = '\bdev_lab\.dev\.stoprun\b', path = "src/dev_lab/dev/stoprun.py" }
+
 # VENDORED WHEELS (FAM-16, dev_lab.dev.nativewheels): a third-party pin that only builds from source, built here
 # by Actions for the family Python on every OS, so no consumer needs a compiler. v1's [[tool.uv.index]] "vendor-triangle"
 # reads the release vendor-triangle-595b43eb6682; a new rev is a new release, never a replaced wheel.
@@ -352,7 +360,7 @@ typeCheckingMode = "basic"
 
 # TYPES-RATCHET (dev_lab.dev.typecheck): pyright errors per owner, only ever lowered (measured 2026-11-25).
 [tool.dev_lab.typecheck]
-errors = {dev = 3060, dev_lab = 2, ops = 489, supervise = 171, tests = 1057}
+errors = {dev = 2845, dev_lab = 2, ops = 476, supervise = 171, tests = 1017}
 
 [tool.coverage.html]
 # Every tool cache and report under output/ (user ruling 2026-11-24): never htmlcov/ at the root.
@@ -367,6 +375,20 @@ declared = [
 
 # ENV-IS-READ-ONCE (dev_lab.dev.envreads, family policy 2026-11-25): the environment is read only in `entry`;
 # `pending` is the census of reads not yet migrated (A -> configuration, B -> the entry, C -> a pytest option) and only shrinks.
+[tool.dev_lab.siblingprivates]
+# NO-SIBLING-PRIVATES debt (D429): lab_commons privates dev-lab borrows; each goes when lab-commons exposes it.
+declared = [
+    "src/dev_lab/dev/forge.py::lab_commons.credentials._GIT",
+    "src/dev_lab/dev/forge.py::lab_commons.credentials._GIT_TIMEOUT_S",
+    "src/dev_lab/dev/forgeauth.py::lab_commons.credentials._GIT",
+    "src/dev_lab/dev/forgeauth.py::lab_commons.credentials._GIT_TIMEOUT_S",
+    "src/dev_lab/dev/forgeslurm.py::lab_commons.hpc.run._STARTED",
+    "src/dev_lab/dev/profile.py::lab_commons.paths._detect_repo_root",
+    "src/dev_lab/supervise/state.py::lab_commons._records.publish",
+    "tests/test_hpc_one_file.py::lab_commons.hpc.__main__._gather",
+    "tests/test_hpc_one_file.py::lab_commons.hpc.shell._GIT",
+]
+
 [tool.dev_lab.env]
 entry = ["src/dev_lab/dev/harness.py"]
 pending = [

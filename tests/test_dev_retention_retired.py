@@ -42,9 +42,15 @@ def _run(home: Path, sha: str, repo: str | None, env: str, *, record: bool = Tru
 CURRENT = (('repo new', {'env': 'ek', 'native': 'n'}),)
 
 
-def _rules(home: Path, family: dict[str, dict[str, str]] | None, **kw: frozenset[str]) -> dict[str, str]:
+def _rules(
+    home: Path,
+    family: dict[str, dict[str, str]] | None,
+    *,
+    stale_run_files: tuple[Path, ...] = (),
+    **kw: frozenset[str],
+) -> dict[str, str]:
     plan = cluster_plan(home, Policy(uv_prune=False), root=home / 'lab', now=NOW, repo=NEW, sources={'k1'},
-                        family=family, current_builds=CURRENT,
+                        family=family, current_builds=CURRENT, stale_run_files=stale_run_files,
                         **{'live': (), 'occupied': frozenset(), **kw})  # fmt: skip
     return {d.path.relative_to(home / 'lab').as_posix(): d.rule for d in plan.doomed if not d.if_empty}
 
@@ -96,6 +102,6 @@ def test_a_stale_run_file_goes_and_no_longer_holds_its_retired_run(tmp_path: Pat
     stale = tmp_path / 'lab' / 'forge-runs' / 'x-r1-base-full.json'
     stale.parent.mkdir(parents=True)
     stale.write_text('{}', encoding='utf-8')
-    rules = _rules(tmp_path, FAMILY, stale_run_files=[stale])  # type: ignore[arg-type]
+    rules = _rules(tmp_path, FAMILY, stale_run_files=(stale,))
     assert rules['forge-runs/x-r1-base-full.json'] == 'run-file-stale'
     assert rules['runs/r1'] == 'run-repo-retired'

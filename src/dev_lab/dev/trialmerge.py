@@ -8,6 +8,12 @@ asks whether the trunk can fast-forward. Each question is a pure read of the obj
   and whether their merge is clean or which files conflict. Nothing is written but loose objects.
 * :func:`contains` -- whether *tip* is already an ancestor of *target* (merged, or promotable).
 * :func:`merged_at` -- the first commit of *target* whose history brought *tip* in.
+* :func:`present` and :func:`unmerged` -- the same questions asked of MANY commits in ONE git process each:
+  a git spawn on a large Windows repo costs seconds, so a caller judging every open PR must not spawn per PR
+  (#1196: one walk per PR ate ``forge pr create``'s 900 s deadline).
+
+A caller may bound each read by its own *timeout_s* (``forge pr create``'s advice does, #1923: that local walk
+must not spend the network verb's deadline); the default is the family's git bound.
 
 FETCH-FREE, the caller's half: every ref named here must already be in the local object store.
 """
@@ -23,9 +29,21 @@ import lab_commons.launch as _door
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
-__all__ = ['Trial', 'contains', 'merged_at', 'rev', 'shares_unmerged', 'touched', 'trial']
+__all__ = [
+    'Trial',
+    'contains',
+    'merged_at',
+    'present',
+    'reach',
+    'rev',
+    'shares_unmerged',
+    'touched',
+    'trial',
+    'unmerged',
+]
 
 #: ``git merge-tree --write-tree`` exits 1 for a merge with conflicts; anything else non-zero is an error.
 _CONFLICTED: Final = 1
@@ -46,22 +64,25 @@ class Trial:
         return not self.conflicts
 
 
-def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def _git(
+    root: Path, *args: str, stdin: str | None = None, timeout_s: float = _GIT_TIMEOUT_S
+) -> subprocess.CompletedProcess[str]:
     return _door.run(
         [_GIT, *args],
         cwd=root,
+        input=stdin if stdin is not None else '',
         capture_output=True,
         text=True,
         encoding='utf-8',
         errors='replace',
-        timeout=_GIT_TIMEOUT_S,
+        timeout=timeout_s,
         check=False,
     )
 
 
-def rev(root: Path, ref: str) -> str | None:
+def rev(root: Path, ref: str, *, timeout_s: float = _GIT_TIMEOUT_S) -> str | None:
     """The commit *ref* names in *root*, or ``None`` when it names none."""
-    done = _git(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}')
+    done = _git(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}', timeout_s=timeout_s)
     return done.stdout.strip() if done.returncode == 0 else None
 
 
@@ -81,6 +102,40 @@ def trial(root: Path, base: str, head: str) -> Trial:
     return Trial(behind=int(behind.stdout.strip()), conflicts=conflicts, tree=lines[0].strip() if lines else '')
 
 
+def present(root: Path, shas: Iterable[str], *, timeout_s: float = _GIT_TIMEOUT_S) -> frozenset[str]:
+    """The commits among *shas* this object store holds, read in one ``git cat-file --batch-check``."""
+    asked = list(dict.fromkeys(shas))
+    if not asked:
+        return frozenset()
+    lines = ''.join(f'{sha}\n' for sha in asked)
+    done = _git(root, 'cat-file', '--batch-check=%(objectname) %(objecttype)', stdin=lines, timeout_s=timeout_s)
+    held = {line.split()[0] for line in done.stdout.splitlines() if line.endswith(' commit')}
+    return frozenset(sha for sha in asked if sha in held)
+
+
+def unmerged(
+    root: Path, heads: Iterable[str], tip: str, *, timeout_s: float = _GIT_TIMEOUT_S
+) -> dict[str, tuple[str, ...]]:
+    """Every commit some of *heads* reaches and *tip* does not, mapped to its parents: ONE walk for all heads."""
+    revs = ''.join(f'{head}\n' for head in dict.fromkeys(heads)) + f'--not\n{tip}\n'
+    done = _git(root, 'rev-list', '--parents', '--stdin', stdin=revs, timeout_s=timeout_s)
+    if done.returncode != 0:
+        msg = f'cannot walk the open heads against {tip} in {root}: {done.stderr.strip()}'
+        raise ValueError(msg)
+    return {sha: tuple(parents) for sha, *parents in (line.split() for line in done.stdout.splitlines() if line)}
+
+
+def reach(graph: Mapping[str, tuple[str, ...]], start: str) -> frozenset[str]:
+    """The commits of *graph* (an :func:`unmerged` reading) reachable from *start*, itself included."""
+    seen: set[str] = set()
+    todo = [start] if start in graph else []
+    while todo:
+        if (sha := todo.pop()) not in seen:
+            seen.add(sha)
+            todo.extend(parent for parent in graph[sha] if parent in graph)
+    return frozenset(seen)
+
+
 def contains(root: Path, target: str, tip: str) -> bool:
     """Whether *tip* is an ancestor of (or equal to) *target*."""
     return _git(root, 'merge-base', '--is-ancestor', tip, target).returncode == 0
@@ -90,7 +145,8 @@ def shares_unmerged(root: Path, head: str, other: str, tip: str) -> bool:
     """Whether *head* holds a commit of *other* that *tip* does not: *head* is STACKED on *other*.
 
     Read off the merge bases, so it holds however far either side moved after the cut. The one owner of
-    the stack question: the PR advice (:mod:`dev_lab.dev.pradmit`) and the forge's auto-sync ask it.
+    the stack question for ONE pair (the forge's auto-sync); the PR advice judges every open PR at once
+    (:func:`unmerged`).
     """
     bases = _git(root, 'merge-base', '--all', head, other).stdout.split()
     return any(not contains(root, tip, base) for base in bases)

@@ -3,9 +3,11 @@
 A ``[frozen]`` entry ``"<dir>" = { mode = "rows" }`` freezes no tree: each TOML row under it carries its own ruling
 status. A row is a table header plus its key lines (comment-only and blank lines are free). It is RULED when its
 header comment says ``RULED`` or it holds a non-empty ``decided_by`` -- a mixed annotation counts as RULED (fail
-closed) -- and PROPOSED otherwise. Changing or deleting a RULED row, and promoting a row to RULED, need a
-``User-Ruling: D<n>`` (or ``<task>/D<n>``) trailer citing a journal row in the user's own words; a PROPOSED row may
-be added or changed by the chief designer, judged only by its parse. The user's journaled ruling IS the consent.
+closed) -- and PROPOSED otherwise. Rows match by identity, never position: an array table's row by its ``id`` or
+``name`` line, else by its content, so inserting a row moves no other (#2105). Changing or deleting a RULED row, and
+promoting a row to RULED, need a ``User-Ruling: D<n>`` (or ``<task>/D<n>``) trailer citing a journal row in the
+user's own words; a PROPOSED row may be added or changed by the chief designer, judged only by its parse. The user's
+journaled ruling IS the consent.
 """
 
 from __future__ import annotations
@@ -23,15 +25,15 @@ __all__ = ['DOOR', 'MODE', 'Citation', 'citation_problems', 'citations', 'parse_
 MODE: Final = 'rows'
 DOOR: Final = (
     'cite `User-Ruling: D<n>` (bare on a pr/<task>/... branch, else `User-Ruling: <task>/D<n>`) in the commit '
-    "message, where D<n> is the task journal row recording the user's own words ruling this change; a PROPOSED row "
-    'needs none'
+    "message, where D<n> is the task journal row recording the user's own words ruling this change (no ruling yet: "
+    '`python -m dev_lab.dev.task ask "<question>" --option "<a>" --recommend a --frozen <path> --blocks <pr>`); a '
+    'PROPOSED row needs none'
 )
 _HEADER: Final = re.compile(r'^\s*(\[\[?)\s*([^\]#]+?)\s*\]\]?\s*(#.*)?$')
 _DECIDED: Final = re.compile(r'^\s*decided_by\s*=\s*(.*?)\s*(#.*)?$')
+_IDENT: Final = re.compile(r'^\s*(?:id|name)\s*=')
 _STRINGS: Final = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
 _TRAILER: Final = re.compile(r'^User-Ruling:\s*(?:([a-z0-9]+(?:-[a-z0-9]+)*)(?:@\S+)?/)?D(\d+)\s*$', re.MULTILINE)
-#: A journal row in the user's own words: ``(user) ...``, ``user: ...``, optionally behind its own id.
-_USER: Final = re.compile(r'^(D\d+\s+)?\(?user\b', re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,16 +94,43 @@ def parse_problem(path: str, text: str) -> str | None:
 
 def row_changes(path: str, old: str | None, new: str | None) -> list[str]:
     """The changes in *path* (``None``: absent) that need a user ruling, each naming its row and ruling."""
-    before, after = rows(old or ''), rows(new or '')
+    before, after = _by_table(rows(old or '')), _by_table(rows(new or ''))
     needs: list[str] = []
-    for name, row in before.items():
-        if row.ruling and (name not in after or after[name].lines != row.lines):
-            how = 'deleted' if name not in after else 'changed'
-            needs.append(f'{path} {name} is RULED ({row.ruling}) and was {how}')
-    for name, row in after.items():
-        if row.ruling and not (name in before and before[name].ruling):
-            needs.append(f'{path} {name} is promoted to RULED ({row.ruling})')
+    for table in sorted(before.keys() | after.keys()):
+        olds = [r for r in before.get(table, []) if r.ruling]
+        news = list(after.get(table, []))
+        for row in [r for r in olds if r in news]:  # unchanged, wherever an insert moved it
+            olds.remove(row)
+            news.remove(row)
+        for row in olds:
+            twin = next((n for n in news if _identity(n) is not None and _identity(n) == _identity(row)), None)
+            if twin is None and _identity(row) is None:
+                twin = next((n for n in news if n.ruling and _identity(n) is None), None)
+            if twin is not None:
+                news.remove(twin)
+            single = not row.lines[0].lstrip().startswith('[[') and table in after
+            how = 'changed' if twin is not None or single else 'deleted'
+            needs.append(f'{path} {_label(table, row)} is RULED ({row.ruling}) and was {how}')
+        needs += [f'{path} {_label(table, r)} is promoted to RULED ({r.ruling})' for r in news if r.ruling]
     return needs
+
+
+def _by_table(found: dict[str, Row]) -> dict[str, list[Row]]:
+    """*found*'s rows by table, an array table's repeats together in order: a row matches by identity, not index."""
+    tables: dict[str, list[Row]] = {}
+    for name, row in found.items():
+        tables.setdefault(name.split('#', 1)[0] if name.startswith('[') else name, []).append(row)
+    return tables
+
+
+def _identity(row: Row) -> str | None:
+    """*row*'s declared identity, its ``id`` or ``name`` key line; ``None`` when it declares none (its content is)."""
+    return next((line.strip() for line in row.lines[1:] if _IDENT.match(line)), None)
+
+
+def _label(table: str, row: Row) -> str:
+    """How a refusal names *row*: its table plus its identity, else its first key line."""
+    return f'{table} {_identity(row) or next(iter(row.lines[1:]), "")}'.rstrip()
 
 
 def citations(messages: Iterable[str]) -> list[Citation]:
@@ -109,9 +138,15 @@ def citations(messages: Iterable[str]) -> list[Citation]:
     return [Citation(m[1], int(m[2])) for text in messages for m in _TRAILER.finditer(text)]
 
 
-def citation_problems(cites: Iterable[Citation], branch_task: str | None, journal: Callable[[str], str]) -> list[str]:
-    """Why each citation is not a user ruling: *journal* reads a task slug's journal text (OSError: none)."""
-    from dev_lab.dev.taskjournal import scan  # noqa: PLC0415 -- only a citing commit pays for the journal
+def citation_problems(
+    cites: Iterable[Citation], branch_task: str | None, journal: Callable[[str], str], *, stale: str | None = None
+) -> list[str]:
+    """Why each citation is not a user ruling: *journal* reads a task slug's journal text (OSError: none).
+
+    *stale*: why the ledger *journal* reads may lag its origin (:func:`dev_lab.dev.taskpublish.refresh`), named
+    wherever a cited row is not found, so a ruling landed upstream is never reported missing without it.
+    """
+    from dev_lab.dev.taskjournal import USER_RULING, scan  # noqa: PLC0415 -- only a citing commit pays for the journal
 
     problems: list[str] = []
     for cite in cites:
@@ -127,13 +162,17 @@ def citation_problems(cites: Iterable[Citation], branch_task: str | None, journa
         if cite.n not in decisions:
             problems.append(
                 f'User-Ruling: {cite} -- task {slug} records no decision D{cite.n}: journal the user words '
-                'first (or fetch the ledger if it landed upstream), or cite another task as `User-Ruling: <task>/D<n>`'
+                'first, or cite another task as `User-Ruling: <task>/D<n>`' + (f'; but {stale}' if stale else '')
             )
-        elif not _USER.match(decisions[cite.n]):
+        elif not USER_RULING.match(decisions[cite.n]):
             said = decisions[cite.n][:80]
             problems.append(
-                f'User-Ruling: {cite} is not a user ruling: {slug} D{cite.n} reads "{said}" -- cite a journal row in '
-                "the user's own words (opening `(user ...)`, `user:` or `USER RULING`) as `User-Ruling: D<n>` on a "
-                'pr/<task>/... branch or `User-Ruling: <task>/D<n>` anywhere'
+                f'User-Ruling: {cite} is not a user ruling: {slug} D{cite.n} reads "{said}" -- a user ruling opens '
+                '`(user ...)`, `user:` or `USER RULING`, or holds an unquoted `(user` / `(user,` in its first '
+                "sentence, and that marker is written only from the user's own words proven typed in a session's "
+                'transcript: the user states it in this session and '
+                '`python -m dev_lab.dev.task decide "<ruling>" --reason "<their words>"` marks '
+                f'a new row, or `python -m dev_lab.dev.task --task {slug} ratify D{cite.n} --reason "<their words>" '
+                '--session <the session they typed it in>` marks this one'
             )
     return problems

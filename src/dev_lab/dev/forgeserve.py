@@ -8,7 +8,8 @@ keeps only scheduling, and calls this. ``forge serve --lock [PATH]`` first takes
 (:func:`dev_lab.dev.servelock.locked`): a second serve on the same lock exits 0 having done nothing.
 
 THE SEQUENCE, in order: read the cluster runs in flight here (:func:`dev_lab.dev.forgerunstate.live`,
-a run of another state schema refused); then ROUNDS while any local producer lives -- read what this
+a run of another state schema refused); on a cluster seat, let a queued integration run preempt the seat's
+runs of other refs (:mod:`dev_lab.dev.forgeyield`); then ROUNDS while any local producer lives -- read what this
 host can admit against (below), :func:`dev_lab.dev.forgetick.tick` (flush the outbox, fetch, claim
 in rank order while jobs admit), start each claimed cluster part as a run and each claimed LOCAL part
 as a producer of its own, and wait one tick period or until a producer ends; then advance every
@@ -20,7 +21,7 @@ run the storage retention pass, every tick (:mod:`dev_lab.dev.retention`; still 
 lease (:func:`dev_lab.dev.forgepoller.polls`; measured 2026-10-24, every host polling every repo
 pegged the forge), every step reading through ONE pass memo (:class:`~dev_lab.dev.forgememo.ReadMemo`) --
 close open PRs whose head is on their base (:func:`dev_lab.dev.prlanded.serve_close_landed`),
-delete every origin branch integration now contains (:func:`dev_lab.dev.branchdelete.serve_sweep`), prune merged
+delete every origin branch integration now contains (:func:`dev_lab.dev._branch_sweep.serve_sweep`), prune merged
 idle origin branches (idempotent) (:func:`dev_lab.dev.branchprune.serve_prune`),
 prune the records home -- dead shas' records, unit results over budget -- once per interval
 (:func:`dev_lab.dev.forgerecords.serve_prune`)
@@ -122,12 +123,15 @@ from lab_commons.box import Holding, holdings
 from lab_commons.box.providers import inventory
 from lab_commons.compute.model import Supply
 from lab_commons.compute.presence import Presence, declared_versions, refresh
+from lab_commons.compute.serves import SERVE_TABLE
+from lab_commons.config import section
 from lab_commons.hpc.account import ClusterAccount
 from lab_commons.log import emit
 
 from dev_lab.dev import forgerunstate, forgesubmit, retention
 from dev_lab.dev._forgebackends import FORGE_SERVE, NotWired, require_producer
 from dev_lab.dev._forgeserve_advance import advance_runs
+from dev_lab.dev._forgeserve_tidy import tidy_when_due
 from dev_lab.dev.forge import NoCredential, Transport, fetch_origin, forge_transport
 from dev_lab.dev.forgealarm import (
     AUTH,
@@ -150,6 +154,7 @@ from dev_lab.dev.forgepoller import POLL_LEASE_TICKS, polls
 from dev_lab.dev.forgeproduce import Produced, produce
 from dev_lab.dev.forgerounds import Rounds, box_now, locked_fetch, reserve, supply_now
 from dev_lab.dev.forgeschedule import host_weights
+from dev_lab.dev.forgeseatrequest import bound_of
 from dev_lab.dev.forgeservedeclared import DeclarationRefused, declaration
 from dev_lab.dev.forgeservesteps import (
     cancel_stalled,
@@ -161,12 +166,11 @@ from dev_lab.dev.forgeservesteps import (
     host_failure,
     pressed,
     repo_wide,
-    retain_storage,
-    tidy_runs,
 )
 from dev_lab.dev.forgeslurm import slurm_cluster, standing_of
 from dev_lab.dev.forgewait import Box
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.forgeyield import seat_yields
 from dev_lab.dev.hpcaccount.spec import schedule_tick
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.producer import ProducerExit
@@ -186,6 +190,23 @@ class ServeReport:
     in_flight: tuple[str, ...]
     published: tuple[str, ...]
     broken: tuple[str, ...]
+
+
+def _standing(
+    cluster: Callable[[], forgerunstate.Cluster],
+    repo: str,
+    seat: ClusterAccount | None,
+    alarm: Callable[[Alarm], object],
+) -> tuple[forgerunstate.Cluster | None, forgerunstate.Standing | None, str]:
+    """A cluster seat's queue and standing; its strays and stalled tasks cancelled, its untagged jobs alarmed."""
+    slurm, standing, why = standing_of(cluster) if seat is not None else (None, None, '')
+    if slurm is not None:
+        cancel_strays(slurm, repo, seat, alarm)
+        cancel_stalled(slurm, repo, seat, alarm)
+    if standing is not None and (untagged := standing.facts.get('untagged')):
+        body = 'set $LC_HPC_SESSION for every submitter: an untagged job holds a share no session can be throttled by'
+        alarm(Alarm(UNTAGGED, repo, f'{untagged} untagged job task(s) on {seat}', body, about=str(seat)))
+    return slurm, standing, why
 
 
 def serve(
@@ -211,6 +232,7 @@ def serve(
     reserving: Callable[..., int | str] = reserve,
     boxed: Callable[[Sequence[Holding]], Box | None] = box_now,
     submit: Callable[[forgerunstate.Run], str] | None = None,
+    only: int = 0,
 ) -> ServeReport:
     """The module docstring's sequence. *table* is the machine file's ``[schedule]`` (weights, tick).
 
@@ -230,6 +252,7 @@ def serve(
     def refused(why: str) -> None:  # one unreadable run file is skipped and named; the other runs advance
         alarm(Alarm(RUN, repo, 'a live cluster run this tool cannot read', why, about=why.split(maxsplit=1)[0]))
 
+    phase('reading the runs and the declaration')
     runs = list(forgerunstate.live(repo, refused=refused)) if seat is not None else []
 
     def withheld(why: str) -> None:  # one vendor's undeclared seat count withholds that tool; the rest serves
@@ -238,15 +261,13 @@ def serve(
 
     table, capable, priority, serves, verify, role = declaration(repo, seat, table, withhold=withheld)  # refused: named
     tools = {name: one.row() for name, one in inventory(capable, present(root)).items()}
+    phase('guarding the quota (retention when near it)')
     guard_quota(root, repo, retain, seat=seat, who=card_host(machine, seat), say=say, alarm=alarm)
-    slurm, standing, why = standing_of(cluster) if seat is not None else (None, None, '')
-    if slurm is not None:
-        cancel_strays(slurm, repo, seat, alarm)
-        cancel_stalled(slurm, repo, seat, alarm)
-    if standing is not None and (untagged := standing.facts.get('untagged')):
-        body = 'set $LC_HPC_SESSION for every submitter: an untagged job holds a share no session can be throttled by'
-        alarm(Alarm(UNTAGGED, repo, f'{untagged} untagged job task(s) on {seat}', body, about=str(seat)))
+    phase('reading the cluster standing')
+    slurm, standing, why = _standing(cluster, repo, seat, alarm)
+    runs, yields = seat_yields(root, runs, slurm, client=client, lease=lease, say=say, alarm=alarm)
     name = card_host(machine, seat)
+    phase('reading host cards and reattaching')
     cards, unbound = serving_cards(root, read_cards(client(root)))  # a seat the family binds no role to never serves
     for card in unbound:
         say(f'[serve] {card.host} is bound to no role of this repo: its card is not read -- {RETIRE} {card.host}')
@@ -263,7 +284,8 @@ def serve(
         ticking={
             'client': client, 'machine': machine, 'seat': seat, 'lease': lease, 'fetch': fetched, 'host': host,
             'usage': standing.usage if standing else None, 'weights': host_weights(table),
-            'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify,
+            'owners': card_owners(cards), 'priority': priority, 'serves': serves, 'verify': verify, 'yields': yields,
+            'role': role, 'slice_s': beat_s, 'only': only,
             'reserve': None if seat is not None else functools.partial(reserving, root=root),
         },
         carding={
@@ -271,6 +293,7 @@ def serve(
             'say': say, 'alarms': raised, 'tools': tools, 'priority': priority.row(),
             'serves': serves.parts, 'withholds': sorted(serves.withholds), 'verify': verify, 'role': role,
             'test_s': budget.test if (budget := read_budget()) else 0.0,
+            'requests': bound.card() if seat is not None and (bound := bound_of(section(SERVE_TABLE))) else {},
         },
         produce=functools.partial(
             produce, root, client=client, spawn=spawn, clock=clock, say=say, lease=lease, renew_s=every,
@@ -278,19 +301,18 @@ def serve(
         ),
         room=(lambda _held: None) if seat is not None else boxed, cards=cards,
     )  # fmt: skip
-    phase('claiming and producing')
     rounds, produced = host_rounds.serve(beat_s)
     demote_unreachable(produced)
     runs, card, ticked = host_rounds.runs, host_rounds.card, rounds[-1]
     claimed = [item for one in rounds for item in one.claimed]
+    phase(f'advancing {len(runs)} cluster run(s)')
     runs_from = clock()  # the runs get a period of their own: rounds that ran long never starve them to one
     left = advance_runs(
         root, runs, client=client, machine=machine, seat=seat, lease=lease, slurm=slurm, why=why, say=say, alarm=alarm,
         beat=lambda: card(claimed), spent=lambda: clock() >= runs_from + timedelta(seconds=beat_s), submit=submit,
     )  # fmt: skip
-    phase('tidying runs and storage')
-    tidy_runs(root, client, repo, seat=seat, say=say, alarm=alarm)
-    retain_storage(root, repo, retain, cluster=seat is not None, who=name, say=say, alarm=alarm)
+    tidy_when_due(root, client, repo, retain, seat=seat, who=name, clock=clock, say=say, alarm=alarm)
+    phase('reading host pressure')
     pressed(root, repo, who=name, say=say, alarm=alarm)
     if ticked.pending and not claimed and not left:
         alarm(Alarm(IDLE, repo, f'{name} is idle with work pending', ticked.idle()))
@@ -322,6 +344,9 @@ def main(
     parser.add_argument('--lease-hours', type=float, default=DEFAULT_LEASE.total_seconds() / 3600)
     parser.add_argument('--json', action='store_true', help='print the whole report as JSON')
     parser.add_argument('--submit', metavar='RUN', help='submit only this run, under its own lock (forgesubmit)')
+    parser.add_argument(
+        '--only-request', type=int, default=0, metavar='N', help='claim only request N (a research seat, --run)'
+    )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     root = Path.cwd().resolve() if cwd is None else cwd
     if cwd is None:
@@ -350,6 +375,7 @@ def main(
             lease=timedelta(hours=args.lease_hours),
             say=lambda line: emit(line, err=args.json, flush=True),
             submit=functools.partial(forgesubmit.detach, root),
+            only=args.only_request,
         )
     except NoCredential as missing:
         sound(
@@ -376,3 +402,6 @@ def main(
     for line in report.broken:
         emit(f'[serve] CONTRACT BROKEN -- {line}', err=True)
     return ProducerExit.USAGE if report.broken else 0
+
+
+__provenance__ = ('original',)

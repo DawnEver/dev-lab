@@ -10,6 +10,7 @@ one command, only when a submodule really is local.
 from __future__ import annotations
 
 import shutil
+import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -18,7 +19,8 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev._netverb_argv import is_network_verb
-from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.diskfull import DiskFull
+from dev_lab.dev.netverb import Diagnosis, run_network_verb
 
 __all__ = ['CHILD_WALL_S', 'init_submodules', 'run_change']
 
@@ -42,9 +44,12 @@ def run_change(
     """*argv*'s exit code; a resolving command goes through the ONE retry door (NETWORK-RETRY-THEN-REPORT).
 
     *verb* is the command *argv* runs when *argv* wraps it (a box run): it decides whether *argv* resolves.
+    A child that wrote into a full volume raises :class:`~dev_lab.dev.diskfull.DiskFull`: ``dep`` names it DISK-FULL.
     """
     if is_network_verb(verb or argv):
-        report = run_network_verb(argv, run=run, timeout=timeout, cwd=cwd, env=environment)
+        report = run_network_verb(argv, run=_read(run), timeout=timeout, cwd=cwd, env=environment)
+        if report.diagnosis is Diagnosis.DISK_FULL:
+            raise DiskFull.of(report.attempts[-1].output)
         if not report.ok:
             emit(f'[netverb] {report.remedy}', err=True)
         return report.returncode
@@ -54,6 +59,22 @@ def run_change(
     if environment is not None:
         options['env'] = environment
     return run(list(argv), **options).returncode
+
+
+def _read(run: Callable[..., Any]) -> Callable[..., Any]:
+    """*run* with the child's output CAPTURED for the retry door to classify, then echoed (v1 #2397).
+
+    The door's runner streams to the console, so the classifier read ``''`` and retried a deterministic rustc
+    error as unclassified; the output is now read once, both streams together, and still shown.
+    """
+
+    def attempt(argv: Sequence[str], **options: Any) -> Any:  # noqa: ANN401 -- subprocess.run's own signature
+        done = run(argv, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **options)
+        if done.stdout:
+            emit(done.stdout.rstrip('\n'), err=True)
+        return done
+
+    return attempt
 
 
 def _local_submodule_urls(root: Path) -> bool:

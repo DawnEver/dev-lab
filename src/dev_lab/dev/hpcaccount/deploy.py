@@ -83,6 +83,7 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev import forgerunstate
 from dev_lab.dev.hpcaccount import femm, headroom, prep
 from dev_lab.dev.hpcaccount.account import ApiCheck, RoleCheck, auth_check, credentials, grant, reader, role_of
+from dev_lab.dev.hpcaccount.checkout import unticked
 from dev_lab.dev.hpcaccount.checks import MERGE_TREE_GIT, merge_tree_refusal
 from dev_lab.dev.hpcaccount.cimark import paused_refusal
 from dev_lab.dev.hpcaccount.cronline import cron_lines
@@ -90,8 +91,19 @@ from dev_lab.dev.hpcaccount.declaration import parser, resolve, store
 from dev_lab.dev.hpcaccount.deployhost import host_refusal
 from dev_lab.dev.hpcaccount.division import account_role
 from dev_lab.dev.hpcaccount.grantslice import Unreadable, grant_setup, machine_table
-from dev_lab.dev.hpcaccount.spec import KIT, Deployment, Repo, checkout_of, load, tick_dirs, tick_environment
-from dev_lab.dev.hpcaccount.steps import Step, Tools, crontab, declared, env_key, login, update
+from dev_lab.dev.hpcaccount.spec import (
+    KIT,
+    TICK_LOCK,
+    Deployment,
+    Repo,
+    checkout_of,
+    load,
+    paths_of,
+    tick_dirs,
+    tick_environment,
+    tick_wait,
+)
+from dev_lab.dev.hpcaccount.steps import Step, Tools, crontab, declared, env_key, login, uncrontab, update
 from dev_lab.dev.venvpointer import shell_interpreter
 
 __all__ = ['deploy', 'femm_in_job', 'main', 'slurm_dirs']
@@ -118,12 +130,24 @@ def _each(step: Step, spec: Deployment, home: Path, title: str, act: Callable[..
     for repo in _healthy(spec, refused):
         try:
             rc = act(step, spec, home, repo)
-        except REFUSALS as why:
+        except (*REFUSALS, PrepNotAsked) as why:
             _refuse(refused, repo, str(why))
             continue
         if rc:
             _refuse(refused, repo, f'{title.split("]", 1)[0].lstrip("[")} exited {rc}')
     return 0
+
+
+def _checkout(step: Step, spec: Deployment, home: Path, repo: Repo) -> int:
+    """:func:`update` *repo*; the kit under the account's tick lock, which a live tick holds up to its wall.
+
+    The kit is what the cron tick rewrites: its checkout here waits for the tick (:func:`.checkout.unticked`), never
+    racing it.
+    """
+    if repo.name != KIT or step.dry:
+        return update(step, spec, home, repo)
+    lock = Path(paths_of(spec, serves=True).root) / 'serve' / TICK_LOCK
+    return unticked(lock, tick_wait(spec.tick_wall), lambda: update(step, spec, home, repo))
 
 
 def _healthy(spec: Deployment, refused: Refused) -> list[Repo]:
@@ -193,15 +217,17 @@ PHASES: Final = (
     'artifacts', 'femm', 'cron',
 )  # fmt: skip
 SERVING_PHASES: Final = frozenset({'serve-git', 'cron'})
+#: The last phase of a role that does not serve: no line written, a marked one a former role left removed.
+UNCRON: Final = 'uncron'
 
 
 def phases_of(*, serves: bool) -> tuple[str, ...]:
     """The deploy phases of a role that *serves* (its ``[hpc.roles]`` ``serves``), in order.
 
     A role that does not serve has none of :data:`SERVING_PHASES` -- no scheduler (user, 2026-11-20: a research host
-    needs no cron).
+    needs no cron) -- and ends with :data:`UNCRON`, removing a marked line left behind (user ruling 2026-12-02).
     """
-    return PHASES if serves else tuple(name for name in PHASES if name not in SERVING_PHASES)
+    return PHASES if serves else (*(name for name in PHASES if name not in SERVING_PHASES), UNCRON)
 
 
 def runs(step: Step) -> int:
@@ -240,6 +266,10 @@ def _cron(
     return rc
 
 
+class PrepNotAsked(RuntimeError):
+    """The job door could not ask *repo*'s prep job (``sbatch`` refused it, no grant can run it); says why."""
+
+
 def _prep(step: Step, spec: Deployment, _home: Path, repo: Repo, submit: prep.Submit) -> int:
     """Ask *repo*'s Slurm prep job when its environment is not built for its inputs; nothing is built here.
 
@@ -258,9 +288,14 @@ def _prep(step: Step, spec: Deployment, _home: Path, repo: Repo, submit: prep.Su
     if prep.prepared(checkout, key):
         emit(f'  {repo.name}: its environment is current (key {key[:12]})')
         return 0
-    said = submit(
-        checkout, key, python=spec.python, root=spec.root, script=prep.job_script(spec, repo), kit=prep.kit_of(spec)
-    )
+    try:
+        said = submit(
+            checkout, key, python=spec.python, root=spec.root, script=prep.job_script(spec, repo), kit=prep.kit_of(spec)
+        )
+    except (RuntimeError, ValueError) as broken:  # sbatch refused, no grant can, no job id: the door's own words
+        emit(f'  {repo.name}: its prep job could not be asked: {broken}', err=True)
+        msg = f'prep job not asked: {broken}'
+        raise PrepNotAsked(msg) from broken
     emit(f'  {repo.name}: not built for key {key[:12]}: {said}')
     return 0
 
@@ -297,7 +332,8 @@ def _femm(step: Step, spec: Deployment, path: Path, submit: prep.Submit) -> int:
         step.change(f'femm: its Slurm build job, into {final}', [])
         return 0
     script = f'cd {shlex.quote(str(kit))} && {shell_interpreter(".")} -m dev_lab.dev.hpcaccount femm-build'
-    emit(f'  femm: {submit(kit, f"femm-{final.name}", python=spec.python, root=spec.root, script=script)}')
+    said = submit(kit, f'femm-{final.name}', python=spec.python, root=spec.root, script=script, kit=prep.kit_of(spec))
+    emit(f'  femm: {said}')
     return 0
 
 
@@ -397,7 +433,7 @@ def deploy(
         'runs': lambda: runs(step),
         'serve-git': lambda: _serve_git(step, home, path, slurm, setup, root=spec.root, env=spec.env),
         'headroom': lambda: headroom.check(step, spec, home),
-        'checkouts': lambda: _each(step, spec, home, f'[checkouts] under {spec.root}', update, refused=refused),
+        'checkouts': lambda: _each(step, spec, home, f'[checkouts] under {spec.root}', _checkout, refused=refused),
         'login': lambda: login(step, home, spec.root),
         'prep': lambda: _each(
             step,
@@ -410,6 +446,7 @@ def deploy(
         'artifacts': lambda: _each(step, spec, home, artifacts, _artifacts, refused=refused),
         'femm': lambda: _femm(step, spec, path, submit),
         'cron': lambda: _cron(step, spec, home, refused, serves=serves, slurm=slurm, setup=setup),
+        UNCRON: lambda: uncrontab(step, spec.role),
     }
     for name in phases_of(serves=serves):
         if rc := every[name]():

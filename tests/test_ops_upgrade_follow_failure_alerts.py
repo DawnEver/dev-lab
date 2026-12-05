@@ -22,8 +22,8 @@ from dev_lab.ops import hostverbs, upgradefollow
 from dev_lab.ops.upgradefollow import Line
 
 UV_REFUSED = (
-    'Because the current Python version (3.12.3) does not satisfy Python>=3.14,<3.15 and dev-lab==0.0.1 depends '
-    'on Python>=3.14,<3.15, we can conclude that dev-lab==0.0.1 cannot be used.'
+    'Because the current Python version (3.12.3) does not satisfy Python==3.14.* and dev-lab==0.0.1 depends '
+    'on Python==3.14.*, we can conclude that dev-lab==0.0.1 cannot be used.'
 )
 
 
@@ -60,7 +60,7 @@ def test_an_install_the_interpreter_refuses_alerts_once_naming_the_rebuild(tmp_p
     assert f'upgrade --follow FAILED: {TIP[:12]}' in host.alerts[0]
     assert 'Python 3.12.3' in host.alerts[0]
     assert 'dev_lab.ops.upgraderebuild' in host.alerts[0]
-    assert 'uv run --no-project --python ">=3.14,<3.15"' in said  # the one-time bootstrap door
+    assert 'uv run --no-project --python "==3.14.*"' in said  # the one-time bootstrap door
 
 
 def test_any_other_failed_install_names_the_journal(tmp_path: Path) -> None:

@@ -211,6 +211,8 @@ _ENFORCED = {
     'INTEGRATOR-PLANS-AND-DECIDES': (guard('tests/test_dev_issuetracked.py'),),
     'PRIOR-DECISIONS-FIRST': (guard('tests/test_dev_issuetracked.py'),),
     'ONE-TASK-ONE-OWNER-FAN-OUT': (guard('tests/test_dev_issuetracked.py'),),
+    # User ruling D488 (option A): a task was split across seats by row-id parity.
+    'ASSIGN-BY-MODULE': (guard('tests/test_dev_taskbatch.py'),),
     'CLOSE-ON-VERIFIED-ORIGIN': (guard('tests/test_dev_issuetracked.py'),),
     # User ruling 2026-11-01 (D53): an author's unfinished heads each spent a review round.
     'DRAFT-UNTIL-READY': (guard('tests/test_dev_forgedraft.py'),),

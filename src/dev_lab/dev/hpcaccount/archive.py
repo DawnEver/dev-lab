@@ -5,7 +5,7 @@ run store with hash verification BEFORE the local copy is deleted. No door did e
 clean door (``lab_commons.hpc clean``), which deletes without asking whether anything was kept.
 
 * ``archive`` sends ``~/<path>`` of the account to ``<runs>/archive/<user>/<path>`` -- ``<runs>`` the family file's
-  ``[storage] runs`` (:mod:`lab_commons.storage`), the one declared store, never a flag -- as tar parts, reads each
+  ``[storage] objects`` (:mod:`lab_commons.storage`), the one declared store, never a flag -- as tar parts, reads each
   part back from the store and compares its sha256 with the one taken on the way up, then writes the manifest
   (:mod:`~dev_lab.dev.hpcaccount.archivestream`, streamed to the account and run there: the data never crosses the
   workstation). Without ``--apply`` it prints the plan and writes nothing. ``--as <name>`` archives under another
@@ -43,7 +43,7 @@ from dev_lab.dev.devhost import RENDER_DOOR
 from dev_lab.dev.hpcaccount import archivestream
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import Target, declared_target, in_checkout
-from dev_lab.dev.hpcaccount.look import REPO_NAME, home_path
+from dev_lab.dev.hpcaccount.lookwords import REPO_NAME, home_path
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.storagecheck import check_in_kit
 from dev_lab.dev.hpcaccount.transport import grant_runner
@@ -81,15 +81,15 @@ def destination(runs: str, user: str, path: str, name: str = '') -> str:
 def run_store(declared: _storage.Storage | None = None) -> tuple[str, str]:
     """The family's run store and its remote; undeclared is refused naming where it is declared."""
     declared = _storage.declared() if declared is None else declared
-    if declared.runs is None or declared.runs_remote is None:
+    if declared.objects is None or declared.objects_remote is None:
         reached = sorted(remote.name for remote in declared.reach) or ['none reached here']
         msg = (
-            'the family file declares no run store: add `runs = "<remote>:<path>"` under [storage] in the config '
-            f"source's family file (a remote it declares; reached here: {', '.join(reached)}), then re-render this "
-            f'machine: {RENDER_DOOR}'
+            'the family file declares no run store: add `objects = "<remote>:<path>"` and its `objects_cap` '
+            "under [storage] in the config source's family file "
+            f'(a remote it declares; reached here: {", ".join(reached)}), then re-render this machine: {RENDER_DOOR}'
         )
         raise Refused(msg)
-    return declared.runs, declared.runs_remote
+    return declared.objects, declared.objects_remote
 
 
 class _Account(NamedTuple):

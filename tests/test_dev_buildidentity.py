@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import buildidentity, verdictenv, verify
+from dev_lab.dev import buildidentity, nativescope, verdictenv, verify
 
 _GIT = shutil.which('git') or 'git'
 
@@ -154,9 +154,8 @@ def test_verify_refuses_a_stale_native_before_it_runs_anything(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """The refusal is verify's own, ahead of the run cache and pytest: exit USAGE, the door printed."""
-    monkeypatch.setattr(
-        verify.buildidentity, 'refusal', lambda: 'verify: refused -- planted stale native; door dep --sync'
-    )
+    planted = 'verify: refused -- planted stale native; door dep --sync'
+    monkeypatch.setattr(verify.nativescope.buildidentity, 'refusal', lambda _d=None: planted)
     assert verify.main(['--', 'tests/test_dev_buildidentity.py']) == verify.ProducerExit.USAGE
     assert 'planted stale native' in capsys.readouterr().err
 
@@ -278,3 +277,100 @@ def test_a_pure_python_root_project_is_not_declared(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     (root / 'pyproject.toml').write_text('[project]\nname = "pure"\nversion = "0.0.0"\n', encoding='utf-8')
     assert buildidentity.declared(root) == {}
+
+
+def test_a_hosted_sync_rebuilds_the_root_native_from_the_tree_and_stamps_it(tmp_path: Path) -> None:
+    """v1 #1274: a hosted part synced numerics-lab with bare ``uv sync`` and verify refused it as unstamped.
+
+    The rendered sync runs through :func:`buildidentity.synced`: the job's own ``uv sync`` argv plus the dep --sync
+    reinstall of each stale declared native, then the stamp -- so the job's environment is the tree's build.
+    """
+    root = tmp_path / 'repo'
+    (root / 'src').mkdir(parents=True)
+    (root / 'Cargo.toml').write_text('[workspace]\nmembers = ["src"]\n', encoding='utf-8')
+    (root / 'src' / 'lib.rs').write_text('fn a() {}\n', encoding='utf-8')
+    (root / 'pyproject.toml').write_text('[project]\nname = "root-lab"\nversion = "0.0.0"\n', encoding='utf-8')
+    _git(root, 'init', '-q')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'one')
+    prefix = tmp_path / 'env'
+    site = prefix / 'Lib' / 'site-packages'
+    site.parent.mkdir(parents=True)
+    _site(tmp_path, 'root_lab', root).rename(site)  # what the bare sync left: unstamped
+    ran: list[list[str]] = []
+
+    def run(argv: list[str]) -> int:
+        ran.append(argv)
+        return 0
+
+    sync = ['uv', 'sync', '--frozen', '--extra', 'dev']
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=run) == 0
+    assert ran == [[*sync, '--reinstall-package=root-lab']]
+    assert buildidentity.refusal(_dists(site)) is None
+    ran.clear()
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=run) == 0
+    assert ran == [sync], 'PLANTED CONTROL: a stamped native of the same inputs is not rebuilt'
+    assert buildidentity.synced(sync, root=root, prefix=prefix, run=lambda _argv: 2) == 2, (
+        'a failed sync stamps nothing'
+    )
+
+
+def _scoped(tmp_path: Path) -> tuple[Path, list[metadata.Distribution]]:
+    """#1634: the planted repo, a pure-Python test, a test importing ``native`` through a helper, a stale build."""
+    root = _repo(tmp_path)
+    (root / 'tests').mkdir()
+    (root / 'tests' / 'test_pure.py').write_text('from lib import mod\n', encoding='utf-8')
+    (root / 'lib' / 'fast.py').write_text('import native\n', encoding='utf-8')
+    (root / 'tests' / 'test_native.py').write_text('from lib import fast\n', encoding='utf-8')
+    _git(root, 'add', '.')
+    _git(root, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'tests')
+    return root, _dists(_site(tmp_path, 'native', root / 'rust' / 'pybind' / 'native', 'stale'))
+
+
+def test_a_targeted_pure_python_measure_runs_over_a_stale_native_naming_why(tmp_path: Path) -> None:
+    root, dists = _scoped(tmp_path)
+    why, note = nativescope.refusal(root, ('tests/test_pure.py', '-q'), targeted=True, distributions=dists)
+    assert why is None
+    assert note is not None
+    assert 'do not import native' in note
+
+
+def test_a_targeted_test_whose_closure_imports_the_native_is_still_refused(tmp_path: Path) -> None:
+    """Planted control: the import is TRANSITIVE (through ``lib/fast.py``), and a directory holding it refuses too."""
+    root, dists = _scoped(tmp_path)
+    for selected in (('tests/test_native.py',), ('tests/test_pure.py', 'tests/test_native.py::t'), ('tests',)):
+        why, note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
+        assert why is not None
+        assert '--sync' in why
+        assert 'tests/test_native.py reaches native import(s): native' in why
+        assert note is None
+
+
+def test_an_untargeted_run_over_a_stale_native_is_still_refused(tmp_path: Path) -> None:
+    root, dists = _scoped(tmp_path)
+    why, note = nativescope.refusal(root, (), targeted=False, distributions=dists)
+    assert why is not None
+    assert note is None
+
+
+def test_a_selection_whose_closure_cannot_be_read_fails_closed(tmp_path: Path) -> None:
+    """A test reading the repo by path has an EVERYTHING footprint; a non-Python selection has none at all."""
+    root, dists = _scoped(tmp_path)
+    (root / 'lib' / 'pathprobe.py').write_text('X = __file__\n', encoding='utf-8')
+    (root / 'tests' / 'test_path.py').write_text('from lib import pathprobe\n', encoding='utf-8')
+    for selected in (('tests/test_path.py',), ('README',)):
+        why, _note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
+        assert why is not None
+        if selected == ('tests/test_path.py',):
+            assert 'tests/test_path.py has an unbounded test footprint' in why
+            assert 'lib/pathprobe.py' in why
+            assert 'prove the test reads' in why
+            assert '[tool.dev_lab.carry.reads]' in why
+
+    why, note = nativescope.refusal(
+        root, ('tests/test_path.py', 'tests/test_native.py', 'tests/test_path.py'), targeted=True, distributions=dists
+    )
+    assert why is not None
+    assert why.count('tests/test_path.py has an unbounded test footprint') == 1
+    assert 'tests/test_native.py reaches native import(s): native' in why
+    assert note is None

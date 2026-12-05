@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, cast
 
-from dev_lab.dev import breakglassfrozen, frozen
+from dev_lab.dev import breakglassfrozen, breakglassstatic, frozen
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
@@ -56,6 +56,7 @@ from dev_lab.dev.logref import MARKER
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from dev_lab.dev.forgestatus import CommitStatus
     from dev_lab.dev.forgework import Client, PullRequest
 
 __all__ = [
@@ -72,10 +73,13 @@ __all__ = [
     'admission',
     'breakglass_walls',
     'changed_paths',
+    'counts_as_verdict',
     'declares',
+    'frozen_walls',
     'merge_walls',
     'ready_walls',
     'reviewed_at',
+    'static_walls',
     'substantive',
 ]
 
@@ -110,8 +114,25 @@ _VERDICT_LINE: Final = re.compile(
 _CARGO_LINE: Final = re.compile(
     r'^.*(?:test result: ok\.|clippy.*Finished|Finished.*clippy).*$', re.IGNORECASE | re.MULTILINE
 )
-_NO_VERDICT: Final = 'a VERDICT line (the targeted verify output) in the PR body'
-_NO_CARGO: Final = 'a cargo test or clippy summary line in the PR body (the diff touches Rust)'
+#: A verify stamp of any result, its selector captured: a failing one is present, never missing.
+_ANY_VERDICT: Final = re.compile(
+    '^' + re.escape(MARKER) + r'result=\S+.*\bselector=(.*)$', re.IGNORECASE | re.MULTILINE
+)
+_NO_VERDICT: Final = 'missing a VERDICT line (the targeted verify output) in the PR body'
+_FAILING_VERDICT: Final = (
+    'a VERDICT line is present and failing (selector={selector}): fix and re-measure it with '
+    'python -m dev_lab.dev.verify -- <paths>, then replace the line; or take the break-glass door '
+    '(python -m dev_lab.dev.forge pr breakglass)'
+)
+_NO_CARGO: Final = 'missing a cargo test or clippy summary line in the PR body (the diff touches Rust)'
+
+
+def _verdict_gap(body: str) -> list[str]:
+    """Nothing for a passing VERDICT line; else a failing line's selector and doors, or that none is present."""
+    if _VERDICT_LINE.search(body):
+        return []
+    failing = _ANY_VERDICT.search(body)
+    return [_FAILING_VERDICT.format(selector=failing.group(1).strip()) if failing else _NO_VERDICT]
 
 
 @dataclass(frozen=True)
@@ -122,6 +143,13 @@ class Admission:
     reviewed: bool
     evidence_missing: tuple[str, ...]
     conflict: bool
+    #: What git's own merge of the exact shas said when the forge flagged a conflict: its files, or a stale flag.
+    conflict_note: str = ''
+
+    @property
+    def conflict_line(self) -> str:
+        """The conflict as said: the files git found conflicted when it checked, else the forge's bare flag."""
+        return self.conflict_note or 'a textual merge conflict with the target: sync it'
 
     @property
     def review_required(self) -> bool:
@@ -144,11 +172,12 @@ class Admission:
 
     def describe(self) -> str:
         """One line naming exactly what is missing, or that nothing is."""
-        missing = ['a textual merge conflict with the target: sync it'] if self.conflict else []
-        missing += [f'missing {one}' for one in self.evidence_missing]
+        missing = [self.conflict_line] if self.conflict else []
+        missing += list(self.evidence_missing)
         if self.review_required and not self.reviewed:
             missing.append(f'a review approving this head (substantive: {", ".join(self.review_paths)})')
-        return f'{self.verdict}: ' + ('; '.join(missing) if missing else 'nothing missing')
+        stale = f' ({self.conflict_note})' if self.conflict_note and not self.conflict else ''
+        return f'{self.verdict}: ' + ('; '.join(missing) if missing else 'nothing missing') + stale
 
 
 def _rust(path: str) -> bool:
@@ -156,14 +185,20 @@ def _rust(path: str) -> bool:
 
 
 def admission(
-    paths: Sequence[str], body: str, *, conflict: bool, substantive: Sequence[str], reviewed: bool = False
+    paths: Sequence[str],
+    body: str,
+    *,
+    conflict: bool,
+    substantive: Sequence[str],
+    reviewed: bool = False,
+    conflict_note: str = '',
 ) -> Admission:
     """The :class:`Admission` of a head changing *paths* with PR *body*; *reviewed*: approved at this head."""
     review = tuple(p for p in paths if any(PurePosixPath(p).full_match(glob) for glob in substantive))
-    missing = [] if _VERDICT_LINE.search(body) else [_NO_VERDICT]
+    missing = _verdict_gap(body)
     if any(_rust(p) for p in paths) and not _CARGO_LINE.search(body):
         missing.append(_NO_CARGO)
-    return Admission(review, reviewed, tuple(missing), conflict)
+    return Admission(review, reviewed, tuple(missing), conflict, conflict_note)
 
 
 def _table(root: Path) -> dict[str, object]:
@@ -299,11 +334,21 @@ def merge_walls(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
     return _reviewer(root, client, pull, REVIEWER) if declares(root, REVIEWER) else []
 
 
-def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
-    def counts(context: str) -> bool:
-        return context.startswith(EVIDENCE_PREFIX) or (context.startswith(CONTEXT_PREFIX) and context not in NOT_PARTS)
+def counts_as_verdict(status: CommitStatus) -> bool:
+    """Whether *status* is a success verdict break-glass reads: an evidence record or a ``tests/<part>``."""
+    context = status.context
+    judged = context.startswith(EVIDENCE_PREFIX) or (context.startswith(CONTEXT_PREFIX) and context not in NOT_PARTS)
+    return judged and status.state == 'success'
 
-    if any(counts(one.context) and one.state == 'success' for one in status_list(client, pull.head_sha)):
+
+def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
+    """No wall when a success verdict stands at the head itself.
+
+    A caught-up head stands only on a verdict carried onto it: a queued catch-up posts its old head's verdict on the
+    new head when :func:`dev_lab.dev.forgecarry.equivalent` judges it carries
+    (:func:`dev_lab.dev.forgebreakglass.carry_catch_up`).
+    """
+    if any(counts_as_verdict(one) for one in status_list(client, pull.head_sha)):
         return []
     return [Wall(
         BREAKGLASS,
@@ -314,12 +359,34 @@ def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
     )]  # fmt: skip
 
 
-def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
-    """Why *pull* may not merge by break-glass: an unreceipted frozen change, else (opted in) no verdict or review."""
-    walls = [
+def frozen_walls(root: Path, pull: PullRequest) -> list[Wall]:
+    """USER-FROZEN-FILES of *pull*'s head: an unreceipted change to a frozen path (#1269); empty when none."""
+    return [
         Wall(frozen.RULE_ID, f'#{pull.number} head {pull.head_sha[:12]}: {"; ".join(found)}', breakglassfrozen.DOOR)
         for found in [breakglassfrozen.problems(root, pull.base, pull.head_sha)] if found
     ]  # fmt: skip
+
+
+def static_walls(root: Path, pull: PullRequest) -> list[Wall]:
+    """OWNER-DAG and DECLARED-LAYOUT of *pull*'s head merged into its base (ruling 2026-12-02); empty when clean."""
+    found = breakglassstatic.problems(root, pull.base, pull.head_sha)
+    return [
+        Wall(rule, f'#{pull.number} head {pull.head_sha[:12]} into {pull.base}: {"; ".join(lines)}',
+             breakglassstatic.DOORS[rule])
+        for rule, lines in found.items()
+    ]  # fmt: skip
+
+
+def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
+    """Why *pull* may not merge by break-glass, when *root* opts in: no verdict, or no contracts review.
+
+    Admission and frozen files are the landing gate's, asked of break-glass too
+    (:func:`dev_lab.dev.forgelanding.landing_walls`).
+    """
     if not declares(root, BREAKGLASS):
-        return walls  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
-    return [*walls, *_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+        return []  # break-glass bypasses tests unless the repo opts in (user ruling 2026-11-30)
+    return [*_verdict(client, pull), *_reviewer(root, client, pull, BREAKGLASS)]
+
+
+# ORIGINAL: 2026-11-30, the ready and break-glass gates (v1 #442: D320, D322, D323)
+__provenance__ = ('original',)

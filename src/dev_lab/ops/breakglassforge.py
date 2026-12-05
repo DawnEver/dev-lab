@@ -33,7 +33,7 @@ from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.wavesweep import Pull
 
-__all__ = ['ClientForge', 'Forge', 'NotFastForward', 'credential', 'fast_forward']
+__all__ = ['ClientForge', 'Forge', 'NotFastForward', 'contains', 'credential', 'fast_forward']
 
 _GIT: Final = shutil.which('git') or 'git'
 
@@ -47,6 +47,33 @@ def _git(cwd: Path, env: Mapping[str, str], *args: str) -> subprocess.CompletedP
                      timeout=600, env=dict(env))  # fmt: skip
 
 
+def _env(header: str) -> dict[str, str]:
+    """The git environment: no prompt, and *header* (``Authorization: ...``) through config, never argv."""
+    env = child_env({'GIT_TERMINAL_PROMPT': '0'})
+    if header:
+        env |= {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.extraHeader', 'GIT_CONFIG_VALUE_0': header}
+    return env
+
+
+def contains(url: str, header: str, branch: str, sha: str) -> tuple[str, bool]:
+    """``(tip, held)``: *url*'s *branch* RE-READ now, and whether ``merge-base --is-ancestor <sha> <tip>`` holds.
+
+    A commits-only fetch (``--filter=tree:0``: ancestry needs no tree) into a throwaway directory, nothing kept; a
+    *sha* the fetched history lacks is not held, never fetched lazily. Raises ``OSError`` when the branch cannot be
+    fetched.
+    """
+    env = _env(header) | {'GIT_NO_LAZY_FETCH': '1'}
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-landed-') as held:
+        where = Path(held)
+        _git(where, env, 'init', '-q', '--bare')
+        got = _git(where, env, 'fetch', '-q', '--filter=tree:0', url, f'+refs/heads/{branch}:refs/b')
+        if got.returncode != 0:
+            msg = f'fetching {branch} failed: {got.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        tip = _git(where, env, 'rev-parse', 'refs/b').stdout.strip()
+        return tip, _git(where, env, 'merge-base', '--is-ancestor', sha, 'refs/b').returncode == 0
+
+
 def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) -> str:
     """Move *url*'s *trunk* to *sha* by a NON-FORCED push; returns the trunk's sha before the move.
 
@@ -54,9 +81,7 @@ def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) 
     and nothing is pushed. *header* (``Authorization: ...``, may be ``''``) reaches git through the environment,
     never argv, so no process listing shows the token. A blobless fetch into a throwaway directory: nothing is kept.
     """
-    env = child_env({'GIT_TERMINAL_PROMPT': '0'})
-    if header:
-        env |= {'GIT_CONFIG_COUNT': '1', 'GIT_CONFIG_KEY_0': 'http.extraHeader', 'GIT_CONFIG_VALUE_0': header}
+    env = _env(header)
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-promote-') as held:
         where = Path(held)
         _git(where, env, 'init', '-q', '--bare')
@@ -107,12 +132,16 @@ class Forge(Protocol):
         """Comment on PR *number*."""
         ...
 
-    def merge(self, number: int, *, head: str, message: str) -> None:
-        """Merge PR *number* at *head* with a merge commit saying *message*."""
+    def merge(self, number: int, *, head: str, message: str) -> str:
+        """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``."""
         ...
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha*, non-forced; raises :class:`NotFastForward`; returns the trunk before."""
+        ...
+
+    def contains(self, branch: str, sha: str) -> tuple[str, bool]:
+        """``(tip, held)``: *branch* re-read now, and whether it holds *sha*; raises ``OSError`` when unread."""
         ...
 
 
@@ -152,16 +181,24 @@ class ClientForge:
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""
-        header = f'Authorization: {authorization("x-access-token", self._token, "")}'
-        return fast_forward(self._url, header, trunk, integration, sha)
+        return fast_forward(self._url, self._header, trunk, integration, sha)
 
-    def merge(self, number: int, *, head: str, message: str) -> None:
-        """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend).
+    @property
+    def _header(self) -> str:
+        return f'Authorization: {authorization("x-access-token", self._token, "")}'
+
+    def contains(self, branch: str, sha: str) -> tuple[str, bool]:
+        """Whether *branch* holds *sha*, re-read as the break-glass identity (:func:`contains`)."""
+        return contains(self._url, self._header, branch, sha)
+
+    def merge(self, number: int, *, head: str, message: str) -> str:
+        """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend); the delete line.
 
         Its head branch is deleted exactly when the integration path would delete it (D18): when the branch set
         the repo declares AT THE PR'S BASE (:func:`dev_lab.dev.branchsetmigrate.merge_branchset`;
         the head's when the base declares a retired key, #1115) puts the
-        head name in an ephemeral namespace. A long-lived branch (the trunk, a declared session) is never deleted.
+        head name in an ephemeral namespace. A long-lived branch (the trunk, a declared session) is never deleted,
+        and an ephemeral one only losslessly (:func:`~dev_lab.dev.forgemergecall.delete_merged_head`).
         The forge refuses a *head* that moved, so a moved head is neither merged nor deleted. The merge is FORCED:
         a wave waives the tests, so the branch's unmet required checks are overridden, which Gitea does only when
         asked (:func:`~dev_lab.dev.forgemergecall.merge`).
@@ -172,7 +209,7 @@ class ClientForge:
             lambda: manifest_at(self._client, head), f'pyproject.toml at {head}',
         )  # fmt: skip
         ephemeral = declared.is_ephemeral(found.head)
-        merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=True)
+        return merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=True)
 
 
 def _installation_token(url: str, app_id: int, key_file: Path) -> str:

@@ -95,6 +95,32 @@ def test_the_session_start_hook_detaches_only_when_stale(tmp_path: Path, monkeyp
     assert len(started) == 1, 'PLANTED CONTROL: a current venv detaches nothing'
 
 
+def test_the_session_start_names_a_published_environment_that_lost_its_interpreter(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Measured 2026-12-04: ``.venv`` linked to an environment without ``python.exe``, and nothing said so.
+
+    PLANTED CONTROL: whole, the session start says nothing of it.
+    """
+    root = tmp_path / 'repo'
+    root.mkdir()
+    env = linked_env(root, 'x')
+    monkeypatch.setattr(venvfollow, 'detach_argv', lambda _r, _args: True)
+    monkeypatch.setattr(venvfollow, 'toplevel', lambda cwd: cwd)
+    monkeypatch.setattr(venvfollow, 'behind_notice', lambda _r: None)
+
+    def start() -> str:
+        payload = io.StringIO(json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(root)}))
+        assert venvfollow.main(['--session-start'], stdin=payload) == 0
+        return capsys.readouterr().out
+
+    assert 'holds no interpreter' not in start()
+    env.joinpath(*VENV_LAYOUTS[os.name][1:]).unlink()
+    said = start()
+    assert 'holds no interpreter' in said, said
+    assert f'-m dev_lab.dev.dep --bootstrap {root}' in said
+
+
 def test_a_checkout_runs_the_follow_as_its_one_advisory_git_hook() -> None:
     """post-checkout is the one event a new worktree fires. PLANTED CONTROL: no other stage carries the row."""
     table = merge(base_rows(), {})
@@ -148,6 +174,46 @@ def test_the_background_follow_detaches_for_a_behind_checkout_or_unwired_hooks(t
         monkeypatch.setattr(venvfollow.hook_install, 'unwired', lambda _r, u=unwired: u)
         venvfollow.main(['--root', str(root), '--background'])
     assert len(started) == 2, 'PLANTED CONTROL: a current venv, checkout and hooks detach nothing'
+
+
+def test_a_branch_switch_starts_no_rebuild_but_a_new_worktree_gets_its_venv(tmp_path: Path, monkeypatch) -> None:
+    """A branch switch to another lock starts no rebuild; a checkout with no venv does.
+
+    A switch between branches whose locks differ detached a bootstrap on EVERY switch, and its live run refused
+    the next merge of a stack being re-synced. ``--checkout`` (post-checkout) creates only a MISSING venv; a stale
+    one is followed by the session start, the host tick or the sync door. PLANTED CONTROL: a new worktree does.
+    """
+    root, started = _checkout(tmp_path), []
+    venvfollow.stamp(root, venvfollow.env_key(root))
+    monkeypatch.setattr(venvfollow, 'detach_argv', lambda _r, args: started.append(args))
+    monkeypatch.setattr(venvfollow.checkoutfollow, 'behind', lambda _r: True)
+    monkeypatch.setattr(venvfollow.hook_install, 'unwired', lambda _r: True)
+    (root / 'uv.lock').write_text('rev = "other branch"\n', encoding='utf-8')
+    assert venvfollow.stale(root) is not None
+    assert venvfollow.main(['--root', str(root), '--checkout']) == 0
+    assert started == [], 'a branch switch detaches nothing, however stale or behind'
+    venvfollow.venv_python(root).unlink()
+    assert venvfollow.main(['--root', str(root), '--checkout']) == 0
+    assert len(started) == 1, 'PLANTED CONTROL: a checkout with no venv (a new worktree) creates it'
+
+
+def test_a_new_worktree_adopts_its_creation_time_native_opt_out_before_the_follow_detaches(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Consumer #1816: the opt-out is kept BEFORE the detached bootstrap starts, never after it."""
+    root, done = _checkout(tmp_path), []
+    venvfollow.venv_python(root).unlink()
+    monkeypatch.setattr(venvfollow.nativelane, 'adopt', lambda _r: done.append('adopt') or '')
+    monkeypatch.setattr(venvfollow, 'detach_argv', lambda _r, _args: done.append('detach'))
+    assert venvfollow.main(['--root', str(root), '--checkout']) == 0
+    assert done == ['adopt', 'detach']
+
+
+def test_the_post_checkout_row_runs_the_checkout_mode() -> None:
+    table = merge(base_rows(), {})
+    row = next(hook for hook in table['post-checkout'] if hook.id == 'venv-follows-lock')
+    assert '--checkout' in row.run
+    assert '--background' not in row.run
 
 
 def _published(tmp_path: Path) -> tuple[Path, Path, Path]:

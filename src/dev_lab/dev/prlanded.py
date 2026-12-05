@@ -58,15 +58,16 @@ def landing(root: Path, pr: PullRequest) -> str:
     return (path.split() or [sha])[0]
 
 
-def moved_beyond(root: Path, client: Client, pr: PullRequest) -> str:
+def moved_beyond(root: Path, client: Client, pr: PullRequest, *, judged: str = '') -> str:
     """The refusal when *pr*'s CURRENT head (re-read from the forge now) is not on origin's base, else ``''``.
 
     v1 #796: a listing or a claim sha can be stale; closing on it dropped real work, so the decision reads the head
-    the forge holds at this moment and names the commits the base lacks.
+    the forge holds at this moment and names the commits the base lacks. A head still at *judged* -- the sha its
+    caller judged landed, by ancestry or by content (a squash land: no ancestor of the base) -- has not moved.
     """
     now = client.pr_view(pr.number).head_sha
     base = f'{_ORIGIN}{pr.base}'
-    if now and git_out(root, 'merge-base', '--is-ancestor', now, base) is not None:
+    if now and (now == judged or git_out(root, 'merge-base', '--is-ancestor', now, base) is not None):
         return ''
     lacks = (git_out(root, 'log', '--oneline', '--no-decorate', f'{base}..{now}') or '').strip() if now else ''
     listed = '; '.join(lacks.splitlines()) or '(not fetched here: fetch origin and look)'
@@ -91,7 +92,7 @@ def close_pr(
     Every closer comes here; the PR's CURRENT head is re-read and must be on its base (:func:`moved_beyond`).
     ``''`` when the forge's answer holds it closed; else the refusal naming what stopped it and the door.
     """
-    if moved := moved_beyond(root, client, pr):
+    if moved := moved_beyond(root, client, pr, judged=head):
         return moved
     text = f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
     comment_upsert(client, pr.number, kind=Marker.LANDED, key=head, text=text)
@@ -180,3 +181,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+__provenance__ = ('original',)

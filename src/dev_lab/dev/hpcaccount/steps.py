@@ -17,7 +17,7 @@ from lab_commons.hpc.builds import Builds, cargo_target, key_of, read_builds
 from lab_commons.hpc.shell import UV_CACHE_LOCK_FD
 from lab_commons.log import emit
 
-from dev_lab.dev import boxmigrate, venvcurrent, venvpointer
+from dev_lab.dev import boxmigrate, nativelock, venvcurrent, venvpointer
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.hpcaccount import selfclean
 from dev_lab.dev.hpcaccount.checkout import clone, converge
@@ -36,6 +36,7 @@ __all__ = [
     'login',
     'prune_uv',
     'sharing_cache',
+    'uncrontab',
     'update',
 ]
 
@@ -165,6 +166,7 @@ def build(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
         'UV_PYTHON_PREFERENCE': 'only-managed',
         'UV_CACHE_DIR': str(uv_cache(spec.root)),
         'UV_LINK_MODE': 'hardlink',
+        **nativelock.LOCKED_ENV,  # maturin through uv runs cargo --locked: crates as the committed lock pins
     }
     key = env_key(step, spec, repo, builds)
     live = venvpointer.current(checkout)  # the one rule (dev-lab #641): the env a launch there takes
@@ -292,6 +294,23 @@ def crontab(step: Step, lines: Sequence[str]) -> int:
     return step.change(
         f'crontab: write {len(lines)} marked line(s), every other line kept', [*step.tools.crontab, '-'], stdin=wanted
     )
+
+
+def uncrontab(step: Step, role: str) -> int:
+    """A non-serving account has NO cron (user ruling 2026-12-02): no line written, a marked one removed.
+
+    Only a crontab that READS and holds a line a deploy wrote is rewritten: a cluster that forbids crontab (Cirrus,
+    measured 2026-11-20) can hold no line, so its refusal is said and the deploy goes on.
+    """
+    emit(f'[cron] none on a {role} account: any marked line a former role left is removed')
+    listed = step.read([*step.tools.crontab, '-l'])
+    if listed.returncode:
+        emit(f'  crontab -l exited {listed.returncode} ({listed.stderr.strip()}): no line can be there, none removed')
+        return 0
+    if not any(deployed(line) for line in listed.stdout.splitlines()):
+        emit('  crontab: no marked line')
+        return 0
+    return crontab(step, [])
 
 
 def login(step: Step, home: Path, root: str) -> int:
