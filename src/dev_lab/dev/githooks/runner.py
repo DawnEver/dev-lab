@@ -422,7 +422,7 @@ def _log(
         )
     for hook_id, output in refused.items():
         rule = walls.hook_rule(hook_id, output, (declared or {}).get(hook_id, ''))
-        walls.refused(root, repo=repo, rule=rule, reason=stage, remedy=walls.has_remedy(output), cause=output)
+        walls.refused(root, repo=repo, rule=rule, reason=stage, remedy=walls.names_its_door(output), cause=output)
 
 
 def _verdict(stage: str, failed: Sequence[str]) -> int:

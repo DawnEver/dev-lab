@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Final
 from urllib.parse import quote
 
+from lab_commons.compute.durable import durable_text
+
 __all__ = [
     'DIGITS',
     'STEP',
@@ -95,10 +97,7 @@ def accept(secret_file: Path, state_file: Path, code: str, now: float) -> int:
     if step <= last:
         msg = 'the code was already used: wait for the next one'
         raise TotpRefused(msg)
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    partial = state_file.with_suffix('.partial')
-    partial.write_text(str(step), encoding='utf-8')
-    partial.replace(state_file)
+    durable_text(state_file, str(step))
     return step
 
 

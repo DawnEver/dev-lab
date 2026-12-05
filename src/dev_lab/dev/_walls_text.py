@@ -16,7 +16,6 @@ __all__ = [
     'UNNAMED',
     'cause_line',
     'family_lines',
-    'has_remedy',
     'hook_rule',
     'is_family_refusal',
     'is_refusal',
@@ -51,10 +50,8 @@ _EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
 _GITHOOKS: Final = re.compile(r'(?m)^\[githooks\] [\w-]+: refused\b')
 #: The harness's own wrapper of a hook's refusal: a refusal whatever its body names.
 _HOOK_ERROR: Final = re.compile(r'(?m)^\w+:\w+ hook error:')
-#: A refusal's own door line, ``Door: ...`` (any case) at a line start after its rule line: the door it names.
-_DOOR_LINE: Final = re.compile(r'(?i)^[ \t]*door:')
-#: A refusal that names a door has at least its cause line and its door line.
-_CAUSE_AND_DOOR: Final = 2
+#: A refusal's own door line, ``Door: ...`` (any case) at a line start after its cause line.
+_DOOR_LINE: Final = re.compile(r'(?i)^door:')
 #: The engine's header when a command targets another checkout: context, not the cause or the door.
 _TARGET_HEADER: Final = re.compile(r'^\[targets .*\]$')
 #: A hook's refusal line naming its rule, ``[REFUSED: ]<RULE-ID>: ...``: the rule a hook row's wall is recorded as.
@@ -67,11 +64,21 @@ _ADDRESS: Final = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
 _TOKEN: Final = re.compile(r'\b(?:Bearer\s+)?(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{24,}\b')
 
 
-def has_remedy(text: str) -> bool:
-    """Whether a refusal names a door: a line beyond its cause that is not only the ``details:`` pointer."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    lines = [line for line in lines if not line.startswith(DETAILS_PREFIX) and not _TARGET_HEADER.match(line)]
-    return len(lines) >= _CAUSE_AND_DOOR
+def names_its_door(text: str) -> bool:
+    """Whether a refusal names its door on a line of its own, beyond its cause line.
+
+    The one test every wall takes, recorded at a choke point and read live alike. A door line is a ``Door:`` line,
+    or -- in a family refusal, which carries its ``details:`` pointer -- any line between the cause and the pointer.
+    A pointer alone, a door folded onto the cause line, or output that is no family refusal names none: a second
+    line of arbitrary tool output is not a door.
+    """
+    raw = [line.strip() for line in _EXIT_LINE.sub('', text.lstrip(), count=1).splitlines()]
+    lines = [line for line in raw if line and not _TARGET_HEADER.match(line)]
+    beyond = lines[1:]
+    if any(_DOOR_LINE.match(line) for line in beyond):
+        return True
+    pointed = any(line.startswith(DETAILS_PREFIX) for line in lines)
+    return pointed and any(not line.startswith(DETAILS_PREFIX) for line in beyond)
 
 
 def masked(text: str) -> str:
@@ -162,11 +169,3 @@ def family_lines(text: str) -> str:
     A harness that escapes newlines or runs the pointer into the line before it (a Write-tool denial, #997) hid it.
     """
     return re.sub(r'[ \t]+(?=' + re.escape(DETAILS_PREFIX) + r')', '\n', text.replace('\\n', '\n'))
-
-
-def names_its_door(text: str) -> bool:
-    """Whether a refusal carries its ``details:`` pointer or, after its first line, its own ``Door:`` line."""
-    lines = text.splitlines()
-    return any(line.lstrip().startswith(DETAILS_PREFIX) for line in lines) or any(
-        _DOOR_LINE.match(line) for line in lines[1:]
-    )

@@ -341,7 +341,7 @@ def test_every_refusal_leads_with_its_rule_puts_its_door_on_line_two_and_points_
     expected = {case: rule for case, (rule, _) in said.items()}
     assert {case: walls.rule_of(text) for case, text in texts.items()} == expected
     assert {case for case, text in texts.items() if not text.splitlines()[1].startswith('Door: ')} == set()
-    assert {case for case, text in texts.items() if not walls.has_remedy(text)} == set()
+    assert {case for case, text in texts.items() if not walls.names_its_door(text)} == set()
     assert disclosure.unresolved_pointers(texts, ROOT) == []
     folded = {case: ' '.join(text.splitlines()[:-1]) for case, text in texts.items()}
-    assert {case for case, text in folded.items() if walls.has_remedy(text)} == set(), 'PLANTED: one line, no door'
+    assert {case for case, text in folded.items() if walls.names_its_door(text)} == set(), 'PLANTED: one line, no door'
