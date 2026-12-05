@@ -467,6 +467,19 @@ def _no_forge(_cwd: Path) -> object:
     raise AssertionError(msg)
 
 
+def test_source_only_is_not_silently_ignored_by_other_task_verbs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from dev_lab.dev import task  # noqa: PLC0415
+
+    monkeypatch.setattr(task, '_run', lambda *_: '')
+    monkeypatch.setattr(task, '_warn_ahead', lambda: None)
+    with pytest.raises(SystemExit) as refused:
+        task.main(['list', '--source-only'], cwd=tmp_path)
+    assert refused.value.code == 2
+    assert '--source-only' in capsys.readouterr().err
+
+
 def test_a_dry_run_start_validates_and_makes_no_branch_worktree_ref_or_pr(
     forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

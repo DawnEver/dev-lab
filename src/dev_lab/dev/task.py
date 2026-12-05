@@ -489,6 +489,8 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--answers', action='append')
     parser.add_argument('--module')
     args = parser.parse_args(argv)
+    if args.source_only and args.verb != 'start':
+        parser.error('--source-only applies only to task start; omit it for an existing task or worktree')
     try:
         said = _run(args, cwd or Path.cwd())
     except (
