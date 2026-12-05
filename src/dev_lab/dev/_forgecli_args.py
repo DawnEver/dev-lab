@@ -17,7 +17,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import forgedraft, forgepr, issuetracked, privatemarkers
 from dev_lab.dev.forge import Transport
-from dev_lab.dev.forgepublish import body_refusal
+from dev_lab.dev.forgepublish import issue_refusal
 from dev_lab.dev.forgework import ATTACH_MAX_BYTES
 from dev_lab.dev.issuekind import KIND_HELP, KINDS
 
@@ -226,7 +226,7 @@ def refused(
     what, texts = published
     if said := _body_read(args) or _lost(what, texts(args)):
         return said
-    if (args.noun, args.verb) == ('issue', 'create') and (said := body_refusal(root, args.body, args.label)):
+    if (args.noun, args.verb) == ('issue', 'create') and (said := issue_refusal(root, args.label)):
         return said
     private, why = privatemarkers.repo_is_private(root, env=env, transport=transport)
     if private:
