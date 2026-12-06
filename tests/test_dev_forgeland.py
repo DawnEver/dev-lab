@@ -253,7 +253,9 @@ def test_a_malformed_skip_row_is_refused_naming_the_key(root: Path, capsys: pyte
 
 
 def test_land_is_a_forge_noun_bounded_per_pr() -> None:
-    assert forgecli.NOUNS['land'] is forgeland.main
+    door = forgecli.NOUNS['land']
+    assert isinstance(door, forgecli.Door)
+    assert door.target() is forgeland.main
     assert 'land' in forgedeadline.WAITS
 
 

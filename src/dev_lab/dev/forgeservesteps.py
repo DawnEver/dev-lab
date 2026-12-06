@@ -26,7 +26,7 @@ from dev_lab.dev.branchpolicy import prune_duty
 from dev_lab.dev.breakglass import notices as break_glass
 from dev_lab.dev.drift import step as drift_step
 from dev_lab.dev.family.watch import step as family_step
-from dev_lab.dev.forgealarm import INTEGRATION, RUN, STORAGE, Alarm
+from dev_lab.dev.forgealarm import DRIFT, RUN, STORAGE, Alarm
 from dev_lab.dev.forgebacklog import alarms as late_reviews
 from dev_lab.dev.forgebacklog import declared_wait
 from dev_lab.dev.forgeclaim import forge_now
@@ -42,6 +42,7 @@ from dev_lab.dev.forgeorphan import alarms as orphans
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgequeue import forge_queue, unadmitted
 from dev_lab.dev.forgerequesthost import NEED_VERIFY, answer_malformed
+from dev_lab.dev.forgerequestreap import serve_step as request_statuses
 from dev_lab.dev.forgereview import step as review_step
 from dev_lab.dev.forgescarce import red_alarms as scarce_red
 from dev_lab.dev.forgeschedule import load_schedule, starved_alarms
@@ -58,6 +59,7 @@ from dev_lab.dev.prcurrent import ready_refusals
 from dev_lab.dev.producer import ProducerExit
 from dev_lab.dev.relock import carry
 from dev_lab.dev.roles import HPC, MERGE, PRUNE, REVIEW, roles_at
+from dev_lab.dev.trunkbehind import step as trunk_step
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgeproduce import Produced
@@ -221,21 +223,19 @@ def tidy_runs(
 def hygiene(root: Path, built: Client, *, say: Callable[[str], None]) -> None:
     """The repo's issue hygiene, on the repo's poller (idempotent: a raced close is a no-op); a failure is said."""
     try:
-        for line in issue_tidy(built, load_hygiene(root), integration=load_policy(root).integration):
+        for line in issue_tidy(built, load_hygiene(root)):
             say(f'[serve] tidy: {line}')
     except (ForgeCallFailed, ListingIncomplete, ValueError) as failed:
         say(f'[serve] the issue hygiene did not run: {failed}')
 
 
-def malformed_requests(root: Path, built: Client, *, say: Callable[[str], None]) -> None:
-    """Tell each request or ``kind:need verify`` issue whose body is no request the request form, ONCE."""
-    label = load_schedule(root).request_label
+def malformed_requests(built: Client, *, say: Callable[[str], None]) -> None:
+    """Tell each ``kind:need verify`` issue the request door, ONCE: no host reads free text (D525)."""
     try:
-        asks = {int(raw['number']): raw for named in (label, NEED_VERIFY) for raw in labeled_issues(built, named)}
-        for line in answer_malformed(built, tuple(asks.values()), label=label):
+        for line in answer_malformed(built, labeled_issues(built, NEED_VERIFY)):
             say(f'[serve] {line}')
     except (ForgeCallFailed, ValueError) as failed:
-        say(f'[serve] the malformed-request reply did not run: {failed}')
+        say(f'[serve] the request-door reply did not run: {failed}')
 
 
 def retain_storage(
@@ -300,7 +300,8 @@ def relock(
     """Keep integration's lock at the newest resolution through THE rolling relock (:func:`dev_lab.dev.relock.carry`).
 
     Only where the forge merges PRs into integration (``pr_merges_since`` declared): there the relock lands like
-    any other PR, and nowhere else would it land by itself. A failure alarms; the next tick tries afresh.
+    any other PR, and nowhere else would it land by itself. A failure is a ``drift`` alarm keyed ``relock`` -- a
+    failure, never the ``integration`` prompt, so it pages and counts as a host failure; the next tick tries afresh.
     """
     policy = load_policy(root)
     if not policy.pr_merges_since:
@@ -312,8 +313,9 @@ def relock(
             now=time.time(),
         )  # fmt: skip
         say(f'[serve] relock: {said}')
-    except (ForgeCallFailed, ListingIncomplete, OSError) as failed:
-        alarm(Alarm(INTEGRATION, repo, f'the {policy.integration} lock could not be relocked', str(failed)))
+    except (ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:  # ValueError: a refused cadence
+        subject = f'the {policy.integration} lock could not be relocked'
+        alarm(Alarm(DRIFT, repo, subject, f'{failed}\nthe next tick tries afresh', about='relock'))
 
 
 def repo_wide(
@@ -330,9 +332,10 @@ def repo_wide(
     """The repo-wide passes only the elected poller runs (:func:`dev_lab.dev.forgepoller.polls`).
 
     In order: open the continuations of landed branches (:mod:`dev_lab.dev.prcontinue`) -- before anything prunes a
-    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the malformed-request
-    reply (:func:`malformed_requests`), starve, prompt,
-    relock, and the drift census (:mod:`dev_lab.dev.drift`) -- after the relock, so it reads what the relock left. The
+    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the request-door
+    reply (:func:`malformed_requests`), the request carry (:func:`dev_lab.dev.forgerequestreap.serve_step`), starve,
+    prompt, relock, the trunk-behind alarm (:mod:`dev_lab.dev.trunkbehind`), and the drift census
+    (:mod:`dev_lab.dev.drift`) -- after the relock, so it reads what the relock left. The
     family watch is per machine, not here (:func:`family`). The prune duty is the ``prune`` role's, run here only
     where the family binds it to ``hpc`` (:mod:`dev_lab.dev.roles`, D70).
     """
@@ -344,10 +347,12 @@ def repo_wide(
     else:
         prune_duty(root, client(root), repo, now=clock(), say=say, alarm=alarm)
     hygiene(root, client(root), say=say)
-    malformed_requests(root, client(root), say=say)
+    malformed_requests(client(root), say=say)
+    request_statuses(root, client(root), say=say)
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
     relock(root, repo, client(root), say=say, alarm=alarm)
+    trunk_step(root, repo, client(root), say=say, alarm=alarm, now=clock())  # the trunk behind integration
     data_runs(root, say=say, alarm=alarm)  # a data PR this checkout consumes runs its tests here
     try:
         drift_step(root, repo, say=say, alarm=alarm, now=clock())

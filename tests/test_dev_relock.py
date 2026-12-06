@@ -22,7 +22,7 @@ import pytest
 from dev_lab.dev import _dep_project, forgeservesteps, locklag, relock, uvfollow
 from dev_lab.dev._dep_project import OtherUvRefused
 from dev_lab.dev._relock_lockfile import DEFAULT_LINE, dist_of, floated, in_house, line_of
-from dev_lab.dev.forgealarm import Alarm
+from dev_lab.dev.forgealarm import DRIFT, PROMPTS, Alarm
 from dev_lab.dev.forgesync import relock_floating
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.lanepolicy import Policy
@@ -448,6 +448,27 @@ def test_the_serve_step_relocks_only_where_the_forge_merges_and_alarms_a_failure
     (alarm,) = raised
     assert alarm.subject == 'the integrate/main lock could not be relocked'
     assert 'no origin/integrate/main' in alarm.body
+    assert (alarm.kind, alarm.about) == (DRIFT, 'relock'), 'a failed upgrade is a failure, never the integration prompt'
+    assert alarm.kind not in PROMPTS
+
+
+def test_a_relock_refused_on_its_declaration_is_alarmed_too(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A ValueError (an unknown ``[tool.dev_lab.relock]`` key) raised by the carry is alarmed, not raised."""
+    raised: list[Alarm] = []
+
+    def refused(*_a: object, **_k: object) -> str:
+        msg = '[tool.dev_lab.relock] has unknown key(s)'
+        raise ValueError(msg)
+
+    monkeypatch.setattr(forgeservesteps, 'carry', refused)
+    monkeypatch.setattr(forgeservesteps, 'pr_list', lambda _client: ())
+    manifest = '[project]\nname = "x"\nversion = "0"\n'
+    manifest += '[tool.dev_lab.integrator]\nintegration = "integrate/main"\npr_merges_since = "abc"\n'
+    (tmp_path / 'pyproject.toml').write_text(manifest, encoding='utf-8')
+    forgeservesteps.relock(tmp_path, 'r', _CLIENT, say=lambda _l: None, alarm=raised.append)
+    (alarm,) = raised
+    assert alarm.kind == DRIFT
+    assert 'unknown key' in alarm.body
 
 
 _CLIENT = cast(

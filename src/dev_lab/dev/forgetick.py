@@ -180,7 +180,7 @@ def _parts_first(ranked: Sequence[Ranked], *, seat: bool) -> list[Ranked]:
 
 
 def only_request(number: int, found: Sequence[Candidate]) -> list[Candidate]:
-    """*found*, or only request *number* of it when *number* is set (a research seat's on-demand pass)."""
+    """*found*, or only the requests on PR *number*'s head when *number* is set (a research seat's on-demand pass)."""
     return [one for one in found if not number or (one.kind == REQUEST and one.number == number)]
 
 
@@ -291,8 +291,8 @@ def tick(
     *role* is a cluster seat's ``[deploy] role`` and *seat_runs* every run it holds, sha -> context, with the cores
     its requests hold (default: its run files, :func:`dev_lab.dev.forgerunstate.live`): a verification seat claims a
     request within its ``[serve.requests]`` bound
-    (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first. *only*, a request number, narrows the
-    pass to that one request (D124(1): a research seat's one on-demand pass, ``forge request --run``).
+    (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first. *only*, a PR number, narrows the
+    pass to the requests its head carries (D124(1): a research seat's one on-demand pass, ``forge request --run``).
     """
     began = clock()
     lines = status_flushed(root, client)
@@ -322,6 +322,7 @@ def tick(
                     unreached(root, built, policy.integration, sha, history(sha))
                     | unproduced_waived(root, sha, history(sha))
                 ),
+                history=history.fresh,
             ),
             owners or {},
         ),

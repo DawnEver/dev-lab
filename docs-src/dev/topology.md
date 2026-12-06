@@ -39,13 +39,13 @@ host configuration (private): data only, consumed by the dev kit's ops door on e
 
 ```
 lane/* feat/* fix/*   (local only; fan-out in worktrees)
-   -> pr/<task-slug>/<feature>   (the pushed head: one feature per PR)
+   -> pr/<task-slug>/integration   (the task's one branch: every seat commits here; one PR per task, D558)
         -> integrate/main   (the forge merges a green, reviewed PR; merges only)
              -> main        (integrate promote: fast-forward only, every part a full PASS)
 ```
 
-- Child branches are local; a pushed head is `pr/<task-slug>/<feature>`, one feature per PR, and `integrate/main` is
-  the only long-lived branch ([branch set](branch-set.md), `PUSHED-HEAD-CARRIES-ITS-TASK`).
+- Fan-out branches are local; the pushed head is the task's one `pr/<task-slug>/integration`, landed as one PR
+  (D558), and `integrate/main` is the only declared long-lived branch ([branch set](branch-set.md), `PUSHED-HEAD-CARRIES-ITS-TASK`).
 - A PR targets the integration branch (`PRS-TARGET-INTEGRATION`); the integration branch takes only forge merges
   (`INTEGRATION-IS-MERGES-ONLY`, from `[tool.dev_lab.integrator] merges_only_since` / `pr_merges_since`).
 - A child takes integration by `forge sync` (a merge, never a rebase); the forge auto-syncs a head whose lock alone
@@ -128,7 +128,7 @@ declares (`dev_lab.ops.config.load`).
 
 | host role | tables it declares | what it runs |
 |---|---|---|
-| forge host | `[ops]`, `[ops.promote]`, `[ops.breakglass]` (+ `.tokens`, `.apps`), `[ops.consent]`, `[ops.backup]` (export), `[ops.forge]` (+ `.accounts.*`), `[ops.caddy]`, `[ops.status]`, `[ops.access]`, `[ops.supervise]`, `[ops.upgrade]`, `[ops.config]` | the Gitea, promotion, the break-glass server and its `tick`, the consent issuer, backup export, the reverse proxy allowlist, supervision |
+| forge host | `[ops]`, `[ops.promote]`, `[ops.breakglass]` (+ `.tokens`, `.apps`), `[ops.consent]`, `[ops.backup]` (export), `[ops.forge]` (+ `.accounts.*`), `[ops.caddy]`, `[ops.gitea]` (+ `.app_ini.<section>`), `[ops.status]`, `[ops.access]`, `[ops.supervise]`, `[ops.upgrade]`, `[ops.config]` | the Gitea, promotion, the break-glass server and its `tick`, the consent issuer, backup export, the reverse proxy allowlist, the declared Gitea app.ini keys, supervision |
 | backup host | `[ops.backup]` (pull, `.offsite`), `[ops.supervise]`, `[ops.access]`, `[ops.upgrade]`, `[ops.config]` | backup pull and offsite copy, mirrors, a health probe of the forge host |
 | judge host | `[ops.judge]` (+ `.tokens`, `.apps`), `[ops.access]`, `[ops.upgrade]`, `[ops.config]` | `forge review judge` per declared repo on its schedule |
 | workstation | the machine file's `[capabilities.*]`, `[workstation]` | never serves (user ruling 2026-11-16): `workstation deploy` declares it and keeps its checkouts current -- [adding a workstation](adding-a-workstation.md) |
@@ -267,8 +267,11 @@ the key files. No server lists a workstation key by hand.
 2. Clone each member beside its siblings and record it in the machine file's `[repos]` (name -> absolute path).
    Further checkouts go under `<repo>/.claude/worktrees/<name>` ([worktrees](worktrees.md)).
 3. Bootstrap each repo's venv through its install door (`uv sync --frozen`, or the product's bootstrap script).
-   A profile on a mounted disk (uv os error 1224) declares `[dev] uv_cache = "<absolute local path>"` in its host
-   file; every uv `dep` and `netverb` spawn then runs with `UV_CACHE_DIR` there (`dev_lab.dev.devdeclared.uv_env`).
+   uv's cache must share a filesystem with the venvs, or every venv is a full copy instead of hardlinks. Every uv
+   `dep` and `netverb` spawn, and workstation retention's `uv cache prune`, use `<parent of [repos] dev-lab>/.uv-cache`
+   -- beside the checkouts -- unless the host file declares `[dev] uv_cache = "<absolute local path>"`, which wins
+   (`dev_lab.dev.devdeclared.uv_cache`). A uv that still prints "Failed to hardlink files" makes `dep` name
+   UV-CACHE-OFF-VOLUME: declare `[dev] uv_cache` on the venvs' volume.
 4. Give the box its forge credentials with the developer's OWN account: `python -m dev_lab.dev.forge auth login`
    per forge host, or move them from an old box with `forge auth export | ssh <box> "... auth login --from-file -"`;
    verify with `auth status` ([credentials](forge.md#credentials)).

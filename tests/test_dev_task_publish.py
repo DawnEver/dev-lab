@@ -8,12 +8,13 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import pytest
 from _task_ledger import plant_ledger
 
-from dev_lab.dev import _task_io, task, taskpublish
+from dev_lab.dev import _task_io, netverb, task, taskpublish
 from dev_lab.dev._task_io import commit
 from dev_lab.dev.servelock import held
 
@@ -212,3 +213,77 @@ def test_a_conflict_is_refused_at_once_and_never_retried(
     assert said is not None
     assert 'conflicts' in said
     assert len(pushes) == 1, 'one round: a conflict is not retried'
+
+
+def test_every_publish_network_step_is_bounded_and_announced(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A dead remote must never hang the door silently: each fetch and push carries a timeout and a deadline."""
+    seen: list[tuple[float | None, float | None]] = []
+    real = netverb.run_network_verb
+
+    def spy(
+        argv: list[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str] | None,
+        sleep: Callable[[float], None],
+        timeout: float | None,
+        deadline: float | None,
+    ) -> netverb.Report:
+        seen.append((timeout, deadline))
+        return real(argv, cwd=cwd, env=env, sleep=sleep, timeout=timeout, deadline=deadline)
+
+    monkeypatch.setattr(netverb, 'run_network_verb', spy)
+    _local_commit(clone, 'bounded')
+    assert taskpublish.publish(clone) is None
+    assert seen
+    assert all(timeout == taskpublish.PUBLISH_TIMEOUT_S and deadline is not None for timeout, deadline in seen)
+    said = capsys.readouterr().err
+    assert 'fetching origin' in said
+    assert 'pushing to origin' in said
+
+
+def test_a_hook_inherited_git_dir_never_redirects_the_ledger_reads(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A git hook names ITS repository in GIT_DIR and GIT_INDEX_FILE; the ledger fetch and reads still hit the ledger.
+
+    Seen 2026-12-05: the frozen-rows commit-msg hook's ledger refresh fetched the CALLER'S repository (GIT_DIR wins
+    over ``git -C``), timed out on its 923 refs, and refused every commit as "unverified against origin".
+    """
+    other = clone.parent / 'ahead'
+    _git(tmp_path, 'clone', '-q', _git(clone, 'remote', 'get-url', 'origin'), str(other))
+    _local_commit(other, 'remote-only')
+    _git(other, 'push', '-q', 'origin', 'HEAD')
+    decoy = tmp_path / 'decoy'
+    _git(tmp_path, 'init', '-q', str(decoy))
+    monkeypatch.setenv('GIT_DIR', str(decoy / '.git'))
+    monkeypatch.setenv('GIT_INDEX_FILE', str(decoy / '.git' / 'index'))
+    assert taskpublish.refresh(clone) is None
+    monkeypatch.delenv('GIT_DIR')
+    monkeypatch.delenv('GIT_INDEX_FILE')
+    assert (clone / 'remote-only').exists()
+
+
+def test_the_frozen_rows_journal_read_targets_the_ledger_under_a_hook_git_dir(
+    clone: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The commit-msg hook's upstream JOURNAL read (``git show @{u}:...``) hits the ledger, not GIT_DIR's repository."""
+    from dev_lab.dev._frozen_since import ledger_journal  # noqa: PLC0415
+
+    other = clone.parent / 'ruled'
+    _git(tmp_path, 'clone', '-q', _git(clone, 'remote', 'get-url', 'origin'), str(other))
+    (other / 'slug').mkdir()
+    (other / 'slug' / 'JOURNAL.md').write_text('upstream ruling\n', encoding='utf-8')
+    _git(other, 'add', 'slug')
+    _git(other, 'commit', '-q', '-m', 'ruling')
+    _git(other, 'push', '-q', 'origin', 'HEAD')
+    _git(clone, 'fetch', '-q', 'origin')
+    (clone / 'slug').mkdir()
+    (clone / 'slug' / 'JOURNAL.md').write_text('local\n', encoding='utf-8')
+    decoy = tmp_path / 'decoy'
+    _git(tmp_path, 'init', '-q', str(decoy))
+    monkeypatch.setenv('GIT_DIR', str(decoy / '.git'))
+    monkeypatch.setenv('GIT_INDEX_FILE', str(decoy / '.git' / 'index'))
+    assert 'upstream ruling' in ledger_journal(clone, 'slug')

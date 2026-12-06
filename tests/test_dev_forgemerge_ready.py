@@ -111,7 +111,9 @@ def test_a_checkout_declaring_no_integrator_refuses_a_pr_into_another_branch_nam
 
 def test_the_merge_noun_is_the_forge_cli_door(tmp_path: Path) -> None:
     work, forge, number, head = _pr(tmp_path)
-    assert forgecli.NOUNS['merge'] is forgemergeready.main
+    door = forgecli.NOUNS['merge']
+    assert isinstance(door, forgecli.Door)
+    assert door.target() is forgemergeready.main
     assert forgemergeready.main(['ready', '--pr', str(number)], cwd=work, client=forge) == 0
     assert _merge_ready(forge, head)[0] == 'success'
 

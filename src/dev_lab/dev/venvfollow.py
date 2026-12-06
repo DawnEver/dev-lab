@@ -46,6 +46,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -80,6 +81,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'BOOTSTRAPPED',
+    'BOOTSTRAP_TIMEOUT_S',
     'CURRENT',
     'ENV_INPUTS',
     'ENV_STAMP',
@@ -87,6 +89,7 @@ __all__ = [
     'FAMILY_KIT',
     'SKIPPED',
     'behind_notice',
+    'bootstrap_timed_out',
     'busy',
     'detach_argv',
     'due',
@@ -185,7 +188,24 @@ def missing_python(checkout: Path) -> str:
 def _bootstrap(checkout: Path) -> int:
     """``dep --bootstrap`` IN *checkout* (it moves a primary checkout only from itself), from the current env."""
     argv = [current_interpreter(), '-m', 'dev_lab.dev.dep', '--bootstrap', str(checkout)]
-    return _door.run(argv, cwd=checkout, check=False).returncode
+    try:
+        return _door.run(argv, cwd=checkout, check=False, timeout=BOOTSTRAP_TIMEOUT_S).returncode
+    except subprocess.TimeoutExpired:
+        emit(bootstrap_timed_out(checkout), err=True)
+        return 1
+
+
+#: The wall on the follow's one bootstrap: a cold ``uv sync`` with native wheels, measured well under it.
+BOOTSTRAP_TIMEOUT_S: Final = 1800
+
+
+def bootstrap_timed_out(checkout: Path) -> str:
+    """The one line a follow's bootstrap that outran its wall leaves: the step, the wall, the door."""
+    return (
+        f'[venvfollow] VENV-FOLLOWS-THE-LOCK: `dep --bootstrap {checkout}` outran its {BOOTSTRAP_TIMEOUT_S}s wall '
+        f'and was stopped; the venv was NOT re-stamped. Door: run `python -m dev_lab.dev.dep --bootstrap {checkout}` '
+        f'in the foreground to see the step that stalls (a held lock names its holder), then retry.'
+    )
 
 
 def follow(

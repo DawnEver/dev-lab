@@ -1,7 +1,9 @@
 """Which node may run an account's ``deploy`` -- the host check :mod:`~dev_lab.dev.hpcaccount.deploy` runs first.
 
-A serving account is pinned to the one node its cron runs on; an account that never serves may deploy from any of
-its grant's login hosts (:func:`~dev_lab.dev.hpcaccount.grantslice.login_hosts`).
+One declaration covers every login node (user 2026-12-05): an account naming no ``[deploy] host`` deploys from
+whichever of its grant's login hosts (:func:`~dev_lab.dev.hpcaccount.grantslice.login_hosts`) the probe picked, its
+cron included -- the home is shared, and the tick's owner stamp (:mod:`~dev_lab.dev.hpcaccount.cronowner`) keeps a
+second node's line from running it twice. A host still declared (during the move) pins a serving account to it.
 """
 
 from __future__ import annotations
@@ -24,6 +26,11 @@ def host_refusal(spec: Deployment, path: Path, short: str, *, serves: bool, tabl
     """
     if short == spec.host:
         return ''
+    if not spec.host:
+        hosts = {login.split('.', 1)[0] for login in login_hosts(path, table)}
+        if short in hosts:
+            return ''
+        return f'this node ({short}) is not a login host of the grant {sorted(hosts)}; deploy from one of those'
     if not serves:
         hosts = login_hosts(path, table)
         if spec.host in hosts:

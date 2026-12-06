@@ -1,7 +1,8 @@
 """WHAT GETS PRODUCED, AND IN WHAT ORDER -- one work queue, derived from git and the forge, never stored.
 
-Every candidate is a part a ref's newest commit lacks -- ``(repo, ref, sha, part, scope)`` -- or an
-issue REQUEST. Which parts a commit needs is DERIVED (:func:`dev_lab.dev.platformparts.derived`):
+Every candidate is a part a ref's newest commit lacks -- ``(repo, ref, sha, part, scope)`` -- or a
+REQUEST, a ``request/<producer>`` status a served head carries (user ruling D525). Which parts a commit
+needs is DERIVED (:func:`dev_lab.dev.platformparts.derived`):
 ``base``, and every part its posted parts hand ids to. Each has a numeric VALUE and an expected COST; a
 claimer takes the feasible candidate with the highest SCORE, value per cost (weighted shortest job first)::
 
@@ -16,7 +17,7 @@ first-parent commit: an older head is superseded like any coalesced ref's, :mod:
 the head of an open PR into it ``pr`` (a draft too: it gets a verdict, never readiness), a pushed branch a
 declared TRAIN pattern names (``[tool.dev_lab.forge] train_refs``, globs: :func:`train_refs`) ``pr`` too,
 for its cargo part alone -- the integrator's train runs ``cargo test`` and clippy on the fleet, its verdict read by
-``forge watch <sha>`` --, an issue carrying the request label ``request``, and any other origin branch the class
+``forge watch <sha>`` --, a request status on any of those heads ``request``, and any other origin branch the class
 ONE ORDERED RULE names (``classes_by_ref``, first match); a branch no pattern matches is not served.
 
 ``base`` is an OPEN table of classes (``integration``, ``pr``, ``feature``, ``branch``, ``request`` by family default),
@@ -88,7 +89,7 @@ from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
 from dev_lab.dev import cargostep
-from dev_lab.dev._forgeschedule_issues import labeled_issues, optional
+from dev_lab.dev._forgeschedule_issues import optional
 from dev_lab.dev._forgeschedule_requests import request_candidates
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.fetchedrefs import commit_times, origin_tips, ref_usage
@@ -101,7 +102,7 @@ from dev_lab.dev.forgerequest import (
     declared_request,
 )
 from dev_lab.dev.forgescope import scope_of
-from dev_lab.dev.forgestatus import CARRIED_FROM
+from dev_lab.dev.forgestatus import CARRIED_FROM, CommitStatus
 from dev_lab.dev.forgework import GITEA, Client
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
@@ -122,6 +123,7 @@ __all__ = [
     'load_schedule',
     'over_budget',
     'repo_name',
+    'served_refs',
     'starved_alarms',
     'train_refs',
 ]
@@ -222,7 +224,7 @@ def over_budget(root: Path, wanted: Candidate, schedule: Schedule, usage: Mappin
 
 
 def coalesced(root: Path, ref: str) -> bool:
-    """Whether *ref* is of a ``coalesce`` class in *root*'s schedule, classed as :func:`_part_refs` serves it.
+    """Whether *ref* is of a ``coalesce`` class in *root*'s schedule, classed as :func:`served_refs` serves it.
 
     The integration branch; else a ``classes_by_ref`` child class; else an open PR head -- the serve runs no other
     ref, so a served ref no pattern names is a PR (``pr/*``). The candidate's kind and this classing must agree, or
@@ -254,7 +256,7 @@ def _is_train(ref: str, trains: Sequence[str]) -> bool:
     return any(fnmatch.fnmatchcase(ref, one) for one in trains)
 
 
-def _part_refs(
+def served_refs(
     root: Path, client: Client, schedule: Schedule, policy: Policy, *, say: Callable[[str], None]
 ) -> list[tuple[str, str, str, tuple[str, ...], int, str]]:
     """``(ref, newest sha, class, labels, PR number, PR author)`` of every served ref (module docstring)."""
@@ -277,25 +279,6 @@ def _part_refs(
     return refs
 
 
-def _requests(
-    root: Path,
-    client: Client,
-    repo: str,
-    schedule: Schedule,
-    now: datetime,
-    *,
-    say: Callable[[str], None],
-    declare: Callable[..., Declared] = declared_request,
-) -> list[Candidate]:
-    """Every request issue as a job: its producer and sha from the body, its need-set as that sha declares it.
-
-    A request whose producer is undeclared is still listed (part ``''``): the claim pass refuses it by name.
-    One naming no full sha is work at no commit: it is SKIPPED and said, one line naming the issue.
-    """
-    issues = labeled_issues(client, schedule.request_label)
-    return request_candidates(root, issues, repo, now, late=NO_ROOM, say=say, declare=declare)
-
-
 def candidates(
     root: Path,
     client: Client,
@@ -310,6 +293,7 @@ def candidates(
     prefetch: Callable[[Iterable[str]], None] = lambda _: None,
     declare: Callable[..., Declared] = declared_request,
     judging: Callable[[], bool] = lambda: True,
+    history: Callable[[str], Sequence[CommitStatus]] = lambda _: (),
 ) -> tuple[Candidate, ...]:
     """Every candidate, ONE per ref and part: the ref's newest sha (coalesced). Fetches nothing.
 
@@ -322,7 +306,9 @@ def candidates(
     reached, so it is offered whatever its part's ref filter says.
 
     The integration branch, every open PR into it (labels from the PR), every branch ``classes_by_ref``
-    classes, and every request issue -- each kept only where its part's ref filter admits its ref
+    classes, and every request status those heads carry (*history* reads a head's statuses,
+    :func:`~dev_lab.dev._forgeschedule_requests.requests_on`) -- each kept only where its part's ref filter admits
+    its ref
     (:func:`dev_lab.dev.partrefs.part_refs`, the exclusion said through *say*) -- PRs and requests
     :func:`optional`, a failure said through *say*. *prefetch* is handed every served sha before *parts* asks of
     any one: the reads it may make concurrently (:meth:`~dev_lab.dev.forgesettled.SettledHistories.prefetch`).
@@ -344,11 +330,21 @@ def candidates(
         say(f'[serve] the family binds {repo} tests to "{tests}": its parts are never offered here')
         return ()
     found, reached = [], set()
-    served = _part_refs(root, client, schedule, policy, say=say)
-    requested = optional(  # one page, read before the per-sha sweep: a spent budget still saw the requests (#1433)
-        'request issues', lambda: _requests(root, client, repo, schedule, now, say=say, declare=declare), say
-    )
+    served = served_refs(root, client, schedule, policy, say=say)
     prefetch(sha for _, sha, *_ in served)
+    requested = optional(  # read before the per-sha sweep: a spent budget still saw the requests (#1433)
+        'request statuses',
+        lambda: request_candidates(
+            root,
+            [(sha, number) for _ref, sha, _kind, _labels, number, _by in served],
+            history,
+            repo,
+            now,
+            late=NO_ROOM,
+            declare=declare,
+        ),
+        say,
+    )
     trains = train_refs(root)
     whens = commit_times(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
     hosts = origin_hosts(root, (sha for _, sha, *_ in served))

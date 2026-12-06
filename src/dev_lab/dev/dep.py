@@ -319,7 +319,8 @@ def main(
         if args.dry_run:
             return _run(args, root, locking=locking, run=run, census=census)
         with venvcurrent.exclusive_build(root, census=census):
-            for line in venvprune.prune_builds(root, census=census):  # abandoned kits go before the build (v1 #2743)
+            abandoned = () if args.lock_only else venvprune.prune_builds(root, census=census)
+            for line in abandoned:  # abandoned kits go before the build (v1 #2743)
                 emit(f'[dep] before the build: {line}')
             return _run(args, root, locking=locking, run=run, census=census)
     except ImportError as missing:  # a lab-commons name imported INSIDE a function, past the load-time floor
@@ -353,8 +354,8 @@ def _run(
     environment = _dep_python.declared_env(root, environment)  # the repo's interpreter, never an ambient UV_PYTHON
     if why := (
         init_submodules(root, dry_run=args.dry_run)
-        or _dep_bootstrap.unbuildable(root, environment, dry_run=args.dry_run)
-        or (None if args.dry_run else venvprune.make_room(root, census=census))  # under the floor: sweep, re-measure
+        or (None if args.lock_only else _dep_bootstrap.unbuildable(root, environment, dry_run=args.dry_run))
+        or (None if args.dry_run or args.lock_only else venvprune.make_room(root, census=census))
     ):
         emit(f'REFUSED: {why}')
         return 1
@@ -362,13 +363,27 @@ def _run(
     if bootstrapping and (why := _dep_bootstrap.prerequisites(root, run=run, environment=environment)):
         emit(f'REFUSED: {why}')
         return 1
+    natives = buildidentity.declared(root)
+    # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source.
+    if (
+        bootstrapping
+        and not locking
+        and not natives
+        and (code := _dep_bootstrap.borrow(root, run=run, census=census)) is not None
+    ):
+        return code
     if locking:
         code = _dep_project.lock_upgrade(
-            root, base, run=run, dry_run=args.dry_run, environment=environment, packages=args.upgrade_package
+            root,
+            base,
+            run=run,
+            dry_run=args.dry_run,
+            environment=environment,
+            packages=args.upgrade_package,
+            lock_only=args.lock_only,
         )
-        if code:
+        if code or args.lock_only:
             return code
-    natives = buildidentity.declared(root)
     sync = functools.partial(
         _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
     )

@@ -36,7 +36,7 @@ from dev_lab.dev.sshholdwire import HoldRefused
 
 __all__ = [
     'DEPLOY_S', 'PROBE_S', 'TAIL', 'HoldRefused', 'Started', 'describe', 'door', 'grant_runner', 'held', 'host_runner',
-    'ordered_targets', 'outcomes', 'start',
+    'live_host', 'ordered_targets', 'outcomes', 'start',
 ]  # fmt: skip
 
 #: How long one deploy may take on a held session (it runs in the foreground there: the holder owns the stream).
@@ -161,8 +161,36 @@ def grant_runner(grant: Grant, timeout: float = _TIMEOUT, *, first: str = '') ->
     for dest in order:
         if held(dest):
             return _held_runner(dest, timeout)
-    lead, *rest = order
-    return failover_runner([(lead, _ssh(lead, timeout)), *((d, _probed(d, _ssh(d, timeout))) for d in rest)])
+    return failover_runner([(d, _probed(d, _ssh(d, timeout))) for d in order])
+
+
+def live_host(grant: Grant, *, answers: Callable[[str], bool] | None = None) -> str:
+    """The first of *grant*'s login hosts (declared order) that answers ``echo ok`` within :data:`PROBE_S`.
+
+    One declaration covers every login node of the cluster (user 2026-12-05): no account names a node, the probe
+    picks the live one at use time. A node that authenticates but never answers (hpclogin01, 2026-12-05) is dead.
+    Both alive: the first declared wins, so the choice is deterministic. None answering raises naming each.
+    """
+    ask = answers or _answers
+    tried = []
+    for dest in ordered_targets(grant):
+        require(dest)
+        if ask(dest):
+            return dest.partition('@')[2]
+        tried.append(dest)
+    msg = f'no login host of {grant.user} answered `echo ok` within {PROBE_S:.0f} s: {", ".join(tried)}'
+    raise Unreachable(msg)
+
+
+def _answers(dest: str) -> bool:
+    """Whether *dest* answers ``echo ok`` within :data:`PROBE_S` (a held session counts when its holder answers)."""
+    try:
+        run = _held_runner(dest, PROBE_S) if held(dest) else _ssh(dest, PROBE_S)
+        return run('echo ok', None).strip() == 'ok'
+    except HoldRefused:
+        raise  # a held session gone silent is refused by its door, never skipped as a dead node
+    except subprocess.TimeoutExpired, Unreachable, RuntimeError, OSError:
+        return False
 
 
 def describe(dest: str, command: str) -> str:

@@ -38,6 +38,7 @@ from dev_lab.ops.configretired import refuse as refuse_retired
 from dev_lab.ops.consentrole import Access, Consent, ConsentClient, SshCa
 from dev_lab.ops.forgerunner import ForgeRunner, runners
 from dev_lab.ops.giteaadmin import Forge
+from dev_lab.ops.giteaini import Gitea
 from dev_lab.ops.httpsdoor import HttpsDoor, behind_allowlist
 from dev_lab.ops.judgerole import Judge
 from dev_lab.ops.pgroles import Postgres
@@ -239,6 +240,7 @@ class OpsConfig:
     postgres: Postgres | None = None
     runners: tuple[ForgeRunner, ...] = ()
     ssh_ca: SshCa | None = None
+    gitea: Gitea | None = None
 
     def checkout(self, url: str) -> Path:
         """Where the host keeps its clone of *url*."""
@@ -250,7 +252,7 @@ class OpsConfig:
 OPS_KEYS: Final = frozenset({
     'home', 'python', 'repos', 'environment_file',
     'promote', 'breakglass', 'consent', 'consent_client', 'backup', 'access', 'caddy', 'supervise', 'judge',
-    'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', clientkeys.TABLE,
+    'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', 'gitea', clientkeys.TABLE,
 })  # fmt: skip
 
 
@@ -275,6 +277,7 @@ def _role[
         Probe,
         ConfigSource,
         Forge,
+        Gitea,
         Caddy,
         Status,
         Postgres,
@@ -290,7 +293,7 @@ def _role[
     if unknown := sorted(set(declared) - known - {'enabled'}):
         msg = f'{where} has unknown keys {unknown}; known: {sorted(known)}'
         raise ValueError(msg)
-    values = {
+    values: dict[str, Any] = {
         key: tuple(value) if isinstance(value, list) else value for key, value in declared.items() if key != 'enabled'
     }
     try:
@@ -405,6 +408,7 @@ def load(
         postgres=_role(Postgres, ops.get('postgres'), '[ops.postgres]'),
         runners=runners(ops.get('runner')),
         ssh_ca=_role(SshCa, ops.get('ssh_ca'), '[ops.ssh_ca]'),
+        gitea=_role(Gitea, ops.get('gitea'), '[ops.gitea]'),
     )
     found = _with_clients(found, ops.get(clientkeys.TABLE))
     doors = {name: role for name, role in (('consent', found.consent), ('breakglass', found.breakglass))

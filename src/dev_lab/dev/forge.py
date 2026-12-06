@@ -35,7 +35,6 @@ from dev_lab.dev.forgecred import (
     refresh_credential,
     token_for,
 )
-from dev_lab.dev.netverb import run_network_verb
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -274,8 +273,10 @@ def fetch_origin(root: Path, *, timeout: float = 300.0, deadline: float | None =
 
     *deadline* (a :func:`time.monotonic` instant) bounds every attempt and backoff together.
     """
+    from dev_lab.dev import netverb  # noqa: PLC0415 -- 1.2 s of imports; `python -m` this module must start light
+
     argv = [_GIT, 'fetch', '--prune', '--quiet', 'origin']
-    report = run_network_verb(argv, cwd=root, timeout=timeout, deadline=deadline)
+    report = netverb.run_network_verb(argv, cwd=root, timeout=timeout, deadline=deadline)
     if not report.ok:
         raise OSError(report.remedy)
 

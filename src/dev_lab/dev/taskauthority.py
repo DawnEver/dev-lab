@@ -62,19 +62,28 @@ import re
 import secrets
 import sys
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, cast
 
 from lab_commons.log import emit
 
 from dev_lab.dev.taskgrantstore import append, events, locked, store
-from dev_lab.dev.taskproof import harness_projects, off_harness, session_here, transcript_of, typed_shell, unproven
+from dev_lab.dev.taskproof import (
+    belongs,
+    harness_projects,
+    off_harness,
+    session_here,
+    transcript_of,
+    typed_shell,
+    unproven,
+)
 
 __all__ = [
     'APPROVE_DOOR',
     'TTL_S',
     'AuthorityRefused',
+    'applied',
     'approve',
     'asks',
     'consume',
@@ -201,7 +210,7 @@ def grant_from_prompt(
     was not handed over by the harness. The grant records both, and :func:`consume` spends it only once proven.
     """
     at = time.time() if now is None else now
-    if (_COMMAND.match(prompt) or _APPROVE.match(prompt)) and (why := off_harness(transcript, session)):
+    if (_COMMAND.match(prompt) or _APPROVE.match(prompt)) and (why := off_harness(transcript, session, prompting=True)):
         msg = f"no grant recorded: {why}; a grant is recorded only from the harness's own prompt (its transcript)"
         raise AuthorityRefused(msg)
     if command := _COMMAND.match(prompt):
@@ -312,14 +321,33 @@ def proof_missing(grant: Mapping[str, object]) -> str | None:
     )
 
 
+def _reads(here: str) -> str:
+    """Which transcript session *here* reads, for a refusal to name (every-wall-teaches)."""
+    if not here:
+        return 'this process runs in no harness session, so no transcript was read'
+    found = transcript_of(here)
+    where = found.as_posix() if found else f'none (no {harness_projects().as_posix()}/*/{here}.jsonl, none resumed)'
+    return f'the live session {here!r} reads the transcript {where}'
+
+
 def _other_session(grant: Mapping[str, object], here: str) -> str | None:
-    """Why *grant* may not be spent by session *here*: it was granted to another session, or *here* is none."""
+    """Why *grant* may not be spent by session *here*: it was granted to another session, or *here* is none.
+
+    A session resumed under a new id writes its first transcript on (:mod:`dev_lab.dev.taskproof`): a grant whose
+    transcript the live session also writes (:func:`~dev_lab.dev.taskproof.belongs`) is that session's own.
+    """
     granted = str(grant.get('session', ''))
     if here == granted:
         return None
     if not here:
         return f'it was granted to session {granted!r} and this process runs in no harness session'
-    return f'it was granted to session {granted!r}, and session {here!r} spends it: only the granting session may'
+    transcript = str(grant.get('transcript', ''))
+    if transcript and belongs(Path(transcript), here):
+        return None
+    return (
+        f'it was granted to session {granted!r} (transcript {Path(transcript).as_posix()}), and session {here!r} '
+        f'spends it: only the granting session may; {_reads(here)}'
+    )
 
 
 def consume(
@@ -350,9 +378,9 @@ def consume(
         if not live:
             msg = (
                 f"no user authority to {verb} task {slug}: a grant comes only from the user's own prompt, live "
-                f'{TTL_S // 60} min; {_why_absent(history, verb, slug, at)}.\nDoor: the user types `/task {verb} '
-                f'{slug}`, or run `python -m dev_lab.dev.task request {verb} {slug} "<goal>"` and the user replies '
-                f'`approve <code>`'
+                f'{TTL_S // 60} min; {_why_absent(history, verb, slug, at)}; {_reads(here)}.'
+                f'\nDoor: the user types `/task {verb} {slug}`, or run `python -m dev_lab.dev.task request {verb} '
+                f'{slug} "<goal>"` and the user replies `approve <code>`'
             )
             raise AuthorityRefused(msg)
         hit = max(live, key=lambda e: float(e.get('at', 0)))
@@ -360,6 +388,17 @@ def consume(
             return str(hit['id'])
         append(file, {'event': 'consumed', 'id': hit['id'], 'verb': verb, 'slug': slug, 'at': at})
     return str(hit['id'])
+
+
+def applied(ledger: Path, code: str) -> set[tuple[str, str]]:
+    """The ``(verb, slug)`` items of request *code* already applied: their grant from *code* is consumed.
+
+    A batch interrupted part way (a ledger lock timeout on item 2 after item 1 landed) resumes from here: the request
+    stays pending for its unapplied items instead of being burned by its applied ones.
+    """
+    history = events(ledger)
+    spent = {e.get('id') for e in _of(history, 'consumed')}
+    return {(str(g['verb']), str(g['slug'])) for g in _of(history, 'granted', code=code) if g.get('id') in spent}
 
 
 def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:
@@ -420,24 +459,10 @@ def _approve_door(code: str) -> int:
     return 0
 
 
-def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
-    """``hook``: the ``UserPromptSubmit`` row, exit 0; ``approve <code>``; ``revoke <id>``. Usage never reads stdin."""
-    try:
-        args = _parser().parse_args(sys.argv[1:] if argv is None else list(argv))
-    except SystemExit as done:  # --help or a usage error: argparse has said it, and stdin stays unread
-        return int(done.code or 0)
-    from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger  # noqa: PLC0415
+def _hook(ledger: Callable[[], Path], stdin: object) -> None:
+    """The ``UserPromptSubmit`` row: grant the prompt on *stdin* when it is a task command; every outcome said."""
+    from dev_lab.dev.taskledger import LedgerUnresolvedError  # noqa: PLC0415
 
-    if args.verb == 'approve':
-        return _approve_door(args.code)
-    if args.verb == 'revoke':
-        try:
-            revoke(ledger(), args.authority, args.reason)
-        except (LookupError, OSError, LedgerUnresolvedError, TimeoutError) as failed:
-            emit(f'[task] revoke refused: {failed}')
-            return 1
-        emit(f'[task] grant {args.authority} revoked: it is never spent')
-        return 0
     try:
         raw: object = json.load(stdin or sys.stdin)  # type: ignore[arg-type]
         payload = cast('dict[str, object]', raw) if isinstance(raw, dict) else {}
@@ -456,8 +481,32 @@ def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
                 why, asked = _unapproved(events(ledger()), code, time.time())
                 emit(f'[task] approve {code} granted nothing: {why}.\nDoor: python -m dev_lab.dev.task request '
                      f'{asked} "<goal>", and the user approves the new code')  # fmt: skip
-    except (ValueError, OSError, LedgerUnresolvedError, TimeoutError) as failed:
+    except TimeoutError as failed:
+        emit(f'[task] the task command was not granted: {failed}; nothing was recorded or spent, so its request is '
+             'still pending.\nDoor: the user types the same prompt again')  # fmt: skip
+    except (ValueError, OSError, LedgerUnresolvedError) as failed:
         emit(f'[task] the task command was not granted: {failed}')
+
+
+def main(argv: Sequence[str] | None = None, *, stdin: object = None) -> int:
+    """``hook``: the ``UserPromptSubmit`` row, exit 0; ``approve <code>``; ``revoke <id>``. Usage never reads stdin."""
+    try:
+        args = _parser().parse_args(sys.argv[1:] if argv is None else list(argv))
+    except SystemExit as done:  # --help or a usage error: argparse has said it, and stdin stays unread
+        return int(done.code or 0)
+    from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger  # noqa: PLC0415
+
+    if args.verb == 'approve':
+        return _approve_door(args.code)
+    if args.verb == 'revoke':
+        try:
+            revoke(ledger(), args.authority, args.reason)
+        except (LookupError, OSError, LedgerUnresolvedError, TimeoutError) as failed:
+            emit(f'[task] revoke refused: {failed}')
+            return 1
+        emit(f'[task] grant {args.authority} revoked: it is never spent')
+        return 0
+    _hook(ledger, stdin)
     return 0
 
 

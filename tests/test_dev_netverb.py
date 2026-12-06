@@ -139,12 +139,12 @@ def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
         'PLANTED-CAUSE-1942 Connection reset\nAuthorization: token sekrit-hdr-456\n'
     )
     argv, counter = _child(tmp_path, fails=99, message=said, code=128)
-    real = forge.run_network_verb
+    real = netverb.run_network_verb
 
     def fake_git(_argv: list[str], *, cwd: Path, timeout: float, deadline: float | None) -> netverb.Report:
         return real(argv, backoff_s=0.0, sleep=_Clock(), cwd=cwd, timeout=timeout, deadline=deadline)
 
-    monkeypatch.setattr(forge, 'run_network_verb', fake_git)
+    monkeypatch.setattr(netverb, 'run_network_verb', fake_git)
     with pytest.raises(OSError, match='gave up after 3 of 3') as raised:
         forge.fetch_origin(tmp_path)
     message = str(raised.value)
@@ -439,7 +439,7 @@ def test_a_wrapped_forge_verb_is_refused_naming_the_forge_door_itself(typed: lis
 def test_the_entry_point_refuses_a_bad_spelling_without_a_traceback(capsys: pytest.CaptureFixture[str]) -> None:
     """The measured crash: `-- push` used to raise FileNotFoundError; a non-verb is now exit 2."""
     assert main(['--', 'curl', 'https://x']) == 2
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out
     assert 'Traceback' not in err
     assert err.count('\n') == 1
 
@@ -870,7 +870,7 @@ def test_a_push_from_an_unwired_checkout_is_refused_before_the_forge(
     monkeypatch.setattr(netverb, 'pushed_head', lambda *_: None)
     repo = _declaring_repo(tmp_path)
     assert main(['--cwd', str(repo), '--', 'git', 'push', 'origin', 'HEAD']) == 2
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out  # stdout's FIRST line: a pipe through grep cannot hide it (v1 #3239 gap B)
     assert err.startswith('HOOKS-ARE-WIRED: ')
     assert '-m dev_lab.dev.hook_install --repo' in err
     assert ran == []

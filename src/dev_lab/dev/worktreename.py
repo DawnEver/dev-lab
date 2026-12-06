@@ -36,10 +36,8 @@ _HASH: Final = r'(?=[0-9a-fA-F]*[0-9])(?=[0-9a-fA-F]*[a-fA-F])[0-9a-fA-F]{6,}'
 #: A hash-like worktree directory name, as a regex source with no anchors: the caller anchors both ends.
 HASH_LIKE_LEAF: Final = r'(?:[aA][gG][eE][nN][tT]-[0-9a-fA-F]{6,}|(?:[\w.-]*[-_.])?' + _HASH + r')'
 
-#: The door every refusal names: the tree is named for its feature, as its branch already is.
-DOOR: Final = (
-    f'Name it for what it does under its task: git worktree add -b pr/<task>/<feature> {WORKTREES_REL}/<feature> <sha>'
-)
+#: The door every refusal names: the tree is named for its task, as its one branch ``pr/<task>/integration`` is (D558).
+DOOR: Final = f'Name it for what it does under its task: git worktree add {WORKTREES_REL}/<task> pr/<task>/integration'
 
 _WHOLE: Final = re.compile(HASH_LIKE_LEAF)
 
@@ -61,4 +59,4 @@ def hash_named(root: Path) -> tuple[Path, ...]:
 
 def remedy(found: Path, main: Path) -> str:
     """The command that renames *found*, with the name left for whoever knows its task."""
-    return f'git -C "{main.as_posix()}" worktree move "{found.as_posix()}" "{home(main).as_posix()}/<feature>"'
+    return f'git -C "{main.as_posix()}" worktree move "{found.as_posix()}" "{home(main).as_posix()}/<task>"'

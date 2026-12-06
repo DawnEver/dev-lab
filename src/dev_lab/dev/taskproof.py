@@ -19,6 +19,12 @@ lives only in that line's ``rendered`` copy and in ``api-request-blob`` lines, n
 is a string nested inside a ``user`` line's ``tool_result`` block (and its ``toolUseResult``) and never becomes a
 top-level line, so a command printing that sentence proves nothing. A peer's, a channel's, a coordinator's or a
 task notification's queued line carries another ``origin`` kind and no ``humanTurn``, and is refused.
+
+A RESUMED SESSION KEEPS ITS FIRST TRANSCRIPT (read off a real transcript, 2026-12-05): a session resumed after
+compaction under a NEW native id (``1cbf808f``) goes on writing ``<old id>.jsonl`` (``141a77d8``), each new line
+carrying ``sessionId: <old>`` beside ``session_id: <new>``, while the harness hands the new id to the env and the hook
+payload. So a line is a session's when EITHER field names it (:func:`_mine`), a transcript is a session's when it is
+named for it or carries a line of it (:func:`belongs`), and :func:`transcript_of` finds it either way.
 """
 
 from __future__ import annotations
@@ -38,6 +44,7 @@ __all__ = [
     'TYPED_SLACK_S',
     'Said',
     'Unsaid',
+    'belongs',
     'harness_projects',
     'off_harness',
     'session_here',
@@ -82,16 +89,48 @@ def harness_projects() -> Path:
     return (Path(config).expanduser() if config else Path.home() / '.claude') / 'projects'
 
 
-def off_harness(transcript: str, session: str) -> str | None:
-    """Why *transcript* is not the harness's transcript of *session*, or ``None`` when it is."""
+def _resumed_mark(session: str) -> str:
+    """The raw text a transcript line written under a resumed *session* holds (``"session_id":"<id>"``)."""
+    return f'"session_id":"{session}"'
+
+
+def belongs(path: Path, session: str) -> bool:
+    """Whether transcript *path* is *session*'s: named ``<session>.jsonl``, or carrying a line of resumed *session*.
+
+    The raw mark is unforgeable by a tool's output: inside a JSON string its quotes are escaped.
+    """
+    if path.name == f'{session}.jsonl':
+        return True
+    try:
+        return _resumed_mark(session) in path.read_text(encoding='utf-8')
+    except OSError:
+        return False
+
+
+def off_harness(transcript: str, session: str, *, prompting: bool = False) -> str | None:
+    """Why *transcript* is not the harness's transcript of *session*, or ``None`` when it is (:func:`belongs`).
+
+    *prompting*: judged inside the ``UserPromptSubmit`` hook, where a RESUMED session's transcript (the old
+    ``<old id>.jsonl``) may hold no line of the new id yet -- the harness writes the prompt around the hook, so the
+    first prompt after a resume, often the user's ``approve <code>``, was refused and recorded no grant (2026-12-05).
+    There only the place is judged; the spend re-proves the whole (:func:`unproven`, ``prompting`` false).
+    """
     if not SESSION.match(session):
         return f'the payload names no harness session id ({session!r})'
     if not transcript:
         return 'the payload names no transcript_path'
     projects, path = harness_projects().resolve(), Path(transcript).resolve()
-    if path.parent.parent != projects or path.name != f'{session}.jsonl':
-        return f'transcript_path {Path(transcript).as_posix()} is not {projects.as_posix()}/<project>/{session}.jsonl'
+    if path.parent.parent != projects or not (prompting or belongs(path, session)):
+        return (
+            f'transcript_path {Path(transcript).as_posix()} is not {projects.as_posix()}/<project>/{session}.jsonl '
+            f'and carries no line of session {session!r} resumed into it'
+        )
     return None
+
+
+def _mine(entry: dict[str, object], session: object) -> bool:
+    """Whether transcript line *entry* was written by *session*: its ``sessionId``, or ``session_id`` once resumed."""
+    return session in {entry.get('sessionId'), entry.get('session_id')}
 
 
 def _human(entry: dict[str, object], session: object) -> bool:
@@ -99,7 +138,7 @@ def _human(entry: dict[str, object], session: object) -> bool:
     origin = entry.get('origin')
     return (
         entry.get('type') == 'user'
-        and entry.get('sessionId') == session
+        and _mine(entry, session)
         and not (entry.get('isSidechain') or entry.get('isMeta') or entry.get('toolUseResult') is not None)
         and (origin is None or (isinstance(origin, dict) and cast('dict[str, object]', origin).get('kind') == 'human'))
     )
@@ -110,7 +149,7 @@ def _queued(entry: dict[str, object], session: object) -> str | None:
     attachment = entry.get('attachment')
     if (
         entry.get('type') != 'attachment'
-        or entry.get('sessionId') != session
+        or not _mine(entry, session)
         or entry.get('isSidechain')
         or entry.get('isMeta')
         or not isinstance(attachment, dict)
@@ -154,11 +193,14 @@ def _plain(text: str) -> str:
 
 
 def _typed(entry: object, grant: Mapping[str, object]) -> bool:
-    """Whether transcript line *entry* is the user typing *grant*'s prompt in its session, around its time."""
+    """Whether transcript line *entry* is the user typing *grant*'s prompt in its session, around its time.
+
+    A prompt typed MID-TURN counts (:func:`_queued`): measured 2026-12-05, ``approve bf215a`` was such a line.
+    """
     if not isinstance(entry, dict):
         return False
     line = cast('dict[str, object]', entry)
-    text = _text(line) if _human(line, grant.get('session')) else None
+    text = _said_in(line, grant.get('session'))
     try:
         stamp = datetime.fromisoformat(str(line.get('timestamp', ''))).timestamp()
     except ValueError:
@@ -219,11 +261,18 @@ def typed_shell(transcript: Path, session: str, at: float, line: re.Pattern[str]
 
 
 def transcript_of(session: str) -> Path | None:
-    """The harness transcript of *session*: ``<harness projects>/*/<session>.jsonl`` (newest), or ``None``."""
+    """The harness transcript of *session*, or ``None``.
+
+    ``<harness projects>/*/<session>.jsonl`` (newest) when one exists, else the newest transcript a RESUMED *session*
+    writes into (:func:`belongs`).
+    """
     if not SESSION.match(session):
         return None
     found = sorted(harness_projects().glob(f'*/{session}.jsonl'), key=lambda p: p.stat().st_mtime)
-    return found[-1] if found else None
+    if found:
+        return found[-1]
+    every = sorted(harness_projects().glob('*/*.jsonl'), key=lambda p: p.stat().st_mtime, reverse=True)
+    return next((path for path in every if belongs(path, session)), None)
 
 
 def session_here() -> str:

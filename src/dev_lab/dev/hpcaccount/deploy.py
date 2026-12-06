@@ -55,7 +55,9 @@ declaration is refused (``REFUSALS`` of :mod:`lab_commons.hpc.declared`:
 later step -- it gets no
 crontab line, and the line it had is removed, so a broken line never runs. The deploy finishes for the
 others, then exits 2 naming each refused repo and raising one forge ``run`` alarm per repo (through
-:mod:`dev_lab.dev.forgealarm` in a subprocess, as a person sounds one).
+:mod:`dev_lab.dev.forgealarm` in a subprocess, as a person sounds one). AN ACCOUNT-WIDE PHASE THAT FAILS (credentials,
+grant, store, cron ...) stops the deploy and raises the same ``run`` alarm for every repo it would have served
+(:func:`_halted`): a failed upgrade is never only a log line nobody reads.
 """
 
 from __future__ import annotations
@@ -103,7 +105,17 @@ from dev_lab.dev.hpcaccount.spec import (
     tick_environment,
     tick_wait,
 )
-from dev_lab.dev.hpcaccount.steps import Step, Tools, crontab, declared, env_key, login, uncrontab, update
+from dev_lab.dev.hpcaccount.steps import (
+    RESEARCH_NO_CRON,
+    Step,
+    Tools,
+    crontab,
+    declared,
+    env_key,
+    login,
+    uncrontab,
+    update,
+)
 from dev_lab.dev.venvpointer import shell_interpreter
 
 __all__ = ['deploy', 'femm_in_job', 'main', 'slurm_dirs']
@@ -252,7 +264,13 @@ def _cron(
     slurm: Sequence[str],
     setup: Sequence[str],
 ) -> int:
-    """The one marked line, ticking every repo not refused: a refused repo is left out, so a broken one never runs."""
+    """The one marked line, ticking every repo not refused: a refused repo is left out, so a broken one never runs.
+
+    A role that does not serve is refused before any line is written: research hosts carry no scheduled task.
+    """
+    if not serves:
+        emit(f'  [cron] refused: {RESEARCH_NO_CRON} ({spec.role} account)', err=True)
+        return 2
     emit(
         f'[cron] the one marked line, every served repo ({spec.role} account: {"serves" if serves else "never serves"})'
     )
@@ -373,6 +391,13 @@ def _report(spec: Deployment, refused: Refused, host: str, alarm: AlarmSink) -> 
     return 2
 
 
+def _halted(spec: Deployment, host: str, phase: str, rc: int, alarm: AlarmSink) -> None:
+    """An account-wide phase stopped the deploy: every repo it serves goes unserved, so each owner is alarmed."""
+    why = f'the [{phase}] phase exited {rc}; the deploy stopped there (its output names the cause)'
+    for repo in spec.repos:
+        alarm(repo.url, f'the deploy on {host} stopped at [{phase}]; {repo.name} is not deployed there', why)
+
+
 def _admitted(args: argparse.Namespace, path: Path) -> tuple[Deployment, Mapping[str, Any]] | str:
     """The resolved declaration and its role's semantics, or why the deploy is refused before the host is asked."""
     try:
@@ -381,7 +406,9 @@ def _admitted(args: argparse.Namespace, path: Path) -> tuple[Deployment, Mapping
         return str(broken)
     if isinstance(spec, str):
         return spec
-    semantics = {} if args.remove else account_role(spec.role, args.fleet_role, args.role_table)
+    semantics: Mapping[str, Any] | str = (
+        {} if args.remove else account_role(spec.role, args.fleet_role, args.role_table)
+    )
     if isinstance(semantics, str):
         return semantics
     # CI-PAUSED gates the serving cron; a research deploy has none
@@ -450,6 +477,7 @@ def deploy(
     }
     for name in phases_of(serves=serves):
         if rc := every[name]():
+            _halted(spec, short, name, rc, alarm)
             return rc
     return _report(spec, refused, short, alarm)
 

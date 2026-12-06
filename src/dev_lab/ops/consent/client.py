@@ -34,11 +34,11 @@ from typing import Any, Final
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from lab_commons.config import section
+from lab_commons.log import emit
 
 from dev_lab.dev.ask import AskRefused
 from dev_lab.dev.ask import code as asked_code
 from dev_lab.dev.consentguard import state_dir
-from dev_lab.dev.hookbypass import subject_problem
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.taskledger import ledger, task_in
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, public_key_from, verify
@@ -105,11 +105,20 @@ def _task_current(subject: str) -> str:
             f'(`python -m dev_lab.dev.hpcaccount.session request --task {slug}`)')  # fmt: skip
 
 
+def _bypass_current(subject: str) -> str:
+    """A hook-bypass subject's problem (:func:`dev_lab.dev.hookbypass.subject_problem`), ``''`` when grantable."""
+    # Deferred: hookbypass reaches the whole deny table (5 s of imports, measured 2026-12-05) and only a hook-bypass
+    # request reads it; every other consent verb must start in under a second.
+    from dev_lab.dev.hookbypass import subject_problem  # noqa: PLC0415
+
+    return subject_problem(subject)
+
+
 #: Per action, whether a request's subject is still CURRENT: ``''`` when it is, else why and how to write it again.
 SUBJECTS: Final[Mapping[str, Callable[[str], str]]] = {
     'session.integrator': _session_current,
     'task.integrator': _task_current,
-    'hook-bypass': subject_problem,
+    'hook-bypass': _bypass_current,
 }
 
 #: Registers one use of a credential with the issuer: ``(credential, amount)``; raises :class:`ConsentRefused`.
@@ -236,6 +245,45 @@ def given_code(
     except AskRefused as refused:
         msg = f'the cluster code {refused}; nothing was sent -- ask the user for a fresh code'
         raise ConsentRefused(msg) from refused
+
+
+#: How long ``--code-from`` waits for the code once the client is warm (a user reads a phone and types six digits).
+CODE_WAIT_S: Final = 600.0
+#: How often ``--code-from`` looks for the code file.
+CODE_POLL_S: Final = 0.2
+
+
+def await_code(
+    path: Path,
+    *,
+    who: str,
+    wait_s: float = CODE_WAIT_S,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+) -> str:
+    """The code written to *path* AFTER the client *who* is warm, read the moment it appears; the file is removed.
+
+    A TOTP code lives one 30 s step, and starting a client (its imports, the transport, a holder process) costs more
+    than that (incident lessons 6 and 12; sshhold 2026-12-05: codes dead on arrival). So the client starts first, says
+    READY, and only then is the code asked of the user and written to *path*; it is sent within the poll interval.
+    The one ``--code-from`` intake: ``breakglass open`` and ``sshhold open`` (its six digits checked by the caller).
+
+    Raises:
+        ConsentRefused: nothing was written within *wait_s* -- no code was spent, so the door is to run again.
+
+    """
+    path.unlink(missing_ok=True)  # a stale code from an earlier run is never sent
+    emit(f'[{who}] READY: warm and waiting {wait_s:.0f} s -- ask the user for a code NOW and write its six digits '
+         f'to {path} (one line); it is sent the moment it lands', err=True)  # fmt: skip
+    deadline = clock() + wait_s
+    while clock() < deadline:
+        if path.is_file() and (text := path.read_text(encoding='utf-8').strip()):
+            path.unlink(missing_ok=True)
+            return text
+        sleep(CODE_POLL_S)
+    msg = (f'no code reached {path} within {wait_s:.0f} s, so none was spent; door: run {who} open --code-from '
+           'again, then ask the user once it says READY')  # fmt: skip
+    raise ConsentRefused(msg)
 
 
 def _six_digits(code: str) -> str:

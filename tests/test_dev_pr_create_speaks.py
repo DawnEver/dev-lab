@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from _forge_fake import Loopback, Recorder, answer, credential_env, make_repo, run_git, serve
 
-from dev_lab.dev import forgecli, forgedeadline, pradmit
+from dev_lab.dev import forgecli, forgedeadline, forgeissuepr, pradmit
 
 _ARGV = ['pr', 'create', '--ready', '--head', 'pr/x/y', '--base', 'integrate/main', '--title', 't', '--body', 'b']
 _PR = {
@@ -46,9 +46,9 @@ def _gitea(server: ThreadingHTTPServer, tmp_path: Path, monkeypatch: pytest.Monk
         run_git(repo, 'update-ref', f'refs/remotes/origin/{ref}', 'HEAD')
     monkeypatch.chdir(repo)
     planted = functools.partial(
-        forgecli.issue_and_pr, cwd=repo, env=credential_env(tmp_path), transport=Loopback(server)
+        forgeissuepr.issue_and_pr, cwd=repo, env=credential_env(tmp_path), transport=Loopback(server)
     )
-    monkeypatch.setattr(forgecli, 'issue_and_pr', planted)
+    monkeypatch.setattr(forgeissuepr, 'issue_and_pr', planted)
     answer('GET', '/api/v1/repos/o/r', (200, {'private': True}))
     answer('GET', '/api/v1/repos/o/r/pulls', (200, []))
     answer('GET', '/api/v1/user', (200, {'login': 'alice'}))
@@ -85,7 +85,7 @@ def test_a_nonzero_exit_under_another_verb_is_raised_as_it_was(
     def ends(*_a: object) -> None:
         raise SystemExit(3)
 
-    monkeypatch.setattr(forgecli, '_show', ends)
+    monkeypatch.setattr(forgeissuepr, '_show', ends)
     answer('GET', '/api/v1/repos/o/r/pulls/9', (200, _PR))
     with pytest.raises(SystemExit) as stopped:
         forgecli.main(['pr', 'view', '9'])

@@ -32,7 +32,7 @@ def parser(deploy_doc: str = '') -> argparse.ArgumentParser:
     """The deploy's flags; *deploy_doc* is the command's one-line description."""
     parser = argparse.ArgumentParser(prog='dev_lab.dev.hpcaccount deploy', description=deploy_doc)
     parser.add_argument('--config', type=Path, help='the machine file holding [deploy] (default: lab_commons.config)')
-    parser.add_argument('--host', help='declare: the one login host serving this account')
+    parser.add_argument('--host', default='', help='declare: a login node pin (none: every node, the probe picks)')
     parser.add_argument(
         '--repo', type=parse_repo, action='append', default=[], help='declare: <name>=<https url>@<branch>'
     )
@@ -56,12 +56,8 @@ def parser(deploy_doc: str = '') -> argparse.ArgumentParser:
 def declaration(args: argparse.Namespace, path: Path) -> Deployment | str:
     """The declared deployment (stored, else from the flags); a refusal is returned as its message."""
     stored = load(path, root=granted_root(args.grant_table))
-    if not (args.host or args.repo):
-        return stored or (
-            f'no [deploy] in {path}: declare it once with --host <login host> --repo <name>=<https url>@<branch> ...'
-        )
-    if not (args.host and args.repo):
-        return 'a declaration needs both --host and at least one --repo'
+    if not args.repo:
+        return stored or f'no [deploy] in {path}: declare it once with --repo <name>=<https url>@<branch> ...'
     fields = (args.host, args.root, args.python, tuple(args.repo), args.slurm_account, tuple(args.partition))
     given = Deployment(*fields, args.role)
     if stored is not None and stored != given:

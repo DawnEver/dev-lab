@@ -61,7 +61,7 @@ _SRC = ConfigSource(Path('unread'), _URL)
 def _division(hpc: dict[str, Any]) -> Division:
     """The division of a machine reaching *hpc*'s grants, through the one reader (:func:`division_of`)."""
     grants = tuple(
-        Grant(user=g['user'], hosts=('login01.example',), slurm_account='acct', qos='', role=g.get('role', ''))
+        Grant(user=g['user'], hosts=('login01.example',), slurm_account='acct', qos={}, role=g.get('role', ''))
         for g in hpc.get('grant', [])
     )
     return division_of(Machine(session=None, grants=grants, roles=hpc.get('roles') or {}))
@@ -109,11 +109,11 @@ def test_each_account_deploys_on_its_own_declared_host(tmp_path: Path) -> None:
     assert not any(': refused' in line for line in said)
 
 
-def test_an_account_with_no_declared_host_is_refused_and_the_rest_deploy(tmp_path: Path) -> None:
+def test_an_account_with_no_deploy_table_is_refused_and_the_rest_deploy(tmp_path: Path) -> None:
     code, started, said = _run(tmp_path)
     assert code == 2
     assert [argv[0] for argv in started] == ['alice@login02.example', 'bob@login01.example']
-    assert any(line.startswith('carol: refused') and '[deploy] host' in line for line in said)
+    assert any(line.startswith('carol: refused') and 'no [deploy]' in line for line in said)
 
 
 def test_a_declared_host_outside_the_grant_is_refused(tmp_path: Path) -> None:
@@ -273,7 +273,7 @@ def test_the_deploy_table_is_read_where_the_accounts_own_config_path_resolves() 
 def test_a_refusal_names_the_file_it_looked_in() -> None:
     grant = Grant(user='carol', hosts=_HOSTS, slurm_account='acct', cluster_name='c1')
     why = declared_target(grant, lambda _cmd, _stdin=None: '# /srv/u/machine/config.toml\n')
-    assert why == 'carol: refused -- no [deploy] host in /srv/u/machine/config.toml; deploy it once by hand'
+    assert why == 'carol: refused -- no [deploy] in /srv/u/machine/config.toml; deploy it once by hand'
 
 
 def test_the_remote_refreshes_the_accounts_kit_before_it_deploys() -> None:
@@ -877,3 +877,25 @@ def test_the_closing_line_counts_each_outcome(tmp_path: Path) -> None:
     code, said, _ = _outcome(tmp_path, {'alice': 3, 'bob': 0})
     assert code == 1
     assert said[-1] == 'deploy-fleet: 2 started (alice, bob): 1 exit 0, 1 not 0'
+
+
+def test_a_fleet_deploy_that_refuses_or_breaks_an_account_raises_one_run_alarm(tmp_path: Path) -> None:
+    """A failed upgrade is never only a log line: one ``run`` alarm keyed ``deploy-fleet`` carries the closing line.
+
+    PLANTED CONTROL: the same run where every account exits 0 raises none, and a dry run never alarms.
+    """
+    from dev_lab.dev.forgealarm import RUN, Alarm  # noqa: PLC0415 -- local to the one test that needs it
+
+    def run(code: int, *, dry_run: bool = False) -> list[Alarm]:
+        raised: list[Alarm] = []
+        deploy_fleet(
+            _FLEET, ('alice',), home=tmp_path, source=_source(tmp_path), dry_run=dry_run, say=lambda _l: None,
+            launch=lambda _dest, _command, _log: code, alarm=raised.append,
+        )  # fmt: skip
+        return raised
+
+    assert run(0) == [], 'CONTROL: every account exited 0'
+    assert run(1, dry_run=True) == [], 'CONTROL: a dry run deploys nothing and alarms nothing'
+    (alarm,) = run(1)
+    assert (alarm.kind, alarm.about, alarm.repo) == (RUN, 'deploy-fleet', _URL)
+    assert '1 not 0' in alarm.body
