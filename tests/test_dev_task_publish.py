@@ -287,3 +287,48 @@ def test_the_frozen_rows_journal_read_targets_the_ledger_under_a_hook_git_dir(
     monkeypatch.setenv('GIT_DIR', str(decoy / '.git'))
     monkeypatch.setenv('GIT_INDEX_FILE', str(decoy / '.git' / 'index'))
     assert 'upstream ruling' in ledger_journal(clone, 'slug')
+
+
+def test_a_hung_local_git_is_refused_at_its_bound_naming_cause_and_door(
+    clone: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A local git step that stalls -- an editor, a hook, an index.lock -- is cut at its bound."""
+    monkeypatch.setattr(_task_io, 'LOCAL_GIT_TIMEOUT_S', 0.5)
+    stub = clone.parent / 'hung_git.py'
+    stub.write_text('import time\ntime.sleep(30)\n', encoding='utf-8')
+    import sys  # noqa: PLC0415
+
+    monkeypatch.setattr(_task_io, '_git_argv', lambda _root, _args: [sys.executable, str(stub)])
+    code, said = _task_io.git(clone, 'merge', '--no-edit', 'origin/main')
+    assert code != 0
+    assert 'did not finish within 0.5 s' in said
+    assert 'index.lock' in said
+    assert 'Door:' in said
+
+
+def test_every_local_git_runs_non_interactive(clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No editor and no terminal or credential prompt can open: a prompt with no reader is a silent hang."""
+    seen: dict[str, object] = {}
+
+    def spy(argv: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen['argv'], seen['env'], seen['timeout'] = argv, kwargs['env'], kwargs.get('timeout')
+        return subprocess.CompletedProcess(argv, 0, '', '')
+
+    monkeypatch.setattr(_task_io._door, 'run', spy)
+    _task_io.git(clone, 'merge', '-q', 'x')
+    env = seen['env']
+    assert isinstance(env, Mapping)
+    assert env['GIT_TERMINAL_PROMPT'] == '0'
+    assert env['GIT_EDITOR'] == 'true'
+    assert env['GCM_INTERACTIVE'] == 'never'
+    assert 'core.editor=true' in seen['argv']  # type: ignore[operator]
+    assert seen['timeout'] == _task_io.LOCAL_GIT_TIMEOUT_S
+
+
+def test_a_held_ledger_lock_names_its_path_as_the_door(clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(_task_io, 'LOCK_WAIT_S', 0.1)
+    with held(clone / '.git' / 'task.lock') as mine:
+        assert mine
+        with pytest.raises(_task_io.TaskRefused, match=r'task[.]lock') as refused, _task_io.locked(clone):
+            pass
+    assert 'Door:' in str(refused.value)
