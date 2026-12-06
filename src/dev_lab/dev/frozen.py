@@ -396,6 +396,30 @@ def _shell_refusal(payload: Mapping[str, object]) -> str | None:
     return next(filter(None, map(refuse_write, shell_targets(str(tool_input.get('command', '')), cwd))), None)
 
 
+def _worktree_object(root: Path, path: str) -> tuple[str, str] | None:
+    """*path*'s ``(kind, id)`` as it would be committed: a file's working-tree blob, else its index object."""
+    if (root / path).is_file():
+        return 'blob', git(root, 'hash-object', '--', path).decode().strip()
+    return index_object(root, path)
+
+
+def _stale_draft(root: Path, draft: Freeze) -> str | None:
+    """The refusal when *draft*'s rows do not pin the frozen paths as they stand; else ``None``."""
+    moved = [problem.split(' is frozen', 1)[0] for problem in judge(draft, lambda p: _worktree_object(root, p))]
+    if not moved:
+        return None
+    doors = '; '.join(
+        f'set "{path}" to `git hash-object {path}` (a directory: `git write-tree --prefix={path}/` once staged)'
+        for path in moved
+    )
+    return (
+        f'{RULE_ID}: {FREEZE_FILE} does not pin {", ".join(moved)} as it stands in the working tree, so a receipt '
+        f"would approve the UNCHANGED file and spend the user's code.\nDoor: update {FREEZE_FILE}'s row first -- "
+        f'{doors} -- then run `{_python()} -m dev_lab.dev.frozen request` again.\n'
+        'details: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
+    )
+
+
 def _request(root: Path, now: datetime) -> str:
     """Write the consent request approving *root*'s drafted freeze file; the line naming the grant."""
     text = (root / FREEZE_FILE).read_bytes()
@@ -461,7 +485,10 @@ def _judged(
         problems = _problems(Path.cwd())
         reason = _refusal('; '.join(problems)) if problems else None
     elif args.mode == 'request':
-        out.write(_request(Path.cwd(), datetime.now(UTC)).encode('utf-8') + b'\n')
+        root = Path.cwd()
+        reason = _stale_draft(root, parse((root / FREEZE_FILE).read_text(encoding='utf-8')))
+        if reason is None:
+            out.write(_request(root, datetime.now(UTC)).encode('utf-8') + b'\n')
     elif args.mode == 'commit-msg' and args.file is not None:
         root = Path.cwd()
         freeze = _staged_freeze(root) if declared(root) else None

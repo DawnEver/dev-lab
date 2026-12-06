@@ -57,13 +57,17 @@ def closed_unmerged(newest: PullRequest | None) -> PullRequest | None:
 
 def _refusal(pull: PullRequest, branch: str, base: str) -> str:
     """The CONFIRMED close: the head stays as the closed PR left it, the new work goes to its task's branch (D558)."""
+    prefix, task, feature = ([*branch.split('/', 2), '', ''])[:3]
+    task_branch = f'pr/{task}/integration' if prefix == 'pr' and task and feature else 'pr/<task>/integration'
     return (
         f'{RULE}: {branch} is the head of PR #{pull.number} into {base}, which the forge closed unmerged, and no open '
         f'PR has it; this push would reach no integration branch. Keep {branch} as the closed PR left it -- never '
-        f'reopen #{pull.number} or push onto its head. Door: the task has ONE branch (D558) -- merge the new work '
-        f'into it (`git switch pr/<task>/integration`, `git merge {branch}`, then push pr/<task>/integration '
-        f'normally; its one PR carries it). When the integrator FOLDED it (`git merge-base --is-ancestor {branch} '
-        f'origin/{base}` succeeds), {branch} is spent: continue on pr/<task>/integration and `git branch -d {branch}` '
+        f'reopen #{pull.number} or push onto its head. Door: rescue the work under a NEW name -- '
+        f'`git branch {branch}-2 {branch}` then `git push origin {branch}-2` -- and fold it into {task_branch} '
+        f'(D558: the task has ONE branch; `git merge {branch}-2` from where {task_branch} is checked out, then push '
+        f'{task_branch} normally; its one PR carries it). When the integrator FOLDED it '
+        f'(`git merge-base --is-ancestor {branch} origin/{base}` succeeds), {branch} is spent: continue on '
+        f'{task_branch} and `git branch -d {branch}` '
         f'(docs-src/dev/integration.md#a-folded-pr-continues-on-its-task-branch)'
     )
 
