@@ -50,7 +50,7 @@ from dev_lab.dev.forgehosts import HostCard, read_cards, serving_cards
 from dev_lab.dev.forgephases import FETCH, Phases
 from dev_lab.dev.forgeprovides import supplied, unserved
 from dev_lab.dev.forgequeueshow import render
-from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request, request_context
+from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request
 from dev_lab.dev.forgescarce import prefetch as prefetch_scarce
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import (
@@ -168,6 +168,7 @@ def forge_queue(
         prefetch=prefetch,
         declare=declare,
         judging=lambda: clock() < until,
+        history=history.fresh,
     )  # fmt: skip
     waiting, in_flight = _standing(found, history, now)
     cost = expected_cost(learned(origin_url(root)), schedule.prior_cost_h)
@@ -263,7 +264,7 @@ def _standing(
     waiting: list[Candidate] = []
     in_flight: list[dict[str, Any]] = []
     for one in found:
-        context = request_context(one.number) if one.kind == REQUEST else part_context(one.platform)
+        context = one.ref if one.kind == REQUEST else part_context(one.platform)
         state, holder = assess(history(one.sha), context, me=nobody, now=now, newest=True)  # a candidate is a tip
         if state == DONE:
             continue
@@ -356,3 +357,6 @@ def _where_it_went(failed: BaseException, phases: Phases) -> str:
         return ''
     phase, seconds = phases.dominant()
     return f' -- most of it went to {phase} ({seconds:.1f} s)'
+
+
+__provenance__ = ('original',)

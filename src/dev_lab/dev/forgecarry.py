@@ -62,11 +62,11 @@ from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.footprint import ALWAYS, LOCK, Footprints, declared, test_files
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgeclaim import CLAIMED, Claim, assess
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND, earlier_tips
-from dev_lab.dev.forgeschedule import tip_of
 from dev_lab.dev.forgestatus import CARRIED_FROM, DOCS_ONLY, CommitStatus, status_history, status_post
 from dev_lab.dev.lockreach import resolve_lock
 from dev_lab.dev.platformparts import part_context, parts_of, post
@@ -93,6 +93,7 @@ __all__ = [
     'publish',
     'reached_tests',
     'read_by',
+    'read_by_each',
 ]
 
 #: The states that are a part's verdict; ``pending`` is a claim and ``error`` a release.
@@ -102,6 +103,8 @@ SETTLED: Final = frozenset({'success', 'failure'})
 NEAREST: Final = 3
 
 _GIT_TIMEOUT_S: Final = 60
+#: One read of a repository's whole history (:func:`read_by_each`).
+_HISTORY_TIMEOUT_S: Final = 600
 _TRACKING: Final = 'refs/remotes/origin/'
 
 
@@ -230,12 +233,7 @@ def env_carries(root: Path, a: str, b: str, *, env_a: str, env_b: str) -> bool:
 
 def nearest(root: Path, b: str, shas: Iterable[str]) -> list[str]:
     """The :data:`NEAREST` of *shas* that are proper ancestors of *b*, nearest (fewest commits back) first."""
-    distance = {}
-    for sha in shas:
-        if sha != b and _git(root, 'merge-base', '--is-ancestor', sha, b).returncode == 0:
-            count = _git(root, 'rev-list', '--count', f'{sha}..{b}').stdout.strip()
-            distance[sha] = int(count) if count.isdigit() else 0
-    return sorted(distance, key=distance.__getitem__)[:NEAREST]
+    return _nearest_each(root, [b], shas).get(b, [])
 
 
 def read_by(root: Path, b: str, shas: Iterable[str]) -> list[str]:
@@ -244,8 +242,64 @@ def read_by(root: Path, b: str, shas: Iterable[str]) -> list[str]:
     THE ONE SELECTION -- the cluster carry reads exactly these (:meth:`dev_lab.dev.forgeslurm.SlurmCluster.carry`)
     and storage retention keeps exactly these (:func:`dev_lab.dev.retention.carry_sources`).
     """
+    return read_by_each(root, [b], shas)[b]
+
+
+def read_by_each(root: Path, tips: Iterable[str], shas: Iterable[str]) -> dict[str, list[str]]:
+    """:func:`read_by` of every one of *tips*, from ONE history read whatever the number of runs and tips.
+
+    Ada 2026-12-04: one ``merge-base --is-ancestor`` per (run, tip) -- 578 recorded runs times every origin tip --
+    held the quota guard's retention pass, and with it every tick, at its 40 min wall for a day.
+    """
+    shas, tips = set(shas), list(dict.fromkeys(tips))
+    near = _nearest_each(root, tips, shas)
+    return {tip: [*([tip] if tip in shas else []), *near.get(tip, [])] for tip in tips}
+
+
+def _nearest_each(root: Path, tips: Sequence[str], shas: Iterable[str]) -> dict[str, list[str]]:
+    """:func:`nearest` per tip: ``sha..tip`` of an ancestor *sha* is ``|ancestors(tip)| - |ancestors(sha)|``.
+
+    One ``rev-list --parents`` of every tip gives the graph; a tip git cannot read (any doubt) reads no run.
+    """
     shas = set(shas)
-    return [*([b] if b in shas else []), *nearest(root, b, shas)]
+    if not tips or not shas:
+        return {}
+    parents = _history(root, tips)
+    if parents is None:  # one unreadable tip fails the whole read: read each alone
+        return {} if len(tips) == 1 else {k: v for one in tips for k, v in _nearest_each(root, [one], shas).items()}
+    sizes: dict[str, int] = {}
+    out: dict[str, list[str]] = {}
+    for tip in (one for one in tips if one in parents):
+        below = _ancestors(parents, tip)
+        distance: dict[str, int] = {}
+        for sha in (shas & below) - {tip}:
+            if sha not in sizes:
+                sizes[sha] = len(_ancestors(parents, sha))
+            distance[sha] = len(below) - sizes[sha]
+        out[tip] = sorted(distance, key=lambda sha: (distance[sha], sha))[:NEAREST]
+    return out
+
+
+def _history(root: Path, tips: Sequence[str]) -> dict[str, list[str]] | None:
+    """``{commit: parents}`` of everything *tips* reach, one ``rev-list``; ``None`` when git cannot read one."""
+    done: subprocess.CompletedProcess[str] = _door.run(
+        [_GIT, '-C', str(root), 'rev-list', '--parents', '--stdin'], input=''.join(f'{tip}\n' for tip in tips),
+        capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=_HISTORY_TIMEOUT_S, check=False,
+    )  # fmt: skip
+    if done.returncode != 0:
+        return None
+    return {line.split()[0]: line.split()[1:] for line in done.stdout.splitlines() if line.strip()}
+
+
+def _ancestors(parents: Mapping[str, Sequence[str]], start: str) -> set[str]:
+    """*start* and every commit it reaches through *parents*."""
+    seen, todo = {start}, [start]
+    while todo:
+        for parent in parents.get(todo.pop(), ()):
+            if parent not in seen:
+                seen.add(parent)
+                todo.append(parent)
+    return seen
 
 
 def carry_from(
@@ -380,3 +434,6 @@ def part_standing(
         return RUNNING if assess(posts, context, me=nobody, now=now)[0] == CLAIMED else ''
 
     return stood
+
+
+__provenance__ = ('original',)

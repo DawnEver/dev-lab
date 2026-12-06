@@ -20,6 +20,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from lab_commons.compute.durable import durable_text
+
 from dev_lab.dev.forgemergewaits import green_waits
 
 if TYPE_CHECKING:
@@ -134,9 +136,7 @@ def save(state: Path, wave: Wave) -> None:
     """Write *wave* atomically under *state*."""
     _dir(state).mkdir(parents=True, exist_ok=True)
     target = _dir(state) / f'{wave.id}.json'
-    partial = target.with_suffix('.partial')
-    partial.write_text(json.dumps(asdict(wave), indent=1), encoding='utf-8')
-    partial.replace(target)
+    durable_text(target, json.dumps(asdict(wave), indent=1))
 
 
 def report(state: Path, wave: Wave) -> str:

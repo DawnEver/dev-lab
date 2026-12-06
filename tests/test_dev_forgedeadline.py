@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 import pytest
 
-from dev_lab.dev import _forgecli_args, forgecli, forgedeadline
+from dev_lab.dev import _forgecli_args, forgecli, forgedeadline, forgeissuepr, metrics
 from dev_lab.dev.forgefailure import BudgetSpent
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 _NEVER_ANSWERS = textwrap.dedent(
     """
     import http.client, socket, sys
-    from dev_lab.dev import forgecli
+    from dev_lab.dev import forgecli, forgeissuepr
 
     def planted_client_call(_args):
         server = socket.socket()
@@ -41,7 +41,7 @@ _NEVER_ANSWERS = textwrap.dedent(
         asking.getresponse()  # the forge accepted the request and never answers
         return 0
 
-    forgecli.issue_and_pr = planted_client_call
+    forgeissuepr.issue_and_pr = planted_client_call
     sys.exit(forgecli.main(['pr', 'create', '--title', 't'], deadline_s=2.0))
     """
 )
@@ -128,7 +128,7 @@ def test_every_forge_verb_runs_under_the_one_declared_deadline(monkeypatch: pyte
         return 0
 
     monkeypatch.setattr(forgedeadline, 'bounded', bounded)
-    monkeypatch.setattr(forgecli.metrics, 'hand_action', lambda *_a, **_k: None)
+    monkeypatch.setattr(metrics, 'hand_action', lambda *_a, **_k: None)
     for argv in (['pr', 'create'], ['issue', 'list'], ['status', 'list', 'abc'], ['label', 'create']):
         assert forgecli.main(argv) == 0
     assert [deadline for _, deadline in seen] == [forgedeadline.DEADLINE_S] * 4
@@ -155,14 +155,14 @@ def test_every_issue_and_pr_verb_waits_on_the_forge_inside_a_budget(
         return 'stop here: the transport is what this test reads'
 
     monkeypatch.setattr(_forgecli_args, 'refused', refused)
-    monkeypatch.setattr(forgecli.walls, 'refused_text', lambda *_a, **_k: None)
+    monkeypatch.setattr(forgeissuepr.walls, 'refused_text', lambda *_a, **_k: None)
 
     def bare(_host: str, _timeout: float) -> NoReturn:
         msg = 'a connection was opened past the budget'
         raise AssertionError(msg)
 
     budgets = {'read': 0.0, 'write': 5.0} if budget == 'read' else {'read': 5.0, 'write': 0.0}
-    code = forgecli.issue_and_pr(
+    code = forgeissuepr.issue_and_pr(
         argv, cwd=tmp_path, env={}, transport=bare, budget_s=budgets['read'], write_budget_s=budgets['write']
     )
     assert code == 1
@@ -226,3 +226,11 @@ def test_an_unknown_pr_verb_is_answered_with_every_verb_and_its_meaning(capsys: 
     for verb, meaning in _forgecli_args.PR_MEANINGS.items():
         assert f'{verb:<17} {meaning}' in said
     assert _forgecli_args.unknown_pr_verb(['draft']) is None, 'PLANTED CONTROL: a real verb is not refused'
+
+
+def test_pr_comment_is_refused_naming_issue_comment_as_its_door(capsys: pytest.CaptureFixture[str]) -> None:
+    assert forgecli.main(['pr', 'comment', '5', '--body', 'x']) == 2
+    said = capsys.readouterr().err
+    assert '[forge] pr comment is not a verb' in said
+    assert 'Door: python -m dev_lab.dev.forge issue comment N --body B' in said
+    assert 'Door:' not in (_forgecli_args.unknown_pr_verb(['undraft']) or ''), 'PLANTED CONTROL: no door invented'

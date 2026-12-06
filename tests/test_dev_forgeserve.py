@@ -199,7 +199,7 @@ def _serve(
     sweep=lambda *_a, **_k: 0,
     records_prune=lambda _root, _client, **_kw: (),
     starving: tuple = (),
-    issue_tidy=lambda _client, _hygiene: [],
+    issue_tidy=lambda _client, _hygiene, **_k: [],
     children: tuple = (),
     present=lambda _root: {},
     clock=lambda: NOW,
@@ -257,6 +257,7 @@ def _serve(
         forgeservesteps, 'orphans', lambda *_a, **_k: []
     )  # reads open PRs: tests/test_dev_forgeorphan.py
     monkeypatch.setattr(forgeservesteps, 'ready_when_current', lambda *_a, **_k: [])  # its own tests
+    monkeypatch.setattr(forgeservesteps, 'upper_ready', lambda *_a, **_k: [])  # tests/test_dev_forgedraft.py
     monkeypatch.setattr(forgeservesteps, 'integration_tick', lambda *_a, **_k: Ticked((), tuple(children)))
     monkeypatch.setattr(
         forgeservesteps,
@@ -274,6 +275,8 @@ def _serve(
         monkeypatch.setattr(branchpolicy, name, stub)  # the prune duty's steps
     monkeypatch.setattr(forgeservesteps, 'security_step', lambda _root, _client, **_kw: None)  # its own tests
     monkeypatch.setattr(forgeservesteps, 'issue_tidy', issue_tidy)
+    monkeypatch.setattr(forgeservesteps, 'labeled_issues', lambda *_a: ())  # requests: test_dev_forgerequest.py
+    monkeypatch.setattr(forgeservesteps, 'request_statuses', lambda *_a, **_k: None)  # test_dev_forgerequestreap.py
     monkeypatch.setattr(forgeservesteps, 'forge_queue', lambda *_a, **_k: (list(starving), []))
     monkeypatch.setattr(forgeserve, 'read_cards', lambda _client: on_forge)
     monkeypatch.setattr(forgepoller, 'elect', lambda _client, **_kw: elected)
@@ -1099,7 +1102,7 @@ def test_the_poller_tidies_the_repos_issues(monkeypatch, tmp_path: Path) -> None
 
 
 def test_a_failed_tidy_is_said_and_the_tick_goes_on(monkeypatch, tmp_path: Path) -> None:
-    def issue_tidy(_client: object, _hygiene: Hygiene) -> list[str]:
+    def issue_tidy(_client: object, _hygiene: Hygiene, **_k: str) -> list[str]:
         msg = 'bad table'
         raise ValueError(msg)
 
@@ -1124,7 +1127,7 @@ def test_a_host_not_holding_the_poller_lease_claims_and_publishes_but_never_poll
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
     )
     assert ran == []
@@ -1144,7 +1147,7 @@ def test_planted_control_the_lease_holder_runs_every_repo_wide_step(monkeypatch,
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
         drafts=lambda *_a, **_k: ran.append('drafts') or [],
     )
@@ -1185,7 +1188,7 @@ def test_a_repo_whose_prune_is_bound_to_ci_is_never_closed_swept_or_pruned_by_se
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
         drafts=lambda *_a, **_k: ran.append('drafts') or [],
     )
@@ -1882,3 +1885,36 @@ def test_a_queued_integration_run_holds_the_seats_claims_and_releases_its_pr_run
         assert seen['yields'] is None
         assert sorted(report.in_flight) == sorted([SHA, pr_sha])
         assert slurm.withdrawn == []
+
+
+def test_a_cluster_serve_names_every_sub_phase_in_its_tick_holder_record(monkeypatch, tmp_path: Path) -> None:
+    """Ada 2026-12-04: the serve sat 40 min in its quota guard while the record said only 'serving <repo>'.
+
+    Every step the serve takes is named (:func:`dev_lab.dev.tickholder.phase`), so the wall names the one that ran long.
+    """
+    named: list[str] = []
+    monkeypatch.setattr(forgeserve, 'phase', named.append)
+    monkeypatch.setattr(forgerounds, 'phase', named.append)
+    monkeypatch.setattr(forgerun, 'advance', lambda _root, run, **_k: run)
+    cluster_claim = dataclasses.replace(ME, hpc='ada/alice')
+    work = Work(
+        'integrate/main',
+        SHA,
+        'base',
+        'mine',
+        cluster_claim,
+        cluster=ClusterPart('https://f/o/r.git', 'tests', tmp_path / 'p'),
+    )
+    _serve(monkeypatch, tmp_path, _claimed(work), seat=SEAT, cluster=_Slurm)
+    assert named[:4] == [
+        'reading the runs and the declaration', 'guarding the quota (retention when near it)',
+        'reading the cluster standing', 'reading host cards and reattaching',
+    ]  # fmt: skip
+    assert 'round 1: claiming' in named
+    assert 'waiting on producers' in named
+    assert 'advancing 1 cluster run(s)' in named
+    assert (
+        named.index('advancing 1 cluster run(s)')
+        < named.index('reading host pressure')
+        < named.index('the poller sweep')
+    )

@@ -33,7 +33,7 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import units
-from dev_lab.dev._unit_tokens import EXCLUDED_TOKENS, UNIT_TOKENS
+from dev_lab.dev.unit_tokens import EXCLUDED_TOKENS, UNIT_TOKENS
 from dev_lab.dev.units import (
     SCANNED_SUFFIXES,
     Scan,

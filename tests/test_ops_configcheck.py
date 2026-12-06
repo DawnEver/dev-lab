@@ -272,6 +272,27 @@ def test_a_non_serving_account_declaring_a_schedule_is_refused() -> None:
     assert not [line for line in admitted if '[schedule]' in line], admitted
 
 
+def test_a_verification_account_declaring_a_capability_is_refused() -> None:
+    """D510: forge tests run only in-house code, so a verification account declares no program it would run.
+
+    Each ``[capabilities.<name>]`` row is refused naming its door, a research account (D490/D491).
+    PLANTED CONTROL: the same rows on a research account are admitted.
+    """
+
+    def family(role: str) -> dict[str, object]:
+        return {'hpc': {'grant': [{'cluster': 'c', 'user': 'u', 'role': role, 'slurm_account': 'a'}]}}
+
+    host = {'deploy': {'host': 'login01'}, 'capabilities': {'mapdl': {}, 'openfoam': {'seats': 'unlimited'}}}
+    refused = [line for line in accounthost.check(Path('c-u.toml'), host, family('verification')) if 'D510' in line]
+    assert refused == [
+        f'[capabilities.{name}] on a verification account: forge tests run only in-house code, never a vendor '
+        'program -- move the capability to a research account (D490/D491/D510)'
+        for name in ('mapdl', 'openfoam')
+    ]
+    admitted = accounthost.check(Path('c-u.toml'), host, family('research'))
+    assert not [line for line in admitted if 'capabilities' in line], admitted
+
+
 def test_a_storage_remote_judges_its_keys_by_its_own_secret_keys(tmp_path: Path) -> None:
     """A remote's ``secret_keys`` is the one source of which of its keys are secret (hosts-config family.toml, D95).
 

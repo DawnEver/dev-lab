@@ -72,3 +72,7 @@ def stored_client(
         return _forge.refresh_credential(forge.host, (refused_user, refused), cwd=cwd, env=env)
 
     return Client(forge, secret, transport=transport, username=username, stamp=stamp, refresh=refresh)
+
+
+# the one place a forge Client is built, split from forgework (module-size band)
+__provenance__ = ('original',)

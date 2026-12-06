@@ -28,14 +28,21 @@ END: Final = '<!-- END dev-lab family section -->'
 #: registry's (single source of truth); the section quotes its first sentence and cites the ID for the rest.
 WORKFLOW_RULES: Final[tuple[str, ...]] = (
     'SHARED-CHECKOUT',
+    'NEVER-STOP',
+    'WORK-FROM-THE-QUEUE',
+    'ASSIGN-BY-MODULE',
+    'PROPOSED-BEFORE-COMMIT',
+    'CHECK-RULINGS-BEFORE-ASKING',
     'ONE-BRANCH-PER-SESSION',
     'PRS-TARGET-INTEGRATION',
+    'STACKED-ON-DECLARED',
     'DOWNSTREAM-SYNCS-INTEGRATION',
     'SUBAGENT-NO-PUSH',
     'VERDICTS-FROM-THE-FORGE',
     'TRUNK-MOVES-BY-FAST-FORWARD',
     'MERGE-OR-DELETE',
     'AGENT-GUARD',
+    'HOOKS-LIVE-OR-LOUD',
     'NETWORK-RETRY-THEN-REPORT',
     'PRODUCTION-ENTRY-POINT',
 )

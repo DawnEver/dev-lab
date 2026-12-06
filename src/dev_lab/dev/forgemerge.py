@@ -321,3 +321,6 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     waiting = found.waiting and len(others) == len(found.others)
     notes = (*found.notes, *independent.notes)
     return Decision(others, found.message, found.review, found.unreviewed, notes, waiting)
+
+
+__provenance__ = ('original',)

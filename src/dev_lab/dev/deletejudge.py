@@ -85,8 +85,8 @@ def judge(
 
     Lossless when *policy* declares *branch* derived; else when every commit on it is on integration, or on another
     live origin branch or open PR head -- never one of the branches *gone* with it, nor a derived one -- else, by
-    content, when no file its own commits wrote differs from integration (:func:`unlanded`). FAILS CLOSED: a *sha*
-    this clone does not hold is refused, never judged empty.
+    content, when its own commits wrote a file (:func:`wrote_nothing`) and none differs from integration
+    (:func:`unlanded`). FAILS CLOSED: a *sha* this clone does not hold is refused, never judged empty.
     """
     if why := _protected(policy, branch, open_heads):
         return Verdict(branch, refused=PROTECTED.format(branch=branch, why=why))
@@ -103,12 +103,14 @@ def judge(
     if held := _held(root, branch, sha, others, open_heads):
         return held
     lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in others)) or '').split()
+    nothing = bool(lost) and wrote_nothing(root, sha, others)
     files = unlanded(root, sha, others, policy.integration, exempt=GENERATED) if lost else ()
-    if not files:
+    if not files and not nothing:
         by_content = f'{policy.integration} (by content: no content {policy.integration} lacks)'
         return Verdict(branch, sha, container=by_content if lost else 'the union of the other origin branches')
     shown = ', '.join(one[:12] for one in lost[:_FIRST]) + (' ...' if len(lost) > _FIRST else '')
-    refused = LOSSY.format(branch=branch, count=len(lost), commits=shown, files=', '.join(files))
+    lossy = LOSSY.format(branch=branch, count=len(lost), commits=shown, files=', '.join(files))
+    refused = NOTHING_LANDED.format(branch=branch) if nothing else lossy
     others_refs = (f'{ORIGIN}{name}' for name in others)
     roots = (git_out(root, 'rev-list', '--max-parents=0', sha, '--not', *others_refs) or '').split()
     return Verdict(branch, sha, lost=tuple(lost), refused=refused, roots=tuple(roots))
@@ -239,6 +241,21 @@ def _protected(policy: Policy, branch: str, open_heads: dict[str, int]) -> str:
     if branch in {policy.integration, policy.trunk}:
         return 'the integration branch or the trunk'
     return f'the head of open PR #{open_heads[branch]}' if branch in open_heads else ''
+
+
+#: Why a branch whose own commits wrote no path is never landed BY CONTENT: "no file differs" is vacuous for it.
+NOTHING_LANDED: Final = '{branch}: kept -- its commits wrote nothing yet (a claim-only head); it is not landed'
+
+
+def wrote_nothing(root: Path, sha: str, others: Sequence[str]) -> bool:
+    """*sha*'s own commits (those *others* lack) wrote no path: a claim-only or net-empty head; FAILS CLOSED (False).
+
+    The one guard every BY-CONTENT landed judge reads first: a branch that wrote nothing has landed nothing, so
+    :func:`unlanded` coming back empty for it is vacuous, not a landing (claim-only PRs swept 2026-12-04).
+    """
+    tip_only = [sha, '--not', *(f'{ORIGIN}{name}' for name in others)]
+    written = git_out(root, 'log', '-z', '--format=', '--name-only', '--cc', *tip_only)
+    return written is not None and not {path.strip('\n') for path in written.split('\0')} - {''}
 
 
 def unlanded(

@@ -310,3 +310,6 @@ def refuse(client: Client, work: Work, why: str) -> Work:
     description = owned(Owner.CODE, f'{REFUSED_AT_COMMIT} {why}')
     status_post(client, work.sha, context=work.context, state='error', description=description)
     return dataclasses.replace(work, state=DONE)
+
+
+__provenance__ = ('original',)

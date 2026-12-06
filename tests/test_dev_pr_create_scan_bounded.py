@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from _forge_fake import Loopback, Recorder, answer, credential_env, make_repo, run_git, serve
 
-from dev_lab.dev import forgecli, forgefailure, pradmit
+from dev_lab.dev import forgecli, forgefailure, forgeissuepr, pradmit
 
 _ARGV = ['pr', 'create', '--ready', '--head', 'pr/x/y', '--base', 'integrate/main', '--title', 't', '--body', 'b']
 _OPEN = 299
@@ -54,13 +54,13 @@ def _plant(server: ThreadingHTTPServer, tmp_path: Path, monkeypatch: pytest.Monk
         run_git(repo, 'update-ref', f'refs/remotes/origin/{ref}', 'HEAD')
     monkeypatch.chdir(repo)
     planted = functools.partial(
-        forgecli.issue_and_pr,
+        forgeissuepr.issue_and_pr,
         cwd=repo,
         env=credential_env(tmp_path),
         transport=Loopback(server),
         write_budget_s=_BUDGET_S,
     )
-    monkeypatch.setattr(forgecli, 'issue_and_pr', planted)
+    monkeypatch.setattr(forgeissuepr, 'issue_and_pr', planted)
     others = [_pr(n, f'pr/t{n}/f') for n in range(1, _OPEN + 1)]
     for page in range(1, _OPEN // _PAGE + 2):
         listed = others[(page - 1) * _PAGE : page * _PAGE]

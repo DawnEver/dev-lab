@@ -69,6 +69,26 @@ def test_the_lock_upgrade_command_refuses_a_foreign_interpreter(tmp_path) -> Non
         _dep_project.lock_upgrade_command(root, str(_foreign(tmp_path)), '0.0.0')
 
 
+def test_a_source_only_relock_resolves_without_bootstrapping_an_environment(tmp_path, monkeypatch) -> None:
+    root = _project(tmp_path / 'config')
+    foreign = _foreign(tmp_path)
+    before = _tree(foreign.parents[1])
+    monkeypatch.setattr(sys, 'executable', str(foreign))
+    monkeypatch.setattr(_dep_project, 'installed_uv_version', lambda _uv: _dep_project.uv_version())
+    calls: list[tuple[str, ...]] = []
+
+    def run(command, **_kwargs: object) -> SimpleNamespace:
+        calls.append(tuple(command))
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+    assert dep.main(['--lock-upgrade', '--upgrade-package', 'dev-lab', '--lock-only'], cwd=root, run=run) == 0
+    (lock,) = [call for call in calls if call[1:2] == ('lock',)]
+    assert lock[lock.index('--python') + 1] == str(foreign)
+    assert not [call for call in calls if call[1:2] == ('sync',)]
+    assert not (root / '.venv').exists()
+    assert _tree(foreign.parents[1]) == before
+
+
 def test_the_checkouts_own_interpreter_proceeds(tmp_path, monkeypatch) -> None:
     root = _project(tmp_path / 'config')
     own = root / '.venvs' / 'abc' / 'Scripts' / 'python.exe'

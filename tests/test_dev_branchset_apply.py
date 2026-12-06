@@ -6,7 +6,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from dev_lab.dev.branchset import BranchSet, apply_local
+from dev_lab.dev.branchset import BranchSet, apply_local, main
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
 
 _GIT = shutil.which('git') or 'git'
@@ -70,3 +70,45 @@ def test_an_archive_tag_is_a_branch_left_behind_merged_ones_go_open_ones_are_mer
     assert any(line.startswith('kept     tag     archive/open') and 'merge' in line for line in lines)
     tags = set(_run(work, 'tag', '--list').split())
     assert tags == {'archive/open', 'v1.0'}, 'a release tag is not a parked branch and is never touched'
+
+
+def test_apply_says_what_it_judges_first_streams_each_line_and_ends_with_a_count(tmp_path: Path, capsys) -> None:
+    """Every wall teaches: a long --apply is never silent -- a header, each verdict as decided, then the count."""
+    work = plant_checkout(tmp_path, trunk='main').work
+    _run(work, 'branch', 'landed')
+    _run(work, 'switch', '-q', '-c', 'open')
+    commit(work, 'open.txt')
+    _run(work, 'switch', '-q', 'main')
+    _run(work, 'worktree', 'add', '-q', str(tmp_path / 'lane'), 'open')
+    pyproject = "[tool.dev_lab.branchset]\ntrunk = 'main'\nsessions = []\n"
+    (work / 'pyproject.toml').write_text(pyproject, encoding='utf-8')
+    _run(work, 'add', 'pyproject.toml')
+    _run(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'declare')
+    _run(work, 'push', '-q', 'origin', 'main')
+
+    streamed: list[str] = []
+    lines = apply_local(work, BranchSet(trunk='main', sessions=frozenset()), say=streamed.append) or ()
+    assert streamed == list(lines), 'every line is said the moment it is decided, not only returned at the end'
+
+    assert main(['--root', str(work), '--apply']) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith('branchset --apply'), out[:2]
+    assert '1 linked worktree' in out[0]
+    assert any('lane' in line and line.startswith('kept') for line in out), 'a kept worktree is named with why'
+    assert out[-1].startswith('summary  branches'), out[-3:]
+    assert 'kept' in out[-1]
+
+
+def test_the_listing_streams_each_candidate_then_counts(tmp_path: Path, capsys) -> None:
+    work = plant_checkout(tmp_path, trunk='main').work
+    _run(work, 'branch', 'landed')
+    pyproject = "[tool.dev_lab.branchset]\ntrunk = 'main'\nsessions = []\n"
+    (work / 'pyproject.toml').write_text(pyproject, encoding='utf-8')
+    _run(work, 'add', 'pyproject.toml')
+    _run(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'declare')
+    _run(work, 'push', '-q', 'origin', 'main')
+    assert main(['--root', str(work)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith('branchset ')
+    assert any(line.split()[-1] == 'landed' and line.startswith('delete') for line in out)
+    assert out[-1].startswith('summary  delete')

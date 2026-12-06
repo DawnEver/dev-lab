@@ -18,7 +18,6 @@ names was written by a retired writer, and ``forge tidy`` deletes its comment (:
 from __future__ import annotations
 
 import json
-import os
 import re
 import urllib.parse
 from collections.abc import Mapping
@@ -26,6 +25,8 @@ from datetime import UTC, timedelta
 from email.utils import parsedate_to_datetime
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, Final
+
+from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev._forge_journal import Durable, Probe, since
 from dev_lab.dev._forgebackends import GITHUB
@@ -170,10 +171,7 @@ def _ghosts(client: Client, held: Mapping[int, Mapping[str, Any]]) -> bool:
 
 
 def _save(path: Path, saved: Mapping[str, Any]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    spare = path.with_name(f'{path.name}.{os.getpid()}.tmp')
-    spare.write_text(json.dumps(saved), encoding='utf-8')
-    spare.replace(path)
+    durable_text(path, json.dumps(saved))
 
 
 def forget_issue(client: Client, number: int) -> None:
@@ -208,6 +206,7 @@ class Marker(StrEnum):
     FIRST_REVIEW = 'first-review'  #: a seat's first-review verdict, keyed by seat and head (forgefirstreview)
     FIRST_REVIEW_OVERRIDE = 'first-review-override'  #: the integrator's override of a standing changes verdict
     LANDING_BOARD = 'landing-board'  #: the integration thread's one D452 overdue list (forgelandingboard)
+    REQUEST_FORM = 'request-form'  #: the one reply naming the request form to a malformed ask (forgerequesthost)
 
 
 def marker(kind: Marker, key: str = '') -> str:
@@ -329,3 +328,6 @@ def comment_upsert(
     if found.body.strip() == body.strip():
         return 'unchanged', found
     return 'updated', comment_of(client.call('PATCH', f'{client.repo}/issues/comments/{found.id}', {'body': body}))
+
+
+__provenance__ = ('original',)

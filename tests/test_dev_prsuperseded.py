@@ -33,12 +33,11 @@ integration = "integrate/main"
 
 
 def _setup(tmp_path: Path) -> tuple[Path, StateForge, int, int, int]:
-    """``pr/old`` (salvaged), ``pr/new`` (its open replacement, carrying old's commit), ``pr/other`` (unrelated)."""
+    """``pr/old`` (salvaged), ``pr/new`` (its open replacement, a COPY of old's change), ``pr/other`` (unrelated)."""
     _, work = clone_pair(tmp_path)
     (work / 'pyproject.toml').write_text(_MANIFEST, encoding='utf-8')
     old = advance(work, 'pr/old', 'o.txt', 'o\n')
-    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{old}:refs/heads/pr/new')
-    run_git(work, 'fetch', '-q', 'origin')
+    advance(work, 'pr/new', 'o.txt', 'o\n', 'o (salvaged)')
     new = advance(work, 'pr/new', 'n.txt', 'n\n')
     other = advance(work, 'pr/other', 'x.txt', 'x\n')
     forge = StateForge()
@@ -140,3 +139,21 @@ def test_an_unresolvable_carrier_is_refused_and_nothing_is_written(tmp_path: Pat
     assert forge.pulls[old]['state'] == 'open'
     assert not forge.comments[old]
     assert any('no-such-ref' in line and 'refused' in line for line in said)
+
+
+def test_a_stack_base_is_refused_since_its_tip_is_built_on_it_not_a_copy(tmp_path: Path) -> None:
+    """A carrier whose head CONTAINS the named PR's head is stacked on it: the base lands first, never superseded.
+
+    2026-12-04: 35 stack bases were closed as superseded by their own tips and had to be reopened.
+    """
+    work, forge, old, _, other = _setup(tmp_path)
+    base = git_out(work, 'rev-parse', 'origin/pr/old')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{base}:refs/heads/pr/tip')
+    run_git(work, 'fetch', '-q', 'origin')
+    tip = forge.add_pull('pr/tip', 'integrate/main', sha=advance(work, 'pr/tip', 't.txt', 't\n'))
+    code, said = _close(work, forge, (old,), tip)
+    assert code == 1
+    assert any(f'#{tip} is stacked on #{old}' in line for line in said), said
+    assert forge.pulls[old]['state'] == 'open'
+    assert not forge.comments.get(old)
+    assert forge.pulls[other]['state'] == 'open'

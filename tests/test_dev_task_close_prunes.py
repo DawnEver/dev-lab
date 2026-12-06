@@ -9,14 +9,13 @@ merged head -- origin and local -- is deleted, another task's head untouched.
 from __future__ import annotations
 
 import io
-import json
 from pathlib import Path
 
 import pytest
 from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
-from _task_ledger import plant_ledger
+from _task_ledger import plant_ledger, typed_payload
 
 from dev_lab.dev import task, taskauthority
 from dev_lab.dev._task_io import TaskRefused
@@ -36,14 +35,14 @@ class _Issues:
 
 
 def _grant(verb: str, slug: str) -> None:
-    payload = json.dumps({'prompt': f'/task {verb} {slug}', 'session_id': 's'})
+    payload = typed_payload(f'/task {verb} {slug}')
     assert taskauthority.main(['hook'], stdin=io.StringIO(payload)) == 0
 
 
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
     for key, value in {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@x', 'GIT_COMMITTER_NAME': 't',
-                       'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
+                       'GIT_COMMITTER_EMAIL': 't@x', 'CLAUDE_CODE_SESSION_ID': 's'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     root = plant_ledger()
     _grant('open', 'alpha')

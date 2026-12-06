@@ -56,6 +56,17 @@ def test_an_unwired_checkout_is_refused_by_name_for_each_verb(repo: Path, comman
     assert f'py -m dev_lab.dev.hook_install --repo {repo.resolve().as_posix()} --install' in said
 
 
+def test_the_refusal_says_a_harness_hook_disable_leaves_the_git_hooks_in_force(repo: Path) -> None:
+    """A harness hook disable leaves the git stages in force, and the refusal says so.
+
+    A box with the agent harness's hooks turned off read this wall as doorless (2026-12-04).
+    """
+    said = _hook_admit.payload_refusal(_payload('git push', repo), hook_install.unwired, 'py')
+    assert said is not None
+    assert 'git hooks, not the agent harness' in said
+    assert 'disableAllHooks' in said
+
+
 def test_the_door_wires_a_tree_from_this_interpreter_building_nothing_and_claiming_nothing(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -199,4 +210,4 @@ def test_the_refusal_prints_the_runnable_door_on_its_own_line(repo: Path) -> Non
     where = repo.resolve().as_posix()
     door = f'py -m dev_lab.dev.hook_install --repo {where} --install'
     assert door in said.splitlines()
-    assert walls.has_remedy(said)
+    assert walls.names_its_door(said)

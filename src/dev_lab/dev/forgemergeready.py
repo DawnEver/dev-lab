@@ -219,3 +219,6 @@ def _cause(error: BaseException) -> str:
         argv = error.cmd if isinstance(error.cmd, str) else ' '.join(map(str, error.cmd[:4]))
         return f'`{argv}` timed out after {error.timeout:g} s'
     return f'{type(error).__name__}: {error}'
+
+
+__provenance__ = ('original',)

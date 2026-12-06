@@ -143,3 +143,6 @@ def budget_alarm(repo: str, sha: str, spent: Mapping[str, str]) -> Alarm | None:
     )
     subject = f'{len(spent)} test(s) of {sha[:12]} out of memory past the growth budget'
     return Alarm(RUN, repo, subject, body, about=OOM_BUDGET)
+
+
+__provenance__ = ('original',)

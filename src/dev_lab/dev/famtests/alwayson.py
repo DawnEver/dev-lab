@@ -170,7 +170,8 @@ def _declares_layout(root: Path) -> bool:
     return declared_table(data, 'layout') is not None
 
 
-def _applicable(root: Path) -> dict[str, Callable[[Path], None]]:
+def _applicable(root: Path, *, corpus: bool = True) -> dict[str, Callable[[Path], None]]:
+    """Every check *root* opts into; ``corpus=False`` omits the tree checks, whose population is read from git."""
     checks = rows()
     if _declared_checkout(root):
         if _declares_layout(root):
@@ -186,7 +187,8 @@ def _applicable(root: Path) -> dict[str, Callable[[Path], None]]:
             checks[passthrough.RULE_ID] = passthrough.check
         if envreads.applies(root):  # family policy 2026-11-25: every checkout holding source, no opt-out
             checks[envreads.RULE_ID] = envreads.check
-        checks.update(treechecks.applicable(root))
+        if corpus:
+            checks.update(treechecks.applicable(root))
     return checks
 
 
@@ -297,14 +299,16 @@ def append_rows(session: pytest.Session, config: pytest.Config, items: list[pyte
     """Append one item per row when the session is rooted at a git toplevel.
 
     Called at collection by :mod:`dev_lab.pytest_family`, the ``pytest11`` entry point.
-    A declared family with unreadable Git retains failed runtime items, never an empty guard set.
+    A declared family with unreadable Git retains failed runtime items, never an empty guard set: each
+    git-free opt-in fails naming the refusal, and the tree checks -- whose applicability is itself a git
+    read -- are not consulted, so the broken git never escapes collection as an INTERNALERROR.
     """
     root = Path(config.rootpath).resolve()
     if _declared_checkout(root):
         try:
             required_ids(root)
         except ValueError as exc:
-            checks = dict.fromkeys(_applicable(root), partial(_unreadable_root, reason=str(exc)))
+            checks = dict.fromkeys(_applicable(root, corpus=False), partial(_unreadable_root, reason=str(exc)))
         else:
             checks = _applicable(root)
     else:

@@ -129,3 +129,6 @@ def reattach(
         say(f'{tag} {close_tree(root, intent.sha, intent.context)}')
         forget(root, intent.sha, intent.context)
     return lines
+
+
+__provenance__ = ('original',)

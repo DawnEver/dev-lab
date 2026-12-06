@@ -209,3 +209,19 @@ def test_an_unusable_remote_exits_0_and_NAMES_the_cause(repo: Path) -> None:
     why = f'the message names no cause, so every failure reads identically: {line!r}'
     assert sep, why
     assert cause.strip(), why
+
+
+def test_a_hook_script_that_outruns_its_wall_fails_naming_the_script_and_the_door(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name = 'bump-version'
+
+    def slow(argv: list[str], **kwargs: object) -> object:
+        assert kwargs['timeout'] == githooks.SCRIPT_TIMEOUT_S
+        raise subprocess.TimeoutExpired(argv, githooks.SCRIPT_TIMEOUT_S)
+
+    monkeypatch.setattr(githooks._door, 'run', slow)
+    assert githooks.run_hook(name) == 1
+    said = capsys.readouterr().err
+    assert f'GITHOOKS-SCRIPT-TIMEOUT -- hook script {name} outran its {githooks.SCRIPT_TIMEOUT_S}s wall' in said
+    assert 'Door:' in said

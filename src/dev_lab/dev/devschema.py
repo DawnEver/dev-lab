@@ -97,9 +97,10 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: every one of its key comments (:func:`key_comment_defects`); ``forge_reach`` -- the transports its own network lets
 #: it reach the forge by (:data:`FORGE_REACH`); ``hpc_reach`` -- how its network reaches each cluster
 #: (:data:`HPC_REACH`); ``uv_cache`` -- the absolute path uv caches in on this machine, rendered as the machine file's
-#: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_env`; undeclared is uv's default); ``uv_python`` -- the
-#: ``UV_PYTHON`` this seat's user environment sets ON PURPOSE, rendered as ``[devhost] uv_python``, which silences
-#: the session-start notice of a pin the repo refuses (:mod:`dev_lab.dev.uvpin`).
+#: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_cache`; undeclared is ``.uv-cache`` beside the dev-lab
+#: checkout); ``uv_python`` -- the ``UV_PYTHON`` this seat's user environment sets ON PURPOSE, rendered as
+#: ``[devhost] uv_python``, which silences the session-start notice of a pin the repo refuses
+#: (:mod:`dev_lab.dev.uvpin`).
 HOST_ONLY: Final = (
     'channels',
     'client_keys',

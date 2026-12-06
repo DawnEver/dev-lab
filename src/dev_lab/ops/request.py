@@ -13,11 +13,42 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final, cast
 
-__all__ = ['ACTIONS', 'Ack', 'Malformed', 'Merge', 'Open', 'Promote', 'Request', 'Status', 'parse']
+__all__ = [
+    'ACTIONS',
+    'BOUNDS_JUDGED',
+    'Ack',
+    'Malformed',
+    'Merge',
+    'Open',
+    'Promote',
+    'Request',
+    'Status',
+    'parse',
+    'server_version',
+    'version_line',
+]
 
 #: Every action the role answers.
 ACTIONS: Final = ('open', 'merge', 'promote', 'close', 'ack', 'status')
 _SHA: Final = re.compile(r'^[0-9a-f]{40}([0-9a-f]{24})?$')
+
+#: The words a ``status`` answer carries when it judged a preflight's bounds; a server that ignores params lacks them.
+BOUNDS_JUDGED: Final = 'bounds judged by the ceilings'
+
+
+def version_line(version: str, params: object = None) -> str:
+    """The line naming the dev-lab sha a server runs (``unknown`` when none is recordable) and any bounds judged."""
+    said = f'break-glass server runs dev-lab {version or "unknown"}'
+    return f'{said}; {BOUNDS_JUDGED}: {json.dumps(params, sort_keys=True)}' if params is not None else said
+
+
+_RUNS: Final = re.compile(r'break-glass server runs dev-lab ([0-9a-f]{7,64}|unknown)')
+
+
+def server_version(said: str) -> str:
+    """The dev-lab sha a server's answer names (:func:`version_line`); ``unknown`` when it names none (too old)."""
+    found = _RUNS.search(said)
+    return found.group(1) if found else 'unknown'
 
 
 class Malformed(ValueError):
