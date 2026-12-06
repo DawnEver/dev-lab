@@ -188,3 +188,13 @@ def test_pr_by_head_answers_the_newest_pr_of_a_head_into_a_base_on_both_forges(h
     assert found is not None
     assert found.number == newest
     assert pr_by_head(forge, 'pr/none', _BASE) is None
+
+
+def test_a_closed_task_head_names_the_rescue_push_and_its_fold_into_the_task_branch() -> None:
+    """The rescue door: the work goes up under a NEW name and folds into the task's integration branch (D558)."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/t/feat', _BASE))
+    found = _judged(forge, 'pr/t/feat')
+    assert len(found) == 1
+    assert '`git branch pr/t/feat-2 pr/t/feat` then `git push origin pr/t/feat-2`' in found[0], found[0]
+    assert 'fold it into pr/t/integration' in found[0], found[0]

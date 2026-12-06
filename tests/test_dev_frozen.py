@@ -256,6 +256,23 @@ def test_request_writes_the_consent_request_for_the_draft(repo: Path, monkeypatc
     assert '-m dev_lab.ops.consent grant' in out.getvalue().decode()
 
 
+@pytest.mark.parametrize('stage', [False, True])
+def test_request_refuses_a_draft_whose_blob_does_not_match_the_tree(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, *, stage: bool
+) -> None:
+    """The frozen file edited, freeze.toml not yet updated: a receipt would approve the unchanged file."""
+    monkeypatch.chdir(repo)
+    (repo / _SETTINGS).write_bytes(b'{"editor.rulers": [100]}\n')
+    if stage:
+        _git(repo, 'add', _SETTINGS)
+    out = io.BytesIO()
+    assert frozen.main(['request'], stdout=out) == 1
+    said = out.getvalue().decode()
+    assert _SETTINGS in said, said
+    assert f'git hash-object {_SETTINGS}' in said, said
+    assert not (repo / 'output').exists(), 'no request is written'
+
+
 def test_receipt_places_only_a_credential_for_the_draft(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(repo)
     stale = repo / 'stale.json'
