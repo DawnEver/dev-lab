@@ -118,6 +118,9 @@ class FakeForge:
     def comment(self, number: int, body: str) -> None:
         self.calls.append(('comment', number, body))
 
+    def comments(self, number: int) -> list[str]:
+        return [str(call[2]) for call in self.calls if call[0] == 'comment' and call[1] == number]
+
     def merge(self, number: int, *, head: str, message: str) -> str:
         del head
         self.calls.append(('merge', number, message))
