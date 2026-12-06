@@ -30,7 +30,7 @@ import shutil
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 __all__ = ['Gitea', 'install_gitea', 'merged', 'plan', 'restart', 'restart_step']
 
@@ -64,7 +64,7 @@ class Gitea:
     when the file changes.
     """
 
-    app_ini: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    app_ini: Mapping[str, Mapping[str, Any]] = field(default_factory=dict[str, Mapping[str, Any]])
     file: str = '/var/lib/gitea/custom/conf/app.ini'
     service: str = 'gitea'
 
@@ -78,7 +78,7 @@ class Gitea:
             if not _NAME.fullmatch(section):
                 msg = f'{where}: the section name is not plain ({_NAME.pattern})'
                 raise ValueError(msg)
-            if not isinstance(keys, Mapping) or not keys:
+            if not isinstance(cast(object, keys), Mapping) or not keys:  # a TOML load can hand any value
                 msg = f'{where} must be a table of KEY = value lines'
                 raise ValueError(msg)
             for key, value in keys.items():
