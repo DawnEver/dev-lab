@@ -16,8 +16,11 @@ from the donor's base interpreter (seconds, no packages) and lays into its ``sit
   package and the donor's own ``.pth`` files (their donor paths land after ours, so they never win).
 
 The overlay is published like any build (``.venv`` -> ``.venvs/<key>-<stamp>``) and carries :data:`BORROWED`, the
-donor environment's path. Console-script shims are not laid (they embed the donor's interpreter): this family
-launches ``python -m``. A repo that declares natives builds them from its own source, so it never borrows.
+donor environment's path. Console-script shims (every ``[console_scripts]``/``[gui_scripts]`` entry point) are not
+laid: they embed the donor's interpreter and would run the donor's source. Every OTHER file of the donor's scripts
+directory is a native executable a wheel ships (``ruff``, ``typos``) that the hooks start by name; :func:`_carry`
+links it (a copy across volumes), since an overlay without it fails every commit.
+A repo that declares natives builds them from its own source, so it never borrows.
 
 RECLAIM SPARES A LENT ENVIRONMENT: :func:`borrowers` names every overlay, in any worktree of the repository, that
 reads an environment; :func:`dev_lab.dev.venvcurrent.reclaim` keeps an environment while one does.
@@ -25,7 +28,9 @@ reads an environment; :func:`dev_lab.dev.venvcurrent.reclaim` keeps an environme
 
 from __future__ import annotations
 
+import configparser
 import os
+import shutil
 from pathlib import Path
 from typing import Final
 
@@ -51,6 +56,39 @@ def site_packages(env: Path) -> Path | None:
 
 def _interpreter(env: Path) -> Path:
     return env.joinpath(*VENV_LAYOUTS[os.name][1:])
+
+
+def _scripts(env: Path) -> Path:
+    return _interpreter(env).parent
+
+
+def _shims(lent: Path) -> frozenset[str]:
+    """Every console/gui entry-point name declared under *lent* (a ``site-packages``)."""
+    names: set[str] = set()
+    for points in lent.glob('*.dist-info/entry_points.txt'):
+        parser = configparser.ConfigParser(delimiters=('=',), interpolation=None)
+        parser.optionxform = str  # type: ignore[assignment,method-assign]
+        try:
+            parser.read_string(points.read_text(encoding='utf-8'))
+        except configparser.Error, UnicodeDecodeError:
+            continue
+        for section in ('console_scripts', 'gui_scripts'):
+            if parser.has_section(section):
+                names.update(name.strip().lower() for name in parser.options(section))
+    return frozenset(names)
+
+
+def _carry(env: Path, prefix: Path, lent: Path) -> None:
+    """Link every native executable of *env*'s scripts into *prefix*'s (module docstring)."""
+    shims, source, target = _shims(lent), _scripts(env), _scripts(prefix)
+    for one in sorted(source.iterdir()):
+        stem = one.stem.lower() if os.name == 'nt' else one.name.lower()
+        if not one.is_file() or stem in shims or (target / one.name).exists():
+            continue
+        try:
+            os.link(one, target / one.name)
+        except OSError:
+            shutil.copy2(one, target / one.name)
 
 
 def _healthy(env: Path, key: str, stamp_name: str) -> bool:
@@ -115,6 +153,7 @@ def lay_overlay(root: Path, prefix: Path, donor_root: Path, env: Path) -> None:
     for pth in sorted(lent.glob('*.pth')):
         if (text := _rewritten(pth, donor_root, root)) is not None:
             (own / pth.name).write_text(text, encoding='utf-8')
+    _carry(env, prefix, lent)
     (own / BORROW_PTH).write_text(f'import site; site.addsitedir({str(lent)!r})\n', encoding='utf-8')
     (prefix / BORROWED).write_text(str(env.resolve()), encoding='utf-8')
 

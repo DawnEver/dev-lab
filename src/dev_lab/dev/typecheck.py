@@ -25,9 +25,9 @@ to raise a recorded count, so the record only falls.
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
-import sysconfig
 import tomllib
 from collections import Counter
 from pathlib import Path, PurePosixPath
@@ -50,8 +50,8 @@ __all__ = [
     'FOUND',
     'INSTALL_DOOR',
     'RULE_ID',
-    'binary',
     'check',
+    'command',
     'counts',
     'main',
     'owner',
@@ -72,11 +72,12 @@ _DOOR: Final = (
 _DETAILS: Final = 'details: docs-src/dev/refusals.md#types-ratchet (dev-lab)'
 
 
-def binary() -> Path | None:
-    """The pyright installed in THIS interpreter's environment, so the checker is the locked one."""
-    name = 'pyright.exe' if sys.platform == 'win32' else 'pyright'
-    path = Path(sysconfig.get_path('scripts')) / name
-    return path if path.is_file() else None
+def command() -> tuple[str, ...] | None:
+    """``python -m pyright`` of THIS interpreter, so the checker is the locked one.
+
+    Run as a module, never as its console shim: an overlay environment (``dev_lab.dev.venvshare``) lays no shims.
+    """
+    return (sys.executable, '-m', 'pyright') if importlib.util.find_spec('pyright') is not None else None
 
 
 def owner(tree: PythonTree | None, rel: str) -> str:
@@ -129,9 +130,9 @@ def _recorded(root: Path) -> tuple[bool, dict[str, int]]:
     return 'pyright' in data.get('tool', {}), {str(k): int(v) for k, v in errors.items()}
 
 
-def _measure(root: Path, pyright: Path) -> dict[str, object]:
+def _measure(root: Path, pyright: tuple[str, ...]) -> dict[str, object]:
     done = _door.run(
-        [str(pyright), '--outputjson', '--pythonpath', sys.executable],
+        [*pyright, '--outputjson', '--pythonpath', sys.executable],
         cwd=root,
         capture_output=True,
         text=True,
@@ -168,7 +169,7 @@ def _measured(root: Path, handle: IO[str]) -> tuple[dict[str, int], dict[str, in
     if not adopted:
         handle.write(f'{RULE_ID}: {root.name} declares no [tool.pyright], so its types are not judged\n')
         return CLEAN
-    pyright = binary()
+    pyright = command()
     if pyright is None:
         handle.write(f'pyright is not installed in {sys.prefix}: {INSTALL_DOOR}\n')
         return ERRORED

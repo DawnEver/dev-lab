@@ -114,3 +114,21 @@ def test_prune_keeps_an_environment_an_overlay_borrows(tmp_path: Path) -> None:
     (overlay / venvshare.BORROWED).write_text(str(lent.resolve()), encoding='utf-8')
     rows = {row.env.name: row.keep for row in venvprune.plan(root, census=list)}
     assert rows['a-20260101T000000Z'].startswith('lent')
+
+
+def test_the_overlay_carries_native_executables_but_no_console_shims(tmp_path: Path) -> None:
+    root, env = _donor(tmp_path)
+    site = venvshare.site_packages(env)
+    assert site is not None
+    info = site / 'proj-1.dist-info'
+    info.mkdir()
+    (info / 'entry_points.txt').write_text('[console_scripts]\nproj = proj:main\n', encoding='utf-8')
+    scripts = env.joinpath(*VENV_LAYOUTS[os.name][1:]).parent
+    suffix = '.exe' if os.name == 'nt' else ''
+    (scripts / f'ruff{suffix}').write_bytes(b'native')
+    (scripts / f'proj{suffix}').write_bytes(b'shim')
+    prefix = tmp_path / 'wt' / venvpointer.HOME / 'abc-2'
+    venvshare.lay_overlay(tmp_path / 'wt', prefix, root, env)
+    own = prefix.joinpath(*VENV_LAYOUTS[os.name][1:]).parent
+    assert (own / f'ruff{suffix}').read_bytes() == b'native'
+    assert not (own / f'proj{suffix}').exists()
