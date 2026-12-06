@@ -13,6 +13,7 @@ from dev_lab.dev.disclosure import DETAILS_PREFIX
 __all__ = [
     'CAUSE_CHARS',
     'HARNESS_PERMISSION',
+    'HARNESS_REFUSAL',
     'UNNAMED',
     'cause_line',
     'family_lines',
@@ -26,12 +27,18 @@ __all__ = [
 
 #: The rule of a denial from the harness's permission layer (a classifier, a declined prompt), which names none.
 HARNESS_PERMISSION: Final = 'HARNESS-PERMISSION'
+#: The rule of a refusal the harness itself wrote for a tool call (a ``<tool_use_error>``, a ``Blocked:`` line, an
+#: auto-mode block): it names no rule and dev-lab cannot make it name one, so it is recorded as the harness's own,
+#: its text kept as the cause -- measured 2026-12-06: subagent tool refusals were recorded as UNNAMED-REFUSAL.
+HARNESS_REFUSAL: Final = 'HARNESS-REFUSAL'
 #: The prefix of a denial that names no rule: ``UNNAMED-<DOOR>`` when a door printed it, else ``UNNAMED-REFUSAL``.
 #: Measured 2026-11-14/15: such walls were recorded as rule 'unknown', which no reader could act on.
 UNNAMED: Final = 'UNNAMED'
 _HARNESS: Final = re.compile(
     r"(?i)permission to use \S+ (?:has been|was) denied|doesn't want to proceed|tool use was rejected"
 )
+#: The harness's own refusal of a tool call, which names no rule (see :data:`HARNESS_REFUSAL`).
+_HARNESS_REFUSAL: Final = re.compile(r'(?im)<tool_use_error>|^[ \t]*Blocked:|\bblocked by (?:the )?auto[- ]mode\b')
 #: A door's own refusal line, ``box: refused -- ...``: the door is the word before the colon. ONE LINE: the
 #: whitespace is horizontal, so ``Raises:`` followed by an indented ``Refused: ...`` on the next line (a
 #: docstring in a source listing, measured on a consumer 2026-12-01 as UNNAMED-RAISES) is two lines, no door.
@@ -111,7 +118,10 @@ def hook_rule(hook_id: str, output: str, declared: str = '') -> str:
 
 
 def rule_of(text: str) -> str:
-    """The rule a denial *text* names; else its source: :data:`HARNESS_PERMISSION`, or ``UNNAMED-<DOOR|REFUSAL>``.
+    """The rule a denial *text* names; else its source: the harness, or ``UNNAMED-<DOOR|REFUSAL>``.
+
+    The harness source is its permission layer (:data:`HARNESS_PERMISSION`) or its own tool refusal
+    (:data:`HARNESS_REFUSAL`).
 
     A rule line that itself denies names the wall first; a rule line that denies nothing (a gate's PASS summary,
     MEASURED consumer #2346: cargolints' clean ``RUST-LINTS: every workspace holds ...`` above another gate's
@@ -122,6 +132,8 @@ def rule_of(text: str) -> str:
         return denying.group(1)
     if _HARNESS.search(text):
         return HARNESS_PERMISSION
+    if _HARNESS_REFUSAL.search(text):
+        return HARNESS_REFUSAL
     if door := _DOOR.search(text):
         return f'{UNNAMED}-{door.group(1).upper().replace(".", "-").replace("_", "-")}'
     return rules[0].group(1) if rules else f'{UNNAMED}-REFUSAL'
@@ -150,7 +162,9 @@ def is_refusal(text: str) -> bool:
     """Whether *text* carries a refusal LINE (a hook, harness or door line, or a leading denying rule line)."""
     if _leads_with_denying_rule(text):
         return True
-    return bool(_DENIAL.search(text)) and any(pattern.search(text) for pattern in (_HOOK_ERROR, _HARNESS, _DOOR))
+    return bool(_DENIAL.search(text)) and any(
+        pattern.search(text) for pattern in (_HOOK_ERROR, _HARNESS, _HARNESS_REFUSAL, _DOOR)
+    )
 
 
 def is_family_refusal(text: str) -> bool:
