@@ -173,3 +173,29 @@ def test_a_ledger_copy_it_cannot_refresh_is_named_before_the_refusal(
     assert code == 1
     assert said.index('3 commits behind') < said.index('no open item')
     assert '3 commits behind' in _cli('backlog', cwd=work, capsys=capsys)[1]
+
+
+def test_next_skips_a_task_whose_seat_is_another_and_refuses_naming_the_skipped(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_task(ledger, 'toolchain', extra='seat: G-1\n')
+    taskbacklog.add(ledger, 'toolchain', 'harmonic-map engine', source='#705', estimate='3d')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    code, said = _cli('--task', 'toolchain', 'next', '--seat', 'G-2', cwd=work, capsys=capsys)
+    assert code == 1
+    assert 'skipped as assigned to another seat: B1 (G-1)' in said
+    assert taskbacklog.items(ledger, 'toolchain')[0].state == 'open', 'G-1 keeps its item'
+
+
+def test_next_skips_an_item_whose_text_names_another_seat_and_says_so(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_task(ledger, 'other', extra='seat: S-1\n')
+    taskbacklog.add(ledger, 'toolchain', 'O8 meshio -- S-1 for the integrator', source='#705', estimate='3d')
+    taskbacklog.add(ledger, 'toolchain', 'free work', source='#706', estimate='1d')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    code, said = _cli('--task', 'toolchain', 'next', '--seat', 'S-2', cwd=work, capsys=capsys)
+    assert code == 0
+    assert 'skipped B1: assigned to S-1' in said
+    assert 'B2' in said
+    assert 'free work' in said

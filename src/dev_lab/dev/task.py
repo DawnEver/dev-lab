@@ -197,7 +197,12 @@ VERBS: Final = (
         '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | --check] [--module <path>]',
         "the task's work queue; --check names every open task under a week; --module: the task carrying a row's owner",
     ),
-    ('next', 'agent', '[--module <path>]', "this session's claimed item, else the first open one, claimed"),
+    (
+        'next',
+        'agent',
+        '[--module <path>] [--seat <seat>]',
+        "this session's claimed item, else the first open one its seat may take, claimed",
+    ),
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
@@ -454,10 +459,12 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     """The work-queue verb on task *slug*."""
     words = args.words
     if args.verb == 'next':
-        served, item = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd))
+        served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), seat=args.seat or '')
+        item = served.item
+        passed = ''.join(f'[task] skipped {ref}: assigned to {seat}\n' for ref, seat in served.skipped)
         return (
-            f'[task] next for {slug} (from {served} {item.source}): {item.line}\n'
-            f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served}'
+            f'{passed}[task] next for {slug} (from {served.task} {item.source}): {item.line}\n'
+            f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
         )
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate)

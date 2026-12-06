@@ -38,7 +38,7 @@ from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev.checkout import git_out
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 __all__ = [
     'DOOR',
@@ -48,7 +48,9 @@ __all__ = [
     'WEEK_DAYS',
     'Item',
     'Row',
+    'Served',
     'add',
+    'assigned_seat',
     'check',
     'claim',
     'done',
@@ -204,8 +206,16 @@ def _free_rows(root: Path, slug: str, fields: Mapping[str, str], rows: Sequence[
     ]
 
 
-def _nothing(root: Path, slug: str, seat: str, tasks: Mapping[str, Mapping[str, str]], rows: Sequence[Row]) -> str:
-    """The refusal when nothing is left for this seat: what other seats hold, and the doors."""
+def _nothing(
+    root: Path,
+    slug: str,
+    seat: str,
+    tasks: Mapping[str, Mapping[str, str]],
+    rows: Sequence[Row],
+    *,
+    skipped: Sequence[tuple[str, str]],
+) -> str:
+    """The refusal when nothing is left for this seat: what it skipped, what other seats hold, and the doors."""
     whom = f'seat {seat}' if seat else f'{slug} (its TASK.md names no seat:)'
     others: dict[str, int] = {}
     for other, fields in tasks.items():
@@ -220,13 +230,25 @@ def _nothing(root: Path, slug: str, seat: str, tasks: Mapping[str, Mapping[str, 
         if others
         else 'no other seat holds an open item either'
     )
+    passed = f'; skipped as assigned to another seat: {", ".join(f"{i} ({s})" for i, s in skipped)}' if skipped else ''
     return (
         f"no open item for {whom}: the {slug} backlog, its tasks' journal items and their {MAPS_DIR} rows are all "
-        f'claimed or closed; {elsewhere}.\n'
+        f'claimed or closed{passed}; {elsewhere}.\n'
         f'Door: the integrator adds one: python -m dev_lab.dev.task backlog add "<title>" --task {slug} '
         f'--source <#issue|D<n>> --estimate <n>d\n'
         f'See the queue: python -m dev_lab.dev.task backlog --task {slug}'
     )
+
+
+def assigned_seat(text: str, seats: Iterable[str], default: str) -> str:
+    """The seat *text* names (``seat: <s>``, ``for <s>`` or the bare seat name, any of *seats*), else *default*.
+
+    Seats are named today only in prose: a backlog title ``-- S-1 for the integrator's contracts module``, a
+    journal item's text, a map row's ``owner`` or ``capability``; so the known seats (every open task's ``seat:`` and
+    the caller's) are searched as whole words, the first in the text winning.
+    """
+    found = [(m.start(), s) for s in set(seats) if s and (m := re.search(rf'(?<![\w-]){re.escape(s)}(?![\w-])', text))]
+    return min(found)[1] if found else default
 
 
 def _take(root: Path, task: str, source: str, title: str, mine: str) -> Item:
@@ -238,13 +260,44 @@ def _take(root: Path, task: str, source: str, title: str, mine: str) -> Item:
     return item
 
 
-def claim(root: Path, slug: str, session: str, rows: Sequence[Row] = ()) -> tuple[str, Item]:
-    """*session*'s unfinished claim, else the first open item it may take, now claimed; the served task and item.
+def _fallback(
+    root: Path,
+    tasks: Sequence[str],
+    fields: Mapping[str, Mapping[str, str]],
+    rows: Sequence[Row],
+    *,
+    mine: str,
+    other: Callable[[str, str, str], bool],
+) -> tuple[str, Item] | None:
+    """The first open journal item, then map row, of *tasks* that *other* does not skip, now claimed."""
+    for task in tasks:
+        if found := next((o for o in _open_items(root, task) if not other(task, f'O{o.n}', o.text)), None):
+            return task, _take(root, task, f'O{found.n}', found.text, mine)
+    for task in tasks:
+        owned = _free_rows(root, task, fields.get(task, {}), rows)
+        if row := next((r for r in owned if not other(task, r.id, f'{r.owner} {r.title}')), None):
+            return task, _take(root, task, row.id, row.title, mine)
+    return None
 
-    The order: *slug*'s backlog; then, over the tasks whose ``seat:`` is *slug*'s (*slug* first, then by slug), each
-    task's open journal items ``O<n>``; then the map *rows* (:func:`map_rows`) each task owns. A journal item or row
-    is claimed by entering it into its task's backlog with that source, so ``task backlog done`` retires it and no
-    second session takes it.
+
+@dataclass(frozen=True)
+class Served:
+    """What :func:`claim` served: the task, the item, and every ``(id, seat)`` it skipped as another seat's."""
+
+    task: str
+    item: Item
+    skipped: tuple[tuple[str, str], ...] = ()
+
+
+def claim(root: Path, slug: str, session: str, rows: Sequence[Row] = (), *, seat: str = '') -> Served:
+    """*session*'s unfinished claim, else the first open item it may take, now claimed (:class:`Served`).
+
+    *seat* is the caller's seat, *slug*'s ``seat:`` when not given (no seat is derived, D480). The order: *slug*'s
+    backlog; then, over *slug* and the tasks whose ``seat:`` is *seat* (by slug), each task's open journal items
+    ``O<n>``; then the map *rows* (:func:`map_rows`) each task owns. An item whose text names another seat, or whose
+    task's ``seat:`` is another and its text names none (:func:`assigned_seat`), is skipped and listed. A journal
+    item or row is claimed by entering it into its task's backlog with that source, so ``task backlog done`` retires
+    it and no second session takes it.
     """
     if not session:
         msg = 'no session to claim for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
@@ -252,23 +305,29 @@ def claim(root: Path, slug: str, session: str, rows: Sequence[Row] = ()) -> tupl
     mine = f'claimed:{session}'
     with locked(root):
         fields = _open_fields(root)
-        seat = fields.get(slug, {}).get('seat', '').strip()
+        seat = seat or fields.get(slug, {}).get('seat', '').strip()
+        known = [f.get('seat', '').strip() for f in fields.values()] + [seat]
         tasks = [slug, *(t for t, f in fields.items() if seat and f.get('seat', '').strip() == seat and t != slug)]
+        skipped: list[tuple[str, str]] = []
+
+        def other(task: str, ref: str, text: str) -> bool:
+            owner = assigned_seat(text, known, fields.get(task, {}).get('seat', '').strip())
+            if seat and owner and owner != seat:
+                skipped.append((ref if task == slug else f'{task}:{ref}', owner))
+                return True
+            return False
+
         for task in tasks:
             if held := next((i for i in items(root, task) if i.state == mine), None):
-                return task, held
+                return Served(task, held)
         queue = items(root, slug)
-        if free := next((i for i in queue if i.state == 'open'), None):
+        if free := next((i for i in queue if i.state == 'open' and not other(slug, i.id, i.title)), None):
             item = Item(free.id, mine, free.days, free.source, free.title)
             _write(root, slug, [item if i.id == free.id else i for i in queue], f'chore(tasks): {slug} claim {item.id}')
-            return slug, item
-        for task in tasks:
-            if found := _open_items(root, task):
-                return task, _take(root, task, f'O{found[0].n}', found[0].text, mine)
-        for task in tasks:
-            if owned := _free_rows(root, task, fields.get(task, {}), rows):
-                return task, _take(root, task, owned[0].id, owned[0].title, mine)
-        raise TaskRefused(_nothing(root, slug, seat, fields, rows))
+            return Served(slug, item, tuple(skipped))
+        if (taken := _fallback(root, tasks, fields, rows, mine=mine, other=other)) is not None:
+            return Served(*taken, skipped=tuple(skipped))
+        raise TaskRefused(_nothing(root, slug, seat, fields, rows, skipped=skipped))
 
 
 def done(root: Path, slug: str, item_id: str) -> Item:
