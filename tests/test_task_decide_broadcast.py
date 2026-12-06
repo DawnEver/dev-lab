@@ -15,10 +15,15 @@ _DAY = '2026-11-30'
 
 
 class _Forge:
-    def __init__(self, body: str = '', *, down: bool = False) -> None:
-        self.body, self.down = body, down
+    def __init__(self, body: str = '', *, down: bool = False, boards: tuple[int, ...] = (10,)) -> None:
+        self.body, self.down, self.boards = body, down, boards
+        self.found: list[str] = []
         self.comments: list[tuple[int, str]] = []
         self.edits: list[int] = []
+
+    def labeled(self, label: str) -> tuple[int, ...]:
+        self.found.append(label)
+        return self.boards
 
     def view(self, number: int) -> str:
         del number
@@ -42,7 +47,7 @@ def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
     for key in ('GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_EMAIL'):
         monkeypatch.setenv(key, 't@x')
     root = plant_ledger()
-    open_task(root, 'v1-migration', extra='broadcast: 10\n')
+    open_task(root, 'v1-migration', extra='broadcast: board\n')
     (root / 'v1-migration' / 'JOURNAL.md').write_text(
         '- 2026-10-01 D1 [standing]: (1) one bucket (5) results kept forever\n- 2026-10-02 D2: not standing\n',
         encoding='utf-8',
@@ -96,9 +101,41 @@ def test_a_forge_outage_leaves_the_row_journaled_and_names_the_rebroadcast(ledge
     assert '- D3 (2026-11-30): x' in forge.body
 
 
-def test_a_task_naming_no_broadcast_issue_refuses_the_broadcast(ledger: Path) -> None:
+def test_the_board_role_resolves_to_the_one_open_board_labeled_issue(ledger: Path) -> None:
+    """`broadcast: board` names the issue by role: a renumbered board (#705) is found by its label."""
+    forge = _Forge(_generated(ledger), boards=(705,))
+    task.decide('v1-migration', 'x', standing=True, broadcast=forge, date=_DAY)
+    assert forge.found == ['board']
+    assert forge.edits == [705]
+
+
+def _journal(root: Path) -> str:
+    return (root / 'v1-migration' / 'JOURNAL.md').read_text(encoding='utf-8')
+
+
+@pytest.mark.parametrize(('boards', 'said'), [((), r'no open issue'), ((705, 706), r'#705, #706')])
+def test_zero_or_two_board_issues_refuse_before_writing(ledger: Path, boards: tuple[int, ...], said: str) -> None:
+    forge = _Forge(_generated(ledger), boards=boards)
+    with pytest.raises(TaskRefused, match=rf'(?s){said}.*label `board`'):
+        task.decide('v1-migration', 'x', standing=True, broadcast=forge, date=_DAY)
+    assert 'D3' not in _journal(ledger)
+    assert forge.edits == []
+
+
+def test_a_task_naming_no_broadcast_role_refuses_before_writing(ledger: Path) -> None:
     (ledger / 'v1-migration' / 'TASK.md').write_text('---\nstatus: open\n---\n', encoding='utf-8')
-    with pytest.raises(TaskRefused, match=r'(?s)names no broadcast issue.*Door: add `broadcast: <issue number>`'):
+    forge = _Forge()
+    with pytest.raises(TaskRefused, match=r'(?s)names no broadcast role.*Door: add `broadcast: board`'):
+        task.decide('v1-migration', 'x', broadcast=forge, date=_DAY)
+    assert 'D3' not in _journal(ledger)
+    assert forge.found == []
+
+
+def test_a_numeric_broadcast_is_refused_naming_the_role_form(ledger: Path) -> None:
+    """One form: a hardcoded number goes stale when the board is renumbered, so it is refused."""
+    path = ledger / 'v1-migration' / 'TASK.md'
+    path.write_text(path.read_text(encoding='utf-8').replace('broadcast: board', 'broadcast: 10'), encoding='utf-8')
+    with pytest.raises(TaskRefused, match=r'(?s)broadcast: 10.*Door: add `broadcast: board`'):
         task.decide('v1-migration', 'x', broadcast=_Forge(), date=_DAY)
 
 
@@ -115,4 +152,4 @@ def test_a_dry_run_rebroadcast_names_its_issue_and_touches_no_forge(
     monkeypatch.setattr(task._task_broadcast, 'ForgeBroadcast', _no_forge)
     argv = ['rulings', '--broadcast', '--dry-run', '--task', 'v1-migration']
     assert task.main(argv, cwd=tmp_path) == 0
-    assert 'would regenerate #10 from the v1-migration journal' in capsys.readouterr().out
+    assert 'would regenerate the board issue from the v1-migration journal' in capsys.readouterr().out

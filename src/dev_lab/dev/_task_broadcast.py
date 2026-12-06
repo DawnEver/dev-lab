@@ -1,7 +1,8 @@
 """A TASK'S STANDING ORDERS, GENERATED: the broadcast issue body is a view of the journal (workflow design 4.2, M4).
 
-Split out of :mod:`dev_lab.dev.task` along its own seam: that module writes the journal; this one renders the body
-of the issue ``TASK.md`` names as ``broadcast: <number>`` (v1's #10) from it and reaches the forge. The body is every
+Split out of :mod:`dev_lab.dev.task` along its own seam: that module writes the journal; this one renders the body of
+the issue ``TASK.md`` names BY ROLE as ``broadcast: board`` (the ONE open issue carrying the D410 board's label, found
+through the forge at each broadcast, so a renumbered board is followed) from it and reaches the forge. The body is every
 live ``standing`` decision, newest first, a wholly superseded row dropped and a superseded item named; it ends in a
 digest marker, so a body edited by hand is DETECTED (:func:`hand_edited`) before the next broadcast overwrites it.
 Nothing here posts without a journal row: :func:`dev_lab.dev.task.decide` journals first, then calls :func:`publish`.
@@ -16,6 +17,7 @@ from typing import TYPE_CHECKING, Final, Protocol
 
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.forgeclient import client_for
+from dev_lab.dev.forgelabels import NotOneIssue, labeled_issues, one_labeled_issue
 from dev_lab.dev.taskjournal import superseded
 
 if TYPE_CHECKING:
@@ -24,6 +26,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'REBROADCAST',
+    'ROLES',
     'Broadcast',
     'ForgeBroadcast',
     'hand_edited',
@@ -31,16 +34,23 @@ __all__ = [
     'publish',
     'refuse_hand_edit',
     'render',
+    'role_of',
 ]
 
 #: The last line of a generated body: the sha-256 (16 hex) of everything above it.
 _MARKER: Final = re.compile(r'\n<!-- dev_lab\.dev\.task broadcast sha256:([0-9a-f]{16}) -->\s*$')
 #: The door that regenerates the body from the journal alone.
 REBROADCAST: Final = 'python -m dev_lab.dev.task rulings --broadcast'
+#: ``broadcast: <role>`` -> the label whose ONE open issue plays it (D410: the board issue carries ``board``).
+ROLES: Final = {'board': 'board'}
 
 
 class Broadcast(Protocol):
-    """The forge side of a broadcast: read and replace an issue body, post one comment."""
+    """The forge side of a broadcast: find issues by label, read and replace an issue body, post one comment."""
+
+    def labeled(self, label: str) -> tuple[int, ...]:
+        """Every open issue labeled *label*."""
+        ...
 
     def view(self, number: int) -> str:
         """The body of issue *number*."""
@@ -61,6 +71,9 @@ class ForgeBroadcast:
     def __init__(self, cwd: Path, *, client: Client | None = None) -> None:
         self._client = client if client is not None else client_for(Path(cwd))
 
+    def labeled(self, label: str) -> tuple[int, ...]:
+        return labeled_issues(self._client, label)
+
     def view(self, number: int) -> str:
         return self._client.issue_view(number).body
 
@@ -71,17 +84,29 @@ class ForgeBroadcast:
         self._client.issue_comment(number, body)
 
 
-def issue_of(found: Record) -> int:
-    """The broadcast issue *found*'s ``TASK.md`` names; refused naming the field when it names none."""
-    raw = found.fields.get('broadcast', '').lstrip('#')
-    if not raw.isdigit():
-        msg = (
-            f'task {found.slug} names no broadcast issue, so a ruling has nowhere to be broadcast.\n'
-            f'Door: add `broadcast: <issue number>` to {(found.dir / "TASK.md").as_posix()} (the issue whose body '
-            'carries the standing orders), or decide without --broadcast'
-        )
-        raise TaskRefused(msg)
-    return int(raw)
+def role_of(found: Record) -> str:
+    """The broadcast role *found*'s ``TASK.md`` names; refused naming the field and its form when absent or unknown."""
+    raw = found.fields.get('broadcast', '')
+    if raw in ROLES:
+        return raw
+    where = (found.dir / 'TASK.md').as_posix()
+    said = f'names `broadcast: {raw}`, no role of {sorted(ROLES)}' if raw else 'names no broadcast role'
+    msg = (
+        f'task {found.slug} {said}, so a ruling has nowhere to be broadcast.\n'
+        f'Door: add `broadcast: board` to {where} (the issue labeled `board` carries the standing orders; no '
+        '`task` verb sets this field: seat/modules are the only TASK.md fields it edits), or decide without '
+        '--broadcast'
+    )
+    raise TaskRefused(msg)
+
+
+def issue_of(found: Record, broadcast: Broadcast) -> int:
+    """The number of the ONE open issue playing *found*'s broadcast role; zero or two are refused by name."""
+    label = ROLES[role_of(found)]
+    try:
+        return one_labeled_issue(broadcast.labeled(label), label, f'task {found.slug}')
+    except NotOneIssue as none:
+        raise TaskRefused(str(none)) from None
 
 
 def _digest(text: str) -> str:
@@ -124,9 +149,11 @@ def refuse_hand_edit(number: int, body: str) -> None:
         raise TaskRefused(msg)
 
 
-def publish(found: Record, broadcast: Broadcast, *, comment: str = '') -> None:
-    """Regenerate *found*'s broadcast body and post *comment* (when given); a forge failure names the rebroadcast."""
-    number = issue_of(found)
+def publish(found: Record, broadcast: Broadcast, number: int, *, comment: str = '') -> None:
+    """Regenerate *found*'s broadcast body on issue *number* (:func:`issue_of`) and post *comment* (when given).
+
+    A forge failure names the rebroadcast.
+    """
     try:
         broadcast.edit(number, render(found))
         if comment:
