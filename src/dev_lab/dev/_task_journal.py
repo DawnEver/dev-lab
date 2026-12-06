@@ -161,6 +161,9 @@ def decide(
     if reason:
         try:
             said = taskproof.user_said(reason)
+        except taskproof.Mangled as why:
+            msg = f'decide refused, nothing written: {why}'
+            raise TaskRefused(msg) from why
         except taskproof.Unsaid as why:
             if questions:
                 msg = (

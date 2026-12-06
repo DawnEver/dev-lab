@@ -465,7 +465,9 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('words', nargs='*')
     parser.add_argument('--task')
     parser.add_argument('--line', type=int)
-    parser.add_argument('--reason')
+    reasons = parser.add_mutually_exclusive_group()
+    reasons.add_argument('--reason')
+    reasons.add_argument('--reason-file', help="the reason read as UTF-8 from a file ('-': stdin); argv can lose it")
     parser.add_argument('--journal-only')
     parser.add_argument('--dry-run', action='store_true')
     parser.add_argument('--take', action='store_true')
@@ -488,6 +490,8 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--answers', action='append')
     parser.add_argument('--module')
     args = parser.parse_args(argv)
+    if args.reason_file:
+        args.reason = _read_reason(args.reason_file)
     try:
         said = _run(args, cwd or Path.cwd())
     except (
@@ -504,6 +508,13 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         emit(said)
     _warn_ahead()
     return 0
+
+
+def _read_reason(path: str) -> str:
+    """The reason in file *path* ('-': stdin), read as UTF-8 so no code page crosses it (argv on Windows can)."""
+    if path == '-':
+        return sys.stdin.buffer.read().decode('utf-8') if hasattr(sys.stdin, 'buffer') else sys.stdin.read()
+    return Path(path).read_text(encoding='utf-8')
 
 
 def _warn_ahead() -> None:
