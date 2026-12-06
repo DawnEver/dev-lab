@@ -27,7 +27,7 @@ a refusal of a second root can name that door.
 from __future__ import annotations
 
 import urllib.parse
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -43,6 +43,7 @@ __all__ = [
     'ORIGIN',
     'PROTECTED',
     'Verdict',
+    'ancestry',
     'discarded',
     'grant',
     'granted',
@@ -149,15 +150,34 @@ def would_discard(root: Path, sha: str, integration: str) -> str:
     return f'{len(commits)} commit(s) ({shown or "none"}) with content in: {", ".join(files) or "none"}'
 
 
-def landed(root: Path, sha: str, holders: Sequence[str]) -> bool:
+def landed(
+    root: Path, sha: str, holders: Sequence[str], *, ancestors: Mapping[str, frozenset[str]] | None = None
+) -> bool:
     """*sha* is an ancestor of one of *holders*, and the merge bringing it there kept its content (:func:`discarded`).
 
     The landed predicate every survey, policy and queue reads: ancestry alone reads an ``-s ours`` discard as landed.
+    *ancestors* (:func:`ancestry`) answers the ancestry of many shas without a git process each.
     """
-    return any(
-        git_out(root, 'merge-base', '--is-ancestor', sha, holder) is not None and discarded(root, sha, holder) is None
-        for holder in holders
-    )
+
+    def under(holder: str) -> bool:
+        if ancestors is not None and holder in ancestors:
+            return sha in ancestors[holder]
+        return git_out(root, 'merge-base', '--is-ancestor', sha, holder) is not None
+
+    return any(under(holder) and discarded(root, sha, holder) is None for holder in holders)
+
+
+def ancestry(root: Path, holders: Sequence[str], refs: str) -> dict[str, frozenset[str]]:
+    """``{holder: the tips under *refs* it contains}`` -- ONE ``for-each-ref --merged`` per holder, not one per ref.
+
+    A holder git cannot answer for is left out, so :func:`landed` asks it per sha.
+    """
+    found: dict[str, frozenset[str]] = {}
+    for holder in holders:
+        listed = git_out(root, 'for-each-ref', f'--merged={holder}', '--format=%(objectname)', refs)
+        if listed is not None:
+            found[holder] = frozenset(listed.split())
+    return found
 
 
 def discarded(root: Path, sha: str, holder: str) -> tuple[str, tuple[str, ...]] | None:

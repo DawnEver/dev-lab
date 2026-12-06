@@ -84,7 +84,7 @@ from lab_commons.compute.model import (
     Schedule,
     starved,
 )
-from lab_commons.hpc.needsets import scarce_parts, vocabulary_at
+from lab_commons.hpc.needsets import scarce_parts
 from lab_commons.hpc.retired import RETIRED
 from lab_commons.hpc.shell import FULL, INCREMENTAL
 
@@ -108,6 +108,7 @@ from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
 from dev_lab.dev.roles import HPC, TESTS, optional_needs_at, optional_parts, roles_at
+from dev_lab.dev.vocabularies import vocabulary
 
 __all__ = [
     'NOT_ADMITTED',
@@ -348,6 +349,7 @@ def candidates(
     trains = train_refs(root)
     whens = commit_times(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
     hosts = origin_hosts(root, (sha for _, sha, *_ in served))
+    cargostep.prefetch(root, (sha for _, sha, *_ in served))  # a few git processes for every sha's workspaces
     unjudged = 0
     for ref, sha, kind, labels, number, pr_author in served:
         judged = judging()
@@ -404,7 +406,7 @@ def _with_cargo(root: Path, client: Client, sha: str, needed: Sequence[str]) -> 
 def _scarce(root: Path, sha: str) -> frozenset[str]:
     """The scarce resources commit *sha* declares (:mod:`dev_lab.dev.forgescarce`); none when unreadable."""
     try:
-        return frozenset(vocabulary_at(root, sha).scarce)
+        return frozenset(vocabulary(root, sha).scarce)
     except ValueError, OSError, subprocess.SubprocessError:
         return frozenset()
 

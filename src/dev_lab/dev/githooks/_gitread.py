@@ -151,34 +151,8 @@ def _line_paths(root: Path, line: PushLine) -> tuple[str, ...]:
     """The paths one pushed ref line changes (:func:`pushed_paths`)."""
     if line.deleted:
         return ()
-    known = _has_commit(root, line.remote_sha)
-    if not (known and line.remote_sha != ZERO_SHA) and (base := _integration_base(root, line.local_sha)):
-        # A NEW ref: what it adds over integration is ONE tree diff from their merge-base. `log --cc` over every
-        # unpushed merge of an integration branch outran the git wall on its first push (v1 #3320).
-        out = git(root, 'diff', '--name-only', '--diff-filter=ACMR', '-z', base, line.local_sha)
-    else:
-        out = git(root, 'log', *push_range(line, known=known))
+    out = git(root, 'log', *push_range(line, known=_has_commit(root, line.remote_sha)))
     return tuple(dict.fromkeys(path.strip() for path in out.split('\0') if path.strip()))
-
-
-def _integration_base(root: Path, sha: str) -> str | None:
-    """The merge-base of *sha* and ``origin/<integration>``; ``None`` when no integration ref is here."""
-    from dev_lab.dev.checkoutfollow import integration  # noqa: PLC0415 -- only a new ref's push pays for it
-
-    try:
-        name = integration(root)
-    except subprocess.CalledProcessError, OSError, ValueError:
-        return None
-    if not name:
-        return None
-    done = _door.run(
-        [_GIT, '-C', str(root), 'merge-base', sha, f'refs/remotes/origin/{name}'],
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=GIT_TIMEOUT_S,
-    )
-    return (done.stdout.strip() or None) if done.returncode == 0 else None
 
 
 def push_range(line: PushLine, *, known: bool) -> tuple[str, ...]:

@@ -14,6 +14,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from _forge_fake import Loopback, Recorder, answer, client, credential_env, git_out, make_repo, run_git, serve
@@ -504,9 +505,12 @@ def test_a_request_is_declared_once_per_queue_read(server, tmp_path: Path, monke
     }  # fmt: skip
     answer('GET', f'{API}/statuses/{tips["feat/a"]}', (200, [status]))
     asked: list[tuple[str, str, tuple[str, ...]]] = []
+    sized: list[int] = []
+    monkeypatch.setattr(forgequeue, 'Capacity', SimpleNamespace(read=lambda: sized.append(1)))
 
-    def declared(_root: Path, sha: str, producer: str, paths=()) -> object:
+    def declared(_root: Path, sha: str, producer: str, paths=(), *, capacity=lambda: None) -> object:
         asked.append((sha, producer, tuple(paths)))
+        capacity()
         refusal = 'planted: no such producer'
         raise UndeclaredRequest(refusal)
 
@@ -514,6 +518,7 @@ def test_a_request_is_declared_once_per_queue_read(server, tmp_path: Path, monke
     monkeypatch.setattr(forgequeue, 'declared_request', declared)
     seen = forgequeue.view(repo, client(FORGE, Loopback(server)), fetch=lambda _root: None)
     assert asked == [(tips['feat/a'], 'tests', ('tests/test_x.py',))]
+    assert sized == [1], 'the box size is read once per queue read, not per request (72 GPU probes, 2026-12-03)'
     blocked = next(row['blocked'] for row in seen['queue'] if row['candidate'].startswith('request/tests@'))
     assert blocked == 'planted: no such producer'
 

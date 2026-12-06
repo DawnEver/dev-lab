@@ -29,11 +29,11 @@ from __future__ import annotations
 import gzip
 import json
 import subprocess
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
-from lab_commons.hpc.needsets import scarce_parts, vocabulary_at
+from lab_commons.hpc.needsets import scarce_parts
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev.footprint import Footprints
@@ -44,6 +44,9 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.lockreach import resolve_lock
 from dev_lab.dev.partrows import row_part
 from dev_lab.dev.platformparts import BASE, derived, part_context, parts_of
+from dev_lab.dev.trialmerge import forks
+from dev_lab.dev.vocabularies import prefetch as prefetch_vocabularies
+from dev_lab.dev.vocabularies import vocabulary
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,7 +54,7 @@ if TYPE_CHECKING:
     from dev_lab.dev.forgestatus import CommitStatus
     from dev_lab.dev.forgework import Client
 
-__all__ = ['GREEN_LOOKBACK', 'SESSION_TRAILERS', 'files_by_part', 'red_alarms', 'unreached']
+__all__ = ['GREEN_LOOKBACK', 'SESSION_TRAILERS', 'files_by_part', 'prefetch', 'red_alarms', 'unreached']
 
 #: How many first-parent integration commits :func:`red_alarms` reads back for a scarce part's last green.
 GREEN_LOOKBACK: Final = 64
@@ -60,6 +63,7 @@ SESSION_TRAILERS: Final = ('Lab-Session', 'Claude-Session')
 
 _SETTLED: Final = frozenset({'success', 'failure'})
 _REACHED: dict[tuple[str, str, str], frozenset[str]] = {}  # (root, base, head) -> waived parts, per process
+_FORKS: dict[tuple[str, str, str], str] = {}  # (root, tip, head) -> their merge-base, per process (prefetch)
 
 
 def files_by_part(record: Mapping[str, Any]) -> dict[str, frozenset[str]]:
@@ -80,6 +84,22 @@ def _record(client: Client, status: CommitStatus) -> Mapping[str, Any] | None:
         return None
 
 
+def prefetch(root: Path, integration: str, heads: Iterable[str]) -> None:
+    """Read, for every one of *heads*, its declaration and its fork from *integration* -- one git walk each.
+
+    :func:`unreached` then asks git nothing per head for them (a merge-base per open PR cost seconds each on a
+    large Windows checkout); a fork the walk cannot name alone is still read per head when asked.
+    """
+    heads = list(dict.fromkeys(heads))
+    prefetch_vocabularies(root, heads)
+    tip = f'refs/remotes/origin/{integration}'
+    try:
+        found = forks(root, heads, tip)
+    except ValueError, subprocess.SubprocessError:
+        return
+    _FORKS.update({(str(root), tip, head): fork for head, fork in found.items()})
+
+
 def unreached(
     root: Path,
     client: Client,
@@ -95,14 +115,17 @@ def unreached(
     Memoized per (root, merge-base, head) for the life of the process. Any doubt waives nothing (module docstring).
     """
     try:
-        scarce = frozenset(vocabulary_at(root, head).scarce)
+        scarce = frozenset(vocabulary(root, head).scarce)
     except ValueError, subprocess.SubprocessError:
         return frozenset()
     wanted = scarce_parts({row_part(name) for name in derived(statuses)}, scarce)
     settled = [one for one in statuses if one.context == part_context(BASE) and one.state in _SETTLED]
     base_status = settled[-1] if settled else None  # latest-per-context or oldest-first history: the last
-    fork = _git(root, 'merge-base', f'refs/remotes/origin/{integration}', head)
-    if not wanted or base_status is None or not fork:
+    if not wanted or base_status is None:
+        return frozenset()
+    tip = f'refs/remotes/origin/{integration}'
+    fork = _FORKS.get((str(root), tip, head)) or _git(root, 'merge-base', tip, head)
+    if not fork:
         return frozenset()
     key = (str(root), fork, head)
     if key not in _REACHED:
@@ -141,7 +164,7 @@ def red_alarms(
     if not tip:
         return []
     try:
-        scarce = frozenset(vocabulary_at(root, tip).scarce)
+        scarce = frozenset(vocabulary(root, tip).scarce)
     except ValueError, subprocess.SubprocessError:
         return []
     if not scarce:

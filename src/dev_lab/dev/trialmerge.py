@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 __all__ = [
     'Trial',
     'contains',
+    'forks',
     'merged_at',
     'present',
     'reach',
@@ -134,6 +135,28 @@ def reach(graph: Mapping[str, tuple[str, ...]], start: str) -> frozenset[str]:
             seen.add(sha)
             todo.extend(parent for parent in graph[sha] if parent in graph)
     return frozenset(seen)
+
+
+def forks(root: Path, heads: Iterable[str], tip: str, *, timeout_s: float = _GIT_TIMEOUT_S) -> dict[str, str]:
+    """``git merge-base <tip> <head>`` for every one of *heads* this store holds, from ONE :func:`unmerged` walk.
+
+    A head *tip* already holds is its own fork. Otherwise its fork is the one commit of *tip*'s history its unmerged
+    commits stand on; a head standing on SEVERAL (a merge from integration in between) is left out, since the best
+    of them needs git's own merge-base -- the caller asks that one alone.
+    """
+    asked = list(dict.fromkeys(heads))
+    have = present(root, asked, timeout_s=timeout_s)
+    held = [head for head in asked if head in have]
+    graph = unmerged(root, held, tip, timeout_s=timeout_s) if held else {}
+    found: dict[str, str] = {}
+    for head in held:
+        if head not in graph:
+            found[head] = head
+            continue
+        edge = {parent for sha in reach(graph, head) for parent in graph[sha] if parent not in graph}
+        if len(edge) == 1:
+            found[head] = edge.pop()
+    return found
 
 
 def contains(root: Path, target: str, tip: str) -> bool:

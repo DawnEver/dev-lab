@@ -46,6 +46,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.parse
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -61,7 +62,7 @@ from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hour
 from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_task, discard
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.deletejudge import ORIGIN, landed, would_discard
+from dev_lab.dev.deletejudge import ORIGIN, ancestry, landed, would_discard
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgealarm import PRUNED, STALE_BRANCH, Alarm
 from dev_lab.dev.forgeclient import client_for
@@ -79,7 +80,10 @@ __all__ = [
     'EPHEMERAL',
     'EVENT',
     'MERGED',
+    'NOT_JUDGED',
     'STALE',
+    'SURVEY_BUDGET_S',
+    'UNJUDGED',
     'UNKNOWN_IDLE',
     'UNMERGED',
     'Row',
@@ -105,6 +109,12 @@ DELETABLE: Final = 'deletable'
 STALE: Final = 'stale'
 #: Listed, never acted on: the forge records no push or PR activity, so how long it sat idle is UNKNOWN.
 UNKNOWN_IDLE: Final = 'unknown-idle'
+#: Listed, never acted on: the survey's git budget was spent before its landing was judged.
+UNJUDGED: Final = 'unjudged'
+#: The rule of an :data:`UNJUDGED` row.
+NOT_JUDGED: Final = 'not judged (git budget spent)'
+#: The survey's whole local git budget, seconds: past it a row is :data:`UNJUDGED`, never a stalled verb.
+SURVEY_BUDGET_S: Final = 60.0
 
 _HOUR_S: Final = 3600.0
 #: The forge's answer for a branch that does not exist.
@@ -144,6 +154,7 @@ def survey(
     open_heads: Iterable[str],
     now: datetime,
     activity: Activity,
+    judging: Callable[[], bool] = lambda: True,
 ) -> tuple[Row, ...]:
     """Every undeclared origin branch of *root* idle past the grace, as a :class:`Row`; read from local refs.
 
@@ -151,6 +162,10 @@ def survey(
     the forge does not record is an :data:`UNKNOWN` row, listed and never deleted. MERGED is LANDED -- an ancestor
     of integration or the trunk whose landing merge kept its content (:func:`~dev_lab.dev.deletejudge.landed`);
     a branch only an ``-s ours`` merge made an ancestor is UNMERGED.
+
+    Ancestry is read for every branch at once (:func:`~dev_lab.dev.deletejudge.ancestry`, one git per holder, not
+    one per branch). A row reached once *judging* says no git time is left is :data:`UNJUDGED`: listed, never acted
+    on -- a false "merged" deletes work, so an unjudged row is neither merged nor stale.
 
     Raises:
         OSError: git could not list origin's refs -- an unread origin is not a clean one.
@@ -163,6 +178,7 @@ def survey(
     keep = branchset.declared | {policy.integration, policy.trunk, 'HEAD'}
     heads = frozenset(open_heads)
     holders = _holders(root, policy)
+    ancestors = ancestry(root, holders, ORIGIN)
     rows: list[Row] = []
     for line in listed.splitlines():
         ref, sha, stamp = line.split('\t')
@@ -175,24 +191,50 @@ def survey(
             continue
         if branchset.is_ephemeral(name) and name in heads:
             continue  # its open PR owns it
-        merged = landed(root, sha, holders)
-        if idle_h is None:
-            rows.append(Row(name, sha, MERGED if merged else UNMERGED, UNKNOWN_IDLE, None))
-        elif not merged:
-            rows.append(Row(name, sha, UNMERGED, STALE, idle_h))
-        elif branchset.is_ephemeral(name):
-            rows.append(Row(name, sha, EPHEMERAL, DELETE, idle_h))
-        elif name not in heads:
-            rows.append(Row(name, sha, MERGED, DELETE if branchset.prune_merged else DELETABLE, idle_h))
+        if not judging():
+            rows.append(Row(name, sha, NOT_JUDGED, UNJUDGED, idle_h))
+            continue
+        row = _judged(name, sha, idle_h, merged=landed(root, sha, holders, ancestors=ancestors),
+                      branchset=branchset, heads=heads)  # fmt: skip
+        rows += [row] if row is not None else []
     return tuple(sorted(rows, key=lambda row: row.ref))
 
 
-def listing(root: Path, client: Client, *, now: datetime) -> tuple[Row, ...]:
-    """*root*'s declared branch set and policy, the open pull requests' heads, and the :func:`survey` they give."""
+def _judged(
+    name: str, sha: str, idle_h: float | None, *, merged: bool, branchset: BranchSet, heads: frozenset[str]
+) -> Row | None:
+    """The row of one idle branch whose landing was judged; ``None`` when a merged one is an open PR's head."""
+    if idle_h is None:
+        return Row(name, sha, MERGED if merged else UNMERGED, UNKNOWN_IDLE, None)
+    if not merged:
+        return Row(name, sha, UNMERGED, STALE, idle_h)
+    if branchset.is_ephemeral(name):
+        return Row(name, sha, EPHEMERAL, DELETE, idle_h)
+    if name not in heads:
+        return Row(name, sha, MERGED, DELETE if branchset.prune_merged else DELETABLE, idle_h)
+    return None
+
+
+def listing(
+    root: Path,
+    client: Client,
+    *,
+    now: datetime,
+    budget_s: float = SURVEY_BUDGET_S,
+    clock: Callable[[], float] = time.monotonic,
+) -> tuple[Row, ...]:
+    """*root*'s declared branch set and policy, the open pull requests' heads, and the :func:`survey` they give.
+
+    The survey's git work is bounded by *budget_s* on *clock*, its rows past it :data:`UNJUDGED`.
+    """
     heads = {pr.head for pr in pr_list(client)}
     policy = load_policy(root)
     activity = activity_of(client, policy.integration)
-    return survey(root, declared_branchset(root), policy, open_heads=heads, now=now, activity=activity)
+    until = clock() + budget_s
+    return survey(
+        root, declared_branchset(root), policy, open_heads=heads, now=now, activity=activity,
+        judging=lambda: clock() < until,
+    )  # fmt: skip
 
 
 def _live_tip(client: Client, name: str) -> str | None:
