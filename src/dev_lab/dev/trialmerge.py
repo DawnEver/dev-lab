@@ -12,6 +12,9 @@ asks whether the trunk can fast-forward. Each question is a pure read of the obj
   a git spawn on a large Windows repo costs seconds, so a caller judging every open PR must not spawn per PR
   (#1196: one walk per PR ate ``forge pr create``'s 900 s deadline).
 
+A caller may bound each read by its own *timeout_s* (``forge pr create``'s advice does, #1923: that local walk
+must not spend the network verb's deadline); the default is the family's git bound.
+
 FETCH-FREE, the caller's half: every ref named here must already be in the local object store.
 """
 
@@ -32,6 +35,7 @@ if TYPE_CHECKING:
 __all__ = [
     'Trial',
     'contains',
+    'forks',
     'merged_at',
     'present',
     'reach',
@@ -61,7 +65,9 @@ class Trial:
         return not self.conflicts
 
 
-def _git(root: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
+def _git(
+    root: Path, *args: str, stdin: str | None = None, timeout_s: float = _GIT_TIMEOUT_S
+) -> subprocess.CompletedProcess[str]:
     return _door.run(
         [_GIT, *args],
         cwd=root,
@@ -70,14 +76,14 @@ def _git(root: Path, *args: str, stdin: str | None = None) -> subprocess.Complet
         text=True,
         encoding='utf-8',
         errors='replace',
-        timeout=_GIT_TIMEOUT_S,
+        timeout=timeout_s,
         check=False,
     )
 
 
-def rev(root: Path, ref: str) -> str | None:
+def rev(root: Path, ref: str, *, timeout_s: float = _GIT_TIMEOUT_S) -> str | None:
     """The commit *ref* names in *root*, or ``None`` when it names none."""
-    done = _git(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}')
+    done = _git(root, 'rev-parse', '--verify', '--quiet', f'{ref}^{{commit}}', timeout_s=timeout_s)
     return done.stdout.strip() if done.returncode == 0 else None
 
 
@@ -97,21 +103,23 @@ def trial(root: Path, base: str, head: str) -> Trial:
     return Trial(behind=int(behind.stdout.strip()), conflicts=conflicts, tree=lines[0].strip() if lines else '')
 
 
-def present(root: Path, shas: Iterable[str]) -> frozenset[str]:
+def present(root: Path, shas: Iterable[str], *, timeout_s: float = _GIT_TIMEOUT_S) -> frozenset[str]:
     """The commits among *shas* this object store holds, read in one ``git cat-file --batch-check``."""
     asked = list(dict.fromkeys(shas))
     if not asked:
         return frozenset()
     lines = ''.join(f'{sha}\n' for sha in asked)
-    done = _git(root, 'cat-file', '--batch-check=%(objectname) %(objecttype)', stdin=lines)
+    done = _git(root, 'cat-file', '--batch-check=%(objectname) %(objecttype)', stdin=lines, timeout_s=timeout_s)
     held = {line.split()[0] for line in done.stdout.splitlines() if line.endswith(' commit')}
     return frozenset(sha for sha in asked if sha in held)
 
 
-def unmerged(root: Path, heads: Iterable[str], tip: str) -> dict[str, tuple[str, ...]]:
+def unmerged(
+    root: Path, heads: Iterable[str], tip: str, *, timeout_s: float = _GIT_TIMEOUT_S
+) -> dict[str, tuple[str, ...]]:
     """Every commit some of *heads* reaches and *tip* does not, mapped to its parents: ONE walk for all heads."""
     revs = ''.join(f'{head}\n' for head in dict.fromkeys(heads)) + f'--not\n{tip}\n'
-    done = _git(root, 'rev-list', '--parents', '--stdin', stdin=revs)
+    done = _git(root, 'rev-list', '--parents', '--stdin', stdin=revs, timeout_s=timeout_s)
     if done.returncode != 0:
         msg = f'cannot walk the open heads against {tip} in {root}: {done.stderr.strip()}'
         raise ValueError(msg)
@@ -127,6 +135,28 @@ def reach(graph: Mapping[str, tuple[str, ...]], start: str) -> frozenset[str]:
             seen.add(sha)
             todo.extend(parent for parent in graph[sha] if parent in graph)
     return frozenset(seen)
+
+
+def forks(root: Path, heads: Iterable[str], tip: str, *, timeout_s: float = _GIT_TIMEOUT_S) -> dict[str, str]:
+    """``git merge-base <tip> <head>`` for every one of *heads* this store holds, from ONE :func:`unmerged` walk.
+
+    A head *tip* already holds is its own fork. Otherwise its fork is the one commit of *tip*'s history its unmerged
+    commits stand on; a head standing on SEVERAL (a merge from integration in between) is left out, since the best
+    of them needs git's own merge-base -- the caller asks that one alone.
+    """
+    asked = list(dict.fromkeys(heads))
+    have = present(root, asked, timeout_s=timeout_s)
+    held = [head for head in asked if head in have]
+    graph = unmerged(root, held, tip, timeout_s=timeout_s) if held else {}
+    found: dict[str, str] = {}
+    for head in held:
+        if head not in graph:
+            found[head] = head
+            continue
+        edge = {parent for sha in reach(graph, head) for parent in graph[sha] if parent not in graph}
+        if len(edge) == 1:
+            found[head] = edge.pop()
+    return found
 
 
 def contains(root: Path, target: str, tip: str) -> bool:

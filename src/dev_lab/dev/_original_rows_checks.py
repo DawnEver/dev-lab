@@ -12,6 +12,7 @@ from typing import Final
 __all__ = ['ORIGINAL_MODULES']
 
 ORIGINAL_MODULES: Final[tuple[str, ...]] = (
+    'siblingprivates',  # ORIGINAL: NO-SIBLING-PRIVATES, D429 (2026-12-02): a consumer borrowed a sibling's privates
     'importedges',  # ORIGINAL: 2026-11-24, the family's one static import-edge reader for architecture tests
     'corechange',  # ZERO-CORE-CHANGE: application work leaves the core, else a recorded decision (2026-11-24), new here
     'nativefirst',  # NATIVE-FIRST: Python orchestrates, the native stage computes (2026-11-25), new here

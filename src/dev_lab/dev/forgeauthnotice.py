@@ -120,3 +120,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# the session-start token check: a refused forge token heard before an agent complains
+__provenance__ = ('original',)

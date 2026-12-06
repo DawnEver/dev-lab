@@ -1,6 +1,6 @@
 """WHO PERFORMS EACH FORGE ROLE OF A REPO: the family instance binds it once; this module is only the mechanism.
 
-A repo's PR lifecycle is five ROLES (:data:`ROLES`), each performed by one EXECUTOR of a KIND (toolchain D73,
+A repo's PR lifecycle is six ROLES (:data:`ROLES`), each performed by one EXECUTOR of a KIND (toolchain D73,
 2026-11-18, superseding the repo-declared ``producer`` of 2026-11-16 and the review's ``where``):
 
 * :data:`CI` -- the forge's own CI (GitHub Actions or Gitea Actions): :mod:`dev_lab.dev.ciworkflows` renders a job
@@ -22,12 +22,14 @@ THE BINDING IS THE FAMILY'S, NEVER A REPO'S: dev-lab names no machine and no clo
     merge = "ci"
     promote = { host = "<name>" }
     prune = "ci"
+    relock = "ci"                        # the default (:data:`DEFAULTS`): each forge's own CI relocks (D129, D131)
 
     [roles.repos."<owner>/<repo>"]       # optional: one repo's roles over its forge's
     tests = "ci"
 
-A role unbound for a repo, a kind its role cannot take (:data:`TAKES`), or an ``hpc`` binding no declared grant
-resolves is refused by name, naming the table to add (:class:`Unbound`). A process with no family layer -- a forge
+A role unbound for a repo takes its :data:`DEFAULTS` kind if it has one; else it, a kind its role cannot take
+(:data:`TAKES`), or an ``hpc`` binding no declared grant resolves is refused by name, naming the table to add
+(:class:`Unbound`). A process with no family layer -- a forge
 CI job -- reads the KINDS the render carried into its environment (:data:`ROLES_ENV`, rendered from this same
 binding by :mod:`dev_lab.dev.ciworkflows`), never a default.
 
@@ -36,7 +38,9 @@ A REPO DECLARES NO PLACEMENT (FORMATS-MIGRATE-ONCE): the protection table's ``pr
 one migration (:func:`retired_placement`).
 
 A PART MAY BE NOT REQUIRED (user ruling 2026-11-16). ``[tool.dev_lab.parts] optional_needs`` names RESOURCES; a part
-needing one is never a merge or promotion condition, and still runs wherever a host offers it.
+needing one is never a merge or promotion condition. It is a LOCAL need (user ruling 2026-12-04: "tests never run
+femm/jmag" on the forge): never a forge candidate (:func:`optional_needs_at`), and a request needing one is refused
+naming its door (:func:`local_need_refusal`).
 :func:`producible` says which parts the ``tests`` executor's kind posts.
 """
 
@@ -51,6 +55,7 @@ from pathlib import Path
 from typing import Any, Final
 
 from lab_commons.config import section
+from lab_commons.hpc.declared import pyproject_at
 from lab_commons.hpc.grants import declared_grants
 from lab_commons.hpc.needsets import BASE
 
@@ -61,6 +66,7 @@ from dev_lab.dev.partrows import needs_of_row, row_part
 
 __all__ = [
     'CI',
+    'DEFAULTS',
     'DUTIES',
     'HOST',
     'HPC',
@@ -68,6 +74,7 @@ __all__ = [
     'MERGE',
     'PROMOTE',
     'PRUNE',
+    'RELOCK',
     'REVIEW',
     'ROLES',
     'ROLES_ENV',
@@ -81,10 +88,13 @@ __all__ = [
     'bound_accounts',
     'executor_from',
     'host_refusals',
+    'local_need_refusal',
     'machine_layer',
+    'optional_needs_at',
     'optional_needs_from',
     'optional_parts',
     'performs',
+    'performs_on',
     'producible',
     'retired_placement',
     'roles_at',
@@ -98,8 +108,10 @@ REVIEW: Final = 'review'
 MERGE: Final = 'merge'
 PROMOTE: Final = 'promote'
 PRUNE: Final = 'prune'
+#: The rolling relock of the integration lock (``relock.yml``, D129, D131).
+RELOCK: Final = 'relock'
 #: Every role a repo's PR lifecycle has, in lifecycle order.
-ROLES: Final = (TESTS, REVIEW, MERGE, PROMOTE, PRUNE)
+ROLES: Final = (TESTS, REVIEW, MERGE, PROMOTE, PRUNE, RELOCK)
 
 #: The forge's own CI (GitHub Actions or Gitea Actions).
 CI: Final = 'ci'
@@ -116,7 +128,10 @@ TAKES: Final = {
     MERGE: (CI, HPC),
     PROMOTE: (CI, HOST),
     PRUNE: (CI, HPC, HOST),
+    RELOCK: (CI,),
 }
+#: The kind a role takes when the family binds it nowhere: the relock runs in each forge's own CI (D129, D131).
+DEFAULTS: Final = {RELOCK: CI}
 #: The ``[ops.<duty>]`` a :data:`HOST` bound to a role must carry.
 DUTIES: Final = {REVIEW: 'judge', PROMOTE: 'promote'}
 
@@ -173,7 +188,7 @@ class Roles:
     @classmethod
     def of_kinds(cls, **kinds: str) -> Roles:
         """Roles naming only kinds (a planted fixture, or what :data:`ROLES_ENV` carries)."""
-        return cls({role: Executor(kinds[role]) for role in ROLES})
+        return cls({role: Executor(kinds[role] if role in kinds else DEFAULTS[role]) for role in ROLES})
 
 
 def _is_hpc(value: object) -> bool:
@@ -239,6 +254,9 @@ def binding(layer: Mapping[str, Any], forge: str, repo: str, role: str) -> tuple
     elif role in table.get(forge, {}):
         where = f'[roles.{forge}] {role}'
         value = table[forge][role]
+    elif role in DEFAULTS:
+        where = f'[roles.{forge}] {role} (default)'
+        value = DEFAULTS[role]
     else:
         msg = (
             f'{repo} on {forge}: {role} is unbound -- bind it in [roles.{forge}] or [roles.repos."{repo}"] ({_SHAPES})'
@@ -357,6 +375,12 @@ def performs(roles: Roles, role: str, machine: str) -> bool:
     return executor.kind == HOST and executor.host == machine
 
 
+def performs_on(roles: Roles, role: str, grant_role: str) -> bool:
+    """Whether the cluster accounts of *grant_role* are the :data:`HPC` executor *roles* binds *role* to."""
+    executor = roles.of(role)
+    return bool(grant_role) and executor.kind == HPC and executor.grant_role == grant_role
+
+
 def _bindings(layer: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     table = layer.get('roles', {})
     found = {f'[roles.{forge}]': bound for forge, bound in table.items() if forge != 'repos'}
@@ -419,8 +443,29 @@ def optional_needs_from(text: str) -> frozenset[str]:
     return frozenset(value)
 
 
+def optional_needs_at(root: Path, sha: str) -> frozenset[str]:
+    """The ``optional_needs`` commit *sha* of *root* declares; none when its declaration is unreadable or malformed.
+
+    An unreadable declaration is refused by the reader that needs the rest of it, never here.
+    """
+    try:
+        return optional_needs_from(pyproject_at(root, sha))
+    except ValueError, OSError:  # TOMLDecodeError is a ValueError
+        return frozenset()
+
+
+def local_need_refusal(needs: Collection[str], optional: Collection[str]) -> str:
+    """Why work needing *needs* is no forge work -- a resource of *optional* among them -- ``''`` when it is."""
+    if not (local := sorted(set(needs) & set(optional))):
+        return ''
+    return (
+        f'needs {"+".join(local)}, a local need ([tool.dev_lab.parts] optional_needs; user ruling 2026-12-04): '
+        'the forge never runs it -- run it locally with `python -m dev_lab.dev.verify -- <paths>`'
+    )
+
+
 def optional_parts(parts: Iterable[str], optional: Collection[str]) -> frozenset[str]:
-    """Every row of *parts* that needs a resource of *optional*: run when offered, never a merge condition."""
+    """Every row of *parts* that needs a resource of *optional*: a local need, never a forge or merge condition."""
     return frozenset(part for part in parts if needs_of_row(part) & set(optional))
 
 

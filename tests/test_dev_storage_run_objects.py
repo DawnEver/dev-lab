@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import sys
 import textwrap
 from pathlib import Path
@@ -9,7 +10,7 @@ from pathlib import Path
 import pytest
 from lab_commons.compute.store import ArrivalMismatch
 from lab_commons.config import CONFIG_ENV
-from lab_commons.objects import OBJECTS_PREFIX
+from lab_commons.objects import REFERENCE
 from lab_commons.storage import Storage, declared
 
 from dev_lab.dev import forgeunit
@@ -23,7 +24,7 @@ import json, os, shutil, sys
 from pathlib import Path
 base = Path(os.environ['FAKE_RCLONE_ROOT'])
 argv = sys.argv[1:]
-at = next(i for i, a in enumerate(argv) if a in {'lsd', 'lsjson', 'copyto', 'deletefile'})
+at = next(i for i, a in enumerate(argv) if a in {'lsd', 'lsjson', 'size', 'copyto', 'deletefile'})
 args = [a for a in argv[at:] if not a.startswith('-')]
 def local(spec):
     remote, _, path = spec.partition(':')
@@ -42,6 +43,11 @@ elif verb == 'lsjson':
         sys.stderr.write('directory not found'); sys.exit(3)
     print(json.dumps([{'Path': p.relative_to(root).as_posix(), 'Size': p.stat().st_size}
                       for p in sorted(root.rglob('*')) if p.is_file()]))
+elif verb == 'size':
+    root = local(args[1])
+    if not root.is_dir():
+        sys.exit(3)
+    print(json.dumps({'bytes': sum(p.stat().st_size for p in root.rglob('*') if p.is_file())}))
 elif verb == 'copyto':
     src, dst = args[1], args[2]
     if ':' in src[2:]:
@@ -73,7 +79,9 @@ def _family(tmp_path: Path, *, runs: str | None = 'bucket:vault', placed: bool =
         secret.parent.mkdir(parents=True, exist_ok=True)
         secret.write_text('secret_access_key = "s3cr3t"\n', encoding='utf-8')
     remote = {'type': 's3', 'secret_keys': ['secret_access_key'], 'reach': {'credentials_file': str(secret)}}
-    return declared({}, {'storage': {'remotes': {'bucket': remote}, **({'runs': runs} if runs else {})}})
+    return declared(
+        {}, {'storage': {'remotes': {'bucket': remote}, **({'objects': runs, 'objects_cap': '1 GiB'} if runs else {})}}
+    )
 
 
 def _checkout(tmp_path: Path) -> Path:
@@ -91,15 +99,17 @@ def test_a_declared_reached_run_store_puts_and_gets_sha256_checked(
     conf = tmp_path / 'conf' / 'rclone.conf'
     objects = run_objects(_checkout(tmp_path), declared=_family(tmp_path), rclone=rclone, to=conf)
     assert objects is not None
-    assert (objects.remote, objects.prefix) == ('bucket:vault', OBJECTS_PREFIX)
+    assert (objects.remote, objects.cap) == ('bucket:vault', 2**30)
     assert objects.rclone[-1] == f'--config={conf}', 'every call reads the rendered config, never a default'
     big = tmp_path / 'big.bin'
     big.write_bytes(BIG)
-    ref = objects.put(big)
-    assert objects.get(ref, tmp_path / 'back.bin').read_bytes() == BIG
-    (root / 'bucket' / 'vault' / ref.ref).write_bytes(b'tampered')
+    sha256 = hashlib.sha256(BIG).hexdigest()
+    lock = {sha256}  # the lock row naming the file is written before it goes up
+    stored = objects.put(big, lock=lock, kind=REFERENCE)
+    assert objects.fetch(sha256, tmp_path / 'back.bin', lock=lock).read_bytes() == BIG
+    (root / 'bucket' / 'vault' / stored.key).write_bytes(b'tampered')
     with pytest.raises(ArrivalMismatch):
-        objects.get(ref, tmp_path / 'again.bin')
+        objects.fetch(sha256, tmp_path / 'again.bin', lock=lock)
 
 
 @pytest.mark.parametrize('placed', ['yes', ''], ids=['listing-refused', 'no-secret-placed'])
@@ -115,20 +125,24 @@ def test_a_declared_unreached_run_store_is_refused_by_name_with_its_door(
 
 
 def test_an_undeclared_run_store_is_none_so_an_oversize_result_stays_local(tmp_path: Path) -> None:
-    """PLANTED CONTROL: no ``[storage] runs`` -- no store, nothing probed (an oversize result is TooLarge)."""
+    """PLANTED CONTROL: no ``[storage] objects`` -- no store, nothing probed (an oversize result is TooLarge)."""
     assert run_objects(_checkout(tmp_path), declared=_family(tmp_path, runs=None), rclone=('absent',)) is None
 
 
-def test_the_unit_runner_refuses_a_declared_unreached_store_before_running(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_the_unit_runner_never_probes_the_object_store(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """The compute-unit path reads the family declaration with no flag, and an unreached store refuses the Job (2)."""
+    """Run output is never uploaded (lab-commons, user ruling 2026-11-30): an unreached store never refuses a Job.
+
+    The Job here is refused (2) for its own undeclared request, and the refusal names no store.
+    """
     machine = tmp_path / 'machine.toml'
     machine.write_text(
-        "[storage]\nruns = 'bucket:vault'\n[storage.remotes.bucket]\ntype = 's3'\n"
+        "[storage]\nobjects = 'bucket:vault'\nobjects_cap = '1 GiB'\n[storage.remotes.bucket]\ntype = 's3'\n"
         "secret_keys = ['secret_access_key']\n[storage.remotes.bucket.reach]\n"
         f"credentials_file = '{(tmp_path / 'none').as_posix()}'\n",
         encoding='utf-8',
     )
     monkeypatch.setenv(CONFIG_ENV, str(machine))
     assert forgeunit.main(['unit=x'], cwd=_checkout(tmp_path), client=object()) == 2  # type: ignore[arg-type]
+    assert 'does not reach' not in capsys.readouterr().err

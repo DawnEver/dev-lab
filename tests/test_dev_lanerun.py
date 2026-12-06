@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
+from dev_lab.dev import stoprun
 from dev_lab.dev.lanerun import executable_of, lane_roots, lane_run, stop_lane
 from dev_lab.dev.stoprun import stop
 
@@ -59,6 +62,32 @@ def test_stop_pid_stops_an_unsigned_test_binary_of_the_lane_children_first(tmp_p
     code, lines = stop(101, table, dry_run=False, kill=killed.append, cwds=cwds, checkout=lane)
     assert code == 0, lines
     assert killed == [102, 101]
+
+
+def test_pid_with_a_named_lane_adopts_a_run_of_a_worktree_outside_the_callers_checkout(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """``--pid N --lane <path>``: the run lives in a named worktree, not the caller's checkout.
+
+    PLANTED CONTROL: the same ``--pid`` without ``--lane`` is refused.
+    """
+    lane, _, table, cwds = _lane(tmp_path)
+    caller = tmp_path / 'caller'
+    caller.mkdir()
+    monkeypatch.setattr(stoprun, 'process_table', lambda: table)
+    monkeypatch.setattr(stoprun, 'process_cwds', lambda: cwds)
+    assert stoprun.main(['--pid', '101', '--repo', str(caller), '--dry-run']) == 3
+    assert 'would stop' not in ''.join(capsys.readouterr())
+    assert stoprun.main(['--pid', '101', '--repo', str(caller), '--lane', str(lane), '--dry-run']) == 0
+    said = ''.join(capsys.readouterr())
+    assert 'a run of this lane' in said
+    assert said.index('would stop 102') < said.index('would stop 101')
+
+
+def test_a_run_of_another_checkout_names_the_named_lane_door(tmp_path: Path) -> None:
+    _, _, table, cwds = _lane(tmp_path)
+    lines = stoprun.owner_refusal(300, table, cwds, tmp_path / 'caller')
+    assert any('--pid 300 --lane <worktree>' in line for line in lines)
 
 
 def test_stop_lane_stops_every_lane_run_children_first_and_spares_the_rest(tmp_path: Path) -> None:

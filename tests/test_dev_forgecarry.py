@@ -365,3 +365,37 @@ def test_a_pr_head_reaches_only_the_test_files_its_diff_from_the_integration_bra
     assert forgecarry.reached_tests(tmp_path, REF, docs) == frozenset({'tests/test_a.py'}), 'the PR diff, whole'
     run_git(tmp_path, 'checkout', '-q', '-b', 'docs-pr', base)
     assert forgecarry.reached_tests(tmp_path, REF, _commit(tmp_path, DOCS, 'only docs')) == frozenset()
+
+
+def test_read_by_each_reads_history_once_whatever_the_runs_and_tips(tmp_path: Path, monkeypatch) -> None:
+    """Every tip's selection comes from ONE history read, never one ``merge-base`` per (run, tip).
+
+    Ada 2026-12-04: 578 runs times every origin tip held the tick at its wall for a day.
+
+    A merge makes the distance a set difference, not a line count: m's nearest are m, b1, a1 (one back each), then c0.
+    """
+    run_git(tmp_path, 'init', '-q', '-b', 'main')
+    ident = ('-c', 'user.name=t', '-c', 'user.email=t@t')
+
+    def commit(message: str) -> str:
+        run_git(tmp_path, *ident, 'commit', '-q', '--allow-empty', '-m', message)
+        return git_out(tmp_path, 'rev-parse', 'HEAD')
+
+    c0 = commit('c0')
+    a1 = commit('a1')
+    run_git(tmp_path, 'checkout', '-q', '-b', 'side', c0)
+    b1 = commit('b1')
+    run_git(tmp_path, 'checkout', '-q', 'main')
+    run_git(tmp_path, *ident, 'merge', '-q', '--no-ff', '-m', 'm', 'side')
+    m = git_out(tmp_path, 'rev-parse', 'HEAD')
+    runs = [c0, a1, b1, m]
+    calls: list[object] = []
+    real = forgecarry._door.run
+    monkeypatch.setattr(forgecarry._door, 'run', lambda *a, **k: calls.append(a) or real(*a, **k))
+    each = forgecarry.read_by_each(tmp_path, [m, a1, b1, c0], runs)
+    assert len(calls) == 1, 'one history read, not one git call per run and tip'
+    assert each[m][0] == m
+    assert set(each[m][1:]) == {a1, b1, c0}
+    assert each[a1] == [a1, c0]
+    assert each[c0] == [c0], 'PLANTED CONTROL: a root has no ancestor run'
+    assert forgecarry.read_by(tmp_path, m, runs[:3])[2] == c0, 'two back is behind every one-back ancestor'

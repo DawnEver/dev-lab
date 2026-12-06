@@ -31,7 +31,7 @@ import time
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from lab_commons.log import emit
 
@@ -65,6 +65,15 @@ __all__ = [
 MAX_AGE_DAYS: Final = 7.0
 #: How far back the Stop report looks: a working session's length, read as wall-clock time.
 REPORT_WINDOW_S: Final = 12 * 3600.0
+#: The tools whose call can write a file, and the input keys that name what it writes.
+_WRITING_KEYS: Final = {
+    'Write': ('file_path',),
+    'Edit': ('file_path',),
+    'MultiEdit': ('file_path',),
+    'NotebookEdit': ('notebook_path',),
+    'Bash': ('command',),
+    'PowerShell': ('command',),
+}
 _SHOWN: Final = 5
 _DAY: Final = 86400.0
 #: A JSON escape in the tool-call text (``\\n``, a path's ``\\\\``): a separator, never a name's first letter.
@@ -206,7 +215,9 @@ def sweep(
 def tool_text(transcript: str | None) -> str:
     """Every input the session's tool calls carried, read from its transcript; ``''`` when there is none.
 
-    Only ``tool_use`` inputs count: prose and tool RESULTS name files the session did not write.
+    Only the inputs of calls that WRITE count (:data:`_WRITING_KEYS`): prose, tool RESULTS, a Read's path or an Agent
+    prompt name files the session did not write -- MEASURED 2026-12-02, a temp file another session wrote (its
+    trailer another session's) was laid at this session's door because a call of this one named it.
     """
     if not transcript:
         return ''
@@ -225,12 +236,19 @@ def tool_text(transcript: str | None) -> str:
         message = record.get('message') if isinstance(record, dict) else None
         content = message.get('content') if isinstance(message, dict) else None
         if isinstance(content, list):
-            said.extend(
-                json.dumps(item.get('input'))
-                for item in content
-                if isinstance(item, dict) and item.get('type') == 'tool_use'
-            )
-    return '\n'.join(said)
+            said.extend(map(_written, cast('list[object]', content)))
+    return '\n'.join(one for one in said if one)
+
+
+def _written(item: object) -> str:
+    """What of a ``tool_use`` *item* can write a file: a writing tool's target path, a shell command; else ``''``."""
+    call = cast('dict[str, object]', item) if isinstance(item, dict) else {}
+    given = call.get('input')
+    if call.get('type') != 'tool_use' or not isinstance(given, dict):
+        return ''
+    table = cast('dict[str, object]', given)
+    keys = _WRITING_KEYS.get(str(call.get('name') or ''), ())
+    return json.dumps([table[key] for key in keys if key in table]) if keys else ''
 
 
 def session_report(

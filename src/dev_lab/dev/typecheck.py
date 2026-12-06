@@ -4,7 +4,11 @@ User ruling (consumer v1 ledger D107): type checking is a family mechanism. The 
 ``[tool.pyright]`` section dev-lab owns (:data:`dev_lab.dev._famconfig_pyproject_rows.PYRIGHT`: ``src`` strict,
 ``tests`` basic); ``verify`` runs this module as a lint step (:data:`dev_lab.dev.verifysteps.LINT_STEPS`).
 
-THE RATCHET is ``[tool.dev_lab.typecheck] errors = { <owner> = <count> }`` in the repo's ``pyproject.toml``. An
+THE RATCHET is ``[tool.dev_lab.typecheck.errors]`` in the repo's ``pyproject.toml``, one record PER PLATFORM
+(user ruling, dev-lab D137): ``linux = { <owner> = <count> }``, ``windows = {...}``, ``darwin = {...}`` -- pyright
+resolves ``sys.platform`` branches and platform stubs, so one tree counts differently on each, and a platform is
+judged only against its own record (``--pythonplatform`` is passed, so ``--platform`` measures any of them from any
+host). An
 owner is the child package of the repo's package a file lies in (``src/<package>/<owner>/...``, the OWNER-DAG
 owners), a module directly in the package counting as the package's own name, and any other file its top
 directory (``tests``, ``scripts``). Both sides refuse: a count ABOVE the record is a regression; a count BELOW it
@@ -18,16 +22,17 @@ Astral's ``ty`` is a documented future option (docs-src/dev/refusals.md#types-ra
 judges.
 
 Exit codes follow :func:`dev_lab.dev.reports.read_lint`: ``0`` clean, ``1`` refused (printed), ``2`` pyright did
-not run. ``--write`` records the measured counts -- an owner's first count, or a lower one after a fix; it refuses
-to raise a recorded count, so the record only falls.
+not run. ``--write`` records the platform's measured counts -- an owner's first count, or a lower one after a fix;
+it refuses to raise a recorded count, so the record only falls. A platform with no record is refused; its first
+record is written once with ``--record-platform``, which refuses a platform already recorded.
 """
 
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import sys
-import sysconfig
 import tomllib
 from collections import Counter
 from pathlib import Path, PurePosixPath
@@ -50,11 +55,12 @@ __all__ = [
     'FOUND',
     'INSTALL_DOOR',
     'RULE_ID',
-    'binary',
     'check',
+    'command',
     'counts',
     'main',
     'owner',
+    'platform_key',
     'problems',
 ]
 
@@ -69,14 +75,27 @@ _DOOR: Final = (
     'fix the type errors, then record the lower count with `python -m dev_lab.dev.typecheck --write`; '
     'a count may never be raised by hand'
 )
+_RECORD_DOOR: Final = 'record it once with `python -m dev_lab.dev.typecheck --record-platform{flag}`'
+#: ``sys.platform`` -> the record's key and pyright's ``--pythonplatform`` value.
+_PLATFORMS: Final = {'linux': ('linux', 'Linux'), 'win32': ('windows', 'Windows'), 'darwin': ('darwin', 'Darwin')}
+_KEYS: Final = dict(_PLATFORMS.values())
 _DETAILS: Final = 'details: docs-src/dev/refusals.md#types-ratchet (dev-lab)'
 
 
-def binary() -> Path | None:
-    """The pyright installed in THIS interpreter's environment, so the checker is the locked one."""
-    name = 'pyright.exe' if sys.platform == 'win32' else 'pyright'
-    path = Path(sysconfig.get_path('scripts')) / name
-    return path if path.is_file() else None
+def command() -> tuple[str, ...] | None:
+    """``python -m pyright`` of THIS interpreter, so the checker is the locked one.
+
+    Run as a module, never as its console shim: an overlay environment (``dev_lab.dev.venvshare``) lays no shims.
+    """
+    return (sys.executable, '-m', 'pyright') if importlib.util.find_spec('pyright') is not None else None
+
+
+def platform_key(system: str = sys.platform) -> str:
+    """The record key of a ``sys.platform`` value: ``linux``, ``windows`` or ``darwin``."""
+    if system not in _PLATFORMS:
+        msg = f'{system!r} has no types record: pyright measures {sorted(_KEYS)}'
+        raise ValueError(msg)
+    return _PLATFORMS[system][0]
 
 
 def owner(tree: PythonTree | None, rel: str) -> str:
@@ -107,7 +126,7 @@ def problems(measured: Mapping[str, int], recorded: Mapping[str, int]) -> list[s
     for name in sorted(set(measured) | set(recorded)):
         now, floor = measured.get(name, 0), recorded.get(name)
         if floor is None:
-            out.append(f'{name}: {now} type error(s), and [tool.dev_lab.typecheck] errors records no {name}')
+            out.append(f"{name}: {now} type error(s), and the platform's types record has no {name}")
         elif now > floor:
             out.append(f'{name}: {now} type error(s), above its recorded {floor} -- a regression of {now - floor}')
         elif now < floor:
@@ -118,20 +137,28 @@ def problems(measured: Mapping[str, int], recorded: Mapping[str, int]) -> list[s
     return out
 
 
-def _recorded(root: Path) -> tuple[bool, dict[str, int]]:
-    """Whether *root* adopts the base (a ``[tool.pyright]`` table), and its recorded counts."""
+def _recorded(root: Path) -> tuple[bool, dict[str, dict[str, int]]]:
+    """Whether *root* adopts the base (a ``[tool.pyright]`` table), and its recorded counts per platform."""
     path = root / 'pyproject.toml'
     data = tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
     errors = declared_table(data, 'typecheck', {}).get('errors', {})
-    if not isinstance(errors, dict) or not all(isinstance(v, int) and v >= 0 for v in errors.values()):
-        msg = f'[tool.dev_lab.typecheck] errors must map owner -> a count >= 0, not {errors!r}'
+    shaped = isinstance(errors, dict) and all(
+        key in _KEYS and isinstance(record, dict) and all(isinstance(v, int) and v >= 0 for v in record.values())
+        for key, record in errors.items()
+    )
+    if not shaped:
+        msg = (
+            f'[tool.dev_lab.typecheck.errors] must map platform -> {{ owner -> count >= 0 }} '
+            f'(platforms {sorted(_KEYS)}), not {errors!r}'
+        )
         raise ValueError(msg)
-    return 'pyright' in data.get('tool', {}), {str(k): int(v) for k, v in errors.items()}
+    records = {str(k): {str(o): int(c) for o, c in r.items()} for k, r in errors.items()}
+    return 'pyright' in data.get('tool', {}), records
 
 
-def _measure(root: Path, pyright: Path) -> dict[str, object]:
+def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object]:
     done = _door.run(
-        [str(pyright), '--outputjson', '--pythonpath', sys.executable],
+        [*pyright, '--outputjson', '--pythonplatform', _KEYS[key], '--pythonpath', sys.executable],
         cwd=root,
         capture_output=True,
         text=True,
@@ -146,20 +173,21 @@ def _measure(root: Path, pyright: Path) -> dict[str, object]:
     return report
 
 
-def _write(root: Path, measured: Mapping[str, int]) -> None:
+def _write(root: Path, key: str, measured: Mapping[str, int]) -> None:
     path = root / 'pyproject.toml'
     document = tomlkit.parse(path.read_text(encoding='utf-8'))
     tool = document.setdefault('tool', tomlkit.table(is_super_table=True))
     lab = tool.setdefault('dev_lab', tomlkit.table(is_super_table=True))
-    table = lab.setdefault('typecheck', tomlkit.table())
+    table = lab.setdefault('typecheck', tomlkit.table(is_super_table=True))
+    errors = table.setdefault('errors', tomlkit.table())
     inline = tomlkit.inline_table()
     inline.update({name: count for name, count in measured.items() if count})
-    table['errors'] = inline
+    errors[key] = inline
     path.write_text(tomlkit.dumps(document), encoding='utf-8', newline='')
 
 
-def _measured(root: Path, handle: IO[str]) -> tuple[dict[str, int], dict[str, int]] | int:
-    """``(measured, recorded)``, or the exit code when there is nothing to judge (not adopted, or not run)."""
+def _measured(root: Path, handle: IO[str], key: str) -> tuple[dict[str, int], dict[str, dict[str, int]]] | int:
+    """``(measured, records)``, or the exit code when there is nothing to judge (not adopted, or not run)."""
     try:
         adopted, recorded = _recorded(root)
     except (OSError, ValueError) as exc:
@@ -168,37 +196,67 @@ def _measured(root: Path, handle: IO[str]) -> tuple[dict[str, int], dict[str, in
     if not adopted:
         handle.write(f'{RULE_ID}: {root.name} declares no [tool.pyright], so its types are not judged\n')
         return CLEAN
-    pyright = binary()
+    pyright = command()
     if pyright is None:
         handle.write(f'pyright is not installed in {sys.prefix}: {INSTALL_DOOR}\n')
         return ERRORED
     try:
-        report = _measure(root, pyright)
+        report = _measure(root, pyright, key)
     except (ValueError, TypeError) as exc:
         handle.write(f'{RULE_ID}: pyright gave no JSON report ({exc})\n')
         return ERRORED
     return counts(report, root, python_tree(root)), recorded
 
 
-def check(root: Path, *, handle: IO[str], write: bool = False) -> int:
-    """Run pyright over *root* and judge its counts against the record; ``CLEAN``, ``FOUND`` or ``ERRORED``."""
-    reading = _measured(root, handle)
+def check(
+    root: Path,
+    *,
+    handle: IO[str],
+    platform: str | None = None,
+    write: bool = False,
+    record_platform: bool = False,
+) -> int:
+    """Run pyright over *root* for *platform* (the running one by default) and judge it against that platform's record.
+
+    ``CLEAN``, ``FOUND`` or ``ERRORED``. *write* lowers the platform's record; *record_platform* writes its first.
+    """
+    key = platform or platform_key()
+    reading = _measured(root, handle, key)
     if isinstance(reading, int):
         return reading
-    measured, recorded = reading
+    measured, records = reading
+    flag = '' if platform is None or platform == platform_key() else f' --platform {key}'
+    if record_platform:
+        if key in records:
+            handle.write(
+                f'{RULE_ID}: --record-platform writes a first record, and {key} already records {records[key]}\n'
+            )
+            return FOUND
+        _write(root, key, measured)
+        handle.write(f'types ratchet recorded for {key} ({RULE_ID} holds): {measured}\n')
+        return CLEAN
+    if key not in records:
+        handle.write(
+            f'{RULE_ID}: [tool.dev_lab.typecheck.errors] has no {key} record ({sum(measured.values())} type error(s) '
+            f'measured) -- {_RECORD_DOOR.format(flag=flag)}\n{_DETAILS}\n'
+        )
+        return FOUND
+    recorded = records[key]
     if write:
         risen = [f'{n}: {c} > {recorded[n]}' for n, c in measured.items() if n in recorded and c > recorded[n]]
         if not risen:
-            _write(root, measured)
+            _write(root, key, measured)
         handle.write(
             f'{RULE_ID}: --write never raises a recorded count: {", ".join(risen)}\n'
             if risen
-            else f'{RULE_ID}: recorded {measured}\n'
+            else f'types ratchet recorded for {key} ({RULE_ID} holds): {measured}\n'
         )
         return FOUND if risen else CLEAN
     found = problems(measured, recorded)
-    lines = [f'{RULE_ID}: {len(found)} refusal(s)', *found, f'door: {_DOOR}', _DETAILS] if found else []
-    handle.write('\n'.join(lines or [f'{RULE_ID}: {sum(measured.values())} type error(s), every owner at its record']))
+    lines = [f'{RULE_ID}: {len(found)} {key} refusal(s)', *found, f'door: {_DOOR}', _DETAILS] if found else []
+    # A pass is not spelled `<RULE>: ...`, the shape of a refusal: the wall recorder would log it as a doorless wall.
+    held = f'types ratchet holds ({RULE_ID}): {sum(measured.values())} {key} type error(s), every owner at its record'
+    handle.write('\n'.join(lines or [held]))
     handle.write('\n')
     return FOUND if found else CLEAN
 
@@ -206,9 +264,18 @@ def check(root: Path, *, handle: IO[str], write: bool = False) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Judge the tree at the working directory; ``--write`` records the measured counts instead."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.typecheck', description=__doc__.splitlines()[0])
-    parser.add_argument('--write', action='store_true', help='record the measured counts in pyproject.toml')
+    parser.add_argument('--platform', choices=sorted(_KEYS), help='the platform measured (default: the running one)')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--write', action='store_true', help="lower the platform's record in pyproject.toml")
+    mode.add_argument('--record-platform', action='store_true', help="write a platform's FIRST record")
     parsed = parser.parse_args(argv)
-    return check(Path.cwd(), handle=sys.stdout, write=parsed.write)
+    return check(
+        Path.cwd(),
+        handle=sys.stdout,
+        platform=parsed.platform,
+        write=parsed.write,
+        record_platform=parsed.record_platform,
+    )
 
 
 if __name__ == '__main__':

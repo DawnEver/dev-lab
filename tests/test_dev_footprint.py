@@ -9,6 +9,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
+import pytest
 from _forge_fake import git_out, run_git
 
 from dev_lab.dev import footprint, forgecarry, lockreach
@@ -305,3 +306,36 @@ def test_the_repos_own_project_entry_does_not_carry_a_pin_move_to_everything() -
     assert (
         lockreach.lock_reach(lock('aaa', 'editable = "../app"'), lock('bbb', 'editable = "../app"'), MAPPED.get) is None
     )
+
+
+def test_every_commit_shares_one_parse_per_blob_and_judges_exactly_as_a_fresh_parse(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A consumer 2026-12-03: ``forge queue``'s docs-only carry parsed every module again at every earlier sha.
+
+    PLANTED CONTROL: a module whose blob CHANGED is parsed again; the carried and equivalent answers, judged with the
+    shared parses, are what a cold cache gives; past :data:`~dev_lab.dev.footprint.PARSES_HELD` the oldest go.
+    """
+    a = _repo(tmp_path)
+    b = _commit(tmp_path, {'docs/guide.md': 'h\n'})
+    c = _commit(tmp_path, {'src/pkg/util.py': 'Y = 2\n'})
+    footprint._PARSES.clear()
+    cold = [(_carried(tmp_path, x, y), forgecarry._equivalent(tmp_path, x, y)) for x, y in ((a, b), (b, c), (a, c))]
+    parsed: list[str] = []
+    real = footprint._parse
+
+    def counted(path: str, text: str, top: frozenset[str]) -> object:
+        parsed.append(path)
+        return real(path, text, top)
+
+    monkeypatch.setattr(footprint, '_parse', counted)
+    footprint.Footprints.at(tmp_path, a).reaches('tests/test_core.py', ['src/pkg/util.py'])
+    assert parsed == [], 'every blob of a was parsed already'
+    footprint.Footprints.at(tmp_path, c).reaches('tests/test_core.py', ['src/pkg/util.py'])
+    assert parsed == ['src/pkg/util.py'], 'only the changed blob is parsed again'
+    warm = [(_carried(tmp_path, x, y), forgecarry._equivalent(tmp_path, x, y)) for x, y in ((a, b), (b, c), (a, c))]
+    assert warm == cold
+    monkeypatch.setattr(footprint, 'PARSES_HELD', 2)
+    footprint._PARSES.clear()
+    footprint.Footprints.at(tmp_path, a).reaches('tests/test_core.py', ['x'])
+    assert len(footprint._PARSES) == 2, 'the least recently used parses were dropped past the bound'

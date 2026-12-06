@@ -20,7 +20,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from lab_commons.box import Capacity, Holding, Refused, take
 from lab_commons.box.ledger import Read
@@ -41,6 +41,7 @@ from dev_lab.dev.forgeproduce import Produced
 from dev_lab.dev.forgetick import TickReport, tick
 from dev_lab.dev.forgewait import Box
 from dev_lab.dev.partrows import needs_of_row
+from dev_lab.dev.tickholder import phase
 
 __all__ = ['Producing', 'Rounds', 'box_now', 'locked_fetch', 'reserve', 'supply_now']
 
@@ -96,15 +97,17 @@ class Rounds:
         fleet_watch(self.cards, datetime.now(UTC), alarm=self.alarm, repo=self.repo)  # a platform with no live host
         rounds: list[TickReport] = []
         try:
-            rounds.append(self.one())
+            rounds.append(self.one(1))
             while self.producing.wait(beat_s) and not self.producing.stopped():
-                rounds.append(self.one())
+                rounds.append(self.one(len(rounds) + 1))
         finally:
+            phase('waiting on producers')
             produced = self.producing.join()
         return rounds, produced
 
-    def one(self) -> TickReport:
-        """One round: what this host admits against now, the tick, and a start for everything it claimed."""
+    def one(self, number: int = 1) -> TickReport:
+        """Round *number*: what this host admits against now, the tick, and a start for everything it claimed."""
+        phase(f'round {number}: claiming')
         held = tuple(self.holding())
         supply = self.supplied(held)
         # a run Slurm holds is in the standing already (every pending and running task): only an unsubmitted one is not
@@ -122,6 +125,8 @@ class Rounds:
         self.runs += [forgerun.start(item, item.holder) for item in ticked.claimed if item not in local and item.holder]
         for item in local:
             self.producing.start(item)
+        if self.producing.live():
+            phase(f'round {number}: producing {self.producing.live()} part(s)')
         return ticked
 
     def card(self, claimed: Sequence[Work], progress: Mapping[tuple[str, str], str] | None = None) -> None:
@@ -193,7 +198,7 @@ def reserve(
 def _tick(repo: str, root: Path, alarm: Callable[[Alarm], object], **kwargs: object) -> TickReport:
     """One :func:`~dev_lab.dev.forgetick.tick`; the forge refusing the stored credential alarms before it raises."""
     try:
-        return tick(root, **kwargs)
+        return tick(root, **cast('dict[str, Any]', kwargs))
     except ForgeCallFailed as failed:
         if failed.credential_refused:
             seat = kwargs.get('seat')
@@ -251,6 +256,11 @@ class Producing:
                 self._progress.pop(key, None)
                 self._lock.notify_all()
 
+    def live(self) -> int:
+        """How many producers still run."""
+        with self._lock:
+            return len(self._live)
+
     def stopped(self) -> bool:
         """Whether a producer was stopped on purpose (:mod:`dev_lab.dev.stoprun`)."""
         with self._lock:
@@ -270,3 +280,6 @@ class Producing:
         if self._failed:
             raise self._failed[0]
         return [self._done[item.sha, item.platform] for item in self._order]
+
+
+__provenance__ = ('original',)

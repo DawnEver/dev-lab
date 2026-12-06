@@ -44,8 +44,10 @@ gh workflow run ci.yml --ref pr/my-feature \
 ```
 
 `SHA` is the full 40-hex commit at that branch. The checked-out HEAD and Actions event SHA must both match it.
-Selectors are a nonempty JSON array of repository-relative test files or `file.py::node` IDs, including parameter
-IDs. They are validated against the commit and checkout bytes, then passed as argv to the canonical
+Selectors are a nonempty JSON array of repository-relative files or Python `file.py::node` IDs, including
+parameter IDs. A Rust `.rs` file selects its owning Cargo package, not an individual test. The file and the
+manifests used to find that package must match the pinned commit; an extra nearer manifest is refused.
+Selectors are then passed as argv to the canonical
 `python -m dev_lab.dev.verify -- <selectors>` door, never interpolated into shell source. Empty, half-filled,
 outside-root, modified or escaping-symlink requests are named refusals. Do not combine these fields with `pr` or
 `smoke`. Supplying either measurement field disables **every normal job**, including consumer-added jobs.

@@ -11,6 +11,7 @@ import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from _box_fake import ended, record
@@ -60,7 +61,7 @@ def _box(*, admits: bool) -> tuple[list[tuple[str, ...]], Callable[..., SimpleNa
             record(argv, ended(0))
         done = uv_child(argv, kwargs)
         if 'sync' in argv and '--no-install-package=native' not in argv:
-            env = Path(kwargs['env']['UV_PROJECT_ENVIRONMENT'])  # type: ignore[index]
+            env = Path(cast('dict[str, str]', kwargs['env'])['UV_PROJECT_ENVIRONMENT'])
             (env / _NATIVE).touch()
         return done
 
@@ -111,6 +112,56 @@ def test_a_lane_opted_out_stops_after_the_python_env_and_asks_the_box_nothing(la
     assert 'nativelane on' in ''.join(capsys.readouterr())
     assert nativelane.main(['on', str(lane)]) == 0
     assert not nativelane.opted_out(lane)
+
+
+def test_a_source_only_lane_asks_the_box_nothing_on_a_later_bootstrap_too(lane) -> None:
+    """Consumer #2044: a lane whose env already existed took the one-sync path and asked for the 8 GB build.
+
+    PLANTED: the second bootstrap finds a live env lacking the native, which the one-sync path rebuilds boxed.
+    """
+    assert nativelane.main(['off', str(lane)]) == 0
+    syncs, run = _box(admits=False)
+    assert dep.main(['--bootstrap', str(lane)], run=run, cwd=lane) == 0
+    assert dep.main(['--bootstrap', str(lane)], run=run, cwd=lane) == 0
+    assert len(syncs) == 2
+    assert not any('--outcome' in sync for sync in syncs), 'a source-only lane asked the box for the native build'
+
+
+def _commit(root: Path) -> None:
+    git = shutil.which('git') or 'git'
+    who = ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false']
+    subprocess.run([git, '-C', str(root), 'add', '-A'], check=True)
+    subprocess.run([git, '-C', str(root), *who, 'commit', '-q', '-m', 'x'], check=True)
+
+
+def test_a_lane_created_with_the_key_on_the_command_line_is_source_only_before_its_first_bootstrap(lane) -> None:
+    """Consumer #1816: ``nativelane off`` after ``worktree add`` came after the post-checkout bootstrap had started.
+
+    PLANTED: the post-checkout hook (the follow's seat) adopts ``git -c lab.nativeBuild=false worktree add``'s key
+    into the new worktree's own config. CONTROL: the main checkout and a sibling added without it build natives.
+    """
+    _commit(lane)
+    hooks = lane / '.git' / 'hooks'
+    adopt = 'from pathlib import Path; from dev_lab.dev import nativelane; nativelane.adopt(Path.cwd())'
+    (hooks / 'post-checkout').write_text(f'#!/bin/sh\n"{Path(sys.executable).as_posix()}" -c "{adopt}"\n')
+    (hooks / 'post-checkout').chmod(0o755)  # git runs only an executable hook on POSIX
+    git = shutil.which('git') or 'git'
+    source_only, sibling = lane.parent / 'source-only', lane.parent / 'sibling'
+    subprocess.run([git, '-C', str(lane), '-c', f'{nativelane.KEY}=false', 'worktree', 'add', '-q', str(source_only)],
+                   check=True)  # fmt: skip
+    subprocess.run([git, '-C', str(lane), 'worktree', 'add', '-q', str(sibling)], check=True)
+    assert nativelane.opted_out(source_only), 'the creation-time key was not kept in the worktree'
+    assert not nativelane.opted_out(sibling)
+    assert not nativelane.opted_out(lane)
+
+
+def test_adopt_without_the_key_declares_nothing(lane) -> None:
+    assert nativelane.adopt(lane) == ''
+    assert not nativelane.opted_out(lane)
+
+
+def test_the_queued_line_names_the_up_front_spelling(lane) -> None:
+    assert f'git -c {nativelane.KEY}=false worktree add' in nativelane.queued(lane)
 
 
 def test_a_bootstrap_sweeps_what_a_stopped_one_left(lane) -> None:

@@ -137,12 +137,12 @@ checkout's `output/logs/<yy>/<mm>/<dd>/salvage/` keeps one JSON record per run -
 the reason -- never a bundle or diff (user ruling A, 2026-11-27; `dev_lab.dev.hpcaccount.salvage`). Anything holding results of record
 is first archived,
 `python -m dev_lab.dev.hpcaccount archive --account <user> <path> [--as <name>] [--apply]`: tar parts of at most
-4 GiB piped from the account to `<[storage] runs>/archive/<user>/<path>/part-NNNNN.tar`, each read back from the
+4 GiB piped from the account to `<[storage] objects>/archive/<user>/<path>/part-NNNNN.tar`, each read back from the
 store (`rclone hashsum sha256 --download`) and compared with the sha256 taken on the way up, then
 `manifest.json` (source, tree state, both hashes per part, the whole stream's sha256, `verified`). Then
 `hpcaccount archive-clean --account <user> <path> [--apply]` deletes it through the clean door only when that
 manifest is verified, every part is on the store at its size and the tree is unchanged since (files, bytes, newest
-change). An undeclared `[storage] runs`, or an account that does not reach it (`secretplace distribute --remote
+change). An undeclared `[storage] objects`, or an account that does not reach it (`secretplace distribute --remote
 <name>`, then `hpcaccount storage-check`), is refused by name (`dev_lab.dev.hpcaccount.archive`).
 
 A learned row no run can supersede (an OOM-inflated `slurm|` peak, say) is forgotten on the accounts that hold it
@@ -216,8 +216,10 @@ movable = "30 min"                   # rerun-safe AND this short = movable
     reader (`lab_commons.hpc.affinity`, filled by `dev_lab.dev.forgeaffinity.research_affinity`).
   - *Research side.* A job-file submit goes to the other accounts only, by the rules above, even when a verify
     account is idle. Work they cannot take now waits there; nothing is cancelled or reserved.
-  - *Claim side.* A research seat never claims a verify part that a live verify card covers, however long it has
-    waited. With no live verify card at all nothing is deferred, so the forge never deadlocks.
+  - *Claim side.* A research seat never claims a `tests/<part>`, however long it has waited (user ruling
+    2026-12-03: research and verification accounts are strictly separate). With no live verify card covering it the
+    part waits, named `no verification seat live for tests/<part>`; the cure is a live verification seat, never a
+    research fallback.
   - *The only opt-in* is the expiring allocation record:
     `python -m dev_lab.dev.hpcaccount allocate --until 2026-10-31T09:00Z --borrow research->verify` (research may land
     on a verify account) or `--borrow verify->research` (a research seat may claim a verify part). Both readers

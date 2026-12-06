@@ -108,3 +108,6 @@ def tidy(
             if spent():
                 return tuple(gone)
     return tuple(gone)
+
+
+__provenance__ = ('original',)

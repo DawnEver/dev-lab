@@ -29,7 +29,7 @@ from pathlib import Path
 
 from dev_lab.dev.planrunoffer import reproved
 from dev_lab.dev.sshholdstate import audit
-from dev_lab.dev.sshholdwire import HoldRefused
+from dev_lab.dev.sshholdwire import HoldRefused, PendingCode
 from dev_lab.dev.sshholdwire import held as live_hold
 from dev_lab.ops.consent.client import grant_plan
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -40,7 +40,7 @@ __all__ = ['offered', 'open_planned']
 
 
 def open_planned(
-    hours: float, code: str, plan: Path, shown: str, *, routes: Callable[[str], tuple[str, ...]],
+    hours: float, code: str | PendingCode, plan: Path, shown: str, *, routes: Callable[[str], tuple[str, ...]],
     grant: Callable[[Path, str, str, str], list[Path]] = grant_plan,
     opener: Callable[..., str],
     clock: Callable[[], float] = time.monotonic,
@@ -57,7 +57,11 @@ def open_planned(
     other. Only once EVERY host is held does the code go to the issuer. A host that fails is a line naming it, and
     the code never reaches the issuer: the hosts that opened stay held, so the same command with a new code reuses
     them and spends that code on the failed hosts and the issuer -- the code is never sent twice to one verifier.
+
+    A :class:`PendingCode` (``--code-from``) is read once, by the first holder to warm; *received* then comes from
+    it, else it is when a *code* string was given.
     """
+    pending = code if isinstance(code, PendingCode) else PendingCode.given(code, received)
     found = parsed(json.loads(plan.read_text(encoding='utf-8')))
     if stale := unregistered(found):
         msg = f'the plan was not granted, no code sent: {not_registered(stale)}'
@@ -66,7 +70,7 @@ def open_planned(
 
     def one(dest: str) -> None:
         try:
-            said[dest] = opener(dest, hours, code, ssh=routes(dest))
+            said[dest] = opener(dest, hours, pending, ssh=routes(dest))
         except (HoldRefused, OSError) as refused:
             said[dest] = f'{dest}: NOT opened ({refused})'
 
@@ -82,12 +86,13 @@ def open_planned(
             f'that opened stay held -- re-run this same open with a new code: it opens {failed} and grants the plan'
         )
         return False, lines
-    given = clock()
+    text = pending.get()  # every host held already: read now, and sent at once
+    given, received = clock(), pending.received
     lines.append(
         f'code sent to the issuer {given - (given if received is None else received):.1f} s after it was given'
     )
     try:
-        written = grant(plan, shown, code, found.hosts[0])
+        written = grant(plan, shown, text, found.hosts[0])
     except ConsentRefused as refused:
         msg = f'the plan was not granted (every host is held): {refused}'
         raise HoldRefused(msg) from refused

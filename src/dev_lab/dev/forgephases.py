@@ -138,3 +138,7 @@ class Phases:
         wall = self.clock() - self.started
         named = sorted(self.totals().items(), key=lambda item: -item[1])
         return f'time {wall:.1f} s -- ' + ', '.join(f'{phase} {seconds:.1f} s' for phase, seconds in named)
+
+
+# ORIGINAL: a forge read's busy seconds per phase (2026-11-13, the 170 s queue); no consumer measured it.
+__provenance__ = ('original',)

@@ -59,6 +59,7 @@ from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgebreakglass import promote_trunk
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgestatus import CommitStatus, status_history
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.hostedparts import hosted_parts
@@ -222,9 +223,12 @@ def promote(
     """:func:`decide` (*walk*: :func:`newest`), then origin's trunk fast-forwarded on ``promote`` when we publish.
 
     A process that may not publish the trunk (:func:`publishes_trunk`) gets ``promotable``, the ref untouched.
+    While landing is paused (:mod:`dev_lab.dev.forgepause`, D132) it raises :class:`IntegrateRefused` naming the pause.
 
     The declaration is the one *sha* -- the commit being promoted -- carries, never the working tree's.
     """
+    if (stop := paused(client)) is not None:  # D132: the landing pause moves no trunk
+        raise IntegrateRefused(refusal(stop))
     policy = _policy(root, sha)
     found = (newest if walk else decide)(root, client, policy, sha)
     if found.action == 'promote':

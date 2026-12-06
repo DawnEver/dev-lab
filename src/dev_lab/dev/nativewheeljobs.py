@@ -244,3 +244,6 @@ def jobs(wheels: Wheels) -> dict[str, Any]:
         **({'test-sdist': _test_sdist(wheels)} if wheels.sdist_system else {}),
     }
     return {'build': _build(wheels), **tests, 'publish': _publish(wheels, ['build', *tests])}
+
+
+__provenance__ = ('original',)

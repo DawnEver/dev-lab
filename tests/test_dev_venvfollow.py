@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -95,6 +96,32 @@ def test_the_session_start_hook_detaches_only_when_stale(tmp_path: Path, monkeyp
     assert len(started) == 1, 'PLANTED CONTROL: a current venv detaches nothing'
 
 
+def test_the_session_start_names_a_published_environment_that_lost_its_interpreter(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Measured 2026-12-04: ``.venv`` linked to an environment without ``python.exe``, and nothing said so.
+
+    PLANTED CONTROL: whole, the session start says nothing of it.
+    """
+    root = tmp_path / 'repo'
+    root.mkdir()
+    env = linked_env(root, 'x')
+    monkeypatch.setattr(venvfollow, 'detach_argv', lambda _r, _args: True)
+    monkeypatch.setattr(venvfollow, 'toplevel', lambda cwd: cwd)
+    monkeypatch.setattr(venvfollow, 'behind_notice', lambda _r: None)
+
+    def start() -> str:
+        payload = io.StringIO(json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(root)}))
+        assert venvfollow.main(['--session-start'], stdin=payload) == 0
+        return capsys.readouterr().out
+
+    assert 'holds no interpreter' not in start()
+    env.joinpath(*VENV_LAYOUTS[os.name][1:]).unlink()
+    said = start()
+    assert 'holds no interpreter' in said, said
+    assert f'-m dev_lab.dev.dep --bootstrap {root}' in said
+
+
 def test_a_checkout_runs_the_follow_as_its_one_advisory_git_hook() -> None:
     """post-checkout is the one event a new worktree fires. PLANTED CONTROL: no other stage carries the row."""
     table = merge(base_rows(), {})
@@ -169,6 +196,18 @@ def test_a_branch_switch_starts_no_rebuild_but_a_new_worktree_gets_its_venv(tmp_
     venvfollow.venv_python(root).unlink()
     assert venvfollow.main(['--root', str(root), '--checkout']) == 0
     assert len(started) == 1, 'PLANTED CONTROL: a checkout with no venv (a new worktree) creates it'
+
+
+def test_a_new_worktree_adopts_its_creation_time_native_opt_out_before_the_follow_detaches(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Consumer #1816: the opt-out is kept BEFORE the detached bootstrap starts, never after it."""
+    root, done = _checkout(tmp_path), []
+    venvfollow.venv_python(root).unlink()
+    monkeypatch.setattr(venvfollow.nativelane, 'adopt', lambda _r: done.append('adopt') or '')
+    monkeypatch.setattr(venvfollow, 'detach_argv', lambda _r, _args: done.append('detach'))
+    assert venvfollow.main(['--root', str(root), '--checkout']) == 0
+    assert done == ['adopt', 'detach']
 
 
 def test_the_post_checkout_row_runs_the_checkout_mode() -> None:
@@ -252,3 +291,19 @@ def test_a_host_with_no_fitting_python_is_refused_before_any_bootstrap_starts(tm
     assert 'python install ">=9.0"' in said
     assert boot.ran == []
     assert not (root / '.venvs' / 'build.lock').exists()
+
+
+def test_a_bootstrap_that_outruns_its_wall_fails_with_one_line_naming_the_step(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """The post-checkout follow never waits on a bootstrap forever, nor ends silently when it stops one."""
+
+    def slow(argv: list[str], **kwargs: object) -> object:
+        assert kwargs['timeout'] == venvfollow.BOOTSTRAP_TIMEOUT_S
+        raise subprocess.TimeoutExpired(argv, venvfollow.BOOTSTRAP_TIMEOUT_S)
+
+    monkeypatch.setattr(venvfollow._door, 'run', slow)
+    assert venvfollow._bootstrap(tmp_path) == 1
+    said = capsys.readouterr().err
+    assert f'outran its {venvfollow.BOOTSTRAP_TIMEOUT_S}s wall' in said
+    assert 'Door:' in said

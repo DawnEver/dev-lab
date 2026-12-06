@@ -10,7 +10,7 @@ import json
 import re
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from dev_lab.dev.forgedraft import READY_ONLY
 from dev_lab.dev.roles import CI, ROLES
@@ -18,8 +18,23 @@ from dev_lab.dev.roles import CI, ROLES
 if TYPE_CHECKING:
     from dev_lab.dev.roles import Roles
 
-__all__ = ['BASE_PATH', 'BY_KEY', 'FORGE_KEY', 'PR_EVENTS', 'ROLE_KEY', 'USE_STEPS', 'WORKFLOW_DIRS', 'base_names',
-           'expand', 'measurement_isolated', 'merge', 'needs', 'ready_only', 'role_jobs']  # fmt: skip
+__all__ = [
+    'BASE_PATH',
+    'BY_KEY',
+    'FORGE_KEY',
+    'PR_EVENTS',
+    'ROLE_KEY',
+    'USE_STEPS',
+    'WORKFLOW_DIRS',
+    'base_names',
+    'expand',
+    'measurement_isolated',
+    'merge',
+    'needs',
+    'placed_on',
+    'ready_only',
+    'role_jobs',
+]  # fmt: skip
 
 #: The family's base workflows: every repo renders the ones placed on its forge.
 BASE_PATH: Final = Path(__file__).resolve().parent / 'ci_base.toml'
@@ -42,8 +57,15 @@ def base_names(forge: str) -> set[str]:
     return {
         name
         for name, table in base.items()
-        if not name.startswith('_') and isinstance(table, dict) and table.get(FORGE_KEY, 'github') == forge
+        if not name.startswith('_')
+        and isinstance(table, dict)
+        and forge in placed_on(cast('dict[str, Any]', table).get(FORGE_KEY, 'github'))
     }
+
+
+def placed_on(forge: str | list[str]) -> tuple[str, ...]:
+    """The forges a ``forge`` value places a workflow on: one name, or a list (a workflow every forge renders)."""
+    return (forge,) if isinstance(forge, str) else tuple(forge)
 
 
 def merge(base: dict[str, Any], layer: dict[str, Any]) -> dict[str, Any]:
@@ -178,7 +200,9 @@ def role_jobs(workflow: dict[str, Any], roles: Roles, where: str) -> dict[str, A
             out['steps'] = [
                 {key: value for key, value in step.items() if key != ROLE_KEY} if isinstance(step, dict) else step
                 for step in out['steps']
-                if not isinstance(step, dict) or ROLE_KEY not in step or roles.kind(step[ROLE_KEY]) == CI
+                if not isinstance(step, dict)
+                or ROLE_KEY not in step
+                or roles.kind(cast('dict[str, Any]', step)[ROLE_KEY]) == CI
             ]
         kept[name] = out
     for name, job in kept.items():

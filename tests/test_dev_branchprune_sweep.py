@@ -159,3 +159,53 @@ def test_an_open_pr_whose_one_commit_only_relocks_is_neither_closed_nor_deleted(
     assert _on_origin(work, 'pr/relock')
     assert any('pr/relock' in line and 'uv.lock' in line for line in said), said
     assert alarms == []
+
+
+def test_a_claim_only_open_pr_is_neither_closed_nor_deleted(tmp_path: Path) -> None:
+    """``task start``'s EMPTY claim commit on integration's older tip wrote no file (4 PRs swept 2026-12-04).
+
+    It is not on integration, so ancestry fails, and "no file it wrote differs" is vacuously true: never landed.
+    """
+    work = _repo(tmp_path)
+    old = git_out(work, 'rev-parse', 'origin/integrate/main')
+    run_git(work, 'checkout', '-q', '--detach', old)
+    run_git(work, 'commit', '-q', '--no-verify', '--allow-empty', '-m', 'chore(claim): t/f')
+    head = git_out(work, 'rev-parse', 'HEAD')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{head}:refs/heads/pr/claimed')
+    advance(work, 'integrate/main', 'later.txt', 'later\n')
+    forge = StateForge()
+    number = forge.add_pull('pr/claimed', 'integrate/main', sha=head)
+    code, said, alarms = _sweep(work, forge)
+    assert code == 0, said
+    assert forge.pulls[number]['state'] == 'open', said
+    assert _on_origin(work, 'pr/claimed')
+    assert any('pr/claimed' in line and 'wrote nothing yet' in line for line in said), said
+    assert alarms == []
+
+
+class _LateForge(StateForge):
+    """Opens a PR on *head* the moment the sweep has listed the open PRs once (G-BG-BRANCH-GONE)."""
+
+    def __init__(self, head: str, sha: str) -> None:
+        super().__init__()
+        self.late, self.listed = (head, sha), 0
+
+    def call(self, method: str, path: str, body: object = None, durable: object = None) -> object:
+        answer = super().call(method, path, body, durable)
+        if method == 'GET' and path.partition('?')[0].endswith('/pulls') and self.late:
+            self.listed += 1
+            head, sha = self.late
+            self.late = None
+            self.add_pull(head, 'integrate/main', sha=sha)
+        return answer
+
+
+def test_a_landed_branch_an_open_pr_took_since_the_listing_is_kept(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/pr/late')
+    forge = _LateForge('pr/late', tip)
+    code, said, _ = _sweep(work, forge)
+    assert code == 0, said
+    assert _on_origin(work, 'pr/late'), 'an open PR head is never deleted'
+    assert any('pr/late' in line and 'open PR' in line for line in said), said

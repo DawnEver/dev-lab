@@ -10,6 +10,7 @@ import contextlib
 import datetime as dt
 import re
 import shutil
+import subprocess
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -18,6 +19,7 @@ from typing import TYPE_CHECKING, Final, Protocol
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.native_session import current
 
 if TYPE_CHECKING:
@@ -25,6 +27,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'GIT',
+    'LOCAL_GIT_TIMEOUT_S',
     'LOCK_WAIT_S',
     'Branches',
     'Forge',
@@ -40,6 +43,10 @@ __all__ = [
 GIT: Final = shutil.which('git') or 'git'
 #: How long a verb waits for another verb's ledger lock.
 LOCK_WAIT_S: Final = 30.0
+#: How long one local ledger git step (merge, commit, rev-list ...) may run before it is cut and refused by name.
+LOCAL_GIT_TIMEOUT_S: Final = 60.0
+#: A ledger git never waits on a reader that is not there: no editor, no terminal or credential prompt.
+_NON_INTERACTIVE: Final = {'GIT_TERMINAL_PROMPT': '0', 'GIT_EDITOR': 'true', 'GCM_INTERACTIVE': 'never'}
 
 
 class TaskRefused(ValueError):
@@ -110,8 +117,32 @@ def today() -> str:
     return dt.datetime.now(dt.UTC).date().isoformat()
 
 
+def _git_argv(root: Path, args: tuple[str, ...]) -> list[str]:
+    return [GIT, '-c', 'core.editor=true', '-C', str(root), *args]
+
+
 def git(root: Path, *args: str) -> tuple[int, str]:
-    done = _door.run([GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', check=False)
+    """``git -C root <args>``, non-interactive and bounded by :data:`LOCAL_GIT_TIMEOUT_S`, with no repository locator.
+
+    A hook's GIT_DIR would override ``-C``; an editor or prompt with no reader, or a stuck ``index.lock``, would hang
+    the verb silently -- the overrun is returned as a failure naming its cause and door.
+    """
+    try:
+        done = _door.run(
+            _git_argv(root, args),
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            check=False,
+            env={**unlocated(), **_NON_INTERACTIVE},
+            timeout=LOCAL_GIT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        return 124, (
+            f'git {" ".join(args)} in {root.as_posix()} did not finish within {LOCAL_GIT_TIMEOUT_S:g} s and was '
+            f'stopped (a stalled hook or a held {(root / ".git" / "index.lock").as_posix()} left by a dead git).\n'
+            f'Door: if no git runs on that clone, delete that index.lock, then retry python -m dev_lab.dev.taskpublish'
+        )
     return done.returncode, (done.stderr or done.stdout).strip()
 
 
@@ -145,6 +176,10 @@ def locked(root: Path) -> Iterator[None]:
                 yield
                 return
         if time.monotonic() > deadline:
-            msg = f'the task ledger {root.as_posix()} stayed locked {LOCK_WAIT_S:g} s by another task verb; retry'
+            lock = (root / '.git' / 'task.lock').as_posix()
+            msg = (
+                f'the task ledger {root.as_posix()} stayed locked {LOCK_WAIT_S:g} s by another task verb ({lock}).\n'
+                f'Door: retry (the OS frees that lock when its holder exits); if it persists, stop the verb holding it'
+            )
             raise TaskRefused(msg)
         time.sleep(0.02)

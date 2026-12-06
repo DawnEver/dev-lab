@@ -4,9 +4,11 @@
   (:func:`dev_lab.dev.reviewlenses.missed_lens`). ANY seat may post -- no roster, no count -- except the PR's own
   author seat (:func:`author_seat`, the provenance stamp opening the PR body). It is ONE comment per seat and head
   (seat, verdict, findings, missed lens, head sha, own change), the seat being the session's machine
-  (:func:`dev_lab.dev.taskauthority.seat`).
+  (:func:`dev_lab.dev.taskdecider.seat`).
 * WHAT STANDS: a seat's LATEST verdict. A ``changes`` verdict stands across pushes until the same seat approves a
-  later head or the integrator overrides it by name with a reason (:func:`override`, recorded on the PR). An
+  later head or the integrator (the session or task holding the integrator consent credential,
+  :func:`dev_lab.dev.hpcaccount.session.holder`) overrides it by name with a reason (:func:`override`, recorded
+  on the PR). An
   ``approve`` stands only on the change it read: a new push voids it, a pure sync with integration keeps it -- the
   PR's own change from its merge base (:func:`own_change`), the rule ``forgereview`` measures by, never grows on a
   sync.
@@ -26,6 +28,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.dev.forgecontexts import FIRST_REVIEW_CONTEXT
 from dev_lab.dev.forgegates import Wall
 from dev_lab.dev.forgepulls import Marker, comment_list, comment_upsert, marker
+from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.reviewlenses import missed_lens
 
@@ -52,6 +55,10 @@ FIRST_REVIEW: Final = 'LANDING-NEEDS-FIRST-REVIEW-ANSWERED'
 _FIELD: Final = re.compile(r'^- (?P<name>[a-z ]+): (?P<value>.*)$', re.MULTILINE)
 _FINDINGS: Final = '\nFindings:\n'
 _FORGE: Final = 'python -m dev_lab.dev.forge review'
+_GRANT: Final = (
+    'python -m dev_lab.dev.hpcaccount.session request [--task SLUG] > req.json && '
+    'python -m dev_lab.ops.consent grant req.json --code <code>'
+)
 
 
 class FirstReviewRefused(ValueError):
@@ -72,8 +79,7 @@ class Verdict:
 
 def author_seat(pull: PullRequest) -> str:
     """The seat that opened *pull*: the machine of the ``[machine · agent · branch]`` stamp opening its body."""
-    first = pull.body.splitlines()[0] if pull.body else ''
-    return first.strip('[]').split(' · ')[0] if first.startswith('[') and first.endswith(']') else ''
+    return seat_of(pull.body)
 
 
 def own_change(client: Client, number: int) -> str:
@@ -160,8 +166,16 @@ def post_verdict(
     return _post_aggregate(client, pull)
 
 
-def override(client: Client, pull: PullRequest, *, seat: str, reason: str, by: str) -> str:
-    """Record the integrator *by*'s override of *seat*'s standing changes verdict, with *reason*; the line said."""
+def override(client: Client, pull: PullRequest, *, seat: str, reason: str, by: str | None) -> str:
+    """Record the integrator *by*'s override of *seat*'s standing changes verdict, with *reason*; the line said.
+
+    *by* is the identity holding the integrator role (:func:`dev_lab.dev.hpcaccount.session.holder`); ``None``
+    -- no session or task credential proves the role -- is refused naming the grant door.
+    """
+    if not by:
+        msg = (f'#{pull.number}: only the integrator overrides a first review, and this session holds no integrator '
+               f'role; the user grants it with `{_GRANT}`, then rerun the override')  # fmt: skip
+        raise FirstReviewRefused(msg)
     if not reason.strip():
         door = f'{_FORGE} override {pull.number} --seat {seat} --reason "..."'
         msg = f'#{pull.number}: an override names its reason: `{door}`'
@@ -172,7 +186,7 @@ def override(client: Client, pull: PullRequest, *, seat: str, reason: str, by: s
         msg = f'#{pull.number}: seat {seat} has no standing changes verdict to override (standing: {named})'
         raise FirstReviewRefused(msg)
     verdict = standing[seat]
-    text = f'First review of seat {seat} at `{verdict.head[:12]}` overridden by {by}: {reason.strip()}'
+    text = f'First review of seat {seat} at `{verdict.head[:12]}` overridden by integrator {by}: {reason.strip()}'
     comment_upsert(client, pull.number, kind=Marker.FIRST_REVIEW_OVERRIDE, key=f'{seat}:{verdict.head}', text=text)
     return _post_aggregate(client, pull)
 
@@ -189,3 +203,7 @@ def first_review_walls(client: Client, pull: PullRequest) -> list[Wall]:
         )
         for one in standing_changes(client, pull.number)
     ]
+
+
+# ORIGINAL: seat first review, any seat's verdict on a PR head (D441/D442, 2026-12-02)
+__provenance__ = ('original',)

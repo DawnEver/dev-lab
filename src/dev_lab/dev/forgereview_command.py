@@ -149,3 +149,7 @@ class Runner:
     #: The DEBOUNCE (D52): a head committed this recently is not reviewed yet; zero reviews at once. The serve tick
     #: sets it (it re-reads every PR each tick); a review job, triggered once per push, reviews at once.
     quiet: timedelta = timedelta(0)
+
+
+# ORIGINAL: the review read the whole diff or nothing; the slice budget and lenses are new here.
+__provenance__ = ('original',)

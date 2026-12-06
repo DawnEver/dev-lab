@@ -406,3 +406,6 @@ EXCLUDED_TOKENS: Final[Mapping[str, str]] = {
         'Energy in this family is `j`/`kj`/`kwh`.'
     ),
 }
+
+
+__provenance__ = ('original',)

@@ -1,4 +1,4 @@
-"""The STEPS one ``forge serve`` tick runs after its rounds: alarms, cleanup, hygiene, retention, relock, drift.
+"""The STEPS one ``forge serve`` tick runs after its rounds: alarms, cleanup, hygiene, retention, drift.
 
 Each step is failure-contained -- a forge or disk failure is said or alarmed, never raised into the tick --
 so one broken step never stops the others (:func:`dev_lab.dev.forgeserve.serve` calls them in order).
@@ -10,7 +10,6 @@ import contextlib
 import os
 import signal
 import subprocess
-import time
 from collections.abc import Callable, Sequence
 from datetime import datetime
 from pathlib import Path
@@ -21,25 +20,28 @@ from lab_commons.compute.toolchecks import CHECKS
 from lab_commons.hpc.account import ClusterAccount
 
 from dev_lab.dev import ciworkflows, escapes, forgerunstate, forgeship, hostalarm, metrics, retention
+from dev_lab.dev._forgeschedule_issues import labeled_issues
 from dev_lab.dev.branchpolicy import prune_duty
 from dev_lab.dev.breakglass import notices as break_glass
 from dev_lab.dev.drift import step as drift_step
 from dev_lab.dev.family.watch import step as family_step
-from dev_lab.dev.forgealarm import INTEGRATION, RUN, STORAGE, Alarm
+from dev_lab.dev.forgealarm import RUN, STORAGE, Alarm
 from dev_lab.dev.forgebacklog import alarms as late_reviews
 from dev_lab.dev.forgebacklog import declared_wait
 from dev_lab.dev.forgeclaim import forge_now
 from dev_lab.dev.forgedataruns import serve_step as data_runs
 from dev_lab.dev.forgedraft import alarms as idle_drafts
-from dev_lab.dev.forgedraft import ready_when_current
+from dev_lab.dev.forgedraft import ready_when_current, upper_ready
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import ready_walls
 from dev_lab.dev.forgehosts import HostCard
 from dev_lab.dev.forgeintegration import alarms as sync_alarms
 from dev_lab.dev.forgeintegration import tick as integration_tick
 from dev_lab.dev.forgeorphan import alarms as orphans
-from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
+from dev_lab.dev.forgepulls import ListingIncomplete
 from dev_lab.dev.forgequeue import forge_queue, unadmitted
+from dev_lab.dev.forgerequesthost import NEED_VERIFY, answer_malformed
+from dev_lab.dev.forgerequestreap import serve_step as request_statuses
 from dev_lab.dev.forgereview import step as review_step
 from dev_lab.dev.forgescarce import red_alarms as scarce_red
 from dev_lab.dev.forgeschedule import load_schedule, starved_alarms
@@ -54,8 +56,8 @@ from dev_lab.dev.partrows import needs_of_row
 from dev_lab.dev.prcontinue import serve_continue_landed
 from dev_lab.dev.prcurrent import ready_refusals
 from dev_lab.dev.producer import ProducerExit
-from dev_lab.dev.relock import carry
 from dev_lab.dev.roles import HPC, MERGE, PRUNE, REVIEW, roles_at
+from dev_lab.dev.trunkbehind import step as trunk_step
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgeproduce import Produced
@@ -72,7 +74,6 @@ __all__ = [
     'hygiene',
     'pressed',
     'prompt',
-    'relock',
     'repo_wide',
     'retain_storage',
     'review',
@@ -143,6 +144,8 @@ def prompt(
             say(f'[serve] integration: {line}')
         for line in ready_when_current(root, built, policy.integration, judge=ready_refusals, gates=ready_walls):
             say(f'[serve] ready-when: {line}')
+        for line in upper_ready(root, built, policy.integration, judge=ready_refusals, gates=ready_walls):
+            say(f'[serve] upper-ready: {line}')
         if not light:
             security_step(root, built, say=say)  # tests/security on each unjudged head: a merge condition
         glass = break_glass(root, policy, repo)
@@ -223,6 +226,15 @@ def hygiene(root: Path, built: Client, *, say: Callable[[str], None]) -> None:
         say(f'[serve] the issue hygiene did not run: {failed}')
 
 
+def malformed_requests(built: Client, *, say: Callable[[str], None]) -> None:
+    """Tell each ``kind:need verify`` issue the request door, ONCE: no host reads free text (D525)."""
+    try:
+        for line in answer_malformed(built, labeled_issues(built, NEED_VERIFY)):
+            say(f'[serve] {line}')
+    except (ForgeCallFailed, ValueError) as failed:
+        say(f'[serve] the request-door reply did not run: {failed}')
+
+
 def retain_storage(
     root: Path,
     repo: str,
@@ -279,28 +291,6 @@ def pressed(root: Path, repo: str, *, who: str, say: Callable[[str], None], alar
         say(f'[serve] the escape census did not run: {why}')
 
 
-def relock(
-    root: Path, repo: str, built: Client, *, say: Callable[[str], None], alarm: Callable[[Alarm], object]
-) -> None:
-    """Keep integration's lock at the newest resolution through THE rolling relock (:func:`dev_lab.dev.relock.carry`).
-
-    Only where the forge merges PRs into integration (``pr_merges_since`` declared): there the relock lands like
-    any other PR, and nowhere else would it land by itself. A failure alarms; the next tick tries afresh.
-    """
-    policy = load_policy(root)
-    if not policy.pr_merges_since:
-        return
-    try:
-        pulls = [pull for pull in pr_list(built) if pull.base == policy.integration]
-        said = carry(
-            root, policy, pulls=lambda: pulls, create=built.pr_create, edit=built.issue_edit, close=built.issue_close,
-            now=time.time(),
-        )  # fmt: skip
-        say(f'[serve] relock: {said}')
-    except (ForgeCallFailed, ListingIncomplete, OSError) as failed:
-        alarm(Alarm(INTEGRATION, repo, f'the {policy.integration} lock could not be relocked', str(failed)))
-
-
 def repo_wide(
     root: Path,
     repo: str,
@@ -315,8 +305,10 @@ def repo_wide(
     """The repo-wide passes only the elected poller runs (:func:`dev_lab.dev.forgepoller.polls`).
 
     In order: open the continuations of landed branches (:mod:`dev_lab.dev.prcontinue`) -- before anything prunes a
-    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, starve, prompt,
-    relock, and the drift census (:mod:`dev_lab.dev.drift`) -- after the relock, so it reads what the relock left. The
+    branch whose PR merged -- the prune duty (:func:`dev_lab.dev.branchpolicy.prune_duty`), tidy, the request-door
+    reply (:func:`malformed_requests`), the request carry (:func:`dev_lab.dev.forgerequestreap.serve_step`), starve,
+    prompt, the trunk-behind alarm (:mod:`dev_lab.dev.trunkbehind`), and the drift census
+    (:mod:`dev_lab.dev.drift`). No tick relocks: each forge's CI does (``relock.yml``, user ruling D129). The
     family watch is per machine, not here (:func:`family`). The prune duty is the ``prune`` role's, run here only
     where the family binds it to ``hpc`` (:mod:`dev_lab.dev.roles`, D70).
     """
@@ -328,9 +320,11 @@ def repo_wide(
     else:
         prune_duty(root, client(root), repo, now=clock(), say=say, alarm=alarm)
     hygiene(root, client(root), say=say)
+    malformed_requests(client(root), say=say)
+    request_statuses(root, client(root), say=say)
     starved(root, repo, client(root), cards, say=say, alarm=alarm)
     prompt(root, repo, client(root), say=say, alarm=alarm, host=name)
-    relock(root, repo, client(root), say=say, alarm=alarm)
+    trunk_step(root, repo, client(root), say=say, alarm=alarm, now=clock())  # the trunk behind integration
     data_runs(root, say=say, alarm=alarm)  # a data PR this checkout consumes runs its tests here
     try:
         drift_step(root, repo, say=say, alarm=alarm, now=clock())
@@ -378,3 +372,6 @@ def host_failure(root: Path, failure: BaseException) -> None:
     metrics.record(
         metrics.HOST_FAILURE, root=root, repo=metrics.repo_of(root), rule='serve', reason=type(failure).__name__
     )
+
+
+__provenance__ = ('original',)

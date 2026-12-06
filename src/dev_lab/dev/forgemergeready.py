@@ -26,6 +26,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgemerge import EXTERNAL, Decision, external, judged
 from dev_lab.dev.forgemergecall import MergeRefused, merge
+from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.lanepolicy import (
@@ -75,8 +76,7 @@ def ready(root: Path, client: Client, number: int) -> str:
         decision = Decision((undeclared or f'a PR into {policy.integration}, not {pull.base}',), '')
     elif pull.draft:  # D53: pending, naming the ready door -- it waits on its author, not on a check
         return waiting(client, pull) or f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} pending: draft'
-    elif is_held(pull.labels):  # HOLD: pending, naming the release door -- it waits on its holder, not on a check
-        said = HELD.format(n=number)
+    elif said := _stopped(client, pull):  # pending, naming its door -- it waits on its holder, not on a check
         _decide(client, pull.head_sha, 'pending', said)
         return f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} pending: {said}'
     elif external(client, pull):  # pending: it waits on a maintainer, never on a check
@@ -105,6 +105,14 @@ def ready(root: Path, client: Client, number: int) -> str:
     return said
 
 
+def _stopped(client: Client, pull: PullRequest) -> str:
+    """Why a holder stops *pull* -- its HOLD, naming the release door, or the landing pause (D132) -- else ``''``."""
+    if is_held(pull.labels):
+        return HELD.format(n=pull.number)
+    stop = paused(client)
+    return '' if stop is None else refusal(stop)
+
+
 def _decide(client: Client, head: str, state: str, why: str) -> None:
     """Post *head* its decision -- ONLY when it differs from the one standing there (dev-lab #1066).
 
@@ -120,13 +128,20 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
     """Merge *pull* at its judged head; *said* naming the outcome. NOT merged only when the forge's PR state says so.
 
     The PR is read first: one the forge already merged (GitHub's native auto-merge fires on the ready just posted)
-    is said merged and never asked again (dev-lab #1148). A merge request REFUSED on a PR the forge holds merged
+    is said merged and never asked again (dev-lab #1148). Its HOLD is re-read from that same view, never taken from
+    the one read before judging: a PR held meanwhile (``forge pr hold``) is posted ``pending`` naming the release
+    door and not merged. A merge request REFUSED on a PR the forge holds merged
     was merged by the forge meanwhile: said merged. Another failed call on a merged PR (a head-branch delete refused
     after it, an answer lost) is said merged, naming what failed (cc-market #12, 2026-11-13); an unmerged one raises
     :class:`NotMerged`.
     """
-    if client.pr_view(pull.number).merged:
+    now = client.pr_view(pull.number)
+    if now.merged:
         return f'{said}; merged (by the forge before this call)'
+    if is_held(now.labels):  # HOLD RE-READ at the merge: a hold put on while it was judged stops it
+        held = HELD.format(n=pull.number)
+        _decide(client, pull.head_sha, 'pending', held)
+        return f'{said}; NOT merged -- held while judged: {held}'
     try:
         number, ephemeral = pull.number, declared_branchset(root).is_ephemeral(pull.head)
         deleted = merge(client, number, head=pull.head_sha, message=message, delete_branch=ephemeral)
@@ -212,3 +227,6 @@ def _cause(error: BaseException) -> str:
         argv = error.cmd if isinstance(error.cmd, str) else ' '.join(map(str, error.cmd[:4]))
         return f'`{argv}` timed out after {error.timeout:g} s'
     return f'{type(error).__name__}: {error}'
+
+
+__provenance__ = ('original',)

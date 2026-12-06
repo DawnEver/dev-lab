@@ -35,9 +35,12 @@ def short_refs(root: Path, prefix: str) -> tuple[str, ...] | None:
     return None if out is None else tuple(sorted(n for n in out.splitlines() if n))
 
 
-def unpushed_count(root: Path, branch: str) -> int | None:
-    """How many commits local *branch* holds that no origin ref has, or ``None`` when git could not answer."""
-    out = git_out(root, 'rev-list', '--count', f'refs/heads/{branch}', '--not', '--remotes=origin')
+def unpushed_count(root: Path, branch: str, *, rev: str = '') -> int | None:
+    """How many commits local *branch* (or *rev*, e.g. a detached ``HEAD``) holds that no origin ref has.
+
+    ``None`` when git could not answer.
+    """
+    out = git_out(root, 'rev-list', '--count', rev or f'refs/heads/{branch}', '--not', '--remotes=origin')
     return None if out is None else int(out.strip())
 
 

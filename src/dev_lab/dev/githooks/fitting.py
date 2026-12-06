@@ -2,7 +2,8 @@
 
 A borrowed interpreter (another checkout's venv, or the one recorded at install) may be older than the checkout
 it judges: a 3.12 venv named as the door of a ``>=3.13`` repo is a door that refuses again. So the door is the
-first candidate -- the running interpreter, then the main checkout's current venv -- whose version fits.
+first candidate -- the running interpreter, then the one the tool spawning git handed down (``LAB_PYTHON``),
+then the main checkout's current venv -- whose version fits.
 """
 
 from __future__ import annotations
@@ -17,7 +18,7 @@ from pathlib import Path
 import lab_commons.launch as _door
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
-from dev_lab.dev import familyroot, venvpointer
+from dev_lab.dev import familyroot, harness, venvpointer
 
 __all__ = ['bootstrap_interpreter', 'candidates', 'fits', 'probe', 'requires_python']
 
@@ -57,13 +58,15 @@ def probe(python: str) -> str | None:
 
 
 def candidates(root: Path) -> list[str]:
-    """The interpreters other than the running one that could run the door: the main checkout's current venv."""
+    """The interpreters other than the running one that could run the door: the invoking tool's, the main venv's."""
+    invoker = [Path(named).as_posix()] if (named := harness.context().lab_python) else []
     try:
         main = familyroot.main_checkout(root)
     except RuntimeError:
-        return []
+        return invoker
     prefix = venvpointer.current(main)
-    return [str(path) for path in (prefix / 'Scripts' / 'python.exe', prefix / 'bin' / 'python') if path.is_file()]
+    venv = (prefix / 'Scripts' / 'python.exe', prefix / 'bin' / 'python')
+    return invoker + [str(path) for path in venv if path.is_file()]
 
 
 def bootstrap_interpreter(

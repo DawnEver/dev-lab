@@ -52,11 +52,10 @@ def test_a_closed_unmerged_prs_branch_is_refused_naming_the_remedy() -> None:
     assert 'closed' in found[0]
     assert 'forge pr create --head pr/x ' not in found[0], 'never a new PR or a push onto the closed head (#1116)'
     assert 'reopen' not in found[0].replace('never reopen', ''), found[0]
-    assert f'forge pr create --head <pr/task/new-feature> --base {_BASE}' in found[0], found[0]
-    assert 'opens a draft' in found[0], found[0]
-    assert 'git push origin pr/x:<pr/task/new-feature>' in found[0], 'the door is spelled as a command (#1264)'
-    assert f'merge-base --is-ancestor pr/x origin/{_BASE}' in found[0], 'an absorbed head names its ancestry check'
-    assert 'git branch -m pr/x' in found[0], 'and its rename onto a fresh feature head (#674)'
+    assert 'git merge pr/x' in found[0], "the door merges the work into the task's one branch (D558, #1264)"
+    assert 'pr/<task>/integration' in found[0], found[0]
+    assert f'merge-base --is-ancestor pr/x origin/{_BASE}' in found[0], 'a folded head names its ancestry check'
+    assert 'git branch -d pr/x' in found[0], 'and is deleted once folded (D558)'
 
 
 def test_an_open_prs_branch_passes() -> None:
@@ -125,6 +124,32 @@ def test_a_closed_pr_whose_head_branch_was_deleted_is_judged_on_the_pair_routes_
     assert 'closed unmerged' in found[0]
 
 
+def test_a_landed_pr_whose_head_was_deleted_and_recreated_passes_on_the_pair_routes_answer() -> None:
+    """v1 #3342: a landed PR's deleted then re-created head (D558) is carried on the pair route's MERGED answer.
+
+    Gitea rewrote head.ref, so no listing matches; the pair route answers the merged PR and the push passes.
+    """
+    forge = StateForge()
+    number = forge.add_pull('pr/t/integration', _BASE)
+    forge._edit_pull(number, {'state': 'closed', 'merged': True})
+    forge.pulls[number]['head'] |= {'ref': f'refs/pull/{number}/head', 'label': 'pr/t/integration'}
+    landed = pr_by_head(forge, 'pr/t/integration', _BASE)
+    assert landed is not None
+    assert landed.merged
+    assert _judged(forge, 'pr/t/integration') == []
+
+
+def test_an_unknown_close_names_the_explicit_read_and_the_stale_venv_door() -> None:
+    """A refusal no current code words is a stale checkout venv: the door says how to tell and how to refresh."""
+
+    def partial() -> StateForge:
+        raise ListingIncomplete(_PARTIAL)
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=partial)
+    assert 'python -m dev_lab.dev.forge pr list' in found[0], found[0]
+    assert 'dev_lab.dev.dep --bootstrap' in found[0], found[0]
+
+
 def test_an_unreadable_forge_refusal_pushes_nothing_and_names_the_retry_door() -> None:
     """v1 #1116: an incomplete lookup is no confirmed close -- nothing is pushed, the push retries through netverb."""
 
@@ -189,3 +214,13 @@ def test_pr_by_head_answers_the_newest_pr_of_a_head_into_a_base_on_both_forges(h
     assert found is not None
     assert found.number == newest
     assert pr_by_head(forge, 'pr/none', _BASE) is None
+
+
+def test_a_closed_task_head_names_the_rescue_push_and_its_fold_into_the_task_branch() -> None:
+    """The rescue door: the work goes up under a NEW name and folds into the task's integration branch (D558)."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/t/feat', _BASE))
+    found = _judged(forge, 'pr/t/feat')
+    assert len(found) == 1
+    assert '`git branch pr/t/feat-2 pr/t/feat` then `git push origin pr/t/feat-2`' in found[0], found[0]
+    assert 'fold it into pr/t/integration' in found[0], found[0]
