@@ -51,7 +51,7 @@ from lab_commons.hpc.layout import RootUndeclared, local_root
 from lab_commons.hpc.records import kept_text
 from lab_commons.log import emit
 
-from dev_lab.dev import oldcopies, quotawatch
+from dev_lab.dev import devdeclared, oldcopies, quotawatch
 from dev_lab.dev._retention_paths import Doomed
 from dev_lab.dev.diskusage import Usage, files_first, measure, pressure_text, read_usage, remove_tree
 from dev_lab.dev.familyroot import main_checkout
@@ -325,7 +325,8 @@ def _plan_for(
             idle=queued_ids() == set(),  # a toolchain goes only while no job of the account is queued or running
             salvage=unpushed_checkouts(account / 'repos'),
         )
-    return workstation_plan([main_checkout(root)], policy, now=now)
+    found = devdeclared.uv_cache(door='retention')
+    return workstation_plan([main_checkout(root)], policy, now=now, uv_cache=found[0] if found else None)
 
 
 def serve_pass(
