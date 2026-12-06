@@ -53,12 +53,19 @@ __all__ = ['Listing', 'Pull', 'policy_at_base', 'reason_of', 'sweep']
 
 @dataclass(frozen=True)
 class Pull:
-    """One open PR as the sweep reads it: its number, base branch, head commit and whether it is a draft."""
+    """One open PR as a tick reads it: its number, base branch, head commit, whether it is a draft, and more.
+
+    *branch* is its head branch, *labels* its labels and *created* when it was opened (ISO 8601, empty unknown):
+    what the LAND tick (:mod:`dev_lab.ops.landtick`) reads beside the sweep.
+    """
 
     number: int
     base: str
     head: str
     draft: bool
+    branch: str = ''
+    labels: tuple[str, ...] = ()
+    created: str = ''
 
 
 class Listing(Protocol):

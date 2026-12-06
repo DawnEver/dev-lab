@@ -90,6 +90,7 @@ __all__ = [
     'Outcome',
     'SkipRule',
     'land',
+    'land_verdict',
     'main',
     'real_doors',
     'skip_rules',
@@ -114,6 +115,16 @@ LANDED: Final = 'LANDED'
 SKIPPED: Final = 'SKIPPED'
 REFUSED: Final = 'REFUSED'
 WOULD_LAND: Final = 'WOULD-LAND'
+
+
+def land_verdict(bodies: Sequence[str]) -> str:
+    """The latest ``FIRST-REVIEW: <word>`` of a PR thread's comment *bodies* (oldest first); empty when none says one.
+
+    A PR is MARKED LAND when this is :data:`LAND_WORD`; ``forge land`` and the host's LAND tick
+    (:mod:`dev_lab.ops.landtick`) both read it here.
+    """
+    words = [word for body in bodies for word in _VERDICT.findall(body)]
+    return words[-1] if words else ''
 
 
 @dataclass(frozen=True)
@@ -333,9 +344,8 @@ class _Pass:
 
     def _first_review(self, pull: PullRequest) -> str:
         """Why *pull*'s first review does not let it land; empty when it does."""
-        words = [word for one in comment_list(self.doors.client, pull.number) for word in _VERDICT.findall(one.body)]
-        if words:
-            return '' if words[-1] == LAND_WORD else f'first review: the latest verdict is `{words[-1]}`'
+        if word := land_verdict([one.body for one in comment_list(self.doors.client, pull.number)]):
+            return '' if word == LAND_WORD else f'first review: the latest verdict is `{word}`'
         if approvals(self.doors.client, pull):
             return ''
         return 'first review: no verdict'

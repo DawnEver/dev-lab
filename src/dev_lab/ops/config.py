@@ -177,6 +177,8 @@ class Breakglass(Placement, HttpsDoor):
     install renders it as the ``[family]`` table of the machine file its serve and tick read
     (:data:`dev_lab.ops.install.BREAKGLASS_MACHINE`, :func:`dev_lab.ops.install.family_env`).
     The ``https_*`` keys declare its HTTPS door (:class:`~dev_lab.ops.httpsdoor.HttpsDoor`).
+    ``repos`` is what a WAVE serves; the LAND tick derives its own set from the family's ``[family_repos]``
+    (:mod:`dev_lab.ops.landtick`), never from it.
     """
 
     account: str
