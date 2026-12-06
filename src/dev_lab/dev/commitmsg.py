@@ -100,7 +100,18 @@ def refusal(message: str) -> str | None:
     if message.startswith(DEFAULT_PREFIXES) or SHAPE.match(message):
         return None
     subject = message.splitlines()[0] if message else ''
-    return f'{subject!r} -- {_EXPECTED}'
+    return f'{subject!r} -- {_EXPECTED}; {_example(subject)}'
+
+
+_HEAD: Final = re.compile(r'^[^\s:]*?(?:\((?P<scope>[^)\s]+)\))?!?:\s*')
+
+
+def _example(subject: str) -> str:
+    """A worked example for *subject*: its scope and text kept, its prefix replaced by an allowed type."""
+    head = _HEAD.match(subject)
+    scope = (head.group('scope') if head else None) or 'scope'
+    text = (subject[head.end() :] if head else subject).strip() or 'what the change does'
+    return f"e.g. 'feat({scope}): {text}'"
 
 
 def _range(spec: str, published: Sequence[str]) -> list[tuple[str, str]]:
