@@ -5,6 +5,7 @@ conftest gives each test its own machine home, so the ledger planted here is ``<
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 from pathlib import Path
@@ -75,8 +76,8 @@ def test_check_names_every_task_under_a_week(ledger: Path) -> None:
 
 
 def _stop(payload: dict[str, object]) -> str:
-    out = io.StringIO()
-    assert taskbacklog.main(['stop'], stdin=io.StringIO(json.dumps(payload)), out=out) == 0
+    with contextlib.redirect_stdout(io.StringIO()) as out:
+        assert taskbacklog.main(['stop'], stdin=io.StringIO(json.dumps(payload))) == 0
     return out.getvalue()
 
 

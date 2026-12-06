@@ -47,6 +47,7 @@ from dev_lab.dev import harness, native_session
 from dev_lab.dev._hook_admit import ASSUME_WIRED
 from dev_lab.dev.agent_wiring import ENGINE_REL, LAUNCHER_REL, RULES_REL, SETTINGS_REL, WIRING, WireRefused, rows
 from dev_lab.dev.agenthooks import LIVE_RUN_ABSENT, METRICS_ROOT
+from dev_lab.dev.claudelayout import CLAUDE_DIR
 from dev_lab.dev.gitdirs import checkout_of, common_dir
 from dev_lab.dev.venvpath import running_interpreter
 
@@ -81,7 +82,8 @@ RULING_KEY: Final = 'hooks_ruling'
 DISABLED: Final = 'disabled'
 #: The harness key that turns every hook off, and where it may stand.
 _DISABLE_KEY: Final = 'disableAllHooks'
-_SETTINGS: Final = ('.claude/settings.json', '.claude/settings.local.json')
+#: The two settings files under ``.claude/``, named as :data:`dev_lab.dev.claudelayout.CLAUDE_ENTRIES` keys them.
+_SETTINGS: Final = tuple(f'{CLAUDE_DIR}/{name}' for name in ('settings.json', 'settings.local.json'))
 #: A hand disable's record (v1, 2026-12-02: the files it wrote ``disableAllHooks`` into).
 _MARKERS: Final = '.claude/hooks-disabled-*.txt'
 _STARTLESS: Final = 'SESSIONSTART-DID-NOT-RUN'
@@ -389,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     payload = cast('dict[str, Any]', read) if isinstance(read, dict) else {}
     said = session_start(payload) if args.verb == 'session-start' else prompt(payload)
     if said:
-        sys.stdout.write(json.dumps(said))
+        emit(json.dumps(said))
     return 0
 
 
