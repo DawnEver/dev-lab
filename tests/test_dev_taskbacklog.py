@@ -91,34 +91,3 @@ def test_stop_blocks_once_while_unclaimed_work_remains(ledger: Path, tmp_path: P
     assert _stop({'cwd': str(work), 'stop_hook_active': True}) == '', 'once per turn: never a loop'
     other = on_branch(tmp_path / 'o', 'main')
     assert _stop({'cwd': str(other)}) == '', 'scoped to the task the branch names'
-
-
-def _weak_here(monkeypatch: pytest.MonkeyPatch, cores: int) -> None:
-    from dev_lab.dev import _task_record  # noqa: PLC0415 -- the seam the weak-seat rule reads
-
-    monkeypatch.setattr(taskbacklog, 'section', lambda _name: {'host': 'boxc'})
-    monkeypatch.setattr(_task_record, 'host_dev', lambda _m: {'resources': {'cores': cores}})
-
-
-def test_next_on_a_weak_host_skips_heavy_items_and_refuses_when_only_heavy_remain(
-    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """User ruling 2026-12-06: a host of fewer than 8 declared cores takes no native build, long solve or JMAG item.
-
-    PLANTED CONTROL: a strong host claims the heavy item first.
-    """
-    del ledger
-    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
-    assert _cli('backlog', 'add', 'JMAG sweep', '--source', '#1', '--estimate', '1d', cwd=work, capsys=capsys)[0] == 0
-    assert _cli('backlog', 'add', 'docs', '--source', '#2', '--estimate', '1d', cwd=work, capsys=capsys)[0] == 0
-    _weak_here(monkeypatch, 4)
-    code, said = _cli('next', cwd=work, capsys=capsys)
-    assert (code, 'B2' in said) == (0, True), said
-    assert _cli('backlog', 'done', 'B2', cwd=work, capsys=capsys)[0] == 0
-    code, said = _cli('next', cwd=work, capsys=capsys)
-    assert code == 1
-    assert 'weak host (4 cores < 8)' in said
-    assert 'reassign to a strong host' in said
-    _weak_here(monkeypatch, 16)
-    code, said = _cli('next', cwd=work, capsys=capsys)
-    assert (code, 'B1' in said) == (0, True), said

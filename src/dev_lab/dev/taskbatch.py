@@ -79,7 +79,6 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
     if extra := sorted(set(item) - {'verb', *_FIELDS[verb]}):
         msg = f'{", ".join(extra)} is no field of a {verb} item (fields: {", ".join(_FIELDS[verb])})'
         raise TaskRefused(msg)
-    goal = item.get('goal', '')  # an open item's; an existing task's is its record's
     if verb == 'open':
         check_text(item.get('goal', ''), 'the task goal')
         if (root / slug).exists():
@@ -87,11 +86,10 @@ def _check_one(root: Path, item: dict[str, str], seen: set[str]) -> None:
             raise TaskRefused(msg)
     else:
         found = open_record(root, slug)
-        goal = found.goal
         if verb == 'close':
             _journal_only(item.get('journal_only', ''), slug, [n for n, _, _ in found.journal.decisions])
     if verb == 'seat' or item.get('seat'):
-        check_seat(item.get('seat', ''), goal)
+        check_seat(item.get('seat', ''))
     if verb == 'modules' or item.get('modules'):
         taskmodules.check_modules(root, slug, _modules(item))
 
@@ -184,7 +182,6 @@ def set_seat(slug: str, seat: str, *, date: str | None = None, dry_run: bool = F
     check_seat(seat)
     with locked(root):
         found = open_record(root, slug)
-        check_seat(seat, found.goal)
         authority = taskauthority.consume(root, 'seat', slug, dry_run=dry_run)
         line = append_line(found, 'progress', f'seat: {seat} (authority {authority})', date, dry_run=True)
         if dry_run:

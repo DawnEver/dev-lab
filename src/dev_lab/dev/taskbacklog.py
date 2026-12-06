@@ -26,12 +26,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
-from lab_commons.config import section
 from lab_commons.log import emit
 
 from dev_lab.dev import native_session, taskledger
 from dev_lab.dev._task_io import TaskRefused, commit, locked
-from dev_lab.dev._task_record import weak_seat_refusal
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -129,7 +127,7 @@ def add(root: Path, slug: str, title: str, *, source: str, estimate: str) -> Ite
 
 
 def claim(root: Path, slug: str, session: str) -> Item:
-    """*session*'s unfinished claim on *slug*, else the first open item this host may take, now claimed by *session*."""
+    """*session*'s unfinished claim on *slug*, else the first open item, now claimed by *session*."""
     if not session:
         msg = 'no session to claim for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
         raise TaskRefused(msg)
@@ -138,12 +136,7 @@ def claim(root: Path, slug: str, session: str) -> Item:
         mine = f'claimed:{session}'
         if held := next((i for i in queue if i.state == mine), None):
             return held
-        # this machine: a weak one skips heavy items
-        here = str(cast('Mapping[str, object]', section('devhost')).get('host', ''))
-        why = {i.id: weak_seat_refusal(here, i.title) if here else None for i in queue if i.state == 'open'}
-        free = next((i for i in queue if i.id in why and why[i.id] is None), None)
-        if free is None and (refused := next((w for w in why.values() if w), None)):
-            raise TaskRefused(refused)
+        free = next((i for i in queue if i.state == 'open'), None)
         if free is None:
             msg = (
                 f'the {slug} backlog holds no open item.\n'

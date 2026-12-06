@@ -35,7 +35,6 @@ __all__ = [
     'SSH',
     'SSH_HOLD',
     'VENDOR',
-    'WEAK_CORES',
     'app_tables',
     'channel_defects',
     'check',
@@ -44,7 +43,6 @@ __all__ = [
     'hpc_reach',
     'ssh_defects',
     'usable',
-    'weak',
 ]  # fmt: skip
 
 #: Retired ``[dev]`` keys, each with its remedy (refused by name, never read).
@@ -379,20 +377,6 @@ def usable(dev: Mapping[str, Any]) -> tuple[int | None, int | None]:
     cores, memory = ('allotted_cores', 'allotted_memory') if resources.get('shared') else ('cores', 'memory')
     size = resources.get(memory)
     return resources.get(cores), None if size is None else int(parse(f'[dev.resources] {memory}', size, 'size'))
-
-
-#: A host whose declared ``[dev.resources] cores`` is below this is WEAK (user ruling 2026-12-06): it takes no native
-#: build, long solve or JMAG item (:func:`dev_lab.dev._task_record.weak_seat_refusal`).
-WEAK_CORES: Final = 8
-
-
-def weak(dev: Mapping[str, Any]) -> bool:
-    """Whether the host of *dev* (its ``[dev]``) is weak: declared ``[dev.resources] cores`` below :data:`WEAK_CORES`.
-
-    An undeclared count is not weak: nothing declared says so.
-    """
-    cores = _table(dev, 'resources').get('cores')
-    return isinstance(cores, int) and cores < WEAK_CORES
 
 
 def declared_channels(live: Mapping[str, Any] | None = None) -> dict[str, str]:
