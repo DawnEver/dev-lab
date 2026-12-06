@@ -26,6 +26,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'disposable',  # a throwaway worktree's lease: scratch and discard without a landing (split from reclaim)
     'scratchtree',  # the scratch worktree door, --scratch and --discard (split from reclaim)
     'scratchorphans',  # scratch entries no live session owns, read for the integrator (2026-11-25)
+    'scratchrecords',  # RECORDS-NEVER-LAND-IN-SCRATCH (PROPOSED): a record is refused under scratch, new here
+    'scratchcensus',  # the read-only scratch census and the hearer's once-per-record report (D500), new here
     'tomlleaves',  # the TOML leaf reader devhost renders through, split from devhost
     'vendordetect',  # detect installed vendor tools for the machine file, split from devhost
     'devsource',  # the config source's forge URL, split from devhost at the module-size band (2026-11-21)
@@ -445,4 +447,5 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'branchcensus',  # the branch census and its two ref readers, split from branchset (2026-11-26)
     'repodeltas',  # loading a repo's DELTAS module, split from famfiles (2026-11-26)
     'standby',  # ORIGINAL: 2026-11-28, v1 ruling D218, a posted standby is a resting state
+    'diskfull',  # ORIGINAL: 2026-12-04, v1 #2743, DISK-FULL names the full volume, its holders and the door
 )

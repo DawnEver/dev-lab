@@ -401,6 +401,73 @@ pull-requests = "write"
 
 # THE SETUP EVERY JOB SHARES, once: the commit statuses are about (HEAD_SHA) with every origin branch fetched
 # -- the outbox posts only on a commit an origin ref holds, and the merge decision trial-merges against one.
+# THE ROLLING RELOCK RUNS IN EACH FORGE'S OWN CI (user ruling D129, 2026-12-05): GitHub repos on GitHub Actions,
+# Gitea repos on forge-a1's Gitea Actions `light` runner; no serve host, HPC account or workstation relocks. Placed on
+# both forges, it renders where the family binds the `relock` role to "ci", its default (D131). Hourly
+# and on workflow_dispatch -- the door the silent-relock alarm names (dev_lab.dev.drift.relock_finding). LOCK-ONLY: the door installs the dev-lab the
+# integration tip pins and `python -m dev_lab.dev.relock` resolves uv.lock (with Cargo.lock, the toolchain, the uv
+# pin) by `dep --lock-upgrade --lock-only`; the repo's environment is never built, a due render runs under a
+# dev-lab-only kit of the new pin. THE TOKEN: GitHub's job token cannot push a change under .github/workflows/, which
+# a relock that re-renders the workflows makes, so on GitHub the relock-bot App (contents, pull-requests and workflows
+# write; every family GitHub repo holds RELOCK_APP_ID and RELOCK_APP_PRIVATE_KEY) mints the token -- step `app`, run
+# only when the secret is set. Without it, and on Gitea (whose steps carry no `app`), the job token pushes
+# (contents: write, pull-requests: write). Either pushes pr/relock with a lease and opens or edits its PR, scoped to
+# THIS repository's URL; family repos are read with FAMILY_READ_TOKEN when set. An App token's push starts ci.yml's
+# pull_request run itself; the job token's starts no workflow, so only then does the job dispatch ci.yml on pr/relock
+# with the PR's number (actions: write), as continue.yml does.
+["relock.yml"]
+forge = ["github", "gitea"]
+name = "Relock"
+
+["relock.yml".on]
+schedule = [{ cron = "23 * * * *" }]
+workflow_dispatch = {}
+
+["relock.yml".concurrency]
+group = "relock"
+cancel-in-progress = false
+
+["relock.yml".permissions]
+contents = "read"
+
+["relock.yml".env]
+FAMILY_SOURCE = "${{ github.server_url }}/${{ github.repository_owner }}/"
+
+["relock.yml".jobs.relock]
+role = "relock"
+runs-on = "ubuntu-latest"
+env = { RELOCK_APP_ID = "${{ secrets.RELOCK_APP_ID }}" }  # a step's `if` cannot read `secrets`: the guard reads this
+steps = [
+    { uses = "actions/checkout@v4", with = { ref = "@integration@", fetch-depth = 0, persist-credentials = false } },
+    { name = "Name the integration tip", run = 'echo "INTEGRATION_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"' },
+    { use-steps = "door" },
+    { id = "app", name = "Mint the relock App's token", if = "${{ env.RELOCK_APP_ID != '' }}", uses = "actions/create-github-app-token@v1", with = { app-id = "${{ secrets.RELOCK_APP_ID }}", private-key = "${{ secrets.RELOCK_APP_PRIVATE_KEY }}" } },
+    { use-steps = "relock" },
+    { name = "Run CI on the relock PR", if = "${{ steps.relock.outputs.pr != '' && steps.app.outputs.token == '' }}", run = 'gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref pr/relock -f pr="$PR"', env = { GH_TOKEN = "${{ steps.app.outputs.token || github.token }}", PR = "${{ steps.relock.outputs.pr }}" } },
+]
+
+["relock.yml".jobs.relock.permissions]
+contents = "write"
+pull-requests = "write"
+actions = "write"
+
+# Gitea: the light runner (1 GB), through the persistent mirror (`lean`); its token push starts no workflow and the
+# serve hosts poll the PR's parts, so nothing is dispatched.
+["relock.yml".by-forge.gitea.env]
+FAMILY_SOURCE = "https://github.com/DawnEver/"
+UV_PYTHON = "python3"
+UV_PYTHON_DOWNLOADS = "never"
+UV_CONCURRENT_INSTALLS = "1"
+UV_CONCURRENT_BUILDS = "1"
+
+["relock.yml".by-forge.gitea.jobs.relock]
+runs-on = "light"
+steps = [{ use-steps = "reach" }, { use-steps = "lean" }, { use-steps = "door" }, { use-steps = "relock" }]
+
+["relock.yml".by-forge.gitea.jobs.relock.permissions]
+contents = "write"
+pull-requests = "write"
+
 [_steps]
 setup = [
     { uses = "actions/checkout@v4", with = { ref = "${{ env.HEAD_SHA }}", fetch-depth = 0 } },
@@ -420,6 +487,23 @@ setup = [
 merge-ready = [
     { id = "ready", name = "tests/merge-ready", run = 'said="$(uv run --no-sync python -m dev_lab.dev.forge merge ready --pr "$PR_NUMBER")"; echo "$said"; case "$said" in *"; merged") echo "merged=true" >> "$GITHUB_OUTPUT" ;; esac; case "$said" in *"; review due"*) echo "due=true" >> "$GITHUB_OUTPUT" ;; esac' },
     { name = "Run CI on the merged integration", if = "${{ steps.ready.outputs.merged == 'true' }}", run = 'gh workflow run ci.yml --repo "$GITHUB_REPOSITORY" --ref @integration@ -f smoke=true', env = { GH_TOKEN = "${{ github.token }}" } },
+]
+
+# THE RELOCK (relock.yml): the door's kit carries `python -m dev_lab.dev.relock` on the integration checkout. The
+# bootstrapped uv is first on PATH (the pinned writer is placed beside it). The push token (the App's where step `app`
+# minted one, else the job's) is scoped to THIS
+# repository's URL, the read token to the forge -- git takes the longest matching `http.<url>` -- and both live only
+# in this step's process env (NO CREDENTIAL OUTLIVES ITS USE).
+relock = [
+    { id = "relock", name = "Relock integration onto pr/relock", run = '''
+FORGE="${FORGE_URL:-$GITHUB_SERVER_URL}"
+export PATH="$RUNNER_TEMP/uv-boot/bin:$PATH"
+export GIT_CONFIG_COUNT=2
+export GIT_CONFIG_KEY_0="http.$FORGE/.extraHeader" GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "${FAMILY_READ_TOKEN:-$GITHUB_TOKEN}" | base64 -w0)"
+export GIT_CONFIG_KEY_1="http.$(git remote get-url origin).extraHeader" GIT_CONFIG_VALUE_1="Authorization: basic $(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 -w0)"
+git config user.name "${GITHUB_ACTOR:-relock}" && git config user.email "${GITHUB_ACTOR:-relock}@users.noreply.github.com"
+"$REVIEW_PYTHON" -I -m dev_lab.dev.relock --github-output "$GITHUB_OUTPUT"
+''', env = { FAMILY_READ_TOKEN = "${{ secrets.FAMILY_READ_TOKEN }}", GITHUB_TOKEN = "${{ steps.app.outputs.token || github.token }}" } },
 ]
 
 # A FORK PR HOLDS SECRET-FREE (F-dd353e505b47, dev-lab #38): under Gitea's pull_request_target a fork PR's run is
@@ -535,6 +619,7 @@ else
 "$RUNNER_TEMP/uv-boot/bin/uv" pip install --no-config --python "$RUNNER_TEMP/review/bin/python" -r "$RUNNER_TEMP/review.txt"
 fi
 "$RUNNER_TEMP/uv-boot/bin/uv" pip install --no-config --python "$RUNNER_TEMP/review/bin/python" --no-deps "$RUNNER_TEMP/dev-lab"
+cp "$RUNNER_TEMP/dev-lab/uv.lock" "$RUNNER_TEMP/review/installed-from.uv.lock"
 echo "REVIEW_PYTHON=$RUNNER_TEMP/review/bin/python" >> "$GITHUB_ENV"
 ''', env = { DOOR_SHA = "${{ github.event.pull_request.base.sha || env.INTEGRATION_SHA }}", FAMILY_READ_TOKEN = "${{ (!github.event.pull_request || github.event.pull_request.head.repo.full_name == github.repository) && secrets.FAMILY_READ_TOKEN || '' }}", GITHUB_TOKEN = "${{ github.token }}" } },
 ]
@@ -598,7 +683,7 @@ mkdir -p "${MIRROR%/*}"
   find "$MIRROR" -maxdepth 2 -name '*.lock' -type f -delete
   git -C "$MIRROR" remote set-url origin "$REPO"
   git -C "$MIRROR" -c gc.auto=0 fetch -q --prune --no-tags --filter=blob:none origin '+refs/heads/*:refs/heads/*'
-  git -C "$MIRROR" repack -q -d --geometric=2
+  git -C "$MIRROR" repack -q -d --geometric=2 || echo "::warning::the mirror repack failed (a partial mirror's promisor packs can refuse --geometric); the fetch stands and the merge goes on"
 ) 9>"$MIRROR.lock"
 git clone -q --shared --no-checkout --template= "$MIRROR" .
 git remote set-url origin "$REPO"

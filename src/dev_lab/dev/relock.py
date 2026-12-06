@@ -4,8 +4,14 @@ So does every other :data:`~dev_lab.dev.lockcheck.FRESHENED` input below the new
 dev-lab's uv pin, which is written by the uv it raises to (a host without that uv refuses, naming the update).
 
 FRESHNESS IS ONE PARTY'S JOB (2026-10-21). Every commit is judged on its PIN alone, on the forge
-(:mod:`dev_lab.dev.famtests.lockpin`), and each ``forge serve`` tick runs :func:`carry`
-(:func:`dev_lab.dev.forgeservesteps.relock`).
+(:mod:`dev_lab.dev.famtests.lockpin`), and :func:`carry` runs in EACH FORGE'S OWN CI (user ruling D129,
+2026-12-05): the rendered ``relock.yml`` (:mod:`dev_lab.dev.ciworkflows`), hourly and on ``workflow_dispatch``,
+runs :func:`main` on the runner -- GitHub repos on GitHub Actions, Gitea repos on the Gitea Actions ``light``
+runner -- and no serve host, HPC account or workstation relocks. The runner is small, so the relock is LOCK-ONLY:
+the door resolves ``uv.lock`` (and ``Cargo.lock``, ``rust-toolchain.toml``, the uv pin with it) with
+``--lock-only`` from the job's own kit and builds no environment of the repo; a render due in the tree runs under
+a dev-lab-only kit of the NEW pin (:func:`render_kit`), never the repo's environment. A relock that did not happen
+is the drift census's ``relock`` finding (:func:`dev_lab.dev.drift.relock_finding`), raised by :func:`main` too.
 
 ONE ROLLING RELOCK PER REPO (user ruling 2026-11-05). Consumers follow their in-house siblings' integration line,
 so every sibling merge made every consumer's lock stale, and each opened its own ``pr/relock-<dist>-<sha>``
@@ -36,14 +42,20 @@ upgrades only its sibling names (``--upgrade-package``), so a third-party move n
 A step that cannot finish RAISES :class:`RelockFailed` naming why (no integration branch, the resolution could
 not run, the door failed or moved nothing, the push lost its lease); the serve step alarms it and the next tick
 tries afresh.
+
+``python -m dev_lab.dev.relock [--root R] [--github-output FILE]``: carry R's relock (the CI job's one verb);
+exit 1 on a :class:`RelockFailed` or a ``relock`` drift finding, each named with its door.
 """
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import os
 import shutil
 import sys
+import tempfile
+import time
 import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from datetime import timedelta
@@ -93,6 +105,11 @@ __all__ = [
     'chosen',
     'detached_worktree',
     'door_upgrade',
+    'kit_spec',
+    'lock_only_rerender',
+    'lock_only_upgrade',
+    'main',
+    'render_kit',
     'rerender',
     'siblings',
     'third_party_due',
@@ -202,8 +219,11 @@ def detached_worktree(root: Path, sha: str) -> Iterator[Path]:
         _git(root, 'worktree', 'remove', '--force', '--force', str(tree))  # twice: a killed run's lock too
 
 
-def door_upgrade(tree: Path, packages: Sequence[str] = ()) -> int:
+def door_upgrade(tree: Path, packages: Sequence[str] = (), *, lock_only: bool = False) -> int:
     """The one writer of a lock: ``dev_lab.dev.dep --lock-upgrade <tree>``, moving only *packages* when named.
+
+    *lock_only* (the CI relock, D129) resolves the lock from THIS kit with ``--lock-only``: no bootstrap, no sync,
+    no environment of *tree* is built.
 
     A tree with no environment yet (the relock's fresh detached worktree) is bootstrapped first by the caller --
     the door SYNC-OWNS-ITS-ENV names (2026-12-01: every serve tick on a consumer's verification account was refused
@@ -220,13 +240,16 @@ def door_upgrade(tree: Path, packages: Sequence[str] = ()) -> int:
         raise RelockFailed(str(why)) from why
     path = os.pathsep.join((str(Path(writer).parent), os.environ.get('PATH', '')))
     env = {**os.environ, 'PATH': path}
+    moves = [f'--upgrade-package={package}' for package in packages]
+    if lock_only:
+        argv = [sys.executable, '-m', 'dev_lab.dev.dep', '--lock-upgrade', str(tree), '--lock-only', *moves]
+        return _exit(argv, tree, env=env)
     owned = [candidate for candidate in _interpreters(tree) if candidate.is_file()]
     if not owned:  # SYNC-OWNS-ITS-ENV refuses the caller's kit: take the door it names, then run the tree's own
         if code := _exit([sys.executable, '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)], tree, env=env):
             return code
         owned = [candidate for candidate in _interpreters(tree) if candidate.is_file()]
-    argv = [str(owned[0]) if owned else sys.executable, '-m', 'dev_lab.dev.dep', '--lock-upgrade', str(tree)]
-    argv += [f'--upgrade-package={package}' for package in packages]
+    argv = [str(owned[0]) if owned else sys.executable, '-m', 'dev_lab.dev.dep', '--lock-upgrade', str(tree), *moves]
     return _exit(argv, tree, env=env)
 
 
@@ -261,19 +284,75 @@ def _tree_python(tree: Path) -> str:
     raise RelockFailed(msg)
 
 
-def rerender(tree: Path, *, run: Callable[[list[str], Path], int] = _exit) -> tuple[str, ...]:
+def rerender(
+    tree: Path, *, run: Callable[[list[str], Path], int] = _exit, python: str | None = None
+) -> tuple[str, ...]:
     """The one door (:func:`dev_lab.dev.famfiles.render_repo`) in *tree*, under its NEW interpreter.
 
     The rendered files depend on the dev-lab the lock now pins, so each runs under the tree's own ``.venv`` the
-    door re-synced. Answers one line per renderer, rendered or skipped and why
+    door re-synced, or *python* -- a kit of that pin (:func:`render_kit`, the lock-only relock). Answers one line
+    per renderer, rendered or skipped and why
     (:func:`~dev_lab.dev.famfiles.plan`). RAISES
     :class:`RelockFailed` naming the renderer when its declared input is missing or it exits non-zero.
     """
-    python = _tree_python(tree) if due_renderers(tree) else ''
+    if python is None:
+        python = _tree_python(tree) if due_renderers(tree) else ''
     try:
         return render_repo(tree, python, run)
     except (ValueError, RenderRefused) as exc:
         raise RelockFailed(str(exc)) from exc
+
+
+def kit_spec(tree: Path) -> list[str]:
+    """The ``uv pip install`` arguments of the dev-lab *tree*'s lock pins: its git commit, or *tree* itself.
+
+    RAISES :class:`RelockFailed` naming the source when the lock pins dev-lab from neither.
+    """
+    lock = tomllib.loads((tree / LOCK).read_text(encoding='utf-8')) if (tree / LOCK).is_file() else {}
+    found = [one.get('source', {}) for one in lock.get('package', []) if canon(one.get('name', '')) == 'dev-lab']
+    source: dict[str, object] = found[0] if found else {}
+    if source.get('editable') == '.' or source.get('virtual') == '.':
+        return ['-e', str(tree)]  # dev-lab itself: the kit is the tree's own source
+    if isinstance(git := source.get('git'), str) and '#' in git:
+        url, _, sha = git.rpartition('#')
+        return [f'dev-lab @ git+{url.partition("?")[0]}@{sha}']
+    msg = f'{tree / LOCK} pins dev-lab from {source or "nowhere"}, not a git commit: no kit renders its files'
+    raise RelockFailed(msg)
+
+
+def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _exit) -> str:
+    """A venv at *home* holding ONLY the dev-lab *tree*'s lock now pins (:func:`kit_spec`); its interpreter.
+
+    The lock-only relock's renderer (D129): the renders follow the NEW pin, and the tracked-render guard
+    (:mod:`dev_lab.dev.trackedrender`) accepts only a kit installed from that commit -- yet the repo's own
+    environment is never built on the small runner. RAISES :class:`RelockFailed` naming the step that failed.
+    """
+    try:
+        uv = lock_writer_for(tree)
+    except OtherUvRefused as why:
+        raise RelockFailed(str(why)) from why
+    if code := run([uv, 'venv', '--no-config', '--quiet', '--python', sys.executable, str(home)], tree):
+        msg = f'uv venv exited {code} making the render kit at {home}'
+        raise RelockFailed(msg)
+    python = next((str(one) for one in (home / 'Scripts' / 'python.exe', home / 'bin' / 'python') if one.is_file()), '')
+    python = python or str(home / 'bin' / 'python')
+    if code := run([uv, 'pip', 'install', '--no-config', '--quiet', '--python', python, *kit_spec(tree)], tree):
+        msg = f'uv pip install exited {code} installing the render kit {kit_spec(tree)}'
+        raise RelockFailed(msg)
+    return python
+
+
+def lock_only_upgrade(tree: Path, packages: Sequence[str] = ()) -> int:
+    """:func:`door_upgrade` with ``lock_only``: the CI relock's writer, building no environment (D129)."""
+    return door_upgrade(tree, packages, lock_only=True)
+
+
+def lock_only_rerender(tree: Path) -> tuple[str, ...]:
+    """:func:`rerender` under a throwaway :func:`render_kit` of *tree*'s new pin; nothing built when none is due."""
+    if not due_renderers(tree):
+        return rerender(tree, python='')
+    with tempfile.TemporaryDirectory(prefix='relock-kit-') as home:
+        return rerender(tree, python=render_kit(tree, Path(home) / 'kit'))
 
 
 def _writer_ready(version: str, tree: Path | None = None) -> str:
@@ -347,8 +426,8 @@ def carry(
     stable: Callable[[], str] = newest_stable,
     uv: Callable[[], str] = newest_uv,
     follow_uv: Callable[[str], str] = _writer_ready,
-    upgrade: Callable[[Path, Sequence[str]], int] = door_upgrade,
-    rerender: Callable[[Path], Sequence[str]] = rerender,
+    upgrade: Callable[[Path, Sequence[str]], int] = lock_only_upgrade,
+    rerender: Callable[[Path], Sequence[str]] = lock_only_rerender,
     remote_head: Callable[[Path], str] = _remote_head,
     push: Callable[[Path, str], None] = _push,
 ) -> str:
@@ -407,3 +486,61 @@ def carry(
         return f'rebuilt #{rolling.number} on {tip[:SHORT]} ({scope}, {len(lines)} move(s)): {rolling.url}'
     opened = create(TITLE, body, head=BRANCH, base=policy.integration, draft=False)
     return f'relocked {policy.integration} at {tip[:SHORT]} onto {BRANCH} ({scope}, {len(lines)} move(s)): {opened.url}'
+
+
+def _said_pr(said: str) -> str:
+    """The rolling pull request's number a :func:`carry` line names when it pushed one, else ``''``."""
+    if said.startswith('rebuilt #'):
+        return said.removeprefix('rebuilt #').split(' ', 1)[0]
+    if said.startswith('relocked '):
+        return said.rstrip('/').rpartition('/')[2]
+    return ''
+
+
+def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
+    """Carry the relock of ``--root`` (the CI job's verb, D129); then raise a silent relock as a ``drift`` alarm.
+
+    ``--github-output FILE`` appends ``pr=<n>`` when a relock commit was pushed, so the job can start the pull
+    request's run (a push the job token makes starts no workflow).
+    """
+    from lab_commons.log import emit  # noqa: PLC0415 -- the CLI's own; the module stays importable without it
+
+    from dev_lab.dev.drift import alarm_of, relock_finding  # noqa: PLC0415 -- drift reads this module's TITLE
+    from dev_lab.dev.forgealarm import DRIFT, Alarm, sound  # noqa: PLC0415
+    from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415
+    from dev_lab.dev.forgepulls import pr_list  # noqa: PLC0415
+    from dev_lab.dev.lanepolicy import load_policy  # noqa: PLC0415
+
+    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.relock', description=main.__doc__)
+    parser.add_argument('--root', type=Path, default=cwd or Path.cwd())
+    parser.add_argument('--github-output', type=Path)
+    args = parser.parse_args(argv)
+    root: Path = args.root
+    repo = _git(root, 'remote', 'get-url', 'origin')[1]
+    policy = load_policy(root)
+    code = 0
+    try:
+        built = client_for(root)
+        pulls = [pull for pull in pr_list(built) if pull.base == policy.integration]
+        said = carry(
+            root, policy, pulls=lambda: pulls, create=built.pr_create, edit=built.issue_edit, close=built.issue_close,
+            now=time.time(),
+        )  # fmt: skip
+        emit(f'[relock] {said}')
+        if args.github_output is not None and (number := _said_pr(said)):
+            with args.github_output.open('a', encoding='utf-8') as out:
+                out.write(f'pr={number}\n')
+    except (OSError, ValueError) as failed:  # RelockFailed, a forge call, a refused cadence
+        subject = f'the {policy.integration} lock could not be relocked'
+        sound(Alarm(DRIFT, repo, subject, f'{failed}\nthe next scheduled run tries afresh', about='relock'), root=root)
+        emit(f'::error title=relock failed::{subject}: {failed}', err=True)
+        code = 1
+    if (finding := relock_finding(root)) is not None:
+        sound(alarm_of(repo, finding), root=root)
+        emit(f'::error title=relock silent::{finding.subject} -- {finding.action}', err=True)
+        code = 1
+    return code
+
+
+if __name__ == '__main__':
+    sys.exit(main())

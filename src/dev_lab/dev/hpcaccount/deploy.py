@@ -55,7 +55,9 @@ declaration is refused (``REFUSALS`` of :mod:`lab_commons.hpc.declared`:
 later step -- it gets no
 crontab line, and the line it had is removed, so a broken line never runs. The deploy finishes for the
 others, then exits 2 naming each refused repo and raising one forge ``run`` alarm per repo (through
-:mod:`dev_lab.dev.forgealarm` in a subprocess, as a person sounds one).
+:mod:`dev_lab.dev.forgealarm` in a subprocess, as a person sounds one). AN ACCOUNT-WIDE PHASE THAT FAILS (credentials,
+grant, store, cron ...) stops the deploy and raises the same ``run`` alarm for every repo it would have served
+(:func:`_halted`): a failed upgrade is never only a log line nobody reads.
 """
 
 from __future__ import annotations
@@ -86,7 +88,7 @@ from dev_lab.dev.hpcaccount.account import ApiCheck, RoleCheck, auth_check, cred
 from dev_lab.dev.hpcaccount.checkout import unticked
 from dev_lab.dev.hpcaccount.checks import MERGE_TREE_GIT, merge_tree_refusal
 from dev_lab.dev.hpcaccount.cimark import paused_refusal
-from dev_lab.dev.hpcaccount.cronline import cron_lines, deployed
+from dev_lab.dev.hpcaccount.cronline import cron_lines
 from dev_lab.dev.hpcaccount.declaration import parser, resolve, store
 from dev_lab.dev.hpcaccount.deployhost import host_refusal
 from dev_lab.dev.hpcaccount.division import account_role
@@ -103,7 +105,17 @@ from dev_lab.dev.hpcaccount.spec import (
     tick_environment,
     tick_wait,
 )
-from dev_lab.dev.hpcaccount.steps import Step, Tools, crontab, declared, env_key, login, update
+from dev_lab.dev.hpcaccount.steps import (
+    RESEARCH_NO_CRON,
+    Step,
+    Tools,
+    crontab,
+    declared,
+    env_key,
+    login,
+    uncrontab,
+    update,
+)
 from dev_lab.dev.venvpointer import shell_interpreter
 
 __all__ = ['deploy', 'femm_in_job', 'main', 'slurm_dirs']
@@ -252,7 +264,13 @@ def _cron(
     slurm: Sequence[str],
     setup: Sequence[str],
 ) -> int:
-    """The one marked line, ticking every repo not refused: a refused repo is left out, so a broken one never runs."""
+    """The one marked line, ticking every repo not refused: a refused repo is left out, so a broken one never runs.
+
+    A role that does not serve is refused before any line is written: research hosts carry no scheduled task.
+    """
+    if not serves:
+        emit(f'  [cron] refused: {RESEARCH_NO_CRON} ({spec.role} account)', err=True)
+        return 2
     emit(
         f'[cron] the one marked line, every served repo ({spec.role} account: {"serves" if serves else "never serves"})'
     )
@@ -264,23 +282,6 @@ def _cron(
     for line in lines:
         emit(f'  {line}')
     return rc
-
-
-def _uncron(step: Step, spec: Deployment) -> int:
-    """A non-serving account has NO cron (user ruling 2026-12-02): no line written, a marked one removed.
-
-    Only a crontab that READS and holds a line a deploy wrote is rewritten: a cluster that forbids crontab (Cirrus,
-    measured 2026-11-20) can hold no line, so its refusal is said and the deploy goes on.
-    """
-    emit(f'[cron] none on a {spec.role} account: any marked line a former role left is removed')
-    listed = step.read([*step.tools.crontab, '-l'])
-    if listed.returncode:
-        emit(f'  crontab -l exited {listed.returncode} ({listed.stderr.strip()}): no line can be there, none removed')
-        return 0
-    if not any(deployed(line) for line in listed.stdout.splitlines()):
-        emit('  crontab: no marked line')
-        return 0
-    return crontab(step, [])
 
 
 class PrepNotAsked(RuntimeError):
@@ -390,6 +391,13 @@ def _report(spec: Deployment, refused: Refused, host: str, alarm: AlarmSink) -> 
     return 2
 
 
+def _halted(spec: Deployment, host: str, phase: str, rc: int, alarm: AlarmSink) -> None:
+    """An account-wide phase stopped the deploy: every repo it serves goes unserved, so each owner is alarmed."""
+    why = f'the [{phase}] phase exited {rc}; the deploy stopped there (its output names the cause)'
+    for repo in spec.repos:
+        alarm(repo.url, f'the deploy on {host} stopped at [{phase}]; {repo.name} is not deployed there', why)
+
+
 def _admitted(args: argparse.Namespace, path: Path) -> tuple[Deployment, Mapping[str, Any]] | str:
     """The resolved declaration and its role's semantics, or why the deploy is refused before the host is asked."""
     try:
@@ -398,7 +406,9 @@ def _admitted(args: argparse.Namespace, path: Path) -> tuple[Deployment, Mapping
         return str(broken)
     if isinstance(spec, str):
         return spec
-    semantics = {} if args.remove else account_role(spec.role, args.fleet_role, args.role_table)
+    semantics: Mapping[str, Any] | str = (
+        {} if args.remove else account_role(spec.role, args.fleet_role, args.role_table)
+    )
     if isinstance(semantics, str):
         return semantics
     # CI-PAUSED gates the serving cron; a research deploy has none
@@ -463,10 +473,11 @@ def deploy(
         'artifacts': lambda: _each(step, spec, home, artifacts, _artifacts, refused=refused),
         'femm': lambda: _femm(step, spec, path, submit),
         'cron': lambda: _cron(step, spec, home, refused, serves=serves, slurm=slurm, setup=setup),
-        UNCRON: lambda: _uncron(step, spec),
+        UNCRON: lambda: uncrontab(step, spec.role),
     }
     for name in phases_of(serves=serves):
         if rc := every[name]():
+            _halted(spec, short, name, rc, alarm)
             return rc
     return _report(spec, refused, short, alarm)
 

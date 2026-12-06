@@ -65,7 +65,7 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 from dev_lab.dev import _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
 from dev_lab.dev._frozen_shell import shell_targets
-from dev_lab.dev._frozen_since import git, row_problems, rows_parse
+from dev_lab.dev._frozen_since import GIT_TIMEOUT_S, GitTimedOut, git, row_problems, rows_parse
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -115,7 +115,9 @@ REMEDY: Final = (
     '`{python} -m dev_lab.dev.frozen draft <file> --from <path with the proposed bytes>` (per file), then '
     '`{python} -m dev_lab.dev.frozen request`, ask the user for the code, run its grant, '
     '`{python} -m dev_lab.dev.frozen receipt <credential.json>`, then `{python} -m dev_lab.dev.frozen apply` '
-    f'writes the drafted files and {FREEZE_FILE}; commit them with {RECEIPT_FILE}.'
+    f'writes the drafted files and {FREEZE_FILE}; commit them with {RECEIPT_FILE}. '
+    'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
+    '--recommend a --frozen <path> --blocks <pr>`.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
@@ -142,7 +144,8 @@ def _python() -> str:
 
 def _refusal(what: str) -> str:
     remedy = REMEDY.replace('{python}', _python())
-    return f'{RULE_ID}: {what} -- {HAZARD} {remedy}\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
+    cause = f'{RULE_ID}: {what} -- {HAZARD}'
+    return f'{cause}\nDoor: {remedy}\ndetails: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
 
 
 def parse(text: str) -> Freeze:
@@ -160,8 +163,18 @@ def parse(text: str) -> Freeze:
     if bad := sorted(set(table) - rows - set(frozen)):
         msg = f'{FREEZE_FILE}: [frozen] {bad} map to neither a git object id nor {{ mode = "{_frozen_rows.MODE}" }}'
         raise ValueError(msg)
-    if bad := sorted(p for p, oid in frozen.items() if p != FREEZE_FILE and not _OID.fullmatch(oid)):
-        msg = f'{FREEZE_FILE}: [frozen] {bad} carry no lowercase git object id'
+    if bad := sorted(p for p, oid in frozen.items() if oid != SELF and not _OID.fullmatch(oid)):
+        rows_said = ', '.join(f'"{p}" = "{frozen[p]}"' for p in bad)
+        msg = (
+            f'{FREEZE_FILE}: [frozen] row(s) {rows_said} carry neither a lowercase git object id (40 or 64 hex) nor '
+            f'"{SELF}" (the freeze file itself) -- door: set each to `git rev-parse :<path>` and re-request consent'
+        )
+        raise ValueError(msg)
+    if misplaced := sorted(p for p, oid in frozen.items() if oid == SELF and p != FREEZE_FILE):
+        msg = (
+            f'{FREEZE_FILE}: [frozen] {misplaced} = "{SELF}": only "{FREEZE_FILE}" may freeze itself -- '
+            'door: pin each by its git object id'
+        )
         raise ValueError(msg)
     if frozen.get(FREEZE_FILE) != SELF:
         msg = f'{FREEZE_FILE} must freeze itself: `"{FREEZE_FILE}" = "{SELF}"` under [frozen]'
@@ -271,7 +284,7 @@ def _staged_freeze(root: Path) -> Freeze | None:
 def _rows_refusal(problems: list[str]) -> str:
     return (
         f'{RULE_ID}: {"; ".join(problems)} -- a RULED row of a rows-mode path changes, and a row is promoted to '
-        f'RULED, only under a user ruling (v1-migration D401). Door: {_frozen_rows.DOOR}.\n'
+        f'RULED, only under a user ruling (v1-migration D401).\nDoor: {_frozen_rows.DOOR}.\n'
         'details: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
     )
 
@@ -294,8 +307,24 @@ def _problems(root: Path) -> list[str]:
     return found + rows_parse(root, freeze)
 
 
+def _timed_out(exc: GitTimedOut) -> str:
+    """The refusal when a git read of the judgment overran its budget: named, with its door, never a traceback."""
+    return (
+        f'{RULE_ID}: could not judge the frozen paths -- {exc} (budget GIT_TIMEOUT_S = {GIT_TIMEOUT_S} s, '
+        'dev_lab.dev._frozen_since); nothing was judged, so nothing passes.\nDoor: retry the commit (a cold git '
+        'cache or a busy box, v1 #3027); if it repeats, time `git log` in this checkout and raise the budget.'
+    )
+
+
 def check(root: Path) -> None:
     """The always-on family check: raise naming every violation in *root*'s index, rows judged since the base."""
+    try:
+        _check(root)
+    except GitTimedOut as exc:
+        raise AssertionError(_timed_out(exc)) from None
+
+
+def _check(root: Path) -> None:
     if problems := _problems(root):
         raise AssertionError(_refusal('; '.join(problems)))
     freeze = _staged_freeze(root) if declared(root) else None
@@ -338,8 +367,11 @@ def pinned_files(root: Path, path: str) -> dict[str, bytes]:
     path = path.strip('/')
     rows = parse((root / FREEZE_FILE).read_text(encoding='utf-8')).frozen
     row = next((r for r in sorted(rows, key=len, reverse=True) if path == r or path.startswith(f'{r}/')), None)
-    if row is None or rows[row] == SELF:
-        msg = f'{path} is under no [frozen] row of {FREEZE_FILE} in {root}: rows {sorted(rows)}'
+    if row is not None and rows[row] == SELF:
+        msg = f'{path} is {FREEZE_FILE} itself (`= "{SELF}"`), pinned by its receipt, not by an object id'
+        raise ValueError(msg)
+    if row is None:
+        msg = f'{path} is under no [frozen] object-id row of {FREEZE_FILE} in {root}: rows {sorted(rows)}'
         raise ValueError(msg)
     oid = rows[row]
     if git(root, 'cat-file', '-t', oid).strip() == b'blob':
@@ -456,6 +488,30 @@ def _apply(root: Path) -> list[str]:
     return []
 
 
+def _worktree_object(root: Path, path: str) -> tuple[str, str] | None:
+    """*path*'s ``(kind, id)`` as it would be committed: a file's working-tree blob, else its index object."""
+    if (root / path).is_file():
+        return 'blob', git(root, 'hash-object', '--', path).decode().strip()
+    return index_object(root, path)
+
+
+def _stale_draft(root: Path, draft: Freeze) -> str | None:
+    """The refusal when *draft*'s rows do not pin the frozen paths as they stand; else ``None``."""
+    moved = [problem.split(' is frozen', 1)[0] for problem in judge(draft, lambda p: _worktree_object(root, p))]
+    if not moved:
+        return None
+    doors = '; '.join(
+        f'set "{path}" to `git hash-object {path}` (a directory: `git write-tree --prefix={path}/` once staged)'
+        for path in moved
+    )
+    return (
+        f'{RULE_ID}: {FREEZE_FILE} does not pin {", ".join(moved)} as it stands in the working tree, so a receipt '
+        f"would approve the UNCHANGED file and spend the user's code.\nDoor: update {FREEZE_FILE}'s row first -- "
+        f'{doors} -- then run `{_python()} -m dev_lab.dev.frozen request` again.\n'
+        'details: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
+    )
+
+
 def _request(root: Path, now: datetime) -> str:
     """Write the consent request approving *root*'s drafted freeze file; the line naming the grant."""
     text = _draft_freeze(root).read_bytes()
@@ -510,18 +566,37 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     parser.add_argument('--admit', action='store_true')
     args = parser.parse_args(argv)
     out = stdout or sys.stdout.buffer
+    try:
+        reason = _judged(parser, args, stdin, out)
+    except GitTimedOut as exc:
+        reason = _timed_out(exc)
+    if reason is None:
+        return 0
+    out.write(reason.encode('utf-8') + b'\n')
+    out.flush()
+    return 1
+
+
+def _judged(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, stdin: BinaryIO | None, out: BinaryIO
+) -> str | None:
+    """The refusal *args*' mode yields, else ``None``."""
     reason: str | None = None
     if args.admit:
         try:
             payload = json.loads((stdin or sys.stdin.buffer).read().decode('utf-8'))
             reason = _shell_refusal(payload) if isinstance(payload, dict) else None
         except ValueError, OSError, RuntimeError:
-            return 0
+            return None
     elif args.mode == 'commit':
         problems = _problems(Path.cwd())
         reason = _refusal('; '.join(problems)) if problems else None
     elif args.mode == 'request':
-        out.write(_request(Path.cwd(), datetime.now(UTC)).encode('utf-8') + b'\n')
+        root = Path.cwd()
+        drafted = (root / DRAFT_DIR / FREEZE_FILE).is_file()  # a door draft pins its own bytes, not the tree's
+        reason = None if drafted else _stale_draft(root, parse((root / FREEZE_FILE).read_text(encoding='utf-8')))
+        if reason is None:
+            out.write(_request(root, datetime.now(UTC)).encode('utf-8') + b'\n')
     elif args.mode == 'commit-msg' and args.file is not None:
         root = Path.cwd()
         freeze = _staged_freeze(root) if declared(root) else None
@@ -538,11 +613,7 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
             'name a mode: commit, commit-msg <message file>, draft <file> --from <path>, request, '
             'receipt <credential.json>, apply, or --admit'
         )
-    if reason is None:
-        return 0
-    out.write(reason.encode('utf-8') + b'\n')
-    out.flush()
-    return 1
+    return reason
 
 
 if __name__ == '__main__':

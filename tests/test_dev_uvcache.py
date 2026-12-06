@@ -1,4 +1,8 @@
-"""A declared ``[dev] uv_cache`` reaches every uv this machine runs; undeclared, uv keeps its default."""
+"""Every uv this machine runs caches beside its venvs: a declared ``[dev] uv_cache``, else beside the dev-lab checkout.
+
+A cache on another volume than the venvs makes uv copy every file (2026-12-05); the derived default puts it
+on the checkouts' volume for every workstation at once, and a uv that still could not hardlink is named once.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from dev_lab.dev import devdeclared, devhost, netverb
+from dev_lab.dev import _dep_network, _retention_home, devdeclared, devhost, netverb, retentionplan
 from dev_lab.dev.devdeclared import OWN_TABLE, UV_CACHE, UV_CACHE_ENV
 
 FAMILY = '[dev]\nref = "integrate/main"\n'
@@ -48,9 +52,63 @@ def test_a_declared_cache_reaches_the_uv_command(monkeypatch: pytest.MonkeyPatch
     assert env[UV_CACHE_ENV] == str(cache)
 
 
-def test_undeclared_leaves_the_cache_to_uv(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_undeclared_and_no_checkout_leaves_the_cache_to_uv(monkeypatch: pytest.MonkeyPatch) -> None:
     env = _uv_env(monkeypatch, {}, ['uv', 'sync', '--frozen'])
     assert UV_CACHE_ENV not in env
+
+
+def test_undeclared_derives_the_cache_beside_the_dev_lab_checkout(tmp_path: Path) -> None:
+    live = {OWN_TABLE: {}, 'repos': {'dev-lab': str(tmp_path / 'dev-lab')}}
+    env = devdeclared.uv_env({}, door='dep', live=live)
+    assert env[UV_CACHE_ENV] == str(tmp_path / '.uv-cache')
+    assert devdeclared.uv_cache(door='dep', live=live) == (tmp_path / '.uv-cache', False)
+
+
+def test_a_declared_cache_wins_over_the_derived_one(tmp_path: Path) -> None:
+    live = {OWN_TABLE: {UV_CACHE: str(tmp_path / 'declared')}, 'repos': {'dev-lab': str(tmp_path / 'dev-lab')}}
+    env = devdeclared.uv_env({UV_CACHE_ENV: 'ambient'}, door='dep', live=live)
+    assert env[UV_CACHE_ENV] == str(tmp_path / 'declared')
+
+
+def test_the_derived_cache_never_overrides_an_hpc_accounts_exported_cache(tmp_path: Path) -> None:
+    live = {'repos': {'dev-lab': str(tmp_path / 'dev-lab')}}
+    env = devdeclared.uv_env({UV_CACHE_ENV: '/root/cache/uv'}, door='dep', live=live)
+    assert env[UV_CACHE_ENV] == '/root/cache/uv'
+
+
+def test_a_hardlink_fallback_is_named_once_with_cause_and_door(monkeypatch: pytest.MonkeyPatch) -> None:
+    said: list[str] = []
+    monkeypatch.setattr(_dep_network, 'emit', lambda text, **_: said.append(text))
+    monkeypatch.setattr(_dep_network, '_NOTICED', [])
+
+    class _Warned(_Done):
+        stdout = 'warning: Failed to hardlink files; falling back to full copy.\n'
+
+    def run(_command: list[str], **_options: object) -> _Warned:
+        return _Warned()
+
+    for _ in range(2):
+        _dep_network.run_change(
+            ['uv', 'sync', '--frozen'], run=run, timeout=60, cwd=None, environment={UV_CACHE_ENV: 'C:/cache'}
+        )
+    notices = [text for text in said if 'UV-CACHE-OFF-VOLUME' in text]
+    assert len(notices) == 1, said
+    assert 'C:/cache' in notices[0]
+    assert 'different filesystems' in notices[0]
+    assert '[dev] uv_cache' in notices[0]
+
+
+def test_no_notice_without_the_hardlink_warning() -> None:
+    assert devdeclared.hardlink_notice('Resolved 3 packages', {}) is None
+
+
+def test_workstation_retention_prunes_the_machines_own_cache(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    cache = tmp_path / '.uv-cache'
+    cache.mkdir()
+    monkeypatch.setattr(_retention_home.shutil, 'which', lambda _name: 'uv')
+    policy = retentionplan.Policy()
+    plan = retentionplan.workstation_plan([], policy, now=retentionplan.datetime.now(retentionplan.UTC), uv_cache=cache)
+    assert ('uv', 'cache', 'prune', '--cache-dir', str(cache)) in plan.commands
 
 
 def test_a_declared_cache_does_not_reach_git(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:

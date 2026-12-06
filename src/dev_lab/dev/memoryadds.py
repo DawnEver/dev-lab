@@ -3,12 +3,15 @@
 THE RULE (user rulings 2026-10-31, the four-layer plan). A memory entry is immutable once written: a
 correction is a NEW entry naming the old one in ``corrects:``, and a consolidation is a NEW entry naming
 its sources in ``merged_from:``. So a change touching ``**/.claude/memory/**`` may only ADD a file.
-Three shapes are not narrative edits (nothing is ever renamed INTO memory: a closed task is archived in the
+These shapes are not narrative edits (nothing is ever renamed INTO memory: a closed task is archived in the
 global tasks repo by the task door, :func:`dev_lab.dev.taskledger.ledger`, user ruling 2026-11-23):
 
 * the one-shot four-layer migration, which removes only the volatile frontmatter fields
   (:data:`dev_lab.dev.memoryentry.VOLATILE_FIELDS`) a reader used to rewrite on every read. A change
   whose ONLY difference is those lines is that migration and nothing else;
+* a date completion (DATE-COMPLETION, user ruling 2026-11-26): a published entry gains only the missing
+  ``created:`` line, and its value is the entry's own ``<yyyy>/<mm>/<dd>/`` directory, so it repeats what the
+  path said (:func:`dev_lab.dev.memoryentry.only_dated`). Any other date, key or line stays an edit;
 * an approved redacting rename (REDACTING-RENAME, user ruling 2026-11-14) -- the one move WITHIN memory: an
   account-like token leaves a published entry's file name, in the same directory, one run of the name's
   ``-`` tokens replaced by ``user`` or dropped, and the entry gains an amendment note whose reason says
@@ -46,6 +49,7 @@ from __future__ import annotations
 
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -64,6 +68,7 @@ from dev_lab.dev.memoryentry import (
     merged_entry_problems,
     move_approved,
     only_amended,
+    only_dated,
     only_redacted,
     only_renamed_redacting,
     only_volatile_stripped,
@@ -92,7 +97,16 @@ class MemoryAddsError(RuntimeError):
 
 
 def _run(root: Path, *args: str) -> tuple[int, str, str]:
-    done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, check=False, timeout=_GIT_TIMEOUT_S)
+    try:
+        done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, check=False, timeout=_GIT_TIMEOUT_S)
+    except subprocess.TimeoutExpired as error:
+        msg = (
+            f'git {" ".join(args[:2])} did not finish in {_GIT_TIMEOUT_S} s, so nothing could be judged. '
+            'Remedy: a slow or locked repo (a concurrent gc, an antivirus scan, a network drive) is the usual cause; '
+            'retry the push once it is idle. If it recurs, the judgment itself is the defect: report '
+            '`dev_lab.dev.memoryadds` with the ref and path counts (`git for-each-ref refs/remotes/origin`).'
+        )
+        raise MemoryAddsError(msg) from error
     return done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace').strip()
 
 
@@ -212,13 +226,17 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
         elif status == 'M' and is_memory(old):
             before, after = _git(root, 'show', f'{old_rev}:{old}'), _git(root, 'show', f'{new_rev}:{new}')
             if not (
-                only_volatile_stripped(before, after) or only_redacted(before, after) or only_amended(before, after)
+                only_volatile_stripped(before, after)
+                or only_redacted(before, after)
+                or only_amended(before, after)
+                or only_dated(old, before, after)
             ):
                 remedy = (
                     'a memory entry is immutable -- write a new entry with `corrects:` instead; a line that is WRONG '
                     'is corrected in place only with the user-approved note `> '
                     + AMENDMENT_NOTE.format(day='<yyyy-mm-dd>', reason='<why>', approved="<the user's words>")
-                    + '` and lines replaced one-for-one, or only the missing name/description frontmatter added'
+                    + '` and lines replaced one-for-one, or only the missing name/description frontmatter added; '
+                    'a missing `created:` is added alone, and only as the date of the directory holding the entry'
                 )
                 out.append(f'{old}: {remedy}')
         elif status in 'DRT' and is_memory(old) and not (status == 'D' and is_attachment(old)):
@@ -286,26 +304,33 @@ def _published(root: Path, head: str, rows: list[tuple[str, str, str]]) -> set[s
 
     Such a path was judged where it was published; a range that carries it (a merge-base fallen back past an
     integration merge commit, #6602) neither adds nor edits it.
+
+    One ``ls-tree`` per revision lists the memory blobs under the memory roots the paths sit in: a
+    ``<ref>:<path>`` probe that misses costs a quarter second on Windows, and a branch adding 45 entries
+    against 50 origin refs made 2,295 of them -- 8 minutes, past the git timeout.
     """
     paths = sorted({new for status, _, new in rows if status in 'ACM' and is_memory(new)})
     refs = _git(root, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').split()
     if not paths or not refs:
         return set()
-    queries = [f'{rev}:{path}' for rev in (head, *refs) for path in paths]
-    done = _door.run(
-        [_GIT, '-C', str(root), 'cat-file', '--batch-check=%(objectname)'],
-        input='\n'.join(queries).encode('utf-8'),
-        capture_output=True,
-        check=False,
-        timeout=_GIT_TIMEOUT_S,
-    )
-    if done.returncode != 0:
-        msg = f'git cat-file --batch-check failed: {done.stderr.decode("utf-8", "replace").strip()}'
-        raise MemoryAddsError(msg)
-    blobs = [line.split()[0] for line in done.stdout.decode('utf-8', 'replace').splitlines()]
-    ours = dict(zip(paths, blobs[: len(paths)], strict=True))
-    held = {(paths[i % len(paths)], blob) for i, blob in enumerate(blobs[len(paths) :])}
-    return {path for path, blob in ours.items() if (path, blob) in held}
+    wanted = set(paths)
+    roots = sorted({path[: path.index(MEMORY_DIR) + len(MEMORY_DIR) - 1] for path in paths})
+
+    def blobs(rev: str) -> dict[str, str]:
+        out = _git(root, 'ls-tree', '-r', '-z', '--full-tree', rev, '--', *roots)
+        held: dict[str, str] = {}
+        for record in filter(None, out.split('\0')):
+            meta, path = record.split('\t', 1)
+            if path in wanted:
+                held[path] = meta.split()[2]
+        return held
+
+    ours = blobs(head)
+    published: set[str] = set()
+    for ref in refs:
+        theirs = blobs(ref)
+        published |= {path for path, blob in ours.items() if theirs.get(path) == blob}
+    return published
 
 
 def pushed(root: Path, ref_lines: str) -> tuple[str, ...]:

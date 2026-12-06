@@ -88,6 +88,8 @@ ALTERED: Final = 'ALTERED'
 CONFLICTED: Final = 'CONFLICTED'
 #: The trailer key a merge commit names each deviation under: ``Merge-Audit: <KIND> <test> -- <reason>``.
 TRAILER: Final = 'Merge-Audit'
+#: The refusal's last header; every line after it is a trailer to paste, ``<reason>`` to fill.
+PASTE_HEADER: Final = 'merge-audit: Paste into the message, filling <reason>:'
 
 _LINE: Final = re.compile(
     rf'^{TRAILER}:\s*(?P<kind>[A-Z]+)\s+(?P<test>\S+)(?:\s+--\s*(?P<reason>\S.*))?$', re.MULTILINE
@@ -221,6 +223,12 @@ def unnamed(found: Sequence[Deviation], message: str) -> tuple[str, ...]:
     return tuple(problems)
 
 
+def paste(found: Sequence[Deviation], message: str) -> tuple[str, ...]:
+    """The trailer, pre-filled with its kind and test, for each of *found* that *message* does not name."""
+    named = {Deviation(m['kind'], m['test']) for m in _LINE.finditer(message) if m['reason']}
+    return tuple(f'{TRAILER}: {d.kind} {d.test} -- <reason>' for d in sorted(set(found) - named))
+
+
 def batch_timeout(objects: int) -> float:
     """The seconds a ``cat-file --batch`` of *objects* may take: bounded by the work, never one constant."""
     return _GIT_TIMEOUT_S + objects * _BATCH_S_PER_OBJECT
@@ -337,6 +345,11 @@ def pending(root: Path, message: str) -> tuple[str, ...]:
     roots are the ones THAT tree declares (:func:`dev_lab.dev.lanepolicy.policy_at`), never the working
     tree's. A non-merge reads no declaration at all: only a merge in progress is judged.
     """
+    return unnamed(pending_deviations(root), message)
+
+
+def pending_deviations(root: Path) -> tuple[Deviation, ...]:
+    """The deviations of the merge being committed in *root* (its INDEX, its own test roots); empty for a non-merge."""
     parents = pending_parents(root)
     if parents is None:
         return ()
@@ -345,7 +358,7 @@ def pending(root: Path, message: str) -> tuple[str, ...]:
         roots = policy_at(root, tree).test_roots
     except ValueError as error:
         raise MergeAuditError(str(error)) from error
-    return judge(root, parents, tree, message, roots=roots, label='the merge being committed')
+    return _audit(root, 'the merge being committed', parents, tree, roots=roots)
 
 
 def judge(
@@ -366,15 +379,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     if len(args) != 1:
         emit('merge-audit: pass exactly the commit message file (git hands it to commit-msg)', err=True)
         return 1
+    message = ''
     try:
         root = Path(_git(Path.cwd(), 'rev-parse', '--show-toplevel').decode().strip())
         message = Path(args[0]).read_text(encoding='utf-8', errors='replace')
         if empty_reason(message):
             emit(f'merge-audit: commit REFUSED -- a {BREAK_GLASS}: trailer must name its reason', err=True)
             return 1
-        problems = pending(root, message)
+        found = pending_deviations(root)
+        problems = unnamed(found, message)
     except (MergeAuditError, OSError) as error:
-        problems = (str(error),)
+        found, problems = (), (str(error),)
     if not problems:
         return 0
     remedy = (
@@ -386,6 +401,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         *(f'merge-audit:   {line}' for line in problems),
         remedy,
     ]
+    if lines_to_paste := paste(found, message):
+        lines += [PASTE_HEADER, *lines_to_paste]
     emit('\n'.join(lines), err=True)
     return 1
 

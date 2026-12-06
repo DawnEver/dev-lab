@@ -18,15 +18,14 @@ An unresolvable *rev* (a new worktree has no previous head) restores nothing. Ex
 from __future__ import annotations
 
 import argparse
-import os
 import shutil
 import sys
-import tempfile
 from pathlib import Path
 from subprocess import CompletedProcess
 from typing import TYPE_CHECKING, Final
 
 from lab_commons import launch
+from lab_commons.compute.durable import durable_write
 from lab_commons.log import emit
 
 if TYPE_CHECKING:
@@ -54,18 +53,6 @@ def _ignored(root: Path, paths: Sequence[str]) -> set[str]:
     return {name for name in done.stdout.decode('utf-8', 'surrogateescape').split('\0') if name}
 
 
-def _write_atomically(target: Path, data: bytes) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, temp = tempfile.mkstemp(dir=target.parent, prefix=f'.{target.name}.', suffix='.restore')
-    try:
-        with os.fdopen(fd, 'wb') as handle:
-            handle.write(data)
-        Path(temp).replace(target)
-    except BaseException:
-        Path(temp).unlink(missing_ok=True)
-        raise
-
-
 def restore(root: Path, since: str, *, head: str = 'HEAD') -> list[str]:
     """Write back every path *since* tracked, *head* does not, the repo ignores, and the tree lacks; the paths."""
     if _git(root, 'rev-parse', '--verify', '--quiet', f'{since}^{{commit}}').returncode:
@@ -77,7 +64,7 @@ def restore(root: Path, since: str, *, head: str = 'HEAD') -> list[str]:
         blob = _git(root, 'show', f'{since}:{path}')
         if blob.returncode:
             continue
-        _write_atomically(root / path, blob.stdout)
+        durable_write(root / path, blob.stdout)
         restored.append(path)
     return restored
 

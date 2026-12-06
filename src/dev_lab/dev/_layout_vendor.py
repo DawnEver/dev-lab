@@ -1,7 +1,7 @@
 """The VENDOR-JOB half of :mod:`dev_lab.dev.layout`: an agent never hand-writes a named program's job tree.
 
 A program in ``vendor_jobs`` of ``layout.toml`` (D95, 2026-11-25) owns ``output/logs/<yy>/<mm>/<dd>/vendor/<program>/``
-(:meth:`~dev_lab.dev._layout_table.Layout.in_vendor_job`): it reads the model and driver scripts its driver emits
+(:meth:`~dev_lab.dev.layout_table.Layout.in_vendor_job`): it reads the model and driver scripts its driver emits
 there (``.py`` for AEDT, ``.lua`` for FEMM, ``.m`` for MATLAB) beside its own files, so the layout scan leaves the
 tree unjudged. The write hook sees an AGENT's tool call and never the driver writing at run time, so it cannot
 admit per writer; it refuses every agent Write/Edit there, whatever the suffix, naming the driver as the door.
@@ -14,9 +14,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from dev_lab.dev._layout_table import RULE_ID, declared_at
 from dev_lab.dev.codeplace import LAYOUT_FILE
 from dev_lab.dev.disclosure import details_for
+from dev_lab.dev.layout_table import RULE_ID, declared_at
 
 __all__ = ['doc_site_refusal', 'refuse_vendor_job', 'vendor_refusal']
 

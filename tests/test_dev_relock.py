@@ -22,7 +22,7 @@ import pytest
 from dev_lab.dev import _dep_project, forgeservesteps, locklag, relock, uvfollow
 from dev_lab.dev._dep_project import OtherUvRefused
 from dev_lab.dev._relock_lockfile import DEFAULT_LINE, dist_of, floated, in_house, line_of
-from dev_lab.dev.forgealarm import Alarm
+from dev_lab.dev.forgealarm import DRIFT, PROMPTS, Alarm
 from dev_lab.dev.forgesync import relock_floating
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.lanepolicy import Policy
@@ -425,29 +425,134 @@ def test_no_integration_branch_is_a_named_refusal(tmp_path: Path) -> None:
         _carry(tmp_path, _Forge(), resolve=_stale, upgrade=_never)
 
 
-def test_the_serve_step_relocks_only_where_the_forge_merges_and_alarms_a_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_no_serve_tick_relocks_each_forges_ci_does() -> None:
+    """D129: freshness is ONE party's -- the CI relock job -- so the serve tick carries no relock step."""
+    assert not hasattr(forgeservesteps, 'relock')
+    assert 'relock' not in forgeservesteps.__all__
+    assert 'carry' not in vars(forgeservesteps)
+
+
+def test_the_ci_relock_writes_the_lock_only_from_its_own_kit(monkeypatch, tmp_path: Path) -> None:
+    """The CI runner is small: the door resolves ``--lock-only`` from the job's kit, never bootstrapping the tree."""
+    seen: list[list[str]] = []
+
+    def fake(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        seen.append(argv)
+        return subprocess.CompletedProcess(argv, 0, '', '')
+
+    monkeypatch.setattr(relock._door, 'run', fake)
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: str(tmp_path / 'uv.exe'))
+    assert relock.lock_only_upgrade(tmp_path, ('dev-lab',)) == 0
+    assert seen == [
+        [
+            sys.executable,
+            '-m',
+            'dev_lab.dev.dep',
+            '--lock-upgrade',
+            str(tmp_path),
+            '--lock-only',
+            '--upgrade-package=dev-lab',
+        ]
+    ]
+    assert not (tmp_path / '.venv').exists()
+
+
+def test_the_carry_defaults_to_the_lock_only_writer_and_renderer() -> None:
+    """The carry's one caller is the CI job, so its defaults build no environment of the repo (D129)."""
+    import inspect  # noqa: PLC0415
+
+    defaults = {name: p.default for name, p in inspect.signature(carry).parameters.items()}
+    assert defaults['upgrade'] is relock.lock_only_upgrade
+    assert defaults['rerender'] is relock.lock_only_rerender
+
+
+@pytest.mark.parametrize(
+    ('source', 'spec'),
+    [
+        (
+            'source = { git = "https://github.com/DawnEver/dev-lab?branch=integrate%2Fmain#' + 'a' * 40 + '" }',
+            ['dev-lab @ git+https://github.com/DawnEver/dev-lab@' + 'a' * 40],
+        ),
+        ('source = { editable = "." }', None),
+    ],
+)
+def test_the_render_kit_installs_exactly_the_pinned_dev_lab(
+    tmp_path: Path, source: str, spec: list[str] | None
 ) -> None:
-    """Only a repo declaring ``pr_merges_since`` lands a relock PR by itself; a failed relock is an alarm."""
-    said: list[str] = []
+    """The renders follow the NEW pin: a kit of that commit alone (dev-lab itself: its own tree)."""
+    (tmp_path / 'uv.lock').write_text(f'version = 1\n\n[[package]]\nname = "dev-lab"\n{source}\n', encoding='utf-8')
+    assert relock.kit_spec(tmp_path) == (spec if spec is not None else ['-e', str(tmp_path)])
+
+
+def test_planted_control_a_dev_lab_from_an_index_has_no_render_kit(tmp_path: Path) -> None:
+    (tmp_path / 'uv.lock').write_text(
+        'version = 1\n\n[[package]]\nname = "dev-lab"\nsource = { registry = "https://pypi.org/simple" }\n', 'utf-8'
+    )
+    with pytest.raises(RelockFailed, match='not a git commit'):
+        relock.kit_spec(tmp_path)
+
+
+def test_the_render_kit_is_a_venv_holding_only_dev_lab(monkeypatch, tmp_path: Path) -> None:
+    tree = tmp_path / 'tree'
+    tree.mkdir()
+    (tree / 'uv.lock').write_text(
+        'version = 1\n\n[[package]]\nname = "dev-lab"\nsource = { editable = "." }\n', 'utf-8'
+    )
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: 'uv')
+    ran: list[list[str]] = []
+    python = relock.render_kit(tree, tmp_path / 'kit', run=lambda argv, _cwd: ran.append(argv) or 0)
+    assert [argv[1] for argv in ran] == ['venv', 'pip']
+    assert ran[1][-2:] == ['-e', str(tree)]
+    assert ran[1][ran[1].index('--python') + 1] == python
+    assert 'sync' not in {word for argv in ran for word in argv}
+
+
+def test_the_ci_verb_names_the_pushed_pull_request_for_its_dispatch() -> None:
+    """A push the job token makes starts no workflow: the verb hands the PR number to the dispatch step."""
+    assert relock._said_pr('rebuilt #12 on abc (full, 1 move(s)): https://x/pull/12') == '12'
+    assert (
+        relock._said_pr('relocked integrate/main at abc onto pr/relock (full, 1 move(s)): https://x/o/r/pull/7') == '7'
+    )
+    assert relock._said_pr('#3 already carries the 1 move(s) integrate/main needs') == ''
+    assert relock._said_pr('closed #3: integrate/main at abc needs no relock') == ''
+
+
+def test_a_failed_ci_relock_is_a_drift_alarm_keyed_relock(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A carry that raises is alarmed (DRIFT, about relock -- a failure, never a prompt) and fails the job."""
     raised: list[Alarm] = []
+    out = tmp_path / 'out'
 
     def failing(*_a: object, **_k: object) -> str:
         msg = 'there is no origin/integrate/main here to relock'
         raise RelockFailed(msg)
 
-    monkeypatch.setattr(forgeservesteps, 'carry', failing)
-    monkeypatch.setattr(forgeservesteps, 'pr_list', lambda _client: ())
-    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', 'utf-8')
-    forgeservesteps.relock(tmp_path, 'r', _CLIENT, say=said.append, alarm=raised.append)
-    assert (said, raised) == ([], []), 'CONTROL: no pr_merges_since, no relock'
-    manifest = '[project]\nname = "x"\nversion = "0"\n'
-    manifest += '[tool.dev_lab.integrator]\nintegration = "integrate/main"\npr_merges_since = "abc"\n'
+    manifest = '[project]\nname = "x"\nversion = "0"\n[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
     (tmp_path / 'pyproject.toml').write_text(manifest, encoding='utf-8')
-    forgeservesteps.relock(tmp_path, 'r', _CLIENT, say=said.append, alarm=raised.append)
+    monkeypatch.setattr(relock, 'carry', failing)
+    monkeypatch.setattr('dev_lab.dev.forgeclient.client_for', lambda _root: _CLIENT)
+    monkeypatch.setattr('dev_lab.dev.forgepulls.pr_list', lambda _client: ())
+    monkeypatch.setattr('dev_lab.dev.forgealarm.sound', lambda alarm, **_k: raised.append(alarm))
+    monkeypatch.setattr('dev_lab.dev.drift.relock_finding', lambda _root: None)
+    assert relock.main(['--root', str(tmp_path), '--github-output', str(out)]) == 1
     (alarm,) = raised
     assert alarm.subject == 'the integrate/main lock could not be relocked'
-    assert 'no origin/integrate/main' in alarm.body
+    assert (alarm.kind, alarm.about) == (DRIFT, 'relock')
+    assert alarm.kind not in PROMPTS
+    assert not out.exists(), 'nothing pushed, nothing dispatched'
+
+
+def test_planted_control_a_carried_relock_hands_its_pr_and_passes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    out = tmp_path / 'out'
+    manifest = '[project]\nname = "x"\nversion = "0"\n[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
+    (tmp_path / 'pyproject.toml').write_text(manifest, encoding='utf-8')
+    monkeypatch.setattr(relock, 'carry', lambda *_a, **_k: 'rebuilt #9 on abc (full, 1 move(s)): https://x/pull/9')
+    monkeypatch.setattr('dev_lab.dev.forgeclient.client_for', lambda _root: _CLIENT)
+    monkeypatch.setattr('dev_lab.dev.forgepulls.pr_list', lambda _client: ())
+    monkeypatch.setattr('dev_lab.dev.drift.relock_finding', lambda _root: None)
+    assert relock.main(['--root', str(tmp_path), '--github-output', str(out)]) == 0
+    assert out.read_text(encoding='utf-8') == 'pr=9\n'
 
 
 _CLIENT = cast(

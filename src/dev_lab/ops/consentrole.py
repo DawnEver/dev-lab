@@ -25,6 +25,11 @@ class Consent(HttpsDoor):
     ``lockout`` (a duration, ``"15 min"``, held in seconds; :mod:`dev_lab.ops.lockout`). ``max_grants`` is the most
     grants one plan's code may buy: the user approves a plan by the digest of ALL of it, so its length is a declared
     host value, not a safety constant.
+    The ``telegram_*`` keys declare its Telegram TAP door (:mod:`dev_lab.ops.consent.tap`, PROPOSED): the user
+    approves a request by a press instead of a code. ``telegram_token_file`` holds the bot token (root 600, on this
+    host only; empty: no tap door), ``telegram_chat`` the chat the Approve/Deny message goes to, ``telegram_user`` the
+    ONE numeric user id whose press counts, ``telegram_window`` how long a request waits for its press (a duration,
+    ``"5 min"``).
     The ``https_*`` keys declare its HTTPS door (:class:`~dev_lab.ops.httpsdoor.HttpsDoor`): the same serve, signed by
     the same ``keys``.
     """
@@ -38,6 +43,17 @@ class Consent(HttpsDoor):
     lockout_after: int = 5
     lockout: float = quantity('duration', 15 * 60.0, retired=('lockout_minutes', 'min'))
     max_grants: int = 16
+    telegram_token_file: str = ''
+    telegram_chat: str = ''
+    telegram_user: int = 0
+    telegram_window: float = quantity('duration', 5 * 60.0)
+
+    def __post_init__(self) -> None:
+        """Refuse a tap door that lies: a token file with no chat, or no numeric user id whose press counts."""
+        super().__post_init__()
+        if self.telegram_token_file and not (self.telegram_chat and self.telegram_user > 0):
+            msg = '[ops.consent] telegram_token_file needs telegram_chat and a positive numeric telegram_user'
+            raise ValueError(msg)
 
 
 @dataclass(frozen=True)

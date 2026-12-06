@@ -17,7 +17,9 @@ the key and what the job door said.
 
 ONLY A VERIFICATION ACCOUNT SERVES (user ruling 2026-11-06): a tick on an account whose ``[deploy] role`` is not
 ``"verification"`` -- a research account a stale cron line survived on -- refreshes, then refuses to serve, exit 2
-naming the role; its own ``hpcaccount deploy`` removes the line (:func:`dev_lab.dev.hpcaccount.spec.ticked`).
+naming the role; its own ``hpcaccount deploy`` removes the line (:func:`dev_lab.dev.hpcaccount.spec.ticked`). The
+one exception is a research account's ON-DEMAND pass, ``tick <repo> --request <PR n>`` (user ruling D124(1)): the
+session holding the allocation starts it (``forge request --run``), and it claims only that request.
 """
 
 from __future__ import annotations
@@ -25,8 +27,9 @@ from __future__ import annotations
 import getpass
 import shlex
 from collections.abc import Callable
+from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from lab_commons.config import config_path
 from lab_commons.hpc.declared import REFUSALS
@@ -38,10 +41,11 @@ from dev_lab.dev.forgeclaim import this_machine, this_seat
 from dev_lab.dev.forgefleet import serve_off
 from dev_lab.dev.forgehosts import card_host, mark_held
 from dev_lab.dev.forgeoutbox import unprompted_client
-from dev_lab.dev.hpcaccount import prep
-from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, follow_uv, runs, tool_plan
+from dev_lab.dev.hpcaccount import prep, tickquota
+from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, broken_toolchain, follow_uv, runs, said, tool_plan
 from dev_lab.dev.hpcaccount.grantslice import RERENDER
 from dev_lab.dev.hpcaccount.spec import (
+    RESEARCH,
     VERIFICATION,
     Deployment,
     Repo,
@@ -92,6 +96,70 @@ def _refresh(step: Step, spec: Deployment, home: Path, repo: Repo, submit: prep.
 
 
 _runs = runs
+_said = said
+
+#: The tools a broken rust toolchain stops: their probe's message names it (:func:`~.checks.broken_toolchain`).
+_RUST: Final = ('cargo', 'rustc')
+
+
+class _Heal:
+    """ONE reinstall of a rust toolchain rustup reports broken, in the checkout (its pin applies); then refused by name.
+
+    Measured 2026-12-06: an install a full quota cut short left ``missing manifest in toolchain 'stable-...'``, and
+    every env build failed in maturin's ``cargo metadata`` until the toolchain was reinstalled. The reinstall runs at
+    most once per job whatever reported it (a probe, the pinned install, the build); a toolchain still broken after
+    it is the quota's to answer, so the refusal names that door and the retry.
+    """
+
+    def __init__(self, step: Step, here: str, name: str) -> None:
+        self.step, self.here, self.name, self.done = step, here, name, ''
+
+    def __call__(self, text: str) -> bool:
+        """Whether *text* reports a broken toolchain and it was reinstalled now; a second report raises the refusal."""
+        if not (tc := broken_toolchain(text)):
+            return False
+        if self.done:
+            raise _StillBroken(self.refusal(tc, text))
+        self.done = tc
+        emit(f'[prep-build] {self.name}: broken rust toolchain {tc} (an interrupted install); reinstalling it once')
+        quoted = shlex.quote(tc)
+        reinstall = f'rustup toolchain uninstall {quoted} && rustup toolchain install {quoted} --profile minimal'
+        self.step.change(f'reinstall the rust toolchain {tc}', [*self.step.tools.sh, f'{self.here} && {reinstall}'])
+        return True
+
+    def found(self, tool: str) -> bool:
+        """Whether *tool* runs in the checkout; a rust tool whose probe names a broken toolchain heals, re-probed."""
+        sh = self.step.tools.sh
+        if _runs(sh, self.here, tool):
+            return True
+        if tool not in _RUST or not self(_said(sh, self.here, tool)):
+            return False
+        if _runs(sh, self.here, tool):
+            return True
+        self(_said(sh, self.here, tool))  # still broken: refused by name
+        return False
+
+    def again(self, rc: int, what: str, rerun: Callable[[], int]) -> int:
+        """*rc* of a step; a failure naming a broken toolchain heals it and runs *what* once more (refused if still)."""
+        if not rc or not self(self.step.output):
+            return rc
+        emit(f'[prep-build] {self.name}: {what} once more after the toolchain reinstall')
+        if rc := rerun():
+            self(self.step.output)  # still broken: refused by name
+        return rc
+
+    def refusal(self, tc: str, text: str) -> str:
+        first = next((line.strip() for line in text.splitlines() if tc in line), tc)
+        user = account()
+        return (
+            f'the rust toolchain {tc} is still broken after one reinstall ({first}) -- an install cut '
+            f'short by a full quota leaves it so: read the quota with `python -m dev_lab.dev.hpcaccount retention '
+            f'--account {user} --census`, free space, then `{prep.RETRY.format(account=user, repo=self.name)}`'
+        )
+
+
+class _StillBroken(Exception):
+    """A rust toolchain still broken after its one reinstall; the message is the refusal with its door."""
 
 
 def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tools | None = None) -> int:
@@ -100,11 +168,12 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
     The tools are ``uv``, ``rclone`` and the repo's ``needs``, each probed by its ``--version`` IN THE CHECKOUT on the
     node (so its ``rust-toolchain.toml`` applies) and one that does not run installed through its one installer
     (:func:`~dev_lab.dev.hpcaccount.checks.tool_plan`), else refused by name. A ``cargo`` need of a checkout pinning
-    its toolchain gets that toolchain (``rustup toolchain install`` reads the pin). Every tool is probed again after
-    the installs; then :func:`~dev_lab.dev.hpcaccount.steps.build`, the needs stamped as proven
-    (:func:`~dev_lab.dev.hpcaccount.prep.stamp_tools`, what admits a part needing them) and the account's ONE uv cache
-    pruned. 0 built (or already current); 2 refused, the reason printed -- the job's log is what the tick's next
-    submit names.
+    its toolchain gets that toolchain (``rustup toolchain install`` reads the pin). A toolchain rustup reports broken
+    -- by a rust probe, the pinned install or the build -- is reinstalled once (:class:`_Heal`) and the step taken
+    again. Every tool is probed again after the installs; then :func:`~dev_lab.dev.hpcaccount.steps.build`, the needs
+    stamped as proven (:func:`~dev_lab.dev.hpcaccount.prep.stamp_tools`, what admits a part needing them) and the
+    account's ONE uv cache pruned. 0 built (or already current); 2 refused, the reason printed -- the job's log is
+    what the tick's next submit names.
     """
     path = config or config_path()
     try:
@@ -121,14 +190,17 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
         emit(f'[prep-build] {lagging}', err=True)
     checkout = checkout_of(spec, repo)
     here = f'cd {shlex.quote(str(checkout))}'  # a pinned toolchain applies in its checkout
+    heal = _Heal(step, here, name)
     try:
         needs = declared(checkout).needs
-        installs, uninstallable = tool_plan(needs, found=lambda tool: _runs(step.tools.sh, here, tool))
+        installs, uninstallable = tool_plan(needs, found=heal.found)
         cache = {'UV_CACHE_DIR': str(uv_cache(spec.root))}  # `uv tool install`: the ONE cache, not the user default
         for tool, script in installs:
             step.change(f'install {tool}: {script}', [*step.tools.sh, sharing_cache(script)], env=cache)
         if 'cargo' in needs and (checkout / TOOLCHAIN).is_file():
-            step.change(f'install the toolchain {TOOLCHAIN} pins', [*step.tools.sh, f'{here} && {PINNED_RUST}'])
+            pin = [*step.tools.sh, f'{here} && {PINNED_RUST}']
+            pinned = partial(step.change, f'install the toolchain {TOOLCHAIN} pins', pin)
+            heal.again(pinned(), 'installing the pinned toolchain', pinned)
         if lacking := [tool for tool in dict.fromkeys([*ALWAYS, *needs]) if not _runs(step.tools.sh, here, tool)]:
             none = f' ({", ".join(uninstallable)} has no installer)' if uninstallable else ''
             emit(
@@ -138,8 +210,9 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
             )
             return 2
         nativelock.refuse(checkout)
-        rc = build(step, spec, home, repo)
-    except (*REFUSALS, nativelock.UnlockedNative) as why:
+        rebuild = partial(build, step, spec, home, repo)
+        rc = heal.again(rebuild(), 'building', rebuild)
+    except (*REFUSALS, nativelock.UnlockedNative, _StillBroken) as why:
         emit(f'[prep-build] {name} refused: {why}', err=True)
         return 2
     if rc:
@@ -213,6 +286,7 @@ def tick(
     alarm: Callable[[Alarm], object] = sound,
     submit: prep.Submit = prep.submit,
     wall: Wall | None = None,
+    request: int = 0,
 ) -> int:
     """One cron tick of served repo *name*: THE HOST refreshes, then serves it with its own kit.
 
@@ -226,6 +300,9 @@ def tick(
     With a *wall* (:mod:`dev_lab.dev.hpcaccount.tickwall`) each phase is named in the tick's holder record and the
     serve runs within what is left of it; a refresh that spent the whole wall serves nothing this tick.
 
+    BEFORE THE REFRESH the account's quota is judged (:mod:`~dev_lab.dev.hpcaccount.tickquota`): ``storage`` alarm at
+    ``[retention] pressure``, and the account's own ``retention --cluster --apply`` at ``refuse``.
+
     THE SHARED KIT HAS ONE WRITER: only the kit's own refresh moves the host checkout, and the account's one tick
     holds the one lock (ONE-LOGIN-POLLER); every other repo's refresh reads it. Measured 2026-10-19 (Ada): every
     repo's tick also updated it, each under only its own repo's flock, and concurrent ticks collided on
@@ -238,34 +315,39 @@ def tick(
         return 2
     spec, repo = found
     step = Step(tools or Tools(), dry=False)
+    checkout = checkout_of(spec, repo)
+    tickquota.guard(step, root=spec.root, checkout=checkout, home=home, repo=repo.url, who=account(), alarm=alarm)
     if wall is not None:
         wall.phase(f'refreshing {name}')
     if why := _refresh(step, spec, home, repo, submit):
         emit(f'[tick] {name} released, not served this tick: {why}', err=True)
         return 2
-    if spec.role != VERIFICATION:
+    on_demand = bool(request) and spec.role == RESEARCH  # D124(1): one pass of one pinned request, no cron
+    if spec.role != VERIFICATION and not on_demand:
         role = spec.role or 'undeclared'
         emit(f'[tick] {name} refused to serve: [deploy] role is {role}; only a {VERIFICATION} account serves', err=True)
         return 2
-    ours = _ours(spec, repo)
+    ours = True if on_demand else _ours(spec, repo)
     if isinstance(ours, str):
         emit(f'[tick] {name} released, not served this tick: {ours}', err=True)
         return 2
-    here = served(spec)
-    serve_off({one.name: one.name in here for one in spec.repos}, account(), alarm=alarm, repo=repo.url)
+    if not on_demand:
+        here = served(spec)
+        serve_off({one.name: one.name in here for one in spec.repos}, account(), alarm=alarm, repo=repo.url)
     if not ours:
         return 0  # checked out and fresh; its producer is not the HPC, so this account never serves its queue
-    return _serve(name, checkout_of(spec, repo), run, wall)
+    return _serve(name, checkout, run, wall, only=request if on_demand else 0)
 
 
-def _serve(name: str, checkout: Path, run: Callable[..., Any], wall: Wall | None) -> int:
+def _serve(name: str, checkout: Path, run: Callable[..., Any], wall: Wall | None, *, only: int = 0) -> int:
     """The host kit's ``forge serve`` in *checkout*, within what is left of *wall*; nothing when it is spent."""
     if wall is not None:
         if not wall.left():
             emit(wall.ended('ended at its wall'), err=True)
             return WALL
         wall.phase(f'serving {name}')
-    return run(host_serve_argv(), cwd=checkout, check=False, wall=wall).returncode
+    argv = host_serve_argv() + (['--only-request', str(only)] if only else [])
+    return run(argv, cwd=checkout, check=False, wall=wall).returncode
 
 
 def announce_held(

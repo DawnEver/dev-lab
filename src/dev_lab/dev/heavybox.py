@@ -28,6 +28,7 @@ from __future__ import annotations
 import os
 import sys
 from collections.abc import Sequence
+from math import ceil
 from pathlib import Path
 from typing import Final
 
@@ -58,6 +59,7 @@ __all__ = [
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
     'boxed',
+    'build_admitted',
     'build_boxed',
     'build_cost',
     'build_env',
@@ -66,6 +68,7 @@ __all__ = [
     'learn_build',
     'learn_cargo',
     'memory_killed',
+    'never_fits',
     'refused',
     'usable_cpus',
 ]
@@ -95,12 +98,13 @@ def usable_cpus() -> float:
 
 
 def jobs() -> int:
-    """The cores a cargo build declares and runs: :data:`CARGO_CPUS`, at most the box's :func:`usable_cpus`.
+    """The Cargo width and claim, leaving spare capacity for activity outside the ledger.
 
-    A claim above the usable cores is never admitted: a hosted runner's 4 cores less the box margin left 3, and every
-    cargo clippy was refused before it ran (v1 #1276). Never below :data:`CARGO_FLOOR_CPUS`.
+    The greatest whole width strictly below usable capacity avoids claiming its entire partition:
+    on a hosted runner with three usable cores even small external load left only 2.99803 free.
+    Keep the normal width when it already fits with headroom, and the one-worker minimum.
     """
-    return max(CARGO_FLOOR_CPUS, min(CARGO_CPUS, int(usable_cpus())))
+    return max(CARGO_FLOOR_CPUS, min(CARGO_CPUS, ceil(usable_cpus()) - 1))
 
 
 #: A cargo build's declared claim on the box: what an unmeasured crate asks.
@@ -189,6 +193,12 @@ def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outc
     return command(argv, cost, BUILD_WALL_S, BUILD_WAIT_S, key=f'dep:{root}', what=what, outcome=outcome)
 
 
+def build_admitted(root: Path) -> bool:
+    """Whether the box holds the claim of *root*'s native dependency build (:func:`build_boxed`): admitted, working."""
+    want = root.resolve()
+    return any(one.key.startswith('dep:') and Path(one.key[4:]).resolve() == want for one in holdings())
+
+
 def learn_build(repo: str, record: Path, source: str) -> str | None:
     """Keep what the box measured of the build of *source* recorded at *record*; why it did not build, or ``None``.
 
@@ -251,6 +261,15 @@ def boxed(
     return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
 
+#: The words the box's at-once refusal carries (:func:`lab_commons.box.ledger.claim`): a claim it can NEVER admit.
+NEVER_FITS: Final = 'larger than this box'
+
+
+def never_fits(text: str) -> bool:
+    """Whether *text* (a refusal, or a cut quoting one) names a claim the box can never admit: waiting cannot help."""
+    return NEVER_FITS in text
+
+
 def refused(record: Path | None) -> tuple[str, ...]:
     """Why the box did not run or cut the command recorded at *record*, naming the holder; empty when it ran out."""
     if record is None:
@@ -258,13 +277,19 @@ def refused(record: Path | None) -> tuple[str, ...]:
     ended = read_ended(record)
     if isinstance(ended, Refused):
         door = '`python -m lab_commons.box claims` names what holds the room; re-issue when it drains'
-        if 'OUT OF REACH' in str(ended):
+        if never_fits(str(ended)):
+            door = (
+                'a retry cannot admit it: the claim exceeds what this box can ever hold -- size the claim to the box '
+                '(heavybox.jobs caps cargo at the usable cores: relock a dev-lab that has it) or run on a producer '
+                'whose box is larger'
+            )
+        elif 'OUT OF REACH' in str(ended):
             door = (
                 'target one crate (`-p <crate> --lib`) and run it through `verify -- <paths>`, or declare the heavy '
                 'job as a `[tool.dev_lab.requests.<name>]` row with `mem = "<n> GiB"` (dev_lab.dev.forgerequest); '
                 f'{door}'
             )
-        return (f'not run -- the box did not admit it: {ended}; {door}',)
+        return (f'NOT RUN -- it never ran: the box did not admit it: {ended}; {door}',)
     if ended is None:
         return (f'the box crashed: it left no record at {record} of how cargo ended',)
     if ended.reason == 'memory':

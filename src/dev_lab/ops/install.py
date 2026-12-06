@@ -39,6 +39,7 @@ from dev_lab.ops.access import Prepared, keys_file, prepare, secret_file
 from dev_lab.ops.access import files as access_files
 from dev_lab.ops.caddy import Door, install_caddy
 from dev_lab.ops.config import Breakglass, OpsConfig
+from dev_lab.ops.giteaini import install_gitea
 from dev_lab.ops.httpsdoor import PATHS, HttpsDoor
 from dev_lab.ops.installpaths import Chown, keys_dir, prepare_paths, under
 from dev_lab.ops.installunits import SUPERVISE, UNIT, door, scheduled, service_unit
@@ -322,6 +323,7 @@ def install(config: OpsConfig, root: Path, *, chown: Chown | None = None) -> Ren
     rendered |= (access.public if access is not None else {}) | private
     done, prepared = prepare_paths(config, root, chown)
     prepared += install_caddy(config.caddy, root, rendered, config.status, https_doors(config))
+    prepared += install_gitea(config.gitea, root, done)
     accounts = (config.breakglass, config.consent, config.access)
     if any(role is not None for role in accounts) or (config.backup and config.backup.dumpers):
         prepared += keys_dir(root, chown, done)

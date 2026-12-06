@@ -31,7 +31,7 @@ _ROOT = Path(__file__).resolve().parents[1]
 #: because a scanner with nothing to find proves nothing. Each entry MUST contain at least one name
 #: the rule forbids, which `test_every_exemption_is_used` asserts.
 #:
-#: `dev/units.py` and `dev/_unit_tokens.py` are deliberately NOT here, and the first draft of this
+#: `dev/units.py` and `dev/unit_tokens.py` are deliberately NOT here, and the first draft of this
 #: file listed them. They explain the rule in PROSE, and the scan reads signatures, not prose -- so
 #: exempting them exempted nothing. `test_every_exemption_is_used` caught it on the first run, which
 #: is the two-sided ratchet doing exactly what it exists for.

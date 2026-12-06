@@ -9,7 +9,7 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``processes`` -- this user's processes there: pid, parent, elapsed seconds, command line;
 * ``ticks`` -- every tick lock under ``<root>/serve`` and its holder record (pid, start, phase;
   :mod:`dev_lab.dev.tickholder`);
-* ``log`` -- the last :data:`LOG_LINES` lines of the account's ONE tick/cron log, ``<root>/serve/tick.log``
+* ``log`` -- the last :data:`~.lookslurm.LOG_LINES` lines of the account's ONE tick/cron log, ``<root>/serve/tick.log``
   (:data:`~dev_lab.dev.hpcaccount.spec.TICK_LOG`: one poller per account, ONE-LOGIN-POLLER);
 * ``crontab`` -- ``crontab -l``, refused (exit 2) when it holds more than the account's one poller, naming each line
   (ONE-LOGIN-POLLER, :func:`~dev_lab.dev.hpcaccount.cronline.crontab_refusal`);
@@ -31,14 +31,42 @@ login host (where its crontab and its ticks live), ONE of a CLOSED set of reads 
 * ``assoc`` -- this user's Slurm associations (``sacctmgr show assoc``): account, partition, QOS -- which
   account/partition pair ``sbatch`` accepts. Measured 2026-12-02: three research accounts' prep jobs were refused
   "Invalid account or account/partition combination" and no read could show the pairs;
-* ``modules [<pattern>]`` -- the Lmod modules matching *pattern* (``module -t avail``, ``module -t spider`` when
-  avail lists none), one ``name/version`` per line (:func:`module_rows`);
+* ``modules [<pattern>]`` -- the Lmod modules whose name holds *pattern* (a plain token, case-insensitively: ``em``,
+  ``edt``, ``electronics``) from ``module -t avail``, ``module -t spider`` when avail lists none, one
+  ``name/version`` per line (:func:`~.lookmodule.module_rows`);
 * ``where <module> <tool>`` -- after ``module load <module>`` in the read's own shell (nothing persists): the
   modules loaded, the tool's resolved path and its real path. Measured 2026-11-28: the AEDT install had to be
-  compared across every account and no read could say which module or path an account resolves.
+  compared across every account and no read could say which module or path an account resolves;
+* ``licenses <module>`` -- after ``module load <module>``: ``lmutil lmstat -a -c <server>`` from the
+  module's install (``$ANSYS_INC``, else the ``ansys_inc/vNNN`` root of its resolved solvers), summarized per feature
+  as total and in-use seats (:func:`~.lookmodule.license_rows`), then the raw lines (bounded). The server is
+  ``$ANSYSLMD_LICENSE_FILE``, else an ``ansyslmd.ini``'s ``SERVER=`` lines
+  (:data:`~.lookmodule.LICENSE_SOURCE`, which says the source it used or every file it looked in); LS-DYNA's is
+  ``$LSTC_LICENSE_SERVER``, else the module files', queried with ``lstc_qrun -s <server> -R``, else the ANSYS server
+  when ``LSTC_LICENSE`` is ``ANSYS`` (reported). ``licenses <module> --on-compute`` runs the same probe in one short
+  read-only ``srun`` step on a compute node, on the partition and QOS :func:`~dev_lab.dev.hpcaccount.prep.route`
+  gives the account (:func:`~.lookcheckout.compute_step`, bounded);
+* ``checkout <module> <tool>`` -- always in a compute step (as ``--on-compute``), any module version: *tool*
+  (``mapdl``, ``fluent``, ``lsdyna``) runs its embedded deck (:data:`~.lookcheckout.CHECKOUT_DECKS`) in a scratch
+  dir under the account's root, removed on exit, while ``lmstat`` names the features this user holds; then exit
+  status, wall time and ONE verdict, printed last -- license checked out, server unreachable, refused, or solver
+  failed after checkout (:data:`~.lookcheckout.CHECKOUT_VERDICT`); ``openfoam`` runs a tutorial case two steps, ran
+  or failed; ``fluent-diag`` only reads why Cortex dies (:data:`~.lookcheckout.FLUENT_DIAG`). Its only write is that
+  scratch dir (user ruling 2026-12-03: the solvers must be measured on Ada);
+* ``seats <module>`` -- always in a compute step: MEASURED seat counts without checking a seat out (they are shared
+  university seats), each path marked ok or failed with its error (:func:`~.lookmodule.seats_command`): Ansys's own
+  ``ansysli_util -printavail`` and ``-liusage``, ``lmstat -a`` against the server's resolved IP, ``lmdiag`` naming
+  the failing daemon port; LS-DYNA has no info flag that cannot start a solve, so it is skipped, said;
+* ``tutorials <module>`` -- on the login host, read-only: after ``module load`` and the OpenFOAM environment
+  sourced as ``checkout openfoam`` does (:data:`~.lookmodule.FOAM_ENV`), each case under ``$FOAM_TUTORIALS`` (a dir
+  with ``system/controlDict``) as ``<path> TAB <solver>``, bounded (:data:`~.lookmodule.TUTORIALS_WALK`), then a count;
+* ``find <module> <name>`` -- after ``module load <module>``: every executable file named *name* under the module's
+  install roots (``find -maxdepth 6``, bounded; ``ansysedt`` also ``*edt*``, case-insensitive), then
+  every ``AnsysEM/*/Linux64`` executable. Measured 2026-12-03: the vendor seats must be measured, and after
+  ``module load ansys-uon/2026R1`` neither ``ansysedt`` nor ``lmutil`` was on PATH, so no read could find them.
 
 There is no free-form command: each read is a fixed shell line whose only inputs are the declared root, a repo
-name of :data:`REPO_NAME`'s shape and a home-relative path of such names
+name of :data:`~.lookwords.REPO_NAME`'s shape and a home-relative path of such names
 (``stuck``, ``inventory``), so the door cannot write. Anything else is refused naming the set. A verification
 account needs this session's integrator role, as every verb (:func:`~dev_lab.dev.hpcaccount.division.reached_machine`).
 """
@@ -47,7 +75,6 @@ from __future__ import annotations
 
 import argparse
 import functools
-import re
 import shlex
 import subprocess
 import tomllib
@@ -63,37 +90,26 @@ from dev_lab.dev.hpcaccount import inventory
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import config_source_of, declared_target, layer_target
-from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND
+from dev_lab.dev.hpcaccount.lookcheckout import checkout_command, compute_step
+from dev_lab.dev.hpcaccount.lookmodule import (
+    find_command,
+    license_rows,
+    licenses_command,
+    module_rows,
+    modules_command,
+    seats_command,
+    tutorials_command,
+    where_command,
+)
+from dev_lab.dev.hpcaccount.lookslurm import LOG_LINES, job_command, preps_command, runs_command
+from dev_lab.dev.hpcaccount.lookwords import home_path, module_and
+from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, route
 from dev_lab.dev.hpcaccount.spec import TICK_LOG
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
 
-__all__ = [
-    'EMPTY',
-    'LOG_LINES',
-    'MODULE_NAME',
-    'READS',
-    'REPO_NAME',
-    'STALE_KIT_DOOR',
-    'command_of',
-    'declared_login',
-    'home_path',
-    'job_command',
-    'look',
-    'main',
-    'module_rows',
-    'modules_command',
-    'where_command',
-]
+__all__ = ['EMPTY', 'READS', 'STALE_KIT_DOOR', 'command_of', 'declared_login', 'look', 'main']
 
-#: How many lines of a tick log ``log`` reads.
-LOG_LINES: Final = 200
-#: A repo name a read may carry: a checkout name, never a path or a shell word.
-REPO_NAME: Final = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
-#: A module name or pattern (``ansys``, ``ansys/2024R1``, ``AEDT``): never a shell word, never ``..``.
-MODULE_NAME: Final = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+/-]*')
-#: What ``module`` needs in a non-login shell: the system profile, its chatter discarded.
-_LMOD: Final = '. /etc/profile >/dev/null 2>&1; '
 #: The door when the kit's lab-commons predates the machine file's schema (a key it does not know).
 STALE_KIT_DOOR: Final = (
     "the kit's lab-commons is older than the machine file -- sync it: "
@@ -112,6 +128,11 @@ READS: Final = {
     'job': "one Slurm job's sacct rows and the tail of its log (job <id|name>)",
     'modules': 'the Lmod modules matching a pattern (modules [<pattern>])',
     'where': 'the path a tool resolves to after module load (where <module> <tool>)',
+    'licenses': "license seats per feature, total and in use, of a module's license servers (licenses <module>)",
+    'seats': 'measured seat counts per feature, every read-only path marked ok or failed (seats <module>)',
+    'checkout': 'a tiny deck run on a compute node: license checked out, status, wall (checkout <module> <tool>)',
+    'tutorials': 'every OpenFOAM tutorial case and its solver, after module load (tutorials <module>)',
+    'find': "every executable named <name> under a module's install roots (find <module> <name>)",
     'runs': 'each run under <root>/runs: state and tree ages, repo, recorded; the run files; the queue',
     'preps': 'each environment prep under <root>/jobs/envprep: its job id, kit and the #SBATCH lines it submitted',
 }
@@ -131,78 +152,25 @@ EMPTY: Final = {
     'job': 'sacct knows no such job and no log of its kind exists under <root>',
     'modules': 'no module matches',
     'where': 'module load printed nothing',
+    'licenses': 'module load, lmstat and lstc_qrun printed nothing',
+    'checkout': 'the compute step printed nothing',
+    'seats': 'the compute step printed nothing',
+    'find': 'module load printed nothing and no install root was found',
+    'tutorials': 'module load and the walk printed nothing',
     'runs': 'the account holds no run, no run file and no queued job',
     'preps': '<root>/jobs/envprep holds no prep script: no environment prep was ever written on this account',
 }
 _TIMEOUT_S: Final = 120.0
 
 
-def preps_command(root: str) -> str:
-    """The read of every environment prep under *root*: its job id, its kit and the ``#SBATCH`` lines it asked."""
-    preps = shlex.quote(f'{root}/jobs/envprep')
-    return (
-        f'for d in {preps}/*/; do [ -f "$d/prep.sbatch" ] || continue; '
-        'echo "== $d job=$(cat "$d/job" 2>/dev/null) kit=$(cat "$d/kit" 2>/dev/null)"; '
-        'grep "^#SBATCH" "$d/prep.sbatch"; done'
-    )
-
-
-def home_path(path: str, what: str = 'path') -> str:
-    """*path* when it is a home-relative path of :data:`REPO_NAME` names joined by ``/`` (never ``..``, never absolute).
-
-    Raises:
-        ValueError: anything else -- named, nothing run.
-
-    """
-    if not path or not all(REPO_NAME.fullmatch(part) and part != '..' for part in path.split('/')):
-        msg = f'look: {path!r} is not a {what} of names ({REPO_NAME.pattern}, joined by /, no ..)'
-        raise ValueError(msg)
-    return path
-
-
-def _module(name: str, what: str) -> str:
-    if not MODULE_NAME.fullmatch(name) or '..' in name:
-        msg = f'look: {name!r} is not a {what} ({MODULE_NAME.pattern}, no ..)'
-        raise ValueError(msg)
-    return name
-
-
-def modules_command(pattern: str = '') -> str:
-    """``module -t avail <pattern>``, then ``module -t spider <pattern>`` when avail lists none.
-
-    Raises:
-        ValueError: a pattern that is not a module name -- named, nothing run.
-
-    """
-    arg = f' {_module(pattern, "module pattern")}' if pattern else ''
-    return (
-        f'{_LMOD}out=$(module -t avail{arg} 2>&1); '
-        'if printf "%s\\n" "$out" | grep -qv -e ":$" -e "^$"; then printf "%s\\n" "$out"; '
-        f'else module -t spider{arg} 2>&1; fi'
-    )
-
-
-def where_command(module: str, tool: str) -> str:
-    """``module load <module>`` in this read's own shell, then the loaded list and *tool*'s path and real path.
-
-    Raises:
-        ValueError: a missing or malformed module or tool -- named, nothing run.
-
-    """
-    if not module or not tool or not REPO_NAME.fullmatch(tool):
-        msg = 'look: where takes <module> <tool>: a module name and a command name'
-        raise ValueError(msg)
-    _module(module, 'module name')
-    return (
-        f'{_LMOD}module load {module} 2>&1; echo "== loaded"; module -t list 2>&1; '
-        f'echo "== path"; p=$(command -v {tool}) && {{ echo "$p"; echo "== realpath"; readlink -f "$p"; }} '
-        f'|| echo "{tool}: not on PATH after module load {module}"'
-    )
-
-
-def module_rows(out: str) -> list[str]:
-    """The ``name/version`` lines of a ``module -t`` listing: directory headers (``...:``) and blanks dropped."""
-    return [line.strip() for line in out.splitlines() if line.strip() and not line.rstrip().endswith(':')]
+#: The reads that load a module first, each from its one argument string.
+_MODULE_READS: Final[dict[str, Callable[[str], str]]] = {
+    'modules': modules_command,
+    'where': lambda arg: where_command(*arg.partition(' ')[::2]),
+    'licenses': licenses_command,
+    'tutorials': tutorials_command,
+    'find': lambda arg: find_command(*module_and(arg, 'find', 'name')),
+}
 
 
 def command_of(what: str, repo: str, root: str) -> str:
@@ -215,13 +183,16 @@ def command_of(what: str, repo: str, root: str) -> str:
     if what not in READS:
         msg = f'look: {what!r} is not a read -- the reads are {", ".join(READS)}; there is no free-form command'
         raise ValueError(msg)
-    if what == 'modules':
-        return modules_command(repo)
-    if what == 'where':
+    if what in _MODULE_READS:
+        return _MODULE_READS[what](repo)
+    if what == 'seats':
+        return seats_command(repo)
+    if what == 'checkout':
         module, _, tool = repo.partition(' ')
-        return where_command(module, tool)
+        return checkout_command(module, tool, root)
     if (what in _TAKES) != bool(repo):
-        msg = 'look: stuck and inventory take one home-relative path; no other read takes one'
+        takes = '; '.join(f'{read} takes one {kind} ({read} <{kind}>)' for read, kind in _TAKES.items())
+        msg = f'look: {what} {"needs" if what in _TAKES else "takes no"} argument -- {takes}; no other read takes one'
         raise ValueError(msg)
     if repo:
         home_path(repo, _TAKES[what])
@@ -262,66 +233,6 @@ def command_of(what: str, repo: str, root: str) -> str:
     }[what]
 
 
-def runs_command(root: str) -> str:
-    """Each ``runs/<sha>``: newest state and tree ages in hours, recorded or not, its repo; each run file; the queue.
-
-    Measured 2026-12-01: a verification account kept 926 k files of one retired repo's run, retention called it in
-    flight, and no read could say by which clause (state, tree, run file or job).
-    """
-    r = shlex.quote(root)
-    age = (
-        'a() { m=$(stat -c %Y "$@" 2>/dev/null | sort -n | tail -n 1); '
-        '[ -n "$m" ] && echo $(((now - m) / 3600))h || echo -; }'
-    )
-    field = r"""f() { tr -d '\n ' < "$2" 2>/dev/null | grep -o "\"$1\":[^,}]*" | head -n 1 | cut -d: -f2-; }"""
-    return (
-        f'now=$(date +%s); {age}; {field}; echo "== runs: sha state_age tree_age recorded repo builds"; '
-        f'for d in {r}/runs/*/; do [ -d "$d" ] || continue; s=$(basename "$d"); rec=no; repo=; b=; '
-        r'for st in "$d"*/state.json; do [ -e "$st" ] || continue; grep -qs "\"record\"" "$st" && rec=yes; '
-        r'[ -n "$repo" ] || repo=$(f repo "$st"); '
-        r'b="$b$(tr -d "\n " < "$st" | grep -o "\"builds\":{[^}]*}")"; done; '
-        r'echo "$s $(a "$d"*/state.json) $(a "$d"tree "$d"tree/.lab-ci "$d"tree/.lab-ci/*) '
-        r'$rec${repo:-(none)}$b"; done; '
-        r'echo "== run files (forge-runs): name age phase job_ids"; '
-        r'for g in $(find "$HOME" -maxdepth 3 -type d -name forge-runs 2>/dev/null); do echo "== in $g"; '
-        r'for j in "$g"/*.json; do '
-        r'[ -e "$j" ] || continue; echo "$(basename "$j") $(a "$j") $(f phase "$j") '
-        r'$(tr -d "\n " < "$j" | grep -o "\"job_ids\":\[[^]]*")"; done; done; '
-        f'for k in envs native jobs artifacts cache/git cache/packs cache/cargo; do echo "== {root}/$k"; '
-        f'ls -1 {r}/$k 2>/dev/null; done; '
-        r'echo "== queue"; squeue --me -h -o "%i %j %T %Z" 2>&1'
-    )
-
-
-def job_command(job: str, root: str) -> str:
-    """The read of one job (*job*: its id or name): its ``sacct`` rows, then the tail of the log its kind writes.
-
-    Raises:
-        ValueError: a job that is not an id or a name -- named, nothing run.
-
-    """
-    if not REPO_NAME.fullmatch(job) or '..' in job:
-        msg = f'look: job takes one Slurm job id or name ({REPO_NAME.pattern}), not {job!r}'
-        raise ValueError(msg)
-    q = shlex.quote
-    select = f'-j {job}' if job.isdigit() else f'--name={q(job)} -S now-7days'
-    show = f'f="$1"; if [ -s "$f" ]; then echo "== $f"; tail -n {LOG_LINES} "$f"; else echo "== no log at $f"; fi'
-    return (
-        f'echo "== sacct"; sacct -n -P {select} '
-        '-o JobID,JobName%40,State,ExitCode,Elapsed,TotalCPU,AllocCPUS,NodeList,WorkDir 2>&1 | tail -n 20; '
-        f'id=$(sacct -X -n -P {select} -o JobID 2>/dev/null | tail -n 1); '
-        f'name=$(sacct -X -n -P {select} -o JobName%80 2>/dev/null | tail -n 1); '
-        f'[ -n "$name" ] || name={q(job)}; show() {{ {show}; }}; '
-        'case "$name" in '
-        f'envprep-*) show {q(root)}/jobs/envprep/"${{name#envprep-}}"/prep.log ;; '
-        f'lab-*) show {q(root)}/serve/"${{name#lab-}}-$id".log ;; '
-        f'*) d=$(ls -1td {q(root)}/jobs/*/"$name"-* 2>/dev/null | head -n 1); '
-        'if [ -n "$d" ]; then show "$d"/results.jsonl; '
-        'else echo "== no run directory $name-* under the jobs tree: a run job writes --output=/dev/null"; fi ;; '
-        'esac'
-    )
-
-
 def _lines(out: str) -> list[str]:
     return out.rstrip().splitlines()
 
@@ -339,25 +250,57 @@ def declared_login(grant: Grant) -> str:
     return '' if isinstance(target, str) else f'{grant.user}@{target.host}'
 
 
+def _judge(what: str, repo: str, *, on_compute: bool) -> None:
+    command_of(what, repo, '/')
+    if on_compute and what != 'licenses':
+        msg = f'look: --on-compute is a licenses option only, not of {what!r}'
+        raise ValueError(msg)
+
+
+def _on_compute(grant: Grant, shell: Runner, probe: str) -> tuple[str, str]:
+    """*probe* as a compute step on *grant*'s routed partition, and the heading's note of it.
+
+    Raises:
+        ValueError: no legal partition and QOS for the account -- named, no step submitted.
+
+    """
+    routed = route(grant, shell(ASSOC_COMMAND, None))
+    if isinstance(routed, str):
+        msg = f'look: {grant.user}: refused -- {routed}'
+        raise ValueError(msg)  # noqa: TRY004 -- a refusal, not a type error
+    part = routed.partitions[0] if routed.partitions else 'default partition'
+    return compute_step(routed, probe), f' (on a compute node: {part})'
+
+
 def look(
     user: str,
     what: str,
     repo: str = '',
     *,
+    on_compute: bool = False,
     connect: Callable[..., Runner] = grant_runner,
     pin: Pin = on_host,
     say: Callable[[str], None] = emit,
 ) -> int:
-    """Run read *what* on *user*'s account and say what it printed; 2 refused or unreachable."""
+    """Run read *what* on *user*'s account and say what it printed; 2 refused or unreachable.
+
+    *on_compute* (``licenses`` only) runs the probe in a short Slurm step on a compute node
+    (:func:`~.lookcheckout.compute_step`).
+    """
+    where = ''
     try:
-        command_of(what, repo, '/')  # the request is judged before anything is reached
+        _judge(what, repo, on_compute=on_compute)  # the request is judged before anything is reached
         grant = next(g for g in reached_machine([user]).grants if g.user == user)
         first = declared_login(grant)
         target = declared_target(grant, connect(grant, first=first) if first else connect(grant))
         if isinstance(target, str):
             say(target)
             return 2
-        out = pin(grant, target.host)(command_of(what, repo, target.root), None)
+        shell = pin(grant, target.host)
+        command = command_of(what, repo, target.root)
+        if on_compute or what in {'checkout', 'seats'}:
+            command, where = _on_compute(grant, shell, command)
+        out = shell(command, None)
     except subprocess.TimeoutExpired as slow:
         say(f'look: {user}: refused -- the read ran past {slow.timeout:.0f} s')
         return 2
@@ -365,8 +308,13 @@ def look(
         door = f' -- {STALE_KIT_DOOR}' if 'has unknown keys' in str(refused) else ''
         say(str(refused) if str(refused).startswith('look:') else f'look: {user}: refused -- {refused}{door}')
         return 2
-    say(f'{user}@{target.host}: {what}{f" {repo}" if repo else ""}')
-    rows: Callable[[str], list[str]] = {'inventory': inventory.rows, 'modules': module_rows}.get(what, _lines)
+    say(f'{user}@{target.host}: {what}{f" {repo}" if repo else ""}{where}')
+    rows: Callable[[str], list[str]] = {
+        'inventory': inventory.rows,
+        'modules': module_rows,
+        'licenses': license_rows,
+        'seats': license_rows,
+    }.get(what, _lines)
     shown = rows(out)
     for line in shown:
         say(line)
@@ -384,9 +332,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument('--account', required=True, help='one account of the fleet')
     parser.add_argument('what', help=f'one of: {", ".join(READS)}')
     parser.add_argument(
-        'repo', nargs='*', help='the path of stuck/inventory, the pattern of modules, <module> <tool> of where'
+        'repo',
+        nargs='*',
+        help='the path of stuck/inventory, the pattern of modules, <module> <tool> of where, '
+        '<module> of licenses, <module> <name> of find',
+    )
+    parser.add_argument(
+        '--on-compute', action='store_true', help='licenses: probe from a short Slurm step on a compute node'
     )
     args = parser.parse_args(list(argv or ()))
     return look(
-        args.account, args.what, ' '.join(args.repo), connect=functools.partial(grant_runner, timeout=_TIMEOUT_S)
+        args.account,
+        args.what,
+        ' '.join(args.repo),
+        on_compute=args.on_compute,
+        connect=functools.partial(grant_runner, timeout=_TIMEOUT_S),
     )

@@ -83,3 +83,7 @@ def restands(
     if _standing(record, pull, carry) == (latest.state, latest.description):
         return None
     return stands(client, pull, record, carry)
+
+
+# ORIGINAL: a standing verdict and 'review again' were read inline in forgereview; split out 2026-11-07.
+__provenance__ = ('original',)

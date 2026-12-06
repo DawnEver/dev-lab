@@ -111,3 +111,6 @@ def relabel(client: Client, number: int, *, add: Iterable[str], remove: Iterable
             add_label(client, number, name)
     for name in removing:
         remove_label(client, number, name)
+
+
+__provenance__ = ('original',)

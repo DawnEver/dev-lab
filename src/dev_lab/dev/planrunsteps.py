@@ -261,17 +261,40 @@ def shown_output(step: Step, said: str, status: int, home: Path | None) -> tuple
     """``(what the run prints of *step*'s output, it was handled)``; ``False`` only for an unparsed secret.
 
     A token step's tokens each land in their own file (:func:`_token_output`); a ``stdout_local`` step's output is
-    kept whole; any other step shows its last line.
+    kept whole and never shown; any other step's output is kept whole and echoed (:func:`_echoed_output`).
     """
     if token_step(step.argv):
         return _token_output(step, said, status, home)
     if step.stdout_local is None:
-        return last_line(said), True
+        return _echoed_output(step, said, home), True
     if status:
         return 'output withheld (stdout_local)', True
     path, data = stdout_path(step.stdout_local, home), said.encode('utf-8')
     write_private(path, said)
     return f'wrote {path} (sha256 {hashlib.sha256(data).hexdigest()[:12]}, {len(data)} bytes)', True
+
+
+#: The most output lines a step echoes; past it the first and last lines show and the record holds the rest.
+_ECHO_LINES: Final = 60
+
+
+def _echoed_output(step: Step, said: str, home: Path | None) -> str:
+    """*said* kept whole in an owner-only record, then every line indented under the step line, bounded.
+
+    The first line names the record; a consent step's evidence (what changed, what restarted) is never hidden.
+    """
+    lines = [line.rstrip() for line in said.splitlines() if line.strip()]
+    if not lines:
+        return 'no output'
+    verb = '-'.join(word for word in step.argv[:3] if _NAME.fullmatch(word)) or 'step'
+    record = stdout_path(f'steps/{verb}-{_sha(said)}.out', home)
+    write_private(record, said)
+    head = f'{len(lines)} line(s), whole output: {record}'
+    if len(lines) > _ECHO_LINES:
+        half = _ECHO_LINES // 2
+        omitted = f'{len(lines) - 2 * half} lines omitted -- whole output: {record}'
+        lines = [*lines[:half], omitted, *lines[-half:]]
+    return '\n'.join([head, *(f'    {line}' for line in lines)])
 
 
 def load_steps(path: Path, plan: Plan) -> Steps:

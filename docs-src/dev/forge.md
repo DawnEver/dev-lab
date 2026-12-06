@@ -50,8 +50,8 @@ Each tick it:
 5. posts the part with its record attached, and edits its host card;
 6. ON THE ONE POLLER of the repo ([one poller per repo](#one-poller-per-repo)): closes landed PRs, prunes
    merged branches and old records, tidies the issues, raises starved parts, keeps one forge issue per
-   integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms))
-   and relocks;
+   integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms));
+   it never relocks -- each forge's CI does (`relock.yml`, user ruling D129);
 7. ON EVERY HOST, poller or not, runs the PR review where its declared command can run (a host whose
    `[runtimes]` cannot fill or start it says so once and reads no PR; the head's claim keeps one review
    per head across hosts; a head held over its cap is the integrator's takeover,
@@ -139,9 +139,14 @@ What every host still reads, kept small:
   checked-out sha; no pre-push row reads the lock, user ruling 2026-10-24) a commit
   that commits no lock, or that holds a requirement below the newest (an upper bound, an exact
   pin, a git rev) with no reason on its line or the comment line above. A reasoned range is the only way to
-  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the forge's --
-  each serve tick relocks `origin/<integration>` itself through THE one rolling `pr/relock` pull request
-  (`dev_lab.dev.relock`; user ruling 2026-11-05): a tick that finds the lock stale again rebuilds it on the current
+  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the forge's
+  own CI (user ruling D129, 2026-12-05) -- the rendered `relock.yml`, hourly and on `workflow_dispatch`, on GitHub
+  Actions for a GitHub repo and on the Gitea Actions `light` runner for a Gitea repo, never a serve host, HPC account
+  or workstation -- relocks `origin/<integration>` LOCK-ONLY (`dep --lock-upgrade --lock-only`: no environment of the
+  repo is built; a due render runs under a dev-lab-only kit of the new pin) through THE one rolling `pr/relock` pull
+  request (`dev_lab.dev.relock`; user ruling 2026-11-05), pushed with the job token. A relock that did not happen
+  -- an in-house sibling ahead past `[tool.dev_lab.drift] max_behind` and no relock commit inside it -- is the drift
+  census's `relock` finding (`dev_lab.dev.drift.relock_finding`), naming the dispatch as its door: a run that finds the lock stale again rebuilds it on the current
   integration tip and force-pushes it with a lease, so at most one relock PR exists and it carries the newest
   resolution. In-house siblings (a git source following a line) move at the next tick; third-party moves (index
   packages, the Rust toolchain, the uv pin) wait for `[tool.dev_lab.relock] third_party_every` (default `1 day`),
@@ -344,21 +349,25 @@ The cluster serve (`lab_commons.hpc`) does not read the registry.
 ## Scheduling
 
 One work queue, derived from git and the forge every tick and never stored. Each candidate is a part a ref's
-newest commit lacks, or a request issue.
+newest commit lacks, or a request status on a served head (user ruling D525).
 
 - **Candidates** (`forgeschedule.candidates`), the same on every host: the integration branch
   (`integration`), every open PR into it (`pr`), every other origin branch the ONE CLASS RULE names
   (`classes_by_ref`, ordered, first match: `feat/*` and `fix/*` are `feature`, `lane/*` is `branch` by
-  default; a branch no pattern matches is not served), and every open issue labeled `forge:request`
-  (`request`: a body naming `producer = "<name>"` and `sha = "<40-hex>"`; the producer is declared at that
-  sha under `[tool.dev_lab.requests.<name>]` with `argv`, its need-set `needs` and its size `cpu`,
-  `mem_gb`, `wall_h` (an unsized row is refused), admitted like a part and claimed on context `request/<n>`
-  -- `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>`, which refuses
-  a sha origin does not serve or that commits no `uv.lock`. A host runs a request off origin's integration
-  branch and trunk only for a login its machine file lists in `[requests] authors`; it waits, named, while a
-  git source of its lock or submodules is unreachable here, and is told once on its issue after
-  `request_unadmitted`. A success is labeled `request:done` with its record path and sha256s, and
-  closed (user ruling 2026-11-19); a failure stays open. A ref's tip is one candidate per
+  default; a branch no pattern matches is not served), and every request those heads carry (`request`: ONE
+  `pending` commit status in context `request/<producer>` on the head, its description the asker line
+  `asked by <user>; paths a,b; until <iso>`, continued past the forge's limit; the producer is declared at that
+  sha under `[tool.dev_lab.requests.<name>]` with `argv`, its need-set `needs` and its size `cpu`, `mem`,
+  `wall` (an unsized row is refused), admitted like a part, claimed and settled in the same context --
+  `dev_lab.dev.forgerequest`). Publish one with `forge request <producer> --sha <sha>` or `forge try <paths>`,
+  which refuse a sha origin does not serve, that commits no `uv.lock`, or that no served ref heads; asking again
+  overwrites the record in place. A host runs a request off origin's integration branch and trunk only for a
+  login its machine file lists in `[requests] authors` (the login the forge recorded posting the request); it
+  waits, named, while a git source of its lock or submodules is unreachable here, and its PR is told once after
+  `request_unadmitted`. Its verdict (`success`, `failure`) overwrites the request status, naming the host and
+  its record. When a PR head moves on, the poller carries each request still waiting unclaimed or failed onto
+  the new head, and settles an unclaimed one past its deadline `error` (`dev_lab.dev.forgerequestreap`). A
+  ref's tip is one candidate per
   part it needs (`base`, and every part its posted parts hand to). The same rule names those
   children ([the integration branch](integration.md)).
 - **Value** is `base[class] + boost + aging_rate * wait_hours`; a claimer takes the highest
@@ -395,7 +404,7 @@ classes_by_ref = {"feat/*" = "feature", "fix/*" = "feature", "lane/*" = "branch"
 coalesce = ["integration", "feature", "pr"]       # one run per (ref, part) in flight; the tip waits behind it
 served_first = ["integration", "pr"]              # served strictly before every other class, in this order
 oldest_first = ["pr"]                             # ordered by age, not score
-request_label = "forge:request"
+request_label = "forge:request"                   # read only to refuse and drain a request issue (D525)
 prior_cost = "4 h"
 request_unadmitted = "6 h"
 ```
@@ -429,14 +438,15 @@ On a cluster seat only (a workstation and a request are never gated):
 
 - An affined seat orders a covered part before every other candidate and claims it at once. This is OR'd into its
   `[priority]`, which stays as each machine file declares it.
-- Any other seat (the research accounts) never claims a part some LIVE affined card covers: it waits as
-  `deferred to the verify accounts`. That is the claim side of the no-borrow rule; the rule, its no-live-card
-  exception and its one opt-in (`allocate --borrow verify->research`) are stated once in
+- Any other seat (the research accounts) never claims a `tests/<part>` (user ruling 2026-12-03): it waits as
+  `deferred to the verify accounts`, and when no live affined card covers the part as `deferred to the verify
+  accounts: no verification seat live for tests/<part>`. That is the claim side of the no-borrow rule; the rule
+  and its one opt-in (`allocate --borrow verify->research`) are stated once in
   [hpc.md](hpc.md#grants-the-machine-file). A deferred part is not idle work, so it raises no idle alarm.
 
 Picking it up: the code arrives with each seat's dev-lab rebuild on its cron tick. The `verify` key arrives when it
-is added to the affined accounts' own `[deploy]` rows. Until then no card declares an affinity, and every seat
-claims as before.
+is added to the affined accounts' own `[deploy]` rows. Until then no card declares an affinity, and a research seat
+claims no part: every part waits for a live verification seat.
 
 ### Admission
 
@@ -707,6 +717,12 @@ contact it could verify nothing, so the table could never land. A bare `config a
 that one table from the reviewed `[ops.config]` file -- the merged hosts-config `main`, never a local candidate --
 backs the live file up and prints the endpoint and the key's fingerprint (`configdoor.anchor`); every other boundary
 change in that file still needs consent. Once the table exists, changing it is a boundary change.
+
+PROPOSED: the issuer may also take an Approve press in Telegram instead of a typed code
+(`python -m dev_lab.ops.consent grant <request.json> --via telegram`, `breakglass open --via telegram`,
+`forge pr ready N --via telegram`). The issuer host declares `[ops.consent] telegram_token_file` (the bot token, root
+600), `telegram_chat`, `telegram_user` (the one numeric id whose press counts) and `telegram_window` ("5 min"), all
+boundary keys; the rules are `dev_lab.ops.consent.tap`.
 
 ## Making the forge's machine accounts
 

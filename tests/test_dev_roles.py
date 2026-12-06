@@ -238,12 +238,14 @@ def test_this_repo_declares_no_placement() -> None:
 # -- the render -------------------------------------------------------------------------------------------------------
 
 
-def test_a_repo_with_no_role_on_ci_renders_no_workflow() -> None:
-    """D77: the judge prepares its own bundle, so a Gitea repo of the HPC and a judge renders nothing at all.
+def test_a_repo_with_only_relock_on_ci_renders_only_the_relock() -> None:
+    """D77: the judge prepares its own bundle, so a Gitea repo of the HPC and a judge renders no lifecycle workflow.
+
+    Only the relock renders: its role defaults to ci (user rulings D129, D131: every forge's CI relocks its repos).
 
     PLANTED CONTROL: the same Gitea repo with every role on the forge's CI renders, and GitHub's ``ci.yml`` does.
     """
-    assert placed(OWN_GITEA, 'x', 'gitea', GITEA) == {}
+    assert set(placed(OWN_GITEA, 'x', 'gitea', GITEA)) == {'relock.yml'}
     assert placed(OWN_GITEA, 'x', 'gitea', EVERY_CI), 'PLANTED CONTROL: on the forge CI the same Gitea repo renders'
     assert CI_WORKFLOW in placed(OWN, 'x', 'github', GITHUB)
 
@@ -338,6 +340,28 @@ def test_a_required_part_no_executor_posts_is_refused(tmp_path: Path) -> None:
     found = [line for line in repo_refusals(root, 'github', GITHUB) if 'tests/jmag has no producer' in line]
     assert found
     assert 'declare them in [tool.dev_lab.parts] hosted (GITHUB-TESTS-ON-ACTIONS)' in found[0]
+
+
+def test_a_catalogued_program_marker_outside_optional_needs_is_refused(tmp_path: Path) -> None:
+    """D524 on D510: a vendor program never runs in a forge part, so its marker is a local need, naming the door.
+
+    The programs are the lab-commons tool catalogue's names (jmag among them); an OS marker or a name the catalogue
+    does not hold is no program. PLANTED CONTROL: the same marker declared an optional need is not refused.
+    """
+    planted = OWN.replace(
+        '[tool.lab_commons.tests]\n', '[tool.lab_commons.tests]\nresources = ["jmag", "solverx", "windows"]\n', 1
+    )
+    root = _repo(tmp_path, planted, GITHUB)
+    refused = [line for line in repo_refusals(root, 'github', GITHUB) if 'D510' in line]
+    door = (
+        f'{root / "pyproject.toml"}: [tool.lab_commons.tests] resources names jmag, a catalogued third-party program '
+        '(lab_commons.tools) -- add jmag to [tool.dev_lab.parts] optional_needs (D510: a vendor program never runs '
+        'in a forge part)'
+    )
+    assert refused == [door]
+    local = planted.replace('[tool.dev_lab.parts]\n', '[tool.dev_lab.parts]\noptional_needs = ["jmag"]\n', 1)
+    (root / 'pyproject.toml').write_text(local, encoding='utf-8')
+    assert not [line for line in repo_refusals(root, 'github', GITHUB) if 'D510' in line]
 
 
 def test_a_retired_placement_is_one_of_the_repo_refusals(tmp_path: Path) -> None:

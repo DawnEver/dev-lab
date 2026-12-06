@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, cast
 
@@ -40,12 +41,19 @@ CONTEXT: Final = 'admission'
 _SAID: Final = "a PR's admission gates from its live diff, posted as ONE admission status on its head"
 
 
-def admitted(root: Path, client: Client, number: int) -> tuple[str, Admission]:
-    """PR *number*'s head sha and its :class:`Admission`, read from the forge under *root*'s declared globs."""
+def admitted(root: Path, client: Client, number: int, *, at: str = '') -> tuple[str, Admission]:
+    """PR *number*'s head sha and its :class:`Admission`, read from the forge under *root*'s declared globs.
+
+    *at* (``pr breakglass N --at <sha>``) judges that ancestor of the head instead: its conflict (git's own merge,
+    the forge's flag being the head's) and its review. *at* equal to the head is the head.
+    """
     pull = client.pr_view(number)
+    at = '' if at == pull.head_sha else at
+    if at:
+        pull = replace(pull, head_sha=at)
     raw = cast('dict[str, object]', client.call('GET', f'{client.repo}/pulls/{number}'))
     conflict, note = False, ''
-    if raw.get('mergeable') is False:  # absent or unknown is no conflict; a known one is checked by git
+    if raw.get('mergeable') is False or at:  # absent or unknown is no conflict; a known one is checked by git
         conflict, note = git_merge(root, raw, number, pull.head_sha)
     record = admission(
         changed_paths(client, number),
@@ -109,3 +117,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, client: 
         return 2
     emit(f'[admission] #{args.pr} at {head[:12]} ({done}): verdict={record.describe()}')
     return 0
+
+
+# ORIGINAL: 2026-12-01, a PR's admission gates computed from its live diff (D394)
+__provenance__ = ('original',)

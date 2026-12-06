@@ -162,7 +162,7 @@ def test_a_failed_or_hollow_bootstrap_fails_the_deploy_naming_the_step_and_door(
 
         def run(argv: list[str], *, failing: str = failing, **_: object) -> SimpleNamespace:
             argv = [str(a) for a in argv]
-            return SimpleNamespace(returncode=1 if any(failing in a for a in argv) else 0)
+            return SimpleNamespace(returncode=1 if any(a.split(' ')[0] == failing for a in argv) else 0)
 
         said: list[str] = []
         got = at_integration(root, [], say=said.append, fetch=lambda _r, _n: None, run=run,
@@ -209,3 +209,31 @@ def test_ref_pins_a_sha_integration_holds_and_refuses_one_it_does_not(tmp_path: 
     assert at_integration(root, [], ref=off, **kw) == 2
     assert not calls, 'nothing is cut for a sha integration does not hold'
     assert any('--ref' in line and 'not a commit on origin/main' in line for line in said)
+
+
+def test_every_phase_says_a_line_and_the_inner_deploy_runs_unbuffered(tmp_path: Path) -> None:
+    """2026-12-04: the log of a killed run ended at the bootstrap -- every later line sat in a block buffer.
+
+    The inner run is unbuffered (``-u``), so its account lines reach the log as they are said, and each phase of
+    the outer run names itself before it starts.
+    """
+    root, _, _ = _repo(tmp_path)
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> SimpleNamespace:
+        calls.append([str(a) for a in argv])
+        return SimpleNamespace(returncode=0)
+
+    said: list[str] = []
+    at_integration(root, [], say=said.append, fetch=lambda _r, _n: None, run=run, integration_of=lambda _r: 'main')
+    deploy = calls[3]
+    assert deploy[1:4] == ['-u', '-m', 'dev_lab.dev.hpcaccount']
+    phases = [line.split(' -- ', 1)[0] for line in said]
+    assert phases[:6] == [
+        '[deploy] fetch',
+        '[deploy] worktree',
+        'deploy-fleet: deploying origin/main ' + calls[0][-1] + ' from ' + calls[0][6],
+        'deploy-fleet: bootstrapping the worktree',
+        'deploy-fleet: bootstrapped; starting the deploy',
+        'deploy-fleet: the deploy exited 0',
+    ]

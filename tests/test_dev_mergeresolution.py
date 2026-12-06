@@ -257,3 +257,20 @@ def test_an_ours_merge_of_an_unrelated_history_is_judged_by_its_declaration(tmp_
     declared = 'discard handover\n\nsrc/a.py: deleted-as-baggage -- the pre-release X, superseded by main'
     _git(tmp_path, 'merge', '-q', '-s', 'ours', '--allow-unrelated-histories', '-m', declared, 'handover')
     assert mergeresolution.unresolved(tmp_path, base, 'HEAD') == ()
+
+
+def test_the_refusal_ends_with_ready_to_paste_lines_that_pass_once_filled(
+    conflicting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.chdir(conflicting)
+    message = conflicting / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeresolution.main([str(message)]) == 1
+    err = capsys.readouterr().err
+    _, marker, block = err.partition(mergeresolution.PASTE_HEADER)
+    assert marker, err
+    pasted = block.strip().splitlines()
+    assert pasted == ['src/a.py: <class> -- <why>']
+    filled = [line.replace('<class>', 'simpler-side').replace('<why>', 'main holds the newer X') for line in pasted]
+    message.write_text('merge lane\n\n' + '\n'.join(filled) + '\n', encoding='utf-8')
+    assert mergeresolution.main([str(message)]) == 0, capsys.readouterr().err
