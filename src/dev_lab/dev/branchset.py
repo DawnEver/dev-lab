@@ -38,6 +38,7 @@ import argparse
 import dataclasses
 import fnmatch
 import subprocess
+import time
 import tomllib
 from collections.abc import Callable
 from pathlib import Path
@@ -51,14 +52,16 @@ from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 from dev_lab.dev._branch_lines import BranchLines, branch_summary, drop_tag, header
 from dev_lab.dev.branchcensus import short_refs, unpushed_count
 from dev_lab.dev.branchfate import discard, settle
-from dev_lab.dev.checkout import authority_for, git_out, origin_branches
+from dev_lab.dev.checkout import ancestry, authority_for, git_out, origin_branches
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.familymanifest import manifest_text
 from dev_lab.dev.reclaim import QUIET_S, reclaim
 from dev_lab.dev.venvpath import running_interpreter
 
 __all__ = [
+    'APPLY_BUDGET',
     'ARCHIVE_PREFIX',
+    'CONTINUE_DOOR',
     'EPHEMERAL_OFF',
     'FAMILY_EPHEMERAL',
     'FAMILY_TASK_HEADS',
@@ -282,15 +285,16 @@ def _bounds(table: dict, manifest: str) -> tuple[bool, float, int | None]:
 
 def holders(root: Path, branchset: BranchSet) -> tuple[str, ...]:
     """The refs whose history makes a tip safe to delete: the trunk's authority and every session."""
-    refs = [authority_for(root, branchset.trunk)]
-    for session in sorted(branchset.sessions):
-        refs += [
-            r
-            for r in (f'refs/remotes/origin/{session}', f'refs/heads/{session}')
-            if git_out(root, 'rev-parse', '--verify', '--quiet', r)
-        ]
-    return tuple(refs)
+    wanted = [r for s in sorted(branchset.sessions) for r in (f'refs/remotes/origin/{s}', f'refs/heads/{s}')]
+    listed = git_out(root, 'for-each-ref', '--format=%(refname)', *wanted) if wanted else ''
+    present = frozenset((listed or '').split())
+    return (authority_for(root, branchset.trunk), *(r for r in wanted if r in present))
 
+
+#: The door that continues a run its time budget stopped.
+CONTINUE_DOOR: Final = 'python -m dev_lab.dev.branchset --apply'
+#: How long one ``--apply`` run judges before it defers the rest (a run says every verdict as it goes).
+APPLY_BUDGET: Final = '30 min'
 
 ORIGIN_DOOR: Final = 'python -m dev_lab.dev.branchprune delete'
 """The agent's exit for a landed origin branch: LOSSLESS-DELETE re-judges it after a fresh fetch, then lease-deletes."""
@@ -309,7 +313,9 @@ def merge_candidates(
     parked = short_refs(root, f'refs/tags/{ARCHIVE_PREFIX}')
     if remote is None or local is None or parked is None:
         return None
-    held_by = holders(root, branchset)
+    tips = ancestry(root, holders(root, branchset))
+    if tips is None:
+        return None
     rows: list[Candidate] = []
     for where, names, prefix in (
         ('local', local, 'refs/heads/'),
@@ -319,8 +325,7 @@ def merge_candidates(
         for name in names:
             if name in branchset.declared:
                 continue
-            held = any(git_out(root, 'merge-base', '--is-ancestor', f'{prefix}{name}', h) is not None for h in held_by)
-            rows.append(Candidate(name, where, held))
+            rows.append(Candidate(name, where, tips.held_ref(f'{prefix}{name}')))
             if say:
                 say(rows[-1])
     return tuple(rows)
@@ -341,6 +346,7 @@ def apply_local(
     limit: int | None = None,
     quiet_s: float = QUIET_S,
     say: Callable[[str], None] | None = None,
+    budget_s: float | None = None,
 ) -> tuple[str, ...] | None:
     """THE LOCAL CLEANUP DOOR: delete every deletable LOCAL candidate; one line per branch. ``None``: unread.
 
@@ -359,10 +365,13 @@ def apply_local(
     ruling 2026-11-15): every local branch and tree still standing is kept for a named live owner, cleaned when
     merged and holding nothing unlanded, or listed with its doors (D31: never parked). *say* hears every line the
     moment it is decided (every wall teaches: a run over hundreds of trees is never silent), and the last line counts
-    the branch verdicts (:func:`branch_summary`).
+    the branch verdicts (:func:`branch_summary`). *budget_s* bounds the run's time: past it, every tree and branch
+    not yet judged is said ``deferred`` and a last line names the door that continues (measured 2026-12-06, v1: an
+    unbounded run over 175 trees decided nothing in 40 min).
     """
+    deadline = None if budget_s is None else time.monotonic() + budget_s
     held_by = holders(root, branchset)
-    trees = reclaim(root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say)
+    trees = reclaim(root, held_by, occupied=occupied, limit=limit, quiet_s=quiet_s, say=say, deadline=deadline)
     rows = merge_candidates(root, branchset)
     if rows is None or trees is None:
         return None
@@ -377,25 +386,38 @@ def apply_local(
         if row.where == 'tag':
             branch_lines.append(drop_tag(root, row.name, held_by, deletable=row.deletable))
             continue
-        ref = f'refs/heads/{row.name}'
-        sha = (git_out(root, 'rev-parse', '--verify', '--quiet', ref) or '').strip()
-        if not row.deletable or row.name in branchset.declared or not sha:
-            branch_lines.append(f'kept     local   {row.name}  (not held by a declared branch)')
-        elif row.name in busy or unpushed_count(root, row.name) != 0:
-            why = 'checked out in a worktree, or holds commits origin lacks'
-            branch_lines.append(f'kept     local   {row.name}  ({why})')
-        elif not any(git_out(root, 'merge-base', '--is-ancestor', sha, h) is not None for h in held_by):
-            branch_lines.append(f'kept     local   {row.name}  (ancestry re-check failed)')
-        else:
-            done = git_out(root, 'update-ref', '-d', ref, sha) is not None
-            branch_lines.append(f'{"deleted " if done else "FAILED  "} local   {row.name}  ({sha[:10]})')
-    fates = settle(root, held_by, branchset.declared, occupied=occupied, quiet_s=quiet_s, limit=limit, say=say)
+        if deadline is not None and time.monotonic() > deadline:
+            branch_lines.append(f'deferred local   {row.name}  (time budget reached; the next run takes it)')
+            continue
+        branch_lines.append(_local_line(root, row, branchset.declared, held_by, busy))
+    fates = settle(
+        root, held_by, branchset.declared, occupied=occupied, quiet_s=quiet_s, limit=limit, say=say, deadline=deadline
+    )
     if fates is None:
         return None
-    summary = branch_summary((*branch_lines.said, *fates))
-    if say:
-        say(summary)
-    return (*out, *fates, summary)
+    tail = [branch_summary((*branch_lines.said, *fates))]
+    if deadline is not None and time.monotonic() > deadline:
+        tail.append(f'budget   {budget_s:g} s reached: what is said deferred was not judged; {CONTINUE_DOOR} continues')
+    for line in tail:
+        if say:
+            say(line)
+    return (*out, *fates, *tail)
+
+
+def _local_line(
+    root: Path, row: Candidate, declared: frozenset[str], held_by: tuple[str, ...], busy: frozenset[str]
+) -> str:
+    """Delete one deletable LOCAL candidate after a fresh ancestry check, pinned to the sha it saw; its line."""
+    ref = f'refs/heads/{row.name}'
+    sha = (git_out(root, 'rev-parse', '--verify', '--quiet', ref) or '').strip()
+    if not row.deletable or row.name in declared or not sha:
+        return f'kept     local   {row.name}  (not held by a declared branch)'
+    if row.name in busy or unpushed_count(root, row.name) != 0:
+        return f'kept     local   {row.name}  (checked out in a worktree, or holds commits origin lacks)'
+    if not any(git_out(root, 'merge-base', '--is-ancestor', sha, h) is not None for h in held_by):
+        return f'kept     local   {row.name}  (ancestry re-check failed)'
+    done = git_out(root, 'update-ref', '-d', ref, sha) is not None
+    return f'{"deleted " if done else "FAILED  "} local   {row.name}  ({sha[:10]})'
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -406,6 +428,11 @@ def main(argv: list[str] | None = None) -> int:
         '--apply',
         action='store_true',
         help='reclaim and delete landed LOCAL work, list unlanded work with its doors; origin gets its door',
+    )
+    parser.add_argument(
+        '--budget',
+        default=APPLY_BUDGET,
+        help=f'with --apply: how long to judge before the rest is deferred ({APPLY_BUDGET})',
     )
     parser.add_argument('--discard', metavar='BRANCH', help='remove ONE unlanded lane: its worktree and local branch')
     parser.add_argument('--approved', default='', help="with --discard: the user's words approving it (required)")
@@ -421,7 +448,8 @@ def main(argv: list[str] | None = None) -> int:
         return code
     if args.apply:
         emit(header(root), flush=True)
-        lines = apply_local(root, declared_branchset(root), say=lambda line: emit(line, flush=True))
+        budget = parse('--budget', args.budget, 'duration')
+        lines = apply_local(root, declared_branchset(root), say=lambda line: emit(line, flush=True), budget_s=budget)
         if lines is None:
             emit(f'git could not read the branches of {root}; nothing was deleted')
             return 2
