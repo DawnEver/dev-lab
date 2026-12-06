@@ -9,9 +9,9 @@ the ``vram_gb`` seat: the largest GPU's memory in whole GiB, floored from ``nvid
 * a round's supply (:func:`dev_lab.dev.forgerounds.supply_now`), the local part's host (``localpart.present_here``),
 * a test's judgment on this host (:class:`dev_lab.dev.needs.Host`): a host that fails it names its reading and door.
 
-THE THRESHOLD, MEASURED: an RTX A2000 12GB reads 12282 MiB, ``vram_gb`` 11 (2026-12-06); an RTX 5080 Laptop
-(16 GB) floors to 15, an RTX PRO 4000 Blackwell (24 GB) to 23, a Quadro P400 (2 GB) to 1 -- so 14 selects the
-first two and neither of the others. A capability row naming one of :data:`NEEDS` is refused (:func:`declared_defects`).
+THE THRESHOLD (user ruling 2026-12-06: 10 GB, judged by rated memory): an RTX 5080 Laptop (16 GB), an RTX PRO 4000
+Blackwell (24 GB) and an RTX A2000 12GB (reads 12282 MiB, ``vram_gb`` 11) qualify; a Quadro P400 (2 GB) does not.
+A capability row naming one of :data:`NEEDS` is refused (:func:`declared_defects`).
 """
 
 from __future__ import annotations
@@ -29,7 +29,7 @@ __all__ = ['MIN_VRAM_GB', 'NEEDS', 'declared_defects', 'presences', 'present', '
 #: The resource markers a GPU-qualified host provides: tests importing torch (``learn``) or sympy (``symbolic``).
 NEEDS: Final = frozenset({'learn', 'symbolic'})
 #: The least ``vram_gb`` (whole GiB of the largest GPU, as the box probe floors it) a qualifying host reads.
-MIN_VRAM_GB: Final = 14
+MIN_VRAM_GB: Final = 10
 #: Where a host that fails goes instead.
 DOOR: Final = (
     f'push: the forge routes it to a host whose GPU reads vram_gb >= {MIN_VRAM_GB} (dev_lab.dev.gpuneeds.MIN_VRAM_GB)'
