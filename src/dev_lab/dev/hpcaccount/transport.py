@@ -36,7 +36,7 @@ from dev_lab.dev.sshholdwire import HoldRefused
 
 __all__ = [
     'DEPLOY_S', 'PROBE_S', 'TAIL', 'HoldRefused', 'Started', 'describe', 'door', 'grant_runner', 'held', 'host_runner',
-    'live_host', 'ordered_targets', 'outcomes', 'start',
+    'live_host', 'ordered_targets', 'outcomes', 'proven', 'start',
 ]  # fmt: skip
 
 #: How long one deploy may take on a held session (it runs in the foreground there: the holder owns the stream).
@@ -222,7 +222,25 @@ def start(dest: str, command: str, log: IO[Any]) -> int | Started:
         output, status = sshholdrun.run_command(dest, command, DEPLOY_S)
         log.write(f'{output}\n[held session {dest}] exit {status}\n')
         return status
+    proven(dest)
     return remote.detached(remote.ssh_argv(dest, command, batch=True), log)
+
+
+def proven(dest: str) -> None:
+    """Prove *dest* answers a BatchMode ``true`` within :data:`PROBE_S` before anything starts there; else refuse.
+
+    Measured 2026-12-06: ``deploy-fleet`` printed nothing and hung until its caller's 50 min timeout -- a remote
+    step started on a path never proven. A second-factor host with no warm hold refuses naming the sshhold door; a
+    silent one names its overrun. Never a prompt, never a wait past the bound.
+    """
+    try:
+        _ssh(dest, PROBE_S)('true', None)
+    except HoldRefused as wants_code:
+        msg = f'no warm SSH hold for {dest} (it asks a second factor BatchMode cannot type): ' + door(dest)
+        raise HoldRefused(msg) from wants_code
+    except subprocess.TimeoutExpired as silent:
+        msg = f'{dest} did not answer a BatchMode probe within {PROBE_S:.0f} s, so nothing was started there'
+        raise Unreachable(msg) from silent
 
 
 #: The lines of an account's log said with its outcome: the remote's last words, where a failure names itself.
