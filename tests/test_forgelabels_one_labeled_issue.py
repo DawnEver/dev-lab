@@ -1,4 +1,4 @@
-"""ONE ISSUE BY ITS ROLE LABEL: the finder a role-named issue (the D410 board) is read through; the forge is a fake."""
+"""ONE ISSUE BY ITS ROLE LABEL: the finder a role-named issue is read through; the forge is a fake."""
 
 from __future__ import annotations
 
