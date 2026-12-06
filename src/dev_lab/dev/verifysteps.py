@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -64,6 +65,8 @@ from dev_lab.dev.verdict import Proof, Result, Selector, Verdict
 from dev_lab.dev.verdictenv import verdict_env
 from dev_lab.dev.verifybox import (
     WAIT_S,
+    announced_queue,
+    box_what,
     boxed,
     ended_in_the_box,
     learn_ended,
@@ -166,6 +169,7 @@ def _tee(
     handle: IO[str],
     extra_env: dict[str, str] | None = None,
     stall_s: float | None = None,
+    queued: AbstractContextManager[None] | None = None,
 ) -> int:
     r"""Run *command*, streaming its merged output to *handle* AND to this process's stdout.
 
@@ -227,23 +231,29 @@ def _tee(
     The console loses them too, because it is a view of that text and a view that disagrees with its
     evidence is the same defect one layer up. The VIEW is what degrades, again.
 
+    *queued* is held for the child's life: a boxed step's queue announcement (:func:`_queued`), so a wait for
+    admission is never silent.
+
     A LONE CARRIAGE RETURN IS LEFT ALONE. Universal-newline translation already splits a progress
     bar into lines -- ugly in a log, never fatal to a parse -- and the CSI grammar cannot match it.
     """
     handle.write(f'$ {" ".join(command)}\n')
     handle.flush()
     env = child_env({'PYTHONUNBUFFERED': '1', 'PYTHONIOENCODING': 'utf-8'}, extra_env or {})
-    with _door.popen(
-        command,
-        cwd=cwd,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        bufsize=1,
-        env=env,
-    ) as process:
+    with (
+        queued or nullcontext(),
+        _door.popen(
+            command,
+            cwd=cwd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            bufsize=1,
+            env=env,
+        ) as process,
+    ):
         watch = (
             None if stall_s is None else watch_process(process, window_s=stall_s, handle=handle, clock=time.monotonic)
         )
@@ -255,6 +265,11 @@ def _tee(
             handle.flush()
             emit(line.rstrip('\n'), flush=True)
     return process.returncode
+
+
+def _queued(root: Path, record: Path | None, wait_s: float) -> AbstractContextManager[None]:
+    """The box's queue announced while a boxed step waits (:func:`announced_queue`); nothing for an unboxed one."""
+    return nullcontext() if record is None else announced_queue(box_what(root), wait_s)
 
 
 def build_verdict(reports: tuple[StepReport, ...], *, tree: str, env: str, spec: str, log: LogRef) -> Verdict:
@@ -420,6 +435,7 @@ def run_verify(
                             SEEN_ENV: str(seen),
                         },
                         stall_s=stall_window(root, pytest_args),
+                        queued=_queued(root, record, wait_s),
                     )
                 ]
                 learn_ended(root, pytest, record)
@@ -440,6 +456,7 @@ def run_verify(
                                 STAGE_ENV: 'serial',
                             },
                             stall_s=stall_window(root, pytest_args),
+                            queued=_queued(root, record, wait_s),
                         )
                     )
                     cut += ended_in_the_box(record)
