@@ -222,7 +222,8 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
   (`hours`) and the cap (`max_merges`), each up to the host's `[ops.breakglass] wave_ceiling` / `max_merges_max`
   (default and ceiling both a week / 1000 merges, D495: `dev_lab.ops.config.WAVE_HOURS` / `WAVE_MERGES`) -- above a ceiling it is refused, never clamped. The merge that reaches the cap ends the wave.
 - While a wave is open, the host's `tick` sweeps it: each green, non-draft PR (`pr-current` is an alarm, never a condition) in
-  `[ops.breakglass] repos` lands; a refused one is skipped with its reason (`dev_lab.ops.wavesweep`).
+  the family layer's `[family_repos]` lands -- a `retired` row never (it is merged only on request while it still has open PRs);
+  break-glass declares no repo list of its own (user ruling 2026-12-06: a host file holding `[ops.breakglass] repos` is refused). A refused PR is skipped with its reason (`dev_lab.ops.wavesweep`).
 - Each merge carries a `Break-Glass: <reason>` trailer (at least `min_reason` characters) that opens a follow-up
   issue; the wave sends ONE summary alert when it ends. Its PR comment says `merged` only once the re-read
   integration branch holds the head, else `NOT MERGED` with its cause (`dev_lab.ops.breakglassrecord`). Client:
