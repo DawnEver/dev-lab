@@ -50,7 +50,7 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import familyroot, lockpins, metrics, venvpointer, walls
-from dev_lab.dev.githooks import fitting, inprocess
+from dev_lab.dev.githooks import fitting, inprocess, kitlag
 from dev_lab.dev.githooks._gitread import (
     PushLine,
     clean_merge,
@@ -359,6 +359,9 @@ def run_stage(
         msg = f'unknown hook stage {stage!r}; the family runs {list(STAGES)}'
         raise ValueError(msg)
     try:
+        if stage not in ADVISORY and (lagging := kitlag.kit_behind_integration(stage, root)):
+            emit(lagging, err=True)
+            return 1
         return _run_stage(
             stage, git_args, root=root, stdin=stdin, hooks=hooks, runner=runner, env=env, borrowed=borrowed
         )

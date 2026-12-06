@@ -146,11 +146,11 @@ def test_deploy_fleet_reports_failure_for_the_account_left_behind(tmp_path: Path
 
 
 def test_a_kit_move_refused_by_a_held_tick_lock_says_so_and_fails(tmp_path: Path) -> None:
-    """The kit's move waits the declared tick wall plus its margin, naming the live tick; still held, it fails, said.
+    """The kit's move waits a bound shorter than the tick wall, naming the holder's pid; still held, it fails, said.
 
     PLANTED CONTROL: any other failure of the move is said as a failed move, not as a held lock.
     """
-    for status, said, absent in ((75, 'held past 35 min by a live tick', 'exited 75'), (1, 'exited 1', 'held past')):
+    for status, said, absent in ((75, 'held past 10 min by pid 4242 (', 'exited 75'), (1, 'exited 1', 'held past')):
         here = tmp_path / str(status)
         target, env = _account(here, head=_OLD, tip=_NEW)
         target = replace(target, tick_wall=30 * 60)  # the layer's [schedule] tick_wall = "30 min"
@@ -168,9 +168,11 @@ def test_a_kit_move_refused_by_a_held_tick_lock_says_so_and_fails(tmp_path: Path
         done = _run(line.replace('export PATH="$HOME/.local/bin:$PATH" ', 'export '), env)
         assert done.returncode == status, done.stdout + done.stderr
         assert (
-            'waiting for the live tick (pid 4242, since 2026-12-03T10:00:00+00:00) to end, up to 35 min' in done.stdout
-        )
-        assert f'-E 75 -w {35 * 60} ' in (stubs / 'flock.argv').read_text(encoding='utf-8')
+            '[deploy] alice: waiting for tick.lock held by pid 4242 (no live process) '
+            'since 2026-12-03T10:00:00+00:00, up to 10 min' in done.stdout
+        ), done.stdout
+        assert 'since 2026-12-03T10:00:00+00:00; the deploy below fails as BEHIND' in done.stdout or status != 75
+        assert f'-E 75 -w {10 * 60} ' in (stubs / 'flock.argv').read_text(encoding='utf-8')
         assert 'kit NOT moved' in done.stdout
         assert said in done.stdout
         assert absent not in done.stdout

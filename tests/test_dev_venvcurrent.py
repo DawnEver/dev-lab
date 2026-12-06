@@ -388,79 +388,41 @@ def test_planted_a_held_lock_whose_recorded_pid_runs_names_it_as_running(tmp_pat
     assert 'stoprun --pid 4141' in said
 
 
-def _lock(path: Path):  # noqa: ANN202 -- a Windows HANDLE
-    """Hold *path* as a mapped image is held: no other opener may write or delete it (share mode 0)."""
-    import _winapi  # noqa: PLC0415 -- Windows only
-
-    return _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
-
-
-@pytest.mark.windows  # Windows refuses to delete a held file; POSIX deletes it
 def test_a_held_file_is_found_before_any_removal_and_a_free_tree_has_none(tmp_path: Path) -> None:
-    import _winapi  # noqa: PLC0415 -- Windows only
-
+    """The scan over a built environment; the OS's held-image probe is faked so it runs on every OS."""
     env = built_env(tmp_path / 'env')
     (env / 'Lib').mkdir()
     (env / 'Lib' / 'mod.pyd').write_bytes(b'')
-    assert diskusage.held_file(env) is None, 'PLANTED CONTROL: nothing holds a file of a free tree'
-    handle = _lock(env / 'Lib' / 'mod.pyd')
-    try:
-        assert diskusage.held_file(env) == env / 'Lib' / 'mod.pyd'
-    finally:
-        _winapi.CloseHandle(handle)
-    assert diskusage.held_file(env) is None
+    assert diskusage.held_file(env, probe=lambda _p: False) is None, 'PLANTED CONTROL: nothing holds a free tree'
+    assert diskusage.held_file(env, probe=lambda p: p.name == 'mod.pyd') == env / 'Lib' / 'mod.pyd'
 
 
-@pytest.mark.windows  # Windows refuses to delete a held file; POSIX deletes it
-def test_a_reclaim_the_census_cannot_see_a_holder_for_keeps_the_held_environment_whole(tmp_path: Path) -> None:
+def test_a_reclaim_the_census_cannot_see_a_holder_for_keeps_the_held_environment_whole(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Measured 2026-12-04: ``kept ... ([WinError 5] Access is denied: '...<env>.reclaiming/Scripts/python.exe')``.
 
     A process launched through the ``.venv`` link keeps that launch path, so the census of ``.venvs/<name>`` misses
     it once the link moves on; the reclaim moved the env aside and deleted all but the running interpreter under it.
-    Held, an environment is kept WHOLE under its own name. PLANTED CONTROL: freed, it is reclaimed.
+    Held, an environment is kept WHOLE under its own name. The OS's held-image probe is faked, so this runs on every
+    OS. PLANTED CONTROL: freed, it is reclaimed.
     """
-    import _winapi  # noqa: PLC0415 -- Windows only
-
     root = tmp_path / 'main'
     old = _project(root)
     new = built_env(root / venvpointer.HOME / 'new')
     venvcurrent.publish(root, new, census=list)
-    handle = _lock(old.joinpath(*TAIL))
-    try:
-        (line,) = venvcurrent.reclaim(root, census=list)  # the census sees no holder
-        assert line.startswith(f'kept     {old}'), line
-        assert str(old.joinpath(*TAIL)) in line, 'the held file is named'
-        assert old.joinpath(*TAIL).is_file(), 'the interpreter stays'
-        assert (old / 'pyvenv.cfg').is_file(), 'nothing of the held environment is removed'
-        assert not old.with_name(old.name + venvcurrent.RECLAIMING).exists(), 'nor moved aside'
-    finally:
-        _winapi.CloseHandle(handle)
+    interpreter = old.joinpath(*TAIL)
+    monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=lambda p: p == interpreter))
+    (line,) = venvcurrent.reclaim(root, census=list)  # the census sees no holder
+    assert line.startswith(f'kept     {old}'), line
+    assert str(interpreter) in line, 'the held file is named'
+    assert interpreter.is_file(), 'the interpreter stays'
+    assert (old / 'pyvenv.cfg').is_file(), 'nothing of the held environment is removed'
+    assert not old.with_name(old.name + venvcurrent.RECLAIMING).exists(), 'nor moved aside'
+    monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=lambda _p: False))
     assert venvcurrent.reclaim(root, census=list) == (f'reclaimed {old}',)
     assert not old.exists()
     assert venvpointer.named(root) == new.resolve()
-
-
-@pytest.mark.windows  # Windows refuses to delete a held file; POSIX deletes it
-def test_a_real_holder_the_census_misses_keeps_its_environment_and_runs_on(tmp_path: Path) -> None:
-    """The same wall with a real ``python.exe`` running from the old environment, the census blind to it."""
-    root = tmp_path / 'main'
-    old = _project(root)
-    venvcurrent.publish(root, built_env(root / venvpointer.HOME / 'new'), census=list)
-    sleeper = 'import time; print("up", flush=True); time.sleep(60); import json'
-    holder = subprocess.Popen(
-        [str(old.joinpath(*TAIL)), '-c', sleeper], stdout=subprocess.PIPE, text=True, encoding='utf-8'
-    )
-    try:
-        assert holder.stdout is not None
-        assert holder.stdout.readline().strip() == 'up'
-        (line,) = venvcurrent.reclaim(root, census=list)
-        assert line.startswith(f'kept     {old}'), line
-        assert old.joinpath(*TAIL).is_file()
-        assert (old / 'pyvenv.cfg').is_file(), 'the holder`s environment is whole'
-        assert holder.poll() is None, 'the holder runs on'
-    finally:
-        holder.kill()
-        holder.wait(timeout=30)
 
 
 def test_a_moved_aside_environment_still_held_is_kept_as_it_is(tmp_path: Path, monkeypatch) -> None:

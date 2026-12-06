@@ -88,8 +88,9 @@ def test_no_held_session_is_key_only_ssh(monkeypatch: pytest.MonkeyPatch) -> Non
     started: list[list[str]] = []
     monkeypatch.setattr(transport.remote, 'detached', lambda argv, _log: started.append(list(argv)))
     assert transport.grant_runner(_GRANT)('hostname') == 'ssh-out'
+    del opened[:]
     transport.start(_DEST, 'deploy', io.StringIO())
-    assert opened == ['alice@login01.example', 'alice@login01.example']  # the probe, then the command (#1605)
+    assert opened == ['alice@login01.example'], 'the path is proven before the deploy starts'
     assert started[0][:3] == ['ssh', '-o', 'BatchMode=yes']
     assert started[0][-4] == _DEST  # then the command's three elements (remote.login_argv)
     assert ran == []
@@ -226,3 +227,35 @@ def test_planted_control_a_declared_key_that_mismatches_says_it_is_not_the_decla
     _ssh_failing(monkeypatch, _REFUSED)
     with pytest.raises(RuntimeError, match='presented a host key that is not the declared one'):
         transport.host_runner(_DEST)('ls', None)
+
+
+def test_start_refuses_at_once_when_no_warm_hold_and_the_host_asks_a_second_factor(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Measured 2026-12-06: deploy-fleet printed nothing and hung 50 min; nothing may start on an unproven path."""
+    _hold(monkeypatch, recorded=set(), alive=True)
+    monkeypatch.setattr(transport, 'require', lambda _dest: None)
+    _ssh_failing(monkeypatch, f'ssh could not reach {_DEST}: Permission denied (keyboard-interactive).')
+    monkeypatch.setattr(transport.remote, 'detached', lambda *_a: pytest.fail('the deploy started unproven'))
+    with pytest.raises(transport.HoldRefused) as refused:
+        transport.start(_DEST, 'deploy', io.StringIO())
+    said = str(refused.value)
+    assert said.startswith(f'no warm SSH hold for {_DEST}')
+    assert f'python -m dev_lab.dev.sshhold open {_DEST} --hours H' in said
+
+
+def test_start_names_a_silent_probe_as_an_overrun_never_waits_on_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    _hold(monkeypatch, recorded=set(), alive=True)
+    monkeypatch.setattr(transport, 'require', lambda _dest: None)
+
+    def silent(_dest: str, _timeout: float, **_k: object) -> Runner:
+        def run(_command: str, _stdin: str | None = None) -> str:
+            cmd = 'ssh'
+            raise transport.subprocess.TimeoutExpired(cmd, 1)
+
+        return run
+
+    monkeypatch.setattr(transport, 'ssh_runner', silent)
+    monkeypatch.setattr(transport.remote, 'detached', lambda *_a: pytest.fail('the deploy started unproven'))
+    with pytest.raises(RuntimeError, match=rf'{_DEST} did not answer a BatchMode probe within \d+ s'):
+        transport.start(_DEST, 'deploy', io.StringIO())
