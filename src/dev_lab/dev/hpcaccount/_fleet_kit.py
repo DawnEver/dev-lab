@@ -1,7 +1,12 @@
-"""The kit's first install and its move to a declared ref, each a waited-for Slurm job (ONE-LOGIN-POLLER).
+"""The kit's first install and its move to a declared ref, each a polled Slurm job (ONE-LOGIN-POLLER).
 
 Split from :mod:`dev_lab.dev.hpcaccount.fleet` (MODULE-SIZE-ALARM): the shell lines that build or re-sync an account's
-kit venv, never on the login node.
+kit venv, never on the login node, and the deploy's own guard (:func:`reaped`): it dies with its ssh session and
+first reaps an earlier deploy's orphans.
+
+Measured 2026-12-06 on two accounts: the kit sync's ``sbatch --wait`` sat PENDING (Resources) with no line said, and
+each killed local deploy left its remote shell alive -- three stacked per host, each in ``flock -w 2700`` on the tick
+lock behind the one before, so every retry queued behind its own orphans.
 """
 
 from __future__ import annotations
@@ -19,11 +24,34 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.hpcaccount.fleet import Target
 
-__all__ = ['UV_INSTALLER', 'first_install', 'in_job', 'move_kit', 'uv_cache_of']
+__all__ = [
+    'DEPLOY_ID',
+    'KIT_JOBS',
+    'KIT_LOCK_S',
+    'KIT_POLL_S',
+    'KIT_QUEUE_S',
+    'UV_INSTALLER',
+    'first_install',
+    'in_job',
+    'move_kit',
+    'reaped',
+    'uv_cache_of',
+]
 
 
 #: The official uv installer (user approval 2026-11-16: an HPC account may install uv into ``~/.local/bin``).
 UV_INSTALLER: Final = 'https://astral.sh/uv/install.sh'
+
+#: How often a polled kit job says its Slurm state, and how long it may sit PENDING before it is cancelled, said.
+KIT_POLL_S: Final = 30
+KIT_QUEUE_S: Final = 20 * 60
+#: How long the kit's move waits for a live tick's lock before it gives up, said: shorter than the tick's wall plus
+#: margin (45 min), since a deploy that waits that long reads as hung; the overrun names the holder and the doors.
+KIT_LOCK_S: Final = 10 * 60
+#: The Slurm job names of the deploy's kit jobs: an earlier deploy's PENDING one is cancelled by :func:`reaped`.
+KIT_JOBS: Final = ('first-install', 'kit-sync')
+#: The environment marker every process of one remote deploy carries: ``<epoch>.<pid>`` of its start.
+DEPLOY_ID: Final = 'LAB_DEPLOY_ID'
 
 
 def first_install(grant: Grant, target: Target) -> str:
@@ -63,26 +91,85 @@ def uv_cache_of(target: Target) -> str:
     return shlex.quote(PurePosixPath(uv_cache(target.root).as_posix()).as_posix())
 
 
-def in_job(grant: Grant, target: Target, name: str, script: str) -> str:
-    """The shell line running *script* as ONE Slurm job of *grant*, waited for: the login node builds nothing.
+def in_job(
+    grant: Grant, target: Target, name: str, script: str, *, queue_s: int = KIT_QUEUE_S, every_s: int = KIT_POLL_S
+) -> str:
+    """The shell line running *script* as ONE Slurm job of *grant*, polled: the login node builds nothing.
 
     ONE-LOGIN-POLLER (user ruling 2026-11-27): every venv install and sync runs in a Slurm job (compute nodes reach
-    HTTPS, so downloads too). ``sbatch --wait`` returns the job's exit code; its log is
-    ``<root>/serve/<name>-<jobid>.log``.
+    HTTPS, so downloads too; a sync on another minor rebuilds the venv). The job is submitted, then its state said
+    every *every_s* (``[deploy] <user>: queued in Slurm: job <id> <state> (<reason>)``); one still PENDING after
+    *queue_s* is cancelled and the line exits 76 naming the doors -- never an unbounded ``sbatch --wait``. Killed
+    while its job is PENDING, it cancels the job, which would otherwise run later outside the tick lock. Its exit is
+    0 when Slurm records COMPLETED; its log is ``<root>/serve/<name>-<jobid>.log``.
     """
     serve = PurePosixPath(paths_of_root(target.root).root) / 'serve'
-    flags = ['--wait', '--quiet', f'--job-name=lab-{name}', f'--output={serve}/{name}-%j.log']
+    flags = ['--parsable', f'--job-name=lab-{name}', f'--output={serve}/{name}-%j.log']
     flags += [f'--account={grant.slurm_account}'] if grant.slurm_account else []
     flags += [f'--partition={grant.partitions[0]}'] if grant.partitions else []
     submit = ' '.join(shlex.quote(flag) for flag in flags)
-    return f'mkdir -p {shlex.quote(str(serve))} && sbatch {submit} --wrap {shlex.quote(script)}'
+    who = f'[deploy] {grant.user}:'
+    log = f'{serve}/{name}-$id.log'
+    gave_up = (
+        f'{who} gave up -- Slurm job $id ({name}) still PENDING ($reason) after {queue_s // 60} min, so it was '
+        'cancelled (scancel $id); retry later, or declare a partition that runs now first in the [[hpc.grant]] '
+        'partitions'
+    )
+    cancel = 'squeue -h -j "$id" -t PD -o %i 2>/dev/null | grep -q . && scancel "$id"; exit 143'
+    poll = ' '.join([
+        f'id=$(sbatch {submit} --wrap {shlex.quote(script)}) || exit $?; id=${{id%%;*}};',
+        f'trap {shlex.quote(cancel)} HUP INT TERM;',
+        f'echo "{who} submitted {name} as Slurm job $id"; t=0;',
+        'while :; do s=$(squeue -h -j "$id" -o "%T|%r" 2>/dev/null);',
+        'if [ -z "$s" ]; then st=$(sacct -n -X -P -j "$id" -o State 2>/dev/null | head -n1);',
+        f'case "$st" in COMPLETED) exit 0;; "") ;; *) echo "{who} Slurm job $id ({name}) ended $st; its log {log}";',
+        'exit 1;; esac;',
+        'else state=${s%%|*}; reason=${s#*|};',
+        f'if [ "$state" = PENDING ]; then echo "{who} queued in Slurm: job $id $state ($reason)";',
+        f'else echo "{who} running in Slurm: job $id $state"; fi;',
+        f'if [ "$state" = PENDING ] && [ $t -ge {queue_s} ]; then scancel "$id"; echo "{gave_up}"; exit 76; fi; fi;',
+        f'sleep {every_s}; t=$((t+{every_s})); done',
+    ])  # fmt: skip
+    return f'mkdir -p {shlex.quote(str(serve))} && ( {poll} )'
 
 
-def move_kit(grant: Grant, target: Target, kit: PurePosixPath, ref: str) -> str:
+def reaped(grant: Grant, *, proc: str = '/proc', session: str = '') -> str:
+    """The shell line that marks this deploy, reaps an earlier deploy's orphans, and ties this one to its session.
+
+    Every process of the deploy inherits :data:`DEPLOY_ID` (``<epoch>.<pid>``). First, each process of this account
+    under *proc* carrying an OLDER id is killed, said with its pid and command, and each of the account's PENDING kit
+    jobs (:data:`KIT_JOBS`) is cancelled, said -- a RUNNING one is left to finish (killing a sync mid-way breaks the
+    venv). Then a watchdog ends this deploy's process group (``kill 0``) once its ssh session's process -- the login
+    shell's parent, or *session* when given -- is gone, so a killed local deploy leaves nothing behind.
+    """
+    who = f'[deploy] {grant.user}:'
+    me = f'${DEPLOY_ID}'
+    names = ','.join(f'lab-{name}' for name in KIT_JOBS)
+    kill = (
+        f'for e in {proc}/[0-9]*/environ; do [ -O "$e" ] || continue; p=${{e%/environ}}; p=${{p##*/}};'
+        f' id=$(tr "\\0" "\\n" < "$e" 2>/dev/null | sed -n "s/^{DEPLOY_ID}=//p");'
+        f' [ -n "$id" ] && [ "$id" != "{me}" ] && [ "${{id%%.*}}" -le "${{{DEPLOY_ID}%%.*}}" ] || continue;'
+        f' echo "{who} reaped pid $p ($(ps -o args= -p "$p" 2>/dev/null | cut -c1-120)) of an earlier deploy $id";'
+        ' kill "$p" 2>/dev/null; done'
+    )
+    cancel = (
+        f'for j in $(squeue -h -u "$(id -un)" -t PD -n {names} -o %i 2>/dev/null); do'
+        f' echo "{who} cancelled pending kit job $j of an earlier deploy"; scancel "$j"; done'
+    )
+    watched = shlex.quote(session) if session else '$(ps -o ppid= -p $PPID 2>/dev/null | tr -d " ")'
+    watch = (
+        f'w={watched}; [ -n "$w" ] && [ "$w" != 1 ] &&'
+        ' ( while kill -0 "$w" 2>/dev/null; do sleep 5; done; kill -TERM 0 ) >/dev/null 2>&1 &'
+    )
+    return f'export {DEPLOY_ID}="$(date +%s).$$"; {{ {kill}; }}; {{ {cancel}; }}; {{ {watch} }}; true'
+
+
+def move_kit(grant: Grant, target: Target, kit: PurePosixPath, ref: str, *, lock_s: int = KIT_LOCK_S) -> str:
     """The kit fast-forwarded to its LAYER-declared *ref* and its own venv re-synced, under the cron tick's lock.
 
-    The lock is waited for up to the declared tick wall plus its margin
-    (:func:`~dev_lab.dev.hpcaccount.spec.tick_wait`), the wait announced by one line naming the live tick.
+    The lock is waited for up to *lock_s* (:data:`KIT_LOCK_S`, never past the tick wall plus its margin,
+    :func:`~dev_lab.dev.hpcaccount.spec.tick_wait`), the wait announced by one line naming the holder's pid, command
+    and start; an overrun names the same holder and the doors.
 
     Never through the kit's tick: that reads the account's machine file, which is the stale thing this deploy is
     about to render over (2026-11-20: a retired key crashed it before it refreshed; an old root sent it to another
@@ -100,20 +187,25 @@ def move_kit(grant: Grant, target: Target, kit: PurePosixPath, ref: str) -> str:
     ])  # fmt: skip
     serve = kit.parent.parent / 'serve'  # <root>/repos/dev-lab -> <root>/serve: the cron tick's own lock
     lock = serve / TICK_LOCK  # the account's one tick lock (ONE-LOGIN-POLLER)
-    wait = tick_wait(target.tick_wall)  # a live tick holds the lock up to its wall, then ends itself
+    wait = min(lock_s, tick_wait(target.tick_wall))  # never past the tick's own wall plus margin
     minutes = wait // 60
+    who = r's/.*"pid": *\([0-9]*\).*"since": *"\([^"]*\)".*/\1 \2/p'  # the holder record's JSON: pid since
+    holder = (
+        f'h=$(sed -n {shlex.quote(who)} {lock}.holder 2>/dev/null); hp=${{h%% *}}; hs=${{h#* }}; '
+        'hc=$(ps -o args= -p "${hp:-0}" 2>/dev/null | cut -c1-120)'
+    )
     held = (
-        f'[deploy-fleet] kit NOT moved -- {lock} held past {minutes} min by a live tick; '
-        'the deploy below fails as BEHIND'
+        f'[deploy] {grant.user}: kit NOT moved -- {TICK_LOCK} held past {minutes} min by pid $hp ($hc) since $hs; '
+        'the deploy below fails as BEHIND -- retry once that tick ends (it ends itself at its wall), '
+        'or stop it with hpcaccount tick-stop'
     )
     failed = f'[deploy-fleet] kit NOT moved -- its move to {ref} under {lock} exited $m (fetch, checkout or kit-sync)'
-    who = r's/.*"pid": *\([0-9]*\).*"since": *"\([^"]*\)".*/pid \1, since \2/p'  # the holder record's JSON
     waiting = (
-        f'flock -n {lock} true || {{ who=$(sed -n {shlex.quote(who)} {lock}.holder 2>/dev/null); '
-        f'echo "[deploy-fleet] waiting for the live tick (${{who:-no holder record}}) to end, up to {minutes} min"; }}'
+        f'flock -n {lock} true || echo "[deploy] {grant.user}: waiting for {TICK_LOCK} held by pid '
+        f'${{hp:-unknown}} (${{hc:-no live process}}) since ${{hs:-unknown}}, up to {minutes} min"'
     )
     return (
         f'( export PATH="$HOME/.local/bin:$PATH" GIT_TERMINAL_PROMPT=0; mkdir -p {serve}; cd {kit} && '
-        f'{{ {waiting}; flock -E 75 -w {wait} {lock} bash -c {shlex.quote(body)}; m=$?; '
-        f'if [ $m = 75 ]; then echo {shlex.quote(held)}; elif [ $m != 0 ]; then echo "{failed}"; fi; exit $m; }} )'
+        f'{{ {holder}; {waiting}; flock -E 75 -w {wait} {lock} bash -c {shlex.quote(body)}; m=$?; '
+        f'if [ $m = 75 ]; then {holder}; echo "{held}"; elif [ $m != 0 ]; then echo "{failed}"; fi; exit $m; }} )'
     )

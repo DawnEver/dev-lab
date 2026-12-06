@@ -262,11 +262,15 @@ def outcomes(
     Measured 2026-11-27: ``deploy-fleet`` exited 0 with every log holding only its "started" line, so a remote that
     crashed was never said (EVERY-WALL-TEACHES). No barrier: an account is reported when IT ends, never after the
     slowest. One still running after *wait_s* is reported unfinished and counts as not 0: its log keeps filling.
+    While it runs, each new ``[deploy]`` progress line its remote writes (a Slurm queue state, a lock wait, a reap)
+    is said as it lands -- 2026-12-06: a kit job PENDING in Slurm left the deploy silent for its whole wait.
     """
     pending, failed, waited = list(started), 0, 0.0
+    seen: dict[Path, int] = {}
     while pending:
         for item in list(pending):
             user, log, handle = item
+            _progress(log, seen, say)
             status = handle if isinstance(handle, int) else handle.poll()
             if status is not None:
                 pending.remove(item)
@@ -280,6 +284,20 @@ def outcomes(
             nap(1.0)
             waited += 1.0
     return failed
+
+
+def _progress(log: Path, seen: dict[Path, int], say: Callable[[str], None]) -> None:
+    """Say the ``[deploy]`` lines *log* gained since *seen* last read it (complete lines only)."""
+    if not log.is_file():
+        return
+    with log.open('rb') as read:
+        read.seek(seen.get(log, 0))
+        data = read.read()
+    complete = data[: data.rfind(b'\n') + 1]
+    seen[log] = seen.get(log, 0) + len(complete)
+    for line in complete.decode('utf-8', errors='replace').splitlines():
+        if line.startswith('[deploy] '):
+            say(f'  {line}')
 
 
 def _said(user: str, log: Path, outcome: str, say: Callable[[str], None], kind: str) -> None:
