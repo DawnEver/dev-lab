@@ -26,6 +26,7 @@ from dev_lab.dev import (
     forgemergecall,
     forgepr,
     forgetask,
+    issuecomments,
     issuekind,
     issuetracked,
     pradmit,
@@ -150,11 +151,23 @@ def _relabeled(client: Client, args: argparse.Namespace) -> Issue:
     return client.issue_view(args.number)
 
 
-def _show(args: argparse.Namespace, result: Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...]) -> None:
-    """Print *result* (JSON with ``--json``); an issue verb that subscribed a task nobody hears says so."""
+def _show(
+    args: argparse.Namespace,
+    result: Issue | PullRequest | Comment | tuple[Issue | PullRequest, ...],
+    *,
+    thread: Sequence[issuecomments.IssueComment] | None = (),
+    unread: str | None = None,
+) -> None:
+    """Print *result* (JSON with ``--json``); an issue verb that subscribed a task nobody hears says so.
+
+    A view's JSON carries its *thread* as ``comments``, or ``comments_unavailable`` (*unread*) when it was not read.
+    """
     items = result if isinstance(result, tuple) else (result,)
     if args.json:
         data = [dataclasses.asdict(item) for item in items]
+        if args.verb == 'view':
+            said = [dataclasses.asdict(one) for one in thread or ()]
+            data[0] |= {'comments_unavailable': unread} if unread else {'comments': said}
         emit(json.dumps(data if isinstance(result, tuple) else data[0], indent=2))
     else:
         for item in items:
@@ -225,8 +238,8 @@ def issue_and_pr(
             emit('\n'.join(f'[forge] {line}' for line in lines), err=True)
             args.body = '\n\n'.join([*([args.body] if args.body else []), '\n'.join(lines)])
         result = _dispatch(client, args, root)
-        viewed = (args.noun, args.verb) == ('issue', 'view') and not args.json
-        thread = forgeissue.issue_comments(client, args.number) if viewed else ()
+        viewed = args.verb == 'view'
+        thread, unread = issuecomments.comments_unread(client, args.number) if viewed else ((), None)
         if (args.noun, args.verb) == ('pr', 'create') and isinstance(result, PullRequest):
             emit(f'[forge] {forgemergecall.auto_merge(client, result.number)}', err=True)
             if head := result.head_sha or pushwatch.pushed_sha(root, f'refs/remotes/origin/{result.head}'):
@@ -235,8 +248,10 @@ def issue_and_pr(
         ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, KeyError, TypeError, ValueError, SystemExit,
     ) as stopped:  # fmt: skip
         return stopped_said(args, stopped)
-    _show(args, result)  # the opened PR is printed before any later step can end the process
-    if thread:
+    if unread is not None:  # EVERY-WALL-TEACHES: an unread thread is said, never shown as an empty one
+        emit(f'[forge] COMMENTS UNREAD on #{args.number}: {unread}', err=True)
+    _show(args, result, thread=thread, unread=unread)  # the opened PR is printed before a later step can end it
+    if thread and not args.json:
         emit('\n\n'.join(map(forgeissue.shown, thread)))
     forgetask.record(args, result, root)
     _record_standby(args, result, root, env)
