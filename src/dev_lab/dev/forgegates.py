@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Final, cast
 
-from dev_lab.dev import breakglassfrozen, frozen
+from dev_lab.dev import breakglassfrozen, breakglassstatic, frozen
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
@@ -79,6 +79,7 @@ __all__ = [
     'merge_walls',
     'ready_walls',
     'reviewed_at',
+    'static_walls',
     'substantive',
 ]
 
@@ -144,6 +145,8 @@ class Admission:
     conflict: bool
     #: What git's own merge of the exact shas said when the forge flagged a conflict: its files, or a stale flag.
     conflict_note: str = ''
+    #: The head changes no path against its base: only claim commits (``task start``'s empty one) or a net-empty diff.
+    empty: bool = False
 
     @property
     def conflict_line(self) -> str:
@@ -197,7 +200,7 @@ def admission(
     missing = _verdict_gap(body)
     if any(_rust(p) for p in paths) and not _CARGO_LINE.search(body):
         missing.append(_NO_CARGO)
-    return Admission(review, reviewed, tuple(missing), conflict, conflict_note)
+    return Admission(review, reviewed, tuple(missing), conflict, conflict_note, empty=not paths)
 
 
 def _table(root: Path) -> dict[str, object]:
@@ -363,6 +366,16 @@ def frozen_walls(root: Path, pull: PullRequest) -> list[Wall]:
     return [
         Wall(frozen.RULE_ID, f'#{pull.number} head {pull.head_sha[:12]}: {"; ".join(found)}', breakglassfrozen.DOOR)
         for found in [breakglassfrozen.problems(root, pull.base, pull.head_sha)] if found
+    ]  # fmt: skip
+
+
+def static_walls(root: Path, pull: PullRequest) -> list[Wall]:
+    """OWNER-DAG and DECLARED-LAYOUT of *pull*'s head merged into its base (ruling 2026-12-02); empty when clean."""
+    found = breakglassstatic.problems(root, pull.base, pull.head_sha)
+    return [
+        Wall(rule, f'#{pull.number} head {pull.head_sha[:12]} into {pull.base}: {"; ".join(lines)}',
+             breakglassstatic.DOORS[rule])
+        for rule, lines in found.items()
     ]  # fmt: skip
 
 

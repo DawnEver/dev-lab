@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from lab_commons import launch
 from lab_commons.log import emit
 
 from dev_lab.dev.forge import forge_of_url
@@ -33,13 +34,19 @@ from dev_lab.ops import (
     promote,
     sshkey,
     totp,
+    upgrade,
 )
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.consentrole import Consent
 from dev_lab.ops.giteaadmin import ForgeRefused
+from dev_lab.ops.giteaini import plan as gitea_plan
+from dev_lab.ops.giteaini import restart as gitea_restart
+from dev_lab.ops.giteaini import restart_step as gitea_restart_step
 from dev_lab.ops.installunits import UNIT
+from dev_lab.ops.request import version_line
+from dev_lab.ops.statelock import StateBusy
 from dev_lab.supervise.alert import Notifier
 from dev_lab.supervise.notice import Context, Notice, host_label
 
@@ -105,6 +112,8 @@ def install_verb(config: OpsConfig, root: Path) -> int:
     """``install``: render this host's role files (as root: owned as the role declares); 2 when refused."""
     as_root = _as_root()
     try:
+        if config.gitea is not None and (diff := gitea_plan(config.gitea, root)):
+            emit(f'[ops install] [ops.gitea] app.ini changes:\n{diff}')
         done = install.install(config, root, chown=shutil.chown if as_root else None)
     except ValueError as refused:
         emit(f'[ops install] refused: {refused}', err=True)
@@ -118,6 +127,10 @@ def install_verb(config: OpsConfig, root: Path) -> int:
         for unit in units:
             emit(f'{"FAILED" if unit in failed else "enabled":9} {unit}')
         steps += tuple(f'journalctl --no-pager -u {unit}  (it did not enable)' for unit in failed)
+        if config.gitea is not None and (owed := gitea_restart_step(config.gitea)) in steps:
+            restarted = gitea_restart(config.gitea, root, lambda argv: launch.run(argv, check=False).returncode)
+            emit(f'{"restarted" if restarted else "FAILED":9} {config.gitea.service} (app.ini changed)')
+            steps = tuple(step for step in steps if step != owed) if restarted else steps
         if config.postgres is not None:  # declared roles: ensured, like the units, only from a consented config
             ensured = pgroles.ensure(config.postgres)
             roles = ', '.join(sorted(config.postgres.roles))
@@ -206,7 +219,11 @@ def _issuer(config: OpsConfig, role: Consent) -> Issuer:
 
 
 def breakglass_verb(config: OpsConfig, verb: str) -> int:
-    """``breakglass serve|tick``: the break-glass wave server, or one tick of it."""
+    """``breakglass serve|tick``: the break-glass wave server, or one tick of it; 0 done, 2 refused, 1 failed.
+
+    A role lock another session held past its wait is said as ``busy: ...`` (exit 1, no traceback): nothing was
+    done, and the client sends an idempotent request again (:func:`dev_lab.dev.forgebreakglass.retrying`).
+    """
     role = config.breakglass
     if role is None:
         emit(f'[ops] {config.path} enables no [ops.breakglass]', err=True)
@@ -225,12 +242,16 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
         consent_key=verifier,
         register=register,
         key=sshkey.fingerprint(os.environ.get(sshkey.ENV, '')),
+        version=upgrade.running_commit(),
     )
     try:
         said = server.tick() if verb == 'tick' else server.handle(sys.stdin.readline())
     except breakglass.BreakglassRefused as refused:
-        emit(f'refused: {refused}', err=True)
+        emit(f'refused: {refused} [{version_line(server.version)}]', err=True)
         return 2
+    except StateBusy as busy:
+        emit(f'busy: {busy}; nothing was done: send it again', err=True)
+        return 1
     emit(said)
     return 0
 

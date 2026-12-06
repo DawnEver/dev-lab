@@ -1,0 +1,59 @@
+"""The argument grammar of a ``look`` read: a plain name, a home-relative path of names, a module name.
+
+Every read's only inputs pass here (:mod:`~dev_lab.dev.hpcaccount.look`), so no shell word reaches an account.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import Final
+
+__all__ = ['MODULE_NAME', 'REPO_NAME', 'home_path', 'module_and', 'module_name']
+
+#: A repo name a read may carry: a checkout name, never a path or a shell word.
+REPO_NAME: Final = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]*')
+#: A module name or pattern (``ansys``, ``ansys/2024R1``, ``AEDT``): never a shell word, never ``..``.
+MODULE_NAME: Final = re.compile(r'[A-Za-z0-9][A-Za-z0-9._+/-]*')
+
+
+def home_path(path: str, what: str = 'path') -> str:
+    """*path* when it is a home-relative path of :data:`REPO_NAME` names joined by ``/`` (never ``..``, never absolute).
+
+    Raises:
+        ValueError: anything else -- named, nothing run.
+
+    """
+    if not path or not all(REPO_NAME.fullmatch(part) and part != '..' for part in path.split('/')):
+        msg = f'look: {path!r} is not a {what} of names ({REPO_NAME.pattern}, joined by /, no ..)'
+        raise ValueError(msg)
+    return path
+
+
+def module_name(name: str, what: str) -> str:
+    """*name* when it is a :data:`MODULE_NAME` without ``..``.
+
+    Raises:
+        ValueError: anything else -- named, nothing run.
+
+    """
+    if not MODULE_NAME.fullmatch(name) or '..' in name:
+        msg = f'look: {name!r} is not a {what} ({MODULE_NAME.pattern}, no ..)'
+        raise ValueError(msg)
+    return name
+
+
+def module_and(arg: str, read: str, what: str) -> tuple[str, str]:
+    """*arg* split into a module name and one plain file name.
+
+    Raises:
+        ValueError: either missing or malformed -- named, nothing run.
+
+    """
+    module, _, rest = arg.partition(' ')
+    if not module or not rest or not REPO_NAME.fullmatch(rest) or rest == '..':
+        msg = f'look: {read} takes <module> <{what}>: a module name and a plain file name'
+        raise ValueError(msg)
+    return module_name(module, 'module name'), rest
+
+
+__provenance__ = ('original',)

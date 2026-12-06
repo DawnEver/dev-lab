@@ -175,6 +175,14 @@ def test_comments_since_reads_the_repo_wide_listing_and_names_each_issue(server)
     assert 'since=2026-10-01T09%3A00%3A00Z' in Recorder.received[-1]['path']
 
 
+def test_comments_since_names_the_pull_request_of_a_gitea_pr_comment(server) -> None:
+    """Gitea's repo-wide listing leaves ``issue_url`` empty on a PR's comment and names it in ``pull_request_url``."""
+    on_pr = _raw(6, '', 'b') | {'pull_request_url': 'https://forge.example.org/o/r/pulls/298'}
+    answer('GET', f'{_ROOT}/issues/comments', (200, [on_pr]))
+    [found] = comments_since(client(_FORGE, Loopback(server)), '2026-10-01T09:00:00Z')
+    assert found.issue == 298
+
+
 def test_issue_comments_passes_since_only_when_given(server) -> None:
     answer('GET', f'{_ROOT}/issues/7/comments', (200, [_raw(1, 'https://forge.example.org/o/r/issues/7', 'b')]))
     assert issue_comments(client(_FORGE, Loopback(server)), 7) == (

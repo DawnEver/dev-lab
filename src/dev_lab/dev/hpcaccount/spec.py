@@ -181,7 +181,7 @@ def parse(table: Mapping[str, Any], path: Path, *, root: str = '') -> Deployment
         role = _role(path, raw.get('role', ''))
         schedule: dict[str, Any] = table.get('schedule', {}) if scheduled(role) else {}
         return Deployment(
-            host=raw['host'],
+            host=raw.get('host', ''),
             root=_root(path, raw, root or granted_root(table.get('hpc'), table.get('devhost', {}).get('host', ''))),
             python=raw.get('python', DEFAULT_PYTHON),
             repos=tuple(
@@ -332,8 +332,9 @@ def render(spec: Deployment) -> str:
     )
     account = f'slurm_account = {_toml(spec.slurm_account)}\n' if spec.slurm_account else ''
     account += f'role = {_toml(spec.role)}\n' if spec.role else ''
+    host = f'host = {_toml(spec.host)}\n' if spec.host else ''  # none: every login node, the probe picks
     return (
-        f'\n[deploy]\nhost = {_toml(spec.host)}\nroot = {_toml(spec.root)}\npython = {_toml(spec.python)}\n'
+        f'\n[deploy]\n{host}root = {_toml(spec.root)}\npython = {_toml(spec.python)}\n'
         f'{account}partitions = {_list(spec.partitions)}\nrepos = [\n{repos}]\n'
     )
 

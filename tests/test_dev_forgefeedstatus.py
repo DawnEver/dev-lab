@@ -22,7 +22,7 @@ import pytest
 from _forge_fake import run_git
 from _forge_state import FORGE, StateForge
 
-from dev_lab.dev import _forgefeed_inbox, forgecli, forgefeed, forgefeedstatus, sessionfeed, sessionprs
+from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgeissuepr, sessionfeed, sessionprs
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgefeedstatus import NoStableInterpreter, stable_python, status, unheard_notice
 from dev_lab.dev.forgework import Client
@@ -134,11 +134,11 @@ def test_a_task_label_written_while_no_hearer_runs_names_the_start_door(
         assert unheard_notice(['task:v1']) is None, 'PLANTED CONTROL: a running hearer hears it'
     forge = StateForge()
     number = forge.add_issue('x')
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
-    assert forgecli.issue_and_pr(['issue', 'label', str(number), '--add', 'task:v1'], cwd=tmp_path, env={}) == 0
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    assert forgeissuepr.issue_and_pr(['issue', 'label', str(number), '--add', 'task:v1'], cwd=tmp_path, env={}) == 0
     assert 'forgefeed start' in capsys.readouterr().err
     argv = ['issue', 'create', '--title', 't', '--kind', 'need', '--label', 'task:v1']
-    assert forgecli.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
     assert 'forgefeed start' in capsys.readouterr().err
 
 
@@ -201,9 +201,9 @@ def test_a_hanging_read_ends_inside_its_budget_naming_the_cause(
         transport = given['transport']
         return Client(FORGE, 'T', transport=transport, sleep=lambda _s: None)
 
-    monkeypatch.setattr(forgecli, 'client_for', built)
+    monkeypatch.setattr(forgeissuepr, 'client_for', built)
     began = time.monotonic()
-    code = forgecli.issue_and_pr(['issue', 'view', '1'], cwd=tmp_path, env={}, transport=to_silent, budget_s=1.0)
+    code = forgeissuepr.issue_and_pr(['issue', 'view', '1'], cwd=tmp_path, env={}, transport=to_silent, budget_s=1.0)
     spent = time.monotonic() - began
     err = capsys.readouterr().err
     assert code == 1
@@ -216,8 +216,8 @@ def test_a_read_that_answers_is_untouched_by_the_budget(tmp_path: Path, monkeypa
     """PLANTED CONTROL beside the hang: an answering forge reads normally under the same budget."""
     forge = StateForge()
     number = forge.add_issue('x')
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
-    assert forgecli.issue_and_pr(['issue', 'view', str(number)], cwd=tmp_path, env={}, budget_s=1.0) == 0
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    assert forgeissuepr.issue_and_pr(['issue', 'view', str(number)], cwd=tmp_path, env={}, budget_s=1.0) == 0
     assert f'#{number}' in capsys.readouterr().out
 
 

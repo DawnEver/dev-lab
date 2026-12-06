@@ -1227,7 +1227,9 @@ def test_a_job_never_repacks_the_whole_mirror(tmp_path: Path) -> None:
     """
     run = _fetch_the_head(tmp_path)['run']
     assert 'git -C "$MIRROR" -c gc.auto=0 fetch' in run
-    assert 'repack -q -d --geometric=2' in run
+    assert 'repack -q -d --geometric=2 || echo "::warning::' in run, (
+        'a failed repack warns; it never fails the merge job'
+    )
     assert run.index('-c gc.auto=0 fetch') < run.index('--geometric=2') < run.index(') 9>"$MIRROR.lock"')
     assert not any(bad in run for bad in (' gc ', ' gc\n', 'repack -a', 'repack -A', 'repack -q -a'))
 

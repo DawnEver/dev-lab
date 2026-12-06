@@ -74,7 +74,7 @@ commit's parts. Details: [the forge](forge.md#the-queue).
 |---|---|---|
 | `priority:user` | a PR or issue | adds the declared boost to its value in the queue |
 | `priority:<n>` | a PR or issue | adds `n` |
-| `forge:request` | an issue | makes the issue a queued request (`producer` and `sha` in the body; the producer declared under `[tool.dev_lab.requests.<name>]`) |
+| `forge:request` | an issue | drained by `forge tidy` (D525): a request is the `request/<producer>` status on its PR head, asked with `forge request` or `forge try` |
 | `keep` | a PR or issue | pins its sha's artifacts past retention |
 | `area:<name>` | an issue, written by `forge route` | one open list of reds per area; fix them on your branch |
 

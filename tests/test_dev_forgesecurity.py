@@ -18,7 +18,7 @@ from _forge_fake import run_git
 
 from dev_lab.dev import forgesecurity
 from dev_lab.dev._deny_status_row import STATUS_VIA_DOORS
-from dev_lab.dev.forgecli import NOUNS
+from dev_lab.dev.forgecli import NOUNS, Door
 from dev_lab.dev.forgecontexts import SECURITY_CONTEXT
 from dev_lab.dev.forgesecurity import Declaration, DeclarationInvalid, Judgment, declared, judge, security_wait, step
 from dev_lab.dev.forgestatus import CommitStatus
@@ -310,7 +310,9 @@ def test_the_release_door_refuses_without_a_reason_an_unchanged_table_or_finding
 
 def test_the_release_is_the_forge_security_verb(monkeypatch: pytest.MonkeyPatch) -> None:
 
-    assert NOUNS['security'] is forgesecurity.main
+    door = NOUNS['security']
+    assert isinstance(door, Door)
+    assert door.target() is forgesecurity.main
     posted, _ = _fake_forge(monkeypatch, _HEAD_TOML)
     monkeypatch.setattr(forgesecurity, '_judge_head', _s311_only)
     monkeypatch.setattr(forgesecurity, 'this_machine', lambda: 'box')

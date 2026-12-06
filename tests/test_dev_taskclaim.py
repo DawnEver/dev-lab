@@ -18,8 +18,9 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import task, taskclaim, taskremind
+from dev_lab.dev import netverb, task, taskclaim, taskremind
 from dev_lab.dev._task_io import TaskRefused
+from dev_lab.dev.hook_install import PROTECTED, hook_installation
 from dev_lab.dev.labsession import holder
 
 _GIT = shutil.which('git') or 'git'
@@ -96,6 +97,30 @@ def test_a_claim_pushes_a_new_ref_held_by_its_session_and_opens_a_draft(forge: P
     assert place.as_posix() in said
 
 
+def test_a_new_claim_wires_the_target_worktree_before_opening_its_draft(forge: Path, tmp_path: Path) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    (one / 'pyproject.toml').write_text(
+        '[[tool.dev_lab.hooks.pre-push]]\nid = "admission"\nrun = ["python", "-m", "example"]\n',
+        encoding='utf-8',
+    )
+    _git(one, 'add', 'pyproject.toml')
+    _git(one, 'commit', '-q', '-m', 'declare hooks')
+    _git(one, 'push', '-q', 'origin', _BASE)
+    place = one / '.claude' / 'worktrees' / 'demo-feat'
+
+    class CheckedOpener(_Opener):
+        def __call__(self, head: str, base: str, title: str) -> str:
+            report = hook_installation(place)
+            assert report.verdict == PROTECTED
+            assert (report.hooks_dir / 'pre-push').is_file()
+            assert not (place / '.venv').exists()
+            return super().__call__(head, base, title)
+
+    opener = CheckedOpener()
+    _claim(one, 'session-one', opener)
+    assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
 def test_a_second_claim_is_refused_naming_the_holder(forge: Path, tmp_path: Path) -> None:
     _claim(_clone(forge, tmp_path / 'one'), 'session-one')
     two = _clone(forge, tmp_path / 'two')
@@ -107,13 +132,24 @@ def test_a_second_claim_is_refused_naming_the_holder(forge: Path, tmp_path: Path
     assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
 
 
+def _race(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pre-claim read sees no feature ref (another session's lands just after it); later reads see it."""
+    real = taskclaim._tips
+
+    def before_the_race(root: Path, phase: str, *branches: str) -> dict[str, str]:
+        tips = real(root, phase, *branches)
+        return tips | {'pr/demo/feat': ''} if _BASE in branches else tips
+
+    monkeypatch.setattr(taskclaim, '_tips', before_the_race)
+
+
 def test_a_race_lost_at_the_push_is_refused_by_the_forge(
     forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The existence check passes, then another session's ref lands: the forge refusing the push IS the claim."""
     two = _clone(forge, tmp_path / 'two')
     _claim(_clone(forge, tmp_path / 'one'), 'session-one')
-    monkeypatch.setattr(taskclaim, '_exists', lambda *_: False)
+    _race(monkeypatch)
     with pytest.raises(TaskRefused, match='held by codex:session-one'):
         _claim(two, 'session-two')
     assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
@@ -187,6 +223,25 @@ def test_the_stop_row_says_the_reminder_as_a_system_message_never_a_block(
     assert 'never been pushed' in said['systemMessage']
 
 
+def test_a_stalled_git_skips_the_reminder_with_one_line_never_stalling_the_stop_row(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A slow object store timed ``git`` out after 30 s in the Stop hook; the branch now comes from HEAD."""
+    one = _clone(forge, tmp_path / 'one')
+    _git(one, 'switch', '-q', '-c', 'pr/demo/local')
+    calls: list[list[str]] = []
+
+    def stalled(cmd: list[str], **kwargs: object) -> object:
+        calls.append(cmd)
+        raise subprocess.TimeoutExpired(cmd, float(kwargs['timeout']))  # type: ignore[arg-type]
+
+    monkeypatch.setattr(taskremind._door, 'run', stalled)
+    assert taskremind.main(['stop'], stdin=io.StringIO(json.dumps({'cwd': str(one / 'sub')}))) == 0
+    said = json.loads(capsys.readouterr().out)['systemMessage']
+    assert said.startswith('[task] reminder skipped: `status --porcelain` took over')
+    assert 'symbolic-ref' not in ' '.join(calls[0])
+
+
 def test_a_claim_needs_an_open_task_and_a_slug_feature_target(
     forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -253,6 +308,13 @@ def test_the_claim_is_pushed_as_the_local_branch_of_its_name(forge: Path, tmp_pa
     assert holder(forge, 'refs/heads/pr/demo/feat') == 'codex:session-one'
     assert _git(one, 'rev-parse', 'refs/remotes/origin/pr/demo/feat') == _git(forge, 'rev-parse', 'pr/demo/feat')
     assert opener.opened == [('pr/demo/feat', _BASE, 'demo: feat')]
+
+
+def test_the_claim_push_hands_its_interpreter_to_the_hooks(forge: Path, tmp_path: Path) -> None:
+    """v1 #2376: the pre-push borrowed a 3.13 interpreter though `task start` ran on a fitting 3.14 one."""
+    one = _clone(forge, tmp_path / 'one')
+    _gate(one, '#!/bin/sh\n[ -n "$LAB_PYTHON" ] || { echo "REFUSED: no LAB_PYTHON" >&2; exit 1; }\ncat >/dev/null\n')
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one')
 
 
 def test_a_push_a_gate_refuses_says_the_gate_and_leaves_nothing(forge: Path, tmp_path: Path) -> None:
@@ -467,7 +529,7 @@ def test_a_timed_out_push_whose_ref_another_holds_is_a_race_and_leaves_nothing(
 ) -> None:
     two = _clone(forge, tmp_path / 'two')
     _claim(_clone(forge, tmp_path / 'one'), 'session-one')
-    monkeypatch.setattr(taskclaim, '_exists', lambda *_: False)
+    _race(monkeypatch)
     monkeypatch.setattr(taskclaim, '_push', lambda *_: (124, 'git push timed out after 120 s'))
     with pytest.raises(TaskRefused, match='held by codex:session-one'):
         _claim(two, 'session-two')
@@ -528,3 +590,67 @@ def test_a_warning_from_ls_remote_is_no_ref() -> None:
     assert taskclaim._head_sha('warning: redirecting to https://forge/x.git/', branch) == ''
     assert taskclaim._head_sha(f'{sha}\trefs/heads/{branch}-other', branch) == ''
     assert taskclaim._head_sha(f'warning: x\n{sha}\trefs/heads/{branch}\n', branch) == sha
+
+
+def _spy_network(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
+    """Every argv the claim sends through the network door, in order."""
+    seen: list[tuple[str, ...]] = []
+    real = taskclaim.run_network_verb
+
+    def spy(argv: list[str], **kwargs: object) -> netverb.Report:
+        seen.append(tuple(argv[3:]))  # past ``git -C <root>``
+        return real(argv, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(taskclaim, 'run_network_verb', spy)
+    return seen
+
+
+def test_the_pre_claim_read_is_one_ls_remote_of_its_two_refs_and_fetches_nothing_already_here(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A large repo's full fetch timed out before anything was claimed: the claim reads ONLY its two refs."""
+    one = _clone(forge, tmp_path / 'one')
+    seen = _spy_network(monkeypatch)
+    assert 'claimed pr/demo/feat' in _claim(one, 'session-one')
+    assert seen[0] == ('ls-remote', 'origin', 'refs/heads/pr/demo/feat', f'refs/heads/{_BASE}')
+    assert not [argv for argv in seen if argv[0] == 'fetch']  # CONTROL: the integration tip was already here
+
+
+def test_a_missing_integration_tip_is_fetched_by_its_own_refspec_only(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+    seed = tmp_path / 'seed'
+    (seed / 'b.txt').write_text('b\n', encoding='utf-8')
+    _git(seed, 'add', 'b.txt')
+    _git(seed, 'commit', '-q', '-m', 'ahead')
+    _git(seed, 'push', '-q', str(forge), _BASE)
+    _git(seed, 'tag', 'v1')
+    _git(seed, 'push', '-q', str(forge), 'v1')
+    _git(seed, 'push', '-q', str(forge), f'{_BASE}:refs/heads/other')
+    seen = _spy_network(monkeypatch)
+    _claim(one, 'session-one')
+    fetches = [argv for argv in seen if argv[0] == 'fetch']
+    assert len(fetches) == 1
+    assert '--no-tags' in fetches[0]
+    assert fetches[0][-2:] == ('origin', f'+refs/heads/{_BASE}:refs/remotes/origin/{_BASE}')
+    tip = _git(forge, 'rev-parse', _BASE)
+    assert _git(forge, 'rev-parse', 'pr/demo/feat^') == tip  # the claim is cut from origin's tip
+    assert not _git(one, 'tag', '--list')  # CONTROL: no tag and no other branch came along
+    assert not _git(one, 'for-each-ref', 'refs/remotes/origin/other')
+
+
+def test_a_pre_claim_read_that_times_out_names_its_phase_elapsed_time_and_door(
+    forge: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    one = _clone(forge, tmp_path / 'one')
+
+    def stuck(argv: list[str], **_: object) -> netverb.Report:
+        attempt = netverb.Attempt(1, 124, '', netverb.Diagnosis.TIMED_OUT)
+        return netverb.Report(argv=tuple(argv), attempts=(attempt, attempt), allowed_attempts=2)
+
+    monkeypatch.setattr(taskclaim, 'run_network_verb', stuck)
+    with pytest.raises(TaskRefused, match=r'(?s)pre-claim read.*timed-out after \d+ s.*Door: ') as refused:
+        _claim(one, 'session-one')
+    assert 'ls-remote origin refs/heads/pr/demo/feat' in str(refused.value)
+    _nothing_made(one, forge)

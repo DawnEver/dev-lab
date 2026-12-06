@@ -83,7 +83,7 @@ def test_a_dead_holder_is_said_and_nothing_is_signaled(tmp_path: Path, monkeypat
 
 def test_the_workstation_door_runs_the_accounts_own_kit_on_its_declared_host(monkeypatch: pytest.MonkeyPatch) -> None:
     grant = SimpleNamespace(user='u1')
-    monkeypatch.setattr(tickstop.look, 'reached_machine', lambda _u: SimpleNamespace(grants=[grant]))
+    monkeypatch.setattr(tickstop, 'reached_machine', lambda _u: SimpleNamespace(grants=[grant]))
     monkeypatch.setattr(tickstop, 'declared_target', lambda _g, _s: Target('login1', '/r'))
     ran: list[tuple[str, str]] = []
 

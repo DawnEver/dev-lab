@@ -218,7 +218,9 @@ def stale_lock_note(root: Path) -> str:
     )
 
 
-def lock_upgrade_command(root: Path, python: str, required: str, packages: Sequence[str] = ()) -> list[str]:
+def lock_upgrade_command(
+    root: Path, python: str, required: str, packages: Sequence[str] = (), *, lock_only: bool = False
+) -> list[str]:
     """``uv lock --upgrade`` for *root* by uv *required*: every requirement re-resolved to the newest it admits.
 
     Named *packages* move alone (``--upgrade-package``); everything else stays where the lock holds it.
@@ -227,7 +229,11 @@ def lock_upgrade_command(root: Path, python: str, required: str, packages: Seque
     if uv is None:
         msg = 'a lock upgrade requires uv on PATH'
         raise FileNotFoundError(msg)
-    interpreter = own_interpreter(root, python)
+    # A source-only claim has no environment to own. Resolve against the target's Python requirement,
+    # without creating a kit; the ordinary relock-and-sync path still requires the target interpreter.
+    interpreter = (
+        bootstrap_python(root, uv=uv) if lock_only and not Path(python).is_file() else own_interpreter(root, python)
+    )
     uv = lock_writer(uv, required, pin_file(root))
     moves = [part for package in sorted(with_family_floor(set(packages))) for part in ('--upgrade-package', package)]
     moves = moves or ['--upgrade']
@@ -288,6 +294,7 @@ def lock_upgrade(
     stable: Callable[[], str] = newest_stable,
     newest: Callable[[], str] = newest_uv,
     packages: Sequence[str] = (),
+    lock_only: bool = False,
 ) -> int:
     """Rewrite *root*'s lock at the newest resolution -- the remedy :mod:`dev_lab.dev.lockcheck` names.
 
@@ -308,8 +315,8 @@ def lock_upgrade(
         required = uv_due(root, newest()) if (root / UV_PIN).is_file() and not packages else uv_version(root)
         # Read BEFORE anything is written (#996): a toolchain that cannot be resolved refuses a run that moved nothing.
         toolchain = stable() if not packages and (root / TOOLCHAIN).is_file() else None
-        command = lock_upgrade_command(root, python, required, packages)
-    except (OtherUvRefused, ForeignEnvRefused, UnfitEnvRefused, OSError) as exc:
+        command = lock_upgrade_command(root, python, required, packages, lock_only=lock_only)
+    except (*REFUSALS, OSError) as exc:
         emit(f'REFUSED: {exc}')
         return 1
     if dry_run:

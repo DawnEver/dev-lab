@@ -49,12 +49,12 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, nativescope, ownerdag, passthrough, verifiedby
+from dev_lab.dev import cargostep, depneeds, diskfull, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
+from dev_lab.dev._verify_native import native_selection
 from dev_lab.dev._verify_tree import foreign_import_refusal
-from dev_lab.dev.changeselect import changed_paths, select
-from dev_lab.dev.footprint import Footprints
+from dev_lab.dev.changeselect import changed_selection
 from dev_lab.dev.forgeclaim import this_machine
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgerequest import offer_line
@@ -62,7 +62,7 @@ from dev_lab.dev.forgestatus import head_sha, verdict_commit
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.hook_install import HOOKS_STEP
 from dev_lab.dev.inflight import RunKey, box_directory, run_once
-from dev_lab.dev.irschema import changed_reach, stale_refusal
+from dev_lab.dev.irschema import stale_refusal
 from dev_lab.dev.layout import scan_refusal
 from dev_lab.dev.localpart import part_selection, post_cited, post_part
 from dev_lab.dev.lockpins import lock_freshness
@@ -133,7 +133,22 @@ def project_root(start: Path | None = None) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python -m dev_lab.dev.verify [-- pytest args]``. Returns the process exit code.
+    """``python -m dev_lab.dev.verify [-- pytest args]``: :func:`_main`, a full volume refused as DISK-FULL.
+
+    A write that failed for want of space -- the box ledger, the run cache, a log -- measured nothing: one
+    :mod:`dev_lab.dev.diskfull` line naming the volume, its holders and the door, and INCONCLUSIVE.
+    """
+    try:
+        return _main(argv)
+    except Exception as exc:
+        if not diskfull.caused(exc):
+            raise
+        emit(f'verify: inconclusive -- nothing was measured: {diskfull.refusal(exc, project_root())}', err=True)
+        return EXIT_CODES[Conclusion.INCONCLUSIVE]
+
+
+def _main(argv: list[str] | None) -> int:
+    """Run the verdict. Returns the process exit code.
 
     Output goes through :func:`lab_commons.log.emit` rather than ``print``: this family never
     waives ruff's T201, and ``emit`` is the shared one-line idiom that exists for exactly this --
@@ -205,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
         return ProducerExit.USAGE
     parsed = parser.parse_args(argv)
     root = project_root()
-    chosen = () if parsed.changed is None else _changed_selection(root, parsed.changed)
+    chosen = () if parsed.changed is None else changed_selection(root, parsed.changed)
     arguments = (*(() if isinstance(chosen, int) else chosen), *parsed.pytest_args, *_mode_args(parsed))
     targeted = is_targeted(root, arguments)
     outside, workstation = _outside(root, parsed.part, arguments, targeted=targeted)
@@ -332,8 +347,13 @@ def _env_refusal(root: Path, part: str, asked: tuple[str, ...], *, targeted: boo
 
     A native built from other inputs than the tree's (:mod:`dev_lab.dev.buildidentity`), so neither the run cache
     nor pytest ever judges a stale binary -- unless a targeted run's tests never import it
-    (:mod:`dev_lab.dev.nativescope`, which names why); or a part whose need maps to an extra it lacks (D78).
+    (:mod:`dev_lab.dev.nativescope`, which names why), or the runner routes the whole selection to Cargo.
+    A part may also require an extra this environment lacks (D78).
     """
+    if targeted and not part:
+        pytest_args, scripts, crates = native_selection(root, asked)
+        if crates and not (pytest_args or scripts):
+            return None
     stale = nativescope.gate(root, asked, targeted=targeted)
     try:
         return stale or (depneeds.missing_for_part(root, part) if part else None)
@@ -365,30 +385,6 @@ def _mode_args(parsed: argparse.Namespace) -> tuple[str, ...]:
     """
     price = ('--timeout=0', '--durations=0') if parsed.price else ()
     return (*price, *(serial_width() if parsed.serial or parsed.price else ()))
-
-
-def _changed_selection(root: Path, range_spec: str) -> tuple[str, ...] | int:
-    """The paths ``--changed`` selects, or the exit code when it selects nothing to run."""
-    try:
-        changed = changed_paths(root, range_spec)
-        changed = changed_reach(root, changed, range_spec)  # an IR change reaches by its class (dev.irschema)
-    except ValueError as why:
-        emit(f'verify: refused -- --changed: {why}', err=True)
-        return ProducerExit.USAGE
-    try:
-        footprints = Footprints.working(root)
-        picked = select(footprints, changed)
-    except ValueError as why:
-        emit(f'verify: refused -- --changed: {why}', err=True)
-        return ProducerExit.USAGE
-    if not picked:
-        emit(f'verify: --changed selects no test -- {len(changed)} changed path(s) reach none; nothing ran.')
-        return EXIT_CODES[Conclusion.PASS]
-    if len(picked) == len(footprints.tests()):
-        emit('verify: --changed reaches every test file: this is the whole suite, not a selection', err=True)
-        return ()
-    emit(f'verify: --changed selects {len(picked)} test file(s) from {len(changed)} change(s)')
-    return picked
 
 
 def _retired(argv: list[str]) -> str | None:

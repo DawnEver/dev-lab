@@ -61,6 +61,19 @@ def test_an_interpreter_line_writing_a_frozen_path_is_refused(repo: Path, comman
     assert (code == 1) is refused, out.getvalue()
 
 
+@pytest.mark.parametrize('elsewhere', [True, False])
+def test_an_interpreter_line_after_a_cd_is_judged_in_the_cd_target(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, *, elsewhere: bool
+) -> None:
+    """A ``cd <other repo> && python - <<EOF`` writes THAT repo's file: a same-named frozen path here is not it."""
+    other = tmp_path_factory.mktemp('other') if elsewhere else repo
+    command = f"cd {other.as_posix()} && python - <<'EOF'\nopen('{_SETTINGS}', 'w').write('x')\nEOF"
+    payload = {'tool_name': 'Bash', 'tool_input': {'command': command}, 'cwd': str(repo)}
+    out = io.BytesIO()
+    code = frozen.main(['--admit'], stdin=io.BytesIO(json.dumps(payload).encode()), stdout=out)
+    assert (code == 1) is not elsewhere, out.getvalue()  # CONTROL: a cd into the frozen repo itself still refuses
+
+
 def test_the_commit_stage_refuses_a_frozen_change_whatever_wrote_it(repo: Path) -> None:
     """A script's write reaches the index like any other; the pre-commit row judges the index, not the tool."""
     subprocess.run([sys.executable, '-c', f"open('{_SETTINGS}', 'w').write('x')"], cwd=repo, check=True)

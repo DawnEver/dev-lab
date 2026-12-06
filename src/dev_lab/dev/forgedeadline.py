@@ -33,8 +33,9 @@ __all__ = ['DEADLINE_S', 'RULE_ID', 'WAITS', 'bounded', 'child_of', 'phase_of', 
 RULE_ID: Final = 'FORGE-VERB-DEADLINE'
 #: The whole time one forge verb may take, in seconds: every wait under it (network, git, lock, stdin) summed.
 DEADLINE_S: Final = 900.0
-#: The nouns whose work IS to wait or to build, each with its own bound: this deadline does not judge them.
-WAITS: Final = frozenset({'serve', 'tick', 'watch', 'try', 'sync', 'review'})
+#: The nouns whose work IS to wait or to build, each with its own bound (``land``: one per PR): this deadline does not
+#: judge them.
+WAITS: Final = frozenset({'serve', 'tick', 'watch', 'try', 'sync', 'review', 'land'})
 #: The stdlib files a stack waits in, by phase; the first phase with a file on the stack names it.
 _PHASES: Final = (
     ('git', frozenset({'subprocess.py'})),

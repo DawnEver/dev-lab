@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import on_branch, plant_ledger, typed_payload
 
-from dev_lab.dev import task, taskauthority, taskbatch
+from dev_lab.dev import task, taskauthority, taskbatch, taskgrantstore
 from dev_lab.dev._task_io import TaskRefused
 
 _DAY = '2026-12-02'
@@ -86,7 +86,7 @@ def test_one_approval_applies_a_mixed_batch_in_order(
     _hook(f'approve {code}')
     granted = [
         (e['verb'], e['slug'])
-        for e in taskauthority.events(ledger)
+        for e in taskgrantstore.events(ledger)
         if e.get('code') == code and e['event'] == 'granted'
     ]
     assert granted == [('open', 'new-a'), ('open', 'new-b'), ('close', 'old-a'), ('close', 'old-b')]
@@ -102,12 +102,12 @@ def test_one_approval_applies_a_mixed_batch_in_order(
 def test_one_invalid_item_refuses_the_whole_batch_naming_it(ledger: Path, tmp_path: Path) -> None:
     forge = _Forge()
     _open('live', forge)
-    before = taskauthority.events(ledger)
+    before = taskgrantstore.events(ledger)
     with pytest.raises(TaskRefused, match=r'item 2 \(close gone\) refused, so the whole batch is'):
         taskbatch.run('request', ['close', 'live', 'gone'], cwd=tmp_path)
     with pytest.raises(TaskRefused, match='named twice'):
         taskbatch.run('request', ['close', 'live', 'live'], cwd=tmp_path)
-    assert taskauthority.events(ledger) == before, 'nothing was requested'
+    assert taskgrantstore.events(ledger) == before, 'nothing was requested'
     said = taskbatch.run('request', ['close', 'live'], cwd=tmp_path)
     assert 'apply' in said, 'planted control: a valid batch is recorded'
 
@@ -197,7 +197,7 @@ def test_a_batch_close_refuses_an_unknown_journal_only_decision(ledger: Path, tm
 def test_a_seat_splitting_a_task_is_refused_by_assign_by_module(ledger: Path, tmp_path: Path, seat: str) -> None:
     forge = _Forge()
     _open('live', forge, seat='seat-a')
-    before = taskauthority.events(ledger)
+    before = taskgrantstore.events(ledger)
     door = r'ASSIGN-BY-MODULE.*one seat per task.*user ruling.*task seat'
     with pytest.raises(TaskRefused, match=door):
         taskbatch.run('request', ['seat', 'live', seat], cwd=tmp_path)
@@ -205,7 +205,76 @@ def test_a_seat_splitting_a_task_is_refused_by_assign_by_module(ledger: Path, tm
         taskbatch.set_seat('live', seat)
     with pytest.raises(TaskRefused, match=door):
         task.open_task('other', 'goal of other', seat=seat, forge=forge, date=_DAY)
-    assert taskauthority.events(ledger) == before, 'nothing was requested'
+    assert taskgrantstore.events(ledger) == before, 'nothing was requested'
     assert 'apply' in taskbatch.run('request', ['seat', 'live', 'seat-b'], cwd=tmp_path), (
         'planted control: a whole-task move to one other seat is still requested'
     )
+
+
+def test_the_modules_change_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D506: TASK.md ``modules:`` is the only home of assignment, written like the seat, under the user's grant."""
+    forge = _Forge()
+    _open('toolchain', forge, seat='seat-a')
+    with pytest.raises(taskauthority.AuthorityRefused, match='modules task toolchain'):
+        taskbatch.set_modules('toolchain', ['src/dev_lab/dev'])
+    assert task.main(['request', 'modules', 'toolchain', 'src/dev_lab/dev', 'tests/unit'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['modules', 'toolchain', 'src/dev_lab/dev', 'tests/unit'], cwd=tmp_path) == 0
+    head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
+    assert head.count('modules:') == 1
+    assert 'modules: ["src/dev_lab/dev", "tests/unit"]' in head
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: modules: src/dev_lab/dev, tests/unit (authority' in journal
+
+
+def test_a_module_another_open_task_claims_refuses_the_request_naming_both(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge = _Forge()
+    batch = tmp_path / 'batch.toml'
+    batch.write_text('[[open]]\nslug = "a"\ngoal = "build a"\nmodules = ["src/x", "src/y"]\n', encoding='utf-8')
+    assert task.main(['request', 'batch', str(batch)], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert taskbatch.apply(_code_of_last_request(ledger), tmp_path, forge=forge, date=_DAY)
+    assert 'modules: ["src/x", "src/y"]' in (ledger / 'a' / 'TASK.md').read_text(encoding='utf-8')
+    _open('b', forge)
+    assert task.main(['request', 'modules', 'b', 'src/y'], cwd=tmp_path) == 1
+    assert 'src/y is claimed by both a and b' in capsys.readouterr().err
+
+
+def _code_of_last_request(ledger: Path) -> str:
+    asked = [e for e in taskgrantstore.events(ledger) if e.get('event') == 'requested']
+    return str(asked[-1]['code'])
+
+
+def test_a_batch_cut_by_a_lock_timeout_keeps_its_request_and_resumes(
+    ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured 2026-12-05: a 30 s ledger lock cut an approved batch part way and its request was burned."""
+    forge = _Forge()
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'one', 'goal': 'g1'},
+                                          {'verb': 'open', 'slug': 'two', 'goal': 'g2'}])  # fmt: skip
+    _hook(f'approve {code}')
+    real = task.open_task
+
+    def _cut(slug: str, *args: object, **kwargs: object) -> Path:
+        if slug == 'two' and not kwargs.get('dry_run'):
+            msg = 'the task ledger stayed locked 30 s by another task verb; retry'
+            raise TaskRefused(msg)
+        return real(slug, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(task, 'open_task', _cut)
+    checkout = on_branch(tmp_path / 'repo', 'main')
+    with pytest.raises(TaskRefused, match=rf'stays pending.*task apply {code} resumes there') as cut:
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    assert 'open two' in str(cut.value)
+    assert (ledger / 'one').is_dir()
+    assert taskauthority.applied(ledger, code) == {('open', 'one')}
+    monkeypatch.setattr(task, 'open_task', real)
+    said = taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    assert said[0] == '[task] already applied: open one'
+    assert said[1].startswith('[task] opened two')
+    with pytest.raises(TaskRefused, match='fully applied'):
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)

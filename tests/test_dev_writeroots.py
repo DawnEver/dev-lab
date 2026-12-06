@@ -19,7 +19,7 @@ import pytest
 from lab_commons.storage import Storage
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import walls, writeroots
+from dev_lab.dev import shellplace, walls, writeroots
 from dev_lab.dev._deny_writeroots_row import WRITES_STAY_IN_THE_TREE
 from dev_lab.dev._writeroots_shell import shell_targets
 from dev_lab.dev.codeplace import main
@@ -277,14 +277,14 @@ def test_planted_control_a_real_out_of_tree_redirect_still_refuses_with_a_door(
     reason = judge(_payload(command, family['repo']), allowed=_fallback(family), admitted=())
     assert reason is not None, command
     assert 'elsewhere/f' in reason
-    assert writeroots.REMEDY in reason
+    assert f'Door: {writeroots.REMEDY.removeprefix("No door: ")}' in reason, reason
     assert 'scratch/f' in reason
 
 
 @pytest.mark.parametrize('target', ['D:/var/x.txt', 'C:\\tmp\\out.csv'])
 def test_a_drive_spelled_target_is_absolute_on_every_os(tmp_path: Path, target: str) -> None:
     """A drive letter names a root outside the call's cwd even where the OS has no drives (CI's POSIX runner)."""
-    placed = writeroots.place(target, '', tmp_path)
+    placed = shellplace.place(target, '', tmp_path, env={})
     assert placed is not None
     assert placed.is_absolute()
     assert not placed.is_relative_to(tmp_path)
@@ -403,17 +403,17 @@ def test_the_job_temp_is_no_door(tmp_path: Path) -> None:
 def test_every_refusal_names_its_door_on_a_line_of_its_own(
     family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
-    """EVERY-WALL-TEACHES (#1070, #997): the ledger records ``has_remedy`` of the text, which needs a door LINE."""
+    """EVERY-WALL-TEACHES (#1070, #997): the ledger records ``names_its_door`` of the text, which needs a door LINE."""
     monkeypatch.delenv('NO_SUCH_VARIABLE_1070', raising=False)
     monkeypatch.delenv('f', raising=False)
     line = command.format(temp=family['temp'].as_posix())
     reason = judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=())
     assert reason is not None, line
-    assert walls.has_remedy(reason), reason
+    assert walls.names_its_door(reason), reason
     assert (family['repo'] / 'scratch').as_posix() + '/' in reason
     # Planted control: the same cause with its door dropped is door-less, so the assertion above can say no.
     doorless = (one for one in reason.splitlines() if 'scratch/' not in one and not one.startswith('Door:'))
-    assert not walls.has_remedy('\n'.join(doorless))
+    assert not walls.names_its_door('\n'.join(doorless))
 
 
 def test_the_temp_refusal_names_the_literal_scratch_path(family: dict[str, Path]) -> None:

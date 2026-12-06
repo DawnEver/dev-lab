@@ -12,7 +12,7 @@ from _forge_state import StateForge
 from dev_lab.dev import forgebreakglass, forgelanding, forgemergecall
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import REVIEW_CONTEXT
-from dev_lab.dev.forgelanding import ADMISSION, PRODUCER, REVIEW, breakglass_landing, landing_walls
+from dev_lab.dev.forgelanding import ADMISSION, CLAIM_ONLY, PRODUCER, REVIEW, breakglass_landing, landing_walls
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.roles import CI, HPC, Roles
 
@@ -49,6 +49,21 @@ def test_an_admitted_head_with_hpc_verdicts_meets_no_wall(tmp_path: Path, monkey
     _bound(monkeypatch, HPC)
     forge = StateForge()
     assert _rules(tmp_path, forge, _pull(forge)) == []
+
+
+@pytest.mark.parametrize('breakglass', [False, True])
+def test_a_claim_only_head_is_refused_naming_the_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, breakglass: bool
+) -> None:
+    """A head that is only ``task start``'s empty claim commit changes no path: nothing lands, not even by a wave."""
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    forge = StateForge()
+    number = _pull(forge, paths=())
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=breakglass)
+    assert wall.rule == CLAIM_ONLY == 'CLAIM-ONLY-HEAD'
+    assert 'nothing to land yet' in wall.cause
+    assert 'push the feature commits' in wall.door
 
 
 def test_a_head_without_its_evidence_is_refused_naming_admission(

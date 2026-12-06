@@ -13,7 +13,7 @@ import pytest
 from lab_commons.box import Refused
 from lab_commons.hpc.builds import INCREMENTAL
 
-from dev_lab.dev import cargostep, localpart
+from dev_lab.dev import cargostep, localpart, verify
 from dev_lab.dev._verify_native import native_steps
 from dev_lab.dev.platformparts import part_context
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, ProducerExit, producing
@@ -44,6 +44,25 @@ def test_the_workspaces_are_the_manifests_declaring_one_and_a_root_package(tmp_p
 
 def test_a_repo_without_rust_has_no_cargo_step(tmp_path: Path) -> None:
     assert cargostep.workspaces(tmp_path, _plant(tmp_path, {'pyproject.toml': ''})) == ()
+
+
+@pytest.mark.parametrize(
+    ('part', 'paths', 'admitted'),
+    [
+        ('', ('src/lib.rs',), True),
+        ('', ('src/lib.rs', 'tests/test_native.py'), False),
+        ('', ('src/lib.rs', '--unknown-option'), False),
+        ('', (), False),
+        ('base', ('src/lib.rs',), False),
+    ],
+)
+def test_only_a_crate_only_measure_needs_no_python_native(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str, paths: tuple[str, ...], *, admitted: bool
+) -> None:
+    _plant(tmp_path, {'Cargo.toml': '[package]\nname = "demo"\n', 'src/lib.rs': '', 'tests/test_native.py': ''})
+    pending = 'Python native build is pending'
+    monkeypatch.setattr(verify.nativescope, 'gate', lambda *_args, **_kwargs: pending)
+    assert verify._env_refusal(tmp_path, part, paths, targeted=bool(paths)) == (None if admitted else pending)
 
 
 def _boxed(code_of: Callable[[list[str]], int]) -> Callable[[list[str]], int]:

@@ -19,6 +19,10 @@ sync. ``forge pr breakglass N1 N2 ... --queue`` (:func:`dev_lab.dev.forgebreakgl
 The push publishes the local branch of the head's own name (``PUBLISH-IS-THE-LOCAL-REF``): it is moved to the new
 commit -- through a fast-forward of the worktree that has it checked out, refused by name when that worktree is dirty
 -- and refused by name when it holds commits origin's head lacks.
+
+:func:`fold` is the same merge without a head to publish: *head* folded onto any commit, committed by plumbing alone
+(``git merge-tree --write-tree`` then ``git commit-tree``, no checkout, no hook), so ``forge land --batch`` builds the
+combined tree of several PRs on the integration tip (:mod:`dev_lab.dev.forgeland`).
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ __all__ = [
     'CatchUp',
     'CatchUpError',
     'catch_up',
+    'fold',
     'push_head',
     'relock_merge',
 ]
@@ -139,6 +144,31 @@ def _take(root: Path, tree: str, base: str, paths: Sequence[str]) -> str:
         index.unlink(missing_ok=True)
 
 
+def _resolved(
+    root: Path, head: str, base: str, one_source: Sequence[str]
+) -> tuple[str, tuple[str, ...], tuple[str, ...]]:
+    """The merge of *head* and *base*: its tree (one-source paths as *base* has them), those paths, real conflicts."""
+    tree, conflicted = _merge_tree(root, head, base)
+    if real := tuple(path for path in conflicted if not _one_source(path, one_source)):
+        return tree, conflicted, real
+    return (_take(root, tree, base, conflicted) if conflicted else tree), conflicted, ()
+
+
+def fold(root: Path, onto: str, head: str, *, one_source: Sequence[str] = ONE_SOURCE) -> CatchUp:
+    """*head* merged onto commit *onto* by plumbing alone: a new commit (parents *onto*, *head*), nothing pushed.
+
+    One-source files take *onto*'s side, as :func:`catch_up` takes integration's; a real code conflict commits nothing
+    and is returned. RAISES :class:`CatchUpError` when git cannot merge the two at all.
+    """
+    tree, conflicted, real = _resolved(root, head, onto, one_source)
+    if real:
+        return CatchUp(onto, conflicts=real)
+    declared = [f"{path}: one-source -- {onto[:12]}'s side whole" for path in conflicted]
+    message = '\n'.join((f'chore(merge): fold {head[:12]} onto {onto[:12]}', '', *declared)).rstrip() + '\n'
+    sha = _git(root, 'commit-tree', tree, '-p', onto, '-p', head, '-F', '-', stdin=message).strip()
+    return CatchUp(sha, taken=conflicted)
+
+
 def _checkout_of(root: Path, ref: str) -> Path | None:
     """The worktree that has *ref* checked out, or None."""
     path = None
@@ -156,8 +186,9 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
     When a worktree has *branch* checked out, that checkout is fast-forwarded to *new* (``git merge --ff-only``) so
     ref and files move together; refused, naming the worktree, when it is dirty. Refused by name when the local
     branch holds commits *old* lacks (they would be published unasked) -- unless they are only merges adding
-    nothing *new* lacks (:func:`_only_redundant_merges`, an earlier catch-up whose push never happened): then *new*
-    is pushed straight and the local ref, which a seat may hold checked out, is never moved.
+    nothing *new* lacks (:func:`_only_redundant_merges`, an earlier catch-up whose push never happened): then the
+    local branch is moved to *new* all the same (``git reset --keep`` in a clean checkout), dropping only those
+    merges. The push is always the local branch as itself, never a bare sha (``PUBLISH-IS-THE-LOCAL-REF``).
     """
     ref = f'refs/heads/{branch}'
     checkout = _checkout_of(root, ref)
@@ -169,18 +200,16 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
         check=False,
         timeout=_GIT_TIMEOUT_S,
     ).stdout.strip()
-    if (
+    ahead = bool(
         held
         and held != old
         and _door.run(
             [_GIT, '-C', str(root), 'merge-base', '--is-ancestor', held, old], check=False, timeout=_GIT_TIMEOUT_S
         ).returncode
-    ):
-        if not _only_redundant_merges(root, held, old, new):
-            msg = f'the local {branch} holds commits origin lacks; door: push or drop them, then re-queue'
-            raise CatchUpError(msg)
-        _publish(root, new, ref)
-        return
+    )
+    if ahead and not _only_redundant_merges(root, held, old, new):
+        msg = f'the local {branch} holds commits origin lacks; door: push or drop them, then re-queue'
+        raise CatchUpError(msg)
     if checkout is None:
         _git(root, 'update-ref', ref, new)
     elif _git(checkout, 'status', '--porcelain', '--untracked-files=no').strip():
@@ -189,8 +218,8 @@ def push_head(root: Path, branch: str, old: str, new: str) -> None:
         )
         raise CatchUpError(msg)
     else:
-        _git(checkout, 'merge', '--ff-only', '--quiet', new)
-    _publish(root, ref, ref)
+        _git(checkout, *(('reset', '--keep', '--quiet') if ahead else ('merge', '--ff-only', '--quiet')), new)
+    _publish(root, ref)
 
 
 def _only_redundant_merges(root: Path, held: str, old: str, new: str) -> bool:
@@ -202,9 +231,9 @@ def _only_redundant_merges(root: Path, held: str, old: str, new: str) -> bool:
     return not _git(root, 'rev-list', '--no-merges', held, f'^{old}', f'^{new}').strip()
 
 
-def _publish(root: Path, source: str, ref: str) -> None:
-    """Push *source* as origin's *ref*; RAISES :class:`CatchUpError` with the network door's remedy."""
-    report = run_network_verb([_GIT, 'push', '--quiet', 'origin', f'{source}:{ref}'], cwd=root)
+def _publish(root: Path, ref: str) -> None:
+    """Push the local branch *ref* as itself; RAISES :class:`CatchUpError` with the network door's remedy."""
+    report = run_network_verb([_GIT, 'push', '--quiet', 'origin', f'{ref}:{ref}'], cwd=root)
     if not report.ok:
         raise CatchUpError(report.remedy)
 
@@ -274,11 +303,9 @@ def catch_up(
         [_GIT, '-C', str(root), 'merge-base', '--is-ancestor', base, head], check=False, timeout=_GIT_TIMEOUT_S
     ).returncode:
         return CatchUp(head)
-    tree, conflicted = _merge_tree(root, head, base)
-    if real := tuple(path for path in conflicted if not _one_source(path, one_source)):
+    tree, conflicted, real = _resolved(root, head, base, one_source)
+    if real:
         return CatchUp(head, conflicts=real)
-    if conflicted:
-        tree = _take(root, tree, base, conflicted)
     message = _message(branch, integration, conflicted)
     sha = _git(root, 'commit-tree', tree, '-p', head, '-p', base, '-F', '-', stdin=message).strip()
     if _lock_of(root, sha) != _lock_of(root, head) and declares(root, head, base):
