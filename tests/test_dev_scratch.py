@@ -252,3 +252,22 @@ def test_the_retired_max_age_days_is_refused_with_its_new_line(tmp_path) -> None
     _declare(tmp_path, 'max_age_days = 3.0\n')
     with pytest.raises(PlacementNotDeclared, match=r'max_age_days = 3.0 is retired.*write max_age = "3 d"'):
         declared_placement(tmp_path)
+
+
+def test_each_discard_refusal_names_its_own_cause_and_door(tmp_path) -> None:
+    """2026-12-06: ``discard scratch/forum --yes`` was refused with one generic line; ``--yes`` was the cause."""
+    _repo(tmp_path)
+    _plant(tmp_path, f'scratch/{SCRATCH_README}')
+    _plant(tmp_path, 'scratch/forum/deep/x.py')
+    _plant(tmp_path, 'src/keep.py')
+    with pytest.raises(ValueError, match='unknown flag --yes; discard takes paths only'):
+        discard_scratch(['scratch/forum', '--yes'], root=tmp_path)
+    assert (tmp_path / 'scratch/forum').is_dir()
+    with pytest.raises(ValueError, match='outside scratch'):
+        discard_scratch(['src/keep.py'], root=tmp_path)
+    with pytest.raises(ValueError, match='anchors the directory'):
+        discard_scratch([f'scratch/{SCRATCH_README}'], root=tmp_path)
+    with pytest.raises(ValueError, match='below the top-level entry forum'):
+        discard_scratch(['scratch/forum/deep'], root=tmp_path)
+    with pytest.raises(ValueError, match=r'absent -- resolved to .*gone\.py \(relative to the checkout root'):
+        discard_scratch(['scratch/gone.py'], root=tmp_path)

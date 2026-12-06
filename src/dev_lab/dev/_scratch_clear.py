@@ -308,8 +308,9 @@ def _hook(mode: str, rest: list[str], stdin: TextIO | None) -> int:
     root = found[0]
     if mine := own_entries(root, session):
         hint = (
-            f'{RULE}: this session left {plural(mine)}: {shown(mine)}.\nPromote what is useful into src/ with tests '
-            f'(a finding into memory), then {DOOR} [--keep NAME ...] --yes'
+            f'{RULE}: this session left {plural(mine)}: {shown(mine)}.\nDoor: promote what is useful into src/ '
+            f'with tests (a finding into memory), then {DOOR} [--keep NAME ...] --yes, or one entry at a time: '
+            'python -m dev_lab.dev.scratch discard <path>'
         )
         walls.refused_text(root, hint, reason='stop', rule=RULE, session=session)
         emit(json.dumps({'decision': 'block', 'reason': hint}))
