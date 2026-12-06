@@ -19,10 +19,11 @@ import sys
 import time
 from pathlib import Path
 
-import pytest
 from lab_commons.census import Process
 
+from dev_lab.dev import reclaim as reclaim_module
 from dev_lab.dev.branchset import BranchSet, apply_local
+from dev_lab.dev.diskusage import held_file
 from dev_lab.dev.famtests.visibility import commit, plant_checkout
 from dev_lab.dev.reclaim import delete_whole, occupancy, reclaim, reclaimable, runtime_of
 
@@ -300,27 +301,38 @@ def _link_dir(link: Path, target: Path) -> None:
         link.symlink_to(target, target_is_directory=True)
 
 
-@pytest.mark.windows  # Windows refuses to delete a held file yet moves its directory; POSIX deletes it
-def test_a_tree_a_process_holds_an_image_of_is_kept_untouched(tmp_path: Path) -> None:
+def test_a_tree_a_process_holds_an_image_of_is_kept_untouched(tmp_path: Path, monkeypatch) -> None:
     """Measured 2026-12-04: a directory whose ``python.exe`` ran was moved aside and gutted around it.
 
+    The OS's held-image probe is faked (``diskusage.held_file`` takes it), so the keep runs on every OS.
     PLANTED CONTROL: released, the same tree is deleted whole.
     """
-    import _winapi  # noqa: PLC0415 -- Windows only
-
     tree = tmp_path / 'lane'
     (tree / '.venvs' / 'x' / 'Scripts').mkdir(parents=True)
     python = tree / '.venvs' / 'x' / 'Scripts' / 'python.exe'
     python.write_bytes(b'')
     (tree / 'notes.txt').write_text('untracked work', encoding='utf-8')
-    handle = _winapi.CreateFile(str(python), _winapi.GENERIC_READ, 0, 0, _winapi.OPEN_EXISTING, 0, 0)
-    try:
-        said = delete_whole(tree)
-        assert said.startswith('kept     {label}  (in use'), said
-        assert str(python) in said
-        assert (tree / 'notes.txt').is_file(), 'nothing of a held tree is deleted'
-        assert not tree.with_name('lane.reclaiming').exists(), 'nor moved aside'
-    finally:
-        _winapi.CloseHandle(handle)
+    monkeypatch.setattr(reclaim_module, 'held_file', lambda t: held_file(t, probe=lambda path: path == python))
+    said = delete_whole(tree)
+    assert said.startswith('kept     {label}  (in use'), said
+    assert str(python) in said
+    assert (tree / 'notes.txt').is_file(), 'nothing of a held tree is deleted'
+    assert not tree.with_name('lane.reclaiming').exists(), 'nor moved aside'
+    monkeypatch.undo()
+    monkeypatch.setattr(reclaim_module, 'held_file', lambda t: held_file(t, probe=lambda _path: False))
     assert delete_whole(tree) == ''
     assert not tree.exists()
+
+
+def test_held_file_names_the_first_image_its_probe_says_is_held_and_skips_other_files(tmp_path: Path) -> None:
+    tree = tmp_path / 'env'
+    (tree / 'Lib').mkdir(parents=True)
+    image, text = tree / 'Lib' / 'mod.pyd', tree / 'Lib' / 'mod.py'
+    image.write_bytes(b'')
+    text.write_text('', encoding='utf-8')
+    probed: list[Path] = []
+    assert held_file(tree, probe=lambda path: probed.append(path) or True) == image
+    assert probed == [image], 'only a mapped image is probed'
+    assert held_file(tree, probe=lambda _path: False) is None, 'PLANTED CONTROL: nothing held'
+    assert held_file(tree, probe=None) is None, 'no probe (POSIX): nothing is held'
+    assert held_file(tmp_path / 'absent', probe=lambda _path: True) is None
