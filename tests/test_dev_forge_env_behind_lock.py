@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import forgecli, forgeissuepr, lockpins
+from dev_lab.dev._walls_text import names_its_door
 from dev_lab.dev.lockpins import Installed
 
 _OLD, _NEW = 'a' * 40, 'b' * 40
@@ -47,6 +48,7 @@ def test_a_write_verb_from_an_interpreter_behind_the_lock_refuses_naming_both_do
     assert 'ENV-BEHIND-LOCK' in said
     assert f'dev-lab installed {_OLD[:12]}, uv.lock pins {_NEW[:12]}' in said
     assert 'dev_lab.dev.venvfollow --root' in said
+    assert names_its_door(said.strip()), 'the remedy sits on its own Door: line, so the wall is no door-less wall'
     assert not ran
 
 

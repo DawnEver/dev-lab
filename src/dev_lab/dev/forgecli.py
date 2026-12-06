@@ -203,8 +203,9 @@ def env_behind_lock(args: Sequence[str], cwd: Path) -> tuple[str, bool] | None:
         return None
     root = Path(top)
     own = remedy_interpreter(root, os_name=current_os_name())
-    said = (f'ENV-BEHIND-LOCK: forge {" ".join(args[:2])} would run older code than {root.as_posix()} locks: '
-            f'{stale} Or follow the checkout: {own} -m dev_lab.dev.venvfollow --root {root.as_posix()}')  # fmt: skip
+    said = (f'ENV-BEHIND-LOCK: forge {" ".join(args[:2])} would run older code than {root.as_posix()} locks.\n'
+            f'Door: {stale} Or follow the checkout: '
+            f'{own} -m dev_lab.dev.venvfollow --root {root.as_posix()}')  # fmt: skip
     return said, not ((args[:1] and args[0] in _RUN_ON_BEHIND) or tuple(args[:2]) in _READ_VERBS)
 
 
