@@ -114,8 +114,16 @@ def _at(root: Path, ref: str, path: str) -> str | None:
 
 
 def _row_of(need: str) -> str:
-    """The ``<path> <row>`` a need names: what it says before its verdict (``is RULED`` / ``is promoted``)."""
-    return need.split(' is RULED (', 1)[0].split(' is promoted to RULED (', 1)[0]
+    """The ``<path> <table> [<identity>]`` a need names, the same from every side of a merge.
+
+    A row without an ``id``/``name`` is labelled by its first key line, i.e. its content on the side compared; that
+    content differs per merge parent, so it is dropped here or no parent's need would ever match (a merge resolution
+    changing a ruled row passed unjudged).
+    """
+    head = need.split(' is RULED (', 1)[0].split(' is promoted to RULED (', 1)[0]
+    path, _, rest = head.partition(' ')
+    table, _, line = rest.partition(' ')
+    return head if not line or _frozen_rows.is_identity(line) else f'{path} {table}'
 
 
 def _merge_made(root: Path, needs: list[str]) -> list[str]:

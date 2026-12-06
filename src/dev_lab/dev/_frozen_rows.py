@@ -20,7 +20,17 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-__all__ = ['DOOR', 'MODE', 'Citation', 'citation_problems', 'citations', 'parse_problem', 'row_changes', 'rows']
+__all__ = [
+    'DOOR',
+    'MODE',
+    'Citation',
+    'citation_problems',
+    'citations',
+    'is_identity',
+    'parse_problem',
+    'row_changes',
+    'rows',
+]
 
 MODE: Final = 'rows'
 DOOR: Final = (
@@ -130,6 +140,11 @@ def _by_table(found: dict[str, Row]) -> dict[str, list[Row]]:
 def _identity(row: Row) -> str | None:
     """*row*'s declared identity, its ``id`` or ``name`` key line; ``None`` when it declares none (its content is)."""
     return next((line.strip() for line in row.lines[1:] if _IDENT.match(line)), None)
+
+
+def is_identity(line: str) -> bool:
+    """Whether *line* is a row's declared identity key line (``id = ...`` / ``name = ...``)."""
+    return _IDENT.match(line) is not None
 
 
 def _label(table: str, row: Row) -> str:
