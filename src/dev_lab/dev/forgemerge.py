@@ -81,7 +81,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+import lab_commons.launch as _door
+
 from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal
+from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import WAITING
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -89,12 +92,19 @@ from dev_lab.dev.forgegates import merge_walls
 from dev_lab.dev.forgeheadgate import alarms_said
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgelanding import landing_walls
-from dev_lab.dev.forgemergewaits import hand_note, off_record, recorded_as_ran, red_checks, status_waits
+from dev_lab.dev.forgemergewaits import (
+    hand_note,
+    inherited_parts,
+    off_record,
+    recorded_as_ran,
+    red_checks,
+    status_waits,
+)
 from dev_lab.dev.forgemessages import MESSAGES_NOT_DECLARED, message_row, message_wait
 from dev_lab.dev.forgereview_declared import load_review
 from dev_lab.dev.forgereview_gate import review_gate
 from dev_lab.dev.forgereview_independent import independence
-from dev_lab.dev.forgestatus import fingerprints_at, status_list
+from dev_lab.dev.forgestatus import fingerprints_at, known_reds, status_list
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.mergeresolution import unresolved
@@ -169,16 +179,20 @@ def decide(
     reviewed: Reviewed,
     waiver: str | None = None,
     record: str = '',
+    inherited: frozenset[str] = frozenset(),
 ) -> Decision:
     """What PR *number* (*branch* at *head*) lacks to be merged into ``origin/<integration>``; writes nothing.
 
     *waiver* (:func:`dev_lab.dev.reviewcap.unreviewed_waiver`) waives the review condition alone, and the message and
     the decision carry it. *record* is the PR body: a red test part it puts on record (``Red-On-Record:``) reads
-    as ran (RED-INTEGRATION-MERGES); every other red still waits, named with that door.
+    as ran (RED-INTEGRATION-MERGES); so does an *inherited* part, red only where its base is red
+    (:func:`~dev_lab.dev.forgemergewaits.inherited_parts`, user ruling D141); every other red still waits, named with
+    that door.
     """
     hosted = _hosted(root)
-    unrecorded = off_record(statuses, record, systems=policy.merge_systems, hosted=hosted)
-    statuses = recorded_as_ran(statuses, record, systems=policy.merge_systems, hosted=hosted)
+    systems = policy.merge_systems
+    unrecorded = off_record(statuses, record, systems=systems, hosted=hosted, inherited=inherited)
+    statuses = recorded_as_ran(statuses, record, systems=systems, hosted=hosted, inherited=inherited)
     into = policy.integration
     base = f'refs/remotes/origin/{into}'
     message = merge_message(branch, number, policy)
@@ -280,6 +294,33 @@ def hidden_reds(
         return f'its failure fingerprints against {base} cannot be read ({failed}); the forge must answer first'
 
 
+def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple[frozenset[str], tuple[str, ...]]:
+    """``(the inherited part contexts, one note per red part naming its NEW and inherited ids)`` of *head*.
+
+    Judged against its merge base with the integration branch (user ruling D141); a base git or the forge cannot
+    name inherits nothing, so every red stays its own wait.
+    """
+    try:
+        mine = known_reds(client, head)
+        if not any(mine.values()):
+            return frozenset(), ()
+        found = _door.run(
+            [_GIT, '-C', str(root), 'merge-base', f'refs/remotes/origin/{policy.integration}', head],
+            capture_output=True, text=True, encoding='utf-8', check=False, timeout=120,
+        )  # fmt: skip
+        base = found.stdout.strip() if found.returncode == 0 else ''
+        theirs = known_reds(client, base) if base else {}
+    except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
+        return frozenset(), ()
+    notes = tuple(
+        f'{part} against the base {base[:12]}: NEW {", ".join(sorted(new)) or "none"}; '
+        f'inherited {", ".join(sorted(nodes - new)) or "none"}'
+        for part, nodes in sorted(mine.items())
+        if nodes and (new := nodes - theirs.get(part, frozenset())) is not None
+    )
+    return inherited_parts(mine, theirs), notes
+
+
 def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: int, head: str) -> Decision:
     """:func:`decide` on PR *number*'s *head* as the forge holds it now: its statuses."""
     statuses = [one for one in status_list(client, head) if one.context != MERGE_READY_CONTEXT]
@@ -292,6 +333,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
 
     waiver = unreviewed_waiver(client, number, base=policy.integration)
     pull = client.pr_view(number)
+    inherited, compared = against_base(root, client, policy, head)
     found = decide(
         root,
         policy,
@@ -302,6 +344,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
         reviewed=reviewed,
         waiver=waiver,
         record=pull.body,
+        inherited=inherited,
     )
     others = found.others
     if (
@@ -319,7 +362,7 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too
         others = (HELD.format(n=number), *others)
     waiting = found.waiting and len(others) == len(found.others)
-    notes = (*found.notes, *independent.notes)
+    notes = (*found.notes, *compared, *independent.notes)
     return Decision(others, found.message, found.review, found.unreviewed, notes, waiting)
 
 
