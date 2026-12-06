@@ -4,10 +4,12 @@
 than the tree's. A targeted run of pure-Python tests (a consumer, 2026-12-02) loads no native, so the refusal's
 reason -- "a run here would judge a binary of other inputs" -- does not hold, and its door (a full native rebuild)
 is work the box is told not to run. :func:`refusal` admits such a run, with one line saying why, when every selected
-test file's static footprint (:class:`dev_lab.dev.footprint.Footprints`: its conftest chain and the transitive
-closure of its in-repo imports, each absolute import's top-level name as ``import:<name>``) names no import name of
-a stale native. It FAILS CLOSED: an untargeted run, a selected path that is not a ``.py`` file or a directory of
-test files, or a footprint that reads the repo by path (EVERYTHING) keeps the refusal.
+test file's static import closure (:meth:`dev_lab.dev.footprint.Footprints.imports`: its conftest chain and the
+transitive closure of its in-repo imports) names no import name of a stale native. A refusal names each module
+importing the native and where (module level, or inside which function). It FAILS CLOSED: an untargeted run, a
+selected path that is not a ``.py`` file or a directory of test files, or a module that can import by a computed
+name (``import_module``, a subprocess) keeps the refusal. A READ BY PATH does not: it widens the carry footprint
+(``[tool.dev_lab.carry.reads]``), but reading a file loads no extension, so it is no door here.
 """
 
 from __future__ import annotations
@@ -19,7 +21,7 @@ from typing import TYPE_CHECKING
 from lab_commons.log import emit
 
 from dev_lab.dev import buildidentity, nativelane
-from dev_lab.dev.footprint import EVERYTHING, IMPORT, Footprints
+from dev_lab.dev.footprint import Footprints
 from dev_lab.dev.selection import selected_paths
 
 if TYPE_CHECKING:
@@ -85,16 +87,15 @@ def refusal(
         return why, None
     details: list[str] = []
     for test in dict.fromkeys(tests):
-        footprint = footprints.of(test)
-        native_imports = sorted(name for name in names if IMPORT + name in footprint.paths)
-        if native_imports:
-            details.append(f'{test} reaches native import(s): {", ".join(native_imports)}.')
-        elif EVERYTHING in footprint.globs:
-            source = f' through undeclared reads in {footprint.unbounded_module}' if footprint.unbounded_module else ''
+        reach = footprints.imports(test)
+        sites = [f'{module} imports {name} {where}' for module, name, where in reach.sites if name in names]
+        if sites:
+            reached = sorted({name for _module, name, _where in reach.sites if name in names})
+            details.append(f'{test} reaches native import(s): {", ".join(reached)} ({"; ".join(sites)}).')
+        for module, mechanism in reach.dynamic:
             details.append(
-                f'{test} has an unbounded test footprint{source}; no native import has been established. '
-                'For a source-only measure, prove the test reads before declaring them in '
-                'pyproject.toml [tool.dev_lab.carry.reads]; keep reads that cannot be bounded unbounded.'
+                f'{test}: {module} can import dynamically ({mechanism}), so no native import can be ruled out. '
+                f'Door: import by a literal name in {module}, or measure it where the native is built.'
             )
     if details:
         return '\n'.join([why, *(f'Native scope: {detail}' for detail in details)]), None
