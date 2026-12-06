@@ -87,7 +87,7 @@ def test_pid_with_a_named_lane_adopts_a_run_of_a_worktree_outside_the_callers_ch
 def test_a_run_of_another_checkout_names_the_named_lane_door(tmp_path: Path) -> None:
     _, _, table, cwds = _lane(tmp_path)
     lines = stoprun.owner_refusal(300, table, cwds, tmp_path / 'caller')
-    assert any('--pid 300 --lane <worktree>' in line for line in lines)
+    assert any('--pid 300 --lane <that worktree>' in line for line in lines)
 
 
 def test_stop_lane_stops_every_lane_run_children_first_and_spares_the_rest(tmp_path: Path) -> None:
