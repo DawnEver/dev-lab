@@ -54,7 +54,7 @@ class FakeHost:
     def __init__(self) -> None:
         """The green host: every door, a ready verifier, the plan's subjects."""
         self.doors = {('config', 'apply'), ('secret', 'place')}
-        self.ready = (0, '[ops consent] ready: key abcdef, uses register at the local issuer')
+        self.ready: tuple[int, str] = (0, '[ops consent] ready: key abcdef, uses register at the local issuer')
         self.subjects = {'config': APPLY['subject'], 'secret': PLACE['subject']}
         self.refusals: dict[str, str] = {}  # verb -> what its ``--subject`` read refuses with (exit 2)
         self.commands: list[str] = []
