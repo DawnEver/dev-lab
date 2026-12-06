@@ -999,3 +999,27 @@ def test_a_row_whose_executable_is_missing_refuses_naming_row_file_and_door(tmp_
     real = runner._run_hook(hook, [[missing, 'msg']], tmp_path, None, None, env={}, tree='')
     assert real[0] == 1, 'the real subprocess runner is caught the same way'
     assert missing in real[1]
+
+
+def test_a_new_ref_reads_one_tree_diff_from_its_integration_base(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #3320: a first push of an integration branch walked `log --cc` over every merge and outran the wall."""
+    monkeypatch.setattr('dev_lab.dev.checkoutfollow.integration', lambda _root: 'integ')
+    (repo / 'base.py').write_text('x = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'base.py')
+    _git(repo, 'commit', '-qm', 'base', '--no-verify')
+    _git(repo, 'update-ref', 'refs/remotes/origin/integ', 'HEAD')
+    (repo / 'lane.py').write_text('y = 2\n', encoding='utf-8')
+    _git(repo, 'add', 'lane.py')
+    _git(repo, 'commit', '-qm', 'lane', '--no-verify')
+    tip = _git(repo, 'rev-parse', 'HEAD').strip()
+    calls: list[tuple[str, ...]] = []
+    real = _gitread.git
+
+    def spy(root: Path, *args: str) -> str:
+        calls.append(args)
+        return real(root, *args)
+
+    monkeypatch.setattr(_gitread, 'git', spy)
+    line = parse_push_lines(f'refs/heads/new {tip} refs/heads/new {ZERO_SHA}\n')[0]
+    assert _gitread.pushed_paths(repo, (line,)) == ('lane.py',)
+    assert all(args[0] != 'log' for args in calls), 'a new ref never walks history'
