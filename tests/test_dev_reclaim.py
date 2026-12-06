@@ -324,3 +324,29 @@ def test_a_tree_a_process_holds_an_image_of_is_kept_untouched(tmp_path: Path) ->
         _winapi.CloseHandle(handle)
     assert delete_whole(tree) == ''
     assert not tree.exists()
+
+
+def test_each_lease_is_said_before_the_next_tree_is_judged(tmp_path: Path) -> None:
+    """Measured 2026-12-06 (v1, 175 trees): judging every tree before the first line was 40 silent minutes."""
+    work = _planted(tmp_path)
+    events: list[str] = []
+
+    def occupied(path: Path) -> bool:
+        events.append('judge')
+        return _occupied(path)
+
+    reclaim(work, _HOLDERS, occupied=occupied, apply=False, say=lambda _line: events.append('say'))
+    first_say = events.index('say')
+    assert 'judge' in events[first_say:], f'every tree was judged before the first verdict was said: {events}'
+
+
+def test_past_its_deadline_a_run_judges_nothing_more_and_defers_every_tree(tmp_path: Path) -> None:
+    work = _planted(tmp_path)
+    home = work / '.claude' / 'worktrees'
+    lines = reclaim(work, _HOLDERS, occupied=_occupied, deadline=time.monotonic() - 1)
+    assert lines is not None
+    trees = [line for line in lines if '[' in line]
+    assert trees, lines
+    assert all(line.startswith('deferred') and 'time budget' in line for line in trees), trees
+    assert all((home / name).is_dir() for name in ('landed', 'squashed')), 'a deferred tree is never removed'
+    assert 'deferred 9' in lines[-1] or 'deferred' in lines[-1], lines[-1]
