@@ -310,7 +310,7 @@ def kit_spec(tree: Path) -> list[str]:
     """
     lock = tomllib.loads((tree / LOCK).read_text(encoding='utf-8')) if (tree / LOCK).is_file() else {}
     found = [one.get('source', {}) for one in lock.get('package', []) if canon(one.get('name', '')) == 'dev-lab']
-    source = found[0] if found else {}
+    source: dict[str, object] = found[0] if found else {}
     if source.get('editable') == '.' or source.get('virtual') == '.':
         return ['-e', str(tree)]  # dev-lab itself: the kit is the tree's own source
     if isinstance(git := source.get('git'), str) and '#' in git:

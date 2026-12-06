@@ -22,7 +22,7 @@ def test_the_catalogue_wins_over_a_disagreeing_origin_and_says_the_door(tmp_path
     assert f'git -C {tmp_path.as_posix()} remote set-url origin https://new.example/o/alpha.git' in where.said
 
 
-def test_an_agreeing_origin_is_silent_and_an_uncatalogued_one_is_kept(tmp_path: Path) -> None:
+def test_an_agreeing_origin_is_silent_and_an_uncataloged_one_is_kept(tmp_path: Path) -> None:
     same = Forge(host='new.example', owner='o', repo='alpha')
     assert forgehome.home(tmp_path, same, LIVE) == forgehome.Home(same, 'https://new.example/o/alpha.git')
     other = Forge(host='old.example', owner='o', repo='beta')

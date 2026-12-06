@@ -61,7 +61,9 @@ PR_MEANINGS: Final = {
 STDIN_WAIT_S: Final = 10.0
 
 
-def _verb(group: argparse._SubParsersAction, name: str, said: str | None = None) -> argparse.ArgumentParser:
+def _verb(
+    group: argparse._SubParsersAction[argparse.ArgumentParser], name: str, said: str | None = None
+) -> argparse.ArgumentParser:
     sub = group.add_parser(name, help=said)
     sub.add_argument('--json', action='store_true', help='print the normalized result as JSON')
     sub.add_argument(

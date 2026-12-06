@@ -134,7 +134,6 @@ def only_dated(path: str, old: str, new: str) -> bool:
     return lines.count(line) == 1 and [key for key in lines if key != line] == kept
 
 
-
 def frontmatter(name: str, description: str, created: date) -> str:
     """The frontmatter block declaring every :data:`WRITTEN_KEYS`: the one shape every door-written entry opens with."""
     values = {'name': name, 'description': description.strip(), 'created': created.isoformat()}

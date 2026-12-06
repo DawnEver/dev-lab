@@ -259,7 +259,7 @@ class Footprints:
     reads: Mapping[str, tuple[str, ...]]
     pyproject: str
     #: Each text's blob id (:meth:`at`); a module without one (:meth:`working`) is parsed for this object alone.
-    oids: Mapping[str, str] = field(default_factory=dict)
+    oids: Mapping[str, str] = field(default_factory=dict[str, str])
     _parsed: dict[str, _Parsed] = field(default_factory=dict)
     _taint: dict[tuple[str, ...], frozenset[str]] = field(default_factory=dict)
     _graph: frozenset[str] | None = None

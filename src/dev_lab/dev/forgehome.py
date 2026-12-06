@@ -20,7 +20,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.familymanifest import family_rows, remote_key
@@ -52,8 +52,9 @@ def _row_for(origin: Forge, root: Path, live: Mapping[str, Any]) -> str:
     for remote in remotes.values():
         if remote_key(remote) == wanted:
             return remote
-    paths = live.get('repos', {})
-    tree = _main_tree(root) if isinstance(paths, Mapping) and paths else None
+    declared: object = live.get('repos', {})
+    paths: Mapping[str, object] = cast('Mapping[str, object]', declared) if isinstance(declared, Mapping) else {}
+    tree = _main_tree(root) if paths else None
     for name, path in paths.items() if tree is not None else ():
         if name in remotes and Path(str(path)).resolve() == tree:
             return remotes[name]
