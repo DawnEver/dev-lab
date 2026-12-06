@@ -23,15 +23,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'MERGE-OR-DELETE',
         (
-            'A merged branch is DELETED and an unmerged one is MERGED -- into its task`s `pr/<task>/integration`, '
-            'else into integration -- no third state: an `archive/*` tag or untracked rename hides work and is debt '
+            'A merged branch is DELETED and an unmerged one is MERGED (into its task`s `pr/<task>/integration`, '
+            'else into integration), no third state. An `archive/*` tag or untracked rename hides work and is debt '
             '-- `branchset` lists it, deletes it when a declared branch or a task`s integration branch holds its '
-            'tip, else names it to merge. A task`s integration branch outlives each land and continues from the '
-            'landed tip until its task closes (D558). A worktree is a lease for one task: `branchset --apply` '
-            '(also run at session start) reclaims a landed clean tree, and gives every other local branch or tree '
-            'one of two fates (ruling 2026-11-15) -- kept for a NAMED live owner, else cleaned when merged with '
-            'nothing unlanded, else listed with its doors, never parked (D31) '
-            '(`dev_lab.dev.reclaim`, `dev_lab.dev.branchfate`).'
+            'tip, else names it to merge; a task`s integration branch outlives each land until its task closes '
+            '(D558). A worktree is a lease for one task: `branchset --apply` (run at session start) reclaims a '
+            'landed clean tree, and gives every other local branch or tree one of two fates (2026-11-15) -- kept '
+            'for a NAMED live owner, else cleaned when merged with nothing unlanded, else listed with its doors, '
+            'never parked (D31).'
         ),
         ('tests/test_dev_branchset_apply.py', 'tests/test_dev_reclaim.py', 'tests/test_dev_branchfate.py'),
     ),
@@ -87,10 +86,10 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'DOWNSTREAM-SYNCS-INTEGRATION',
         (
-            'A task`s integration branch `pr/<task>/integration` (and any local fan-out branch below it) merges '
-            'ONLY the integration branch, so another task`s work reaches it once, through integration, unless the '
-            'owner opts in to watch named refs (another task`s integration branch it depends on) recorded in the '
-            'checkout`s own git config (`branch.<child>.labSyncFrom`), never in a file, and `forge sync` merges '
+            'A task`s integration branch `pr/<task>/integration` merges ONLY the integration branch, plus the refs '
+            'its owner opts in to watch in the checkout`s own git config (`branch.<child>.labSyncFrom`), never in a '
+            'file. Any local fan-out branch below it does the same, so another task`s work reaches it once, through '
+            'integration; a watched ref is another task`s integration branch it depends on, and `forge sync` merges '
             'integration first, then the watched refs, refusing any other ref by name; a seat syncs with its task '
             'by pulling `pr/<task>/integration`, which needs no PR to have landed (D558).'
         ),
@@ -146,16 +145,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'PR-HEAD-IS-CURRENT',
         (
-            'A `pr/*` head is STALE when its tip lacks a first-parent landing of `origin/<integration>` '
-            '(fetched afresh) older than `locklag.LAG_WINDOW`, or its `uv.lock` is not the blob '
-            '`origin/<integration>` holds unless the branch declares its own dependency change '
-            '(`prcurrent.lock_differs`): lock lag is the integration branch`s, fixed there by ONE relock PR, never '
-            'per PR. Staleness alone never refuses (D452, dev-lab #1372): `forge pr ready` refuses only a head '
-            'origin cannot serve, and the landing catches a stale head up itself (`prcatchup`, relocking after a '
-            'declared dependency change). A `pr/*` push is WARNED at pre-push on the judgment '
-            'and on a stale pushing kit (`prcurrent.kit_stale`): the forge status `pr-current` is an alarm, never a '
-            'merge gate (dev-lab #661). Each names `forge sync`, which merges integration and relocks only on the '
-            'relock branch, never on a child.'
+            'A `pr/*` head is STALE when its tip lacks a first-parent landing of `origin/<integration>` older than '
+            '`locklag.LAG_WINDOW`, or its `uv.lock` is not the blob integration holds unless the branch declares '
+            'its own dependency change (`prcurrent.lock_differs`); lock lag is fixed on the integration branch by '
+            'ONE relock PR, never per PR. Staleness alone never refuses (D452): `forge pr ready` refuses only a '
+            'head origin cannot serve, and the landing catches a stale head up itself (`prcatchup`). A `pr/*` push '
+            'is WARNED at pre-push on the judgment and on a stale pushing kit (`prcurrent.kit_stale`); the '
+            '`pr-current` status is an alarm, never a merge gate. Each names `forge sync`, which '
+            'relocks only on the relock branch.'
         ),
         (
             'tests/test_dev_prcurrent.py',

@@ -52,8 +52,7 @@ __all__ = [
 
 RULE_ID: Final = 'RECORDS-NEVER-LAND-IN-SCRATCH'
 HAZARD: Final = (
-    'scratch/ admits only a one-off experiment and is cleared, so a record there (a handoff, note, ruling draft, log, '
-    'queue or poll state) is lost with it.'
+    'scratch/ admits only a one-off experiment and is cleared: a record there (handoff, note, log, queue) is lost.'
 )
 #: Where each kind goes instead -- the one statement every refusal and report ends on.
 DOOR: Final = (

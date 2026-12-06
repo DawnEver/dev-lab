@@ -286,6 +286,17 @@ _ENFORCED = {
     'SCHEDULER-ONLY-FOR-SERVING': (guard('tests/test_hpc_scheduler_only_for_serving.py'),),
     # 2026-11-20: a new workstation's doors died on a bare host-key failure; remote refuses an undeclared key.
     'SSH-HOST-KEY-DECLARED': (guard('tests/test_dev_remote_host_keys.py'),),
+    # D505 (2026-12-04): the seat workflow rows, each refused here by the guard its row names.
+    'NEVER-STOP': (guard('tests/test_dev_taskbacklog.py'),),
+    'WORK-FROM-THE-QUEUE': (guard('tests/test_dev_taskbacklog.py'), guard('tests/test_dev_taskmodules.py')),
+    'PROPOSED-BEFORE-COMMIT': (guard('tests/test_dev_frozen.py'), guard('tests/test_dev_frozen_rows.py')),
+    'CHECK-RULINGS-BEFORE-ASKING': (guard('tests/test_task_rulings.py'),),
+    'STACKED-ON-DECLARED': (guard('tests/test_dev_pradmit.py'),),
+    'HOOKS-LIVE-OR-LOUD': (guard('tests/test_dev_hookslive.py'),),
+    'RECORDS-NEVER-LAND-IN-SCRATCH': (
+        guard('tests/test_dev_scratchrecords.py'),
+        guard('tests/test_dev_scratchcensus.py'),
+    ),
 }
 
 #: Rules this repo does NOT yet refuse a violation of, BY NAME with the reason. A mapping rather than

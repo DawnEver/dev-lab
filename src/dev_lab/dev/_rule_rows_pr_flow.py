@@ -11,14 +11,13 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         (
             # Why: user design 2026-11-29 (multi-session part C): ownership is per branch, never per session.
             'One task, one branch, one PR: THE CLAIM IS THE BRANCH, the task`s `pr/<slug>/integration` (D558), '
-            'which every seat on the task shares. `python -m dev_lab.dev.task start '
-            '<slug>/integration` pushes `pr/<slug>/integration` as a NEW ref (never forced; the forge refusing an '
-            'existing ref is the atomic claim, naming holder and time), then makes its worktree and draft PR. The '
-            'owner is the tip`s `Lab-Session: <agent>:<native id>` trailer, the lease its time (no heartbeat); '
-            '`start --take` takes over a branch with no push for `[tasks] takeover_after` (default 2 h) in its '
-            'worktree when held here, else after `[tasks] remote_takeover_after` (default twice that), by '
-            'fast-forward. A session may hold several tasks, one branch each; the Stop row asks a dirty or unpushed '
-            'task branch to push.'
+            'shared by every seat on the task. `python -m dev_lab.dev.task start <slug>/integration` pushes it as '
+            'a NEW ref (never forced; the forge refusing an existing ref is the atomic claim, naming holder and '
+            'time), then makes its worktree and draft PR. The owner is the tip`s `Lab-Session` trailer, the lease '
+            'its time; `start --take` takes over a branch with no push for `[tasks] takeover_after` (default 2 h) '
+            'held here, else `[tasks] remote_takeover_after` (default twice that), by fast-forward. '
+            'A session may hold several tasks, one branch each; the Stop row asks a dirty or unpushed task branch '
+            'to push.'
         ),
         ('tests/test_dev_taskclaim.py', 'tests/test_dev_labsession.py', 'tests/test_dev_pradmit.py'),
     ),

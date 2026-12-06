@@ -41,14 +41,14 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
     (
         'ASSIGN-BY-MODULE',
         (
-            'The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`. A task`s '
-            'TASK.md is the only home of assignment: it lists the module paths the task carries and names ONE seat; '
-            'a locked document`s row `owner` names its module path, never a task or seat, and row -> module -> task '
-            '-> seat is derived by the longest `modules:` prefix (D488, D506). Splitting a task by row-id parity, a '
-            'row range or any other non-module key is forbidden; a cross-module move needs a user ruling and `task '
-            'seat` or `task modules` under the user`s grant. `task seat` refuses a second seat or a split key '
-            '(`_task_record.check_seat`), `task modules` a module another open task claims, naming both '
-            '(`taskmodules.check_modules`), and `famtests.moduleowners` a row owner naming a task or seat.'
+            'The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`. TASK.md is '
+            'the only home of assignment: it lists the module paths the task carries and names ONE seat; a locked '
+            'document`s row `owner` names its module path, never a task or seat, and row -> module -> task -> seat '
+            'is derived by the longest `modules:` prefix (D488, D506). Splitting a task by any non-module key '
+            '(row-id parity, a row range) is forbidden; a cross-module move needs a user ruling. '
+            '`task seat` refuses a second seat or a split key (`_task_record.check_seat`), `task modules` a module '
+            'another open task claims (`taskmodules.check_modules`), and `famtests.moduleowners` a row '
+            'owner naming a task or seat.'
         ),
         ('tests/test_dev_taskbatch.py', 'tests/test_dev_taskmodules.py', 'tests/test_dev_moduleowners.py'),
     ),

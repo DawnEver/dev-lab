@@ -98,11 +98,9 @@ _TABLE: Final = 'freeze'
 _OID: Final = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 HAZARD: Final = 'a file or directory the user finalized is frozen: its content changes only with their consent.'
 REMEDY: Final = (
-    f'Only the USER approves: edit {FREEZE_FILE} (`[frozen]` `"<path>" = "<object id>"`), run '
-    '`{python} -m dev_lab.dev.frozen request`, ask the user for the code, run its grant, then '
-    f'`{{python}} -m dev_lab.dev.frozen receipt <credential.json>`; commit {FREEZE_FILE} with {RECEIPT_FILE}. '
-    'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
-    '--recommend a --frozen <path> --blocks <pr>`.'
+    f'Only the USER approves: edit {FREEZE_FILE}, run `{{python}} -m dev_lab.dev.frozen request`, file it with '
+    '`task ask "<question>" --frozen <path>`, grant their code, then `{python} -m dev_lab.dev.frozen receipt '
+    f'<credential.json>`; commit {FREEZE_FILE} with {RECEIPT_FILE}.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
