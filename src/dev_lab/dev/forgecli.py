@@ -86,6 +86,13 @@ def _review(argv: list[str]) -> int:
     return doors.get(argv[0] if argv else '', forgetakeover.main)(argv)
 
 
+def _landing(argv: list[str]) -> int:
+    """``forge landing pause|resume|status`` is :mod:`~dev_lab.dev.forgepause`'s; ``board`` the landing board's."""
+    from dev_lab.dev import forgelandingboard, forgepause  # noqa: PLC0415 -- a door, imported when its verb runs
+
+    return (forgepause.main if argv and argv[0] in forgepause.VERBS else forgelandingboard.main)(argv)
+
+
 NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'admission': Door('forgeadmission'),
     'asks': Door('forgeasks'),
@@ -105,7 +112,7 @@ NOUNS: Final[dict[str, Callable[[list[str]], int]]] = {
     'sync': Door('forgesync'),
     'integration': Door('forgeintegration'),
     'land': Door('forgeland'),
-    'landing': Door('forgelandingboard'),
+    'landing': _landing,
     'merge': Door('forgemergeready'),
     'notices': Door('forgenotice'),
     'review': _review,
