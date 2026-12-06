@@ -16,10 +16,10 @@ __all__ = [
     'UNNAMED',
     'cause_line',
     'family_lines',
-    'has_remedy',
     'hook_rule',
     'is_family_refusal',
     'is_refusal',
+    'masked',
     'names_its_door',
     'rule_of',
 ]
@@ -40,18 +40,18 @@ _DOOR: Final = re.compile(r'(?im)^[ \t]*([a-z][\w.-]*):[ \t]+(?:refused|denied|b
 _DENIAL: Final = re.compile(r'(?i)\b(?:hook error|denied|refused|blocked|not permitted|not allowed)\b')
 #: A refusal line as the deny engine and the refusal printers emit one: ``<RULE-ID>: ...`` at the start of a line,
 #: after the harness's ``<Event>:<Tool> hook error:`` prefix if any. An id anywhere else is tool OUTPUT (a grep hit,
-#: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall.
-_RULE_LINE: Final = re.compile(r'(?m)^(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
+#: quoted source) and names no wall -- measured: a docstring in grep output was recorded as a wall. The bare
+#: FIRST-REVIEW marker introduces review prose, even when that prose describes a refusal. A wrapped hook refusal or
+#: the actual LANDING-NEEDS-FIRST-REVIEW-ANSWERED rule still counts.
+_RULE_LINE: Final = re.compile(r'(?m)^(?!FIRST-REVIEW:)(?:\w+:\w+ hook error:[ \t]*)?([A-Z][A-Z0-9]+(?:-[A-Z0-9]+)+):')
 #: The harness's first line of a failed shell call, before the program's own text.
 _EXIT_LINE: Final = re.compile(r'^Exit code -?\d+[^\n]*\n?')
 #: The git hook runner's own refusal line (:mod:`dev_lab.dev.githooks.runner`), at a line start.
 _GITHOOKS: Final = re.compile(r'(?m)^\[githooks\] [\w-]+: refused\b')
 #: The harness's own wrapper of a hook's refusal: a refusal whatever its body names.
 _HOOK_ERROR: Final = re.compile(r'(?m)^\w+:\w+ hook error:')
-#: A refusal's own door line, ``Door: ...`` (any case) at a line start after its rule line: the door it names.
-_DOOR_LINE: Final = re.compile(r'(?i)^[ \t]*door:')
-#: A refusal that names a door has at least its cause line and its door line.
-_CAUSE_AND_DOOR: Final = 2
+#: A refusal's own door line, ``Door: ...`` (any case) at a line start after its cause line.
+_DOOR_LINE: Final = re.compile(r'(?i)^door:')
 #: The engine's header when a command targets another checkout: context, not the cause or the door.
 _TARGET_HEADER: Final = re.compile(r'^\[targets .*\]$')
 #: A hook's refusal line naming its rule, ``[REFUSED: ]<RULE-ID>: ...``: the rule a hook row's wall is recorded as.
@@ -64,11 +64,26 @@ _ADDRESS: Final = re.compile(r'[\w.+-]+@[\w-]+\.[\w.-]+')
 _TOKEN: Final = re.compile(r'\b(?:Bearer\s+)?(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[a-z])[A-Za-z0-9_-]{24,}\b')
 
 
-def has_remedy(text: str) -> bool:
-    """Whether a refusal names a door: a line beyond its cause that is not only the ``details:`` pointer."""
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    lines = [line for line in lines if not line.startswith(DETAILS_PREFIX) and not _TARGET_HEADER.match(line)]
-    return len(lines) >= _CAUSE_AND_DOOR
+def names_its_door(text: str) -> bool:
+    """Whether a refusal names its door on a line of its own, beyond its cause line.
+
+    The one test every wall takes, recorded at a choke point and read live alike. A door line is a ``Door:`` line,
+    or -- in a family refusal, which carries its ``details:`` pointer -- any line between the cause and the pointer.
+    A pointer alone, a door folded onto the cause line, or output that is no family refusal names none: a second
+    line of arbitrary tool output is not a door.
+    """
+    raw = [line.strip() for line in _EXIT_LINE.sub('', text.lstrip(), count=1).splitlines()]
+    lines = [line for line in raw if line and not _TARGET_HEADER.match(line)]
+    beyond = lines[1:]
+    if any(_DOOR_LINE.match(line) for line in beyond):
+        return True
+    pointed = any(line.startswith(DETAILS_PREFIX) for line in lines)
+    return pointed and any(not line.startswith(DETAILS_PREFIX) for line in beyond)
+
+
+def masked(text: str) -> str:
+    """*text* with every token-shaped run replaced by a fixed marker; addresses and length kept."""
+    return _TOKEN.sub('<redacted>', text)
 
 
 def cause_line(text: str) -> str:
@@ -96,13 +111,27 @@ def hook_rule(hook_id: str, output: str, declared: str = '') -> str:
 
 
 def rule_of(text: str) -> str:
-    """The rule a denial *text* names; else its source: :data:`HARNESS_PERMISSION`, or ``UNNAMED-<DOOR|REFUSAL>``."""
-    if found := _RULE_LINE.search(text):
-        return found.group(1)
+    """The rule a denial *text* names; else its source: :data:`HARNESS_PERMISSION`, or ``UNNAMED-<DOOR|REFUSAL>``.
+
+    A rule line that itself denies names the wall first; a rule line that denies nothing (a gate's PASS summary,
+    MEASURED consumer #2346: cargolints' clean ``RUST-LINTS: every workspace holds ...`` above another gate's
+    ``box: refused``) yields to the harness and door lines, and names the wall only when nothing else does.
+    """
+    rules = list(_RULE_LINE.finditer(text))
+    if denying := next((found for found in rules if _denies(text, found)), None):
+        return denying.group(1)
     if _HARNESS.search(text):
         return HARNESS_PERMISSION
-    door = _DOOR.search(text)
-    return f'{UNNAMED}-{door.group(1).upper().replace(".", "-").replace("_", "-") if door else "REFUSAL"}'
+    if door := _DOOR.search(text):
+        return f'{UNNAMED}-{door.group(1).upper().replace(".", "-").replace("_", "-")}'
+    return rules[0].group(1) if rules else f'{UNNAMED}-REFUSAL'
+
+
+def _denies(text: str, found: re.Match[str]) -> bool:
+    """Whether the rule line *found* in *text* is itself a denial: a hook's error wrapper or a denial word."""
+    end = text.find('\n', found.start())
+    line = text[found.start() : end if end >= 0 else len(text)]
+    return bool(_HOOK_ERROR.match(line) or _DENIAL.search(line))
 
 
 def _leads_with_denying_rule(text: str) -> bool:
@@ -140,11 +169,3 @@ def family_lines(text: str) -> str:
     A harness that escapes newlines or runs the pointer into the line before it (a Write-tool denial, #997) hid it.
     """
     return re.sub(r'[ \t]+(?=' + re.escape(DETAILS_PREFIX) + r')', '\n', text.replace('\\n', '\n'))
-
-
-def names_its_door(text: str) -> bool:
-    """Whether a refusal carries its ``details:`` pointer or, after its first line, its own ``Door:`` line."""
-    lines = text.splitlines()
-    return any(line.lstrip().startswith(DETAILS_PREFIX) for line in lines) or any(
-        _DOOR_LINE.match(line) for line in lines[1:]
-    )

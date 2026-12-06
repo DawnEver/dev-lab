@@ -964,3 +964,58 @@ def test_planted_a_move_between_two_nested_scopes_is_refused() -> None:
     other = 'other/.claude/memory/2026/10/01/scoped.md'
     assert not memoryentry.move_approved(SCOPED, other, [_move_note(f'{SCOPED} -> {other}')])
     assert memoryentry.move_approved(SCOPED, ROOTED, [_move_note()])  # control: the root admits it
+
+
+def _published_by_probing(repo: Path, head: str, paths: list[str]) -> set[str]:
+    """The reference: one ``<rev>:<path>`` probe per revision and path, the old judgment that missed per absence."""
+    refs = _git(repo, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').split()
+    queries = '\n'.join(f'{rev}:{path}' for rev in (head, *refs) for path in paths)
+    done = subprocess.run(
+        [_GIT, '-C', str(repo), 'cat-file', '--batch-check=%(objectname)'],
+        input=queries,
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        check=True,
+    )
+    blobs = [line.split()[0] for line in done.stdout.splitlines()]
+    ours = dict(zip(paths, blobs[: len(paths)], strict=True))
+    held = {(paths[i % len(paths)], blob) for i, blob in enumerate(blobs[len(paths) :])}
+    return {path for path, blob in ours.items() if (path, blob) in held}
+
+
+def test_published_matches_the_per_path_probe_over_many_refs_where_most_paths_are_absent(repo: Path) -> None:
+    """MEASURED 2026-12-04: 51 revisions x 45 added paths made 2,295 probes, mostly misses -- 8 minutes on Windows.
+
+    Each origin ref holds a few of the lane's entries, some byte-identical (published) and some with other text
+    (not published); the scoped root rides along. The listing must agree with the probe on every path.
+    """
+    base = _lane(repo)
+    paths = [f'.claude/memory/2026/12/{day:02d}/e{i}.md' for day in (1, 2) for i in range(12)]
+    paths += [f'pkg/.claude/memory/2026/12/03/s{i}.md' for i in range(6)]
+    for path in paths:
+        _write(repo, path, f'---\nname: {Path(path).stem}\ndescription: d\n---\n\nBody of {path}.\n')
+    head = _commit(repo, 'many entries', *paths)
+    for k in range(16):
+        _git(repo, 'switch', '-q', '--detach', base)
+        held = paths[k::16]
+        for j, path in enumerate(held):
+            _write(
+                repo, path, f'---\nname: {Path(path).stem}\ndescription: d\n---\n\nBody of {path}.\n' + 'x\n' * (j % 2)
+            )
+        _commit(repo, f'ref {k}', *held)
+        _git(repo, 'update-ref', f'refs/remotes/origin/pr/r{k}', 'HEAD')
+    rows = [('A', '', path) for path in paths]
+    expected = _published_by_probing(repo, head, paths)
+    assert expected, 'vacuous: no path is published'
+    assert set(paths) - expected, 'vacuous: every path is published'
+    assert memoryadds._published(repo, head, rows) == expected
+
+
+def test_a_git_timeout_refuses_naming_its_cause_and_door(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def hang(cmd: list[str], **_: object) -> None:
+        raise subprocess.TimeoutExpired(cmd, memoryadds._GIT_TIMEOUT_S)
+
+    monkeypatch.setattr(memoryadds._door, 'run', hang)
+    with pytest.raises(memoryadds.MemoryAddsError, match=r'did not finish in 120 s.*Remedy'):
+        memoryadds._git(repo, 'ls-tree', '-r', 'HEAD')

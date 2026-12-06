@@ -99,3 +99,7 @@ def render(view_: Mapping[str, Any]) -> list[str]:
         '  (none)'
     ]
     return lines
+
+
+# split from forgequeue at the module-size band: the queue view as text (2026-12-03)
+__provenance__ = ('original',)

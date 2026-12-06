@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.dev.branchlocal import main, reclaim_gone
 from dev_lab.dev.branchset import checked_out
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.deletejudge import ORIGIN, Verdict, grant, judge, unlanded
+from dev_lab.dev.deletejudge import NOTHING_LANDED, ORIGIN, Verdict, grant, judge, unlanded, wrote_nothing
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
 from dev_lab.dev.forgepulls import pr_list
@@ -230,6 +230,9 @@ def landed(root: Path, policy: Policy, ref: str) -> Verdict:
     for name in holders:
         if git_out(root, 'merge-base', '--is-ancestor', sha, f'{ORIGIN}{name}') is not None:
             return Verdict(branch, sha, container=name)
+    if wrote_nothing(root, sha, holders):
+        lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in holders)) or '').split()
+        return Verdict(branch, sha, lost=tuple(lost), refused=NOTHING_LANDED.format(branch=branch))
     files = unlanded(root, sha, holders, policy.integration, exempt=frozenset())
     if not files:
         return Verdict(branch, sha, container=f'{policy.integration} (by content: no content it lacks)')

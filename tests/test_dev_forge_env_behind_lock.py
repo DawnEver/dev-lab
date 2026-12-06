@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import forgecli, lockpins
+from dev_lab.dev import forgecli, forgeissuepr, lockpins
 from dev_lab.dev.lockpins import Installed
 
 _OLD, _NEW = 'a' * 40, 'b' * 40
@@ -33,7 +33,7 @@ def _checkout(root: Path, pinned: str) -> Path:
 @pytest.fixture
 def ran(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     calls: list[list[str]] = []
-    monkeypatch.setattr(forgecli, 'issue_and_pr', lambda args: calls.append(list(args)) or 0)
+    monkeypatch.setattr(forgeissuepr, 'issue_and_pr', lambda args: calls.append(list(args)) or 0)
     monkeypatch.setattr(lockpins, 'installed_git', lambda: (Installed('dev-lab', _OLD),))
     return calls
 

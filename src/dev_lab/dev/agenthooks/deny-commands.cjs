@@ -8,7 +8,7 @@
  * is a rule in the JSON file passed as argv[2] (`.claude/hooks/deny-rules.json`), so adding or
  * retiring a rule is a data change, never an engine change.
  *
- * A rule is {name, pattern, matches?, allow?, scope?, severity?, asks?, reason}. `scope: 'subagent'` judges the rule only
+ * A rule is {name, pattern, matches?, allow?, scope?, severity?, asks?, bypass?, reason}. `scope: 'subagent'` judges the rule only
  * when the payload carries a non-empty `agent_id`. `severity: 'hint'` never denies: the call runs and the
  * reason reaches the agent as `additionalContext` -- unless a refusing rule also fires, which wins. `pattern` (JS regex source) denies a
  * command it matches, unless `allow` (regex source) also matches -- the sanctioned spelling.
@@ -531,16 +531,18 @@ const doorEnv = (root) => path.join(root, theResolver().POINTER);
 const VENV_TAIL = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
 const posix = (p) => p.replace(/\\/g, '/');
 
-/** `root`'s own venv interpreter; else its main checkout's (a linked worktree); else the SESSION checkout's, which
- * exists (2026-11-03: a target with no venv was named `<target>/.venv/...python`, a command that cannot run); its
- * own spelling only when no interpreter exists anywhere. */
+/** The interpreter a remedy about `root` names: the first that EXISTS of `root`'s own venv interpreter, its main
+ * checkout's (a linked worktree), the SESSION checkout's (2026-11-03: a target with no venv was named
+ * `<target>/.venv/...python`; 2026-12-03, v1 #705: a lane whose main had no venv was named main's absent one).
+ * None exists: the bootstrap to run first, in the interpreter's place. The Python twin is
+ * dev_lab.dev.venvpath.remedy_interpreter. */
 function remedyPython(root) {
   const checkout = checkoutPython(root);
   if (checkout) return checkout;
-  const own = path.join(doorEnv(path.resolve(root)), ...VENV_TAIL);
   const session = sessionRoot && path.join(doorEnv(sessionRoot), ...VENV_TAIL);
   if (session && fs.existsSync(session)) return posix(session);
-  return posix(own);
+  const target = posix(path.resolve(root));
+  return `<no interpreter exists; bootstrap first: cd ${target} && <any python with dev_lab> -m dev_lab.dev.dep --bootstrap ${target}>`;
 }
 
 /** `root`'s own venv interpreter, else its main checkout's (a linked worktree), else null: never another repo's. */
@@ -778,6 +780,31 @@ function askedRefusal(module, sessionRoot) {
   });
   const said = String(done.stdout || '').trim();
   return done.status === 1 ? said : '';
+}
+
+/* ================================ A ROW THE USER'S TOTP GRANT MAY BYPASS ================================
+ *
+ * `bypass: true` (dev_lab.dev.hooks.DenyRule.bypassable, user ruling 2026-12-03): only AFTER the row refused, the
+ * session's Python runs `-m dev_lab.dev.hookbypassdoor --admit` with `{rule, command, session, cwd}` on stdin. Exit 0
+ * admits -- a held hook-bypass credential, verified and unexpired now, names this rule and the command's target -- and
+ * its stdout (the grant it rode, already written to the walls ledger) is shown as context. Anything else -- no
+ * interpreter, no kit, a crash, a timeout -- is no grant: the row refuses as before (fail closed).
+ */
+function bypassAdmitted(rule, sessionRoot) {
+  let python;
+  try {
+    python = venvPython(sessionRoot);
+  } catch {
+    return null;
+  }
+  if (!python) return null;
+  const done = spawnSync(python, ['-m', 'dev_lab.dev.hookbypassdoor', '--admit'], {
+    input: JSON.stringify({ rule: rule.name, command: cmd, session: input.session_id || '', cwd: input.cwd || '' }),
+    encoding: 'utf8',
+    timeout: 4000,
+    windowsHide: true,
+  });
+  return done.status === 0 ? String(done.stdout || '').trim() || `[hook-bypass] ${rule.name} admitted` : null;
 }
 
 /* ================================ A ROW THAT STILL ADMITS A FAMILY SIBLING CLONE ================================
@@ -1019,7 +1046,7 @@ function fileOperands(rule, cmd, cwd) {
  * ONE writer in a DETACHED interpreter, so the refusal the agent sees waits for nothing. No interpreter, no line. The
  * command never leaves this process: only a sha256 prefix of it does, beside the reason's cause line (#825). A
  * reason names a door when a line beyond its cause is not only the `details:` pointer or the cross-repo header --
- * dev_lab.dev.walls.has_remedy, the same test. */
+ * dev_lab.dev.walls.names_its_door, the same test. */
 function hasRemedy(reason) {
   const lines = String(reason).split('\n').map((line) => line.trim()).filter(Boolean);
   return lines.filter((line) => !line.startsWith('details: ') && !/^\[targets .*\]$/.test(line)).length >= 2;
@@ -1059,6 +1086,55 @@ function fires(rule, texts, cmd) {
   return texts.some(({ text, kind }) => (kind === 'segment' ? atSegment.test(text) : atLine.test(withoutStrings(text))));
 }
 
+/**
+ * HOOKS-LIVE-OR-LOUD (dev_lab.dev.hookslive): this engine needs no Python, so it is the hook still running when the
+ * launcher is quarantined or the interpreter lost. A session whose SessionStart wrote no heartbeat in the repository's
+ * common git dir is told ONCE, with the cause this engine can see and its door: the agent reads it as the context of
+ * the first call this engine lets through, which writes a `.said` mark beside the heartbeats (`hooksLiveSaid`); a
+ * refused call carries it to the user alone, so a refusal's own reason stays what it was. A payload without a session
+ * id (a probe) is never told.
+ */
+function hooksLiveDir(root) {
+  const common = commonGitDir(root);
+  return common ? path.join(common, 'dev-lab-hooks-live') : null;
+}
+
+function hooksLiveNotice(session, root) {
+  if (typeof session !== 'string' || !/^[A-Za-z0-9_.-]{1,128}$/.test(session) || !root) return '';
+  try {
+    const dir = hooksLiveDir(root);
+    if (!dir) return '';
+    if (fs.existsSync(path.join(dir, `${session}.json`)) || fs.existsSync(path.join(dir, `${session}.said`))) return '';
+  } catch {
+    return '';
+  }
+  let cause;
+  if (!fs.existsSync(path.join(root, '.claude', 'hooks', 'py.cjs'))) {
+    cause = `LAUNCHER-ABSENT: .claude/hooks/py.cjs is absent, so no Python hook can start -- door: git -C ${posix(root)} ` +
+      'restore -- .claude/hooks/py.cjs (likely antivirus quarantine: ask IT to exclude it)';
+  } else {
+    let python = null;
+    try {
+      python = theResolver().interpreter(root);
+    } catch {}
+    cause = python
+      ? `the cause is not visible from here -- door: ${posix(python)} -m dev_lab.dev.hookslive check`
+      : `VENV-HAS-ITS-INTERPRETER: no interpreter in ${posix(path.join(root, '.venv'))} -- door: <an interpreter ` +
+        `carrying dev_lab> -m dev_lab.dev.dep --bootstrap ${posix(root)}`;
+  }
+  return '[hooks] NOT LIVE (HOOKS-LIVE-OR-LOUD): SessionStart wrote no heartbeat for this session, ' +
+    'so its Python hooks (the write guard, task authority, the stop checks) are not running; only this deny engine ' +
+    `is. ${cause}`;
+}
+
+function hooksLiveSaid(session, root) {
+  try {
+    const dir = hooksLiveDir(root);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, `${session}.said`), '');
+  } catch {}
+}
+
 let input;
 let rules;
 try {
@@ -1079,6 +1155,8 @@ const root = (input.cwd || '').replace(/\\/g, '/');
 const sessionRoot = repoRoot(path.resolve(path.dirname(process.argv[2]), '..', '..'));
 const texts = executedTexts(cmd);
 const hints = [];
+const notLive = hooksLiveNotice(input.session_id, sessionRoot);
+let admitted = null;
 
 for (const rule of rules) {
   if (rule.scope === 'subagent' && !subagent) continue;
@@ -1127,6 +1205,8 @@ for (const rule of rules) {
     // A hint names the TARGET's door as a refusal does (2026-11-22: a network verb in a sibling repo was handed the
     // session repo's wrapper, a file the sibling does not have).
     hints.push(reasonFor(rule, expand(rule.reason || rule.name, remedyCheckout(rule, cmd, input.cwd)), cmd, input.cwd || '', sessionRoot));
+  } else if (hit && rule.bypass === 'true' && (liveReason === '') && (admitted = bypassAdmitted(rule, sessionRoot)) !== null) {
+    hints.push(admitted);
   } else if (hit) {
     // A PROBE (run_engine) names where its refusal is logged, '' for nowhere; the tool never sends the key.
     const probed = typeof input.dev_lab_metrics_root === 'string';
@@ -1137,15 +1217,27 @@ for (const rule of rules) {
     if (where) logRefusal(rule.name, where, reason);
     process.stdout.write(
       JSON.stringify({
-        hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+        hookSpecificOutput: {
+          hookEventName: 'PreToolUse',
+          permissionDecision: 'deny',
+          permissionDecisionReason: reason,
+        },
+        ...(notLive ? { systemMessage: notLive } : {}),
       })
     );
     process.exit(0);
   }
 }
+if (notLive) {
+  hints.push(notLive);
+  hooksLiveSaid(input.session_id, sessionRoot);
+}
 if (hints.length) {
   process.stdout.write(
-    JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: hints.join('\n') } })
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: hints.join('\n') },
+      ...(notLive ? { systemMessage: notLive } : {}),
+    })
   );
 }
 process.exit(0);

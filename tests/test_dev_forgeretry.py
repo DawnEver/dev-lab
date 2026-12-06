@@ -12,6 +12,7 @@ import functools
 import subprocess
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -109,6 +110,40 @@ def test_a_reset_past_the_cap_is_reported_at_once_and_names_no_credential() -> N
     assert failed.value.final is None, 'a rate limit is never a final refusal: the outbox keeps the write'
     assert 're-store' not in str(failed.value)
     assert 'credential' not in str(failed.value)
+
+
+def test_the_cap_sleeps_through_a_reset_minutes_away() -> None:
+    """A primary limit resetting in minutes is waited out, not reported: the cap is fifteen minutes."""
+    assert RATE_WAIT_CAP_S == 15 * 60
+    reset = str(int(time.time()) + 300)
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': reset})
+    wire, slept = _Wire({_ISSUE: [limited, (200, b'{}', {})]}), []
+    assert _client(wire, slept).call('GET', _ISSUE) == {}
+    assert len(slept) == 1
+    assert 290 < slept[0] <= 300
+
+
+def test_a_reset_past_the_cap_names_the_reset_time_and_the_door() -> None:
+    reset = int(time.time() + RATE_WAIT_CAP_S) + 600
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(reset)})
+    wire, slept = _Wire({_ISSUE: [limited]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('PATCH', _ISSUE)
+    stamp = datetime.fromtimestamp(reset, UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+    assert stamp in str(failed.value)
+    assert 're-run after it' in str(failed.value)
+
+
+def test_a_permission_403_without_a_rate_limit_signal_stays_hard() -> None:
+    """PLANTED CONTROL: a 403 with requests left, no Retry-After and no rate-limit words is never slept on."""
+    denied = (403, b'{"message": "Resource not accessible by integration"}', {'X-RateLimit-Remaining': '4999'})
+    wire, slept = _Wire({_ISSUE: [denied], '/user': [(200, b'{"login": "me"}', {})]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('PATCH', _ISSUE)
+    assert failed.value.report.diagnosis is not Diagnosis.RATE_LIMITED
+    assert slept == [], 'a refusal is answered once, never waited on'
+    assert wire.asked.count(_ISSUE) == 1
+    assert 're-run after it' not in str(failed.value)
 
 
 @pytest.mark.parametrize('planted', [(502, b'bad gateway', {}), ConnectionResetError('connection reset by peer')])

@@ -44,11 +44,11 @@ def rules(tmp_path_factory: pytest.TempPathFactory) -> Path:
     ],
 )
 def test_a_bundle_create_is_refused_with_the_merge_or_delete_door(rules: Path, command: str) -> None:
-    """Every shape is refused by the row, and the refusal names its door on its own line (walls.has_remedy)."""
+    """Every shape is refused by the row, and the refusal names its door on its own line (walls.names_its_door)."""
     reason = agenthooks.decide(command, rules)
     assert reason is not None, f'not refused: {command!r}'
     assert reason.startswith(f'{RULE}:'), reason
-    assert walls.has_remedy(reason), reason
+    assert walls.names_its_door(reason), reason
     assert 'MERGE-OR-DELETE' in reason
     assert 'branchprune discard <branch> --approved' in reason
 

@@ -140,6 +140,7 @@ class Footprint:
 
     paths: frozenset[str]
     globs: tuple[str, ...] = ()
+    unbounded_module: str | None = field(default=None, compare=False)
 
     def reaches(self, path: str) -> bool:
         """Whether a change to *path* can change the outcome."""
@@ -304,7 +305,7 @@ class Footprints:
             if parsed.by_path:
                 declared_reads = self._declared_reads(module)
                 if not declared_reads:
-                    return Footprint(frozenset(paths), (EVERYTHING,))
+                    return Footprint(frozenset(paths), (EVERYTHING,), unbounded_module=module)
                 globs += declared_reads
         return Footprint(frozenset(paths), tuple(dict.fromkeys(globs)))
 

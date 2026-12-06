@@ -743,9 +743,13 @@ def test_the_real_approved_python_controller_and_child_stop_without_stopping_a_b
     child, child_created = None, None
     try:
         deadline = time.monotonic() + 20
-        while not receipt.is_file() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        controller, child = json.loads(receipt.read_text())
+        said = ''
+        while not said and time.monotonic() < deadline:
+            try:  # a just-renamed file can be held a moment on Windows (a scanner): retry, never race it
+                said = receipt.read_text()
+            except OSError:
+                time.sleep(0.05)
+        controller, child = json.loads(said)
         _await(announced)  # the child's own interpreter (a launcher's second process) exists before the census
         child_created = creation_stamp(child)
         table = process_table()
@@ -1113,3 +1117,23 @@ def test_a_real_root_killed_by_its_timeout_leaves_orphans_stoprun_finds() -> Non
         for kid in kids:
             with contextlib.suppress(OSError):
                 os.kill(kid, signal.SIGTERM)
+
+
+def test_a_run_whose_cwd_is_elsewhere_is_the_lanes_when_its_command_line_names_the_lane(tmp_path: Path) -> None:
+    """MEASURED: a verify run's cwd was the temp dir, so ``--lane`` refused it and its door repeated itself."""
+    lane = tmp_path / 'lane'
+    lane.mkdir()
+    table = {7: (1, f'python -m dev_lab.dev.verify --tree {lane} -- tests')}
+    assert door.owner_refusal(7, table, {7: str(tmp_path / 'tmp')}, lane) == []
+    venv = door.current(lane)
+    table = {7: (1, f'"{venv / "Scripts" / "python.exe"}" -m dev_lab.dev.verify -- tests')}
+    assert door.owner_refusal(7, table, {7: str(tmp_path / 'tmp')}, lane) == []
+
+
+def test_a_foreign_run_refusal_names_what_it_checked_and_no_door_that_just_failed(tmp_path: Path) -> None:
+    lane = tmp_path / 'lane'
+    lane.mkdir()
+    table = {7: (1, 'python -m elsewhere')}
+    said = '\n'.join(door.owner_refusal(7, table, {7: str(tmp_path)}, lane))
+    assert 'names neither that checkout nor its interpreter' in said
+    assert '--lane <worktree>' not in said

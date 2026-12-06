@@ -3,7 +3,7 @@
 MEASURED 2026-11-17: a sync on a dirty tree printed ONE line, ``[sync] refused: the tree has uncommitted changes:
 commit them first, a merge must start from a commit``, and the walls ledger recorded it as rule ``unknown`` with
 ``remedy_present: false`` -- it named no rule id (:func:`walls.rule_of` reads ``<RULE-ID>:`` at a line start) and its
-door shared the cause's line (:func:`walls.has_remedy` wants a cause line and a door line). The conflict stop had its
+door shared the cause's line (:func:`walls.names_its_door` wants a cause and a door line). The conflict stop had its
 door on a line of its own and still no rule id. Each text below is produced by its REAL cause on a planted git repo,
 printed by ``forge sync`` itself, and recorded through the walls choke point. PLANTED CONTROL: the old one-line form,
 and each text folded back onto one line, name no door.
@@ -96,7 +96,7 @@ def test_every_sync_refusal_leads_with_its_rule_and_puts_its_door_on_a_line_of_i
     assert {case: walls.rule_of(text) for case, (_, text) in said.items()} == {
         case: rule for case, (rule, _) in said.items()
     }
-    assert {case for case, (_, text) in said.items() if not walls.has_remedy(text)} == set()
+    assert {case for case, (_, text) in said.items() if not walls.names_its_door(text)} == set()
     assert {case for case, (_, text) in said.items() if not text.splitlines()[1].startswith('Door: ')} == set()
     pointed = {case: text for case, (_, text) in said.items()}
     assert disclosure.unresolved_pointers(pointed, ROOT) == [], 'each closes with a details pointer that resolves'
@@ -105,11 +105,11 @@ def test_every_sync_refusal_leads_with_its_rule_and_puts_its_door_on_a_line_of_i
 def test_planted_control_the_one_line_form_names_no_rule_and_no_door(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert not walls.has_remedy(OLD_DIRTY)
+    assert not walls.names_its_door(OLD_DIRTY)
     assert walls.rule_of(OLD_DIRTY).startswith(walls.UNNAMED)
     said = _every_refusal(tmp_path, capsys)
     folded = {case: ' '.join(text.splitlines()[:-1]) for case, (_, text) in said.items()}
-    assert {case for case, text in folded.items() if walls.has_remedy(text)} == set()
+    assert {case for case, text in folded.items() if walls.names_its_door(text)} == set()
 
 
 def test_a_refused_sync_is_one_wall_on_record_naming_its_rule_and_a_door(
@@ -135,6 +135,6 @@ def test_the_upstream_set_and_held_index_refusals_carry_a_rule_and_a_door(tmp_pa
     with pytest.raises(OSError, match=forgesync.STARTS_FROM_A_COMMIT) as held:
         forgesync.relock(work, door=lambda _root: ('dev-lab',), render=lambda _root: ())
     for text in (str(foreign.value), str(held.value)):
-        assert walls.has_remedy(text), text
+        assert walls.names_its_door(text), text
         assert walls.rule_of(text) in {forgesync.UPSTREAM_SET, forgesync.STARTS_FROM_A_COMMIT}
     assert git_out(work, 'diff', '--cached', '--name-only') == 'm.txt', 'the held index is the owner`s, untouched'

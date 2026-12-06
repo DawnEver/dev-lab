@@ -3,7 +3,7 @@
 Measured 2026-11-17: ``forge pr create`` refused a body naming a private value as ``[forge] PRIVATE-MARKERS: ...;
 rewrite the text neutrally ... and re-run.`` and the ledger recorded rule ``unknown`` with ``remedy_present: false``:
 the ``[forge]`` prefix hid the rule id from :func:`walls.rule_of` and the door shared the cause's line, so
-:func:`walls.has_remedy` saw none. The fix is the shape forge sync took: ``PRIVATE-MARKERS: <cause>``, ``Door: ...``
+:func:`walls.names_its_door` saw none. The fix is the shape forge sync took: ``PRIVATE-MARKERS: <cause>``, ``Door: ...``
 on a line of its own, recorded through :func:`walls.refused_text`. Fixture markers are invented names only.
 """
 
@@ -18,8 +18,8 @@ import pytest
 from _forge_fake import run_git
 
 from dev_lab.dev import privatemarkers, walls
-from dev_lab.dev.forgecli import issue_and_pr
 from dev_lab.dev.forgehosts import public_siblings
+from dev_lab.dev.forgeissuepr import issue_and_pr
 from dev_lab.dev.privatemarkers import main
 
 _MARKERS = (re.compile('zorblaxhost', re.IGNORECASE),)
@@ -34,8 +34,8 @@ def test_the_refusal_leads_with_its_rule_and_puts_its_door_on_a_line_of_its_own(
     assert "'zorblaxhost'" in text, 'the refusal names the token that tripped it'
     assert '/zorblaxhost/' in text, 'and the declared entry it matched'
     assert walls.rule_of(text) == 'PRIVATE-MARKERS'
-    assert walls.has_remedy(text)
-    assert not walls.has_remedy(' '.join(lines[:2])), 'PLANTED CONTROL: folded onto one line, no door'
+    assert walls.names_its_door(text)
+    assert not walls.names_its_door(' '.join(lines[:2])), 'PLANTED CONTROL: folded onto one line, no door'
 
 
 def test_a_clean_body_is_not_refused() -> None:

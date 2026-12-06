@@ -52,11 +52,10 @@ def test_a_closed_unmerged_prs_branch_is_refused_naming_the_remedy() -> None:
     assert 'closed' in found[0]
     assert 'forge pr create --head pr/x ' not in found[0], 'never a new PR or a push onto the closed head (#1116)'
     assert 'reopen' not in found[0].replace('never reopen', ''), found[0]
-    assert f'forge pr create --head <pr/task/new-feature> --base {_BASE}' in found[0], found[0]
-    assert 'opens a draft' in found[0], found[0]
-    assert 'git push origin pr/x:<pr/task/new-feature>' in found[0], 'the door is spelled as a command (#1264)'
-    assert f'merge-base --is-ancestor pr/x origin/{_BASE}' in found[0], 'an absorbed head names its ancestry check'
-    assert 'git branch -m pr/x' in found[0], 'and its rename onto a fresh feature head (#674)'
+    assert 'git merge pr/x' in found[0], "the door merges the work into the task's one branch (D558, #1264)"
+    assert 'pr/<task>/integration' in found[0], found[0]
+    assert f'merge-base --is-ancestor pr/x origin/{_BASE}' in found[0], 'a folded head names its ancestry check'
+    assert 'git branch -d pr/x' in found[0], 'and is deleted once folded (D558)'
 
 
 def test_an_open_prs_branch_passes() -> None:

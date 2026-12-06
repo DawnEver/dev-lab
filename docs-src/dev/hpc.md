@@ -216,8 +216,10 @@ movable = "30 min"                   # rerun-safe AND this short = movable
     reader (`lab_commons.hpc.affinity`, filled by `dev_lab.dev.forgeaffinity.research_affinity`).
   - *Research side.* A job-file submit goes to the other accounts only, by the rules above, even when a verify
     account is idle. Work they cannot take now waits there; nothing is cancelled or reserved.
-  - *Claim side.* A research seat never claims a verify part that a live verify card covers, however long it has
-    waited. With no live verify card at all nothing is deferred, so the forge never deadlocks.
+  - *Claim side.* A research seat never claims a `tests/<part>`, however long it has waited (user ruling
+    2026-12-03: research and verification accounts are strictly separate). With no live verify card covering it the
+    part waits, named `no verification seat live for tests/<part>`; the cure is a live verification seat, never a
+    research fallback.
   - *The only opt-in* is the expiring allocation record:
     `python -m dev_lab.dev.hpcaccount allocate --until 2026-10-31T09:00Z --borrow research->verify` (research may land
     on a verify account) or `--borrow verify->research` (a research seat may claim a verify part). Both readers

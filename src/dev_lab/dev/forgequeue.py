@@ -50,7 +50,7 @@ from dev_lab.dev.forgehosts import HostCard, read_cards, serving_cards
 from dev_lab.dev.forgephases import FETCH, Phases
 from dev_lab.dev.forgeprovides import supplied, unserved
 from dev_lab.dev.forgequeueshow import render
-from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request, request_context
+from dev_lab.dev.forgerequest import Declared, UndeclaredRequest, declared_request
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import (
     NO_HOST,
@@ -70,8 +70,12 @@ from dev_lab.dev.unproduced import unproduced_waived
 
 #: The queue's whole forge read, seconds: past it the queue names the call it waited on (NETWORK-RETRY-THEN-REPORT).
 QUEUE_BUDGET_S = 90.0
+#: The per-candidate local git judgment's own bound, seconds: never the verb's FORGE-VERB-DEADLINE (v1 2026-12-03).
+JUDGE_BUDGET_S = 120.0
+#: What a row says whose judgment did not finish within :data:`JUDGE_BUDGET_S`.
+NOT_JUDGED = 'not judged'
 
-__all__ = ['QUEUE_BUDGET_S', 'forge_queue', 'main', 'unadmitted', 'view']
+__all__ = ['JUDGE_BUDGET_S', 'NOT_JUDGED', 'QUEUE_BUDGET_S', 'forge_queue', 'main', 'unadmitted', 'view']
 
 
 def _row(item: Ranked, favored: Sequence[str] = ()) -> dict[str, Any]:
@@ -87,13 +91,15 @@ def _row(item: Ranked, favored: Sequence[str] = ()) -> dict[str, Any]:
     }
 
 
-def view(root: Path, client: Client, *, fetch: Callable[[Path], None] = fetch_origin) -> dict[str, Any]:
+def view(
+    root: Path, client: Client, *, fetch: Callable[[Path], None] = fetch_origin, judge_s: float = JUDGE_BUDGET_S
+) -> dict[str, Any]:
     """The whole picture as data: ``queue``, ``in_flight``, ``hosts``, ``starved`` (module docstring)."""
     schedule = load_schedule(root)  # the declared config refuses before any network call
     fetch(root)
     now = forge_now(client)
     cards, unbound = serving_cards(root, read_cards(client))
-    ranked, in_flight = forge_queue(root, client, cards, now=now, schedule=schedule)
+    ranked, in_flight = forge_queue(root, client, cards, now=now, schedule=schedule, judge_s=judge_s)
     repo = repo_name(client)
     live = [card for card in cards if not card.stale(now)]
 
@@ -125,23 +131,35 @@ def view(root: Path, client: Client, *, fetch: Callable[[Path], None] = fetch_or
 
 
 def forge_queue(
-    root: Path, client: Client, cards: Sequence[HostCard], *, now: datetime, schedule: Schedule
+    root: Path,
+    client: Client,
+    cards: Sequence[HostCard],
+    *,
+    now: datetime,
+    schedule: Schedule,
+    judge_s: float = JUDGE_BUDGET_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[list[Ranked], list[dict[str, Any]]]:
     """The queue ACROSS hosts, ranked, each waiting candidate blocked by what every live card says; and in flight.
 
-    Fetches nothing: the caller holds origin as fresh as it needs.
+    Fetches nothing: the caller holds origin as fresh as it needs. The per-candidate judgment (a declaration, a
+    docs-only carry, a coalesced run behind it) is local git work bounded by *judge_s* on *clock*: a row it could not
+    judge in time -- the budget spent, or one git read timed out -- says :data:`NOT_JUDGED` and the read goes on.
     """
     repo = repo_name(client)
     history = SettledHistories(client)  # one read per sha, none once settled (dev_lab.dev.forgesettled)
 
     policy = load_policy(root)
     declare = _declared_once()
+    until = clock() + judge_s  # ONE local git budget: the listing's per-ref reads, then each row's judgment
     found = candidates(
         root, client, repo=repo, parts=lambda sha: derived(history(sha)), schedule=schedule, policy=policy, now=now,
         waived=lambda sha: unreached(root, client, policy.integration, sha, history(sha))
         | unproduced_waived(root, sha, history(sha)),
         prefetch=history.prefetch,
         declare=declare,
+        judging=lambda: clock() < until,
+        history=history.fresh,
     )  # fmt: skip
     waiting, in_flight = _standing(found, history, now)
     cost = expected_cost(learned(origin_url(root)), schedule.prior_cost_h)
@@ -163,14 +181,21 @@ def forge_queue(
         return carry.hold if carry is not None else ''
 
     weights = host_weights(section('schedule'))
+    unjudged = f'{NOT_JUDGED} (timed out after {judge_s:g} s)'
+
+    def judged(one: Candidate) -> str:
+        """Why *one* waits, read from local git within the judgment budget; past it, :data:`NOT_JUDGED`."""
+        if clock() >= until:
+            return unjudged
+        try:
+            return (
+                refused(one) or carried_hold(one) or behind(root, one, schedule, history, now) or _why(one, cards, now)
+            )
+        except subprocess.TimeoutExpired:
+            return unjudged
+
     ranked = [
-        dataclasses.replace(
-            item,
-            blocked=refused(item.candidate)
-            or carried_hold(item.candidate)
-            or behind(root, item.candidate, schedule, history, now)
-            or _why(item.candidate, cards, now),
-        )
+        dataclasses.replace(item, blocked=judged(item.candidate))
         for item in rank(waiting, {repo: schedule}, now, cost_h={repo: cost}, weights=weights)
     ]
     return ranked, in_flight
@@ -227,7 +252,7 @@ def _standing(
     waiting: list[Candidate] = []
     in_flight: list[dict[str, Any]] = []
     for one in found:
-        context = request_context(one.number) if one.kind == REQUEST else part_context(one.platform)
+        context = one.ref if one.kind == REQUEST else part_context(one.platform)
         state, holder = assess(history(one.sha), context, me=nobody, now=now, newest=True)  # a candidate is a tip
         if state == DONE:
             continue
@@ -320,3 +345,6 @@ def _where_it_went(failed: BaseException, phases: Phases) -> str:
         return ''
     phase, seconds = phases.dominant()
     return f' -- most of it went to {phase} ({seconds:.1f} s)'
+
+
+__provenance__ = ('original',)
