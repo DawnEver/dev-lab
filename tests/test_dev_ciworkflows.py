@@ -56,8 +56,8 @@ _NO_MEASURE = "inputs.measurement_paths == '' && inputs.measurement_sha == ''"
 #: A judge repo's identity; its review is bound to a host by the kinds the test carries (CI_REPO).
 _JUDGE_REVIEW = '[tool.dev_lab.review]\njudge_login = "judge"\n'
 
-_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review-again.yml'}
-_GITEA_BASE = {'review.yml', 'merge.yml', 'gates.yml'}
+_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review-again.yml'}
+_GITEA_BASE = {'review.yml', 'merge.yml', 'gates.yml', 'relock.yml'}
 
 
 def _hosted(root: Path, url: str = 'https://github.com/o/r.git') -> Path:
@@ -1097,7 +1097,7 @@ def test_every_workflow_that_installs_from_the_family_source_declares_it_once(tm
     )
     rendered = workflows(tmp_path)
     readers = {name for name, workflow in rendered.items() if '${FAMILY_SOURCE}' in render(workflow)}
-    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review.yml', 'review-again.yml'}  # GitHub's base
+    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review.yml', 'review-again.yml'}
     for name in readers:
         assert rendered[name]['env'].get('FAMILY_SOURCE'), f'{name} reads FAMILY_SOURCE but declares none'
         assert 'FAMILY_SOURCE:-' not in render(rendered[name]), f'{name}: a second source'
@@ -1266,7 +1266,7 @@ def test_gitea_renders_no_promoter_because_the_host_s_ops_promote_role_owns_gite
     whose host deliberately does not promote it. GitHub keeps its promote job inside ci.yml.
     PLANTED CONTROL: the GitHub base still promotes.
     """
-    assert base_names('gitea') == {'review.yml', 'merge.yml', 'gates.yml'}
+    assert base_names('gitea') == {'review.yml', 'merge.yml', 'gates.yml', 'relock.yml'}
     gitea = _hosted(tmp_path / 'gitea', 'https://gitea.example/o/r.git')
     for name, workflow in workflows(gitea).items():
         assert 'integrate promote' not in render(workflow), name

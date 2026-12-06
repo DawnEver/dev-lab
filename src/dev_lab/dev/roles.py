@@ -1,6 +1,6 @@
 """WHO PERFORMS EACH FORGE ROLE OF A REPO: the family instance binds it once; this module is only the mechanism.
 
-A repo's PR lifecycle is five ROLES (:data:`ROLES`), each performed by one EXECUTOR of a KIND (toolchain D73,
+A repo's PR lifecycle is six ROLES (:data:`ROLES`), each performed by one EXECUTOR of a KIND (toolchain D73,
 2026-11-18, superseding the repo-declared ``producer`` of 2026-11-16 and the review's ``where``):
 
 * :data:`CI` -- the forge's own CI (GitHub Actions or Gitea Actions): :mod:`dev_lab.dev.ciworkflows` renders a job
@@ -22,12 +22,14 @@ THE BINDING IS THE FAMILY'S, NEVER A REPO'S: dev-lab names no machine and no clo
     merge = "ci"
     promote = { host = "<name>" }
     prune = "ci"
+    relock = "ci"                        # the default (:data:`DEFAULTS`): each forge's own CI relocks (D129, D131)
 
     [roles.repos."<owner>/<repo>"]       # optional: one repo's roles over its forge's
     tests = "ci"
 
-A role unbound for a repo, a kind its role cannot take (:data:`TAKES`), or an ``hpc`` binding no declared grant
-resolves is refused by name, naming the table to add (:class:`Unbound`). A process with no family layer -- a forge
+A role unbound for a repo takes its :data:`DEFAULTS` kind if it has one; else it, a kind its role cannot take
+(:data:`TAKES`), or an ``hpc`` binding no declared grant resolves is refused by name, naming the table to add
+(:class:`Unbound`). A process with no family layer -- a forge
 CI job -- reads the KINDS the render carried into its environment (:data:`ROLES_ENV`, rendered from this same
 binding by :mod:`dev_lab.dev.ciworkflows`), never a default.
 
@@ -64,6 +66,7 @@ from dev_lab.dev.partrows import needs_of_row, row_part
 
 __all__ = [
     'CI',
+    'DEFAULTS',
     'DUTIES',
     'HOST',
     'HPC',
@@ -71,6 +74,7 @@ __all__ = [
     'MERGE',
     'PROMOTE',
     'PRUNE',
+    'RELOCK',
     'REVIEW',
     'ROLES',
     'ROLES_ENV',
@@ -104,8 +108,10 @@ REVIEW: Final = 'review'
 MERGE: Final = 'merge'
 PROMOTE: Final = 'promote'
 PRUNE: Final = 'prune'
+#: The rolling relock of the integration lock (``relock.yml``, D129, D131).
+RELOCK: Final = 'relock'
 #: Every role a repo's PR lifecycle has, in lifecycle order.
-ROLES: Final = (TESTS, REVIEW, MERGE, PROMOTE, PRUNE)
+ROLES: Final = (TESTS, REVIEW, MERGE, PROMOTE, PRUNE, RELOCK)
 
 #: The forge's own CI (GitHub Actions or Gitea Actions).
 CI: Final = 'ci'
@@ -122,7 +128,10 @@ TAKES: Final = {
     MERGE: (CI, HPC),
     PROMOTE: (CI, HOST),
     PRUNE: (CI, HPC, HOST),
+    RELOCK: (CI,),
 }
+#: The kind a role takes when the family binds it nowhere: the relock runs in each forge's own CI (D129, D131).
+DEFAULTS: Final = {RELOCK: CI}
 #: The ``[ops.<duty>]`` a :data:`HOST` bound to a role must carry.
 DUTIES: Final = {REVIEW: 'judge', PROMOTE: 'promote'}
 
@@ -179,7 +188,7 @@ class Roles:
     @classmethod
     def of_kinds(cls, **kinds: str) -> Roles:
         """Roles naming only kinds (a planted fixture, or what :data:`ROLES_ENV` carries)."""
-        return cls({role: Executor(kinds[role]) for role in ROLES})
+        return cls({role: Executor(kinds[role] if role in kinds else DEFAULTS[role]) for role in ROLES})
 
 
 def _is_hpc(value: object) -> bool:
@@ -245,6 +254,9 @@ def binding(layer: Mapping[str, Any], forge: str, repo: str, role: str) -> tuple
     elif role in table.get(forge, {}):
         where = f'[roles.{forge}] {role}'
         value = table[forge][role]
+    elif role in DEFAULTS:
+        where = f'[roles.{forge}] {role} (default)'
+        value = DEFAULTS[role]
     else:
         msg = (
             f'{repo} on {forge}: {role} is unbound -- bind it in [roles.{forge}] or [roles.repos."{repo}"] ({_SHAPES})'

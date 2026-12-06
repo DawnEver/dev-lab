@@ -18,8 +18,23 @@ from dev_lab.dev.roles import CI, ROLES
 if TYPE_CHECKING:
     from dev_lab.dev.roles import Roles
 
-__all__ = ['BASE_PATH', 'BY_KEY', 'FORGE_KEY', 'PR_EVENTS', 'ROLE_KEY', 'USE_STEPS', 'WORKFLOW_DIRS', 'base_names',
-           'expand', 'measurement_isolated', 'merge', 'needs', 'ready_only', 'role_jobs']  # fmt: skip
+__all__ = [
+    'BASE_PATH',
+    'BY_KEY',
+    'FORGE_KEY',
+    'PR_EVENTS',
+    'ROLE_KEY',
+    'USE_STEPS',
+    'WORKFLOW_DIRS',
+    'base_names',
+    'expand',
+    'measurement_isolated',
+    'merge',
+    'needs',
+    'placed_on',
+    'ready_only',
+    'role_jobs',
+]  # fmt: skip
 
 #: The family's base workflows: every repo renders the ones placed on its forge.
 BASE_PATH: Final = Path(__file__).resolve().parent / 'ci_base.toml'
@@ -42,8 +57,13 @@ def base_names(forge: str) -> set[str]:
     return {
         name
         for name, table in base.items()
-        if not name.startswith('_') and isinstance(table, dict) and table.get(FORGE_KEY, 'github') == forge
+        if not name.startswith('_') and isinstance(table, dict) and forge in placed_on(table.get(FORGE_KEY, 'github'))
     }
+
+
+def placed_on(forge: str | list[str]) -> tuple[str, ...]:
+    """The forges a ``forge`` value places a workflow on: one name, or a list (a workflow every forge renders)."""
+    return (forge,) if isinstance(forge, str) else tuple(forge)
 
 
 def merge(base: dict[str, Any], layer: dict[str, Any]) -> dict[str, Any]:

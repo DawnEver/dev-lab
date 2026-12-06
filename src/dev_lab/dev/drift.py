@@ -19,6 +19,11 @@ A pin is a FINDING when it has been behind longer than the declared bound (:func
 host mismatch is always a finding. Each finding is ONE alarm of kind :data:`dev_lab.dev.forgealarm.DRIFT`,
 ``about`` the dependency, so it repeats on its own and no oftener than the alarm path's repeat window.
 
+A SILENT RELOCK IS ITS OWN FINDING (user ruling D129, 2026-12-05): the relock runs in each forge's CI
+(``relock.yml``), and a job that never runs says nothing. :func:`relock_finding` -- keyed ``relock`` -- is raised
+when the newest relock commit on ``origin/<integration>`` or ``origin/pr/relock`` is older than the bound while an
+in-house sibling has been ahead of its pin for longer than it; it names the door, a dispatch of the relock job.
+
 The rendered files are not read separately: each repo's suite already refuses a render that differs from its
 PINNED dev-lab (``ciworkflows check``), so a stale render is a stale pin, and the pin is what this reads.
 """
@@ -39,6 +44,7 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev._relock_lockfile import in_house
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.forgealarm import DRIFT, Alarm, sound
@@ -47,6 +53,8 @@ from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.lockpins import Installed, installed_git, locked_git, sync_door
 from dev_lab.dev.netverb import Report, run_network_verb
+from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
+from dev_lab.dev.relock import TITLE as RELOCK_TITLE
 
 __all__ = [
     'DEFAULT_BOUND',
@@ -58,6 +66,7 @@ __all__ = [
     'findings',
     'host_mismatches',
     'lag',
+    'relock_finding',
     'sources',
     'step',
 ]
@@ -68,8 +77,7 @@ _TABLE: Final = 'drift'
 _KEYS: Final = frozenset({'max_behind'})
 _SHORT: Final = 12
 _RELOCK_REMEDY: Final = (
-    'Merge the open `pr/relock` pull request; if none is open, relock on a lane: '
-    '`python -m dev_lab.dev.dep --lock-upgrade .` then `python -m dev_lab.dev.ciworkflows render`.'
+    'Merge the open `pr/relock` pull request; if none is open, dispatch the relock workflow (`relock.yml`).'
 )
 
 
@@ -250,6 +258,63 @@ def bound_of(data: Mapping[str, Any]) -> timedelta:
     return DEFAULT_BOUND if text is None else duration('max_behind', str(text))
 
 
+#: How the silent-relock finding names its door: the CI job (D129), dispatched on integration.
+RELOCK_DOOR: Final = (
+    'Dispatch the relock workflow (`relock.yml`, workflow_dispatch on {integration}) and read its log; '
+    'a failing run names its cause.'
+)
+
+
+def _relocked_at(root: Path, ref: str) -> datetime | None:
+    """When the newest relock commit reachable from *ref* was made; ``None`` when there is none (or no *ref*)."""
+    try:
+        stamp = _git(root, 'log', '-1', '--format=%ct', '--fixed-strings', f'--grep={RELOCK_TITLE}', ref)
+    except OSError, ValueError:
+        return None
+    return datetime.fromtimestamp(int(stamp), UTC) if stamp.isdigit() else None
+
+
+def relock_finding(
+    root: Path, *, now: datetime | None = None, lags: Sequence[Lag] | None = None, bound: timedelta | None = None
+) -> Finding | None:
+    """The ``relock`` finding of *root*: an in-house sibling ahead past the bound and no relock commit inside it.
+
+    *lags* defaults to the census's reading of ``origin/<integration>:uv.lock``; *bound* to the repo's declared one.
+    """
+    now = now or datetime.now(UTC)
+    integration = load_policy(root).integration
+    lock = _git(root, 'show', f'origin/{integration}:uv.lock')
+    siblings = {_canonical(name) for name in in_house(lock)}
+    if lags is None or bound is None:
+        data = tomllib.loads(_git(root, 'show', f'origin/{integration}:pyproject.toml'))
+        bound = bound_of(data) if bound is None else bound
+        if lags is None:
+            cache = Path(_git(root, 'rev-parse', '--path-format=absolute', '--git-common-dir')) / 'drift'
+            found: list[Lag] = []
+            for dist, (url, pinned) in sources(lock).items():
+                try:
+                    found.append(lag(dist, url, pinned, cache=cache))
+                except OSError, ValueError:
+                    continue  # the census says each unreadable dependency; this reading needs only one that moved
+            lags = found
+    late = [one for one in lags if one.dist in siblings and one.since is not None and now - one.since > bound]
+    if not late:
+        return None
+    stamps = [_relocked_at(root, f'origin/{ref}') for ref in (integration, RELOCK_BRANCH)]
+    newest = max((stamp for stamp in stamps if stamp is not None), default=None)
+    if newest is not None and now - newest <= bound:
+        return None
+    since = f'since {newest:%Y-%m-%d %H:%M} UTC' if newest else 'ever'
+    moved = ', '.join(f'{one.dist} ({one.behind} behind)' for one in late)
+    return Finding(
+        'relock',
+        f'no relock on {integration} {since} while {moved} moved',
+        f'Newest relock commit: {since} on origin/{integration} or origin/{RELOCK_BRANCH}\n'
+        f'Moved past the bound ({bound.total_seconds() / 86400:g} days): {moved}',
+        RELOCK_DOOR.format(integration=integration),
+    )
+
+
 def _census(
     root: Path, *, now: datetime, installed: Sequence[Installed] | None, schemes: tuple[str, ...] = SCHEMES
 ) -> tuple[tuple[Finding, ...], list[str]]:
@@ -266,7 +331,10 @@ def _census(
             failed.append(f'{dist}: {why}')
     here = installed_git() if installed is None else installed
     hosts = host_mismatches(here, locked_git(root / 'uv.lock'))
-    return findings(lags, hosts, now=now, bound=bound_of(data), door=sync_door(root)), failed
+    bound = bound_of(data)
+    found = findings(lags, hosts, now=now, bound=bound, door=sync_door(root))
+    silent = relock_finding(root, now=now, lags=lags, bound=bound)
+    return (*found, *(() if silent is None else (silent,))), failed
 
 
 def step(
