@@ -24,6 +24,7 @@ from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
 from dev_lab.dev.forgemergecall import merge
+from dev_lab.dev.forgepause import Pause, paused
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
@@ -202,6 +203,10 @@ class Forge(Protocol):
         """Push a merge of *sha*, an ancestor of PR *number*'s head, to *integration*; raises :class:`NotAncestor`."""
         ...
 
+    def paused(self) -> Pause | None:
+        """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
+        ...
+
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """``(tip, held)``: *branch* re-read now, and whether it holds *sha*; raises ``OSError`` when unread."""
         ...
@@ -232,6 +237,10 @@ class ClientForge:
     def open_pulls(self) -> Sequence[Pull]:
         """Every open PR (:func:`dev_lab.dev.forgepulls.pr_list`)."""
         return [Pull(one.number, one.base, one.head_sha, one.draft) for one in pr_list(self._client)]
+
+    def paused(self) -> Pause | None:
+        """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
+        return paused(self._client)
 
     def labels(self, number: int) -> tuple[str, ...]:
         """The labels PR *number* carries, read fresh (both backends' pull JSON lists them by name)."""
