@@ -326,6 +326,20 @@ HINT: the hazard is minutes, not harm.
 - **Why it is refused.** User ruling 2026-11-24: application work never changes the core unless a recorded architecture decision says so. A repo opts in with `[tool.dev_lab.layers] core = ["<path>", ...]` and `applications = "<glob>"` (each glob match is one application root); an undeclared repo is not judged, and the check says so. A change set touching ANY application root AND the core is refused unless a commit of it carries the trailer `Architecture-Decision: <task>#D<n>` naming a decision recorded in that task's journal in the task ledger (open or archived) -- a made-up id is refused by name. The set is judged net since its merge-base with `origin/<integration>` (the `zero-core-change` pre-push row), or `python -m dev_lab.dev.corechange range <base> <head>` for a PR diff, so splitting core and application edits across pushes is still one set. Always on where declared (the family check): the core never imports an application module, and the applications form an acyclic import graph (`dev_lab.dev.importedges`); a cycle is named.
 - **The exit.** Split the change so the application work leaves the core untouched. When the core must move, record the decision (`python -m dev_lab.dev.task decide "<decision>"` mints `D<n>`) and add `Architecture-Decision: <task>#D<n>` as a trailer of a commit in the change set. A static refusal is fixed in the code: move what the core needs from an application into the core, and break an application cycle by moving the shared part down.
 
+## NATIVE-WHEELS-DECLARED
+
+- **Why it is refused.** User-approved 2026-12-06, rulings D17/D19/D36: family projects build from source, and external users get prebuilt wheels only through `dev_lab.dev.nativewheels` (#981), opted in by `[tool.dev_lab.native] wheels`. No repo declared it and nothing said so. The always-on family check (`dev_lab.dev.famtests.alwayson`) refuses a GitHub checkout whose `[build-system] build-backend` is maturin -- the detection the wheels workflow itself keys on -- and that declares no `wheels`. A Gitea repo is not judged: its runners carry no macOS or Windows host, so a wheels declaration there is refused instead. A red, like every always-on family check: a missing declared mechanism is a failure, and the family has no warning class.
+- **The exit.** Add to `pyproject.toml`:
+
+  ```toml
+  [tool.dev_lab.native]
+  wheels = ["linux", "windows", "macos"]
+  # versioned = true      # also publish v<version> (D36)
+  # existing = "keep"     # with versioned: leave a v<version> released from another commit (D36)
+  ```
+
+  then render the workflow (`wheels.yml`) with the family CI door.
+
 ## NATIVE-FIRST
 
 - **Why it is refused.** User ruling 2026-11-25, principle `native-first`: Python declares and orchestrates, Rust computes; a stage Rust owns has no Python second implementation and is accepted against references, never a Python twin. A repo opts in with `[tool.dev_lab.native] orchestration = ["<path>", ...]` and `[tool.dev_lab.native.stages] <stage> = "<native module>"`; an undeclared repo is not judged, and the check says so. `dev_lab.dev.nativefirst` reads the source with `ast` and refuses (1) under an orchestration path, a `for` over `range`/`ndindex`/`ndenumerate`, or a `while` with a `+=` counter, whose body stores into, updates or computes on an element indexed by the loop variable, or calls `math`/`cmath`; (2) under an orchestration path, a module `<stage>.py` or package `<stage>/` that never imports the stage's native module; (3) a test (`test_*.py`, `*_test.py`, under `tests/`) importing a stage's native module and, outside that module's top package, a module whose last name is the stage. It has no types: an index loop doing element arithmetic on a dict or list is refused like one on an array; iterating an array directly, a comprehension, a loop behind a helper call and a twin under another name are not seen. The `native-first` pre-commit row judges the staged `.py` files; the always-on family check judges the tracked tree.
