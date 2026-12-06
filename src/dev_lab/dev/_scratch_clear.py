@@ -63,10 +63,22 @@ def _is_link(path: Path) -> bool:
 
 
 def _size(path: Path) -> int:
-    """The bytes at or under *path*, never following a link."""
+    """The bytes at or under *path*, never following a link; a file vanishing mid-walk counts nothing (#1442)."""
     if _is_link(path) or not path.is_dir():
         return path.lstat().st_size
-    return sum(p.lstat().st_size for p in path.rglob('*') if not _is_link(p) and p.is_file())
+    total = 0
+    for p in path.rglob('*'):
+        with contextlib.suppress(FileNotFoundError):
+            total += p.lstat().st_size if not _is_link(p) and p.is_file() else 0
+    return total
+
+
+def _row(rel: str, entry: Path, now: float) -> tuple[str, int, float] | None:
+    """*entry*'s ``(path, bytes, age in days)``; ``None`` when it vanished since the listing -- already cleared."""
+    try:
+        return f'{rel}/{entry.name}', _size(entry), (now - entry.lstat().st_mtime) / _SECONDS_PER_DAY
+    except FileNotFoundError:
+        return None
 
 
 def untracked_scratch(root: Path) -> list[tuple[str, int, float]]:
@@ -89,9 +101,9 @@ def untracked_scratch(root: Path) -> list[tuple[str, int, float]]:
     tracked = {path[len(rel) + 1 :].split('/')[0] for path in filter(None, done.stdout.split('\0'))}
     now = time.time()
     rows = [
-        (f'{rel}/{entry.name}', _size(entry), (now - entry.lstat().st_mtime) / _SECONDS_PER_DAY)
+        row
         for entry in scratch.iterdir()
-        if entry.name not in tracked and entry.name != SCRATCH_README
+        if entry.name not in tracked and entry.name != SCRATCH_README and (row := _row(rel, entry, now)) is not None
     ]
     return sorted(rows, key=lambda row: -row[2])
 

@@ -7,6 +7,11 @@ a concurrent session's lane touched in the same window is reported too, which a 
 
 Each line names the lane, what it holds and its door: commit, then push through the retry wrapper.
 
+THE CENSUS HAS A BUDGET (#1542): a box of hundreds of lanes outran the Stop hook's limit, deferring the census every
+time. It reads local refs only -- "unpushed" and "never been pushed" are judged against the local remote-tracking refs,
+never a fetch or ``ls-remote`` -- checks the session's own lane first, and stops at :data:`LANE_BUDGET_S`, saying how
+many lanes went unchecked and :data:`ALL_DOOR`, which runs the census over every lane with no budget.
+
 THE OPEN-PR REMINDER (the seat goal, 2026-12-03): a seat -- ``$HARNESS_MACHINE``, the first field of the provenance
 stamp opening every PR body it creates (:mod:`dev_lab.dev.forgestamp`) -- holding more than :data:`OPEN_PR_CAP`
 open PRs across the declared ``[repos]`` hears ONE ``WARN`` line naming the count and the cap. A reminder only
@@ -19,7 +24,9 @@ from __future__ import annotations
 import contextlib
 import itertools
 import json
+import sys
 import threading
+import time
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
@@ -35,7 +42,8 @@ from dev_lab.dev.gitdirs import git_dir
 from dev_lab.dev.sessioncheck import main_checkout
 
 __all__ = [
-    'CENSUS_BOUND_S', 'DOOR', 'OPEN_PR_CAP', 'cap_lines', 'leftovers', 'lines', 'own_open_prs', 'seat_open_prs',
+    'ALL_DOOR', 'CENSUS_BOUND_S', 'DOOR', 'LANE_BUDGET_S', 'OPEN_PR_CAP',
+    'cap_lines', 'leftovers', 'lines', 'main', 'own_open_prs', 'seat_open_prs',
 ]  # fmt: skip
 
 #: The most open PRs a seat holds before Stop reminds it (seat goal step 5). D474: a reminder only, never a refusal;
@@ -43,6 +51,11 @@ __all__ = [
 OPEN_PR_CAP: Final = 5
 #: The bound of the Stop census's forge read, in seconds: past it the census says nothing.
 CENSUS_BOUND_S: Final = 10.0
+
+#: The leftover census's time budget at Stop, in seconds: well under the hook's 60 s limit with the PR read beside it.
+LANE_BUDGET_S: Final = 20.0
+#: What lists every lane's leftovers when the budget cut the census short.
+ALL_DOOR: Final = 'python -m dev_lab.dev.sessionlanes (every lane of this repository, no budget)'
 
 #: What clears a leftover: commit the edits on the lane's branch, then push it.
 DOOR: Final = 'commit it, then python -m dev_lab.dev.netverb -- git push -u origin {branch}'
@@ -85,16 +98,36 @@ def _left(tree: Path, branch: str) -> list[str]:
     return found
 
 
-def leftovers(tree: Path, *, since: float, own: Path | None = None) -> list[str]:
-    """One line per lane of *tree*'s repository worked in since *since* (or *own*) that holds leftover state."""
+def leftovers(
+    tree: Path,
+    *,
+    since: float,
+    own: Path | None = None,
+    budget_s: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> list[str]:
+    """One line per lane of *tree*'s repository worked in since *since* (or *own*) that holds leftover state.
+
+    Local refs only. With *budget_s*, the census stops once it is spent and closes with one line naming how many
+    lanes went unchecked and :data:`ALL_DOOR`; *own* is checked first, so the budget never skips it.
+    """
     main = main_checkout(tree)
     if main is None:
         return []
+    own_at = own.resolve() if own is not None else None
+    lanes = sorted(_trees(main), key=lambda one: one[0].resolve() != own_at)
+    deadline = None if budget_s is None else clock() + budget_s
     said: list[str] = []
-    for lane, branch in _trees(main):
+    for done, (lane, branch) in enumerate(lanes):
+        if deadline is not None and clock() >= deadline:
+            said.append(
+                f'LEFTOVER census stopped at its {budget_s:g} s budget: {len(lanes) - done} of {len(lanes)} lane(s) '
+                f'not checked. Door: {ALL_DOOR}'
+            )
+            break
         if lane.resolve() == main.resolve() and not branch:
             continue  # a detached main checkout is the session start's MAIN-CHECKOUT-ON-INTEGRATION, not a lane
-        mine = own is not None and lane.resolve() == own.resolve()
+        mine = own_at is not None and lane.resolve() == own_at
         if not (mine or _touched(lane, since)) or not (left := _left(lane, branch)):
             continue
         door = DOOR.format(branch=branch) if branch else 'commit it on a branch (the tree is detached), then push'
@@ -110,7 +143,8 @@ def lines(cwd: Path, transcript: Path | None) -> list[str]:
     Its leftover lanes, then the open-PR reminder of its seat (:func:`cap_lines`).
     """
     seat, count = own_open_prs()
-    return [*leftovers(cwd, since=_began(transcript), own=cwd), *cap_lines(count, seat=seat)]
+    lanes = leftovers(cwd, since=_began(transcript), own=cwd, budget_s=LANE_BUDGET_S)
+    return [*lanes, *cap_lines(count, seat=seat)]
 
 
 def cap_lines(count: int | None, *, seat: str) -> list[str]:
@@ -165,3 +199,15 @@ def _began(transcript: Path | None) -> float:
     except OSError, ValueError, AttributeError:
         pass
     return float('inf')
+
+
+def main(argv: list[str] | None = None) -> int:
+    """:data:`ALL_DOOR`: every lane of the current repository holding leftover state, no budget. Always 0."""
+    del argv
+    for line in leftovers(Path.cwd(), since=0.0):
+        print(line)  # noqa: T201 -- the door's whole output
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

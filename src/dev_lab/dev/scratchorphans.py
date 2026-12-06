@@ -38,7 +38,15 @@ def integrator(session: str) -> bool:
 def orphan_entries(root: Path, session: str, *, now: float | None = None) -> list[tuple[str, Owner | None]]:
     """``[(rel, owner), ...]``: *root*'s entries no live session owns or keeps, quiet :data:`RECENT_S`."""
     stamp = time.time() if now is None else now
-    return [(rel, o) for rel, o in by_owner(root, session, now=stamp)[1] if stamp - touched(root / rel) >= RECENT_S]
+    return [(rel, o) for rel, o in by_owner(root, session, now=stamp)[1] if stamp - _touched(root / rel) >= RECENT_S]
+
+
+def _touched(path: Path) -> float:
+    """:func:`touched`, or ``inf`` (never quiet: not reported) for an entry removed mid-scan -- already gone (#1442)."""
+    try:
+        return touched(path)
+    except FileNotFoundError:
+        return float('inf')
 
 
 def report(orphans: list[tuple[str, Owner | None]]) -> str:
