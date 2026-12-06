@@ -268,11 +268,17 @@ def _off_task(declared: BranchSet, branch: str, env: Mapping[str, str], *, new: 
     """P7 for a create or update of *branch* by the agent session *env* names: a task head names an OPEN task.
 
     A *new* head (none on origin) on the umbrella task is refused naming the module tasks
-    (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a head already on origin is exempt.
+    (:func:`dev_lab.dev.taskmodules.umbrella_refusal`); a head already on origin is exempt. A machine branch
+    (:data:`MACHINE_BRANCHES`, the rolling relock) is no task head: the lock refusals send a relock there.
     """
     namespace = declared.task_namespace
     try:
-        judged = bool(namespace) and branch.startswith(namespace) and bool(session_of(env))
+        judged = (
+            bool(namespace)
+            and branch.startswith(namespace)
+            and branch not in MACHINE_BRANCHES
+            and bool(session_of(env))
+        )
     except ValueError as unread:
         return [f'{P7}: {branch} is a task head and this agent session cannot be read: {unread}']
     if not judged:
