@@ -66,3 +66,32 @@ def test_an_interpreter_holding_the_pinned_kit_says_nothing(
     assert forgecli.main(['pr', 'create', '--title', 't']) == 0
     assert 'ENV-BEHIND-LOCK' not in capsys.readouterr().err
     assert ran == [['pr', 'create', '--title', 't']]
+
+
+def test_the_review_door_is_judged_against_the_lock_it_was_installed_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ran: list[list[str]]
+) -> None:
+    """dev-lab #1633: CI's review door is the BASE's kit by design; a relock PR's head lock must not refuse it."""
+    base = tmp_path / 'door'
+    base.mkdir()
+    _checkout(base, _OLD)
+    (base / lockpins.INSTALLED_FROM).write_bytes((base / 'uv.lock').read_bytes())
+    monkeypatch.setattr(lockpins.sys, 'prefix', str(base))
+    monkeypatch.chdir(_checkout(tmp_path / 'head', _NEW))
+    assert forgecli.main(['pr', 'create', '--title', 't']) == 0
+    assert 'ENV-BEHIND-LOCK' not in capsys.readouterr().err
+    assert ran == [['pr', 'create', '--title', 't']]
+
+
+def test_an_env_behind_the_lock_it_was_installed_from_still_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], ran: list[list[str]]
+) -> None:
+    base = tmp_path / 'door'
+    base.mkdir()
+    _checkout(base, _NEW)
+    (base / lockpins.INSTALLED_FROM).write_bytes((base / 'uv.lock').read_bytes())
+    monkeypatch.setattr(lockpins.sys, 'prefix', str(base))
+    monkeypatch.chdir(_checkout(tmp_path / 'head', _OLD))
+    assert forgecli.main(['pr', 'create', '--title', 't']) == 1
+    assert 'ENV-BEHIND-LOCK' in capsys.readouterr().err
+    assert not ran
