@@ -5,7 +5,11 @@ no content that git tracks may contain CJK (Chinese/Japanese/Korean) characters 
 letters, digits and symbols. Exempt: ``attic/`` and ``archived/`` (the last at the repo root only,
 since 2026-09-23), and a ``<stem>.zh.md`` / ``.zh.toml`` / ``.zh.json`` translation beside its English
 ``<stem>.md`` / ``.toml`` / ``.json`` (:data:`TRANSLATION_SUFFIXES`). ``.claude/memory/`` is NOT
-exempt (D26, user, 2026-11-17): it is English only, as is the global task ledger. It is not kept
+exempt (D26, user, 2026-11-17): it is English only, as is the global task ledger. D26 STANDS, and the
+user ruling 2026-12-06 (option A) records beside it: a dated memory entry before the cutoff
+(:data:`dev_lab.dev.memoryentry.MEMORY_CUTOFF`, :func:`~dev_lab.dev.memoryentry.memory_history`) is
+immutable history, exempt from this guard as from the typos check; a new entry stays English only, a
+user's words translated and marked ``(user, translated)``. It is not kept
 here in the source language on purpose: this module is itself tracked, and a literal quotation would
 be the one violation its own guard could never let through.
 
@@ -86,6 +90,8 @@ from functools import cache
 from pathlib import Path
 from typing import Final, NamedTuple
 
+from dev_lab.dev.memoryentry import memory_history
+
 __all__ = [
     'CJK_RANGES',
     'EXEMPT_PREFIXES',
@@ -141,7 +147,9 @@ CJK_RANGES: Final[tuple[tuple[int, int], ...]] = (
 #:
 #: ``.claude/memory/`` IS NOT HERE (D26, user, 2026-11-17). It was exempt
 #: until then; now it is English only, and a user's words quoted in them are translated and marked
-#: ``(user, translated)``. A repo migrates its remaining files through its declared named set
+#: ``(user, translated)``. Dated memory before the cutoff is history and is skipped by the scans, not by
+#: a prefix here (user ruling 2026-12-06, option A; :func:`dev_lab.dev.memoryentry.memory_history`).
+#: A repo migrates its remaining files through its declared named set
 #: (``[tool.dev_lab.cjk] declared``, read by :mod:`dev_lab.dev.famtests.alwayson`), which may only shrink.
 #:
 #: ``archived/`` IS ROOT-ONLY (user directive, 2026-09-23). It names ONE repo-root directory in every
@@ -342,7 +350,7 @@ def scan_files(
     for path, named in named_paths:
         if not path.is_file():
             continue  # not a regular file: a submodule's tracked path is a directory, never read
-        if exempted(named, exempt_prefixes) or translation_exempted(named, corpus):
+        if exempted(named, exempt_prefixes) or translation_exempted(named, corpus) or memory_history(named):
             skipped.append(named)
             continue
         try:
@@ -493,7 +501,12 @@ def scan_non_ascii(
     by_file: dict[str, Counter[str]] = {}
     read = 0
     for path, named in named_paths:
-        if not path.is_file() or exempted(named, exempt_prefixes) or translation_exempted(named, corpus):
+        if (
+            not path.is_file()
+            or exempted(named, exempt_prefixes)
+            or translation_exempted(named, corpus)
+            or memory_history(named)
+        ):
             continue  # a submodule's tracked path is a directory: not a regular file, never read
         try:
             text = path.read_bytes().decode('utf-8')
