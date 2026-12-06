@@ -71,7 +71,10 @@ def target_root(root: Path | None, cwd: Path) -> Path:
     checkout = _checkout(target, git_binary)
     if checkout is not None and target == checkout[1].parent and (current is None or current[0] != target):
         if current is not None and current[1] == checkout[1]:
-            msg = f'a worktree may not mutate main at {target}; bootstrap its own environment'
+            msg = (
+                f'a worktree may not mutate main at {target}; bootstrap its own environment, or build the primary '
+                f"checkout's from inside it: cd {target} && {sys.executable} -m dev_lab.dev.dep --bootstrap {target}"
+            )
         else:
             msg = (
                 f"{target} is another primary checkout, and a primary checkout's environment moves only from that "
