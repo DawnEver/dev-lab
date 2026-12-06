@@ -53,7 +53,7 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.harness import PYTHON_ENV, child_env
 from dev_lab.dev.hook_install import HookInstallError, declared_stages, install
 from dev_lab.dev.labsession import current, holder, trailers
-from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.netverb import Diagnosis, run_network_verb
 from dev_lab.dev.taskledger import LEDGER_TABLE, PREFIX, ledger, task_in
 from dev_lab.dev.taskmodules import umbrella_refusal
 from dev_lab.dev.worktreeplace import home
@@ -404,15 +404,13 @@ def _push(root: Path, branch: str) -> tuple[int, str]:
     interpreter to the hooks as ``LAB_PYTHON``: the one that runs this command imports dev_lab, so a checkout with
     no venv of its own borrows it rather than an older recorded one (v1 #2376).
     """
-    try:
-        done = _door.run(
-            [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
-            capture_output=True, text=True, encoding='utf-8', check=False, timeout=_PUSH_TIMEOUT_S,
-            env=child_env({PYTHON_ENV: sys.executable}),
-        )  # fmt: skip
-    except subprocess.TimeoutExpired:
+    report = run_network_verb(
+        [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],
+        attempts=1, timeout=_PUSH_TIMEOUT_S, env=child_env({PYTHON_ENV: sys.executable}),
+    )  # fmt: skip
+    if report.diagnosis is Diagnosis.TIMED_OUT:
         return 124, f'git push timed out after {_PUSH_TIMEOUT_S} s'
-    return done.returncode, (done.stdout.strip() or done.stderr.strip())
+    return report.returncode, (report.attempts[-1].output.strip() if report.attempts else '')
 
 
 def _last(said: str) -> str:

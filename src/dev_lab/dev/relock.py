@@ -60,12 +60,13 @@ import tomllib
 from collections.abc import Callable, Iterator, Sequence
 from datetime import timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import lab_commons.launch as _door
 
 from dev_lab.dev._dep_project import OtherUvRefused, lock_writer, pin_file, uv_remedy
 from dev_lab.dev._relock_lockfile import canon, dist_of, in_house
+from dev_lab.dev.bounded import run_bounded
 from dev_lab.dev.famfiles import due_renderers, render_repo
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
@@ -320,7 +321,9 @@ def kit_spec(tree: Path) -> list[str]:
     raise RelockFailed(msg)
 
 
-def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _exit) -> str:
+def render_kit(
+    tree: Path, home: Path, *, run: Callable[..., int] = _exit, net: Callable[..., Any] = run_bounded
+) -> str:
     """A venv at *home* holding ONLY the dev-lab *tree*'s lock now pins (:func:`kit_spec`); its interpreter.
 
     The lock-only relock's renderer (D129): the renders follow the NEW pin, and the tracked-render guard
@@ -336,7 +339,8 @@ def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _exit) -> st
         raise RelockFailed(msg)
     python = next((str(one) for one in (home / 'Scripts' / 'python.exe', home / 'bin' / 'python') if one.is_file()), '')
     python = python or str(home / 'bin' / 'python')
-    if code := run([uv, 'pip', 'install', '--no-config', '--quiet', '--python', python, *kit_spec(tree)], tree):
+    install = [uv, 'pip', 'install', '--no-config', '--quiet', '--python', python, *kit_spec(tree)]
+    if code := run_network_verb(install, cwd=tree, timeout=DOOR_TIMEOUT_S, run=net).returncode:
         msg = f'uv pip install exited {code} installing the render kit {kit_spec(tree)}'
         raise RelockFailed(msg)
     return python
