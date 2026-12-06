@@ -995,7 +995,7 @@ def test_a_row_whose_executable_is_missing_refuses_naming_row_file_and_door(tmp_
     assert code == 1
     assert 'ruff-msg' in said
     assert missing in said
-    assert f'python -m dev_lab.dev.dep --sync in {tmp_path.as_posix()}' in said
+    assert f'python -m dev_lab.dev.dep --bootstrap {tmp_path.as_posix()}' in said
     real = runner._run_hook(hook, [[missing, 'msg']], tmp_path, None, None, env={}, tree='')
     assert real[0] == 1, 'the real subprocess runner is caught the same way'
     assert missing in real[1]
