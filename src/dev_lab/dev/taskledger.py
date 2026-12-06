@@ -189,7 +189,18 @@ def task_of(cwd: Path) -> str | None:
             per-checkout store is left (:func:`refuse_retired_store`).
 
     """
-    slug = slug_on(branch_of(cwd))
+    return task_on(cwd, branch_of(cwd))
+
+
+def task_on(cwd: Path, branch: str | None) -> str | None:
+    """The id of the open task *branch* names, read from the checkout at *cwd*, or ``None`` when it names none.
+
+    Raises:
+        ValueError: *branch* names a task that is not open in the ledger.
+        LedgerUnresolvedError: as :func:`task_of`.
+
+    """
+    slug = slug_on(branch)
     if slug is None:
         return None
     refuse_retired_store(cwd)
