@@ -11,9 +11,9 @@ ONE append-only JSONL store per task ledger (:mod:`dev_lab.dev.taskgrantstore`),
 * ``granted`` -- written ONLY by the ``UserPromptSubmit`` hook row (``python -m dev_lab.dev.taskauthority hook``,
   :func:`main`) when the WHOLE prompt is ``/task open|close <slug> ...``, or for every ``approve <code>`` the user
   TYPED in it naming a live request (:func:`grant_from_prompt`, D145: several codes in one prompt, on one line or
-  many, beside other words): ONE grant per item of each request, each code at most once. A code inside a pasted block
-  (fenced, tagged -- the harness's pasted-content wrapper -- or ``>``-quoted, :func:`~dev_lab.dev.taskproof.own_words`)
-  never grants: an approval is consent, and a pasted document can carry an injected code. A grant lives
+  many, beside other words): ONE grant per item of each request, each code at most once. A code in a block the user
+  pasted into the prompt grants too (D147): the prompt is the user's, whatever they pasted. A tool result, a peer
+  message or a notification never arrives as the prompt, so it never grants. A grant lives
   :data:`TTL_S` and names exactly one verb (``open``, ``close``, ``seat`` or ``modules``) and slug;
 * ``consumed`` -- :func:`consume`, by the task door's open/close: the newest live unspent PROVEN grant for exactly
   that verb and slug, under a lock; its id goes into ``TASK.md`` ``authority:`` and the opened/closed journal line;
@@ -76,7 +76,6 @@ from dev_lab.dev.taskproof import (
     belongs,
     harness_projects,
     off_harness,
-    own_words,
     session_here,
     transcript_of,
     typed_shell,
@@ -136,7 +135,7 @@ _NOT_LIVE: Final = (
 
 def approvals(prompt: str) -> list[str]:
     """Every request code the user typed as ``approve <code>`` in *prompt*, once each; pasted blocks skipped."""
-    return list(dict.fromkeys(m[1].lower() for m in _APPROVE.finditer(own_words(prompt))))
+    return list(dict.fromkeys(m[1].lower() for m in _APPROVE.finditer(prompt)))
 
 
 class AuthorityRefused(PermissionError):

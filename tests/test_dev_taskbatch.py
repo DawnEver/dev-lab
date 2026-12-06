@@ -307,13 +307,13 @@ def test_an_expired_code_among_valid_ones_is_named_and_blocks_nothing(
     assert 'approve 000000 granted nothing' in capsys.readouterr().out
 
 
-def test_a_code_inside_a_pasted_block_never_grants(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    """A pasted document can carry an injected code: only the user's own words grant."""
+def test_a_code_inside_a_pasted_block_grants(ledger: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """D147: a code the user pasted into the prompt is the user's: pasted, quoted and fenced codes grant."""
     pasted, quoted, fenced, mine = (_request_open(ledger, s) for s in ('pasted', 'quoted', 'fenced', 'mine'))
     _hook(f'<pasted_content>\napprove {pasted}\n</pasted_content>\n> approve {quoted}\n```\napprove {fenced}\n```\n'
           f'approve {mine}')  # fmt: skip
-    assert _granted(ledger) == {'mine'}
-    assert taskauthority.approvals(f'<pasted_content>approve {pasted}</pasted_content>') == []
+    assert _granted(ledger) == {'pasted', 'quoted', 'fenced', 'mine'}
+    assert taskauthority.approvals(f'<pasted_content>approve {pasted}</pasted_content>') == [pasted.lower()]
     capsys.readouterr()
 
 
