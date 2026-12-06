@@ -63,7 +63,16 @@ def test_a_wall_line_carries_a_digest_never_the_command(tmp_path: Path) -> None:
 )
 def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: str, *, expected: bool) -> None:
     """PLANTED both ways: a one-line refusal, or one whose only second line is ``details:``, names no door."""
-    assert walls.has_remedy(text) is expected
+    assert walls.names_its_door(text) is expected
+
+
+def test_the_live_and_recorded_paths_take_one_door_test(tmp_path: Path) -> None:
+    """ONE DOOR TEST: ``names_its_door`` is the only one; a pointer-only refusal read live is door-less too."""
+    assert not hasattr(walls, 'has_remedy')
+    text = 'PreToolUse:Bash hook error: SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {}, 'error': text}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
 
 
 def test_a_refusal_lands_in_both_the_metrics_and_the_ledger_through_one_call(tmp_path: Path) -> None:
@@ -136,6 +145,7 @@ def test_a_foreign_denial_seen_after_a_tool_call_is_an_unremedied_wall(tmp_path:
         ('box: refused -- verify:x: not admitted -- no room within the queue limit', 'UNNAMED-BOX'),
         ('Exit code 1\nsomething was refused upstream', 'UNNAMED-REFUSAL'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
+        ('FIRST-REVIEW: fix -- the earlier mesh was refused\nbox: refused -- no room', 'UNNAMED-BOX'),
     ],
 )
 def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
@@ -540,6 +550,7 @@ _UNKNOWN_QUIET = {
     'netverb narration': _NETVERB,
     'merge-tree': _MERGE_TREE,
     'review verdict line': 'FIRST-REVIEW: land -- the seat approves\nfindings: none\n',
+    'review verdict describing a refusal': 'FIRST-REVIEW: fix -- the earlier mesh was refused\n',
 }
 
 
@@ -558,6 +569,7 @@ def test_a_statusless_codex_call_is_unknown_and_nothing_is_inferred_from_what_it
     [
         ('OTHER-RULE: refused -- a family refusal that names no door', 'OTHER-RULE'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
+        ('LANDING-NEEDS-FIRST-REVIEW-ANSWERED: refused -- unresolved review', 'LANDING-NEEDS-FIRST-REVIEW-ANSWERED'),
         ('[githooks] pre-commit: refused -- the checkout has no venv of its own', 'UNNAMED-REFUSAL'),
     ],
 )
@@ -613,6 +625,21 @@ def test_a_rule_line_reporting_a_pass_is_never_a_wall(tmp_path: Path, payload_of
     denied = _stated('verify', 1, 'TYPES-RATCHET: refused -- 4649 type error(s), above the record\n', tmp_path)
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(denied))) == 0
     assert [line['rule'] for line in _lines(tmp_path)] == ['TYPES-RATCHET']  # PLANTED CONTROL
+
+
+#: LIVE 2026-12-03 (consumer #2346): cargolints' CLEAN line, above an unrelated gate's refusal in a failed verify.
+_RUST_LINTS_CLEAN = 'RUST-LINTS: every workspace holds the family lints and every member inherits them'
+
+
+def test_a_clean_rule_line_never_names_the_wall_another_gate_refused(tmp_path: Path) -> None:
+    """The wall is the line that DENIES: a pass summary above another gate's refusal is not that gate's rule."""
+    unrelated = f'{_RUST_LINTS_CLEAN}\nbox: refused -- no room within the queue limit\n'
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(_stated('verify', 1, unrelated, tmp_path)))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-BOX']
+    walls.ledger(tmp_path).unlink()
+    denied = f'{_RUST_LINTS_CLEAN}\nRUST-LINTS: refused -- crate x does not inherit\nbox: refused -- full\n'
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(_stated('verify', 1, denied, tmp_path)))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['RUST-LINTS']  # PLANTED CONTROL
 
 
 #: LIVE 2026-12-02: a rule id quoted from a peer's report inside an Agent prompt the session wrote.

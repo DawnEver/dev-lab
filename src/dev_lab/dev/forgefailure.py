@@ -118,8 +118,10 @@ _HTTP_RETRYABLE_4XX: Final = frozenset({408, _TOO_MANY})
 RATE_HEADERS: Final = ('Retry-After', 'X-RateLimit-Remaining', 'X-RateLimit-Reset')
 
 #: The longest wait for a rate limit's reset inside one call. Past it the call is reported, not slept through:
-#: GitHub's primary limit resets hourly, and a caller blocked for an hour is a hang, not a retry.
-RATE_WAIT_CAP_S: Final = 60.0
+#: GitHub's primary limit resets hourly, and a caller blocked for an hour is a hang, not a retry; a reset minutes
+#: away is waited out (a PR body or verdict refresh stopped on one, dev-lab #1461). Past it the report names the
+#: reset time and the door: re-run after it.
+RATE_WAIT_CAP_S: Final = 15 * 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,12 +194,20 @@ class NetworkClock:
 class ForgeCallFailed(OSError):
     """A forge call that did not succeed within the bound; :attr:`report` is netverb's report of it."""
 
-    def __init__(self, report: Report, *, credential_gone: bool = False, credential_kept: bool = False) -> None:
+    def __init__(
+        self,
+        report: Report,
+        *,
+        credential_gone: bool = False,
+        credential_kept: bool = False,
+        resets_at: float | None = None,
+    ) -> None:
         """Carry the report; on a 401/403 the message adds what the credential check and refresh MEASURED.
 
         *credential_gone*: the refresh left the store holding no credential -- retried and measured, never a re-login.
         *credential_kept*: the store cannot refresh, so the refused credential was kept -- retried and measured.
-        A rate limit says nothing about the credential, so its message adds nothing.
+        A rate limit says nothing about the credential; *resets_at* (epoch seconds), when its reset was past
+        :data:`RATE_WAIT_CAP_S`, adds the reset time and the door.
         """
         attempt = report.attempts[-1] if report.attempts else None
         last = attempt.returncode if attempt else 0
@@ -210,6 +220,11 @@ class ForgeCallFailed(OSError):
         message = f'{report.remedy}. {said}' if auth else report.remedy
         if attempt is not None and attempt.diagnosis is Diagnosis.FORGE_REFUSED and not auth:
             message += f'; the forge answered {last}: {_reason(attempt.output)}'
+        if resets_at is not None:
+            stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(resets_at))
+            message += (
+                f'; the forge rate limit resets at {stamp}, past the {RATE_WAIT_CAP_S:.0f} s wait cap: re-run after it'
+            )
         super().__init__(message)
         self.report = report
         #: The epoch second a rate limit named for its reset (``Retry-After``/``X-RateLimit-Reset``), else ``None``.
@@ -303,12 +318,14 @@ def retried(
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.time,
     landed: Callable[[], object] | None = None,
-    failed: Callable[[Report], Exception] = ForgeCallFailed,
+    failed: Callable[[Report, float | None], Exception] | None = None,
 ) -> object:
     """*once* until it answers below :data:`HTTP_ERROR_FLOOR`, is refused, or the attempts run out.
 
-    The answering :class:`Answer` (or what *landed* found) is returned; otherwise ``failed(report)`` is raised
-    after at most :data:`~dev_lab.dev.netverb.DEFAULT_ATTEMPTS`. *diagnosis* reads a failed answer (default
+    The answering :class:`Answer` (or what *landed* found) is returned; otherwise ``failed(report, resets_at)`` (default
+    :class:`ForgeCallFailed`) is raised after at most :data:`~dev_lab.dev.netverb.DEFAULT_ATTEMPTS`,
+    given ``resets_at`` (epoch seconds) when a rate
+    limit's reset was past :data:`RATE_WAIT_CAP_S`, else ``None``. *diagnosis* reads a failed answer (default
     :func:`diagnose`); a dropped connection (``OSError``) is status 0 and transient. Before each retry the loop
     waits :func:`pause`, then asks *landed* whether the lost attempt landed: what it returns, unless ``None``, is
     the result, and a :class:`ForgeCallFailed` from it stops the loop -- whether a write landed is then unknowable,
@@ -316,7 +333,8 @@ def retried(
     """
     read = diagnosis or (lambda answer, text: diagnose(answer.status, text, answer.headers))
     made: list[Attempt] = []
-    retry_at: float | None = None
+    answer = Answer(0, b'')
+    wait: float | None = DEFAULT_BACKOFF_S
     for index in range(1, DEFAULT_ATTEMPTS + 1):
         try:
             answer = once()
@@ -330,11 +348,7 @@ def retried(
             return answer
         text = answer.payload.decode(errors='replace')[:_BODY_KEPT]
         made.append(Attempt(index, answer.status or 1, text, read(answer, text)))
-        at = now()
-        wait = pause(made[-1].diagnosis, answer.headers, at)
-        named = _seconds_until(answer.headers.get('Retry-After', ''), answer.headers.get('X-RateLimit-Reset', ''), at)
-        limited = made[-1].diagnosis is Diagnosis.RATE_LIMITED
-        retry_at = at + named if limited and named is not None else None
+        wait = pause(made[-1].diagnosis, answer.headers, now())
         if not made[-1].retryable or wait is None or index == DEFAULT_ATTEMPTS:
             break
         sleep(wait)
@@ -345,7 +359,16 @@ def retried(
                 break
             if found is not None:
                 return found
-    error = failed(Report(label, tuple(made), DEFAULT_ATTEMPTS))
+    at = now()
+    named = _seconds_until(answer.headers.get('Retry-After', ''), answer.headers.get('X-RateLimit-Reset', ''), at)
+    limited = bool(made) and made[-1].diagnosis is Diagnosis.RATE_LIMITED
+    resets_at = at + (named or 0.0) if limited and wait is None else None
+    retry_at = at + named if limited and named is not None else None
+    report = Report(label, tuple(made), DEFAULT_ATTEMPTS)
+    error = ForgeCallFailed(report, resets_at=resets_at) if failed is None else failed(report, resets_at)
     if isinstance(error, ForgeCallFailed):
         error.retry_at = retry_at
     raise error
+
+
+__provenance__ = ('original',)

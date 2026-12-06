@@ -46,3 +46,6 @@ class ReachedFiles(frozenset[str]):
     def __contains__(self, node: object) -> bool:
         """Whether *node* (an id or a path) lies in one of these files."""
         return isinstance(node, str) and frozenset.__contains__(self, node.split('::', 1)[0])
+
+
+__provenance__ = ('original',)

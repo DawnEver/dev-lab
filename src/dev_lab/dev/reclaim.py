@@ -42,7 +42,7 @@ from dev_lab.dev.checkout import (
     unmerged_changes,
     worktrees,
 )
-from dev_lab.dev.diskusage import remove_tree
+from dev_lab.dev.diskusage import held_file, remove_tree
 from dev_lab.dev.disposable import disposable_base, unheld_head
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgereview_runtimes import host_runtimes
@@ -50,11 +50,13 @@ from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.livesession import LIVE_SESSION, live_session
 
 __all__ = [
+    'LIVE_REASON',
     'QUIET_S',
     'UNLANDED_DOORS',
     'Lease',
     'blockers',
     'declared_generated',
+    'delete_whole',
     'orphan_reason',
     'reclaim',
     'reclaimable',
@@ -187,7 +189,7 @@ def occupancy(*, census: Census = processes, me: int | None = None) -> Callable[
     return lambda path: bool(removal_holders(path, census=lambda: table, me=me))
 
 
-_LIVE: Final = 'live -- a process works in, executes from or reads it'
+LIVE_REASON: Final = 'live -- a process works in, executes from or reads it'
 
 
 @dataclass(frozen=True)
@@ -300,7 +302,7 @@ def orphan_reason(orphan: Path, is_occupied: Callable[[Path], bool]) -> str:
     gone (a deleted main checkout, a re-clone): nothing else holds what was never pushed.
     """
     if is_occupied(orphan):
-        return _LIVE
+        return LIVE_REASON
     return _SEVERED if (orphan / '.git').is_file() else ''
 
 
@@ -345,20 +347,24 @@ def reclaimable(
     for path, branch in trees[1:]:
         tree = path.resolve()
         reason = _tree_reason(tree, branch, judge, locked=tree in locked) or runtime_of(tree, declared)
-        leases.append(Lease(tree, branch, reason or (_LIVE if is_occupied(tree) else '')))
+        leases.append(Lease(tree, branch, reason or (LIVE_REASON if is_occupied(tree) else '')))
     leases += [
         Lease(orphan, '', runtime_of(orphan, declared) or orphan_reason(orphan, is_occupied)) for orphan in orphans
     ]
     return tuple(leases)
 
 
-def _removed(tree: Path) -> str:
+def delete_whole(tree: Path) -> str:
     """Delete *tree* all or nothing; ``''`` when gone, else the line saying why it stays and in what state.
 
-    Incident 2026-10-31: a deletion refused partway by a held interpreter left every tracked file deleted. So
-    the tree is first MOVED ASIDE -- Windows refuses to move a directory a process holds, before a byte is gone
-    -- and a deletion that still fails moves it back and restores its tracked files from HEAD.
+    Incident 2026-10-31: a deletion refused partway by a held interpreter left every tracked file deleted. So a
+    tree a process holds an executable image of (:func:`dev_lab.dev.diskusage.held_file`) is kept untouched --
+    Windows lets a directory whose ``python.exe`` runs be moved (measured 2026-12-04: a venv moved aside and gutted
+    around its running interpreter), and nothing restores its untracked files. A free tree is MOVED ASIDE first,
+    and a deletion that still fails moves it back and restores its tracked files from HEAD.
     """
+    if held := held_file(tree):
+        return f'kept     {{label}}  (in use -- a process holds {held}; nothing was deleted)'
     aside = tree.with_name(f'{tree.name}.reclaiming')
     link = tree / '.git'
     gitfile = link.read_bytes() if link.is_file() else None
@@ -396,7 +402,7 @@ def _taken(root: Path, tree: Path, label: str) -> tuple[str, str]:
     """Delete a reclaimable *tree*, its ``output/`` with it (NO-BACKUP-COPIES: nothing moves home); line, verdict."""
     if unmoved := repository_at(root, tree):
         return f'kept     {label}  ({unmoved}; nothing was deleted)', _kind(unmoved)
-    if refused := _removed(tree):
+    if refused := delete_whole(tree):
         line = refused.replace('{label}', label)
         return line, 'in use' if line.startswith('kept') else 'failed'
     return f'removed  {label}', 'removed'
@@ -407,13 +413,13 @@ def removed_approved(root: Path, tree: Path, *, quiet_s: float = QUIET_S) -> str
 
     The approval replaces only the landed-and-clean judgment: the main checkout or a repository, a live session
     (a HEAD moved within *quiet_s*, :func:`dev_lab.dev.livesession.live_session`) still refuse, and the delete is
-    the same all-or-nothing :func:`_removed`.
+    the same all-or-nothing :func:`delete_whole`.
     """
     if refused := repository_at(root, tree):
         return refused
     if live := live_session(tree, quiet_s):
         return live
-    if refused := _removed(tree):
+    if refused := delete_whole(tree):
         return refused.replace('{label}', str(tree))
     git_out(root, 'worktree', 'prune')
     return ''
@@ -435,8 +441,12 @@ def reclaim(
     limit: int | None = None,
     quiet_s: float = QUIET_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
+    say: Callable[[str], None] | None = None,
 ) -> tuple[str, ...] | None:
     """Remove every reclaimable lease; one line per lease, then a summary line. ``None``: unreadable.
+
+    *say* hears each line the moment it is decided, so a long run is never silent.
+
 
     A reclaimable lease is deleted WHOLE, its ``output/`` included -- regenerable logs and cache; nothing moves
     into the main checkout (NO-BACKUP-COPIES, user 2026-11-23: moving outputs home was a backup) -- and git's
@@ -462,6 +472,8 @@ def reclaim(
         else:
             line, verdict = _taken(root, lease.path, label)
         out.append(line)
+        if say:
+            say(line)
         if verdict in counts:
             counts[verdict] += 1
         else:
@@ -469,4 +481,7 @@ def reclaim(
     if apply:
         git_out(root, 'worktree', 'prune')
     shown = {verb: n for verb, n in counts.items() if n or verb in {'removed', 'prunable'}}
-    return (*out, _summary(shown, kept))
+    summary = _summary(shown, kept)
+    if say:
+        say(summary)
+    return (*out, summary)

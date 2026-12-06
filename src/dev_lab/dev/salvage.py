@@ -2,7 +2,7 @@
 
 Wall 2026-11-24 (a user-ruled cleanup of ~150 old worktrees): saving a dirty tree's work as a COMMIT ran the lint
 hooks, which judged scratch probes as a landing and refused every one without naming a door; and ``*.reclaiming``
-directories -- deletions :func:`dev_lab.dev.reclaim._removed` moved aside whose git record then vanished -- were
+directories -- deletions :func:`dev_lab.dev.reclaim.delete_whole` moved aside whose git record then vanished -- were
 refused by ``--remove`` because git lists no such tree, with no door at all.
 
 * :func:`salvage` SNAPSHOTS a tree -- tracked and untracked, what git ignores excluded -- into a commit on
@@ -31,7 +31,7 @@ from dev_lab.dev.checkout import linked, worktrees
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.processkinds import describe
-from dev_lab.dev.reclaim import _removed, repository_at
+from dev_lab.dev.reclaim import delete_whole, repository_at
 
 __all__ = ['BRANCH', 'reap_orphans', 'salvage', 'salvaged', 'snapshot']
 
@@ -103,6 +103,26 @@ def _salvageable(main: Path, name: str, census: Census) -> Path | str:
     return tree
 
 
+def _held(main: Path, sha: str) -> bool:
+    """Whether some ref contains commit *sha*."""
+    return bool((_git(main, 'for-each-ref', '--count=1', '--contains', sha) or '').strip())
+
+
+def _clean(main: Path, tree: Path, name: str, head: str, previous: str) -> tuple[bool, str] | None:
+    """The answer for a tree whose content IS its HEAD; ``None``: record it below, beside a *previous* record.
+
+    A clean DETACHED HEAD no ref holds is still work only this tree has: its record is that HEAD itself.
+    """
+    branch = BRANCH.format(name=name)
+    if (_git(tree, 'symbolic-ref', '--quiet', 'HEAD') or '').strip() or _held(main, head):
+        return False, f'refused  {name}: nothing to salvage -- its content is its HEAD {head[:10]}, which a ref holds'
+    if previous:
+        return None
+    if _git(main, 'update-ref', f'refs/heads/{branch}', head, '0' * len(head)) is None:
+        return False, f'refused  {name}: git could not record its detached HEAD; nothing was salvaged'
+    return True, f'salvaged {name} -> {branch} {head[:10]} (its detached HEAD, which no ref held)'
+
+
 def salvage(root: Path, name: str, *, census: Census = processes) -> tuple[bool, str]:
     """THE SALVAGE DOOR: record linked tree *name*'s work on ``salvage/<name>``; ``(salvaged, the line)``."""
     main = root.resolve()
@@ -115,9 +135,9 @@ def salvage(root: Path, name: str, *, census: Census = processes) -> tuple[bool,
     if not head or not made:
         return False, f'refused  {name}: git could not snapshot {tree}; nothing was salvaged'
     previous = _rev(main, f'refs/heads/{branch}')
-    if made == _rev(main, f'{head}^{{tree}}'):
-        return False, f'refused  {name}: nothing to salvage -- its content is its HEAD {head[:10]}'
-    if previous and made == _rev(main, f'{previous}^{{tree}}'):
+    if made == _rev(main, f'{head}^{{tree}}') and (answer := _clean(main, tree, name, head, previous)):
+        return answer
+    if previous and made == _rev(main, f'{previous}^{{tree}}') and _held(main, head):
         return True, f'salvaged {name} -> {branch} {previous[:10]} (already recorded)'
     parents = ['-p', head] + (['-p', previous] if previous else [])
     message = f'chore(salvage): {name} uncommitted work\n'
@@ -232,7 +252,7 @@ def _reaped(main: Path, directory: Path, reachable: frozenset[str], census: Cens
         lines.append(
             f'salvaged {directory.name} -> {BRANCH.format(name=directory.name)} {sha[:10]} ({len(unheld)} files)'
         )
-    if refused := repository_at(main, directory) or _removed(directory):
+    if refused := repository_at(main, directory) or delete_whole(directory):
         return [*lines, refused.replace('{label}', str(directory))]
     return [*lines, f'removed  {directory}  (an orphan: its gitdir vanished, every file reachable)']
 

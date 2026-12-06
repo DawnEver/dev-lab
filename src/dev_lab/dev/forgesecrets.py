@@ -317,3 +317,6 @@ def _sync(
             continue
         emit(f'[secrets] {target.forge.identity}: {name} set ({said})')
     return 1 if failed or skipped else 0
+
+
+__provenance__ = ('original',)

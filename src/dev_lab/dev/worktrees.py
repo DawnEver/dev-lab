@@ -49,6 +49,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import re
 import sys
 import threading
 from collections.abc import Callable
@@ -69,7 +70,17 @@ from dev_lab.dev.salvage import reap_orphans, salvage, salvaged
 from dev_lab.dev.scratchtree import discard, lane, scratch
 from dev_lab.dev.venvpath import running_interpreter
 
-__all__ = ['HOOK_READ_S', 'RETIRED_ARCHIVE', 'blockers', 'hook_payload', 'main', 'prune', 'remove']
+__all__ = [
+    'HOOK_READ_S',
+    'PROBE_NAME',
+    'RETIRED_ARCHIVE',
+    'blockers',
+    'hook_payload',
+    'main',
+    'probe_holder',
+    'prune',
+    'remove',
+]
 
 
 def worktrees_door(main: Path, flags: str) -> str:
@@ -89,6 +100,25 @@ def unheld_head(tree: Path) -> str:
         msg = f'git could not say which refs contain {head} in {tree}'
         raise RuntimeError(msg)
     return '' if holders.strip() else head
+
+
+#: A PROBE tree's name: ``probe`` as a whole dash/underscore segment (``probe``, ``merge-probe-2999``). WALL
+#: (consumer #3116): a merge probe's detached tree, left mid-merge, was refused by ``--remove`` (tracked changes),
+#: ``--salvage`` and ``--discard`` (not declared disposable) alike -- no door.
+PROBE_NAME: Final = re.compile(r'(?:^|[-_])probe(?:[-_]|$)', re.IGNORECASE)
+
+
+def probe_holder(tree: Path, name: str) -> str:
+    """The ref holding probe tree *name*'s detached HEAD, origin's first; ``''`` when *tree* is not such a probe.
+
+    A probe's uncommitted content (a half merge, its conflict markers) is the probe's own scratch: once its HEAD is
+    held by a ref, removing the tree loses nothing that exists only there.
+    """
+    if not PROBE_NAME.search(name) or (git_out(tree, 'branch', '--show-current') or '').strip():
+        return ''
+    refs = (git_out(tree, 'for-each-ref', '--contains', 'HEAD', '--format=%(refname:short)') or '').split()
+    remote = [ref for ref in refs if ref.startswith('origin/')]
+    return (remote or refs or [''])[0]
 
 
 #: RETIRED-NAMES-REGISTERED: the flag D31 retired, refused by name with its doors, never parsed as unknown.
@@ -154,6 +184,25 @@ def _standing(main: Path, name: str) -> Path | tuple[bool, str]:
     return True, f'removed  {tree}  (its directory was already gone; its stale record was pruned)'
 
 
+def _judged_head(main: Path, tree: Path, name: str, census: Census) -> tuple[bool, str] | None:
+    """The removal's whole answer from who holds *tree* and its HEAD: live, an unheld detached commit, a probe."""
+    if live := removal_holders(tree, census=census):
+        return False, f'refused  {name}: the tree is live; nothing was removed\n{describe(live)}'
+    if head := unheld_head(tree):
+        return False, (
+            f'refused  {name}: detached {head} -- a commit no ref contains would go with it; salvage it first '
+            f'(python -m dev_lab.dev.worktrees --salvage {name} records it on salvage/{name}), then --remove {name}'
+        )
+    if holder := probe_holder(tree, name):
+        if why := removed_approved(main, tree, quiet_s=0):
+            return False, f'refused  {name}: {why}'
+        return True, (
+            f'removed  {tree}  (a probe tree detached at a commit {holder} holds; its uncommitted content was the '
+            f"probe's scratch)"
+        )
+    return None
+
+
 def remove(
     root: Path, name: str, *, approved: str = '', census: Census = processes, quiet_s: float = QUIET_S
 ) -> tuple[bool, str]:
@@ -161,24 +210,20 @@ def remove(
 
     Refused, nothing touched: no linked tree of that name (the main checkout never is one); a process holding it
     (the REMOVAL lock, :func:`dev_lab.dev.liverun.removal_holders`); a detached commit no ref contains (salvage
-    it first: ``--salvage NAME``); unlanded work in it -- a tracked change or an untracked, not-ignored file
-    (:func:`dev_lab.dev.reclaim.unlanded_work`), named with its doors (D31: merged or cleaned, never parked) --
-    unless *approved* carries the user's words (issue dev-lab#1123: a DETACHED tree has no branch for
-    ``branchset --discard``), echoed into the line as that door's record is. Then the same all-or-nothing delete
-    ``branchset --discard`` uses (:func:`dev_lab.dev.reclaim.removed_approved`), whose own refusals stand: a live
-    session, outputs that cannot move home. A branch stays for ``branchset --apply``.
+    it first: ``--salvage NAME``); a PROBE tree (:data:`PROBE_NAME`) detached at a commit a ref holds goes with
+    its uncommitted scratch (:func:`probe_holder`); unlanded work in it -- a tracked change or an untracked,
+    not-ignored file (:func:`dev_lab.dev.reclaim.unlanded_work`), named with its doors (D31:
+    merged or cleaned, never parked) -- unless *approved* carries the user's words (issue dev-lab#1123: a
+    DETACHED tree has no branch for ``branchset --discard``), echoed into the line as that door's record is.
+    Then the same all-or-nothing delete ``branchset --discard`` uses (:func:`dev_lab.dev.reclaim.removed_approved`),
+    whose own refusals stand: a live session, outputs that cannot move home. A branch stays for ``branchset --apply``.
     """
     main = root.resolve()
     tree = _standing(main, name)
     if isinstance(tree, tuple):
         return tree
-    if live := removal_holders(tree, census=census):
-        return False, f'refused  {name}: the tree is live; nothing was removed\n{describe(live)}'
-    if head := unheld_head(tree):
-        return False, (
-            f'refused  {name}: detached {head} -- no ref contains it; salvage it first '
-            f'(python -m dev_lab.dev.worktrees --salvage {name}) or branch it and land it through a PR'
-        )
+    if answer := _judged_head(main, tree, name, census):
+        return answer
     recorded = salvaged(tree, name)
     words = approved.strip()
     if not recorded and not words and (work := unlanded_work(tree)):

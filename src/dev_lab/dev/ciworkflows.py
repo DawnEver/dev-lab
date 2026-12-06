@@ -17,6 +17,8 @@ forge's directory (:data:`WORKFLOW_DIRS`) and is never rendered: Gitea Actions r
 that exists, ignores ``.github/workflows``. Both forges' workflows draw on the same ``_steps``, so a step the two
 share -- the review itself -- has one source. A workflow either forge may run keeps what differs in its
 ``by-forge`` table (:data:`BY_FORGE`, never rendered): the part named by the merged ``forge`` is merged over the rest.
+A base ``forge`` LIST places the workflow on every forge it names, each repo rendering it on its own forge (the
+relock, user ruling D129: every forge's CI relocks its repos); its ``by-forge`` keeps what each forge needs.
 
 THE NIGHTLY TIME DEFAULTS ONCE (:data:`~dev_lab.dev.nightlycron.NIGHTLY_CRON`). A table's ``nightly = true`` (never
 rendered) schedules that workflow at it; ``nightly = "<5-field cron>"`` in a repo's layer schedules it at that time
@@ -48,7 +50,9 @@ for a job doing one role's work after another's), its ``by`` (:data:`BY_KEY`, ``
 it works for; neither is rendered. A job renders only where the repo's roles bind every role it names to its ``by``
 (:func:`role_jobs`); a step may name its own ``role`` (the sweep inside the promote job) and renders only where that
 role is on ``ci``. A kept job that ``needs`` a job whose role is elsewhere is refused by name: that mix of executors
-has no workflow. A workflow left with no job is not rendered, so a repo with no role on ``ci`` renders none at all.
+has no workflow. A workflow left with no job is not rendered, so a repo with no role on ``ci`` renders only the
+jobs of no role. The relock is a role like any other (D131): ``relock.yml``, placed on both forges, renders where
+the family binds ``relock`` to ``ci`` -- its default (D129).
 Every role-bound rendered workflow carries the repo's kinds as :data:`~dev_lab.dev.roles.ROLES_ENV`, so a job -- which
 holds no family layer -- reads the same binding the render did. The wheels workflows (:mod:`dev_lab.dev.nativewheels`)
 are bound to no role -- built on Actions everywhere -- and carry none.
@@ -110,6 +114,7 @@ from dev_lab.dev.ciworkflowshape import (
     expand,
     measurement_isolated,
     merge,
+    placed_on,
     ready_only,
     role_jobs,
 )
@@ -231,7 +236,7 @@ def declared_forge(text: str, origin: str) -> str:
     forges = {
         layer.get(FORGE_KEY, base.get(name, {}).get(FORGE_KEY, 'github'))
         for name, layer in declared_table(tomllib.loads(text), 'ci', {}).items()
-        if name != SHARED
+        if name != SHARED and isinstance(layer.get(FORGE_KEY, base.get(name, {}).get(FORGE_KEY, 'github')), str)
     }
     if len(forges) != 1:
         msg = (
@@ -292,9 +297,11 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
     out = {}
     for name, layer in sorted(declared.items()):
         merged = merge(base.get(name, {}), layer)
-        forge = merged.pop(FORGE_KEY, 'github')
+        placed = placed_on(merged.pop(FORGE_KEY, 'github'))
+        forge = hosted_on if hosted_on in placed else placed[0]
         merged = merge(merged, merged.pop(BY_FORGE, {}).get(forge, {}))
-        expanded = hostedjobs.hosted_jobs(expand(role_jobs(merged, roles, f'{origin} {name}'), shared), hosted)
+        where = f'{origin} {name}'
+        expanded = hostedjobs.hosted_jobs(expand(role_jobs(merged, roles, where), shared), hosted)
         workflow = ready_only(measurement_isolated(expanded))
         if 'jobs' in workflow and not workflow['jobs']:
             continue  # no job's role is on its executor here: the forge's CI runs nothing of this workflow

@@ -13,15 +13,23 @@ import shutil
 import subprocess
 import sys
 import uuid
-from pathlib import Path
-from typing import TYPE_CHECKING, Any, NoReturn
+from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING, Any, NoReturn, cast
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev.datedlog import output_dir
-from dev_lab.dev.forgerequestpaths import NOT_A_PATH, blobs, crate_manifests, path_refusal, test_roots
+from dev_lab.dev.forgerequestpaths import (
+    NOT_A_PATH,
+    RUST,
+    blobs,
+    crate_manifests,
+    owning_crate,
+    path_refusal,
+    test_roots,
+)
 from dev_lab.dev.forgestatus import head_sha
 from dev_lab.dev.logref import Citation, UnverifiableLog, verify_log
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR
@@ -45,24 +53,64 @@ def _refuse(reason: str) -> NoReturn:
     raise MeasurementRefused(msg)
 
 
+def _check_selector(selector: str) -> None:
+    if any(c in selector for c in '\x00\r\n'):
+        _refuse('a selector contains a control character')
+    parts = selector.split('::')
+    if not all(parts):
+        _refuse('a selector has an empty file or node name')
+    path = parts[0]
+    if NOT_A_PATH & set(path):
+        _refuse(f'{path!r} is not one repository-relative test file')
+    pure = PurePosixPath(path)
+    if pure.suffix == RUST:
+        if len(parts) != 1:
+            _refuse(f'{selector!r}: name a Rust file without a node ID to select its Cargo package')
+        if pure.as_posix() != path or ':' in path:
+            _refuse(f'{path!r} is not a canonical repository-relative Rust file')
+
+
 def _selectors(raw: str) -> tuple[str, ...]:
     """Parse argv data; only a file prefix, not a parameterized node ID, is a filesystem path."""
     try:
-        selectors = json.loads(raw)
+        payload: object = json.loads(raw)
     except json.JSONDecodeError as why:
         _refuse(f'measurement_paths must be a JSON array: {why.msg}')
-    if not isinstance(selectors, list) or not selectors or not all(isinstance(s, str) and s for s in selectors):
-        _refuse('measurement_paths must be a nonempty JSON array of test selectors')
-    for selector in selectors:
-        if any(c in selector for c in '\x00\r\n'):
-            _refuse('a selector contains a control character')
-        parts = selector.split('::')
-        if not all(parts):
-            _refuse('a selector has an empty file or node name')
-        path = parts[0]
-        if NOT_A_PATH & set(path):
-            _refuse(f'{path!r} is not one repository-relative test file')
+    not_array = 'measurement_paths must be a nonempty JSON array of test selectors'
+    if not isinstance(payload, list) or not payload:
+        _refuse(not_array)
+    selectors: list[str] = []
+    for selector in cast('list[object]', payload):
+        if not isinstance(selector, str) or not selector:
+            _refuse(not_array)
+        _check_selector(selector)
+        selectors.append(selector)
     return tuple(selectors)
+
+
+def _checkout_blob(root: Path, path: str, expected: bytes) -> None:
+    target = (root / path).resolve()
+    if not target.is_relative_to(root):
+        _refuse(f'{path!r} resolves outside the repository')
+    if target.read_bytes() != expected:
+        _refuse(f'{path!r} checkout bytes differ from the requested commit')
+
+
+def _check_cargo_owner(root: Path, path: str, files: Mapping[str, bytes], sha: str) -> None:
+    """Verify cannot see a different package through a changed or extra nearer manifest."""
+    parent = (root / path).parent
+    if parent.resolve() != parent:
+        _refuse(f'{path!r} resolves through a different Cargo package directory')
+    owner = owning_crate(path, files)
+    for manifest in crate_manifests(path):
+        if manifest in files:
+            _checkout_blob(root, manifest, files[manifest])
+        else:
+            candidate = root / manifest
+            if candidate.exists() or candidate.is_symlink():
+                _refuse(f'{manifest!r} exists in the checkout but does not exist at {sha[:12]}')
+        if manifest == owner:
+            break
 
 
 def validate(root: Path, sha: str, raw: str, env: Mapping[str, str]) -> tuple[str, ...]:
@@ -77,14 +125,13 @@ def validate(root: Path, sha: str, raw: str, env: Mapping[str, str]) -> tuple[st
     paths = [s.split('::', 1)[0] for s in selectors]
     roots = test_roots((root / 'pyproject.toml').read_text(encoding='utf-8'))
     files = blobs(root, sha, list(dict.fromkeys([*paths, *(m for p in paths for m in crate_manifests(p))])))
+    top = root.resolve()
     for path in paths:
         if why := path_refusal(path, roots, files, sha):
             _refuse(why)
-        target = root / path
-        if not target.resolve().is_relative_to(root.resolve()):
-            _refuse(f'{path!r} resolves outside the repository')
-        if target.read_bytes() != files[path]:
-            _refuse(f'{path!r} checkout bytes differ from the requested commit')
+        _checkout_blob(top, path, files[path])
+        if PurePosixPath(path).suffix == RUST:
+            _check_cargo_owner(top, path, files, sha)
     if status_paths(root) != ():
         _refuse('the requested commit has uncommitted or unreadable checkout state')
     return tuple(selectors)

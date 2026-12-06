@@ -2,10 +2,13 @@
 
 Pure reading, no writes: :mod:`dev_lab.dev.task` is the one writer. A journal line is
 ``- <YYYY-MM-DD> <tag>: <text>``, its tag one of ``opened``, ``progress``, ``handoff``, ``closed``, ``D<n>`` (a
-decision) or ``O<n> open`` / ``O<n> closed`` (an item). Only ``D<n>`` and ``O<n> open`` MINT an id. A decision may carry
+decision), ``O<n> open`` / ``O<n> closed`` (an item) or ``Q<n> asked|presented|ruled|withdrawn`` (a question awaiting
+a user ruling, :class:`Ask`, PROPOSED). Only ``D<n>``, ``O<n> open`` and ``Q<n> asked`` MINT an id. A decision may carry
 DATA in one bracket after its id, ``D<n> [standing; supersedes D78:5, D278]``: ``standing`` makes it a standing order
 (the broadcast body, :mod:`dev_lab.dev._task_broadcast`) and ``supersedes`` names the rows or items ``D<n>:<item>`` it
-replaces (workflow design 4.1). :func:`superseded` derives the latest replacement of every cited id and
+replaces (workflow design 4.1). A decision in the USER'S OWN WORDS carries the marker :data:`USER_RULING`, written only
+by :func:`ruled` from words proven typed by the user (:func:`dev_lab.dev.taskproof.user_said`), which keeps them at
+the row's end (:func:`words_of`). :func:`superseded` derives the latest replacement of every cited id and
 :func:`rulings` the topic read; the supersede link is never parsed from prose.
 
 THE LEDGER IS MERGED BY UNION (``.gitattributes``: ``JOURNAL.md merge=union``), so two machines' journals can mint
@@ -19,33 +22,55 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Final
 
 __all__ = [
     'CITED',
     'LINE',
+    'QUESTION',
+    'USER_RULING',
+    'Ask',
     'Item',
     'Journal',
     'Record',
     'RepeatedId',
     'amend_door',
+    'digest',
     'frontmatter',
     'parse',
     'record',
+    'ruled',
     'rulings',
     'scan',
     'stems',
     'superseded',
+    'words_of',
 ]
 
 #: THE grammar of one journal line.
 LINE: Final = re.compile(
-    r'^- (\d{4}-\d{2}-\d{2}) (opened|progress|handoff|closed|D(\d+)(?: \[([^\]]+)\])?|O(\d+) (open|closed)): (.*)$'
+    r'^- (\d{4}-\d{2}-\d{2}) (opened|progress|handoff|closed|D(\d+)(?: \[([^\]]+)\])?|O(\d+) (open|closed)'
+    r'|Q\d+ (?:asked|presented|ruled|withdrawn)(?: \[[^\]]+\])?): (.*)$'
 )
+#: A question's tag (a :data:`LINE` tag): its number, its state and its bracket of DATA.
+QUESTION: Final = re.compile(r'^Q(\d+) (asked|presented|ruled|withdrawn)(?: \[([^\]]+)\])?$')
+#: The separator of a question's parts in its text: the question, ``why: ...`` and each ``(<letter>) <option>``.
+_PART: Final = ' -- '
+_OPTION: Final = re.compile(r'^\(([a-z])\) (.+)$')
 #: One cited id in a ``supersedes`` mark: a decision ``D<n>`` or one of its items ``D<n>:<item>``.
 CITED: Final = re.compile(r'D(\d+)(?::(\d+))?')
+#: A decision in the user's own words: ``(user) ...``, ``user: ...`` or ``USER RULING ...``, optionally behind its
+#: own id, or a ``(user``/``(user,`` parenthesis inside the row's FIRST SENTENCE, e.g. a title's (``Vendor words out of
+#: the case (user, 2026-11-28; ...``, #1872). The prefix stops at a sentence end, a colon or any quote, so a later
+#: "(user" or one quoted from elsewhere never counts; this widens only WHERE the marker sits, never who writes it.
+USER_RULING: Final = re.compile(
+    r'^(D\d+\s+)?(?:[^(.:\n\'"`\u2018\u2019\u201c\u201d]*\()?user(?=[\s,):]|$)', re.IGNORECASE
+)
+#: Where a user ruling keeps the words that ruled it: the row's end.
+_WORDS: Final = re.compile(r' -- user words: "(.*)"$')
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,6 +81,35 @@ class Item:
     date: str
     text: str
     open: bool
+
+
+@dataclass(frozen=True, slots=True)
+class Ask:
+    """One question ``Q<n>`` awaiting a user ruling, as its lines say: asked, then presented, then ruled or withdrawn.
+
+    The ``asked`` line holds the DATA in its bracket (``at <UTC>; session <id>; recommend <letter>; blocks <ref>, ...;
+    frozen <path>, ...``) and the question, ``why: ...`` and the options ``(a) ...`` in its text, joined by `` -- ``.
+    *closed_by* is the ``<slug>:D<n>`` that ruled it, or the reason it was withdrawn.
+    """
+
+    n: int
+    date: str
+    question: str
+    options: tuple[str, ...] = ()
+    recommend: str = ''
+    asked_at: datetime | None = None
+    session: str = ''
+    blocks: tuple[str, ...] = ()
+    frozen: tuple[str, ...] = ()
+    why: str = ''
+    state: str = 'asked'
+    presented_at: datetime | None = None
+    closed_by: str = ''
+
+    @property
+    def open(self) -> bool:
+        """Whether the question still awaits the user: asked or presented."""
+        return self.state in {'asked', 'presented'}
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,10 +125,13 @@ class Journal:
     supersedes: dict[int, tuple[str, ...]] = field(default_factory=dict[int, tuple[str, ...]])
     #: The decisions marked ``standing``.
     standing: frozenset[int] = frozenset()
+    #: The questions, in the order they were asked.
+    asks: tuple[Ask, ...] = ()
+    next_q: int = 1
 
     def next_free(self, kind: str) -> str:
-        """The next free id of *kind* (``D`` or ``O``)."""
-        return f'{kind}{self.next_d if kind == "D" else self.next_o}'
+        """The next free id of *kind* (``D``, ``O`` or ``Q``)."""
+        return f'{kind}{ {"D": self.next_d, "O": self.next_o}.get(kind, self.next_q) }'
 
 
 class RepeatedId(ValueError):
@@ -90,23 +147,69 @@ def _read_marks(n: int, bracket: str, standing: set[int], supersedes: dict[int, 
             supersedes[n] = tuple(c.strip() for c in mark.removeprefix('supersedes ').split(','))
 
 
+def _stamp(text: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _asked(n: int, date: str, bracket: str, text: str) -> Ask:
+    """Question *n* as its ``asked`` line holds it."""
+    marks: dict[str, str] = {}
+    for part in (p.strip() for p in bracket.split(';')):
+        key, _, value = part.partition(' ')
+        marks[key] = value
+    question, *parts = text.split(_PART)
+    options = tuple(m[2] for p in parts if (m := _OPTION.match(p)))
+    why = next((p.removeprefix('why: ') for p in parts if p.startswith('why: ')), '')
+    listed = {k: tuple(v.strip() for v in marks.get(k, '').split(',') if v.strip()) for k in ('blocks', 'frozen')}
+    return Ask(n, date, question, options, marks.get('recommend', ''), _stamp(marks.get('at', '')),
+               marks.get('session', ''), listed['blocks'], listed['frozen'], why)  # fmt: skip
+
+
+def _minted(m: re.Match[str], tag: re.Match[str] | None) -> str | None:
+    """The id line *m* mints (its question *tag*'s when it is one), else ``None``."""
+    if tag is not None:
+        return f'Q{tag[1]}' if tag[2] == 'asked' else None
+    return f'D{m[3]}' if m[3] else f'O{m[5]}' if m[6] == 'open' else None
+
+
+def _question(asks: dict[int, Ask], tag: re.Match[str], m: re.Match[str]) -> None:
+    """Apply question line *m*: an ``asked`` line files it (the FIRST stays), a later state moves an open one."""
+    n, state, bracket = int(tag[1]), tag[2], tag[3] or ''
+    if state == 'asked':
+        asks.setdefault(n, _asked(n, m[1], bracket, m[7]))
+        return
+    text = m[7]
+    if (found := asks.get(n)) is None or not found.open:
+        return
+    if state == 'presented':
+        asks[n] = replace(found, state=state, presented_at=_stamp(bracket.removeprefix('at ').strip()))
+    else:
+        asks[n] = replace(found, state=state, closed_by=bracket if state == 'ruled' else text)
+
+
 def scan(text: str) -> Journal:
     """Every journal line of *text*, read WITHOUT judging: repeats are recorded, never raised."""
     decisions: list[tuple[int, str, str]] = []
     supersedes: dict[int, tuple[str, ...]] = {}
     standing: set[int] = set()
     items: dict[int, dict[str, object]] = {}
+    asks: dict[int, Ask] = {}
     seen: set[str] = set()
     repeats: list[tuple[str, int]] = []
     for number, line in enumerate(text.splitlines(), 1):
         if (m := LINE.match(line)) is None:
             continue
-        minted = f'D{m[3]}' if m[3] else f'O{m[5]}' if m[6] == 'open' else None
-        if minted is not None:
+        tag = QUESTION.match(m[2])
+        if (minted := _minted(m, tag)) is not None:
             if minted in seen:
                 repeats.append((minted, number))
             seen.add(minted)
-        if m[3]:
+        if tag is not None:
+            _question(asks, tag, m)
+        elif m[3]:
             decisions.append((int(m[3]), m[1], m[7]))
             _read_marks(int(m[3]), m[4] or '', standing, supersedes)
         elif m[5]:
@@ -123,7 +226,19 @@ def scan(text: str) -> Journal:
         next_o=max(items, default=0) + 1,
         supersedes=supersedes,
         standing=frozenset(standing),
+        asks=tuple(asks.values()),
+        next_q=max(asks, default=0) + 1,
     )
+
+
+def ruled(text: str, words: str, session: str, day: str) -> str:
+    """Decision *text* as the user's ruling: ``(user, <day>, session <id>) <text> -- user words: "<words>"``."""
+    return f'(user, {day}, session {session}) {_WORDS.sub("", text)} -- user words: "{words}"'
+
+
+def words_of(text: str) -> str | None:
+    """The user's words decision *text* keeps (:func:`ruled`), or ``None``."""
+    return m[1] if (m := _WORDS.search(text)) else None
 
 
 def superseded(journal: Journal) -> dict[str, int]:
@@ -180,6 +295,18 @@ def rulings(
         rank = 2 if whole else 0 if mark.startswith('LIVE') else 1
         hits.append((rank, -n, f'D{n} ({date}) {mark}: {text}'))
     return [line for _, _, line in sorted(hits)]
+
+
+def digest(journal: Journal, *, limit: int = 8, width: int = 160) -> list[str]:
+    """At most *limit* live rulings, one line of at most *width* characters each: standing ones, then the newest.
+
+    A wholly superseded ruling is never listed; the SessionStart digest (:mod:`dev_lab.dev.taskmodules`) reads it.
+    """
+    replaced = superseded(journal)
+    live = [d for d in journal.decisions if f'D{d[0]}' not in replaced]
+    order = sorted(live, key=lambda d: (d[0] not in journal.standing, -d[0]))[:limit]
+    lines = [f'D{n} ({date}): {text}' for n, date, text in order]
+    return [line if len(line) <= width else line[: width - 3] + '...' for line in lines]
 
 
 def amend_door(line: int, free: str, repeated: str) -> str:

@@ -67,6 +67,7 @@ from typing import Any
 
 from lab_commons.compute.learned import learned
 from lab_commons.compute.model import (
+    REQUEST,
     Candidate,
     Ranked,
     Supply,
@@ -77,8 +78,10 @@ from lab_commons.compute.priority import PRIORITY_TABLE, Priority
 from lab_commons.compute.serves import SERVE_TABLE, Serves
 from lab_commons.config import config_path, section
 from lab_commons.hpc.account import ClusterAccount
+from lab_commons.hpc.allocation import RECORD as ALLOCATION
 from lab_commons.log import emit
 
+from dev_lab.dev import forgerunstate
 from dev_lab.dev._tick_demand import demand_of
 from dev_lab.dev._tick_steps import consider, status_flushed, told, whole
 from dev_lab.dev.artifacts import remote_problem
@@ -105,19 +108,23 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehosts import HostCard, card_host
 from dev_lab.dev.forgeorigin import vouched
 from dev_lab.dev.forgeoutbox import unprompted_client
+from dev_lab.dev.forgerecords import read_named
 from dev_lab.dev.forgerequesthost import request_authors
 from dev_lab.dev.forgescarce import unreached
 from dev_lab.dev.forgeschedule import candidates, load_schedule, repo_name
+from dev_lab.dev.forgeseatrequest import bound_of
 from dev_lab.dev.forgesettled import SettledHistories
 from dev_lab.dev.forgetake import ClaimPass
 from dev_lab.dev.forgeunit import ForgeResults, pending_dir
 from dev_lab.dev.forgewait import Box, card_budgets, nowhere
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.hpcaccount.spec import load as load_deployment
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.layout import scan_refusal
 from dev_lab.dev.partrows import this_platform
 from dev_lab.dev.platformparts import derived, origin_url
 from dev_lab.dev.retentionheld import account_files_held
+from dev_lab.dev.roles import TESTS, Unbound, performs_on, roles_at
 from dev_lab.dev.testcost import read_budget
 from dev_lab.dev.unproduced import unproduced_waived
 
@@ -167,6 +174,51 @@ def tip_first(ranked: Sequence[Ranked], integration: str) -> tuple[Ranked, ...]:
     return tuple(sorted(ranked, key=lambda one: one.candidate.ref != integration))
 
 
+def _parts_first(ranked: Sequence[Ranked], *, seat: bool) -> list[Ranked]:
+    """PARTS KEEP THE SEAT: on a cluster seat every request is considered after every part (forgeseatrequest)."""
+    return sorted(ranked, key=lambda one: one.candidate.kind == REQUEST) if seat else list(ranked)
+
+
+def only_request(number: int, found: Sequence[Candidate]) -> list[Candidate]:
+    """*found*, or only the requests on PR *number*'s head when *number* is set (a research seat's on-demand pass)."""
+    return [one for one in found if not number or (one.kind == REQUEST and one.number == number)]
+
+
+def _allocation(client: Client) -> str | None:
+    """The allocation record's text, ``None`` when absent or unreadable: a research seat then claims no pin."""
+    try:
+        raw = read_named(client, ALLOCATION)
+    except OSError, ForgeCallFailed:
+        return None
+    return None if raw is None else raw.decode('utf-8')
+
+
+def _held(root: Path, given: tuple[Mapping[str, str], float] | None, *, seat: bool) -> tuple[Mapping[str, str], float]:
+    """*given*, else a seat's own runs (:func:`_seat_runs`); nothing off a seat."""
+    if given is not None:
+        return given
+    return _seat_runs(root) if seat else ({}, 0.0)
+
+
+def _seat_runs(root: Path) -> tuple[dict[str, str], float]:
+    """Every run this seat holds of *root*'s repo, sha -> its status context; and the cores its requests hold."""
+    runs = forgerunstate.live(origin_url(root), refused=lambda _why: None)
+    return {run.sha: run.context for run in runs}, sum(run.cpu for run in runs if run.request)
+
+
+def seat_runs_tests(root: Path) -> bool:
+    """Whether this cluster seat executes the ``tests`` role of the repo at *root*.
+
+    The family's roles binding decides (:func:`dev_lab.dev.roles.performs_on`) against the seat's ``[deploy] role``;
+    an unbound repo, no.
+    """
+    spec = load_deployment(config_path())
+    try:
+        return spec is not None and performs_on(roles_at(root), TESTS, spec.role)
+    except Unbound:
+        return False
+
+
 def tick(
     root: Path,
     *,
@@ -194,8 +246,12 @@ def tick(
     verify: Sequence[str] | None = None,
     borrow: bool | None = None,
     claims: str | None = None,
+    runs_tests: bool | None = None,
     yields: Callable[[Candidate], str] | None = None,
     slice_s: float | None = None,
+    role: str = '',
+    seat_runs: tuple[Mapping[str, str], float] | None = None,
+    only: int = 0,
     clock: Callable[[], float] = time.monotonic,
 ) -> TickReport:
     """One tick, in the order the module docstring gives: claim in rank order while jobs admit.
@@ -226,11 +282,17 @@ def tick(
     (:mod:`dev_lab.dev.forgeaffinity`). *borrow* is the user's unexpired ``verify->research`` opt-in (default: the
     allocation record on the forge, read only when a live affined card could defer something). *claims* narrows what
     a cluster seat claims (default: its ``[deploy]`` row's ``claims``, :func:`dev_lab.dev.forgeaffinity.claims_of`):
-    a held part is never considered here and waits, named (user ruling 2026-11-20). *yields* is why this seat
+    a held part is never considered here and waits, named (user ruling 2026-11-20). *runs_tests* says this cluster
+    seat executes the repo's test requests (default: :func:`seat_runs_tests`). *yields* is why this seat
     claims no part while its integration run waits queued (:mod:`dev_lab.dev.forgeyield`, user ruling 2026-12-02);
     a part it holds waits, named. ``None`` holds nothing. *slice_s* is the pass's TIME SLICE, counted on *clock* from
     the tick's start (G-REQ-STARVE: a 25 min pass never reached its requests): once spent, a part is not considered
     and waits, named (:data:`~dev_lab.dev.forgeschedule.SLICE_SPENT`), while every request still is. ``None``: no slice.
+    *role* is a cluster seat's ``[deploy] role`` and *seat_runs* every run it holds, sha -> context, with the cores
+    its requests hold (default: its run files, :func:`dev_lab.dev.forgerunstate.live`): a verification seat claims a
+    request within its ``[serve.requests]`` bound
+    (:mod:`dev_lab.dev.forgeseatrequest`, user ruling 2026-12-03), parts first. *only*, a PR number, narrows the
+    pass to the requests its head carries (D124(1): a research seat's one on-demand pass, ``forge request --run``).
     """
     began = clock()
     lines = status_flushed(root, client)
@@ -244,22 +306,26 @@ def tick(
     serve = serving(host or this_platform(), seat)
     me = Claim(machine, login, now + lease, serve.hpc)
     schedule, repo, policy = load_schedule(root), repo_name(built), load_policy(root)
-    found = vouched(
-        candidates(
-            root,
-            built,
-            repo=repo,
-            parts=lambda sha: derived(history(sha)),
-            schedule=schedule,
-            policy=policy,
-            now=now,
-            say=lines.append,
-            waived=lambda sha: (
-                unreached(root, built, policy.integration, sha, history(sha))
-                | unproduced_waived(root, sha, history(sha))
+    found = only_request(
+        only,
+        vouched(
+            candidates(
+                root,
+                built,
+                repo=repo,
+                parts=lambda sha: derived(history(sha)),
+                schedule=schedule,
+                policy=policy,
+                now=now,
+                say=lines.append,
+                waived=lambda sha: (
+                    unreached(root, built, policy.integration, sha, history(sha))
+                    | unproduced_waived(root, sha, history(sha))
+                ),
+                history=history.fresh,
             ),
+            owners or {},
         ),
-        owners or {},
     )
     cores = 1 if serve.hpc else os.cpu_count() or 1
     learned_now = learned(origin_url(root)) if measured is None else measured
@@ -276,6 +342,10 @@ def tick(
         test_budget=read_budget(section),
         budgets=lambda needs: card_budgets(cards, needs, me=card_host(machine, seat), now=now),
         files_held=account_files_held if serve.hpc else lambda: '',
+        seat_role=role, allocation=_allocation(built) if serve.hpc else None,
+        request_bound=bound_of(section(SERVE_TABLE)) if serve.hpc else None,
+        seat_runs=dict((held := _held(root, seat_runs, seat=bool(serve.hpc)))[0]), request_cores=held[1],
+        runs_tests=bool(serve.hpc) and (seat_runs_tests(root) if runs_tests is None else runs_tests),
     )  # fmt: skip
     favored = (priority or Priority.of(section(PRIORITY_TABLE))).matches
     mine = (declared(config_path(), origin_url(root)) if verify is None else tuple(verify)) if serve.hpc else ()
@@ -283,12 +353,13 @@ def tick(
         priority=lambda one: favored(one) or covers(mine, context_of(one)),
     )  # fmt: skip
     # INTEGRATION PREEMPTS PR RUNS ON ITS SEAT (dev_lab.dev.forgeyield): what *yields* holds waits, named
-    ranked = opened(tip_first(ranked, policy.integration), yields or (lambda _one: ''), lines)
+    ranked = opened(
+        tip_first(_parts_first(ranked, seat=bool(serve.hpc)), policy.integration), yields or (lambda _one: ''), lines
+    )
     if serve.hpc:  # A RETURNING VERIFY SEAT OPENS STEP BY STEP, THEN HPC ACCOUNT AFFINITY: a workstation is never gated
         held = holds(claims_of(config_path(), origin_url(root)) if claims is None else claims, policy.integration)
         ranked = opened(ranked, held, lines)
-        live = any(card.verify and not card.stale(now) for card in cards)
-        opted = (live and opted_in(built, now)) if borrow is None else borrow
+        opted = (not mine and opted_in(built, now)) if borrow is None else borrow
         taken.defer = deferral(cards, now=now, borrow=opted, mine=mine)
     consider(taken, ranked, slice_s, lambda: clock() - began)
     answered = set()
@@ -392,3 +463,6 @@ def main(
     if (layout_refusal := scan_refusal(root)) is not None:
         emit(f'[tick] {layout_refusal}', err=True)
     return 0
+
+
+__provenance__ = ('original',)

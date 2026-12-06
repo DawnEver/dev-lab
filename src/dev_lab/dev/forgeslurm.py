@@ -445,3 +445,6 @@ def standing_of(build: Callable[[], Cluster]) -> tuple[Cluster | None, Standing 
         return slurm, slurm.standing(), ''
     except (RuntimeError, OSError, ValueError) as why:  # Slurm did not answer: an empty supply claims nothing
         return slurm, Standing(unmeasured('slurm')), str(why)
+
+
+__provenance__ = ('original',)

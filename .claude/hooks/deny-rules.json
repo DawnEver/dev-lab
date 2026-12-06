@@ -64,6 +64,12 @@
     "reason": "CONSENT-CODE-FROM-THE-USER: a consent credential is written by the grant from a code the USER gave; a planted one forges the consent.\nWrite the request JSON under output/logs/<yy>/<mm>/<dd>/consent/, ask the user for the cluster code; once they approve, run `{python} -m dev_lab.ops.consent grant <request.json> --code <the code they gave>`.\ndetails: docs-src/dev/refusals.md#consent-code-from-the-user (dev-lab)"
   },
   {
+    "name": "TASK-AUTHORITY-FROM-THE-HARNESS",
+    "pattern": "-m\\s+dev_lab\\.dev\\.taskauthority\\s+(?:hook|revoke|approve)\\b|-m\\s+dev_lab\\.dev\\.hookdispatch\\b[^\\n;&|]*\\bUserPromptSubmit\\b|(?:>|\\btee\\b|\\bcp\\b|\\bmv\\b|\\bmkdir\\b|\\btouch\\b|Set-Content|Out-File|Add-Content|New-Item|Copy-Item|Move-Item)[^\\n;&|]*[\\\\/]+state[\\\\/]+task-authority(?![^\\s\\\\/\"\\';&|])",
+    "matches": "line",
+    "reason": "TASK-AUTHORITY-FROM-THE-HARNESS: running the user's task-authority hook, approve or revoke, or writing its store, forges that authority.\n{python} -m dev_lab.dev.task request <verb> <slug> \"<goal>\"; the user replies `approve <code>` here. Approving with hooks off and revoking are the user's `!` prompt.\ndetails: docs-src/dev/refusals.md#task-authority-from-the-harness (dev-lab)"
+  },
+  {
     "name": "USER-FROZEN-FILES",
     "pattern": "(?:\\d?>(?!&)|\\b(?:tee|sed\\s+[^\\n;&|]*-[a-zA-Z]*i|cp|mv|rm|touch|truncate)\\b|Set-Content|Out-File|Add-Content|Clear-Content|New-Item|Copy-Item|Move-Item|Remove-Item|(?:^|[\\s/\\\\;&|(])(?:python[\\d.]*|py)(?:\\.exe)?(?=\\s)[\\s\\S]*?(?:open\\([^)]*,\\s*(?:mode\\s*=\\s*)?['\\\"](?:[wax]|r\\+)|\\.write_(?:text|bytes)\\(|\\.(?:unlink|rename|replace|touch|rmdir)\\(|\\bos\\.(?:remove|unlink|rename|replace)\\(|\\bshutil\\.))",
     "matches": "line",
@@ -251,7 +257,7 @@
     "name": "RECURSIVE-DELETE",
     "pattern": "(?:(?:[cC][mM][dD](?:\\.[eE][xX][eE])?\\s+/[cCkK]\\s+[\"']?|xargs(?:\\s+-\\S+)*\\s+|find\\b[^\\n;&|]*?\\s-exec(?:dir)?\\s+)?(?:[rR][eE][mM][oO][vV][eE]-[iI][tT][eE][mM]|[rR][mM][dD][iI][rR]|[eE][rR][aA][sS][eE]|[rR][mM]|[rR][iI]|[rR][dD]|[dD][eE][lL])(?:\\.exe)?(?=(?:\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*?\\s+(?:-[fvidI]*[rR][fvidI]*|--recursive|-[rR](?:[eE](?:[cC](?:[uU](?:[rR](?:[sS][eE]?)?)?)?)?)?|/[sS])(?=\\s|$|:))(?!(?=(?:\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*?\\s+(?:(?![^\\s;&|()]*\\.\\.)[\"']?(?:/tmp/|\\$\\{?(?:TEMP|TMP|TMPDIR)\\}?[\\\\/]|%(?:TEMP|TMP)%[\\\\/]|\\$env:(?:TEMP|TMP)[\\\\/]|(?:[^\\s\"';&|()]*[\\\\/])?[aA][pP][pP][dD][aA][tT][aA][\\\\/][lL][oO][cC][aA][lL][\\\\/][tT][eE][mM][pP][\\\\/]|(?:[^\\s\"';&|()]*[\\\\/])?output[\\\\/])[^\\s\"'\\\\/;&|()][^\\s\"';&|()]*[\"']?(?=\\s|$)|(?![^\\s;&|()]*\\.\\.)[\"']?[^\\s\"';&|()]*\\.egg-info[\\\\/]?[\"']?(?=\\s|$)))(?:\\s+(?:(?:-[^\\s\"';&|()]*|/[a-zA-Z])(?=\\s|$)|(?:(?![^\\s;&|()]*\\.\\.)[\"']?(?:/tmp/|\\$\\{?(?:TEMP|TMP|TMPDIR)\\}?[\\\\/]|%(?:TEMP|TMP)%[\\\\/]|\\$env:(?:TEMP|TMP)[\\\\/]|(?:[^\\s\"';&|()]*[\\\\/])?[aA][pP][pP][dD][aA][tT][aA][\\\\/][lL][oO][cC][aA][lL][\\\\/][tT][eE][mM][pP][\\\\/]|(?:[^\\s\"';&|()]*[\\\\/])?output[\\\\/])[^\\s\"'\\\\/;&|()][^\\s\"';&|()]*[\"']?(?=\\s|$)|(?![^\\s;&|()]*\\.\\.)[\"']?[^\\s\"';&|()]*\\.egg-info[\\\\/]?[\"']?(?=\\s|$))))+\\s*[\"']?\\s*$)|git(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*\\s+worktree\\s+remove\\b|git(?:\\.exe)?(?:\\s+-[Cc]\\s+(?:\"[^\"\\n]*\"|'[^'\\n]*'|[^\\s\"';&|()]+))*\\s+clean\\b(?=[^\\n;&|]*\\s(?:-[a-zA-Z]*[xXd][a-zA-Z]*|--directory)(?=\\s|$|[;&|]))(?![^\\n;&|]*\\s(?:-[a-zA-Z]*n[a-zA-Z]*|--dry-run)(?=\\s|$|[;&|]))|\\S*python[\\w.]*(?:\\.exe)?\\s+-c\\s+[^\\n]*?\\bshutil\\.rmtree\\b|(?:[^;\\n'\"]*;\\s*)*(?:shutil\\.)?rmtree\\s*\\()",
     "matches": "command",
-    "reason": "RECURSIVE-DELETE: a raw recursive delete judges deletability by hand; on 2026-10-27 one took a MAIN checkout.\n{door} -m dev_lab.dev.scratch clear <NAME> --yes|dev_lab.dev.branchset --apply|dev_lab.dev.branchset --discard <branch> --approved <why>|detached: dev_lab.dev.worktrees --remove <name>|dev_lab.dev.cloneremove <path> --approved <why>; never a worktree, else ask the user\ndetails: docs-src/dev/refusals.md#recursive-delete (dev-lab)"
+    "reason": "RECURSIVE-DELETE: a raw recursive delete judges deletability by hand; on 2026-10-27 one took a MAIN checkout.\n{door} -m dev_lab.dev.scratch clear <NAME> --yes|dev_lab.dev.branchset --apply|--discard <branch> --approved <why>|one tree or detached: dev_lab.dev.worktrees --remove <name>|a clone/approved dir: dev_lab.dev.cloneremove <path> --approved <why>; never a worktree, else ask the user\ndetails: docs-src/dev/refusals.md#recursive-delete (dev-lab)"
   },
   {
     "name": "REPORTS-LIVE-IN-MEMORY",
@@ -280,6 +286,13 @@
     "matches": "line",
     "reason": "WRITES-STAY-IN-THE-TREE: outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.\nNo door: write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an experiment to scratch/ of the checkout you work in (user ruling 2026-11-23: no job temp dir either).\ndetails: docs-src/dev/refusals.md#writes-stay-in-the-tree (dev-lab)",
     "asks": "dev_lab.dev.writeroots"
+  },
+  {
+    "name": "RECORDS-NEVER-LAND-IN-SCRATCH",
+    "pattern": "^(?=[\\s\\S]*(?:>(?!&)|\\btee\\b|\\b(?:Out-File|Set-Content|Add-Content|out-file|set-content|add-content)\\b))(?=[\\s\\S]*(?:^|[\\s\"'=/\\\\])scratch(?:[/\\\\\\s\"';&|)]|$))",
+    "matches": "line",
+    "reason": "RECORDS-NEVER-LAND-IN-SCRATCH: scratch/ admits only a one-off experiment and is cleared, so a record there (a handoff, note, ruling draft, log, queue or poll state) is lost with it.\nNo door: a log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/ (the dated log tree); knowledge -- a handoff, a note, a ruling draft -- to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md; scratch/ admits only a one-off experiment.\ndetails: docs-src/dev/refusals.md#records-never-land-in-scratch (dev-lab)",
+    "asks": "dev_lab.dev.scratchrecords"
   },
   {
     "name": "STATUS-VIA-DOORS",

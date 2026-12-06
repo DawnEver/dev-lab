@@ -122,3 +122,6 @@ def serve_off(serves: Mapping[str, bool], account: str, *, alarm: Callable[[Alar
     return _episode(f'serve-off:{account}', on=off, raise_=lambda: alarm(
         Alarm(FLEET, repo, subject, body, about=f'serve-off:{account}')
     ))  # fmt: skip
+
+
+__provenance__ = ('original',)

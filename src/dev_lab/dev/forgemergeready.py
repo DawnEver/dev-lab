@@ -26,6 +26,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgemerge import EXTERNAL, Decision, external, judged
 from dev_lab.dev.forgemergecall import MergeRefused, merge
+from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.lanepolicy import (
@@ -75,8 +76,7 @@ def ready(root: Path, client: Client, number: int) -> str:
         decision = Decision((undeclared or f'a PR into {policy.integration}, not {pull.base}',), '')
     elif pull.draft:  # D53: pending, naming the ready door -- it waits on its author, not on a check
         return waiting(client, pull) or f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} pending: draft'
-    elif is_held(pull.labels):  # HOLD: pending, naming the release door -- it waits on its holder, not on a check
-        said = HELD.format(n=number)
+    elif said := _stopped(client, pull):  # pending, naming its door -- it waits on its holder, not on a check
         _decide(client, pull.head_sha, 'pending', said)
         return f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} pending: {said}'
     elif external(client, pull):  # pending: it waits on a maintainer, never on a check
@@ -103,6 +103,14 @@ def ready(root: Path, client: Client, number: int) -> str:
     if unpassed := decision.unreviewed or decision.review:
         client.issue_comment(number, f'Merged WITHOUT a passing review (advisory) -- {unpassed}')
     return said
+
+
+def _stopped(client: Client, pull: PullRequest) -> str:
+    """Why a holder stops *pull* -- its HOLD, naming the release door, or the landing pause (D132) -- else ``''``."""
+    if is_held(pull.labels):
+        return HELD.format(n=pull.number)
+    stop = paused(client)
+    return '' if stop is None else refusal(stop)
 
 
 def _decide(client: Client, head: str, state: str, why: str) -> None:
@@ -219,3 +227,6 @@ def _cause(error: BaseException) -> str:
         argv = error.cmd if isinstance(error.cmd, str) else ' '.join(map(str, error.cmd[:4]))
         return f'`{argv}` timed out after {error.timeout:g} s'
     return f'{type(error).__name__}: {error}'
+
+
+__provenance__ = ('original',)
