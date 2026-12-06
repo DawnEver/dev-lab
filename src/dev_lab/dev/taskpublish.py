@@ -5,7 +5,9 @@
   v1 #1 57502: a shared clone behind origin had its push ref-rejected and its writes stranded (ahead 33, behind
   90); a merge that conflicts is aborted, leaving the clone clean, and refused naming the merge door. v1 #2117: a
   push ref-rejected because another seat moved origin between the merge and the push re-fetches, re-merges and
-  re-pushes, at most :data:`RACE_ATTEMPTS` rounds with a jittered :data:`RACE_BACKOFF_S` pause, never forced. A failed
+  re-pushes, at most :data:`RACE_ATTEMPTS` rounds with a jittered :data:`RACE_BACKOFF_S` pause, never forced. An id
+  origin minted concurrently (``B<n>``, ``D<n>``, ``O<n>``, ``Q<n>``) is first renumbered on the local side and two
+  appends to one backlog merged (:mod:`dev_lab.dev._task_numbers`). A failed
   publish is REPORTED by name with its door and never raised: the local write already stands;
 * :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand: the one a diverged ledger
   clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
@@ -31,6 +33,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
+from dev_lab.dev import _task_numbers
 from dev_lab.dev._task_io import GIT, git, locked
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskledger import ledger
@@ -136,8 +139,12 @@ def _merged(root: Path) -> str | None:
         return None
     if git(root, 'merge-base', '--is-ancestor', upstream, 'HEAD')[0] == 0:
         return None
-    code, said = git(root, 'merge', '-q', '--no-edit', upstream)
+    code, base = git(root, 'merge-base', 'HEAD', upstream)
     if code == 0:
+        for line in _task_numbers.renumber(root, base, upstream):
+            emit(f'[task] {line}', err=True)
+    code, said = git(root, 'merge', '-q', '--no-edit', upstream)
+    if code == 0 or _resolved(root):
         return None
     git(root, 'merge', '--abort')
     reason = said.splitlines()[-1] if said else f'exit {code}'
@@ -146,6 +153,17 @@ def _merged(root: Path) -> str | None:
         f'the local write stands, unpublished.\nDoor: git -C {root.as_posix()} merge {upstream} '
         f'(resolve, commit), then {door(root)}'
     )
+
+
+def _resolved(root: Path) -> bool:
+    """Settle a merge whose every conflict is a ``BACKLOG.md`` (:func:`~dev_lab.dev._task_numbers.resolve_backlog`)."""
+    code, said = git(root, 'diff', '--name-only', '--diff-filter=U')
+    conflicted = said.splitlines() if code == 0 else []
+    if not conflicted or not all(
+        p.endswith('/BACKLOG.md') and _task_numbers.resolve_backlog(root, p) for p in conflicted
+    ):
+        return False
+    return git(root, 'commit', '-q', '--no-edit')[0] == 0
 
 
 def refresh(root: Path) -> str | None:

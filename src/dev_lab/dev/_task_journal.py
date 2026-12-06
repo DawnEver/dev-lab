@@ -21,6 +21,7 @@ import re
 import tomllib
 from collections.abc import Callable, Sequence
 from functools import partial
+from pathlib import Path
 from typing import Final
 
 from lab_commons.log import emit
@@ -80,6 +81,7 @@ def append(
         raise TaskRefused(msg)
     if verb == 'decide' and said is not None:
         text = taskjournal.ruled(text, said.words, said.session, said.day)
+    _number_fresh(root, verb, dry_run=dry_run)
     with locked(root):
         found = open_record(root, slug)
         journal = found.journal
@@ -100,6 +102,12 @@ def append(
         if not dry_run:
             commit(root, f'chore(tasks): {slug} {label.split()[0]}', f'{slug}/JOURNAL.md')
     return line
+
+
+def _number_fresh(root: Path, verb: str, *, dry_run: bool) -> None:
+    """Fetch origin before *verb* mints an id; a clone left stale is said, and publish renumbers what still races."""
+    if verb in {'decide', 'open-item'} and not dry_run and (stale := taskpublish.refresh(root)):
+        emit(stale, err=True)
 
 
 def _cited(found: taskjournal.Record, cited: str) -> str:
