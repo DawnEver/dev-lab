@@ -259,3 +259,62 @@ def test_the_bridge_interpreter_is_spelled_for_the_host_s_platform(
     """
     monkeypatch.setattr(devprofile, 'current_os_name', lambda: renderer)
     assert devprofile.bridge_python(LIVE, declared) == spelled
+
+
+#: A host class written once (user ruling 2026-12-06): the vendors, capabilities and writable roots its hosts repeat.
+PROFILED = (
+    FAMILY
+    + """
+[profiles.strong.dev.vendors.jmag]
+seats = 4
+version = "25.2"
+
+[profiles.strong.capabilities.jmag]
+in_use = { process = ["jam.exe"] }
+
+[profiles.strong.capabilities.workstation]
+
+[profiles.strong.writeroots]
+allow = ["{repos}"]
+"""
+)
+
+
+def test_a_host_names_its_profile_and_renders_its_tables_under_its_own(tmp_path: Path) -> None:
+    clone = _clone(tmp_path, PROFILED)
+    (clone / 'hosts' / 'ws.toml').write_text(
+        'profile = "strong"\n' + HOST + '[dev.vendors.jmag]\nhome = "C:/JMAG"\n\n[capabilities.plecs]\nseats = 1\n',
+        encoding='utf-8',
+    )
+    rendered = tomllib.loads(devhost.render(clone, 'ws', LIVE))
+    assert rendered['capabilities']['jmag'] == {'seats': 4, 'in_use': {'process': ['jam.exe']}}
+    assert rendered['capabilities']['plecs'] == {'seats': 1}, 'an extra of the host renders beside its profile'
+    assert rendered['capabilities']['workstation'] == {}
+    assert rendered['writeroots'] == {'allow': ['{repos}']}
+    assert 'profile' not in rendered, 'the profile is a source, never a machine fact'
+    assert 'profiles' not in rendered
+    dev = devdeclared.declared(clone / 'hosts' / 'ws.toml', clone / 'family.toml')
+    assert dev['vendors']['jmag'] == {'seats': 4, 'version': '25.2', 'home': 'C:/JMAG'}
+    assert check_family(clone / 'family.toml') == []
+    assert check_host(clone / 'hosts' / 'ws.toml', clone / 'family.toml') == []
+
+
+def test_a_host_restating_its_profile_or_naming_none_is_refused(tmp_path: Path) -> None:
+    """PLANTED CONTROL: one fact, one place -- a profile leaf in the host file, even equal, is refused by name."""
+    clone = _clone(tmp_path, PROFILED)
+    host = clone / 'hosts' / 'ws.toml'
+    host.write_text('profile = "strong"\n' + HOST + '[dev.vendors.jmag]\nseats = 4\n', encoding='utf-8')
+    (line,) = check_host(host, clone / 'family.toml')
+    assert 'dev.vendors.jmag.seats restates profile "strong"' in line, line
+    with pytest.raises(ValueError, match='restates profile'):
+        devhost.render(clone, 'ws', LIVE)
+    host.write_text('profile = "weak"\n' + HOST, encoding='utf-8')
+    (line,) = check_host(host, clone / 'family.toml')
+    assert 'profile = "weak" names no family.toml [profiles.weak] (declared: strong)' in line, line
+
+
+def test_a_profile_holds_only_the_tables_a_host_class_shares(tmp_path: Path) -> None:
+    clone = _clone(tmp_path, PROFILED + '\n[profiles.strong.dev]\nhpc = ["research"]\n')
+    (line,) = check_family(clone / 'family.toml')
+    assert '[profiles.strong] dev.hpc is not a profile table' in line, line
+    assert 'a profile holds dev.vendors, capabilities, writeroots' in line, line

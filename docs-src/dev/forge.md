@@ -205,7 +205,7 @@ heavy JMAG work is declared on the box's ledger (step 8), and a local run takes 
   never one of your dev checkouts (user ruling 2026-10-26). Check the drive first (`Get-PSDrive C`), leaving
   room for JMAG's own scratch.
 - The registry role: this machine's entry in the synced `hosts.json` carries role `"forge"`, and
-  `~/.config/lab-commons/config.toml` names it (`[workstation] registry = "<path>"`); see the rule below.
+  it is synced under this user's OneDrive sync root (`Sync/workstation/jmag-job-system/hosts.json`, found from `OneDriveCommercial`, `OneDrive` or `OneDriveConsumer`, never declared); see the rule below.
 
 **2. dev-lab serve checkout and bootstrap**, cloned straight to where the deploy keeps it:
 
@@ -254,9 +254,6 @@ A workstation declares no `[deploy]`: nothing moves its checkouts between deploy
 **6. The machine file a JMAG workstation ends with** (four seats):
 
 ```toml
-[workstation]
-registry = "<synced folder>/hosts.json"
-
 [capabilities.workstation]
 
 [capabilities.jmag]
@@ -296,10 +293,9 @@ also covers the work the person is ABOUT to start.
 Where a sha stands is read from the forge, from any machine: `python -m dev_lab.dev.forge queue`.
 
 **Which workstation may deploy is declared in ONE place**: the synced workstation registry `hosts.json`
-(`{"hosts": [{"name", "computer", "roles": [...], ...}]}`), named per machine by
-`[workstation] registry = "<path>"` in `~/.config/lab-commons/config.toml`. Its entry is the one whose `computer`
+(`{"hosts": [{"name", "computer", "roles": [...], ...}]}`), found per machine under this user's OneDrive sync root (`Sync/workstation/jmag-job-system/hosts.json`, found from `OneDriveCommercial`, `OneDrive` or `OneDriveConsumer`, never declared). Its entry is the one whose `computer`
 equals `COMPUTERNAME` (case-insensitive), else the one whose `name` does. `workstation deploy` refuses with no
-registry declared, and on a host whose entry lacks role `"forge"`, naming the registry and the role to add.
+registry found (naming where it looked and the OneDrive sync to do), and on a host whose entry lacks role `"forge"`, naming the registry and the role to add.
 The cluster serve (`lab_commons.hpc`) does not read the registry.
 
 ## Claims

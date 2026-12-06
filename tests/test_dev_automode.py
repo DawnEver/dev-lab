@@ -1,7 +1,7 @@
 """REPO-AUTOMODE: ``.claude/automode.json`` is machine-local, derived, gitignored, and never committed.
 
 PLANTED CONTROLS: a checkout without the family ignore line DOES track the file; the leak scan DOES see a planted
-host; a machine file with no registry writes nothing and says why.
+host; a machine with no registry found writes nothing and says why.
 """
 
 from __future__ import annotations
@@ -36,6 +36,7 @@ from dev_lab.dev.automode import (
     spelled_commands,
 )
 from dev_lab.dev.famtests.visibility import plant_checkout
+from dev_lab.dev.workstationregistry import LAYOUT, ONEDRIVE_ROOTS
 
 _GIT = shutil.which('git') or 'git'
 
@@ -160,9 +161,6 @@ def test_the_leak_scan_sees_a_planted_fleet_fact() -> None:
 
 
 _MACHINE = """\
-[workstation]
-registry = "{registry}"
-
 [hpc]
 reach = ["research"]
 
@@ -187,11 +185,15 @@ def test_the_fleet_reads_a_budget_spelled_with_its_unit(tmp_path: Path, monkeypa
     A lab-commons below dev-lab's declared floor was installed; this pins the floor's reader of the budget
     ``core_time = "<n> h"``. PLANTED CONTROL: the retired ``core_hours`` spelling is refused naming its successor.
     """
-    registry = tmp_path / 'registry.json'
+    registry = tmp_path.joinpath(*LAYOUT)
+    registry.parent.mkdir(parents=True)
     registry.write_text('{"hosts": []}', encoding='utf-8')
+    for name in ONEDRIVE_ROOTS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('OneDrive', str(tmp_path))
     machine = tmp_path / 'config.toml'
     monkeypatch.setenv('LAB_COMMONS_CONFIG', str(machine))
-    spelled = {'registry': registry.as_posix(), 'budget': 'core_time', 'value': '"20000 h"'}
+    spelled = {'budget': 'core_time', 'value': '"20000 h"'}
     machine.write_text(_MACHINE.format(**spelled), encoding='utf-8')
     (grant,) = read_fleet().grants
     assert grant.budget is not None
@@ -202,11 +204,13 @@ def test_the_fleet_reads_a_budget_spelled_with_its_unit(tmp_path: Path, monkeypa
 
 
 def test_an_unreadable_source_writes_nothing_and_says_why(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """PLANTED CONTROL: a machine file with no registry -- a cluster login node -- is inconclusive, by name."""
+    """PLANTED CONTROL: a machine with no OneDrive registry -- a cluster login node -- is inconclusive, by name."""
     work = _repo(tmp_path)
     machine = tmp_path / 'config.toml'
     machine.write_text('[hpc]\n', encoding='utf-8')
     monkeypatch.setenv('LAB_COMMONS_CONFIG', str(machine))
+    for name in ONEDRIVE_ROOTS:
+        monkeypatch.delenv(name, raising=False)
     with pytest.raises(SourcesUnavailable, match='registry'):
         read_fleet()
     said: list[str] = []

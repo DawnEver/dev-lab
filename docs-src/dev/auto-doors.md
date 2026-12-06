@@ -110,8 +110,8 @@ them in git history (user ruling 2026-10-23). `dev_lab.dev.automode` renders
    `POLICY`, the repo's own standing intents as prose in `[tool.dev_lab.policy] intents` and its CLI doors' intents
    (`[tool.dev_lab.cli_doors]`, the same row as their allow rows) (the retired
    `[tool.dev_lab.automode] declares` is refused by name), and the repo's `origin` and branch set.
-2. **The machine's fleet sources**: the synced workstation registry `hosts.json` (its path in the machine file's
-   `[workstation] registry`), each workstation with its computer, address and roles; and the machine file's
+2. **The machine's fleet sources**: the synced workstation registry `hosts.json` (found under the OneDrive sync root,
+   `dev_lab.dev.workstationregistry.located`), each workstation with its computer, address and roles; and the machine file's
    `[[hpc.grant]]` accounts with their login hosts.
 
 It is rendered by the dependency door's bootstrap and sync, and by

@@ -7,7 +7,10 @@ layers, one way, each fact in one place:
    (``[hpc]``, ``[ai_lab]``, ``[consent]``, ``[breakglass]``, ``[ssh]`` ...) and the shared ``[dev]`` keys;
 2. HOST (``hosts/<name>.toml``): one machine's facts -- ``[dev]`` and the :data:`MACHINE_TABLES` it reads; for an
    HPC ACCOUNT (``hosts/<cluster>-<user>.toml``, :mod:`dev_lab.dev.accounthost`) its own ``[deploy]``,
-   ``[schedule]``, ``[hpc.paging]`` and ``[capabilities]``, with ``[deploy] role`` derived from its family grant;
+   ``[schedule]``, ``[hpc.paging]`` and ``[capabilities]``, with ``[deploy] role`` derived from its family grant.
+   A host of a class names its family profile, ``profile = "<name>"``: the tables its class shares
+   (``[dev.vendors.*]``, ``[capabilities.*]``, ``[writeroots]``) are read from ``[profiles.<name>]`` under the host
+   file, never restated in it (:func:`dev_lab.dev.devprofile.with_profile`);
 3. LOCAL: what stays on the machine -- every table of the live file neither layer declares (``[repos]`` paths,
    personal ``[user]`` preferences), preserved by the render, never invented. Credentials are in no layer: a path
    may be declared, a value never.
@@ -82,7 +85,8 @@ from dev_lab.dev._devhost_layers import family_facts_stay_home
 from dev_lab.dev._machinefile import dumps, merged
 from dev_lab.dev.backedup import backups_dir, replace_backed_up
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.devdeclared import OWN_TABLE, declared, declared_by, layered, merge
+from dev_lab.dev.devdeclared import OWN_TABLE, declared, declared_by, layered
+from dev_lab.dev.devprofile import merge
 from dev_lab.dev.devschema import CHANNELS_TABLE, hpc_reach
 from dev_lab.dev.harness import context
 from dev_lab.dev.hpcaccount.grantslice import Unreadable, read_machine
