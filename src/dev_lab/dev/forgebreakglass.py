@@ -69,6 +69,7 @@ from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgedraft import mark_ready
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import Wall, counts_as_verdict
+from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
@@ -457,6 +458,9 @@ def merge_main(
         return 2
     root = Path.cwd() if cwd is None else cwd
     client = client or client_for(root)
+    if (stop := paused(client)) is not None:  # D132: the landing pause, refused before anything is sent
+        emit(f'[breakglass] REFUSED: {refusal(stop)}', err=True)
+        return 2
     if gates is None:
         from dev_lab.dev import forgelanding  # noqa: PLC0415 -- 4 s of imports, read only when a merge is gated
 

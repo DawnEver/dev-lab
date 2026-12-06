@@ -30,7 +30,8 @@ One request is one JSON line with an ``action``:
   the cap, for a repo not in
   ``[ops.breakglass] repos``, a short reason, a declaration the forge cannot serve, a PR not open, not into the repo's
   declared integration branch, whose head is not the one shown, or that carries the ``hold`` label (user ruling
-  D48, 2026-11-17: refused naming ``forge pr release <N>``, :mod:`dev_lab.dev.forgehold`) -- NEVER for its tests
+  D48, 2026-11-17: refused naming ``forge pr release <N>``, :mod:`dev_lab.dev.forgehold`), or while landing is paused
+  (D132, :mod:`dev_lab.dev.forgepause`; a ``promote`` too) -- NEVER for its tests
   (user ruling 2026-11-11: the wave waives them too): unrun, pending or red, it merges, and its test state at
   merge time (:func:`dev_lab.ops.wave.tests_at`) is
   named in the comment, the audit line and the wave's summary. A red naming a failure subject the base's same red
@@ -82,6 +83,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR, is_held
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
+from dev_lab.dev.forgepause import refusal
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lanepolicy import Policy, policy_from
 from dev_lab.dev.roles import TESTS, roles_of_url
@@ -97,7 +99,7 @@ from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
 
-__all__ = ['BreakglassRefused', 'ConsentWanted', 'Held', 'HeldBack', 'Server', 'merge_message']
+__all__ = ['BreakglassRefused', 'ConsentWanted', 'Held', 'HeldBack', 'Paused', 'Server', 'merge_message']
 
 _HOUR = 3600.0
 
@@ -131,6 +133,16 @@ def _labels_admit(forge: Forge, pr: int) -> None:
     if is_held(carried):  # D48: break-glass honors the hold, as the merge tick does
         msg = f'#{pr} is held (label `{HOLD_LABEL}`): release it with `{RELEASE_DOOR.format(n=pr)}` first'
         raise Held(msg)
+
+
+class Paused(HeldBack):
+    """Landing is paused (:mod:`dev_lab.dev.forgepause`, D132): nothing lands, by hand or swept, until resumed."""
+
+
+def _pause_admit(forge: Forge) -> None:
+    """Refuse every landing while *forge*'s repository stands paused, naming who, why, since when and the door."""
+    if (stop := forge.paused()) is not None:
+        raise Paused(refusal(stop))
 
 
 #: The merge-commit trailer naming the commit a ``merge`` with ``at`` landed.
@@ -381,6 +393,7 @@ class Server:
             msg = f'a reason of at least {self.role.min_reason} characters is required'
             raise BreakglassRefused(msg)
         forge = self.forge_for(url)
+        _pause_admit(forge)
         try:
             policy = policy_from(forge.declaration(asked.sha), f'{asked.repo}@{asked.sha[:12]}:pyproject.toml')
         except ValueError as unread:
@@ -426,6 +439,7 @@ class Server:
         if found != asked.head:
             msg = f'#{asked.pr} head is {found[:12]}, not the {asked.head[:12]} you were shown: re-run the verb'
             raise BreakglassRefused(msg)
+        _pause_admit(forge)
         _labels_admit(forge, asked.pr)
         return forge, policy
 
