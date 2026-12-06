@@ -97,3 +97,7 @@ def owner(pid: int) -> int | None:
         if env.get(name, '').isdigit():
             return int(env[name])
     return None
+
+
+# ORIGINAL: 2026-12-05, the agent session owning a process, read from its inherited environment
+__provenance__ = ('original',)

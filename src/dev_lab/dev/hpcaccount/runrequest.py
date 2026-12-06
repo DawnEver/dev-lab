@@ -77,3 +77,7 @@ def run_pass(
     for line in lines[:-1] if lines and lines[-1].startswith('rc=') else lines:
         say(line)
     return 0 if lines and lines[-1] == 'rc=0' else 2
+
+
+# ORIGINAL: 2026-12-04, one on-demand pass of a research seat (D124(1))
+__provenance__ = ('original',)
