@@ -1152,6 +1152,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'load only to find the stable interpreter'
     ),
     (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import sessioncheck',
+    ): 'same trampoline: Stop never pays the SessionStart checks (repomaint, the venv and dep imports: seconds cold)',
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import sessionlanes',
+    ): 'same trampoline: SessionStart never pays the Stop census and its forge-stamp imports',
+    (
         'src/dev_lab/dev/taskdecider.py',
         'PLC0415',
         'from dev_lab.dev.native_session import machine_name',
