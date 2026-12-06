@@ -229,7 +229,9 @@ def test_every_phase_says_a_line_and_the_inner_deploy_runs_unbuffered(tmp_path: 
     deploy = calls[3]
     assert deploy[1:4] == ['-u', '-m', 'dev_lab.dev.hpcaccount']
     phases = [line.split(' -- ', 1)[0] for line in said]
-    assert phases[:4] == [
+    assert phases[:6] == [
+        '[deploy] fetch',
+        '[deploy] worktree',
         'deploy-fleet: deploying origin/main ' + calls[0][-1] + ' from ' + calls[0][6],
         'deploy-fleet: bootstrapping the worktree',
         'deploy-fleet: bootstrapped; starting the deploy',

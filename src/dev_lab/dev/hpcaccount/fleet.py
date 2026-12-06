@@ -80,7 +80,7 @@ from dev_lab.dev.hpcaccount.fleetguard import deploy_root, serving_twice_refusal
 from dev_lab.dev.hpcaccount.grantslice import grant_slice
 from dev_lab.dev.hpcaccount.spec import DEFAULT_TICK_WALL, KIT, paths_of_root, tick_wall_of
 from dev_lab.dev.hpcaccount.stayedbehind import Row, settled
-from dev_lab.dev.hpcaccount.transport import Started, describe, live_host, outcomes, start
+from dev_lab.dev.hpcaccount.transport import PROBE_S, Started, describe, live_host, outcomes, start
 from dev_lab.dev.machinehome import default_layout
 from dev_lab.dev.pythontoolchain import VERSION, minor_check
 from dev_lab.dev.venvpointer import shell_interpreter
@@ -444,6 +444,7 @@ def deploy_fleet(
     for user in accounts or sorted(fleet):
         grant = fleet[user]
         path = dated_log(home, f'{user}.log', base=_BASE, kind=KIND)
+        say(f'[deploy] {user}: target -- reading its layer; a login node is probed when it names none ...')
         target = _target(grant, source, division)
         if isinstance(target, str):
             say(target)
@@ -510,6 +511,7 @@ def _launched(
     user: str, path: Path, dest: str, command: str, *, launch: Launch, say: Callable[[str], None]
 ) -> int | Started | None:
     """*launch* the account's deploy into its log; ``None`` when it was refused before it ran (said and logged)."""
+    say(f'[deploy] {user}: remote -- proving the SSH path to {dest} (BatchMode, {PROBE_S:.0f} s), then starting ...')
     with path.open('a', encoding='utf-8') as log:
         try:
             return launch(dest, command, log)

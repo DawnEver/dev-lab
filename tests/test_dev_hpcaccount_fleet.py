@@ -899,3 +899,11 @@ def test_a_fleet_deploy_that_refuses_or_breaks_an_account_raises_one_run_alarm(t
     (alarm,) = run(1)
     assert (alarm.kind, alarm.about, alarm.repo) == (RUN, 'deploy-fleet', _URL)
     assert '1 not 0' in alarm.body
+
+
+def test_deploy_says_each_phase_as_it_starts(tmp_path: Path) -> None:
+    """Measured 2026-12-06: a deploy that printed nothing for 50 min; each account's phase is said before it runs."""
+    _, _, said = _run(tmp_path, ('alice',))
+    phases = [line for line in said if line.startswith('[deploy] alice: ')]
+    assert [p.split(': ', 1)[1].split(' ', 1)[0] for p in phases] == ['target', 'remote']
+    assert said.index(phases[0]) < said.index(phases[1])
