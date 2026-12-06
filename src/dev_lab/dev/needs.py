@@ -18,6 +18,8 @@ A need IS a resource marker (:attr:`Need.marker`: the tool name, the OS name, ``
 ``data_<store>``), so the existing need-set routing applies unchanged: the marker must be declared in
 ``[tool.lab_commons.tests] resources``, a test's part is its need-set (:mod:`lab_commons.hpc.needsets`), and
 only a host whose capability covers that part produces it (:func:`lab_commons.compute.admission.admit`).
+A bare :data:`dev_lab.dev.gpuneeds.NEEDS` marker (``learn``, ``symbolic``) is a ``gpu`` need: present where the
+box's probed GPU qualifies (:func:`dev_lab.dev.gpuneeds.shortfall`), never by declaration.
 An unregistered need, or one whose marker the repo does not declare (its test would land in ``base`` and run
 everywhere), is refused BY NAME at collection.
 
@@ -41,10 +43,12 @@ from pathlib import Path
 from typing import Final, cast
 
 import pytest
+from lab_commons.box import Capacity
 from lab_commons.compute.presence import declared_versions, probe
 from lab_commons.compute.probe import OS_NAMES
 from lab_commons.compute.toolchecks import CHECKS
 
+from dev_lab.dev import gpuneeds
 from dev_lab.dev.harness import child_env
 
 __all__ = [
@@ -66,6 +70,8 @@ MARK: Final = 'needs'
 #: The kinds a need may name; a bare name is a ``tool``.
 KINDS: Final = ('tool', 'os', 'extra', 'data')
 _RESOURCES: Final = '[tool.lab_commons.tests] resources'
+#: The kind of a bare :data:`dev_lab.dev.gpuneeds.NEEDS` marker: judged by the box's GPU probe, never spelled.
+_GPU: Final = 'gpu'
 _DATA: Final = '[tool.dev_lab.needs] data'
 #: A requirement's distribution name: the leading identifier, before extras, versions, URLs or markers.
 _DIST: Final = re.compile(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)')
@@ -91,7 +97,7 @@ class Need:
     def marker(self) -> str:
         """The resource marker this need IS (:data:`lab_commons.box.machine.RESOURCE_NAME` spelling)."""
         name = self.name.lower().replace('-', '_').replace('.', '_')
-        return name if self.kind in {'tool', 'os'} else f'{self.kind}_{name}'
+        return name if self.kind in {'tool', 'os', _GPU} else f'{self.kind}_{name}'
 
 
 def _split(spelled: str) -> Need:
@@ -195,18 +201,26 @@ class Host:
     tool: Callable[[str], bool]
     installed: Callable[[str], bool]
     environ: Mapping[str, str] = field(default_factory=dict[str, str])
+    gpu: Callable[[], Capacity] = Capacity.read
 
     @classmethod
     def this(cls) -> Host:
         """The running host: its OS, the tool probe (cached per process), installed distributions, environment."""
-        return cls(OS_NAMES.get(sys.platform, sys.platform), cache(_tool_present), _installed, child_env())
+        return cls(OS_NAMES.get(sys.platform, sys.platform), cache(_tool_present), _installed, child_env(),
+                   cache(Capacity.read))  # fmt: skip
+
+    def _probed(self, need: Need) -> str | None:
+        """A tool's or a GPU need's reading: ``None`` when present, else why not."""
+        if need.kind == _GPU:
+            return gpuneeds.shortfall(self.gpu())
+        return None if self.tool(need.name) else f'tool {need.name} not present (lab_commons.compute.presence)'
 
     def missing(self, need: Need, *, root: Path) -> str | None:
         """``None`` when *need* is present here, else why it is missing -- the reading, named."""
         if need.kind == 'os':
             return None if need.name == self.system else f'os {need.name} wanted, this host runs {self.system}'
-        if need.kind == 'tool':
-            return None if self.tool(need.name) else f'tool {need.name} not present (lab_commons.compute.presence)'
+        if need.kind in {'tool', _GPU}:
+            return self._probed(need)
         manifest = _manifest(root)
         if need.kind == 'extra':
             rows = _table(manifest, 'project', 'optional-dependencies').get(need.name, [])
@@ -234,6 +248,8 @@ def _marker_need(marker: str, root: Path) -> Need | None:
     """The probe-able :class:`Need` a bare resource *marker* is, ``None`` when no kind can probe it."""
     if marker in CHECKS:
         return Need('tool', marker)
+    if marker in gpuneeds.NEEDS:
+        return Need(_GPU, marker)
     if marker in _registered('os', root):
         return Need('os', marker)
     for kind in ('extra', 'data'):
