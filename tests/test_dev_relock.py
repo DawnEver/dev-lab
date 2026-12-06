@@ -503,12 +503,10 @@ def test_the_render_kit_is_a_venv_holding_only_dev_lab(monkeypatch, tmp_path: Pa
     )
     monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: 'uv')
     ran: list[list[str]] = []
-    python = relock.render_kit(
-        tree,
-        tmp_path / 'kit',
-        run=lambda argv, _cwd: ran.append(argv) or 0,
-        net=lambda argv, **_kw: ran.append(argv) or subprocess.CompletedProcess(argv, 0, '', ''),
+    monkeypatch.setattr(
+        relock, 'run_network_verb', lambda argv, **_kw: ran.append(argv) or SimpleNamespace(returncode=0)
     )
+    python = relock.render_kit(tree, tmp_path / 'kit', run=lambda argv, _cwd: ran.append(argv) or 0)
     assert [argv[1] for argv in ran] == ['venv', 'pip']
     assert ran[1][-2:] == ['-e', str(tree)]
     assert ran[1][ran[1].index('--python') + 1] == python
