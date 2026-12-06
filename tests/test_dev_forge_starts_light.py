@@ -29,7 +29,9 @@ _HEAVY = (
 def _loaded(*modules: str) -> set[str]:
     """The modules a fresh interpreter holds after importing *modules*."""
     probe = f'import json, sys\nimport {", ".join(modules)}\nprint(json.dumps(sorted(sys.modules)))'
-    done = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, check=True, timeout=300)
+    done = subprocess.run(
+        [sys.executable, '-c', probe], capture_output=True, text=True, encoding='utf-8', check=True, timeout=300
+    )
     return set(json.loads(done.stdout))
 
 
@@ -62,5 +64,5 @@ def test_a_verb_module_defers_what_one_subverb_reads(entry: str, absent: tuple[s
     only for ``audit`` and a gated merge.
     """
     loaded = _loaded(entry)
-    assert entry in loaded, 'PLANTED CONTROL: the probe reads what the import loaded'
+    assert 'lab_commons.log' in loaded, 'PLANTED CONTROL: the probe reads what the import loaded (both emit)'
     assert not loaded & set(absent), f'{entry} imported {sorted(loaded & set(absent))} as it loaded'

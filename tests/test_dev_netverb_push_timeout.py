@@ -20,7 +20,7 @@ _GIT = shutil.which('git') or 'git'
 
 
 def _git(repo: Path, *argv: str) -> str:
-    done = subprocess.run([_GIT, '-C', str(repo), *argv], capture_output=True, text=True, check=True)
+    done = subprocess.run([_GIT, '-C', str(repo), *argv], capture_output=True, text=True, encoding='utf-8', check=True)
     return done.stdout.strip()
 
 
