@@ -3,8 +3,9 @@
 ``python -m dev_lab.dev.task request ...`` records ONE request listing every item (:func:`items_of`):
 ``open <slug> "<goal>" [--seat <seat>]``, ``close <slug> [<slug> ...]``, ``seat <slug> <seat>``, ``modules <slug>
 <module>...``, or ``batch <file.toml>`` holding ``[[open]] slug=.. goal=.. [seat=..] [modules=[..]]`` and
-``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]`` tables (:func:`parse_file`); ``journal_only`` keeps those
-decisions in the journal only, as ``task close --journal-only`` does.
+``[[close]] slug=.. [journal_only=["D<n>", ..] | "all"]``, ``[[seat]] slug=.. seat=..`` and ``[[modules]] slug=..
+modules=[..]`` tables (:func:`parse_file`; D145: one code reseats or remodules many tasks); ``journal_only`` keeps
+those decisions in the journal only, as ``task close --journal-only`` does.
 The user's ONE ``approve <code>`` grants every item (:func:`dev_lab.dev.taskauthority.grant_from_prompt`), and
 ``task apply <code>`` (:func:`apply`) applies them in order through the ordinary verbs, so each item lands as its own
 journal line and commit -- history reads exactly as N single requests.
@@ -44,7 +45,7 @@ _FIELDS: Final = {
     'modules': ('slug', 'modules'),
 }
 #: The tables a batch file may hold.
-_TABLES: Final = ('open', 'close')
+_TABLES: Final = tuple(_FIELDS)
 _OPEN_ARGS: Final = 3
 _SEAT_ARGS: Final = 3
 #: A modules item: the slug and at least one module.
@@ -133,14 +134,14 @@ def check(root: Path, items: Sequence[dict[str, str]]) -> None:
 
 
 def parse_file(path: Path) -> list[dict[str, str]]:
-    """The items of a batch file: its ``[[open]]`` and ``[[close]]`` tables, in the order the file states them."""
+    """The items of a batch file: its tables, one per verb, in file order."""
     try:
         table = tomllib.loads(path.read_text(encoding='utf-8'))
     except (OSError, tomllib.TOMLDecodeError) as failed:
         msg = f'the batch file {path.as_posix()} does not read as TOML: {failed}'
         raise TaskRefused(msg) from None
     if extra := sorted(set(table) - set(_TABLES)):
-        msg = f'the batch file holds {", ".join(extra)}; its tables are [[open]] and [[close]]'
+        msg = f'the batch file holds {", ".join(extra)}; its tables are {", ".join(f"[[{t}]]" for t in _TABLES)}'
         raise TaskRefused(msg)
     items: list[dict[str, str]] = []
     for verb, rows in table.items():

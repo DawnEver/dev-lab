@@ -47,6 +47,7 @@ __all__ = [
     'belongs',
     'harness_projects',
     'off_harness',
+    'own_words',
     'session_here',
     'transcript_of',
     'unproven',
@@ -289,12 +290,20 @@ def _spaced(text: str) -> str:
     return ' '.join(text.split())
 
 
+def own_words(text: str) -> str:
+    """Typed *text* with its pasted blocks blanked out: what the user worded themselves.
+
+    A pasted block is fenced, tagged (the harness's pasted-content wrapper too) or ``>``-quoted.
+    """
+    return _QUOTED.sub(' ', text)
+
+
 def _holds(text: str, words: str) -> bool:
     """Whether typed *text* holds *words* in the user's own wording, outside its pasted blocks.
 
     A short reason must be all of the prompt's own words; a long one a phrase of them.
     """
-    own = _spaced(_QUOTED.sub(' ', text))
+    own = _spaced(own_words(text))
     if len(words.split()) < REASON_WORDS:
         return own == words
     return re.search(rf'(?<!\w){re.escape(words)}(?!\w)', own) is not None
