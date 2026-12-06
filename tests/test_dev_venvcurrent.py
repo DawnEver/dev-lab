@@ -417,8 +417,8 @@ def test_a_hardlink_another_tree_loads_is_not_held_by_this_tree(tmp_path: Path) 
     file only a loaded image path inside the tree is evidence.
     """
     env, mine, other = _hardlinked_env(tmp_path)
-    assert diskusage.held_file(env, probe=lambda _p: True, loaded=lambda: {os.path.normcase(other)}) is None
-    held = diskusage.held_file(env, probe=lambda _p: True, loaded=lambda: {os.path.normcase(mine)})
+    assert diskusage.held_file(env, probe=lambda p: p == mine, loaded=lambda: {os.path.normcase(other)}) is None
+    held = diskusage.held_file(env, probe=lambda p: p == mine, loaded=lambda: {os.path.normcase(mine)})
     assert held == mine, 'PLANTED CONTROL: a process loading the link inside the tree holds it'
 
 
@@ -427,7 +427,7 @@ def test_a_single_link_file_keeps_the_write_open_as_its_evidence(tmp_path: Path)
     env = built_env(tmp_path / 'env')
     (env / 'Lib').mkdir()
     (env / 'Lib' / 'mod.pyd').write_bytes(b'')
-    assert diskusage.held_file(env, probe=lambda _p: True, loaded=frozenset) == env / 'Lib' / 'mod.pyd'
+    assert diskusage.held_file(env, probe=lambda p: p.name == 'mod.pyd', loaded=frozenset) == env / 'Lib' / 'mod.pyd'
 
 
 def test_a_reclaim_the_census_cannot_see_a_holder_for_keeps_the_held_environment_whole(
