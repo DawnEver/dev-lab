@@ -105,6 +105,8 @@ _LINE: Final = re.compile(
     r'^(?P<path>[^\s:][^:\n]*?):[ \t]+(?P<cls>\S+)(?:[ \t]+--[ \t]*(?P<why>\S.*?))?[ \t]*$', re.MULTILINE
 )
 _GIT: Final = shutil.which('git') or 'git'
+#: The refusal's last header; every line after it is a declaration to paste, ``<class>`` and ``<why>`` to fill.
+PASTE_HEADER: Final = 'merge-resolution: Paste into the message, filling <class> and <why>:'
 _GIT_TIMEOUT_S: Final = 120
 _CONFLICTS_EXIT: Final = 1
 _PARENTS: Final = 2
@@ -198,7 +200,19 @@ def judge(root: Path, parents: Sequence[str], message: str) -> tuple[str, ...]:
 
 def pending(root: Path, message: str) -> tuple[str, ...]:
     """What *message* fails to declare about the merge being committed in *root*; empty for a non-merge."""
-    return judge(root, pending_parents(root) or (), message)
+    return undeclared(pending_conflicts(root), message)
+
+
+def pending_conflicts(root: Path) -> tuple[str, ...]:
+    """The files the merge being committed in *root* conflicts on; empty for a non-merge or an octopus."""
+    parents = pending_parents(root) or ()
+    return conflicted(root, parents) if len(parents) == _PARENTS else ()
+
+
+def paste(conflicts: Sequence[str], message: str) -> tuple[str, ...]:
+    """The declaration line, pre-filled with its path, for each of *conflicts* that *message* does not declare."""
+    declared = {m['path'] for m in _LINE.finditer(message)}
+    return tuple(f'{path}: <class> -- <why>' for path in sorted(set(conflicts) - declared))
 
 
 def unresolved(root: Path, base: str, head: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
@@ -254,10 +268,12 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit('merge-resolution: pass exactly the commit message file (git hands it to commit-msg)', err=True)
         return 1
     try:
-        problems = pending(_toplevel(), Path(args[0]).read_text(encoding='utf-8', errors='replace'))
+        message = Path(args[0]).read_text(encoding='utf-8', errors='replace')
+        conflicts = pending_conflicts(_toplevel())
     except (MergeAuditError, OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         emit(f'merge-resolution: commit REFUSED -- could not compute the conflicted set: {error}', err=True)
         return 1
+    problems = undeclared(conflicts, message)
     if not problems:
         return 0
     lines = [
@@ -265,6 +281,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         *(f'merge-resolution:   {line}' for line in problems),
         'merge-resolution: Remedy: one line per conflicted file, `<path>: <class> -- <why>`, then commit again.',
     ]
+    if lines_to_paste := paste(conflicts, message):
+        lines += [PASTE_HEADER, *lines_to_paste]
     emit('\n'.join(lines), err=True)
     return 1
 
