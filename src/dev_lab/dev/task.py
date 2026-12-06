@@ -439,15 +439,26 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
         said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {owner.seat or "(none)"}\n'
     else:
         slug = bound(cwd, args.task)
-    return said + _queue(args, root, slug)
+    stale = taskpublish.refresh(root) if args.verb == 'next' or not args.words else None
+    try:
+        answer = _queue(args, root, slug, cwd)
+    except TaskRefused as refused:
+        if stale:  # a queue read off a copy behind origin is no answer: say that first
+            msg = f'{stale}\n{refused}'
+            raise TaskRefused(msg) from None
+        raise
+    return said + (f'{stale}\n' if stale else '') + answer
 
 
-def _queue(args: argparse.Namespace, root: Path, slug: str) -> str:
+def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     """The work-queue verb on task *slug*."""
     words = args.words
     if args.verb == 'next':
-        item = taskbacklog.claim(root, slug, taskbacklog.session())
-        return f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+        served, item = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd))
+        return (
+            f'[task] next for {slug} (from {served} {item.source}): {item.line}\n'
+            f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served}'
+        )
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate)
         return f'[task] {slug} backlog: {item.line}'
