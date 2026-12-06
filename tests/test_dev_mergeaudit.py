@@ -479,3 +479,20 @@ def test_a_git_that_times_out_is_the_audits_refusal_naming_its_limit(
     monkeypatch.setattr(mergeaudit._door, 'run', slow)
     with pytest.raises(mergeaudit.MergeAuditError, match=r'git cat-file --batch timed out after \d+ s'):
         mergeaudit._git(repo, 'cat-file', '--batch', data=b'', timeout=7)
+
+
+def test_the_refusal_ends_with_ready_to_paste_trailers_that_pass_once_reasoned(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _pending_merge_dropping_b(repo)
+    monkeypatch.chdir(repo)
+    message = repo / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeaudit.main([str(message)]) == 1
+    _, marker, block = capsys.readouterr().err.partition(mergeaudit.PASTE_HEADER)
+    assert marker
+    pasted = block.strip().splitlines()
+    assert pasted == [f'{mergeaudit.TRAILER}: LOST test_b -- <reason>']
+    filled = [line.replace('<reason>', 'moved upstream') for line in pasted]
+    message.write_text('merge lane\n\n' + '\n'.join(filled) + '\n', encoding='utf-8')
+    assert mergeaudit.main([str(message)]) == 0
