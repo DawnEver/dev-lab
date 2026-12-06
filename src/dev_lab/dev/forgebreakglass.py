@@ -71,7 +71,7 @@ from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
 from dev_lab.dev.netverb import Attempt, run_network_verb
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
-from dev_lab.ops.consent.client import grant, preflight
+from dev_lab.ops.consent.client import await_code, grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint_send, reached, receipt_path
 from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
@@ -287,43 +287,6 @@ def _code_bounds(args: argparse.Namespace, home: Path | None) -> tuple[float, in
     return hours, merges
 
 
-#: How long ``--code-from`` waits for the code once the client is warm (a user reads a phone and types six digits).
-CODE_WAIT_S: Final = 600.0
-#: How often ``--code-from`` looks for the code file.
-CODE_POLL_S: Final = 0.2
-
-
-def await_code(
-    path: Path,
-    *,
-    wait_s: float = CODE_WAIT_S,
-    sleep: Callable[[float], None] = time.sleep,
-    clock: Callable[[], float] = time.monotonic,
-) -> str:
-    """The code written to *path* AFTER this client is warm, read the moment it appears; the file is removed.
-
-    A TOTP code lives one 30 s step, and starting this client (its imports, the transport) costs more than that
-    (incident lessons 6 and 12: codes dead on arrival). So the client starts first, says READY, and only then is the
-    code asked of the user and written to *path*; it is sent within the poll interval plus one round trip.
-
-    Raises:
-        ConsentRefused: nothing was written within *wait_s* -- no code was spent, so the door is to run again.
-
-    """
-    path.unlink(missing_ok=True)  # a stale code from an earlier run is never sent
-    emit(f'[breakglass] READY: warm and waiting {wait_s:.0f} s -- ask the user for a code NOW and write its six digits '
-         f'to {path} (one line); it is sent the moment it lands', err=True)  # fmt: skip
-    deadline = clock() + wait_s
-    while clock() < deadline:
-        if path.is_file() and (text := path.read_text(encoding='utf-8').strip()):
-            path.unlink(missing_ok=True)
-            return text
-        sleep(CODE_POLL_S)
-    msg = (f'no code reached {path} within {wait_s:.0f} s, so none was spent; door: run open --code-from again, then '
-           'ask the user once it says READY')  # fmt: skip
-    raise ConsentRefused(msg)
-
-
 def _granted(
     args: argparse.Namespace, home: Path | None, grant_: Grant, tap_: Tap, sleep: Callable[[float], None] = time.sleep
 ) -> dict[str, Any] | None:
@@ -336,7 +299,7 @@ def _granted(
         if args.via:
             written, _approver = tap_(wave, home=home)
         else:
-            code = await_code(Path(args.code_from), sleep=sleep) if args.code_from else args.code
+            code = await_code(Path(args.code_from), who='breakglass', sleep=sleep) if args.code_from else args.code
             written = grant_(request, code=code, home=home)
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[breakglass] the {WAVE} grant was refused, nothing opened: {refused}', err=True)
