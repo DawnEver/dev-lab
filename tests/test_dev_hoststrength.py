@@ -71,3 +71,9 @@ def test_weak_here_names_the_cause_and_the_strong_hosts() -> None:
     assert 'vmhost' not in said.split('strong host:')[1]
     assert hoststrength.weak_here('stronghost') == ''
     assert hoststrength.weak_here('vmhost') == ''
+
+
+def test_heavy_work_names_native_builds_long_solves_and_vendor_runs_case_insensitively() -> None:
+    for title in ('Native build of the solver', 'cargo test', 'maturin develop', 'a LONG SOLVE sweep', 'JMAG run'):
+        assert hoststrength.heavy_work(title), title
+    assert not hoststrength.heavy_work('fix a docstring')

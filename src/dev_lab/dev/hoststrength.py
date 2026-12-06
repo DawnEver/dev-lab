@@ -8,15 +8,17 @@ NOT WEAK WHEN UNKNOWN: a host file without ``cores`` (a VM may declare only ``lo
 file and a machine with no hosts-config clone all count as strong -- the ruling names the declared physical cores, and
 logical cores are not a substitute for them.
 
-NATIVE-HEAVY (:func:`heavy`): no item or module carries a heavy mark today, so a module path is heavy when it is a
-Rust build (its first component ``rust``) or a vendor run (a component ``vendor``/``vendors``/``jmag``). GAP: a long
-solve that lives in a Python module path is not detectable from the path; it needs a declared mark on the task.
+NATIVE-HEAVY: a module path is heavy (:func:`heavy`) when it is a Rust build (its first component ``rust``) or a
+vendor run (a component ``vendor``/``vendors``/``jmag``); a task goal or backlog item title is heavy
+(:func:`heavy_work`) when it matches :data:`HEAVY_WORK` -- the long solve a Python module path cannot show.
 
-:func:`refuse_weak_heavy` is the wall the task ledger's seat/modules assignment (:mod:`dev_lab.dev.taskbatch`) hits.
+:func:`refuse_weak_heavy` is the wall the task ledger's seat/modules assignment (:mod:`dev_lab.dev.taskbatch`) hits;
+on a weak host ``task next`` serves the next light item and refuses, naming the strong seats, only when none is left.
 """
 
 from __future__ import annotations
 
+import re
 import tomllib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
@@ -27,11 +29,13 @@ from lab_commons import config as machineconfig
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev.devdeclared import OWN_TABLE
 
-__all__ = ['WEAK_BELOW_CORES', 'cores_of', 'heavy', 'host_of', 'hosts_clone', 'is_weak', 'refuse_weak_heavy',
-           'strength', 'strong_hosts', 'weak_here']  # fmt: skip
+__all__ = ['HEAVY_WORK', 'WEAK_BELOW_CORES', 'cores_of', 'heavy', 'heavy_work', 'host_of', 'hosts_clone', 'is_weak',
+           'refuse_weak_heavy', 'strength', 'strong_hosts', 'strong_seats', 'weak_here']  # fmt: skip
 
 #: A host declaring fewer physical cores than this is weak (user ruling 2026-12-06).
 WEAK_BELOW_CORES: Final = 8
+#: A task goal or backlog item title naming native-heavy work (case-insensitive): what a module path cannot show.
+HEAVY_WORK: Final = re.compile(r'native build|cargo|maturin|long solve|jmag', re.IGNORECASE)
 #: Path components that mark a vendor run.
 _VENDOR: Final = frozenset({'vendor', 'vendors', 'jmag'})
 
@@ -119,12 +123,21 @@ def refuse_weak_heavy(seat: str, modules: Sequence[str], seats: Iterable[str]) -
     """Refuse giving the weak-host *seat* any native-heavy module of *modules*; the door lists strong *seats*."""
     if not seat or not (loaded := heavy(modules)) or not is_weak(seat):
         return
-    strong = sorted({s for s in seats if s and not is_weak(s)})
-    listed = ', '.join(f'{s} [{strength(s)}]' for s in strong) or '(no strong seat in the ledger)'
     msg = (
         f'seat {seat} runs on a weak host ({strength(seat)}; weak is below {WEAK_BELOW_CORES} declared cores, user '
         f'ruling 2026-12-06) and refuses native-heavy work: {", ".join(loaded)} (a Rust build or a vendor run).\n'
         f'Door: reassign to a strong host -- task request seat <slug> <strong seat>, or open the task with --seat '
-        f'<strong seat>; strong seats: {listed}'
+        f'<strong seat>; strong seats: {strong_seats(seats)}'
     )
     raise TaskRefused(msg)
+
+
+def heavy_work(text: str) -> bool:
+    """Whether a task goal or backlog item title *text* names native-heavy work (:data:`HEAVY_WORK`)."""
+    return bool(HEAVY_WORK.search(text))
+
+
+def strong_seats(seats: Iterable[str]) -> str:
+    """The strong ones of *seats*, each with its strength, comma-joined; a placeholder when none is."""
+    strong = sorted({s for s in seats if s and not is_weak(s)})
+    return ', '.join(f'{s} [{strength(s)}]' for s in strong) or '(no strong seat in the ledger)'

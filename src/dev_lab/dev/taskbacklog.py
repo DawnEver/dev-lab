@@ -32,7 +32,7 @@ from dev_lab.dev import native_session, taskledger
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
 __all__ = [
     'DOOR',
@@ -126,8 +126,13 @@ def add(root: Path, slug: str, title: str, *, source: str, estimate: str) -> Ite
     return item
 
 
-def claim(root: Path, slug: str, session: str) -> Item:
-    """*session*'s unfinished claim on *slug*, else the first open item, now claimed by *session*."""
+def claim(
+    root: Path, slug: str, session: str, *, skip: Callable[[Item], bool] | None = None, skipped: str = ''
+) -> Item:
+    """*session*'s unfinished claim on *slug*, else the first open item *skip* passes, now claimed by *session*.
+
+    When every open item is skipped the refusal lists them and ends with *skipped*, the caller's cause and door.
+    """
     if not session:
         msg = 'no session to claim for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
         raise TaskRefused(msg)
@@ -136,7 +141,11 @@ def claim(root: Path, slug: str, session: str) -> Item:
         mine = f'claimed:{session}'
         if held := next((i for i in queue if i.state == mine), None):
             return held
-        free = next((i for i in queue if i.state == 'open'), None)
+        open_items = [i for i in queue if i.state == 'open']
+        free = next((i for i in open_items if skip is None or not skip(i)), None)
+        if free is None and open_items:
+            msg = f'every open item of the {slug} backlog is skipped here ({", ".join(i.id for i in open_items)}): '
+            raise TaskRefused(msg + skipped)
         if free is None:
             msg = (
                 f'the {slug} backlog holds no open item.\n'

@@ -47,6 +47,7 @@ from lab_commons.quantity import QuantityRefused, parse
 from dev_lab.dev import (
     _task_broadcast,
     hoststrength,
+    native_session,
     taskasks,
     taskauthority,
     taskbacklog,
@@ -448,12 +449,27 @@ def _seat_shown(seat: str) -> str:
     return f'{seat} [{hoststrength.strength(seat)}]' if seat else '(none)'
 
 
+def _weak_skip(root: Path, fields: dict[str, str]) -> tuple[Callable[[taskbacklog.Item], bool] | None, str]:
+    """On a weak host, ``task next``'s skip of native-heavy items (goal or title, :mod:`hoststrength`) and its door."""
+    if not hoststrength.weak_here(machine := native_session.machine_name()):
+        return None, ''
+    goal = hoststrength.heavy_work(fields.get('description', ''))
+    skipped = (
+        f'weak host: {machine} ({hoststrength.strength(machine)}) takes no native-heavy item (a goal or title naming '
+        f'{hoststrength.HEAVY_WORK.pattern}).\nDoor: reassign to a strong host -- strong seats: '
+        f'{hoststrength.strong_seats(taskmodules.seats(root))}'
+    )
+    return (lambda item: goal or hoststrength.heavy_work(item.title)), skipped
+
+
 def _queue(args: argparse.Namespace, root: Path, slug: str) -> str:
     """The work-queue verb on task *slug*."""
     words = args.words
     if args.verb == 'next':
-        item = taskbacklog.claim(root, slug, taskbacklog.session())
-        seat = _seat_shown(taskmodules.fields_of(root, slug).get('seat', '').strip())
+        fields = taskmodules.fields_of(root, slug)
+        skip, skipped = _weak_skip(root, fields)
+        item = taskbacklog.claim(root, slug, taskbacklog.session(), skip=skip, skipped=skipped)
+        seat = _seat_shown(fields.get('seat', '').strip())
         done = f'when done: python -m dev_lab.dev.task backlog done {item.id}'
         return f'[task] next for {slug} (seat {seat}): {item.line}\n{done}'
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
