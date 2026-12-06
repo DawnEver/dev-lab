@@ -363,9 +363,10 @@ include = ["src", "tests"]
 strict = ["src"]
 typeCheckingMode = "basic"
 
-# TYPES-RATCHET (dev_lab.dev.typecheck): pyright errors per owner, only ever lowered (measured 2026-11-25).
-[tool.dev_lab.typecheck]
-errors = {dev = 2823, dev_lab = 2, ops = 378, supervise = 171, tests = 1015}
+# TYPES-RATCHET (dev_lab.dev.typecheck): pyright errors per platform per owner, only ever lowered (user ruling D137).
+[tool.dev_lab.typecheck.errors]
+windows = {dev = 2823, dev_lab = 2, ops = 378, supervise = 171, tests = 1015}
+linux = {dev = 2845, dev_lab = 2, ops = 378, supervise = 171, tests = 1027}
 
 [tool.coverage.html]
 # Every tool cache and report under output/ (user ruling 2026-11-24): never htmlcov/ at the root.
