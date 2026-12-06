@@ -169,8 +169,17 @@ def refresh(root: Path) -> str | None:
         )
         if not fetched.ok:
             why = next(iter(fetched.remedy.splitlines()), 'no answer')
-            return _stale(root, f'unverified against {REMOTE}: the fetch failed ({why})')
+            return _stale(root, f'{_behind_known(root)}unverified against {REMOTE}: the fetch failed ({why})')
         return _fast_forward(root)
+
+
+def _behind_known(root: Path) -> str:
+    """``N commits behind origin/<branch> at its last fetch, and `` when the clone knows it; else ``''``."""
+    code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
+    counted, said = git(root, 'rev-list', '--count', f'HEAD..{REMOTE}/{branch}') if code == 0 else (1, '')
+    if counted != 0 or not said.isdigit():
+        return ''
+    return f'{said} commit{"s" if said != "1" else ""} behind {REMOTE}/{branch} at its last fetch, and '
 
 
 def _fast_forward(root: Path) -> str | None:

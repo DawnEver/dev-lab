@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import io
 import json
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -91,3 +93,83 @@ def test_stop_blocks_once_while_unclaimed_work_remains(ledger: Path, tmp_path: P
     assert _stop({'cwd': str(work), 'stop_hook_active': True}) == '', 'once per turn: never a loop'
     other = on_branch(tmp_path / 'o', 'main')
     assert _stop({'cwd': str(other)}) == '', 'scoped to the task the branch names'
+
+
+def _journal(ledger: Path, slug: str, *lines: str) -> None:
+    (ledger / slug / 'JOURNAL.md').write_text(''.join(f'- 2026-12-01 {line}\n' for line in lines), encoding='utf-8')
+
+
+def test_next_on_an_empty_backlog_serves_the_seats_open_items_in_order(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_task(ledger, 'toolchain', extra='seat: s-a\n')
+    open_task(ledger, 'sibling', extra='seat: s-a\n')
+    _journal(ledger, 'toolchain', 'O1 open: gone', 'O2 open: second', 'O1 closed: done')
+    _journal(ledger, 'sibling', 'O1 open: theirs')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    code, said = _cli('next', cwd=work, capsys=capsys)
+    assert code == 0
+    assert 'from toolchain O2' in said
+    assert 'second' in said
+    assert 'from toolchain O2' in _cli('next', cwd=work, capsys=capsys)[1], 'the unfinished claim is handed back'
+    assert _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)[0] == 0
+    code, said = _cli('next', cwd=work, capsys=capsys)
+    assert 'from sibling O1' in said, "the seat's other task is served after its own"
+    assert [(i.state, i.source) for i in taskbacklog.items(ledger, 'sibling')] == [('claimed:s1', 'O1')]
+
+
+def test_next_with_nothing_for_this_seat_counts_other_seats_and_names_the_doors(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_task(ledger, 'toolchain', extra='seat: s-a\n')
+    open_task(ledger, 'other', extra='seat: s-b\n')
+    _journal(ledger, 'other', 'O1 open: x', 'O2 open: y')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    code, said = _cli('next', cwd=work, capsys=capsys)
+    assert code == 1
+    assert 'no open item for seat s-a' in said
+    assert '2 open item(s) for other seats: s-b (2)' in said
+    assert 'task backlog add "<title>" --task toolchain --source' in said
+    assert 'task backlog --task toolchain' in said
+
+
+def _maps(work: Path, text: str) -> None:
+    """Plant *text* as ``migration/maps/m.toml`` at the checkout's ``origin/integrate/main``."""
+    (work / 'migration' / 'maps').mkdir(parents=True)
+    (work / 'migration' / 'maps' / 'm.toml').write_text(text, encoding='utf-8')
+    for args in (['add', 'migration'], ['commit', '-qm', 'maps'], ['update-ref', taskbacklog.MAPS_REF, 'HEAD']):
+        subprocess.run([shutil.which('git') or 'git', *args], cwd=work, check=True, capture_output=True)
+
+
+def test_next_serves_the_open_map_rows_the_seats_tasks_own_after_their_items(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_task(ledger, 'toolchain', extra='seat: s-a\nmodules: [src/a]\n')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    _maps(work, '[[item]]\nid = "X-1"\nowner = "other"\nstatus = "open"\n'
+                '[[item]]\nid = "X-2"\nowner = "src/a/b"\nstatus = "landed"\n'
+                '[[item]]\nid = "X-3"\nowner = "toolchain"\nstatus = "open"\ncapability = "by slug"\n'
+                '[[item]]\nid = "X-4"\nowner = "src/a/b"\nstatus = "open"\ncapability = "by module"\n')  # fmt: skip
+    code, said = _cli('next', cwd=work, capsys=capsys)
+    assert code == 0
+    assert 'from toolchain X-3' in said
+    assert 'by slug' in said
+    assert _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)[0] == 0
+    assert 'from toolchain X-4' in _cli('next', cwd=work, capsys=capsys)[1]
+    assert _cli('backlog', 'done', 'B2', cwd=work, capsys=capsys)[0] == 0
+    code, said = _cli('next', cwd=work, capsys=capsys)
+    assert code == 1
+    assert 'X-1' not in said
+    assert 'no open item for seat s-a' in said
+
+
+def test_a_ledger_copy_it_cannot_refresh_is_named_before_the_refusal(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    del ledger
+    monkeypatch.setattr(task.taskpublish, 'refresh', lambda _root: '[task] the tasks ledger is 3 commits behind')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    code, said = _cli('next', cwd=work, capsys=capsys)
+    assert code == 1
+    assert said.index('3 commits behind') < said.index('no open item')
+    assert '3 commits behind' in _cli('backlog', cwd=work, capsys=capsys)[1]
