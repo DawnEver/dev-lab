@@ -66,6 +66,7 @@ from dev_lab.ops.upgrade import ACTION as UPGRADE_ACTION
 
 __all__ = [
     'BLOCKED',
+    'BLOCKED_DOOR',
     'HOLD_NEEDED',
     'RULE',
     'UNREAD',
@@ -203,6 +204,8 @@ def _local_subject(step: Step, readers: Readers) -> tuple[str, str]:
 
 #: The last line of a blocked preflight.
 BLOCKED: Final = 'preflight: BLOCKED (fix the named blocker before asking for a code)'
+#: The door a blocked preflight's refusal names on a line of its own (EVERY-WALL-TEACHES).
+BLOCKED_DOOR: Final = 'Door: fix each blocker named above, then run preflight again; no code is asked until it is green'
 
 
 #: What a local derivation may refuse with; each names what it could not read.

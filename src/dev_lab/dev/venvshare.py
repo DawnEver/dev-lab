@@ -174,3 +174,7 @@ def borrowers(env: Path, *, checkouts: tuple[Path, ...] | None = None) -> tuple[
             ):
                 found.append(overlay)
     return tuple(found)
+
+
+# ORIGINAL: 2026-12-05, a worktree borrows a built environment of its key
+__provenance__ = ('original',)

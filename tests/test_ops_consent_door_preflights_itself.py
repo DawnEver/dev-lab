@@ -67,7 +67,11 @@ def _door(monkeypatch: pytest.MonkeyPatch, issuer: Issuer, host: FakeHost) -> li
         sshholdplan, 'reproved', partial(planrunoffer.reproved, remotes=lambda _dest: host, table={}, send=Wire(issuer))
     )
     monkeypatch.setattr(
-        sshholdplan, 'open_planned', lambda _hours, given, *_a, **_k: spent.append(given) or (True, ['granted'])
+        sshholdplan,
+        'open_planned',
+        lambda _hours, given, *_a, **_k: (
+            spent.append(given if isinstance(given, str) else given.get()) or (True, ['granted'])
+        ),
     )
     monkeypatch.setattr(sshhold, 'given_code', lambda given: code(0) if given is None else given)  # the prompt's answer
     return spent

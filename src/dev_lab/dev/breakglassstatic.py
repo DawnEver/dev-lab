@@ -92,3 +92,7 @@ def problems(root: Path, base: str, head: str, *, fetch: Callable[[Path], None] 
     ):
         tar.extractall(scratch, filter='data')
         return _judge(Path(scratch), files)
+
+
+# ORIGINAL: 2026-12-03, the owner-DAG and layout checks a break-glass trial-merge tree must pass
+__provenance__ = ('original',)
