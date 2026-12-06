@@ -1,4 +1,4 @@
-"""The ops verbs a host role runs: install, promote, relock, judge, probe, backup, access and breakglass.
+"""The ops verbs a host role runs: install, promote, relock, judge, probe, backup, access, breakglass and gitea show.
 
 Split out of :mod:`dev_lab.ops.__main__` (the one door's parser and routing); each verb is that docstring's. Every
 verb alerts through :func:`alert`, every ``[alerts]`` channel.
@@ -45,6 +45,7 @@ from dev_lab.ops.giteaadmin import ForgeRefused
 from dev_lab.ops.giteaini import plan as gitea_plan
 from dev_lab.ops.giteaini import restart as gitea_restart
 from dev_lab.ops.giteaini import restart_step as gitea_restart_step
+from dev_lab.ops.giteaini import show as gitea_show
 from dev_lab.ops.installunits import UNIT
 from dev_lab.ops.request import version_line
 from dev_lab.ops.statelock import StateBusy
@@ -56,6 +57,7 @@ __all__ = [
     'alert',
     'backup_verb',
     'breakglass_verb',
+    'gitea_show_verb',
     'install_verb',
     'judge_verb',
     'probe_verb',
@@ -144,6 +146,23 @@ def install_verb(config: OpsConfig, root: Path) -> int:
         steps += (pgroles.step(config.postgres),)
     if steps:
         emit('\n'.join(['next, on the live host:', *(f'  {step}' for step in steps)]))
+    return 0
+
+
+def gitea_show_verb(config: OpsConfig, root: Path) -> int:
+    """``gitea show``: each declared ``[ops.gitea]`` app.ini key, live against declared; 2 when refused."""
+    if config.gitea is None:
+        emit(
+            f'[ops] {config.path} declares no [ops.gitea]; declare [ops.gitea.app_ini.<section>] KEY = value', err=True
+        )
+        return 2
+    try:
+        lines = gitea_show(config.gitea, root)
+    except (ValueError, OSError) as refused:
+        emit(f'[ops gitea] refused: {refused}', err=True)
+        return 2
+    for line in lines:
+        emit(line)
     return 0
 
 

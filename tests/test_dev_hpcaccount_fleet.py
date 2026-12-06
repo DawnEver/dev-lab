@@ -494,7 +494,7 @@ def test_a_first_install_precedes_the_kits_tick_and_clones_the_layers_repos() ->
     assert command.index('[first-install]') < command.index('+refs/heads/main:refs/remotes/origin/main')
     assert f'[ -x {shell_interpreter("/r/src/repos/dev-lab")} ] ||' in command
     assert 'git clone -q --branch main https://forge.example/team/dev-lab.git /r/src/repos/dev-lab' in command
-    job = command.index('sbatch --wait')
+    job = command.index('sbatch --parsable')
     assert command.index('git clone') < job < command.index('uv sync --frozen'), 'cloned here, synced in the job'
     assert command.index('https://astral.sh/uv/install.sh') > job, "uv's install runs in the job too"
 
@@ -502,8 +502,11 @@ def test_a_first_install_precedes_the_kits_tick_and_clones_the_layers_repos() ->
 #: A fake ``sbatch``: records its flags, then runs the ``--wrap`` script as the job would, returning its exit code.
 _SBATCH = (
     '#!/bin/sh\necho sbatch "$@" >> "$HOME/calls"\n'
-    'while [ $# -gt 0 ]; do\n  if [ "$1" = --wrap ]; then sh -c "$2"; exit $?; fi\n  shift\ndone\nexit 2\n'
+    'while [ $# -gt 0 ]; do\n  if [ "$1" = --wrap ]; then sh -c "$2" >&2; echo $? > "$HOME/rc"; echo 5; exit 0; fi\n'
+    '  shift\ndone\nexit 2\n'
 )
+#: A fake ``sacct``: the recorded job's exit as Slurm's State (``squeue`` lists nothing: the job already ended).
+_SACCT = '#!/bin/sh\n[ "$(cat "$HOME/rc")" = 0 ] && echo COMPLETED || echo FAILED\n'
 
 
 def _first_install(tmp_path: Path, *, venv: bool, stale: bool = False) -> str:
@@ -524,6 +527,9 @@ def _first_install(tmp_path: Path, *, venv: bool, stale: bool = False) -> str:
         (stubs / tool).chmod(0o755)
     (stubs / 'sbatch').write_text(_SBATCH, encoding='utf-8', newline='\n')
     (stubs / 'sbatch').chmod(0o755)
+    for tool, body in (('sacct', _SACCT), ('squeue', '#!/bin/sh\n')):
+        (stubs / tool).write_text(body, encoding='utf-8', newline='\n')
+        (stubs / tool).chmod(0o755)
     if venv:
         python = root / 'repos' / 'dev-lab' / '.venv' / 'bin' / 'python'
         python.write_text('#!/bin/sh\n', encoding='utf-8', newline='\n')
@@ -537,10 +543,10 @@ def _first_install(tmp_path: Path, *, venv: bool, stale: bool = False) -> str:
 
 
 def test_a_kit_with_no_venv_is_first_installed_in_a_slurm_job(tmp_path: Path) -> None:
-    """ONE-LOGIN-POLLER (user ruling 2026-11-27): the sync runs in ONE waited-for Slurm job, never on the login node."""
+    """ONE-LOGIN-POLLER (user ruling 2026-11-27): the sync runs in ONE polled Slurm job, never on the login node."""
     calls = _first_install(tmp_path, venv=False)
     lines = calls.splitlines()
-    submitted = next(i for i, line in enumerate(lines) if line.startswith('sbatch --wait'))
+    submitted = next(i for i, line in enumerate(lines) if line.startswith('sbatch --parsable'))
     synced = next(i for i, line in enumerate(lines) if line.startswith('uv sync --frozen'))
     assert submitted < synced, 'the sync is the job'
     assert not [line for line in lines if line.startswith('curl')], 'a uv already on PATH is not reinstalled'
@@ -581,9 +587,9 @@ def test_a_declared_kit_ref_moves_the_kit_itself_never_through_the_stale_machine
     moved = command.index('+refs/heads/integrate/main:refs/remotes/origin/integrate/main')
     checkout = command.index('checkout -q -B integrate/main', moved)
     synced = command.index('uv sync --frozen', checkout)
-    assert 'flock -E 75 -w 2700 ' in command, 'the undeclared tick wall, 40 min, plus its 5 min margin'
+    assert 'flock -E 75 -w 600 ' in command, "the kit move's 10 min bound, under the tick wall plus margin"
     assert '/serve/tick.lock' in command, "the account's one tick lock"
-    assert command.index('sbatch --wait') < synced, 'the re-sync runs in a Slurm job'
+    assert command.index('sbatch --parsable') < synced, 'the re-sync runs in a Slurm job'
     assert synced < command.index('-m dev_lab.dev.devhost render')
     assert 'hpcaccount tick dev-lab' not in command
     unnamed = deploy_command(_FLEET[0], Target('login02.example', '/r/src'), _SRC)

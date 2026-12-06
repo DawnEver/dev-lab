@@ -32,6 +32,8 @@ from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
 from dev_lab.dev.forgemerge import hidden_reds
+from dev_lab.dev.forgepause import RESUME_DOOR as PAUSE_RESUME_DOOR
+from dev_lab.dev.forgepause import Pause
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.netverb import Report
 from dev_lab.dev.reviewgate import DeclarationUnread
@@ -78,6 +80,8 @@ class FakeForge:
     prints: dict[str, Fingerprints] = field(default_factory=dict)
     #: A non-empty reason plants a trunk the sha cannot fast-forward (or a sha off integration).
     refuse_ff: str = ''
+    #: A standing landing pause (D132); none by default.
+    pause: Pause | None = None
 
     def __post_init__(self) -> None:
         """Not fields, so a subclass built from ``**kwargs`` keeps its signature: what the merge-at tests plant."""
@@ -85,6 +89,9 @@ class FakeForge:
         self.read: list[str] = []
         #: A non-empty reason plants a landed sha the PR head does not descend from.
         self.refuse_at = ''
+
+    def paused(self) -> Pause | None:
+        return self.pause
 
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:
@@ -279,6 +286,23 @@ def test_a_held_pr_is_refused_naming_the_release_door_and_merges_after_release(h
         host.merge()
     assert host.forge.calls == []
     host.forge.labeled[7] = ()  # PLANTED CONTROL: released, the same PR merges
+    assert 'merged' in host.merge()
+
+
+PAUSED = Pause(41, 'alice@box', '2026-12-06T10:00:00Z', 'the merge job double-merged')
+
+
+def test_a_merge_and_a_promote_are_refused_while_landing_is_paused(host: Host) -> None:
+    """User ruling D132: the landing pause stops break-glass too, naming who, why, since when and the door."""
+    host.open()
+    host.forge.pause = PAUSED
+    for land in (host.merge, lambda: _promote(host)):
+        with pytest.raises(BreakglassRefused) as refused:
+            land()
+        for part in ('LANDING-PAUSED', 'alice@box', 'double-merged', '2026-12-06T10:00:00Z', PAUSE_RESUME_DOOR):
+            assert part in str(refused.value)
+    assert host.forge.calls == []
+    host.forge.pause = None  # PLANTED CONTROL: resumed, the same PR merges
     assert 'merged' in host.merge()
 
 

@@ -29,6 +29,7 @@ from typing import Any, Final
 import lab_commons.launch as _door
 
 __all__ = [
+    'HELD_PROBE',
     'MAPPED_SUFFIXES',
     'MMLSQUOTA',
     'Usage',
@@ -42,6 +43,7 @@ __all__ = [
     'parse_quota',
     'pressure_text',
     'read_usage',
+    'refuses_write',
     'remove_tree',
     'storage_text',
     'writable',
@@ -227,26 +229,38 @@ def remove_tree(path: Path) -> None:
 MAPPED_SUFFIXES: Final = frozenset({'.exe', '.dll', '.pyd'})
 
 
-def held_file(tree: Path) -> Path | None:
+def refuses_write(path: Path) -> bool:
+    """Whether the OS refuses to open *path* for writing: Windows' probe for a mapped image; it changes nothing."""
+    try:
+        os.close(os.open(extended(path), os.O_RDWR | getattr(os, 'O_BINARY', 0)))
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+#: The held-image probe of this OS: Windows refuses to delete a mapped image; POSIX deletes it (the holder keeps the
+#: inode), so there is nothing to probe -- ``None``.
+HELD_PROBE: Final[Callable[[Path], bool] | None] = refuses_write if os.name == 'nt' else None
+
+
+def held_file(tree: Path, probe: Callable[[Path], bool] | None = HELD_PROBE) -> Path | None:
     """The first executable image under *tree* a process holds, else ``None``: removing *tree* would stop midway.
 
     Windows refuses to delete -- and to open for writing -- an image a process maps (a running ``python.exe``, a
     loaded ``.dll`` or ``.pyd``), yet lets its directory be renamed and every other file be deleted, so a removal
     that meets one has already gutted the tree (measured 2026-12-04: a venv left with only its running interpreter).
-    Opening for writing is the probe; it changes nothing. A read-only file is not probed (:func:`writable` makes it
-    writable for the removal). POSIX deletes a held file and its holder keeps the inode: nothing to probe, ``None``.
+    *probe* says whether one file is held (:data:`HELD_PROBE`, this OS's; ``None`` probes nothing). A read-only file
+    is not probed (:func:`writable` makes it writable for the removal).
     """
-    if os.name != 'nt' or not Path(tree).is_dir():
+    if probe is None or not Path(tree).is_dir():
         return None
     for path in Path(tree).rglob('*'):
         if path.suffix.lower() not in MAPPED_SUFFIXES or not os.access(path, os.W_OK) or not path.is_file():
             continue
-        try:
-            os.close(os.open(extended(path), os.O_RDWR | os.O_BINARY))
-        except PermissionError:
+        if probe(path):
             return path
-        except OSError:
-            continue
     return None
 
 

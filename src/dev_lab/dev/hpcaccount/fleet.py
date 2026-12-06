@@ -14,7 +14,7 @@ others still deploy (exit 2).
 AN ACCOUNT WITH NO KIT VENV IS FIRST INSTALLED (:func:`~dev_lab.dev.hpcaccount._fleet_kit.first_install`): a
 key-only account has no other door, so when ``~/<root>/dev-lab/.venv`` has no interpreter, the kit is cloned where
 missing (only the kit: a forge-hosted repo needs the reader credential placed later), then ONE Slurm job, waited for
-(``sbatch --wait``, :func:`~dev_lab.dev.hpcaccount._fleet_kit.in_job`),
+(submitted, then polled with its state said, :func:`~dev_lab.dev.hpcaccount._fleet_kit.in_job`),
 installs uv into ``~/.local/bin`` if absent and ``uv sync --frozen``-s the kit: nothing is built on the login node
 (ONE-LOGIN-POLLER, user ruling 2026-11-27). A kit with its venv skips the step.
 
@@ -73,7 +73,7 @@ from dev_lab.dev.devhost import host_file
 from dev_lab.dev.devsource import config_source
 from dev_lab.dev.forgealarm import RUN, Alarm, sound
 from dev_lab.dev.hpcaccount import fleetcurrent
-from dev_lab.dev.hpcaccount._fleet_kit import first_install, move_kit, uv_cache_of
+from dev_lab.dev.hpcaccount._fleet_kit import first_install, move_kit, reaped, uv_cache_of
 from dev_lab.dev.hpcaccount.cimark import paused_guard
 from dev_lab.dev.hpcaccount.division import Division, division_of, reached_machine
 from dev_lab.dev.hpcaccount.fleetguard import deploy_root, serving_twice_refusal, stale_render
@@ -355,6 +355,8 @@ def deploy_command(grant: Grant, target: Target, source: ConfigSource, division:
     succeeds deploys. The deploy is passed its declared ``[hpc]`` slice
     (:func:`~dev_lab.dev.hpcaccount.grantslice.grant_slice`); with *division*, also the role and its table. It
     ends with :func:`~dev_lab.dev.hpcaccount.stayedbehind.settled`: a repo left behind its tip fails the account.
+    It starts with :func:`~dev_lab.dev.hpcaccount._fleet_kit.reaped`: an earlier deploy's orphans are reaped first,
+    and this one dies with its ssh session.
     """
     deploy = ['-u', '-m', 'dev_lab.dev.hpcaccount', 'deploy']  # -u: stdout and stderr reach the log in order
     deploy += ['--grant-table', json.dumps(grant_slice(grant), sort_keys=True)]
@@ -368,7 +370,7 @@ def deploy_command(grant: Grant, target: Target, source: ConfigSource, division:
     named = division is not None and division.named_reader(grant.user) == reader != ''
     rendered = render_command(grant, target, source, reader=reader, named=named)
     held = settled(f'{rendered} && {deployed}', grant, target.root, checkouts_of(target))
-    return f'{paused_guard(target.root)} && {refreshed} ; {held}'
+    return f'{reaped(grant)} ; {paused_guard(target.root)} && {refreshed} ; {held}'
 
 
 def refresh_kit(grant: Grant, target: Target) -> str:
