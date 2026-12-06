@@ -32,6 +32,7 @@ from typing import Final
 from lab_commons.log import emit
 
 from dev_lab.dev._task_io import GIT, git, locked
+from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskledger import ledger
 
 __all__ = [
@@ -88,7 +89,12 @@ def publish(root: Path) -> str | None:
     for attempt in range(1, RACE_ATTEMPTS + 1):
         emit(f'[task] publishing {root.as_posix()}: fetching {REMOTE} (round {attempt}/{RACE_ATTEMPTS})', err=True)
         fetched = run_network_verb(
-            [GIT, 'fetch', '-q', REMOTE], cwd=root, sleep=_sleep, timeout=PUBLISH_TIMEOUT_S, deadline=deadline
+            [GIT, 'fetch', '-q', REMOTE],
+            cwd=root,
+            env=unlocated(),
+            sleep=_sleep,
+            timeout=PUBLISH_TIMEOUT_S,
+            deadline=deadline,
         )
         if not fetched.ok:
             return f'{unpublished}: the fetch failed: {fetched.remedy}\nDoor: {door(root)}'
@@ -96,7 +102,12 @@ def publish(root: Path) -> str | None:
             return refused
         emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE}', err=True)
         report = run_network_verb(
-            [GIT, 'push', '-q', REMOTE, 'HEAD'], cwd=root, sleep=_sleep, timeout=PUBLISH_TIMEOUT_S, deadline=deadline
+            [GIT, 'push', '-q', REMOTE, 'HEAD'],
+            cwd=root,
+            env=unlocated(),
+            sleep=_sleep,
+            timeout=PUBLISH_TIMEOUT_S,
+            deadline=deadline,
         )
         if report.ok:
             return None
@@ -149,7 +160,12 @@ def refresh(root: Path) -> str | None:
         return None
     with locked(root):
         fetched = run_network_verb(
-            [GIT, 'fetch', '-q', REMOTE], cwd=root, attempts=READ_ATTEMPTS, timeout=READ_TIMEOUT_S, sleep=_sleep
+            [GIT, 'fetch', '-q', REMOTE],
+            cwd=root,
+            env=unlocated(),
+            attempts=READ_ATTEMPTS,
+            timeout=READ_TIMEOUT_S,
+            sleep=_sleep,
         )
         if not fetched.ok:
             why = next(iter(fetched.remedy.splitlines()), 'no answer')

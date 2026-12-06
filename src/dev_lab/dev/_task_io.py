@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Final, Protocol
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.native_session import current
 
 if TYPE_CHECKING:
@@ -111,7 +112,10 @@ def today() -> str:
 
 
 def git(root: Path, *args: str) -> tuple[int, str]:
-    done = _door.run([GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', check=False)
+    """``git -C root <args>`` with no inherited repository locator: a hook's GIT_DIR would override ``-C``."""
+    done = _door.run(
+        [GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', check=False, env=unlocated()
+    )
     return done.returncode, (done.stderr or done.stdout).strip()
 
 

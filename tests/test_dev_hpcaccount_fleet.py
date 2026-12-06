@@ -109,11 +109,11 @@ def test_each_account_deploys_on_its_own_declared_host(tmp_path: Path) -> None:
     assert not any(': refused' in line for line in said)
 
 
-def test_an_account_with_no_declared_host_is_refused_and_the_rest_deploy(tmp_path: Path) -> None:
+def test_an_account_with_no_deploy_table_is_refused_and_the_rest_deploy(tmp_path: Path) -> None:
     code, started, said = _run(tmp_path)
     assert code == 2
     assert [argv[0] for argv in started] == ['alice@login02.example', 'bob@login01.example']
-    assert any(line.startswith('carol: refused') and '[deploy] host' in line for line in said)
+    assert any(line.startswith('carol: refused') and 'no [deploy]' in line for line in said)
 
 
 def test_a_declared_host_outside_the_grant_is_refused(tmp_path: Path) -> None:
@@ -273,7 +273,7 @@ def test_the_deploy_table_is_read_where_the_accounts_own_config_path_resolves() 
 def test_a_refusal_names_the_file_it_looked_in() -> None:
     grant = Grant(user='carol', hosts=_HOSTS, slurm_account='acct', cluster_name='c1')
     why = declared_target(grant, lambda _cmd, _stdin=None: '# /srv/u/machine/config.toml\n')
-    assert why == 'carol: refused -- no [deploy] host in /srv/u/machine/config.toml; deploy it once by hand'
+    assert why == 'carol: refused -- no [deploy] in /srv/u/machine/config.toml; deploy it once by hand'
 
 
 def test_the_remote_refreshes_the_accounts_kit_before_it_deploys() -> None:
