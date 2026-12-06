@@ -42,7 +42,7 @@ _Editable = tuple[str, metadata.Distribution, Path, bool]
 
 __all__ = [
     'STAMP', 'UNSTAMPED', 'declared', 'identity', 'inputs_root', 'installed', 'keyed_lines', 'main', 'native_suffix',
-    'refusal', 'reinstall', 'stamp', 'stamped', 'synced',
+    'refusal', 'reinstall', 'sources', 'stamp', 'stamped', 'synced',
 ]  # fmt: skip
 
 #: The file in an editable native's ``.dist-info`` naming the identity of the inputs it was built from.
@@ -160,8 +160,8 @@ def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str
     )
 
 
-def declared(root: Path) -> dict[str, str]:
-    """``{normalized name: identity}`` of *root*'s editable NATIVE path sources (``[tool.uv.sources]``).
+def sources(root: Path) -> dict[str, Path]:
+    """``{normalized name: source directory}`` of *root*'s editable NATIVE path sources (``[tool.uv.sources]``).
 
     The root project counts too when it is itself native (a root pyproject over a cargo workspace): uv installs it
     editable, so :func:`refusal` judges it, and an unstamped root would refuse forever.
@@ -171,19 +171,21 @@ def declared(root: Path) -> dict[str, str]:
         return {}
     doc = tomllib.loads(manifest.read_text(encoding='utf-8'))
     uv: dict[str, Any] = doc.get('tool', {}).get('uv', {})
-    sources: dict[str, Any] = uv.get('sources', {})
-    found: dict[str, str] = {}
-    if isinstance(own := doc.get('project', {}).get('name'), str) and uv.get('package', True) is not False:
-        inputs, native = inputs_root(root)
-        if native:
-            found[_normalized(own)] = identity(inputs)
-    for name, row in sources.items():
+    rows: dict[str, Any] = uv.get('sources', {})
+    found: dict[str, Path] = {}
+    own = doc.get('project', {}).get('name')
+    if isinstance(own, str) and uv.get('package', True) is not False and inputs_root(root)[1]:
+        found[_normalized(own)] = root
+    for name, row in rows.items():
         entry = cast('dict[str, Any]', row) if isinstance(row, dict) else {}
-        if entry.get('editable') and isinstance(path := entry.get('path'), str):
-            inputs, native = inputs_root(root / path)
-            if native:
-                found[_normalized(name)] = identity(inputs)
+        if entry.get('editable') and isinstance(path := entry.get('path'), str) and inputs_root(root / path)[1]:
+            found[_normalized(name)] = root / path
     return found
+
+
+def declared(root: Path) -> dict[str, str]:
+    """``{normalized name: identity}`` of each of *root*'s native :func:`sources`: the identity of its inputs root."""
+    return {name: identity(inputs_root(source)[0]) for name, source in sources(root).items()}
 
 
 def _site(prefix: Path) -> list[str]:

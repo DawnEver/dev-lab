@@ -364,12 +364,13 @@ def _run(
         emit(f'REFUSED: {why}')
         return 1
     natives = buildidentity.declared(root)
-    # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source.
+    # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source
+    # into the overlay, and an overlay whose native went stale lays a fresh one rebuilding only the native.
     if (
-        bootstrapping
-        and not locking
-        and not natives
-        and (code := _dep_bootstrap.borrow(root, run=run, census=census)) is not None
+        not locking
+        and not args.dry_run
+        and (bootstrapping or _dep_bootstrap.reborrows(live, natives))
+        and (code := _dep_bootstrap.borrow(root, natives, run=run, census=census, environment=environment)) is not None
     ):
         return code
     if locking:

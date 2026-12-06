@@ -20,7 +20,11 @@ donor environment's path. Console-script shims (every ``[console_scripts]``/``[g
 laid: they embed the donor's interpreter and would run the donor's source. Every OTHER file of the donor's scripts
 directory is a native executable a wheel ships (``ruff``, ``typos``) that the hooks start by name; :func:`_carry`
 links it (a copy across volumes), since an overlay without it fails every commit.
-A repo that declares natives builds them from its own source, so it never borrows.
+A repo that declares natives borrows too (user ruling 2026-12-06): the dependency layer is shared and only its own
+native modules are built, from this worktree's source, into the overlay's own ``site-packages``
+(:func:`dev_lab.dev._dep_bootstrap.build_natives`), which precedes the borrowed one, so they shadow the donor's.
+A native's staleness is its build identity (:mod:`dev_lab.dev.buildidentity`), not the env key -- the key must still
+match the donor's -- so a changed crate lays a fresh overlay and rebuilds only the native.
 
 RECLAIM SPARES A LENT ENVIRONMENT: :func:`borrowers` names every overlay, in any worktree of the repository, that
 reads an environment; :func:`dev_lab.dev.venvcurrent.reclaim` keeps an environment while one does.
