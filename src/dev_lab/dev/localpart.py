@@ -58,7 +58,7 @@ def present_here(root: Path) -> frozenset[str]:
     Presence is re-probed where due against *root*'s declared versions (:func:`lab_commons.compute.presence.refresh`).
     """
     found = inventory(provided(section('capabilities')), refresh(declared_versions(root)))
-    gpu = gpuneeds.present(Capacity.read())  # learn/symbolic by the probed GPU, never declared
+    gpu = gpuneeds.present(Capacity.read())  # learn by the probed GPU, never declared
     return frozenset({this_platform(), *gpu, *(name for name, one in found.items() if one.present)})
 
 

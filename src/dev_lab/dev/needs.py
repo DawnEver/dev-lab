@@ -18,7 +18,7 @@ A need IS a resource marker (:attr:`Need.marker`: the tool name, the OS name, ``
 ``data_<store>``), so the existing need-set routing applies unchanged: the marker must be declared in
 ``[tool.lab_commons.tests] resources``, a test's part is its need-set (:mod:`lab_commons.hpc.needsets`), and
 only a host whose capability covers that part produces it (:func:`lab_commons.compute.admission.admit`).
-A bare :data:`dev_lab.dev.gpuneeds.NEEDS` marker (``learn``, ``symbolic``) is a ``gpu`` need: present where the
+A bare :data:`dev_lab.dev.gpuneeds.NEEDS` marker (``learn``) is a ``gpu`` need: present where the
 box's probed GPU qualifies (:func:`dev_lab.dev.gpuneeds.shortfall`), never by declaration.
 An unregistered need, or one whose marker the repo does not declare (its test would land in ``base`` and run
 everywhere), is refused BY NAME at collection.

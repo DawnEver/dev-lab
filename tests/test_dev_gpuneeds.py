@@ -1,4 +1,4 @@
-"""learn/symbolic hosts are chosen by the box's probed GPU memory, never a declared capability (ruling 2026-12-06)."""
+"""learn (torch) hosts are chosen by the box's probed GPU memory, never a declared capability (ruling 2026-12-06)."""
 
 from __future__ import annotations
 
@@ -38,7 +38,7 @@ def test_a_failing_host_names_its_reading_and_door() -> None:
 
 def test_presences_are_card_rows_with_the_reading() -> None:
     rows = gpuneeds.presences(lambda: _box(23))
-    assert set(rows) == {'learn', 'symbolic'}
+    assert set(rows) == {'learn'}
     assert all(one.present for one in rows.values())
     assert not any(one.present for one in gpuneeds.presences(lambda: _box(1)).values())
     assert 'vram_gb 23' in rows['learn'].row()['evidence'][0]['value']

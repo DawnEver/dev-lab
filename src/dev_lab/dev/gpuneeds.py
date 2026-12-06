@@ -1,4 +1,4 @@
-"""GPU-QUALIFIED NEEDS: a test needing torch or sympy runs where the box's probed GPU qualifies, never by declaration.
+"""GPU-QUALIFIED NEEDS: a test needing torch runs where the box's probed GPU qualifies, never by declaration.
 
 User ruling 2026-12-06 (replacing D107's declared ``[capabilities.learn]`` / ``[capabilities.symbolic]``): the resource
 markers :data:`NEEDS` are PRESENT on a host exactly when its live capacity probe (:meth:`lab_commons.box.Capacity.read`,
@@ -24,10 +24,22 @@ from lab_commons.box import Capacity
 from lab_commons.box.devices import VRAM_GB
 from lab_commons.compute.presence import Evidence, Presence
 
-__all__ = ['MIN_VRAM_GB', 'NEEDS', 'declared_defects', 'presences', 'present', 'refuse_declared', 'shortfall']
+__all__ = [
+    'MIN_VRAM_GB',
+    'NEEDS',
+    'RETIRED',
+    'declared_defects',
+    'presences',
+    'present',
+    'refuse_declared',
+    'shortfall',
+]
 
-#: The resource markers a GPU-qualified host provides: tests importing torch (``learn``) or sympy (``symbolic``).
-NEEDS: Final = frozenset({'learn', 'symbolic'})
+#: The resource markers a GPU-qualified host provides: tests importing torch (``learn``). sympy needs no GPU and no
+#: marker (user ruling 2026-12-06): it is an ordinary dependency, present wherever the env is.
+NEEDS: Final = frozenset({'learn'})
+#: The capability rows D107 declared by hand, both retired (user ruling 2026-12-06).
+RETIRED: Final = frozenset({'learn', 'symbolic'})
 #: The least ``vram_gb`` (whole GiB of the largest GPU, as the box probe floors it) a qualifying host reads.
 MIN_VRAM_GB: Final = 10
 #: Where a host that fails goes instead.
@@ -43,7 +55,7 @@ def shortfall(capacity: Capacity) -> str | None:
         return None
     blind = capacity.blind.get(VRAM_GB) or capacity.blind.get('gpu')
     reading = f'GPU probe blind ({blind})' if blind and not vram else f'vram_gb {vram} read by the box probe'
-    return f'{reading}, below the {MIN_VRAM_GB} GiB a learn/symbolic host needs -- {DOOR}'
+    return f'{reading}, below the {MIN_VRAM_GB} GiB a learn host needs -- {DOOR}'
 
 
 def present(capacity: Capacity) -> frozenset[str]:
@@ -64,11 +76,16 @@ def presences(read: Callable[[], Capacity] = Capacity.read) -> dict[str, Presenc
 
 
 def declared_defects(capabilities: Mapping[str, object]) -> list[str]:
-    """Each ``[capabilities.<need>]`` row naming one of :data:`NEEDS`: a GPU reading decides it, never a declaration."""
+    """Each ``[capabilities.<name>]`` row naming one of :data:`RETIRED`: a GPU reading or nothing decides it."""
     return [
-        f'[capabilities.{name}] is retired (user ruling 2026-12-06): {name} is present where the probed GPU reads '
-        f'vram_gb >= {MIN_VRAM_GB} (dev_lab.dev.gpuneeds) -- delete the row'
-        for name in sorted(NEEDS & set(capabilities))
+        f'[capabilities.{name}] is retired (user ruling 2026-12-06): '
+        + (
+            f'{name} is present where the probed GPU reads vram_gb >= {MIN_VRAM_GB} (dev_lab.dev.gpuneeds)'
+            if name in NEEDS
+            else f'{name} needs no host: its dependency is in every env'
+        )
+        + ' -- delete the row'
+        for name in sorted(RETIRED & set(capabilities))
     ]
 
 
@@ -78,5 +95,5 @@ def refuse_declared(capabilities: Mapping[str, object]) -> None:
         raise ValueError('; '.join(found))
 
 
-# ORIGINAL: 2026-12-06, learn/symbolic hosts chosen by GPU memory, not a declared capability.
+# ORIGINAL: 2026-12-06, learn hosts chosen by GPU memory, not a declared capability.
 __provenance__ = ('original',)

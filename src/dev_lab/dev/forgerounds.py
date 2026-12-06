@@ -165,7 +165,7 @@ def supply_now(
         return dataclasses.replace(standing.supply, scope=name)
     size = capacity()
     available = box_engine(capacity=size, read=read, presence=cached()).available('box')
-    listed = available.present | gpuneeds.present(size)  # learn/symbolic by the probed GPU (dev_lab.dev.gpuneeds)
+    listed = available.present | gpuneeds.present(size)  # learn by the probed GPU (dev_lab.dev.gpuneeds)
     return dataclasses.replace(available, scope=name, listed=listed)
 
 
