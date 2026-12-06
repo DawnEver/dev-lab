@@ -30,6 +30,10 @@ _ALLOWED = {
         "_BUILTINS is the set of names Python provides without an import; the builtins module's namespace IS "
         'that set, and no static list can follow the running interpreter'
     ),
+    'src/dev_lab/dev/forgecli.py': (
+        'Door.target imports a verb module named as DATA in the NOUNS table and returns its door attribute; the lazy '
+        'import is the point (a verb imports only its own door), so the attribute name is not known to any type'
+    ),
     'src/dev_lab/dev/needs.py': (
         "needs() turns a need the TEST spells (data) into its pytest marker; pytest's public way to make a "
         'marker of a name known only at run time is the MarkGenerator attribute lookup'

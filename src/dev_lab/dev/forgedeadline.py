@@ -15,6 +15,7 @@ fires, so no call site declares it and none can forget to. A verb whose WORK is 
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import sysconfig
 import threading
@@ -87,7 +88,11 @@ def child_of(frame: FrameType | None) -> str:
         if PurePath(one.f_code.co_filename).name != 'subprocess.py':
             continue
         owner: object = one.f_locals.get('self')
-        args: object = getattr(owner, 'args', None) or one.f_locals.get('args') or one.f_locals.get('popenargs')
+        args: object = (
+            (owner.args if isinstance(owner, subprocess.Popen) else None)
+            or one.f_locals.get('args')
+            or one.f_locals.get('popenargs')
+        )
         if isinstance(args, tuple) and len(cast('tuple[object, ...]', args)) == 1:  # run(*popenargs)
             args = cast('tuple[object, ...]', args)[0]
         if isinstance(args, (list, tuple)):

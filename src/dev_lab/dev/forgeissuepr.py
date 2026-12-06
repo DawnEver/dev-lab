@@ -242,7 +242,7 @@ def issue_and_pr(
         return 1
     client: Client | None = None
     try:
-        client = client_for(root, env=env, transport=transport, repo=getattr(args, 'repo', ''))
+        client = client_for(root, env=env, transport=transport, repo=args.repo if 'repo' in args else '')
         if (args.noun, args.verb) == ('pr', 'create') and (
             said := forgetask.head_advice(args.head, root)
             + pradmit.create_advice(root, client, head=args.head, base=args.base, aside=clock.aside)

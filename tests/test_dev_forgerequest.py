@@ -10,6 +10,7 @@ import dataclasses
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING, cast
 
 import pytest
 import test_dev_forgetick
@@ -54,6 +55,9 @@ from dev_lab.dev.forgestatus import CommitStatus, _status, status_post
 from dev_lab.dev.platformparts import origin_url
 from dev_lab.dev.producer import Owner, owned
 from dev_lab.dev.statuscontinuation import joined
+
+if TYPE_CHECKING:
+    from dev_lab.dev.forgework import Client
 
 server = test_dev_forgetick.server  # the loopback forge fixture, shared
 
@@ -558,7 +562,7 @@ def test_a_request_no_host_admits_is_said_once_on_its_pr() -> None:
 
 
 class _Publisher:
-    """A forge that records every call the request publishing makes; an issue call fails the test (D525)."""
+    """Records every call the request publishing makes; no issue method, and an issue path is refused (D525)."""
 
     def __init__(self) -> None:
         self.backend, self.repo, self.calls = GITEA, '/r', []
@@ -573,12 +577,6 @@ class _Publisher:
         assert '/issues' not in path, 'D525: a request never touches an issue'
         return {**(body or {}), 'id': len(self.calls), 'status': (body or {}).get('state', '')}
 
-    def __getattr__(self, name: str) -> object:
-        if name.startswith('issue'):
-            msg = f'D525: a request never touches an issue ({name})'
-            raise AssertionError(msg)
-        raise AttributeError(name)
-
 
 def test_a_request_is_published_only_when_a_host_could_reproduce_it(tmp_path: Path) -> None:
     """P3: the verb validates the producer at the sha, its lock, origin's reach, and that a served ref heads it.
@@ -591,6 +589,7 @@ def test_a_request_is_published_only_when_a_host_could_reproduce_it(tmp_path: Pa
     run_git(repo, 'rm', '-q', 'uv.lock')
     unlocked = _request(repo, tips, 'femm_goldens', locked=False)  # the integration head moved on: sha heads nothing
     forge = _Publisher()
+    client = cast('Client', forge)  # a recorder of exactly the calls publishing makes
     for producer, at, why in (
         ('femm_goldens', sha[:12], 'full 40-hex commit SHA'),
         ('rm_rf', unlocked, 'declares no'),
@@ -599,11 +598,11 @@ def test_a_request_is_published_only_when_a_host_could_reproduce_it(tmp_path: Pa
         ('femm_goldens', sha, 'no served ref heads'),
     ):
         with pytest.raises(RequestRefused, match=why):
-            publish(repo, forge, producer, at)
+            publish(repo, client, producer, at)
     assert [call for call in forge.calls if call[0] == 'POST'] == []
     _locked(repo)
     head = _declare(repo, tips, GOLDENS)
-    posted = publish(repo, forge, 'femm_goldens', head)
+    posted = publish(repo, client, 'femm_goldens', head)
     (only,) = [call for call in forge.calls if call[0] == 'POST']
     assert only == (
         'POST', f'/r/statuses/{head}',

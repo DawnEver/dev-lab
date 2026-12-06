@@ -23,7 +23,7 @@ import errno
 import shutil
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from lab_commons.census import processes
 
@@ -54,7 +54,9 @@ class DiskFull(OSError):
 
 
 def _one(exc: BaseException) -> bool:
-    if isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or getattr(exc, 'winerror', None) in _WINERRORS):
+    if isinstance(exc, OSError) and (
+        exc.errno == errno.ENOSPC or (sys.platform == 'win32' and exc.winerror in _WINERRORS)
+    ):
         return True
     text = str(exc).lower()
     return any(pattern in text for pattern in _SAID)
@@ -72,8 +74,8 @@ def caused(exc: BaseException) -> bool:
         if _one(one):
             return True
         todo.extend(e for e in (one.__cause__, one.__context__) if e is not None)
-        members: tuple[BaseException, ...] = getattr(one, 'exceptions', ())  # an exception group's members
-        todo.extend(members)
+        if isinstance(one, BaseExceptionGroup):
+            todo.extend(cast('BaseExceptionGroup[BaseException]', one).exceptions)  # an exception group's members
     return False
 
 
