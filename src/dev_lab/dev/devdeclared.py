@@ -23,7 +23,7 @@ from __future__ import annotations
 import tomllib
 from collections.abc import Mapping
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from lab_commons import config as machineconfig
 
@@ -68,8 +68,12 @@ def merge(under: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
     """*under* with *over* laid on top, tables merged key by key and every other value replaced."""
     out = dict(under)
     for key, value in over.items():
-        both = isinstance(value, Mapping) and isinstance(out.get(key), Mapping)
-        out[key] = merge(out[key], value) if both else value
+        below: object = out.get(key)
+        out[key] = (
+            merge(cast('Mapping[str, Any]', below), cast('Mapping[str, Any]', value))
+            if isinstance(value, Mapping) and isinstance(below, Mapping)
+            else value
+        )
     return out
 
 
@@ -79,9 +83,10 @@ def layered(live: Mapping[str, Any]) -> dict[str, Any]:
     A rendered machine file holds the host and local layers only; a caller handed the whole file (drift, the
     family-repo census) reads family facts through this view, never from a copy in the machine file.
     """
-    declared_family = live.get(machineconfig.FAMILY_TABLE)
-    if not isinstance(declared_family, Mapping) or 'source' not in declared_family:
+    declared: object = live.get(machineconfig.FAMILY_TABLE)
+    if not isinstance(declared, Mapping) or 'source' not in declared:
         return dict(live)
+    declared_family = cast('Mapping[str, Any]', declared)
     source = Path(str(declared_family['source'])).expanduser()
     path = source / str(declared_family.get('file', 'family.toml')) if source.is_dir() else source
     family = {k: v for k, v in _read(path).items() if k != 'dev'} if path.is_file() else {}
@@ -123,7 +128,8 @@ def uv_cache(*, door: str, live: Mapping[str, Any] | None = None) -> tuple[Path,
     table: Mapping[str, Any] = tables.get(OWN_TABLE) or {}
     declared_cache: object = table.get(UV_CACHE)
     if declared_cache is None:
-        checkout = (tables.get('repos') or {}).get('dev-lab')
+        repos: Mapping[str, Any] = tables.get('repos') or {}
+        checkout: object = repos.get('dev-lab')
         return None if not checkout else (Path(str(checkout)).expanduser().parent / DERIVED_CACHE, False)
     path = Path(str(declared_cache))
     if not path.is_absolute() or not path.parent.is_dir():

@@ -10,7 +10,7 @@ import json
 import re
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from dev_lab.dev.forgedraft import READY_ONLY
 from dev_lab.dev.roles import CI, ROLES
@@ -57,7 +57,9 @@ def base_names(forge: str) -> set[str]:
     return {
         name
         for name, table in base.items()
-        if not name.startswith('_') and isinstance(table, dict) and forge in placed_on(table.get(FORGE_KEY, 'github'))
+        if not name.startswith('_')
+        and isinstance(table, dict)
+        and forge in placed_on(cast('dict[str, Any]', table).get(FORGE_KEY, 'github'))
     }
 
 
@@ -198,7 +200,9 @@ def role_jobs(workflow: dict[str, Any], roles: Roles, where: str) -> dict[str, A
             out['steps'] = [
                 {key: value for key, value in step.items() if key != ROLE_KEY} if isinstance(step, dict) else step
                 for step in out['steps']
-                if not isinstance(step, dict) or ROLE_KEY not in step or roles.kind(step[ROLE_KEY]) == CI
+                if not isinstance(step, dict)
+                or ROLE_KEY not in step
+                or roles.kind(cast('dict[str, Any]', step)[ROLE_KEY]) == CI
             ]
         kept[name] = out
     for name, job in kept.items():
