@@ -1,4 +1,4 @@
-"""The ops verbs a host role runs: install, promote, judge, probe, backup, access and breakglass.
+"""The ops verbs a host role runs: install, promote, relock, judge, probe, backup, access and breakglass.
 
 Split out of :mod:`dev_lab.ops.__main__` (the one door's parser and routing); each verb is that docstring's. Every
 verb alerts through :func:`alert`, every ``[alerts]`` channel.
@@ -32,6 +32,7 @@ from dev_lab.ops import (
     pgroles,
     probe,
     promote,
+    relock,
     sshkey,
     totp,
     upgrade,
@@ -59,12 +60,15 @@ __all__ = [
     'judge_verb',
     'probe_verb',
     'promote_verb',
+    'relock_verb',
     'show',
 ]
 
 
 #: Where a promotion pass's full output is: its service journal.
 PROMOTE_LOG: Final = f'journalctl -u {UNIT}-promote.service'
+#: Where a relock pass's full output is.
+RELOCK_LOG: Final = f'journalctl -u {UNIT}-relock.service'
 
 
 def alert(config: OpsConfig, title: str, detail: str) -> bool:
@@ -156,6 +160,22 @@ def promote_verb(config: OpsConfig) -> int:
     for outcome in outcomes:
         if outcome.state in {'failed', 'refused'} or outcome.alarmed:
             alert(config, f'promote {outcome.state.upper()} {outcome.repo}', outcome.detail)
+    return 1 if any(o.state == 'failed' for o in outcomes) else 0
+
+
+def relock_verb(config: OpsConfig) -> int:
+    """``relock``: one relock pass over ``[ops.relock]`` repos (user ruling D139); each failed repo alerted.
+
+    A pass that RAISES is alerted too, naming the unit's journal.
+    """
+    try:
+        outcomes = relock.run(config)
+    except (OSError, ValueError, LookupError, RuntimeError, ImportError) as broke:
+        alert(config, 'relock FAILED', f'{type(broke).__name__}: {broke} -- the full output: {RELOCK_LOG}')
+        return 1
+    for outcome in outcomes:
+        if outcome.state == 'failed':
+            alert(config, f'relock FAILED {outcome.repo}', outcome.detail)
     return 1 if any(o.state == 'failed' for o in outcomes) else 0
 
 

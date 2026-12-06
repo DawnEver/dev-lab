@@ -28,7 +28,7 @@
     "UV_PYTHON_DOWNLOADS": "never",
     "UV_CONCURRENT_INSTALLS": "1",
     "UV_CONCURRENT_BUILDS": "1",
-    "DEV_LAB_ROLES": "{\"merge\": \"ci\", \"promote\": \"ci\", \"prune\": \"ci\", \"relock\": \"ci\", \"review\": \"ci\", \"tests\": \"ci\"}"
+    "DEV_LAB_ROLES": "{\"merge\": \"ci\", \"promote\": \"ci\", \"prune\": \"ci\", \"relock\": \"host\", \"review\": \"ci\", \"tests\": \"ci\"}"
   },
   "jobs": {
     "merge": {
