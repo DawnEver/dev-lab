@@ -22,8 +22,6 @@ from typing import TYPE_CHECKING, Final, TextIO, cast
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import sessioncheck, sessionlanes
-
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
@@ -39,8 +37,12 @@ def run(event: str, payload: Mapping[str, object], *, out: TextIO) -> None:
     """Say every line of *event*'s machine checks for *payload* on *out*, one per line."""
     cwd = Path(str(payload.get('cwd') or Path.cwd()))
     if event == 'SessionStart':
+        from dev_lab.dev import sessioncheck  # noqa: PLC0415 -- each event loads only its own checks
+
         said = sessioncheck.lines(cwd)
     else:
+        from dev_lab.dev import sessionlanes  # noqa: PLC0415
+
         transcript = payload.get('transcript_path')
         said = sessionlanes.lines(cwd, Path(transcript) if isinstance(transcript, str) and transcript else None)
     out.writelines(line + '\n' for line in said)

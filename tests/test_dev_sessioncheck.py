@@ -125,14 +125,14 @@ def test_stop_reads_untouched_stamps_without_git(tmp_path: Path, monkeypatch: py
     for lane in (first, second):
         _git(root, 'worktree', 'add', '-q', '--detach', str(lane))
     (first / 'pyproject.toml').write_text('dirty\n', encoding='utf-8')
-    original = sessionlanes.git_out
+    original = sessionlanes.git_answer
     calls: list[Path] = []
 
-    def counted(tree: Path, *args: str) -> str | None:
+    def counted(tree: Path, *args: str, **kwargs: float) -> tuple[str | None, str]:
         calls.append(tree)
-        return original(tree, *args)
+        return original(tree, *args, **kwargs)
 
-    monkeypatch.setattr(sessionlanes, 'git_out', counted)
+    monkeypatch.setattr(sessionlanes, 'git_answer', counted)
     assert sessionlanes.leftovers(root, since=4e9) == []
     assert not {first, second}.intersection(calls)
     shared = sessionlanes.leftovers(root, since=0.0, own=root)

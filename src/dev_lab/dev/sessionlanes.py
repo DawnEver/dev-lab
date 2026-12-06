@@ -12,6 +12,12 @@ time. It reads local refs only -- "unpushed" and "never been pushed" are judged 
 never a fetch or ``ls-remote`` -- checks the session's own lane first, and stops at :data:`LANE_BUDGET_S`, saying how
 many lanes went unchecked and :data:`ALL_DOOR`, which runs the census over every lane with no budget.
 
+THE BUDGET IS A DEADLINE, NOT A CHECKPOINT (measured 2026-12-06 on a box of 152 lanes): one lane costs ~2-4 s
+(``git status`` plus ``rev-list --not --remotes=origin`` over ~900 remote refs), and a budget read only between lanes
+overran to 34 s. So the touched lanes are checked :data:`LANE_WORKERS` at a time, every git call's timeout is what
+is left of the budget, and a pushed lane whose origin branch already holds ``HEAD`` skips the all-remotes walk (an
+empty difference against one origin ref is empty against all of them). The forge read runs beside the census.
+
 THE OPEN-PR REMINDER (the seat goal, 2026-12-03): a seat -- ``$HARNESS_MACHINE``, the first field of the provenance
 stamp opening every PR body it creates (:mod:`dev_lab.dev.forgestamp`) -- holding more than :data:`OPEN_PR_CAP`
 open PRs across the declared ``[repos]`` hears ONE ``WARN`` line naming the count and the cap. A reminder only
@@ -28,6 +34,8 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import TimeoutError as Late
 from datetime import datetime
 from pathlib import Path
 from typing import Final
@@ -35,14 +43,12 @@ from typing import Final
 from lab_commons.config import section
 
 from dev_lab.dev import harness
-from dev_lab.dev.branchcensus import unpushed_count
-from dev_lab.dev.checkout import git_out
+from dev_lab.dev.checkout import git_answer
 from dev_lab.dev.forgestamp import seat_of
-from dev_lab.dev.gitdirs import git_dir
-from dev_lab.dev.sessioncheck import main_checkout
+from dev_lab.dev.gitdirs import common_dir, git_dir
 
 __all__ = [
-    'ALL_DOOR', 'CENSUS_BOUND_S', 'DOOR', 'LANE_BUDGET_S', 'OPEN_PR_CAP',
+    'ALL_DOOR', 'CENSUS_BOUND_S', 'DOOR', 'LANE_BUDGET_S', 'LANE_WORKERS', 'OPEN_PR_CAP',
     'cap_lines', 'leftovers', 'lines', 'main', 'own_open_prs', 'seat_open_prs',
 ]  # fmt: skip
 
@@ -52,8 +58,10 @@ OPEN_PR_CAP: Final = 5
 #: The bound of the Stop census's forge read, in seconds: past it the census says nothing.
 CENSUS_BOUND_S: Final = 10.0
 
-#: The leftover census's time budget at Stop, in seconds: well under the hook's 60 s limit with the PR read beside it.
-LANE_BUDGET_S: Final = 20.0
+#: The leftover census deadline at Stop, in seconds: a 152-lane box measured its whole Stop at 14 s (2026-12-06).
+LANE_BUDGET_S: Final = 12.0
+#: How many lanes the census checks at once: each check is a few git processes, mostly waiting on the disk.
+LANE_WORKERS: Final = 8
 #: What lists every lane's leftovers when the budget cut the census short.
 ALL_DOOR: Final = 'python -m dev_lab.dev.sessionlanes (every lane of this repository, no budget)'
 
@@ -64,10 +72,33 @@ DOOR: Final = 'commit it, then python -m dev_lab.dev.netverb -- git push -u orig
 _STAMPS: Final = ('index', 'logs/HEAD', 'HEAD')
 
 
+class _Spent(Exception):
+    """The census deadline passed inside a lane's check: the lane counts as unchecked."""
+
+
+def _git(tree: Path, *args: str, until: float | None = None, clock: Callable[[], float] = time.monotonic) -> str | None:
+    """``git <args>`` in *tree*, or ``None`` when git could not answer; raises :class:`_Spent` past *until*."""
+    if until is None:
+        return git_answer(tree, *args)[0]
+    left = until - clock()
+    if left <= 0:
+        raise _Spent
+    out = git_answer(tree, *args, timeout=left)[0]
+    if out is None and clock() >= until:
+        raise _Spent
+    return out
+
+
+def _main(tree: Path) -> Path | None:
+    """The main checkout of *tree*'s repository (read from git's files, no subprocess); ``None`` outside one."""
+    common = common_dir(tree)
+    return common.parent if common is not None else None
+
+
 def _trees(main: Path) -> list[tuple[Path, str]]:
     """``(tree, branch or '')`` of every worktree of *main*'s repository, the main checkout included."""
     found: list[tuple[Path, str]] = []
-    for line in (git_out(main, 'worktree', 'list', '--porcelain') or '').splitlines():
+    for line in (_git(main, 'worktree', 'list', '--porcelain') or '').splitlines():
         if line.startswith('worktree '):
             found.append((Path(line.removeprefix('worktree ')), ''))
         elif line.startswith('branch refs/heads/') and found:
@@ -85,15 +116,27 @@ def _touched(tree: Path, since: float) -> bool:
     return any(stamp.is_file() and stamp.stat().st_mtime >= since for stamp in stamps)
 
 
-def _left(tree: Path, branch: str) -> list[str]:
-    found = ['uncommitted changes'] if (git_out(tree, 'status', '--porcelain', '--untracked-files=no') or '') else []
+def _count(tree: Path, *args: str, until: float | None, clock: Callable[[], float]) -> int:
+    out = _git(tree, 'rev-list', '--count', 'HEAD', '--not', *args, until=until, clock=clock)
+    return int(out.strip()) if out else 0
+
+
+def _left(
+    tree: Path, branch: str, until: float | None = None, clock: Callable[[], float] = time.monotonic
+) -> list[str]:
+    """What *tree* (on *branch*) holds that is not on origin; raises :class:`_Spent` past *until* by *clock*."""
+    status = _git(tree, 'status', '--porcelain', '--untracked-files=no', until=until, clock=clock)
+    found = ['uncommitted changes'] if status else []
     if branch:
         # Work is unpushed only when no origin branch holds it: a lane that landed and whose branch was deleted
         # (or a fresh lane still at integration) holds nothing to push -- measured on a consumer, a merged lane
-        # read "never been pushed".
-        ahead = unpushed_count(tree, branch, rev='HEAD') or 0
+        # read "never been pushed". Its own origin branch is asked first: nothing ahead of it is nothing ahead of
+        # every origin ref, and that one-ref walk is a fraction of the all-remotes one.
+        own = f'refs/remotes/origin/{branch}'
+        pushed = _git(tree, 'rev-parse', '--verify', '--quiet', own, until=until, clock=clock) is not None
+        held = pushed and not _count(tree, own, until=until, clock=clock)
+        ahead = 0 if held else _count(tree, '--remotes=origin', until=until, clock=clock)
         if ahead:
-            pushed = git_out(tree, 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{branch}') is not None
             found.append(f'{ahead} unpushed commit(s)' if pushed else 'never been pushed')
     return found
 
@@ -108,30 +151,70 @@ def leftovers(
 ) -> list[str]:
     """One line per lane of *tree*'s repository worked in since *since* (or *own*) that holds leftover state.
 
-    Local refs only. With *budget_s*, the census stops once it is spent and closes with one line naming how many
-    lanes went unchecked and :data:`ALL_DOOR`; *own* is checked first, so the budget never skips it.
+    Local refs only. With *budget_s*, the census stops once it is spent -- a deadline every git call is bounded by --
+    and closes with one line naming how many lanes went unchecked and :data:`ALL_DOOR`; *own* is checked first, so
+    the budget never skips it. Touched lanes are checked :data:`LANE_WORKERS` at a time; lines keep lane order.
     """
-    main = main_checkout(tree)
+    main = _main(tree)
     if main is None:
         return []
     own_at = own.resolve() if own is not None else None
     lanes = sorted(_trees(main), key=lambda one: one[0].resolve() != own_at)
     deadline = None if budget_s is None else clock() + budget_s
+    pool = ThreadPoolExecutor(max_workers=LANE_WORKERS, thread_name_prefix='lane')
+    checks: dict[int, Future[list[str]]] = {}
+    for at, (lane, branch) in enumerate(lanes):
+        if lane.resolve() == main.resolve() and not branch:
+            continue  # a detached main checkout is the session start's MAIN-CHECKOUT-ON-INTEGRATION, not a lane
+        if (own_at is not None and lane.resolve() == own_at) or _touched(lane, since):
+            checks[at] = pool.submit(_left, lane, branch, deadline, clock)
+    said: list[str] = []
+    try:
+        said = _said(lanes, checks, own_at=own_at, budget_s=budget_s, deadline=deadline, clock=clock)
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)  # a running check ends by its own git timeout
+    return said
+
+
+def _outcome(check: Future[list[str]], deadline: float | None, clock: Callable[[], float]) -> list[str] | None:
+    """*check*'s lines, or ``None`` when the census deadline passed before it answered."""
+    if deadline is None:
+        return check.result()
+    left_s = deadline - clock()
+    if left_s <= 0:
+        return None
+    try:
+        return check.result(timeout=left_s)
+    except Late, _Spent:
+        return None
+
+
+def _said(
+    lanes: list[tuple[Path, str]],
+    checks: dict[int, Future[list[str]]],
+    *,
+    own_at: Path | None,
+    budget_s: float | None,
+    deadline: float | None,
+    clock: Callable[[], float],
+) -> list[str]:
     said: list[str] = []
     for done, (lane, branch) in enumerate(lanes):
-        if deadline is not None and clock() >= deadline:
+        check = checks.get(done)
+        if check is None:
+            continue
+        left = _outcome(check, deadline, clock)
+        if left is None:
             said.append(
                 f'LEFTOVER census stopped at its {budget_s:g} s budget: {len(lanes) - done} of {len(lanes)} lane(s) '
                 f'not checked. Door: {ALL_DOOR}'
             )
             break
-        if lane.resolve() == main.resolve() and not branch:
-            continue  # a detached main checkout is the session start's MAIN-CHECKOUT-ON-INTEGRATION, not a lane
-        mine = own_at is not None and lane.resolve() == own_at
-        if not (mine or _touched(lane, since)) or not (left := _left(lane, branch)):
+        if not left:
             continue
+        mine = own_at is not None and lane.resolve() == own_at
         door = DOOR.format(branch=branch) if branch else 'commit it on a branch (the tree is detached), then push'
-        if own is not None and not mine:
+        if own_at is not None and not mine:
             door = f'lane owner only: {door}'
         said.append(f'LEFTOVER: lane {lane.as_posix()} ({branch or "detached"}) has {" and ".join(left)}. Door: {door}')
     return said
@@ -142,8 +225,12 @@ def lines(cwd: Path, transcript: Path | None) -> list[str]:
 
     Its leftover lanes, then the open-PR reminder of its seat (:func:`cap_lines`).
     """
-    seat, count = own_open_prs()
+    counted: list[tuple[str, int | None]] = []
+    reader = threading.Thread(target=lambda: counted.append(own_open_prs()), daemon=True)
+    reader.start()  # the forge read (itself bounded by CENSUS_BOUND_S) runs beside the census, not before it
     lanes = leftovers(cwd, since=_began(transcript), own=cwd, budget_s=LANE_BUDGET_S)
+    reader.join(CENSUS_BOUND_S)
+    seat, count = counted[0] if counted else ('', None)
     return [*lanes, *cap_lines(count, seat=seat)]
 
 
