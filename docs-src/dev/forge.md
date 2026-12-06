@@ -50,8 +50,8 @@ Each tick it:
 5. posts the part with its record attached, and edits its host card;
 6. ON THE ONE POLLER of the repo ([one poller per repo](#one-poller-per-repo)): closes landed PRs, prunes
    merged branches and old records, tidies the issues, raises starved parts, keeps one forge issue per
-   integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms))
-   and relocks;
+   integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms));
+   it never relocks -- each forge's CI does (`relock.yml`, user ruling D129);
 7. ON EVERY HOST, poller or not, runs the PR review where its declared command can run (a host whose
    `[runtimes]` cannot fill or start it says so once and reads no PR; the head's claim keeps one review
    per head across hosts; a head held over its cap is the integrator's takeover,
@@ -139,9 +139,14 @@ What every host still reads, kept small:
   checked-out sha; no pre-push row reads the lock, user ruling 2026-10-24) a commit
   that commits no lock, or that holds a requirement below the newest (an upper bound, an exact
   pin, a git rev) with no reason on its line or the comment line above. A reasoned range is the only way to
-  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the forge's --
-  each serve tick relocks `origin/<integration>` itself through THE one rolling `pr/relock` pull request
-  (`dev_lab.dev.relock`; user ruling 2026-11-05): a tick that finds the lock stale again rebuilds it on the current
+  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the forge's
+  own CI (user ruling D129, 2026-12-05) -- the rendered `relock.yml`, hourly and on `workflow_dispatch`, on GitHub
+  Actions for a GitHub repo and on the Gitea Actions `light` runner for a Gitea repo, never a serve host, HPC account
+  or workstation -- relocks `origin/<integration>` LOCK-ONLY (`dep --lock-upgrade --lock-only`: no environment of the
+  repo is built; a due render runs under a dev-lab-only kit of the new pin) through THE one rolling `pr/relock` pull
+  request (`dev_lab.dev.relock`; user ruling 2026-11-05), pushed with the job token. A relock that did not happen
+  -- an in-house sibling ahead past `[tool.dev_lab.drift] max_behind` and no relock commit inside it -- is the drift
+  census's `relock` finding (`dev_lab.dev.drift.relock_finding`), naming the dispatch as its door: a run that finds the lock stale again rebuilds it on the current
   integration tip and force-pushes it with a lease, so at most one relock PR exists and it carries the newest
   resolution. In-house siblings (a git source following a line) move at the next tick; third-party moves (index
   packages, the Rust toolchain, the uv pin) wait for `[tool.dev_lab.relock] third_party_every` (default `1 day`),

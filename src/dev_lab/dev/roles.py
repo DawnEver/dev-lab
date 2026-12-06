@@ -4,7 +4,8 @@ A repo's PR lifecycle is five ROLES (:data:`ROLES`), each performed by one EXECU
 2026-11-18, superseding the repo-declared ``producer`` of 2026-11-16 and the review's ``where``):
 
 * :data:`CI` -- the forge's own CI (GitHub Actions or Gitea Actions): :mod:`dev_lab.dev.ciworkflows` renders a job
-  only for a role bound here, so a repo with no role on CI renders no workflow;
+  only for a role bound here, so a repo with no role on CI renders no role's workflow (the relock, bound to no role,
+  renders everywhere: D129);
 * :data:`HPC` -- the accounts of ONE grant role on ONE cluster, ``{ hpc = "<cluster>", role = "<grant role>" }``:
   ``forge serve`` under their ``hpcaccount`` tick performs the role; it resolves through the family's declared
   ``[[hpc.grant]]`` rows (:func:`accounts`);

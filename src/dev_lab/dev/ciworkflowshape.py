@@ -18,8 +18,24 @@ from dev_lab.dev.roles import CI, ROLES
 if TYPE_CHECKING:
     from dev_lab.dev.roles import Roles
 
-__all__ = ['BASE_PATH', 'BY_KEY', 'FORGE_KEY', 'PR_EVENTS', 'ROLE_KEY', 'USE_STEPS', 'WORKFLOW_DIRS', 'base_names',
-           'expand', 'measurement_isolated', 'merge', 'needs', 'ready_only', 'role_jobs']  # fmt: skip
+__all__ = [
+    'BASE_PATH',
+    'BY_KEY',
+    'FORGE_KEY',
+    'PR_EVENTS',
+    'ROLE_KEY',
+    'UNBOUND',
+    'USE_STEPS',
+    'WORKFLOW_DIRS',
+    'base_names',
+    'expand',
+    'measurement_isolated',
+    'merge',
+    'needs',
+    'placed_on',
+    'ready_only',
+    'role_jobs',
+]  # fmt: skip
 
 #: The family's base workflows: every repo renders the ones placed on its forge.
 BASE_PATH: Final = Path(__file__).resolve().parent / 'ci_base.toml'
@@ -27,6 +43,9 @@ BASE_PATH: Final = Path(__file__).resolve().parent / 'ci_base.toml'
 WORKFLOW_DIRS: Final = {'github': Path('.github') / 'workflows', 'gitea': Path('.gitea') / 'workflows'}
 #: The table key naming the forge a workflow is rendered for; a placement, never part of the rendered workflow.
 FORGE_KEY: Final = 'forge'
+#: The ``role`` of a job no role binds: it renders on every repo of its forge, whatever the family binds (the relock,
+#: user ruling D129 -- every forge's CI keeps its repos' locks fresh, whoever merges them).
+UNBOUND: Final = 'unbound'
 
 #: The key of a step that stands for a named list of :data:`SHARED`.
 USE_STEPS: Final = 'use-steps'
@@ -42,8 +61,13 @@ def base_names(forge: str) -> set[str]:
     return {
         name
         for name, table in base.items()
-        if not name.startswith('_') and isinstance(table, dict) and table.get(FORGE_KEY, 'github') == forge
+        if not name.startswith('_') and isinstance(table, dict) and forge in placed_on(table.get(FORGE_KEY, 'github'))
     }
+
+
+def placed_on(forge: str | list[str]) -> tuple[str, ...]:
+    """The forges a ``forge`` value places a workflow on: one name, or a list (a workflow every forge renders)."""
+    return (forge,) if isinstance(forge, str) else tuple(forge)
 
 
 def merge(base: dict[str, Any], layer: dict[str, Any]) -> dict[str, Any]:
@@ -149,6 +173,8 @@ def needs(job: dict[str, Any]) -> set[str]:
 def _job_roles(name: str, job: dict[str, Any], where: str) -> tuple[str, ...]:
     """The roles job *name* names (one, or a list for a job doing one role's work after another's)."""
     named = job.get(ROLE_KEY)
+    if named == UNBOUND:
+        return ()
     roles = (named,) if isinstance(named, str) else tuple(named) if isinstance(named, list) else ()
     if not roles or any(role not in ROLES for role in roles):
         msg = f'{where} job {name!r} names role = {named!r}: every job names one or more of {list(ROLES)} (D70)'
