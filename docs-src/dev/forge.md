@@ -557,6 +557,9 @@ BLOCKED red to route), keyed by state, branch and tip, so a new row is delivered
 past the grace, never deleted; see [pruning origin](branch-set.md#pruning-origin)). The machine file's
 `[alerts]` table (telegram, email, webhook) delivers them; one `(kind, repo[, about])` is delivered at most
 once per `[alerts] repeat` (a duration such as `"6 h"`) (absent: 6) -- the receiver's decision, so it lives in the receiver's machine file.
+`[alerts.telegram] topic`, declared beside its `chat`, is the numeric forum topic (`message_thread_id`) the
+notices go into -- e.g. the session bridge's topic, so the landing health line lands where the user reads; absent,
+the chat's main thread.
 Every alarm is one structured notice (`dev_lab.supervise.notice`) written once as Markdown: its first line is
 the severity in words, the host, and what is wrong (a metric's value against its threshold); then the action,
 the context (repository, PR, branch, commit, run, service, since/last) and the remedy. The agent hook and the

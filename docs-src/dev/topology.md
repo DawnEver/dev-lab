@@ -223,12 +223,14 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
   (default and ceiling both a week / 1000 merges, D495: `dev_lab.ops.config.WAVE_HOURS` / `WAVE_MERGES`) -- above a ceiling it is refused, never clamped. The merge that reaches the cap ends the wave.
 - While a wave is open, the host's `tick` sweeps it: each green, non-draft PR (`pr-current` is an alarm, never a condition) in
   `[ops.breakglass] repos` lands; a refused one is skipped with its reason (`dev_lab.ops.wavesweep`).
-- With or without a wave, the same `tick` first runs the LAND tick (PROPOSED, user ruling 2026-12-06,
-  `dev_lab.ops.landtick`): every PR of `[ops.breakglass] repos` that is ready (no draft), has a verdict (the merge
-  decision's `status_waits`; a part carried from an ancestor's PASS counts) and is marked `FIRST-REVIEW: land` merges
-  UNFORCED, never while landing is paused, the PR is held or the integration tip is red; each one waiting is said with
-  its cause and door. Every 2 h it posts one landing health line per repo (open PRs, oldest age, first blocker, red
-  past 4 h) as a comment on `[ops.breakglass] health_issue` and through `[alerts]`.
+- With or without a wave, the same `tick` first runs the LAND tick (user ruling 2026-12-06, `dev_lab.ops.landtick`):
+  every PR of the family's repos -- DERIVED from `[family_repos]`, every row but a `retired` one, never from
+  `[ops.breakglass] repos` (a wave's set) -- that is ready (no draft), has a verdict (the merge decision's
+  `status_waits`; a part carried from an ancestor's PASS counts) and is marked `FIRST-REVIEW: land` merges UNFORCED,
+  never while landing is paused, the PR is held or the integration tip is red; each one waiting is said with its
+  cause and door. Every 2 h it posts one landing health line per repo (open PRs, oldest age, first blocker, red past
+  4 h) through `[alerts]` and as a comment on THE open issue labelled `landing-health` in the toolchain's own
+  `[family_repos]` row: found by its label, opened once (titled "Landing health") when none is, two refused by name.
 - Each merge carries a `Break-Glass: <reason>` trailer (at least `min_reason` characters) that opens a follow-up
   issue; the wave sends ONE summary alert when it ends. Its PR comment says `merged` only once the re-read
   integration branch holds the head, else `NOT MERGED` with its cause (`dev_lab.ops.breakglassrecord`). Client:

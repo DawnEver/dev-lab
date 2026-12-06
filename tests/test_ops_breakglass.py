@@ -163,6 +163,9 @@ class Host:
     #: Seconds every clock read sleeps: widens each read-modify-write window, as a loaded host would.
     delay: float = 0.0
 
+    #: The family layer's ``[family_repos]`` the server reads (none by default: no LAND tick repo, no health line).
+    family: dict[str, Any] = field(default_factory=dict)
+
     #: Replaces the issuer's registration (``None``: the real one).
     register: Callable[[Any, int], object] | None = None
 
@@ -176,7 +179,8 @@ class Host:
     def server(self) -> Server:
         issuer = self.issuer
         return Server(self.config, self._forge, self._alert, self._now, consent_key=issuer.public(),
-                      register=self.register or issuer.register, key=self.key)  # fmt: skip
+                      register=self.register or issuer.register, key=self.key,
+                      family=lambda: self.family)  # fmt: skip
 
     def grant(self, *, hours: float = 4, max_merges: int = 3) -> dict[str, Any]:
         """A ``breakglass.wave`` credential the user granted now (each grant spends the next TOTP step)."""

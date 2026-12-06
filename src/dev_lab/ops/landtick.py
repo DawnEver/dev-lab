@@ -1,7 +1,9 @@
 """THE LAND TICK: the break-glass host's timer merges every PR that is READY, has a VERDICT and is MARKED LAND.
 
-User ruling 2026-12-06 (PROPOSED vocabulary): across every repo the host serves (``[ops.breakglass] repos``, GitHub
-and Gitea alike, each on its own forge as that forge's identity), a PR is merged by the host's tick when ALL hold:
+User ruling 2026-12-06 (PROPOSED vocabulary: "LAND tick"): across every repo of the family -- DERIVED from the
+family layer's ``[family_repos]``, every row but a ``retired`` one (:func:`family_repos`), never restated in a host
+file; GitHub and Gitea alike, each on its own forge as that forge's identity -- a PR is merged by the host's tick when
+ALL hold:
 
 * READY -- it is open, not a draft, into the integration branch its base declares
   (:func:`dev_lab.ops.wavesweep.policy_at_base`);
@@ -23,15 +25,23 @@ merge decision's (:func:`dev_lab.dev.forgemerge.merge_message`), and it is MERGE
 branch holds the head (:func:`dev_lab.ops.breakglassrecord.judged`). A PR it does not merge is WAITING, its cause and
 its door named (every wall teaches); a forge failure is REFUSED, named, and the tick goes on: one PR never stops it.
 
+THE MERGE RULES (user ruling 2026-12-06): on the server's first run, and again whenever a merge is refused, the tick
+reads each repo's merge permission and the protection on its integration branch (GitHub's required checks, Gitea's
+status checks: :meth:`dev_lab.ops.breakglassforge.Forge.merge_rules`); a rule that would block a normal merge -- a
+required context no status carries -- is named on the health line with its cause and door (:func:`rule_walls`). The
+tick never falls back to a forced merge.
+
 THE HEALTH LINE (:func:`health`): the same pass yields one line per repo -- its open PRs, the oldest one's age, the
 first blocker and whether the integration tip has stood red past :data:`RED_ALARM_S` -- which the server posts every
-:data:`HEALTH_EVERY_S` (:meth:`dev_lab.ops.breakglass.Server.tick`).
+:data:`HEALTH_EVERY_S` (:meth:`dev_lab.ops.breakglass.Server.tick`) on the ONE open issue labelled
+:data:`HEALTH_LABEL` (PROPOSED) in the toolchain's own repo (:func:`health_issue`): found by its label, never
+configured; opened once when none is; two open ones are refused, naming both.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Final
 
@@ -46,16 +56,38 @@ from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.hostedparts import pull_request_parts
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.roles import TESTS, roles_of_url
-from dev_lab.ops.breakglassforge import Forge
+from dev_lab.ops.breakglassforge import Forge, MergeRules
 from dev_lab.ops.breakglassrecord import judged
+from dev_lab.ops.upgrade import TOOLCHAIN
 from dev_lab.ops.wavesweep import Pull, policy_at_base
 
-__all__ = ['HEALTH_EVERY_S', 'MERGED', 'RED_ALARM_S', 'REFUSED', 'WAITING', 'Landed', 'RepoPass', 'health', 'land']
+__all__ = [
+    'HEALTH_EVERY_S',
+    'HEALTH_LABEL',
+    'HEALTH_TITLE',
+    'MERGED',
+    'RED_ALARM_S',
+    'REFUSED',
+    'WAITING',
+    'HealthIssueRefused',
+    'Landed',
+    'RepoPass',
+    'family_repos',
+    'health',
+    'health_issue',
+    'land',
+    'rule_walls',
+    'toolchain_repo',
+]
 
 #: How often the health line is posted, in seconds (user ruling 2026-12-06: every 2 h).
 HEALTH_EVERY_S: Final = 2 * 3600.0
 #: An integration tip red longer than this is flagged on the health line (user ruling 2026-12-06: 4 h).
 RED_ALARM_S: Final = 4 * 3600.0
+
+#: The label marking THE landing health issue (PROPOSED), and the title it is opened with.
+HEALTH_LABEL: Final = 'landing-health'
+HEALTH_TITLE: Final = 'Landing health'
 
 MERGED: Final = 'MERGED'
 WAITING: Final = 'WAITING'
@@ -95,13 +127,17 @@ class RepoPass:
     red_since: float | None = None
     #: Why the repo could not be read at all; empty when it was.
     unread: str = ''
+    #: The merge-rule walls found when its rules were read this tick (:func:`rule_walls`); ``None`` when not read.
+    rules: tuple[str, ...] | None = None
 
 
-def _tip_red(forge: Forge, integration: str, head: str) -> tuple[str, float | None]:
-    """The integration tip's red -- ``(cause, since)`` -- or ``('', None)`` when its parts do not stand FAIL."""
+def _tip_red(forge: Forge, integration: str, head: str, seen: set[str]) -> tuple[str, float | None]:
+    """The integration tip's red -- ``(cause, since)`` -- or ``('', None)``; every context it carries joins *seen*."""
     tip, _ = forge.contains(integration, head)
     latest: dict[str, CommitStatus] = {}
-    for one in sorted(forge.statuses(tip), key=lambda status: status.id):
+    posted = forge.statuses(tip)
+    seen.update(one.context for one in posted)
+    for one in sorted(posted, key=lambda status: status.id):
         latest[one.context] = one  # the newest post of each context stands
     failed = [one for one in latest.values() if one.context.startswith('tests/') and one.state in _RED]
     if not failed:
@@ -111,11 +147,32 @@ def _tip_red(forge: Forge, integration: str, head: str) -> tuple[str, float | No
     return f'the integration tip {integration}@{tip[:12]} is red ({named})', since
 
 
+def rule_walls(rules: MergeRules, branch: str, seen: Collection[str]) -> tuple[str, ...]:
+    """Each forge rule that would block a NORMAL merge into *branch*, with its cause and door.
+
+    *seen* is every status context this tick read on the repo's heads and tip: a required context none carries is one
+    the forge never posts, so the protection refuses every merge -- and the tick never falls back to a forced one.
+    """
+    walls: list[str] = []
+    if rules.can_merge is False:
+        walls.append('the merge identity lacks push permission -- door: grant it write on the repo')
+    walls += [
+        f'{branch} requires `{context}`, which no status read this tick carries -- door: have its producer post it, '
+        'or drop it from the rule (`forge protect apply`)'
+        for context in rules.required
+        if context not in seen
+    ]
+    return tuple(walls)
+
+
 @dataclass
 class _Repo:
     url: str
     forge: Forge
     reds: dict[str, tuple[str, float | None]]
+    #: Every status context read this tick, and every integration branch a PR targets.
+    seen: set[str] = field(default_factory=set[str])
+    integrations: set[str] = field(default_factory=set[str])
 
     @property
     def repo(self) -> str:
@@ -147,7 +204,7 @@ class _Repo:
         if is_held(pull.labels):
             return HELD.format(n=number).split(': ', 1)[0], HELD.format(n=number).split(': ', 1)[-1]
         if policy.integration not in self.reds:
-            self.reds[policy.integration] = _tip_red(self.forge, policy.integration, head)
+            self.reds[policy.integration] = _tip_red(self.forge, policy.integration, head, self.seen)
         if red := self.reds[policy.integration][0]:
             return (
                 f'tip-red stop: {red}',
@@ -155,6 +212,7 @@ class _Repo:
             )
         tests = roles_of_url(self.url).kind(TESTS)
         posted: Sequence[CommitStatus] = self.forge.statuses(head)
+        self.seen.update(one.context for one in posted)
         hosted = pull_request_parts(self.forge.declaration(pull.base))
         if waits := status_waits(policy, head, posted, tests=tests, hosted=hosted):
             return f'no verdict at {head[:12]}: {"; ".join(waits)}', f'let its parts settle PASS; {_RERUN}'
@@ -168,7 +226,7 @@ class _Repo:
         return None
 
 
-def _one(url: str, forge_for: Callable[[str], Forge]) -> RepoPass:
+def _one(url: str, forge_for: Callable[[str], Forge], *, check: bool) -> RepoPass:
     forge = forge_for(url)
     at = _Repo(url, forge, {})
     stop = forge.paused()
@@ -180,6 +238,7 @@ def _one(url: str, forge_for: Callable[[str], Forge]) -> RepoPass:
             continue  # a base declaring nothing is no integration branch: not this tick's PR
         if policy.integration != pull.base:
             continue
+        at.integrations.add(policy.integration)
         if stop is not None:
             cause, _, door = refusal(stop).partition(' -- ')
             outcomes.append(Landed(at.repo, pull.number, WAITING, cause, door or 'resume landing', pull.created))
@@ -190,18 +249,26 @@ def _one(url: str, forge_for: Callable[[str], Forge]) -> RepoPass:
             outcomes.append(Landed(at.repo, pull.number, REFUSED, cause=str(why).splitlines()[0],
                                    door=f'the forge call failed; {_RERUN}', created=pull.created))  # fmt: skip
     red, since = next(iter(at.reds.values()), ('', None))
-    return RepoPass(at.repo, tuple(outcomes), red, since)
+    rules = None
+    if (check or any(one.kind == REFUSED for one in outcomes)) and at.integrations:
+        rules = tuple(wall for branch in sorted(at.integrations)
+                      for wall in rule_walls(forge.merge_rules(branch), branch, at.seen))  # fmt: skip
+    return RepoPass(at.repo, tuple(outcomes), red, since, rules=rules)
 
 
-def land(repos: Iterable[str], forge_for: Callable[[str], Forge]) -> list[RepoPass]:
+def land(
+    repos: Iterable[str], forge_for: Callable[[str], Forge], *, check: Callable[[str], bool] = lambda _repo: False
+) -> list[RepoPass]:
     """Judge, and merge where all three conditions hold, every open PR of each of *repos*; one :class:`RepoPass` each.
 
-    A repo whose forge cannot be read is a pass naming why (:attr:`RepoPass.unread`), and the tick goes on.
+    A repo whose forge cannot be read is a pass naming why (:attr:`RepoPass.unread`), and the tick goes on. Its merge
+    rules are read (:attr:`RepoPass.rules`) when *check* says so for its identity -- the server's first run -- and
+    whenever one of its merges was refused.
     """
     passes: list[RepoPass] = []
     for url in repos:
         try:
-            passes.append(_one(url, forge_for))
+            passes.append(_one(url, forge_for, check=check(forge_of_url(url).identity)))
         except (ForgeCallFailed, OSError, ValueError) as why:
             passes.append(RepoPass(forge_of_url(url).identity, unread=str(why).splitlines()[0]))
     return passes
@@ -214,8 +281,11 @@ def _age_h(created: str, now: float) -> float | None:
         return None
 
 
-def health(passes: Sequence[RepoPass], *, now: float) -> str:
-    """The health text: one line per repo -- open PRs, the oldest one's age, the first blocker, red past 4 h."""
+def health(passes: Sequence[RepoPass], *, now: float, rules: Mapping[str, Sequence[str]] | None = None) -> str:
+    """The health text: one line per repo -- open PRs, the oldest one's age, the first blocker, red past 4 h.
+
+    *rules* maps a repo to its standing merge-rule walls (:func:`rule_walls`, as last read); each is named on its line.
+    """
     lines: list[str] = []
     for one in passes:
         if one.unread:
@@ -230,5 +300,45 @@ def health(passes: Sequence[RepoPass], *, now: float) -> str:
         if one.red:
             over = one.red_since is not None and now - one.red_since > RED_ALARM_S
             red = f'; RED > {RED_ALARM_S / 3600:g} h' if over else '; red'
-        lines.append(f'{one.repo}: {len(open_)} open, oldest {oldest}, merged {merged}; blocker: {blocker}{red}')
+        walls = ''.join(f'; RULE: {wall}' for wall in (rules or {}).get(one.repo, ()))
+        lines.append(f'{one.repo}: {len(open_)} open, oldest {oldest}, merged {merged}; blocker: {blocker}{red}{walls}')
     return '\n'.join(lines) or 'no repo served'
+
+
+def _rows(family: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
+    return {str(name): row for name, row in family.items() if isinstance(row, Mapping)}
+
+
+def family_repos(family: Mapping[str, object]) -> list[str]:
+    """The remote of every ``[family_repos]`` row of *family* but a ``retired`` one, in declared order."""
+    return [str(row['remote']) for row in _rows(family).values() if row.get('remote') and not row.get('retired')]
+
+
+def toolchain_repo(family: Mapping[str, object]) -> str:
+    """The remote of the toolchain's own ``[family_repos]`` row (:data:`dev_lab.ops.upgrade.TOOLCHAIN`).
+
+    Raises :class:`HealthIssueRefused` naming the row to declare when the family has none.
+    """
+    row = _rows(family).get(TOOLCHAIN)
+    if row is None or not row.get('remote'):
+        msg = f'[family_repos] names no {TOOLCHAIN} row with a remote: declare it in the family layer'
+        raise HealthIssueRefused(msg)
+    return str(row['remote'])
+
+
+class HealthIssueRefused(RuntimeError):
+    """The landing health issue cannot be named: its message is the cause and the door."""
+
+
+def health_issue(forge: Forge, *, body: str) -> int:
+    """THE open issue labelled :data:`HEALTH_LABEL` on *forge*; opened once with *body* when none is.
+
+    Two or more open ones raise :class:`HealthIssueRefused` naming every one: which is THE issue is the user's call.
+    """
+    found = sorted(forge.labeled_issues(HEALTH_LABEL))
+    if len(found) > 1:
+        named = ', '.join(f'#{number}' for number in found)
+        msg = (f'{len(found)} open issues carry the `{HEALTH_LABEL}` label ({named}): close all but one, and the '
+               'next health post goes to the one left')  # fmt: skip
+        raise HealthIssueRefused(msg)
+    return found[0] if found else forge.open_issue(HEALTH_TITLE, body, HEALTH_LABEL)

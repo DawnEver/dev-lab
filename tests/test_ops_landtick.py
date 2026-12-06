@@ -10,13 +10,29 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+import pytest
 from _ops_fixtures import GLASS, NOW, config
 from test_ops_breakglass import GREEN, HEAD, TIP, FakeForge, Host
 
 from dev_lab.dev.forgehold import HOLD_LABEL
 from dev_lab.dev.forgepause import Pause
 from dev_lab.dev.forgestatus import CommitStatus
-from dev_lab.ops.landtick import MERGED, REFUSED, WAITING, RepoPass, health, land
+from dev_lab.ops.breakglassforge import MergeRules
+from dev_lab.ops.landtick import (
+    HEALTH_LABEL,
+    HEALTH_TITLE,
+    MERGED,
+    REFUSED,
+    WAITING,
+    HealthIssueRefused,
+    RepoPass,
+    family_repos,
+    health,
+    health_issue,
+    land,
+    rule_walls,
+    toolchain_repo,
+)
 from dev_lab.ops.wavesweep import Pull
 
 LAND = 'FIRST-REVIEW: land'
@@ -31,6 +47,25 @@ class LandForge(FakeForge):
     threads: dict[int, list[str]] = field(default_factory=dict)
     tip_posted: list[CommitStatus] = field(default_factory=lambda: list(GREEN))
     forced: list[bool] = field(default_factory=list)
+    #: Open issue numbers per label; each opened issue is recorded as ``(title, label)``.
+    issues: dict[str, list[int]] = field(default_factory=dict)
+    opened: list[tuple[str, str]] = field(default_factory=list)
+    #: What the forge's rules ask of a merge, and each branch they were read for.
+    rules: MergeRules = field(default_factory=lambda: MergeRules(can_merge=True, required=('tests/base',)))
+    rules_read: list[str] = field(default_factory=list)
+
+    def merge_rules(self, branch: str) -> MergeRules:
+        self.rules_read.append(branch)
+        return self.rules
+
+    def labeled_issues(self, label: str) -> list[int]:
+        return list(self.issues.get(label, []))
+
+    def open_issue(self, title: str, body: str, label: str) -> int:
+        del body
+        self.opened.append((title, label))
+        self.issues.setdefault(label, []).append(100)
+        return 100
 
     def open_pulls(self) -> list[Pull]:
         return list(self.pulls)
@@ -127,16 +162,85 @@ def test_the_health_line_names_open_age_blocker_and_red_past_four_hours() -> Non
         assert said in text, text
 
 
-def test_the_tick_posts_health_to_the_issue_and_alerts_every_two_hours(tmp_path) -> None:
-    glass = GLASS[0]
-    identity = 'gitea.example/owner/alpha'
-    host = Host(config(tmp_path, [], extra=f'health_issue = "{identity}#5"', glass=(glass,)), forge=_forge())
+FAMILY = {
+    'dev-lab': {'remote': GLASS[1], 'branch': 'integrate/main'},
+    'alpha': {'remote': GLASS[0], 'branch': 'integrate/main'},
+    'old': {'remote': 'https://gitea.example/owner/old.git', 'branch': 'main', 'retired': '2026-11-26'},
+}
+
+
+def test_the_repos_are_the_family_rows_but_the_retired() -> None:
+    assert family_repos(FAMILY) == [GLASS[1], GLASS[0]]
+
+
+def test_the_health_issue_lives_in_the_toolchain_row() -> None:
+    assert toolchain_repo(FAMILY) == GLASS[1]
+
+
+def test_no_toolchain_row_is_refused_naming_the_row_to_declare() -> None:
+    with pytest.raises(HealthIssueRefused, match='dev-lab'):
+        toolchain_repo({'alpha': FAMILY['alpha']})
+
+
+def test_the_one_labelled_issue_is_found() -> None:
+    forge = _forge(issues={HEALTH_LABEL: [12]})
+    assert health_issue(forge, body='b') == 12
+    assert forge.opened == []
+
+
+def test_no_labelled_issue_opens_one_once_with_the_label_and_title() -> None:
+    forge = _forge()
+    assert health_issue(forge, body='b') == 100
+    assert health_issue(forge, body='b') == 100
+    assert forge.opened == [(HEALTH_TITLE, HEALTH_LABEL)]
+
+
+def test_two_labelled_issues_are_refused_naming_both() -> None:
+    with pytest.raises(HealthIssueRefused, match='#3, #4'):
+        health_issue(_forge(issues={HEALTH_LABEL: [4, 3]}), body='b')
+
+
+def test_the_tick_covers_the_family_and_posts_health_every_two_hours(tmp_path) -> None:
+    forge = _forge(issues={HEALTH_LABEL: [5]})
+    host = Host(config(tmp_path, []), forge=forge, family=FAMILY)
     host.server.tick()
-    assert [c for c in host.forge.calls if c[0] == 'comment' and c[1] == 5]
-    assert [t for t, _ in host.alerts if t == 'landing health']
+    assert GLASS[1] in host.asked
+    assert 'https://gitea.example/owner/old.git' not in host.asked
+    assert [c for c in forge.calls if c[0] == 'merge']  # #7 is ready, verdicted and marked LAND
+    assert [c for c in forge.calls if c[0] == 'comment' and c[1] == 5]
+    health_alerts = lambda: [t for t, _ in host.alerts if t == 'landing health']  # noqa: E731
+    assert len(health_alerts()) == 1
     host.clock[0] += 3600
     host.server.tick()
-    assert len([t for t, _ in host.alerts if t == 'landing health']) == 1
+    assert len(health_alerts()) == 1
     host.clock[0] += 3600
     host.server.tick()
-    assert len([t for t, _ in host.alerts if t == 'landing health']) == 2
+    assert len(health_alerts()) == 2
+
+
+def test_rules_are_read_on_the_first_run_only_unless_a_merge_is_refused() -> None:
+    forge = _forge()
+    (first,) = land([GLASS[0]], lambda _url: forge, check=lambda _repo: True)
+    assert first.rules == ()
+    (later,) = land([GLASS[0]], lambda _url: forge)
+    assert later.rules is None
+    forge.contains = lambda _branch, sha: (TIP, sha != HEAD)  # type: ignore[method-assign]
+    (refused,) = land([GLASS[0]], lambda _url: forge)
+    assert refused.rules == ()
+    assert forge.rules_read == ['integrate/main', 'integrate/main']
+
+
+def test_a_required_check_never_posted_and_no_permission_are_named_with_their_doors() -> None:
+    walls = rule_walls(MergeRules(can_merge=False, required=('tests/base', 'ci/old')), 'integrate/main', {'tests/base'})
+    assert len(walls) == 2
+    assert 'push permission' in walls[0]
+    assert '`ci/old`' in walls[1]
+    assert all('door:' in wall for wall in walls)
+
+
+def test_a_rule_wall_rides_on_the_health_line_and_nothing_is_forced() -> None:
+    forge = _forge(rules=MergeRules(can_merge=True, required=('ci/old',)))
+    passes = land([GLASS[0]], lambda _url: forge, check=lambda _repo: True)
+    assert forge.forced == [False]
+    text = health(passes, now=NOW, rules={passes[0].repo: list(passes[0].rules or ())})
+    assert 'RULE: integrate/main requires `ci/old`' in text

@@ -69,16 +69,18 @@ the summary goes once however often the tick runs. Refusals, failures and a lock
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from lab_commons.config import section
 from lab_commons.log import emit
 
 from dev_lab.dev.breakglass import BREAK_GLASS
+from dev_lab.dev.familymanifest import FAMILY_TABLE
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR, is_held
 from dev_lab.dev.forgemerge import hidden_reds
@@ -95,7 +97,15 @@ from dev_lab.ops.config import Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
-from dev_lab.ops.landtick import HEALTH_EVERY_S, health, land
+from dev_lab.ops.landtick import (
+    HEALTH_EVERY_S,
+    HealthIssueRefused,
+    family_repos,
+    health,
+    health_issue,
+    land,
+    toolchain_repo,
+)
 from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
@@ -204,6 +214,9 @@ class Server:
     key: str = ''
     #: The dev-lab sha this server runs (:func:`dev_lab.ops.upgrade.running_commit`), ``''`` unknown.
     version: str = ''
+    #: The family layer's ``[family_repos]`` table, read when the tick runs: the LAND tick's repos and the toolchain
+    #: repo its health issue lives in (:mod:`dev_lab.ops.landtick`).
+    family: Callable[[], Mapping[str, Any]] = field(default=lambda: section(FAMILY_TABLE))
 
     @property
     def role(self) -> Breakglass:
@@ -471,17 +484,28 @@ class Server:
     def tick(self) -> str:
         """The timer's step: the LAND tick, land what is green, end an expired wave, resend unsent summaries.
 
-        First every served PR that is ready, has a verdict and is marked LAND merges (:mod:`dev_lab.ops.landtick`,
-        no wave needed), and every :data:`~dev_lab.ops.landtick.HEALTH_EVERY_S` its health line is posted
-        (:meth:`_health`). Then an open wave lands each green, non-draft PR it serves (:mod:`dev_lab.ops.wavesweep`)
+        First every PR of the family's repos (``[family_repos]`` but the retired rows -- derived, never
+        ``[ops.breakglass] repos``, which is a wave's set) that is ready, has a verdict and is marked LAND merges
+        (:mod:`dev_lab.ops.landtick`, no wave needed), and every :data:`~dev_lab.ops.landtick.HEALTH_EVERY_S` its
+        health line is posted (:meth:`_health`). Then an open wave lands each green, non-draft PR it serves
+        (:mod:`dev_lab.ops.wavesweep`)
         through :meth:`_merge`. Only each wave read and each landing hold the role lock; the forge reads between them
         do not, so a request waits for one landing at most, never for the whole sweep.
         """
-        passes = land(self.role.repos, self.forge_for)
+        family = self.family()
+        ruled = self.state / 'landing-rules.json'
+        with exclusive(self.state):
+            walls: dict[str, list[str]] = json.loads(ruled.read_text(encoding='utf-8')) if ruled.is_file() else {}
+        passes = land(family_repos(family), self.forge_for, check=lambda repo: repo not in walls)
+        if read := {repo.repo: list(repo.rules) for repo in passes if repo.rules is not None}:
+            walls |= read
+            with exclusive(self.state):
+                ruled.parent.mkdir(parents=True, exist_ok=True)
+                ruled.write_text(json.dumps(walls), encoding='utf-8')
         lines = [one.line() for repo in passes for one in repo.outcomes]
         for line in lines:
             self._audit({'outcome': 'land tick', 'said': line})
-        lines += self._health(health(passes, now=self.now()))
+        lines += self._health(health(passes, now=self.now(), rules=walls), family)
         landed = lines + sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
         with exclusive(self.state):
@@ -490,15 +514,15 @@ class Server:
                     self._summarize(wave)
             return '\n'.join([*landed, self._status(None)])
 
-    def _health(self, text: str) -> list[str]:
+    def _health(self, text: str, family: Mapping[str, Any]) -> list[str]:
         """Post the landing health *text* when :data:`HEALTH_EVERY_S` has passed since the last post; what was said.
 
-        Declaring ``[ops.breakglass] health_issue`` switches it on: it goes to that pinned issue as a comment and
-        through ``[alerts]`` (Telegram where configured); with none declared nothing is posted. The time of the last
-        post is kept in ``<state>/landing-health.json``, so an hourly timer posts every 2 h.
+        It goes as a comment to THE open ``landing-health`` issue of the toolchain's repo
+        (:func:`~dev_lab.ops.landtick.health_issue`: found by its label, opened once when none is, two refused by
+        name) and through ``[alerts]`` (Telegram where configured). The time of the last post is kept in
+        ``<state>/landing-health.json``, so an hourly timer posts every 2 h.
         """
-        target = self.role.health()
-        if target is None:  # the line is switched on by declaring its issue
+        if not family_repos(family):  # a family declaring no repo has no landing to report
             return []
         stamp = self.state / 'landing-health.json'
         with exclusive(self.state):
@@ -509,12 +533,16 @@ class Server:
             stamp.write_text(json.dumps({'at': self.now()}), encoding='utf-8')
         body = f'Landing health ({datetime.fromtimestamp(self.now(), UTC).isoformat(timespec="minutes")}):\n{text}'
         said = ['[land] health posted']
-        url, number = target
         try:
-            self.forge_for(url).comment(number, body)
+            forge = self.forge_for(toolchain_repo(family))
+            number = health_issue(forge, body=body)
+            forge.comment(number, body)
+        except HealthIssueRefused as refused:
+            self._audit({'outcome': f'health issue refused: {refused}'})
+            said.append(f'[land] health issue refused: {refused}')
         except (OSError, ForgeCallFailed) as failed:
-            self._audit({'outcome': f'health comment failed: {failed}', 'issue': number})
-            said.append(f'[land] health comment on #{number} failed: {failed} -- door: the next post retries')
+            self._audit({'outcome': f'health comment failed: {failed}'})
+            said.append(f'[land] health comment failed: {failed} -- door: the next post retries')
         if not self._send('landing health', body):
             said.append('[land] health alert: no [alerts] channel delivered it')
         self._audit({'outcome': 'landing health', 'body': body})

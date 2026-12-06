@@ -54,6 +54,7 @@ from dev_lab.ops.config import OpsConfig, Upgrade
 __all__ = [
     'ACTION',
     'REBUILDS',
+    'TOOLCHAIN',
     'checks',
     'command',
     'commit',
@@ -89,8 +90,9 @@ CHECK_TIMEOUT = 120
 #: The judge's reviewer package; a judge host installs it, pinned by dev-lab's lock (:func:`locked_family`).
 REVIEWER = 'ai-lab'
 
-#: The package this upgrade installs itself; every OTHER git package of its lock is pinned by override.
-_SELF = 'dev-lab'
+#: The toolchain's own distribution -- what this upgrade installs (every OTHER git package of its lock is pinned by
+#: override) and the name of its ``[family_repos]`` row (:mod:`dev_lab.ops.landtick` posts its health there).
+TOOLCHAIN = 'dev-lab'
 _GIT = re.compile(r'^(?P<url>[^?#]+)(?:\?[^#]*)?#(?P<sha>[0-9a-f]{40})$')
 
 _COMMIT = (
@@ -110,7 +112,7 @@ def locked_family(lock: str) -> list[str]:
     lines = []
     for package in tomllib.loads(lock).get('package', []):
         git = package.get('source', {}).get('git', '')
-        if package.get('name') == _SELF or not (found := _GIT.match(git)):
+        if package.get('name') == TOOLCHAIN or not (found := _GIT.match(git)):
             continue
         lines.append(f'{package["name"]} @ git+{found["url"]}@{found["sha"]}')
     return sorted(lines)
@@ -212,7 +214,7 @@ def running_commit() -> str:
     names the version it answers with by it.
     """
     try:
-        found = importlib.metadata.distribution(_SELF).read_text('direct_url.json')
+        found = importlib.metadata.distribution(TOOLCHAIN).read_text('direct_url.json')
     except importlib.metadata.PackageNotFoundError:
         return ''
     return str(json.loads(found).get('vcs_info', {}).get('commit_id', '')) if found else ''

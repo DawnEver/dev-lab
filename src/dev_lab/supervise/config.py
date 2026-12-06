@@ -77,7 +77,7 @@ DEFAULTS: Final[dict[str, Any]] = {
             'recipients': [],
             'subject_prefix': '[supervise]',
         },
-        'telegram': {'enabled': False, 'token': '', 'chat': ''},
+        'telegram': {'enabled': False, 'token': '', 'chat': '', 'topic': ''},
         'webhook': {'enabled': False, 'url': '', 'headers': {}},
     },
     'process': {'manager': 'systemd'},
@@ -244,6 +244,9 @@ def _validate(config: Mapping[str, Any]) -> None:
     telegram = config.get('alerts', {}).get('telegram', {})
     if telegram.get('enabled') and not (telegram.get('token') and telegram.get('chat')):
         msg = 'alerts.telegram is enabled but is missing its token or its chat'
+        raise ValueError(msg)
+    if (topic := str(telegram.get('topic', '')).strip()) and not topic.isdigit():
+        msg = f'alerts.telegram topic = {topic!r} must be the numeric forum topic id (message_thread_id), or absent'
         raise ValueError(msg)
     webhook = config.get('alerts', {}).get('webhook', {})
     if webhook.get('enabled') and not str(webhook.get('url', '')).startswith('https://'):

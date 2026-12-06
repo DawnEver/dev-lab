@@ -151,6 +151,15 @@ def test_telegram_posts_to_the_chat_with_the_notice_rendered() -> None:
     assert sent['text'].startswith('<b>CRITICAL</b> · Gitea · disk / 91% (threshold')
 
 
+def test_telegram_posts_into_the_declared_topic_and_none_without_one() -> None:
+    """A ``topic`` beside the chat is the forum topic (``message_thread_id``); absent, the chat's main thread."""
+    notice = Notice(title='landing health', severity=Severity.INFO, host='forge')
+    for cfg, thread in (({'topic': '77'}, 77), ({}, None)):
+        recorder = _Recorder()
+        _notifier({'telegram': {'enabled': True, 'token': 'T', 'chat': '42', **cfg}}, recorder).send(notice)
+        assert json.loads(recorder.connection.sent[0][2]).get('message_thread_id') == thread
+
+
 def test_a_channel_reply_is_read_to_a_cap_and_not_to_eof() -> None:
     """A refusal explains itself in its first line, and the rest is someone else's HTML.
 
