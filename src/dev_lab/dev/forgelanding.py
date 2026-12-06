@@ -71,7 +71,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     *breakglass*: the door is a user wave, which waives the tests (the producer and the body's test evidence) and the
     review, never a merge conflict, frozen files, an owner-DAG or a layout violation.
     """
-    head, record = admitted(root, client, pull.number)
+    head, record = admitted(root, client, pull.number, at=pull.head_sha)  # an --at pull is judged at its sha
     if record.empty:  # never waived, not even by a wave: there is nothing to land, and landing closes the PR
         return [Wall(
             CLAIM_ONLY,

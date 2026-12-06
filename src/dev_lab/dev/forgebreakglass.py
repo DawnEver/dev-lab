@@ -14,7 +14,10 @@ taps Approve on the message the consent issuer posts (PROPOSED, :mod:`dev_lab.op
 (``python -m dev_lab.ops.consent grant <request.json>``) from the consent state directory. Inside the wave
 ``pr breakglass`` merges with no code -- the server sends ONE summary of what actually merged when the wave ends.
 ``pr breakglass N1 N2 ... --queue`` merges in order, each head first caught up with integration
-(:mod:`dev_lab.dev.prcatchup`), stopping at the first PR that does not merge. ``close`` ends the wave early;
+(:mod:`dev_lab.dev.prcatchup`), stopping at the first PR that does not merge. ``pr breakglass N --at <sha>`` lands
+that ancestor of the head instead (v1 #3315: integration moves every few minutes, so the commit a review judged is
+rarely the head at wave time): the gates judge *sha*, the server pushes a merge of it recording ``Landed: <sha>``, and
+the PR stays OPEN with the later commits on its branch (:func:`_landed_at`). ``close`` ends the wave early;
 ``ack [ID]`` records who acknowledged an audit report (no code; it never blocks a wave). ``audit`` asks no server:
 read-only, it lists every ``merged`` comment whose head its target branch does not hold
 (:mod:`dev_lab.dev.breakglassaudit`).
@@ -44,12 +47,13 @@ from __future__ import annotations
 import argparse
 import getpass
 import json
+import shutil
 import socket
 import subprocess
 import sys
 import time
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, cast
 
@@ -79,6 +83,8 @@ from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.totp import STEP, write_private
 
 __all__ = ['TABLE', 'carry_catch_up', 'failure', 'merge_main', 'promote_trunk', 'retrying', 'wave_main']
+
+_GIT: Final = shutil.which('git') or 'git'
 
 #: The machine-file table naming the endpoint.
 TABLE: Final = 'breakglass'
@@ -438,9 +444,13 @@ def merge_main(
         '--one-source', action='append', default=[], metavar='GLOB',
         help=f'with --queue: a conflicted path also taken from integration (beside {", ".join(prcatchup.ONE_SOURCE)})',
     )  # fmt: skip
+    parser.add_argument('--at', default='', metavar='SHA',
+                        help="land this ancestor of the PR head (the reviewed commit); the PR stays open")  # fmt: skip
     args = parser.parse_args(argv)
     if len(args.numbers) > 1 and not args.queue:
         parser.error('several PRs merge only as a queue: add --queue')
+    if args.at and (args.queue or len(args.numbers) > 1):
+        parser.error('--at names one commit of one PR: drop --queue and merge that PR alone')
     if not _integrator_or_refuse('pr breakglass'):
         return _REFUSED
     if (config := _endpoint(table)) is None:
@@ -451,7 +461,7 @@ def merge_main(
         from dev_lab.dev import forgelanding  # noqa: PLC0415 -- 4 s of imports, read only when a merge is gated
 
         gates = forgelanding.breakglass_landing
-    door = _Door(root, client, config, send, gates, args.reason, sleep)
+    door = _Door(root, client, config, send, gates, args.reason, sleep, args.at)
     for number in args.numbers:
         sources = (*prcatchup.ONE_SOURCE, *args.one_source)
         catching = _CatchUp(catch_up, sources, carry or carry_catch_up) if args.queue else None
@@ -480,6 +490,8 @@ class _Door:
     gates: Callable[[Path, Client, PullRequest], Sequence[Wall]]
     reason: str
     sleep: Callable[[float], None] = time.sleep
+    #: ``--at``: the head's ancestor that lands instead of the head (``''``: the head).
+    at: str = ''
 
     def merge(self, number: int, catching: _CatchUp | None) -> int:
         """Merge PR *number* (caught up first when *catching*); exit 0 merged or was, 2 refused, 1 unreachable."""
@@ -498,7 +510,9 @@ class _Door:
                 err=True,
             )
             return 2
-        if refusals := self.gates(root, client, pull):
+        at = _landed_at(root, pull, self.at) if self.at else ''  # None: refused, said
+        refusals = () if at is None else self.gates(root, client, replace(pull, head_sha=at) if at else pull)
+        if at is None or refusals:
             for wall in refusals:
                 emit(wall.text(), err=True)
                 walls.refused_text(root, wall.text(), reason='forge pr breakglass', rule=wall.rule)
@@ -509,11 +523,27 @@ class _Door:
         head = pull.head_sha
         if catching is not None and (head := self._caught_up(repo, pull, catching)) is None:
             return 2
-        emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at {head}')
+        emit(f'BREAK-GLASS {repo}#{pull.number} [{pull.state}] {pull.title}: {pull.head} -> {pull.base} at '
+             f'{at or head}')  # fmt: skip
         request = {'action': 'merge', 'repo': repo, 'pr': pull.number, 'head': head, 'reason': self.reason}
+        if at:  # the PR stays open, so the forge cannot say whether it landed: the server's re-read branch says
+            status, said = self.send(self.config, request | {'at': at})
+            return self._landed(repo, pull.number, at, status, said)
         send = retrying(self.send, again=lambda: self._merged(pull.number) is None, sleep=self.sleep)
         status, said = send(self.config, request)
         return self._outcome(repo, pull.number, status, said)
+
+    def _landed(self, repo: str, number: int, at: str, status: int, said: str) -> int:
+        """Say ``LANDED`` (the PR stays open) on the server's ok, else ``NOT LANDED`` with its cause; exit 0, 2 or 1.
+
+        Never re-sent: with the PR open, nothing on the forge dedups a second merge of *at*.
+        """
+        if status == 0:
+            emit(f'[breakglass] LANDED {repo}#{number} at {at[:12]}: {said}; the PR stays open with its later commits')
+            return 0
+        cause = (said or 'the server gave no cause') if status == _REFUSED else failure(status, said)
+        emit(f'[breakglass] NOT LANDED {repo}#{number} at {at[:12]}: {cause}', err=True)
+        return _REFUSED if status == _REFUSED else 1
 
     def _merged(self, number: int) -> PullRequest | None:
         """PR *number* when the forge holds it merged; ``None`` when it does not, or cannot say (never re-sent then)."""
@@ -573,6 +603,39 @@ class _Door:
             said = f'carried {", ".join(carried)} from {pull.head_sha[:12]}' if carried else 'carried no verdict'
             emit(f'[breakglass] {repo}#{pull.number}: {said} (forgecarry.equivalent)')
         return done.sha
+
+
+def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
+                          check=False, timeout=120)  # fmt: skip
+
+
+def _landed_at(root: Path, pull: PullRequest, at: str) -> str | None:
+    """``--at``: *at* as a full sha when it is an ancestor of the head, ``''`` when it is the head, else ``None``.
+
+    ``None`` is refused, and said with its door.
+
+    The PR head is fetched (``refs/pull/<n>/head``, through the retry door) only when this checkout lacks a commit.
+    """
+
+    def full() -> str:
+        return _git(root, 'rev-parse', '--verify', '--quiet', f'{at}^{{commit}}').stdout.strip()
+
+    held = _git(root, 'cat-file', '-e', f'{pull.head_sha}^{{commit}}').returncode == 0
+    if not (sha := full()) or not held:
+        run_network_verb(['git', 'fetch', '--quiet', 'origin', f'refs/pull/{pull.number}/head'], cwd=root)
+        sha = full()
+    head = pull.head_sha[:12]
+    if not sha:
+        emit(f'[breakglass] --at {at} names no commit this checkout or #{pull.number} head {head} holds. Door: name a '
+             f'commit of its branch (git log {head}), full or abbreviated', err=True)  # fmt: skip
+        return None
+    if _git(root, 'merge-base', '--is-ancestor', sha, pull.head_sha).returncode != 0:
+        emit(f'[breakglass] {sha[:12]} is not an ancestor of #{pull.number} head {head}: --at lands only a commit the '
+             f'PR holds. Door: name a commit of its branch (git log {head}), or push the reviewed one to it',
+             err=True)  # fmt: skip
+        return None
+    return '' if sha == pull.head_sha else sha
 
 
 def carry_catch_up(root: Path, client: Client, head: str, caught_up: str) -> tuple[str, ...]:

@@ -637,3 +637,79 @@ def test_code_from_with_no_code_in_time_spends_nothing_and_names_the_door() -> N
             sleep=lambda _s: None,
             clock=lambda: float(next(clock)),
         )
+
+
+class _Moving:
+    """A fake forge holding open PR 7 whose head moved past the reviewed commit; it never holds it merged."""
+
+    def __init__(self, head: str) -> None:
+        self.head = head
+
+    def pr_view(self, number: int) -> PullRequest:
+        return PullRequest(number, 'fix', 'open', '', 'u', 'a', 'pr/fix', 'integrate/main', head_sha=self.head)
+
+
+def _moved_branch(tmp_path: Path) -> tuple[str, str, str]:
+    """``(reviewed, head, stray)``: a branch two commits past *reviewed*, and a commit off it."""
+    git(tmp_path, 'init', '-q', '-b', 'main')
+    git(tmp_path, 'remote', 'add', 'origin', 'https://forge.example/owner/alpha.git')
+    commit = ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--no-verify', '--allow-empty', '-m']
+    git(tmp_path, *commit, 'root')
+    git(tmp_path, *commit, 'reviewed')
+    reviewed = git(tmp_path, 'rev-parse', 'HEAD')
+    git(tmp_path, *commit, 'later')
+    head = git(tmp_path, 'rev-parse', 'HEAD')
+    git(tmp_path, 'checkout', '-q', '-b', 'side', 'HEAD~2')
+    git(tmp_path, *commit, 'stray')
+    return reviewed, head, git(tmp_path, 'rev-parse', 'HEAD')
+
+
+def _at(tmp_path: Path, at: str, head: str, send: Send, judged: list[str] | None = None) -> int:
+    def gates(_root: Path, _client: Client, pull: PullRequest) -> tuple[()]:
+        if judged is not None:
+            judged.append(pull.head_sha)
+        return ()
+
+    return merge_main(['7', '--reason', 'review-bot is down', '--at', at], cwd=tmp_path,
+                      client=cast('Client', _Moving(head)), table=_TABLE, send=send, gates=gates,
+                      sleep=_no_sleep)  # fmt: skip
+
+
+def test_at_an_ancestor_of_the_head_sends_it_and_the_gates_judge_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """v1 #3315: the reviewed sha lands though the head moved on; the gates (admission, verdict) judge THAT sha."""
+    reviewed, head, _stray = _moved_branch(tmp_path)
+    send, judged = _Recorder(said=f'merged at {reviewed[:12]}'), []
+    assert _at(tmp_path, reviewed[:10], head, send, judged) == 0
+    assert judged == [reviewed]
+    assert send.sent == [{'action': 'merge', 'repo': 'forge.example/owner/alpha', 'pr': 7, 'head': head,
+                          'at': reviewed, 'reason': 'review-bot is down'}]  # fmt: skip
+    out = capsys.readouterr().out
+    assert f'LANDED forge.example/owner/alpha#7 at {reviewed[:12]}' in out
+    assert 'stays open' in out
+
+
+def test_at_a_commit_off_the_head_is_refused_naming_the_cause_and_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _reviewed, head, stray = _moved_branch(tmp_path)
+    send = _Recorder()
+    assert _at(tmp_path, stray, head, send) == 2
+    assert send.sent == []
+    err = capsys.readouterr().err
+    assert f'{stray[:12]} is not an ancestor of #7 head {head[:12]}' in err
+    assert 'Door:' in err
+
+
+def test_at_the_head_itself_is_the_normal_merge(tmp_path: Path) -> None:
+    _reviewed, head, _stray = _moved_branch(tmp_path)
+    send = _Recorder()
+    assert _at(tmp_path, head, head, send) == 2  # the fake forge never holds it merged: NOT MERGED, as without --at
+    assert [request.get('at') for request in send.sent] == [None]
+    assert send.sent[0]['head'] == head
+
+
+def test_at_is_one_pr_never_a_queue() -> None:
+    with pytest.raises(SystemExit):
+        merge_main(['1', '2', '--queue', '--reason', 'r', '--at', 'a' * 40], table=_TABLE, send=_Recorder())

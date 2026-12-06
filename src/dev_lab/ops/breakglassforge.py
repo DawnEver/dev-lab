@@ -33,13 +33,30 @@ from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
 from dev_lab.ops.wavesweep import Pull
 
-__all__ = ['ClientForge', 'Forge', 'NotFastForward', 'contains', 'credential', 'fast_forward']
+__all__ = [
+    'ClientForge',
+    'Forge',
+    'NotAncestor',
+    'NotFastForward',
+    'contains',
+    'credential',
+    'fast_forward',
+    'merge_at',
+]
 
 _GIT: Final = shutil.which('git') or 'git'
 
 
 class NotFastForward(ValueError):
     """The trunk may not move to the sha: it is off the integration branch, or the move is not a fast-forward."""
+
+
+class NotAncestor(ValueError):
+    """The sha a ``merge --at`` names is not an ancestor of (nor equal to) the PR's head: it is not the PR's to land."""
+
+
+#: The committer of a ``merge --at`` merge commit.
+_IDENTITY: Final = ('-c', 'user.name=break-glass', '-c', 'user.email=break-glass@localhost')
 
 
 def _git(cwd: Path, env: Mapping[str, str], *args: str) -> subprocess.CompletedProcess[str]:
@@ -102,6 +119,47 @@ def fast_forward(url: str, header: str, trunk: str, integration: str, sha: str) 
         return old
 
 
+def merge_at(url: str, header: str, pr: int, *, sha: str, integration: str, message: str) -> str:
+    """Push to *url*'s *integration* a merge commit of *sha* saying *message*, NON-FORCED; returns the new tip.
+
+    *sha* must be an ancestor of (or equal to) PR *pr*'s head (``refs/pull/<pr>/head``), else :class:`NotAncestor`
+    naming its door, and nothing is pushed; a textual conflict with *integration* is an ``OSError`` naming its paths.
+    The merge is git's own (``merge-tree --write-tree``) in a blobless throwaway clone; *header* reaches git through
+    the environment, never argv.
+    """
+    env = _env(header)
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-at-') as held:
+        where = Path(held)
+        _git(where, env, 'init', '-q', '--bare')
+        _git(where, env, 'remote', 'add', 'origin', url)
+        wanted = (f'+refs/heads/{integration}:refs/i', f'+refs/pull/{pr}/head:refs/h')
+        if (got := _git(where, env, 'fetch', '-q', '--filter=blob:none', 'origin', *wanted)).returncode != 0:
+            msg = f'fetching {integration} and #{pr} head failed: {got.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        head = _git(where, env, 'rev-parse', 'refs/h').stdout.strip()
+        if _git(where, env, 'merge-base', '--is-ancestor', sha, 'refs/h').returncode != 0:
+            msg = (f'{sha[:12]} is not an ancestor of #{pr} head {head[:12]}: --at lands only a commit '
+                   f'the PR holds. Door: name a commit of its branch (git log {head[:12]}), or push the '
+                   'reviewed one to it')  # fmt: skip
+            raise NotAncestor(msg)
+        tip = _git(where, env, 'rev-parse', 'refs/i').stdout.strip()
+        tree = _git(where, env, 'merge-tree', '--write-tree', '--name-only', tip, sha)
+        if tree.returncode != 0:
+            paths = ', '.join(tree.stdout.split('\n\n')[0].splitlines()[1:]) or tree.stderr.strip()[-300:]
+            msg = f'{sha[:12]} conflicts with {integration} at {tip[:12]} on {paths}: sync it, then rerun'
+            raise OSError(msg)
+        made = _git(where, env, *_IDENTITY, 'commit-tree', tree.stdout.splitlines()[0], '-p', tip, '-p', sha,
+                    '-m', message)  # fmt: skip
+        if made.returncode != 0:
+            msg = f'the merge commit of {sha[:12]} could not be written: {made.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        merged = made.stdout.strip()
+        if (pushed := _git(where, env, 'push', '-q', url, f'{merged}:refs/heads/{integration}')).returncode != 0:
+            msg = f'{integration} did not take the merge of {sha[:12]}: {pushed.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        return merged
+
+
 class Forge(Protocol):
     """The forge calls the role makes, on one repository, as the break-glass identity."""
 
@@ -138,6 +196,10 @@ class Forge(Protocol):
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha*, non-forced; raises :class:`NotFastForward`; returns the trunk before."""
+        ...
+
+    def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
+        """Push a merge of *sha*, an ancestor of PR *number*'s head, to *integration*; raises :class:`NotAncestor`."""
         ...
 
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
@@ -182,6 +244,10 @@ class ClientForge:
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""
         return fast_forward(self._url, self._header, trunk, integration, sha)
+
+    def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
+        """A merge of *sha* pushed as the break-glass identity (:func:`merge_at`); the PR stays open."""
+        return merge_at(self._url, self._header, number, sha=sha, integration=integration, message=message)
 
     @property
     def _header(self) -> str:
