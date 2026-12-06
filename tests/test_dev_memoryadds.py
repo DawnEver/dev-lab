@@ -1086,3 +1086,48 @@ def test_a_git_timeout_refuses_naming_its_cause_and_door(repo: Path, monkeypatch
     monkeypatch.setattr(memoryadds._door, 'run', hang)
     with pytest.raises(memoryadds.MemoryAddsError, match=r'did not finish in 120 s.*Remedy'):
         memoryadds._git(repo, 'ls-tree', '-r', 'HEAD')
+
+
+def _many_refs(repo: Path, count: int) -> tuple[str, list[tuple[str, str, str]], set[str]]:
+    """*count* origin refs, one in three holding the lane's first entry byte-identical; the second is never held."""
+    base = _lane(repo)
+    paths = ['.claude/memory/2026/12/05/kept.md', '.claude/memory/2026/12/05/fresh.md']
+    for path in paths:
+        _write(repo, path, f'---\nname: {Path(path).stem}\ndescription: d\n---\n\nBody.\n')
+    head = _commit(repo, 'two entries', *paths)
+    _git(repo, 'switch', '-q', '--detach', base)
+    _write(repo, paths[0], '---\nname: kept\ndescription: d\n---\n\nBody.\n')
+    holding = _commit(repo, 'kept only', paths[0])
+    for k in range(count):
+        _git(repo, 'update-ref', f'refs/remotes/origin/pr/r{k}', holding if k % 3 == 0 else base)
+    return head, [('A', '', path) for path in paths], {paths[0]}
+
+
+def test_published_over_many_refs_runs_one_probe_process(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """#pre-push hang (2026-12-06): ~920 origin refs made one ``ls-tree`` per ref, a silent 15 minutes."""
+    head, rows, expected = _many_refs(repo, 300)
+    real = memoryadds._door.run
+    calls: list[list[str]] = []
+
+    def counted(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        calls.append(cmd)
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(memoryadds._door, 'run', counted)
+    assert memoryadds._published(repo, head, rows) == expected
+    assert len(calls) == 2, [c[3:5] for c in calls]  # for-each-ref, then ONE cat-file over every ref
+    assert calls[1][3:5] == ['cat-file', '--batch-check=%(objectname)']
+
+
+def test_published_past_its_budget_refuses_naming_the_prune_door(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    head, rows, _ = _many_refs(repo, 3)
+    real = memoryadds._door.run
+
+    def slow_probe(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if 'cat-file' in cmd:
+            raise subprocess.TimeoutExpired(cmd, memoryadds._PUBLISHED_BUDGET_S)
+        return real(cmd, **kwargs)
+
+    monkeypatch.setattr(memoryadds._door, 'run', slow_probe)
+    with pytest.raises(memoryadds.MemoryAddsError, match=r'PUBLISHED-PROBE-OVER-BUDGET.*fetch --prune origin'):
+        memoryadds._published(repo, head, rows)
