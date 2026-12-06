@@ -89,7 +89,7 @@ def test_no_held_session_is_key_only_ssh(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(transport.remote, 'detached', lambda argv, _log: started.append(list(argv)))
     assert transport.grant_runner(_GRANT)('hostname') == 'ssh-out'
     transport.start(_DEST, 'deploy', io.StringIO())
-    assert opened == ['alice@login01.example']
+    assert opened == ['alice@login01.example', 'alice@login01.example']  # the probe, then the command (#1605)
     assert started[0][:3] == ['ssh', '-o', 'BatchMode=yes']
     assert started[0][-4] == _DEST  # then the command's three elements (remote.login_argv)
     assert ran == []
@@ -149,7 +149,7 @@ def test_the_named_login_host_is_tried_first_and_a_failover_host_is_probed_brief
     assert transport.ordered_targets(_GRANT) == _GRANT.targets
     assert transport.grant_runner(_GRANT, first='alice@login02')('hostname') == 'out'
     assert opened == [
-        ('alice@login02.example', 300.0, 'hostname'),
+        ('alice@login02.example', transport.PROBE_S, 'true'),  # the lead is probed too (#1605)
         ('alice@login01.example', transport.PROBE_S, 'true'),
         ('alice@login01.example', 300.0, 'hostname'),
     ]
