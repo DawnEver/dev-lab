@@ -17,6 +17,7 @@ from dev_lab.dev import (
     _dep_project,
     _dep_python,
     buildidentity,
+    hoststrength,
     nativelane,
     toolchain,
     venvcurrent,
@@ -103,7 +104,8 @@ def in_phases(
     rebuilt = buildidentity.reinstall(live, natives)  # natives whose inputs the live env's build does not carry
     # A source-only lane never asks the box, first bootstrap or not: measured on a consumer 2026-12-03, a lane
     # whose env already existed took the one-sync path, rebuilt its natives and waited on the 8 GB claim.
-    if not ((first or nativelane.opted_out(root)) and rebuilt):
+    # A weak host (hoststrength) likewise never asks the box: a 4-core seat met the 8 GB claim mid-way (2026-12-06).
+    if not ((first or nativelane.opted_out(root) or hoststrength.weak_here()) and rebuilt):
         return sync(natives, rebuilt, census=census)
     if code := sync({}, nativelane.python_only(root, natives), census=census):
         return code

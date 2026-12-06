@@ -46,6 +46,7 @@ from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
     _task_broadcast,
+    hoststrength,
     taskasks,
     taskauthority,
     taskbacklog,
@@ -436,10 +437,15 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
             )
             raise TaskRefused(msg)
         slug = owner.task
-        said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {owner.seat or "(none)"}\n'
+        said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {_seat_shown(owner.seat)}\n'
     else:
         slug = bound(cwd, args.task)
     return said + _queue(args, root, slug)
+
+
+def _seat_shown(seat: str) -> str:
+    """*seat* with its host's strength (:mod:`dev_lab.dev.hoststrength`), or ``(none)``."""
+    return f'{seat} [{hoststrength.strength(seat)}]' if seat else '(none)'
 
 
 def _queue(args: argparse.Namespace, root: Path, slug: str) -> str:
@@ -447,7 +453,9 @@ def _queue(args: argparse.Namespace, root: Path, slug: str) -> str:
     words = args.words
     if args.verb == 'next':
         item = taskbacklog.claim(root, slug, taskbacklog.session())
-        return f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+        seat = _seat_shown(taskmodules.fields_of(root, slug).get('seat', '').strip())
+        done = f'when done: python -m dev_lab.dev.task backlog done {item.id}'
+        return f'[task] next for {slug} (seat {seat}): {item.line}\n{done}'
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate)
         return f'[task] {slug} backlog: {item.line}'
