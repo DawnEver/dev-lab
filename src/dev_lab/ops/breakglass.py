@@ -85,13 +85,14 @@ from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import refusal
 from dev_lab.dev.hostedparts import pull_request_parts
-from dev_lab.dev.lanepolicy import Policy, policy_from
-from dev_lab.dev.roles import TESTS, roles_of_url
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, policy_from
+from dev_lab.dev.roles import RELOCK, TESTS, roles_of_url
+from dev_lab.ops import relockwatch
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
-from dev_lab.ops.config import Breakglass, OpsConfig
+from dev_lab.ops.config import Breakglass, OpsConfig, repo_name
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -476,11 +477,27 @@ class Server:
         """
         landed = sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
+        watched = self._watch_relocks()
         with exclusive(self.state):
             for wave in waves.held(self.state):
                 if wave.closed is not None:
                     self._summarize(wave)
-            return '\n'.join([*landed, self._status(None)])
+            return '\n'.join([*landed, *watched, self._status(None)])
+
+    def _watch_relocks(self) -> list[str]:
+        """RELOCK-IS-CURRENT (PROPOSED, :mod:`dev_lab.ops.relockwatch`) over every served repo; never fatal.
+
+        Outside the role lock: its forge reads are the sweep's kind, and its own record is the tick's alone.
+        """
+        try:
+            repos = [relockwatch.Repo(repo_name(url), roles_of_url(url).kind(RELOCK), self.forge_for(url))
+                     for url in self.role.repos]  # fmt: skip
+            return relockwatch.watch(
+                repos, state=self.state, now=self.now(), alert=self._send,
+                integration_of=lambda one: policy_from(one.declaration(FAMILY_INTEGRATION), 'pyproject').integration,
+            )  # fmt: skip
+        except (OSError, ValueError) as failed:
+            return [f'[relockwatch] did not run: {type(failed).__name__}: {failed}']
 
     def _sweep_land(self, asked: requests.Merge) -> str | None:
         """:meth:`_merge` for the sweep; a PR a label holds back (consent, hold) is ``None``, logged once per wave."""
