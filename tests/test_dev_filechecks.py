@@ -18,6 +18,7 @@ from dev_lab.dev.githooks.table import base_rows
 _DEFECTS: dict[str, tuple[str, bytes, bytes]] = {
     'ast': ('m.py', b'def f(:\n', b'def f():\n    pass\n'),
     'json': ('d.json', b'{"a": }\n', b'{"a": 1}\n'),
+    'jsonl': ('r.jsonl', b'{"a": 1}\n[1]\n', b'{"a": 1}\n{"b": 2}\n'),
     'toml': ('c.toml', b'a = \n', b'a = 1\n'),
     'merge-conflict': ('t.txt', b'<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n', b'a\n=======\n'),
     'debug-statements': ('m.py', b'import pdb\nbreakpoint()\n', b'import os\n'),
@@ -36,6 +37,19 @@ def test_each_check_convicts_its_defect_and_rewrites_nothing(check: str, tmp_pat
     assert path.read_bytes() == bad, 'a check reports; it never rewrites'
     path.write_bytes(good)
     assert main([check, str(path)]) == 0
+
+
+@pytest.mark.parametrize(
+    ('line', 'why'), [(b'{"a": 1} {"b": 2}', 'not one JSON value'), (b'', 'empty line'), (b'"x"', 'not a JSON object')]
+)
+def test_a_jsonl_finding_names_its_file_line_and_fix(line: bytes, why: str, tmp_path: Path, capsys) -> None:
+    path = tmp_path / 'r.jsonl'
+    path.write_bytes(b'{"a": 1}\n' + line + b'\n')
+    assert main(['jsonl', str(path)]) == 1
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+    assert f'{path}:2: {why}' in out
+    assert 'exactly one JSON object per line' in out
 
 
 def test_blank_lines_at_the_end_are_a_finding(tmp_path: Path) -> None:
