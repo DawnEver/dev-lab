@@ -40,7 +40,12 @@ One request is one JSON line with an ``action``:
   owes), RE-READ the integration branch and comment ``merged`` only when it holds the head -- else ``NOT MERGED``
   with its cause, and refused (:mod:`dev_lab.ops.breakglassrecord`) -- and audit ``(repo, pr, head, reason)`` under
   the id of the consent credential that opened the wave -- the
-  wave's one grant has no subject, so each use is tied to it here; the merge that reaches the cap ends the wave;
+  wave's one grant has no subject, so each use is tied to it here; the merge that reaches the cap ends the wave.
+  ``at`` (optional, ``pr breakglass N --at <sha>``, v1 #3315) names the head's ancestor that lands instead of the
+  head: an integration branch moves every few minutes, so the commit a review judged is rarely the head at wave
+  time. Its tests are read at *at*, a merge commit of *at* recording ``Landed: <at>`` is pushed to the integration
+  branch by the break-glass identity (:func:`dev_lab.ops.breakglassforge.merge_at`; one *at* the head does not
+  descend from is refused naming its door), and the PR stays OPEN, its comment naming the commits still on it;
 * ``promote {repo, sha, reason}`` -- the user's EMERGENCY trunk move (``integrate promote <sha> --breakglass``):
   refused outside an open wave, for a repository not served, a short reason, a sha off the integration branch or a
   trunk it does not fast-forward; else a NON-FORCED push of the trunk by the break-glass identity (the trunk
@@ -67,7 +72,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from lab_commons.log import emit
@@ -82,7 +87,7 @@ from dev_lab.dev.lanepolicy import Policy, policy_from
 from dev_lab.dev.roles import TESTS, roles_of_url
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
-from dev_lab.ops.breakglassforge import Forge, NotFastForward
+from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
 from dev_lab.ops.config import Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
@@ -128,9 +133,14 @@ def _labels_admit(forge: Forge, pr: int) -> None:
         raise Held(msg)
 
 
-def merge_message(pr: int, integration: str, reason: str, wave: str) -> str:
-    """The merge commit's message: what it is, then the ``Break-Glass`` trailer the history keeps."""
-    return f'chore(merge): break-glass #{pr} into {integration} (wave {wave})\n\n{BREAK_GLASS}: {reason}\n'
+#: The merge-commit trailer naming the commit a ``merge`` with ``at`` landed.
+LANDED: Final = 'Landed'
+
+
+def merge_message(pr: int, integration: str, reason: str, wave: str, at: str = '') -> str:
+    """The merge commit's message: what it is, then the ``Break-Glass`` trailer -- and ``Landed: <at>`` when named."""
+    landed = f'\n{LANDED}: {at}' if at else ''
+    return f'chore(merge): break-glass #{pr} into {integration} (wave {wave})\n\n{BREAK_GLASS}: {reason}{landed}\n'
 
 
 def _bounds(params: object, role: Breakglass) -> tuple[float, int]:
@@ -302,7 +312,8 @@ class Server:
         if (held := self._current()) is None:
             msg = 'no break-glass wave is open: the user opens one (forge breakglass open, with their code)'
             raise BreakglassRefused(msg)
-        repo, pr, head, reason = asked.repo, asked.pr, asked.head, asked.reason
+        repo, pr, reason, at = asked.repo, asked.pr, asked.reason, asked.at
+        head = asked.landed  # what lands, and what its tests, the re-read branch and the record judge
         forge, policy = self._admit(asked)
         integration = policy.integration
         hidden = hidden_reds(forge.fingerprints, head, integration, posted := forge.statuses(head))
@@ -311,8 +322,14 @@ class Server:
         tests = tests_at(posted, head, tests=by, systems=policy.merge_systems, hosted=hosted)
         tests += f'; {hidden}' if hidden else ''  # D18: on record
         deleted, failed = '', None
+        message = merge_message(pr, integration, reason, held.id, at)
         try:
-            deleted = forge.merge(pr, head=head, message=merge_message(pr, integration, reason, held.id))
+            if at:
+                forge.merge_at(pr, sha=at, integration=integration, message=message)
+            else:
+                deleted = forge.merge(pr, head=head, message=message)
+        except NotAncestor as off:
+            raise BreakglassRefused(str(off)) from off
         except (OSError, ValueError) as error:  # judged by the re-read branch below, never by the call's answer
             failed = error
         tip, cause = judged(forge.contains, integration, head, failed)
@@ -328,6 +345,9 @@ class Server:
         self._audit({'wave': held.id, 'outcome': 'merged', 'consent': held.consent, 'repo': repo, 'pr': pr,
                      'head': head, 'reason': reason, 'tests': tests, 'tip': tip})  # fmt: skip
         body = merged_text(held.id, head, integration, tip, label=merged_label(tests), reason=reason, tests=tests)
+        if at:
+            body += (f'\n\n#{pr} stays OPEN: the commits after {at[:12]} up to {asked.head[:12]} remain on its '
+                     'branch; land them by their own review (or close the PR when nothing is left)')  # fmt: skip
         said += '' if self._comment(forge, pr, body) else '; its PR comment failed (audited)'
         if held.full():
             self._close(held)

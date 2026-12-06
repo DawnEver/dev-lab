@@ -39,7 +39,7 @@ from dev_lab.dev.servelock import held
 from dev_lab.ops import breakglass as breakglass_module
 from dev_lab.ops import hostverbs
 from dev_lab.ops.breakglass import BreakglassRefused, Server, merge_message
-from dev_lab.ops.breakglassforge import ClientForge, NotFastForward, fast_forward
+from dev_lab.ops.breakglassforge import ClientForge, NotAncestor, NotFastForward, fast_forward, merge_at
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES, Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
@@ -79,6 +79,13 @@ class FakeForge:
     #: A non-empty reason plants a trunk the sha cannot fast-forward (or a sha off integration).
     refuse_ff: str = ''
 
+    def __post_init__(self) -> None:
+        """Not fields, so a subclass built from ``**kwargs`` keeps its signature: what the merge-at tests plant."""
+        #: Each sha whose statuses were read.
+        self.read: list[str] = []
+        #: A non-empty reason plants a landed sha the PR head does not descend from.
+        self.refuse_at = ''
+
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:
             raise ForgeCallFailed(Report(f'GET /pulls/{number}', (), 1))
@@ -95,7 +102,7 @@ class FakeForge:
         return self.state, self.base, self.head
 
     def statuses(self, head: str) -> list[CommitStatus]:
-        del head
+        self.read.append(head)
         return list(self.posted)
 
     def fingerprints(self, ref: str) -> Fingerprints:
@@ -108,6 +115,12 @@ class FakeForge:
         del head
         self.calls.append(('merge', number, message))
         return ''
+
+    def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
+        if self.refuse_at:
+            raise NotAncestor(self.refuse_at)
+        self.calls.append(('merge_at', number, f'{integration}@{sha}\n{message}'))
+        return TIP
 
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """The integration branch re-read after a merge: it holds the merged head (a planted one may not)."""
@@ -1145,3 +1158,56 @@ def test_status_names_the_version_it_runs_and_the_bounds_it_judged(host: Host) -
     assert BOUNDS_JUDGED not in host.ask('status')  # planted control: no params, nothing claimed judged
     named = dataclasses.replace(host.server, version='d99d7f6e' * 5)
     assert server_version(named.handle('{"action": "status"}')) == 'd99d7f6e' * 5
+
+
+REVIEWED = 'e' * 40
+
+
+def test_at_an_ancestor_lands_that_commit_and_leaves_the_pr_open(host: Host) -> None:
+    """v1 #3315: the reviewed sha lands while later commits stay on the branch; the PR is never closed."""
+    host.open()
+    said = host.merge(at=REVIEWED)
+    assert f'{ALPHA}#7 at {REVIEWED[:12]}' in said
+    assert [call[0] for call in host.forge.calls] == ['merge_at', 'contains', 'comment']
+    assert host.forge.calls[0][2].startswith(f'integrate/main@{REVIEWED}')
+    assert f'Landed: {REVIEWED}' in host.forge.calls[0][2]  # the merge commit records the landed sha
+    assert host.forge.calls[1][2] == f'integrate/main@{REVIEWED}'  # the branch is judged to hold THAT sha
+    assert host.forge.read == [REVIEWED]  # its tests are read at the landed sha, never the head
+    body = host.forge.calls[2][2]
+    assert f'of {REVIEWED[:12]} into integrate/main, merged' in body
+    assert f'#7 stays OPEN: the commits after {REVIEWED[:12]} up to {HEAD[:12]} remain on its branch' in body
+
+
+def test_at_a_commit_the_head_does_not_descend_from_is_refused_naming_the_door(host: Host) -> None:
+    host.open()
+    host.forge.refuse_at = f'{REVIEWED[:12]} is not an ancestor of #7 head {HEAD[:12]}. Door: name a commit of it'
+    with pytest.raises(BreakglassRefused, match=r'not an ancestor of #7 head .*Door:'):
+        host.merge(at=REVIEWED)
+    assert host.forge.calls == []
+    host.forge.refuse_at = ''
+    assert 'merged' in host.merge(at=REVIEWED)  # CONTROL: the refusal spent nothing
+
+
+def test_at_the_head_is_the_normal_merge(host: Host) -> None:
+    host.open()
+    host.merge(at=HEAD)
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']
+    assert 'stays OPEN' not in host.forge.calls[2][2]
+
+
+def test_merge_at_pushes_a_merge_of_the_ancestor_and_refuses_one_off_the_head(tmp_path: Path) -> None:
+    """PLANTED both ways, against a real bare repository: only an ancestor of the PR head lands, as a merge commit."""
+    bare, work = clone_pair(tmp_path)
+    url = bare.as_uri()
+    reviewed = advance(work, 'pr/x', 'x1.txt', 'x\n')
+    head = advance(work, 'pr/x', 'x2.txt', 'x2\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{head}:refs/pull/7/head')
+    moved = advance(work, 'integrate/main', 'i1.txt', 'i\n')
+    stray = advance(work, 'side', 'stray.txt', 's\n')
+    with pytest.raises(NotAncestor, match=rf'{stray[:12]} is not an ancestor of #7 head {head[:12]}.*Door:'):
+        merge_at(url, '', 7, sha=stray, integration='integrate/main', message='m\n')
+    assert git_out(bare, 'rev-parse', 'integrate/main') == moved
+    tip = merge_at(url, '', 7, sha=reviewed, integration='integrate/main', message='chore(merge): m\n')
+    assert git_out(bare, 'rev-parse', 'integrate/main') == tip
+    assert git_out(bare, 'rev-parse', f'{tip}^1', f'{tip}^2').split() == [moved, reviewed]
+    assert 'x2.txt' not in git_out(bare, 'ls-tree', '--name-only', tip)
