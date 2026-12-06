@@ -157,7 +157,7 @@ def test_breakglass_open_code_after_its_preflight_sends_the_code_first(
         )  # fmt: skip
 
     assert run('open', '--preflight', '--hours', '1', '--max-merges', '1') == 0
-    assert 'sends the code first' in capsys.readouterr().out
+    assert 'it is sent the moment it lands' in capsys.readouterr().out
     assert run('open', '--code', code(0), '--hours', '2', '--max-merges', '1') == 2
     assert PREFLIGHT_DOOR in capsys.readouterr().err
     assert wire.sent == []
