@@ -8,7 +8,8 @@ Every role is generic; a deployment is the ``[ops]`` table of the host's supervi
   opened by a ``breakglass.wave`` consent credential; its client is ``forge breakglass`` /
   ``forge pr breakglass`` (:mod:`dev_lab.dev.forgebreakglass`); the forge it reaches is
   :mod:`dev_lab.ops.breakglassforge`; what a merge says on its PR (``merged`` only once the re-read branch holds the
-  head) is :mod:`dev_lab.ops.breakglassrecord`;
+  head) is :mod:`dev_lab.ops.breakglassrecord`; its tick also runs the LAND tick (:mod:`dev_lab.ops.landtick`):
+  every served PR that is ready, has a verdict and is marked LAND merges, and a landing health line is posted;
 * :mod:`dev_lab.ops.consent` -- the consent ISSUER (TOTP seed, Ed25519 key, ledger) and its verifiers: the user
   grants a signed per-action credential (``python -m dev_lab.ops.consent grant``);
 * :mod:`dev_lab.ops.probe` -- per declared repo on either forge, protection drift (``forge protect check``) and a

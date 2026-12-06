@@ -25,7 +25,7 @@ from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
 from dev_lab.dev.forgemergecall import merge
 from dev_lab.dev.forgepause import Pause, paused
-from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.forgepulls import comment_list, pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
@@ -191,8 +191,15 @@ class Forge(Protocol):
         """Comment on PR *number*."""
         ...
 
-    def merge(self, number: int, *, head: str, message: str) -> str:
-        """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``."""
+    def comments(self, number: int) -> Sequence[str]:
+        """The body of every comment on issue or PR *number*, oldest first."""
+        ...
+
+    def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
+        """Merge PR *number* at *head* with a merge commit saying *message*; the head-delete line, else ``''``.
+
+        *force* overrides the branch's unmet required checks (a wave); the LAND tick asks without it.
+        """
         ...
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
@@ -236,7 +243,8 @@ class ClientForge:
 
     def open_pulls(self) -> Sequence[Pull]:
         """Every open PR (:func:`dev_lab.dev.forgepulls.pr_list`)."""
-        return [Pull(one.number, one.base, one.head_sha, one.draft) for one in pr_list(self._client)]
+        return [Pull(one.number, one.base, one.head_sha, one.draft, one.head, one.labels, one.created)
+                for one in pr_list(self._client)]  # fmt: skip
 
     def paused(self) -> Pause | None:
         """The repository's standing landing pause (:func:`dev_lab.dev.forgepause.paused`), else ``None``."""
@@ -249,6 +257,10 @@ class ClientForge:
     def comment(self, number: int, body: str) -> None:
         """Comment on PR *number*."""
         self._client.issue_comment(number, body)
+
+    def comments(self, number: int) -> Sequence[str]:
+        """Every comment body on issue or PR *number*, oldest first (:func:`dev_lab.dev.forgepulls.comment_list`)."""
+        return [one.body for one in comment_list(self._client, number)]
 
     def fast_forward(self, trunk: str, integration: str, sha: str) -> str:
         """Push *trunk* to *sha* as the break-glass identity (:func:`fast_forward`); returns the trunk before."""
@@ -266,7 +278,7 @@ class ClientForge:
         """Whether *branch* holds *sha*, re-read as the break-glass identity (:func:`contains`)."""
         return contains(self._url, self._header, branch, sha)
 
-    def merge(self, number: int, *, head: str, message: str) -> str:
+    def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
         """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend); the delete line.
 
         Its head branch is deleted exactly when the integration path would delete it (D18): when the branch set
@@ -274,9 +286,10 @@ class ClientForge:
         the head's when the base declares a retired key, #1115) puts the
         head name in an ephemeral namespace. A long-lived branch (the trunk, a declared session) is never deleted,
         and an ephemeral one only losslessly (:func:`~dev_lab.dev.forgemergecall.delete_merged_head`).
-        The forge refuses a *head* that moved, so a moved head is neither merged nor deleted. The merge is FORCED:
-        a wave waives the tests, so the branch's unmet required checks are overridden, which Gitea does only when
-        asked (:func:`~dev_lab.dev.forgemergecall.merge`).
+        The forge refuses a *head* that moved, so a moved head is neither merged nor deleted. A wave's merge is
+        FORCED: it waives the tests, so the branch's unmet required checks are overridden, which Gitea does only when
+        asked (:func:`~dev_lab.dev.forgemergecall.merge`). The LAND tick passes ``force=False``: the protection
+        judges its merge as it judges any other.
         """
         found = self._client.pr_view(number)
         declared = merge_branchset(
@@ -284,7 +297,7 @@ class ClientForge:
             lambda: manifest_at(self._client, head), f'pyproject.toml at {head}',
         )  # fmt: skip
         ephemeral = declared.is_ephemeral(found.head)
-        return merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=True)
+        return merge(self._client, number, head=head, message=message, delete_branch=ephemeral, force=force)
 
 
 def _installation_token(url: str, app_id: int, key_file: Path) -> str:

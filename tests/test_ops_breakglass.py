@@ -93,6 +93,14 @@ class FakeForge:
     def paused(self) -> Pause | None:
         return self.pause
 
+    def open_pulls(self) -> list[Pull]:
+        """No open PR unless a subclass lists some: the LAND tick reads every served repo's."""
+        return []
+
+    def comments(self, number: int) -> list[str]:
+        del number
+        return []
+
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:
             raise ForgeCallFailed(Report(f'GET /pulls/{number}', (), 1))
@@ -118,8 +126,8 @@ class FakeForge:
     def comment(self, number: int, body: str) -> None:
         self.calls.append(('comment', number, body))
 
-    def merge(self, number: int, *, head: str, message: str) -> str:
-        del head
+    def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
+        del head, force
         self.calls.append(('merge', number, message))
         return ''
 

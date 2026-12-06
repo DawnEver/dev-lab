@@ -163,6 +163,10 @@ class Breakglass(Placement, HttpsDoor):
     install renders it as the ``[family]`` table of the machine file its serve and tick read
     (:data:`dev_lab.ops.install.BREAKGLASS_MACHINE`, :func:`dev_lab.ops.install.family_env`).
     The ``https_*`` keys declare its HTTPS door (:class:`~dev_lab.ops.httpsdoor.HttpsDoor`).
+    ``health_issue`` (PROPOSED, user ruling 2026-12-06) names the pinned "Landing health" tracking issue,
+    ``"<host>/<owner>/<repo>#<N>"`` of a served repo, that the tick comments the landing health line on
+    (:mod:`dev_lab.ops.landtick`); empty: the line goes to ``[alerts]`` and the audit only. One naming no served repo
+    or no positive number is refused at load.
     """
 
     account: str
@@ -177,11 +181,14 @@ class Breakglass(Placement, HttpsDoor):
     max_merges_max: int = WAVE_MERGES
     tick: str = 'hourly'
     family: Mapping[str, Any] = field(default_factory=dict)
+    health_issue: str = ''
 
     def __post_init__(self) -> None:
         """Refuse a declaration that lies (see the class docstring)."""
         HttpsDoor.__post_init__(self)
         served_by(self.repos, self.tokens, self.apps, '[ops.breakglass]')
+        if self.health_issue:
+            self.health()
         if self.family and not self.family.get('source'):
             msg = '[ops.breakglass.family] names no source (the family file on this host)'
             raise ValueError(msg)
@@ -195,6 +202,18 @@ class Breakglass(Placement, HttpsDoor):
     def repo(self, identity: str) -> str | None:
         """The clone URL of the repository ``<host>/<owner>/<repo>`` *identity*, else ``None``."""
         return next((url for url in self.repos if forge_of_url(url).identity == identity), None)
+
+    def health(self) -> tuple[str, int] | None:
+        """``(clone URL, issue number)`` of ``health_issue``, else ``None``; a malformed one raises ``ValueError``."""
+        if not self.health_issue:
+            return None
+        identity, _, number = self.health_issue.rpartition('#')
+        url = self.repo(identity)
+        if url is None or not number.isdigit() or int(number) < 1:
+            msg = (f'[ops.breakglass] health_issue = {self.health_issue!r} must be "<host>/<owner>/<repo>#<N>" of a '
+                   'repo in [ops.breakglass] repos: name the pinned "Landing health" issue')  # fmt: skip
+            raise ValueError(msg)
+        return url, int(number)
 
     def token_file(self, url: str) -> str:
         """The file holding the break-glass token of *url*'s forge (a forge with no App: Gitea)."""
