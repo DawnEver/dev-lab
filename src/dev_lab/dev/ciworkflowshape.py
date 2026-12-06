@@ -24,7 +24,6 @@ __all__ = [
     'FORGE_KEY',
     'PR_EVENTS',
     'ROLE_KEY',
-    'UNBOUND',
     'USE_STEPS',
     'WORKFLOW_DIRS',
     'base_names',
@@ -43,9 +42,6 @@ BASE_PATH: Final = Path(__file__).resolve().parent / 'ci_base.toml'
 WORKFLOW_DIRS: Final = {'github': Path('.github') / 'workflows', 'gitea': Path('.gitea') / 'workflows'}
 #: The table key naming the forge a workflow is rendered for; a placement, never part of the rendered workflow.
 FORGE_KEY: Final = 'forge'
-#: The ``role`` of a job no role binds: it renders on every repo of its forge, whatever the family binds (the relock,
-#: user ruling D129 -- every forge's CI keeps its repos' locks fresh, whoever merges them).
-UNBOUND: Final = 'unbound'
 
 #: The key of a step that stands for a named list of :data:`SHARED`.
 USE_STEPS: Final = 'use-steps'
@@ -173,8 +169,6 @@ def needs(job: dict[str, Any]) -> set[str]:
 def _job_roles(name: str, job: dict[str, Any], where: str) -> tuple[str, ...]:
     """The roles job *name* names (one, or a list for a job doing one role's work after another's)."""
     named = job.get(ROLE_KEY)
-    if named == UNBOUND:
-        return ()
     roles = (named,) if isinstance(named, str) else tuple(named) if isinstance(named, list) else ()
     if not roles or any(role not in ROLES for role in roles):
         msg = f'{where} job {name!r} names role = {named!r}: every job names one or more of {list(ROLES)} (D70)'

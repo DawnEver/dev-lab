@@ -18,11 +18,14 @@
   },
   "env": {
     "FAMILY_SOURCE": "${{ github.server_url }}/${{ github.repository_owner }}/",
-    "DEV_LAB_ROLES": "{\"merge\": \"ci\", \"promote\": \"ci\", \"prune\": \"ci\", \"review\": \"host\", \"tests\": \"ci\"}"
+    "DEV_LAB_ROLES": "{\"merge\": \"ci\", \"promote\": \"ci\", \"prune\": \"ci\", \"relock\": \"ci\", \"review\": \"host\", \"tests\": \"ci\"}"
   },
   "jobs": {
     "relock": {
       "runs-on": "ubuntu-latest",
+      "env": {
+        "RELOCK_APP_ID": "${{ secrets.RELOCK_APP_ID }}"
+      },
       "steps": [
         {
           "uses": "actions/checkout@v4",
@@ -46,20 +49,30 @@
           }
         },
         {
+          "id": "app",
+          "name": "Mint the relock App's token",
+          "if": "${{ env.RELOCK_APP_ID != '' }}",
+          "uses": "actions/create-github-app-token@v1",
+          "with": {
+            "app-id": "${{ secrets.RELOCK_APP_ID }}",
+            "private-key": "${{ secrets.RELOCK_APP_PRIVATE_KEY }}"
+          }
+        },
+        {
           "id": "relock",
           "name": "Relock integration onto pr/relock",
           "run": "FORGE=\"${FORGE_URL:-$GITHUB_SERVER_URL}\"\nexport PATH=\"$RUNNER_TEMP/uv-boot/bin:$PATH\"\nexport GIT_CONFIG_COUNT=2\nexport GIT_CONFIG_KEY_0=\"http.$FORGE/.extraHeader\" GIT_CONFIG_VALUE_0=\"Authorization: basic $(printf 'x-access-token:%s' \"${FAMILY_READ_TOKEN:-$GITHUB_TOKEN}\" | base64 -w0)\"\nexport GIT_CONFIG_KEY_1=\"http.$(git remote get-url origin).extraHeader\" GIT_CONFIG_VALUE_1=\"Authorization: basic $(printf 'x-access-token:%s' \"$GITHUB_TOKEN\" | base64 -w0)\"\ngit config user.name \"${GITHUB_ACTOR:-relock}\" && git config user.email \"${GITHUB_ACTOR:-relock}@users.noreply.github.com\"\n\"$REVIEW_PYTHON\" -I -m dev_lab.dev.relock --github-output \"$GITHUB_OUTPUT\"\n",
           "env": {
             "FAMILY_READ_TOKEN": "${{ secrets.FAMILY_READ_TOKEN }}",
-            "GITHUB_TOKEN": "${{ github.token }}"
+            "GITHUB_TOKEN": "${{ steps.app.outputs.token || github.token }}"
           }
         },
         {
           "name": "Run CI on the relock PR",
-          "if": "${{ steps.relock.outputs.pr != '' }}",
+          "if": "${{ steps.relock.outputs.pr != '' && steps.app.outputs.token == '' }}",
           "run": "gh workflow run ci.yml --repo \"$GITHUB_REPOSITORY\" --ref pr/relock -f pr=\"$PR\"",
           "env": {
-            "GH_TOKEN": "${{ github.token }}",
+            "GH_TOKEN": "${{ steps.app.outputs.token || github.token }}",
             "PR": "${{ steps.relock.outputs.pr }}"
           }
         }

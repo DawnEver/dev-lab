@@ -1266,7 +1266,7 @@ def test_gitea_renders_no_promoter_because_the_host_s_ops_promote_role_owns_gite
     whose host deliberately does not promote it. GitHub keeps its promote job inside ci.yml.
     PLANTED CONTROL: the GitHub base still promotes.
     """
-    assert base_names('gitea') == {'review.yml', 'merge.yml', 'gates.yml'}
+    assert base_names('gitea') == {'review.yml', 'merge.yml', 'gates.yml', 'relock.yml'}
     gitea = _hosted(tmp_path / 'gitea', 'https://gitea.example/o/r.git')
     for name, workflow in workflows(gitea).items():
         assert 'integrate promote' not in render(workflow), name

@@ -238,10 +238,10 @@ def test_this_repo_declares_no_placement() -> None:
 # -- the render -------------------------------------------------------------------------------------------------------
 
 
-def test_a_repo_with_no_role_on_ci_renders_only_the_unbound_relock() -> None:
-    """D77: the judge prepares its own bundle, so a Gitea repo of the HPC and a judge renders no role's workflow.
+def test_a_repo_with_only_relock_on_ci_renders_only_the_relock() -> None:
+    """D77: the judge prepares its own bundle, so a Gitea repo of the HPC and a judge renders no lifecycle workflow.
 
-    Only the relock, bound to no role, renders (user ruling D129: every forge's CI relocks its repos).
+    Only the relock renders: its role defaults to ci (user rulings D129, D131: every forge's CI relocks its repos).
 
     PLANTED CONTROL: the same Gitea repo with every role on the forge's CI renders, and GitHub's ``ci.yml`` does.
     """

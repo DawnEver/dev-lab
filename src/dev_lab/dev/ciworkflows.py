@@ -51,7 +51,8 @@ it works for; neither is rendered. A job renders only where the repo's roles bin
 (:func:`role_jobs`); a step may name its own ``role`` (the sweep inside the promote job) and renders only where that
 role is on ``ci``. A kept job that ``needs`` a job whose role is elsewhere is refused by name: that mix of executors
 has no workflow. A workflow left with no job is not rendered, so a repo with no role on ``ci`` renders only the
-jobs bound to no role (``role = "unbound"``, :data:`~dev_lab.dev.ciworkflowshape.UNBOUND`: the relock, D129).
+jobs of no role. The relock is a role like any other (D131): ``relock.yml``, placed on both forges, renders where
+the family binds ``relock`` to ``ci`` -- its default (D129).
 Every role-bound rendered workflow carries the repo's kinds as :data:`~dev_lab.dev.roles.ROLES_ENV`, so a job -- which
 holds no family layer -- reads the same binding the render did. The wheels workflows (:mod:`dev_lab.dev.nativewheels`)
 are bound to no role -- built on Actions everywhere -- and carry none.
@@ -299,7 +300,8 @@ def placed(text: str, origin: str, forge: str, roles: Roles) -> dict[str, tuple[
         placed = placed_on(merged.pop(FORGE_KEY, 'github'))
         forge = hosted_on if hosted_on in placed else placed[0]
         merged = merge(merged, merged.pop(BY_FORGE, {}).get(forge, {}))
-        expanded = hostedjobs.hosted_jobs(expand(role_jobs(merged, roles, f'{origin} {name}'), shared), hosted)
+        where = f'{origin} {name}'
+        expanded = hostedjobs.hosted_jobs(expand(role_jobs(merged, roles, where), shared), hosted)
         workflow = ready_only(measurement_isolated(expanded))
         if 'jobs' in workflow and not workflow['jobs']:
             continue  # no job's role is on its executor here: the forge's CI runs nothing of this workflow

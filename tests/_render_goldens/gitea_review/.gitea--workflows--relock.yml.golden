@@ -22,11 +22,14 @@
     "UV_PYTHON_DOWNLOADS": "never",
     "UV_CONCURRENT_INSTALLS": "1",
     "UV_CONCURRENT_BUILDS": "1",
-    "DEV_LAB_ROLES": "{\"merge\": \"ci\", \"promote\": \"ci\", \"prune\": \"ci\", \"review\": \"ci\", \"tests\": \"ci\"}"
+    "DEV_LAB_ROLES": "{\"merge\": \"ci\", \"promote\": \"ci\", \"prune\": \"ci\", \"relock\": \"ci\", \"review\": \"ci\", \"tests\": \"ci\"}"
   },
   "jobs": {
     "relock": {
       "runs-on": "light",
+      "env": {
+        "RELOCK_APP_ID": "${{ secrets.RELOCK_APP_ID }}"
+      },
       "steps": [
         {
           "name": "Reach the forge on the runner's instance",
@@ -55,7 +58,7 @@
           "run": "FORGE=\"${FORGE_URL:-$GITHUB_SERVER_URL}\"\nexport PATH=\"$RUNNER_TEMP/uv-boot/bin:$PATH\"\nexport GIT_CONFIG_COUNT=2\nexport GIT_CONFIG_KEY_0=\"http.$FORGE/.extraHeader\" GIT_CONFIG_VALUE_0=\"Authorization: basic $(printf 'x-access-token:%s' \"${FAMILY_READ_TOKEN:-$GITHUB_TOKEN}\" | base64 -w0)\"\nexport GIT_CONFIG_KEY_1=\"http.$(git remote get-url origin).extraHeader\" GIT_CONFIG_VALUE_1=\"Authorization: basic $(printf 'x-access-token:%s' \"$GITHUB_TOKEN\" | base64 -w0)\"\ngit config user.name \"${GITHUB_ACTOR:-relock}\" && git config user.email \"${GITHUB_ACTOR:-relock}@users.noreply.github.com\"\n\"$REVIEW_PYTHON\" -I -m dev_lab.dev.relock --github-output \"$GITHUB_OUTPUT\"\n",
           "env": {
             "FAMILY_READ_TOKEN": "${{ secrets.FAMILY_READ_TOKEN }}",
-            "GITHUB_TOKEN": "${{ github.token }}"
+            "GITHUB_TOKEN": "${{ steps.app.outputs.token || github.token }}"
           }
         }
       ],
