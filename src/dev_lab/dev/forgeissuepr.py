@@ -22,6 +22,7 @@ from dev_lab.dev import (
     _forgecli_args,
     branchnotices,
     forgedraft,
+    forgehome,
     forgeissue,
     forgemergecall,
     forgepr,
@@ -36,6 +37,7 @@ from dev_lab.dev import (
     walls,
 )
 from dev_lab.dev._forgecli_stop import stopped_said
+from dev_lab.dev.familymanifest import live_config
 from dev_lab.dev.forge import Transport, forge_transport
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import BudgetSpent, ForgeCallFailed, NetworkClock, within
@@ -204,6 +206,16 @@ def _budgeted(noun: str, verb: str) -> bool:
     return noun == 'issue' or (noun, verb) in {('pr', 'view'), ('pr', 'list')}
 
 
+def _say_archived(root: Path, client: Client | None, stopped: BaseException) -> None:
+    """Say an "archived" refusal with the catalogued home (:func:`~dev_lab.dev.forgehome.archived_line`)."""
+    if not isinstance(stopped, ForgeCallFailed) or client is None:
+        return
+    output = stopped.report.attempts[-1].output if stopped.report.attempts else ''
+    where = forgehome.home(root, client.forge, live_config(None))
+    if said := forgehome.archived_line(f'{stopped} {output}', where):
+        emit(f'[forge] {said}', err=True)
+
+
 def issue_and_pr(
     argv: Sequence[str] | None = None,
     *,
@@ -228,8 +240,9 @@ def issue_and_pr(
         emit(refused, err=True)
         walls.refused_text(root, refused, reason=f'forge {args.noun} {args.verb}')
         return 1
+    client: Client | None = None
     try:
-        client = client_for(root, env=env, transport=transport)
+        client = client_for(root, env=env, transport=transport, repo=getattr(args, 'repo', ''))
         if (args.noun, args.verb) == ('pr', 'create') and (
             said := forgetask.head_advice(args.head, root)
             + pradmit.create_advice(root, client, head=args.head, base=args.base, aside=clock.aside)
@@ -247,6 +260,7 @@ def issue_and_pr(
     except (
         ForgeCallFailed, BudgetSpent, LabelMissing, ListingIncomplete, KeyError, TypeError, ValueError, SystemExit,
     ) as stopped:  # fmt: skip
+        _say_archived(root, client, stopped)
         return stopped_said(args, stopped)
     if unread is not None:  # EVERY-WALL-TEACHES: an unread thread is said, never shown as an empty one
         emit(f'[forge] COMMENTS UNREAD on #{args.number}: {unread}', err=True)
