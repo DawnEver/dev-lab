@@ -107,14 +107,20 @@ def belongs(path: Path, session: str) -> bool:
         return False
 
 
-def off_harness(transcript: str, session: str) -> str | None:
-    """Why *transcript* is not the harness's transcript of *session*, or ``None`` when it is (:func:`belongs`)."""
+def off_harness(transcript: str, session: str, *, prompting: bool = False) -> str | None:
+    """Why *transcript* is not the harness's transcript of *session*, or ``None`` when it is (:func:`belongs`).
+
+    *prompting*: judged inside the ``UserPromptSubmit`` hook, where a RESUMED session's transcript (the old
+    ``<old id>.jsonl``) may hold no line of the new id yet -- the harness writes the prompt around the hook, so the
+    first prompt after a resume, often the user's ``approve <code>``, was refused and recorded no grant (2026-12-05).
+    There only the place is judged; the spend re-proves the whole (:func:`unproven`, ``prompting`` false).
+    """
     if not SESSION.match(session):
         return f'the payload names no harness session id ({session!r})'
     if not transcript:
         return 'the payload names no transcript_path'
     projects, path = harness_projects().resolve(), Path(transcript).resolve()
-    if path.parent.parent != projects or not belongs(path, session):
+    if path.parent.parent != projects or not (prompting or belongs(path, session)):
         return (
             f'transcript_path {Path(transcript).as_posix()} is not {projects.as_posix()}/<project>/{session}.jsonl '
             f'and carries no line of session {session!r} resumed into it'

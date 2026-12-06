@@ -981,3 +981,21 @@ def test_a_row_command_that_outruns_its_wall_fails_with_one_line_naming_it(monke
     assert out.startswith('partial\n')
     assert f'GITHOOKS-ROW-TIMEOUT -- `lint x.py` outran its {runner.ROW_TIMEOUT_S}s wall' in out
     assert 'Door:' in out
+
+
+def test_a_row_whose_executable_is_missing_refuses_naming_row_file_and_door(tmp_path: Path) -> None:
+    """A half-built venv (Scripts/ holds only python.exe) raised a raw FileNotFoundError out of the hook runner."""
+    hook = Hook(stage='commit-msg', id='ruff-msg', run=('ruff',))
+    missing = str(tmp_path / '.venv' / 'Scripts' / 'ruff.exe')
+
+    def absent(argv: list[str], *_: object) -> tuple[int, str]:
+        raise FileNotFoundError(2, 'The system cannot find the file specified', argv[0])
+
+    code, said, _ = runner._run_hook(hook, [[missing, 'msg']], tmp_path, None, absent, env={}, tree='')
+    assert code == 1
+    assert 'ruff-msg' in said
+    assert missing in said
+    assert f'python -m dev_lab.dev.dep --sync in {tmp_path.as_posix()}' in said
+    real = runner._run_hook(hook, [[missing, 'msg']], tmp_path, None, None, env={}, tree='')
+    assert real[0] == 1, 'the real subprocess runner is caught the same way'
+    assert missing in real[1]
