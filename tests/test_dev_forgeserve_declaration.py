@@ -118,3 +118,19 @@ def test_a_fully_declared_account_supplies_every_tool_unchanged(
     """PLANTED CONTROL: with every vendor declared, femm supplies its declared seats beside jmag."""
     _capabilities(monkeypatch, tmp_path, '[capabilities.femm]\nseats = 2\n[capabilities.jmag]\nseats = 3\n')
     assert account_seats(None).capacity.seats == {'femm': 2, 'jmag': 3}
+
+
+def test_a_verification_serve_withholds_every_vendor_program_naming_its_door() -> None:
+    """D510 at the test run (user ruling 2026-12-06): a verification account may hold a vendor program, never run it.
+
+    PLANTED CONTROL: the same rows on a research serve all supply.
+    """
+    rows = {'jmag': {'seats': 3}, 'mapdl': {'seats': 1}, 'workstation': {}}
+    said: list[str] = []
+    kept = forgeservedeclared.in_house(rows, 'verification', said.append)
+    assert kept == {'workstation': {}}
+    assert [line.split(':')[0] for line in said] == ['jmag', 'mapdl']
+    assert all('verification account (D510)' in line and 'research account' in line for line in said), said
+    research: list[str] = []
+    assert forgeservedeclared.in_house(rows, 'research', research.append) == rows
+    assert research == []

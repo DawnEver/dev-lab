@@ -2,26 +2,34 @@
 
 Split out of :mod:`dev_lab.dev.task` (2026-11-25, MODULE-SIZE-ALARM) along its own seam: that module is the verbs
 and the CLI; this one is what they read and write in ONE task folder of the ledger.
+
+A WEAK SEAT TAKES NO HEAVY WORK (user ruling 2026-12-06): a seat whose host declares fewer than
+:data:`dev_lab.dev.devschema.WEAK_CORES` cores (:func:`dev_lab.dev.devschema.weak`) is never assigned a native build,
+a long solve or a JMAG item (:data:`HEAVY`, read from the item's title or the task's goal): ``task open --seat``,
+``task seat`` and ``task next`` refuse it through :func:`weak_seat_refusal`, door "reassign to a strong host".
 """
 
 from __future__ import annotations
 
 import re
-from typing import TYPE_CHECKING, Final
+from collections.abc import Mapping
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, cast
 
-from dev_lab.dev import taskauthority, taskjournal, taskledger
+from lab_commons.config import section
+
+from dev_lab.dev import devprofile, devschema, taskauthority, taskjournal, taskledger
 from dev_lab.dev._task_io import TaskRefused, today
 from dev_lab.dev.cjk import find_cjk
 from dev_lab.dev.taskjournal import LINE
 from dev_lab.dev.taskledger import ledger
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     from dev_lab.dev.taskjournal import Record
 
 __all__ = [
     'ARCHIVE',
+    'HEAVY',
     'STATUS_BYTES',
     'append_line',
     'archived',
@@ -29,12 +37,14 @@ __all__ = [
     'check_text',
     'clip',
     'current',
+    'host_dev',
     'one_line',
     'open_record',
     'read',
     'slug_of',
     'status',
     'task_head',
+    'weak_seat_refusal',
 ]
 
 #: The reserved directory closed tasks move under: ``archive/<YYYY-MM-DD>/<slug>/``.
@@ -73,9 +83,51 @@ def check_text(text: str, what: str) -> str:
     return text
 
 
-def check_seat(seat: str) -> str:
-    """*seat* as ONE task seat (ASSIGN-BY-MODULE, D488): no second seat, no row-id parity or other non-module split."""
+#: The work a weak seat never takes (user ruling 2026-12-06): a native build, a long solve, a JMAG item.
+HEAVY: Final = re.compile(r'\b(?:native[ -]build|cargo|maturin|long[ -]solve|jmag)\b', re.IGNORECASE)
+#: A seat ``<machine>-<n>`` (one of a machine's sessions) or ``<login>@<machine>``: the machine is the host file's name.
+_SEAT_MACHINE: Final = re.compile(r'^(?:[^@]*@)?(?P<machine>.+?)(?:-\d+)?$')
+
+#: Why a host file cannot be read: absent, no default profile, malformed.
+_UNREADABLE: Final = (LookupError, TypeError, OSError, ValueError)
+
+
+def host_dev(machine: str) -> Mapping[str, Any] | None:
+    """*machine*'s declared ``[dev]`` from the config source this machine renders from; ``None`` when unreadable."""
+    source = cast('Mapping[str, Any]', section('devhost')).get('source')
+    if not source:
+        return None
+    try:
+        declared, unmanaged = devprofile.host_declaration(Path(source), machine)
+    except _UNREADABLE:
+        return None
+    return None if unmanaged else declared.get('dev', {})
+
+
+def weak_seat_refusal(seat: str, work: str) -> str | None:
+    """Why *seat* may not take *work* (an item title or a task goal): heavy work on a weak host; else ``None``."""
+    if not (found := HEAVY.search(work)):
+        return None
+    machine = cast('re.Match[str]', _SEAT_MACHINE.match(seat))['machine']  # the pattern matches every string
+    dev = host_dev(machine)
+    if dev is None or not devschema.weak(dev):
+        return None
+    cores = dev['resources']['cores']
+    return (
+        f'seat {seat} runs on {machine}, a weak host ({cores} cores < {devschema.WEAK_CORES}), and {work!r} is '
+        f'{found.group(0)} work (user ruling 2026-12-06). Door: reassign to a strong host '
+        '(task seat <slug> <seat on a host of 8 or more cores>)'
+    )
+
+
+def check_seat(seat: str, work: str = '') -> str:
+    """*seat* as ONE task seat (ASSIGN-BY-MODULE, D488): no second seat, no row-id parity or other non-module split.
+
+    With *work* (the task's goal), a weak seat given heavy work is refused too (:func:`weak_seat_refusal`).
+    """
     check_text(seat, 'the task seat')
+    if why := weak_seat_refusal(seat, work):
+        raise TaskRefused(why)
     if found := _SPLIT.search(seat):
         msg = (
             f'task seat {seat!r} splits the task ({found.group(0).strip()!r}): ASSIGN-BY-MODULE -- one seat per task, '

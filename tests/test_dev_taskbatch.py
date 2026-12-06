@@ -278,3 +278,36 @@ def test_a_batch_cut_by_a_lock_timeout_keeps_its_request_and_resumes(
     assert said[1].startswith('[task] opened two')
     with pytest.raises(TaskRefused, match='fully applied'):
         taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+
+
+@pytest.mark.parametrize('goal', ['native build of the solver', 'a long solve sweep', 'JMAG reference run'])
+def test_a_heavy_task_opened_on_a_weak_seat_is_refused_naming_the_door(
+    ledger: Path, monkeypatch: pytest.MonkeyPatch, goal: str
+) -> None:
+    """User ruling 2026-12-06. PLANTED CONTROL: the same goal opens on a strong seat; light work on the weak one."""
+    del ledger
+    from dev_lab.dev import _task_record  # noqa: PLC0415 -- the seam the weak-seat rule reads
+
+    cores = {'boxc': 4, 'boxb': 16}
+    monkeypatch.setattr(_task_record, 'host_dev', lambda machine: {'resources': {'cores': cores[machine]}})
+    forge = _Forge()
+    _hook('/task open heavy')
+    with pytest.raises(TaskRefused, match='reassign to a strong host'):
+        task.open_task('heavy', goal, seat='boxc-1', forge=forge, date=_DAY)
+    task.open_task('heavy', goal, seat='boxb-4', forge=forge, date=_DAY)
+    _hook('/task open light')
+    task.open_task('light', 'write the docs', seat='boxc-1', forge=forge, date=_DAY)
+
+
+def test_a_heavy_task_moved_to_a_weak_seat_is_refused(ledger: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """PLANTED CONTROL: the same move to a strong seat passes the check."""
+    from dev_lab.dev import _task_record  # noqa: PLC0415 -- the seam the weak-seat rule reads
+
+    monkeypatch.setattr(
+        _task_record, 'host_dev', lambda machine: {'resources': {'cores': 4 if machine == 'boxd' else 24}}
+    )
+    _hook('/task open rust')
+    task.open_task('rust', 'native build of the kernels', seat='boxa-1', forge=_Forge(), date=_DAY)
+    with pytest.raises(TaskRefused, match='weak host'):
+        taskbatch.check(ledger, [{'verb': 'seat', 'slug': 'rust', 'seat': 'boxd-1'}])
+    taskbatch.check(ledger, [{'verb': 'seat', 'slug': 'rust', 'seat': 'boxe-1'}])

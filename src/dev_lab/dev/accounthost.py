@@ -7,8 +7,9 @@ account, role) once; ``hosts/<cluster>-<user>.toml`` declares only what is true 
 - ``[deploy]`` -- where and what it deploys (:mod:`dev_lab.dev.hpcaccount.spec`), WITHOUT ``role``: the role is the
   grant's, and the render derives it (:func:`derived`);
 - ``[schedule]`` (its tick), ``[hpc.paging]`` (its pages), ``[capabilities.*]`` (what it runs), ``[priority]``
-  (whose jobs it serves first) -- never ``[capabilities.*]`` on a verification account: forge tests run only in-house
-  code (user ruling D510, follow-up D524), so a program it would run is a research account's (D490/D491).
+  (whose jobs it serves first). An HPC account is GENERAL (user ruling 2026-12-06): a verification account holds the
+  same programs and seats as a research one; what D510 forbids -- a vendor program run INSIDE a forge test run on a
+  verification account -- is refused by the serve (:func:`dev_lab.dev.forgeservedeclared.in_house`), not here.
 
 The file's NAME names its grant: an account file whose ``<cluster>-<user>`` is no family grant is refused, and so is
 a key the family file already holds. :func:`dev_lab.ops.configcheck.check_host` calls :func:`check`;
@@ -23,7 +24,7 @@ from typing import Any, Final, cast
 
 from dev_lab.dev.devschema import app_tables
 from dev_lab.dev.hpcaccount.grantslice import granted_root
-from dev_lab.dev.hpcaccount.spec import VERIFICATION, parse, scheduled
+from dev_lab.dev.hpcaccount.spec import parse, scheduled
 from dev_lab.dev.testcost import BUDGET_TABLE, budget_defects
 
 __all__ = ['TABLES', 'TABLES_DOOR', 'check', 'derived', 'grant_of', 'is_account', 'resolved_repos']
@@ -155,12 +156,6 @@ def check(path: Path, host: Mapping[str, Any], family: Mapping[str, Any]) -> lis
             f'[schedule] on a {grant.get("role") or "role-less"} account: the tick period exists only for a serving '
             '(verification) account -- delete the table (SCHEDULER-ONLY-FOR-SERVING)'
         )
-    if grant is not None and grant.get('role') == VERIFICATION:
-        found += [
-            f'[capabilities.{capability}] on a verification account: forge tests run only in-house code, never a '
-            'vendor program -- move the capability to a research account (D490/D491/D510)'
-            for capability in host.get('capabilities', {})
-        ]
     found += [f"deploy.{key} is the family grant's; the render derives it" for key in _DERIVED if key in host['deploy']]
     found += list(_restated_repos(host['deploy'], family))
     found += [

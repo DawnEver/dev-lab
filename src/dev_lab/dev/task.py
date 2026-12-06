@@ -219,7 +219,7 @@ def open_task(
     slug_of(slug)
     check_text(goal, 'the task goal')
     if seat:
-        check_seat(seat)
+        check_seat(seat, goal)
     if modules:
         taskmodules.check_modules(root, slug, modules)
     with locked(root):
