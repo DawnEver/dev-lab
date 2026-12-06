@@ -148,7 +148,11 @@ Each tick, and nothing else:
 2. `python -m dev_lab.dev.forge integration` -- every child's standing, the forge's merges, the branch rows.
 3. A PR stuck past an hour: its reason is already its one integration comment; route it to its task's seat.
    A task carries ONE PR, its `pr/<task>/integration` (D558): land it as one, and close every other PR of the task
-   after folding its head into that branch, with a comment naming the cause (`folded into #<N>`).
+   after folding its head into that branch, with a comment naming the cause (`folded into #<N>`). The landing
+   itself does the closing (`dev_lab.dev.landingfolds`, the merge tick and break-glass alike): every PR the task PR
+   names on a `Folds: #12, #34` body line, or whose head is `pr/<task>/*`, is closed `folded into #<N> (landed as
+   <sha>)` and its head deleted once its content is on integration; one that is not is reported on the task PR as
+   `named but not folded`, and a failed cleanup never undoes the merge (the serve sweep retries it).
 4. `integrate promote <sha>` when an integration commit's every part stands PASS at scope `full`.
 5. Break-glass notices: read the `integration` issue each break-glass commit opened, and close it with the PR
    that moves `pr_merges_since` past the commit.

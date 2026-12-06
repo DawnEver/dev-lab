@@ -32,15 +32,16 @@ door; the ``SessionStart`` reclaim (:mod:`dev_lab.dev.reclaimrun`) runs it in th
 from __future__ import annotations
 
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from dev_lab.dev.checkout import git_out, locked_trees, worktrees
+from dev_lab.dev.checkout import Ancestry, ancestry, git_out, locked_trees, worktrees
 from dev_lab.dev.forgereview_runtimes import host_runtimes
 from dev_lab.dev.livesession import moved_age_s
 from dev_lab.dev.reclaim import (
+    DEFERRED,
     QUIET_S,
     UNLANDED_DOORS,
     occupancy,
@@ -121,33 +122,43 @@ def judge(
     quiet_s: float = QUIET_S,
     abandoned_s: float = ABANDONED_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
-) -> tuple[Fate, ...] | None:
-    """Every linked tree and every undeclared local branch of *root*, judged; ``None`` when git could not answer.
+    deadline: float | None = None,
+) -> Iterator[Fate] | None:
+    """Every linked tree and undeclared local branch of *root*, judged ONE AT A TIME; ``None``: git could not answer.
 
     The main checkout and its branch, and every *declared* branch, are never judged: they are the repo's own.
+    Ancestry comes from ONE batched read (:func:`dev_lab.dev.checkout.ancestry`); past *deadline*
+    (``time.monotonic()``) a subject is not judged and its fate's owner is :data:`DEFERRED`.
     """
     trees = worktrees(root)
     locked = locked_trees(root)
     local = git_out(root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/')
-    if trees is None or locked is None or local is None:
+    tips = ancestry(root, holders)
+    if trees is None or locked is None or local is None or tips is None:
         return None
     is_occupied = occupied or occupancy()
     hosts = host_runtimes() if runtimes is None else runtimes
     held = {branch: path.resolve() for path, branch in trees[1:] if branch != _DETACHED}
     subjects = [(branch, path.resolve()) for path, branch in trees[1:] if branch not in declared]
     subjects += [(n, None) for n in sorted(set(local.split()) - declared - set(held) - {trees[0][1]})]
-    fates: list[Fate] = []
-    for branch, tree in subjects:
-        sha = _sha(tree if tree is not None else root, 'HEAD' if tree is not None else f'refs/heads/{branch}')
-        if not sha:
-            continue
-        merged = any(git_out(root, 'merge-base', '--is-ancestor', sha, h) is not None for h in holders)
-        fate = Fate(branch, sha, tree, '', merged)
-        owner = _owner(
-            root, fate, occupied=is_occupied, quiet_s=quiet_s, abandoned_s=abandoned_s, locked=locked, runtimes=hosts
-        )
-        fates.append(Fate(branch, sha, tree, owner, merged))
-    return tuple(fates)
+    known: Ancestry = tips
+
+    def fates() -> Iterator[Fate]:
+        for branch, tree in subjects:
+            if deadline is not None and time.monotonic() > deadline:
+                yield Fate(branch, '', tree, DEFERRED, merged=False)
+                continue
+            sha = _sha(tree, 'HEAD') if tree is not None else known.commits.get(f'refs/heads/{branch}', '')
+            if not sha:
+                continue
+            fate = Fate(branch, sha, tree, '', known.held(sha))
+            owner = _owner(
+                root, fate, occupied=is_occupied, quiet_s=quiet_s, abandoned_s=abandoned_s, locked=locked,
+                runtimes=hosts,
+            )  # fmt: skip
+            yield Fate(branch, sha, tree, owner, fate.merged)
+
+    return fates()
 
 
 def _unlanded(fate: Fate) -> str:
@@ -179,14 +190,17 @@ def settle(
     limit: int | None = None,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
     say: Callable[[str], None] | None = None,
+    deadline: float | None = None,
 ) -> tuple[str, ...] | None:
     """Give every judged branch and tree its fate; one line each. ``None``: git could not answer, nothing touched.
 
-    *limit* bounds the cleanups per run; the rest are ``deferred`` to the next. *say* hears each line as decided.
+    *limit* bounds the cleanups per run, *deadline* (``time.monotonic()``) its time; the rest are ``deferred`` to the
+    next. *say* hears each line as decided.
     """
     fates = judge(
-        root, holders, declared, occupied=occupied, quiet_s=quiet_s, abandoned_s=abandoned_s, runtimes=runtimes
-    )
+        root, holders, declared, occupied=occupied, quiet_s=quiet_s, abandoned_s=abandoned_s, runtimes=runtimes,
+        deadline=deadline,
+    )  # fmt: skip
     if fates is None:
         return None
     out: list[str] = []
@@ -199,6 +213,9 @@ def settle(
     done = 0
     for fate in fates:
         where = f'  [{fate.tree}]' if fate.tree else ''
+        if fate.owner == DEFERRED:
+            add(f'deferred  {fate.label}{where}  (time budget reached; the next run takes it)')
+            continue
         if fate.owner:
             add(f'{_OWNED} {fate.label}{where}  ({fate.owner})')
             continue
