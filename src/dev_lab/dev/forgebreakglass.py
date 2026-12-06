@@ -57,6 +57,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, cast
 
+import lab_commons.launch as _door
 from lab_commons.config import section
 from lab_commons.log import emit
 
@@ -204,19 +205,19 @@ def _refuse_open(held: Path) -> int:
 
 
 #: The wave limits a server older than the bounds check enforces itself: at most a day and at most 100 merges.
-OLD_WAVE_HOURS: Final = 24.0
-OLD_WAVE_MERGES: Final = 100
+PREBOUNDS_WAVE_HOURS: Final = 24.0
+PREBOUNDS_WAVE_MERGES: Final = 100
 #: Said by preflight, recorded in its receipt and said again by ``open --code`` when the wave is clamped.
 CLAMPED: Final = (
-    f'the server predates the bounds check: it judges only the old limits (<={OLD_WAVE_HOURS:g} h, '
-    f'<={OLD_WAVE_MERGES} merges); the wave is clamped to them'
+    f'the server predates the bounds check: it judges only the old limits (<={PREBOUNDS_WAVE_HOURS:g} h, '
+    f'<={PREBOUNDS_WAVE_MERGES} merges); the wave is clamped to them'
 )
 
 
 def _clamped(args: argparse.Namespace) -> tuple[float, int]:
     """The wave bounds within the old limits: an unnamed bound becomes its limit; a named one above it is refused."""
     above = [f'{name} {asked:g} > {limit:g}' for name, asked, limit in
-             (('--hours', args.hours, OLD_WAVE_HOURS), ('--max-merges', args.max_merges, OLD_WAVE_MERGES))
+             (('--hours', args.hours, PREBOUNDS_WAVE_HOURS), ('--max-merges', args.max_merges, PREBOUNDS_WAVE_MERGES))
              if asked is not None and asked > limit]  # fmt: skip
     if above:
         msg = (
@@ -224,8 +225,8 @@ def _clamped(args: argparse.Namespace) -> tuple[float, int]:
             'the server (`python -m dev_lab.ops upgrade --follow` on that host) so it judges the newer ceilings'
         )
         raise ConsentRefused(msg)
-    hours = OLD_WAVE_HOURS if args.hours is None else args.hours
-    return hours, OLD_WAVE_MERGES if args.max_merges is None else args.max_merges
+    hours = PREBOUNDS_WAVE_HOURS if args.hours is None else args.hours
+    return hours, PREBOUNDS_WAVE_MERGES if args.max_merges is None else args.max_merges
 
 
 def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, home: Path | None,
@@ -606,8 +607,8 @@ class _Door:
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
-                          check=False, timeout=120)  # fmt: skip
+    return _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8',
+                      check=False, timeout=120)  # fmt: skip
 
 
 def _landed_at(root: Path, pull: PullRequest, at: str) -> str | None:
