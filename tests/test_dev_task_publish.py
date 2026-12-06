@@ -284,6 +284,8 @@ def test_the_frozen_rows_journal_read_targets_the_ledger_under_a_hook_git_dir(
     _git(other, 'commit', '-q', '-m', 'ruling')
     _git(other, 'push', '-q', 'origin', 'HEAD')
     _git(clone, 'fetch', '-q', 'origin')
+    branch = _git(clone, 'rev-parse', '--abbrev-ref', 'HEAD').strip()
+    _git(clone, 'branch', '-q', '--set-upstream-to', f'origin/{branch}')  # a ledger clone tracks its upstream
     (clone / 'slug').mkdir()
     (clone / 'slug' / 'JOURNAL.md').write_text('local\n', encoding='utf-8')
     decoy = tmp_path / 'decoy'

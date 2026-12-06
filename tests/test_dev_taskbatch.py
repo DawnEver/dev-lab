@@ -267,7 +267,7 @@ def test_a_batch_cut_by_a_lock_timeout_keeps_its_request_and_resumes(
 
     monkeypatch.setattr(task, 'open_task', _cut)
     checkout = on_branch(tmp_path / 'repo', 'main')
-    with pytest.raises(TaskRefused, match=rf'stays pending.*task apply {code} resumes there') as cut:
+    with pytest.raises(TaskRefused, match=rf'(?s)stays pending.*task apply {code} resumes there') as cut:
         taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
     assert 'open two' in str(cut.value)
     assert (ledger / 'one').is_dir()
