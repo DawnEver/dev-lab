@@ -7,6 +7,7 @@ an ancestor's PASS) merges like a direct one.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
@@ -21,8 +22,10 @@ from dev_lab.ops.breakglassforge import MergeRules
 from dev_lab.ops.landtick import (
     HEALTH_LABEL,
     HEALTH_TITLE,
+    MAX_BLOCKER,
     MERGED,
     REFUSED,
+    STATE_FILE,
     WAITING,
     HealthIssueRefused,
     RepoPass,
@@ -30,6 +33,8 @@ from dev_lab.ops.landtick import (
     health,
     health_issue,
     land,
+    landing_state,
+    report,
     rule_walls,
     toolchain_repo,
 )
@@ -208,14 +213,18 @@ def test_the_tick_covers_the_family_and_posts_health_every_two_hours(tmp_path) -
     assert 'https://gitea.example/owner/old.git' not in host.asked
     assert [c for c in forge.calls if c[0] == 'merge']  # #7 is ready, verdicted and marked LAND
     assert [c for c in forge.calls if c[0] == 'comment' and c[1] == 5]
-    health_alerts = lambda: [t for t, _ in host.alerts if t == 'landing health']  # noqa: E731
-    assert len(health_alerts()) == 1
+    posts = lambda: [c[2] for c in forge.calls if c[0] == 'comment' and c[1] == 5]  # noqa: E731
+    assert len(posts()) == 1
+    said, code = report(tmp_path / 'state')
+    assert code == 0
+    assert json.loads(said)['repos'][0]['name'] == 'owner/alpha'
+    assert not [t for t, _ in host.alerts if 'landing' in t]  # the health line is state, never an alert
     host.clock[0] += 3600
     host.server.tick()
-    assert len(health_alerts()) == 1
+    assert len(posts()) == 1
     host.clock[0] += 3600
     host.server.tick()
-    assert len(health_alerts()) == 2
+    assert len(posts()) == 2
 
 
 def test_rules_are_read_on_the_first_run_only_unless_a_merge_is_refused() -> None:
@@ -244,3 +253,35 @@ def test_a_rule_wall_rides_on_the_health_line_and_nothing_is_forced() -> None:
     assert forge.forced == [False]
     text = health(passes, now=NOW, rules={passes[0].repo: list(passes[0].rules or ())})
     assert 'RULE: integrate/main requires `ci/old`' in text
+
+
+def test_the_state_is_the_dashboard_payload_within_its_bounds() -> None:
+    red = [CommitStatus('tests/base', 'failure', 'fail', '', created=datetime.fromtimestamp(NOW - 5 * 3600, UTC))]
+    (repo,) = land([GLASS[0]], lambda _url: _forge(tip_posted=red))
+    state = landing_state([repo], now=NOW, rules={repo.repo: [f'rule {n}' for n in range(12)]})
+    (row,) = state['repos']
+    assert state['schema'] == 1
+    assert set(state) == {'schema', 'repos'}  # no alert: the reader derives them
+    assert set(row) == {'name', 'open', 'oldest_s', 'blocker', 'red_since', 'rules'}
+    assert row['name'] == 'owner/alpha'
+    assert row['oldest_s'] == 30 * 3600
+    assert row['red_since'] == datetime.fromtimestamp(NOW - 5 * 3600, UTC).isoformat(timespec='seconds')
+    assert len(row['rules']) == 10
+    assert len(row['blocker']) <= MAX_BLOCKER
+    (green,) = land([GLASS[0]], lambda _url: _forge(pulls=[]))
+    assert landing_state([green], now=NOW)['repos'][0] == {
+        'name': 'owner/alpha',
+        'open': 0,
+        'oldest_s': None,
+        'blocker': None,
+        'red_since': None,
+        'rules': [],
+    }
+
+
+def test_the_report_prints_what_was_recorded_and_computes_nothing(tmp_path) -> None:
+    assert report(tmp_path) == (json.dumps({'schema': 1, 'repos': []}), 1)
+    (tmp_path / STATE_FILE).write_text(json.dumps({'schema': 1, 'repos': [{'name': 'o/r'}]}), encoding='utf-8')
+    said, code = report(tmp_path)
+    assert code == 0
+    assert json.loads(said) == {'schema': 1, 'repos': [{'name': 'o/r'}]}

@@ -46,6 +46,7 @@ import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.dev._dep_project import follow_pin
+from dev_lab.dev.familymanifest import TOOLCHAIN  # what this upgrade installs; every OTHER git package is pinned
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.ops import configdoor, upgraderebuild
@@ -54,7 +55,6 @@ from dev_lab.ops.config import OpsConfig, Upgrade
 __all__ = [
     'ACTION',
     'REBUILDS',
-    'TOOLCHAIN',
     'checks',
     'command',
     'commit',
@@ -90,9 +90,6 @@ CHECK_TIMEOUT = 120
 #: The judge's reviewer package; a judge host installs it, pinned by dev-lab's lock (:func:`locked_family`).
 REVIEWER = 'ai-lab'
 
-#: The toolchain's own distribution -- what this upgrade installs (every OTHER git package of its lock is pinned by
-#: override) and the name of its ``[family_repos]`` row (:mod:`dev_lab.ops.landtick` posts its health there).
-TOOLCHAIN = 'dev-lab'
 _GIT = re.compile(r'^(?P<url>[^?#]+)(?:\?[^#]*)?#(?P<sha>[0-9a-f]{40})$')
 
 _COMMIT = (

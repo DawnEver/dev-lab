@@ -40,11 +40,14 @@ configured; opened once when none is; two open ones are refused, naming both.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
-from typing import Final
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Final
 
+from dev_lab.dev.familymanifest import TOOLCHAIN
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HELD, is_held
@@ -58,16 +61,20 @@ from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.roles import TESTS, roles_of_url
 from dev_lab.ops.breakglassforge import Forge, MergeRules
 from dev_lab.ops.breakglassrecord import judged
-from dev_lab.ops.upgrade import TOOLCHAIN
 from dev_lab.ops.wavesweep import Pull, policy_at_base
 
 __all__ = [
     'HEALTH_EVERY_S',
     'HEALTH_LABEL',
     'HEALTH_TITLE',
+    'MAX_BLOCKER',
+    'MAX_REPOS',
+    'MAX_RULES',
     'MERGED',
     'RED_ALARM_S',
     'REFUSED',
+    'SCHEMA',
+    'STATE_FILE',
     'WAITING',
     'HealthIssueRefused',
     'Landed',
@@ -76,6 +83,8 @@ __all__ = [
     'health',
     'health_issue',
     'land',
+    'landing_state',
+    'report',
     'rule_walls',
     'toolchain_repo',
 ]
@@ -85,9 +94,16 @@ HEALTH_EVERY_S: Final = 2 * 3600.0
 #: An integration tip red longer than this is flagged on the health line (user ruling 2026-12-06: 4 h).
 RED_ALARM_S: Final = 4 * 3600.0
 
-#: The label marking THE landing health issue (PROPOSED), and the title it is opened with.
+#: The label marking THE landing health issue, and the title it is opened with.
 HEALTH_LABEL: Final = 'landing-health'
 HEALTH_TITLE: Final = 'Landing health'
+#: The landing state's schema (:func:`landing_state`), and its bounds -- the dashboard's reader refuses more.
+SCHEMA: Final = 1
+MAX_REPOS: Final = 50
+MAX_BLOCKER: Final = 200
+MAX_RULES: Final = 10
+#: The file in the role's state directory the tick records the landing state in, and ``breakglass landing`` prints.
+STATE_FILE: Final = 'landing-state.json'
 
 MERGED: Final = 'MERGED'
 WAITING: Final = 'WAITING'
@@ -305,6 +321,49 @@ def health(passes: Sequence[RepoPass], *, now: float, rules: Mapping[str, Sequen
     return '\n'.join(lines) or 'no repo served'
 
 
+def _iso(epoch: float | None) -> str | None:
+    return None if epoch is None else datetime.fromtimestamp(epoch, UTC).isoformat(timespec='seconds')
+
+
+def landing_state(
+    passes: Sequence[RepoPass], *, now: float, rules: Mapping[str, Sequence[str]] | None = None
+) -> dict[str, Any]:
+    """The landing state the tick records and ``breakglass landing`` prints: the dashboard's Landing payload.
+
+    Its shape::
+
+        {"schema": 1, "repos": [{"name": "<owner>/<repo>", "open": <n>, "oldest_s": <seconds>|null,
+                                 "blocker": "<text>"|null, "red_since": "<ISO 8601>"|null, "rules": ["<text>"]}]}
+
+    At most :data:`MAX_REPOS` repos, a blocker of at most :data:`MAX_BLOCKER` characters, :data:`MAX_RULES` rules;
+    ``oldest_s`` is null when nothing is open. It raises no alert: the reader derives them.
+    """
+    repos: list[dict[str, Any]] = []
+    for one in passes[:MAX_REPOS]:
+        open_ = [o for o in one.outcomes if o.kind != MERGED]
+        ages = [age for o in open_ if (age := _age_h(o.created, now)) is not None]
+        blocker = f'unread: {one.unread}' if one.unread else next((f'#{o.pr} {o.cause}' for o in open_), None)
+        repos.append({
+            'name': one.repo.split('/', 1)[-1], 'open': len(open_),
+            'oldest_s': round(max(ages) * 3600) if ages else None,
+            'blocker': None if blocker is None else blocker[:MAX_BLOCKER],
+            'red_since': _iso(one.red_since) if one.red else None,
+            'rules': list((rules or {}).get(one.repo, ()))[:MAX_RULES],
+        })  # fmt: skip
+    return {'schema': SCHEMA, 'repos': repos}
+
+
+def report(state: Path) -> tuple[str, int]:
+    """The recorded landing state under *state* as one JSON line, and the exit code (1: none recorded yet).
+
+    Read-only: it prints what the last tick recorded (:data:`STATE_FILE`) and computes nothing live.
+    """
+    path = state / STATE_FILE
+    if not path.is_file():
+        return json.dumps({'schema': SCHEMA, 'repos': []}), 1
+    return json.dumps(json.loads(path.read_text(encoding='utf-8'))), 0
+
+
 def _rows(family: Mapping[str, object]) -> dict[str, Mapping[str, object]]:
     return {str(name): row for name, row in family.items() if isinstance(row, Mapping)}
 
@@ -315,7 +374,7 @@ def family_repos(family: Mapping[str, object]) -> list[str]:
 
 
 def toolchain_repo(family: Mapping[str, object]) -> str:
-    """The remote of the toolchain's own ``[family_repos]`` row (:data:`dev_lab.ops.upgrade.TOOLCHAIN`).
+    """The remote of the toolchain's own ``[family_repos]`` row (:data:`dev_lab.dev.familymanifest.TOOLCHAIN`).
 
     Raises :class:`HealthIssueRefused` naming the row to declare when the family has none.
     """

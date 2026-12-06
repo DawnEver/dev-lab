@@ -99,11 +99,13 @@ from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.landtick import (
     HEALTH_EVERY_S,
+    STATE_FILE,
     HealthIssueRefused,
     family_repos,
     health,
     health_issue,
     land,
+    landing_state,
     toolchain_repo,
 )
 from dev_lab.ops.statelock import StateBusy, exclusive
@@ -505,7 +507,12 @@ class Server:
         lines = [one.line() for repo in passes for one in repo.outcomes]
         for line in lines:
             self._audit({'outcome': 'land tick', 'said': line})
-        lines += self._health(health(passes, now=self.now(), rules=walls), family)
+        now = self.now()
+        with exclusive(self.state):  # the state the dashboard reads through `breakglass landing`, every tick
+            (self.state / STATE_FILE).write_text(
+                json.dumps(landing_state(passes, now=now, rules=walls)), encoding='utf-8'
+            )
+        lines += self._health(health(passes, now=now, rules=walls), family)
         landed = lines + sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
         with exclusive(self.state):
@@ -519,8 +526,9 @@ class Server:
 
         It goes as a comment to THE open ``landing-health`` issue of the toolchain's repo
         (:func:`~dev_lab.ops.landtick.health_issue`: found by its label, opened once when none is, two refused by
-        name) and through ``[alerts]`` (Telegram where configured). The time of the last post is kept in
-        ``<state>/landing-health.json``, so an hourly timer posts every 2 h.
+        name). The health line is STATE, never an alert (user ruling 2026-12-06): it goes through no ``[alerts]``
+        channel; the dashboard reads the same state from ``breakglass landing`` (:func:`~dev_lab.ops.landtick.report`).
+        The time of the last post is kept in ``<state>/landing-health.json``, so an hourly timer posts every 2 h.
         """
         if not family_repos(family):  # a family declaring no repo has no landing to report
             return []
@@ -531,7 +539,8 @@ class Server:
                 return []
             stamp.parent.mkdir(parents=True, exist_ok=True)
             stamp.write_text(json.dumps({'at': self.now()}), encoding='utf-8')
-        body = f'Landing health ({datetime.fromtimestamp(self.now(), UTC).isoformat(timespec="minutes")}):\n{text}'
+        stamped = datetime.fromtimestamp(self.now(), UTC).isoformat(timespec='minutes')
+        body = f'Landing health ({stamped}):\n{text}'
         said = ['[land] health posted']
         try:
             forge = self.forge_for(toolchain_repo(family))
@@ -543,8 +552,6 @@ class Server:
         except (OSError, ForgeCallFailed) as failed:
             self._audit({'outcome': f'health comment failed: {failed}'})
             said.append(f'[land] health comment failed: {failed} -- door: the next post retries')
-        if not self._send('landing health', body):
-            said.append('[land] health alert: no [alerts] channel delivered it')
         self._audit({'outcome': 'landing health', 'body': body})
         return said
 

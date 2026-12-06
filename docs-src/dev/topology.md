@@ -229,8 +229,11 @@ credential verifies OFFLINE on any host holding the issuer's public key (its use
   `status_waits`; a part carried from an ancestor's PASS counts) and is marked `FIRST-REVIEW: land` merges UNFORCED,
   never while landing is paused, the PR is held or the integration tip is red; each one waiting is said with its
   cause and door. Every 2 h it posts one landing health line per repo (open PRs, oldest age, first blocker, red past
-  4 h) through `[alerts]` and as a comment on THE open issue labelled `landing-health` in the toolchain's own
+  4 h, merge-rule findings) as a comment on THE open issue labelled `landing-health` in the toolchain's own
   `[family_repos]` row: found by its label, opened once (titled "Landing health") when none is, two refused by name.
+  The line is STATE, never an `[alerts]` delivery. Every tick records the same state in the role's state directory,
+  and `python -m dev_lab.ops --config <toml> breakglass landing` prints it read-only, computing nothing live, for the
+  dashboard's Landing panel (claude-code-config owns Telegram and derives the `landing-red`/`landing-rule` alerts).
 - Each merge carries a `Break-Glass: <reason>` trailer (at least `min_reason` characters) that opens a follow-up
   issue; the wave sends ONE summary alert when it ends. Its PR comment says `merged` only once the re-read
   integration branch holds the head, else `NOT MERGED` with its cause (`dev_lab.ops.breakglassrecord`). Client:

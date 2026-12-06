@@ -197,7 +197,7 @@ class Notifier:
         )
 
     def _telegram(self, notice: Notice, cfg: Mapping[str, Any]) -> Delivery:
-        """Post the notice to a Telegram chat -- into its forum topic when ``topic`` (``message_thread_id``) is set.
+        """Post the notice to a Telegram chat.
 
         Args:
             notice: what to send.
@@ -207,14 +207,12 @@ class Notifier:
             What the API did.
 
         """
-        payload: dict[str, Any] = {
+        payload = {
             'chat_id': str(cfg.get('chat', '')),
             'text': telegram_html(notice),
             'parse_mode': 'HTML',
             'link_preview_options': {'is_disabled': True},
         }
-        if topic := str(cfg.get('topic', '')).strip():  # a forum topic of the chat, declared beside it
-            payload['message_thread_id'] = int(topic)
         path = f'/bot{cfg.get("token", "")}/sendMessage'
         return self._post('telegram', 'https', _TELEGRAM_HOST, path, payload, headers={})
 

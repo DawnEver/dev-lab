@@ -2,7 +2,8 @@
 
 Verbs: ``install``, ``promote``, ``judge``,
 ``upgrade [--sha S --credential F | --subject | --follow]`` (:mod:`.upgrade`, :mod:`.upgradefollow`),
-``probe``, ``breakglass serve|tick``,
+``probe``, ``breakglass serve|tick|landing`` (``landing``: the LAND tick's recorded state as JSON,
+:func:`dev_lab.ops.landtick.report`),
 ``consent serve|enroll|keygen|ready`` (:mod:`dev_lab.ops.consentverbs`), ``backup export|pull``,
 ``access enroll|adopt``, ``disk``, ``clean`` (:mod:`dev_lab.ops.disk`), ``config apply|tick``
 (:mod:`dev_lab.ops.configdoor`), ``forge account ensure`` and ``forge token mint`` (:mod:`dev_lab.ops.forgeaccounts`),
@@ -65,7 +66,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     upgrading.add_argument('--follow', action='store_true', help='the timer: install [ops.upgrade] follow if it moved')
     verbs.add_parser('probe')
     glass = verbs.add_parser('breakglass')
-    glass.add_argument('action', choices=('serve', 'tick'))
+    glass.add_argument('action', choices=('serve', 'tick', 'landing'))
     issuing = verbs.add_parser('consent')
     issuing.add_argument('action', choices=consentverbs.VERBS)
     issuing.add_argument('--force', action='store_true', help='enroll / keygen: replace an existing secret / key')
