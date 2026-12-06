@@ -104,5 +104,5 @@ def test_every_atomic_write_in_the_kit_goes_through_durable_write() -> None:
         ('def f(p):\n    durable_text(p, "x")\n', False),
     ],
 )
-def test_the_scan_tells_a_hand_rolled_write_from_a_move(body: str, *, flagged: bool) -> None:
+def test_a_planted_hand_rolled_write_is_flagged_and_a_move_is_not(body: str, *, flagged: bool) -> None:
     assert bool(hand_rolled(ast.parse(body))) is flagged

@@ -75,7 +75,7 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         # A FULL VOLUME. Measured 2026-12-04 downstream: `dep --sync` died with `sqlite3.
         # OperationalError: database or disk is full` and `[Errno 28] No space left on device` while C: showed 232 GB
         # free, and was retried 3/3 as unclassified. SQLITE_FULL is raised for the database's volume OR SQLite's
-        # temp volume (TEMP/TMP on Windows); a retry writes into the same full disk, so only freeing it clears it.
+        # temp volume (TEMP or TMP on Windows); a retry writes into the same full disk, so only freeing it clears it.
         'disk-full',
         False,
         ('database or disk is full', 'no space left on device', 'not enough space on the disk'),

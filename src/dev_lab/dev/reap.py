@@ -72,7 +72,7 @@ DOOR: Final = f'{running_interpreter()} -m dev_lab.dev.reap (report; --apply sto
 _CMD_SHOWN: Final = 160
 #: The ``timeout [options] N[smhd]`` a command line starts with: the bound its launcher declared for it. The launcher
 #: is ``timeout`` or ``timeout.exe``, bare or by path, quoted when the path holds a space (Git for Windows':
-#: ``"C:\Program Files\Git\usr\bin\timeout.exe" 50m ...``); ``-k``/``-s``/``--kill-after``/``--signal`` may take
+#: ``"<Program Files>\Git\usr\bin\timeout.exe" 50m ...``); ``-k``/``-s``/``--kill-after``/``--signal`` may take
 #: their value as the next word.
 _BOUND: Final = re.compile(
     r'^(?:"(?:[^"]*[\\/])?timeout(?:\.exe)?"|(?:\S*[\\/])?timeout(?:\.exe)?)\s+'

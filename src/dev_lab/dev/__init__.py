@@ -895,6 +895,24 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.jsrun` -- the family's one JS test runtime: a program on stdin under the locked Node.
 * :mod:`dev_lab.dev.supersede` -- has the family ALREADY expressed this roster row; overlap GRADES, never detects.
 
+SEATS, HOOKS AND SCRATCH (the 2026-12-03..05 waves) -- one rule or one reader each:
+
+* :mod:`dev_lab.dev.breakglassstatic` -- OWNER-DAG and DECLARED-LAYOUT judged on a break-glass trial-merge tree.
+* :mod:`dev_lab.dev.forgehome` -- a family repo's home is the catalogue's, never a checkout's ``origin``.
+* :mod:`dev_lab.dev.forgeseatrequest` -- a verification cluster seat runs one request, bounded.
+* :mod:`dev_lab.dev.hookbypass` -- a hook row is bypassed only by the user's TOTP: one rule, one target, time-boxed.
+* :mod:`dev_lab.dev.hookbypassdoor` -- the hook-bypass door: ``preflight <RULE-ID>:<target> --hours N``, ``--admit``.
+* :mod:`dev_lab.dev.hookslive` -- HOOKS-LIVE-OR-LOUD: a session whose hooks do not run says so at its start.
+* :mod:`dev_lab.dev.layout_table` -- the declared half of :mod:`dev_lab.dev.layout`: ``layout.toml`` read and matched.
+* :mod:`dev_lab.dev.scratchcensus` -- every scratch entry with size, age, likely owner and class; read-only.
+* :mod:`dev_lab.dev.scratchrecords` -- RECORDS-NEVER-LAND-IN-SCRATCH: a record is never written under ``scratch/``.
+* :mod:`dev_lab.dev.sessionowner` -- the agent session that owns a process, read from the environment it inherited.
+* :mod:`dev_lab.dev.taskbacklog` -- the work queue: a task's ordered backlog, so no session on it sits idle.
+* :mod:`dev_lab.dev.taskmodules` -- new work lands on a module task named explicitly; nothing derives a seat.
+* :mod:`dev_lab.dev.trunkbehind` -- the trunk falling behind integration is an alarm (D130).
+* :mod:`dev_lab.dev.unit_tokens` -- the unit-token registry: which name segments spell a unit.
+* :mod:`dev_lab.dev.vocabularies` -- the vocabulary many commits declare, read in one git process.
+
 LATEST-DEPENDENCIES, THE RESOLVED HALF (2026-09-21) -- two modules, split where the NETWORK is, so
 "a verdict reaches no network" is an import graph rather than a promise in a docstring.
 
