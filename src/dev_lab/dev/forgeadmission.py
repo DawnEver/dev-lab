@@ -1,12 +1,13 @@
 """``forge admission <PR>``: a PR's admission gates computed from its live diff, posted as ONE ``admission`` status.
 
-The record is :func:`dev_lab.dev.forgegates.admission` (v1 ruling D394): the changed paths (``pulls/N/files``), the
-body, the forge's ``mergeable`` flag (a conflict; behind is never read) and whether a review approved this head,
-against the repo's ``[tool.dev_lab.ready] substantive`` globs. The flag is a cache the forge recomputes in the
-background, so it lags or stays stale (#1873): a ``mergeable: false`` is checked by git itself, ``git merge-tree
---write-tree`` of the exact base and head shas (:func:`dev_lab.dev.trialmerge.trial`, fetched when absent) -- a clean
-merge is no conflict and the record names the stale flag and both shas; a real one names its files. It is said as
-the commit status :data:`CONTEXT` on the head -- ``success`` when admissible, ``pending`` otherwise, its description
+The record is :func:`dev_lab.dev.forgegates.admission` (v1 ruling D394) -- its evidence the forge's ``tests/<part>`` at
+the head (:func:`~dev_lab.dev.forgegates.parts_gap`), a body VERDICT line only corroboration: the changed paths
+(``pulls/N/files``), the body, the forge's ``mergeable`` flag (a conflict; behind is never read) and whether a review
+approved this head, against the repo's ``[tool.dev_lab.ready] substantive`` globs. The flag is a cache the forge
+recomputes in the background, so it lags or stays stale (#1873): a ``mergeable: false`` is checked by git itself, ``git
+merge-tree --write-tree`` of the exact base and head shas (:func:`dev_lab.dev.trialmerge.trial`, fetched when absent) --
+a clean merge is no conflict and the record names the stale flag and both shas; a real one names its files. It is said
+as the commit status :data:`CONTEXT` on the head -- ``success`` when admissible, ``pending`` otherwise, its description
 naming exactly what is missing -- and posted only when it differs from the one standing, so a rerun changes nothing.
 ``--dry-run`` prints and posts nothing.
 """
@@ -24,7 +25,16 @@ from lab_commons.log import emit
 
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgegates import ADMISSIBLE, Admission, admission, base_reds, changed_paths, reviewed_at, substantive
+from dev_lab.dev.forgegates import (
+    ADMISSIBLE,
+    Admission,
+    admission,
+    base_reds,
+    changed_paths,
+    parts_gap,
+    reviewed_at,
+    substantive,
+)
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.trialmerge import present, rev, trial
@@ -63,6 +73,7 @@ def admitted(root: Path, client: Client, number: int, *, at: str = '') -> tuple[
         reviewed=reviewed_at(client, pull),
         conflict_note=note,
         inherited=lambda: base_reds(client, pull),
+        parts=lambda: parts_gap(root, client, pull),
     )
     return pull.head_sha, record
 
