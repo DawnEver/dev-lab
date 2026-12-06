@@ -18,7 +18,6 @@ a served ref (no serve host would read it) -- each naming its door.
 from __future__ import annotations
 
 import argparse
-import os
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -112,7 +111,7 @@ def main(
     argv: Sequence[str],
     *,
     cwd: Path | None = None,
-    env: Mapping[str, str] | None = None,
+    env: Mapping[str, str],
     transport: Transport = forge_transport,
     fetch: Callable[[Path], None] = fetch_origin,
 ) -> int:
@@ -128,7 +127,7 @@ def main(
         return 2
     try:
         fetch(root)
-        built = client_for(root, env=dict(os.environ) if env is None else env, transport=transport)
+        built = client_for(root, env=env, transport=transport)
         lines = requeue_full(root, built, args.sha, now=datetime.now(UTC))
     except RequestRefused as refused:
         emit(f'[request full] refused, nothing posted: {refused}', err=True)
