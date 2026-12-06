@@ -166,3 +166,65 @@ def test_trampoline_runs_in_process_when_no_stable_interpreter(tmp_path: Path) -
     payload = json.dumps({'cwd': str(root)})
     machinehooks.main(['SessionStart'], stdin=StringIO(payload), out=out, stable=lambda: sys.executable)
     assert 'detached' in out.getvalue()
+
+
+def _behind_kit(tmp_path: Path, commits: int) -> Path:
+    """A kit checkout on integration whose origin ref lies *commits* ahead of it."""
+    kit = _repo(tmp_path)
+    for n in range(commits):
+        _git(kit, 'commit', '-q', '--allow-empty', '-m', f'ahead {n}')
+    _git(kit, 'update-ref', 'refs/remotes/origin/integrate/main', 'HEAD')
+    _git(kit, 'reset', '-q', '--hard', f'HEAD~{commits}')
+    return kit
+
+
+def test_a_kit_within_the_bound_is_silent(tmp_path: Path) -> None:
+    kit = _behind_kit(tmp_path, 2)
+    assert sessioncheck.kit_wall(kit, tmp_path, bound=2, follow=lambda _t: None) is None
+
+
+def test_a_dirty_kit_past_the_bound_is_named_and_never_touched(tmp_path: Path) -> None:
+    kit = _behind_kit(tmp_path, 3)
+    (kit / 'pyproject.toml').write_text(_DECLARED + '# foreign\n', encoding='utf-8')
+    (kit / 'stray.txt').write_text('x', encoding='utf-8')
+    head = _git(kit, 'rev-parse', 'HEAD')
+    followed: list[Path] = []
+    session = tmp_path / 'elsewhere'
+    session.mkdir()
+    said = sessioncheck.kit_wall(kit, session, bound=1, follow=followed.append) or ''
+    assert 'KIT-IS-CURRENT' in said
+    assert '3 commits behind origin/integrate/main' in said
+    assert "2 uncommitted change(s), none of them this session's" in said
+    assert 'never touched' in said
+    assert 'pull --ff-only' in said
+    assert '[repos] dev-lab at a clean clone' in said
+    assert followed == [], 'a dirty kit is never followed'
+    assert _git(kit, 'rev-parse', 'HEAD') == head
+    assert '# foreign' in (kit / 'pyproject.toml').read_text(encoding='utf-8')
+
+
+def test_a_clean_kit_past_the_bound_is_followed(tmp_path: Path) -> None:
+    kit = _behind_kit(tmp_path, 3)
+    followed: list[Path] = []
+    said = sessioncheck.kit_wall(kit, kit, bound=1, follow=followed.append) or ''
+    assert '3 commits behind' in said
+    assert 'its follow started' in said
+    assert followed == [kit]
+
+
+def test_a_kit_that_cannot_run_the_checks_is_named_with_its_door(tmp_path: Path) -> None:
+    root = _repo(tmp_path)
+
+    def spawn(argv: list[str], _payload: str) -> str:
+        err = "Traceback ...\nModuleNotFoundError: No module named 'lab_commons.quantity'\n"
+        raise subprocess.CalledProcessError(1, argv, '', err)
+
+    out = StringIO()
+    payload = json.dumps({'cwd': str(root)})
+    machinehooks.main(['SessionStart'], stdin=StringIO(payload), out=out, stable=lambda: '/stable/python',
+                      spawn=spawn)  # fmt: skip
+    said = out.getvalue()
+    assert 'KIT-IMPORTS-OR-SAYS-SO' in said
+    assert "No module named 'lab_commons.quantity'" in said
+    assert 'refresh the kit' in said
+    assert 'checking here' in said
