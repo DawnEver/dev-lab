@@ -4,6 +4,8 @@ Every role is generic; a deployment is the ``[ops]`` table of the host's supervi
 (:mod:`dev_lab.ops.config`), whose ``[alerts]`` are the roles' alert channel too. The roles:
 
 * :mod:`dev_lab.ops.promote` -- fast-forward each repo's trunk when ``integrate promote`` admits it;
+* :mod:`dev_lab.ops.relock` -- relock each repo the family binds ``relock`` to this host onto its rolling
+  ``pr/relock`` (user ruling D139: a Gitea repo carries no relock workflow);
 * :mod:`dev_lab.ops.breakglass` -- merge PRs past the forge's protection inside a WAVE (:mod:`dev_lab.ops.wave`)
   opened by a ``breakglass.wave`` consent credential; its client is ``forge breakglass`` /
   ``forge pr breakglass`` (:mod:`dev_lab.dev.forgebreakglass`); the forge it reaches is
