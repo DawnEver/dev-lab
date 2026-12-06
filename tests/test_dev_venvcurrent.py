@@ -397,6 +397,39 @@ def test_a_held_file_is_found_before_any_removal_and_a_free_tree_has_none(tmp_pa
     assert diskusage.held_file(env, probe=lambda p: p.name == 'mod.pyd') == env / 'Lib' / 'mod.pyd'
 
 
+def _hardlinked_env(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A built environment whose ``mod.pyd`` is one link of a file another tree also holds (uv's cache, hardlinked)."""
+    env = built_env(tmp_path / 'env')
+    (env / 'Lib').mkdir()
+    mine = env / 'Lib' / 'mod.pyd'
+    other = tmp_path / 'cache' / 'mod.pyd'
+    other.parent.mkdir()
+    other.write_bytes(b'')
+    os.link(other, mine)
+    return env, mine, other
+
+
+def test_a_hardlink_another_tree_loads_is_not_held_by_this_tree(tmp_path: Path) -> None:
+    """A hardlink another tree's process loads is not held here.
+
+    Incident 2026-12-06: uv hardlinks from its cache, so a ``.pyd`` ANY python loads refuses the write-open through
+    every link and 23 lanes read as held. Windows deletes a link nothing maps THROUGH (measured), so for a hardlinked
+    file only a loaded image path inside the tree is evidence.
+    """
+    env, mine, other = _hardlinked_env(tmp_path)
+    assert diskusage.held_file(env, probe=lambda _p: True, loaded=lambda: {os.path.normcase(other)}) is None
+    held = diskusage.held_file(env, probe=lambda _p: True, loaded=lambda: {os.path.normcase(mine)})
+    assert held == mine, 'PLANTED CONTROL: a process loading the link inside the tree holds it'
+
+
+def test_a_single_link_file_keeps_the_write_open_as_its_evidence(tmp_path: Path) -> None:
+    """One link: the write-open refusal stays the evidence (an open handle the image census cannot see)."""
+    env = built_env(tmp_path / 'env')
+    (env / 'Lib').mkdir()
+    (env / 'Lib' / 'mod.pyd').write_bytes(b'')
+    assert diskusage.held_file(env, probe=lambda _p: True, loaded=frozenset) == env / 'Lib' / 'mod.pyd'
+
+
 def test_a_reclaim_the_census_cannot_see_a_holder_for_keeps_the_held_environment_whole(
     tmp_path: Path, monkeypatch
 ) -> None:
