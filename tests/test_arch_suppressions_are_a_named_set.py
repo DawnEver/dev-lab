@@ -790,7 +790,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev import task as door',
     ): 'task imports taskgate: the door loads only when a PR or issue opened, and a top-level import is a cycle',
     (
-        'src/dev_lab/dev/writeroots.py',
+        'src/dev_lab/dev/shellplace.py',
         'S108',
         "if text == '/tmp' or text.startswith('/tmp/'):",
     ): "Git Bash's /tmp spelling is recognized to translate it, never written to",
@@ -1174,13 +1174,534 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_since.py',
         'PLC0415',
-        'from dev_lab.dev import taskledger',
+        'from dev_lab.dev import taskledger, taskpublish',
     ): 'same hot path: only a commit that cites a ruling pays for the ledger',
     (
         'src/dev_lab/dev/_frozen_rows.py',
         'PLC0415',
         'from dev_lab.dev.taskjournal import USER_RULING, scan',
     ): "frozen's rows run in the write hook's hot path; only a commit that cites a ruling pays for the journal",
+    # 2026-12-06: the 20261205T130533Z break-glass wave's suppressions, each with its reason.
+    (
+        'src/dev_lab/dev/_dep_network.py',
+        'ANN401',
+        'def attempt(argv: Sequence[str], **options: Any) -> Any:',
+    ): "subprocess.run's own signature",
+    (
+        'src/dev_lab/dev/_frozen_since.py',
+        'PLC0415',
+        'from dev_lab.dev._task_io import git as ledger_git',
+    ): 'only a citing commit reads the ledger',
+    (
+        'src/dev_lab/dev/_netverb_push.py',
+        'PLR2004',
+        "if words[1:2] == ['-C'] and len(words) > 2:",
+    ): '`git -C <path>`',
+    (
+        'src/dev_lab/dev/_netverb_push.py',
+        'PLR2004',
+        "if len(rest) != 2 or any(w.startswith('-') for w in rest):",
+    ): 'exactly <remote> <refspec>',
+    (
+        'src/dev_lab/dev/accountsweep.py',
+        'S607',
+        "['squeue', '-h', '-u', getpass.getuser(), '-o', '%i %j %Z %k'],",
+    ): 'squeue is the cluster scheduler resolved from PATH on the login node; no fixed path exists across clusters',
+    (
+        'src/dev_lab/dev/forge.py',
+        'PLC0415',
+        'from dev_lab.dev import netverb',
+    ): '1.2 s of imports; `python -m` this module must start light',
+    (
+        'src/dev_lab/dev/forgebreakglass.py',
+        'PLC0415',
+        'from dev_lab.dev import breakglassaudit',
+    ): '5 s of imports only `audit` reads (2026-12-05)',
+    (
+        'src/dev_lab/dev/forgebreakglass.py',
+        'PLC0415',
+        'from dev_lab.dev import forgelanding',
+    ): '4 s of imports, read only when a merge is gated',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgeserve, servelock',
+    ): 'a door, imported when its verb runs',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgefirstreview_cli, forgereview_bundle, forgetakeover',
+    ): 'a door',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgetaskplan, prcurrent',
+    ): 'a door, imported when its verb runs',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import forgedraft, prcurrent',
+    ): 'a door, imported when its verb runs',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev.forgegates import ready_walls',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import metrics',
+    ): 'read once the verb is done, never to start it',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import lockpins',
+    ): "a verb's door, kept off the light start",
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev.checkout import git_out',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev.venvpath import current_os_name, remedy_interpreter',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import walls',
+    ): 'recorded only when the verb stops',
+    (
+        'src/dev_lab/dev/forgecli.py',
+        'PLC0415',
+        'from dev_lab.dev import _forgecli_args',
+    ): "the pr verbs' table, read only for a pr verb",
+    (
+        'src/dev_lab/dev/hookslive.py',
+        'PLC0415',
+        'from dev_lab.dev.devdeclared import this_machine',
+    ): 'the machine file, only when diagnosing',
+    (
+        'src/dev_lab/dev/hookslive.py',
+        'BLE001',
+        'except Exception:',
+    ): 'an unreadable machine declaration declares no disable',
+    (
+        'src/dev_lab/dev/hpcaccount/__init__.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount import cronowner',
+    ): 'the package imports no verb',
+    (
+        'src/dev_lab/dev/hpcaccount/look.py',
+        'TRY004',
+        'raise ValueError(msg)',
+    ): 'a refusal, not a type error',
+    (
+        'src/dev_lab/dev/hpcaccount/tickquota.py',
+        'FBT001',
+        'def _sweep(root: str, full: bool) -> object:',
+    ): 'the Sweeper signature',
+    (
+        'src/dev_lab/dev/hpcaccount/tickquota.py',
+        'FBT003',
+        'sweep(root, False)',
+    ): 'every tick: finished trees past their window, no approval',
+    (
+        'src/dev_lab/dev/hpcaccount/tickquota.py',
+        'FBT003',
+        'sweep(root, True)',
+    ): 'the full pass: every finished tree whatever its age',
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from lab_commons.log import emit',
+    ): "the CLI's own; the module stays importable without it",
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.drift import alarm_of, relock_finding',
+    ): "drift reads this module's TITLE",
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.forgealarm import DRIFT, Alarm, sound',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import pr_list',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/relock.py',
+        'PLC0415',
+        'from dev_lab.dev.lanepolicy import load_policy',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/scratchcensus.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.session import INTEGRATOR, held',
+    ): 'the consent client, only on a tick',
+    (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
+        'from dev_lab.dev.forgeclient import client_for',
+    ): 'the forge only when a seat is named',
+    (
+        'src/dev_lab/dev/sessionlanes.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import pr_list',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/sessionowner.py',
+        'no-cover',
+        'def _windows(pid: int) -> dict[str, str] | None:',
+    ): 'Windows only',
+    (
+        'src/dev_lab/dev/sessionowner.py',
+        'PLC0415',
+        'import ctypes',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/sessionowner.py',
+        'PLC0415',
+        'from ctypes import wintypes',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/task.py',
+        'PLR2004',
+        "if words[:1] == ['done'] and len(words) == 2:",
+    ): 'the verb and its item',
+    (
+        'src/dev_lab/dev/taskauthority.py',
+        'PLC0415',
+        'from dev_lab.dev.taskledger import LedgerUnresolvedError',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/taskgate.py',
+        'PLR2004',
+        "if not ref.created or len(_git_out(root, 'rev-list', '--parents', '-n', '1', ref.local_sha).split()) != 2:",
+    ): 'itself and one parent',
+    (
+        'src/dev_lab/dev/taskmodules.py',
+        'PLC0415',
+        'from dev_lab.dev._task_record import current',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/taskmodules.py',
+        'PLC0415',
+        'from dev_lab.dev.taskledger import ledger',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/taskmodules.py',
+        'PLC0415',
+        'from dev_lab.dev.taskpublish import refresh',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/dev/taskpublish.py',
+        'PLC0415',
+        'from dev_lab.dev.netverb import Diagnosis, run_network_verb',
+    ): 'the retry loop, only when a write landed',
+    (
+        'src/dev_lab/dev/taskpublish.py',
+        'S311',
+        '_sleep(random.uniform(*RACE_BACKOFF_S))',
+    ): 'a jitter, not a secret',
+    (
+        'src/dev_lab/dev/venvshare.py',
+        'assignment',
+        'parser.optionxform = str',
+    ): 'configparser documents assigning optionxform to keep key case; typeshed types it as a method',
+    (
+        'src/dev_lab/dev/venvshare.py',
+        'method-assign',
+        'parser.optionxform = str',
+    ): 'configparser documents assigning optionxform to keep key case; typeshed types it as a method',
+    (
+        'src/dev_lab/ops/consent/client.py',
+        'PLC0415',
+        'from dev_lab.dev.hookbypass import subject_problem',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/ops/giteaadmin.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefailure import RATE_HEADERS, Answer',
+    ): 'see the note at the imports',
+    (
+        'src/dev_lab/ops/giteaadmin.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefailure import UNAUTHENTICATED, diagnose',
+    ): 'see the note at the imports',
+    (
+        'src/dev_lab/ops/giteaadmin.py',
+        'PLC0415',
+        'from dev_lab.dev.netverb import Diagnosis',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'src/dev_lab/ops/giteaadmin.py',
+        'PLC0415',
+        'from dev_lab.dev.forgefailure import Answer, ForgeCallFailed, retried',
+    ): 'see the note at the imports',
+    (
+        'tests/test_dev_branchprune.py',
+        'ANN401',
+        'def counted(*args: Any, **kwargs: Any) -> Any:',
+    ): "subprocess.run's own signature",
+    (
+        'tests/test_dev_ciworkflows_relock_job.py',
+        'S105',
+        "assert relock['env']['GITHUB_TOKEN'] == '${{ steps.app.outputs.token || github.token }}'",
+    ): 'an expression',
+    (
+        'tests/test_dev_dep_sync_failure_refusal.py',
+        'arg-type',
+        'run=lambda *_a, **_k: None, environment={}, census=None,',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgehold.py',
+        'arg-type',
+        'decision = real(*args, **kwargs)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgehosts_held_live.py',
+        'arg-type',
+        "fits, why = room([HostCard('c/b', 'u', 'linux', TICKED)], declared, NOW, roles=Roles({}))",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgehosts_held_live.py',
+        'arg-type',
+        "assert forgehosts.mark_held(None, 'c/a', {'pid': 7, 'since': TICKED, 'phase': 'p'}, now=NOW) == 'edited'",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgereopen.py',
+        'arg-type',
+        "assert forgepr.reopen(client, 705, 'closed by a wrong fold', pull=False) == 'issue 705'",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgereopen.py',
+        'arg-type',
+        "forgepr.reopen(client, 2340, 'a stack base, not a copy', pull=True)",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgereopen.py',
+        'arg-type',
+        "forgepr.reopen(client, 1, '  ', pull=False)",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        "said = remind(forge, [_waiting(9)], hours=6.0, host='G', cause=cause)",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        "assert remind(forge, [_waiting(9)], hours=6.0, host='G', cause=cause) == []",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        "assert remind(_Commenter(), [_waiting(0)], hours=6.0, host='G') == []",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        "status_post(client, 'a' * 40, context=request_context(TESTS), state='pending', description=line)",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        'said = forgerequesthost.answer_malformed(object(), [free], upsert=upsert)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequest.py',
+        'arg-type',
+        'assert forgerequesthost.answer_malformed(object(), [free], upsert=upsert) == []',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequest_issue.py',
+        'arg-type',
+        'forgepublish.publish(tmp_path, NoIssues(), forgerequest.TESTS, SHA)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'status_post(forge, sha, context=request_context(producer), state=state, description=said)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'lines = carry_requests(forge, pull, OLD)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'again = carry_requests(forge, pull, OLD)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        "assert carry_requests(forge, pull, NEW) == [], 'an unmoved head carries nothing'",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        "assert carry_requests(forge, pull, '') == [], 'a head never seen before carries nothing'",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'lines = expire(forge, OLD, status_history(forge, OLD), NOW)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        'latest = {one.context: one for one in status_list(forge, OLD)}',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgerequestreap.py',
+        'arg-type',
+        "assert expire(forge, OLD, status_history(forge, OLD), NOW) == [], 'settled once'",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgeunit.py',
+        'arg-type',
+        "published.append((producer, sha, kw['paths']))",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_forgeunit.py',
+        'arg-type',
+        "keyed = UnitJob.of(kw['paths']).unit_hash[:16]",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_frozen.py',
+        'PLC0415',
+        'from dev_lab.dev import _frozen_since',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'tests/test_dev_githooks_borrowed.py',
+        'PLC0415',
+        'from dev_lab.dev import lockpins',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'tests/test_dev_hpcaccount_fleet.py',
+        'PLC0415',
+        'from dev_lab.dev.forgealarm import RUN, Alarm',
+    ): 'local to the one test that needs it',
+    (
+        'tests/test_dev_netverb_push_timeout.py',
+        'arg-type',
+        "raise subprocess.TimeoutExpired(argv, float(kwargs['timeout']))",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_reap.py',
+        'PLC0415',
+        'from dev_lab.dev.hpcaccount.transport import DEPLOY_S',
+    ): 'the bound the row must sit past',
+    (
+        'tests/test_dev_reclaim.py',
+        'PLC0415',
+        'import _winapi',
+    ): 'Windows only',
+    (
+        'tests/test_dev_relock.py',
+        'PLC0415',
+        'import inspect',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'tests/test_dev_repomaint.py',
+        'union-attr',
+        'assert reading.common == repomaint.measure(root).common',
+    ): 'the test asserts the value is present on the line before; the Optional is narrowed by the assert',
+    (
+        'tests/test_dev_repomaint.py',
+        'union-attr',
+        'assert repomaint.measure(root).loose > 0',
+    ): 'the test asserts the value is present on the line before; the Optional is narrowed by the assert',
+    (
+        'tests/test_dev_scratchcensus.py',
+        'E731',
+        'deliver = lambda session, line: said.append((session, line))',
+    ): 'a one-line delivery sink handed to the census as data',
+    (
+        'tests/test_dev_task_publish.py',
+        'PLC0415',
+        'from dev_lab.dev._frozen_since import ledger_journal',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'tests/test_dev_task_publish.py',
+        'PLC0415',
+        'import sys',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'tests/test_dev_task_publish.py',
+        'operator',
+        "assert 'core.editor=true' in seen['argv']",
+    ): 'the recorded argv is known to be a list here; the fake stores it as object',
+    (
+        'tests/test_dev_taskbatch.py',
+        'arg-type',
+        'return real(slug, *args, **kwargs)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_taskclaim.py',
+        'arg-type',
+        "raise subprocess.TimeoutExpired(cmd, float(kwargs['timeout']))",
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_taskclaim.py',
+        'PLC0415',
+        'from dev_lab.dev import task',
+    ): 'a deferred import: only the branch that needs it pays for the module',
+    (
+        'tests/test_dev_taskclaim.py',
+        'arg-type',
+        'return real(argv, **kwargs)',
+    ): 'a test double stands in for the typed collaborator; it implements only what the call uses',
+    (
+        'tests/test_dev_taskmodules.py',
+        'union-attr',
+        "assert taskmodules.module_owner(tasks, 'src/pkg/models/materials').task == 'models'",
+    ): 'the test asserts the value is present on the line before; the Optional is narrowed by the assert',
+    (
+        'tests/test_dev_venvcurrent.py',
+        'ANN202',
+        'def _lock(path: Path):',
+    ): 'a Windows HANDLE',
+    (
+        'tests/test_dev_venvcurrent.py',
+        'PLC0415',
+        'import _winapi',
+    ): 'Windows only',
+    (
+        'tests/test_dev_verify.py',
+        'ANN202',
+        'def refusing(*_args: object, **_kwargs: object):',
+    ): 'a context manager whose ENTER refuses',
+    (
+        'tests/test_dev_verify.py',
+        'ANN202',
+        'def seat_taken_once(*_args: object, **_kwargs: object):',
+    ): 'a local test helper whose return is only consumed in place',
+    (
+        'tests/test_dev_vocabularies.py',
+        'ANN401',
+        'def counted(*args: Any, **kwargs: Any) -> Any:',
+    ): "subprocess.run's own signature",
+    (
+        'tests/test_ops_breakglass.py',
+        'no-cover',
+        'yield',
+    ): 'a platform branch the other OS cannot reach',
+    (
+        'tests/test_ops_breakglass_record.py',
+        'method-assign',
+        'host.forge.comment = failing',
+    ): 'the test replaces one forge method with a failing one to plant the failure it records',
 }
 
 _NOQA = re.compile(r'\bnoqa\b\s*:?\s*([^#]*)')
