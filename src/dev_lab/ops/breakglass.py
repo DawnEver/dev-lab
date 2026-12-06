@@ -361,6 +361,9 @@ class Server:
             body += (f'\n\n#{pr} stays OPEN: the commits after {at[:12]} up to {asked.head[:12]} remain on its '
                      'branch; land them by their own review (or close the PR when nothing is left)')  # fmt: skip
         said += '' if self._comment(forge, pr, body) else '; its PR comment failed (audited)'
+        folds = forge.clean_folds(pr, landed_as=tip, policy=policy)  # never undoes the merge: a failure is its line
+        self._audit({'wave': held.id, 'pr': pr, 'outcome': 'folds', 'folds': folds, 'tip': tip})
+        said += f'; {folds}'
         if held.full():
             self._close(held)
             said += f'; the cap of {held.max_merges} ended the wave'

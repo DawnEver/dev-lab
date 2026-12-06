@@ -17,9 +17,10 @@ An unmerged branch idle past :data:`STALE_AFTER_S` with no open PR is LISTED ``s
 from __future__ import annotations
 
 import json
+import re
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -39,7 +40,18 @@ if TYPE_CHECKING:
     from dev_lab.dev._forge_records import PullRequest
     from dev_lab.dev.forgework import Client
 
-__all__ = ['RESCUE', 'STALE_AFTER_S', 'SWEEP_BUDGET_S', 'owner_of', 'serve_sweep', 'sweep']
+__all__ = [
+    'RESCUE',
+    'STALE_AFTER_S',
+    'SWEEP_BUDGET_S',
+    'Judge',
+    'closed_listing',
+    'fold_list',
+    'owner_of',
+    'pr_holds',
+    'serve_sweep',
+    'sweep',
+]
 
 #: How long an unmerged origin branch sits without a push before it is listed STALE (never deleted).
 _DAY_S: Final = 24 * 3600.0
@@ -48,6 +60,13 @@ STALE_AFTER_S: Final = 7 * _DAY_S
 SWEEP_BUDGET_S: Final = 600.0
 #: A branch whose name holds this word carries salvaged work (D533): never swept, whatever its content.
 RESCUE: Final = 'rescue'
+#: A task PR's fold list: a body line ``Folds: #12, #34`` naming the PRs its branch took in (D558).
+_FOLDS: Final = re.compile(r'^\s*folds\b:?(?P<named>.*)$', re.IGNORECASE | re.MULTILINE)
+
+
+def fold_list(body: str) -> frozenset[int]:
+    """The PR numbers a task PR's *body* names on its ``Folds:`` lines (none: the empty set)."""
+    return frozenset(int(n) for line in _FOLDS.finditer(body or '') for n in re.findall(r'#(\d+)', line['named']))
 
 
 def owner_of(branch: str) -> str:
@@ -90,11 +109,11 @@ def sweep(
     policy = load_policy(root)
     keep = declared_branchset(root).declared | {policy.integration, policy.trunk, 'HEAD'}
     opened = {pr.head: pr for pr in pr_list(client)}
-    refused_prs, merged_heads = _closed(client, opened)
+    refused_prs, merged_heads, folds = closed_listing(client, opened)
     tip = (git_out(root, 'rev-parse', f'{ORIGIN}{policy.integration}') or '').strip()
     tips = ancestry(root, tuple(f'{ORIGIN}{name}' for name in (policy.integration, policy.trunk)))
     deadline = None if budget_s is None else time.monotonic() + budget_s
-    judge = _Judge(root, policy, opened, refused_prs, merged_heads, tips, _push_times(root), clock, deadline)
+    judge = Judge(root, policy, opened, refused_prs, merged_heads, tips, _push_times(root), clock, deadline, folds)
     deleted: list[Verdict] = []
     counts: dict[str, int] = {}
 
@@ -115,7 +134,7 @@ def sweep(
             say(f'would delete origin  {name}  ({found.sha[:10]}, held by {found.container})')
             count('would delete')
             continue
-        if why := _pr_holds(root, client, opened, found, tip=tip, session=session, say=say):
+        if why := pr_holds(root, client, opened, found, tip=tip, session=session, say=say):
             say(f'{name}: kept -- {why}')
             continue
         why = push(root, name, found.sha)
@@ -137,7 +156,7 @@ def sweep(
     return 1 if counts.get('failed') else 0
 
 
-def _pr_holds(
+def pr_holds(
     root: Path,
     client: Client,
     opened: Mapping[str, PullRequest],
@@ -146,19 +165,27 @@ def _pr_holds(
     tip: str,
     session: str,
     say: Callable[[str], None],
+    text: str = '',
 ) -> str:
-    """Why an open PR still holds landed *found*: its landed PR would not close, or one opened since; ``''``: none."""
+    """Why an open PR still holds landed *found*: its landed PR would not close, or one opened since; ``''``: none.
+
+    *text* is the closing comment (:func:`~dev_lab.dev.prlanded.close_pr`'s own when empty).
+    """
     name = found.branch
     if name in opened:
-        return close_pr(root, client, opened[name], head=found.sha, merged_by=tip, session=session, say=say)
+        pr = opened[name]
+        return close_pr(root, client, pr, head=found.sha, merged_by=tip, session=session, say=say, text=text)
     if (holder := open_pr_on(client, name)) is not None:
         return f'open PR #{holder.number} has it as head since the listing'
     return ''
 
 
 @dataclass(frozen=True)
-class _Judge:
-    """What one sweep reads once -- the PR listings, the batched ancestry, the push clock -- to judge each branch."""
+class Judge:
+    """What one sweep reads once -- the PR listings, the batched ancestry, the push clock -- to judge each branch.
+
+    *folds* maps a head to the merged task PR whose fold list (:func:`fold_list`) names it.
+    """
 
     root: Path
     policy: Policy
@@ -169,6 +196,7 @@ class _Judge:
     pushed: Mapping[str, float]
     clock: Callable[[], float]
     deadline: float | None
+    folds: Mapping[str, int] = field(default_factory=dict[str, int])
 
     def _landed(self, name: str) -> Verdict:
         """The batched ancestry answer when a holder contains the tip, else the content judge."""
@@ -183,7 +211,9 @@ class _Judge:
         if self.deadline is not None and time.monotonic() > self.deadline:
             return 'deferred', f'deferred origin  {name}  (time budget reached; the next run takes it)', None
         refused = self.refused_prs.get(name) if name not in self.opened else None
-        folded = self.merged_heads.get(f'{PREFIX}{slug}/{INTEGRATION_FEATURE}') if (slug := slug_on(name)) else None
+        folded = self.folds.get(name) or (
+            self.merged_heads.get(f'{PREFIX}{slug}/{INTEGRATION_FEATURE}') if (slug := slug_on(name)) else None
+        )
         if why := _unjudged(name, refused, folded):
             return 'kept', f'kept     origin  {name}  ({why})', None
         found = self._landed(name)
@@ -217,17 +247,26 @@ def _unjudged(name: str, refused: int | None, folded: int | None) -> str:
     return ''
 
 
-def _closed(client: Client, opened: Mapping[str, object]) -> tuple[dict[str, int], dict[str, int]]:
-    """From ONE closed listing: ``{head: number}`` whose latest PR closed UNMERGED (no open PR), and of MERGED PRs."""
+def closed_listing(
+    client: Client, opened: Mapping[str, PullRequest]
+) -> tuple[dict[str, int], dict[str, int], dict[str, int]]:
+    """From ONE closed listing, three ``{head: number}`` maps: refused, merged, and folded.
+
+    Refused: whose latest PR closed UNMERGED (no open PR); merged: of MERGED PRs; folded: every PR a MERGED PR's
+    fold list names (:func:`fold_list`), mapped to that merged PR.
+    """
     latest: dict[str, tuple[int, bool]] = {}
     merged_heads: dict[str, int] = {}
-    for pr in pr_list(client, state='closed'):
+    closed = pr_list(client, state='closed')
+    heads = {pr.number: pr.head for pr in (*opened.values(), *closed)}
+    folds = {heads[n]: pr.number for pr in closed if pr.merged for n in fold_list(pr.body) if n in heads}
+    for pr in closed:
         if pr.number > latest.get(pr.head, (0, False))[0]:
             latest[pr.head] = (pr.number, pr.merged)
         if pr.merged:
             merged_heads[pr.head] = max(pr.number, merged_heads.get(pr.head, 0))
     refused = {head: number for head, (number, merged) in latest.items() if not merged and head not in opened}
-    return refused, merged_heads
+    return refused, merged_heads, folds
 
 
 def _cursor_path(root: Path) -> Path | None:
