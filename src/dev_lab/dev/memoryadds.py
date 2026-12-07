@@ -88,6 +88,7 @@ __all__ = [
 
 _GIT = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S = 120
+_PUBLISHED_BUDGET_S = 60  # the one batched published-probe; past it the origin refs are the defect
 _ZERO = '0' * 40
 _REF_LINE_FIELDS: Final = 4  # git pre-push: <local ref> <local sha> <remote ref> <remote sha>
 
@@ -305,31 +306,44 @@ def _published(root: Path, head: str, rows: list[tuple[str, str, str]]) -> set[s
     Such a path was judged where it was published; a range that carries it (a merge-base fallen back past an
     integration merge commit, #6602) neither adds nor edits it.
 
-    One ``ls-tree`` per revision lists the memory blobs under the memory roots the paths sit in: a
-    ``<ref>:<path>`` probe that misses costs a quarter second on Windows, and a branch adding 45 entries
-    against 50 origin refs made 2,295 of them -- 8 minutes, past the git timeout.
+    One ``git cat-file --batch-check`` process answers every ``<rev>:<path>`` probe (head, then each origin
+    ref): a miss answers ``missing`` in-process, so ~920 refs cost one process, not one ``ls-tree`` per ref
+    (a silent 15-minute pre-push). It runs under a time budget and refuses past it, naming the stale-ref door.
     """
     paths = sorted({new for status, _, new in rows if status in 'ACM' and is_memory(new)})
     refs = _git(root, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').split()
     if not paths or not refs:
         return set()
-    wanted = set(paths)
-    roots = sorted({path[: path.index(MEMORY_DIR) + len(MEMORY_DIR) - 1] for path in paths})
-
-    def blobs(rev: str) -> dict[str, str]:
-        out = _git(root, 'ls-tree', '-r', '-z', '--full-tree', rev, '--', *roots)
-        held: dict[str, str] = {}
-        for record in filter(None, out.split('\0')):
-            meta, path = record.split('\t', 1)
-            if path in wanted:
-                held[path] = meta.split()[2]
-        return held
-
-    ours = blobs(head)
+    emit(f'memoryadds: checking {len(paths)} memory paths against {len(refs)} origin refs', err=True, flush=True)
+    revs = [head, *refs]
+    probe = ''.join(f'{rev}:{path}\n' for rev in revs for path in paths).encode('utf-8')
+    command = [_GIT, '-C', str(root), 'cat-file', '--batch-check=%(objectname)']
+    try:
+        done = _door.run(command, input=probe, capture_output=True, check=False, timeout=_PUBLISHED_BUDGET_S)
+    except subprocess.TimeoutExpired as error:
+        msg = (
+            f'PUBLISHED-PROBE-OVER-BUDGET: checking {len(paths)} memory paths against {len(refs)} origin refs '
+            f'did not finish in {_PUBLISHED_BUDGET_S} s, so nothing could be judged. Remedy: drop stale origin '
+            'refs with `python -m dev_lab.dev.netverb -- fetch --prune origin`, then push again.'
+        )
+        raise MemoryAddsError(msg) from error
+    if done.returncode != 0:
+        msg = f'git cat-file --batch-check failed: {done.stderr.decode("utf-8", "replace").strip()}'
+        raise MemoryAddsError(msg)
+    answers = done.stdout.decode('utf-8', 'replace').splitlines()
+    width = len(paths)
+    if len(answers) != len(revs) * width:
+        msg = f'git cat-file --batch-check answered {len(answers)} of {len(revs) * width} probes'
+        raise MemoryAddsError(msg)
+    ours = answers[:width]
     published: set[str] = set()
-    for ref in refs:
-        theirs = blobs(ref)
-        published |= {path for path, blob in ours.items() if theirs.get(path) == blob}
+    for at in range(width, len(answers), width):
+        theirs = answers[at : at + width]
+        published |= {
+            path
+            for path, mine, held in zip(paths, ours, theirs, strict=True)
+            if not mine.endswith(' missing') and mine == held
+        }
     return published
 
 
