@@ -121,3 +121,12 @@ def test_an_unlanded_commit_still_needs_approval(lane: Path) -> None:
     code, line = discard(lane, _DECLARED, 'lane/x', '', quiet_s=0)
     assert code == 1
     assert '--approved' in line
+
+
+def test_a_non_local_branch_names_the_origin_doors(lane: Path) -> None:
+    """An origin-only branch is told the origin doors: branchprune delete (landed), discard (approved)."""
+    code, line = discard(lane, _DECLARED, 'lane/nowhere', _WORDS, quiet_s=0)
+    assert code == 1
+    assert 'branchprune delete lane/nowhere' in line, line
+    assert 'branchprune discard lane/nowhere --approved' in line, line
+
