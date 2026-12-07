@@ -1052,3 +1052,29 @@ def test_a_dependency_change_classifies_what_its_child_printed(capsys: pytest.Ca
     err = capsys.readouterr().err
     assert 'compile-failed' in err, err
     assert 'E0063' in err, err
+
+
+_PREFIXED_REFUSAL = (
+    'memory-adds: push REFUSED -- it edits, deletes or moves memory, or adds a misshapen entry (MEMORY-SHAPE).\n'
+    'memory-adds:   PUBLISHED-PROBE-OVER-BUDGET: checking 9 memory paths against 400 origin refs did not finish '
+    'in 20 s, so nothing could be judged. Remedy: drop stale origin refs with '
+    '`python -m dev_lab.dev.netverb -- fetch --prune origin`, then push again.\n'
+    'memory-adds: Remedy: commit each entry back to the text origin/<integration> holds.\n'
+    '[githooks] pre-push: 1 hook(s) failed: memory-adds\n'
+    "error: failed to push some refs to 'origin'\n"
+)
+
+
+def test_a_hook_refusal_prefixed_by_its_hook_id_reaches_the_remedy(tmp_path: Path) -> None:
+    """A hook writing `<hook-id>:   <RULE>: cause` is quoted, not reduced to the runner's summary line.
+
+    MEASURED (2026-12-07): memory-adds refused a push with PUBLISHED-PROBE-OVER-BUDGET and its door, and netverb
+    printed only `1 hook(s) failed: memory-adds`.
+    """
+    argv, _counter = _child(tmp_path, fails=99, message=_PREFIXED_REFUSAL, stream='stderr')
+    report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
+    assert report.diagnosis is Diagnosis.HOOK_REFUSED
+    assert 'PUBLISHED-PROBE-OVER-BUDGET: checking 9 memory paths' in report.remedy
+    assert 'fetch --prune origin`, then push again' in report.remedy
+    assert 'memory-adds: Remedy: commit each entry back' in report.remedy
+    assert 'failed: memory-adds' in report.remedy
