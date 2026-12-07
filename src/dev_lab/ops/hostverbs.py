@@ -28,6 +28,7 @@ from dev_lab.ops import (
     enableunits,
     install,
     judge,
+    landtick,
     offsite,
     pgroles,
     probe,
@@ -258,7 +259,9 @@ def _issuer(config: OpsConfig, role: Consent) -> Issuer:
 
 
 def breakglass_verb(config: OpsConfig, verb: str) -> int:
-    """``breakglass serve|tick``: the break-glass wave server, or one tick of it; 0 done, 2 refused, 1 failed.
+    """``breakglass serve|tick|landing``: the wave server, a tick of it, or the landing state; 0 done, 2 refused.
+
+    1 failed (``landing``: no state recorded yet).
 
     A role lock another session held past its wait is said as ``busy: ...`` (exit 1, no traceback): nothing was
     done, and the client sends an idempotent request again (:func:`dev_lab.dev.forgebreakglass.retrying`).
@@ -267,6 +270,12 @@ def breakglass_verb(config: OpsConfig, verb: str) -> int:
     if role is None:
         emit(f'[ops] {config.path} enables no [ops.breakglass]', err=True)
         return 2
+    if verb == 'landing':  # read-only: what the last tick recorded, for the dashboard's reader
+        said, code = landtick.report(Path(role.state))
+        sys.stdout.write(said + '\n')
+        if code:
+            emit(f'[ops] no landing state recorded under {role.state} yet: the breakglass tick records one', err=True)
+        return code
     os.environ.update(install.family_env(role))  # its roles binding comes from the family layer install rendered
     try:
         verifier, register = consentverbs.ends(config, alert=lambda title, detail: alert(config, title, detail))

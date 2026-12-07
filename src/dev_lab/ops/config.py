@@ -50,6 +50,7 @@ from dev_lab.supervise.config import ENV_PREFIX, load_config
 __all__ = [
     'INTEGRATION_REF',
     'OPS_KEYS',
+    'Board',
     'Breakglass',
     'ConfigSource',
     'Forge',
@@ -156,6 +157,29 @@ WAVE_MERGES: Final = 1000
 
 
 @dataclass(frozen=True)
+class Board:
+    """``[ops.breakglass.board]`` (D586): the coordination issue the tick reads and posts on, and its review seat.
+
+    ``repo`` is the clone URL of the board's repository, ``issue`` the board issue, ``review_seat`` the seat whose
+    ``**LAND**`` lands a head inside a wave (:mod:`dev_lab.ops.boardland`). The alarm windows
+    (:mod:`dev_lab.ops.boardalarm`) are seconds here, declared as ``expiry_lead_hours`` (24), ``ack_owed_minutes``
+    (60) and ``idle_minutes`` (120).
+    """
+
+    repo: str
+    issue: int
+    review_seat: str
+    expiry_lead: float = 24 * 3600.0
+    ack_owed: float = 3600.0
+    idle: float = 120 * 60.0
+
+
+_BOARD_KEYS: Final = frozenset(
+    {'repo', 'issue', 'review_seat', 'expiry_lead_hours', 'ack_owed_minutes', 'idle_minutes'}
+)
+
+
+@dataclass(frozen=True)
 class Breakglass(Placement, HttpsDoor):
     """The emergency merge: the restricted account and its keys, the repos it serves, a token per forge, the waves.
 
@@ -177,6 +201,8 @@ class Breakglass(Placement, HttpsDoor):
     install renders it as the ``[family]`` table of the machine file its serve and tick read
     (:data:`dev_lab.ops.install.BREAKGLASS_MACHINE`, :func:`dev_lab.ops.install.family_env`).
     The ``https_*`` keys declare its HTTPS door (:class:`~dev_lab.ops.httpsdoor.HttpsDoor`).
+    ``repos`` is what a WAVE serves; the LAND tick derives its own set from the family's ``[family_repos]``
+    (:mod:`dev_lab.ops.landtick`), never from it.
     """
 
     account: str
@@ -191,11 +217,14 @@ class Breakglass(Placement, HttpsDoor):
     max_merges_max: int = WAVE_MERGES
     tick: str = 'hourly'
     family: Mapping[str, Any] = field(default_factory=dict)
+    #: ``[ops.breakglass.board]`` (:class:`Board`, :meth:`board_of`); empty: no board, no auto-land, no alarms.
+    board: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Refuse a declaration that lies (see the class docstring)."""
         HttpsDoor.__post_init__(self)
         served_by(self.repos, self.tokens, self.apps, '[ops.breakglass]')
+        self.board_of()
         if self.family and not self.family.get('source'):
             msg = '[ops.breakglass.family] names no source (the family file on this host)'
             raise ValueError(msg)
@@ -205,6 +234,24 @@ class Breakglass(Placement, HttpsDoor):
         if self.max_merges_max < 0:
             msg = f'[ops.breakglass] max_merges_max ({self.max_merges_max}) must not be negative'
             raise ValueError(msg)
+
+    def board_of(self) -> Board | None:
+        """The declared board, ``None`` when none; a table missing a key, or naming an unknown one, is refused."""
+        if not self.board:
+            return None
+        table = self.board
+        if unknown := sorted(set(table) - _BOARD_KEYS):
+            msg = f'[ops.breakglass.board] names unknown keys {unknown}; known: {sorted(_BOARD_KEYS)}'
+            raise ValueError(msg)
+        if missing := [key for key in ('repo', 'issue', 'review_seat') if not table.get(key)]:
+            msg = f'[ops.breakglass.board] names no {", ".join(missing)}: declare the board repo, issue and review_seat'
+            raise ValueError(msg)
+        return Board(
+            str(table['repo']), int(table['issue']), str(table['review_seat']),
+            expiry_lead=float(table.get('expiry_lead_hours', 24)) * 3600.0,
+            ack_owed=float(table.get('ack_owed_minutes', 60)) * 60.0,
+            idle=float(table.get('idle_minutes', 120)) * 60.0,
+        )  # fmt: skip
 
     def repo(self, identity: str) -> str | None:
         """The clone URL of the repository ``<host>/<owner>/<repo>`` *identity*, else ``None``."""

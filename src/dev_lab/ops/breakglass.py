@@ -69,16 +69,18 @@ the summary goes once however often the tick runs. Refusals, failures and a lock
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+from lab_commons.config import section
 from lab_commons.log import emit
 
 from dev_lab.dev.breakglass import BREAK_GLASS
+from dev_lab.dev.familymanifest import FAMILY_TABLE
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR, is_held
 from dev_lab.dev.forgemerge import hidden_reds
@@ -89,12 +91,25 @@ from dev_lab.dev.lanepolicy import Policy, policy_from
 from dev_lab.dev.roles import TESTS, roles_of_url
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
+from dev_lab.ops.boardalarm import Alarm, Grant, expiring, idle_seats, integrator_grants, owed_acks
+from dev_lab.ops.boardland import sweep as board_sweep
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
 from dev_lab.ops.config import Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.landtick import (
+    HEALTH_EVERY_S,
+    STATE_FILE,
+    HealthIssueRefused,
+    family_repos,
+    health,
+    health_issue,
+    land,
+    landing_state,
+    toolchain_repo,
+)
 from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
@@ -203,6 +218,9 @@ class Server:
     key: str = ''
     #: The dev-lab sha this server runs (:func:`dev_lab.ops.upgrade.running_commit`), ``''`` unknown.
     version: str = ''
+    #: The family layer's ``[family_repos]`` table, read when the tick runs: the LAND tick's repos and the toolchain
+    #: repo its health issue lives in (:mod:`dev_lab.ops.landtick`).
+    family: Callable[[], Mapping[str, Any]] = field(default=lambda: section(FAMILY_TABLE))
 
     @property
     def role(self) -> Breakglass:
@@ -472,19 +490,127 @@ class Server:
         return '\n'.join([requests.version_line(self.version, params), *(listed or ['no wave'])])
 
     def tick(self) -> str:
-        """The timer's step: land what is green, end an expired wave, resend unsent summaries.
+        """The timer's step: the LAND tick, land what is green, end an expired wave, resend unsent summaries.
 
-        An open wave lands each green, non-draft PR it serves (:mod:`dev_lab.ops.wavesweep`) through :meth:`_merge`.
-        Only each wave read and each landing hold the role lock; the sweep's forge reads between them do not, so a
-        request waits for one landing at most, never for the whole sweep.
+        First every PR of the family's repos (``[family_repos]`` but the retired rows -- derived, never
+        ``[ops.breakglass] repos``, which is a wave's set) that is ready, has a verdict and is marked LAND merges
+        (:mod:`dev_lab.ops.landtick`, no wave needed), and every :data:`~dev_lab.ops.landtick.HEALTH_EVERY_S` its
+        health line is posted (:meth:`_health`). Then an open wave lands each green, non-draft PR it serves
+        (:mod:`dev_lab.ops.wavesweep`)
+        through :meth:`_merge`. Only each wave read and each landing hold the role lock; the forge reads between them
+        do not, so a request waits for one landing at most, never for the whole sweep.
         """
-        landed = sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
+        family = self.family()
+        ruled = self.state / 'landing-rules.json'
+        with exclusive(self.state):
+            walls: dict[str, list[str]] = json.loads(ruled.read_text(encoding='utf-8')) if ruled.is_file() else {}
+        passes = land(family_repos(family), self.forge_for, check=lambda repo: repo not in walls)
+        if read := {repo.repo: list(repo.rules) for repo in passes if repo.rules is not None}:
+            walls |= read
+            with exclusive(self.state):
+                ruled.parent.mkdir(parents=True, exist_ok=True)
+                ruled.write_text(json.dumps(walls), encoding='utf-8')
+        lines = [one.line() for repo in passes for one in repo.outcomes]
+        for line in lines:
+            self._audit({'outcome': 'land tick', 'said': line})
+        now = self.now()
+        with exclusive(self.state):  # the state the dashboard reads through `breakglass landing`, every tick
+            (self.state / STATE_FILE).write_text(
+                json.dumps(landing_state(passes, now=now, rules=walls)), encoding='utf-8'
+            )
+        lines += self._health(health(passes, now=now, rules=walls), family)
+        lines += self._board()
+        landed = lines + sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
         with exclusive(self.state):
             for wave in waves.held(self.state):
                 if wave.closed is not None:
                     self._summarize(wave)
             return '\n'.join([*landed, self._status(None)])
+
+    def _board(self) -> list[str]:
+        """The board's step (D586): auto-land inside a wave (M1), then the expiry (M2), owed-ack and idle (M3) alarms.
+
+        The board issue is read once. Every post is made once per key: the keys posted are kept in
+        ``<state>/board-posts.json``. An expiry alarm also goes to the integrator through ``[alerts]``.
+        """
+        board = self.role.board_of()
+        if board is None:
+            return []
+        stamp = self.state / 'board-posts.json'
+        with exclusive(self.state):
+            posted: set[str] = set(json.loads(stamp.read_text(encoding='utf-8'))) if stamp.is_file() else set()
+        forge = self.forge_for(board.repo)
+        try:
+            read = forge.posts(board.issue)
+        except (OSError, ForgeCallFailed) as failed:
+            return [f'[board] #{board.issue} unread: {failed} -- door: the next tick retries']
+        said = board_sweep(board, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
+                           refused=BreakglassRefused, posted=posted, board_posts=read)  # fmt: skip
+        now = self.now()
+        alarms = owed_acks(read, board, now) + idle_seats(read, board, now)
+        with exclusive(self.state):
+            held = waves.held(self.state)
+        consent = self.config.consent
+        grants: list[Grant] = []
+        if consent is not None:
+            ledger = Path(consent.state) / 'ledger.jsonl'
+            try:
+                grants = integrator_grants(ledger)
+            except OSError as unread:
+                alarms.append(Alarm(f'expiry:unread:{ledger.as_posix()}',
+                                    f'[land tick] the integrator credential expiry cannot be read ({unread}) -- door: '
+                                    'let the break-glass account read the consent ledger', alert=True))  # fmt: skip
+        alarms = expiring(now, board.expiry_lead, waves=held, grants=grants) + alarms
+        for alarm in alarms:
+            if alarm.key in posted:
+                continue
+            try:
+                forge.comment(board.issue, alarm.text)
+            except (OSError, ForgeCallFailed) as failed:
+                said.append(f'[board] alarm post failed: {failed} -- door: the next tick retries')
+                continue
+            posted.add(alarm.key)
+            said.append(alarm.text)
+            if alarm.alert:
+                self.alert('Break-glass: integrator role or wave expiring', alarm.text)
+        with exclusive(self.state):
+            stamp.write_text(json.dumps(sorted(posted)), encoding='utf-8')
+        return said
+
+    def _health(self, text: str, family: Mapping[str, Any]) -> list[str]:
+        """Post the landing health *text* when :data:`HEALTH_EVERY_S` has passed since the last post; what was said.
+
+        It goes as a comment to THE open ``landing-health`` issue of the toolchain's repo
+        (:func:`~dev_lab.ops.landtick.health_issue`: found by its label, opened once when none is, two refused by
+        name). The health line is STATE, never an alert (user ruling 2026-12-06): it goes through no ``[alerts]``
+        channel; the dashboard reads the same state from ``breakglass landing`` (:func:`~dev_lab.ops.landtick.report`).
+        The time of the last post is kept in ``<state>/landing-health.json``, so an hourly timer posts every 2 h.
+        """
+        if not family_repos(family):  # a family declaring no repo has no landing to report
+            return []
+        stamp = self.state / 'landing-health.json'
+        with exclusive(self.state):
+            last = json.loads(stamp.read_text(encoding='utf-8')).get('at', 0.0) if stamp.is_file() else 0.0
+            if self.now() - last < HEALTH_EVERY_S:
+                return []
+            stamp.parent.mkdir(parents=True, exist_ok=True)
+            stamp.write_text(json.dumps({'at': self.now()}), encoding='utf-8')
+        stamped = datetime.fromtimestamp(self.now(), UTC).isoformat(timespec='minutes')
+        body = f'Landing health ({stamped}):\n{text}'
+        said = ['[land] health posted']
+        try:
+            forge = self.forge_for(toolchain_repo(family))
+            number = health_issue(forge, body=body)
+            forge.comment(number, body)
+        except HealthIssueRefused as refused:
+            self._audit({'outcome': f'health issue refused: {refused}'})
+            said.append(f'[land] health issue refused: {refused}')
+        except (OSError, ForgeCallFailed) as failed:
+            self._audit({'outcome': f'health comment failed: {failed}'})
+            said.append(f'[land] health comment failed: {failed} -- door: the next post retries')
+        self._audit({'outcome': 'landing health', 'body': body})
+        return said
 
     def _sweep_land(self, asked: requests.Merge) -> str | None:
         """:meth:`_merge` for the sweep; a PR a label holds back (consent, hold) is ``None``, logged once per wave."""
