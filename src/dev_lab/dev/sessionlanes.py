@@ -43,7 +43,7 @@ from typing import Final
 from lab_commons.config import section
 
 from dev_lab.dev import harness
-from dev_lab.dev.checkout import git_answer
+from dev_lab.dev.checkout import git_answer, worktrees
 from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.gitdirs import common_dir, git_dir
 from dev_lab.dev.taskremind import PUSH_DOOR
@@ -106,13 +106,7 @@ def _main(tree: Path) -> Path | None:
 
 def _trees(main: Path) -> list[tuple[Path, str]]:
     """``(tree, branch or '')`` of every worktree of *main*'s repository, the main checkout included."""
-    found: list[tuple[Path, str]] = []
-    for line in (_git(main, 'worktree', 'list', '--porcelain') or '').splitlines():
-        if line.startswith('worktree '):
-            found.append((Path(line.removeprefix('worktree ')), ''))
-        elif line.startswith('branch refs/heads/') and found:
-            found[-1] = (found[-1][0], line.removeprefix('branch refs/heads/'))
-    return found
+    return [(tree, '' if branch == 'detached' else branch) for tree, branch in worktrees(main) or ()]
 
 
 def _touched(tree: Path, since: float) -> bool:

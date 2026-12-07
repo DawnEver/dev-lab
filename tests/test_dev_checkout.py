@@ -16,6 +16,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from dev_lab.dev import checkout
 from dev_lab.dev.checkout import (
     authority_for,
     classify,
@@ -190,3 +191,29 @@ def test_debris_is_reported_and_never_guessed(tmp_path: Path) -> None:
     census = debris(work, home=home)
     assert census.readable
     assert census.stale_branches == ('abandoned',)
+
+
+def test_worktrees_are_read_from_the_common_dir_without_starting_git(tmp_path: Path, monkeypatch) -> None:
+    """``git worktree list`` measured 41 s+ on 165 lanes and the verb's bound killed it; the reader is file reads.
+
+    The answer equals porcelain: main first, each lane's branch, a detached lane, a locked lane.
+    """
+    _, work = _origin(tmp_path)
+    _run(work, 'worktree', 'add', '-q', '-b', 'feat/a', str(tmp_path / 'a'))
+    _run(work, 'worktree', 'add', '-q', '--detach', str(tmp_path / 'd'))
+    _run(work, 'worktree', 'lock', str(tmp_path / 'a'))
+
+    def no_git(*_a: object, **_k: object) -> None:
+        msg = 'the worktree reader must not start git'
+        raise AssertionError(msg)
+
+    monkeypatch.setattr(checkout._door, 'run', no_git)
+    found = checkout.registered_worktrees(work)
+    assert not isinstance(found, str)
+    assert [(t.path.resolve(), t.branch, t.locked) for t in found] == [
+        (work.resolve(), 'main', False),
+        ((tmp_path / 'a').resolve(), 'feat/a', True),
+        ((tmp_path / 'd').resolve(), 'detached', False),
+    ]
+    assert checkout.locked_trees(work) == frozenset({(tmp_path / 'a').resolve()})
+    assert 'not inside a git checkout' in str(checkout.registered_worktrees(tmp_path / 'nowhere'))

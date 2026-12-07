@@ -52,6 +52,7 @@ from typing import Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev.gitdirs import common_dir
 from dev_lab.dev.storage import worktrees_root
 
 __all__ = [
@@ -60,6 +61,7 @@ __all__ = [
     'Ancestry',
     'Debris',
     'OriginBranch',
+    'Registered',
     'WorktreeBranch',
     'ancestry',
     'authority_for',
@@ -74,6 +76,7 @@ __all__ = [
     'never_checked_out',
     'origin_branches',
     'orphan_directories',
+    'registered_worktrees',
     'split_drifted',
     'stale_branches',
     'survey',
@@ -91,10 +94,6 @@ _GIT = shutil.which('git') or 'git'
 #: suite at 0% CPU until something far away times out, and the verdict is then evidence about
 #: nothing.
 _GIT_TIMEOUT_S = 30
-
-#: ``git worktree list`` STATS EVERY REGISTERED TREE (its HEAD, its lock, its gitdir): on a box with two hundred
-#: lanes it measured 30.6 s (2026-11-30), so the half-minute bound refused a healthy repository as unreadable.
-WORKTREE_LIST_TIMEOUT_S = 300
 
 #: Branch names that are never debris and never deletion candidates, whatever their merge state.
 #: A DEFAULT rather than a law: a repo whose trunk is not called ``main`` passes its own.
@@ -183,33 +182,57 @@ def git_bytes(root: Path, *args: str) -> bytes | None:
     return done.stdout if done.returncode == 0 else None
 
 
-def worktrees(root: Path) -> tuple[tuple[Path, str], ...] | None:
-    """``((path, branch-or-'detached'), ...)`` for EVERY worktree, the MAIN checkout first.
+@dataclass(frozen=True)
+class Registered:
+    """One worktree git has registered: its path, its branch (``'detached'`` off a branch), and its lock."""
 
-    The main worktree is the first entry of ``git worktree list --porcelain`` -- git's own
-    definition, independent of where the caller happens to be standing.
+    path: Path
+    branch: str
+    locked: bool
+
+
+def _head_branch(head: Path) -> str:
+    """The branch a ``HEAD`` file names, ``'detached'`` when it holds a sha; raises ``OSError`` when unreadable."""
+    said = head.read_text(encoding='utf-8').strip()
+    return said.removeprefix('ref: refs/heads/') if said.startswith('ref: refs/heads/') else 'detached'
+
+
+def registered_worktrees(root: Path) -> tuple[Registered, ...] | str:
+    """EVERY worktree of *root*'s repository, the MAIN checkout first; else the cause it could not be read.
+
+    THE ONE READER (worktrees, reclaim, branchset, sessionlanes all derive from it), and it starts no git: it reads
+    ``<common-dir>/worktrees/*/`` (``gitdir``, ``HEAD``, ``locked``) exactly as ``git worktree list --porcelain``
+    does. That command stats every registered tree and measured 41 s+ on 165 lanes (2026-12-07), so a bounded
+    verb killed it and refused a healthy repository as unreadable; these are a few small file reads per lane.
     """
+    common = common_dir(root)
+    if common is None:
+        return f'{root} is not inside a git checkout'
+    main = common.parent if common.name == '.git' else common
+    try:
+        found = [Registered(main, _head_branch(common / 'HEAD'), locked=False)]
+        admin = common / 'worktrees'
+        for entry in sorted(admin.iterdir()) if admin.is_dir() else ():
+            gitdir = entry / 'gitdir'
+            if not gitdir.is_file() or not (entry / 'HEAD').is_file():
+                continue
+            tree = Path(gitdir.read_text(encoding='utf-8').strip()).parent
+            found.append(Registered(tree, _head_branch(entry / 'HEAD'), locked=(entry / 'locked').exists()))
+    except OSError as why:
+        return f'the worktree records under {common} could not be read: {why}'
+    return tuple(found)
+
+
+def worktrees(root: Path) -> tuple[tuple[Path, str], ...] | None:
+    """``((path, branch-or-'detached'), ...)`` for EVERY worktree, main first (:func:`registered_worktrees`)."""
     found = worktrees_or_why(root)
     return None if isinstance(found, str) else found
 
 
 def worktrees_or_why(root: Path) -> tuple[tuple[Path, str], ...] | str:
-    """:func:`worktrees`, or the cause git could not list them (its own error, or the timeout)."""
-    out, why = git_answer(root, 'worktree', 'list', '--porcelain', timeout=WORKTREE_LIST_TIMEOUT_S)
-    if out is None:
-        return why
-    found: list[tuple[Path, str]] = []
-    path: Path | None = None
-    for line in out.splitlines():
-        if line.startswith('worktree '):
-            path = Path(line.removeprefix('worktree ').strip())
-        elif line.startswith('branch ') and path is not None:
-            found.append((path, line.removeprefix('branch refs/heads/').strip()))
-            path = None
-        elif line.startswith('detached') and path is not None:
-            found.append((path, 'detached'))
-            path = None
-    return tuple(found)
+    """:func:`worktrees`, or the cause they could not be read."""
+    found = registered_worktrees(root)
+    return found if isinstance(found, str) else tuple((tree.path, tree.branch) for tree in found)
 
 
 def linked(main: Path, name: str) -> Path | str:
@@ -398,12 +421,10 @@ def orphan_directories(root: Path, *, home: Path | None = None) -> tuple[Path, .
     Nested ONE level, because a lane may be named ``feat/<slug>`` and land two directories down: a
     directory whose CHILD is a registered worktree is not itself an orphan.
     """
-    listed = git_out(root, 'worktree', 'list', '--porcelain')
-    if listed is None:
+    found = registered_worktrees(root)
+    if isinstance(found, str):
         return None
-    registered = {
-        Path(line[len('worktree ') :].strip()).resolve() for line in listed.splitlines() if line.startswith('worktree ')
-    }
+    registered = {tree.path.resolve() for tree in found}
     base = (root / home if home is not None else worktrees_root(root)).resolve()
     if not base.is_dir():
         return ()
@@ -492,15 +513,6 @@ def split_drifted(tree: Path, paths: tuple[str, ...]) -> tuple[tuple[str, ...], 
 
 
 def locked_trees(root: Path) -> frozenset[Path] | None:
-    """The resolved paths of every ``git worktree lock``-ed tree of *root*; ``None`` when git could not answer."""
-    out = git_answer(root, 'worktree', 'list', '--porcelain', timeout=WORKTREE_LIST_TIMEOUT_S)[0]
-    if out is None:
-        return None
-    found: set[Path] = set()
-    path: Path | None = None
-    for line in out.splitlines():
-        if line.startswith('worktree '):
-            path = Path(line.removeprefix('worktree ').strip()).resolve()
-        elif (line == 'locked' or line.startswith('locked ')) and path is not None:
-            found.add(path)
-    return frozenset(found)
+    """The resolved paths of every ``git worktree lock``-ed tree of *root*; ``None`` when they could not be read."""
+    found = registered_worktrees(root)
+    return None if isinstance(found, str) else frozenset(tree.path.resolve() for tree in found if tree.locked)

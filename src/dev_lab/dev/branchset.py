@@ -53,7 +53,7 @@ from dev_lab.dev._branch_lines import BranchLines, branch_summary, drop_tag, hea
 from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
 from dev_lab.dev.branchcensus import short_refs, unpushed_count
 from dev_lab.dev.branchfate import discard, settle
-from dev_lab.dev.checkout import ancestry, authority_for, git_out, origin_branches
+from dev_lab.dev.checkout import ancestry, authority_for, git_out, origin_branches, worktrees
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.familymanifest import manifest_text
 from dev_lab.dev.reclaim import QUIET_S, reclaim
@@ -334,9 +334,7 @@ def merge_candidates(
 
 def checked_out(root: Path) -> frozenset[str]:
     """The local branches checked out in any worktree of *root*."""
-    out = git_out(root, 'for-each-ref', '--format=%(refname:short)|%(worktreepath)', 'refs/heads/')
-    rows = (line.partition('|') for line in (out or '').splitlines())
-    return frozenset(name for name, _, tree in rows if tree.strip())
+    return frozenset(branch for _, branch in worktrees(root) or () if branch != 'detached')
 
 
 def apply_local(

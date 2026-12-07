@@ -63,7 +63,7 @@ from dev_lab.dev import reclaimrun
 from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
 from dev_lab.dev.backgroundrun import repo_main
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, declared_branchset, holders
-from dev_lab.dev.checkout import authority_for, git_out, linked, worktrees
+from dev_lab.dev.checkout import authority_for, git_out, linked, worktrees, worktrees_or_why
 from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.processkinds import describe
 from dev_lab.dev.reclaim import QUIET_S, blockers, reclaim, removed_approved, unlanded_work
@@ -367,7 +367,12 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     limit = args.limit if args.limit > 0 else None
     lines = prune(args.root.resolve(), apply=args.prune, limit=limit)
     if lines is None:
-        emit(f'git could not read the worktrees of {args.root}; nothing was touched')
+        why = worktrees_or_why(args.root.resolve())
+        cause = why if isinstance(why, str) else 'a branch or orphan read failed'
+        emit(
+            f'could not read the worktrees of {args.root} ({cause}); nothing was touched -- '
+            'run from the repository or pass --root <checkout>'
+        )
         return 2
     for line in (*lines, *_next_batch(args.root.resolve(), lines, limit)):
         emit(line)
