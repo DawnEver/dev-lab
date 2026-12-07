@@ -50,6 +50,7 @@ from typing import IO, BinaryIO, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
+from dev_lab.dev import ratchetmerge
 from dev_lab.dev._hook_admit import payload_refusal
 from dev_lab.dev._hook_shim import INSTALL_COMMAND, SHIM_MARKER, same_shim, shim
 from dev_lab.dev.githooks.table import hook_table
@@ -211,6 +212,24 @@ def _publish_under_own_name(repo: Path) -> None:
         _git(repo, 'config', '--local', key, value)
 
 
+#: The merge driver's shim, in the COMMON git dir's hooks (one per repository, shared by its worktrees; git never
+#: runs it as a hook): it finds the checkout's interpreter at merge time like every stage shim.
+RATCHET_DRIVER_SHIM: Final = f'merge-driver-{ratchetmerge.DRIVER}'
+
+
+def _register_ratchet_driver(repo: Path) -> None:
+    """RATCHET-MERGES-BY-MINIMUM: write the driver shim and name it ``merge.ratchet-min.driver``."""
+    common = Path(_git(repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    script = common / 'hooks' / RATCHET_DRIVER_SHIM
+    script.parent.mkdir(parents=True, exist_ok=True)
+    text = shim(ratchetmerge.DRIVER, module='dev_lab.dev.ratchetmerge')
+    if not script.is_file() or script.read_text(encoding='utf-8') != text:
+        script.write_text(text, encoding='utf-8', newline='\n')
+        script.chmod(0o755)
+    _git(repo, 'config', '--local', f'merge.{ratchetmerge.DRIVER}.name', 'TYPES-RATCHET record: per-owner minimum')
+    _git(repo, 'config', '--local', f'merge.{ratchetmerge.DRIVER}.driver', ratchetmerge.driver_command(script))
+
+
 def declared_stages(repo: Path) -> dict[str, tuple[str, ...]]:
     """Map git hook type -> the hook ids *repo*'s merged table declares for it."""
     return {stage: tuple(hook.id for hook in hooks) for stage, hooks in hook_table(repo).items()}
@@ -273,6 +292,7 @@ def install(repo: Path) -> InstallReport:
     _scope_linked_worktree(repo)
     _refuse_work_tree_hooks(repo)
     _publish_under_own_name(repo)
+    _register_ratchet_driver(repo)
     before = hook_installation(repo)
     for leftover in _predecessor_leftovers(before.hooks_dir, {stage.stage for stage in before.stages}):
         _retire(repo, leftover)
