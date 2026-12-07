@@ -341,3 +341,36 @@ def test_a_detached_family_verb_outlives_the_catch_all_until_its_ceiling(tmp_pat
     cmd = f'{_OLD_VENV} -m dev_lab.{pkg}.{verb}'
     assert _find([_p(48996, 46696, cmd, age=3600.0)], tmp_path) == []
     assert _find([_p(48996, 46696, cmd, age=reap_rows.DETACHED_VERB_S + 1)], tmp_path) == [48996]
+
+
+_AWAIT = '/d/r/.venv/Scripts/python.exe -m dev_lab.dev.forgefeed await --session abc'
+_BOUNDED_SHELL = f'{_SHELL} -c \'cd /d/r && timeout 30m {_AWAIT} --timeout "25 min"\''
+
+
+@pytest.mark.parametrize(
+    ('line', 'bound'),
+    [
+        (_BOUNDED_SHELL, 1800.0),
+        (f'{_AWAIT} --timeout "25 min"', 1500.0),
+        (f'{_AWAIT} --timeout=90 s', 90.0),
+        (f"{_AWAIT} --timeout '2 h'", 7200.0),
+        (_AWAIT, 1500.0),
+        (f'{_AWAIT} --follow', None),
+        (f"{_SHELL} -c 'make; timeout 5m bash x.sh'", 300.0),
+    ],
+)
+def test_a_self_bounded_wait_declares_the_bound_its_command_line_carries(line: str, bound: float | None) -> None:
+    """The ``timeout <D> bash -c '... forgefeed await --timeout <D>'``: read, not restated."""
+    assert reap.declared_bound(line) == bound
+
+
+def test_a_background_shell_await_is_spared_inside_its_bound_and_grace_reaped_past_it(tmp_path: Path) -> None:
+    """The reaper killed the bounded await at 0.2 h as a family-module orphan; its launcher exits by design."""
+    assert _find([_p(120, 999, _BOUNDED_SHELL, age=720.0)], tmp_path) == []
+    assert _find([_p(121, 999, f'{_AWAIT} --timeout "25 min"', age=1500.0 + reap.BOUND_GRACE_S - 1)], tmp_path) == []
+    past = reap.find(
+        [_p(122, 999, _BOUNDED_SHELL, age=1800.0 + reap.BOUND_GRACE_S + 1)], me=1, transcripts=tmp_path, now=time.time()
+    )
+    assert [hit.process.pid for hit in past] == [122], 'PLANTED CONTROL: past bound plus grace it is reaped'
+    assert 'self-bounded to 30m' in past[0].why
+    assert 'elapsed' in past[0].why
