@@ -417,7 +417,7 @@ def test_a_retired_keys_is_one_of_the_repo_refusals(tmp_path: Path) -> None:
     assert repo_refusals(root, 'github', GITHUB) == []  # PLANTED CONTROL
     planted = OWN.replace('[tool.dev_lab.review]\n', '[tool.dev_lab.review]\nwhere = "judge"\n')
     (root / 'pyproject.toml').write_text(planted, encoding='utf-8')
-    assert [line for line in repo_refusals(root, 'github', GITHUB) if 'review] where is retired' in line]
+    assert [line for line in repo_refusals(root, 'github', GITHUB) if 'review] where` is retired' in line]
 
 
 def test_a_serve_table_on_a_host_that_is_no_hpc_account_is_refused() -> None:

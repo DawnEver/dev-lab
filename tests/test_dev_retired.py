@@ -82,7 +82,7 @@ def test_a_lab_restating_a_family_row_is_refused(base: Path, tmp_path: Path) -> 
         ({'old': 'x', 'cls': 'renamed'}, 'names its successor'),
         ({'old': 'x', 'extra': 'new = "y"\n'}, 'only a renamed row'),
         ({'old': 'x', 'cls': 'capability-dropped', 'extra': 'ruling = "we felt like it"\n'}, 'cites the user ruling'),
-        ({'old': 'x', 'extra': 'colour = "red"\n'}, 'unknown key'),
+        ({'old': 'x', 'extra': 'colour = "red"\n'}, 'unknown key'),  # spelling-ignore-line: a foreign key on purpose
     ],
 )
 def test_a_malformed_row_is_refused_with_its_cause_and_door(tmp_path: Path, row: dict[str, str], cause: str) -> None:

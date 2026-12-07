@@ -2005,6 +2005,7 @@ ruling = "user ruling 2026-11-24 (v1-migration D35): US-SPELLING-IS-CHECKED"
 since = "2026-11-24"
 scope = "family"
 
+# spelling-off: the retired British spellings are data, the names the US-English ruling replaced
 [[retired]]
 kind = "public-name"
 old = "names-match-behaviour"
@@ -2334,6 +2335,7 @@ door = "amortized"
 ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
 since = "2026-11-24"
 scope = "family"
+# spelling-on
 
 # Scoped rows: a name retired inside one table, command or record (refused there; scanned as `<scope> <old>`).
 
