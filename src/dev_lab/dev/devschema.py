@@ -62,7 +62,7 @@ SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
     'client_keys': list, 'hostname': str, 'key_account': str, 'forge_reach': list, 'servers': dict,
-    'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str,
+    'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str, 'session_worktrees': int,
 }  # fmt: skip
 #: ``[dev] forge_reach``: the transports this machine reaches the forge's approval doors (consent, break-glass) by,
 #: in its order of preference -- ``ssh`` (port 22) and/or ``https`` (443, :mod:`dev_lab.ops.httpsdoor`). Undeclared
@@ -113,9 +113,10 @@ HOST_ONLY: Final = (
 )
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
 #: the workstation login is one person's, so another person's machine names its own; ``key_account`` -- the account
-#: named before ``@`` in every client key comment, likewise one person's. A host restating the family's value is still
-#: refused: one fact, one place.
-OVERRIDABLE: Final = ('forges', 'key_account')
+#: named before ``@`` in every client key comment, likewise one person's; ``session_worktrees`` -- the most linked
+#: worktrees one agent session holds (:mod:`dev_lab.dev.sessiontrees`), a small box declaring fewer. A host restating
+#: the family's value is still refused: one fact, one place.
+OVERRIDABLE: Final = ('forges', 'key_account', 'session_worktrees')
 #: The machine-file table ``[dev] channels`` renders into, as ``[agent] channels``: its consumer is the agent session
 #: (the harness and its channel plugins), not the dev tooling, so the table is named for who reads it.
 CHANNELS_TABLE: Final = 'agent'
@@ -255,6 +256,14 @@ def _bridge(table: Mapping[str, Any], where: str) -> list[str]:
     return found
 
 
+def _cap_defects(table: Mapping[str, Any], where: str) -> list[str]:
+    """``session_worktrees``, when declared, is a positive int (:mod:`dev_lab.dev.sessiontrees`)."""
+    cap = table.get('session_worktrees', 1)
+    if type(cap) is int and cap >= 1:
+        return []
+    return [f'{where}.session_worktrees {cap!r} is not a positive int (the most linked worktrees per session)']
+
+
 def _shape(table: Mapping[str, Any], where: str) -> list[str]:
     """Defects of one ``[dev]`` table (host or family) by itself."""
     found = [f'{where}.{key} is {remedy}' for key, remedy in RETIRED_KEYS.items() if key in table]
@@ -270,6 +279,7 @@ def _shape(table: Mapping[str, Any], where: str) -> list[str]:
         if helper not in HELPERS
     ]
     found += _bridge(table, where)
+    found += _cap_defects(table, where)
     if 'hooks' in table and table['hooks'] not in HOOK_MODES:
         found.append(f'{where}.hooks {table["hooks"]!r} is not one of {list(HOOK_MODES)}')
     if 'channels' in table:

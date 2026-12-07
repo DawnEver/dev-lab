@@ -46,6 +46,7 @@ import lab_commons.launch as _door
 from lab_commons import config as machineconfig
 from lab_commons.quantity import parse
 
+from dev_lab.dev import sessiontrees
 from dev_lab.dev._task_io import TaskRefused
 from dev_lab.dev._task_record import slug_of
 from dev_lab.dev.checkoutfollow import integration
@@ -321,6 +322,7 @@ def start(
     """
     branch = f'{PREFIX}{slug}/{feature}'
     me = current(env)
+    _capped(root, branch, me)
     if take:
         return _take(root, branch, now or datetime.now(UTC), policy or windows(), me)
     tips = _tips(root, 'pre-claim read (the feature ref, and the integration tip to cut from)', branch, base)
@@ -344,6 +346,7 @@ def start(
     _must(root, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
     if _worktree_of(root, branch) is None:
         _must(root, 'worktree', 'add', '-q', str(place), branch)
+        sessiontrees.mark(place, me)
     _wire_claim(place, branch)
     title = f'{slug}: {feature}'
     try:
@@ -464,6 +467,12 @@ def _refusal(root: Path, branch: str, *, detail: str = '') -> str:
     )
 
 
+def _capped(root: Path, branch: str, me: str) -> None:
+    """Refuse a claim or takeover that would make a tree past *me*'s worktree cap (:mod:`dev_lab.dev.sessiontrees`)."""
+    if _worktree_of(root, branch) is None and (why := sessiontrees.refusal(root, me, limit=sessiontrees.cap())):
+        raise TaskRefused(why)
+
+
 def _take_check(root: Path, branch: str, now: datetime, policy: Windows, me: str, *, fetch: bool = True) -> str:
     """The holder of *branch* once a takeover by *me* is admitted; *fetch* False reads origin with ``ls-remote``."""
     if not _exists(root, branch):
@@ -496,6 +505,7 @@ def _take(root: Path, branch: str, now: datetime, policy: Windows, me: str) -> s
             _must(root, 'worktree', 'add', '-q', str(here), branch)
         else:
             _must(root, 'worktree', 'add', '-q', '-b', branch, str(here), f'refs/remotes/origin/{branch}')
+        sessiontrees.mark(here, me)
     _wire_claim(here, branch)
     _must(here, 'branch', '-q', f'--set-upstream-to=origin/{branch}', branch)
     code, said = _git(here, 'merge', '--ff-only', '-q', f'refs/remotes/origin/{branch}')

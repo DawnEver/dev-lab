@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 import lab_commons.launch as _door
 from lab_commons.proc import kill_process_tree
 
-from dev_lab.dev import heavybox, nativelane, venvcurrent, venvfollow
+from dev_lab.dev import heavybox, nativelane, sessiontrees, venvcurrent, venvfollow
 from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
@@ -215,17 +215,19 @@ def lane(
 
     One line: ``made ...``, ``refused: ...`` (nothing made), or ``FAILED ...`` (the tree stands, named unwired). A main
     checkout off its integration branch refuses first (``MAIN-CHECKOUT-ON-INTEGRATION``, v1 #1187): a lane is cut
-    only beside a main checkout that holds integration; the tree the door is asked from does not matter.
+    only beside a main checkout that holds integration; the tree the door is asked from does not matter. A session at
+    its worktree cap is refused next (:mod:`dev_lab.dev.sessiontrees`); a made lane is marked as the session's.
     """
     place = _scratch_path(root, name, home, '--add {} <branch> <base>')
     if isinstance(place, str):
         return place
     main, tree = place
-    if (refused := _lane_refusal(main, tree, branch)) is not None:
+    if (refused := _lane_refusal(main, tree, branch) or sessiontrees.check(main)) is not None:
         return f'refused: {refused}'
     added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
     if added is None:
         return f'refused: {why}{_rolled_back(main, tree, branch)}'
+    sessiontrees.mark(tree, sessiontrees.current())
     try:
         exited = venv(tree)
     except subprocess.TimeoutExpired:

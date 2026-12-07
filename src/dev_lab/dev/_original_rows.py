@@ -25,6 +25,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'roles',  # the forge roles each repo's work is bound to, read from the family layer (D73; replaced producers)
     'disposable',  # a throwaway worktree's lease: scratch and discard without a landing (split from reclaim)
     'scratchtree',  # the scratch worktree door, --scratch and --discard (split from reclaim)
+    'sessiontrees',  # SESSION-WORKTREE-CAP: a session's worktree count and its cap (user design 2026-12-07), new
     'scratchorphans',  # scratch entries no live session owns, read for the integrator (2026-11-25)
     'scratchrecords',  # RECORDS-NEVER-LAND-IN-SCRATCH (PROPOSED): a record is refused under scratch, new here
     'scratchcensus',  # the read-only scratch census and the hearer's once-per-record report (D500), new here

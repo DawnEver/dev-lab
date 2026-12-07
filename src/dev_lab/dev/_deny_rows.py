@@ -80,6 +80,7 @@ from dev_lab.dev._deny_push_rows import PUSH_ROWS
 from dev_lab.dev._deny_remote_row import REMOTE_WRITE
 from dev_lab.dev._deny_report_row import REPORTS_LIVE_IN_MEMORY
 from dev_lab.dev._deny_scratchrecord_row import RECORDS_NEVER_LAND_IN_SCRATCH
+from dev_lab.dev._deny_sessiontrees_row import SESSION_WORKTREE_CAP
 from dev_lab.dev._deny_status_row import STATUS_VIA_DOORS
 from dev_lab.dev._deny_subagent_heavy_row import HEAVY_IS_THE_MAIN_SESSIONS
 from dev_lab.dev._deny_subagent_row import MAIN_ONLY_DOOR, SUBAGENT_NO_PUSH
@@ -125,6 +126,7 @@ DENY_ROWS: tuple[dict[str, object], ...] = (
     BACKGROUND_BOUNDED,
     SLEEP_POLL,
     JOURNAL_CITES,
+    SESSION_WORKTREE_CAP,
     LEDGER_WRITES_THROUGH_ITS_DOOR,
     SUBAGENT_NO_PUSH,
     MAIN_ONLY_DOOR,
