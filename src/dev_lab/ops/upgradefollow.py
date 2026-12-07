@@ -22,6 +22,19 @@ undelivered alert is sent again next tick (``alerted``). NO FAILURE IS QUIET (20
 days, nobody told): a tick that RAISES -- an unreadable branch, a dead fetch -- is a ``failed`` line and an alert as
 well, and every failed detail names its door (:func:`door`): the interpreter mismatch names the rebuild
 (:mod:`dev_lab.ops.upgraderebuild`), anything else the unit's journal.
+
+AN INSTALL IS PROVEN BY THE SUPERVISOR'S FIRST CYCLE ON IT, OR ROLLED BACK (2026-12-07: forge-a1's supervisor never
+cycled again after its own upgrade 15ce72ae -> d3f10b39, and the self-check -- a fresh import -- had passed). The
+running supervisor exits after the cycle that sees its code moved and systemd starts it on the new code, so the
+upgrader cannot wait for that inline; the NEXT follow tick judges it, before anything else, from the host's status
+card (``[ops.status]``, :mod:`dev_lab.supervise.card`). A card written AND started after the ``installed`` line
+proves it (a ``proven`` line, no alert). Short of that within :func:`~dev_lab.supervise.daemon.watchdog_seconds`
+of the install, the tick reinstalls the ``from`` commit by the same locked path, restarts the supervisor unit
+(:data:`~dev_lab.ops.installunits.SUPERVISE`: the dead one may sit in systemd's start limit) and records an
+``unproven`` line, alerted; that tip is then refused until the branch moves. A host declaring no card cannot be
+proven here: its install stands, and only the other hosts' watch of the card (:mod:`dev_lab.dev.forgefleet`) and the
+unit's own watchdog stand behind it. A tip so broken the follow tick itself cannot import cannot roll back either
+-- the same watch is what says so.
 """
 
 from __future__ import annotations
@@ -30,7 +43,7 @@ import json
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
 from typing import Final
@@ -42,9 +55,12 @@ from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.ops import upgrade, upgraderebuild
 from dev_lab.ops.config import OpsConfig
+from dev_lab.ops.installunits import SUPERVISE
 from dev_lab.ops.statelock import exclusive
+from dev_lab.supervise import card as status_card
+from dev_lab.supervise.daemon import watchdog_seconds
 
-__all__ = ['AUDIT', 'LOG', 'TIMER', 'Line', 'LineReader', 'door', 'follow', 'read_line']
+__all__ = ['AUDIT', 'LOG', 'PROVEN', 'TIMER', 'UNPROVEN', 'Line', 'LineReader', 'door', 'follow', 'read_line']
 
 #: The audit file, under ``[ops] home``.
 AUDIT: Final = 'upgrade-follow/audit.jsonl'
@@ -53,6 +69,14 @@ _CACHE: Final = 'upgrade-follow/source.git'
 TIMER: Final = 'upgrade-follow'
 #: Where a tick's full output is: the follow timer's service journal.
 LOG: Final = f"journalctl -u '*-{TIMER}.service'"
+#: The audit result of an install whose supervisor then cycled on the new code.
+PROVEN: Final = 'proven'
+#: The audit result of an install whose supervisor did not cycle on it in time: the ``from`` commit was restored.
+UNPROVEN: Final = 'unproven'
+_QUIET: Final = frozenset({'installed', PROVEN})
+
+#: The host's status card as its supervisor last wrote it, or None when there is none to read.
+type CardReader = Callable[[], dict[str, object] | None]
 
 
 @dataclass(frozen=True)
@@ -131,7 +155,7 @@ def _record(config: OpsConfig, alert: Callable[[str, str], bool], row: dict[str,
     if said == row and last.get('alerted') != 'no':
         return
     title = f'upgrade --follow {row["result"].upper()}: {row["to"][:12] or "no tip"}'
-    alerted = row['result'] == 'installed' or alert(title, row['detail'])
+    alerted = row['result'] in _QUIET or alert(title, row['detail'])
     with path.open('a', encoding='utf-8') as audit:
         stamp = datetime.now(UTC).isoformat(timespec='seconds')
         audit.write(json.dumps({**row, 'at': stamp, **({} if alerted else {'alerted': 'no'})}) + '\n')
@@ -146,8 +170,15 @@ def follow(
     probe: upgrade.Runner = upgrade.run_check,
     fetch: upgrade.Fetcher = upgrade.fetch_lock,
     candidate: Callable[[OpsConfig], str | None] | None = None,
+    card: CardReader | None = None,
+    restart: upgrade.Runner = upgrade.run_check,
+    clock: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> tuple[int, str]:
-    """One tick (see the module docstring); the exit code (0 done or nothing to do, 1 rolled back, 2 refused)."""
+    """One tick (see the module docstring); the exit code (0 done or nothing to do, 1 rolled back, 2 refused).
+
+    *card* reads the host's status card (default: ``[ops.status] file``; none declared, no proof is asked);
+    *restart* runs the supervisor unit's restart after a rollback.
+    """
     role = config.upgrade
     if role is None or not role.follow:
         return 2, f'refused: {config.path} declares no follow in [ops.upgrade]; upgrades stay consented'
@@ -158,6 +189,10 @@ def follow(
             why = 'refused: no installed dev-lab commit is recordable (direct_url.json), so no rollback is possible'
             _record(config, alert, {'from': '', 'to': '', 'result': 'refused', 'detail': door(config, why)})
             return 2, why
+        reader = card if card is not None else _card_file(config)
+        if reader is not None and (said := _prove(config, old, reader, clock(), alert=alert, install=install,
+                                                  fetch=fetch, probe=probe, restart=restart)):  # fmt: skip
+            return said
         try:
             return _tick(config, old, alert=alert, line=line, install=install, probe=probe, fetch=fetch,
                          candidate=candidate)  # fmt: skip
@@ -165,6 +200,61 @@ def follow(
             said = door(config, f'failed: the tick raised {type(broke).__name__}: {broke}')
             _record(config, alert, {'from': old, 'to': '', 'result': 'failed', 'detail': said})
             return 1, said
+
+
+def _card_file(config: OpsConfig) -> CardReader | None:
+    """The reader of ``[ops.status] file``, or None when the host declares no card."""
+    if config.status is None:
+        return None
+    path = Path(config.status.file)
+    return lambda: status_card.read(path)
+
+
+def _prove(
+    config: OpsConfig,
+    old: str,
+    card: CardReader,
+    now: datetime,
+    *,
+    alert: Callable[[str, str], bool],
+    install: upgrade.Runner | None,
+    fetch: upgrade.Fetcher,
+    probe: upgrade.Runner,
+    restart: upgrade.Runner,
+) -> tuple[int, str] | None:
+    """The pending install's proof (the module docstring): None once nothing is pending, else this tick's answer."""
+    last = _last(config.home / AUDIT)
+    if last.get('result') != 'installed' or last.get('to') != old:
+        return None
+    since = datetime.fromisoformat(last['at'])
+    found = card() or {}
+    row = {'from': last['from'], 'to': old}
+
+    def after(key: str) -> bool:
+        return bool(found.get(key)) and datetime.fromisoformat(str(found[key])) > since
+
+    if after('at') and after('started'):
+        _record(config, alert, {**row, 'result': PROVEN, 'detail': f'the supervisor cycled on {old} at {found["at"]}'})
+        return None
+    bound = timedelta(seconds=watchdog_seconds(config.merged))
+    if now - since <= bound:
+        return 0, f"awaiting the supervisor's first cycle on {old} (installed {last['at']}, bound {bound})"
+    seen = f'last cycle {found.get("at") or "none"}, started {found.get("started") or "unknown"}'
+    code, out = upgrade.install_locked(config, last['from'], install, fetch)
+    if code != 0 or upgrade.commit(config, probe) != last['from']:
+        said = f'{out.strip()[-300:]}' if code != 0 else 'the reinstall left another commit installed'
+        why = (f'failed: the supervisor wrote no cycle on {old} within {bound} of its install at {last["at"]} '
+               f'({seen}), and restoring {last["from"]} FAILED ({said})')  # fmt: skip
+        _record(config, alert, {**row, 'result': 'failed', 'detail': door(config, why)})
+        return 1, why
+    unit = f'{SUPERVISE}.service'
+    restarted, said = restart(['systemctl', 'restart', unit])
+    restart_said = f'restarted {unit}' if restarted == 0 else f'restarting {unit} FAILED ({said.strip()[-200:]})'
+    why = (f'unproven: the supervisor wrote no cycle on {old} within {bound} of its install at {last["at"]} '
+           f'({seen}); restored {last["from"]} and {restart_said}; {old} is refused until the branch moves -- '
+           f'the old journal: journalctl -u {unit}')  # fmt: skip
+    _record(config, alert, {**row, 'result': UNPROVEN, 'detail': why})
+    return 1, why
 
 
 def _tick(
@@ -184,6 +274,8 @@ def _tick(
     if seen.tip == old or seen.behind:
         return 0, f'nothing to do: dev-lab {old} is at or ahead of {role.follow} ({seen.tip})'
     row = {'from': old, 'to': seen.tip}
+    if (last := _last(config.home / AUDIT)).get('result') == UNPROVEN and last.get('to') == seen.tip:
+        return 2, f'refused: {seen.tip} already failed its first-cycle proof ({last["at"]}); waiting for a new tip'
     if not seen.fast_forward:
         why = f'refused: {seen.tip} ({role.follow}) is not a fast-forward from the installed {old}'
         _record(config, alert, {**row, 'result': 'refused', 'detail': why})
