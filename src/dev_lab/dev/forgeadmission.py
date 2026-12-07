@@ -24,7 +24,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgegates import ADMISSIBLE, Admission, admission, changed_paths, reviewed_at, substantive
+from dev_lab.dev.forgegates import ADMISSIBLE, Admission, admission, base_reds, changed_paths, reviewed_at, substantive
 from dev_lab.dev.forgestatus import status_list, status_post
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.trialmerge import present, rev, trial
@@ -62,6 +62,7 @@ def admitted(root: Path, client: Client, number: int, *, at: str = '') -> tuple[
         substantive=substantive(root),
         reviewed=reviewed_at(client, pull),
         conflict_note=note,
+        inherited=lambda: base_reds(client, pull),
     )
     return pull.head_sha, record
 

@@ -226,6 +226,17 @@ run = ["python", "-m", "dev_lab.dev.closedpush"]
 kit_only = true
 always_run = true
 
+# PUSH-WAITS-FOR-ITS-LAND (dev_lab.dev.landwait, PROPOSED): an update of pr/<task>/integration is refused while its
+# open PR's latest verdict naming the head origin holds is LAND -- the push would move the head and restart the
+# landing (a LAND matches by sha, #1696). A FIX never holds the push that answers it. The forge read is bounded and
+# fails OPEN with a warning: a network hiccup never strands a push.
+[[pre-push]]
+id = "land-wait"
+run = ["python", "-m", "dev_lab.dev.landwait"]
+kit_only = true
+always_run = true
+refs = '^refs/heads/pr/[^/]+/integration$'
+
 # LOSSLESS-DELETE at push (dev_lab.dev.pushdelete, toolchain O22): EVERY branch a push deletes, however the push was
 # spelled -- a `$refs` variable, xargs, a script; the PUSH-REMOTE-DELETE deny row reads only text -- is judged on git's
 # own ref lines by the judgment `branchprune delete` makes (dev_lab.dev.deletejudge), after `git fetch --prune
@@ -260,17 +271,6 @@ advisory = true
 [[pre-push]]
 id = "pr-notices"
 run = ["python", "-m", "dev_lab.dev.branchnotices"]
-kit_only = true
-always_run = true
-refs = '^refs/heads/pr/'
-advisory = true
-
-# OPEN FIX AT PUSH (D442, PROPOSED): a pushed pr/* head whose open PR's latest `FIRST-REVIEW:` verdict is `fix`
-# prints one line naming the head, the verdict comment and the door (dev_lab.dev.openfix: bounded forge read, a
-# failure says "could not read the review", exit 0 always). A WARNING until the user rules (`advisory`).
-[[pre-push]]
-id = "open-fix"
-run = ["python", "-m", "dev_lab.dev.openfix"]
 kit_only = true
 always_run = true
 refs = '^refs/heads/pr/'

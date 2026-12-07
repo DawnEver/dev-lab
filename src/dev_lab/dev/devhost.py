@@ -44,7 +44,9 @@ owning it and that layer's door, then the family-repo census (:func:`dev_lab.dev
 (``[repos]``, ``[user]``): it refuses a rendered table, backs the file up, re-renders and prints what changed. Every
 other write is refused by MACHINE-FILE-IS-RENDERED (:mod:`dev_lab.dev.machineguard`);
 ``python -m dev_lab.dev.devhost render --host NAME --from CLONE [--write]`` -- prints the render; ``--write``
-refuses a render that does not parse, else backs the live file up under the output tree and replaces it.
+refuses a render that does not parse, else backs the live file up under the output tree and replaces it. The source
+must be a main clone: a worktree or a detached HEAD is refused (:func:`source_refusal`), and the render records the
+commit it was made from as ``[devhost] source_sha``, which ``lab_commons.tools`` compares with origin/main.
 """
 
 from __future__ import annotations
@@ -89,7 +91,19 @@ from dev_lab.dev.hpcaccount.grantslice import Unreadable, read_machine
 from dev_lab.dev.vendorhome import fill_remedy, unfilled
 from dev_lab.dev.venvpath import running_interpreter
 
-__all__ = ['LOCAL_DOOR', 'RENDER_DOOR', 'drift', 'host_file', 'local_set', 'main', 'notice', 'render']
+__all__ = [
+    'LOCAL_DOOR',
+    'MAIN_CLONE_DOOR',
+    'RENDER_DOOR',
+    'SOURCE_SHA',
+    'drift',
+    'host_file',
+    'local_set',
+    'main',
+    'notice',
+    'render',
+    'source_refusal',
+]
 
 #: A key one side lacks (``None`` is not a TOML value, but a sentinel says so outright).
 _ABSENT: Final = object()
@@ -169,6 +183,7 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
     if accounthost.is_account(parsed):  # an account table is its layer's: a stale copy (a research [schedule]) drops
         local = {k: v for k, v in local.items() if k not in accounthost.TABLES}
     own = {'host': host, 'source': clone.resolve().as_posix()}  # absolute: never the reader's CWD (#556)
+    own |= {SOURCE_SHA: sha} if (sha := _head(clone)) else {}  # what lab_commons.tools compares with origin/main
     own |= {devprofile.UNMANAGED: host} if unmanaged else {}
     own = {OWN_TABLE: {**layered.pop(OWN_TABLE, {}), **own}}
     declaration = 'is the family default (unmanaged)' if unmanaged else f'sha256:{_digest(host_file)}'
@@ -178,6 +193,38 @@ def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
         f'this machine keeps {sorted(local)}.\n\n'
     )
     return header + dumps({**layered, **local, **own})
+
+
+#: The ``[devhost]`` key recording the config-source commit a render was made from.
+SOURCE_SHA: Final = 'source_sha'
+
+#: Where a render's source must come from, and how to make one (named by every refusal of a source).
+MAIN_CLONE_DOOR: Final = (
+    'render from a hosts-config main clone with main checked out and fetched '
+    '(git -C <clone> switch main && git -C <clone> pull --ff-only), then '
+    f'{running_interpreter()} -m dev_lab.dev.devhost render --host <machine> --from <clone> --write'
+)
+
+
+def _head(clone: Path) -> str | None:
+    """The commit *clone* has checked out; ``None`` when it is not a git checkout."""
+    if not (clone / '.git').exists():
+        return None
+    return (git_out(clone, 'rev-parse', 'HEAD') or '').strip() or None
+
+
+def source_refusal(clone: Path) -> str | None:
+    """Why *clone* may not be a render's source -- a worktree or a detached HEAD -- else ``None``.
+
+    A worktree or a detached HEAD does not follow main: hosts-config pull requests merged after it was made never
+    reach a machine rendered from it (a machine rendered from a detached worktree, 2026-12-07).
+    """
+    dot_git = clone / '.git'
+    if dot_git.is_file():
+        return f'{clone.as_posix()} is a worktree (.git is a file): it does not follow main -- {MAIN_CLONE_DOOR}'
+    if dot_git.is_dir() and git_out(clone, 'symbolic-ref', '-q', 'HEAD') is None:
+        return f'{clone.as_posix()} is on a detached HEAD: it does not follow main -- {MAIN_CLONE_DOOR}'
+    return None
 
 
 def _branch(checkout: str) -> str | None:
@@ -297,11 +344,14 @@ def _render_verb(args: argparse.Namespace, path: Path, live: Mapping[str, Any]) 
     own = live.get(OWN_TABLE, {})
     host, clone = args.host or own.get('host') or platform.node(), _source(args.clone, own)
     if not host or clone is None:
-        emit(
-            "refused: render needs --from <the config source's checkout> (no [devhost] in the machine file): "
-            'clone the config source as a family repo and set its path -- ' + familyrepos.SET_DOOR,
-            err=True,
+        refused = (
+            "render needs --from <the config source's checkout> (no [devhost] in the machine file): "
+            'clone the config source as a family repo and set its path -- ' + familyrepos.SET_DOOR
         )
+    else:
+        refused = source_refusal(clone)
+    if refused or clone is None:
+        emit(f'refused: {refused}; {path} is unchanged', err=True)
         return 2
     try:
         text = render(clone, host, live)

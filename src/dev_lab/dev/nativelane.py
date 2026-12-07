@@ -157,7 +157,9 @@ def refusal(root: Path, prefix: Path) -> str | None:
         f'verify: refused (NATIVE-BUILD-PENDING) -- the native build ({names}) of {root} is pending: its '
         f'environment is the Python-first one, published while the native build waits for the box or after the '
         f'box refused it. Door: '
-        f'{_bootstrap_line(root)} (it queues the build again), or wait for the queued one to republish.'
+        f'{_bootstrap_line(root)} (it queues the build again), or wait for the queued one to republish. A host that '
+        f'holds native builds back needs neither: push, and read the native evidence from the forge parts '
+        f'(VERDICTS-FROM-THE-FORGE).'
     )
 
 

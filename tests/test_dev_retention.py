@@ -657,9 +657,21 @@ def test_a_files_refusal_names_who_holds_the_accounts_files(tmp_path: Path) -> N
             _touch(root / 'runs' / sha / 'tree' / f'f{i}', OLD)
     for i in range(5):
         _touch(root / 'envs' / 'k1' / f'f{i}', OLD)
-    said = retentionheld.files_held(root)
-    assert said.startswith('held by envs/k1 6 files, runs/aaaaaaaaaaaa 5 files, runs/bbbbbbbbbbbb 3 files'), said
-    assert retentionheld.files_held(tmp_path / 'none') == 'held by nothing under the account root'
+    os.utime(root / 'envs' / 'k1', (OLD.timestamp(), OLD.timestamp()))
+    said = retentionheld.files_held(root, account='ezxmw9', now=NOW)
+    door = retentionheld.door('ezxmw9')
+    assert said.startswith(f'{door}; held by envs/k1 6 files (touched 10 d ago), runs/aaaaaaaaaaaa 5 files'), said
+    empty = retentionheld.files_held(tmp_path / 'none', account='u', now=NOW)
+    assert empty.startswith(retentionheld.door('u')), empty
+    assert empty.endswith('; held by nothing under the account root (--census names what is outside it)'), empty
+
+
+def test_a_files_refusal_names_its_door_the_accounts_own_retention() -> None:
+    """v1 2026-12-07: a 6 h ``lacking files`` wait named its holder but no door; it names the reclaim verb."""
+    door = retentionheld.door('ezxmw9')
+    assert 'python -m dev_lab.dev.hpcaccount retention --account ezxmw9' in door, door
+    assert '--apply' in door, 'the deletion after the dry run'
+    assert '--census' in door, 'the census of the home, for what lies outside the account root'
 
 
 def test_the_uv_cache_is_pruned_every_pass_and_cleaned_once_its_age_passed(home: Path, monkeypatch) -> None:
