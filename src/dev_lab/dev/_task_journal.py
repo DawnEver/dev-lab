@@ -25,11 +25,15 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskasks, taskdecider, taskjournal, taskproof, taskpublish
+from dev_lab.dev import taskasks, taskdecider, taskjournal, taskproof, taskpublish
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
+from dev_lab.dev.lazymodule import lazy
 from dev_lab.dev.taskjournal import LINE
 from dev_lab.dev.taskledger import ledger
+
+# The forge broadcast loads only when a journal write publishes (VERBS-IN-SECONDS budget).
+_task_broadcast = lazy('dev_lab.dev._task_broadcast')
 
 __all__ = ['JOURNAL_VERBS', 'amend', 'append', 'decide', 'ratify', 'rebroadcast', 'rulings']
 

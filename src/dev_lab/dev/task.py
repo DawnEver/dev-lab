@@ -45,12 +45,8 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
-    _task_broadcast,
-    taskasks,
     taskauthority,
-    taskbacklog,
     taskbatch,
-    taskclaim,
     taskjournal,
     taskmodules,
     taskpublish,
@@ -79,8 +75,16 @@ from dev_lab.dev._task_record import (
     slug_of,
     task_head,
 )
+from dev_lab.dev.lazymodule import lazy
 from dev_lab.dev.taskledger import ledger
 from dev_lab.dev.taskmigrate import migrate
+
+# The verbs that reach the forge (issue broadcast, claim's checkout follow) or ask the user load on first use: a
+# verb that never touches them never imports the forge or consent clients (VERBS-IN-SECONDS budget).
+_task_broadcast = lazy('dev_lab.dev._task_broadcast')
+taskasks = lazy('dev_lab.dev.taskasks')
+taskbacklog = lazy('dev_lab.dev.taskbacklog')
+taskclaim = lazy('dev_lab.dev.taskclaim')
 
 __all__ = [
     'VERBS',
