@@ -46,7 +46,7 @@ def test_a_write_verb_from_an_interpreter_behind_the_lock_refuses_naming_both_do
     said = capsys.readouterr().err
     assert 'ENV-BEHIND-LOCK' in said
     assert f'dev-lab installed {_OLD[:12]}, uv.lock pins {_NEW[:12]}' in said
-    assert 'dev_lab.dev.venvfollow --root' in said
+    assert 'dev_lab.dev.dep --bootstrap' in said
     assert not ran
 
 
@@ -95,3 +95,34 @@ def test_an_env_behind_the_lock_it_was_installed_from_still_refuses(
     assert forgecli.main(['pr', 'create', '--title', 't']) == 1
     assert 'ENV-BEHIND-LOCK' in capsys.readouterr().err
     assert not ran
+
+
+@pytest.mark.usefixtures('ran')
+def test_the_door_is_one_a_seat_may_run_never_a_venv_sync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A seat was told to sync a venv, which its deny rules refuse; the doors it may run are named, own one first."""
+    where = _checkout(tmp_path, _NEW)
+    monkeypatch.chdir(where)
+    assert forgecli.main(['pr', 'create', '--title', 't']) == 1
+    said = capsys.readouterr().err
+    door = said.split('\nDoor: ', 1)[1]
+    root = tmp_path.resolve().as_posix()
+    own = door.index("this checkout's own interpreter")
+    assert own < door.index(f'-m dev_lab.dev.dep --bootstrap {root}')
+    assert 'sync' not in said.lower()
+
+
+@pytest.mark.usefixtures('ran')
+def test_its_own_lagging_interpreter_is_told_the_bootstrap_alone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    where = _checkout(tmp_path, _NEW)
+    monkeypatch.setattr(lockpins.sys, 'prefix', str(tmp_path / '.venv'))
+    monkeypatch.chdir(where)
+    assert forgecli.main(['pr', 'create', '--title', 't']) == 1
+    door = capsys.readouterr().err.split('\nDoor: ', 1)[1]
+    assert door.startswith(
+        f'{lockpins.running_interpreter()} -m dev_lab.dev.dep --bootstrap {tmp_path.resolve().as_posix()}'
+    )
+    assert 'own interpreter' not in door

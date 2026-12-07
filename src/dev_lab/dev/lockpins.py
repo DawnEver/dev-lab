@@ -107,14 +107,18 @@ def sync_door(root: Path) -> str:
     return f'{running_interpreter()} -m dev_lab.dev.dep --bootstrap {root.as_posix()}'
 
 
+def lagging(rows: Iterable[tuple[Installed, str]]) -> str:
+    """Each package that differs from the lock: what is installed, what the lock pins."""
+    return '; '.join(f'{one.name} installed {one.commit[:12]}, uv.lock pins {pin[:12]}' for one, pin in rows)
+
+
 def refusal(stale: Iterable[tuple[Installed, str]], *, door: str) -> str | None:
     """The refusal naming every package that differs from the lock and the remedy; ``None`` when none does."""
     rows = tuple(stale)
     if not rows:
         return None
-    lagging = '; '.join(f'{one.name} installed {one.commit[:12]}, uv.lock pins {pin[:12]}' for one, pin in rows)
     return (
-        f'the environment is STALE -- {lagging}. A run here would judge this commit against dependencies its '
+        f'the environment is STALE -- {lagging(rows)}. A run here would judge this commit against dependencies its '
         f"lock does not pin. Remedy: {door} (a frozen sync from the checkout's uv.lock), then re-run."
     )
 
@@ -143,5 +147,11 @@ def lock_freshness(root: Path, *, prefix: Path | None = None) -> str | None:
             f"this checkout's venv, so a bootstrap of {root.as_posix()} cannot change it; if {own} is missing or "
             f'stale too, first {door}'
         )
+    return refusal(behind(root, prefix=prefix), door=door)
+
+
+def behind(root: Path, *, prefix: Path | None = None) -> list[tuple[Installed, str]]:
+    """The git deps of this interpreter that differ from ``root/uv.lock`` (or its :data:`INSTALLED_FROM`)."""
+    running = Path(prefix if prefix is not None else sys.prefix).absolute()
     lock = own if (own := running / INSTALLED_FROM).is_file() else root / 'uv.lock'
-    return refusal(mismatches(installed_git(), locked_git(lock)), door=door)
+    return list(mismatches(installed_git(), locked_git(lock)))

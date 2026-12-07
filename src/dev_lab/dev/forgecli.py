@@ -33,6 +33,7 @@ the hook table); that is NO-LAZY-IMPORT's heavy exception, written down here and
 
 from __future__ import annotations
 
+import sys
 from importlib import import_module
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -196,15 +197,23 @@ def env_behind_lock(args: Sequence[str], cwd: Path) -> tuple[str, bool] | None:
     """
     from dev_lab.dev import lockpins  # noqa: PLC0415 -- a verb's door, kept off the light start
     from dev_lab.dev.checkout import git_out  # noqa: PLC0415
-    from dev_lab.dev.venvpath import current_os_name, remedy_interpreter  # noqa: PLC0415
+    from dev_lab.dev.venvpath import current_os_name, remedy_interpreter, running_interpreter  # noqa: PLC0415
+    from dev_lab.dev.venvpointer import POINTER  # noqa: PLC0415
 
     top = (git_out(cwd, 'rev-parse', '--show-toplevel') or '').strip()
-    if not top or not (stale := lockpins.lock_freshness(Path(top))):
+    if not top or not (stale := lockpins.behind(Path(top))):
         return None
     root = Path(top)
-    own = remedy_interpreter(root, os_name=current_os_name())
-    said = (f'ENV-BEHIND-LOCK: forge {" ".join(args[:2])} would run older code than {root.as_posix()} locks: '
-            f'{stale} Or follow the checkout: {own} -m dev_lab.dev.venvfollow --root {root.as_posix()}')  # fmt: skip
+    # Every door named is one the deny rules admit for a seat (dep --bootstrap is the live-run row's admitted
+    # recovery); a venv sync is not, so none is named.
+    bootstrap = f'{running_interpreter()} -m dev_lab.dev.dep --bootstrap {root.as_posix()}'
+    if Path(sys.prefix).resolve() == (root / POINTER).resolve():
+        door = f'{bootstrap}, then re-run'
+    else:
+        own = remedy_interpreter(root, os_name=current_os_name())
+        door = f"re-run with this checkout's own interpreter {own}; if it lags too, first {bootstrap}"
+    said = (f'ENV-BEHIND-LOCK: forge {" ".join(args[:2])} would run older code than {root.as_posix()} locks '
+            f'({lockpins.lagging(stale)}).\nDoor: {door}')  # fmt: skip
     return said, not ((args[:1] and args[0] in _RUN_ON_BEHIND) or tuple(args[:2]) in _READ_VERBS)
 
 
