@@ -118,22 +118,18 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
 - `ASSIGN-BY-MODULE`: The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`.
 - `PROPOSED-BEFORE-COMMIT`: A new term, verb, schema row or frozen change waits as PROPOSED for a user receipt.
 - `CHECK-RULINGS-BEFORE-ASKING`: Before asking the user, a seat reads `task rulings <term> --live-only`.
-- `ONE-BRANCH-PER-SESSION`: Each task keeps ONE integration branch, `pr/<task>/integration`, and every session on the
-  task works into it: seats commit there directly and push it normally (non-force, every local hook), with no
-  per-feature head, no lane write-back and no `train/<module>` (D558); it keeps iterating whether or not its last land
-  has reached integrate/main, and a missing verdict never blocks a commit or push to it (D554).
-- `PRS-TARGET-INTEGRATION`: Every pull request targets the integration branch, and a task lands as ONE PR whose head is
-  its `pr/<task>/integration` (D558), never one PR per feature: the integrator lands it and closes each PR folded into
-  it with a comment naming the cause (folded into #<N>); one opened against the trunk is retargeted with a comment
-  saying why.
+- `ONE-BRANCH-PER-SESSION`: Each task keeps ONE integration branch, `pr/<task>/integration`, where every session commits
+  directly and pushes normally (non-force, every local hook), with no per-feature head, lane write-back or
+  `train/<module>` (D558); it iterates past each land, and a missing verdict never blocks a commit or push to it (D554).
+- `PRS-TARGET-INTEGRATION`: Every pull request targets the integration branch; a task lands as ONE PR whose head is
+  `pr/<task>/integration` (D558), and the integrator closes each PR folded into it with a comment (folded into #<N>);
+  one opened against the trunk is retargeted with a comment saying why.
 - `STACKED-ON-DECLARED`: A task PR built on another task`s open PR (its `pr/<other>/integration` watched through
   `labSyncFrom`) declares it with `forge pr create --stacked-on N`.
-- `DOWNSTREAM-SYNCS-INTEGRATION`: A task`s integration branch `pr/<task>/integration` (and any local fan-out branch
-  below it) merges ONLY the integration branch, so another task`s work reaches it once, through integration, unless the
-  owner opts in to watch named refs (another task`s integration branch it depends on) recorded in the checkout`s own git
-  config (`branch.<child>.labSyncFrom`), never in a file, and `forge sync` merges integration first, then the watched
-  refs, refusing any other ref by name; a seat syncs with its task by pulling `pr/<task>/integration`, which needs no PR
-  to have landed (D558).
+- `DOWNSTREAM-SYNCS-INTEGRATION`: A task`s `pr/<task>/integration` (and any local fan-out branch below it) merges ONLY
+  the integration branch, plus named refs its owner opts in to watch in the checkout`s git config
+  (`branch.<child>.labSyncFrom`), never a file; `forge sync` merges integration first, then those refs, refusing any
+  other ref by name; a seat syncs by pulling `pr/<task>/integration`, no land needed (D558).
 - `SUBAGENT-NO-PUSH`: A subagent never publishes (no push, no PR opened or readied, no skipped hook): it commits on its
   lane and hands the SHA back to the main session, which merges and pushes, the forge produces the verdict
   (VERDICTS-FROM-THE-FORGE), and a targeted measure of the tests it touched stays its own.
@@ -144,10 +140,9 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
 - `TRUNK-MOVES-BY-FAST-FORWARD`: The trunk moves only by fast-forward to an integration commit whose every required
   `tests/<part>` part stands PASS at scope full, through `integrate promote`; it refuses with the missing parts named
   and the emergency door, and refuses a trunk that cannot fast-forward rather than merging into it.
-- `MERGE-OR-DELETE`: A merged branch is DELETED and an unmerged one is MERGED -- into its task`s
-  `pr/<task>/integration`, else into integration -- no third state: an `archive/*` tag or untracked rename hides work
-  and is debt -- `branchset` lists it, deletes it when a declared branch or a task`s integration branch holds its tip,
-  else names it to merge.
+- `MERGE-OR-DELETE`: A merged branch is DELETED and an unmerged one is MERGED (into its task`s `pr/<task>/integration`,
+  else integration), no third state: an `archive/*` tag or untracked rename hides work and is debt; `branchset` lists
+  it, deletes it when a declared or integration branch holds its tip, else names it to merge.
 - `AGENT-GUARD`: The shared deny machinery, not prose, refuses a hand-written test invocation and a stash; a bare
   network verb is hinted to the retry door (adoption severities raise it), alike in every adopting repo.
 - `HOOKS-LIVE-OR-LOUD`: No `[hooks] LIVE` banner at start means dead hooks: first run `-m dev_lab.dev.hookslive check`.
