@@ -30,6 +30,8 @@ from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
+from dev_lab.dev.landingfolds import clean_after_landing
+from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.reviewgate import file_at, manifest_at
 from dev_lab.ops.config import Breakglass
 from dev_lab.ops.served import app_of_forge
@@ -40,6 +42,7 @@ __all__ = [
     'Forge',
     'NotAncestor',
     'NotFastForward',
+    'clean_folds_at',
     'contains',
     'credential',
     'fast_forward',
@@ -162,6 +165,35 @@ def merge_at(url: str, header: str, pr: int, *, sha: str, integration: str, mess
         return merged
 
 
+def clean_folds_at(
+    url: str, header: str, client: Client, number: int, *, landed_as: str, policy: Policy,
+    ephemeral: Callable[[str], bool],
+) -> str:  # fmt: skip
+    """PR *number*'s landing fold cleanup (:func:`dev_lab.dev.landingfolds.clean_after_landing`) on *url*; its line.
+
+    Judged in a throwaway repository holding every branch of *url* as ``origin/<branch>`` (whole objects: the content
+    judge reads blobs, and no lazy fetch runs without the header); each delete is a leased push as the break-glass
+    identity. Never raises: a fetch that fails is the line.
+    """
+    env = _env(header)
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}breakglass-folds-') as held:
+        where = Path(held)
+        _git(where, env, 'init', '-q')
+        got = _git(where, env, 'fetch', '-q', '--no-tags', url, '+refs/heads/*:refs/remotes/origin/*')
+        if got.returncode != 0:
+            return f'folds NOT cleaned -- fetching {url} failed: {got.stderr.strip()[-300:]}; the serve sweep retries'
+
+        def push(root: Path, branch: str, sha: str) -> str:
+            lease = f'--force-with-lease=refs/heads/{branch}:{sha}'
+            done = _git(root, env, 'push', '-q', lease, url, '--delete', f'refs/heads/{branch}')
+            return '' if done.returncode == 0 else done.stderr.strip()[-300:]
+
+        return clean_after_landing(
+            where, client, number, policy=policy, landed_as=landed_as, ephemeral=ephemeral, session='break-glass',
+            say=lambda _line: None, fetch=lambda _root: None, push=push,
+        )  # fmt: skip
+
+
 class Forge(Protocol):
     """The forge calls the role makes, on one repository, as the break-glass identity."""
 
@@ -222,6 +254,10 @@ class Forge(Protocol):
 
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """``(tip, held)``: *branch* re-read now, and whether it holds *sha*; raises ``OSError`` when unread."""
+        ...
+
+    def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
+        """Close and delete what landed PR *number* folds (:func:`clean_folds_at`); the line said. Never raises."""
         ...
 
 
@@ -292,6 +328,21 @@ class ClientForge:
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """Whether *branch* holds *sha*, re-read as the break-glass identity (:func:`contains`)."""
         return contains(self._url, self._header, branch, sha)
+
+    def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
+        """What landed PR *number* folds, closed and deleted (:func:`clean_folds_at`) under the merge's branch set."""
+        try:
+            found = self._client.pr_view(number)
+            declared = merge_branchset(
+                manifest_at(self._client, found.base), f'pyproject.toml at {found.base}',
+                lambda: manifest_at(self._client, found.head_sha), f'pyproject.toml at {found.head_sha}',
+            )  # fmt: skip
+        except (OSError, ValueError) as unread:
+            return f'folds NOT cleaned -- the branch set was not read: {unread}; the serve sweep retries'
+        return clean_folds_at(
+            self._url, self._header, self._client, number, landed_as=landed_as, policy=policy,
+            ephemeral=declared.is_ephemeral,
+        )  # fmt: skip
 
     def merge(self, number: int, *, head: str, message: str) -> str:
         """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend); the delete line.

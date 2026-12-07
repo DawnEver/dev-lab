@@ -74,6 +74,22 @@ def test_a_failing_verdict_line_is_named_present_and_failing_with_its_doors() ->
     assert 'breakglass' in said
 
 
+def test_a_failing_verdict_is_judged_against_its_base_new_failures_apart_from_inherited() -> None:
+    """D141: a failure that also fails on the base tree is no new failure and admits; only NEW ones block.
+
+    PLANTED CONTROL: one id new to the tree refuses, listing it apart from the inherited ones.
+    """
+    stamp = 'VERDICT result=FAIL tree=sha256:ab env=k log=sha256:cd@12 selector=tests/unit/test_x.py'
+    inherited = '  failed: ::family::NO-CJK -- its output: x.log\n  failed: ruff -- its output: x.log\n'
+    base = lambda: frozenset({'::family::NO-CJK', 'ruff'})  # noqa: E731
+    got = admission(('src/pkg/x.py',), f'{stamp}\n{inherited}', conflict=False, substantive=(), inherited=base)
+    assert got.evidence_present, got.describe()
+    body = f'{stamp}\n{inherited}  failed: tests/unit/test_x.py::test_new -- its output: x.log\n'
+    said = admission(('src/pkg/x.py',), body, conflict=False, substantive=(), inherited=base).describe()
+    assert 'NEW to this tree: tests/unit/test_x.py::test_new' in said
+    assert 'inherited from the base (red there too, not blocking): ::family::NO-CJK, ruff' in said
+
+
 def test_a_rust_diff_without_a_cargo_line_needs_evidence() -> None:
     paths = ('rust/crates/a/src/lib.rs',)
     got = admission(paths, VERDICT, conflict=False, substantive=V1)

@@ -16,6 +16,7 @@ from dev_lab.dev.forgeschedule import (
     coalesced,
     host_weights,
     load_schedule,
+    starved_alarms,
 )
 from dev_lab.dev.forgescope import FULL_SUITE_LABEL, scope_of
 
@@ -289,3 +290,31 @@ def test_a_retired_schedule_key_is_refused_with_its_new_line(tmp_path: Path, bod
     """FORMATS-MIGRATE-ONCE: the unit-suffixed key is never read; the refusal writes its replacement."""
     with pytest.raises(ValueError, match=rf'is retired.*{line}'):
         _schedule(tmp_path, body)
+
+
+def test_a_candidate_ranked_below_a_full_pool_past_its_bound_raises_a_starved_alarm() -> None:
+    """Measured 2026-12-07: every task integration tip waited unclaimed up to 31 h and no alarm fired.
+
+    The alarm read only parts NO host admits; a tip merely ranked below a full pool carries no ``blocked`` reason.
+    Every candidate past its class's bound is starved, a blocked one with its reason, an unblocked one with its rank.
+    PLANTED CONTROLS: a young candidate, and one held behind its own ref's run in flight, raise nothing.
+    """
+    queue = rank(
+        [
+            _cand('pr/a/integration', 'pr', waited_h=31),
+            _cand('pr/b/integration', 'pr', waited_h=1),
+            _cand('pr/c/integration', 'pr', waited_h=20),
+        ],
+        {'o/r': FAMILY},
+        NOW,
+        cost_h={},
+    )
+    queue = tuple(
+        dataclasses.replace(one, blocked='waiting behind its ref run in flight')
+        if one.candidate.ref == 'pr/c/integration'
+        else one
+        for one in queue
+    )
+    [alarm] = starved_alarms(queue, FAMILY, 'o/r')
+    assert 'pr/a/integration' in alarm.subject
+    assert 'ranked 1/3, not claimed' in alarm.body

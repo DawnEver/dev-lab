@@ -51,6 +51,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -88,6 +89,8 @@ __all__ = [
 
 _GIT = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S = 120
+_PUBLISHED_BUDGET_S = 60  # a last-resort safety per probe: its cost is bounded by distinct trees, not wall clock
+_RETRY_BACKOFF_S = 5  # one retry after a timeout: a host-load hiccup is not a refusal
 _ZERO = '0' * 40
 _REF_LINE_FIELDS: Final = 4  # git pre-push: <local ref> <local sha> <remote ref> <remote sha>
 
@@ -305,32 +308,72 @@ def _published(root: Path, head: str, rows: list[tuple[str, str, str]]) -> set[s
     Such a path was judged where it was published; a range that carries it (a merge-base fallen back past an
     integration merge commit, #6602) neither adds nor edits it.
 
-    One ``ls-tree`` per revision lists the memory blobs under the memory roots the paths sit in: a
-    ``<ref>:<path>`` probe that misses costs a quarter second on Windows, and a branch adding 45 entries
-    against 50 origin refs made 2,295 of them -- 8 minutes, past the git timeout.
+    The cost is bounded by work, not by ref count: refs are reduced to distinct commits, each commit to its
+    memory DIRECTORY trees (one probe per commit and directory), and only the distinct trees -- a few, since
+    branches share most of memory -- are probed per path. Two ``cat-file --batch-check`` processes answer it
+    all (MEASURED 2026-12-07: 694 refs x 40 paths, one probe per pair, overran 60 s under load).
     """
     paths = sorted({new for status, _, new in rows if status in 'ACM' and is_memory(new)})
-    refs = _git(root, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').split()
+    refs = _git(root, 'for-each-ref', '--format=%(objectname)', 'refs/remotes/origin').split()
     if not paths or not refs:
         return set()
-    wanted = set(paths)
-    roots = sorted({path[: path.index(MEMORY_DIR) + len(MEMORY_DIR) - 1] for path in paths})
+    commits = sorted(set(refs))
+    by_dir: dict[str, list[str]] = {}
+    for path in paths:
+        folder, _, name = path.rpartition('/')
+        by_dir.setdefault(folder, []).append(name)
+    folders = sorted(by_dir)
+    emit(
+        f'memoryadds: checking {len(paths)} memory paths in {len(folders)} directories against '
+        f'{len(refs)} origin refs ({len(commits)} distinct commits)',
+        err=True,
+        flush=True,
+    )
+    cost = (len(paths), len(refs))
+    ours = dict(zip(paths, _batch_check(root, [f'{head}:{path}' for path in paths], cost), strict=True))
+    trees = _batch_check(root, [f'{commit}:{folder}' for commit in commits for folder in folders], cost)
+    distinct = sorted({(folders[at % len(folders)], tree) for at, tree in enumerate(trees) if _held(tree)})
+    probes = [(f'{folder}/{name}', f'{tree}:{name}') for folder, tree in distinct for name in by_dir[folder]]
+    held = _batch_check(root, [probe for _, probe in probes], cost)
+    return {path for (path, _), blob in zip(probes, held, strict=True) if _held(blob) and blob == ours[path]}
 
-    def blobs(rev: str) -> dict[str, str]:
-        out = _git(root, 'ls-tree', '-r', '-z', '--full-tree', rev, '--', *roots)
-        held: dict[str, str] = {}
-        for record in filter(None, out.split('\0')):
-            meta, path = record.split('\t', 1)
-            if path in wanted:
-                held[path] = meta.split()[2]
-        return held
 
-    ours = blobs(head)
-    published: set[str] = set()
-    for ref in refs:
-        theirs = blobs(ref)
-        published |= {path for path, blob in ours.items() if theirs.get(path) == blob}
-    return published
+def _held(answer: str) -> bool:
+    return not answer.endswith(' missing')
+
+
+def _batch_check(root: Path, probes: list[str], cost: tuple[int, int]) -> list[str]:
+    """One ``cat-file --batch-check`` answering *probes*; a timeout is retried once, then refused with its door."""
+    if not probes:
+        return []
+    command = [_GIT, '-C', str(root), 'cat-file', '--batch-check=%(objectname)']
+    data = ''.join(f'{probe}\n' for probe in probes).encode('utf-8')
+    for attempt in range(2):
+        started = time.monotonic()
+        try:
+            done = _door.run(command, input=data, capture_output=True, check=False, timeout=_PUBLISHED_BUDGET_S)
+            break
+        except subprocess.TimeoutExpired as error:
+            if attempt == 0:
+                emit(f'memoryadds: published probe timed out; retrying in {_RETRY_BACKOFF_S} s', err=True, flush=True)
+                time.sleep(_RETRY_BACKOFF_S)
+                continue
+            msg = (
+                f'PUBLISHED-PROBE-OVER-BUDGET: {len(probes)} probes for {cost[0]} memory paths against {cost[1]} '
+                f'origin refs did not finish in {_PUBLISHED_BUDGET_S} s, twice '
+                f'(last attempt {time.monotonic() - started:.0f} s), so nothing could be judged. The probe is bounded '
+                'by distinct trees, so this is host load: rerun the push once the host is idle. If it recurs on an '
+                'idle host, report `dev_lab.dev.memoryadds` with these counts.'
+            )
+            raise MemoryAddsError(msg) from error
+    if done.returncode != 0:
+        msg = f'git cat-file --batch-check failed: {done.stderr.decode("utf-8", "replace").strip()}'
+        raise MemoryAddsError(msg)
+    answers = done.stdout.decode('utf-8', 'replace').splitlines()
+    if len(answers) != len(probes):
+        msg = f'git cat-file --batch-check answered {len(answers)} of {len(probes)} probes'
+        raise MemoryAddsError(msg)
+    return answers
 
 
 def pushed(root: Path, ref_lines: str) -> tuple[str, ...]:

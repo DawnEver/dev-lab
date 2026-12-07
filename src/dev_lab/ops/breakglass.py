@@ -356,12 +356,16 @@ class Server:
         said = f'{merged_label(tests)} {repo}#{pr} at {head[:12]} into {integration} (wave {held.id})'
         said += f'; {deleted}' if deleted else ''
         self._audit({'wave': held.id, 'outcome': 'merged', 'consent': held.consent, 'repo': repo, 'pr': pr,
-                     'head': head, 'reason': reason, 'tests': tests, 'tip': tip})  # fmt: skip
+                     'head': asked.head, 'landed': head, 'reason': reason, 'tests': tests,
+                     'tip': tip})  # fmt: skip
         body = merged_text(held.id, head, integration, tip, label=merged_label(tests), reason=reason, tests=tests)
-        if at:
+        if at and at != asked.head:
             body += (f'\n\n#{pr} stays OPEN: the commits after {at[:12]} up to {asked.head[:12]} remain on its '
                      'branch; land them by their own review (or close the PR when nothing is left)')  # fmt: skip
         said += '' if self._comment(forge, pr, body) else '; its PR comment failed (audited)'
+        folds = forge.clean_folds(pr, landed_as=tip, policy=policy)  # never undoes the merge: a failure is its line
+        self._audit({'wave': held.id, 'pr': pr, 'outcome': 'folds', 'folds': folds, 'tip': tip})
+        said += f'; {folds}'
         if held.full():
             self._close(held)
             said += f'; the cap of {held.max_merges} ended the wave'

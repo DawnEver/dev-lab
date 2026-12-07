@@ -337,11 +337,15 @@ def carry_target(root: Path, client: Client, *, ref: str, sha: str, platform: st
     return '' if posts and posts[-1].state in SETTLED else tip
 
 
-def publish(root: Path, record: Path, *, client: Client, ref: str, sha: str, platform: str) -> str:
-    """Post *record* as *sha*'s part (:func:`~dev_lab.dev.platformparts.post`); also onto an equivalent tip."""
-    lines = post(root, record)
+def publish(root: Path, record: Path, *, client: Client, ref: str, sha: str, platform: str, base: str = '') -> str:
+    """Post *record* as *sha*'s part (:func:`~dev_lab.dev.platformparts.post`); also onto an equivalent tip.
+
+    *base* names the PASS an incremental integration run extends (:mod:`dev_lab.dev.increment`).
+    """
+    based = {'base': base} if base else {}
+    lines = post(root, record, **based)
     if target := carry_target(root, client, ref=ref, sha=sha, platform=platform):
-        lines += '\n' + post(root, record, onto=target)
+        lines += '\n' + post(root, record, onto=target, **based)
     return lines
 
 

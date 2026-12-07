@@ -112,9 +112,7 @@ def test_a_new_deploy_reaps_an_older_deploys_processes_and_pending_kit_jobs_each
     assert 'scancel 88' in calls
 
 
-@pytest.mark.skipif(
-    os.name == 'nt', reason='MSYS bash has no POSIX process group for `kill 0`; the login hosts are Linux'
-)
+@pytest.mark.linux  # MSYS bash has no POSIX process group for `kill 0`; the login hosts are Linux
 def test_a_deploy_dies_with_its_ssh_session(tmp_path: Path) -> None:
     """Once the session's process is gone, the watchdog ends the deploy's process group: no orphan stays behind."""
     stubs = _stubs(tmp_path, squeue='', scancel='')

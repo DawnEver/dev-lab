@@ -168,8 +168,8 @@ def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -
 
     The verb ends within *deadline_s* (:mod:`dev_lab.dev.forgedeadline`), naming the phase it was stopped in.
     """
-    if _stopped_behind_lock(argv):  # local and quick: said before the deadline clock starts
-        return 1
+    if behind := env_behind_lock(argv, Path.cwd()):  # local and quick: said before the deadline clock starts
+        emit(behind, err=True)
     code = forgedeadline.bounded(
         lambda: forgegittimeout.bounded(lambda: _route(list(argv))),
         argv,
@@ -182,17 +182,13 @@ def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -
     return code
 
 
-#: The verbs an environment behind its lock only WARNS: reads, and the host loops that follow their own lock.
-_RUN_ON_BEHIND: Final = frozenset({'queue', 'watch', 'ci', 'notices', 'records', 'serve', 'tick'})
-_READ_VERBS: Final = frozenset({('pr', 'view'), ('pr', 'list'), ('issue', 'view'), ('issue', 'list')})
-
-
-def env_behind_lock(args: Sequence[str], cwd: Path) -> tuple[str, bool] | None:
+def env_behind_lock(args: Sequence[str], cwd: Path) -> str | None:
     """ENV-BEHIND-LOCK: this interpreter's git-installed family deps against the uv.lock of *cwd*'s checkout.
 
     Consumer v1 #1480/#1923: a seat ran ``forge pr create`` from the main checkout's interpreter, older than its
     lane's lock, and old code ran to the deadline unheard. :func:`lockpins.lock_freshness` (verify's check) is
-    asked at verb start -- local, no network; the line, and whether the verb stops (a write) or runs on (a read).
+    asked at verb start -- local, no network -- and the line is SAID, never a stop: a forge verb talks to the remote
+    and runs none of the checkout's code, so a stale or refreshing env never blocks it (user ruling D605).
     """
     from dev_lab.dev import lockpins  # noqa: PLC0415 -- a verb's door, kept off the light start
     from dev_lab.dev.checkout import git_out  # noqa: PLC0415
@@ -203,22 +199,9 @@ def env_behind_lock(args: Sequence[str], cwd: Path) -> tuple[str, bool] | None:
         return None
     root = Path(top)
     own = remedy_interpreter(root, os_name=current_os_name())
-    said = (f'ENV-BEHIND-LOCK: forge {" ".join(args[:2])} would run older code than {root.as_posix()} locks: '
-            f'{stale} Or follow the checkout: {own} -m dev_lab.dev.venvfollow --root {root.as_posix()}')  # fmt: skip
-    return said, not ((args[:1] and args[0] in _RUN_ON_BEHIND) or tuple(args[:2]) in _READ_VERBS)
-
-
-def _stopped_behind_lock(args: Sequence[str]) -> bool:
-    """Say :func:`env_behind_lock` at verb start; whether the verb stops there (a write, its wall recorded)."""
-    if (behind := env_behind_lock(args, Path.cwd())) is None:
-        return False
-    from dev_lab.dev import walls  # noqa: PLC0415 -- recorded only when the verb stops
-
-    said, stops = behind
-    emit(said if stops else f'{said} (a read: it runs on)', err=True)
-    if stops:
-        walls.refused_text(Path.cwd(), said, reason=f'forge {" ".join(args[:2])}')
-    return stops
+    return (f'ENV-BEHIND-LOCK: forge {" ".join(args[:2])} runs older code than {root.as_posix()} locks: '
+            f'{stale} Or follow the checkout: {own} -m dev_lab.dev.venvfollow --root {root.as_posix()} '
+            '(a forge verb runs on: the env blocks only verbs that run the checkout code)')  # fmt: skip
 
 
 def _route(args: list[str]) -> int:

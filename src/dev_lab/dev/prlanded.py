@@ -125,15 +125,18 @@ def close_pr(
     session: str,
     say: Callable[[str], None],
     record: Recorder = record_rescue,
+    text: str = '',
 ) -> str:
     """Close *pr*, whose *head* landed on its base (*merged_by*: the commit or content holding it), commenting once.
+
+    *text* is the comment (a landing that folds it says ``folded into #N``); empty: the landed evidence line.
 
     Every closer comes here; the PR's CURRENT head is re-read and must be on its base (:func:`moved_beyond`).
     ``''`` when the forge's answer holds it closed; else the refusal naming what stopped it and the door.
     """
     if moved := moved_beyond(root, client, pr, judged=head):
         return moved
-    text = f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
+    text = text or f'landed: head {head[:12]} is on {pr.base} (merged by {merged_by[:12]})'
     if rescued(pr):
         cited = (
             f'D533 batch: rescue PR #{pr.number} ({pr.head}) closed -- head {head[:12]} landed on {pr.base} by '
