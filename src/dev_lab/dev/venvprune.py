@@ -88,8 +88,15 @@ def _stamp(env: Path) -> str:
     return hit.group(0) if hit else ''
 
 
-def plan(root: Path, *, census: Census = processes) -> tuple[Row, ...]:
-    """Each environment of *root* with its bytes and keep reason; ``()`` for a checkout with no pointer."""
+def plan(
+    root: Path, *, census: Census = processes, trees: tuple[Path, ...] | None = None, sized: bool = True
+) -> tuple[Row, ...]:
+    """Each environment of *root* with its bytes and keep reason; ``()`` for a checkout with no pointer.
+
+    *trees* are the worktrees of *root*'s repository when the caller already listed them (one ``worktree list`` cost
+    ~27 s on a 163-tree repository, measured 2026-12-07). Without *sized* only a removable environment is measured
+    (a kept one reads 0 bytes): one environment's walk cost ~190 s on a degraded disk.
+    """
     root = Path(root)
     live, home = named(root), root / HOME
     if live is None or not home.is_dir():
@@ -100,7 +107,7 @@ def plan(root: Path, *, census: Census = processes) -> tuple[Row, ...]:
         return ()
     newest = max(envs, key=lambda p: (not p.name.endswith(RECLAIMING), _stamp(p), p.name))
     table = tuple(census())
-    trees = tuple(path for path, _ in worktrees(root) or ()) or (root,)
+    trees = trees or tuple(path for path, _ in worktrees(root) or ()) or (root,)
     rows = []
     for env in envs:
         if env.name == live.name:
@@ -113,7 +120,7 @@ def plan(root: Path, *, census: Census = processes) -> tuple[Row, ...]:
             keep = f'held by {len(users)} process(es)'
         else:
             keep = ''
-        rows.append(Row(env, measure(env)[0], keep))
+        rows.append(Row(env, measure(env)[0] if sized or not keep else 0, keep))
     return tuple(rows)
 
 
@@ -186,11 +193,14 @@ def _gib(size: int) -> str:
     return f'{size / 2**30:.2f} GiB'
 
 
-def sweep(roots: Iterable[Path], *, census: Census = processes, own: Path | None = None) -> tuple[list[str], list[str]]:
+def sweep(
+    roots: Iterable[Path], *, census: Census = processes, own: Path | None = None, trees: tuple[Path, ...] | None = None
+) -> tuple[list[str], list[str]]:
     """Remove every unkept environment and abandoned build of the checkouts under *roots*: (reclaimed, still kept).
 
     *own* is the checkout whose build lock the caller already holds (its plain-``.venv`` reclaim runs inside it).
-    Never the current environment, the newest, one a live process runs from, or a live build.
+    Never the current environment, the newest, one a live process runs from, or a live build. *trees*: every root
+    is a worktree of ONE repository, already listed (:func:`plan`); only removable environments are measured.
     """
     table = tuple(census())
     done: list[str] = []
@@ -201,7 +211,7 @@ def sweep(roots: Iterable[Path], *, census: Census = processes, own: Path | None
             said = reclaim_plain(root, census=lambda: table, building_here=own is not None and root == own)
             done.extend(line for line in said if line.startswith('reclaimed'))
             kept.extend(line.strip() for line in said if not line.startswith('reclaimed'))
-        for row in plan(root, census=lambda: table):
+        for row in plan(root, census=lambda: table, trees=trees, sized=False):
             if row.keep.startswith('held'):
                 kept.append(f'{row.env}  ({row.keep})')
             elif not row.keep:

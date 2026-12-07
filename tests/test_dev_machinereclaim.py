@@ -10,12 +10,14 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from dev_lab.dev import machinereclaim
 from dev_lab.dev.famtests.visibility import plant_checkout
+from dev_lab.dev.reclaimmemo import Memo
 
 _GIT = shutil.which('git') or 'git'
 _GIB = 2**30
@@ -70,7 +72,7 @@ def test_the_pass_stops_once_the_volume_is_comfortably_above_the_floor(repo: Pat
     calls: list[str] = []
 
     def phase(name: str) -> machinereclaim.Phase:
-        def run(_root: Path, _budget: machinereclaim.Budget) -> tuple[str, ...]:
+        def run(_root: Path, _budget: machinereclaim.Pass) -> tuple[str, ...]:
             calls.append(name)
             return ()
 
@@ -98,7 +100,7 @@ def test_a_comfortable_volume_runs_nothing_and_says_so(repo: Path) -> None:
 def test_the_budget_stops_the_pass_and_the_census_says_why(repo: Path) -> None:
     calls: list[str] = []
 
-    def slow(root: Path, budget: machinereclaim.Budget) -> tuple[str, ...]:
+    def slow(root: Path, budget: machinereclaim.Pass) -> tuple[str, ...]:
         calls.append(root.name)
         budget.deadline = 0.0  # the clock ran out inside this phase
         return ('kept     x  (live)',)
@@ -118,3 +120,76 @@ def test_a_missing_repo_is_skipped_and_named(tmp_path: Path) -> None:
         free=lambda _path: 10 * _GIB, phases=(),
     )  # fmt: skip
     assert 'gone' in census, census
+
+
+def test_an_unchanged_kept_lane_is_not_judged_again(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    memo = Memo()
+    first = machinereclaim.lane_envs(repo, occupied=lambda path: path.name == 'live', quiet_s=0.0, memo=memo)
+    assert any('uncommitted' in line for line in first), first
+
+    def judged(*_args: object) -> str:
+        pytest.fail('a remembered lane was judged again')
+
+    monkeypatch.setattr(machinereclaim, 'unlanded_work', judged)
+    again = machinereclaim.lane_envs(repo, occupied=lambda path: path.name == 'live', quiet_s=0.0, memo=memo)
+    assert any('uncommitted' in line for line in again), again
+
+
+def test_a_lane_env_is_moved_aside_at_once_and_drained_with_the_time_left(repo: Path) -> None:
+    home = repo / '.claude' / 'worktrees'
+    said = machinereclaim.lane_envs(repo, occupied=lambda _path: False, quiet_s=0.0, remove=False)
+    aside = home / 'merged' / '.venvs' / 'dev-lab-20261201T000000Z.reclaiming'
+    assert aside.is_dir(), said
+    drained = machinereclaim.drain(repo, machinereclaim.Pass(deadline=float('inf')))
+    assert not aside.exists(), drained
+    assert any(line.startswith('reclaimed') for line in drained), drained
+
+
+def test_a_pass_resumes_at_the_repository_its_budget_stopped_in(repo: Path) -> None:
+    calls: list[str] = []
+    stopped: list[str] = []
+
+    def slow(root: Path, budget: machinereclaim.Pass) -> tuple[str, ...]:
+        calls.append(str(root))
+        budget.deadline = 0.0
+        return ()
+
+    machinereclaim.reclaim_pass(
+        {'a': repo / 'a', 'b': repo}, floor_bytes=50 * _GIB, margin_bytes=20 * _GIB, budget_s=60.0,
+        free=lambda _path: 10 * _GIB, phases=(('lanes', slow),), start='b', on_stop=stopped.append,
+    )  # fmt: skip
+    assert calls == [str(repo)], 'the pass starts at the repository the last one stopped in'
+    assert stopped == ['b'], 'the repository not finished is where the next pass starts'
+
+
+def test_a_pass_runs_below_normal_priority() -> None:
+    probe = (
+        'import sys, os, ctypes\n'
+        'from dev_lab.dev.machinereclaim import lower_priority\n'
+        'lower_priority()\n'
+        'if sys.platform == "win32":\n'
+        '    k = ctypes.windll.kernel32; k.GetCurrentProcess.restype = ctypes.c_void_p\n'
+        '    print(k.GetPriorityClass(ctypes.c_void_p(k.GetCurrentProcess())))\n'
+        'else:\n'
+        '    print(os.nice(0))\n'
+    )
+    out = subprocess.run([sys.executable, '-c', probe], check=True, capture_output=True, text=True, timeout=60).stdout
+    assert int(out) == (0x4000 if sys.platform == 'win32' else 10), out
+
+
+def test_an_unchanged_unlanded_tree_is_not_judged_landed_again(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dev_lab.dev import reclaim  # noqa: PLC0415
+
+    memo = Memo()
+    holders = ('origin/main',)
+    first = reclaim.reclaim(repo, holders, occupied=lambda _p: False, apply=False, quiet_s=0.0, runtimes={}, memo=memo)
+    assert first is not None
+    assert any('unlanded' in line and 'not landed' in line for line in first), first
+
+    def judged(*_args: object) -> bool:
+        pytest.fail('a remembered tree was judged again')
+
+    monkeypatch.setattr(reclaim, '_landed', judged)
+    again = reclaim.reclaim(repo, holders, occupied=lambda _p: False, apply=False, quiet_s=0.0, runtimes={}, memo=memo)
+    assert again is not None
+    assert any('unlanded' in line and 'not landed' in line for line in again), again
