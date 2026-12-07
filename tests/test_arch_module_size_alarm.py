@@ -79,7 +79,41 @@ DEBT: dict[str, int] = {
     # hooks rows, its subject, after its statement grew a line past the pin (345 over 344); 2026-12-02:
     # SHARED-CHECKOUT's seat-push clause grew it to 334, HOOKS-ARE-WIRED's mechanism tuple spends three lines back
     'src/dev_lab/dev/_rule_rows.py': 331,
-    'src/dev_lab/dev/unit_tokens.py': 310,  # 408 raw; a token registry, 10 lines over
+    # 2026-12-07 GAP, user ruling toolchain D152 ("record every non-conforming module by name as a gap, go green
+    # first, split them later").
+    # Every module below crossed the band unpinned; each is named with its measurement and may only shrink.
+    # Splitting them is ONE ledger row: toolchain B49, "split the named over-300 modules".
+    'src/dev_lab/dev/branchprune.py': 329,
+    'src/dev_lab/dev/branchset.py': 313,
+    'src/dev_lab/dev/cargostep.py': 310,
+    'src/dev_lab/dev/dep.py': 310,
+    'src/dev_lab/dev/devhost.py': 325,
+    'src/dev_lab/dev/footprint.py': 345,
+    'src/dev_lab/dev/forgebreakglass.py': 451,
+    'src/dev_lab/dev/forgefeed.py': 311,
+    'src/dev_lab/dev/forgeland.py': 461,
+    'src/dev_lab/dev/forgerun.py': 326,
+    'src/dev_lab/dev/forgeschedule.py': 303,
+    'src/dev_lab/dev/forgetake.py': 335,
+    'src/dev_lab/dev/forgetick.py': 312,
+    'src/dev_lab/dev/frozen.py': 431,
+    'src/dev_lab/dev/githooks/runner.py': 336,
+    'src/dev_lab/dev/hpcaccount/deploy.py': 317,
+    'src/dev_lab/dev/hpcaccount/fleet.py': 372,
+    'src/dev_lab/dev/hpcaccount/storage.py': 301,
+    'src/dev_lab/dev/liverun.py': 303,
+    'src/dev_lab/dev/netverb.py': 327,
+    'src/dev_lab/dev/oraclegc.py': 329,
+    'src/dev_lab/dev/platformparts.py': 302,
+    'src/dev_lab/dev/reclaim.py': 336,
+    'src/dev_lab/dev/relock.py': 353,
+    'src/dev_lab/dev/task.py': 446,
+    'src/dev_lab/dev/taskauthority.py': 334,
+    'src/dev_lab/dev/taskclaim.py': 347,
+    'src/dev_lab/dev/unit_tokens.py': 311,  # a token registry; re-measured 2026-12-07 (was 310)
+    'src/dev_lab/ops/breakglass.py': 342,
+    'src/dev_lab/ops/config.py': 321,
+    'src/dev_lab/ops/consent/client.py': 321,
 }
 
 #: The ceiling on the escape hatch: total pinned debt in CODE lines. It went UP exactly once, on
@@ -94,7 +128,9 @@ DEBT: dict[str, int] = {
 #: 2026-11-26: down to the sum, 686 -> 654, paid back by the _rule_rows machine-rows split.
 #: 2026-11-27: down to the sum, 654 -> 642, paid back by AGENT-GUARD moving to the hooks rows.
 #: 2026-12-02: down to the sum, 642 -> 641, paid back by the HOOKS-ARE-WIRED mechanism tuple.
-DEBT_CEILING = 641
+#: 2026-12-07: UP once, 641 -> 10891, by user ruling (toolchain D152): the unpinned over-band modules
+#: are recorded as a named gap rather than refused; from here it may only go DOWN again (B49).
+DEBT_CEILING = 10891
 
 
 def oversized(paths: tuple[Path, ...], band: int) -> dict[str, int]:
