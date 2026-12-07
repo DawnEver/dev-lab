@@ -126,9 +126,11 @@ def _at(root: Path, ref: str, path: str) -> str | None:
     return None if found is None else found.decode('utf-8')
 
 
-def _row_of(need: str) -> str:
-    """The ``<path> <row>`` a need names: what it says before its verdict (``is RULED`` / ``is promoted``)."""
-    return need.split(' is RULED (', 1)[0].split(' is promoted to RULED (', 1)[0]
+def _table_of(need: str) -> tuple[str, str]:
+    """The ``(path, table)`` a need names -- never its label's key line, which carries the OLD row's content."""
+    path, rest = need.split(' ', 1)
+    top = '(top level)'
+    return path, top if rest.startswith(top) else rest.split(' ', 1)[0]
 
 
 def _merge_made(root: Path, needs: list[str]) -> list[str]:
@@ -136,19 +138,17 @@ def _merge_made(root: Path, needs: list[str]) -> list[str]:
 
     Each parent's rows were judged (under its own ``User-Ruling`` receipt) when that parent was committed, so a fold
     of receipted PRs into a non-integration branch (v1 D558, 2026-12-05) that only brings a parent's rows in needs no
-    second receipt; a row the merge resolution itself changes -- differing from EVERY parent -- is still judged.
+    second receipt; a row the merge resolution itself changes -- differing from EVERY parent -- is still judged. The
+    table's rows themselves are compared: a need's label names a row by its OLD content, which differs per parent.
     """
     merging = git_or_none(root, 'rev-parse', '--verify', '-q', 'MERGE_HEAD')
     if not needs or merging is None:
         return needs
-    paths = {need.split(' ', 1)[0] for need in needs}
+    paths = {_table_of(need)[0] for need in needs}
+    staged = {path: _frozen_rows.tables(_at(root, '', path) or '') for path in paths}
     for parent in ('HEAD', merging.decode().strip()):
-        changed = {
-            _row_of(need)
-            for path in paths
-            for need in _frozen_rows.row_changes(path, _at(root, parent, path), _at(root, '', path))
-        }
-        needs = [need for need in needs if _row_of(need) in changed]
+        held = {path: _frozen_rows.tables(_at(root, parent, path) or '') for path in paths}
+        needs = [need for need in needs if held[(key := _table_of(need))[0]].get(key[1]) != staged[key[0]].get(key[1])]
     return needs
 
 

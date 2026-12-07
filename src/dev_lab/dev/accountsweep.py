@@ -251,7 +251,10 @@ def candidates(
 
 def _measure(path: Path) -> tuple[int, int]:
     if not path.is_dir() or path.is_symlink():
-        return path.lstat().st_size, 1
+        try:
+            return path.lstat().st_size, 1
+        except FileNotFoundError:  # deleted since it was listed (a uv tmp file racing the sweep): nothing to count
+            return 0, 0
     size, files = 0, 1
     for here, dirs, names in os.walk(path):
         for name in (*names, *dirs):
