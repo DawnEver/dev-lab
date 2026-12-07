@@ -35,7 +35,7 @@ binding by :mod:`dev_lab.dev.ciworkflows`), never a default.
 
 A REPO DECLARES NO PLACEMENT (FORMATS-MIGRATE-ONCE): the protection table's ``producer`` key, the review table's
 ``where`` key and the ``merge.yml`` CI layer that opted a Gitea repo into CI merging are refused by name with their
-one migration (:func:`retired_placement`).
+one migration (:func:`retired_keys`, reading the registry :mod:`dev_lab.dev.retired`).
 
 A PART MAY BE NOT REQUIRED (user ruling 2026-11-16). ``[tool.dev_lab.parts] optional_needs`` names RESOURCES; a part
 needing one is never a merge or promotion condition. It is a LOCAL need (user ruling 2026-12-04: "tests never run
@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -63,6 +64,7 @@ from dev_lab.dev._forgebackends import backend_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import Forge, UnreadableRemote, forge_from_remote, forge_of_url
 from dev_lab.dev.partrows import needs_of_row, row_part
+from dev_lab.dev.retired import family
 
 __all__ = [
     'CI',
@@ -97,7 +99,7 @@ __all__ = [
     'performs',
     'performs_on',
     'producible',
-    'retired_placement',
+    'retired_keys',
     'roles_at',
     'roles_for',
     'roles_of',
@@ -442,25 +444,19 @@ def host_refusals(layer: Mapping[str, Any], cards: Mapping[str, Mapping[str, Any
     return found
 
 
-#: Each retired placement a repo once declared -> its one migration.
-_RETIRED: Final = (
-    (('protection', 'producer'), "bind tests, merge, promote and prune in the family layer's [roles.<forge>]"),
-    (('review', 'where'), "bind review in the family layer's [roles.<forge>]"),
-    (('ci', 'merge.yml'), 'bind merge = "ci" in the family layer\'s [roles.repos."<owner>/<repo>"]'),
-)
+#: A registry scope naming one of dev-lab's pyproject tables.
+_DEV_LAB_TABLE: Final = re.compile(r'\[tool\.dev_lab\.(\w+)\]')
 
 
-def retired_placement(text: str, origin: str) -> list[str]:
-    """Every retired placement pyproject *text* still declares, each with its migration (D73, migrate once)."""
+def retired_keys(text: str, origin: str) -> list[str]:
+    """Every retired ``[tool.dev_lab.<table>]`` key pyproject *text* still declares, each with its registry refusal."""
     data = tomllib.loads(text)
     found = []
-    for (table, key), migration in _RETIRED:
-        declared = declared_table(data, table, {})
-        if isinstance(declared, Mapping) and key in declared:
-            found.append(
-                f'{origin}: [tool.dev_lab.{table}] {key} is retired -- a repo declares no placement: {migration}, '
-                'then delete the key (D73)'
-            )
+    for row in family().rows:
+        table = _DEV_LAB_TABLE.fullmatch(row.scope) if row.kind == 'field' else None
+        declared = declared_table(data, table[1], {}) if table else None
+        if isinstance(declared, Mapping) and row.old in declared:
+            found.append(f'{origin}: {row.refusal}, then delete the key')
     return found
 
 

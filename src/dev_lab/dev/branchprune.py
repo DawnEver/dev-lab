@@ -71,6 +71,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.native_session import current
+from dev_lab.dev.retired import family
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -351,24 +352,17 @@ def _write_log(root: Path, lines: Sequence[str]) -> None:
     log.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
-#: RETIRED-NAMES-REGISTERED: the spellings of the tag-held delete D22 retired (2026-11-17: "no tags -- either merge
-#: or delete"), each refused by name with the door that replaced it, never parsed as unknown.
-RETIRED: Final = {
-    'delete-tag': 'tags are no place to keep work (D22); a branch is merged or deleted: ' + DOOR,
-    '--approved': 'no tag-held delete (D22); a refused branch names its doors: MERGE it, or on the user words '
-    'discard it: python -m dev_lab.dev.branchprune discard <branch> --approved "<the user words>"; a landed one: '
-    + DOOR,
-}
-
-
 def retired(argv: Sequence[str]) -> str:
     """The refusal naming the first retired spelling in *argv* and its door; ``''`` when none."""
     if list(argv[:1]) in (['discard'], ['tag']):
         argv = [word for word in argv if word.partition('=')[0] != '--approved']
+    registry = family()
     for word in argv:
-        door = RETIRED.get(word.partition('=')[0])
-        if door:
-            return f'[branchprune] `{word.partition("=")[0]}` is retired: {door}'
+        spelled = word.partition('=')[0]
+        if said := registry.refusal('verb', spelled, 'branchprune') or registry.refusal(
+            'option', spelled, 'branchprune'
+        ):
+            return f'[branchprune] {said}'
     return ''
 
 
