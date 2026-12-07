@@ -286,7 +286,7 @@ def test_a_consent_code_watcher_inside_its_timeout_bound_is_never_reaped(tmp_pat
         _p(203, 201, grant, age=698.0),
     ]
     assert _find(census, tmp_path) == []
-    orphan = _p(204, 999, grant, age=700.0)
+    orphan = _p(204, 999, grant, age=reap_rows.DETACHED_VERB_S + 1)
     assert _find([orphan], tmp_path) == [204], 'PLANTED CONTROL: the same module unbounded, past its budget, is reaped'
 
 
@@ -314,7 +314,7 @@ def test_a_reaper_in_one_session_spares_another_live_sessions_run(tmp_path: Path
 
 
 def test_a_run_whose_owning_session_is_gone_is_judged_by_its_budget(tmp_path: Path) -> None:
-    census = [_p(48996, 46696, _BREAKGLASS)]
+    census = [_p(48996, 46696, _BREAKGLASS, age=reap_rows.DETACHED_VERB_S + 1)]
     assert _owned(census, tmp_path, {48996: 5}) == [48996]
 
 
@@ -322,7 +322,8 @@ def test_an_owner_pid_recycled_or_no_session_does_not_spare(tmp_path: Path) -> N
     young = _p(5, 2, _CLAUDE, age=10.0, exe=_CLAUDE)
     editor = _p(5, 2, 'C:/x/editor.exe', age=90000.0)
     for owner in (young, editor):
-        assert _owned([owner, _p(48996, 46696, _BREAKGLASS)], tmp_path, {48996: 5}) == [48996]
+        stale = _p(48996, 46696, _BREAKGLASS, age=reap_rows.DETACHED_VERB_S + 1)
+        assert _owned([owner, stale], tmp_path, {48996: 5}) == [48996]
 
 
 def test_a_hung_hook_is_reaped_even_inside_a_live_session(tmp_path: Path) -> None:

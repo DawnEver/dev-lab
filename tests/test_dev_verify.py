@@ -1948,6 +1948,7 @@ def test_a_refused_selection_names_the_offer_to_another_host(tmp_path: Path, mon
     (tmp_path / 'tests').mkdir()
     (tmp_path / 'tests' / 'test_a.py').write_text('', encoding='utf-8')
     monkeypatch.setattr(forgerequest, 'status_paths', lambda _root: ())
+    monkeypatch.setattr(forgerequest, 'ci_tests_door', lambda _root: '')  # a host-tested repo; a CI one says push
     offer = forgerequest.offer_line(tmp_path, 'b' * 40, ('tests/test_a.py',))
     door = f'{running_interpreter()} -m dev_lab.dev.forge request tests --sha {"b" * 40} --paths tests/test_a.py'
     assert door in offer, offer  # the interpreter by ABSOLUTE path: an agent runs it from any cwd
