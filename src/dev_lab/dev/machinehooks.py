@@ -8,7 +8,9 @@ checkout's dispatcher runs ``python -m dev_lab.dev.machinehooks <event>`` (detac
 here reaches every session whose checkout carries this one row, however old the rest of its kit.
 
 The checks (:func:`run`): ``SessionStart`` -- :mod:`dev_lab.dev.sessioncheck`; ``Stop`` --
-:mod:`dev_lab.dev.sessionlanes`. Without a stable environment the checks run in-process and say why. Always 0.
+:mod:`dev_lab.dev.sessionlanes`, then the machine's reclaim CLOCK (:func:`dev_lab.dev.machinereclaim.detach`: a
+bounded background pass over every ``[repos]`` checkout, at most once per interval; user ruling 2026-12-07).
+Without a stable environment the checks run in-process and say why. Always 0.
 """
 
 from __future__ import annotations
@@ -45,7 +47,19 @@ def run(event: str, payload: Mapping[str, object], *, out: TextIO) -> None:
 
         transcript = payload.get('transcript_path')
         said = sessionlanes.lines(cwd, Path(transcript) if isinstance(transcript, str) and transcript else None)
+        said = [*said, *_reclaim()]
     out.writelines(line + '\n' for line in said)
+
+
+def _reclaim() -> list[str]:
+    """Start the machine's reclaim pass; nothing to say unless it could not start (said, never raised)."""
+    from dev_lab.dev import machinereclaim  # noqa: PLC0415 -- Stop's own pass, loaded only on Stop
+
+    try:
+        machinereclaim.detach()
+    except OSError as exc:
+        return [f'reclaim did not start: {exc}; door: python -m dev_lab.dev.machinereclaim']
+    return []
 
 
 def _stable() -> str:
