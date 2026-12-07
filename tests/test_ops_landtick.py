@@ -187,20 +187,20 @@ def test_no_toolchain_row_is_refused_naming_the_row_to_declare() -> None:
         toolchain_repo({'alpha': FAMILY['alpha']})
 
 
-def test_the_one_labelled_issue_is_found() -> None:
+def test_the_one_labeled_issue_is_found() -> None:
     forge = _forge(issues={HEALTH_LABEL: [12]})
     assert health_issue(forge, body='b') == 12
     assert forge.opened == []
 
 
-def test_no_labelled_issue_opens_one_once_with_the_label_and_title() -> None:
+def test_no_labeled_issue_opens_one_once_with_the_label_and_title() -> None:
     forge = _forge()
     assert health_issue(forge, body='b') == 100
     assert health_issue(forge, body='b') == 100
     assert forge.opened == [(HEALTH_TITLE, HEALTH_LABEL)]
 
 
-def test_two_labelled_issues_are_refused_naming_both() -> None:
+def test_two_labeled_issues_are_refused_naming_both() -> None:
     with pytest.raises(HealthIssueRefused, match='#3, #4'):
         health_issue(_forge(issues={HEALTH_LABEL: [4, 3]}), body='b')
 

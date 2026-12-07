@@ -91,6 +91,7 @@ from dev_lab.dev.lanepolicy import Policy, policy_from
 from dev_lab.dev.roles import TESTS, roles_of_url
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
+from dev_lab.ops.boardland import sweep as board_sweep
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
 from dev_lab.ops.config import Breakglass, OpsConfig
@@ -517,6 +518,7 @@ class Server:
                 json.dumps(landing_state(passes, now=now, rules=walls)), encoding='utf-8'
             )
         lines += self._health(health(passes, now=now, rules=walls), family)
+        lines += self._board()
         landed = lines + sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
         with exclusive(self.state):
@@ -524,6 +526,29 @@ class Server:
                 if wave.closed is not None:
                     self._summarize(wave)
             return '\n'.join([*landed, self._status(None)])
+
+    def _board(self) -> list[str]:
+        """The board's step (D586 M1): auto-land inside a wave what the review seat marked LAND at its head.
+
+        The board issue is read once. Every post is made once per key: the keys posted are kept in
+        ``<state>/board-posts.json``.
+        """
+        board = self.role.board_of()
+        if board is None:
+            return []
+        stamp = self.state / 'board-posts.json'
+        with exclusive(self.state):
+            posted: set[str] = set(json.loads(stamp.read_text(encoding='utf-8'))) if stamp.is_file() else set()
+        forge = self.forge_for(board.repo)
+        try:
+            read = forge.posts(board.issue)
+        except (OSError, ForgeCallFailed) as failed:
+            return [f'[board] #{board.issue} unread: {failed} -- door: the next tick retries']
+        said = board_sweep(board, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
+                           refused=BreakglassRefused, posted=posted, board_posts=read)  # fmt: skip
+        with exclusive(self.state):
+            stamp.write_text(json.dumps(sorted(posted)), encoding='utf-8')
+        return said
 
     def _health(self, text: str, family: Mapping[str, Any]) -> list[str]:
         """Post the landing health *text* when :data:`HEALTH_EVERY_S` has passed since the last post; what was said.

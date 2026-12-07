@@ -13,6 +13,7 @@ import tempfile
 import urllib.parse
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Protocol, cast
@@ -185,6 +186,14 @@ def _rows(value: object) -> list[Mapping[str, Any]]:
 
 
 @dataclass(frozen=True)
+class Posted:
+    """One comment of an issue as the board readers take it: its body and when it was posted (epoch seconds)."""
+
+    body: str
+    at: float
+
+
+@dataclass(frozen=True)
 class MergeRules:
     """What a forge's rules ask of a normal merge into one branch: may this identity merge, which contexts it needs."""
 
@@ -222,6 +231,13 @@ def clean_folds_at(
         )  # fmt: skip
 
 
+def _epoch(created: str) -> float:
+    try:
+        return datetime.fromisoformat(created).timestamp()
+    except ValueError:
+        return 0.0
+
+
 class Forge(Protocol):
     """The forge calls the role makes, on one repository, as the break-glass identity."""
 
@@ -257,7 +273,11 @@ class Forge(Protocol):
         ...
 
     def labeled_issues(self, label: str) -> Sequence[int]:
-        """The number of every open issue labelled *label*."""
+        """The number of every open issue labeled *label*."""
+        ...
+
+    def posts(self, number: int) -> Sequence[Posted]:
+        """Every comment on issue *number* with when it was posted, oldest first (the board, D586)."""
         ...
 
     def merge_rules(self, branch: str) -> MergeRules:
@@ -265,7 +285,7 @@ class Forge(Protocol):
         ...
 
     def open_issue(self, title: str, body: str, label: str) -> int:
-        """Open an issue *title* saying *body*, labelled *label* (the label made when absent); its number."""
+        """Open an issue *title* saying *body*, labeled *label* (the label made when absent); its number."""
         ...
 
     def merge(self, number: int, *, head: str, message: str, force: bool = True) -> str:
@@ -367,8 +387,12 @@ class ClientForge:
                     required += [str(one) for one in _list(rule.get('status_check_contexts'))]
         return MergeRules(None if push is None else bool(push), tuple(dict.fromkeys(required)))
 
+    def posts(self, number: int) -> Sequence[Posted]:
+        """Every comment on issue *number* and its posting time; one with no time reads as posted at epoch 0."""
+        return [Posted(one.body, _epoch(one.created)) for one in comment_list(self._client, number)]
+
     def labeled_issues(self, label: str) -> Sequence[int]:
-        """Every open issue labelled *label* (the listing :func:`dev_lab.dev.forgepause.paused` reads too)."""
+        """Every open issue labeled *label* (the listing :func:`dev_lab.dev.forgepause.paused` reads too)."""
         return [one.number for one in self._client.issue_list(state='open', labels=(label,))]
 
     def open_issue(self, title: str, body: str, label: str) -> int:

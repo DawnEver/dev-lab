@@ -45,6 +45,8 @@ class Comment:
     url: str
     #: The login the FORGE records as its writer -- never a claim the body makes about itself.
     author: str = ''
+    #: When the forge says it was posted (ISO 8601), empty unknown.
+    created: str = ''
 
 
 @dataclass(frozen=True)
@@ -143,4 +145,5 @@ def _forked(raw: Mapping[str, Any]) -> bool:
 
 def comment_of(raw: Mapping[str, Any]) -> Comment:
     """A forge's comment JSON as a :class:`Comment`."""
-    return Comment(raw['id'], raw.get('body') or '', raw['html_url'], (raw.get('user') or {}).get('login', ''))
+    return Comment(raw['id'], raw.get('body') or '', raw['html_url'], (raw.get('user') or {}).get('login', ''),
+                   raw.get('created_at') or '')  # fmt: skip
