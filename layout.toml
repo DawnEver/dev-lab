@@ -28,6 +28,12 @@ retired = [
 '.claude/rules' = ['.md']
 '.claude/tasks' = ['.md']
 '.codex' = []
+# devlab-gate, the Rust front (docs-src/dev/native-speed.md 2.3; user receipt 2026-12-07 "layout 批准"). The tree mirrors src/dev_lab.
+'rust' = []
+'rust/crates' = []
+'rust/crates/dev' = []
+'rust/crates/dev/gate' = ['Cargo.toml']
+'rust/crates/dev/gate/src' = ['.rs']
 '.codex/rules' = ['.rules']
 '.github' = []
 # The editor settings the vscode render step writes (#1141).
