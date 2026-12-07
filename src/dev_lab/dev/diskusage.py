@@ -141,17 +141,22 @@ def read_usage(home: Path, *, cluster: bool, run: Callable[..., Any] = _door.run
 
 
 def measure(path: Path) -> tuple[int, int]:
-    """The bytes and files *path* holds, symlinks not followed."""
+    """The bytes and files *path* holds, symlinks not followed.
+
+    A directory counts as a file but holds no bytes of its own: its ``st_size`` is 4096 on POSIX and 0 on Windows,
+    so counting it would rank two trees differently per platform (a 100-byte venv over a 1000-byte kit on Linux).
+    """
     if not path.is_dir() or path.is_symlink():
         return path.lstat().st_size, 1
     size, files = 0, 0
     for here, dirs, names in os.walk(path):
-        for name in (*names, *dirs):
+        for name in names:
             try:
                 size += (Path(here) / name).lstat().st_size
             except OSError:
                 continue
             files += 1
+        files += len(dirs)
     return size, files + 1
 
 
