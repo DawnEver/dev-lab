@@ -36,7 +36,7 @@ import sys
 import tomllib
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import IO, TYPE_CHECKING, Final
+from typing import IO, TYPE_CHECKING, Final, cast
 
 import lab_commons.launch as _door
 import tomlkit
@@ -137,7 +137,16 @@ def problems(measured: Mapping[str, int], recorded: Mapping[str, int]) -> list[s
     return out
 
 
-def _recorded(root: Path) -> tuple[bool, dict[str, dict[str, int]]]:
+def _shape_door(errors: object, key: str) -> str:
+    """The door out of a malformed record: a flat ``owner -> count`` table nests under the platform measuring it."""
+    table = cast('dict[str, object]', errors) if isinstance(errors, dict) else {}
+    if table and all(isinstance(count, int) for count in table.values()):
+        body = ', '.join(f'{owner} = {count}' for owner, count in table.items())
+        return f'nest it under the platform it was measured on: {key} = {{ {body} }}'
+    return f'delete the table, then {_RECORD_DOOR.format(flag=f" --platform {key}")}'
+
+
+def _recorded(root: Path, key: str) -> tuple[bool, dict[str, dict[str, int]]]:
     """Whether *root* adopts the base (a ``[tool.pyright]`` table), and its recorded counts per platform."""
     path = root / 'pyproject.toml'
     data = tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
@@ -149,7 +158,7 @@ def _recorded(root: Path) -> tuple[bool, dict[str, dict[str, int]]]:
     if not shaped:
         msg = (
             f'[tool.dev_lab.typecheck.errors] must map platform -> {{ owner -> count >= 0 }} '
-            f'(platforms {sorted(_KEYS)}), not {errors!r}'
+            f'(platforms {sorted(_KEYS)}), not {errors!r} -- {_shape_door(cast("object", errors), key)}\n{_DETAILS}'
         )
         raise ValueError(msg)
     records = {str(k): {str(o): int(c) for o, c in r.items()} for k, r in errors.items()}
@@ -189,7 +198,7 @@ def _write(root: Path, key: str, measured: Mapping[str, int]) -> None:
 def _measured(root: Path, handle: IO[str], key: str) -> tuple[dict[str, int], dict[str, dict[str, int]]] | int:
     """``(measured, records)``, or the exit code when there is nothing to judge (not adopted, or not run)."""
     try:
-        adopted, recorded = _recorded(root)
+        adopted, recorded = _recorded(root, key)
     except (OSError, ValueError) as exc:
         handle.write(f'{RULE_ID}: {exc}\n')
         return ERRORED
