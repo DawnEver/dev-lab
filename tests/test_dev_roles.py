@@ -127,7 +127,7 @@ def test_a_repo_override_binds_one_repo_over_its_forge() -> None:
 def test_an_unbound_role_is_refused_naming_both_tables() -> None:
     layer = _layer(github={'tests': 'ci', 'review': 'ci', 'merge': 'ci', 'promote': 'ci'})
     with pytest.raises(Unbound, match=r'prune is unbound -- bind it in \[roles\.github\] or \[roles\.repos\."o/x"\]'):
-        roles_for(layer, 'github', 'o/x')
+        roles_for(layer, 'github', 'o/x').of('prune')
 
 
 def test_no_roles_table_is_refused_naming_the_table_to_add() -> None:
@@ -152,7 +152,7 @@ def test_a_binding_its_role_cannot_take_or_the_family_cannot_resolve_is_refused(
     table = dict(LAYER['roles']['gitea'])
     table[role] = value
     with pytest.raises(Unbound, match=match):
-        roles_for(_layer(gitea=table), 'gitea', 'team/app')
+        roles_for(_layer(gitea=table), 'gitea', 'team/app').of(role)
 
 
 def test_an_unknown_role_is_refused() -> None:
@@ -214,13 +214,25 @@ def test_a_gitea_repo_relocks_on_a_host_and_a_github_repo_in_ci_by_default() -> 
 def test_a_gitea_repo_with_no_relock_binding_is_refused_naming_the_door() -> None:
     table = {role: value for role, value in LAYER['roles']['gitea'].items() if role != 'relock'}
     with pytest.raises(Unbound, match=r'relock is unbound -- bind it in \[roles\.gitea\].*carries \[ops\.relock\]'):
-        roles_for(_layer(gitea=table), 'gitea', 'team/app')
+        roles_for(_layer(gitea=table), 'gitea', 'team/app').of('relock')
+
+
+def test_a_reader_asking_one_role_never_resolves_an_unbound_other() -> None:
+    """Measured 2026-12-07: ``forge queue`` (a read asking ``tests``) exited 1 because ``relock`` was unbound.
+
+    PLANTED CONTROL: asking the unbound role itself still refuses, naming its door.
+    """
+    table = {role: value for role, value in LAYER['roles']['gitea'].items() if role != 'relock'}
+    roles = roles_for(_layer(gitea=table), 'gitea', 'team/app')
+    assert roles.kind('tests') == HPC
+    with pytest.raises(Unbound, match='relock is unbound'):
+        roles.kind('relock')
 
 
 def test_a_gitea_relock_on_ci_is_refused_naming_the_host_door() -> None:
     table = {**LAYER['roles']['gitea'], 'relock': 'ci'}
     with pytest.raises(Unbound, match=r'carries no relock workflow \(user ruling D139\) -- bind \{ host = "<name>" \}'):
-        roles_for(_layer(gitea=table), 'gitea', 'team/app')
+        roles_for(_layer(gitea=table), 'gitea', 'team/app').of('relock')
 
 
 def test_a_hosts_list_is_the_binding_or_refused(tmp_path: Path) -> None:
