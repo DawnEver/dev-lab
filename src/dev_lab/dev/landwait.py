@@ -14,7 +14,8 @@ the one the push would replace -- are read, and the push is refused when the lat
 WHY ONLY A LAND AT THE REMOTE HEAD. A FIX (``FIRST-REVIEW: fix``) is resolved by pushing the fix, so a FIX never
 blocks; a FIX posted after a LAND at the same head supersedes it and the push passes. A LAND naming an older head no
 longer matches anything: the landing already restarted, and holding the push would only strand it. A sha-less LAND
-is not judged: it cannot say which head it approved, and a stale one would hold the branch forever.
+is not judged: it cannot say which head it approved, and a stale one would hold the branch forever. When that
+latest word is FIX the push passes with :data:`FIX_WARNING` (D607's note, D442): the FIX takes only the fix.
 
 BOUNDED AND FAIL-OPEN. The forge read runs within :data:`DEADLINE_S` seconds; a forge that cannot be read, or does
 not answer in time, PASSES the push with a warning naming the unjudged branch -- a network hiccup never strands a
@@ -44,13 +45,18 @@ from dev_lab.dev.refspec import pushed_refs
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['DEADLINE_S', 'HOOK_ID', 'RULE', 'Judged', 'judge', 'land_at', 'main']
+__all__ = ['DEADLINE_S', 'FIX_WARNING', 'HOOK_ID', 'RULE', 'Judged', 'judge', 'latest_at', 'main']
 
 RULE: Final = 'PUSH-WAITS-FOR-ITS-LAND'
 #: The id this guard runs under in ``githooks/base.toml``.
 HOOK_ID: Final = 'land-wait'
 #: Seconds the forge read may take before the push passes unjudged.
 DEADLINE_S: Final = 20.0
+#: The warning an open FIX at the remote head prints (D607 note, D442): the push passes, the stacking is said.
+FIX_WARNING: Final = (
+    'D442: an open FIX takes only the fix; stacking new slices on it restarts review -- push the fix alone'
+)
+_FIX_WORD: Final = 'fix'
 
 _TASK_BRANCH: Final = re.compile(r'^pr/[^/]+/integration$')
 _DETAILS: Final = 'details: docs-src/dev/refusals.md#push-waits-for-its-land (dev-lab)'
@@ -65,22 +71,23 @@ class Judged:
     warnings: list[str] = field(default_factory=list[str])
 
 
-def land_at(client: Client, pull: PullRequest, head: str) -> bool:
-    """Whether the latest verdict line on *pull*'s thread naming *head* says LAND."""
+def latest_at(client: Client, pull: PullRequest, head: str) -> str:
+    """The word of the latest verdict line on *pull*'s thread naming *head*; empty when none does."""
     named = [
         one
         for comment in comment_list(client, pull.number)
         for one in verdicts(comment.body, thread=pull.number, order=comment.id)
         if one.sha and head.startswith(one.sha)
     ]
-    return bool(named) and max(named, key=lambda one: one.order).word == LAND_WORD
+    return max(named, key=lambda one: one.order).word if named else ''
 
 
-def _held(client: Client, branch: str, head: str, integration: str) -> PullRequest | None:
+def _latest(client: Client, branch: str, head: str, integration: str) -> tuple[PullRequest, str] | None:
+    """*branch*'s open unmerged PR and its latest verdict word at *head*, or ``None`` when it has no such PR."""
     pull = pr_by_head(client, branch, integration)
     if pull is None or pull.state != 'open' or pull.merged:
         return None
-    return pull if land_at(client, pull, head) else None
+    return pull, latest_at(client, pull, head)
 
 
 def _refusal(pull: PullRequest, branch: str, head: str) -> str:
@@ -118,7 +125,7 @@ def judge(
         return Judged()
     base = integration or load_policy(root).integration
     branches = [branch for branch, _ in judged]
-    answer: list[list[tuple[PullRequest, str, str]]] = []
+    answer: list[list[tuple[PullRequest, str, str, str]]] = []
     failure: list[BaseException] = []
 
     def read() -> None:
@@ -126,9 +133,9 @@ def judge(
             forge = client_for(root) if client is None else client()
             answer.append(
                 [
-                    (pull, branch, head)
+                    (*found, branch, head)
                     for branch, head in judged
-                    if (pull := _held(forge, branch, head, base)) is not None
+                    if (found := _latest(forge, branch, head, base)) is not None
                 ]
             )
         except Exception as failed:  # noqa: BLE001 -- fail OPEN on any unread answer, said in the warning
@@ -142,7 +149,10 @@ def judge(
         return Judged(warnings=[_unjudged(branches, f'the forge cannot be read ({type(failed).__name__}: {failed})')])
     if not answer:
         return Judged(warnings=[_unjudged(branches, f'the forge did not answer within {deadline_s:g}s')])
-    return Judged(refusals=[_refusal(pull, branch, head) for pull, branch, head in answer[0]])
+    return Judged(
+        refusals=[_refusal(pull, branch, head) for pull, word, branch, head in answer[0] if word == LAND_WORD],
+        warnings=[FIX_WARNING for _pull, word, _branch, _head in answer[0] if word == _FIX_WORD],
+    )
 
 
 def main(argv: Sequence[str] | None = None) -> int:

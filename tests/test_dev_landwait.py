@@ -13,7 +13,7 @@ from typing import NoReturn
 from _forge_state import StateForge
 
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.landwait import RULE, judge
+from dev_lab.dev.landwait import FIX_WARNING, RULE, judge
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
 _BASE = 'integrate/main'
@@ -68,11 +68,18 @@ def test_a_land_on_an_older_head_passes() -> None:
 
 def test_an_open_fix_does_not_block_the_push_that_resolves_it() -> None:
     forge, _ = _forge_with(f'FIRST-REVIEW: fix at {_HEAD[:12]}')
-    assert _judged(forge) == ([], [])
+    refused, warned = _judged(forge)
+    assert refused == []
+    assert warned == [FIX_WARNING]
 
 
 def test_a_fix_after_the_land_at_the_same_head_lets_the_fix_be_pushed() -> None:
     forge, _ = _forge_with(f'LAND {_HEAD[:12]}', f'FIRST-REVIEW: fix {_HEAD[:12]}')
+    assert _judged(forge) == ([], [FIX_WARNING])
+
+
+def test_no_fix_gives_no_warning() -> None:
+    forge, _ = _forge_with(f'FIRST-REVIEW: fix {"d" * 12}', f'FIRST-REVIEW: land-ok {_HEAD[:12]}')
     assert _judged(forge) == ([], [])
 
 
