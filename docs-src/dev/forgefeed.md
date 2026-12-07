@@ -20,6 +20,12 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   (`task ask`, `Q<n>`, `dev_lab.dev.taskasks`): one still `asked` past `[asks] alarm` (a duration; default `"2 h"`)
   sounds an `asks` alarm to the declared `[alerts]` channels, and one `presented` re-alarms every `[asks] stale`
   (default `"24 h"`); `task present` hands the user the batch, `task decide --answers <slug>:Q<n>` closes one.
+- **A due question reaches the integrator by hook (PROPOSED).** A question is due when `asked` 30 min and never
+  presented, or `presented` 4 h and still unruled. In an integrator session only, the `UserPromptSubmit` row
+  injects the due batch and the `Stop` row holds every stop until `task present` has run (it re-presents and
+  re-stamps the 4-h ones): `dev_lab.dev.asksurface`, a ledger read with no subprocess. A seat's `task ask` also
+  comments the question onto the ONE open issue labeled `board` (D410) through the forge retry door; a failure is
+  said in its output, never fatal.
 - **Delivered per session, on any branch (D319).** Each session hears its own subscription
   (`<home>/sessions/<session>.subs`): `python -m dev_lab.dev.forgefeed subscribe task:<slug> <forge>/<o>/<r>#<n>`
   names tasks and threads (e.g. a coordination issue addressed to its role); a PR it authored is heard without

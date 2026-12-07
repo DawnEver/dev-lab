@@ -9,8 +9,12 @@ appended line of the task's journal; there is deliberately no review stage betwe
 * :func:`ask` -- ``task ask``: file ``Q<n>``, stamped with the UTC time and the session, its options and the
   recommended one (so the user answers with one letter), what it blocks and the frozen paths it needs a receipt for;
 * :func:`listed` -- ``task asks``: every open question of the ledger, oldest first;
-* :func:`present` -- ``task present``: every ``asked`` question as ONE numbered batch for the user, each then marked
-  ``presented`` (its age kept);
+* :func:`present` -- ``task present``: every ``asked`` question, and every ``presented`` one still unruled after
+  :data:`~dev_lab.dev.asksurface.RESURFACE_AFTER` (PROPOSED), as ONE numbered batch for the user, each then stamped
+  ``presented [at <UTC>]`` (its age kept); the integrator's hook rows (:mod:`dev_lab.dev.asksurface`, PROPOSED)
+  inject the due ones at each prompt and hold its stop until this door has run;
+* :func:`comment_on_board` (PROPOSED) -- a seat's ``task ask`` also comments the question onto the ONE open issue
+  labeled :data:`BOARD` (D410) through the forge client's retry door; a failure is said, never fatal;
 * :func:`withdraw` -- ``task withdraw``: a duplicate, a moot question or one an existing ``D<n>`` answers;
 * :func:`answered` and :func:`rule` -- ``task decide --answers <slug>:Q<n>``: only a user ruling closes a question
   (:func:`dev_lab.dev._task_journal.decide`);
@@ -23,12 +27,15 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
 from dev_lab.dev import taskjournal, taskproof
+from dev_lab.dev._task_broadcast import BOARD, ForgeBroadcast
 from dev_lab.dev._task_io import TaskRefused, commit, locked
-from dev_lab.dev._task_record import ARCHIVE, append_line, one_line, open_record, slug_of
+from dev_lab.dev._task_record import append_line, one_line, open_record, slug_of
+from dev_lab.dev.asksurface import RESURFACE_AFTER, open_asks, since
 from dev_lab.dev.forgealarm import ASKS, Alarm
+from dev_lab.dev.forgelabels import NotOneIssue, one_labeled_issue
 from dev_lab.dev.forgethreads import declared_seconds
 from dev_lab.dev.taskledger import LEDGER_DIR, ledger
 
@@ -40,11 +47,15 @@ if TYPE_CHECKING:
 
 __all__ = [
     'ALARM_DEFAULT',
+    'BOARD',
     'DOOR',
     'STALE_DEFAULT',
+    'Board',
     'alarms',
     'answered',
     'ask',
+    'board_for',
+    'comment_on_board',
     'listed',
     'present',
     'rule',
@@ -139,22 +150,6 @@ def ask(
     return line
 
 
-def _records(root: Path) -> list[taskjournal.Record]:
-    """Every open task of the ledger, read tolerantly."""
-    folders = (d for d in sorted(root.iterdir()) if d.is_dir() and not d.name.startswith('.') and d.name != ARCHIVE)
-    return [r for d in folders if (r := taskjournal.record(d, strict=False)) is not None and r.status == 'open']
-
-
-def _since(one: Ask) -> datetime:
-    return one.asked_at or datetime.fromisoformat(one.date).replace(tzinfo=UTC)
-
-
-def _open(root: Path, slug: str | None = None) -> list[tuple[str, Ask]]:
-    """Every open question ``(slug, ask)`` of the ledger (or of *slug*), oldest first."""
-    found = [(r.slug, a) for r in _records(root) if slug in {None, r.slug} for a in r.journal.asks if a.open]
-    return sorted(found, key=lambda pair: (_since(pair[1]), pair[0], pair[1].n))
-
-
 def _age(span: timedelta) -> str:
     if span < _HOUR:
         return f'{max(int(span.total_seconds() // 60), 0)} min'
@@ -170,8 +165,8 @@ def listed(root: Path, *, now: datetime | None = None, older: timedelta | None =
     """``task asks``: one line per open question, oldest first; ``''`` when none is open."""
     at = _utc(now)
     lines: list[str] = []
-    for where, one in _open(root, slug):
-        age = at - _since(one)
+    for where, one in open_asks(root, slug):
+        age = at - since(one)
         if older is not None and age < older:
             continue
         state = f'asked {_age(age)} ago' if one.state == 'asked' else f'presented (asked {_age(age)} ago)'
@@ -184,7 +179,7 @@ def listed(root: Path, *, now: datetime | None = None, older: timedelta | None =
 def _rendered(batch: Sequence[tuple[str, Ask]], at: datetime) -> str:
     lines = [f"[task] {len(batch)} question(s) await the user's ruling; answer each by its number and letter:"]
     for number, (where, one) in enumerate(batch, 1):
-        about = [f'asked {_age(at - _since(one))} ago']
+        about = [f'asked {_age(at - since(one))} ago']
         about += [f'blocks {", ".join(one.blocks)}'] if one.blocks else []
         about += [f'frozen {", ".join(one.frozen)}'] if one.frozen else []
         lines.append(f'{number}. {where}:Q{one.n} ({"; ".join(about)}) {one.question}')
@@ -196,10 +191,18 @@ def _rendered(batch: Sequence[tuple[str, Ask]], at: datetime) -> str:
 
 
 def present(root: Path, *, now: datetime | None = None, dry_run: bool = False) -> str:
-    """``task present``: every ``asked`` question as ONE numbered batch, each then marked ``presented``."""
+    """``task present``: every ``asked`` question and every one presented past the resurface, as ONE numbered batch.
+
+    Each is then stamped ``presented`` at *now*, so a question still unruled :data:`RESURFACE_AFTER` later comes again.
+    """
     at = _utc(now)
     with locked(root):
-        batch = [(where, one) for where, one in _open(root) if one.state == 'asked']
+        batch = [
+            (where, one)
+            for where, one in open_asks(root)
+            if one.state == 'asked'
+            or (one.state == 'presented' and at - (one.presented_at or since(one)) >= RESURFACE_AFTER)
+        ]
         if not batch:
             return '[task] no asked question awaits presenting; task asks lists the presented ones'
         said = _rendered(batch, at)
@@ -263,6 +266,42 @@ def withdraw(ref: str, why: str, *, here: str | None = None, date: str | None = 
     return line
 
 
+class Board(Protocol):
+    """The forge side of a board comment: find issues by label, post one comment."""
+
+    def labeled(self, label: str) -> tuple[int, ...]:
+        """Every open issue labeled *label*."""
+        ...
+
+    def comment(self, number: int, body: str) -> None:
+        """Post one comment on issue *number*."""
+        ...
+
+
+def board_for(cwd: Path) -> Board:
+    """The forge of the checkout at *cwd*, whose calls go through the client's retry door."""
+    return ForgeBroadcast(cwd)
+
+
+def comment_on_board(slug: str, n: int, cwd: Path, board: Board | None = None) -> str:
+    """Comment question ``<slug>:Q<n>`` onto the ONE open issue labeled :data:`BOARD`; one line saying what happened.
+
+    *board* defaults to :func:`board_for` *cwd*. Any forge failure -- no readable remote, the network after the retry
+    door's attempts, no board or two -- is said, never raised: the
+    question is already filed, and ``task present`` still reaches the user.
+    """
+    one = next(a for a in open_record(ledger(), slug, strict=False).journal.asks if a.n == n)
+    body = _rendered([(slug, one)], _utc(None)).replace('question(s) await', 'question awaits', 1)
+    try:
+        forge = board or board_for(cwd)
+        number = one_labeled_issue(forge.labeled(BOARD), BOARD, f'task {slug}')
+        forge.comment(number, body)
+    except (NotOneIssue, OSError, RuntimeError, ValueError) as failed:
+        cause = ' '.join(str(failed).split()) or type(failed).__name__
+        return f'[task] {slug}:Q{n} is filed, but its board comment was not posted ({cause}); task present shows it'
+    return f'[task] {slug}:Q{n} commented on the board #{number}'
+
+
 def _alarm(where: str, one: Ask, about: str, subject: str) -> Alarm:
     body = [one.question, *([f'why: {one.why}'] if one.why else [])]
     body += [f'({letter}) {option}' for letter, option in zip(_LETTERS, one.options, strict=False)]
@@ -281,8 +320,8 @@ def alarms(root: Path, *, now: datetime | None = None, table: Mapping[str, objec
     alarm_after = timedelta(seconds=declared_seconds(_TABLE, 'alarm', ALARM_DEFAULT.total_seconds(), held))
     stale = timedelta(seconds=declared_seconds(_TABLE, 'stale', STALE_DEFAULT.total_seconds(), held))
     at, raised = _utc(now), list[Alarm]()
-    for where, one in _open(root):
-        age = at - _since(one)
+    for where, one in open_asks(root):
+        age = at - since(one)
         if one.state == 'asked' and age >= alarm_after:
             subject = f'{where}:Q{one.n} awaits the user, asked {_age(age)} ago and never presented'
             raised.append(_alarm(where, one, 'asked', subject))

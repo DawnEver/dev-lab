@@ -168,7 +168,10 @@ VERBS: Final = (
             '"<question>" --option "<a>" [--option "<b>"]... --recommend <letter> [--blocks <#pr|#issue|row>]... '
             '[--frozen <path>]... [--why "<one line>"]'
         ),
-        "a question awaiting the user's ruling, numbered Q<n> (state asked); one tap answers it (PROPOSED)",
+        (
+            "a question awaiting the user's ruling, numbered Q<n> (state asked), also commented on the board issue; "
+            'one tap answers it (PROPOSED)'
+        ),
     ),
     (
         'asks',
@@ -180,7 +183,10 @@ VERBS: Final = (
         'present',
         'agent',
         '',
-        'every asked question as ONE numbered batch for the user, each marked presented (PROPOSED)',
+        (
+            'every asked question, and every presented one unruled 4 h, as ONE batch for the user, each stamped '
+            'presented (PROPOSED)'
+        ),
     ),
     (
         'withdraw',
@@ -409,10 +415,13 @@ def _ask_verbs(args: argparse.Namespace, cwd: Path) -> str:
     if verb == 'ask':
         if not words:
             raise _usage(verb)
-        line = taskasks.ask(bound(cwd, args.task), ' '.join(words), options=args.option or (),
+        slug = bound(cwd, args.task)
+        line = taskasks.ask(slug, ' '.join(words), options=args.option or (),
                             recommend=args.recommend or '', blocks=args.blocks or (), frozen=args.frozen or (),
                             why=args.why or '', dry_run=dry)  # fmt: skip
-        return _dry(line, dry=dry)
+        if dry or (minted := re.search(r' Q(\d+) asked ', line)) is None:
+            return _dry(line, dry=dry)
+        return f'{line}\n{taskasks.comment_on_board(slug, int(minted[1]), cwd)}'
     if verb == 'asks':
         older = dt.timedelta(seconds=parse('--older', args.older, 'duration', positive=True)) if args.older else None
         slug = slug_of(words[0]) if words else None

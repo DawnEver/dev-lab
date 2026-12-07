@@ -184,3 +184,56 @@ def test_the_frozen_wall_names_the_ask_door() -> None:
     assert 'task ask' in frozen.REMEDY
     assert '--frozen <path>' in frozen.REMEDY
     assert '--blocks <pr>' in frozen.REMEDY
+
+
+class _Board:
+    """A forge holding the board issue #7; *fail* makes every call a dropped connection."""
+
+    def __init__(self, *, fail: bool = False, boards: tuple[int, ...] = (7,)) -> None:
+        self.fail, self.boards, self.posted = fail, boards, list[tuple[int, str]]()
+
+    def labeled(self, label: str) -> tuple[int, ...]:
+        if self.fail:
+            msg = 'connection reset'
+            raise OSError(msg)
+        return self.boards if label == taskasks.BOARD else ()
+
+    def comment(self, number: int, body: str) -> None:
+        self.posted.append((number, body))
+
+
+@pytest.mark.usefixtures('ledger')
+def test_ask_comments_the_question_onto_the_board() -> None:
+    _ask(why='a caller still passes it')
+    board = _Board()
+    said = taskasks.comment_on_board('toolchain', 1, Path(), board)
+    ((number, body),) = board.posted
+    assert number == 7
+    assert 'toolchain:Q1' in body
+    assert 'Keep the old flag?' in body
+    assert '(a) keep it  <- recommended' in body
+    assert '#7' in said
+
+
+@pytest.mark.parametrize(('board', 'cause'), [(_Board(fail=True), 'connection reset'), (_Board(boards=()), 'board')])
+def test_a_board_comment_that_fails_is_reported_never_fatal(ledger: Path, board: _Board, cause: str) -> None:
+    _ask()
+    said = taskasks.comment_on_board('toolchain', 1, Path(), board)
+    assert 'not posted' in said
+    assert cause in said
+    assert _asks(ledger, 'toolchain')[0].state == 'asked', 'the question stays filed'
+
+
+def test_the_cli_ask_comments_onto_the_board_and_survives_a_failure(
+    ledger: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    cwd = on_branch(ledger.parent / 'checkout', 'pr/toolchain/flag')
+    boards = iter((_Board(), _Board(fail=True)))
+    monkeypatch.setattr(taskasks, 'board_for', lambda _cwd: next(boards))
+    argv = ['ask', 'Keep the old flag?', '--option', 'keep it', '--recommend', 'a']
+    assert task.main(argv, cwd=cwd) == 0
+    assert 'board #7' in capsys.readouterr().out
+    assert task.main(argv, cwd=cwd) == 0
+    out = capsys.readouterr().out
+    assert 'Q2 asked' in out
+    assert 'not posted' in out

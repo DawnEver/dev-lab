@@ -248,6 +248,9 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 #: the host-pressure reminder (D54) and the PR inbox -- the ONE machine forge hearer (TASK-HEARS-ITS-FORGE-EVENTS) --
 #: and, INLINE, the user's task grant: a prompt that IS ``/task open|close <slug>`` or ``approve <code>`` is recorded
 #: before the agent can spend it (:mod:`taskauthority`).
+#: Each prompt and each main-session stop, the integrator's due questions (:mod:`asksurface`, PROPOSED): injected at
+#: the prompt, and the stop held until ``task present`` has run -- a ledger read in-process, the role proved only when
+#: a question is due.
 #: Every stop, the main session's and each subagent's: the hand-back check and the wall ledger's stop; the main
 #: session's adds the stray census, the scratch census (this session's entries inline; the integrator's report of
 #: the entries no live session owns detached: proving the role imports the consent client), the unfilled install
@@ -277,12 +280,14 @@ WIRING: Final = (
     Wire(('UserPromptSubmit',), 'dev_lab.dev.taskauthority', ('hook',)),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.hostalarm', ('hook',), detached=True),
     Wire(('UserPromptSubmit',), 'dev_lab.dev.forgefeed', ('inbox',), detached=True),
+    Wire(('UserPromptSubmit',), 'dev_lab.dev.asksurface', ('prompt',)),  # PROPOSED: due asks reach the user
     Wire(('Stop',), 'dev_lab.dev.strays', ('hook',), may_block=True),
     Wire(_STOPS, 'dev_lab.dev.handback', may_block=True),
     Wire(('Stop',), 'dev_lab.dev.scratch', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.scratchorphans', detached=True),
     Wire(('Stop',), 'dev_lab.dev.sessionwake', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.taskbacklog', ('stop',), may_block=True),
+    Wire(('Stop',), 'dev_lab.dev.asksurface', ('stop',), may_block=True),  # PROPOSED: held until task present
     Wire(_STOPS, 'dev_lab.dev.walls', ('stop',), may_block=True),
     Wire(('Stop',), 'dev_lab.dev.shellreaper', ('--hook',), detached=True),
     Wire(('Stop',), 'dev_lab.dev.reap', ('--apply',), detached=True),  # D496: past-bound leaks stop at every stop
