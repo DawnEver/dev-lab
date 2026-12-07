@@ -194,7 +194,10 @@ VERBS: Final = (
     (
         'backlog',
         'agent',
-        '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | --check] [--module <path>]',
+        (
+            '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
+            '| --check] [--module <path>]'
+        ),
         "the task's work queue; --check names every open task under a week; --module: the task carrying a row's owner",
     ),
     ('next', 'agent', '[--module <path>]', "this session's claimed item, else the first open one, claimed"),
@@ -453,6 +456,8 @@ def _queue(args: argparse.Namespace, root: Path, slug: str) -> str:
         return f'[task] {slug} backlog: {item.line}'
     if words[:1] == ['done'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
         return f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1]).line}'
+    if words[:1] == ['reopen'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+        return f'[task] {slug} backlog: {taskbacklog.reopen(root, slug, words[1], reason=args.reason or "").line}'
     if not words:
         return taskbacklog.listed(root, slug)
     raise _usage(args.verb)
