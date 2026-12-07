@@ -861,6 +861,66 @@ def test_the_issue_6602_journal_published_by_a_merge_commit_passes(repo: Path) -
     assert _push(repo, head) == ()
 
 
+def _cat_file_probes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Spy on every ``cat-file --batch-check`` the hook runs: the probe line count of each."""
+    counts: list[int] = []
+    real = memoryadds._door.run
+
+    def spy(command: list[str], **kwargs: Any) -> Any:  # noqa: ANN401 -- a spy forwards launch.run verbatim
+        if 'cat-file' in command:
+            counts.append(kwargs['input'].count(b'\n'))
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(memoryadds._door, 'run', spy)
+    return counts
+
+
+def test_the_published_probe_scales_with_distinct_trees_not_with_origin_refs(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MEASURED 2026-12-07: 694 origin refs x 40 paths made one probe per (ref, path) and blew a 60 s budget.
+
+    Refs sharing a commit or a memory subtree cost one probe: 200 refs onto one tip probe like one ref.
+    """
+    head = _published_elsewhere(repo, (_TASK_MD, _TASK_TEXT), (_JOURNAL, '# J\n'))
+    tip = _git(repo, 'rev-parse', 'refs/remotes/origin/integrate/main')
+    for at in range(200):
+        _git(repo, 'update-ref', f'refs/remotes/origin/pr/t{at}/integration', tip)
+    counts = _cat_file_probes(monkeypatch)
+    assert _push(repo, head) == ()
+    assert sum(counts) < 20, counts
+
+
+def test_planted_a_published_probe_timeout_is_retried_once_then_refused_naming_the_door(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A host-load hiccup is retried; a second timeout refuses with the cost (refs, seconds) and the rerun door."""
+    head = _published_elsewhere(repo, ('.claude/memory/2026/11/14/headless.md', _HEADLESS))
+    real = memoryadds._door.run
+    timeouts = [0]
+
+    def slow(command: list[str], **kwargs: Any) -> Any:  # noqa: ANN401 -- a spy forwards launch.run verbatim
+        if 'cat-file' in command and timeouts[0] < budget[0]:
+            timeouts[0] += 1
+            raise subprocess.TimeoutExpired(command, kwargs['timeout'])
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(memoryadds._door, 'run', slow)
+    monkeypatch.setattr(memoryadds, '_RETRY_BACKOFF_S', 0)
+    budget = [1]
+    assert _push(repo, head) == ()
+    assert timeouts == [1]
+    budget, timeouts[0] = [99], 0
+    with pytest.raises(memoryadds.MemoryAddsError) as caught:
+        _push(repo, head)
+    assert timeouts == [2]
+    message = str(caught.value)
+    assert 'PUBLISHED-PROBE-OVER-BUDGET' in message
+    assert '1 origin refs' in message
+    assert 'rerun the push' in message
+    assert 'prune' not in message
+
+
 @pytest.mark.parametrize('task', [_TASK_TEXT, '---\nname: t\ndescription: d\n---\n\nT.\n', None])
 def test_a_journal_added_to_memory_is_an_entry_of_its_own_even_beside_a_task_md(repo: Path, task: str | None) -> None:
     """No archived-task exemption survives the global ledger (2026-11-23): each added file is an entry."""
