@@ -124,6 +124,32 @@ def test_a_closed_pr_whose_head_branch_was_deleted_is_judged_on_the_pair_routes_
     assert 'closed unmerged' in found[0]
 
 
+def test_a_landed_pr_whose_head_was_deleted_and_recreated_passes_on_the_pair_routes_answer() -> None:
+    """v1 #3342: a landed PR's deleted then re-created head (D558) is carried on the pair route's MERGED answer.
+
+    Gitea rewrote head.ref, so no listing matches; the pair route answers the merged PR and the push passes.
+    """
+    forge = StateForge()
+    number = forge.add_pull('pr/t/integration', _BASE)
+    forge._edit_pull(number, {'state': 'closed', 'merged': True})
+    forge.pulls[number]['head'] |= {'ref': f'refs/pull/{number}/head', 'label': 'pr/t/integration'}
+    landed = pr_by_head(forge, 'pr/t/integration', _BASE)
+    assert landed is not None
+    assert landed.merged
+    assert _judged(forge, 'pr/t/integration') == []
+
+
+def test_an_unknown_close_names_the_explicit_read_and_the_stale_venv_door() -> None:
+    """A refusal no current code words is a stale checkout venv: the door says how to tell and how to refresh."""
+
+    def partial() -> StateForge:
+        raise ListingIncomplete(_PARTIAL)
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=partial)
+    assert 'python -m dev_lab.dev.forge pr list' in found[0], found[0]
+    assert 'dev_lab.dev.dep --bootstrap' in found[0], found[0]
+
+
 def test_an_unreadable_forge_refusal_pushes_nothing_and_names_the_retry_door() -> None:
     """v1 #1116: an incomplete lookup is no confirmed close -- nothing is pushed, the push retries through netverb."""
 

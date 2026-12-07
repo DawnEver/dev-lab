@@ -620,6 +620,62 @@ def test_a_ruling_journaled_only_upstream_in_the_ledger_is_found(
     assert _message_refusal(rows_repo, 'feat: x' + NL + NL + 'User-Ruling: D403' + NL) == ''
 
 
+# ---- the door owns the draft: draft -> request -> receipt -> apply --------------------------------------------------
+
+_NEW = b'{"editor.rulers": [100]}\n'
+
+
+def _draft(repo: Path, path: str, data: bytes) -> int:
+    source = repo / 'scratch' / 'proposed'
+    source.parent.mkdir(exist_ok=True)
+    source.write_bytes(data)
+    return frozen.main(['draft', path, '--from', str(source)], stdout=io.BytesIO())
+
+
+def _drafted_subject(repo: Path) -> str:
+    return frozen.subject(_REPO, (repo / frozen.DRAFT_DIR / frozen.FREEZE_FILE).read_bytes())
+
+
+def test_draft_request_receipt_apply_writes_the_exact_bytes(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo)
+    assert _draft(repo, _SETTINGS, _NEW) == 0
+    assert _draft(repo, f'{_DOCS}/b.md', b'# B\n') == 0
+    assert (repo / _SETTINGS).read_bytes() == _BYTES  # the draft never touches the frozen file
+    assert frozen.main(['request'], stdout=io.BytesIO()) == 0
+    request = json.loads(next((repo / 'output' / 'logs').rglob('freeze-*.json')).read_text(encoding='utf-8'))
+    assert request['subject'] == _drafted_subject(repo)
+    credential = repo / 'granted.json'
+    credential.write_bytes(_credential(_drafted_subject(repo)))
+    assert frozen.main(['receipt', str(credential)], stdout=io.BytesIO()) == 0
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
+    assert (repo / _SETTINGS).read_bytes() == _NEW
+    assert (repo / _DOCS / 'b.md').read_bytes() == b'# B\n'
+    assert not (repo / frozen.DRAFT_DIR).exists()
+    _git(repo, 'add', '.')
+    assert _commit_refusal(repo, monkeypatch) == ''
+
+
+def test_apply_refuses_without_a_draft_or_a_matching_receipt(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(repo)
+    out = io.BytesIO()
+    assert frozen.main(['apply'], stdout=out) == 1
+    assert 'frozen draft' in out.getvalue().decode()
+    assert _draft(repo, _SETTINGS, _NEW) == 0
+    out = io.BytesIO()
+    assert frozen.main(['apply'], stdout=out) == 1  # the old receipt approves the old freeze.toml
+    assert 'another freeze.toml' in out.getvalue().decode()
+    (repo / frozen.RECEIPT_FILE).write_bytes(_credential(frozen.subject(_REPO, b'another draft')))
+    assert frozen.main(['apply'], stdout=io.BytesIO()) == 1
+    assert (repo / _SETTINGS).read_bytes() == _BYTES
+
+
+def test_the_shell_judge_admits_the_door_and_still_refuses_a_hand_write(repo: Path) -> None:
+    assert _admit(f'python -m dev_lab.dev.frozen draft {_SETTINGS} --from scratch/proposed', repo) == 0
+    assert _admit('python -m dev_lab.dev.frozen apply', repo) == 0
+    assert _admit(f'cp scratch/proposed {_SETTINGS}', repo) == 1
+    assert 'frozen draft' in frozen.REMEDY
+
+
 def test_a_git_timeout_is_a_named_refusal_with_its_door_never_a_traceback(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -672,7 +728,7 @@ def test_a_merge_that_itself_changes_a_frozen_row_is_refused_naming_the_door(fol
     said = _message_refusal(fold, 'Merge pr/v1-migration/rows into the fold\n')
     assert 'schema/case.toml [enum.Kind]' in said
     assert 'User-Ruling: D' in said
-    assert walls.has_remedy(said)
+    assert walls.names_its_door(said)
 
 
 @pytest.fixture

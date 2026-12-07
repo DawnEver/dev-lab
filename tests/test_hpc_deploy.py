@@ -512,6 +512,7 @@ def test_a_missing_tool_is_installed_or_refused_by_name(
         return True
 
     monkeypatch.setattr(tick, '_runs', runs)
+    monkeypatch.setattr(tick, '_said', lambda *_a: '')
     monkeypatch.setattr(tick, 'declared', lambda _c: deploy_steps.Builds(install='uv sync', needs=('cargo',)))
     start = len(box.logged())
     assert box.prep('alpha') == 0

@@ -14,9 +14,11 @@ promotion -- and says ``promotable`` with when the job runs. On Gitea the host's
 
 * ``promote <sha>`` -- fast-forward ORIGIN's trunk to *sha*, an integration commit on origin whose
   every derived AND every declared-required ``tests/<part>`` (:func:`dev_lab.dev.platformparts.required_at`)
-  stands PASS at scope full under the policy *sha* declares, each naming its env -- save a part needing a resource
-  of `[tool.dev_lab.parts] optional_needs` (:mod:`dev_lab.dev.roles`), never a condition (:func:`decide`, the
-  standing push admission reads, over the commit's whole status history). Never a merge onto the trunk.
+  stands PASS at scope full -- or at scope incremental on a base that itself stands, each link verified
+  (:func:`dev_lab.dev.increment.stands`, user ruling D141) -- under the policy *sha* declares, each naming its env
+  -- save a part needing a resource of `[tool.dev_lab.parts] optional_needs` (:mod:`dev_lab.dev.roles`), never a
+  condition (:func:`decide`, the standing push admission reads, over the commit's whole status history).
+  Never a merge onto the trunk.
 * ``promote --newest <tip>`` -- the same decision on each first parent of *tip* down to the trunk (at most
   :data:`DEPTH`), promoting the NEWEST that passes (W5, dev-lab#644: integration moves faster than a full run, so the
   tip alone was refused nightly and a consumer's trunk froze). Every commit passed over is an ALARM naming its
@@ -48,29 +50,22 @@ from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
-from lab_commons.hpc.declared import pyproject_at
-from lab_commons.hpc.shell import FULL
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev import metrics
-from dev_lab.dev._forgebackends import FORGE_SERVE, GITHUB, actions_token, backend_for
+from dev_lab.dev._forgebackends import GITHUB, actions_token, backend_for
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgebreakglass import promote_trunk
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgestatus import CommitStatus, status_history
+from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgework import Client
-from dev_lab.dev.hostedparts import hosted_parts
-from dev_lab.dev.jobparts import off_gate
+from dev_lab.dev.increment import stands
 from dev_lab.dev.lanepolicy import Policy, policy_at
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
-from dev_lab.dev.platformparts import UndeclaredPart, derived, required_at, standing
-from dev_lab.dev.roles import optional_needs_from, optional_parts
 from dev_lab.dev.trialmerge import contains, rev
-from dev_lab.dev.unproduced import unproduced_waived
-from dev_lab.dev.verdictenv import verdict_policy_at
 
 __all__ = ['DEPTH', 'EMERGENCY', 'IntegrateRefused', 'Promotion', 'decide', 'main', 'newest', 'pending', 'promote']
 
@@ -160,21 +155,14 @@ def decide(root: Path, client: Client, policy: Policy, sha: str) -> Promotion:
     if trunk is not None and not contains(root, found, trunk):
         why = f'{policy.trunk} ({trunk[:12]}) is not an ancestor of {found[:12]}: it cannot fast-forward'
         return Promotion('refused', found, (why,))
-    statuses = status_history(client, found)  # every fact: another env or policy never overwrote one
-    off = _off_gate(root, client, found, statuses)
-    try:
-        required = required_at(root, found)
-    except UndeclaredPart as why:
-        return Promotion('refused', found, (str(why),))
-    optional = optional_parts(derived(statuses), optional_needs_from(pyproject_at(root, found)))
-    waived = (unproduced_waived(root, found, statuses) | off | optional) - required
-    verdict = verdict_policy_at(root, found)
-    parts = standing(statuses, head=found, scope=FULL, waived=waived, required=required, policy=verdict)
-    if parts.result is not Conclusion.PASS:
-        why = f'the parts of {found[:12]} stand {parts.result.name}'
-        return Promotion('refused', found, (why, *parts.problems, EMERGENCY.replace('<sha>', found)))
+    verdict = stands(root, client, found)  # full, or incremental on a base that itself stands (D141)
+    if verdict.result is not Conclusion.PASS:
+        why = f'the parts of {found[:12]} stand {verdict.result.name}'
+        return Promotion('refused', found, (why, *verdict.problems, EMERGENCY.replace('<sha>', found)))
     return Promotion(
-        'promote', found, tuple(f'tests/{part}: off the gate, no Actions job produces it' for part in sorted(off))
+        'promote',
+        found,
+        tuple(f'tests/{part}: off the gate, no Actions job produces it' for part in sorted(verdict.off)),
     )
 
 
@@ -196,21 +184,6 @@ def newest(root: Path, client: Client, policy: Policy, tip: str) -> Promotion:
     return dataclasses.replace(refused[0], passed_over=tuple(refused[1:]))
 
 
-def _off_gate(root: Path, client: Client, sha: str, statuses: Sequence[CommitStatus]) -> frozenset[str]:
-    """The derived parts no producer *client*'s forge wires, waived (a heavy test: kept, never waited on).
-
-    On GitHub (Actions alone, user ruling 2026-11-11) that is each part no Actions job produces
-    (:func:`dev_lab.dev.jobparts.off_gate`).
-    """
-    if FORGE_SERVE in client.backend.producers:
-        return frozenset()
-    try:
-        declared = hosted_parts(pyproject_at(root, sha))
-    except ValueError, subprocess.SubprocessError:
-        declared = {}
-    return off_gate(derived(statuses), declared)
-
-
 def publishes_trunk(client: Client, env: Mapping[str, str]) -> bool:
     """Whether this process may push the trunk: on GitHub only the promote job's token (the ruleset admits no other)."""
     return backend_for(client.forge) is not GITHUB or bool(actions_token(client.forge, env))
@@ -222,9 +195,12 @@ def promote(
     """:func:`decide` (*walk*: :func:`newest`), then origin's trunk fast-forwarded on ``promote`` when we publish.
 
     A process that may not publish the trunk (:func:`publishes_trunk`) gets ``promotable``, the ref untouched.
+    While landing is paused (:mod:`dev_lab.dev.forgepause`, D132) it raises :class:`IntegrateRefused` naming the pause.
 
     The declaration is the one *sha* -- the commit being promoted -- carries, never the working tree's.
     """
+    if (stop := paused(client)) is not None:  # D132: the landing pause moves no trunk
+        raise IntegrateRefused(refusal(stop))
     policy = _policy(root, sha)
     found = (newest if walk else decide)(root, client, policy, sha)
     if found.action == 'promote':

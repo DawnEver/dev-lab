@@ -17,8 +17,8 @@ Seven checks, each generic (the repository's own facts arrive as the files it ho
   path (``*_file``, ``*_path``), never held; a refusal names the key, never repeats the value;
 - the family's ROLES BINDING holds against the host files (:func:`check_roles`): every role bound to a host names a
   host file carrying the role's ``[ops.<duty>]`` (:func:`dev_lab.dev.roles.host_refusals`), and every repo a judge's
-  ``[ops.judge] repos`` or a promoter's ``[ops] repos`` lists is bound to THAT host for that role -- the host's list
-  and the binding are one fact, the binding its source;
+  ``[ops.judge] repos``, a relocker's ``[ops.relock] repos`` or a promoter's ``[ops] repos`` lists is bound to THAT
+  host for that role -- the host's list and the binding are one fact, the binding its source;
 - no development machine's host file declares a route (ssh jump, host key, endpoint) to another one
   (:func:`check_routes`, MACHINES-MEET-ONLY-THROUGH-THE-FORGE): they meet only through the forge;
 - a forge's ``write`` account covers every ``[ops.forge] repos`` entry or withholds it BY NAME (:func:`write_gaps`):
@@ -312,13 +312,14 @@ def check_family(path: Path) -> list[str]:
 
 
 def _listed(name: str, card: Mapping[str, Any]) -> Iterator[tuple[str, str, str]]:
-    """Each (role, url, where) host card *name* lists a repo for: its judge's repos, its promoter's repos."""
+    """Each (role, url, where) host card *name* lists a repo for: its judge's and relocker's repos, its promoter's."""
     ops = card.get('ops', {})
     for role, duty in roles.DUTIES.items():
         if duty not in ops:
             continue
-        listed = ops[duty].get('repos', ()) if role == roles.REVIEW else ops.get('repos', ())
-        where = f'[ops.{duty}] repos' if role == roles.REVIEW else '[ops] repos'
+        own = role != roles.PROMOTE  # the promoter alone serves [ops] repos; every other duty lists its own
+        listed = ops[duty].get('repos', ()) if own else ops.get('repos', ())
+        where = f'[ops.{duty}] repos' if own else '[ops] repos'
         yield from ((role, url, f'{name}: {where}') for url in listed)
 
 

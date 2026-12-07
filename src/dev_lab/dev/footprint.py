@@ -30,6 +30,10 @@ A LOCK CHANGE REACHES ONLY ITS IMPORTERS (user ruling D48-2): :data:`LOCK` is in
 :data:`ALWAYS`; :mod:`dev_lab.dev.lockreach` turns a changed lock into the ``import:<name>`` paths it reaches.
 Rendered workflows (``.github/workflows/**``) are no Python, so they reach a test only by a read by path.
 
+WHAT A TEST IMPORTS is a narrower question (:meth:`Footprints.imports`, asked by :mod:`dev_lab.dev.nativescope`): a
+read by path loads no extension, so that walk goes past it, and only a module that can import by a name the AST
+cannot see (:data:`_DYNAMIC_MODULES`, :data:`_DYNAMIC_NAMES`) leaves the answer open.
+
 Globs are :func:`fnmatch.fnmatchcase` over repo-relative POSIX paths, so ``*`` crosses ``/``. A
 declaration is the consumer's statement, like any declared table: a wrong one carries a stale outcome,
 so it names the reads of a module, never a hope.
@@ -54,7 +58,10 @@ from dev_lab.dev.forge import _GIT
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['ALWAYS', 'EVERYTHING', 'IMPORT', 'LOCK', 'PARSES_HELD', 'Footprint', 'Footprints', 'declared', 'test_files']
+__all__ = [
+    'ALWAYS', 'EVERYTHING', 'IMPORT', 'LOCK', 'PARSES_HELD', 'Footprint', 'Footprints', 'Imports', 'declared',
+    'test_files',
+]  # fmt: skip
 
 #: Paths in every footprint: pytest's own configuration and the interpreter pin.
 ALWAYS: Final = frozenset({'pyproject.toml', 'pytest.ini', 'setup.cfg', 'tox.ini', '.python-version'})
@@ -81,6 +88,16 @@ _PATH_NAMES: Final = frozenset(
         'startpath', 'datadir', 'shared_datadir', 'original_datadir',
     }
 )  # fmt: skip
+
+#: Modules whose import lets code import a module by a name the AST cannot see (or run another interpreter);
+#: ``importlib`` is judged by its one importing name (:data:`_DYNAMIC_NAMES`), since its ``resources`` and
+#: ``metadata`` only read.
+_DYNAMIC_MODULES: Final = frozenset({'subprocess', 'runpy', 'pkgutil', 'pkg_resources', 'multiprocessing'})
+
+#: Names and attributes through which code imports by a computed name or runs arbitrary code.
+_DYNAMIC_NAMES: Final = frozenset(
+    {'__import__', 'exec', 'eval', 'import_module', 'importorskip', 'system', 'popen', 'spawnv', 'execv'}
+)
 
 #: pytest's default ``python_files``.
 _DEFAULT_TEST_FILES: Final = ('test_*.py', '*_test.py')
@@ -159,9 +176,21 @@ class Footprint:
 
 
 @dataclass(frozen=True)
+class Imports:
+    """What one test file's closure imports (module docstring): who imports each top-level name, and where."""
+
+    #: ``(module, top-level name, where)``: ``where`` is ``'at module level'`` or ``'inside <function>()'``.
+    sites: tuple[tuple[str, str, str], ...]
+    #: ``(module, mechanism)`` of each module that can import by a name the AST cannot see.
+    dynamic: tuple[tuple[str, str], ...]
+
+
+@dataclass(frozen=True)
 class _Parsed:
     candidates: frozenset[str]
     by_path: bool
+    sites: tuple[tuple[str, str], ...] = ()
+    dynamic: str = ''
 
 
 def _ancestors(path: str) -> list[str]:
@@ -199,6 +228,8 @@ def _parse(path: str, text: str, top: frozenset[str]) -> _Parsed:
     roots = ['src', *_ancestors(path)]
     found: set[str] = set()
     by_path = False
+    sites = _sites(tree)
+    dynamic = _dynamic(tree)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -216,7 +247,49 @@ def _parse(path: str, text: str, top: frozenset[str]) -> _Parsed:
                 if isinstance(item, ast.Constant) and isinstance(item.value, str):
                     found |= _dotted(item.value, roots) | {IMPORT + item.value.split('.')[0]}
         by_path = by_path or _reads_by_path(node, top)
-    return _Parsed(frozenset(found), by_path=by_path)
+    return _Parsed(frozenset(found), by_path=by_path, sites=sites, dynamic=dynamic)
+
+
+def _sites(tree: ast.Module) -> tuple[tuple[str, str], ...]:
+    """``(top-level name, where)`` of every absolute import in *tree*, ``where`` naming the enclosing function."""
+    sites: dict[tuple[str, str], None] = {}
+
+    def visit(node: ast.AST, where: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, ast.Import):
+                sites.update({(alias.name.split('.')[0], where): None for alias in child.names})
+            elif isinstance(child, ast.ImportFrom) and child.level == 0 and child.module:
+                sites[child.module.split('.')[0], where] = None
+            elif isinstance(child, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == 'pytest_plugins' for t in child.targets
+            ):
+                for item in ast.walk(child.value):
+                    if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                        sites[item.value.split('.')[0], where] = None
+            inner = f'inside {child.name}()' if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else where
+            visit(child, inner if where == 'at module level' else where)
+
+    visit(tree, 'at module level')
+    return tuple(sites)
+
+
+def _dynamic(tree: ast.Module) -> str:
+    """The first mechanism by which *tree* can import by a name the AST cannot see, else ``''``."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            hit = [a.name.split('.')[0] for a in node.names if a.name.split('.')[0] in _DYNAMIC_MODULES]
+            if hit:
+                return hit[0]
+        elif isinstance(node, ast.ImportFrom) and node.level == 0:
+            if (top := (node.module or '').split('.')[0]) in _DYNAMIC_MODULES:
+                return top
+            if hit := [a.name for a in node.names if a.name in _DYNAMIC_NAMES]:
+                return hit[0]
+        elif isinstance(node, ast.Name) and node.id in _DYNAMIC_NAMES:
+            return node.id
+        elif isinstance(node, ast.Attribute) and node.attr in _DYNAMIC_NAMES:
+            return node.attr
+    return ''
 
 
 def _from(path: str, node: ast.ImportFrom, roots: list[str]) -> set[str]:
@@ -316,6 +389,23 @@ class Footprints:
                     return Footprint(frozenset(paths), (EVERYTHING,), unbounded_module=module)
                 globs += declared_reads
         return Footprint(frozenset(paths), tuple(dict.fromkeys(globs)))
+
+    def imports(self, test: str) -> Imports:
+        """What *test*'s whole closure imports (module docstring): walked past every read by path."""
+        seeds = _seeds(test)
+        sites: list[tuple[str, str, str]] = []
+        dynamic: list[tuple[str, str]] = []
+        todo, seen = sorted(seeds), set[str]()
+        while todo:
+            module = todo.pop()
+            if module in seen or module not in self.texts:
+                continue
+            seen.add(module)
+            parsed = self._parse(module)
+            sites += [(module, name, where) for name, where in parsed.sites]
+            dynamic += [(module, parsed.dynamic)] if parsed.dynamic else []
+            todo += sorted(parsed.candidates - seen)
+        return Imports(tuple(sorted(sites)), tuple(sorted(dynamic)))
 
     def reaches(self, test: str, changed: Iterable[str]) -> bool:
         """``self.of(test).reaches_any(changed)``, judged by ONE pass over the import graph per *changed* set.

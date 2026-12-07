@@ -379,7 +379,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if len(args) != 1:
         emit('merge-audit: pass exactly the commit message file (git hands it to commit-msg)', err=True)
         return 1
-    message = ''  # a refusal before the message is read pastes no trailer lines
+    message = ''
     try:
         root = Path(_git(Path.cwd(), 'rev-parse', '--show-toplevel').decode().strip())
         message = Path(args[0]).read_text(encoding='utf-8', errors='replace')

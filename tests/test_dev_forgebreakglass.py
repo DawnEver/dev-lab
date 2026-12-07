@@ -156,6 +156,10 @@ def test_a_merge_sends_the_shown_head_and_no_code(tmp_path: Path) -> None:
 class _Shut:
     """A fake forge holding PR 7 merged by someone else, and PR 8 closed unmerged."""
 
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
+
     def pr_view(self, number: int) -> PullRequest:
         merged = number == 7
         return PullRequest(
@@ -255,6 +259,10 @@ def test_promote_trunk_sends_the_repo_sha_and_reason_and_no_credential(tmp_path:
 class _Queue:
     """A fake forge holding open PRs 1, 2 and 3 on heads pr/t/one, pr/t/two, pr/t/three."""
 
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
+
     def __init__(self) -> None:
         self.views: dict[int, int] = {}
 
@@ -332,6 +340,10 @@ def test_preflight_asks_the_server_to_judge_the_bounds(tmp_path: Path) -> None:
 
 class _AfterMerge:
     """PR 7 open when shown; *merged* says whether the forge holds it merged once the server answered."""
+
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
 
     def __init__(self, *, merged: bool) -> None:
         self.merged, self.views = merged, 0
@@ -520,6 +532,10 @@ def _origin(tmp_path: Path) -> Path:
 class _Landing:
     """PR 7 open until its *after*-th read past the first, then merged (the forge's state, read fresh each time)."""
 
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
+
     def __init__(self, *, after: int) -> None:
         self.after, self.views = after, 0
 
@@ -642,6 +658,10 @@ def test_code_from_with_no_code_in_time_spends_nothing_and_names_the_door() -> N
 class _Moving:
     """A fake forge holding open PR 7 whose head moved past the reviewed commit; it never holds it merged."""
 
+    def issue_list(self, **_query: object) -> tuple[()]:
+        """No landing pause stands (D132)."""
+        return ()
+
     def __init__(self, head: str) -> None:
         self.head = head
 
@@ -702,14 +722,36 @@ def test_at_a_commit_off_the_head_is_refused_naming_the_cause_and_door(
     assert 'Door:' in err
 
 
-def test_at_the_head_itself_is_the_normal_merge(tmp_path: Path) -> None:
+def test_at_the_head_itself_still_sends_the_exact_sha(tmp_path: Path) -> None:
+    """v1 #3364: --at equal to the head at view time was collapsed to a PR merge, which landed a later push."""
     _reviewed, head, _stray = _moved_branch(tmp_path)
-    send = _Recorder()
-    assert _at(tmp_path, head, head, send) == 2  # the fake forge never holds it merged: NOT MERGED, as without --at
-    assert [request.get('at') for request in send.sent] == [None]
+    send = _Recorder(said='merged')
+    assert _at(tmp_path, head, head, send) == 0
+    assert [request.get('at') for request in send.sent] == [head]
     assert send.sent[0]['head'] == head
 
 
 def test_at_is_one_pr_never_a_queue() -> None:
     with pytest.raises(SystemExit):
         merge_main(['1', '2', '--queue', '--reason', 'r', '--at', 'a' * 40], table=_TABLE, send=_Recorder())
+
+
+def test_a_merge_is_refused_before_sending_while_landing_is_paused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """User ruling D132: the client refuses a paused repository's merge and sends nothing; resumed, it sends."""
+    from _forge_state import StateForge  # noqa: PLC0415 -- the stateful forge, read by this test alone
+
+    from dev_lab.dev.forgepause import RESUME_DOOR, pause, paused, resume  # noqa: PLC0415
+
+    forge = StateForge()
+    pause(forge, 'the merge job double-merged', by='alice@box')
+    send = _Recorder()
+    code = merge_main(['7', '--reason', 'r'], cwd=tmp_path, client=cast('Client', forge), table=_TABLE, send=send)
+    assert code == 2
+    assert send.sent == []
+    err = capsys.readouterr().err
+    for part in ('LANDING-PAUSED', 'alice@box', 'double-merged', RESUME_DOOR):
+        assert part in err
+    resume(forge)  # PLANTED CONTROL: resumed, the same forge pauses nothing
+    assert paused(forge) is None

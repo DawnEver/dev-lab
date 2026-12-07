@@ -2,7 +2,8 @@
 
 The SHELL half of :mod:`dev_lab.dev.frozen`. Which paths are frozen is each checkout's own ``freeze.toml``, which no
 regex reads, so the pattern matches any write verb and ``asks`` hands the line to ``dev_lab.dev.frozen --admit``,
-which refuses only a write, move or removal landing on a frozen path -- an interpreter line's code included
+which refuses only a write, move or removal landing on a frozen path (the door's own ``frozen draft|apply`` lines
+write nothing the judge reads, so they pass) -- an interpreter line's code included
 (:mod:`dev_lab.dev._frozen_python`). A line with no write verb spawns nothing.
 """
 
@@ -35,6 +36,8 @@ USER_FROZEN_FILES: dict[str, object] = {
         'cat .vscode/settings.json',
         'git status',
         'ls -la',
+        'python -m dev_lab.dev.frozen draft Cargo.toml --from scratch/Cargo.toml',
+        'python -m dev_lab.dev.frozen apply',
         """python -c "print(open('.vscode/settings.json').read())\"""",
     ),
 }

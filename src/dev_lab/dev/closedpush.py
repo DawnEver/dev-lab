@@ -95,8 +95,12 @@ def refusals(
                 f'{RULE}: the forge cannot be read ({type(failed).__name__}: {failed}), so whether '
                 f'{", ".join(branches)} was closed unmerged is unknown -- an incomplete lookup, not a confirmed close; '
                 'nothing is pushed. Door: retry this push through the retry wrapper once the forge answers (`python '
-                f'-m dev_lab.dev.netverb git push origin {branches[0]}`); if it still refuses, report this line rather '
-                'than pushing the work under another name'
+                f'-m dev_lab.dev.netverb git push origin {branches[0]}`); read the PR state yourself with `python -m '
+                f'dev_lab.dev.forge pr list --state all --head {branches[0]}` (then `pr view <N>`). A merged PR passes '
+                'and a deleted head is judged on the pair route (v1 #1116), so a refusal that names a listing missing '
+                'a PR its pair route answered comes from a STALE checkout venv: refresh it (`python -m '
+                'dev_lab.dev.dep --bootstrap <checkout>`) and push again; if it still refuses, report this line '
+                'rather than pushing the work under another name'
             )
         ]
     return [
