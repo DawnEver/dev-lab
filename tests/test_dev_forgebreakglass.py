@@ -722,11 +722,12 @@ def test_at_a_commit_off_the_head_is_refused_naming_the_cause_and_door(
     assert 'Door:' in err
 
 
-def test_at_the_head_itself_is_the_normal_merge(tmp_path: Path) -> None:
+def test_at_the_head_itself_still_sends_the_exact_sha(tmp_path: Path) -> None:
+    """v1 #3364: --at equal to the head at view time was collapsed to a PR merge, which landed a later push."""
     _reviewed, head, _stray = _moved_branch(tmp_path)
-    send = _Recorder()
-    assert _at(tmp_path, head, head, send) == 2  # the fake forge never holds it merged: NOT MERGED, as without --at
-    assert [request.get('at') for request in send.sent] == [None]
+    send = _Recorder(said='merged')
+    assert _at(tmp_path, head, head, send) == 0
+    assert [request.get('at') for request in send.sent] == [head]
     assert send.sent[0]['head'] == head
 
 

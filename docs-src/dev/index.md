@@ -4,7 +4,8 @@ How the family's repositories are developed: who writes code, who proves it, and
 
 - Authors edit in a worktree, measure only what they touched, commit and push. Nobody runs a full suite to push.
 - The forge holds every verdict: `forge serve` hosts claim a pushed sha and post its `tests/<part>` parts.
-- `integrate/main` coordinates; `main` moves only by `integrate promote`, when every part is a full PASS.
+- `integrate/main` coordinates; `main` moves only by `integrate promote`, when every part is a full PASS or an
+  incremental PASS on a base that stands (D141).
 - `.claude/rules/**` in each repo holds hard constraints only and is read on every turn; these pages hold the
   mechanism and are read when you do the thing.
 - The rules of the whole design -- repo kinds, contracts, constitution -- are [the family architecture](architecture.md).

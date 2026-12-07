@@ -728,7 +728,7 @@ def test_a_merge_that_itself_changes_a_frozen_row_is_refused_naming_the_door(fol
     said = _message_refusal(fold, 'Merge pr/v1-migration/rows into the fold\n')
     assert 'schema/case.toml [enum.Kind]' in said
     assert 'User-Ruling: D' in said
-    assert walls.has_remedy(said)
+    assert walls.names_its_door(said)
 
 
 @pytest.fixture
