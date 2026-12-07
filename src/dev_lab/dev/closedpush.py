@@ -12,9 +12,15 @@ integration branch and the trunk aside -- the newest PR of that head into the in
 kept as it stands and the new work goes to a fresh feature branch and its draft PR, never a reopen or a push onto
 the closed head (v1 #1116). A deletion and a tag are not judged.
 
-A forge that cannot be read, or a listing it answered incompletely, refuses differently: the close is UNKNOWN, so
-nothing is pushed anywhere and the door is the same push retried through the retry wrapper; an unread answer is
-never a pass.
+A closed PR governs only the INCARNATION of the branch it was opened on: a head deleted and then recreated
+(the D620/D598 cleanup, D558's task branch) keeps its old closed PR on the pair route, yet that PR's head commit is
+in no history the push carries. So a close whose head commit is not an ancestor of (or equal to) the pushed commit
+passes with a warning naming it; one in the pushed history, or whose ancestry cannot be read, still refuses.
+
+A forge that cannot be read refuses differently: the close is UNKNOWN, so nothing is pushed anywhere and the door
+is the same push retried through the retry wrapper. A forge that answered but whose listing stayed incomplete
+(``ListingIncomplete``: its listing and its pair route can never be reconciled) fails OPEN with a warning naming
+the disagreement and the read that settles it -- a wall that can never decide has no door.
 """
 
 from __future__ import annotations
@@ -37,14 +43,14 @@ from dev_lab.dev.refspec import pushed_refs
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['HOOK_ID', 'RULE', 'closed_unmerged', 'main', 'refusals']
+__all__ = ['HOOK_ID', 'RULE', 'closed_unmerged', 'git_ancestry', 'main', 'refusals']
 
 RULE: Final = 'NO-PUSH-ONTO-A-CLOSED-PR'
 #: The id this guard runs under in ``githooks/base.toml``.
 HOOK_ID: Final = 'closed-pr'
 
 _GIT: Final = shutil.which('git') or 'git'
-_UNREADABLE: Final = (ForgeCallFailed, ListingIncomplete, OSError, ValueError)
+_UNREADABLE: Final = (ForgeCallFailed, OSError, ValueError)
 
 
 def closed_unmerged(newest: PullRequest | None) -> PullRequest | None:
@@ -72,23 +78,69 @@ def _refusal(pull: PullRequest, branch: str, base: str) -> str:
     )
 
 
+def git_ancestry(root: Path) -> Callable[[str, str], bool | None]:
+    """Whether commit *old* is *new* or an ancestor of it in *root*; ``None`` when *new* itself is unknown there.
+
+    The pushed commit is always local, so a closed PR's head missing locally is in none of its history.
+    """
+
+    def ancestor(old: str, new: str) -> bool | None:
+        def git(*args: str) -> int:
+            done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, check=False, timeout=60)
+            return done.returncode
+
+        if git('cat-file', '-e', f'{new}^{{commit}}') != 0:
+            return None
+        if git('cat-file', '-e', f'{old}^{{commit}}') != 0:
+            return False
+        answer = git('merge-base', '--is-ancestor', old, new)
+        return {0: True, 1: False}.get(answer)
+
+    return ancestor
+
+
+def _previous_incarnation(pull: PullRequest, pushed: str, is_ancestor: Callable[[str, str], bool | None]) -> bool:
+    """Whether closed *pull* was opened on an earlier incarnation of the branch: its head is not in *pushed*'s past."""
+    return bool(pull.head_sha and pushed) and is_ancestor(pull.head_sha, pushed) is False
+
+
 def refusals(
-    root: Path, lines: str, *, integration: str = '', trunk: str = '', client: Callable[[], Client] | None = None
+    root: Path,
+    lines: str,
+    *,
+    integration: str = '',
+    trunk: str = '',
+    client: Callable[[], Client] | None = None,
+    is_ancestor: Callable[[str, str], bool | None] | None = None,
 ) -> list[str]:
-    """Every refusal for the push *lines* describe; *integration* and *trunk* default to *root*'s declaration."""
+    """Every refusal for the push *lines* describe; *integration* and *trunk* default to *root*'s declaration.
+
+    A pass this guard cannot confirm (an incomplete listing, a previous incarnation's close) is warned on stderr.
+    """
     if not integration:
         policy = load_policy(root)
         integration, trunk = policy.integration, policy.trunk
-    branches = [
-        ref.branch
+    pushed = {
+        ref.branch: ref.local_sha
         for ref in pushed_refs(lines.splitlines())
         if ref.branch and not ref.deleted and ref.branch not in {integration, trunk}
-    ]
+    }
+    branches = list(pushed)
     if not branches:
         return []
     try:
         forge = client_for(root) if client is None else client()
         newest = {branch: pr_by_head(forge, branch, integration) for branch in branches}
+    except ListingIncomplete as partial:
+        emit(
+            f'  WARNING: {RULE}: the forge answered, but its PR listing stayed incomplete (ListingIncomplete: '
+            f'{partial}), so its listing and its pair route for {", ".join(branches)} cannot be reconciled; the push '
+            f'proceeds UNJUDGED rather than refused forever. Settle it: `python -m dev_lab.dev.forge pr list --state '
+            f'all --head {branches[0]}` (then `pr view <N>`); a PR closed unmerged on this head means the work goes '
+            'to its task branch (D558)',
+            err=True,
+        )
+        return []
     except _UNREADABLE as failed:
         return [
             (
@@ -103,11 +155,22 @@ def refusals(
                 'rather than pushing the work under another name'
             )
         ]
-    return [
-        _refusal(pull, branch, integration)
-        for branch in branches
-        if (pull := closed_unmerged(newest[branch])) is not None
-    ]
+    ancestry = git_ancestry(root) if is_ancestor is None else is_ancestor
+    found = []
+    for branch in branches:
+        if (pull := closed_unmerged(newest[branch])) is None:
+            continue
+        if _previous_incarnation(pull, pushed[branch], ancestry):
+            emit(
+                f'  WARNING: {RULE}: PR #{pull.number} of {branch} was closed unmerged, but its head '
+                f'{pull.head_sha[:12]} is not in the history of the pushed {pushed[branch][:12]}: it closed a previous '
+                f'incarnation of {branch} (deleted and recreated), so it does not govern this push. Let an open PR '
+                f'govern it: `python -m dev_lab.dev.forge pr create --head {branch} --base {integration} --title ...`',
+                err=True,
+            )
+            continue
+        found.append(_refusal(pull, branch, integration))
+    return found
 
 
 def main(argv: Sequence[str] | None = None) -> int:
