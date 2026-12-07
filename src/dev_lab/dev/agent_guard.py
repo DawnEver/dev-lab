@@ -40,7 +40,7 @@ import json
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, cast
 
 from lab_commons.log import emit
 
@@ -50,6 +50,7 @@ from dev_lab.dev.agent_wiring import (
     CATALOG_REL,
     ENGINE_REL,
     HOOK_COMMAND,
+    HOOK_TRANSPORT,
     LAUNCHER_REL,
     RULES_REL,
     SETTINGS_REL,
@@ -57,6 +58,7 @@ from dev_lab.dev.agent_wiring import (
     WireRefused,
     declared,
     rows,
+    service_url,
 )
 from dev_lab.dev.agenthooks import STAMP, engine_source
 from dev_lab.dev.hook_adoption import repo_rules
@@ -65,6 +67,9 @@ from dev_lab.dev.kitretired import retire
 from dev_lab.dev.launcherplan import launcher_plan
 from dev_lab.dev.trackedrender import Kit, RenderRefused, check_render
 from dev_lab.dev.venvpath import running_interpreter
+
+#: Every URL a service row posts to starts here (the event and the door's query follow).
+_SERVICE_BASE: Final = service_url('').split('/hook/')[0] + '/hook/'
 
 __all__ = [
     'ABSENT',
@@ -265,6 +270,11 @@ def _inspect_wiring(path: Path, repo: Path) -> tuple[str, str]:
         settings = json.loads(path.read_text(encoding='utf-8'))
     except json.JSONDecodeError as error:
         return STALE, f'unreadable JSON ({error.msg}) -- the tool reads no hooks out of it'
+    return _inspect_served(settings, repo) if HOOK_TRANSPORT == 'http' else _inspect_engine_row(settings, repo)
+
+
+def _inspect_engine_row(settings: dict[str, Any], repo: Path) -> tuple[str, str]:
+    """The command transport: the engine row runs :data:`HOOK_COMMAND` on every shell call, and no drift."""
     commands = [str(hook.get('command', '')) for hook in _hook_entries(settings)]
     ours = [command for command in commands if Path(ENGINE_REL).name in command]
     if not ours:
@@ -275,6 +285,20 @@ def _inspect_wiring(path: Path, repo: Path) -> tuple[str, str]:
     if stale:
         return STALE, '; '.join(stale) + ' -- re-install to upgrade'
     return INSTALLED, f'PreToolUse {_MATCHER}: {HOOK_COMMAND}'
+
+
+def _inspect_served(settings: dict[str, Any], repo: Path) -> tuple[str, str]:
+    """The HTTP transport: a fail-closed post of every shell call to the resident service, and no drift."""
+    want = service_url('PreToolUse')
+    served = [hook for hook in _hook_entries(settings) if hook.get('url') == want]
+    if not served:
+        return ABSENT, f'no PreToolUse {_MATCHER} hook posts to the resident hook service ({want})'
+    if served[0].get('onFailure') != 'block':
+        return STALE, 'the PreToolUse service row lacks onFailure: block, so an unreachable service lets every call run'
+    stale = _drift_lines(settings, repo)
+    if stale:
+        return STALE, '; '.join(stale) + ' -- re-install to upgrade'
+    return INSTALLED, f'PreToolUse {_MATCHER}: {want} (fail closed)'
 
 
 def guard_installation(repo: Path) -> GuardReport:
@@ -309,17 +333,20 @@ def wire_settings(settings: dict[str, Any], root: Path | None = None) -> dict[st
         else:
             del hooks[event]
     for row in rows(root):
-        hook = {'type': 'command', 'command': row.command, 'timeout': row.timeout}
+        hook = row.hook()
         entry = {'matcher': row.matcher, 'hooks': [hook]} if row.matcher else {'hooks': [hook]}
         hooks.setdefault(row.event, []).append(entry)
     return out
 
 
 def _ours(hook: object) -> bool:
-    """Whether *hook* is a row the renderer owns: the engine, or the launcher running a ``dev_lab.dev`` module."""
-    command = str(hook.get('command', '')) if isinstance(hook, dict) else ''
+    """Whether *hook* is a row the renderer owns: the engine, a launched ``dev_lab.dev`` module, or a service post."""
+    if not isinstance(hook, dict):
+        return False
+    fields = cast('dict[str, object]', hook)
+    command, url = str(fields.get('command', '')), str(fields.get('url', ''))
     launched = Path(LAUNCHER_REL).name in command and '-m dev_lab.dev.' in command
-    return launched or Path(ENGINE_REL).name in command
+    return launched or Path(ENGINE_REL).name in command or url.startswith(_SERVICE_BASE)
 
 
 def _owned(settings: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -435,6 +462,10 @@ def install_guard(repo: Path, *, force: bool = False, kit: Kit | None = None) ->
     for path, data in writes.items():
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
+    if HOOK_TRANSPORT == 'http':  # the rows post with the per-user token; the session reads it from local settings
+        from dev_lab.dev.hookserve import wire_token  # noqa: PLC0415 -- the service only under its transport
+
+        actions.append(wire_token(repo))
     return (*actions, *filter(None, [retire(repo)]))
 
 
