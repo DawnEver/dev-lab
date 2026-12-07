@@ -446,6 +446,8 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgeorigin` -- the commit-msg ``Forge-Host:`` stamp a ``[priority] hosts`` entry matches.
 * :mod:`dev_lab.dev.forgetake` -- the claim pass of a tick: each ranked candidate claimed while it admits.
 * :mod:`dev_lab.dev.forgerequest` -- a request: a head's status-declared job ranked, admitted and run on the part path.
+* :mod:`dev_lab.dev.forgerequestfull` -- ``forge request full --sha``: re-queue an integration head's stalled full tier.
+* :mod:`dev_lab.dev.forgeseatrequest` -- a verification cluster seat runs a claimed request as a bounded Slurm job.
 * :mod:`dev_lab.dev.forgerequesthost` -- how a serve host treats a request: trust, the unadmitted reminder, its verdict.
 * :mod:`dev_lab.dev.forgerequestreap` -- a request carried to a moved head, expired at its deadline; issues drained.
 * :mod:`dev_lab.dev.forgerequestpaths` -- a tests request's files read at its sha: roots, blobs, refusals, placement.
@@ -601,10 +603,13 @@ docstring rather than being copied here -- and the NEXT module to arrive must sp
 * :mod:`dev_lab.dev.forgedraft` -- DRAFT-UNTIL-READY: ``pr create`` opens a draft; ``pr ready|draft <N>``; idle alarm.
 * :mod:`dev_lab.dev.forgegates` -- the ready and break-glass gates: one PR per task, evidence and D323 review at head.
 * :mod:`dev_lab.dev.breakglassfrozen` -- USER-FROZEN-FILES at break-glass: an unreceipted frozen change is refused.
+* :mod:`dev_lab.dev.breakglassstatic` -- OWNER-DAG and DECLARED-LAYOUT checked on a break-glass trial-merge tree.
 * :mod:`dev_lab.dev.forgeadmission` -- ``forge admission <PR>``: its gates from the live diff, one ``admission`` status.
 * :mod:`dev_lab.dev.forgelanding` -- the landing gate both merge doors ask: admission, frozen, HPC verdicts, review.
 * :mod:`dev_lab.dev.forgelandingboard` -- ``forge landing board``: each ready PR's age and gate; past 24 h named (D452).
 * :mod:`dev_lab.dev.forgeland` -- ``forge land N...`` (PROPOSED): each PR gated, checked, merged, re-checked; one line.
+* :mod:`dev_lab.dev.forgehome` -- the home of a family repo: the family catalogue names it, never a checkout's origin.
+* :mod:`dev_lab.dev.forgelandverdict` -- land verdicts resolved by the head they name, not the PR number they cite.
 * :mod:`dev_lab.dev.forgedeadline` -- one deadline over a whole forge verb: stopped past it, naming its phase.
 * :mod:`dev_lab.dev.forgegittimeout` -- a git timeout under a forge verb: retried, then a named diagnosis.
 * :mod:`dev_lab.dev.forgepause` -- ``forge landing pause|resume``: one labeled issue stops every landing (D132).

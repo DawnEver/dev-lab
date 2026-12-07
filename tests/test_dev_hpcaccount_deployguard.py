@@ -30,7 +30,9 @@ def _bash() -> str:
 
 def _unix(path: Path) -> str:
     probe = f'cygpath -u {path.as_posix()!r} 2>/dev/null || echo {path.as_posix()!r}'
-    return subprocess.run([_bash(), '-c', probe], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(
+        [_bash(), '-c', probe], capture_output=True, text=True, encoding='utf-8', check=True
+    ).stdout.strip()
 
 
 def _stubs(tmp_path: Path, **tools: str) -> Path:
@@ -45,8 +47,8 @@ def _stubs(tmp_path: Path, **tools: str) -> Path:
 def _run(tmp_path: Path, stubs: Path, script: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, 'STUBS': _unix(stubs)}
     line = f'export PATH="$STUBS:$PATH"; {script}'
-    return subprocess.run([_bash(), '-c', line], capture_output=True, text=True, env=env, cwd=tmp_path,
-                          timeout=timeout, check=False)  # fmt: skip
+    return subprocess.run([_bash(), '-c', line], capture_output=True, text=True, encoding='utf-8', env=env,
+                          cwd=tmp_path, timeout=timeout, check=False)  # fmt: skip
 
 
 def _target(tmp_path: Path) -> Target:

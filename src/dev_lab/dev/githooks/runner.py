@@ -207,7 +207,7 @@ def missing_executable(hook: Hook, executable: str, root: Path) -> str:
     """Row *hook* names an *executable* that is not there (a half-built venv): the row, the file, the door."""
     return (
         f'{hook.wall_rule()}: {hook.stage} row {hook.id} could not start: its executable {executable} does not exist '
-        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --sync in {root.as_posix()}\n'
+        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()}\n'
     )
 
 
