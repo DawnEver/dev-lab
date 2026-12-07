@@ -1,4 +1,4 @@
-"""TYPES-RATCHET: pyright's error counts per owner only fall, and a record never sits above a measurement."""
+"""TYPES-RATCHET: pyright's error counts per owner never rise; integration alone lowers the record."""
 
 from __future__ import annotations
 
@@ -39,13 +39,16 @@ def test_counts_read_errors_only_per_owner(tmp_path: Path) -> None:
     assert typecheck.counts(report, tmp_path, TREE) == {'alpha': 2, 'tests': 1}
 
 
-def test_the_ratchet_is_two_sided() -> None:
-    """PLANTED CONTROL: equal passes; a rise, a floor left above, a new owner and a stale one each refuse."""
+def test_above_refuses_and_below_passes_with_info() -> None:
+    """PLANTED CONTROL: a rise and a new owner refuse; equal, below and a stale owner pass, the slack named."""
     assert typecheck.problems({'alpha': 3}, {'alpha': 3}) == []
     assert 'a regression of 1' in typecheck.problems({'alpha': 4}, {'alpha': 3})[0]
-    assert 'lower the record to 2' in typecheck.problems({'alpha': 2}, {'alpha': 3})[0]
     assert 'record has no beta' in typecheck.problems({'alpha': 3, 'beta': 1}, {'alpha': 3})[0]
-    assert '(delete the entry)' in typecheck.problems({}, {'alpha': 3})[0]
+    assert typecheck.problems({'alpha': 2}, {'alpha': 3}) == []
+    assert typecheck.problems({}, {'alpha': 3}) == []
+    assert typecheck.slack({'alpha': 3}, {'alpha': 3}) == []
+    assert typecheck.slack({'alpha': 2}, {'alpha': 3}) == ['alpha: 1 below its recorded 3']
+    assert typecheck.slack({}, {'alpha': 3}) == ['alpha: 3 below its recorded 3']
 
 
 def test_the_running_platform_names_its_record() -> None:
@@ -79,8 +82,13 @@ def test_the_real_checker_judges_each_platform_against_its_own_record(tmp_path: 
     out = io.StringIO()
     assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.CLEAN, out.getvalue()
     out = io.StringIO()
-    assert typecheck.check(tmp_path, handle=out, platform='windows') == typecheck.FOUND
-    assert 'lower the record to 1' in out.getvalue()
+    assert typecheck.check(tmp_path, handle=out, platform='windows') == typecheck.CLEAN, out.getvalue()
+    assert 'alpha: 6 below its recorded 7' in out.getvalue()
+    assert 'integration lowers it at landing' in out.getvalue()
+    assert 'windows = { alpha = 7 }' in _text(tmp_path), 'a judged run never edits the record'
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.CLEAN
+    assert 'below' not in out.getvalue()
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='windows', write=True) == typecheck.CLEAN
     assert 'windows = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
     assert 'linux = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')

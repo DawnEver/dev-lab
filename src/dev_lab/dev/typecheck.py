@@ -1,4 +1,4 @@
-"""TYPES-RATCHET: pyright over a repo's ``[tool.pyright]``, its error counts per owner a ratchet that only falls.
+"""TYPES-RATCHET: pyright over a repo's ``[tool.pyright]``, its error counts per owner a ratchet that never rises.
 
 User ruling (consumer v1 ledger D107): type checking is a family mechanism. The family base is the
 ``[tool.pyright]`` section dev-lab owns (:data:`dev_lab.dev._famconfig_pyproject_rows.PYRIGHT`: ``src`` strict,
@@ -11,9 +11,12 @@ judged only against its own record (``--pythonplatform`` is passed, so ``--platf
 host). An
 owner is the child package of the repo's package a file lies in (``src/<package>/<owner>/...``, the OWNER-DAG
 owners), a module directly in the package counting as the package's own name, and any other file its top
-directory (``tests``, ``scripts``). Both sides refuse: a count ABOVE the record is a regression; a count BELOW it
-is a floor that must come down to what was measured, so the record never sits above a measurement and can only
-fall. An owner measured and unrecorded, or recorded and measured at zero, is refused the same way.
+directory (``tests``, ``scripts``). A count ABOVE the record is refused as a regression, and so is an owner
+measured and unrecorded. A count AT or BELOW it passes, the slack printed as information: the record is
+INTEGRATION'S fact, never a pull request's, so no pull request edits it -- every PR that removed a type error once
+had to rewrite the one shared record line, and any two such PRs conflicted on it. The record is lowered in one
+place, on integration after a landing, by the integrator running ``--write`` (integration takes only forge merges,
+so that is the integrator's own small PR, and no automatic integration writer runs pyright).
 
 A repo with no ``[tool.pyright]`` is not judged and says so: whether it must adopt the base is
 ``famtests.configrender.assert_every_section_is_owned``'s (a pending section is named there).
@@ -22,9 +25,10 @@ Astral's ``ty`` is a documented future option (docs-src/dev/refusals.md#types-ra
 judges.
 
 Exit codes follow :func:`dev_lab.dev.reports.read_lint`: ``0`` clean, ``1`` refused (printed), ``2`` pyright did
-not run. ``--write`` records the platform's measured counts -- an owner's first count, or a lower one after a fix;
-it refuses to raise a recorded count, so the record only falls. A platform with no record is refused; its first
-record is written once with ``--record-platform``, which refuses a platform already recorded.
+not run. ``--write`` is integration's door: it records the platform's measured counts (an owner's first count, or
+a lower one, an owner measured at zero dropping out); it refuses to raise a recorded count, so the record only
+falls. A platform with no record is refused; its first record is written once with ``--record-platform``, which
+refuses a platform already recorded.
 """
 
 from __future__ import annotations
@@ -62,6 +66,7 @@ __all__ = [
     'owner',
     'platform_key',
     'problems',
+    'slack',
 ]
 
 RULE_ID: Final = 'TYPES-RATCHET'
@@ -71,10 +76,9 @@ ERRORED: Final = 2
 
 #: What a missing checker is fixed by: pyright ships in the ``dev-lab[test]`` kit.
 INSTALL_DOOR: Final = 'python -m dev_lab.dev.dep --sync (pyright ships in the dev-lab[test] extra)'
-_DOOR: Final = (
-    'fix the type errors, then record the lower count with `python -m dev_lab.dev.typecheck --write`; '
-    'a count may never be raised by hand'
-)
+_DOOR: Final = 'fix the type errors; a count may never be raised by hand'
+#: What a count below its record says: information, never a refusal (no pull request edits the record).
+_SLACK: Final = 'integration lowers it at landing (`python -m dev_lab.dev.typecheck --write` there)'
 _RECORD_DOOR: Final = 'record it once with `python -m dev_lab.dev.typecheck --record-platform{flag}`'
 #: ``sys.platform`` -> the record's key and pyright's ``--pythonplatform`` value.
 _PLATFORMS: Final = {'linux': ('linux', 'Linux'), 'win32': ('windows', 'Windows'), 'darwin': ('darwin', 'Darwin')}
@@ -121,7 +125,7 @@ def counts(report: Mapping[str, object], root: Path, tree: PythonTree | None) ->
 
 
 def problems(measured: Mapping[str, int], recorded: Mapping[str, int]) -> list[str]:
-    """Every way *measured* is not exactly *recorded*: a rise, a floor left above its measurement, a stray owner."""
+    """Every refusal of *measured* against *recorded*: a count above its record, an owner the record lacks."""
     out: list[str] = []
     for name in sorted(set(measured) | set(recorded)):
         now, floor = measured.get(name, 0), recorded.get(name)
@@ -129,12 +133,16 @@ def problems(measured: Mapping[str, int], recorded: Mapping[str, int]) -> list[s
             out.append(f"{name}: {now} type error(s), and the platform's types record has no {name}")
         elif now > floor:
             out.append(f'{name}: {now} type error(s), above its recorded {floor} -- a regression of {now - floor}')
-        elif now < floor:
-            out.append(
-                f'{name}: {now} type error(s), below its recorded {floor} -- lower the record to {now}'
-                + (' (delete the entry)' if now == 0 else '')
-            )
     return out
+
+
+def slack(measured: Mapping[str, int], recorded: Mapping[str, int]) -> list[str]:
+    """Every owner measured below its record, by how much: information that integration lowers it, never a refusal."""
+    return [
+        f'{name}: {floor - measured.get(name, 0)} below its recorded {floor}'
+        for name, floor in sorted(recorded.items())
+        if measured.get(name, 0) < floor
+    ]
 
 
 def _shape_door(errors: object, key: str) -> str:
@@ -264,7 +272,11 @@ def check(
     found = problems(measured, recorded)
     lines = [f'{RULE_ID}: {len(found)} {key} refusal(s)', *found, f'door: {_DOOR}', _DETAILS] if found else []
     # A pass is not spelled `<RULE>: ...`, the shape of a refusal: the wall recorder would log it as a doorless wall.
-    held = f'types ratchet holds ({RULE_ID}): {sum(measured.values())} {key} type error(s), every owner at its record'
+    below = slack(measured, recorded)
+    held = (
+        f'types ratchet holds ({RULE_ID}): {sum(measured.values())} {key} type error(s), no owner above its record'
+        + (f'; {", ".join(below)} -- {_SLACK}' if below else '')
+    )
     handle.write('\n'.join(lines or [held]))
     handle.write('\n')
     return FOUND if found else CLEAN
@@ -275,7 +287,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.typecheck', description=__doc__.splitlines()[0])
     parser.add_argument('--platform', choices=sorted(_KEYS), help='the platform measured (default: the running one)')
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument('--write', action='store_true', help="lower the platform's record in pyproject.toml")
+    mode.add_argument(
+        '--write',
+        action='store_true',
+        help="lower the platform's record in pyproject.toml (integration's door, at landing)",
+    )
     mode.add_argument('--record-platform', action='store_true', help="write a platform's FIRST record")
     parsed = parser.parse_args(argv)
     return check(
