@@ -19,14 +19,17 @@ from typing import Any, Final, Protocol
 import lab_commons.launch as _door
 from lab_commons.temp import TEMP_PREFIX
 
+from dev_lab.dev import breakglassfrozen
 from dev_lab.dev.branchsetmigrate import merge_branchset
 from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgeapp import installation
 from dev_lab.dev.forgecred import authorization
+from dev_lab.dev.forgelabels import labeled_issues
 from dev_lab.dev.forgemergecall import merge
 from dev_lab.dev.forgepause import Pause, paused
-from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.forgepulls import comment_list, pr_list
+from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.forgestatus import CommitStatus, fingerprints_at, status_list
 from dev_lab.dev.forgework import Client, Transport, forge_transport
 from dev_lab.dev.harness import child_env
@@ -47,6 +50,7 @@ __all__ = [
     'credential',
     'fast_forward',
     'merge_at',
+    'tree_walls',
 ]
 
 _GIT: Final = shutil.which('git') or 'git'
@@ -165,6 +169,42 @@ def merge_at(url: str, header: str, pr: int, *, sha: str, integration: str, mess
         return merged
 
 
+#: The label of the board issue (D410) whose comments carry ``LAND`` / ``CC`` / ``FIX`` lines beside each PR thread.
+BOARD_LABEL: Final = 'board'
+
+
+def tree_walls(url: str, header: str, pr: int, *, base: str, head: str) -> tuple[str, tuple[str, ...]]:
+    """``(conflict, frozen)`` of PR *pr*'s *head* into *url*'s *base*: auto-land's CONFLICT and FROZEN gates.
+
+    *conflict* is ``''`` when ``git merge-tree --write-tree`` of *head* into *base*'s tip is clean, else the paths;
+    *frozen* is :func:`dev_lab.dev.breakglassfrozen.problems` (the frozen pre-commit's own predicate) at *head*.
+    A throwaway clone with whole objects (frozen's own git reads carry no credential, so nothing may be fetched
+    lazily); *header* reaches git through the environment, never argv. Run only once the comment gates pass, so a
+    clone is made per landing candidate, not per PR per tick. Raises ``OSError`` when the refs cannot be fetched.
+    """
+    env = _env(header)
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}autoland-tree-') as held:
+        where = Path(held)
+        _git(where, env, 'init', '-q')
+        _git(where, env, 'remote', 'add', 'origin', url)
+        wanted = (f'+refs/heads/{base}:refs/remotes/origin/{base}', f'+refs/pull/{pr}/head:refs/h')
+        if (got := _git(where, env, 'fetch', '-q', 'origin', *wanted)).returncode != 0:
+            msg = f'fetching {base} and #{pr} head failed: {got.stderr.strip()[-300:]}'
+            raise OSError(msg)
+        if (found := _git(where, env, 'rev-parse', 'refs/h').stdout.strip()) != head:
+            return f'#{pr} head is {found[:12]}, not the judged {head[:12]}', ()
+        tree = _git(where, env, 'merge-tree', '--write-tree', '--name-only', f'refs/remotes/origin/{base}', head)
+        conflict = ''
+        if tree.returncode != 0:
+            paths = ', '.join(tree.stdout.split('\n\n')[0].splitlines()[1:]) or tree.stderr.strip()[-300:]
+            conflict = f'{head[:12]} conflicts with {base} on {paths}: sync it'
+        manifest = _git(where, env, 'show', f'{head}:pyproject.toml')
+        if manifest.returncode == 0:  # frozen reads the declaration from the root it judges
+            (where / 'pyproject.toml').write_text(manifest.stdout, encoding='utf-8')
+        frozen = breakglassfrozen.problems(where, base, head, fetch=lambda _root: None)
+        return conflict, tuple(frozen)
+
+
 def clean_folds_at(
     url: str, header: str, client: Client, number: int, *, landed_as: str, policy: Policy,
     ephemeral: Callable[[str], bool],
@@ -260,6 +300,22 @@ class Forge(Protocol):
         """Close and delete what landed PR *number* folds (:func:`clean_folds_at`); the line said. Never raises."""
         ...
 
+    def author_seat(self, number: int) -> str:
+        """The seat of the provenance stamp opening PR *number*'s body, ``''`` when none (auto-land)."""
+        ...
+
+    def changed_paths(self, number: int) -> tuple[str, ...]:
+        """Every path PR *number* changes against its base (auto-land's compile gate)."""
+        ...
+
+    def board_comments(self, number: int) -> Sequence[tuple[int, str]]:
+        """``(id, body)`` of PR *number*'s thread and every open board issue's comments (auto-land's verdicts)."""
+        ...
+
+    def tree_walls(self, number: int, base: str, head: str) -> tuple[str, tuple[str, ...]]:
+        """``(conflict, frozen)`` of *head* into *base* (:func:`tree_walls`)."""
+        ...
+
 
 class ClientForge:
     """:class:`Forge` over the family's forge client of *url*'s backend, presenting *token*."""
@@ -343,6 +399,24 @@ class ClientForge:
             self._url, self._header, self._client, number, landed_as=landed_as, policy=policy,
             ephemeral=declared.is_ephemeral,
         )  # fmt: skip
+
+    def author_seat(self, number: int) -> str:
+        """The seat of the ``[machine · agent · branch]`` stamp opening PR *number*'s body."""
+        return seat_of(self._client.pr_view(number).body)
+
+    def changed_paths(self, number: int) -> tuple[str, ...]:
+        """The ``b/`` path of every ``diff --git`` header of PR *number*'s diff."""
+        heads = (line for line in self._client.pull_diff(number).splitlines() if line.startswith('diff --git '))
+        return tuple(dict.fromkeys(line.rsplit(' b/', 1)[-1] for line in heads))
+
+    def board_comments(self, number: int) -> Sequence[tuple[int, str]]:
+        """PR *number*'s thread, then each open issue labeled :data:`BOARD_LABEL`, as ``(id, body)``."""
+        threads = dict.fromkeys((number, *labeled_issues(self._client, BOARD_LABEL)))
+        return [(one.id, one.body) for thread in threads for one in comment_list(self._client, thread)]
+
+    def tree_walls(self, number: int, base: str, head: str) -> tuple[str, tuple[str, ...]]:
+        """``(conflict, frozen)`` of *head* into *base*, read as the break-glass identity (:func:`tree_walls`)."""
+        return tree_walls(self._url, self._header, number, base=base, head=head)
 
     def merge(self, number: int, *, head: str, message: str) -> str:
         """Merge PR *number* at *head* (:func:`dev_lab.dev.forgemergecall.merge`, either backend); the delete line.

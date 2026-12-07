@@ -506,6 +506,55 @@ ruleset, `pull_request` on integration; Gitea: the break-glass login in the trun
 - Integrate by merge only: a rebase leaves no merge commit to audit.
 - Not seen: a fixture or helper changed under an unchanged test body.
 
+## Auto-land on review (PROPOSED)
+
+PROPOSED (D267, D384), behind a switch that stays OFF until the user's receipt. The rule: **a review LAND, and a
+compile check where one is owed, land the PR automatically; the integrator handles only exceptions.**
+
+The break-glass host's tick (`dev_lab.ops.breakglass.Server.tick`, the one place holding the merge identity) reads
+every open, non-draft PR into a served repo's integration branch, judges it by `dev_lab.ops.autoland.judge`, and
+merges it at its head only when every gate passes. No wave is needed: the gates are the consent.
+
+| Gate | Passes when |
+|---|---|
+| `LAND` | a `LAND <sha>` line by a declared reviewer seat that is not the PR's author seat (the stamp opening the PR body; a PR with no stamp has no provable author and never passes) |
+| `CC` | the head touches a compile path (default `rust/`, `*.rs`, `Cargo.toml`, `Cargo.lock`): the latest `CC <sha>: pass\|fail` of a declared compile-check seat says `pass` |
+| `HEAD` | the `LAND` (and `CC`) sha is the PR's current head; a line for an older head is named, never counted |
+| `CONFLICT` | `git merge-tree --write-tree` of the head into the integration tip is clean |
+| `FROZEN` | no `freeze.toml` / `layout.toml` / `dependencies.toml` row changed without the user's receipt (`dev_lab.dev.breakglassfrozen.problems`, the frozen pre-commit's own predicate) |
+| `FIX` | no `FIX <sha>: <finding>` line names the head (a fix is a new push, so a new head clears it) |
+
+The landing pause (`forge landing pause`) and the `hold` label still stop it. Tests are NOT a gate of this table
+(the rule as given): the merge is the break-glass identity's forced merge. **Open question for the review:** add
+the head's `tests/<part>` parts as a seventh gate.
+
+**Board-comment grammar.** Lines are read from the PR's own thread and every open issue labeled `board` (D410).
+Each line opens its line (leading spaces allowed); its seat is the `[machine · agent · branch]` stamp opening the
+comment, the same reading first review uses (`dev_lab.dev.forgestamp.seat_of`). `<sha>` is 7-40 hex digits,
+matched as a prefix of the head.
+
+```
+LAND <sha>                 # the review verdict
+CC <sha>: pass|fail        # the compile check (cargo check / clippy) at <sha>
+FIX <sha>: <finding>       # blocks <sha>; anyone may post one
+```
+
+**Who may post.** Declared in the host file (hosts-config), never hard-coded:
+
+```toml
+[ops.breakglass.autoland]
+enabled = false                         # the switch; OFF until the user approves
+reviewers = ["<seat>", ...]             # seats whose LAND counts
+compile_check = ["<seat>", ...]         # seats whose CC counts
+compile_paths = ["rust/", "*.rs", "Cargo.toml", "Cargo.lock"]   # optional: what owes a CC
+```
+
+**One comment per (PR, head, cause).** A PR the gates hold gets ONE `AUTO-LAND waits` comment naming every missing
+gate, and nothing more until its head or its set of missing gates changes. The same store
+(`<state>/notices.json`, `dev_lab.ops.notices`) bounds the break-glass sweep's `NOT MERGED` comment, which until now
+re-posted every tick on a PR its merge kept failing (#1724); a cause is compared with its shas masked, so an
+integration tip that moved is not a new cause.
+
 ## Resolving a conflict
 
 - Every resolution is decided by the family principles (the family section of `AGENTS.md`), not by one rule.

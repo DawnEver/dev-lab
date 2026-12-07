@@ -1328,3 +1328,124 @@ def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never
     assert host.config.breakglass is not None
     audit = Path(host.config.breakglass.log).read_text(encoding='utf-8')
     assert 'folds NOT cleaned' in audit, 'the landing log carries the failed cleanup'
+
+
+def test_a_not_merged_the_merge_keeps_failing_is_commented_once_per_head_and_cause(host: Host) -> None:
+    """#1724 carried a NOT MERGED comment every 5 minutes: one comment per (PR, head, cause), the audit per try."""
+    host.open()
+    host.forge.refuse_merge = MergeRefused(
+        'conflicts with integrate/main', ForgeCallFailed(Report(('POST', '/m'), (), 1))
+    )
+    host.forge.holds = False
+    for _ in range(3):
+        with pytest.raises(BreakglassRefused):
+            host.merge()
+    assert sum('NOT MERGED' in body for body in _comments(host)) == 1
+    host.forge.head = 'f' * 40  # a new head is a new notice
+    with pytest.raises(BreakglassRefused):
+        host.merge(head='f' * 40)
+    assert sum('NOT MERGED' in body for body in _comments(host)) == 2
+
+
+REVIEWER, AUTHOR = 'rev-seat', 'author-seat'
+AUTOLAND = f'[ops.breakglass.autoland]\nenabled = true\nreviewers = ["{REVIEWER}"]\ncompile_check = ["cc-seat"]\n'
+
+
+@dataclass
+class _Reviewed(FakeForge):
+    """A forge listing PR 7 with its author seat, changed paths, board comments and tree judges."""
+
+    author: str = AUTHOR
+    paths: tuple[str, ...] = ('src/a.py',)
+    board: list[str] = field(default_factory=list)
+    conflict: str = ''
+    trees: list[str] = field(default_factory=list)
+
+    def open_pulls(self) -> list[Pull]:
+        return [Pull(7, self.base, self.head, draft=False)]
+
+    def author_seat(self, number: int) -> str:
+        del number
+        return self.author
+
+    def changed_paths(self, number: int) -> tuple[str, ...]:
+        del number
+        return self.paths
+
+    def board_comments(self, number: int) -> list[tuple[int, str]]:
+        del number
+        return list(enumerate(self.board))
+
+    def tree_walls(self, number: int, base: str, head: str) -> tuple[str, tuple[str, ...]]:
+        self.trees.append(f'{number}:{base}@{head}')
+        return self.conflict, ()
+
+    def said(self, seat: str, line: str) -> None:
+        self.board.append(f'[{seat} · claude · pr/x/integration]\n{line}')
+
+
+def _autoland_host(tmp_path: Path, *, extra: str = AUTOLAND) -> Host:
+    return Host(config(tmp_path, [], extra=extra, glass=(GLASS[0],)), forge=_Reviewed())
+
+
+def _merges(host: Host) -> list[str]:
+    return [str(call[2]) for call in host.forge.calls if call[0] == 'merge']
+
+
+def test_autoland_is_off_by_default_and_reads_nothing(tmp_path: Path) -> None:
+    host = _autoland_host(tmp_path, extra='')
+    assert isinstance(host.forge, _Reviewed)
+    host.forge.said(REVIEWER, f'LAND {HEAD}')
+    host.server.tick()
+    assert _merges(host) == []
+    assert _comments(host) == []
+
+
+def test_autoland_lands_a_reviewed_head_without_a_wave(tmp_path: Path) -> None:
+    host = _autoland_host(tmp_path)
+    assert isinstance(host.forge, _Reviewed)
+    host.forge.said(REVIEWER, f'LAND {HEAD[:9]}')
+    said = host.server.tick()
+    assert f'auto-landed {ALPHA}#7' in said, said
+    assert _merges(host)
+    assert 'Auto-Land: ' in _merges(host)[0]
+    assert 'Break-Glass' not in _merges(host)[0]
+    assert host.forge.trees == [f'7:integrate/main@{HEAD}']
+
+
+def test_autoland_waits_and_says_so_once_per_head_and_missing_gates(tmp_path: Path) -> None:
+    host = _autoland_host(tmp_path)
+    assert isinstance(host.forge, _Reviewed)
+    host.forge.paths = ('rust/crates/a/src/lib.rs',)
+    host.server.tick()
+    host.server.tick()
+    assert len(_comments(host)) == 1
+    assert '- LAND:' in _comments(host)[0]
+    assert host.forge.trees == []  # no clone while a comment gate holds
+    host.forge.said(REVIEWER, f'LAND {HEAD}')
+    host.server.tick()
+    host.server.tick()
+    assert len(_comments(host)) == 2
+    assert '- CC:' in _comments(host)[1]
+    assert _merges(host) == []
+    host.forge.said('cc-seat', f'CC {HEAD}: pass')
+    host.server.tick()
+    assert len(_merges(host)) == 1
+
+
+def test_autoland_never_counts_the_authors_own_land_nor_lands_while_paused_or_conflicted(tmp_path: Path) -> None:
+    host = _autoland_host(tmp_path)
+    assert isinstance(host.forge, _Reviewed)
+    host.forge.author = REVIEWER
+    host.forge.said(REVIEWER, f'LAND {HEAD}')
+    host.server.tick()
+    assert _merges(host) == []
+    host.forge.author = AUTHOR
+    host.forge.conflict = 'src/a.py'
+    host.server.tick()
+    assert _merges(host) == []
+    assert '- CONFLICT:' in _comments(host)[-1]
+    host.forge.conflict = ''
+    host.forge.pause = Pause(9, 'integrator', '2026-12-07T00:00:00Z', 'investigating')
+    host.server.tick()
+    assert _merges(host) == []

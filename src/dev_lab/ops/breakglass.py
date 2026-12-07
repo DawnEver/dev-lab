@@ -64,6 +64,14 @@ ALERTS (user rulings 2026-11-04, "one final acceptance is enough"): a wave sends
 opening key, the window, every merge with its full head and reason) when it ENDS, and only if it merged; opening, each
 merge and an empty wave are audited only, and nothing reminds. Delivery is recorded on the wave (``summarized``), so
 the summary goes once however often the tick runs. Refusals, failures and a lockout still alert: they are no merge.
+
+ONE COMMENT PER (PR, HEAD, CAUSE) (:mod:`dev_lab.ops.notices`): a ``NOT MERGED`` the sweep would repeat every tick
+(#1724) is posted once; the audit still records each try.
+
+AUTO-LAND ON REVIEW (PROPOSED, OFF until the user's receipt; :mod:`dev_lab.ops.autoland`): with
+``[ops.breakglass.autoland] enabled``, the tick also lands -- outside any wave -- each PR whose reviewed head clears
+every gate (:mod:`dev_lab.ops.autolandsweep`), through the same admission as a merge (served, open, into
+integration, at the head shown, not paused, not held), and says once per (PR, head, missing gates) what holds the rest.
 """
 
 from __future__ import annotations
@@ -90,12 +98,15 @@ from dev_lab.dev.roles import RELOCK, TESTS, roles_of_url
 from dev_lab.ops import relockwatch
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
+from dev_lab.ops.autoland import Missing, Roster
+from dev_lab.ops.autolandsweep import sweep as autoland_sweep
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
 from dev_lab.ops.config import Breakglass, OpsConfig, repo_name
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
+from dev_lab.ops.notices import Notices, cause_key
 from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
@@ -154,6 +165,15 @@ def merge_message(pr: int, integration: str, reason: str, wave: str, at: str = '
     """The merge commit's message: what it is, then the ``Break-Glass`` trailer -- and ``Landed: <at>`` when named."""
     landed = f'\n{LANDED}: {at}' if at else ''
     return f'chore(merge): break-glass #{pr} into {integration} (wave {wave})\n\n{BREAK_GLASS}: {reason}{landed}\n'
+
+
+#: The trailer of an auto-landed merge commit (no ``Break-Glass``: no wave was used, so no follow-up is owed).
+AUTO_LAND: Final = 'Auto-Land'
+
+
+def autoland_message(pr: int, integration: str, reason: str) -> str:
+    """An auto-landed merge commit's message: what it is, then the ``Auto-Land`` trailer."""
+    return f'chore(merge): auto-land #{pr} into {integration} (reviewed)\n\n{AUTO_LAND}: {reason}\n'
 
 
 def _bounds(params: object, role: Breakglass) -> tuple[float, int]:
@@ -346,8 +366,10 @@ class Server:
         except (OSError, ValueError) as error:  # judged by the re-read branch below, never by the call's answer
             failed = error
         tip, cause = judged(forge.contains, integration, head, failed)
-        if cause:  # the branch does not hold it: said so on the PR, then refused (MergeRefused: its cause and door)
-            self._comment(forge, pr, not_merged_text(held.id, head, integration, cause))
+        if cause:  # the branch does not hold it: said so ONCE on the PR, then refused (MergeRefused: cause and door)
+            self._notice(
+                forge, pr, key=cause_key(repo, pr, head, cause), body=not_merged_text(held.id, head, integration, cause)
+            )
             if failed is None or isinstance(failed, MergeRefused):
                 raise BreakglassRefused(cause if failed is None else str(failed)) from failed
             raise failed
@@ -370,6 +392,13 @@ class Server:
             self._close(held)
             said += f'; the cap of {held.max_merges} ended the wave'
         return said
+
+    def _notice(self, forge: Forge, pr: int, *, key: str, body: str) -> bool:
+        """Post *body* only the first time *key* (:func:`~dev_lab.ops.notices.cause_key`) is said."""
+        if not Notices(self.state / 'notices.json').fresh(key):
+            self._audit({'pr': pr, 'outcome': f'notice already said: {key}'})
+            return False
+        return self._comment(forge, pr, body)
 
     def _comment(self, forge: Forge, pr: int, body: str) -> bool:
         """Post *body* on PR *pr*; a failure is audited and never undoes what the branch holds."""
@@ -481,12 +510,66 @@ class Server:
         """
         landed = sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
+        landed += self._autoland()
         watched = self._watch_relocks()
         with exclusive(self.state):
             for wave in waves.held(self.state):
                 if wave.closed is not None:
                     self._summarize(wave)
             return '\n'.join([*landed, *watched, self._status(None)])
+
+    def _autoland(self) -> list[str]:
+        """The auto-land sweep (PROPOSED) when the host file enables it; nothing read while it is OFF."""
+        roster = Roster.from_table(self.role.autoland)
+        if not roster.enabled:
+            return []
+        return autoland_sweep(self.role.repos, self.forge_for, roster, land=self._locked_autoland,
+                              wait=self._autoland_wait, refused=BreakglassRefused)  # fmt: skip
+
+    def _autoland_wait(self, repo: str, pr: int, head: str, integration: str, missing: list[Missing]) -> None:
+        """Say ONCE per (PR, head, missing gates) what holds *head*; the next tick re-judges it silently."""
+        url = self.role.repo(repo)
+        if url is None:
+            return
+        gates = ', '.join(one.gate for one in missing)
+        if not Notices(self.state / 'notices.json').fresh(cause_key(repo, pr, head, f'autoland waits: {gates}')):
+            return
+        body = '\n'.join([f'AUTO-LAND (PROPOSED) of {head[:12]} into {integration} waits:',
+                          *(f'- {one.gate}: {one.why}' for one in missing),
+                          'Gates: docs-src/dev/integration.md "Auto-land on review" (dev-lab).'])  # fmt: skip
+        self._comment(self.forge_for(url), pr, body)
+        self._audit({'repo': repo, 'pr': pr, 'head': head, 'outcome': f'autoland waits: {gates}'})
+
+    def _locked_autoland(self, asked: requests.Merge) -> str | None:
+        with exclusive(self.state):
+            try:
+                return self._autoland_merge(asked)
+            except HeldBack as wanted:
+                self._audit({'repo': asked.repo, 'pr': asked.pr, 'outcome': f'autoland skipped: {wanted}'})
+                return None
+
+    def _autoland_merge(self, asked: requests.Merge) -> str:
+        """Land a head every auto-land gate cleared: :meth:`_admit`, the forge merge, the re-read branch the judge."""
+        forge, policy = self._admit(asked)
+        integration, head, pr = policy.integration, asked.head, asked.pr
+        failed: Exception | None = None
+        deleted = ''
+        try:
+            deleted = forge.merge(pr, head=head, message=autoland_message(pr, integration, asked.reason))
+        except (OSError, ValueError) as error:  # judged by the re-read branch below, never by the call's answer
+            failed = error
+        tip, cause = judged(forge.contains, integration, head, failed)
+        if cause:
+            text = f'AUTO-LAND of {head[:12]} into {integration} NOT MERGED: {cause}'
+            self._notice(forge, pr, key=cause_key(asked.repo, pr, head, cause), body=text)
+            raise BreakglassRefused(cause)
+        self._audit({'outcome': 'auto-landed', 'repo': asked.repo, 'pr': pr, 'head': head, 'tip': tip,
+                     'reason': asked.reason})  # fmt: skip
+        said = f'auto-landed {asked.repo}#{pr} at {head[:12]} into {integration} ({integration} at {tip[:12]})'
+        self._comment(forge, pr, f'AUTO-LAND of {head[:12]} into {integration}, merged ({integration} at {tip[:12]}). '
+                                 f'Reason: {asked.reason}')  # fmt: skip
+        folds = forge.clean_folds(pr, landed_as=tip, policy=policy)
+        return '; '.join(one for one in (said, deleted, folds) if one)
 
     def _watch_relocks(self) -> list[str]:
         """RELOCK-IS-CURRENT (PROPOSED, :mod:`dev_lab.ops.relockwatch`) over every served repo; never fatal.

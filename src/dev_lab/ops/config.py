@@ -32,6 +32,7 @@ from dev_lab.dev.tablequantity import quantity
 from dev_lab.dev.tablequantity import values as quantities
 from dev_lab.dev.taskkeys import require_bundle
 from dev_lab.ops import clientkeys
+from dev_lab.ops.autoland import Roster
 from dev_lab.ops.backuprole import Backup, Offsite
 from dev_lab.ops.caddy import Caddy, Status
 from dev_lab.ops.configretired import refuse as refuse_retired
@@ -178,6 +179,8 @@ class Breakglass(Placement, HttpsDoor):
     install renders it as the ``[family]`` table of the machine file its serve and tick read
     (:data:`dev_lab.ops.install.BREAKGLASS_MACHINE`, :func:`dev_lab.ops.install.family_env`).
     The ``https_*`` keys declare its HTTPS door (:class:`~dev_lab.ops.httpsdoor.HttpsDoor`).
+    ``autoland`` is the auto-land on review table (PROPOSED, :class:`dev_lab.ops.autoland.Roster`): its switch,
+    who may post ``LAND`` and ``CC``, and what owes a ``CC``; absent, it is OFF.
     """
 
     account: str
@@ -192,10 +195,12 @@ class Breakglass(Placement, HttpsDoor):
     max_merges_max: int = WAVE_MERGES
     tick: str = 'hourly'
     family: Mapping[str, Any] = field(default_factory=dict)
+    autoland: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Refuse a declaration that lies (see the class docstring)."""
         HttpsDoor.__post_init__(self)
+        Roster.from_table(self.autoland)
         served_by(self.repos, self.tokens, self.apps, '[ops.breakglass]')
         if self.family and not self.family.get('source'):
             msg = '[ops.breakglass.family] names no source (the family file on this host)'
