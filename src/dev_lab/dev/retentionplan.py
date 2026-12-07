@@ -112,6 +112,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
+from lab_commons.hpc.home import QUOTA
 from lab_commons.hpc.layout import ROOT
 from lab_commons.hpc.records import stream_sources
 from lab_commons.hpc.retired import refuse_retired_keys
@@ -186,8 +187,11 @@ class Policy:
     slurm_out: float = quantity('duration', 7 * _DAY, retired=('slurm_out_days', 'd'))
     uv_prune: bool = True
     uv_cache_age: float = quantity('duration', 3 * _DAY)  # the account uv cache is cleaned whole this often
-    pressure: float = 0.85  # the WARNING line too (dev_lab.dev.quotawatch): warned and trying harder are one fact
-    refuse: float = 0.95  # the refuse-new-work line: no deploy build, tick refresh or claim at or past it
+    # Both lines default to lab_commons' home door (QUOTA: soft 0.80, hard 0.90), the ONE place they are set: at
+    # its hard line ``run submit`` is refused (HOME-QUOTA-HARD), so a refuse line above it (0.95, until 2026-12-07)
+    # let the door stop every run while retention still judged the account below its own line and never got harder.
+    pressure: float = QUOTA.soft  # the WARNING line too (dev_lab.dev.quotawatch): warned and trying harder are one fact
+    refuse: float = QUOTA.hard  # the refuse-new-work line: no deploy build, tick refresh or claim at or past it
     target: float = 0.70
     collect_files: int = 16
     runs_keep: int = 2  # the newest failed runs per part whose tree stays live; older cited trees are packed
