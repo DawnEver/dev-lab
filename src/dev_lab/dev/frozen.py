@@ -53,7 +53,6 @@ import hashlib
 import json
 import re
 import shutil
-import subprocess
 import sys
 import time
 import tomllib
@@ -61,6 +60,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
+
+import lab_commons.launch as _launch
 
 from dev_lab.dev import _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
@@ -424,7 +425,7 @@ def _git_with(root: Path, data: bytes, *args: str, index: Path | None = None) ->
 
     env = child_env({'GIT_INDEX_FILE': str(index)}) if index else None
     command = ['git', *args]
-    done = subprocess.run(command, cwd=root, input=data, capture_output=True, check=False, timeout=60, env=env)
+    done = _launch.run(command, cwd=root, input=data, capture_output=True, check=False, timeout=60, env=env)
     if done.returncode != 0:
         msg = f'git {" ".join(args)} failed in {root}: {done.stderr.decode("utf-8", "replace").strip()}'
         raise RuntimeError(msg)

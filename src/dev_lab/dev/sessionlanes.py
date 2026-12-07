@@ -41,6 +41,7 @@ from pathlib import Path
 from typing import Final
 
 from lab_commons.config import section
+from lab_commons.log import emit
 
 from dev_lab.dev import harness
 from dev_lab.dev.checkout import git_answer
@@ -301,7 +302,7 @@ def main(argv: list[str] | None = None) -> int:
     """:data:`ALL_DOOR`: every lane of the current repository holding leftover state, no budget. Always 0."""
     del argv
     for line in leftovers(Path.cwd(), since=0.0):
-        print(line)  # noqa: T201 -- the door's whole output
+        emit(line)
     return 0
 
 
