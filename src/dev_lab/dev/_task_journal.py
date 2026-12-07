@@ -137,11 +137,12 @@ def decide(
     (:mod:`dev_lab.dev.taskasks`). Only a user ruling closes a question, so *answers* refuses, writing nothing,
     unless *reason* is proven the user's words.
 
-    With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
-    and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
-    committed, the body regenerated from the journal and one comment ``D<n>: <text> (supersedes ...)`` posted. No
-    path broadcasts without the row. *dry_run* validates the row and reaches no forge. A leading ``D<n>:`` in *text*
-    is stripped: the journal mints the id, and the user's words start after it.
+    With *broadcast* the ONE step continues: the body of the ONE issue playing the ``TASK.md`` ``broadcast:`` role
+    (found by its label, zero or two refused) is read first and a hand edit refuses before anything is written (unless
+    *replace_hand_edit*); then the row is journaled and committed, the body regenerated from the journal and one comment
+    ``D<n>: <text> (supersedes ...)`` posted. No path broadcasts without the row. *dry_run* validates the row and
+    reaches no forge. A leading ``D<n>:`` in *text* is stripped: the journal mints the id, and the user's words start
+    after it.
     """
     text = _OWN_ID.sub('', text, count=1)
     if stale := taskpublish.refresh(ledger()):
@@ -154,7 +155,7 @@ def decide(
         msg = 'decide refused: --answers needs --reason "<the user words>": a question is closed only by a user ruling'
         raise TaskRefused(msg)
     mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
-    number = _task_broadcast.issue_of(found) if broadcast is not None else 0
+    number = _task_broadcast.issue_of(found, broadcast) if broadcast is not None else 0
     if broadcast is not None and not dry_run and not replace_hand_edit:
         _task_broadcast.refuse_hand_edit(number, broadcast.view(number))
     said = None
@@ -176,7 +177,7 @@ def decide(
         after = open_record(ledger(), slug)
         minted = max(n for n, _, _ in after.journal.decisions)
         said = f'D{minted}: {text}' + (f' (supersedes {", ".join(cited)})' if cited else '')
-        _task_broadcast.publish(after, broadcast, comment=said)
+        _task_broadcast.publish(after, broadcast, number, comment=said)
     return line
 
 
@@ -203,8 +204,9 @@ def rulings(slug: str, words: Sequence[str], *, live_only: bool = False, say: Ca
 def rebroadcast(slug: str, *, broadcast: _task_broadcast.Broadcast) -> str:
     """Regenerate *slug*'s broadcast body from the journal alone (the door after a failed broadcast)."""
     found = open_record(ledger(), slug)
-    _task_broadcast.publish(found, broadcast)
-    return f'[task] #{_task_broadcast.issue_of(found)} regenerated from the {slug} journal'
+    number = _task_broadcast.issue_of(found, broadcast)
+    _task_broadcast.publish(found, broadcast, number)
+    return f'[task] #{number} regenerated from the {slug} journal'
 
 
 def amend(
