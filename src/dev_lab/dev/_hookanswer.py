@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -160,20 +160,20 @@ def capped(said: str, notes: str, spill: Path) -> tuple[str, str]:
     spill.write_text(f'--- stdout ---\n{said}\n--- stderr ---\n{notes}\n', encoding='utf-8')
     pointer = f'[hook] answer cut at {ANSWER_CAP_BYTES // 1024} KB; the whole of it: {spill.as_posix()}'
     budget = ANSWER_CAP_BYTES - _POINTER_RESERVE
-    out = parsed(said) or {}
-    specific = out.get('hookSpecificOutput') if isinstance(out.get('hookSpecificOutput'), dict) else {}
-    for holder, key in (
-        (specific, 'permissionDecisionReason'),
-        (out, 'reason'),
-        (specific, 'additionalContext'),
-        (out, 'systemMessage'),
-    ):
+    out: dict[str, Any] = parsed(said) or {}
+    held = out.get('hookSpecificOutput')
+    specific: dict[str, Any] = cast('dict[str, Any]', held) if isinstance(held, dict) else {}
+    holders: tuple[tuple[dict[str, Any], str], ...] = (
+        (specific, 'permissionDecisionReason'), (out, 'reason'), (specific, 'additionalContext'), (out, 'systemMessage')
+    )  # fmt: skip
+    for holder, key in holders:
+        value = holder.get(key)
+        if isinstance(value, str):
+            holder[key] = cut = _cut(value, budget)
+            budget -= len(cut.encode('utf-8'))
+    for holder, key in ((specific, 'additionalContext'), (out, 'systemMessage')):
         if isinstance(holder.get(key), str):
-            holder[key] = _cut(holder[key], budget)
-            budget -= len(holder[key].encode('utf-8'))
-    target = specific if 'additionalContext' in specific else out if 'systemMessage' in out else None
-    if target is not None:
-        key = 'additionalContext' if target is specific else 'systemMessage'
-        target[key] = f'{target[key]}\n{pointer}'
+            holder[key] = f'{holder[key]}\n{pointer}'
+            break
     cut_notes = '\n'.join(line for line in (_cut(notes, max(budget, 0)), pointer) if line)
     return (json.dumps(out) if out else ''), cut_notes
