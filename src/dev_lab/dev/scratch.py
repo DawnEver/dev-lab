@@ -210,6 +210,28 @@ def scratch_reminder(root: Path) -> str | None:
     return '\n'.join(said) or None
 
 
+def _refusal(raw: str, path: Path, *, scratch: Path, base: Path) -> str:
+    """Why *raw* (resolved to *path*) is not discardable, with its door; a relative path names the root it met."""
+    where = '' if Path(raw).is_absolute() else f' (relative to the checkout root {base}, found from the cwd)'
+    if not path.exists():
+        return (
+            f'{raw}: absent -- resolved to {path}{where}. Name it from that root, or pass its absolute path; '
+            f'python -m dev_lab.dev.scratch list shows what exists'
+        )
+    if not path.is_relative_to(scratch) or path == scratch:
+        return (
+            f'{raw}: outside scratch -- resolved to {path}{where}, not under {scratch}. discard deletes only '
+            f'scratch one-offs; anything else goes through git'
+        )
+    if path == scratch / SCRATCH_README:
+        return f'{raw}: the scratch {SCRATCH_README} anchors the directory and is never discarded'
+    top = scratch / path.relative_to(scratch).parts[0]
+    return (
+        f'{raw}: a directory below the top-level entry {top.name} -- discard clears whole entries only: '
+        f'python -m dev_lab.dev.scratch discard {top}, or delete its files one by one'
+    )
+
+
 def discard_scratch(paths: Iterable[str], *, root: Path, session: str = '') -> list[str]:
     """Delete one-offs under *root*'s declared scratch, returning them repo-relative; nothing is deleted on a refusal.
 
@@ -224,18 +246,18 @@ def discard_scratch(paths: Iterable[str], *, root: Path, session: str = '') -> l
     scratch = (root / scratch_placement(root).scratch).resolve()
     files: list[Path] = []
     entries: list[str] = []
+    base = root.resolve()
     for raw in paths:
-        path = (Path(raw) if Path(raw).is_absolute() else root / raw).resolve()
+        if raw.startswith('-'):
+            msg = f'unknown flag {raw}; discard takes paths only (a directory goes without --yes)'
+            raise ValueError(msg)
+        path = (Path(raw) if Path(raw).is_absolute() else base / raw).resolve()
         if path.parent == scratch and path.is_dir():
             entries.append(path.name)
         elif path.is_relative_to(scratch) and path != scratch / SCRATCH_README and path.is_file():
             files.append(path)
         else:
-            msg = (
-                f'{raw}: discard deletes only a one-off file or a top-level entry directory under {scratch}, never '
-                f'its {SCRATCH_README}'
-            )
-            raise ValueError(msg)
+            raise ValueError(_refusal(raw, path, scratch=scratch, base=base))
     cleared = clear_scratch(root, entries, session=session) if entries else []
     for path in files:
         path.unlink()
