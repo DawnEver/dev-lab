@@ -22,6 +22,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'machinehooks',  # ORIGINAL: 2026-11-30, the trampoline running session checks from the machine's dev-lab env
     'ruletext',  # ORIGINAL: 2026-11-27, BARE-PYTHON in prose, a rule page's code span names its interpreter
     'reap',  # ORIGINAL: 2026-12-01, the reap door for leaked family processes
+    'boardroll',  # ORIGINAL: 2026-12-07, the D410 board rolls over past its comment limit (v1 #705)
     'repomaint',  # ORIGINAL: 2026-12-02, a big checkout's object store measured and maintained (v1 #1246)
     'indexlock',  # ORIGINAL: 2026-12-01, a git index lock a killed hook left behind is cleared
 )
