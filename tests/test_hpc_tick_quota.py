@@ -1,9 +1,9 @@
 """THE TICK SWEEPS EVERY TICK AND READS ITS QUOTA (user rulings 2026-12-05).
 
-Finished trees go with no approval, the full pass runs at ``refuse``, and the alarm fires ONLY when that full pass
-still leaves the account at the line.
+Finished trees go with no approval, the full pass runs at ``pressure`` (0.80), and the alarm fires ONLY when that full
+pass still leaves the account at the line.
 
-PLANTED CONTROLS: under the refuse line the tick neither alarms nor runs the kit's retention; a full pass that gets
+PLANTED CONTROLS: under the pressure line the tick neither alarms nor runs the kit's retention; a full pass that gets
 below the line pages nobody.
 """
 
@@ -47,7 +47,7 @@ def _guard(tmp_path: Path, *used_gb: int) -> tuple[str, list[Alarm], Path, list[
 
 def test_the_lines_are_the_declared_policy_ones() -> None:
     lines = quotawatch.declared_lines({})
-    assert (lines.pressure, lines.refuse) == (0.85, 0.95)
+    assert (lines.pressure, lines.refuse) == (0.80, 0.90)
 
 
 def test_every_tick_sweeps_finished_trees_with_no_approval(tmp_path: Path) -> None:
@@ -56,11 +56,24 @@ def test_every_tick_sweeps_finished_trees_with_no_approval(tmp_path: Path) -> No
     assert not calls.exists()
 
 
-def test_at_the_pressure_line_the_tick_sweeps_and_pages_nobody(tmp_path: Path) -> None:
-    name, alarms, calls, sweeps = _guard(tmp_path, 870)
+def test_under_the_pressure_line_the_tick_sweeps_and_pages_nobody(tmp_path: Path) -> None:
+    name, alarms, calls, sweeps = _guard(tmp_path, 790)
+    assert (name, alarms, sweeps) == ('', [], [False])
+    assert not calls.exists(), 'the kit retention is the serve pass below the pressure line'
+
+
+def test_at_the_pressure_line_the_full_pass_runs_before_the_home_door_refuses(tmp_path: Path) -> None:
+    """Ezztz 2026-12-07: at 0.90 the home door released every run while this guard waited for 0.95."""
+    name, alarms, calls, sweeps = _guard(tmp_path, 870, 600)
+    assert sweeps == [False, True]
+    assert 'dev_lab.dev.retention --cluster --apply' in calls.read_text(encoding='utf-8')
+    assert (name, alarms) == ('', [])
+
+
+def test_still_at_the_pressure_line_after_the_full_pass_alarms(tmp_path: Path) -> None:
+    name, alarms, _calls, _sweeps = _guard(tmp_path, 870, 820)
     assert name == quotawatch.NEAR
-    assert (alarms, sweeps) == ([], [False])
-    assert not calls.exists(), 'the kit retention is the serve pass below the refuse line'
+    assert [a.kind for a in alarms] == [STORAGE]
 
 
 def test_at_the_refuse_line_the_full_pass_runs_and_below_it_after_nobody_is_paged(tmp_path: Path) -> None:

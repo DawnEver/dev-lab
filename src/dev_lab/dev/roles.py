@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -477,7 +478,7 @@ def optional_needs_at(root: Path, sha: str) -> frozenset[str]:
     """
     try:
         return optional_needs_from(pyproject_at(root, sha))
-    except ValueError, OSError:  # TOMLDecodeError is a ValueError
+    except ValueError, OSError, subprocess.CalledProcessError:  # TOMLDecodeError is a ValueError; an unknown sha
         return frozenset()
 
 

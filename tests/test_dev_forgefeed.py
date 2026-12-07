@@ -16,6 +16,7 @@ from types import SimpleNamespace
 import pytest
 from _forge_state import FORGE, StateForge
 from _task_ledger import on_branch, open_task, plant_ledger
+from lab_commons.liveness import creation_stamp
 
 from dev_lab.dev import (
     _forgefeed_hear,
@@ -388,7 +389,7 @@ def test_start_reports_a_hearer_that_dies_in_its_first_tick(
         return True
 
     monkeypatch.setattr(forgefeed, 'ensure', spawn_and_die)
-    monkeypatch.setattr(forgefeed, 'START_WAIT_S', 0.5)
+    monkeypatch.setattr(forgefeed, 'HEARTBEAT_S', 0.5)
     assert forgefeed.main(['start']) == 1
     said = capsys.readouterr()
     assert 'started' not in said.out
@@ -508,3 +509,71 @@ def test_run_holds_the_lock_with_its_start_and_its_watchdog() -> None:
     forgefeed.run(clients=lambda _f: StateForge(), every_s=7, sleep=lambda _s: None, yielding=yielding)
     assert seen[0]['stall_s'] == forgefeed.STALL_INTERVALS * 7
     assert isinstance(seen[0]['at'], float)
+
+
+def _plant_lock(at: float) -> None:
+    forgefeedstatus.lock_path().parent.mkdir(parents=True, exist_ok=True)
+    held = {'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'at': at}
+    forgefeedstatus.lock_path().write_text(json.dumps(held), encoding='utf-8')
+
+
+def test_start_says_started_at_the_hearers_first_heartbeat_not_its_first_tick(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spawn_and_lock() -> bool:
+        _plant_lock(4e9)
+        return True
+
+    monkeypatch.setattr(forgefeed, 'ensure', spawn_and_lock)
+    monkeypatch.setattr(forgefeed, 'HEARTBEAT_S', 0.5)
+    assert forgefeed.main(['start']) == 0
+    assert 'forgefeed: started' in capsys.readouterr().out
+
+
+def test_start_with_no_heartbeat_fails_loud_with_the_hearers_stderr(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def spawn_and_vanish() -> bool:
+        forgefeed.stderr_path().parent.mkdir(parents=True, exist_ok=True)
+        said = 'Traceback' + chr(10) + 'OSError: the box is gone' + chr(10)
+        forgefeed.stderr_path().write_text(said, encoding='utf-8')
+        return True
+
+    monkeypatch.setattr(forgefeed, 'ensure', spawn_and_vanish)
+    monkeypatch.setattr(forgefeed, 'HEARTBEAT_S', 0.3)
+    assert forgefeed.main(['start']) == 1
+    said = capsys.readouterr()
+    assert 'started' not in said.out
+    assert 'OSError: the box is gone' in said.err
+    assert 'no heartbeat within' in said.err
+
+
+def test_already_running_is_said_only_of_a_hearer_that_serves(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(forgefeed, 'ensure', lambda: False)
+    assert forgefeed.main(['start']) == 1, 'no live hearer: never "already running"'
+    assert 'already running' not in capsys.readouterr().out
+    _plant_lock(4e9)
+    assert forgefeed.main(['start']) == 0
+    assert f'already running (pid {os.getpid()}' in capsys.readouterr().out, 'PLANTED CONTROL'
+
+
+def test_a_hearer_dying_before_its_loop_records_its_cause(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(_root: Path) -> object:
+        msg = 'no forge credentials'
+        raise ValueError(msg)
+
+    monkeypatch.setattr(forgefeed, 'clients_at', broken)
+    monkeypatch.setattr(forgefeed.sys, 'stderr', forgefeed.sys.stderr)
+    with pytest.raises(ValueError, match='no forge credentials'):
+        forgefeed.main(['run'])
+    assert 'no forge credentials' in json.loads(forgefeed.crash_path().read_text(encoding='utf-8'))['error']
+    assert 'no forge credentials' in forgefeed.stderr_path().read_text(encoding='utf-8')
+
+
+def test_a_dead_hearer_is_named_in_the_deaf_cause_with_the_restart_door() -> None:
+    forgefeed.record_crash(RuntimeError('boom'))
+    ((cause, door),) = forgefeedstatus.hearer_faults(1e10)
+    assert 'it died: RuntimeError: boom' in cause
+    assert 'forgefeed start' in door

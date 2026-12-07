@@ -129,6 +129,12 @@ _NOT_LIVE: Final = (
 )
 
 
+#: Why an ``approve`` typed while the agent works records nothing: the harness hands a message queued mid-turn to the
+#: running turn, and no ``UserPromptSubmit`` hook fires for it (only a prompt that starts a turn does), so the row
+#: never sees it and no grant is written. The door is a fresh prompt.
+_MID_TURN: Final = 'an approve sent while a turn runs is not seen -- send it as a fresh prompt after the turn ends'
+
+
 class AuthorityRefused(PermissionError):
     """No live, unspent grant of the user's for this verb and slug."""
 
@@ -178,7 +184,10 @@ def _why_absent(history: list[dict[str, object]], verb: str, slug: str, at: floa
         return f'request {code} was approved, and its grant is spent or past its {TTL_S // 60}-min life'
     if not _live(last, at):
         return f'request {code} is {_age(last, at)}, past its {TTL_S // 60}-min life: `approve {code}` grants nothing'
-    return f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}`, or {_NOT_LIVE}'
+    return (
+        f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}` as a prompt '
+        f'({_MID_TURN}), or {_NOT_LIVE}'
+    )
 
 
 def request(ledger: Path, items: Sequence[dict[str, str]], *, now: float | None = None) -> str:

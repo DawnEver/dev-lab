@@ -287,6 +287,11 @@ def _exit(argv: list[str], tree: Path, env: dict[str, str] | None = None) -> int
     return _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, env=env).returncode
 
 
+def _net_exit(argv: list[str], tree: Path) -> int:
+    """*argv* -- the render kit's uv steps, whose pip install reaches the index -- through the retry door."""
+    return run_network_verb(argv, cwd=tree, timeout=DOOR_TIMEOUT_S).returncode
+
+
 def _interpreters(tree: Path) -> tuple[Path, Path]:
     return current(tree) / 'Scripts' / 'python.exe', current(tree) / 'bin' / 'python'
 
@@ -340,7 +345,7 @@ def kit_spec(tree: Path) -> list[str]:
     raise RelockFailed(msg)
 
 
-def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _exit) -> str:
+def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _net_exit) -> str:
     """A venv at *home* holding ONLY the dev-lab *tree*'s lock now pins (:func:`kit_spec`); its interpreter.
 
     The lock-only relock's renderer (D129): the renders follow the NEW pin, and the tracked-render guard

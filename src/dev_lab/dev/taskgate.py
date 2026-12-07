@@ -25,13 +25,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Protocol
 
+import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import taskledger
@@ -133,7 +133,7 @@ def refusal(root: Path, *, env: Mapping[str, str], pushed: Sequence[PushedRef] =
 
 
 def _git_out(root: Path, *args: str) -> str:
-    done = subprocess.run(
+    done = _door.run(
         [shutil.which('git') or 'git', '-C', str(root), *args],
         capture_output=True, text=True, encoding='utf-8', check=False, timeout=30,
     )  # fmt: skip

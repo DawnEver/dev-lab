@@ -11,6 +11,9 @@ answers; *estimate* is in working days. The doors:
 * ``task backlog add "<title>" --source <ref> --estimate <n>d`` -- append an item (:func:`add`);
 * ``task next`` -- the session's unfinished claim, else the first open item, claimed by this session (:func:`claim`);
 * ``task backlog done B<n>`` -- retire an item (:func:`done`); ``task backlog`` lists the queue;
+* ``task backlog reopen B<n> --reason "<why>"`` (PROPOSED) -- the way back from done: the item is open again and
+  the task's journal logs why (:func:`reopen`). An item names no head (lane or PR) -- ``claimed:<session>`` is a
+  session, *source* an issue or ruling -- so ``done`` cannot yet ask for a head's forge verdict;
 * ``task backlog --check`` -- every open task whose unfinished work is under a week (:data:`WEEK_DAYS`), so the
   integrator refills it (:func:`check`);
 * the Stop hook ``python -m dev_lab.dev.taskbacklog stop`` -- a main session whose branch's task still holds an open
@@ -46,6 +49,7 @@ __all__ = [
     'items',
     'listed',
     'main',
+    'reopen',
     'session',
     'stop_check',
 ]
@@ -162,6 +166,29 @@ def done(root: Path, slug: str, item_id: str) -> Item:
     return item
 
 
+def reopen(root: Path, slug: str, item_id: str, *, reason: str) -> Item:
+    """PROPOSED: restore done *item_id* of *slug*'s backlog to open and journal *reason*; the item."""
+    reason = ' '.join(reason.split())
+    if not reason:
+        msg = f'reopening {item_id} needs its cause: task backlog reopen {item_id} --reason "<why>"'
+        raise TaskRefused(msg)
+    with locked(root):
+        queue = items(root, slug)
+        found = next((i for i in queue if i.id == item_id.upper()), None)
+        if found is None:
+            msg = f'no item {item_id} in the {slug} backlog; task backlog lists it'
+            raise TaskRefused(msg)
+        if found.state != 'done':
+            msg = f'{found.id} is {found.state}, not done; only a done item reopens'
+            raise TaskRefused(msg)
+        item = Item(found.id, 'open', found.days, found.source, found.title)
+        _write(root, slug, [item if i.id == found.id else i for i in queue], f'chore(tasks): {slug} reopen {item.id}')
+    from dev_lab.dev._task_journal import append  # noqa: PLC0415 -- the journal door imports the ledger graph
+
+    append(slug, 'log', f'{item.id} reopened: {reason}')
+    return item
+
+
 def listed(root: Path, slug: str) -> str:
     """*slug*'s backlog, one line per item, or the add door when it is empty."""
     queue = items(root, slug)
@@ -204,7 +231,7 @@ def stop_check(payload: Mapping[str, object]) -> str | None:
     return f'work remains: {free.id} {free.title} ({free.source}, {free.days:g} d); door: {DOOR}'
 
 
-def main(argv: list[str] | None = None, *, stdin: TextIO | None = None, out: TextIO | None = None) -> int:
+def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """``stop``: the Stop hook -- hold a session whose task still holds unclaimed work, once per turn."""
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] != ['stop']:
@@ -216,7 +243,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None, out: Tex
         found = {}
     payload = cast('dict[str, object]', found) if isinstance(found, dict) else {}
     if reason := stop_check(payload):
-        print(json.dumps({'decision': 'block', 'reason': reason}), file=out or sys.stdout)
+        emit(json.dumps({'decision': 'block', 'reason': reason}))
     return 0
 
 

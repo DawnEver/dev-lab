@@ -294,3 +294,12 @@ def test_a_lock_timeout_at_the_prompt_says_the_request_is_kept(
     assert 'still pending' in said
     assert 'types the same prompt again' in said
     assert taskauthority.requested(ledger, code), 'the request is kept'
+
+
+def test_an_unanswered_request_says_a_mid_turn_approve_is_not_seen(ledger: Path) -> None:
+    """A message typed while a turn runs reaches no UserPromptSubmit hook, so its `approve` never recorded a grant."""
+    taskauthority.request(ledger, [{'verb': 'open', 'slug': 'midturn', 'goal': 'g'}])
+    with pytest.raises(taskauthority.AuthorityRefused) as refused:
+        taskauthority.consume(ledger, 'open', 'midturn', session='sess-mid')
+    assert 'an approve sent while a turn runs is not seen' in str(refused.value)
+    assert 'send it as a fresh prompt after the turn ends' in str(refused.value)

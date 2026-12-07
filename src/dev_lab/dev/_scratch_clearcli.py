@@ -27,6 +27,7 @@ from dev_lab.dev._scratch_clear import (
     untracked_scratch,
 )
 from dev_lab.dev._scratch_owners import Owner, beat, live, owners, record
+from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
 from dev_lab.dev.native_session import session_of
 
 if TYPE_CHECKING:
@@ -94,15 +95,19 @@ def clear_verb(rest: list[str], root: Path) -> int:
     ``--all`` (with the user's ``--approved`` words) takes every entry of no live session, kept ones excepted,
     so a user's "clear it all" needs no fifty-name command line; a no-names clear says what it left and why.
     """
+    record_in_utf8()  # the user's --approved words are echoed as the record: byte-exact, never `????`
     parser = argparse.ArgumentParser(prog=DOOR, exit_on_error=False)
     parser.add_argument('names', nargs='*', metavar='NAME')
     parser.add_argument('--all', action='store_true', help='every entry of no live session (needs --approved)')
     parser.add_argument('--keep', nargs='+', action='extend', default=[], metavar='NAME')
     parser.add_argument('--approved', default=None, metavar='WORDS', help="the user's words approving the removal")
+    parser.add_argument('--approved-file', default='', metavar='PATH', help=APPROVED_FILE_HELP)
     parser.add_argument('--yes', action='store_true')
     try:
         args = parser.parse_args(rest)
-    except argparse.ArgumentError as exc:
+        if args.approved_file or args.approved:
+            args.approved = approval(args.approved or '', args.approved_file, speaker='scratch')
+    except (argparse.ArgumentError, ValueError) as exc:
         emit(str(exc))
         return 2
     session = session_of()

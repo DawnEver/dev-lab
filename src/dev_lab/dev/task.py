@@ -46,6 +46,7 @@ from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
     _task_broadcast,
+    openfix,
     taskasks,
     taskauthority,
     taskbacklog,
@@ -194,7 +195,10 @@ VERBS: Final = (
     (
         'backlog',
         'agent',
-        '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | --check] [--module <path>]',
+        (
+            '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
+            '| --check] [--module <path>]'
+        ),
         "the task's work queue; --check names every open task under a week; --module: the task carrying a row's owner",
     ),
     ('next', 'agent', '[--module <path>]', "this session's claimed item, else the first open one, claimed"),
@@ -320,7 +324,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
     if verb == 'decide':
         slug = bound(cwd, args.task)
         if args.broadcast and dry:
-            _task_broadcast.issue_of(open_record(ledger(), slug))
+            _task_broadcast.role_of(open_record(ledger(), slug))
         sent = _task_broadcast.ForgeBroadcast(cwd) if args.broadcast and not dry else None
         line = decide(slug, ' '.join(words), supersedes=args.supersedes or (), standing=args.standing,
                       broadcast=sent, replace_hand_edit=args.replace_hand_edit, dry_run=dry,
@@ -392,8 +396,8 @@ def _ruling_verbs(args: argparse.Namespace, cwd: Path) -> str:
                            dry_run=dry), dry=dry)  # fmt: skip
     slug = bound(cwd, args.task)
     if args.broadcast and dry:
-        issue = _task_broadcast.issue_of(open_record(ledger(), slug))
-        return _dry(f'[task] would regenerate #{issue} from the {slug} journal', dry=dry)
+        role = _task_broadcast.role_of(open_record(ledger(), slug))
+        return _dry(f'[task] would regenerate the {role} issue from the {slug} journal', dry=dry)
     if args.broadcast:
         return rebroadcast(slug, broadcast=_task_broadcast.ForgeBroadcast(cwd))
     return rulings(slug, words, live_only=args.live_only)
@@ -439,20 +443,24 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
         said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {owner.seat or "(none)"}\n'
     else:
         slug = bound(cwd, args.task)
-    return said + _queue(args, root, slug)
+    return said + _queue(args, root, slug, cwd)
 
 
-def _queue(args: argparse.Namespace, root: Path, slug: str) -> str:
-    """The work-queue verb on task *slug*."""
+def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
+    """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
     words = args.words
     if args.verb == 'next':
         item = taskbacklog.claim(root, slug, taskbacklog.session())
-        return f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+        said = f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+        fix = openfix.task_line(cwd, slug)
+        return f'{said}\n{fix}' if fix else said
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate)
         return f'[task] {slug} backlog: {item.line}'
     if words[:1] == ['done'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
         return f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1]).line}'
+    if words[:1] == ['reopen'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+        return f'[task] {slug} backlog: {taskbacklog.reopen(root, slug, words[1], reason=args.reason or "").line}'
     if not words:
         return taskbacklog.listed(root, slug)
     raise _usage(args.verb)

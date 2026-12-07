@@ -365,7 +365,7 @@ typeCheckingMode = "basic"
 
 # TYPES-RATCHET (dev_lab.dev.typecheck): pyright errors per platform per owner, only ever lowered (user ruling D137).
 [tool.dev_lab.typecheck.errors]
-windows = {dev = 2817, dev_lab = 2, ops = 378, supervise = 171, tests = 1002}
+windows = {dev = 2815, dev_lab = 2, ops = 378, supervise = 171, tests = 1000}
 linux = {dev = 2845, dev_lab = 2, ops = 378, supervise = 171, tests = 1027}
 
 [tool.coverage.html]
