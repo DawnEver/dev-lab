@@ -879,3 +879,11 @@ def test_render_refuses_a_detached_source(tmp_path: Path, capsys: pytest.Capture
     said = capsys.readouterr().err
     assert 'detached HEAD' in said
     assert 'main checked out and fetched' in said
+
+
+def test_the_render_records_the_source_sha_it_was_rendered_from(tmp_path: Path) -> None:
+    clone = _git_clone(tmp_path)
+    head = git(clone, 'rev-parse', 'HEAD')
+    rendered = tomllib.loads(devhost.render(clone, 'ws', tomllib.loads(LOCAL)))
+    assert rendered['devhost']['source_sha'] == head
+    assert devhost.drift(rendered) == []
