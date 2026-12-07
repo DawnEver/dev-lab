@@ -231,14 +231,16 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
             if not (
                 only_volatile_stripped(before, after)
                 or only_redacted(before, after)
-                or only_amended(before, after)
+                or only_amended(before, after, _translation(root, new_rev, new))
                 or only_dated(old, before, after)
             ):
                 remedy = (
                     'a memory entry is immutable -- write a new entry with `corrects:` instead; a line that is WRONG '
                     'is corrected in place only with the user-approved note `> '
                     + AMENDMENT_NOTE.format(day='<yyyy-mm-dd>', reason='<why>', approved="<the user's words>")
-                    + '` and lines replaced one-for-one, or only the missing name/description frontmatter added; '
+                    + '` and the other lines replaced one-for-one (each removed line replaced by exactly one, none '
+                    "added or removed) or moved verbatim into the same change's D26 translation `<stem>.zh.md`, or "
+                    'only the missing name/description frontmatter added; '
                     'a missing `created:` is added alone, and only as the date of the directory holding the entry'
                 )
                 out.append(f'{old}: {remedy}')
@@ -248,6 +250,13 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
                 f'{_move_door(old, new, status)}{_SUMMARY_DOOR}'
             )
     return tuple(out)
+
+
+def _translation(root: Path, rev: str, path: str) -> str:
+    """The D26 translation ``<stem>.zh.md`` of memory entry *path* at *rev*; empty when it has none."""
+    zh = path.removesuffix('.md') + '.zh.md'
+    code, text, _ = _run(root, 'show', f'{rev}:{zh}')
+    return text if code == 0 and zh != path else ''
 
 
 def _move_door(old: str, new: str, status: str) -> str:
