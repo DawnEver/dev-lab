@@ -180,7 +180,8 @@ def test_the_tick_sounds_each_due_question(ledger: Path) -> None:
     assert ledger.is_dir()
 
 
-def test_the_frozen_wall_names_the_ask_door() -> None:
-    assert 'task ask' in frozen.REMEDY
-    assert '--frozen <path>' in frozen.REMEDY
-    assert '--blocks <pr>' in frozen.REMEDY
+def test_the_frozen_wall_names_the_ask_door_and_its_details_spell_it() -> None:
+    assert 'task ask --frozen' in frozen.REMEDY
+    page = (Path(__file__).parents[1] / 'docs-src/dev/refusals.md').read_text(encoding='utf-8')
+    section = page.split('## USER-FROZEN-FILES', 1)[1].split('\n## ', 1)[0]
+    assert '--frozen <path> --blocks <pr>' in section

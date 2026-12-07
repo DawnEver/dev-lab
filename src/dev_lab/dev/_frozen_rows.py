@@ -23,15 +23,11 @@ if TYPE_CHECKING:
 __all__ = ['DOOR', 'MODE', 'Citation', 'citation_problems', 'citations', 'parse_problem', 'row_changes', 'rows']
 
 MODE: Final = 'rows'
+#: Kept under the family refusal budget; the merge, squash, ratify and no-ruling-yet doors are the details section.
 DOOR: Final = (
-    'cite `User-Ruling: D<n>` (bare on a pr/<task>/... branch, else `User-Ruling: <task>/D<n>`) in the commit '
-    "message, where D<n> is the task journal row recording the user's own words ruling this change, written by "
-    '`python -m dev_lab.dev.task decide "<ruling>" --reason "<their words>"` (or `task ratify D<n> --reason '
-    '"<their words>" --session <id>`) -- every RULED-row edit counts, a moved evidence path included; folding a PR '
-    'that already carries its trailer, `git merge` it (a row exactly as a parent holds it needs no second ruling), '
-    'a squash or cherry-pick repeats its `User-Ruling` line (no ruling yet: '
-    '`python -m dev_lab.dev.task ask "<question>" --option "<a>" --recommend a --frozen <path> --blocks <pr>`); a '
-    'PROPOSED row needs none'
+    'cite `User-Ruling: D<n>` (bare on pr/<task>/..., else `User-Ruling: <task>/D<n>`) in the commit message, '
+    'D<n> journaling the user\'s words via `python -m dev_lab.dev.task decide "<ruling>" --reason "<their words>"`; '
+    'a merge, squash, `task ratify` or `task ask` door is in details; a PROPOSED row needs none'
 )
 _HEADER: Final = re.compile(r'^\s*(\[\[?)\s*([^\]#]+?)\s*\]\]?\s*(#.*)?$')
 _DECIDED: Final = re.compile(r'^\s*decided_by\s*=\s*(.*?)\s*(#.*)?$')

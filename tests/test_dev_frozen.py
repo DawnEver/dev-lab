@@ -144,8 +144,8 @@ def test_commit_refuses_a_modified_frozen_file(repo: Path, monkeypatch: pytest.M
     _change_settings(repo)
     said = _commit_refusal(repo, monkeypatch)
     assert f'{_SETTINGS} is frozen and its blob changed' in said
-    assert 'Only the USER approves' in said
-    assert '-m dev_lab.dev.frozen request' in said  # the door
+    assert 'never hand-write' in said
+    assert '-m dev_lab.dev.frozen draft' in said  # the door
     assert walls.names_its_door(said)
 
 
@@ -779,3 +779,17 @@ def foreign_fold(rows_repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def test_a_merged_in_published_citation_is_not_judged_against_this_task(foreign_fold: Path) -> None:
     """2026-12-05: a merged-in commit's bare `User-Ruling: D457` was judged as this task's D457 and refused."""
     assert _message_refusal(foreign_fold, 'Merge other-task' + NL + NL + 'User-Ruling: D401' + NL) == ''
+
+
+def test_every_frozen_refusal_fits_the_family_refusal_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """numerics-lab #161: a 429-char door line put every consumer that hit this wall red on dev-lab's own text."""
+    from dev_lab.dev import disclosure  # noqa: PLC0415
+
+    kit = 'D:/a/family/checkout/.venvs/6d8399182888-20261206T231607Z/Scripts/python.exe'
+    monkeypatch.setattr(frozen, '_python', lambda: kit)
+    said = {
+        'write': frozen._refusal(f'{_SETTINGS} is frozen'),
+        'rows': frozen._rows_refusal(['data/rows.toml [a] is RULED']),
+    }
+    assert {name: disclosure.problems(text, 'refusal') for name, text in said.items()} == {'write': [], 'rows': []}
+    assert len(frozen.REMEDY) <= disclosure.BUDGETS['deny-remedy'].max_line_chars

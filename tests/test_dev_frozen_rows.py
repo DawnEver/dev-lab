@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from dev_lab.dev._frozen_rows import DOOR, Citation, citation_problems, row_changes
 
 #: v1-migration D246 exactly as journaled (#1872): a titled row whose title is followed by ``(user, <date>; ...``.
@@ -111,5 +113,9 @@ def test_a_ruled_rows_moved_evidence_path_needs_a_ruling_and_the_door_says_how()
     (need,) = row_changes('m.toml', old, old.replace('tests/a.py', 'tests/b.py'))
     assert 'id = "BM-001"' in need
     assert 'changed' in need
-    for door in ('User-Ruling: <task>/D<n>', 'task decide', 'task ratify', 'git merge', 'cherry-pick', 'task ask'):
+    for door in ('User-Ruling: D<n>', '<task>/D<n>', 'task decide', 'task ratify', 'task ask'):
         assert door in DOOR, door
+    page = (Path(__file__).parents[1] / 'docs-src/dev/refusals.md').read_text(encoding='utf-8')
+    section = page.split('## USER-FROZEN-FILES', 1)[1].split('\n## ', 1)[0]
+    for door in ('git merge', 'cherry-pick', 'task ratify', 'task ask'):
+        assert door in section, door

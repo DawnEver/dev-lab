@@ -110,14 +110,12 @@ _OID: Final = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 HAZARD: Final = 'a file or directory the user finalized is frozen: its content changes only with their consent.'
 #: Where ``draft`` keeps the proposed bytes (``files/<path>``) and freeze file until ``apply``: untracked output.
 DRAFT_DIR: Final = 'output/consent/freeze-draft'
+#: One line under the family refusal budget (numerics-lab #161); the full procedure, the ask door included, is
+#: the ``details:`` section.
 REMEDY: Final = (
-    'Only the USER approves, and the agent never writes the file by hand: '
-    '`{python} -m dev_lab.dev.frozen draft <file> --from <path with the proposed bytes>` (per file), then '
-    '`{python} -m dev_lab.dev.frozen request`, ask the user for the code, run its grant, '
-    '`{python} -m dev_lab.dev.frozen receipt <credential.json>`, then `{python} -m dev_lab.dev.frozen apply` '
-    f'writes the drafted files and {FREEZE_FILE}; commit them with {RECEIPT_FILE}. '
-    'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
-    '--recommend a --frozen <path> --blocks <pr>`.'
+    'never hand-write: `{python} -m dev_lab.dev.frozen draft <file> --from <src>`, then `frozen request`, the '
+    f"user's code to its grant, `frozen receipt <cred.json>`, `frozen apply`; commit with {RECEIPT_FILE}; "
+    'no code yet: `task ask --frozen`'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
