@@ -81,7 +81,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from lab_commons.log import emit
@@ -100,6 +100,9 @@ from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
 from dev_lab.ops.autoland import Missing, Roster
 from dev_lab.ops.autolandsweep import sweep as autoland_sweep
+
+if TYPE_CHECKING:
+    from dev_lab.ops.autolandsweep import Reviewed
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
 from dev_lab.ops.config import Breakglass, OpsConfig, repo_name
@@ -523,7 +526,9 @@ class Server:
         roster = Roster.from_table(self.role.autoland)
         if not roster.enabled:
             return []
-        return autoland_sweep(self.role.repos, self.forge_for, roster, land=self._locked_autoland,
+        # pyright reads Forge's ``fingerprints`` Callable attribute as a bound method; ClientForge serves Reviewed
+        reviewed = cast('Callable[[str], Reviewed]', self.forge_for)
+        return autoland_sweep(self.role.repos, reviewed, roster, land=self._locked_autoland,
                               wait=self._autoland_wait, refused=BreakglassRefused)  # fmt: skip
 
     def _autoland_wait(self, repo: str, pr: int, head: str, integration: str, missing: list[Missing]) -> None:

@@ -1348,40 +1348,46 @@ def test_a_not_merged_the_merge_keeps_failing_is_commented_once_per_head_and_cau
 
 
 REVIEWER, AUTHOR = 'rev-seat', 'author-seat'
-AUTOLAND = f'[ops.breakglass.autoland]\nenabled = true\nreviewers = ["{REVIEWER}"]\ncompile_check = ["cc-seat"]\n'
+AUTOLAND = (
+    f'[ops.breakglass.autoland]\nenabled = true\nreviewers = ["{REVIEWER}"]\ncompile_check = ["cc-seat"]\n'
+    f'logins = {{ "{REVIEWER}" = ["rev-bot"], "cc-seat" = ["cc-bot"] }}\n'
+)
+RED = [GREEN[1], CommitStatus('tests/base', 'failure', 'scope=full ran=3 hands=-', '')]
+_LOGINS = {REVIEWER: 'rev-bot', 'cc-seat': 'cc-bot'}
 
 
 @dataclass
 class _Reviewed(FakeForge):
     """A forge listing PR 7 with its author seat, changed paths, board comments and tree judges."""
 
-    author: str = AUTHOR
+    author_seat: str = AUTHOR
     paths: tuple[str, ...] = ('src/a.py',)
-    board: list[str] = field(default_factory=list)
+    board: list[tuple[str, str]] = field(default_factory=list)
     conflict: str = ''
     trees: list[str] = field(default_factory=list)
 
     def open_pulls(self) -> list[Pull]:
         return [Pull(7, self.base, self.head, draft=False)]
 
-    def author_seat(self, number: int) -> str:
+    def author(self, number: int) -> tuple[str, str]:
         del number
-        return self.author
+        return self.author_seat, 'author-bot'
 
     def changed_paths(self, number: int) -> tuple[str, ...]:
         del number
         return self.paths
 
-    def board_comments(self, number: int) -> list[tuple[int, str]]:
+    def board_comments(self, number: int) -> list[tuple[int, str, str]]:
         del number
-        return list(enumerate(self.board))
+        return [(i, login, body) for i, (login, body) in enumerate(self.board)]
 
     def tree_walls(self, number: int, base: str, head: str) -> tuple[str, tuple[str, ...]]:
         self.trees.append(f'{number}:{base}@{head}')
         return self.conflict, ()
 
-    def said(self, seat: str, line: str) -> None:
-        self.board.append(f'[{seat} · claude · pr/x/integration]\n{line}')
+    def said(self, seat: str, line: str, *, login: str = '') -> None:
+        login = login or _LOGINS.get(seat, f'{seat}-bot')
+        self.board.append((login, f'[{seat} · claude · pr/x/integration]\n{line}'))
 
 
 def _autoland_host(tmp_path: Path, *, extra: str = AUTOLAND) -> Host:
@@ -1436,11 +1442,11 @@ def test_autoland_waits_and_says_so_once_per_head_and_missing_gates(tmp_path: Pa
 def test_autoland_never_counts_the_authors_own_land_nor_lands_while_paused_or_conflicted(tmp_path: Path) -> None:
     host = _autoland_host(tmp_path)
     assert isinstance(host.forge, _Reviewed)
-    host.forge.author = REVIEWER
+    host.forge.author_seat = REVIEWER
     host.forge.said(REVIEWER, f'LAND {HEAD}')
     host.server.tick()
     assert _merges(host) == []
-    host.forge.author = AUTHOR
+    host.forge.author_seat = AUTHOR
     host.forge.conflict = 'src/a.py'
     host.server.tick()
     assert _merges(host) == []
@@ -1449,3 +1455,57 @@ def test_autoland_never_counts_the_authors_own_land_nor_lands_while_paused_or_co
     host.forge.pause = Pause(9, 'integrator', '2026-12-07T00:00:00Z', 'investigating')
     host.server.tick()
     assert _merges(host) == []
+
+
+def test_autoland_never_counts_a_land_whose_forge_login_is_not_the_seats(tmp_path: Path) -> None:
+    """User ruling 2026-12-07 (2): the stamp alone never counts."""
+    host = _autoland_host(tmp_path)
+    assert isinstance(host.forge, _Reviewed)
+    host.forge.said(REVIEWER, f'LAND {HEAD}', login='impostor')
+    host.server.tick()
+    assert _merges(host) == []
+    assert '- LAND:' in _comments(host)[-1]
+
+
+def _red_with(host: Host, ids: set[str]) -> None:
+    host.forge.posted = list(RED)
+    host.forge.prints = {
+        HEAD: {'tests/base': {_ALARM: frozenset(ids)}},
+        'integrate/main': {'tests/base': {_ALARM: frozenset({'a.py'})}},
+    }
+
+
+def test_autoland_requires_the_tests_by_default_and_admits_an_inherited_red(tmp_path: Path) -> None:
+    """User ruling 2026-12-07 (1): every required part PASS, or every failing id also red on the base (D18)."""
+    host = _autoland_host(tmp_path)
+    assert isinstance(host.forge, _Reviewed)
+    host.forge.said(REVIEWER, f'LAND {HEAD}')
+    _red_with(host, {'a.py', 'b.py'})
+    host.server.tick()
+    assert _merges(host) == []
+    assert '- TESTS:' in _comments(host)[-1]
+    assert 'b.py' in _comments(host)[-1]
+    _red_with(host, {'a.py'})  # every failing id is inherited from the base
+    host.server.tick()
+    assert len(_merges(host)) == 1
+
+
+def test_autoland_holds_a_red_that_records_no_failing_id(tmp_path: Path) -> None:
+    host = _autoland_host(tmp_path)
+    assert isinstance(host.forge, _Reviewed)
+    host.forge.said(REVIEWER, f'LAND {HEAD}')
+    host.forge.posted = list(RED)
+    host.server.tick()
+    assert _merges(host) == []
+    assert 'records no failing id' in _comments(host)[-1]
+
+
+def test_autoland_with_require_tests_false_lands_on_gates_one_to_six(tmp_path: Path) -> None:
+    """User follow-up 2026-12-07: gate 7 off for this repo -- a red head lands on the review gates alone."""
+    extra = AUTOLAND + f'[ops.breakglass.autoland.repos."{ALPHA}"]\nrequire_tests = false\n'
+    host = _autoland_host(tmp_path, extra=extra)
+    assert isinstance(host.forge, _Reviewed)
+    host.forge.said(REVIEWER, f'LAND {HEAD}')
+    _red_with(host, {'a.py', 'b.py'})
+    host.server.tick()
+    assert len(_merges(host)) == 1

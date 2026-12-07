@@ -300,16 +300,16 @@ class Forge(Protocol):
         """Close and delete what landed PR *number* folds (:func:`clean_folds_at`); the line said. Never raises."""
         ...
 
-    def author_seat(self, number: int) -> str:
-        """The seat of the provenance stamp opening PR *number*'s body, ``''`` when none (auto-land)."""
+    def author(self, number: int) -> tuple[str, str]:
+        """``(seat, login)`` of PR *number*: its body stamp's seat (``''``: none) and its forge author (auto-land)."""
         ...
 
     def changed_paths(self, number: int) -> tuple[str, ...]:
         """Every path PR *number* changes against its base (auto-land's compile gate)."""
         ...
 
-    def board_comments(self, number: int) -> Sequence[tuple[int, str]]:
-        """``(id, body)`` of PR *number*'s thread and every open board issue's comments (auto-land's verdicts)."""
+    def board_comments(self, number: int) -> Sequence[tuple[int, str, str]]:
+        """``(id, login, body)`` of PR *number*'s thread and every open board issue's comments (auto-land)."""
         ...
 
     def tree_walls(self, number: int, base: str, head: str) -> tuple[str, tuple[str, ...]]:
@@ -400,19 +400,20 @@ class ClientForge:
             ephemeral=declared.is_ephemeral,
         )  # fmt: skip
 
-    def author_seat(self, number: int) -> str:
-        """The seat of the ``[machine · agent · branch]`` stamp opening PR *number*'s body."""
-        return seat_of(self._client.pr_view(number).body)
+    def author(self, number: int) -> tuple[str, str]:
+        """The seat of the ``[machine · agent · branch]`` stamp opening PR *number*'s body, and its forge author."""
+        found = self._client.pr_view(number)
+        return seat_of(found.body), found.author
 
     def changed_paths(self, number: int) -> tuple[str, ...]:
         """The ``b/`` path of every ``diff --git`` header of PR *number*'s diff."""
         heads = (line for line in self._client.pull_diff(number).splitlines() if line.startswith('diff --git '))
         return tuple(dict.fromkeys(line.rsplit(' b/', 1)[-1] for line in heads))
 
-    def board_comments(self, number: int) -> Sequence[tuple[int, str]]:
-        """PR *number*'s thread, then each open issue labeled :data:`BOARD_LABEL`, as ``(id, body)``."""
+    def board_comments(self, number: int) -> Sequence[tuple[int, str, str]]:
+        """PR *number*'s thread, then each open issue labeled :data:`BOARD_LABEL`, as ``(id, forge login, body)``."""
         threads = dict.fromkeys((number, *labeled_issues(self._client, BOARD_LABEL)))
-        return [(one.id, one.body) for thread in threads for one in comment_list(self._client, thread)]
+        return [(one.id, one.author, one.body) for thread in threads for one in comment_list(self._client, thread)]
 
     def tree_walls(self, number: int, base: str, head: str) -> tuple[str, tuple[str, ...]]:
         """``(conflict, frozen)`` of *head* into *base*, read as the break-glass identity (:func:`tree_walls`)."""

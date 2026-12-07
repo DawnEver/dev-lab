@@ -517,21 +517,24 @@ merges it at its head only when every gate passes. No wave is needed: the gates 
 
 | Gate | Passes when |
 |---|---|
-| `LAND` | a `LAND <sha>` line by a declared reviewer seat that is not the PR's author seat (the stamp opening the PR body; a PR with no stamp has no provable author and never passes) |
-| `CC` | the head touches a compile path (default `rust/`, `*.rs`, `Cargo.toml`, `Cargo.lock`): the latest `CC <sha>: pass\|fail` of a declared compile-check seat says `pass` |
+| `LAND` | a `LAND <sha>` line by a declared reviewer seat, posted from a forge login the roster binds to that seat, and neither the PR's author seat (the stamp opening the PR body; a PR with no stamp never passes) nor its forge author |
+| `CC` | the head touches a compile path (default `rust/`, `*.rs`, `Cargo.toml`, `Cargo.lock`): the latest `CC <sha>: pass\|fail` of a declared compile-check seat, from its bound login, says `pass` |
 | `HEAD` | the `LAND` (and `CC`) sha is the PR's current head; a line for an older head is named, never counted |
 | `CONFLICT` | `git merge-tree --write-tree` of the head into the integration tip is clean |
 | `FROZEN` | no `freeze.toml` / `layout.toml` / `dependencies.toml` row changed without the user's receipt (`dev_lab.dev.breakglassfrozen.problems`, the frozen pre-commit's own predicate) |
-| `FIX` | no `FIX <sha>: <finding>` line names the head (a fix is a new push, so a new head clears it) |
+| `FIX` | no `FIX <sha>: <finding>` line names the head, from ANY login (a fix is a new push, so a new head clears it) |
+| `TESTS` | (default on; `require_tests = false` drops it, per repo) every required `tests/<part>` of the head stands PASS as merge-ready reads it (`green_waits`), or every failing id of its red is also red on the integration branch (D18's reading, `hidden_reds`); a red that records no failing id holds |
 
-The landing pause (`forge landing pause`) and the `hold` label still stop it. Tests are NOT a gate of this table
-(the rule as given): the merge is the break-glass identity's forced merge. **Open question for the review:** add
-the head's `tests/<part>` parts as a seventh gate.
+User rulings 2026-12-07: the tests gate is added and optional, LAND/CC are bound to the forge login, FIX stays open
+to anyone. The landing pause (`forge landing pause`) and the `hold` label still stop it. **Auto-land never replaces
+the manual break-glass wave:** a head whose tests cannot run at all lands only through a wave the user opens
+(`forge breakglass open`), whether or not its repo sets `require_tests = false`.
 
 **Board-comment grammar.** Lines are read from the PR's own thread and every open issue labeled `board` (D410).
 Each line opens its line (leading spaces allowed); its seat is the `[machine · agent · branch]` stamp opening the
-comment, the same reading first review uses (`dev_lab.dev.forgestamp.seat_of`). `<sha>` is 7-40 hex digits,
-matched as a prefix of the head.
+comment (`dev_lab.dev.forgestamp.seat_of`), and a LAND or CC counts only when the comment's forge login is one the
+roster binds to that seat -- the stamp alone never counts. `<sha>` is 7-40 hex digits, matched as a prefix of the
+head.
 
 ```
 LAND <sha>                 # the review verdict
@@ -547,6 +550,11 @@ enabled = false                         # the switch; OFF until the user approve
 reviewers = ["<seat>", ...]             # seats whose LAND counts
 compile_check = ["<seat>", ...]         # seats whose CC counts
 compile_paths = ["rust/", "*.rs", "Cargo.toml", "Cargo.lock"]   # optional: what owes a CC
+logins = { "<seat>" = ["<forge login>", ...], ... }             # every reviewer and compile-check seat's logins
+require_tests = true                    # gate 7, the default for every served repo
+
+[ops.breakglass.autoland.repos."<host>/<owner>/<repo>"]
+require_tests = false                   # this repo lands on gates 1-6
 ```
 
 **One comment per (PR, head, cause).** A PR the gates hold gets ONE `AUTO-LAND waits` comment naming every missing

@@ -27,13 +27,13 @@ _CONFLICT = 'it conflicts with integrate/main in a.py: merge integrate/main into
 
 @dataclass
 class PlantedForge(FakeForge):
-    """An integration branch holding *holds*, each planted way to fail.
+    """An integration branch holding *taken* (not the base fake's bool ``holds``), each planted way to fail.
 
     A merge adds its head unless ``lands`` is false (a forge that answers the merge yet whose branch never takes it);
     ``merge_fails`` plants a merge call that raises, ``ref_unread`` a branch that cannot be re-read.
     """
 
-    holds: set[str] = field(default_factory=set[str])
+    taken: set[str] = field(default_factory=set[str])
     lands: bool = True
     merge_fails: Exception | None = None
     ref_unread: str = ''
@@ -43,14 +43,14 @@ class PlantedForge(FakeForge):
         if self.merge_fails is not None:
             raise self.merge_fails
         if self.lands:
-            self.holds.add(head)
+            self.taken.add(head)
         return ''
 
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         if self.ref_unread:
             raise OSError(self.ref_unread)
         self.calls.append(('contains', 0, f'{branch}@{sha}'))
-        return TIP, sha in self.holds
+        return TIP, sha in self.taken
 
 
 @dataclass
@@ -83,7 +83,7 @@ def test_a_landed_merge_is_said_after_the_merge_naming_the_tip_that_holds_it(hos
     [said] = _comments(host)
     assert CLAIM.search(said), 'the one reading of a merged claim reads it'
     assert f'(integrate/main at {TIP[:12]})' in said
-    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment']
+    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment', 'folds']
 
 
 def test_a_refused_merge_says_not_merged_with_its_cause_and_records_nothing(host: PlantedHost) -> None:
@@ -123,7 +123,7 @@ def test_a_failed_merge_call_is_re_raised_as_itself_after_saying_not_merged(host
 def test_a_failed_merge_call_whose_head_landed_is_merged(host: PlantedHost) -> None:
     """The other side: the answer was lost, but the branch holds the head -- merged, and the wave records it."""
     host.forge.merge_fails = ForgeCallFailed(Report(('POST', '/pulls/7/merge'), (), 1))
-    host.forge.holds.add(HEAD)
+    host.forge.taken.add(HEAD)
     host.open()
     assert host.merge().startswith('merged ')
     [said] = _comments(host)
