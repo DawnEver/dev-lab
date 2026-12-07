@@ -90,8 +90,21 @@ def _one(config: OpsConfig, url: str, credentials: str, relock: Relock) -> Outco
             git(root, 'worktree', 'remove', '--force', '--force', str(tree))
             git(root, 'worktree', 'prune')
     if code != 0:
-        return Outcome(name, 'failed', f'relock exit {code}: {said[-_TAIL:]}')
+        return Outcome(name, 'failed', f'relock exit {code}: {_cause_first(said)}')
     return Outcome(name, 'relocked', said.splitlines()[-1] if said else '')
+
+
+def _cause_first(said: str) -> str:
+    """What a failing verb *said*, cause first: its ``relock failed`` line (else its first error line), then the tail.
+
+    The verb ends with the drift alarm, so a tail alone cut the RelockFailed cause off (forge-a1, 2026-12-07).
+    """
+    lines = said.splitlines()
+    failed = next((line for line in lines if 'title=relock failed::' in line), '')
+    cause = failed.partition('::')[2].partition('::')[2] if failed else ''
+    cause = cause or next((line for line in lines if 'error' in line.lower() or 'Failed' in line), '')
+    tail = said[-_TAIL:]
+    return f'{cause.strip()} -- tail: {tail}' if cause and cause not in tail else tail
 
 
 def run(config: OpsConfig, *, relock: Relock | None = None) -> list[Outcome]:

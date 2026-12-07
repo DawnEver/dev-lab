@@ -91,6 +91,19 @@ def uv_cache_of(target: Target) -> str:
     return shlex.quote(PurePosixPath(uv_cache(target.root).as_posix()).as_posix())
 
 
+def cpu_partitions(grant: Grant) -> tuple[str, ...]:
+    """*grant*'s partitions a CPU job may start on: those under its first partition's qos, in declared order.
+
+    The choice :func:`lab_commons.hpc.plan.make_plan` makes (one qos, its partitions joined into one comma list);
+    a GPU partition reached under its own qos (Ada's ``ampereq`` under ``free``) stays out. Slurm starts the job on
+    the first listed partition that can run it (2026-12-06: shortq drained, defq idle, prep PENDING for hours).
+    """
+    if not grant.partitions:
+        return ()
+    qos = [grant.qos.get(name) or grant.account_qos for name in grant.partitions]
+    return tuple(name for name, one in zip(grant.partitions, qos, strict=True) if one == qos[0])
+
+
 def in_job(
     grant: Grant, target: Target, name: str, script: str, *, queue_s: int = KIT_QUEUE_S, every_s: int = KIT_POLL_S
 ) -> str:
@@ -106,14 +119,16 @@ def in_job(
     serve = PurePosixPath(paths_of_root(target.root).root) / 'serve'
     flags = ['--parsable', f'--job-name=lab-{name}', f'--output={serve}/{name}-%j.log']
     flags += [f'--account={grant.slurm_account}'] if grant.slurm_account else []
-    flags += [f'--partition={grant.partitions[0]}'] if grant.partitions else []
+    partitions = ','.join(cpu_partitions(grant))
+    flags += [f'--partition={partitions}'] if partitions else []
+    move = f' -- or move it now: scontrol update job=$id partition={partitions}' if partitions else ''
     submit = ' '.join(shlex.quote(flag) for flag in flags)
     who = f'[deploy] {grant.user}:'
     log = f'{serve}/{name}-$id.log'
     gave_up = (
         f'{who} gave up -- Slurm job $id ({name}) still PENDING ($reason) after {queue_s // 60} min, so it was '
         'cancelled (scancel $id); retry later, or declare a partition that runs now first in the [[hpc.grant]] '
-        'partitions'
+        f'partitions{move}'
     )
     cancel = 'squeue -h -j "$id" -t PD -o %i 2>/dev/null | grep -q . && scancel "$id"; exit 143'
     poll = ' '.join([
@@ -125,7 +140,7 @@ def in_job(
         f'case "$st" in COMPLETED) exit 0;; "") ;; *) echo "{who} Slurm job $id ({name}) ended $st; its log {log}";',
         'exit 1;; esac;',
         'else state=${s%%|*}; reason=${s#*|};',
-        f'if [ "$state" = PENDING ]; then echo "{who} queued in Slurm: job $id $state ($reason)";',
+        f'if [ "$state" = PENDING ]; then echo "{who} queued in Slurm: job $id $state ($reason){move}";',
         f'else echo "{who} running in Slurm: job $id $state"; fi;',
         f'if [ "$state" = PENDING ] && [ $t -ge {queue_s} ]; then scancel "$id"; echo "{gave_up}"; exit 76; fi; fi;',
         f'sleep {every_s}; t=$((t+{every_s})); done',
