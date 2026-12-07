@@ -44,7 +44,7 @@ def test_the_ratchet_is_two_sided() -> None:
     assert typecheck.problems({'alpha': 3}, {'alpha': 3}) == []
     assert 'a regression of 1' in typecheck.problems({'alpha': 4}, {'alpha': 3})[0]
     assert 'lower the record to 2' in typecheck.problems({'alpha': 2}, {'alpha': 3})[0]
-    assert 'records no beta' in typecheck.problems({'alpha': 3, 'beta': 1}, {'alpha': 3})[0]
+    assert 'record has no beta' in typecheck.problems({'alpha': 3, 'beta': 1}, {'alpha': 3})[0]
     assert '(delete the entry)' in typecheck.problems({}, {'alpha': 3})[0]
 
 
@@ -82,8 +82,8 @@ def test_the_real_checker_judges_each_platform_against_its_own_record(tmp_path: 
     assert typecheck.check(tmp_path, handle=out, platform='windows') == typecheck.FOUND
     assert 'lower the record to 1' in out.getvalue()
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='windows', write=True) == typecheck.CLEAN
-    assert 'windows = { alpha = 1 }' in _text(tmp_path)
-    assert 'linux = { alpha = 1 }' in _text(tmp_path)
+    assert 'windows = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
+    assert 'linux = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
 
 
 def test_write_never_raises_and_touches_only_its_platform(tmp_path: Path) -> None:
@@ -108,7 +108,7 @@ def test_a_platform_without_a_record_is_refused_with_its_door(tmp_path: Path) ->
     assert typecheck.check(tmp_path, handle=out, platform='windows', record_platform=True) == typecheck.FOUND
     assert 'already records' in out.getvalue()
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux', record_platform=True) == typecheck.CLEAN
-    assert 'linux = { alpha = 1 }' in _text(tmp_path)
+    assert 'linux = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux') == typecheck.CLEAN
 
 
