@@ -270,6 +270,16 @@ def never_fits(text: str) -> bool:
     return NEVER_FITS in text
 
 
+def forge_door(crate: str | None = None) -> str:
+    """The line a local refusal of a TEST run appends (D632): a refused test run is not a block -- the forge runs it."""
+    named = crate or '<crate>'
+    return (
+        'this box does not need to run tests: tests run on the forge -- push, post READY, and read the '
+        f'tests/<part> verdict; the only local check worth running is `cargo check -p {named} --tests` for the '
+        'crates you touched (D632)'
+    )
+
+
 def refused(record: Path | None) -> tuple[str, ...]:
     """Why the box did not run or cut the command recorded at *record*, naming the holder; empty when it ran out."""
     if record is None:

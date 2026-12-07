@@ -24,7 +24,7 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev import buildidentity, gitdirs, heavybox
 from dev_lab.dev.platformparts import origin_url
 
-__all__ = ['main', 'manifest', 'spelled', 'unjobbed']
+__all__ = ['main', 'manifest', 'spelled', 'taught', 'unjobbed']
 
 _USAGE = 'usage: python -m dev_lab.dev.cargobox -- cargo <command> [args...]'
 
@@ -61,6 +61,27 @@ def _command(args: Sequence[str]) -> str | None:
     return next((one for one in args if not one.startswith(('-', '+'))), None)
 
 
+#: The cargo subcommands that run tests: a local refusal of one is not a block (D632).
+_TESTS = frozenset({'test', 'nextest', 'bench'})
+
+
+def _package(args: Sequence[str]) -> str | None:
+    """The crate named by ``-p``/``--package`` before cargo's own ``--``; ``None`` when none is named."""
+    for at, one in enumerate(args):
+        if one == '--':
+            break
+        if one in {'-p', '--package'} and at + 1 < len(args):
+            return args[at + 1]
+        if one.startswith('--package='):
+            return one.partition('=')[2]
+    return None
+
+
+def taught(args: Sequence[str], cut: tuple[str, ...]) -> tuple[str, ...]:
+    """*cut*, with the forge door appended when the refused command runs tests (:func:`heavybox.forge_door`)."""
+    return (*cut, heavybox.forge_door(_package(args))) if _command(args) in _TESTS else cut
+
+
 def spelled(args: Sequence[str], *, root: Path, cost: dict[str, float], outcome: Path) -> tuple[list[str], Path | None]:
     """``cargo <args>`` as the box runs it at *cost*, and the record to read (``None`` when it runs unboxed)."""
     run = ['cargo', *unjobbed(args)]
@@ -91,7 +112,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             return code
         heavybox.learn_cargo(repo, record, crate, source)
         if cut := heavybox.refused(record):
-            emit(f'cargobox: {"; ".join(cut)}', err=True)
+            emit(f'cargobox: {"; ".join(taught(args, cut))}', err=True)
             return code or 1  # a refusal or a missing record never passes as the box's 0
     return code
 

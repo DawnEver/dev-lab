@@ -49,7 +49,7 @@ from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, diskfull, nativescope, ownerdag, passthrough, verifiedby
+from dev_lab.dev import cargostep, depneeds, diskfull, heavybox, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
 from dev_lab.dev._verify_native import native_selection
@@ -287,7 +287,7 @@ def _lead(
     try:
         answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
     except Refused as exc:  # the Box refused before any leader (a free-space floor): its own cause and door, unchanged
-        code, _lines = _inconclusive(str(exc))
+        code, _lines = _inconclusive(f'{exc}; {heavybox.forge_door()}' if post is None else str(exc))
         return unreachable(f'the box refused: {exc}', Owner.SCHEDULING) if post is not None else code
     shared = json.loads(answer)
     if attached:
@@ -442,7 +442,7 @@ def _judge(
             f'verify: inconclusive -- this box is held and nothing was measured. Held by: {exc}. '
             f'Wait for it, or stop that holder, then re-run; '
             f'--lock-wait "<duration>" raises or drops the {wait_s:.0f} s ceiling on the wait. '
-            f'{offer_line(root, head, arguments)}'
+            f'{offer_line(root, head, arguments)}' + (f' {heavybox.forge_door()}' if post is None else '')
         )
         return (unreachable(f'the box is held: {exc}', Owner.SCHEDULING) if post is not None else code), lines
     except UnverifiableLog as exc:
