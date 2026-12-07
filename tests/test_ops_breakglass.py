@@ -84,6 +84,11 @@ class FakeForge:
     refuse_ff: str = ''
     #: A standing landing pause (D132); none by default.
     pause: Pause | None = None
+    #: The integration ``uv.lock`` the relock watch reads; empty plants one the forge cannot serve.
+    lock: str = ''
+    #: ``relock.yml`` runs (epoch seconds) and the dispatches the watch made.
+    runs: list[float] = field(default_factory=list)
+    dispatched: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Not fields, so a subclass built from ``**kwargs`` keeps its signature: what the merge-at tests plant."""
@@ -102,6 +107,19 @@ class FakeForge:
         if number in self.unreadable:
             raise ForgeCallFailed(Report(f'GET /pulls/{number}', (), 1))
         return self.labeled.get(number, ())
+
+    def file_at(self, path: str, ref: str) -> str:
+        if not self.lock:
+            unread = f'{path} at {ref} cannot be read: 404'
+            raise DeclarationUnread(unread)
+        return self.lock
+
+    def workflow_runs(self, workflow: str) -> list[float]:
+        del workflow
+        return self.runs
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        self.dispatched.append(f'{workflow}@{ref}')
 
     def declaration(self, ref: str) -> str:
         if ref not in self.manifests:
@@ -1280,6 +1298,20 @@ def test_merge_at_pushes_a_merge_of_the_ancestor_and_refuses_one_off_the_head(tm
     assert git_out(bare, 'rev-parse', 'integrate/main') == tip
     assert git_out(bare, 'rev-parse', f'{tip}^1', f'{tip}^2').split() == [moved, reviewed]
     assert 'x2.txt' not in git_out(bare, 'ls-tree', '--name-only', tip)
+
+
+def test_the_tick_alarms_a_served_repo_whose_relock_stalled(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RELOCK-IS-CURRENT (PROPOSED): the hourly tick reads each served repo's lock by lock/lag and alerts once."""
+    from dev_lab.ops import relockwatch  # noqa: PLC0415 -- the watch the tick runs
+
+    late = ('uv.lock pins lab-commons 3 landings (51.9 h) behind its integrate/main (window 8.0 h)',)
+    monkeypatch.setattr(relockwatch, 'floating_lag', lambda _lock, _window: late)
+    host.forge.lock = 'LOCK'
+    host.server.tick()
+    host.server.tick()
+    stalled = [title for title, _ in host.alerts if title.startswith('RELOCK STALLED')]
+    assert len(stalled) == 1, host.alerts
+    assert host.forge.dispatched == ['relock.yml@integrate/main'], 'no run listed: the host dispatched it once'
 
 
 def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never_undoes_it(host: Host) -> None:
