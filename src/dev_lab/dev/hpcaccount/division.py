@@ -131,7 +131,14 @@ def reached_machine(accounts: Sequence[str] = ()) -> Machine:
         raise AccessRefused(why)
     machine = load_grants()
     for user in accounts:
-        machine.grant(user)
+        try:
+            machine.grant(user)
+        except AccessRefused as refused:
+            from dev_lab.dev.hpcaccount.session import looked_for  # noqa: PLC0415 -- the consent stack only on refusal
+
+            # Name which identity the session role was looked for as, and whether a parent passed its checkout.
+            why = f'{refused} -- {looked_for()}'
+            raise AccessRefused(why) from refused
     if why := session_reach_refusal(machine, config.section('hpc'), accounts):
         raise AccessRefused(why)
     return machine
