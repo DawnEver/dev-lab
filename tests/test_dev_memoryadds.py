@@ -10,6 +10,7 @@ import io
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -1109,7 +1110,7 @@ def test_published_over_many_refs_runs_one_probe_process(repo: Path, monkeypatch
     real = memoryadds._door.run
     calls: list[list[str]] = []
 
-    def counted(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def counted(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:  # noqa: ANN401 -- subprocess keywords, passed through
         calls.append(cmd)
         return real(cmd, **kwargs)
 
@@ -1123,7 +1124,7 @@ def test_published_past_its_budget_refuses_naming_the_prune_door(repo: Path, mon
     head, rows, _ = _many_refs(repo, 3)
     real = memoryadds._door.run
 
-    def slow_probe(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+    def slow_probe(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:  # noqa: ANN401 -- subprocess keywords, passed through
         if 'cat-file' in cmd:
             raise subprocess.TimeoutExpired(cmd, memoryadds._PUBLISHED_BUDGET_S)
         return real(cmd, **kwargs)
