@@ -845,3 +845,45 @@ def test_a_vendor_seat_count_is_a_positive_int_or_unlimited(tmp_path: Path, seat
         assert rendered.get('capabilities', {}).get('femm', {}).get('seats') == (declared or None)
     else:
         assert any('vendors.femm.seats' in line and defect in line for line in found), found
+
+
+def _git_clone(tmp_path: Path) -> Path:
+    """The config source as a real main clone: ``main`` checked out with one commit."""
+    clone = _clone(tmp_path)
+    git(clone, 'init', '-q', '-b', 'main')
+    git(clone, 'add', '.')
+    git(clone, '-c', 'user.name=t', '-c', 'user.email=t@example', 'commit', '-q', '-m', 'hosts')
+    return clone
+
+
+def test_render_refuses_a_worktree_source_naming_the_main_clone_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone = _git_clone(tmp_path)
+    worktree = tmp_path / 'wt'
+    git(clone, 'worktree', 'add', '-q', '-b', 'side', str(worktree))
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    before = machine.read_bytes()
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(worktree), '--write']) == 2
+    said = capsys.readouterr().err
+    assert 'is a worktree' in said
+    assert 'main clone' in said
+    assert machine.read_bytes() == before
+
+
+def test_render_refuses_a_detached_source(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    clone = _git_clone(tmp_path)
+    git(clone, 'checkout', '-q', '--detach')
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(clone)]) == 2
+    said = capsys.readouterr().err
+    assert 'detached HEAD' in said
+    assert 'main checked out and fetched' in said
+
+
+def test_the_render_records_the_source_sha_it_was_rendered_from(tmp_path: Path) -> None:
+    clone = _git_clone(tmp_path)
+    head = git(clone, 'rev-parse', 'HEAD')
+    rendered = tomllib.loads(devhost.render(clone, 'ws', tomllib.loads(LOCAL)))
+    assert rendered['devhost']['source_sha'] == head
+    assert devhost.drift(rendered) == []

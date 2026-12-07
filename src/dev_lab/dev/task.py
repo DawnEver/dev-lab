@@ -39,7 +39,7 @@ import shutil
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final
+from typing import Final, NoReturn
 
 from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, parse
@@ -463,9 +463,26 @@ def _queue(args: argparse.Namespace, root: Path, slug: str) -> str:
     raise _usage(args.verb)
 
 
+class _Parser(argparse.ArgumentParser):
+    """An unknown verb names its door: a verb the checkout knows but this install does not means a stale venv."""
+
+    def __init__(self, *args: object, root: Path, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self._root = root
+
+    def error(self, message: str) -> NoReturn:
+        if 'invalid choice' in message:
+            message += (
+                f'\nthis dev_lab ({Path(__file__).parent.as_posix()}) does not know that verb; when the checkout '
+                f'does, this venv is behind it -- follow the checkout: {sys.executable} -m dev_lab.dev.venvfollow '
+                f'--root {self._root.as_posix()}'
+            )
+        super().error(message)
+
+
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     """The CLI: one verb (:data:`VERBS`); a refusal is one stderr block naming its door, exit 1."""
-    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.task', add_help=False)
+    parser = _Parser(prog='python -m dev_lab.dev.task', add_help=False, root=cwd or Path.cwd())
     parser.add_argument('verb', choices=[*(v for v, _, _, _ in VERBS), 'help'])
     parser.add_argument('words', nargs='*')
     parser.add_argument('--task')

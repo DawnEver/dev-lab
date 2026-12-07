@@ -25,6 +25,7 @@ from dev_lab.dev._relock_lockfile import DEFAULT_LINE, dist_of, floated, in_hous
 from dev_lab.dev.forgealarm import DRIFT, PROMPTS, Alarm
 from dev_lab.dev.forgesync import relock_floating
 from dev_lab.dev.forgework import Client, PullRequest
+from dev_lab.dev.labsession import ORIGIN_HOST
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.lockcheck import UV_PIN
 from dev_lab.dev.locklag import LAG_WINDOW, Lag, _behind, floating_lag, hours, lag_of
@@ -574,6 +575,29 @@ def test_a_relock_commit_is_the_forges_and_carries_no_session(monkeypatch, tmp_p
     relock._git(tmp_path, 'status')
     assert 'CLAUDE_CODE_SESSION_ID' not in seen['env']
     assert 'PATH' in {key.upper() for key in seen['env']}
+
+
+def test_a_relock_commit_runs_the_family_commit_stage_and_carries_its_stamp(world: tuple[Path, Path, str]) -> None:
+    """HOOKS-ARE-WIRED: a relock commit carries the ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads.
+
+    It commits where no hook is installed (a CI runner), so it runs the commit-msg stage itself, or every relock PR
+    reads unwired.
+
+    The world opts in to the family hooks (``[tool.dev_lab.hooks]``): a repo that does not runs no stage at all.
+    PLANTED control: the integration commit made with no stage carries none.
+    """
+    clone, origin, _ = world
+    with (clone / 'pyproject.toml').open('a', encoding='utf-8') as pyproject:
+        pyproject.write('\n[tool.dev_lab.hooks]\n')
+    _git(clone, 'commit', '-q', '-am', 'opt in to the family hooks')
+    _git(clone, 'push', '-q', 'origin', 'HEAD:integrate/main')
+    _git(clone, 'fetch', '-q', 'origin')
+    sha = _git(clone, 'rev-parse', 'origin/integrate/main')
+    _carry(clone, _Forge(), resolve=_stale)
+    stamp = f'--format=%(trailers:key={ORIGIN_HOST},valueonly)'
+    assert _git(origin, 'log', '-1', stamp, BRANCH).strip(), 'the relock commit names its origin host'
+    assert _git(origin, 'log', '-1', stamp, sha).strip() == ''
+    assert _scope(origin) == 'full', 'the stage keeps the relock trailer'
 
 
 def test_a_toolchain_behind_the_newest_stable_is_carried_like_a_stale_lock(world: tuple[Path, Path, str]) -> None:
