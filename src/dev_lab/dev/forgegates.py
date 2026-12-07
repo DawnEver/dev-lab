@@ -47,14 +47,15 @@ from dev_lab.dev import breakglassfrozen, breakglassstatic, frozen
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
+from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import pages, pr_list
 from dev_lab.dev.forgereview_independent import guarded
-from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.forgestatus import known_reds, status_list
 from dev_lab.dev.issueref import REF_VERBS
 from dev_lab.dev.logref import MARKER
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from dev_lab.dev.forgestatus import CommitStatus
     from dev_lab.dev.forgework import Client, PullRequest
@@ -124,15 +125,58 @@ _FAILING_VERDICT: Final = (
     'python -m dev_lab.dev.verify -- <paths>, then replace the line; or take the break-glass door '
     '(python -m dev_lab.dev.forge pr breakglass)'
 )
+#: A failing id the verify output names (``failed: <id> -- its output: ...``): what is judged against the base (D141).
+_FAILED_ID: Final = re.compile(r'^\s*failed:\s*(?P<id>\S+)', re.MULTILINE)
+_NEW_AND_INHERITED: Final = (
+    'a VERDICT line is present and failing (selector={selector}) with failures NEW to this tree: {new}{inherited} -- '
+    'fix and re-measure them with python -m dev_lab.dev.verify -- <paths>, then replace the line; or take the '
+    'break-glass door (python -m dev_lab.dev.forge pr breakglass)'
+)
 _NO_CARGO: Final = 'missing a cargo test or clippy summary line in the PR body (the diff touches Rust)'
 
 
-def _verdict_gap(body: str) -> list[str]:
-    """Nothing for a passing VERDICT line; else a failing line's selector and doors, or that none is present."""
+def _verdict_gap(body: str, inherited: Callable[[], frozenset[str]] | None = None) -> list[str]:
+    """Nothing for a passing VERDICT line; else a failing line's selector and doors, or that none is present.
+
+    Judged against the base (user ruling D141): with *inherited* (the ids failing on the base tree, the merge base
+    with the integration branch), a failing line whose every named ``failed:`` id fails on the base too is no new
+    failure and admits; otherwise the refusal lists the NEW failures apart from the inherited ones.
+    """
     if _VERDICT_LINE.search(body):
         return []
     failing = _ANY_VERDICT.search(body)
-    return [_FAILING_VERDICT.format(selector=failing.group(1).strip()) if failing else _NO_VERDICT]
+    if not failing:
+        return [_NO_VERDICT]
+    selector = failing.group(1).strip()
+    named = frozenset(found.group('id') for found in _FAILED_ID.finditer(body))
+    if inherited is None or not named:
+        return [_FAILING_VERDICT.format(selector=selector)]
+    base = inherited()
+    new, old = sorted(named - base), sorted(named & base)
+    if not new:
+        return []
+    said = f'; inherited from the base (red there too, not blocking): {", ".join(old)}' if old else ''
+    return [_NEW_AND_INHERITED.format(selector=selector, new=', '.join(new), inherited=said)]
+
+
+def base_reds(client: Client, pull: PullRequest) -> frozenset[str]:
+    """Every id failing on PR *pull*'s base tree -- its merge base with the target -- read from that commit's parts.
+
+    Gitea names the merge base on the pull (``merge_base``), GitHub through its compare. Nothing is read when the forge
+    does not answer: every failure then reads NEW, never a false inherited.
+    """
+    try:
+        raw = cast('dict[str, object]', client.call('GET', f'{client.repo}/pulls/{pull.number}'))
+        base = str(raw.get('merge_base') or '')
+        if not base:
+            compared = cast(
+                'dict[str, object]', client.call('GET', f'{client.repo}/compare/{pull.base}...{pull.head_sha}')
+            )
+            base = str(cast('dict[str, object]', compared.get('merge_base_commit') or {}).get('sha') or '')
+        reds = known_reds(client, base) if base else {}
+    except ForgeCallFailed, OSError, ValueError, KeyError, TypeError:
+        return frozenset()
+    return frozenset(node for nodes in reds.values() for node in nodes)
 
 
 @dataclass(frozen=True)
@@ -194,10 +238,14 @@ def admission(
     substantive: Sequence[str],
     reviewed: bool = False,
     conflict_note: str = '',
+    inherited: Callable[[], frozenset[str]] | None = None,
 ) -> Admission:
-    """The :class:`Admission` of a head changing *paths* with PR *body*; *reviewed*: approved at this head."""
+    """The :class:`Admission` of a head changing *paths* with PR *body*; *reviewed*: approved at this head.
+
+    *inherited* reads the ids failing on the base tree (:func:`base_reds`): a failure there too blocks nothing.
+    """
     review = tuple(p for p in paths if any(PurePosixPath(p).full_match(glob) for glob in substantive))
-    missing = _verdict_gap(body)
+    missing = _verdict_gap(body, inherited)
     if any(_rust(p) for p in paths) and not _CARGO_LINE.search(body):
         missing.append(_NO_CARGO)
     return Admission(review, reviewed, tuple(missing), conflict, conflict_note, empty=not paths)
@@ -293,7 +341,9 @@ def _evidence(client: Client, pull: PullRequest) -> list[Wall]:
     statuses = status_list(client, pull.head_sha)
     if any(one.context.startswith(EVIDENCE_PREFIX) and one.state == 'success' for one in statuses):
         return []
-    if admission(changed_paths(client, pull.number), pull.body, conflict=False, substantive=()).evidence_present:
+    inherited = lambda: base_reds(client, pull)  # noqa: E731 -- read only for a failing VERDICT line
+    paths = changed_paths(client, pull.number)
+    if admission(paths, pull.body, conflict=False, substantive=(), inherited=inherited).evidence_present:
         return []  # the author's local VERDICT line (and cargo line, on a Rust diff) in the body (D394)
     held = [f'{one.context}={one.state}' for one in statuses if one.context.startswith(EVIDENCE_PREFIX)]
     seen = f' (it carries {", ".join(held)})' if held else ''

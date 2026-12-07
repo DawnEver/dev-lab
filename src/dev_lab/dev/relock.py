@@ -191,6 +191,25 @@ def _must(root: Path, *argv: str) -> str:
     return out
 
 
+def _commit(tree: Path, message: str) -> None:
+    """Commit *tree*'s index with *message* passed through the family commit-msg stage first.
+
+    HOOKS-ARE-WIRED: the relock commits where no family hook is installed (a CI runner, a fresh detached tree), so
+    git runs no stage; the relock runs the same stage itself, as the installed shim would (every commit-msg row is
+    ``kit_only``, so this kit's interpreter runs it), under the forge's env (no session), and its commit carries the
+    ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads
+    (:func:`dev_lab.dev.forgeheadgate.stamped_verdict`) -- never an exemption keyed on who commits.
+    """
+    with tempfile.TemporaryDirectory(prefix='relock-msg-') as held:
+        file = Path(held) / 'COMMIT_EDITMSG'
+        file.write_text(message, encoding='utf-8')
+        stage = [sys.executable, '-m', 'dev_lab.dev.githooks', 'run', 'commit-msg', str(file)]
+        if code := _exit(stage, tree, env=machine_env(tree)):
+            msg = f'the family commit-msg stage exited {code} on the relock commit in {tree} (its rows said why above)'
+            raise RelockFailed(msg)
+        _must(tree, 'commit', '-q', '--cleanup=verbatim', '-F', str(file))
+
+
 def _changes(lines: Sequence[str]) -> str:
     return '\n'.join(f'- {line}' for line in lines)
 
@@ -480,7 +499,7 @@ def carry(
         rerender(tree)
         _must(tree, 'add', '--all')  # the relock's own detached tree: all it holds is the lock and the renders
         body = _body(tip, scope, lines, held)
-        _must(tree, 'commit', '-q', '-m', TITLE, '-m', body, '-m', f'{SCOPE}: {scope}')
+        _commit(tree, f'{TITLE}\n\n{body}\n\n{SCOPE}: {scope}\n')
         push(tree, lease)
     if rolling is not None:
         edit(rolling.number, body)

@@ -203,3 +203,5 @@ def test_a_targeted_run_that_never_imports_the_missing_native_is_admitted(lane) 
     assert pure[0] is None
     native = nativescope.refusal(lane, ('tests/test_native.py',), targeted=True, distributions=(), prefix=lane / 'x')
     assert native[0] is not None
+    assert 'tests/test_native.py imports native at module level' in native[0]
+    assert 'forge' in native[0], 'native evidence of a held-back build comes from the forge parts'
