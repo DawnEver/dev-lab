@@ -333,7 +333,8 @@ def roles_for(layer: Mapping[str, Any], forge: str, repo: str) -> Roles:
     if unknown := sorted(named - set(ROLES)):
         msg = f'[roles.{forge}] or [roles.repos."{repo}"] names unknown roles {unknown}: the roles are {list(ROLES)}'
         raise Unbound(msg)
-    by, unbound = {}, {}
+    by: dict[str, Executor] = {}
+    unbound: dict[str, Unbound] = {}
     for role in ROLES:  # each refusal kept for the reader that asks its role (the class docstring)
         try:
             by[role] = _bound(layer, forge, repo, role)

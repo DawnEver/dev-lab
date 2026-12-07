@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import os
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 
 import pytest
 from lab_commons.box import Refused, hold
@@ -344,7 +346,7 @@ def test_the_owner_migrates_a_behind_ledger_once_and_runs_the_cycle(
     def cycle(*a: object, **k: object) -> object:
         if not migrated:
             raise _BehindLedger(ledger)
-        return real(*a, **k)
+        return cast('Callable[..., object]', real)(*a, **k)
 
     monkeypatch.setattr(daemon, 'run_cycle', cycle)
     monkeypatch.setattr(daemon.os, 'getuid', lambda: ledger.stat().st_uid, raising=False)
