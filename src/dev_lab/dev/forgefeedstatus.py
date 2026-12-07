@@ -296,7 +296,9 @@ def hearer_faults(now: float) -> list[tuple[str, str]]:
     """Why no CURRENT, ticking hearer serves this machine, each with its door; ``[]`` when one does."""
     found: list[tuple[str, str]] = []
     if not running():
-        found.append(('no hearer runs on this machine', start_door()))
+        crash = cast('dict[str, object]', read_json(beat_path().with_name('crash.json')))
+        died = f' (it died: {crash["error"]})' if crash.get('error') else ''
+        found.append((f'no hearer runs on this machine{died}', f'restart it: {start_door()}'))
     elif cause := stale() or stalled(now):
         found.append((cause, f'{start_door()} (replaces it)'))
     return found
