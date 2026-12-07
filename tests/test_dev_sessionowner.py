@@ -15,12 +15,13 @@ def test_an_inherited_owner_is_read_from_its_environment() -> None:
     """A real child inherits ``CLAUDE_PID``; the reader names it where this platform can read another environment."""
     child = popen([sys.executable, '-c', 'import time; time.sleep(20)'], env_set={'CLAUDE_PID': '424242'})
     try:
+        readable = sys.platform.startswith('linux') or os.name == 'nt'
         deadline = time.monotonic() + 10
         found = sessionowner.owner(child.pid)
-        while found is None and sessionowner.environ_of(child.pid) is None and time.monotonic() < deadline:
+        # Between fork and exec Linux shows the PARENT's environment, readable and without the variable: wait it out.
+        while found is None and readable and time.monotonic() < deadline:
             time.sleep(0.1)
             found = sessionowner.owner(child.pid)
-        readable = sys.platform.startswith('linux') or os.name == 'nt'
         assert found == (424242 if readable else None)
     finally:
         child.kill()

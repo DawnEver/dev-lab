@@ -48,9 +48,10 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
@@ -169,25 +170,37 @@ class Executor:
 
 @dataclass(frozen=True)
 class Roles:
-    """Which executor performs each role of :data:`ROLES` for one repo."""
+    """Which executor performs each role of :data:`ROLES` for one repo.
+
+    A role the family leaves unbound (or binds wrongly) is refused when it is ASKED, never when another is: a read
+    asking ``tests`` (``forge queue``) is not refused for an unbound ``relock`` (measured 2026-12-07).
+    """
 
     by: Mapping[str, Executor]
+    unbound: Mapping[str, Unbound] = field(default_factory=dict)
 
     def of(self, role: str) -> Executor:
-        """The executor of *role* (one of :data:`ROLES`)."""
+        """The executor of *role* (one of :data:`ROLES`).
+
+        Raises:
+            Unbound: *role* is unbound or wrongly bound; the message names the table and the door.
+
+        """
+        if role in self.unbound:
+            raise self.unbound[role]
         return self.by[role]
 
     def kind(self, role: str) -> str:
         """The kind of *role*'s executor."""
-        return self.by[role].kind
+        return self.of(role).kind
 
     def on(self, kind: str) -> frozenset[str]:
         """Every role an executor of *kind* performs."""
-        return frozenset(role for role in ROLES if self.by[role].kind == kind)
+        return frozenset(role for role in ROLES if self.kind(role) == kind)
 
     def env(self) -> str:
         """The kinds as :data:`ROLES_ENV` carries them."""
-        return json.dumps({role: self.by[role].kind for role in ROLES}, sort_keys=True)
+        return json.dumps({role: self.kind(role) for role in ROLES}, sort_keys=True)
 
     @classmethod
     def of_kinds(cls, **kinds: str) -> Roles:
@@ -240,7 +253,7 @@ def bound_accounts(roles: Roles, layer: Mapping[str, Any]) -> frozenset[str] | N
     ``None`` -- every account -- for a binding carrying kinds alone (a render's :data:`ROLES_ENV`, no family layer):
     it names an ``hpc`` role but no grant, read as :func:`dev_lab.dev.hpcaccount.spec.serves_here` reads it.
     """
-    bound = [roles.of(role) for role in ROLES if roles.kind(role) == HPC]
+    bound = [roles.of(role) for role in ROLES if HPC in TAKES[role] and roles.kind(role) == HPC]
     if any(not executor.grant_role for executor in bound):
         return None
     return frozenset(user for executor in bound for user in accounts(executor, layer))
@@ -308,7 +321,8 @@ def roles_for(layer: Mapping[str, Any], forge: str, repo: str) -> Roles:
     """The roles family *layer* binds for *repo* (``<owner>/<repo>``) hosted on *forge* (``github`` or ``gitea``).
 
     Raises:
-        Unbound: a role is unbound, malformed, of a kind it cannot take, or an ``hpc`` binding resolves to no grant.
+        Unbound: the layer declares no ``[roles]`` or names an unknown role. A role unbound, malformed, of a kind it
+            cannot take, or an ``hpc`` binding resolving to no grant is refused when asked (:meth:`Roles.of`).
 
     """
     table = layer.get('roles')
@@ -319,7 +333,13 @@ def roles_for(layer: Mapping[str, Any], forge: str, repo: str) -> Roles:
     if unknown := sorted(named - set(ROLES)):
         msg = f'[roles.{forge}] or [roles.repos."{repo}"] names unknown roles {unknown}: the roles are {list(ROLES)}'
         raise Unbound(msg)
-    return Roles({role: _bound(layer, forge, repo, role) for role in ROLES})
+    by, unbound = {}, {}
+    for role in ROLES:  # each refusal kept for the reader that asks its role (the class docstring)
+        try:
+            by[role] = _bound(layer, forge, repo, role)
+        except Unbound as refused:
+            unbound[role] = refused
+    return Roles(by, unbound)
 
 
 def roles_of(forge: Forge, *, layer: Mapping[str, Any] | None = None, env: Mapping[str, str] | None = None) -> Roles:
@@ -462,7 +482,7 @@ def optional_needs_at(root: Path, sha: str) -> frozenset[str]:
     """
     try:
         return optional_needs_from(pyproject_at(root, sha))
-    except ValueError, OSError:  # TOMLDecodeError is a ValueError
+    except ValueError, OSError, subprocess.CalledProcessError:  # TOMLDecodeError is a ValueError; an unknown sha
         return frozenset()
 
 

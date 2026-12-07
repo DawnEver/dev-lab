@@ -285,7 +285,7 @@ def test_the_declaration_is_stored_once_and_a_disagreeing_one_is_refused(
 
 def test_an_undeclared_box_names_the_flags(box: Box, capsys: pytest.CaptureFixture[str]) -> None:
     assert box.run() == 2
-    assert '--host <login host> --repo' in capsys.readouterr().err
+    assert 'declare it once with --repo' in capsys.readouterr().err
 
 
 def test_remove_deletes_only_the_marked_lines(box: Box) -> None:

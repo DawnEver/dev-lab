@@ -18,7 +18,7 @@ from dev_lab.dev import hookbypassdoor, walls
 from dev_lab.dev.agenthooks import engine_path, run_engine
 from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.hookbypass import ACTION, MAX_HOURS, covers, request_of, subject_problem
-from dev_lab.dev.hookbypassdoor import bypass_grant, held
+from dev_lab.dev.hookbypassdoor import admit, held
 from dev_lab.dev.hooks import DENY_RULES, NEVER_BYPASSED, bypass_door, denies, rules_by_id
 from dev_lab.ops.consent.actions import ACTIONS
 from dev_lab.ops.consent.client import SUBJECTS, preflight
@@ -60,7 +60,7 @@ def _ledger_lines(root: Path) -> list[dict[str, Any]]:
 
 def test_a_live_grant_admits_exactly_the_scoped_command_and_audits_it(issuer: Issuer, tmp_path: Path) -> None:
     granted = _hold(issuer, tmp_path)
-    found = bypass_grant(RULE, COMMAND, root=tmp_path, session='s1', now=NOW + 60)
+    found = admit(RULE, COMMAND, root=tmp_path, session='s1', now=NOW + 60)
     assert found is not None
     assert found.id == granted
     line = _ledger_lines(tmp_path)[-1]
@@ -73,13 +73,13 @@ def test_a_live_grant_admits_exactly_the_scoped_command_and_audits_it(issuer: Is
 def test_another_host_is_refused(issuer: Issuer, tmp_path: Path) -> None:
     _hold(issuer, tmp_path)
     for other in ('ssh ezxmw9@hpclogin02 squeue', 'ssh ezxmw9@hpclogin01x ls', 'ssh x.ezxmw9@hpclogin01 ls'):
-        assert bypass_grant(RULE, other, root=tmp_path, session='s1', now=NOW + 60) is None
-    assert bypass_grant(RULE, COMMAND, root=tmp_path, session='s1', now=NOW + 60) is not None  # the control
+        assert admit(RULE, other, root=tmp_path, session='s1', now=NOW + 60) is None
+    assert admit(RULE, COMMAND, root=tmp_path, session='s1', now=NOW + 60) is not None  # the control
 
 
 def test_another_rule_is_refused(issuer: Issuer, tmp_path: Path) -> None:
     _hold(issuer, tmp_path)
-    assert bypass_grant('REMOTE-WRITE-THROUGH-A-DOOR', COMMAND, root=tmp_path, session='s1', now=NOW + 60) is None
+    assert admit('REMOTE-WRITE-THROUGH-A-DOOR', COMMAND, root=tmp_path, session='s1', now=NOW + 60) is None
     assert not covers(SUBJECT, 'PUSH-FORCE', f'git push --force {TARGET}')
 
 
@@ -87,7 +87,7 @@ def test_an_expired_grant_is_refused_at_decision_time(issuer: Issuer, tmp_path: 
     _hold(issuer, tmp_path, hours=1.0)
     assert held(NOW + 3500)  # the control: inside the window
     assert held(NOW + 3601) == []
-    assert bypass_grant(RULE, COMMAND, root=tmp_path, session='s1', now=NOW + 3601) is None
+    assert admit(RULE, COMMAND, root=tmp_path, session='s1', now=NOW + 3601) is None
     assert _ledger_lines(tmp_path) == []
 
 
@@ -95,8 +95,7 @@ def test_a_never_bypassable_rule_is_refused_at_preflight(issuer: Issuer, tmp_pat
     table = {'endpoint': 'consent@forge', 'public_key': public_text(issuer.public())}
     for rule in NEVER_CLASSES:
         assert rule in NEVER_BYPASSED
-        assert 'never bypassable' in subject_problem(f'{rule}:origin')
-        assert SUBJECTS[ACTION](f'{rule}:origin') == subject_problem(f'{rule}:origin')  # the lazy door delegates
+        assert 'never bypassable' in subject_problem(f'{rule}:origin') == SUBJECTS[ACTION](f'{rule}:origin')
         with pytest.raises(ConsentRefused, match='never bypassable'):
             preflight({'action': ACTION, 'subject': f'{rule}:origin', 'params': {}, 'ttl': 3600.0}, table=table,
                       send=Wire(issuer), home=tmp_path, now=NOW)  # fmt: skip
