@@ -35,6 +35,7 @@ _DESCRIPTION: Final = re.compile(
     r'hands=(?P<hands>-|[a-z0-9_+]+:\d+(?:,[a-z0-9_+]+:\d+)*)'
     r'(?: env=(?P<env>[0-9a-f]+))?(?: policy=(?P<policy>[0-9a-f]+))?'
     r'(?: kept=(?P<kept>[0-9a-f]{12}:\d+(?:,[0-9a-f]{12}:\d+)*))?'
+    r'(?: base=(?P<base>[0-9a-f]{12}))?'
     r'(?: carried from (?P<carried>[0-9a-f]{12}): (?:docs-only|every outcome carried by footprint))?'
     r'(?: cited from (?P<cited>[0-9a-f]{12}): same tree)?$'
 )
@@ -54,6 +55,7 @@ class Part:
     cited: str = ''  # the sha12 whose stored record of the SAME tree this verdict cites (dev_lab.dev.verdictstore)
     env: str = ''  # the env key (POLICY_CHARS hex) of the run that judged it -- the SOURCE run's when carried or cited
     policy: str = ''  # the policy version (dev_lab.dev.verdictenv.verdict_policy) it was judged by
+    base: str = ''  # an INCREMENTAL integration verdict's base: the sha12 whose PASS it extends (dev_lab.dev.increment)
 
     @property
     def fact(self) -> tuple[str, str, str]:
@@ -73,7 +75,8 @@ class Part:
         cited = f' {CITED_FROM} {self.cited}: {SAME_TREE}' if self.cited else ''
         env = f' env={self.env[:POLICY_CHARS]}' if self.env else ''
         policy = f' policy={self.policy[:POLICY_CHARS]}' if self.policy else ''
-        return f'scope={self.scope} ran={self.ran} hands={hands}{env}{policy}{kept}{carried}{cited}'
+        base = f' base={self.base[:12]}' if self.base else ''
+        return f'scope={self.scope} ran={self.ran} hands={hands}{env}{policy}{kept}{base}{carried}{cited}'
 
 
 def latest(statuses: Sequence[CommitStatus]) -> list[CommitStatus]:
@@ -112,6 +115,7 @@ def parsed(status: CommitStatus) -> Part | None:
         kept={sha: int(n) for sha, n in (one.split(':') for one in filter(None, (found['kept'] or '').split(',')))},
         env=found['env'] or '',
         policy=found['policy'] or '',
+        base=found['base'] or '',
     )
 
 

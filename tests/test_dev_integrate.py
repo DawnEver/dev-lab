@@ -31,6 +31,12 @@ def server() -> Iterator[ThreadingHTTPServer]:
     yield from serve()
 
 
+@pytest.fixture(autouse=True)
+def _unpaused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No landing pause is open (D132): the fake forge answers no ``landing-paused`` issue list."""
+    monkeypatch.setattr(integrate, 'paused', lambda _client: None)
+
+
 _ENV = '0123abcd'
 
 
@@ -64,6 +70,32 @@ def test_promote_moves_origins_trunk_only_on_full_parts(server, tmp_path: Path) 
     assert promote(repo, built, tip).action == 'promote'
     assert git_out(bare, 'rev-parse', 'main') == tip
     assert promote(repo, built, tip).action == 'current'
+
+
+def test_an_incremental_tip_promotes_on_a_chain_of_verified_bases(server, tmp_path: Path) -> None:
+    """D141: a tip standing PASS at scope incremental on a base that stands PASS promotes -- transitively.
+
+    full <- incremental(base=full) <- incremental(base=that) promotes the newest. PLANTED CONTROLS: the same chain
+    whose root is only incremental-without-base refuses naming the link; a base that is no ancestor refuses.
+    """
+    bare, repo = clone_pair(tmp_path)
+    root = advance(repo, 'integrate/main', 'e.txt', 'e\n')
+    middle = advance(repo, 'integrate/main', 'f.txt', 'f\n')
+    tip = advance(repo, 'integrate/main', 'g.txt', 'g\n')
+    built = client(GITEA, Loopback(server))
+    answer('GET', f'{GAPI}/statuses/{root}', (200, [_part(repo, root, 'incremental')]))
+    answer('GET', f'{GAPI}/statuses/{middle}', (200, [_part(repo, middle, 'incremental', tail=f' base={root[:12]}')]))
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip, 'incremental', tail=f' base={middle[:12]}')]))
+    found = promote(repo, built, tip)
+    assert found.action == 'refused', 'CONTROL: the chain root stands on no base'
+    assert any(f'on base {middle[:12]}' in reason and f'on base {root[:12]}' in reason for reason in found.reasons)
+    stray = git_out(repo, 'commit-tree', 'HEAD^{tree}', '-m', 'stray')
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip, 'incremental', tail=f' base={stray[:12]}')]))
+    assert any('no ancestor' in reason for reason in promote(repo, built, tip).reasons), 'CONTROL: off the history'
+    answer('GET', f'{GAPI}/statuses/{root}', (200, [_part(repo, root)]))
+    answer('GET', f'{GAPI}/statuses/{tip}', (200, [_part(repo, tip, 'incremental', tail=f' base={middle[:12]}')]))
+    assert promote(repo, built, tip).action == 'promote'
+    assert git_out(bare, 'rev-parse', 'main') == tip
 
 
 def test_promote_moves_origin_and_never_a_checkout_of_the_trunk(
