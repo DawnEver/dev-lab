@@ -12,6 +12,10 @@ them reaches the same place: :func:`dev_lab.dev._dep_network.run_change` raises 
 that write -- ``dep`` (bootstrap, sync, the venv publish and the box seat it claims) and ``verify`` (its box run) --
 turn such an exception into :func:`refusal`, never a traceback.
 
+A TREE WRITE (a ``git worktree add``, ``checkout`` or ``switch``) that ran out of space is answered by
+:func:`tree_refusal` from the walls hook: the volume, its free space, and the doors that free whole trees
+(``worktrees --prune`` for landed ones, ``--reap-orphans`` for homes git lists nowhere).
+
 THE REFUSAL names the volume and its free space, the largest reclaimable holders by venvprune's own judgment
 (abandoned builds and superseded environments across the checkout's family), the door, and the holders outside
 ``.venvs/`` with how to measure them (SQLite's temp volume, a per-user quota). It removes nothing: the door does.
@@ -32,7 +36,7 @@ from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.liverun import Census
 from dev_lab.dev.netverb import sanitized_tail
 
-__all__ = ['RULE', 'DiskFull', 'caused', 'refusal']
+__all__ = ['RULE', 'DiskFull', 'caused', 'refusal', 'tree_refusal']
 
 RULE: Final = 'DISK-FULL'
 #: Windows ERROR_DISK_FULL and ERROR_HANDLE_DISK_FULL: an ``OSError.winerror`` whose ``errno`` may not say ENOSPC.
@@ -118,4 +122,21 @@ def refusal(exc: BaseException, root: Path, *, census: Census = processes) -> st
         f'Largest reclaimable environments (venvprune): {held}. '
         f'Door: {sys.executable} -m dev_lab.dev.venvprune --apply {family} (its dry run without --apply lists every '
         f'environment it keeps and why), then rerun. Space held elsewhere: {REMEDIES["disk-full"]}'
+    )
+
+
+def tree_refusal(text: str, root: Path) -> str:
+    """The DISK-FULL line for a worktree add or checkout whose output *text* says the volume of *root* is full.
+
+    ``''`` when *text* names no full volume. The doors free whole trees: ``worktrees --prune`` removes landed ones,
+    ``--reap-orphans`` the homes git lists nowhere.
+    """
+    said = next((line.strip() for line in text.splitlines() if any(p in line.lower() for p in _SAID)), '')
+    if not said:
+        return ''
+    door = f'{sys.executable} -m dev_lab.dev.worktrees'
+    return (
+        f'{RULE}: a worktree add or checkout failed for want of space ({said}). {_volume(Path(root))}. '
+        f'Door: {door} --prune (removes landed trees), then {door} --reap-orphans (homes git lists nowhere), '
+        f'then rerun. Space held elsewhere: {REMEDIES["disk-full"]}'
     )

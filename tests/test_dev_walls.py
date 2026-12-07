@@ -700,3 +700,31 @@ def test_text_the_session_wrote_is_never_a_refusal(tmp_path: Path, extra: dict) 
     }
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
     assert not walls.ledger(tmp_path).exists()
+
+
+@pytest.mark.parametrize(
+    'command',
+    ['git worktree add -b pr/t/x .claude/worktrees/x origin/main', 'git -C repo checkout main', 'git switch x'],
+)
+def test_a_tree_command_that_ran_out_of_space_is_answered_with_the_tree_doors(
+    tmp_path: Path, command: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ENOSPC on a worktree add or checkout names the volume and the doors that free trees."""
+    error = 'Exit code 128\nfatal: could not write new index file: No space left on device'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {'command': command}}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps({**payload, 'error': error}))) == 0
+    said = capsys.readouterr()
+    shown = said.out + said.err
+    assert 'DISK-FULL: ' in shown
+    assert '-m dev_lab.dev.worktrees --prune' in shown
+    assert '--reap-orphans' in shown
+
+
+def test_a_full_volume_outside_a_tree_command_is_not_answered_with_the_tree_doors(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    error = 'Exit code 1\nNo space left on device'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {'command': 'cp a b'}}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps({**payload, 'error': error}))) == 0
+    said = capsys.readouterr()
+    assert '--reap-orphans' not in said.out + said.err

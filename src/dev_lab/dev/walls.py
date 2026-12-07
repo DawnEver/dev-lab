@@ -37,6 +37,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -97,6 +98,10 @@ LOG_KIND: Final = 'walls'
 DIGEST_CHARS: Final = 16
 #: The most the stop hook waits on git for the last commit's time (HOOK-UNDER-FIVE-SECONDS).
 _GIT_TIMEOUT_S: Final = 3.0
+
+
+#: A command that writes a worktree's files: ``git [-C dir] worktree add``, ``checkout`` or ``switch``.
+_TREE_COMMAND: Final = re.compile(r'\bgit(?:\.exe)?(?:\s+-[Cc]\s+\S+)*\s+(?:worktree\s+add|checkout|switch)\b')
 
 
 def ledger(root: Path, day: tuple[str, str, str] | None = None) -> Path:
@@ -295,6 +300,13 @@ def _post_tool(payload: dict) -> None:
     ended, texts = outcome(payload)
     if door := next((said for text in texts if (said := indexlock.remedy(text))), ''):
         emit(door)
+    command = str((payload.get('tool_input') or {}).get('command') or '')
+    if _TREE_COMMAND.search(command):
+        from dev_lab.dev.diskfull import tree_refusal  # noqa: PLC0415 -- its census imports only on a tree command
+
+        root = Path(payload.get('cwd') or Path.cwd())
+        if full := next((said for text in texts if (said := tree_refusal(text, root))), ''):
+            emit(full)
     judge = is_refusal if ended is Outcome.FAILED else is_family_refusal
     for text in map(family_lines, texts):
         if not judge(text) or names_its_door(text):

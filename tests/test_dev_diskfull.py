@@ -164,3 +164,26 @@ def test_a_verify_run_that_hits_enospc_refuses_by_name_and_is_inconclusive(
     said = err.out + err.err
     assert 'DISK-FULL:' in said, said
     assert str(kit) in said
+
+
+@pytest.mark.parametrize(
+    'said',
+    [
+        'fatal: could not write new index file: No space left on device',
+        'error: unable to write file src/a.py: There is not enough space on the disk.',
+    ],
+    ids=['posix', 'windows'],
+)
+def test_a_tree_write_that_ran_out_of_space_names_the_volume_and_the_tree_doors(tmp_path: Path, said: str) -> None:
+    """A worktree add or checkout died on ENOSPC: the volume, its free space, and the doors that free trees."""
+    shown = diskfull.tree_refusal(said, tmp_path)
+    assert shown.startswith(f'{diskfull.RULE}: ')
+    assert said.strip() in shown
+    assert tmp_path.resolve().anchor in shown
+    assert ' free of ' in shown
+    assert '-m dev_lab.dev.worktrees --prune' in shown
+    assert '--reap-orphans' in shown
+
+
+def test_a_tree_failure_that_is_not_a_full_volume_names_nothing(tmp_path: Path) -> None:
+    assert diskfull.tree_refusal("fatal: a branch named 'x' already exists", tmp_path) == ''
