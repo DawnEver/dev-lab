@@ -16,7 +16,7 @@ import lab_commons.launch as _door
 
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 
-__all__ = ['commit_times', 'origin_tips', 'ref_usage', 'tip_of']
+__all__ = ['commit_times', 'first_parents', 'origin_tips', 'ref_usage', 'tip_of']
 
 #: Where ``git fetch`` keeps origin's branches.
 _TRACKING: Final = 'refs/remotes/origin/'
@@ -51,6 +51,13 @@ def commit_times(root: Path, shas: Iterable[str]) -> dict[str, datetime]:
                      timeout=_GIT_TIMEOUT_S, check=False)  # fmt: skip
     rows = (line.split(' ', 1) for line in done.stdout.splitlines() if ' ' in line)
     return {sha: datetime.fromisoformat(stamp).astimezone(UTC) for sha, stamp in rows}
+
+
+def first_parents(root: Path, tip: str, count: int, *, not_on: str = '') -> list[str]:
+    """Up to *count* first-parent predecessors of *tip*, newest first, none on origin's *not_on* (``''``: no stop)."""
+    stop = ('--not', f'{_TRACKING}{not_on}') if not_on else ()
+    listed = _git(root, 'rev-list', '--first-parent', '-n', str(count + 1), tip, *stop).split()
+    return listed[1:] if listed[:1] == [tip] else []
 
 
 def _git(root: Path, *args: str) -> str:

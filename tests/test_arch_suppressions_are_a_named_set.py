@@ -1106,6 +1106,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'def spy(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:',
     ): _LAUNCH_KEYWORDS,
     (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def counted(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def slow_probe(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
         'tests/test_dev_mergeaudit.py',
         'ANN401',
         'def guarded(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
