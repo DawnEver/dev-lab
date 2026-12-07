@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 from _task_ledger import plant_ledger
 
-from dev_lab.dev import _task_io, netverb, task, taskpublish
+from dev_lab.dev import _task_io, netverb, task, taskjournal, taskpublish
 from dev_lab.dev._task_io import commit
 from dev_lab.dev.servelock import held
 
@@ -334,3 +334,30 @@ def test_a_held_ledger_lock_names_its_path_as_the_door(clone: Path, monkeypatch:
         with pytest.raises(_task_io.TaskRefused, match=r'task[.]lock') as refused, _task_io.locked(clone):
             pass
     assert 'Door:' in str(refused.value)
+
+
+def test_two_seats_minting_one_item_id_leave_the_union_merge_unique_ours_renumbered(
+    clone: Path, tmp_path: Path
+) -> None:
+    """Two seats each appended ``O2`` to one journal; the union merge minted it twice (numerics-lab-gaps ``O13``)."""
+    journal = 'gaps/JOURNAL.md'
+    (clone / 'gaps').mkdir()
+    (clone / '.gitattributes').write_text('JOURNAL.md merge=union\n', encoding='utf-8')
+    (clone / journal).write_text('- 2026-12-07 O1 open: first\n', encoding='utf-8')
+    _git(clone, 'add', '.')
+    _git(clone, 'commit', '-q', '-m', 'journal')
+    _git(clone, 'push', '-q', 'origin', 'HEAD')
+    theirs = '- 2026-12-07 O2 open: theirs\n'
+    _other_writer(clone, tmp_path, journal, '- 2026-12-07 O1 open: first\n' + theirs)
+    mine = '- 2026-12-07 O2 open: mine\n- 2026-12-07 progress: O2 begun, O1 kept, O22 apart\n'
+    (clone / journal).write_text('- 2026-12-07 O1 open: first\n' + mine, encoding='utf-8')
+    _git(clone, 'commit', '-q', '-am', 'mine')
+    assert taskpublish.publish(clone) is None
+    origin = Path(_git(clone, 'remote', 'get-url', 'origin'))
+    merged = _git(origin, 'show', f'HEAD:{journal}').splitlines()
+    assert '- 2026-12-07 O2 open: theirs' in merged, "origin's published id stands"
+    assert '- 2026-12-07 O3 open: mine' in merged, 'ours moved to the next free id'
+    assert '- 2026-12-07 progress: O3 begun, O1 kept, O22 apart' in merged, "our line's citation moved with it"
+    assert taskjournal.parse('\n'.join(merged)).repeats == ()
+    assert 'O2->O3' in _git(origin, 'log', '-1', '--format=%B')
+    assert len(_git(origin, 'log', '-1', '--format=%P').split()) == 2, 'the renumbering is the merge commit itself'

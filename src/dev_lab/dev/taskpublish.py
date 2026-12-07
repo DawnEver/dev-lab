@@ -6,7 +6,11 @@
   v1 #1 57502: a shared clone behind origin had its push ref-rejected and its writes stranded (ahead 33, behind
   90); a merge that conflicts is aborted, leaving the clone clean, and refused naming the merge door. v1 #2117: a
   push ref-rejected because another seat moved origin between the merge and the push re-fetches, re-merges and
-  re-pushes, at most :data:`RACE_ATTEMPTS` rounds with a jittered :data:`RACE_BACKOFF_S` pause, never forced. A failed
+  re-pushes, at most :data:`RACE_ATTEMPTS` rounds with a jittered :data:`RACE_BACKOFF_S` pause, never forced. The
+  journals merge by UNION, so two seats appending ``O13`` at once leave it minted twice: the merge renumbers every id
+  OUR side minted that origin's side also mints to the next free one, rewriting our lines' citations of it, in the
+  merge commit itself, whose message says so in one line (:func:`_unique_ids`). Ours is renumbered because it is
+  unpublished, so nothing outside this clone can cite it yet; origin's ids are already seen. A failed
   publish is REPORTED by name with its door and never raised: the local write already stands;
 * :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand: the one a diverged ledger
   clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
@@ -25,6 +29,7 @@ A clone with no ``origin`` remote has nowhere to publish or refresh from: all st
 from __future__ import annotations
 
 import random
+import re
 import sys
 import time
 from pathlib import Path
@@ -34,6 +39,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev._task_io import GIT, TaskRefused, git, locked
 from dev_lab.dev.gitenv import unlocated
+from dev_lab.dev.taskjournal import LINE, QUESTION, scan
 from dev_lab.dev.taskledger import ledger
 
 __all__ = [
@@ -142,7 +148,7 @@ def _merged(root: Path) -> str | None:
         return None
     code, said = git(root, 'merge', '-q', '--no-edit', upstream)
     if code == 0:
-        return None
+        return _unique_ids(root, upstream)
     git(root, 'merge', '--abort')
     reason = said.splitlines()[-1] if said else f'exit {code}'
     return (
@@ -150,6 +156,69 @@ def _merged(root: Path) -> str | None:
         f'the local write stands, unpublished.\nDoor: git -C {root.as_posix()} merge {upstream} '
         f'(resolve, commit), then {door(root)}'
     )
+
+
+def _minted(line: str) -> str | None:
+    """The id journal *line* mints (``D<n>``, ``O<n> open``, ``Q<n> asked``), else ``None``."""
+    if (m := LINE.match(line)) is None:
+        return None
+    if (tag := QUESTION.match(m[2])) is not None:
+        return f'Q{tag[1]}' if tag[2] == 'asked' else None
+    return f'D{m[3]}' if m[3] else f'O{m[5]}' if m[6] == 'open' else None
+
+
+def _renumbered(merged: str, theirs: str) -> tuple[str, dict[str, str]]:
+    """*merged* with every id our lines mint that *theirs* also mints moved to the next free one; the moves.
+
+    Our lines are those *theirs* lacks: only they are rewritten, each citation of a moved id with it.
+    """
+    held = set(theirs.splitlines())
+    taken = {i for line in held if (i := _minted(line))}
+    lines = merged.split('\n')
+    ours = [n for n, line in enumerate(lines) if line not in held]
+    clashes = sorted({i for n in ours if (i := _minted(lines[n])) in taken}, key=lambda i: (i[0], int(i[1:])))
+    if not clashes:
+        return merged, {}
+    journal = scan(merged)
+    free = {kind: int(journal.next_free(kind)[1:]) for kind in 'DOQ'}
+    moves: dict[str, str] = {}
+    for old in clashes:
+        moves[old] = f'{old[0]}{free[old[0]]}'
+        free[old[0]] += 1
+    cite = re.compile(r'\b(' + '|'.join(map(re.escape, moves)) + r')\b')
+    for n in ours:
+        lines[n] = cite.sub(lambda m: moves[m[1]], lines[n])
+    return '\n'.join(lines), moves
+
+
+def _unique_ids(root: Path, upstream: str) -> str | None:
+    """Renumber in the fresh merge commit every id our side's journals mint twice with *upstream*'s; ``None``, else why.
+
+    The renumbering amends the merge (still local: our side is unpublished) and its message names each move.
+    """
+    code, changed = git(root, 'diff', '--name-only', upstream, 'HEAD', '--', '*JOURNAL.md')
+    if code != 0:
+        return f'[task] the ledger {root.as_posix()} merged {upstream} but its journals could not be listed ({changed})'
+    said: list[str] = []
+    for path in filter(None, changed.splitlines()):
+        code, theirs = git(root, 'show', f'{upstream}:{path}')
+        if code != 0:
+            continue  # a journal origin does not hold: no id of it can clash
+        file = root / path
+        text, moves = _renumbered(file.read_text(encoding='utf-8'), theirs)
+        if moves:
+            file.write_text(text, encoding='utf-8', newline='')
+            git(root, 'add', '--', path)
+            said.append(f'{path.split("/")[0]} {", ".join(f"{a}->{b}" for a, b in moves.items())}')
+    if not said:
+        return None
+    _, message = git(root, 'log', '-1', '--format=%B')
+    note = f'renumbered our ids the union merge minted twice: {"; ".join(said)}'
+    code, out = git(root, 'commit', '-q', '--amend', '-m', f'{message}\n\n{note}')
+    if code != 0:
+        return f'[task] the ledger {root.as_posix()} could not record its id renumbering ({out}).\nDoor: {door(root)}'
+    emit(f'[task] {note}', err=True)
+    return None
 
 
 def refresh(root: Path) -> str | None:
