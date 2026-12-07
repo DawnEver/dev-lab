@@ -8,6 +8,9 @@ cannot serve, a sha without a lock, or a sha no served ref heads (discovery read
 producer at the sha (:func:`~dev_lab.dev.forgerequest.declared_request`, its size included), checks origin serves
 the sha, the sha commits its lock and a served ref heads it, and only then posts the status.
 
+``forge request full --sha <sha>`` is the one built-in word (:data:`FULL_WORD`): it re-queues an integration
+head's full-tier parts (:mod:`dev_lab.dev.forgerequestfull`), so no repository may declare a producer named ``full``.
+
 A hand-written request issue (``forge issue create --label forge:request``) is refused (:func:`issue_refusal`,
 REQUEST-IS-A-STATUS): a request is no issue any more, and no host reads one.
 """
@@ -53,8 +56,10 @@ from dev_lab.dev.hpcaccount.runrequest import assigned_refusal, run_pass
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.taskledger import task_of
 
-__all__ = ['RequestRefused', 'issue_refusal', 'main', 'publish', 'served_number']
+__all__ = ['FULL_WORD', 'RequestRefused', 'issue_refusal', 'main', 'publish', 'served_number']
 
+#: The built-in word of ``forge request full``: re-queue an integration head's full-tier parts.
+FULL_WORD = 'full'
 #: The door a refused hand-written request issue names.
 _ISSUE_DOOR = 'open it with `forge request <producer> --sha <sha>` or `forge try <paths>`'
 _FULL_SHA_DOOR = 'supply the full 40-hex commit SHA to --sha (use git rev-parse <ref>)'
@@ -160,7 +165,14 @@ def main(
     parser.add_argument(
         '--run', action='store_true', help='with --seat: then run ONE claim pass of that seat for it (D124(1))'
     )
-    args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == [FULL_WORD]:
+        from dev_lab.dev.forgerequestfull import main as full_main  # noqa: PLC0415 -- its own door, imported on use
+
+        return full_main(
+            argv[1:], cwd=cwd, env=dict(os.environ) if env is None else env, transport=transport, fetch=fetch
+        )
+    args = parser.parse_args(argv)
     if args.run and not args.seat:
         parser.error('--run starts a research seat pass: name the seat with --seat <account>')
     root = Path.cwd() if cwd is None else cwd

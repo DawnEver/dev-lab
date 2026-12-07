@@ -347,7 +347,7 @@ function hostPath(word) {
 
 /** The directory one `git ...` / `uv ...` / dependency-door segment names for itself, or `null`: git's `-C X`
  * among its global options (`-c k=v` and the rest are skipped), uv's `--directory X` / `--project X` (or `=X`)
- * anywhere, the dependency door's `--bootstrap X` / `--lock-upgrade X`, the network door's `--cwd X` joined with
+ * anywhere, the dependency door's `--bootstrap X` / `--lock-upgrade X` / `--root X`, the network door's `--cwd X` joined with
  * whatever the command after its `--` names (`netverb --cwd A -- git -C b pull` acts in `A/b`). */
 function namedDir(words) {
   const program = (words[0] || '').replace(/\.exe$/i, '');
@@ -364,10 +364,10 @@ function namedDir(words) {
   }
   if (/python[\w.]*$/i.test(program) && m > 0 && /^(?:dev_lab|lab_commons)\.dev\.dep$/.test(words[m + 1] || '')) {
     for (let i = m + 2; i < words.length; i += 1) {
-      const eq = /^--(?:bootstrap|lock-upgrade)=(.+)$/.exec(words[i]);
+      const eq = /^--(?:bootstrap|lock-upgrade|root)=(.+)$/.exec(words[i]);
       if (eq) return eq[1];
       const next = words[i + 1];
-      if ((words[i] === '--bootstrap' || words[i] === '--lock-upgrade') && next && !next.startsWith('-')) return next;
+      if (['--bootstrap', '--lock-upgrade', '--root'].includes(words[i]) && next && !next.startsWith('-')) return next;
     }
   } else if (program === 'git') {
     for (let i = 1; i < words.length; i += 1) {

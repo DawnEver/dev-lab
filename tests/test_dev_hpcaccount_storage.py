@@ -351,7 +351,7 @@ def test_a_quota_tool_that_exits_non_zero_over_quota_is_still_the_answer() -> No
     """
     over = 'quota() { echo "/home 43G 1000G 1000G 2019980* 2000000 2000000"; return 1; }; '
     said = _quota(over)
-    assert said.startswith('quota by quota (exit 1: over quota, or the tool failed):\n')
+    assert said.startswith('quota by quota exited 1:\n')
     assert '2019980*' in said
     assert 'none of' not in said
     clean = _quota(over + 'lfs() { echo "lfs says 12 of 100"; }; ')
@@ -384,3 +384,39 @@ def test_the_fleet_read_prints_the_usage_line_per_account() -> None:
     _code, said, _seen = _run()
     assert any(line.startswith('alice: usage') for line in said)
     assert any(line.startswith('bob: usage') for line in said)
+
+
+#: mmlsquota (KB) with bytes and files well under their limits.
+_MML_UNDER = (
+    'Block Limits | File Limits\nFilesystem Fileset type KB quota limit in_doubt grace | files quota limit in_doubt '
+    'grace\nfs01 HOME USR 45088768 1048576000 1101004800 0 none | 500000 2000000 2020000 0 none\n'
+)
+#: The same account with files past their quota.
+_MML_OVER = _MML_UNDER.replace('| 500000 ', '| 2020000 ')
+
+
+def test_a_quota_tool_that_failed_with_usage_below_limit_says_it_failed_and_its_door() -> None:
+    """Measured 2026-12-06: "exit 19: over quota, or the tool failed" -- ambiguous; the usage read decides."""
+    quota = 'quota by mmlsquota exited 19:\nmmlsquota: unable to reach the daemon'
+    said = storage.quota_lines('alice', quota, _MML_UNDER)
+    assert said[0] == 'alice: mmlsquota failed (exit 19): mmlsquota: unable to reach the daemon'
+    assert 'mmlsquota -u alice --block-size auto' in said[1]
+    assert 'df -h $HOME' in said[1]
+    assert not any('over quota' in line for line in said)
+
+
+def test_a_quota_tool_that_exited_non_zero_over_its_limit_says_over_quota_and_the_retention_door() -> None:
+    said = storage.quota_lines('alice', 'quota by /usr/lpp/mmfs/bin/mmlsquota exited 19:\n(table)', _MML_OVER)
+    assert said[0].startswith('alice: over quota: bytes ')
+    assert 'files 2020000/2000000' in said[0]
+    assert 'hpcaccount retention --account alice --apply' in said[1]
+    assert not any('failed' in line for line in said)
+
+
+def test_a_failed_tool_with_no_usage_read_and_no_output_still_names_its_failure() -> None:
+    said = storage.quota_lines('alice', 'quota by mmlsquota exited 19:\n', '')
+    assert said[0] == 'alice: mmlsquota failed (exit 19): (no output)'
+
+
+def test_planted_control_a_clean_quota_answer_passes_through() -> None:
+    assert storage.quota_lines('alice', 'quota by lfs:\nok', '') == ['quota by lfs:', 'ok']

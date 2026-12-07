@@ -201,6 +201,7 @@ class Marker(StrEnum):
     REVIEW_CAP = 'review-cap'  #: the integrator's raise of one PR's review cap (:mod:`dev_lab.dev.reviewbudget`)
     SECURITY_RELEASE = 'security-release'  #: the integrator's release of new exemptions (``forge security``)
     LANDED = 'landed'  #: a landed PR's one closing comment, keyed by the head sha (:mod:`dev_lab.dev.prlanded`)
+    FOLDS = 'folds'  #: a landed task PR's one fold-cleanup report, keyed by the landing sha (landingfolds)
     POLLER = 'poller'  #: the hosts issue's one poller lease (:mod:`dev_lab.dev.forgepoller`)
     BRANCH_REVIEW = 'branch-review'  #: a branch's one review record issue, keyed by the branch (branchreview)
     FIRST_REVIEW = 'first-review'  #: a seat's first-review verdict, keyed by seat and head (forgefirstreview)

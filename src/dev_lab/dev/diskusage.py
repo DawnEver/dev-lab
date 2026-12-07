@@ -21,7 +21,7 @@ import os
 import re
 import shutil
 import stat
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -29,6 +29,8 @@ from typing import Any, Final
 import lab_commons.launch as _door
 
 __all__ = [
+    'HELD_PROBE',
+    'LOADED_IMAGES',
     'MAPPED_SUFFIXES',
     'MMLSQUOTA',
     'Usage',
@@ -37,11 +39,13 @@ __all__ = [
     'extended',
     'files_first',
     'held_file',
+    'loaded_images',
     'measure',
     'parse_mmlsquota',
     'parse_quota',
     'pressure_text',
     'read_usage',
+    'refuses_write',
     'remove_tree',
     'storage_text',
     'writable',
@@ -232,27 +236,97 @@ def remove_tree(path: Path) -> None:
 MAPPED_SUFFIXES: Final = frozenset({'.exe', '.dll', '.pyd'})
 
 
-def held_file(tree: Path) -> Path | None:
-    """The first executable image under *tree* a process holds, else ``None``: removing *tree* would stop midway.
+def refuses_write(path: Path) -> bool:
+    """Whether the OS refuses to open *path* for writing: Windows' probe for a mapped image; it changes nothing."""
+    try:
+        os.close(os.open(extended(path), os.O_RDWR | getattr(os, 'O_BINARY', 0)))
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+#: The held-image probe of this OS: Windows refuses to delete a mapped image; POSIX deletes it (the holder keeps the
+#: inode), so there is nothing to probe -- ``None``.
+HELD_PROBE: Final[Callable[[Path], bool] | None] = refuses_write if os.name == 'nt' else None
+
+
+def loaded_images() -> frozenset[str]:
+    """Every image path (``os.path.normcase``) a process on this Windows box maps: each one's loaded modules.
+
+    A process this user cannot open (another user's, an elevated one) is not seen.
+    """
+    import ctypes  # noqa: PLC0415 -- Windows only
+    from ctypes import wintypes  # noqa: PLC0415
+
+    psapi = ctypes.WinDLL('psapi')
+    kernel32 = ctypes.WinDLL('kernel32')
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    pids = (wintypes.DWORD * 8192)()
+    got = wintypes.DWORD()
+    psapi.EnumProcesses(pids, ctypes.sizeof(pids), ctypes.byref(got))
+    images: set[str] = set()
+    name = ctypes.create_unicode_buffer(32768)
+    for pid in pids[: got.value // ctypes.sizeof(wintypes.DWORD)]:
+        handle = kernel32.OpenProcess(0x1000 | 0x0010, 0, pid)  # QUERY_LIMITED_INFORMATION | VM_READ
+        if not handle:
+            continue
+        try:
+            modules = (wintypes.HMODULE * 4096)()
+            need = wintypes.DWORD()
+            if not psapi.EnumProcessModulesEx(handle, modules, ctypes.sizeof(modules), ctypes.byref(need), 0x03):
+                continue
+            for module in modules[: min(need.value, ctypes.sizeof(modules)) // ctypes.sizeof(wintypes.HMODULE)]:
+                if psapi.GetModuleFileNameExW(handle, wintypes.HMODULE(module), name, len(name)):
+                    images.add(os.path.normcase(name.value.removeprefix('\\\\?\\')))
+        finally:
+            kernel32.CloseHandle(handle)
+    return frozenset(images)
+
+
+#: The image census of this OS: Windows' loaded modules; POSIX has no held-image probe to correct -- ``None``.
+LOADED_IMAGES: Final[Callable[[], Collection[str]] | None] = loaded_images if os.name == 'nt' else None
+
+
+def held_file(
+    tree: Path,
+    probe: Callable[[Path], bool] | None = HELD_PROBE,
+    loaded: Callable[[], Collection[str]] | None = LOADED_IMAGES,
+) -> Path | None:
+    """The first executable image under *tree* a process holds THROUGH *tree*, else ``None``: removal would stop midway.
 
     Windows refuses to delete -- and to open for writing -- an image a process maps (a running ``python.exe``, a
     loaded ``.dll`` or ``.pyd``), yet lets its directory be renamed and every other file be deleted, so a removal
     that meets one has already gutted the tree (measured 2026-12-04: a venv left with only its running interpreter).
-    Opening for writing is the probe; it changes nothing. A read-only file is not probed (:func:`writable` makes it
-    writable for the removal). POSIX deletes a held file and its holder keeps the inode: nothing to probe, ``None``.
+    *probe* says whether one file refuses (:data:`HELD_PROBE`, this OS's; ``None`` probes nothing). A read-only file
+    is not probed (:func:`writable` makes it writable for the removal).
+
+    A HARDLINKED file (uv links site-packages from its cache) refuses the write-open through EVERY link while any
+    process maps any one of them, yet Windows deletes a link nothing maps through (measured 2026-12-06): for it the
+    refusal is not evidence, and the file is held only when *loaded* (:data:`LOADED_IMAGES`, the image census)
+    names its path inside *tree*.
     """
-    if os.name != 'nt' or not Path(tree).is_dir():
+    if probe is None or not Path(tree).is_dir():
         return None
+    images: set[str] | None = None
     for path in Path(tree).rglob('*'):
         if path.suffix.lower() not in MAPPED_SUFFIXES or not os.access(path, os.W_OK) or not path.is_file():
             continue
-        try:
-            os.close(os.open(extended(path), os.O_RDWR | os.O_BINARY))
-        except PermissionError:
-            return path
-        except OSError:
+        if not probe(path):
             continue
+        if loaded is None or path.stat().st_nlink < 2:  # noqa: PLR2004 -- one link: the refusal is this tree's
+            return path
+        if images is None:  # a junction (``.venv``) leads to the same file: compare the resolved paths
+            images = {_resolved(Path(image)) for image in loaded()}
+        if _resolved(path) in images:
+            return path
     return None
+
+
+def _resolved(path: Path) -> str:
+    """*path* with every link resolved, case-folded as this OS compares paths."""
+    return os.path.normcase(path.resolve())
 
 
 def writable(func: Callable[..., Any], path: str, _exc: BaseException) -> None:
