@@ -41,9 +41,8 @@ CI_CRON_NEEDS_CONSENT: dict[str, object] = {
     'hazard': "pausing or resuming CI rewrites a cluster account's crontab; an agent never does it on its own "
     '(user ruling 2026-11-16).',
     'remedy': 'Read first: {python} -m dev_lab.dev.hpcaccount drift-fleet. Then the user runs it, or approves a '
-    'consent plan on the cluster plus its account list (request: {python} -m dev_lab.ops.consent preflight '
-    '<request.json>; given the code: {python} -m dev_lab.ops.consent grant <request.json> --code <code>), then runs '
-    'it with --credential <id>.',
+    'consent plan on the cluster and its accounts ({python} -m dev_lab.ops.consent preflight <request.json>; '
+    'then grant <request.json> --code <code>) and runs it with --credential <id>.',
     'needs': None,
     'refuses': tuple(f'python -m {MODULE} {verb} --cluster c1' for verb in refused_verbs()),
     'permits': (

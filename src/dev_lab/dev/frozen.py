@@ -112,14 +112,9 @@ HAZARD: Final = 'a file or directory the user finalized is frozen: its content c
 #: Where ``draft`` keeps the proposed bytes (``files/<path>``) and freeze file until ``apply``: untracked output.
 DRAFT_DIR: Final = 'output/consent/freeze-draft'
 REMEDY: Final = (
-    'Only the USER approves, and the agent never writes the file by hand: '
-    '`{python} -m dev_lab.dev.frozen draft <file> --from <path with the proposed bytes>` (per file), then '
-    '`{python} -m dev_lab.dev.frozen request`, ask the user for the code, run its grant '
-    '`{python} -m dev_lab.ops.consent grant <request.json> --code <the code they gave>`, '
-    '`{python} -m dev_lab.dev.frozen receipt <credential.json>`, then `{python} -m dev_lab.dev.frozen apply` '
-    f'writes the drafted files and {FREEZE_FILE}; commit them with {RECEIPT_FILE}. '
-    'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
-    '--recommend a --frozen <path> --blocks <pr>`.'
+    'Only the user approves; never write it by hand: `{python} -m dev_lab.dev.frozen draft <file> --from <path>`, '
+    '`request`, then the code: `{python} -m dev_lab.ops.consent grant <request.json> --code <code>`, `receipt`, '
+    '`apply`. Ask: `{python} -m dev_lab.dev.task ask "<q>" --frozen <path> --blocks <pr>`.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
