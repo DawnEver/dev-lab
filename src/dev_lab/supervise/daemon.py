@@ -35,7 +35,10 @@ from __future__ import annotations
 
 import hashlib
 import importlib.metadata
+import os
+import shlex
 import signal
+import sys
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -48,14 +51,17 @@ from typing import Any, Final
 from lab_commons.box import NotAdmitted, Refused
 from lab_commons.log import emit
 
+from dev_lab.dev import boxmigrate
 from dev_lab.supervise import notify
 from dev_lab.supervise.alert import Notifier
 from dev_lab.supervise.component import Registry
 from dev_lab.supervise.loop import CycleResult, run_cycle
+from dev_lab.supervise.notice import Notice, host_label
 from dev_lab.supervise.policy import now
 from dev_lab.supervise.process.base import ProcessManager
 from dev_lab.supervise.report import summary
 from dev_lab.supervise.state import StateStore
+from dev_lab.supervise.verdict import Severity
 
 __all__ = [
     'MIN_INTERVAL',
@@ -175,6 +181,8 @@ class Loop:
     notifier: Notifier | None = None
     stop: threading.Event = field(default_factory=threading.Event)
     definition: Definition | None = None
+    migrate: Callable[[str], int] = boxmigrate.migrate
+    alarmed: set[str] = field(default_factory=set)
 
     def interval(self) -> int:
         """Return how long to wait between cycles.
@@ -194,27 +202,75 @@ class Loop:
         Returns:
             The cycle's result, or None when the box refused it. Another cycle holding the seat is a
             skip and not a failure, because the other cycle is the one doing the work; any other
-            refusal is logged as what it is.
+            refusal alarms once per cause (a schema-behind ledger this process owns is migrated first).
 
         """
         try:
-            return run_cycle(
-                self.registry,
-                self.store,
-                self.config,
-                self.project,
-                self.manager,
-                clock=clock or now(),
-                notifier=self.notifier,
-            )
+            result = self._cycle(clock)
         except NotAdmitted as exc:
             emit(f'supervise: skipped, another cycle holds this target ({exc})', flush=True)
             return None
         except Refused as exc:
             # NOT A HELD SEAT, AND SAID SO: the box refused the cycle outright (a volume under the machine's
-            # free-space floor). Nothing else is doing this cycle's work, so the line must not say something is.
-            emit(f'supervise: skipped, the box refused this cycle ({exc})', flush=True)
-            return None
+            # free-space floor, a ledger at an older schema). Nothing else is doing this cycle's work, so it is
+            # never only a log line: a ledger this process owns at an older schema is migrated once and the cycle
+            # retried; anything else alarms once per cause, carrying the refusal's own door (2026-12-07: a
+            # schema-behind ledger left the forge's card STALE for 10.8 days with no alarm).
+            if self._migrated(exc):
+                try:
+                    result = self._cycle(clock)
+                except Refused as again:
+                    return self._refused(again)
+            else:
+                return self._refused(exc)
+        self.alarmed.clear()  # a cycle that ran ends every refusal; its recurrence alarms again
+        return result
+
+    def _cycle(self, clock: datetime | None) -> CycleResult:
+        return run_cycle(
+            self.registry,
+            self.store,
+            self.config,
+            self.project,
+            self.manager,
+            clock=clock or now(),
+            notifier=self.notifier,
+        )
+
+    def _migrated(self, exc: Refused) -> bool:
+        """Whether *exc* is a ledger behind this lab-commons' schema that this process owns, now migrated once."""
+        path, found = getattr(exc, 'path', None), getattr(exc, 'found', None)
+        if not isinstance(path, Path) or not isinstance(found, int) or 'lab_commons.box migrate' not in str(exc):
+            return False
+        getuid = getattr(os, 'getuid', None)
+        try:
+            owned = getuid is not None and path.stat().st_uid == getuid()
+        except OSError:
+            owned = False
+        if not owned:
+            return False
+        emit(f'supervise: box ledger {path} is at schema version {found}; migrating it once', flush=True)
+        return self.migrate(sys.executable) == 0
+
+    def _refused(self, exc: Refused) -> None:
+        """Log the refused cycle and alarm once per cause, naming the refusal's door."""
+        emit(f'supervise: skipped, the box refused this cycle ({exc})', flush=True)
+        cause = f'{type(exc).__name__}:{getattr(exc, "path", "")}'
+        if cause in self.alarmed:
+            return
+        self.alarmed.add(cause)
+        behind = 'lab_commons.box migrate' in str(exc)
+        notice = Notice(
+            title='supervise: the box refuses every cycle',
+            severity=Severity.CRITICAL,
+            host=host_label(default=str(self.config.get('target', {}).get('name', ''))),
+            findings=(str(exc),),
+            action=f'Clear the refusal: {exc}',
+            commands=(shlex.join(boxmigrate.command(sys.executable)),) if behind else (),
+        )
+        for delivery in (self.notifier or Notifier(config=self.config)).send(notice):
+            if not delivery.ok:
+                emit(f'supervise: alarm via {delivery.channel} FAILED ({delivery.detail})', flush=True)
 
     def cycles(self, clock: Callable[[], datetime] | None = None) -> Iterator[CycleResult]:
         """Yield one cycle at a time until the stop flag is set.

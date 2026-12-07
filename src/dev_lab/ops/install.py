@@ -32,6 +32,7 @@ from typing import Any, Final
 
 from lab_commons.config import CONFIG_ENV, FAMILY_TABLE
 
+from dev_lab.dev import boxmigrate
 from dev_lab.dev.machinehome import default_layout
 from dev_lab.dev.taskkeys import REVIEW_TASK, loader
 from dev_lab.ops import forcecommand, forgerunner, sshca
@@ -258,6 +259,7 @@ def _consent_steps(config: OpsConfig, root: Path) -> list[str]:
 
 def _steps(config: OpsConfig, root: Path, prepared: list[str], access: Prepared | None) -> tuple[str, ...]:
     steps = sshca.steps() if sshca.trusted(config.ssh_ca) is not None else []  # the KRL exists before any sshd reload
+    steps.append(shlex.join(boxmigrate.command(config.python)))  # LEDGER-MIGRATES-ON-INSTALL, before any (re)start
     if config.promote is not None:
         steps += [f'id {config.promote.user} || useradd --system --home-dir {config.home} {config.promote.user}',
                   *prepared, 'systemctl daemon-reload', f'systemctl enable --now {_UNIT}-promote.timer']  # fmt: skip
