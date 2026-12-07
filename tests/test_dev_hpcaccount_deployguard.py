@@ -147,3 +147,18 @@ def test_a_deploys_progress_lines_are_said_as_they_land(tmp_path: Path) -> None:
     first = said.index('  [deploy] alice: queued in Slurm: job 1 PENDING (Resources)')
     assert first < said.index('nap'), said
     assert said.count('  [deploy] alice: queued in Slurm: job 1 PENDING (Resources)') == 2, 'once live, once in tail'
+
+
+def test_a_kit_job_may_start_on_any_cpu_partition_and_names_the_move_door() -> None:
+    """Measured 2026-12-06 on Ada: every shortq node drained (GPFS restart), defq idle, the prep jobs PENDING for hours.
+
+    Slurm starts a comma list's job on the first partition that can run it; the GPU partition (its own qos) stays out.
+    """
+    grant = Grant(
+        user='alice', hosts=('h',), slurm_account='acct', partitions=('shortq', 'defq', 'ampereq'),
+        qos={'ampereq': 'free'},
+    )  # fmt: skip
+    line = in_job(grant, Target('h', '/r'), 'envprep', 'true')
+    assert '--partition=shortq,defq ' in line
+    assert 'ampereq' not in line
+    assert 'scontrol update job=$id partition=shortq,defq' in line
