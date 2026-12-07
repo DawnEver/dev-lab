@@ -36,9 +36,11 @@ __all__ = [
     'BACKGROUND_BOUND_S',
     'CATALOG_REL',
     'DECLARED_TABLE',
+    'DENY_FRONT',
     'DISPATCH_BUDGET_S',
     'DISPATCH_MODULE',
     'ENGINE_REL',
+    'GATE_REL',
     'GUARD_BUDGET_S',
     'HOOK_COMMAND',
     'HOOK_TIMEOUT_S',
@@ -57,6 +59,7 @@ __all__ = [
     'declared',
     'dispatch_command',
     'events',
+    'hook_command',
     'import_root',
     'rows',
     'wiring',
@@ -99,14 +102,43 @@ KIT_INSTALLED: Final = frozenset({ENGINE_REL, LAUNCHER_REL, RESOLVER_REL, CATALO
 #: guard that refuses its own repair has no door. A LIVE engine judges every command, repairs included.
 REINSTALL_COMMAND: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.agent_guard --install'
 
-HOOK_COMMAND: Final = (
-    f'e="$CLAUDE_PROJECT_DIR/{ENGINE_REL}"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; i=$(cat); '
-    'if [ -f "$e" ] && [ -f "$r" ]; then printf %s "$i" | node "$e" "$r"; x=$?; [ $x = 0 ] && exit 0; '
-    'w="the engine exited $x"; else w="no engine at $e or no rules at $r"; '
-    '[ -f "${e%.cjs}.js" ] && w="$w (a stale .js engine predates the .cjs rename)"; fi; '
-    f'printf %s "$i" | {repair_check()} && exit 0; '
-    'echo "agent-guard: $w -- refused (fail closed); repair: ' + REPAIR_SEQUENCE.replace('"', '\\"') + '" >&2; exit 2'
-)
+#: THE DENY FRONT, ONE DECLARED SWITCH (docs-src/dev/native-speed.md, stage 1): ``'node'`` runs the engine for every
+#: shell call; ``'gate'`` runs ``devlab-gate`` (``rust/crates/dev/gate``), which answers a call no row fires on natively
+#: and hands a call some row fires on to the same engine for its verdict. The engine stays the default until the gate
+#: is proven on every box; flipping this and re-running ``agent_guard --install`` is the whole change -- never both
+#: fronts at once, and an absent gate is the broken guard below (refused, loudly), never a silent fall back to node.
+DENY_FRONT: Final = 'node'
+#: Where ``dep`` places the gate binary (``.exe`` on Windows): one stable path in the checkout's environment.
+GATE_REL: Final = '.venv/bin/devlab-gate'
+
+
+def hook_command(front: str) -> str:
+    """The PreToolUse shell row for deny front *front* (``'node'`` or ``'gate'``): any exit but 0 fails closed."""
+    if front == 'gate':
+        run = (
+            f'g="$CLAUDE_PROJECT_DIR/{GATE_REL}"; [ -f "$g" ] || g="$g.exe"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; '
+            'i=$(cat); if [ -f "$g" ] && [ -f "$r" ]; then printf %s "$i" | "$g" pre-tool-use "$r"; x=$?; '
+            '[ $x = 0 ] && exit 0; w="the gate exited $x"; else w="no gate at $g or no rules at $r"; fi; '
+        )
+    elif front == 'node':
+        run = (
+            f'e="$CLAUDE_PROJECT_DIR/{ENGINE_REL}"; r="$CLAUDE_PROJECT_DIR/{RULES_REL}"; i=$(cat); '
+            'if [ -f "$e" ] && [ -f "$r" ]; then printf %s "$i" | node "$e" "$r"; x=$?; [ $x = 0 ] && exit 0; '
+            'w="the engine exited $x"; else w="no engine at $e or no rules at $r"; '
+            '[ -f "${e%.cjs}.js" ] && w="$w (a stale .js engine predates the .cjs rename)"; fi; '
+        )
+    else:
+        msg = f"deny front {front!r} is neither 'node' nor 'gate' (agent_wiring.DENY_FRONT)"
+        raise ValueError(msg)
+    return (
+        run + f'printf %s "$i" | {repair_check()} && exit 0; '
+        'echo "agent-guard: $w -- refused (fail closed); repair: '
+        + REPAIR_SEQUENCE.replace('"', '\\"')
+        + '" >&2; exit 2'
+    )
+
+
+HOOK_COMMAND: Final = hook_command(DENY_FRONT)
 
 
 #: The tools that issue a command line. A rule about a COMMAND can only be enforced where a command
