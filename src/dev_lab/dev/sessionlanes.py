@@ -59,6 +59,8 @@ OPEN_PR_CAP: Final = 5
 #: The bound of the Stop census's forge read, in seconds: past it the census says nothing.
 CENSUS_BOUND_S: Final = 10.0
 
+#: The flag every census git call leads with: git takes no optional lock (``index.lock`` on a status refresh).
+_READ_ONLY: Final = ('--no-optional-locks',)
 #: The leftover census deadline at Stop, in seconds: a 152-lane box measured its whole Stop at 14 s (2026-12-06).
 LANE_BUDGET_S: Final = 12.0
 #: How many lanes the census checks at once: each check is a few git processes, mostly waiting on the disk.
@@ -78,7 +80,13 @@ class _Spent(Exception):
 
 
 def _git(tree: Path, *args: str, until: float | None = None, clock: Callable[[], float] = time.monotonic) -> str | None:
-    """``git <args>`` in *tree*, or ``None`` when git could not answer; raises :class:`_Spent` past *until*."""
+    """``git <args>`` in *tree*, or ``None`` when git could not answer; raises :class:`_Spent` past *until*.
+
+    READ-ONLY GIT: every call carries ``--no-optional-locks``. A plain ``git status`` refreshes the index and so takes
+    ``index.lock``; a census killed at its budget mid-write left a stale ``index.lock`` in a lane, which then refused
+    that lane's next commit (2026-12-07). The census only reads, so it never takes the lock.
+    """
+    args = (*_READ_ONLY, *args)
     if until is None:
         return git_answer(tree, *args)[0]
     left = until - clock()
