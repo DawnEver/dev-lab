@@ -764,7 +764,7 @@ function lifetimeRefusal(cmd, sessionRoot) {
  * payload on stdin. Exit 1 with text refuses with that text, verbatim; anything else admits: no interpreter, no kit,
  * a crash or a timeout is nobody's refusal, as the hook this replaced was (the commit-time check stands behind it).
  */
-function askedRefusal(module, sessionRoot) {
+function askedRefusal(module, sessionRoot, input) {
   let python;
   try {
     python = venvPython(sessionRoot);
@@ -1135,109 +1135,152 @@ function hooksLiveSaid(session, root) {
   } catch {}
 }
 
-let input;
-let rules;
-try {
-  input = JSON.parse(fs.readFileSync(0, 'utf8'));
-  rules = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-} catch {
-  process.exit(0);
-}
-// EVERY TOOL THAT RUNS A COMMAND LINE. Until 2026-10-08 this read `!== 'Bash'`, and the PowerShell
-// tool -- the same `tool_input.command`, the same shell verbs -- ran every denied shape unjudged.
-if (!SHELL_TOOLS.has(input.tool_name) || !Array.isArray(rules)) process.exit(0);
-// `agent_id` is present only when the hook fires inside a subagent (fork included); a row scoped
-// 'subagent' is judged only there. Keyed on agent_id, never agent_type: a main session launched
-// with --agent carries agent_type too.
-const subagent = typeof input.agent_id === 'string' && input.agent_id !== '';
-const cmd = (input.tool_input && input.tool_input.command) || '';
-const root = (input.cwd || '').replace(/\\/g, '/');
-const sessionRoot = repoRoot(path.resolve(path.dirname(process.argv[2]), '..', '..'));
-const texts = executedTexts(cmd);
-const hints = [];
-const notLive = hooksLiveNotice(input.session_id, sessionRoot);
+// ONE JUDGMENT, TWO TRANSPORTS. `judge` answers one payload against one rules file: the JSON line the tool reads
+// on stdout, or '' to let the call run. Run as a hook (`node deny-commands.cjs <rules>`) it judges stdin once; run
+// as `node deny-commands.cjs --serve` (the resident hook service, dev_lab.dev.hookserve) it judges one request per
+// stdin line -- {"rules": <path>, "input": <payload>} -- and answers one line each, so a long-lived service judges
+// every shell call with this same code and no process start (docs-src/dev/native-speed.md, stage 3).
+// The session checkout of the call being judged: module state, as before the judgment was a function -- remedies
+// and doors below read them: every binding the one-shot script kept at top level; set in each (synchronous) judgment.
+let sessionRoot = null;
+let input = null;
+let cmd = '';
+let root = '';
+let subagent = false;
+let texts = [];
+let hints = [];
+let notLive = '';
 let admitted = null;
-
-for (const rule of rules) {
-  if (rule.scope === 'subagent' && !subagent) continue;
-  let hit;
+function judge(payload, rulesPath) {
+  input = payload;
+  let rules;
   try {
-    hit = fires(rule, texts, cmd) && !(rule.allow && new RegExp(rule.allow).test(cmd));
+    rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
   } catch {
-    continue; // one malformed rule never blocks the session
+    return '';
   }
-  if (hit && admitsBy(rule, 'family-sibling-clone') && familySiblingClone(cmd, input.cwd)) continue;
-  if (hit && admitsBy(rule, 'bound-worktree-home') && boundWorktreeHome(cmd, input.cwd)) continue;
-  if (hit && admitsBy(rule, 'file-operands') && fileOperands(rule, cmd, input.cwd)) continue;
-  let liveReason = '';
-  if (hit && rule.asks) {
-    liveReason = askedRefusal(rule.asks, sessionRoot);
-    hit = liveReason !== '';
-  }
-  // A 'background' row binds only on a Bash call the agent runs in the background (BACKGROUND-SHELL-IS-BOUNDED),
-  // and there the session's interpreter judges it (a longer life needs the USER's grant); the pattern only without one.
-  if (rule.when === 'background') {
-    const background = input.tool_name === 'Bash' && input.tool_input.run_in_background === true;
-    const asked = background ? lifetimeRefusal(cmd, sessionRoot) : null;
-    if (asked !== null) {
-      liveReason = asked;
-      hit = asked !== '';
-    } else {
-      hit = hit && background;
+  // EVERY TOOL THAT RUNS A COMMAND LINE. Until 2026-10-08 this read `!== 'Bash'`, and the PowerShell
+  // tool -- the same `tool_input.command`, the same shell verbs -- ran every denied shape unjudged.
+  if (!input || !SHELL_TOOLS.has(input.tool_name) || !Array.isArray(rules)) return '';
+  // `agent_id` is present only when the hook fires inside a subagent (fork included); a row scoped
+  // 'subagent' is judged only there. Keyed on agent_id, never agent_type: a main session launched
+  // with --agent carries agent_type too.
+  subagent = typeof input.agent_id === 'string' && input.agent_id !== '';
+  cmd = (input.tool_input && input.tool_input.command) || '';
+  sessionRoot = repoRoot(path.resolve(path.dirname(rulesPath), '..', '..'));
+  root = (input.cwd || '').replace(/\\/g, '/');
+  texts = executedTexts(cmd);
+  hints = [];
+  notLive = hooksLiveNotice(input.session_id, sessionRoot);
+  admitted = null;
+  for (const rule of rules) {
+    if (rule.scope === 'subagent' && !subagent) continue;
+    let hit;
+    try {
+      hit = fires(rule, texts, cmd) && !(rule.allow && new RegExp(rule.allow).test(cmd));
+    } catch {
+      continue; // one malformed rule never blocks the session
     }
-  }
-  if (hit && rule.when === 'live-run') {
-    // A PROBE judging which rule owns a shape sets this (run_engine(live_run=False)): its own suite is a
-    // run in the checkout it probes. The tool never sends the key, so no agent command can set it.
-    if (input.dev_lab_live_run_absent === true) continue;
-    // The DIRECTORY, never its repoRoot: a worktree the line is about to create does not exist yet, and walking up
-    // from it lands on the checkout holding it -- whose run is not this command's (2026-11-07). liverun resolves it.
-    // EVERY tree a mutating segment acts in, the session cwd only when the line names none (2026-11-25).
-    const targets = input.cwd ? ruleTargets(rule, cmd, input.cwd) : [];
-    liveReason = targets.map((target) => liveRunRefusal(target, sessionRoot, input.cwd)).find(Boolean) || '';
-    hit = liveReason !== '';
-  }
-  if (hit && rule.when === 'declared-repo') {
-    liveReason = declaredRepoRefusal(cmd, sessionRoot);
-    hit = liveReason !== '';
-  }
-  if (hit && rule.severity === 'hint') {
-    // A hint names the TARGET's door as a refusal does (2026-11-22: a network verb in a sibling repo was handed the
-    // session repo's wrapper, a file the sibling does not have).
-    hints.push(reasonFor(rule, expand(rule.reason || rule.name, remedyCheckout(rule, cmd, input.cwd)), cmd, input.cwd || '', sessionRoot));
-  } else if (hit && rule.bypass === 'true' && (liveReason === '') && (admitted = bypassAdmitted(rule, sessionRoot)) !== null) {
-    hints.push(admitted);
-  } else if (hit) {
-    // A PROBE (run_engine) names where its refusal is logged, '' for nowhere; the tool never sends the key.
-    const probed = typeof input.dev_lab_metrics_root === 'string';
-    const where = probed ? input.dev_lab_metrics_root : input.cwd ? repoRoot(ruleTarget(rule, cmd, input.cwd)) || input.cwd : sessionRoot;
-    const reason =
-      liveReason ||
-      reasonFor(rule, expand(rule.reason || rule.name, remedyCheckout(rule, cmd, input.cwd)), cmd, input.cwd || '', sessionRoot);
-    if (where) logRefusal(rule.name, where, reason);
-    process.stdout.write(
-      JSON.stringify({
+    if (hit && admitsBy(rule, 'family-sibling-clone') && familySiblingClone(cmd, input.cwd)) continue;
+    if (hit && admitsBy(rule, 'bound-worktree-home') && boundWorktreeHome(cmd, input.cwd)) continue;
+    if (hit && admitsBy(rule, 'file-operands') && fileOperands(rule, cmd, input.cwd)) continue;
+    let liveReason = '';
+    if (hit && rule.asks) {
+      liveReason = askedRefusal(rule.asks, sessionRoot, input);
+      hit = liveReason !== '';
+    }
+    // A 'background' row binds only on a Bash call the agent runs in the background (BACKGROUND-SHELL-IS-BOUNDED),
+    // and there the session's interpreter judges it (a longer life needs the USER's grant); the pattern only without one.
+    if (rule.when === 'background') {
+      const background = input.tool_name === 'Bash' && input.tool_input.run_in_background === true;
+      const asked = background ? lifetimeRefusal(cmd, sessionRoot) : null;
+      if (asked !== null) {
+        liveReason = asked;
+        hit = asked !== '';
+      } else {
+        hit = hit && background;
+      }
+    }
+    if (hit && rule.when === 'live-run') {
+      // A PROBE judging which rule owns a shape sets this (run_engine(live_run=False)): its own suite is a
+      // run in the checkout it probes. The tool never sends the key, so no agent command can set it.
+      if (input.dev_lab_live_run_absent === true) continue;
+      // The DIRECTORY, never its repoRoot: a worktree the line is about to create does not exist yet, and walking up
+      // from it lands on the checkout holding it -- whose run is not this command's (2026-11-07). liverun resolves it.
+      // EVERY tree a mutating segment acts in, the session cwd only when the line names none (2026-11-25).
+      const targets = input.cwd ? ruleTargets(rule, cmd, input.cwd) : [];
+      liveReason = targets.map((target) => liveRunRefusal(target, sessionRoot, input.cwd)).find(Boolean) || '';
+      hit = liveReason !== '';
+    }
+    if (hit && rule.when === 'declared-repo') {
+      liveReason = declaredRepoRefusal(cmd, sessionRoot);
+      hit = liveReason !== '';
+    }
+    if (hit && rule.severity === 'hint') {
+      // A hint names the TARGET's door as a refusal does (2026-11-22: a network verb in a sibling repo was handed the
+      // session repo's wrapper, a file the sibling does not have).
+      hints.push(reasonFor(rule, expand(rule.reason || rule.name, remedyCheckout(rule, cmd, input.cwd)), cmd, input.cwd || '', sessionRoot));
+    } else if (hit && rule.bypass === 'true' && (liveReason === '') && (admitted = bypassAdmitted(rule, sessionRoot)) !== null) {
+      hints.push(admitted);
+    } else if (hit) {
+      // A PROBE (run_engine) names where its refusal is logged, '' for nowhere; the tool never sends the key.
+      const probed = typeof input.dev_lab_metrics_root === 'string';
+      const where = probed ? input.dev_lab_metrics_root : input.cwd ? repoRoot(ruleTarget(rule, cmd, input.cwd)) || input.cwd : sessionRoot;
+      const reason =
+        liveReason ||
+        reasonFor(rule, expand(rule.reason || rule.name, remedyCheckout(rule, cmd, input.cwd)), cmd, input.cwd || '', sessionRoot);
+      if (where) logRefusal(rule.name, where, reason);
+      return JSON.stringify({
         hookSpecificOutput: {
           hookEventName: 'PreToolUse',
           permissionDecision: 'deny',
           permissionDecisionReason: reason,
         },
         ...(notLive ? { systemMessage: notLive } : {}),
-      })
-    );
+      });
+    }
+  }
+  if (notLive) {
+    hints.push(notLive);
+    hooksLiveSaid(input.session_id, sessionRoot);
+  }
+  if (!hints.length) return '';
+  return JSON.stringify({
+    hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: hints.join('\n') },
+    ...(notLive ? { systemMessage: notLive } : {}),
+  });
+}
+
+if (process.argv[2] === '--serve') {
+  // One request per line, one answer per line, in order; a request that cannot be parsed or judged answers {"error"}.
+  let pending = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    pending += chunk;
+    let cut;
+    while ((cut = pending.indexOf('\n')) >= 0) {
+      const line = pending.slice(0, cut);
+      pending = pending.slice(cut + 1);
+      if (!line.trim()) continue;
+      let said;
+      try {
+        const request = JSON.parse(line);
+        said = { answer: judge(request.input, request.rules) };
+      } catch (error) {
+        said = { error: String((error && error.stack) || error) };
+      }
+      process.stdout.write(JSON.stringify(said) + '\n');
+    }
+  });
+  process.stdin.on('end', () => process.exit(0));
+} else {
+  let input;
+  try {
+    input = JSON.parse(fs.readFileSync(0, 'utf8'));
+  } catch {
     process.exit(0);
   }
+  const said = judge(input, process.argv[2]);
+  if (said) process.stdout.write(said);
+  process.exit(0);
 }
-if (notLive) {
-  hints.push(notLive);
-  hooksLiveSaid(input.session_id, sessionRoot);
-}
-if (hints.length) {
-  process.stdout.write(
-    JSON.stringify({
-      hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: hints.join('\n') },
-      ...(notLive ? { systemMessage: notLive } : {}),
-    })
-  );
-}
-process.exit(0);

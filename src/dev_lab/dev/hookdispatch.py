@@ -56,7 +56,7 @@ from dev_lab.dev.agent_wiring import (
 )
 from dev_lab.dev.gitdirs import git_dir
 
-__all__ = ['Outcome', 'answer', 'main', 'run_row', 'selected']
+__all__ = ['Outcome', 'answer', 'dispatch', 'main', 'run_row', 'selected']
 
 _RULE: Final = 'HOOK-UNDER-FIVE-SECONDS'
 
@@ -310,34 +310,46 @@ def main(argv: list[str] | None = None) -> int:
         case _:
             emit('usage: python -m dev_lab.dev.hookdispatch [--timing] <Event> | --background <job>', err=True)
             return 0
-    text = sys.stdin.read()
+    said, notes = dispatch(event, sys.stdin.read(), started=started, timing=timing)
+    if notes:
+        emit(notes, err=True)
+    if said:
+        emit(said)
+    return 0
+
+
+def dispatch(event: str, text: str, *, started: float | None = None, timing: bool = False) -> tuple[str, str]:
+    """Run *event*'s rows on payload *text*: the answer the tool reads and the notes for stderr (``''`` for none).
+
+    The one body both transports share: :func:`main` (a hook process per call) and the resident service
+    (:mod:`dev_lab.dev.hookserve`, one process for every call), so a row answers the same over either. The budget
+    counts from *started* (default now). Streams already routed (the service's, or a late row's) are reused.
+    """
+    started = time.monotonic() if started is None else started
     payload = parsed(text) or {}
     root = _repo_root(payload)
     mine, refused = _repo_wires(root)
     wires = first_runs(selected(event, payload, (*WIRING, *mine)), payload, git_dir(_cwd(payload)))
     if not wires and not refused and event not in CONTEXT_EVENTS:
-        return 0  # no row applies and no deferred answer can be delivered: nothing to queue, run or say
+        return '', ''  # no row applies and no deferred answer can be delivered: nothing to queue, run or say
     session = str(payload.get('session_id') or '')
     before = time.monotonic()
     record, handed = _queue_first(event, text, payload, wires)
     queued = time.monotonic() - before
     deferred = hookhandoff.take_deferred(_cwd(payload), session) if event in CONTEXT_EVENTS else []
     streams = (sys.stdin, sys.stdout, sys.stderr)
-    sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
+    routed = all(isinstance(stream, _Routed) for stream in streams)
+    if not routed:
+        sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
     with import_root(root) if mine else contextlib.nullcontext():
         outcomes, late = _inline([wire for wire in wires if not wire.detached], text, started)
-    if not late:  # a row still running keeps writing into its own buffer
+    if not late and not routed:  # a row still running keeps writing into its own buffer
         sys.stdin, sys.stdout, sys.stderr = streams
     handed += _settle(event, text, payload, record, late)
     said, notes = answer(event, outcomes, contexts=deferred, messages=handed)
     timed = _timing(event, outcomes, late, started, queued) if timing else ''
     notes = '\n'.join(line for line in (refused, notes, timed) if line)
-    said, notes = capped(said, notes, _spill(root, event))
-    if notes:
-        emit(notes, err=True)
-    if said:
-        emit(said)
-    return 0
+    return capped(said, notes, _spill(root, event))
 
 
 if __name__ == '__main__':
