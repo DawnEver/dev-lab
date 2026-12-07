@@ -265,6 +265,17 @@ always_run = true
 refs = '^refs/heads/pr/'
 advisory = true
 
+# OPEN FIX AT PUSH (D442, PROPOSED): a pushed pr/* head whose open PR's latest `FIRST-REVIEW:` verdict is `fix`
+# prints one line naming the head, the verdict comment and the door (dev_lab.dev.openfix: bounded forge read, a
+# failure says "could not read the review", exit 0 always). A WARNING until the user rules (`advisory`).
+[[pre-push]]
+id = "open-fix"
+run = ["python", "-m", "dev_lab.dev.openfix"]
+kit_only = true
+always_run = true
+refs = '^refs/heads/pr/'
+advisory = true
+
 # TASK-HEARS-ITS-FORGE-EVENTS (2026-11-12): a push records its branches and heads as the agent session's
 # (the canonical native harness identity) in the repository git is pushing, from git's own ref lines -- never from a shell line's
 # working directory (dev_lab.dev.sessionprs.record_pushed). Records, says a failure, exits 0 always.

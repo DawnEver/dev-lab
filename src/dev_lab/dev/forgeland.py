@@ -51,7 +51,7 @@ import json
 import re
 import shutil
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -79,7 +79,7 @@ from dev_lab.dev.trialmerge import rev, touched
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgegates import Wall
-    from dev_lab.dev.forgework import Client, PullRequest
+    from dev_lab.dev.forgework import Client, Comment, PullRequest
 
 __all__ = [
     'DEADLINE_S',
@@ -90,6 +90,7 @@ __all__ = [
     'Outcome',
     'SkipRule',
     'land',
+    'land_verdict',
     'main',
     'real_doors',
     'skip_rules',
@@ -114,6 +115,15 @@ LANDED: Final = 'LANDED'
 SKIPPED: Final = 'SKIPPED'
 REFUSED: Final = 'REFUSED'
 WOULD_LAND: Final = 'WOULD-LAND'
+
+
+def land_verdict(comments: Iterable[Comment]) -> tuple[str, Comment] | None:
+    """The thread's latest ``FIRST-REVIEW: <word>`` verdict and the comment saying it; ``None`` with no such line."""
+    found = None
+    for one in comments:
+        if words := _VERDICT.findall(one.body):
+            found = (words[-1], one)
+    return found
 
 
 @dataclass(frozen=True)
@@ -333,9 +343,9 @@ class _Pass:
 
     def _first_review(self, pull: PullRequest) -> str:
         """Why *pull*'s first review does not let it land; empty when it does."""
-        words = [word for one in comment_list(self.doors.client, pull.number) for word in _VERDICT.findall(one.body)]
-        if words:
-            return '' if words[-1] == LAND_WORD else f'first review: the latest verdict is `{words[-1]}`'
+        if verdict := land_verdict(comment_list(self.doors.client, pull.number)):
+            word = verdict[0]
+            return '' if word == LAND_WORD else f'first review: the latest verdict is `{word}`'
         if approvals(self.doors.client, pull):
             return ''
         return 'first review: no verdict'

@@ -46,6 +46,7 @@ from lab_commons.quantity import QuantityRefused, parse
 
 from dev_lab.dev import (
     _task_broadcast,
+    openfix,
     taskasks,
     taskauthority,
     taskbacklog,
@@ -439,15 +440,17 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
         said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {owner.seat or "(none)"}\n'
     else:
         slug = bound(cwd, args.task)
-    return said + _queue(args, root, slug)
+    return said + _queue(args, root, slug, cwd)
 
 
-def _queue(args: argparse.Namespace, root: Path, slug: str) -> str:
-    """The work-queue verb on task *slug*."""
+def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
+    """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
     words = args.words
     if args.verb == 'next':
         item = taskbacklog.claim(root, slug, taskbacklog.session())
-        return f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+        said = f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
+        fix = openfix.task_line(cwd, slug)
+        return f'{said}\n{fix}' if fix else said
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate)
         return f'[task] {slug} backlog: {item.line}'
