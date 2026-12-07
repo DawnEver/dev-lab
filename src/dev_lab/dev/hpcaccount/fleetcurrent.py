@@ -31,6 +31,7 @@ from dev_lab.dev.checkout import git_out
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.familyroot import family_root
+from dev_lab.dev.harness import child_env
 from dev_lab.dev.hpcaccount import session as hpcsession
 from dev_lab.dev.hpcaccount.spec import KIT
 from dev_lab.dev.hpcaccount.transport import DEPLOY_S
@@ -241,7 +242,7 @@ def at_integration(
             "remotes after a live serve tick ends: a caller's timeout shorter than that cuts it mid-deploy"
         )
         # The child runs in a detached worktree naming no task: it proves the role by THIS run's checkout.
-        env = {**os.environ, hpcsession.CHECKOUT_ENV: checkout}
+        env = child_env({hpcsession.CHECKOUT_ENV: checkout})
         rc = run(inner, cwd=tree, check=False, env=env).returncode
         if rc:
             say(f'deploy-fleet: FAILED -- the deploy of origin/{name} from {tree} exited {rc}; each account says why')

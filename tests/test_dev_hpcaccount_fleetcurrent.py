@@ -246,8 +246,13 @@ def test_every_phase_says_a_line_and_the_inner_deploy_runs_unbuffered(tmp_path: 
     ]
 
 
-def test_without_the_role_the_parent_refuses_before_any_worktree_naming_the_door(tmp_path: Path) -> None:
+def test_without_the_role_the_parent_refuses_before_any_worktree_naming_the_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root, _, _ = _repo(tmp_path)
+    monkeypatch.delenv(hpcsession.CHECKOUT_ENV, raising=False)
+    monkeypatch.setattr(hpcsession, 'session_of', lambda: 's1')
+    monkeypatch.setattr(hpcsession, '_task', lambda: None)
     calls: list[list[str]] = []
     said: list[str] = []
     code = at_integration(

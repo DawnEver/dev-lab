@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 import time
 from collections.abc import Mapping
@@ -42,6 +41,7 @@ from typing import Any, Final
 from lab_commons.log import emit
 
 from dev_lab.dev.consentguard import state_dir
+from dev_lab.dev.harness import ROLE_CHECKOUT_ENV, context
 from dev_lab.dev.native_session import session_of
 from dev_lab.dev.taskledger import ledger, task_in, task_of
 from dev_lab.ops.consent.actions import ACTIONS
@@ -61,15 +61,13 @@ ACTION: Final = 'session.integrator'
 TASK_ACTION: Final = 'task.integrator'
 
 
-#: The checkout a parent run proves its task by, passed to the child it spawns in a checkout naming no task (a
-#: detached kit worktree). It names a PATH only: the child reads the task from that checkout's branch and still needs
-#: a signed, unexpired task grant for it, so it can claim nothing the parent's checkout does not already prove.
-CHECKOUT_ENV: Final = 'DEV_LAB_ROLE_CHECKOUT'
+#: The handshake a parent passes its proving checkout by (:data:`dev_lab.dev.harness.ROLE_CHECKOUT_ENV`).
+CHECKOUT_ENV: Final = ROLE_CHECKOUT_ENV
 
 
 def proving_checkout() -> tuple[Path, bool]:
     """The checkout whose branch names this session's task, and whether a parent passed it (:data:`CHECKOUT_ENV`)."""
-    passed = os.environ.get(CHECKOUT_ENV, '')
+    passed = context().role_checkout
     return (Path(passed), True) if passed else (Path.cwd(), False)
 
 
