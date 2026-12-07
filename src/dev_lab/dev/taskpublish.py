@@ -12,8 +12,16 @@
   merge commit itself, whose message says so in one line (:func:`_unique_ids`). Ours is renumbered because it is
   unpublished, so nothing outside this clone can cite it yet; origin's ids are already seen. A failed
   publish is REPORTED by name with its door and never raised: the local write already stands;
-* :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand: the one a diverged ledger
-  clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
+* :func:`request` -- THE WRITE PATH NEVER WAITS ON THE NETWORK (v1, 2026-12-07: writers holding ``task.lock``
+  through 6 fetch-merge-push rounds refused every other seat after 30 s; one ``withdraw`` took 600 s). A verb commits
+  locally under the lock, releases it, then marks the clone PENDING and starts ONE background publisher per clone
+  (``python -m dev_lab.dev.taskpublish --drain``). The publisher holds ``.git/task.publish.lock``; a second start
+  while it runs finds the lock held and JOINS it -- exits at once, its commit taken by the running one, which drains
+  the pending mark until none is left, so every commit of a burst leaves in one push. A failure is kept in
+  ``.git/task.publish.failed`` and said by :func:`ahead_warning` on every later verb;
+* :func:`main` -- ``python -m dev_lab.dev.taskpublish``, the publish door by hand and THE READER'S DOOR to origin's
+  state: it joins (waits for) a running publisher, then publishes in the foreground and says the outcome; the one a
+  diverged ledger clone is sent to (:func:`dev_lab.dev._netverb_diverged.diverged_door`);
 * :func:`ahead_warning` -- every task verb names a clone ahead of its origin: the count and the same door;
 * :func:`refresh` -- THE READ SIDE (v1, 2026-12-04: a clone 18 rulings behind origin answered D505 "not found"):
   every reader that answers from the ledger (``task rulings``, ``decide``'s numbering, ``ratify``, the
@@ -28,10 +36,14 @@ A clone with no ``origin`` remote has nowhere to publish or refresh from: all st
 
 from __future__ import annotations
 
+import contextlib
+import os
 import random
 import re
+import subprocess
 import sys
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
@@ -50,9 +62,11 @@ __all__ = [
     'REMOTE',
     'ahead_warning',
     'door',
+    'drain',
     'main',
     'publish',
     'refresh',
+    'request',
 ]
 
 #: The remote the ledger clone publishes to.
@@ -71,6 +85,107 @@ PUBLISH_DEADLINE_S: Final = 240.0
 _sleep = time.sleep
 
 
+#: How long the door by hand waits to join a running background publisher before it refuses naming it.
+JOIN_WAIT_S: Final = PUBLISH_DEADLINE_S + 30.0
+
+
+def _gitdir(root: Path) -> Path:
+    return root / '.git'
+
+
+def _pending(root: Path) -> Path:
+    return _gitdir(root) / 'task.publish.pending'
+
+
+def _publisher_lock(root: Path) -> Path:
+    return _gitdir(root) / 'task.publish.lock'
+
+
+def _failed(root: Path) -> Path:
+    return _gitdir(root) / 'task.publish.failed'
+
+
+def _spawn(root: Path) -> None:
+    """Start the background publisher of *root*, detached: it outlives the verb that committed."""
+    import lab_commons.launch as _door  # noqa: PLC0415 -- only a write pays for the launcher
+
+    log = (_gitdir(root) / 'task.publish.log').open('ab')
+    with log:
+        _door.popen(
+            [sys.executable, '-m', 'dev_lab.dev.taskpublish', '--drain', str(root)],
+            outlive=True,
+            stdin=subprocess.DEVNULL,
+            stdout=log,
+            stderr=log,
+            cwd=str(root),
+            env=unlocated(),
+        )
+
+
+def request(root: Path) -> None:
+    """Mark *root* pending and start its background publisher: the write path returns without a network call.
+
+    The mark is written BEFORE the start: a publisher already running re-reads it after it releases its lock
+    (:func:`drain`), so a commit made while it pushes is never left behind by the start that joined it.
+    """
+    if not _has_origin(root):
+        return
+    _pending(root).write_text(f'{os.getpid()} {time.time():.3f}\n', encoding='utf-8')
+    _spawn(root)
+
+
+def drain(root: Path) -> str | None:
+    """Publish *root* while it is pending, as THE one publisher; ``None`` when done or joined, else the last failure.
+
+    A publisher already holding the lock is joined: this returns at once and that one takes the pending mark.
+    """
+    from dev_lab.dev.servelock import held  # noqa: PLC0415
+
+    said: str | None = None
+    while _pending(root).exists():
+        with held(_publisher_lock(root)) as mine:
+            if not mine:
+                return None  # joined: the running publisher re-reads the mark after it releases
+            while _pending(root).exists():
+                _pending(root).unlink(missing_ok=True)  # every commit before this instant leaves in this push
+                try:
+                    said = publish(root)
+                except TaskRefused as refused:  # its short re-lock for the merge waited out
+                    said = f'[task] the ledger write committed locally but was not published: {refused}'
+                if said:
+                    _failed(root).write_text(said, encoding='utf-8')
+                    emit(said, err=True)
+                    return said  # never spun: the next write, or the door, retries
+                _failed(root).unlink(missing_ok=True)
+    return said
+
+
+@contextlib.contextmanager
+def _joined(root: Path) -> Iterator[None]:
+    """Hold *root*'s publisher lock, first JOINING a running publisher (waiting at most :data:`JOIN_WAIT_S`)."""
+    from dev_lab.dev.servelock import held  # noqa: PLC0415
+
+    deadline = time.monotonic() + JOIN_WAIT_S
+    announced = False
+    while True:
+        with held(_publisher_lock(root)) as mine:
+            if mine:
+                yield
+                return
+        if not announced:
+            emit(f'[task] joining the running publisher of {root.as_posix()} ({_publisher_lock(root).as_posix()})',
+                 err=True)  # fmt: skip
+            announced = True
+        if time.monotonic() > deadline:
+            msg = (
+                f'the background publisher of {root.as_posix()} still holds {_publisher_lock(root).as_posix()} after '
+                f'{JOIN_WAIT_S:g} s.\nDoor: read {(_gitdir(root) / "task.publish.log").as_posix()}, '
+                f'then retry {door(root)}'
+            )
+            raise TaskRefused(msg)
+        _sleep(0.2)
+
+
 def door(root: Path) -> str:
     """The exact command that retries the publish of the ledger clone at *root*: :func:`main`.
 
@@ -86,6 +201,26 @@ def _has_origin(root: Path) -> bool:
     return git(root, 'remote', 'get-url', REMOTE)[0] == 0
 
 
+#: What a ledger fetch never pays for: tags, FETCH_HEAD, a forced-update walk, submodules, auto-maintenance.
+NARROW_FLAGS: Final = (
+    '--no-tags', '--no-write-fetch-head', '--no-show-forced-updates', '--no-recurse-submodules',
+    '--no-auto-maintenance',
+)  # fmt: skip
+
+
+def _fetch_argv(root: Path) -> list[str]:
+    """The ledger fetch: ONLY the clone's own branch into its tracking ref, never every head of origin.
+
+    Measured 2026-12-07 on the v1 box: a bare ``git fetch origin`` of a repo with ~700 heads takes 20-30 s; the
+    publish and the read side need one ref -- the one :func:`_merged` and :func:`_fast_forward` compare against.
+    A detached clone has no branch to compare: it fetches origin's default refspec as before.
+    """
+    code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
+    if code != 0 or not branch:
+        return [GIT, 'fetch', '-q', *NARROW_FLAGS, REMOTE]
+    return [GIT, 'fetch', '-q', *NARROW_FLAGS, REMOTE, f'+refs/heads/{branch}:refs/remotes/{REMOTE}/{branch}']
+
+
 def publish(root: Path) -> str | None:
     """Merge origin into the ledger clone at *root*, then push it; ``None`` when published (or no origin), else why."""
     from dev_lab.dev.netverb import Diagnosis, run_network_verb  # noqa: PLC0415 -- the retry loop, only when a write landed
@@ -97,7 +232,7 @@ def publish(root: Path) -> str | None:
     for attempt in range(1, RACE_ATTEMPTS + 1):
         emit(f'[task] publishing {root.as_posix()}: fetching {REMOTE} (round {attempt}/{RACE_ATTEMPTS})', err=True)
         fetched = run_network_verb(
-            [GIT, 'fetch', '-q', REMOTE],
+            _fetch_argv(root),
             cwd=root,
             env=unlocated(),
             sleep=_sleep,
@@ -232,7 +367,7 @@ def refresh(root: Path) -> str | None:
     if not _has_origin(root):
         return None
     fetched = run_network_verb(  # outside the ledger lock: a concurrent fetch's ref contention is retried
-        [GIT, 'fetch', '-q', REMOTE],
+        _fetch_argv(root),
         cwd=root,
         env=unlocated(),
         attempts=READ_ATTEMPTS,
@@ -280,18 +415,32 @@ def ahead_warning(root: Path) -> str | None:
     if code != 0 or not said.isdigit() or int(said) == 0:
         return None
     count = int(said)
+    try:
+        last = _failed(root).read_text(encoding='utf-8').strip().splitlines()[0]
+    except OSError, IndexError:
+        last = ''
+    why = f' -- the last background publish failed: {last}' if last else ''
     return (
         f'[task] the ledger {root.as_posix()} is {count} commit{"s" if count != 1 else ""} ahead of {REMOTE}: '
-        f'its writes are unpublished.\nDoor: {door(root)}'
+        f'its writes are unpublished{why}.\nDoor: {door(root)}'
     )
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python -m dev_lab.dev.taskpublish``: merge origin into this machine's ledger clone and push it (0), else 2."""
-    del argv
+    """``python -m dev_lab.dev.taskpublish``: join a running publisher, then publish this machine's ledger (0), else 2.
+
+    ``--drain <root>`` is the background publisher :func:`request` starts (:func:`drain`).
+    """
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args[:1] == ['--drain']:
+        return 2 if drain(Path(args[1]) if len(args) > 1 else ledger()) else 0
     root = ledger()
     try:
-        said = publish(root)  # it takes the ledger lock only for its local merge
+        with _joined(root):  # a running background publish finishes first: never two pushes of one clone at once
+            _pending(root).unlink(missing_ok=True)
+            said = publish(root)  # it takes the ledger lock only for its local merge
+        if not said:
+            _failed(root).unlink(missing_ok=True)
     except TaskRefused as refused:
         said = str(refused)
     if said:

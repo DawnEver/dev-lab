@@ -41,8 +41,8 @@ __all__ = [
 ]
 
 GIT: Final = shutil.which('git') or 'git'
-#: How long a verb waits for another verb's ledger lock.
-LOCK_WAIT_S: Final = 30.0
+#: How long a verb waits in the ledger lock's queue: a hold is a local commit, so a long wait means a stuck holder.
+LOCK_WAIT_S: Final = 120.0
 #: How long one local ledger git step (merge, commit, rev-list ...) may run before it is cut and refused by name.
 LOCAL_GIT_TIMEOUT_S: Final = 60.0
 #: A ledger git never waits on a reader that is not there: no editor, no terminal or credential prompt.
@@ -147,7 +147,7 @@ def git(root: Path, *args: str) -> tuple[int, str]:
 
 
 def commit(root: Path, message: str, *paths: str) -> None:
-    """Commit *paths* in the ledger at *root*, then publish it outside the lock (:mod:`dev_lab.dev.taskpublish`)."""
+    """Commit *paths* in the ledger at *root*; once the lock is released, a background publisher pushes it."""
     # A path already moved by `git mv` is on neither disk nor index: `add` would refuse it; `commit` records it.
     present = [p for p in paths if (root / p).exists()]
     status, said = git(root, 'add', '-A', '--', *present) if present else (0, '')
@@ -170,54 +170,66 @@ _HELD: dict[Path, bool] = {}
 
 
 def _publish(root: Path) -> None:
-    from dev_lab.dev.taskpublish import publish  # noqa: PLC0415 -- it reads GIT and git from here
+    """Hand the fresh local commit to the background publisher (:func:`dev_lab.dev.taskpublish.request`): no wait."""
+    from dev_lab.dev.taskpublish import request  # noqa: PLC0415 -- it reads GIT and git from here
 
     try:
-        failed = publish(root)
-    except TaskRefused as refused:  # its short re-lock for the merge waited out: the local write still stands
-        failed = f'[task] the ledger write committed locally but was not published: {refused}'
-    if failed:
-        emit(failed, err=True)
+        request(root)
+    except OSError as failed:  # the local write still stands; every later verb names the clone ahead
+        emit(f'[task] the ledger write committed locally but its publisher did not start ({failed}).\n'
+             'Door: python -m dev_lab.dev.taskpublish', err=True)  # fmt: skip
 
 
 @contextlib.contextmanager
 def locked(root: Path) -> Iterator[None]:
-    """Hold the ledger's write lock for the block, waiting at most :data:`LOCK_WAIT_S` for its named holder.
+    """Hold the ledger's write lock for the block; waiters QUEUE first-come first-served, at most :data:`LOCK_WAIT_S`.
 
-    The lock names its holder (:mod:`dev_lab.dev._task_lock`); a waiter says once whom it waits for, and the refusal
-    names the holder, how long it has held the lock, and the door. A :func:`commit` inside the block publishes only
-    AFTER the lock is released: no network call ever runs under the ledger lock.
+    Each waiter takes a ticket (``.git/task.lock.queue/<ns>-<pid>``) and tries the lock only at the head of the live
+    queue (a dead waiter's ticket is reaped), so a burst of writers is served in arrival order, never by who polls
+    luckiest. The lock names its holder (:mod:`dev_lab.dev._task_lock`); a waiter says once whom it waits for and its
+    place, and the refusal past the bound names the holder's pid, verb and hold time, and the door. A :func:`commit`
+    inside the block is handed to the background publisher only AFTER the release: no network call ever runs under
+    the ledger lock, so a hold is a local commit -- seconds, not the minutes a publish under it took.
     """
     from dev_lab.dev import _task_lock  # noqa: PLC0415
     from dev_lab.dev.servelock import held  # noqa: PLC0415
 
     lock = root / '.git' / 'task.lock'
+    ticket = _task_lock.enqueue(lock)
     deadline = time.monotonic() + LOCK_WAIT_S
     announced = False
-    while True:
-        with held(lock) as mine:
-            if mine:
-                _task_lock.record(lock)
-                _HELD[root] = False
-                try:
-                    yield
-                finally:
-                    pending = _HELD.pop(root, False)
-                    _task_lock.release(lock)
-                break
-        if not announced:
-            who, _ = _task_lock.describe(lock)
-            emit(
-                f'[task] waiting up to {LOCK_WAIT_S:g} s for the ledger lock {lock.as_posix()}, held by {who}', err=True
-            )
-            announced = True
-        if time.monotonic() > deadline:
-            who, door = _task_lock.describe(lock)
-            msg = (
-                f'the task ledger {root.as_posix()} stayed locked {LOCK_WAIT_S:g} s by another task verb '
-                f'({lock.as_posix()}): {who}.\nDoor: {door}'
-            )
-            raise TaskRefused(msg)
-        time.sleep(0.02)
+    try:
+        while True:
+            ahead = _task_lock.ahead(lock, ticket)
+            if not ahead:
+                with held(lock) as mine:
+                    if mine:
+                        ticket.unlink(missing_ok=True)  # served: the next in line may queue up behind the holder
+                        _task_lock.record(lock)
+                        _HELD[root] = False
+                        try:
+                            yield
+                        finally:
+                            pending = _HELD.pop(root, False)
+                            _task_lock.release(lock)
+                        break
+            if not announced:
+                who, _ = _task_lock.describe(lock)
+                emit(
+                    f'[task] waiting up to {LOCK_WAIT_S:g} s for the ledger lock {lock.as_posix()}, held by {who}; '
+                    f'{ahead} waiter(s) ahead in line',
+                    err=True,
+                )
+                announced = True
+            if time.monotonic() > deadline:
+                who, door = _task_lock.describe(lock)
+                msg = (
+                    f'the task ledger {root.as_posix()} stayed locked {LOCK_WAIT_S:g} s by another task verb '
+                    f'({lock.as_posix()}): {who}; {ahead} waiter(s) were still ahead in line.\nDoor: {door}'
+                )
+                raise TaskRefused(msg)
+            time.sleep(0.02)
+    finally:
+        ticket.unlink(missing_ok=True)
     if pending:
         _publish(root)
