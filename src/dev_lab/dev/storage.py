@@ -31,17 +31,18 @@ import subprocess
 import tomllib
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Final
+from typing import TYPE_CHECKING, Final
 
 from lab_commons import launch as _door
-from lab_commons import objects as _objects
 from lab_commons import storage as _storage
 from lab_commons.compute.durable import durable_text
 from lab_commons.config import config_path
 from lab_commons.log import emit
 
 from dev_lab.dev.gitdirs import common_dir
-from dev_lab.dev.hpcaccount.grantslice import read_machine
+
+if TYPE_CHECKING:
+    from lab_commons import objects as _objects
 
 __all__ = [
     'MARKER',
@@ -228,7 +229,7 @@ def render(to: Path, *, repo: Path, declared: _storage.Storage | None = None) ->
 
     declared = _storage.declared() if declared is None else declared
     if (to := to.expanduser()).resolve().is_relative_to(repo.resolve()):
-        msg = f'the rclone config is never in a repo: render it outside {repo} (e.g. {_objects.RCLONE_CONFIG})'
+        msg = f'the rclone config is never in a repo: render it outside {repo} (e.g. {_rclone_config()})'
         raise ArtifactRefused(msg)
     to.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(to, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -259,11 +260,17 @@ def _rclone() -> str:
 
 
 #: Run one argv, captured (``subprocess.run``'s shape).
+def _rclone_config() -> Path:
+    from lab_commons import objects as _objects  # noqa: PLC0415 -- 0.4 s of imports, only for rclone
+
+    return _objects.RCLONE_CONFIG
+
+
 type Run = Callable[..., subprocess.CompletedProcess[str]]
 
 
 def check(
-    remote: str, *, repo: Path, to: Path = _objects.RCLONE_CONFIG, declared: _storage.Storage | None = None,
+    remote: str, *, repo: Path, to: Path | None = None, declared: _storage.Storage | None = None,
     run: Run = _door.run, rclone: Sequence[str] = (),
 ) -> str:  # fmt: skip
     """Render, then list *remote*'s top level through rclone; what was reached, value-free.
@@ -274,6 +281,7 @@ def check(
 
     """
     declared = _storage.declared() if declared is None else declared
+    to = _rclone_config() if to is None else to
     if remote not in {each.name for each in declared.reach}:
         msg = f'{remote!r} is not a remote this machine reaches; reached: {[each.name for each in declared.reach]}'
         raise _storage.StorageError(msg)
@@ -292,7 +300,7 @@ def check(
 
 def run_objects(
     repo: Path, *, declared: _storage.Storage | None = None, rclone: Sequence[str] = (), run: Run = _door.run,
-    to: Path = _objects.RCLONE_CONFIG,
+    to: Path | None = None,
 ) -> _objects.RcloneObjects | None:  # fmt: skip
     """The object store every run on this machine uses: the family's ``[storage] objects``, proven reached.
 
@@ -307,6 +315,9 @@ def run_objects(
     declared = _storage.declared() if declared is None else declared
     if declared.objects is None or declared.objects_remote is None:
         return None
+    to = _rclone_config() if to is None else to
+    from lab_commons import objects as _objects  # noqa: PLC0415 -- 0.4 s of imports, only for a run store
+
     name = declared.objects_remote
     try:
         check(name, repo=repo, to=to, declared=declared, run=run, rclone=rclone)
@@ -328,10 +339,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     where = sub.add_parser('where', help='print each kind root of this checkout')
     where.add_argument('kinds', nargs='*')
     out = sub.add_parser('render', help='write the reached rclone remotes, owner-only, outside every repo')
-    out.add_argument('--to', type=Path, default=_objects.RCLONE_CONFIG)
+    out.add_argument('--to', type=Path, default=None)
     probe = sub.add_parser('check', help='render, then list one reached remote through rclone')
     probe.add_argument('remote')
-    probe.add_argument('--to', type=Path, default=_objects.RCLONE_CONFIG)
+    probe.add_argument('--to', type=Path, default=None)
     move = sub.add_parser('migrate', help='move a bound kind out of the checkout once')
     move.add_argument('kind')
     shown = sub.add_parser('publish', help='write the bound roots for the agent-guard engine')
@@ -339,6 +350,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     for each in (where, out, probe, move, shown):
         each.add_argument('--tree', type=Path, default=Path.cwd())
     args = parser.parse_args(argv)
+    from dev_lab.dev.hpcaccount.grantslice import read_machine  # noqa: PLC0415 -- the CLI only
+
     try:
         read_machine(config_path())  # an unreadable machine file names its cause and its door, not a parser line
         declared = _storage.declared()
@@ -347,7 +360,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 bound = 'bound' if kind in declared.roots else 'default'
                 emit(f'{kind}: {kind_root(kind, args.tree, declared=declared)} ({bound})')
         elif args.verb == 'render':
-            emit(f'rendered {len(declared.reach)} remote(s) to {render(args.to, repo=args.tree, declared=declared)}')
+            written = render(args.to or _rclone_config(), repo=args.tree, declared=declared)
+            emit(f'rendered {len(declared.reach)} remote(s) to {written}')
             emit(f'rclone: {_rclone()}')
         elif args.verb == 'check':
             emit(check(args.remote, repo=args.tree, to=args.to, declared=declared))

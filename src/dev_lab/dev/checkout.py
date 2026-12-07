@@ -52,8 +52,6 @@ from typing import Final
 
 import lab_commons.launch as _door
 
-from dev_lab.dev.storage import worktrees_root
-
 __all__ = [
     'DEFAULT_PROTECTED',
     'SUBMODULE_DOOR',
@@ -404,6 +402,8 @@ def orphan_directories(root: Path, *, home: Path | None = None) -> tuple[Path, .
     registered = {
         Path(line[len('worktree ') :].strip()).resolve() for line in listed.splitlines() if line.startswith('worktree ')
     }
+    from dev_lab.dev.storage import worktrees_root  # noqa: PLC0415 -- 1 s of imports; git_out callers never pay it
+
     base = (root / home if home is not None else worktrees_root(root)).resolve()
     if not base.is_dir():
         return ()

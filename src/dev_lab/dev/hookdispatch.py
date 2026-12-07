@@ -32,10 +32,10 @@ from __future__ import annotations
 import contextlib
 import importlib
 import io
+import os
 import sys
 import threading
 import time
-import traceback
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any, Final, TextIO, cast
@@ -43,7 +43,7 @@ from typing import Any, Final, TextIO, cast
 from lab_commons.log import emit
 
 from dev_lab.dev import harness, hookhandoff
-from dev_lab.dev._hookanswer import CONTEXT_EVENTS, Outcome, answer, deferred_text, parsed
+from dev_lab.dev._hookanswer import CONTEXT_EVENTS, Outcome, answer, capped, deferred_text, parsed
 from dev_lab.dev._hookonce import first_runs
 from dev_lab.dev.agent_wiring import (
     DISPATCH_BUDGET_S,
@@ -54,7 +54,6 @@ from dev_lab.dev.agent_wiring import (
     declared,
     import_root,
 )
-from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.gitdirs import git_dir
 
 __all__ = ['Outcome', 'answer', 'main', 'run_row', 'selected']
@@ -155,6 +154,8 @@ def run_row(wire: Wire, text: str, *, timeout: float | None = None) -> Outcome:
             try:
                 done.append(_call(wire))
             except Exception:  # noqa: BLE001 -- a crashed handler is one line, never the dispatcher's crash
+                import traceback  # noqa: PLC0415 -- 0.2 s of imports, only for a crash
+
                 err.write(traceback.format_exc())
                 done.append(1)
 
@@ -180,6 +181,12 @@ def _inline(wires: Sequence[Wire], text: str, started: float) -> tuple[list[Outc
         else:
             outcomes.append(one)
     return outcomes, late
+
+
+def details_for(rule: str) -> str:
+    from dev_lab.dev.disclosure import details_for as said  # noqa: PLC0415 -- only a hand-off says it
+
+    return said(rule)
 
 
 def _failed(wires: Sequence[Wire], failed: OSError, *, then: str = 'they did not run') -> str:
@@ -254,7 +261,29 @@ def _timing(event: str, outcomes: Sequence[Outcome], late: Sequence[Wire], start
     return '\n'.join([*rows, f'[hook-timing] {event} total {(time.monotonic() - started) * 1000:.0f} ms'])
 
 
+def _spill(root: Path, event: str) -> Path:
+    """Where an answer past the cap goes whole: ``output/logs/<yy>/<mm>/<dd>/hook/<event>-<time>.log`` of *root*."""
+    now = time.localtime()
+    day = time.strftime('%y/%m/%d', now)
+    return (
+        root / 'output' / 'logs' / day / 'hook' / f'{event}-{time.strftime("%H%M%S", now)}-{time.time_ns() % 10**9}.log'
+    )
+
+
+def _lower_priority() -> None:
+    """The runner yields the box to the session it serves: below-normal priority (Windows), nice 10 elsewhere."""
+    with contextlib.suppress(OSError, AttributeError):
+        if sys.platform == 'win32':
+            import ctypes  # noqa: PLC0415 -- the background runner only
+
+            kernel = ctypes.windll.kernel32
+            kernel.SetPriorityClass(kernel.GetCurrentProcess(), 0x4000)  # BELOW_NORMAL_PRIORITY_CLASS
+        else:
+            os.nice(10)
+
+
 def _background(job: Path) -> int:
+    _lower_priority()
     streams = (sys.stdin, sys.stdout, sys.stderr)
     sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
     try:
@@ -286,6 +315,8 @@ def main(argv: list[str] | None = None) -> int:
     root = _repo_root(payload)
     mine, refused = _repo_wires(root)
     wires = first_runs(selected(event, payload, (*WIRING, *mine)), payload, git_dir(_cwd(payload)))
+    if not wires and not refused and event not in CONTEXT_EVENTS:
+        return 0  # no row applies and no deferred answer can be delivered: nothing to queue, run or say
     session = str(payload.get('session_id') or '')
     before = time.monotonic()
     record, handed = _queue_first(event, text, payload, wires)
@@ -301,6 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     said, notes = answer(event, outcomes, contexts=deferred, messages=handed)
     timed = _timing(event, outcomes, late, started, queued) if timing else ''
     notes = '\n'.join(line for line in (refused, notes, timed) if line)
+    said, notes = capped(said, notes, _spill(root, event))
     if notes:
         emit(notes, err=True)
     if said:

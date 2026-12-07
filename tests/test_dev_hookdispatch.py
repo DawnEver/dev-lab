@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import agent_wiring, hookdispatch
+from dev_lab.dev._hookanswer import ANSWER_CAP_BYTES, capped
 from dev_lab.dev.agent_wiring import Wire
 
 
@@ -255,3 +256,14 @@ def test_a_well_formed_declared_wire_is_read_as_its_row(monkeypatch: pytest.Monk
     root = _declaring(tmp_path, monkeypatch, 'planted_repo_wire_d', row)
     assert agent_wiring.declared(root) == (Wire(('Stop',), 'planted_repo_wire_d', ('x',), once=True, timeout=1),)
     assert agent_wiring.declared(tmp_path) == (), 'no pyproject declares nothing'
+
+
+def test_an_answer_past_the_cap_is_cut_and_spills_whole(tmp_path: Path) -> None:
+    big = 'x' * (ANSWER_CAP_BYTES * 90)
+    said = json.dumps({'hookSpecificOutput': {'hookEventName': 'PostToolUse', 'additionalContext': big}})
+    spill = tmp_path / 'hook' / 'PostToolUse.log'
+    out, notes = capped(said, 'n' * 100, spill)
+    assert len(out.encode()) + len(notes.encode()) <= ANSWER_CAP_BYTES
+    assert spill.as_posix() in json.loads(out)['hookSpecificOutput']['additionalContext']
+    assert big in spill.read_text(encoding='utf-8')
+    assert capped('{}', 'small', spill) == ('{}', 'small')
