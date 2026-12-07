@@ -112,11 +112,15 @@ def test_a_platform_without_a_record_is_refused_with_its_door(tmp_path: Path) ->
     assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux') == typecheck.CLEAN
 
 
-def test_a_flat_record_is_refused_as_unkeyed(tmp_path: Path) -> None:
+def test_a_flat_record_is_refused_as_unkeyed_with_its_door(tmp_path: Path) -> None:
+    """EVERY-WALL-TEACHES: the pre-D137 flat record names the nesting to write and the rule's details."""
     _repo(tmp_path, 'alpha = 1')
     out = io.StringIO()
     assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.ERRORED
-    assert 'platform -> { owner -> count' in out.getvalue()
+    text = out.getvalue()
+    assert 'platform -> { owner -> count' in text
+    assert 'nest it under the platform it was measured on: linux = { alpha = 1 }' in text
+    assert typecheck._DETAILS in text
 
 
 def test_a_repo_without_the_base_is_not_judged_and_says_so(tmp_path: Path) -> None:
