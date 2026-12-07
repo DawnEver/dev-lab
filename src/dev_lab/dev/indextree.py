@@ -11,7 +11,6 @@ real index and its lock are never touched.
 
 from __future__ import annotations
 
-import os
 import shutil
 import uuid
 from pathlib import Path
@@ -38,10 +37,11 @@ def _git(root: Path, *args: str, index: Path | None = None) -> str:
 
 
 def index_file(root: Path) -> Path:
-    """The index git is committing in *root*: ``GIT_INDEX_FILE`` (relative to *root*) when set, else the checkout's."""
-    named = os.environ.get('GIT_INDEX_FILE')
-    if named:
-        return Path(named) if Path(named).is_absolute() else root / named
+    """The index git is committing in *root*: ``GIT_INDEX_FILE`` when git set it, else the checkout's.
+
+    ``git rev-parse --git-path index`` resolves ``GIT_INDEX_FILE`` itself (the child inherits the hook's environment),
+    so this module reads no environment (ENV-IS-READ-ONCE).
+    """
     found = Path(_git(root, 'rev-parse', '--git-path', 'index'))
     return found if found.is_absolute() else root / found
 
