@@ -20,7 +20,17 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
 
-__all__ = ['DOOR', 'MODE', 'Citation', 'citation_problems', 'citations', 'parse_problem', 'row_changes', 'rows']
+__all__ = [
+    'DOOR',
+    'MODE',
+    'Citation',
+    'citation_problems',
+    'citations',
+    'parse_problem',
+    'row_changes',
+    'rows',
+    'tables',
+]
 
 MODE: Final = 'rows'
 DOOR: Final = (
@@ -117,6 +127,11 @@ def row_changes(path: str, old: str | None, new: str | None) -> list[str]:
             needs.append(f'{path} {_label(table, row)} is RULED ({row.ruling}) and was {how}')
         needs += [f'{path} {_label(table, r)} is promoted to RULED ({r.ruling})' for r in news if r.ruling]
     return needs
+
+
+def tables(text: str) -> dict[str, list[Row]]:
+    """*text*'s rows by table (see :func:`rows`), an array table's repeats together in order."""
+    return _by_table(rows(text))
 
 
 def _by_table(found: dict[str, Row]) -> dict[str, list[Row]]:

@@ -615,7 +615,11 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _landed_at(root: Path, pull: PullRequest, at: str) -> str | None:
-    """``--at``: *at* as a full sha when it is an ancestor of the head, ``''`` when it is the head, else ``None``.
+    """``--at``: *at* as a full sha when it is the head or an ancestor of it, else ``None``.
+
+    Never collapsed to ``''`` when it IS the head: the PR's forge merge lands whatever head the forge holds by then
+    (v1 #3364 landed a commit pushed after the review), so a named sha always takes the exact path (a merge commit
+    of THAT sha, :func:`dev_lab.ops.breakglassforge.merge_at`).
 
     ``None`` is refused, and said with its door.
 
@@ -639,7 +643,7 @@ def _landed_at(root: Path, pull: PullRequest, at: str) -> str | None:
              f'PR holds. Door: name a commit of its branch (git log {head}), or push the reviewed one to it',
              err=True)  # fmt: skip
         return None
-    return '' if sha == pull.head_sha else sha
+    return sha
 
 
 def carry_catch_up(root: Path, client: Client, head: str, caught_up: str) -> tuple[str, ...]:

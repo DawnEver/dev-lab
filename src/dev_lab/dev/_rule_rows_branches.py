@@ -210,6 +210,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_closedpush.py',),
     ),
     (
+        'PUSH-WAITS-FOR-ITS-LAND',
+        (
+            'PROPOSED: a push updating `pr/<task>/integration` is refused at pre-push while that branch`s open PR '
+            'holds a LAND for the head origin holds (the latest verdict line naming that sha says LAND) and is not '
+            'merged: the push would move the head and restart the landing (a LAND matches by sha). A FIX never '
+            'blocks -- a push resolves it -- nor does a LAND for an older head. The forge read is bounded and fails '
+            'open with a warning.'
+        ),
+        ('tests/test_dev_landwait.py',),
+    ),
+    (
         'LANDED-BRANCH-CONTINUES',
         (
             'A merged PR is an immutable record of what was reviewed and tested at its head, never reused: a push '

@@ -39,7 +39,7 @@ from dev_lab.dev.forgeintegration import alarms as sync_alarms
 from dev_lab.dev.forgeintegration import tick as integration_tick
 from dev_lab.dev.forgeorphan import alarms as orphans
 from dev_lab.dev.forgepulls import ListingIncomplete
-from dev_lab.dev.forgequeue import forge_queue, unadmitted
+from dev_lab.dev.forgequeue import forge_queue
 from dev_lab.dev.forgerequesthost import NEED_VERIFY, answer_malformed
 from dev_lab.dev.forgerequestreap import serve_step as request_statuses
 from dev_lab.dev.forgereview import step as review_step
@@ -109,11 +109,11 @@ def starved(
     say: Callable[[str], None],
     alarm: Callable[[Alarm], object],
 ) -> None:
-    """A ``starved`` alarm per part NO host admits, read across every card: on the host card, never an issue."""
+    """A ``starved`` alarm per part unclaimed past its bound, across every card: on the host card, never an issue."""
     schedule = load_schedule(root)
     try:
         queue, _ = forge_queue(root, built, cards, now=forge_now(built), schedule=schedule)
-        found = starved_alarms([item for item in queue if unadmitted(item.blocked)], schedule, repo)
+        found = starved_alarms(queue, schedule, repo)
         for one in found:
             alarm(one)
     except (ForgeCallFailed, subprocess.CalledProcessError) as failed:

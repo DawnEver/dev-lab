@@ -31,7 +31,7 @@ from typing import Any
 
 from lab_commons.box import Capacity
 from lab_commons.compute.learned import learned
-from lab_commons.compute.model import REQUEST, Candidate, Ranked, Schedule, expected_cost, rank, starved
+from lab_commons.compute.model import REQUEST, Candidate, Ranked, Schedule, expected_cost, rank
 from lab_commons.compute.serves import Serves
 from lab_commons.config import section
 from lab_commons.hpc.declared import OutdatedKit
@@ -60,6 +60,7 @@ from dev_lab.dev.forgeschedule import (
     host_weights,
     load_schedule,
     repo_name,
+    starving,
 )
 from dev_lab.dev.forgesettled import SettledHistories
 from dev_lab.dev.forgestatus import CommitStatus
@@ -102,7 +103,6 @@ def view(
     now = forge_now(client)
     cards, unbound = serving_cards(root, read_cards(client))
     ranked, in_flight = forge_queue(root, client, cards, now=now, schedule=schedule, judge_s=judge_s)
-    repo = repo_name(client)
     live = [card for card in cards if not card.stale(now)]
 
     def row(item: Ranked) -> dict[str, Any]:
@@ -127,7 +127,7 @@ def view(
             }
             for card in cards
         ],
-        'starved': [row(item) for item in starved(ranked, {repo: schedule})],
+        'starved': [row(item) for _, item in starving(ranked, schedule)],
         'unbound': [card.host for card in unbound],
     }
 
