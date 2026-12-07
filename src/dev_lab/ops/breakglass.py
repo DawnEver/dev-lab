@@ -91,6 +91,7 @@ from dev_lab.dev.lanepolicy import Policy, policy_from
 from dev_lab.dev.roles import TESTS, roles_of_url
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
+from dev_lab.ops.boardalarm import Alarm, Grant, expiring, idle_seats, integrator_grants, owed_acks
 from dev_lab.ops.boardland import sweep as board_sweep
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
@@ -528,10 +529,10 @@ class Server:
             return '\n'.join([*landed, self._status(None)])
 
     def _board(self) -> list[str]:
-        """The board's step (D586 M1): auto-land inside a wave what the review seat marked LAND at its head.
+        """The board's step (D586): auto-land inside a wave (M1), then the expiry (M2), owed-ack and idle (M3) alarms.
 
         The board issue is read once. Every post is made once per key: the keys posted are kept in
-        ``<state>/board-posts.json``.
+        ``<state>/board-posts.json``. An expiry alarm also goes to the integrator through ``[alerts]``.
         """
         board = self.role.board_of()
         if board is None:
@@ -546,6 +547,33 @@ class Server:
             return [f'[board] #{board.issue} unread: {failed} -- door: the next tick retries']
         said = board_sweep(board, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                            refused=BreakglassRefused, posted=posted, board_posts=read)  # fmt: skip
+        now = self.now()
+        alarms = owed_acks(read, board, now) + idle_seats(read, board, now)
+        with exclusive(self.state):
+            held = waves.held(self.state)
+        consent = self.config.consent
+        grants: list[Grant] = []
+        if consent is not None:
+            ledger = Path(consent.state) / 'ledger.jsonl'
+            try:
+                grants = integrator_grants(ledger)
+            except OSError as unread:
+                alarms.append(Alarm(f'expiry:unread:{ledger.as_posix()}',
+                                    f'[land tick] the integrator credential expiry cannot be read ({unread}) -- door: '
+                                    'let the break-glass account read the consent ledger', alert=True))  # fmt: skip
+        alarms = expiring(now, board.expiry_lead, waves=held, grants=grants) + alarms
+        for alarm in alarms:
+            if alarm.key in posted:
+                continue
+            try:
+                forge.comment(board.issue, alarm.text)
+            except (OSError, ForgeCallFailed) as failed:
+                said.append(f'[board] alarm post failed: {failed} -- door: the next tick retries')
+                continue
+            posted.add(alarm.key)
+            said.append(alarm.text)
+            if alarm.alert:
+                self.alert('Break-glass: integrator role or wave expiring', alarm.text)
         with exclusive(self.state):
             stamp.write_text(json.dumps(sorted(posted)), encoding='utf-8')
         return said

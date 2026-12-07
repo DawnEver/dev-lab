@@ -152,9 +152,11 @@ class Issuer:
 
     def _record(
         self, event: str, credential: Credential, amount: int | None = None, plan: str | None = None,
-        extra: Mapping[str, str] | None = None,
+        extra: Mapping[str, str] | None = None, *, expires: float | None = None,
     ) -> None:  # fmt: skip
-        line = {'event': event, 'id': credential.id, 'action': credential.action, 'subject': credential.subject}
+        line: dict[str, Any] = {'event': event, 'id': credential.id, 'action': credential.action,
+                                'subject': credential.subject}  # fmt: skip
+        line |= {} if expires is None else {'expires': expires}
         line |= ({} if amount is None else {'amount': amount}) | ({} if plan is None else {'plan': plan})
         self._append(line | dict(extra or {}))
 
@@ -226,7 +228,8 @@ class Issuer:
                           'params_hash': params_hash(params), 'scope': row.scope, 'cap': cap, 'plan': plan,
                           'issued': now, 'expires': now + ttl, 'issuer': self.name}  # fmt: skip
                 credential = sign(fields, key)
-                self._record('granted', verify(credential, key.public_key(), now=now), plan=plan, extra=audit)
+                found = verify(credential, key.public_key(), now=now)  # its expiry is the board alarm's (D586 M2)
+                self._record('granted', found, plan=plan, extra=audit, expires=found.expires)
                 if plan is not None:
                     write_private(self._kept(credential['id']), json.dumps(credential, sort_keys=True) + '\n')
                 issued.append(credential)
