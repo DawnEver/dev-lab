@@ -4,10 +4,11 @@ So does every other :data:`~dev_lab.dev.lockcheck.FRESHENED` input below the new
 dev-lab's uv pin, which is written by the uv it raises to (a host without that uv refuses, naming the update).
 
 FRESHNESS IS ONE PARTY'S JOB (2026-10-21). Every commit is judged on its PIN alone, on the forge
-(:mod:`dev_lab.dev.famtests.lockpin`), and :func:`carry` runs in EACH FORGE'S OWN CI (user ruling D129,
-2026-12-05): the rendered ``relock.yml`` (:mod:`dev_lab.dev.ciworkflows`), hourly and on ``workflow_dispatch``,
-runs :func:`main` on the runner -- GitHub repos on GitHub Actions, Gitea repos on the Gitea Actions ``light``
-runner -- and no serve host, HPC account or workstation relocks. The runner is small, so the relock is LOCK-ONLY:
+(:mod:`dev_lab.dev.famtests.lockpin`), and :func:`main` runs where the family binds the ``relock`` role
+(:mod:`dev_lab.dev.roles`): for a GitHub repo in GitHub Actions by default (user rulings D129, D131) -- the rendered
+``relock.yml`` (:mod:`dev_lab.dev.ciworkflows`), hourly and on ``workflow_dispatch`` -- and for a Gitea repo, which
+carries no workflow for it, on its bound ops host's hourly ``[ops.relock]`` duty (user ruling D139,
+:mod:`dev_lab.ops.relock`); no serve tick, HPC account or workstation relocks. Either is small, so it is LOCK-ONLY:
 the door resolves ``uv.lock`` (and ``Cargo.lock``, ``rust-toolchain.toml``, the uv pin with it) with
 ``--lock-only`` from the job's own kit and builds no environment of the repo; a render due in the tree runs under
 a dev-lab-only kit of the NEW pin (:func:`render_kit`), never the repo's environment. A relock that did not happen
@@ -40,11 +41,11 @@ every host serving the repo reads the one cadence at the tip it relocks. An in-h
 upgrades only its sibling names (``--upgrade-package``), so a third-party move never rides early.
 
 A step that cannot finish RAISES :class:`RelockFailed` naming why (no integration branch, the resolution could
-not run, the door failed or moved nothing, the push lost its lease); the serve step alarms it and the next tick
+not run, the door failed or moved nothing, the push lost its lease); :func:`main` alarms it and the next run
 tries afresh.
 
-``python -m dev_lab.dev.relock [--root R] [--github-output FILE]``: carry R's relock (the CI job's one verb);
-exit 1 on a :class:`RelockFailed` or a ``relock`` drift finding, each named with its door.
+``python -m dev_lab.dev.relock [--root R] [--github-output FILE]``: carry R's relock (the one verb of the CI job and
+the ops duty); exit 1 on a :class:`RelockFailed` or a ``relock`` drift finding, each named with its door.
 """
 
 from __future__ import annotations
@@ -498,7 +499,7 @@ def _said_pr(said: str) -> str:
 
 
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
-    """Carry the relock of ``--root`` (the CI job's verb, D129); then raise a silent relock as a ``drift`` alarm.
+    """Carry the relock of ``--root`` (the CI job's and the ops duty's verb); then raise a silent relock as drift.
 
     ``--github-output FILE`` appends ``pr=<n>`` when a relock commit was pushed, so the job can start the pull
     request's run (a push the job token makes starts no workflow).

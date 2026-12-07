@@ -55,6 +55,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
+from lab_commons.quantity import parse
 
 from dev_lab.dev._branch_sweep import sweep
 from dev_lab.dev._branch_tags import delete_contained_tags
@@ -411,6 +412,11 @@ def approval(words: str, file: str = '') -> str:
     return text
 
 
+def _said(line: str) -> None:
+    """Say *line* at once: a long sweep piped to a file is never silent until its end."""
+    emit(line, flush=True)
+
+
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     """``python -m dev_lab.dev.branchprune {delete B... | tag T... | task S | sweep}``."""
     words = list(sys.argv[1:] if argv is None else argv)
@@ -434,10 +440,12 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     swept = verbs.add_parser('sweep')
     swept.add_argument('--local', action='store_true', help='also local branches and clean landed worktrees')
     swept.add_argument('--log', action='store_true', help=f'write to output/logs/.../{_LOG_KIND}/, not the console')
+    swept.add_argument('--dry-run', action='store_true', help='judge and say would delete; close and delete nothing')
+    swept.add_argument('--budget', default='10 min', help='how long origin is judged before the rest is deferred')
     args = parser.parse_args(words)
     root = Path.cwd() if cwd is None else cwd
     lines: list[str] = []
-    say: Callable[[str], None] = lines.append if args.verb == 'sweep' and args.log else emit
+    say: Callable[[str], None] = lines.append if args.verb == 'sweep' and args.log else _said
     try:
         client = client_for(root)
         session = current()
@@ -450,9 +458,13 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
             return delete_contained_tags(root, args.tags, fetch=fetch_origin, say=say, approved=args.approved)
         if args.verb == 'task':
             return delete_task(root, args.slug, client=client, session=session, fetch=fetch_origin, say=say)
-        return sweep(root, client=client, session=session, fetch=fetch_origin, say=say, local=args.local)
+        budget = parse('--budget', args.budget, 'duration')
+        return sweep(
+            root, client=client, session=session, fetch=fetch_origin, say=say, local=args.local and not args.dry_run,
+            budget_s=budget, dry_run=args.dry_run,
+        )  # fmt: skip
     except (BranchSetNotDeclared, ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
-        if say is emit:
+        if say is _said:
             emit(f'[branchprune] {failed}', err=True)
         else:
             say(f'[branchprune] {failed}')

@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import fnmatch
 import subprocess
+import time
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -33,6 +34,8 @@ from lab_commons.census import processes
 from dev_lab.dev.checkout import (
     _GIT,
     _GIT_TIMEOUT_S,
+    Ancestry,
+    ancestry,
     git_bytes,
     git_out,
     locked_trees,
@@ -50,6 +53,7 @@ from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.livesession import LIVE_SESSION, live_session
 
 __all__ = [
+    'DEFERRED',
     'LIVE_REASON',
     'QUIET_S',
     'UNLANDED_DOORS',
@@ -173,14 +177,38 @@ def _squash_landed(tree: Path, holder: str) -> bool:
     return bool(_patch_ids(tree, whole) & _patch_ids(tree, landed))
 
 
-def _landed(tree: Path, branch: str, holders: tuple[str, ...]) -> bool:
-    """CONTENT on a holder (``git cherry`` empty), or -- its origin ref deleted -- squash-merged into one."""
-    if any(unmerged_changes(tree, holder, 'HEAD') == 0 for holder in holders):
+class _OutOfTime(Exception):
+    """The run's deadline passed in the middle of one tree's content check."""
+
+
+def _in_time(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() > deadline:
+        raise _OutOfTime
+
+
+def _landed(tree: Path, branch: str, judge: _Judge) -> bool:
+    """HEAD an ancestor of a holder (the batched read), CONTENT on one (``git cherry`` empty), or a squash of it.
+
+    The cheap ancestry answer comes first; each per-holder content check is taken only while the run has time, and a
+    squash is looked for only when the branch's origin ref is gone.
+    """
+    head = (git_out(tree, 'rev-parse', '--verify', '--quiet', 'HEAD') or '').strip()
+    if head and judge.ancestry is not None and judge.ancestry.held(head):
         return True
+    for holder in judge.holders:
+        _in_time(judge.deadline)
+        if unmerged_changes(tree, holder, 'HEAD') == 0:
+            return True
     if branch == 'detached':
         return False
     track = git_out(tree, 'for-each-ref', '--format=%(upstream:track)', f'refs/heads/{branch}')
-    return (track or '').strip() == '[gone]' and any(_squash_landed(tree, holder) for holder in holders)
+    if (track or '').strip() != '[gone]':
+        return False
+    for holder in judge.holders:
+        _in_time(judge.deadline)
+        if _squash_landed(tree, holder):
+            return True
+    return False
 
 
 def occupancy(*, census: Census = processes, me: int | None = None) -> Callable[[Path], bool]:
@@ -190,6 +218,8 @@ def occupancy(*, census: Census = processes, me: int | None = None) -> Callable[
 
 
 LIVE_REASON: Final = 'live -- a process works in, executes from or reads it'
+#: Why a tree was not judged: the run's time budget ran out first. Never a removal; the next run takes it.
+DEFERRED: Final = 'deferred -- the time budget ran out before this tree was judged; the next run takes it'
 
 
 @dataclass(frozen=True)
@@ -197,6 +227,8 @@ class _Judge:
     holders: tuple[str, ...]
     generated: tuple[str, ...]
     quiet_s: float
+    ancestry: Ancestry | None = None
+    deadline: float | None = None
 
 
 #: The doors of a tree holding unlanded work (D31): it is merged, or the user discards it -- never parked.
@@ -249,7 +281,6 @@ def scrap_unsaved(tree: Path, base: str, generated: tuple[str, ...]) -> str:
 
 
 def _tree_reason(tree: Path, branch: str, judge: _Judge, *, locked: bool) -> str:
-    holders = judge.holders
     if locked:
         return 'locked (git worktree unlock first)'
     base = disposable_base(tree)
@@ -258,8 +289,8 @@ def _tree_reason(tree: Path, branch: str, judge: _Judge, *, locked: bool) -> str
         return unsaved
     if live := live_session(tree, judge.quiet_s):
         return live
-    if not base and not _landed(tree, branch, holders):
-        return f'not landed -- its content is on none of {", ".join(holders)}'
+    if not base and not _landed(tree, branch, judge):
+        return f'not landed -- its content is on none of {", ".join(judge.holders)}'
     return unsaved
 
 
@@ -314,8 +345,13 @@ def reclaimable(
     occupied: Callable[[Path], bool] | None = None,
     quiet_s: float = QUIET_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
-) -> tuple[Lease, ...] | None:
-    """Every LINKED worktree and orphan directory of *root*, judged; ``None`` when git could not answer.
+    deadline: float | None = None,
+) -> Iterator[Lease] | None:
+    """Every LINKED worktree and orphan directory of *root*, judged ONE AT A TIME; ``None`` when git could not answer.
+
+    The listings are read up front; each lease is judged only when the caller takes it, so a caller says each
+    verdict the moment it exists (measured 2026-12-06, v1: judging 175 trees before the first line was silent for
+    40 min). Past *deadline* (``time.monotonic()``) a tree is not judged at all: its lease carries :data:`DEFERRED`.
 
     A linked worktree (never the main one) is reclaimable iff ALL hold, checked in this order:
 
@@ -341,17 +377,23 @@ def reclaimable(
     if trees is None or locked is None or orphans is None:
         return None
     is_occupied = occupied or occupancy()
-    judge = _Judge(holders, declared_generated(root), quiet_s)
+    judge = _Judge(holders, declared_generated(root), quiet_s, ancestry(root, holders), deadline)
     declared = host_runtimes() if runtimes is None else runtimes
-    leases: list[Lease] = []
-    for path, branch in trees[1:]:
-        tree = path.resolve()
-        reason = _tree_reason(tree, branch, judge, locked=tree in locked) or runtime_of(tree, declared)
-        leases.append(Lease(tree, branch, reason or (LIVE_REASON if is_occupied(tree) else '')))
-    leases += [
-        Lease(orphan, '', runtime_of(orphan, declared) or orphan_reason(orphan, is_occupied)) for orphan in orphans
-    ]
-    return tuple(leases)
+
+    def leases() -> Iterator[Lease]:
+        for path, branch in trees[1:]:
+            tree = path.resolve()
+            try:
+                _in_time(deadline)
+                reason = _tree_reason(tree, branch, judge, locked=tree in locked) or runtime_of(tree, declared)
+            except _OutOfTime:
+                yield Lease(tree, branch, DEFERRED)
+                continue
+            yield Lease(tree, branch, reason or (LIVE_REASON if is_occupied(tree) else ''))
+        for orphan in orphans:
+            yield Lease(orphan, '', runtime_of(orphan, declared) or orphan_reason(orphan, is_occupied))
+
+    return leases()
 
 
 def delete_whole(tree: Path) -> str:
@@ -431,6 +473,21 @@ def _summary(counts: Mapping[str, int], kept: Mapping[str, int]) -> str:
     return f'summary  {done}, kept {sum(kept.values())}' + (f' ({why})' if why else '')
 
 
+def _lease_line(
+    root: Path, lease: Lease, label: str, *, apply: bool, limit: int | None, removed: int
+) -> tuple[str, str]:
+    """One lease's line and verdict: deferred (out of time, or *removed* reached *limit*), kept, prunable, or taken."""
+    if lease.reason == DEFERRED:
+        return f'deferred {label}  (time budget reached; the next run takes it)', 'deferred'
+    if not lease.reclaimable:
+        return f'kept     {label}  ({lease.reason})', _kind(lease.reason)
+    if not apply:
+        return f'prunable {label}', 'prunable'
+    if limit is not None and removed >= limit:
+        return f'deferred {label}  (batch of {limit} reached)', 'deferred'
+    return _taken(root, lease.path, label)
+
+
 def reclaim(
     root: Path,
     holders: tuple[str, ...],
@@ -442,6 +499,7 @@ def reclaim(
     quiet_s: float = QUIET_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
     say: Callable[[str], None] | None = None,
+    deadline: float | None = None,
 ) -> tuple[str, ...] | None:
     """Remove every reclaimable lease; one line per lease, then a summary line. ``None``: unreadable.
 
@@ -452,25 +510,21 @@ def reclaim(
     into the main checkout (NO-BACKUP-COPIES, user 2026-11-23: moving outputs home was a backup) -- and git's
     registration is pruned. A removed tree's branch stays for ``dev_lab.dev.branchset.apply_local``, which
     deletes it pinned to its sha. *runtimes* is :func:`reclaimable`'s. Without *apply* nothing is touched;
-    past *limit* removals the rest are ``deferred`` to a later run. The last line counts the verdicts and every
+    past *limit* removals, or past *deadline* (``time.monotonic()``, :func:`reclaimable`), the rest are
+    ``deferred`` to a later run. The last line counts the verdicts and every
     kept tree BY REASON, so what stays is visible at a glance.
     """
-    leases = reclaimable(root, holders, home=home, occupied=occupied, quiet_s=quiet_s, runtimes=runtimes)
+    leases = reclaimable(
+        root, holders, home=home, occupied=occupied, quiet_s=quiet_s, runtimes=runtimes, deadline=deadline
+    )
     if leases is None:
         return None
     out: list[str] = []
-    counts = {'removed': 0, 'deferred': 0, 'failed': 0} if apply else {'prunable': 0}
+    counts = {'removed': 0, 'deferred': 0, 'failed': 0} if apply else {'prunable': 0, 'deferred': 0}
     kept: dict[str, int] = {}
     for lease in leases:
         label = f'{lease.path}  [{lease.branch}]' if lease.branch else f'{lease.path}  (unregistered)'
-        if not lease.reclaimable:
-            line, verdict = f'kept     {label}  ({lease.reason})', _kind(lease.reason)
-        elif not apply:
-            line, verdict = f'prunable {label}', 'prunable'
-        elif limit is not None and counts['removed'] >= limit:
-            line, verdict = f'deferred {label}  (batch of {limit} reached)', 'deferred'
-        else:
-            line, verdict = _taken(root, lease.path, label)
+        line, verdict = _lease_line(root, lease, label, apply=apply, limit=limit, removed=counts.get('removed', 0))
         out.append(line)
         if say:
             say(line)

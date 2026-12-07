@@ -401,22 +401,22 @@ pull-requests = "write"
 
 # THE SETUP EVERY JOB SHARES, once: the commit statuses are about (HEAD_SHA) with every origin branch fetched
 # -- the outbox posts only on a commit an origin ref holds, and the merge decision trial-merges against one.
-# THE ROLLING RELOCK RUNS IN EACH FORGE'S OWN CI (user ruling D129, 2026-12-05): GitHub repos on GitHub Actions,
-# Gitea repos on forge-a1's Gitea Actions `light` runner; no serve host, HPC account or workstation relocks. Placed on
-# both forges, it renders where the family binds the `relock` role to "ci", its default (D131). Hourly
+# THE ROLLING RELOCK OF A GITHUB REPO RUNS IN GITHUB ACTIONS (user rulings D129, D131): it renders where the family
+# binds the `relock` role to "ci", GitHub's default. A Gitea repo carries NO relock workflow: its relock is the
+# [ops.relock] duty of the ops host its family binds (user ruling D139, dev_lab.ops.relock), running the same verb. Hourly
 # and on workflow_dispatch -- the door the silent-relock alarm names (dev_lab.dev.drift.relock_finding). LOCK-ONLY: the door installs the dev-lab the
 # integration tip pins and `python -m dev_lab.dev.relock` resolves uv.lock (with Cargo.lock, the toolchain, the uv
 # pin) by `dep --lock-upgrade --lock-only`; the repo's environment is never built, a due render runs under a
 # dev-lab-only kit of the new pin. THE TOKEN: GitHub's job token cannot push a change under .github/workflows/, which
 # a relock that re-renders the workflows makes, so on GitHub the relock-bot App (contents, pull-requests and workflows
 # write; every family GitHub repo holds RELOCK_APP_ID and RELOCK_APP_PRIVATE_KEY) mints the token -- step `app`, run
-# only when the secret is set. Without it, and on Gitea (whose steps carry no `app`), the job token pushes
+# only when the secret is set. Without it the job token pushes
 # (contents: write, pull-requests: write). Either pushes pr/relock with a lease and opens or edits its PR, scoped to
 # THIS repository's URL; family repos are read with FAMILY_READ_TOKEN when set. An App token's push starts ci.yml's
 # pull_request run itself; the job token's starts no workflow, so only then does the job dispatch ci.yml on pr/relock
 # with the PR's number (actions: write), as continue.yml does.
 ["relock.yml"]
-forge = ["github", "gitea"]
+forge = "github"
 name = "Relock"
 
 ["relock.yml".on]
@@ -450,23 +450,6 @@ steps = [
 contents = "write"
 pull-requests = "write"
 actions = "write"
-
-# Gitea: the light runner (1 GB), through the persistent mirror (`lean`); its token push starts no workflow and the
-# serve hosts poll the PR's parts, so nothing is dispatched.
-["relock.yml".by-forge.gitea.env]
-FAMILY_SOURCE = "https://github.com/DawnEver/"
-UV_PYTHON = "python3"
-UV_PYTHON_DOWNLOADS = "never"
-UV_CONCURRENT_INSTALLS = "1"
-UV_CONCURRENT_BUILDS = "1"
-
-["relock.yml".by-forge.gitea.jobs.relock]
-runs-on = "light"
-steps = [{ use-steps = "reach" }, { use-steps = "lean" }, { use-steps = "door" }, { use-steps = "relock" }]
-
-["relock.yml".by-forge.gitea.jobs.relock.permissions]
-contents = "write"
-pull-requests = "write"
 
 [_steps]
 setup = [
