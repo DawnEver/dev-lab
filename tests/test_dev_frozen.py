@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_index, codeplace, frozen, walls
+from dev_lab.dev import codeplace, frozen, indextree, walls
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev.famtests import alwayson
 from dev_lab.ops.consent.actions import ACTIONS
@@ -161,18 +161,18 @@ def test_a_failed_inspection_of_a_present_directory_is_not_a_deletion(
 
     PLANTED: write-tree exits nonzero while the directory's files are staged. CONTROL: a removed file is deleted.
     """
-    real = _frozen_index.run
+    real = indextree.run
 
     def failing(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        """Only ``write-tree`` reaches ``run`` in an inspection (``ls-files`` goes through ``git``): it fails."""
+        """Only the scratch-index ``write-tree`` (and a ``rev-parse``) reaches ``run``: it fails."""
         return subprocess.CompletedProcess(argv, 128, b'', b'fatal: unable to write tree')
 
-    monkeypatch.setattr(_frozen_index, 'run', failing)
+    monkeypatch.setattr(indextree, 'run', failing)
     freeze = frozen.parse((repo / frozen.FREEZE_FILE).read_text(encoding='utf-8'))
     said = frozen.judge(freeze, lambda path: frozen.index_object(repo, path))
     assert any(f'{_DOCS} is frozen and could not be inspected' in line and 'exited 128' in line for line in said)
     assert not any(f'{_DOCS} is frozen and was deleted' in line for line in said)
-    monkeypatch.setattr(_frozen_index, 'run', real)
+    monkeypatch.setattr(indextree, 'run', real)
     _git(repo, 'rm', '-q', '-f', _SETTINGS)
     assert f'{_SETTINGS} is frozen and was deleted' in _commit_refusal(repo, monkeypatch)
 
