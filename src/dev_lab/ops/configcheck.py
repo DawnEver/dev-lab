@@ -30,6 +30,9 @@ Seven checks, each generic (the repository's own facts arrive as the files it ho
   (:class:`dev_lab.ops.giteaadmin.Forge`);
 - a GitHub repo is tested by GitHub Actions alone (:mod:`dev_lab.dev.githubtests`, GITHUB-TESTS-ON-ACTIONS): a
   ``tests`` binding off ``"ci"`` for one, or an account's ``[deploy] repos`` row that would serve one, is refused;
+- CONFIG-IS-ACCESS-TASK-IS-ALLOCATION (:mod:`dev_lab.dev.allocation`): a host or family file holds no
+  allocation-shaped key (``use``, ``for``, ``allocation``, ``scenario``, ``assigned``, ``task`` ...) and no value
+  naming an open task (``--tasks``, default the machine's ledger); each refusal names ``task allocate``;
 - a change NEEDS CONSENT when it touches a boundary key (:func:`dev_lab.ops.configdoor.boundary`): merging it
   grants nothing, applying it still needs the user's ``ops.config`` consent, so the PR is labeled :data:`LABEL`.
 
@@ -51,6 +54,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import (
     accounthost,
+    allocation,
     devschema,
     devservers,
     githubtests,
@@ -74,8 +78,10 @@ __all__ = [
     'check_host',
     'check_roles',
     'check_routes',
+    'check_slugs',
     'main',
     'needs_consent',
+    'open_tasks',
     'vendor_seat_defects',
     'write_gaps',
 ]
@@ -101,8 +107,13 @@ _SECRET_SHAPE = re.compile(
 
 
 def _undeclared(table: Mapping[str, Any], schema: Mapping[str, Any], prefix: str = '') -> Iterator[str]:
-    """The dotted keys of *table* that *schema* does not declare; an empty schema table is open."""
+    """The dotted keys of *table* that *schema* does not declare; an empty schema table is open.
+
+    An allocation-shaped key is :func:`dev_lab.dev.allocation.key_refusals`'s, which names its door.
+    """
     for key, value in table.items():
+        if allocation.is_allocation_key(key):
+            continue
         if key not in schema:
             yield f'{prefix}{key}'
         elif schema[key] and isinstance(schema[key], Mapping) and isinstance(value, Mapping):
@@ -137,6 +148,8 @@ def check_host(path: Path, family: Path | None = None) -> list[str]:
     shared = tomllib.loads(family.read_text(encoding='utf-8')) if family is not None else {}
     table = parsed.get('writeroots', {})
     allow = [f'{path.name}: {line}' for line in writeallow.allow_defects(table.get('allow', []))] if table else []
+    if 'dev' not in parsed:  # a dev host's are devschema.check's
+        allow += [f'{path.name}: {line}' for line in allocation.key_refusals(parsed)]
     if accounthost.is_account(parsed):
         found = allow + [f'{path.name}: {line}' for line in accounthost.check(path, parsed, shared)]
         return found + [f'{path.name}: {line}' for line in githubtests.account_refusals(path.stem, parsed, shared)]
@@ -353,6 +366,29 @@ def check_routes(hosts: Sequence[Path]) -> list[str]:
     return route_defects(cards)
 
 
+def open_tasks(tasks: Path | None = None) -> list[str]:
+    """The open task slugs of the ledger *tasks* (default: this machine's); ``[]`` where no ledger resolves."""
+    from dev_lab.dev import taskmodules  # noqa: PLC0415 -- the ledger, only when the CLI runs
+    from dev_lab.dev.taskledger import ledger  # noqa: PLC0415
+
+    try:
+        return taskmodules.open_slugs(tasks or ledger())
+    except LookupError, OSError:
+        return []
+
+
+def check_slugs(files: Sequence[Path], slugs: Sequence[str]) -> list[str]:
+    """Every value of *files* naming an open task of *slugs* (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION)."""
+    found: list[str] = []
+    for path in files:
+        try:
+            parsed = tomllib.loads(path.read_text(encoding='utf-8'))
+        except tomllib.TOMLDecodeError:
+            continue  # its own check names the parse error
+        found += [f'{path.name}: {line}' for line in allocation.slug_refusals(parsed, slugs)]
+    return found
+
+
 def needs_consent(old: str, new: str) -> tuple[str, ...]:
     """The boundary keys a change from *old* to *new* touches (empty: it applies on the operator's word)."""
     return boundary(changes(tomllib.loads(old) if old else {}, tomllib.loads(new)))
@@ -364,8 +400,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('hosts', nargs='*', type=Path, help='host files, checked by structure')
     parser.add_argument('--family', type=Path, default=None, help='the family file')
     parser.add_argument('--against', type=Path, default=None, help="a directory holding the base's host files")
+    parser.add_argument('--tasks', type=Path, default=None, help='the task ledger (default: this machine`s)')
     args = parser.parse_args(argv)
     defects = [line for host in args.hosts for line in check_host(host, args.family)]
+    defects += check_slugs([*args.hosts, *([args.family] if args.family else [])], open_tasks(args.tasks))
     defects += check_routes(args.hosts)
     if args.family is not None:
         defects += check_family(args.family) + check_roles(args.family, args.hosts)

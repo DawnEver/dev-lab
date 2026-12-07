@@ -293,3 +293,67 @@ def test_a_modules_batch_file_records_one_request(ledger: Path, tmp_path: Path) 
     said = taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
     assert 'apply' in said
     assert len(taskgrantstore.events(ledger)) == before + 1, 'one request for the whole batch'
+
+
+def _clone(tmp_path: Path) -> Path:
+    clone = tmp_path / 'hosts-config'
+    (clone / 'hosts').mkdir(parents=True)
+    (clone / 'family.toml').write_text('', encoding='utf-8')
+    (clone / 'hosts' / 'boxa.toml').write_text(
+        '[dev]\nhpc = []\nref = "main"\n\n[dev.vendors.jmag]\nseats = 1\n', encoding='utf-8'
+    )
+    return clone
+
+
+def test_an_allocation_lands_in_task_md_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CONFIG-IS-ACCESS-TASK-IS-ALLOCATION: which host uses which software is the task's, not hosts-config's."""
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('toolchain', _Forge())
+    with pytest.raises(taskauthority.AuthorityRefused, match='allocate task toolchain'):
+        taskbatch.set_allocation('toolchain', 'boxa', 'jmag')
+    assert task.main(['request', 'allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
+    assert 'allocations: ["boxa:jmag"]' in head
+    assert taskbatch.allocations_of(head) == ['boxa:jmag']
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: allocation: boxa:jmag (authority' in journal
+    with pytest.raises(TaskRefused, match='already allocates boxa:jmag'):
+        taskbatch.set_allocation('toolchain', 'boxa', 'jmag')
+
+
+@pytest.mark.usefixtures('ledger')
+def test_an_allocation_hosts_config_does_not_reach_is_refused_naming_the_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('toolchain', _Forge())
+    with pytest.raises(TaskRefused, match=r'reach row hosts/boxa\.toml \[dev\.vendors\.femm\] seats'):
+        taskbatch.run('request', ['allocate', 'toolchain', 'boxa', 'femm'], cwd=tmp_path)
+
+
+@pytest.mark.usefixtures('ledger')
+def test_an_allocate_batch_file_records_one_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('alpha', _Forge())
+    batch = tmp_path / 'b.toml'
+    batch.write_text('[[allocate]]\nslug = "alpha"\nhost = "boxa"\nwhat = "jmag"\n', encoding='utf-8')
+    assert taskbatch.parse_file(batch) == [{'verb': 'allocate', 'slug': 'alpha', 'host': 'boxa', 'what': 'jmag'}]
+    assert 'apply' in taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
+
+
+def test_task_help_lists_allocate(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    assert task.main(['help'], cwd=tmp_path) == 0
+    assert 'allocate <slug> <host> <account|software>' in capsys.readouterr().out

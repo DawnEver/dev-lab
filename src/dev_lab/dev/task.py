@@ -121,7 +121,7 @@ VERBS: Final = (
         'agent',
         (
             'open <slug> "<goal>" [--seat <seat>] | close <slug>... | seat <slug> <seat> | modules <slug> <module>... '
-            '| batch <file.toml>'
+            '| allocate <slug> <host> <what> | batch <file.toml>'
         ),
         (
             'ask the user: ONE `approve <code>` grants every item '
@@ -133,6 +133,15 @@ VERBS: Final = (
         'agent',
         '<slug> <module path>...',
         "set the task's TASK.md modules (D506) under the user's `modules` grant; a module another task claims refuses",
+    ),
+    (
+        'allocate',
+        'agent',
+        '<slug> <host> <account|software>',
+        (
+            "add host:what to the task's TASK.md allocations under the user's `allocate` grant; hosts-config must "
+            'record the reach (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION)'
+        ),
     ),
     ('apply', 'agent', '<code>', 'apply an approved request: every item checked first, then each in order'),
     ('log', 'branch', '"<progress>"', 'a progress line'),
@@ -361,7 +370,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if dry:
             return _dry(f'[task] would close {words[0]} and archive it to {where.as_posix()}', dry=dry)
         return f'[task] closed {words[0]}; archived to {where.as_posix()}'
-    if verb in {'request', 'apply', 'seat', 'modules'}:
+    if verb in {'request', 'apply', 'seat', 'modules', 'allocate'}:
         try:
             return _dry(taskbatch.run(verb, words, cwd=cwd, seat=args.seat or '', dry_run=dry), dry=dry)
         except taskbatch.UsageError:
