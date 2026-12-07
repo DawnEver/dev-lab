@@ -225,7 +225,7 @@ def files(config: OpsConfig) -> dict[str, str]:
     if config.access is not None:
         secret_file(config)  # refuse two TOTP secrets on one host before anything renders
     access = access_files(config.access, sshca.trusted(config.ssh_ca)) if config.access is not None else {}
-    return {
+    rendered = {
         **(sshca.files(ca) if (ca := sshca.trusted(config.ssh_ca)) is not None else {}),
         **_promote(config),
         **_relock(config),
@@ -236,6 +236,10 @@ def files(config: OpsConfig) -> dict[str, str]:
         **scheduled(config),
         **forgerunner.files(config),
     }
+    if both := sorted(unit for unit in config.retired_units if f'etc/systemd/system/{unit}' in rendered):
+        msg = f'[ops] retired_units names units this config renders: {both}; a unit is rendered or retired, not both'
+        raise ValueError(msg)
+    return rendered
 
 
 def _consent_steps(config: OpsConfig, root: Path) -> list[str]:
