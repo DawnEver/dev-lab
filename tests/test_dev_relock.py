@@ -583,9 +583,16 @@ def test_a_relock_commit_runs_the_family_commit_stage_and_carries_its_stamp(worl
     It commits where no hook is installed (a CI runner), so it runs the commit-msg stage itself, or every relock PR
     reads unwired.
 
-    PLANTED control: the integration commit the seed made with no stage carries none.
+    The world opts in to the family hooks (``[tool.dev_lab.hooks]``): a repo that does not runs no stage at all.
+    PLANTED control: the integration commit made with no stage carries none.
     """
-    clone, origin, sha = world
+    clone, origin, _ = world
+    with (clone / 'pyproject.toml').open('a', encoding='utf-8') as pyproject:
+        pyproject.write('\n[tool.dev_lab.hooks]\n')
+    _git(clone, 'commit', '-q', '-am', 'opt in to the family hooks')
+    _git(clone, 'push', '-q', 'origin', 'HEAD:integrate/main')
+    _git(clone, 'fetch', '-q', 'origin')
+    sha = _git(clone, 'rev-parse', 'origin/integrate/main')
     _carry(clone, _Forge(), resolve=_stale)
     stamp = f'--format=%(trailers:key={ORIGIN_HOST},valueonly)'
     assert _git(origin, 'log', '-1', stamp, BRANCH).strip(), 'the relock commit names its origin host'
