@@ -22,7 +22,7 @@ from dev_lab.dev.branchset import EPHEMERAL_OFF, BranchSetNotDeclared, branchset
 from dev_lab.dev.famfiles import undeclared_inputs
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.lanepolicy import policy_from
-from dev_lab.dev.roles import retired_placement
+from dev_lab.dev.roles import retired_keys
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -104,7 +104,7 @@ def onboarding_gaps(text: str, has: Callable[[str], bool], where: str) -> list[s
             else ['[tool.dev_lab.hooks] -- an empty table, so the base rows run']
         ),
     ]
-    missing += retired_placement(text, origin)
+    missing += retired_keys(text, origin)
     if declared_table(data, 'components') is not None:
         missing.append(
             f'{origin}: [tool.dev_lab.components] is retired (D125): an engine is a locked dependency -- uv.lock is '
