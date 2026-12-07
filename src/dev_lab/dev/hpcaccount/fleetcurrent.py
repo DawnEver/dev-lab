@@ -31,6 +31,7 @@ from dev_lab.dev.checkout import git_out
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.familyroot import family_root
+from dev_lab.dev.hpcaccount import session as hpcsession
 from dev_lab.dev.hpcaccount.spec import KIT
 from dev_lab.dev.hpcaccount.transport import DEPLOY_S
 from dev_lab.dev.prcurrent import fetch_ref
@@ -165,6 +166,21 @@ def _pin(root: Path, name: str, ref: str, fetch: Fetch) -> str:
     return pin
 
 
+def _source(root: Path, holder: Callable[[], str | None], integration_of: Integration) -> str | tuple[str]:
+    """*root*'s integration branch, or ``(why,)`` the deploy is refused before any worktree: no role, no branch."""
+    if holder() is None:
+        why = (
+            f'deploy-fleet: refused before the worktree -- HPC-ACCESS-BY-ROLE: {hpcsession.looked_for()}, and no '
+            'grant verifies for either. Door: python -m dev_lab.dev.hpcaccount.session status; ask the user for '
+            '`python -m dev_lab.dev.hpcaccount.session request --task <slug>` (or `request` for this session) and '
+            'grant it, then rerun from a checkout on that task'
+        )
+        return (why,)
+    if (name := integration_of(root)) is None:
+        return (f'deploy-fleet: refused -- {RULE}: {root} declares no integration branch',)
+    return name
+
+
 def at_integration(
     root: Path,
     argv: Sequence[str],
@@ -174,15 +190,22 @@ def at_integration(
     run: Callable[..., Any] = _door.run,
     integration_of: Integration = integration,
     ref: str = '',
+    holder: Callable[[], str | None] | None = None,
 ) -> int:
     """Deploy ``origin/<integration>`` from a temporary worktree: bootstrap it, run ``deploy-fleet *argv*``, remove.
 
     The sha is resolved ONCE (origin's tip, or *ref* when it is already on integration), the worktree is cut at it and
     the inner run is judged against it (``--pinned``), so integration moving during the build refuses nothing.
+
+    The role is checked HERE, before the slow worktree and bootstrap (*holder*, default
+    :func:`~dev_lab.dev.hpcaccount.session.holder`), and the child -- in a detached worktree naming no task -- is
+    passed this run's proving checkout (:data:`~dev_lab.dev.hpcaccount.session.CHECKOUT_ENV`), from which it verifies
+    the same task grant itself.
     """
-    if (name := integration_of(root)) is None:
-        say(f'deploy-fleet: refused -- {RULE}: {root} declares no integration branch')
+    if isinstance(name := _source(root, holder or hpcsession.holder, integration_of), tuple):
+        say(name[0])
         return 2
+    checkout = str(hpcsession.proving_checkout()[0])
     say(f'[deploy] fetch -- origin/{name} into {root} (bounded by the network retry) ...')
     pin = _pin(root, name, ref, fetch)
     if pin.startswith(RULE):
@@ -217,7 +240,9 @@ def at_integration(
             f'deploy-fleet: bootstrapped; starting the deploy -- it waits up to {DEPLOY_S / 60:.0f} min for the '
             "remotes after a live serve tick ends: a caller's timeout shorter than that cuts it mid-deploy"
         )
-        rc = run(inner, cwd=tree, check=False).returncode
+        # The child runs in a detached worktree naming no task: it proves the role by THIS run's checkout.
+        env = {**os.environ, hpcsession.CHECKOUT_ENV: checkout}
+        rc = run(inner, cwd=tree, check=False, env=env).returncode
         if rc:
             say(f'deploy-fleet: FAILED -- the deploy of origin/{name} from {tree} exited {rc}; each account says why')
         else:

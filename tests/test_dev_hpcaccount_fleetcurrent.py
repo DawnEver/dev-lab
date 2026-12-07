@@ -15,7 +15,14 @@ from types import SimpleNamespace
 import pytest
 
 from dev_lab.dev.hpcaccount import fleetcurrent
+from dev_lab.dev.hpcaccount import session as hpcsession
 from dev_lab.dev.hpcaccount.fleetcurrent import AT_INTEGRATION, RULE, at_integration, kit_behind
+
+
+@pytest.fixture(autouse=True)
+def _role_held(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hold the integrator role, so the gate before the worktree passes (refused by its own test)."""
+    monkeypatch.setattr(hpcsession, 'holder', lambda: 'task t1')
 
 
 def _git(root: Path, *argv: str) -> str:
@@ -237,3 +244,38 @@ def test_every_phase_says_a_line_and_the_inner_deploy_runs_unbuffered(tmp_path: 
         'deploy-fleet: bootstrapped; starting the deploy',
         'deploy-fleet: the deploy exited 0',
     ]
+
+
+def test_without_the_role_the_parent_refuses_before_any_worktree_naming_the_door(tmp_path: Path) -> None:
+    root, _, _ = _repo(tmp_path)
+    calls: list[list[str]] = []
+    said: list[str] = []
+    code = at_integration(
+        root, [], say=said.append, fetch=lambda _r, _n: None, integration_of=lambda _r: 'main',
+        run=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0), holder=lambda: None,
+    )  # fmt: skip
+    assert code == 2
+    assert calls == [], 'refused before the slow worktree and bootstrap'
+    line = said[-1]
+    assert 'python -m dev_lab.dev.hpcaccount.session status' in line
+    assert 'session request --task' in line
+    assert hpcsession.CHECKOUT_ENV in line, 'it says where the task was looked for'
+
+
+def test_the_child_receives_the_parents_proving_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root, _, _ = _repo(tmp_path)
+    monkeypatch.delenv(hpcsession.CHECKOUT_ENV, raising=False)
+    parent = tmp_path / 'consumer'
+    parent.mkdir()
+    monkeypatch.chdir(parent)
+    envs: list[object] = []
+
+    def run(_argv: list[str], **kw: object) -> SimpleNamespace:
+        envs.append(kw.get('env'))
+        return SimpleNamespace(returncode=0)
+
+    assert at_integration(root, [], say=lambda _l: None, fetch=lambda _r, _n: None, run=run,
+                          integration_of=lambda _r: 'main') == 0  # fmt: skip
+    deploy_env = envs[3]
+    assert isinstance(deploy_env, dict)
+    assert deploy_env[hpcsession.CHECKOUT_ENV] == str(parent), 'the parent checkout, not the detached worktree'
