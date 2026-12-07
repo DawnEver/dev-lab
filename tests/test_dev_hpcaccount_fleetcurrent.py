@@ -9,20 +9,16 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from lab_commons.hpc.grants import ACCESS_RULE, AccessRefused
 
 from dev_lab.dev.hpcaccount import fleetcurrent
 from dev_lab.dev.hpcaccount import session as hpcsession
-from dev_lab.dev.hpcaccount.fleetcurrent import AT_INTEGRATION, RULE, at_integration, kit_behind
-
-
-@pytest.fixture(autouse=True)
-def _role_held(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Hold the integrator role, so the gate before the worktree passes (refused by its own test)."""
-    monkeypatch.setattr(hpcsession, 'holder', lambda: 'task t1')
+from dev_lab.dev.hpcaccount.fleetcurrent import AT_INTEGRATION, RULE, at_integration, kit_behind, role_refusal
 
 
 def _git(root: Path, *argv: str) -> str:
@@ -246,25 +242,39 @@ def test_every_phase_says_a_line_and_the_inner_deploy_runs_unbuffered(tmp_path: 
     ]
 
 
-def test_without_the_role_the_parent_refuses_before_any_worktree_naming_the_door(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _reach_refusing_verification(accounts: Sequence[str]) -> None:
+    if 'v1' in accounts:
+        msg = f"v1 is a 'verification' account and this machine reaches ['research'] -- {ACCESS_RULE}"
+        raise AccessRefused(msg)
+
+
+def test_a_verification_account_without_the_role_is_refused_before_any_worktree(tmp_path: Path) -> None:
     root, _, _ = _repo(tmp_path)
-    monkeypatch.delenv(hpcsession.CHECKOUT_ENV, raising=False)
-    monkeypatch.setattr(hpcsession, 'session_of', lambda: 's1')
-    monkeypatch.setattr(hpcsession, '_task', lambda: None)
-    calls: list[list[str]] = []
+    calls: list[object] = []
     said: list[str] = []
     code = at_integration(
         root, [], say=said.append, fetch=lambda _r, _n: None, integration_of=lambda _r: 'main',
-        run=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0), holder=lambda: None,
+        run=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0),
+        admit=lambda: role_refusal(['r1', 'v1'], reach=_reach_refusing_verification),
     )  # fmt: skip
     assert code == 2
     assert calls == [], 'refused before the slow worktree and bootstrap'
-    line = said[-1]
-    assert 'python -m dev_lab.dev.hpcaccount.session status' in line
-    assert 'session request --task' in line
-    assert hpcsession.CHECKOUT_ENV in line, 'it says where the task was looked for'
+    assert ACCESS_RULE in said[-1]
+    assert 'python -m dev_lab.dev.hpcaccount.session status' in said[-1]
+    assert 'session request --task' in said[-1]
+
+
+def test_a_research_only_deploy_without_the_role_proceeds(tmp_path: Path) -> None:
+    root, _, _ = _repo(tmp_path)
+    assert role_refusal(['r1'], reach=_reach_refusing_verification) is None
+    calls: list[object] = []
+    code = at_integration(
+        root, [], say=lambda _l: None, fetch=lambda _r, _n: None, integration_of=lambda _r: 'main',
+        run=lambda argv, **_: calls.append(argv) or SimpleNamespace(returncode=0),
+        admit=lambda: role_refusal(['r1'], reach=_reach_refusing_verification),
+    )  # fmt: skip
+    assert code == 0
+    assert len(calls) == 5, 'worktree, bootstrap, import, deploy, remove'
 
 
 def test_the_child_receives_the_parents_proving_checkout(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
