@@ -427,6 +427,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     verbs = parser.add_subparsers(dest='verb', required=True)
     deleted = verbs.add_parser('delete', help='a branch whose content is held elsewhere')
     deleted.add_argument('branches', nargs='+')
+    deleted.add_argument('--budget', default='10 min', help='how long batches are pushed before the rest is left')
     discarded = verbs.add_parser('discard', help='a branch the user ordered dropped unlanded (their words required)')
     discarded.add_argument('branches', nargs='+')
     discarded.add_argument('--approved', default='', help="the user's own words ordering the drop (required)")
@@ -452,7 +453,11 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         if args.verb in {'discard', 'tag'}:
             args.approved = approval(args.approved, args.approved_file)
         if args.verb in {'delete', 'discard'}:
-            door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
+            door = (
+                functools.partial(discard, approved=args.approved)
+                if args.verb == 'discard'
+                else functools.partial(delete, budget_s=float(parse('--budget', args.budget, 'duration')))
+            )
             return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)
         if args.verb == 'tag':
             return delete_contained_tags(root, args.tags, fetch=fetch_origin, say=say, approved=args.approved)

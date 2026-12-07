@@ -11,7 +11,9 @@ cleaned away) -- unless its task's ``pr/<slug>/integration`` PR MERGED and its c
 folded into the task PR that landed) -- and a rescue branch (:data:`RESCUE`). A run begins where the last one's
 budget stopped (a cursor in the git common dir), so a repository larger than one budget is still covered in turn.
 An unmerged branch idle past :data:`STALE_AFTER_S` with no open PR is LISTED ``stale`` with its owning task and seat
--- never deleted: only the user's discard door drops unlanded work. The last line counts every class.
+-- never deleted: only the user's discard door drops unlanded work. The landed branches judged go after the walk in
+batched pushes (:func:`~dev_lab.dev.branchdelete.push_deletes`, a progress line each), within what the budget
+leaves. The last line counts every class.
 """
 
 from __future__ import annotations
@@ -24,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.backgroundrun import held
-from dev_lab.dev.branchdelete import DELETED_EVENT, landed, origin_branches, push_delete
+from dev_lab.dev.branchdelete import DELETED_EVENT, Deletes, Push, landed, origin_branches, push_batch, push_deletes
 from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, checked_out, declared_branchset
 from dev_lab.dev.checkout import Ancestry, ancestry, git_out
 from dev_lab.dev.deletejudge import ORIGIN, Verdict
@@ -74,7 +76,7 @@ def sweep(
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
     local: bool = False,
-    push: Callable[[Path, str, str], str] = push_delete,
+    push: Push = push_batch,
     alarm: Callable[[Alarm], object] = sound,
     budget_s: float | None = SWEEP_BUDGET_S,
     dry_run: bool = False,
@@ -95,13 +97,13 @@ def sweep(
     tips = ancestry(root, tuple(f'{ORIGIN}{name}' for name in (policy.integration, policy.trunk)))
     deadline = None if budget_s is None else time.monotonic() + budget_s
     judge = _Judge(root, policy, opened, refused_prs, merged_heads, tips, _push_times(root), clock, deadline)
-    deleted: list[Verdict] = []
     counts: dict[str, int] = {}
 
     def count(kind: str) -> None:
         counts[kind] = counts.get(kind, 0) + 1
 
     deferred: list[str] = []
+    landed_now: dict[str, Verdict] = {}
     for name in _from_cursor(root, origin_branches(root)):
         if name in keep:
             continue
@@ -118,16 +120,11 @@ def sweep(
         if why := _pr_holds(root, client, opened, found, tip=tip, session=session, say=say):
             say(f'{name}: kept -- {why}')
             continue
-        why = push(root, name, found.sha)
-        if why:
-            say(f'{name}: the delete failed: {why}')
-            count('failed')
-            continue
-        record = {'event': DELETED_EVENT, 'ref': name, 'sha': found.sha, 'container': found.container}
-        say(json.dumps(record | {'session': session or None}))
-        deleted.append(found)
-        count('deleted')
-    _set_cursor(root, deferred, dry_run=dry_run)
+        landed_now[name] = found
+    left = budget_s if deadline is None else max(0.0, deadline - time.monotonic())
+    went = _push_landed(root, landed_now, push=push, budget_s=left, session=session, say=say, count=count)
+    deleted = [landed_now[name] for name in went.done]
+    _set_cursor(root, [*went.left[:1], *deferred], dry_run=dry_run)
     say('summary  origin ' + (', '.join(f'{kind} {n}' for kind, n in sorted(counts.items())) or 'none judged'))
     if deleted:
         body = '\n'.join(f'{one.branch} {one.sha[:12]} held by {one.container}' for one in deleted)
@@ -135,6 +132,34 @@ def sweep(
     if local:
         _sweep_local(root, policy, keep, say)
     return 1 if counts.get('failed') else 0
+
+
+def _push_landed(
+    root: Path,
+    landed_now: Mapping[str, Verdict],
+    *,
+    push: Push,
+    budget_s: float | None,
+    session: str,
+    say: Callable[[str], None],
+    count: Callable[[str], None],
+) -> Deletes:
+    """Delete the landed branches in batched pushes within *budget_s*; each outcome said and counted."""
+    leases = [(name, found.sha) for name, found in landed_now.items()]
+    went = push_deletes(root, leases, say=say, push=push, budget_s=budget_s,
+                        resume='the same sweep (it resumes from its cursor)')  # fmt: skip
+    for name, why in went.refused.items():
+        say(f'{name}: the delete failed: {why}')
+        count('failed')
+    for name in went.left:
+        say(f'deferred origin  {name}  (time budget reached before its delete; the next run takes it)')
+        count('deferred')
+    for name in went.done:
+        found = landed_now[name]
+        record = {'event': DELETED_EVENT, 'ref': name, 'sha': found.sha, 'container': found.container}
+        say(json.dumps(record | {'session': session or None}))
+        count('deleted')
+    return went
 
 
 def _pr_holds(

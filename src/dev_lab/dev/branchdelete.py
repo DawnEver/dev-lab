@@ -39,7 +39,10 @@ their own names this door (:func:`second_root`).
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Sequence
+import re
+import time
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
@@ -59,17 +62,23 @@ if TYPE_CHECKING:
 
 __all__ = [
     'DELETED_EVENT',
+    'DELETE_BATCH',
+    'DELETE_BUDGET_S',
     'DISCARDED_EVENT',
     'DISCARD_DOOR',
     'DOOR',
     'MERGE_OR_DISCARD',
     'TASK_HEAD_DOORS',
     'UNAPPROVED',
+    'Deletes',
+    'Push',
     'TaskBranches',
     'delete',
     'delete_task',
     'discard',
     'landed',
+    'push_batch',
+    'push_deletes',
     'second_root',
 ]
 
@@ -107,17 +116,105 @@ def second_root(verdict: Verdict) -> str:
     )
 
 
-def push_delete(root: Path, branch: str, sha: str) -> str:
-    """Delete origin's *branch* if still at *sha* (a lease), through the network door; ``''``, or why not.
+#: How many origin refs ONE delete push carries: one push, one pre-push judgment, one network round trip per batch
+#: (measured 2026-12-06: a push per ref ran about a minute each, so a 40-branch run sat 20 silent minutes).
+DELETE_BATCH: Final = 50
+#: The time budget of ``branchprune delete`` when a caller names none: past it, the refs not yet pushed are left.
+DELETE_BUDGET_S: Final = 600.0
+#: The porcelain flag git prints for a ref a push deleted.
+_DELETED_FLAG: Final = '-'
+#: git's human form of a refused ref, on stderr beside the porcelain: `` ! [rejected]  <branch> (<why>)``.
+_HUMAN_REJECT: Final = re.compile(r'^\s*!\s+\[[^\]]+\]\s+(?P<branch>\S+)\s+\((?P<why>[^)]*)\)')
 
-    The push runs the pre-push ``lossless-delete`` row, which judges the delete again (:mod:`dev_lab.dev.pushdelete`).
+
+def push_batch(root: Path, leases: Sequence[tuple[str, str]]) -> tuple[str, str]:
+    """ONE leased ``push --delete`` of every ``(branch, sha)`` in *leases*, through the network door.
+
+    ``(porcelain output of every attempt, remedy or '')``. Each ref carries its own lease, so a branch moved since
+    its judgment is rejected alone while the rest go; the pre-push ``lossless-delete`` row judges every delete again
+    (:mod:`dev_lab.dev.pushdelete`).
     """
-    report = run_network_verb(
-        [_GIT, 'push', f'--force-with-lease=refs/heads/{branch}:{sha}', 'origin', '--delete', f'refs/heads/{branch}'],
-        cwd=root,
-        timeout=300,
-    )
-    return '' if report.ok else report.remedy
+    argv: list[str] = [str(_GIT), 'push', '--porcelain']
+    argv += [f'--force-with-lease=refs/heads/{branch}:{sha}' for branch, sha in leases]
+    argv += ['origin', '--delete', *(f'refs/heads/{branch}' for branch, _ in leases)]
+    report = run_network_verb(argv, cwd=root, timeout=300 + 10 * len(leases))
+    return '\n'.join(attempt.output for attempt in report.attempts), '' if report.ok else report.remedy
+
+
+def _per_ref(output: str) -> tuple[set[str], dict[str, str]]:
+    """From porcelain *output*: the branches deleted, and ``{branch: git's own summary}`` of the others it named."""
+    deleted: set[str] = set()
+    said: dict[str, str] = {}
+    for line in output.splitlines():
+        flag, _, rest = line.strip().partition('\t')
+        ref, _, summary = rest.partition('\t')
+        if (to := ref.rpartition(':')[2]).startswith('refs/heads/'):
+            branch = to.removeprefix('refs/heads/')
+        elif (human := _HUMAN_REJECT.match(line)) is not None:
+            branch, summary = human['branch'].removeprefix('refs/heads/'), human['why']
+        else:
+            continue
+        if flag == _DELETED_FLAG:
+            deleted.add(branch)
+        else:
+            said[branch] = summary.strip() or 'refused'
+    return deleted, said
+
+
+@dataclass(frozen=True)
+class Deletes:
+    """What :func:`push_deletes` did: the branches deleted, ``{branch: why}`` of those refused, those left unpushed."""
+
+    done: tuple[str, ...] = ()
+    refused: Mapping[str, str] = field(default_factory=dict[str, str])
+    left: tuple[str, ...] = ()
+
+
+def push_deletes(
+    root: Path,
+    leases: Sequence[tuple[str, str]],
+    *,
+    say: Callable[[str], None],
+    resume: str,
+    push: Callable[[Path, Sequence[tuple[str, str]]], tuple[str, str]] = push_batch,
+    batch: int = DELETE_BATCH,
+    budget_s: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> Deletes:
+    """Delete origin's ``(branch, judged sha)`` *leases* in batches of *batch*, ONE push each; THE origin deleter.
+
+    One progress line per batch (``deleted 50/523 (batch 3/11, 41 s)``). A ref refused inside a batch -- moved since
+    its judgment (the lease), refused by the pre-push row -- is reported by itself, never as the batch's failure.
+    Past *budget_s* no further batch starts: the refs left are named with *resume*, the door that takes them.
+    """
+    if not leases:
+        return Deletes()
+    start = clock()
+    total, count = len(leases), max(1, -(-len(leases) // batch))
+    done: list[str] = []
+    refused: dict[str, str] = {}
+    for index in range(count):
+        if index and budget_s is not None and clock() - start > budget_s:
+            left = tuple(branch for branch, _ in leases[index * batch :])
+            say(
+                f'[branchprune] time budget ({budget_s:.0f} s) reached after {len(done)}/{total}: '
+                f'{len(left)} left ({", ".join(left)}); resume: {resume}'
+            )
+            return Deletes(tuple(done), refused, left)
+        chunk = leases[index * batch : (index + 1) * batch]
+        output, remedy = push(root, chunk)
+        deleted, said = _per_ref(output)
+        for branch, _ in chunk:
+            if branch in deleted:
+                done.append(branch)
+            else:
+                refused[branch] = said.get(branch, '') or remedy or 'the push named no outcome for it'
+        say(f'deleted {len(done)}/{total} (batch {index + 1}/{count}, {clock() - start:.0f} s)')
+    return Deletes(tuple(done), refused)
+
+
+#: The push door's type: ONE push of ``(branch, sha)`` leases -> ``(porcelain output, remedy or '')``.
+Push = Callable[[Path, Sequence[tuple[str, str]]], tuple[str, str]]
 
 
 def delete(
@@ -128,35 +225,46 @@ def delete(
     session: str,
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
-    push: Callable[[Path, str, str], str] = push_delete,
+    push: Push = push_batch,
     alarm: Callable[[Alarm], object] = sound,
+    budget_s: float | None = DELETE_BUDGET_S,
+    clock: Callable[[], float] = time.monotonic,
 ) -> int:
     """LOSSLESS-DELETE each of *branches* after a fresh fetch; 0 when every one was deleted, else 1.
 
-    A branch refused for commits on it alone is told its two doors (:data:`MERGE_OR_DISCARD`); nothing deletes it.
+    Every branch is judged first, then the judged ones go in batches (:func:`push_deletes`), each on a lease at its
+    judged sha. A branch refused for commits on it alone is told its two doors (:data:`MERGE_OR_DISCARD`).
     """
     fetch(root)
     policy = load_policy(root)
     heads = {pr.head: pr.number for pr in pr_list(client)}
     failed = 0
+    judged: dict[str, Verdict] = {}
     for branch in branches:
         tip = (git_out(root, 'rev-parse', '--verify', '--quiet', f'{ORIGIN}{branch}^{{commit}}') or '').strip()
         if not tip and (gone := reclaim_gone(root, branch, policy.integration, say)) is not None:
             failed += not gone
             continue
         found = judge(root, policy, branch, tip, open_heads=heads)
-        why = found.refused or push(root, branch, found.sha)
-        if why:
+        if found.refused:
             doors = f'. {MERGE_OR_DISCARD.format(branch=branch)}{second_root(found)}' if found.lost else ''
-            say(why + doors if found.refused else f'{branch}: the delete failed: {why}')
+            say(found.refused + doors)
             failed += 1
             continue
+        judged[branch] = found
+    leases = [(branch, found.sha) for branch, found in judged.items()]
+    went = push_deletes(root, leases, say=say, resume='python -m dev_lab.dev.branchprune delete <the branches left>',
+                        push=push, budget_s=budget_s, clock=clock)  # fmt: skip
+    for branch, why in went.refused.items():
+        say(f'{branch}: the delete failed: {why}')
+    for branch in went.done:
+        found = judged[branch]
         record = {'event': DELETED_EVENT, 'ref': branch, 'sha': found.sha, 'container': found.container}
         say(json.dumps(record | {'session': session or None}))
         body = f'{branch} at {found.sha[:12]}, held by {found.container}; by session {session or "none"}'
         alarm(Alarm(PRUNED, client.forge.repo, f'{branch} deleted (lossless)', body))
         say(f'{branch}: deleted at {found.sha[:12]} -- held by {found.container}')
-    return 1 if failed else 0
+    return 1 if failed or went.refused or went.left else 0
 
 
 def discard(
@@ -168,14 +276,14 @@ def discard(
     session: str,
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
-    push: Callable[[Path, str, str], str] = push_delete,
+    push: Push = push_batch,
     alarm: Callable[[Alarm], object] = sound,
 ) -> int:
     """Delete each of *branches* from origin WITHOUT landing it, on the user's *approved* words.
 
     0 when every one went, 1 when one was kept, 2 with no words. Integration, the trunk and an open PR head are
     never discarded (the judgment's own refusal). The push is a lease on the fetched tip, passing the pre-push row
-    by a one-shot grant for that branch at that sha.
+    by a one-shot grant for each branch at its sha.
     """
     words = ' '.join(approved.split())
     if not words:
@@ -185,6 +293,7 @@ def discard(
     policy = load_policy(root)
     heads = {pr.head: pr.number for pr in pr_list(client)}
     failed = 0
+    judged: dict[str, Verdict] = {}
     for branch in branches:
         tip = (git_out(root, 'rev-parse', '--verify', '--quiet', f'{ORIGIN}{branch}^{{commit}}') or '').strip()
         found = judge(root, policy, branch, tip, open_heads=heads)
@@ -192,18 +301,22 @@ def discard(
             say(found.refused)
             failed += 1
             continue
-        with grant(root, branch, found.sha):
-            why = push(root, branch, found.sha)
-        if why:
-            say(f'{branch}: the discard failed: {why}')
-            failed += 1
-            continue
+        judged[branch] = found
+    with ExitStack() as grants:
+        for branch, found in judged.items():
+            grants.enter_context(grant(root, branch, found.sha))
+        leases = [(branch, found.sha) for branch, found in judged.items()]
+        went = push_deletes(root, leases, say=say, push=push, resume=DISCARD_DOOR.format(branch='<each branch left>'))
+    for branch, why in went.refused.items():
+        say(f'{branch}: the discard failed: {why}')
+    for branch in went.done:
+        found = judged[branch]
         record = {'event': DISCARDED_EVENT, 'ref': branch, 'sha': found.sha, 'approved': words}
         say(json.dumps(record | {'session': session or None}))
         body = f'{branch} at {found.sha}, discarded unlanded; approved: "{words}"; by session {session or "none"}'
         alarm(Alarm(PRUNED, client.forge.repo, f'{branch} discarded (approved)', body))
         say(f'{branch}: discarded at {found.sha[:12]} -- approved: "{words}"')
-    return 1 if failed else 0
+    return 1 if failed or went.refused or went.left else 0
 
 
 #: Why the sweep keeps a branch: content integration lacks.
@@ -249,7 +362,7 @@ def delete_task(
     session: str,
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
-    push: Callable[[Path, str, str], str] = push_delete,
+    push: Push = push_batch,
     alarm: Callable[[Alarm], object] = sound,
 ) -> int:
     """LOSSLESS-DELETE every ``pr/<slug>/*`` head on origin: a closed task prunes its branches (user ruling D25).
@@ -308,7 +421,7 @@ class TaskBranches:
     client: Client
     session: str
     fetch: Callable[[Path], None]
-    push: Callable[[Path, str, str], str] = push_delete
+    push: Push = push_batch
     alarm: Callable[[Alarm], object] = field(default=sound)
 
     def unmerged(self, slug: str) -> list[str]:
