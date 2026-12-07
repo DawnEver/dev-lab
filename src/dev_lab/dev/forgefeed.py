@@ -58,6 +58,7 @@ import os
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
@@ -90,6 +91,7 @@ from dev_lab.dev.forgefeedstatus import (
     beat_path,
     current_hearer,
     deaf,
+    hearer_faults,
     hearer_retired,
     lock_path,
     running,
@@ -131,8 +133,8 @@ DEFAULT_TICK_S: Final = 120
 POLL_S: Final = SESSION_EVERY_S
 #: A beat older than this is a watcher that stopped polling: two default ticks missed.
 FRESH_S: Final = 2 * max(POLL_S, DEFAULT_TICK_S)
-#: How long ``start`` waits, beyond one bounded tick (one interval), for the hearer it spawned to tick.
-START_WAIT_S: Final = 30.0
+#: How long ``start`` waits for the spawned hearer's first heartbeat (its lock taken, or a beat) before failing loud.
+HEARTBEAT_S: Final = 10.0
 #: A hearer with no beat for this many tick intervals is STALLED: its status says so and ``start`` replaces it.
 STALL_INTERVALS: Final = 10
 #: The directory, under the machine home, holding the hearer's lock, beat, cursors and task queues.
@@ -301,11 +303,7 @@ def run(
         if not mine:
             return 1
         while not (why := yielding()):
-            try:
-                poll_once(clients=clients, budget_s=period)
-            except Exception as died:
-                record_crash(died)
-                raise
+            poll_once(clients=clients, budget_s=period)
             branchpolicy.duty_once(clients=clients, now=time.time(), every_s=duty_every, checkouts=_checkouts())
             with contextlib.suppress(OSError):  # a reap the OS refuses is retried next tick, never a reason to stop
                 for line in sweep():
@@ -324,6 +322,30 @@ def run(
 def crash_path() -> Path:
     """Where a hearer that died records why: what ``start`` reports instead of claiming it started."""
     return beat_path().with_name('crash.json')
+
+
+def stderr_path() -> Path:
+    """Where a running hearer's stderr goes: it is detached, so a death's traceback is kept here for ``start``."""
+    return beat_path().with_name('hearer.stderr')
+
+
+def _run_logged() -> int:
+    """``run`` with its stderr kept in :func:`stderr_path` and ANY death recorded (:func:`record_crash`).
+
+    A cause before the loop (credentials, the machine file, the tick setting) killed the hearer with no word as
+    surely as one in a tick; every one is now recorded where ``start`` and ``status`` read it.
+    """
+    stderr_path().parent.mkdir(parents=True, exist_ok=True)
+    with stderr_path().open('w', encoding='utf-8', errors='replace') as kept:
+        before, sys.stderr = sys.stderr, kept
+        try:
+            return run(clients=clients_at(Path.cwd()))
+        except Exception as died:
+            record_crash(died)
+            traceback.print_exc(file=kept)
+            raise
+        finally:
+            sys.stderr = before
 
 
 def record_crash(died: BaseException) -> None:
@@ -346,7 +368,10 @@ def ensure() -> bool:
     if current_hearer():
         return False
     tool, python = stable_python()
-    detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)
+    if detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python) is False:
+        died = OSError('Windows refused the breakaway, so the hearer dies with the process that started it')
+        record_crash(died)
+        raise died
     return True
 
 
@@ -384,37 +409,59 @@ def _session_start(stdin: TextIO) -> None:
         emit(notice)
 
 
-def _first_tick(since: float) -> str | None:
-    """Wait one bounded tick plus :data:`START_WAIT_S` for a hearer spawned at *since*: ``None`` once it ticked."""
-    wait_s = tick_s() + START_WAIT_S
-    deadline = time.monotonic() + wait_s
+def _first_heartbeat(since: float) -> str | None:
+    """Wait :data:`HEARTBEAT_S` for a hearer spawned at *since*: ``None`` once it holds the lock alive or ticked.
+
+    A hearer that never beats is reported with its cause: its :func:`crash_path` record, else its kept stderr, else
+    the bound passed -- never "started" over a dead process.
+    """
+    deadline = time.monotonic() + HEARTBEAT_S
     while True:
         crash = cast('dict[str, object]', read_json(crash_path()))
         at = crash.get('at')
         if isinstance(at, int | float) and at >= since:
-            return f'the hearer exited in its first tick: {crash.get("error")}'
+            return f'the hearer died at start: {crash.get("error")}'
+        held = cast('dict[str, object]', read_json(lock_path()))
+        if isinstance(held.get('at'), int | float) and float(cast('float', held['at'])) >= since and alive(held):
+            return None
         tick = cast('dict[str, object]', read_json(beat_path())).get('at')
         if isinstance(tick, int | float) and tick >= since:
             return None
         if time.monotonic() >= deadline:
-            return f'the hearer did not tick within {wait_s:.0f} s; ask: python -m dev_lab.dev.forgefeed status'
-        time.sleep(0.2)
+            return f'no heartbeat within {HEARTBEAT_S:.0f} s -- {_stderr_tail()}'
+        time.sleep(0.1)
+
+
+def _stderr_tail() -> str:
+    """The last line the hearer wrote on its kept stderr, or that it wrote none."""
+    with contextlib.suppress(OSError):
+        lines = [line for line in stderr_path().read_text(encoding='utf-8').splitlines() if line.strip()]
+        if lines:
+            return f'its stderr ({stderr_path().as_posix()}) ends: {lines[-1].strip()}'
+    return f'it wrote no cause ({stderr_path().as_posix()} is empty); ask: python -m dev_lab.dev.forgefeed status'
 
 
 def _start() -> int:
-    """``start``: the hearer from the stable interpreter, unless one runs; 1 when none runs after it.
+    """``start``: the hearer from the stable interpreter, unless a serving one runs; 1 when none serves after it.
 
-    "started" is said only once the spawned hearer TICKED; one that exits first is reported with its cause.
+    "started" is said only at the spawned hearer's first heartbeat (:func:`_first_heartbeat`); "already running" only
+    of a live hearer :func:`~dev_lab.dev.forgefeedstatus.hearer_faults` finds nothing wrong with.
     """
     since = time.time()
     try:
         if not ensure():
-            emit('forgefeed: already running')
+            if faults := hearer_faults(time.time()):
+                said = ' | '.join(f'{cause}; door: {door}' for cause, door in faults)
+                emit(f'{RULE}: forgefeed is not running -- {said}', err=True)
+                return 1
+            held = cast('dict[str, object]', read_json(lock_path()))
+            python = held.get('python') or 'interpreter unrecorded'
+            emit(f'forgefeed: already running (pid {held.get("pid")}, {python})')
             return 0
-    except NoStableInterpreter as refused:
-        emit(str(refused), err=True)
+    except (NoStableInterpreter, OSError) as refused:
+        emit(f'{RULE}: forgefeed did not start -- {refused}', err=True)
         return 1
-    if why := _first_tick(since):
+    if why := _first_heartbeat(since):
         emit(f'{RULE}: forgefeed did not start -- {why}', err=True)
         return 1
     emit('forgefeed: started')
@@ -428,7 +475,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         case _ if {'-h', '--help'} & set(args):  # help on any verb is the usage, never a target (v1 #1465)
             emit(USAGE)
         case ['run']:
-            return run(clients=clients_at(Path.cwd()))
+            return _run_logged()
         case ['start']:
             return _start()
         case ['status'] | ['status', _]:

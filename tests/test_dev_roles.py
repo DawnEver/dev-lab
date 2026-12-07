@@ -33,7 +33,7 @@ from dev_lab.dev.roles import (
     optional_needs_from,
     optional_parts,
     producible,
-    retired_placement,
+    retired_keys,
     roles_at,
     roles_for,
     roles_of_url,
@@ -271,14 +271,14 @@ def test_a_hosts_list_is_the_binding_or_refused(tmp_path: Path) -> None:
     ],
 )
 def test_a_repo_declaring_a_placement_is_refused_with_its_migration(text: str, key: str) -> None:
-    (found,) = retired_placement(text, 'x')
-    assert f'[tool.dev_lab.{key} is retired' in found
+    (found,) = retired_keys(text, 'x')
+    assert f'`[tool.dev_lab.{key}` is retired' in found
     assert '[roles.' in found
 
 
 def test_this_repo_declares_no_placement() -> None:
     """PLANTED CONTROL for the refusals above: dev-lab's own pyproject is clean."""
-    assert retired_placement(OWN, 'dev-lab') == []
+    assert retired_keys(OWN, 'dev-lab') == []
 
 
 # -- the render -------------------------------------------------------------------------------------------------------
@@ -412,12 +412,12 @@ def test_a_catalogued_program_marker_outside_optional_needs_is_refused(tmp_path:
     assert not [line for line in repo_refusals(root, 'github', GITHUB) if 'D510' in line]
 
 
-def test_a_retired_placement_is_one_of_the_repo_refusals(tmp_path: Path) -> None:
+def test_a_retired_keys_is_one_of_the_repo_refusals(tmp_path: Path) -> None:
     root = _repo(tmp_path, OWN, GITHUB)
     assert repo_refusals(root, 'github', GITHUB) == []  # PLANTED CONTROL
     planted = OWN.replace('[tool.dev_lab.review]\n', '[tool.dev_lab.review]\nwhere = "judge"\n')
     (root / 'pyproject.toml').write_text(planted, encoding='utf-8')
-    assert [line for line in repo_refusals(root, 'github', GITHUB) if 'review] where is retired' in line]
+    assert [line for line in repo_refusals(root, 'github', GITHUB) if 'review] where` is retired' in line]
 
 
 def test_a_serve_table_on_a_host_that_is_no_hpc_account_is_refused() -> None:

@@ -177,7 +177,7 @@ def refuse_if_dry(what: str) -> None:
 
 
 def commit(root: Path, message: str, *paths: str) -> None:
-    """Commit *paths* in the ledger at *root*, then publish it (:mod:`dev_lab.dev.taskpublish`); never fatal.
+    """Commit *paths* in the ledger at *root*, then publish it outside the lock (:mod:`dev_lab.dev.taskpublish`).
 
     Refused inside a dry run (:func:`dry_run`), before git is reached.
     """
@@ -193,31 +193,68 @@ def commit(root: Path, message: str, *paths: str) -> None:
             f'Door: git -C {root.as_posix()} commit -m "{message}" -- {" ".join(paths)}'
         )
         raise TaskRefused(msg)
+    if root in _HELD:  # published once the lock is released: never a network call under it
+        _HELD[root] = True
+    else:
+        _publish(root)
+
+
+#: The ledgers this process holds the lock of, each with whether a commit under it still awaits its publish.
+_HELD: dict[Path, bool] = {}
+
+
+def _publish(root: Path) -> None:
     from dev_lab.dev.taskpublish import publish  # noqa: PLC0415 -- it reads GIT and git from here
 
-    if failed := publish(root):
+    try:
+        failed = publish(root)
+    except TaskRefused as refused:  # its short re-lock for the merge waited out: the local write still stands
+        failed = f'[task] the ledger write committed locally but was not published: {refused}'
+    if failed:
         emit(failed, err=True)
 
 
 @contextlib.contextmanager
 def locked(root: Path) -> Iterator[None]:
-    """Hold the ledger's task lock; a dry run writes nothing, so it takes no lock and touches no lock file."""
-    if _DRY.get():
+    """Hold the ledger's write lock for the block, waiting at most :data:`LOCK_WAIT_S` for its named holder.
+
+    The lock names its holder (:mod:`dev_lab.dev._task_lock`); a waiter says once whom it waits for, and the refusal
+    names the holder, how long it has held the lock, and the door. A :func:`commit` inside the block publishes only
+    AFTER the lock is released: no network call ever runs under the ledger lock.
+    """
+    if _DRY.get():  # a dry run writes nothing: no lock, no lock file
         yield
         return
+    from dev_lab.dev import _task_lock  # noqa: PLC0415
     from dev_lab.dev.servelock import held  # noqa: PLC0415
 
+    lock = root / '.git' / 'task.lock'
     deadline = time.monotonic() + LOCK_WAIT_S
+    announced = False
     while True:
-        with held(root / '.git' / 'task.lock') as mine:
+        with held(lock) as mine:
             if mine:
-                yield
-                return
+                _task_lock.record(lock)
+                _HELD[root] = False
+                try:
+                    yield
+                finally:
+                    pending = _HELD.pop(root, False)
+                    _task_lock.release(lock)
+                break
+        if not announced:
+            who, _ = _task_lock.describe(lock)
+            emit(
+                f'[task] waiting up to {LOCK_WAIT_S:g} s for the ledger lock {lock.as_posix()}, held by {who}', err=True
+            )
+            announced = True
         if time.monotonic() > deadline:
-            lock = (root / '.git' / 'task.lock').as_posix()
+            who, door = _task_lock.describe(lock)
             msg = (
-                f'the task ledger {root.as_posix()} stayed locked {LOCK_WAIT_S:g} s by another task verb ({lock}).\n'
-                f'Door: retry (the OS frees that lock when its holder exits); if it persists, stop the verb holding it'
+                f'the task ledger {root.as_posix()} stayed locked {LOCK_WAIT_S:g} s by another task verb '
+                f'({lock.as_posix()}): {who}.\nDoor: {door}'
             )
             raise TaskRefused(msg)
         time.sleep(0.02)
+    if pending:
+        _publish(root)

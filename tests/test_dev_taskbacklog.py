@@ -5,6 +5,7 @@ conftest gives each test its own machine home, so the ledger planted here is ``<
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 from pathlib import Path
@@ -76,7 +77,8 @@ def test_check_names_every_task_under_a_week(ledger: Path) -> None:
 
 def _stop(payload: dict[str, object]) -> str:
     out = io.StringIO()
-    assert taskbacklog.main(['stop'], stdin=io.StringIO(json.dumps(payload)), out=out) == 0
+    with contextlib.redirect_stdout(out):
+        assert taskbacklog.main(['stop'], stdin=io.StringIO(json.dumps(payload))) == 0
     return out.getvalue()
 
 
@@ -91,3 +93,26 @@ def test_stop_blocks_once_while_unclaimed_work_remains(ledger: Path, tmp_path: P
     assert _stop({'cwd': str(work), 'stop_hook_active': True}) == '', 'once per turn: never a loop'
     other = on_branch(tmp_path / 'o', 'main')
     assert _stop({'cwd': str(other)}) == '', 'scoped to the task the branch names'
+
+
+def test_reopen_restores_a_done_item_and_journals_why(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    _cli('backlog', 'add', 'first', '--source', '#12', '--estimate', '2d', cwd=work, capsys=capsys)
+    _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)
+    code, said = _cli('backlog', 'reopen', 'B1', '--reason', 'verdict FAIL on its head', cwd=work, capsys=capsys)
+    assert code == 0, said
+    assert [(i.id, i.state) for i in taskbacklog.items(ledger, 'toolchain')] == [('B1', 'open')]
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'B1 reopened: verdict FAIL on its head' in journal
+
+
+def test_reopen_refuses_without_a_reason_or_on_an_open_item(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    _cli('backlog', 'add', 'first', '--source', '#12', '--estimate', '2d', cwd=work, capsys=capsys)
+    assert _cli('backlog', 'reopen', 'B1', cwd=work, capsys=capsys)[0] != 0
+    with pytest.raises(TaskRefused, match='not done'):
+        taskbacklog.reopen(ledger, 'toolchain', 'B1', reason='why')

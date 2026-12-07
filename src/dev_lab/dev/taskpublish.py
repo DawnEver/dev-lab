@@ -1,7 +1,8 @@
 """The task ledger PUBLISHES its own write (v1 FAM-15): a ledger commit nobody pushes is a clone drifting silently.
 
-* :func:`publish` -- after each ledger commit, fetch ``origin`` and MERGE (never rebase) the branch's origin tip
-  into the clone, then push it, both through the netverb retry loop (:func:`dev_lab.dev.netverb.run_network_verb`).
+* :func:`publish` -- after each ledger commit, once its lock is released, fetch ``origin`` and MERGE (never
+  rebase) the branch's origin tip into the clone, then push it, both through the netverb retry loop
+  (:func:`dev_lab.dev.netverb.run_network_verb`).
   v1 #1 57502: a shared clone behind origin had its push ref-rejected and its writes stranded (ahead 33, behind
   90); a merge that conflicts is aborted, leaving the clone clean, and refused naming the merge door. v1 #2117: a
   push ref-rejected because another seat moved origin between the merge and the push re-fetches, re-merges and
@@ -13,7 +14,7 @@
 * :func:`refresh` -- THE READ SIDE (v1, 2026-12-04: a clone 18 rulings behind origin answered D505 "not found"):
   every reader that answers from the ledger (``task rulings``, ``decide``'s numbering, ``ratify``, the
   ``User-Ruling`` trailer guard, the SessionStart rulings digest) first fetches ``origin`` through the same netverb
-  loop, bounded by :data:`READ_ATTEMPTS` and :data:`READ_TIMEOUT_S`, under the same lock, and fast-forwards a clean
+  loop, bounded by :data:`READ_ATTEMPTS` and :data:`READ_TIMEOUT_S`, and fast-forwards (under the ledger lock) a clean
   clone. One it cannot make fresh -- the fetch failed, a tracked change, or local commits it cannot fast-forward
   over -- is said as ``the tasks ledger is N commits behind origin`` (or ``unverified: <why>``) with the same door,
   which the reader turns into a refusal wherever it would otherwise answer "not found".
@@ -31,7 +32,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev._task_io import GIT, git, locked, refuse_if_dry
+from dev_lab.dev._task_io import GIT, TaskRefused, git, locked, refuse_if_dry
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskledger import ledger
 
@@ -65,10 +66,11 @@ _sleep = time.sleep
 
 
 def door(root: Path) -> str:
-    """The exact command that retries the publish of the ledger clone at *root*: :func:`main`, under its write lock.
+    """The exact command that retries the publish of the ledger clone at *root*: :func:`main`.
 
     Never a bare ``git fetch``/``push`` beside it: seats on one box fetching the one clone at once race on its ref
-    lock (v1 #705, ``cannot lock ref ... is at X but expected Y``); the door waits its turn with every task verb.
+    lock (v1 #705, ``cannot lock ref ... is at X but expected Y``), which the door's retry loop absorbs, and its
+    merge waits its turn on the ledger write lock with every task verb.
     """
     del root  # the machine has one ledger: main() finds it
     return 'python -m dev_lab.dev.taskpublish'
@@ -102,7 +104,9 @@ def publish(root: Path) -> str | None:
         )
         if not fetched.ok:
             return f'{unpublished}: the fetch failed: {fetched.remedy}\nDoor: {door(root)}'
-        if refused := _merged(root):
+        with locked(root):  # only the local merge holds the ledger lock: the fetch and the push run outside it
+            refused = _merged(root)
+        if refused:
             return refused
         emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE}', err=True)
         report = run_network_verb(
@@ -162,18 +166,18 @@ def refresh(root: Path) -> str | None:
 
     if not _has_origin(root):
         return None
-    with locked(root):
-        fetched = run_network_verb(
-            [GIT, 'fetch', '-q', REMOTE],
-            cwd=root,
-            env=unlocated(),
-            attempts=READ_ATTEMPTS,
-            timeout=READ_TIMEOUT_S,
-            sleep=_sleep,
-        )
-        if not fetched.ok:
-            why = next(iter(fetched.remedy.splitlines()), 'no answer')
-            return _stale(root, f'unverified against {REMOTE}: the fetch failed ({why})')
+    fetched = run_network_verb(  # outside the ledger lock: a concurrent fetch's ref contention is retried
+        [GIT, 'fetch', '-q', REMOTE],
+        cwd=root,
+        env=unlocated(),
+        attempts=READ_ATTEMPTS,
+        timeout=READ_TIMEOUT_S,
+        sleep=_sleep,
+    )
+    if not fetched.ok:
+        why = next(iter(fetched.remedy.splitlines()), 'no answer')
+        return _stale(root, f'unverified against {REMOTE}: the fetch failed ({why})')
+    with locked(root):  # only the local fast-forward holds it
         return _fast_forward(root)
 
 
@@ -221,9 +225,10 @@ def main(argv: list[str] | None = None) -> int:
     """``python -m dev_lab.dev.taskpublish``: merge origin into this machine's ledger clone and push it (0), else 2."""
     del argv
     root = ledger()
-    emit(f'[task] publishing {root.as_posix()}: waiting for its write lock', err=True)
-    with locked(root):  # the lock every ledger write holds across its commit and publish
-        said = publish(root)
+    try:
+        said = publish(root)  # it takes the ledger lock only for its local merge
+    except TaskRefused as refused:
+        said = str(refused)
     if said:
         emit(said, err=True)
         return 2

@@ -116,7 +116,7 @@ def test_a_batch_file_names_its_wrong_table_or_field(ledger: Path, tmp_path: Pat
     del ledger
     bad = tmp_path / 'b.toml'
     bad.write_text('[[reopen]]\nslug = "x"\n', encoding='utf-8')
-    with pytest.raises(TaskRefused, match=r'its tables are \[\[open\]\] and \[\[close\]\]'):
+    with pytest.raises(TaskRefused, match=r'its tables are \[\[open\]\], \[\[close\]\], \[\[modules\]\], \[\[seat\]\]'):
         taskbatch.parse_file(bad)
     bad.write_text('[[close]]\nslug = "x"\ngoal = "why"\n', encoding='utf-8')
     with pytest.raises(TaskRefused, match='goal is no field of a close item'):
@@ -278,3 +278,18 @@ def test_a_batch_cut_by_a_lock_timeout_keeps_its_request_and_resumes(
     assert said[1].startswith('[task] opened two')
     with pytest.raises(TaskRefused, match='fully applied'):
         taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+
+
+def test_a_modules_batch_file_records_one_request(ledger: Path, tmp_path: Path) -> None:
+    forge = _Forge()
+    _open('alpha', forge)
+    _open('beta', forge)
+    before = len(taskgrantstore.events(ledger))
+    batch = tmp_path / 'b.toml'
+    batch.write_text(
+        '[[modules]]\nslug = "alpha"\nmodules = ["src/a"]\n[[modules]]\nslug = "beta"\nmodules = ["src/b"]\n',
+        encoding='utf-8',
+    )
+    said = taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
+    assert 'apply' in said
+    assert len(taskgrantstore.events(ledger)) == before + 1, 'one request for the whole batch'

@@ -7,7 +7,9 @@ reopens it: the push would reach no integration branch.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from _forge_state import StateForge
@@ -161,14 +163,78 @@ def test_an_unreadable_forge_refusal_pushes_nothing_and_names_the_retry_door() -
     assert 'python -m dev_lab.dev.netverb git push origin pr/x' in found[0], found[0]
 
 
-def test_an_incomplete_listing_is_the_retry_refusal_not_a_crash() -> None:
+def test_an_incomplete_listing_fails_open_with_a_warning_naming_the_disagreement(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A reachable forge whose listing and pair route disagree can never decide: the wall opens, loudly."""
+
     def partial() -> StateForge:
         raise ListingIncomplete(_PARTIAL)
 
-    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=partial)
+    assert refusals(Path(), _line('pr/x'), integration=_BASE, client=partial) == []
+    warned = capsys.readouterr().err
+    assert 'WARNING' in warned
+    assert 'ListingIncomplete' in warned
+    assert 'pr list --state all --head pr/x' in warned, warned
+
+
+_PRIOR = 'c' * 40
+
+
+def _incarnation(ancestors: set[tuple[str, str]]) -> Callable[[str, str], bool | None]:
+    return lambda old, new: (old, new) in ancestors
+
+
+def test_a_recreated_branch_whose_old_closed_pr_head_is_no_ancestor_passes(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """D620/D598: the head was deleted then recreated; the old closed PR governs a previous incarnation only."""
+    forge = StateForge()
+    number = forge.add_pull('pr/t/integration', _BASE, sha=_PRIOR)
+    _close(forge, number)
+    forge.pulls[number]['head'] |= {'ref': f'refs/pull/{number}/head', 'label': 'pr/t/integration'}
+    found = refusals(
+        Path(), _line('pr/t/integration'), integration=_BASE, client=lambda: forge, is_ancestor=_incarnation(set())
+    )
+    assert found == []
+    assert f'#{number}' in capsys.readouterr().err
+
+
+def test_a_closed_pr_whose_head_is_an_ancestor_of_the_push_still_refuses() -> None:
+    """PLANTED CONTROL: the same closed PR, its head in the pushed history, still governs."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE, sha=_PRIOR))
+    found = refusals(
+        Path(), _line('pr/x'), integration=_BASE, client=lambda: forge, is_ancestor=_incarnation({(_PRIOR, _SHA)})
+    )
     assert len(found) == 1
-    assert 'ListingIncomplete' in found[0]
-    assert 'netverb git push origin pr/x' in found[0], found[0]
+    assert 'Door:' in found[0]
+
+
+def test_an_unknown_ancestry_still_refuses() -> None:
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE, sha=_PRIOR))
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=lambda: forge, is_ancestor=lambda _o, _n: None)
+    assert len(found) == 1
+
+
+def test_the_closed_listing_is_read_past_a_short_page_a_forge_capped_below_the_asked_size() -> None:
+    """A gitea serving fewer than asked per page (MAX_RESPONSE_ITEMS) ended the read on page 1: read to empty."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE))  # the pair route's answer: the pair's OLDEST PR
+    target = forge.add_pull('pr/x', _BASE, sha=_PRIOR)
+    _close(forge, target)
+    for n in range(40):
+        _close(forge, forge.add_pull(f'pr/later{n}', _BASE))
+    capped = forge._page
+
+    def page(items: list[dict[str, Any]], query: dict[str, str]) -> list[dict[str, Any]]:
+        return capped(items, query | {'limit': '30', 'page': query.get('page', '1')})
+
+    forge._page = page  # type: ignore[method-assign]
+    found = pr_by_head(forge, 'pr/x', _BASE)
+    assert found is not None
+    assert found.number == target
 
 
 def test_a_closed_pr_into_another_base_does_not_judge_the_branch() -> None:

@@ -44,7 +44,7 @@ _FIELDS: Final = {
     'modules': ('slug', 'modules'),
 }
 #: The tables a batch file may hold.
-_TABLES: Final = ('open', 'close')
+_TABLES: Final = ('open', 'close', 'modules', 'seat')
 _OPEN_ARGS: Final = 3
 _SEAT_ARGS: Final = 3
 #: A modules item: the slug and at least one module.
@@ -133,14 +133,14 @@ def check(root: Path, items: Sequence[dict[str, str]]) -> None:
 
 
 def parse_file(path: Path) -> list[dict[str, str]]:
-    """The items of a batch file: its ``[[open]]`` and ``[[close]]`` tables, in the order the file states them."""
+    """The items of a batch file: its tables (:data:`_TABLES`), in the order the file states them."""
     try:
         table = tomllib.loads(path.read_text(encoding='utf-8'))
     except (OSError, tomllib.TOMLDecodeError) as failed:
         msg = f'the batch file {path.as_posix()} does not read as TOML: {failed}'
         raise TaskRefused(msg) from None
     if extra := sorted(set(table) - set(_TABLES)):
-        msg = f'the batch file holds {", ".join(extra)}; its tables are [[open]] and [[close]]'
+        msg = f'the batch file holds {", ".join(extra)}; its tables are ' + ', '.join(f'[[{t}]]' for t in _TABLES)
         raise TaskRefused(msg)
     items: list[dict[str, str]] = []
     for verb, rows in table.items():
