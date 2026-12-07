@@ -26,6 +26,7 @@ the disagreement and the read that settles it -- a wall that can never decide ha
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -86,7 +87,9 @@ def git_ancestry(root: Path) -> Callable[[str, str], bool | None]:
 
     def ancestor(old: str, new: str) -> bool | None:
         def git(*args: str) -> int:
-            done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, check=False, timeout=60)
+            done: subprocess.CompletedProcess[bytes] = _door.run(
+                [_GIT, '-C', str(root), *args], capture_output=True, check=False, timeout=60
+            )
             return done.returncode
 
         if git('cat-file', '-e', f'{new}^{{commit}}') != 0:
@@ -156,7 +159,7 @@ def refusals(
             )
         ]
     ancestry = git_ancestry(root) if is_ancestor is None else is_ancestor
-    found = []
+    found: list[str] = []
     for branch in branches:
         if (pull := closed_unmerged(newest[branch])) is None:
             continue
