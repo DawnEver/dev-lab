@@ -63,13 +63,13 @@ def told(
     me: str,
     now: datetime,
 ) -> list[str]:
-    """Each request waiting past *hours* told once why no host took it; each part waiting too long told on its wait."""
+    """Each request waiting past *hours* told once why no host took it; each part not admitted told on its wait."""
 
     def cause(one: Candidate) -> str:
         return unclaimed_cause(taken.need_set(one), cards, here=room.present, me=me, now=now)
 
     lines = remind(built, taken.queue, hours=hours, host=me, cause=cause)
-    return lines + tell(built, taken.queue, taken.claimed, history=history, hours=hours, host=me)
+    return lines + tell(built, taken.queue, taken.claimed, history=history, host=me)
 
 
 def whole(scope: str, *, cluster: bool) -> Supply:

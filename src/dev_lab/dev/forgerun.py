@@ -90,6 +90,7 @@ THE RUN STATE -- the file, its schema and the cluster protocol -- lives in :mod:
 from __future__ import annotations
 
 import dataclasses
+import subprocess
 from collections.abc import Callable, Sequence
 from datetime import timedelta
 from pathlib import Path
@@ -98,6 +99,7 @@ from typing import Final
 from lab_commons.hpc.cluster import Unreachable
 from lab_commons.hpc.declared import RetiredTable
 from lab_commons.hpc.records import read_record, write_record
+from lab_commons.hpc.shell import FULL
 from lab_commons.hpc.tree import NotSubmitted
 
 from dev_lab.dev import forgerunpost, forgerunshow, forgeship
@@ -135,6 +137,8 @@ from dev_lab.dev.forgesupersede import (
 )
 from dev_lab.dev.forgewithdraw import withdrawn
 from dev_lab.dev.forgework import Client
+from dev_lab.dev.increment import increment
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.platformparts import PartRefusal, run_tag
 from dev_lab.dev.producer import RETRYABLE, ProducerExit, release_reason
 from dev_lab.dev.requeue import newest_head
@@ -186,6 +190,7 @@ def advance(
         if run.phase in {CLAIMED_PHASE, SUBMITTING}:
             if tip := superseding_tip(root, run):  # its ref moved on: no submit, the tip takes the slot
                 return supersede(client, run, tip, cluster=cluster, lease=lease, say=say, alarm=alarm, tag=tag)
+            run = _based(root, client, run, say=say, tag=tag)
             submitted = _submit(run, client=client, lease=lease, cluster=cluster, say=say, alarm=alarm, tag=tag)
             if submitted is None:
                 return run
@@ -217,7 +222,7 @@ def _published(root: Path, run: Run, *, client: Client, cluster: Cluster, say: C
     for one in route(client, read_record(Path(run.record)), pyproject_at(root, run.sha)):
         say(f'{tag}: routed {one.area} {one.action}' + (f' #{one.number}' if one.number else ''))
     run = _ship(root, run, client=client, cluster=cluster, say=say, tag=tag)
-    say(publish(root, Path(run.record), client=client, ref=run.ref, sha=run.sha, platform=run.platform))
+    say(publish(root, Path(run.record), client=client, ref=run.ref, sha=run.sha, platform=run.platform, base=run.base))
     return forgerunpost.step(run, phase=PUBLISHED)
 
 
@@ -327,6 +332,27 @@ def _settle(
     say(f'{run_tag(run.platform, run.sha)}: {why} -- {reason}')
     forgerunpost.release(client, run, reason, say)
     drop(run)
+
+
+def _based(root: Path, client: Client, run: Run, *, say: Callable[[str], None], tag: str) -> Run:
+    """*run* naming its base when it is an integration part with a PASS ancestor (:func:`increment`, D141).
+
+    Decided once, before the first submit; a request (``forge request full``) and a PR head never take one.
+    """
+    if run.base or run.request or run.scope != FULL:
+        return run
+    try:
+        integration = load_policy(root).integration
+    except ValueError, OSError, subprocess.SubprocessError:  # an unreadable declaration: the full suite runs
+        return run
+    if run.ref != integration:
+        return run
+    found = increment(root, client, run.sha)
+    if found is None:
+        say(f'{tag}: no PASS ancestor or a delta reaching every test -- the full suite runs')
+        return run
+    say(f'{tag}: incremental on base {found.base[:12]} -- {len(found.tests)} test file(s) the delta reaches')
+    return forgerunpost.step(run, base=found.base)
 
 
 def _submit(

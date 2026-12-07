@@ -46,6 +46,7 @@ from dev_lab.dev import harness
 from dev_lab.dev.checkout import git_answer
 from dev_lab.dev.forgestamp import seat_of
 from dev_lab.dev.gitdirs import common_dir, git_dir
+from dev_lab.dev.taskremind import PUSH_DOOR
 
 __all__ = [
     'ALL_DOOR', 'CENSUS_BOUND_S', 'DOOR', 'LANE_BUDGET_S', 'LANE_WORKERS', 'OPEN_PR_CAP',
@@ -66,7 +67,7 @@ LANE_WORKERS: Final = 8
 ALL_DOOR: Final = 'python -m dev_lab.dev.sessionlanes (every lane of this repository, no budget)'
 
 #: What clears a leftover: commit the edits on the lane's branch, then push it.
-DOOR: Final = 'commit it, then python -m dev_lab.dev.netverb -- git push -u origin {branch}'
+DOOR: Final = 'commit it, then ' + PUSH_DOOR
 
 #: The per-tree git files whose time says the tree was worked in.
 _STAMPS: Final = ('index', 'logs/HEAD', 'HEAD')

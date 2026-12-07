@@ -12,7 +12,7 @@ ALL hold:
   posts). The INCREMENTAL verdict counts: a part carried from an ancestor's PASS to a reach-equivalent descendant
   (:mod:`dev_lab.dev.forgecarry`, ``carried from <sha>``) is a part like any other;
 * MARKED LAND -- the thread's latest ``FIRST-REVIEW: <word>`` says ``land``
-  (:func:`dev_lab.dev.forgeland.land_verdict`).
+  (:func:`dev_lab.dev.forgelandverdict.verdicts`).
 
 Nothing is judged twice: these are the merge decision's and ``forge land``'s own readings. And it never merges:
 
@@ -51,7 +51,7 @@ from dev_lab.dev.familymanifest import TOOLCHAIN
 from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HELD, is_held
-from dev_lab.dev.forgeland import LAND_WORD, land_verdict
+from dev_lab.dev.forgelandverdict import LAND_WORD, verdicts
 from dev_lab.dev.forgemerge import merge_message
 from dev_lab.dev.forgemergewaits import status_waits
 from dev_lab.dev.forgepause import refusal
@@ -232,7 +232,9 @@ class _Repo:
         hosted = pull_request_parts(self.forge.declaration(pull.base))
         if waits := status_waits(policy, head, posted, tests=tests, hosted=hosted):
             return f'no verdict at {head[:12]}: {"; ".join(waits)}', f'let its parts settle PASS; {_RERUN}'
-        word = land_verdict(self.forge.comments(number))
+        said = [one.word for at, body in enumerate(self.forge.comments(number))
+                for one in verdicts(body, thread=number, order=at)]  # fmt: skip
+        word = said[-1] if said else ''
         if word != LAND_WORD:
             said = f'the latest verdict is `{word}`' if word else 'no `FIRST-REVIEW:` verdict'
             return (

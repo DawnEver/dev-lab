@@ -55,6 +55,7 @@ __all__ = [
     'Forge',
     'OpsConfig',
     'Promote',
+    'Relock',
     'Supervise',
     'Upgrade',
     'load',
@@ -70,6 +71,19 @@ class Promote(Placement):
     schedule: str
     credentials: str
     memory_max: str = '1G'
+
+
+@dataclass(frozen=True)
+class Relock(Placement):
+    """The rolling relock of each repo in ``repos`` -- the ones the family binds ``relock`` to this host (D139).
+
+    It runs as the promote user with the promote credential (the host's one forge identity), so ``[ops.relock]``
+    without ``[ops.promote]`` is refused at load. ``schedule`` is the timer's ``OnCalendar``.
+    """
+
+    repos: tuple[str, ...]
+    schedule: str = 'hourly'
+    memory_max: str = '2G'
 
 
 #: The ref every host installs and releases from (user ruling 2026-11-06: every repo tracks integrate/main; nothing
@@ -243,6 +257,7 @@ class OpsConfig:
     runners: tuple[ForgeRunner, ...] = ()
     ssh_ca: SshCa | None = None
     gitea: Gitea | None = None
+    relock: Relock | None = None
 
     def checkout(self, url: str) -> Path:
         """Where the host keeps its clone of *url*."""
@@ -252,7 +267,7 @@ class OpsConfig:
 #: Every key ``[ops]`` declares: its scalars and its role tables (``config`` is :class:`ConfigSource`). A key
 #: outside it is refused at load, as each role refuses a key outside its own fields.
 OPS_KEYS: Final = frozenset({
-    'home', 'python', 'repos', 'environment_file',
+    'home', 'python', 'repos', 'environment_file', 'relock',
     'promote', 'breakglass', 'consent', 'consent_client', 'backup', 'access', 'caddy', 'supervise', 'judge',
     'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', 'gitea', clientkeys.TABLE,
 })  # fmt: skip
@@ -266,6 +281,7 @@ def repo_name(url: str) -> str:
 def _role[
     T: (
         Promote,
+        Relock,
         Breakglass,
         Consent,
         ConsentClient,
@@ -411,18 +427,30 @@ def load(
         runners=runners(ops.get('runner')),
         ssh_ca=_role(SshCa, ops.get('ssh_ca'), '[ops.ssh_ca]'),
         gitea=_role(Gitea, ops.get('gitea'), '[ops.gitea]'),
+        relock=_role(Relock, ops.get('relock'), '[ops.relock]'),
     )
     found = _with_clients(found, ops.get(clientkeys.TABLE))
     doors = {name: role for name, role in (('consent', found.consent), ('breakglass', found.breakglass))
              if role is not None and role.https_port}  # fmt: skip
     behind_allowlist(doors, None if found.caddy is None else found.caddy.sites)
+    _refuse_unbacked(found)
+    return found
+
+
+def _refuse_unbacked(found: OpsConfig) -> None:
+    """Refuse a role declared without the role it stands on."""
+    if found.relock is not None and found.promote is None:
+        msg = (
+            "[ops.relock] runs as the promote user with its credential (the host's forge identity): declare "
+            '[ops.promote] { user, schedule, credentials } on this host too'
+        )
+        raise ValueError(msg)
     if found.status is not None and (found.caddy is None or found.supervise is None):
         msg = (
             '[ops.status] needs [ops.caddy] (the allowlist the card is served behind) and [ops.supervise] '
             '(the supervisor that writes it)'
         )
         raise ValueError(msg)
-    return found
 
 
 def _with_clients(found: OpsConfig, table: object) -> OpsConfig:
