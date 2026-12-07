@@ -252,6 +252,9 @@ class Run:
     request: str = ''
     #: The cores a request run holds (its claimed demand), counted against ``[serve.requests] max_cores``.
     cpu: float = 0.0
+    #: An integration run's BASE (:mod:`dev_lab.dev.increment`, D141): the nearest first parent standing PASS, whose
+    #: diff to the run's sha selects what it runs; ``''`` runs everything.
+    base: str = ''
 
     @property
     def context(self) -> str:

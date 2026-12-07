@@ -195,7 +195,10 @@ _RETRYABLE: Final[frozenset[str]] = frozenset(name for name, retryable, _ in ROW
 _REQUIRES: Final = re.compile(r'(?i)python(?: requirement:)? `?(?P<spec>[<>=!~][^`\s]*)')
 #: The lines a refusing hook speaks in: the githooks runner's ``REFUSED:``/``Remedy:``, a family row's
 #: ``<RULE-ID>: <cause>`` with ``Door:``, and the runner's ``[githooks] ... failed: <ids>`` naming who refused.
-_HOOK_LINE: Final = re.compile(r'^(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)')
+#: A hook may prefix each line with its own id (``memory-adds:   PUBLISHED-PROBE-OVER-BUDGET: ...``).
+_HOOK_LINE: Final = re.compile(
+    r'^(?:[a-z][a-z0-9-]*:\s+)?(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)'
+)
 #: How many trailing lines of an unrecognized hook refusal are quoted, so the cause is never dropped.
 _HOOK_TAIL: Final = 6
 #: A compiler's error line (rustc ``error[E0063]: ...``, cargo ``error: could not compile ...``) and the

@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 
 from dev_lab.dev.branchset import declared_branchset
+from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import waiting
@@ -26,8 +27,10 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HELD, is_held
 from dev_lab.dev.forgemerge import EXTERNAL, Decision, external, judged
 from dev_lab.dev.forgemergecall import MergeRefused, merge
+from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
 from dev_lab.dev.forgestatus import status_list, status_post
+from dev_lab.dev.landingfolds import clean_after_landing
 from dev_lab.dev.lanepolicy import (
     FAMILY_INTEGRATION,
     UNDECLARED_INTEGRATION,
@@ -75,8 +78,7 @@ def ready(root: Path, client: Client, number: int) -> str:
         decision = Decision((undeclared or f'a PR into {policy.integration}, not {pull.base}',), '')
     elif pull.draft:  # D53: pending, naming the ready door -- it waits on its author, not on a check
         return waiting(client, pull) or f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} pending: draft'
-    elif is_held(pull.labels):  # HOLD: pending, naming the release door -- it waits on its holder, not on a check
-        said = HELD.format(n=number)
+    elif said := _stopped(client, pull):  # pending, naming its door -- it waits on its holder, not on a check
         _decide(client, pull.head_sha, 'pending', said)
         return f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} pending: {said}'
     elif external(client, pull):  # pending: it waits on a maintainer, never on a check
@@ -105,6 +107,14 @@ def ready(root: Path, client: Client, number: int) -> str:
     return said
 
 
+def _stopped(client: Client, pull: PullRequest) -> str:
+    """Why a holder stops *pull* -- its HOLD, naming the release door, or the landing pause (D132) -- else ``''``."""
+    if is_held(pull.labels):
+        return HELD.format(n=pull.number)
+    stop = paused(client)
+    return '' if stop is None else refusal(stop)
+
+
 def _decide(client: Client, head: str, state: str, why: str) -> None:
     """Post *head* its decision -- ONLY when it differs from the one standing there (dev-lab #1066).
 
@@ -129,7 +139,7 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
     """
     now = client.pr_view(pull.number)
     if now.merged:
-        return f'{said}; merged (by the forge before this call)'
+        return f'{said}; merged (by the forge before this call); {_cleaned(root, client, pull.number)}'
     if is_held(now.labels):  # HOLD RE-READ at the merge: a hold put on while it was judged stops it
         held = HELD.format(n=pull.number)
         _decide(client, pull.head_sha, 'pending', held)
@@ -141,10 +151,25 @@ def _merged(root: Path, client: Client, pull: PullRequest, message: str, said: s
         if not client.pr_view(pull.number).merged:
             refusal = f'{said}; NOT merged -- {refused}'
             raise NotMerged(refusal) from refused
+        cleaned = _cleaned(root, client, pull.number)
         if isinstance(refused, MergeRefused):
-            return f'{said}; merged (by the forge before this call)'
-        return f'{said}; merged, but after it: {refused}'
-    return f'{said}; merged' + (f'; {deleted}' if deleted else '')
+            return f'{said}; merged (by the forge before this call); {cleaned}'
+        return f'{said}; merged, but after it: {refused}; {cleaned}'
+    return f'{said}; merged' + (f'; {deleted}' if deleted else '') + f'; {_cleaned(root, client, pull.number)}'
+
+
+def _said(line: str) -> None:
+    emit(f'[merge] {line}')
+
+
+def _cleaned(root: Path, client: Client, number: int) -> str:
+    """The landing's fold cleanup (:func:`~dev_lab.dev.landingfolds.clean_after_landing`), in the same tick."""
+    return clean_after_landing(
+        root, client, number, policy=_policy(root)[0], landed_as='',
+        ephemeral=declared_branchset(root).is_ephemeral, session='forge-merge',
+        say=_said,
+        fetch=fetch_origin,
+    )  # fmt: skip
 
 
 def _policy(root: Path) -> tuple[Policy, str]:

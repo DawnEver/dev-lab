@@ -183,6 +183,7 @@ def at_integration(
     if (name := integration_of(root)) is None:
         say(f'deploy-fleet: refused -- {RULE}: {root} declares no integration branch')
         return 2
+    say(f'[deploy] fetch -- origin/{name} into {root} (bounded by the network retry) ...')
     pin = _pin(root, name, ref, fetch)
     if pin.startswith(RULE):
         say(f'deploy-fleet: refused -- {pin}')
@@ -191,6 +192,7 @@ def at_integration(
     main = Path(common).parent if common else root
     tree = home(main) / f'deploy-at-integration-{time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())}'
     git = ['git', '-C', str(main)]
+    say(f'[deploy] worktree -- adding {tree} at {pin[:12]} ...')
     if run([*git, 'worktree', 'add', '--detach', str(tree), pin], check=False).returncode:
         say(f'deploy-fleet: refused -- {RULE}: could not add a worktree of origin/{name} {pin[:12]} at {tree}')
         return 2

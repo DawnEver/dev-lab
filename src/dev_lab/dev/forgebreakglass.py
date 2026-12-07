@@ -69,6 +69,7 @@ from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgedraft import mark_ready
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgegates import Wall, counts_as_verdict
+from dev_lab.dev.forgepause import paused, refusal
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
@@ -457,6 +458,9 @@ def merge_main(
         return 2
     root = Path.cwd() if cwd is None else cwd
     client = client or client_for(root)
+    if (stop := paused(client)) is not None:  # D132: the landing pause, refused before anything is sent
+        emit(f'[breakglass] REFUSED: {refusal(stop)}', err=True)
+        return 2
     if gates is None:
         from dev_lab.dev import forgelanding  # noqa: PLC0415 -- 4 s of imports, read only when a merge is gated
 
@@ -611,7 +615,11 @@ def _git(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
 
 
 def _landed_at(root: Path, pull: PullRequest, at: str) -> str | None:
-    """``--at``: *at* as a full sha when it is an ancestor of the head, ``''`` when it is the head, else ``None``.
+    """``--at``: *at* as a full sha when it is the head or an ancestor of it, else ``None``.
+
+    Never collapsed to ``''`` when it IS the head: the PR's forge merge lands whatever head the forge holds by then
+    (v1 #3364 landed a commit pushed after the review), so a named sha always takes the exact path (a merge commit
+    of THAT sha, :func:`dev_lab.ops.breakglassforge.merge_at`).
 
     ``None`` is refused, and said with its door.
 
@@ -635,7 +643,7 @@ def _landed_at(root: Path, pull: PullRequest, at: str) -> str | None:
              f'PR holds. Door: name a commit of its branch (git log {head}), or push the reviewed one to it',
              err=True)  # fmt: skip
         return None
-    return '' if sha == pull.head_sha else sha
+    return sha
 
 
 def carry_catch_up(root: Path, client: Client, head: str, caught_up: str) -> tuple[str, ...]:

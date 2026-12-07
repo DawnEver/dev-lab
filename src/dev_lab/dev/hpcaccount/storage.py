@@ -43,6 +43,7 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import re
 import shlex
 import subprocess
 import sys
@@ -77,6 +78,7 @@ __all__ = [
     'QUOTA',
     'SWEEP_SOURCE',
     'census_rows',
+    'quota_lines',
     'retention_command',
     'retention_fleet',
     'streamed_rules_command',
@@ -89,7 +91,7 @@ __all__ = [
 #: non-interactive shell's PATH does not name GPFS's bin). A tool that answers with a non-zero exit is still an
 #: answer -- ``quota`` exits 1 exactly when the account is OVER quota, the case this verb exists for (measured
 #: 2026-11-22: "none ... answered" beside a retention summary reading 2019980/2000000 files) -- kept and printed
-#: with its exit when no tool answers cleanly.
+#: with its exit when no tool answers cleanly; :func:`quota_lines` then tells over quota from a failed tool.
 QUOTA: Final = (
     '( kept=""; for tool in '
     + ' '.join(f'"{tool} --block-size auto"' for tool in MMLSQUOTA)
@@ -97,7 +99,7 @@ QUOTA: Final = (
     'command -v "${tool%% *}" >/dev/null 2>&1 || continue; '
     'out=$($tool 2>&1); rc=$?; [ -n "$out" ] || continue; '
     '[ "$rc" -eq 0 ] && { echo "quota by ${tool%% *}:"; echo "$out"; exit 0; }; '
-    '[ -n "$kept" ] || { kept="quota by ${tool%% *} (exit $rc: over quota, or the tool failed):"; held="$out"; }; '
+    '[ -n "$kept" ] || { kept="quota by ${tool%% *} exited $rc:"; held="$out"; }; '
     'done; [ -n "$kept" ] && { echo "$kept"; echo "$held"; exit 0; }; '
     'echo "quota: none of mmlsquota, quota, lfs answered on this host" )'
 )
@@ -192,6 +194,38 @@ def usage_of(user: str, text: str) -> list[str]:
     """*user*'s ONE usage-vs-quota line (files and bytes with headroom) and its named warning, from :data:`USAGE`."""
     usage = parse_mmlsquota(text) or parse_quota(text)
     return quotawatch.lines(usage, quotawatch.declared_lines(), who=user)
+
+
+#: A quota tool's non-zero answer as :data:`QUOTA` prints it: the tool and its exit, nothing judged yet.
+_EXITED: Final = re.compile(r'^quota by (\S+) exited (\d+):$')
+
+
+def quota_lines(user: str, quota_text: str, usage_text: str) -> list[str]:
+    """*user*'s :data:`QUOTA` answer, a non-zero exit judged by the usage read (:data:`USAGE`, KB) or its own table.
+
+    Measured 2026-12-06: "mmlsquota (exit 19: over quota, or the tool failed)" left the reader to guess. A usage at
+    or past a limit is OVER QUOTA (the retention door); anything else is the TOOL FAILING (its words, the by-hand door).
+    """
+    lines = quota_text.rstrip().splitlines()
+    exited = _EXITED.match(lines[0]) if lines else None
+    if exited is None:
+        return lines
+    tool, status = Path(exited.group(1)).name, exited.group(2)
+    said = ' '.join(line.strip() for line in lines[1:] if line.strip()) or '(no output)'
+    usage = next((u for text in (usage_text, quota_text) if (u := parse_mmlsquota(text) or parse_quota(text))), None)
+    if usage is not None and usage.fraction() >= 1:
+        return [
+            f'{user}: over quota: {usage.text()}',
+            f'{user}: free it: python -m dev_lab.dev.hpcaccount retention --account {user} --apply',
+        ]
+    read = f'its usage reads under the limits ({usage.text()})' if usage else 'no usage was read'
+    return [
+        f'{user}: {tool} failed (exit {status}): {said}',
+        (
+            f'{user}: {read}; run `{tool} -u {user} --block-size auto` by hand on the login node, else read the '
+            'home with `df -h $HOME` and `du -sh $HOME`'
+        ),
+    ]
 
 
 def ticks_command() -> str:
@@ -329,8 +363,8 @@ def _one(
     count = ticks[-1] if ticks else '0'
     lines = [
         f'{grant.user}: quota',
-        *shell(QUOTA, None).rstrip().splitlines(),
-        *usage_of(grant.user, shell(USAGE, None)),
+        *quota_lines(grant.user, shell(QUOTA, None), usage := shell(USAGE, None)),
+        *usage_of(grant.user, usage),
     ]
     lines.append(tick_line(grant.user, target.host, count, serves=serves))
     if census:

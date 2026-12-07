@@ -12,8 +12,10 @@ journal's retention for ``clean``, a size such as ``"500 MiB"``; default
 name not declared is refused before any ssh.
 
 THE VERBS ARE THE OPS ACCOUNT'S FIXED SUDO LIST (user ruling 2026-11-04), nothing wider: ``install`` (the ops door's
-own install), ``status|restart|reload|logs <unit>``, ``daemon-reload``, and ``disk`` (read-only) / ``clean`` (only
-the regenerable; :mod:`dev_lab.ops.disk`) -- the forge host's disk alarm names these two as its remedy. The ops
+own install), ``gitea-show`` (read-only: the declared ``[ops.gitea]`` app.ini keys, live against declared,
+secrets masked; :func:`dev_lab.ops.giteaini.show`), ``status|restart|reload|logs <unit>``, ``daemon-reload``,
+and ``disk`` (read-only) / ``clean`` (only the regenerable; :mod:`dev_lab.ops.disk`) -- the forge host's disk alarm
+names these two as its remedy. The ops
 login asks the key AND the user's one-time code, so the ssh runs attached to this terminal
 (:func:`dev_lab.dev.remote.ssh_argv` ``batch=False``);
 ``--dry-run`` prints the line and runs nothing.
@@ -71,7 +73,7 @@ UNIT_VERBS: Final = {
     'logs': 'journalctl --no-pager -n 200 -u',
 }
 DISK_VERBS: Final = ('disk', 'clean')
-VERBS: Final = (*UNIT_VERBS, 'daemon-reload', 'install', *DISK_VERBS, 'card')
+VERBS: Final = (*UNIT_VERBS, 'daemon-reload', 'install', 'gitea-show', *DISK_VERBS, 'card')
 #: The server name ``card`` reads every declared card under; no ``[[server]]`` may take it.
 ALL: Final = 'all'
 _CARD_TIMEOUT_S: Final = 15
@@ -132,6 +134,8 @@ def remote_line(server: Server, verb: str, unit: str | None) -> str:
         return 'sudo systemctl daemon-reload'
     python = PurePosixPath(server.root) / venv_interpreter(os_name='posix')
     door = f'sudo {python} -m dev_lab.ops --config {shlex.quote(server.config)}'
+    if verb == 'gitea-show':
+        return f'{door} gitea show'
     if verb not in DISK_VERBS:
         return f'{door} install'
     if not _DATA.fullmatch(server.gitea_data) or '..' in server.gitea_data:
