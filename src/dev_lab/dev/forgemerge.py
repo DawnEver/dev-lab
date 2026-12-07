@@ -84,7 +84,6 @@ from typing import TYPE_CHECKING, Final
 import lab_commons.launch as _door
 
 from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal
-from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import WAITING
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -305,7 +304,7 @@ def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple
         if not any(mine.values()):
             return frozenset(), ()
         found = _door.run(
-            [_GIT, '-C', str(root), 'merge-base', f'refs/remotes/origin/{policy.integration}', head],
+            ['git', '-C', str(root), 'merge-base', f'refs/remotes/origin/{policy.integration}', head],
             capture_output=True, text=True, encoding='utf-8', check=False, timeout=120,
         )  # fmt: skip
         base = found.stdout.strip() if found.returncode == 0 else ''
@@ -316,7 +315,8 @@ def against_base(root: Path, client: Client, policy: Policy, head: str) -> tuple
         f'{part} against the base {base[:12]}: NEW {", ".join(sorted(new)) or "none"}; '
         f'inherited {", ".join(sorted(nodes - new)) or "none"}'
         for part, nodes in sorted(mine.items())
-        if nodes and (new := nodes - theirs.get(part, frozenset())) is not None
+        if nodes
+        for new in (nodes - theirs.get(part, frozenset[str]()),)
     )
     return inherited_parts(mine, theirs), notes
 

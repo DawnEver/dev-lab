@@ -33,7 +33,6 @@ from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev._forgebackends import FORGE_SERVE
 from dev_lab.dev.footprint import Footprints
-from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgecarry import changed_paths
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgestatus import CommitStatus, status_history
@@ -63,7 +62,7 @@ class Verdict:
     result: Conclusion
     problems: tuple[str, ...] = ()
     #: The derived parts no producer of the client's forge wires: waived, never waited on (named by promote).
-    off: frozenset[str] = field(default_factory=frozenset)
+    off: frozenset[str] = field(default_factory=frozenset[str])
 
 
 @dataclass(frozen=True)
@@ -141,7 +140,7 @@ def base_of(root: Path, client: Client, tip: str, *, judge: Callable[[str], Verd
     seen: dict[str, Verdict] = {}
     judge = judge or (lambda sha: stands(root, client, sha, seen=seen))
     listed = _door.run(
-        [_GIT, '-C', str(root), 'rev-list', '--first-parent', f'--max-count={DEPTH}', f'{tip}^'],
+        ['git', '-C', str(root), 'rev-list', '--first-parent', f'--max-count={DEPTH}', f'{tip}^'],
         capture_output=True, text=True, encoding='utf-8', check=False, timeout=300,
     )  # fmt: skip
     for sha in listed.stdout.split() if listed.returncode == 0 else ():
