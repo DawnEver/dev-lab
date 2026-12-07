@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import time
 from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
@@ -35,8 +36,10 @@ __all__ = [
     'TaskRefused',
     'checkout_branches',
     'commit',
+    'dry_run',
     'git',
     'locked',
+    'refuse_if_dry',
     'today',
 ]
 
@@ -146,8 +149,39 @@ def git(root: Path, *args: str) -> tuple[int, str]:
     return done.returncode, (done.stderr or done.stdout).strip()
 
 
+_DRY: ContextVar[bool] = ContextVar('task_dry_run', default=False)
+
+
+@contextlib.contextmanager
+def dry_run(*, on: bool) -> Iterator[None]:
+    """Run a task verb as a dry run when *on*: every ledger commit, publish and lock below refuses or stands aside.
+
+    The ONE guard over every writing verb (2026-12-07: ``--dry-run backlog add`` committed and pushed a row): a verb
+    that forgets its own ``dry_run`` parameter is refused here, by name, before git or the network is reached.
+    """
+    token = _DRY.set(on)
+    try:
+        yield
+    finally:
+        _DRY.reset(token)
+
+
+def refuse_if_dry(what: str) -> None:
+    """Refuse *what* (a commit, a push, a forge write) inside a dry run, naming the gap and its door."""
+    if _DRY.get():
+        msg = (
+            f'a dry run reached {what}; nothing was committed or published, but the verb ignores --dry-run '
+            '(a mechanism gap).\nDoor: drop --dry-run to write, and report the verb so its dry path is fixed'
+        )
+        raise TaskRefused(msg)
+
+
 def commit(root: Path, message: str, *paths: str) -> None:
-    """Commit *paths* in the ledger at *root*, then publish it (:mod:`dev_lab.dev.taskpublish`); never fatal."""
+    """Commit *paths* in the ledger at *root*, then publish it (:mod:`dev_lab.dev.taskpublish`); never fatal.
+
+    Refused inside a dry run (:func:`dry_run`), before git is reached.
+    """
+    refuse_if_dry(f'the ledger commit {message!r}')
     # A path already moved by `git mv` is on neither disk nor index: `add` would refuse it; `commit` records it.
     present = [p for p in paths if (root / p).exists()]
     status, said = git(root, 'add', '-A', '--', *present) if present else (0, '')
@@ -167,6 +201,10 @@ def commit(root: Path, message: str, *paths: str) -> None:
 
 @contextlib.contextmanager
 def locked(root: Path) -> Iterator[None]:
+    """Hold the ledger's task lock; a dry run writes nothing, so it takes no lock and touches no lock file."""
+    if _DRY.get():
+        yield
+        return
     from dev_lab.dev.servelock import held  # noqa: PLC0415
 
     deadline = time.monotonic() + LOCK_WAIT_S

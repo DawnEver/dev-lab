@@ -14,7 +14,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
-from dev_lab.dev._task_io import TaskRefused
+from dev_lab.dev._task_io import TaskRefused, refuse_if_dry
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.taskjournal import superseded
 
@@ -126,6 +126,7 @@ def refuse_hand_edit(number: int, body: str) -> None:
 
 def publish(found: Record, broadcast: Broadcast, *, comment: str = '') -> None:
     """Regenerate *found*'s broadcast body and post *comment* (when given); a forge failure names the rebroadcast."""
+    refuse_if_dry('the forge broadcast')
     number = issue_of(found)
     try:
         broadcast.edit(number, render(found))

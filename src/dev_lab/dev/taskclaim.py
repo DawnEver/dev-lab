@@ -46,7 +46,7 @@ import lab_commons.launch as _door
 from lab_commons import config as machineconfig
 from lab_commons.quantity import parse
 
-from dev_lab.dev._task_io import TaskRefused
+from dev_lab.dev._task_io import TaskRefused, refuse_if_dry
 from dev_lab.dev._task_record import slug_of
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.forgeclient import client_for
@@ -404,6 +404,7 @@ def _push(root: Path, branch: str) -> tuple[int, str]:
     interpreter to the hooks as ``LAB_PYTHON``: the one that runs this command imports dev_lab, so a checkout with
     no venv of its own borrows it rather than an older recorded one (v1 #2376).
     """
+    refuse_if_dry(f'the claim push of {branch}')
     try:
         done = _door.run(
             [_GIT, '-C', str(root), 'push', 'origin', f'refs/heads/{branch}:refs/heads/{branch}'],

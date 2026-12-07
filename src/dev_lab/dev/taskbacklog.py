@@ -92,7 +92,9 @@ def items(root: Path, slug: str) -> list[Item]:
     return found
 
 
-def _write(root: Path, slug: str, queue: list[Item], message: str) -> None:
+def _write(root: Path, slug: str, queue: list[Item], message: str, *, dry_run: bool) -> None:
+    if dry_run:
+        return
     (root / slug / FILE).write_text(''.join(i.line + '\n' for i in queue), encoding='utf-8', newline='\n')
     commit(root, message, f'{slug}/{FILE}')
 
@@ -105,8 +107,8 @@ def _open_task(root: Path, slug: str) -> None:
         raise TaskRefused(msg) from None
 
 
-def add(root: Path, slug: str, title: str, *, source: str, estimate: str) -> Item:
-    """Append an open item to *slug*'s backlog; the item."""
+def add(root: Path, slug: str, title: str, *, source: str, estimate: str, dry_run: bool = False) -> Item:
+    """Append an open item to *slug*'s backlog; the item (*dry_run*: validated and numbered, nothing written)."""
     if not (m := _ESTIMATE.match(estimate.strip())) or float(m[1]) <= 0:
         msg = f'estimate {estimate!r} is not working days; pass --estimate <n>d (e.g. 1.5d)'
         raise TaskRefused(msg)
@@ -122,12 +124,12 @@ def add(root: Path, slug: str, title: str, *, source: str, estimate: str) -> Ite
         queue = items(root, slug)
         n = max((int(i.id[1:]) for i in queue), default=0) + 1
         item = Item(f'B{n}', 'open', float(m[1]), source, title)
-        _write(root, slug, [*queue, item], f'chore(tasks): {slug} backlog add B{n}')
+        _write(root, slug, [*queue, item], f'chore(tasks): {slug} backlog add B{n}', dry_run=dry_run)
     return item
 
 
-def claim(root: Path, slug: str, session: str) -> Item:
-    """*session*'s unfinished claim on *slug*, else the first open item, now claimed by *session*."""
+def claim(root: Path, slug: str, session: str, *, dry_run: bool = False) -> Item:
+    """*session*'s unfinished claim on *slug*, else the first open item, now claimed by *session* (*dry_run*: not)."""
     if not session:
         msg = 'no session to claim for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
         raise TaskRefused(msg)
@@ -145,12 +147,13 @@ def claim(root: Path, slug: str, session: str) -> Item:
             )
             raise TaskRefused(msg)
         item = Item(free.id, mine, free.days, free.source, free.title)
-        _write(root, slug, [item if i.id == free.id else i for i in queue], f'chore(tasks): {slug} claim {item.id}')
+        _write(root, slug, [item if i.id == free.id else i for i in queue], f'chore(tasks): {slug} claim {item.id}',
+               dry_run=dry_run)  # fmt: skip
     return item
 
 
-def done(root: Path, slug: str, item_id: str) -> Item:
-    """Mark *item_id* of *slug*'s backlog done; the item."""
+def done(root: Path, slug: str, item_id: str, *, dry_run: bool = False) -> Item:
+    """Mark *item_id* of *slug*'s backlog done; the item (*dry_run*: validated, nothing written)."""
     with locked(root):
         queue = items(root, slug)
         found = next((i for i in queue if i.id == item_id.upper()), None)
@@ -158,7 +161,8 @@ def done(root: Path, slug: str, item_id: str) -> Item:
             msg = f'no item {item_id} in the {slug} backlog; task backlog lists it'
             raise TaskRefused(msg)
         item = Item(found.id, 'done', found.days, found.source, found.title)
-        _write(root, slug, [item if i.id == found.id else i for i in queue], f'chore(tasks): {slug} done {item.id}')
+        _write(root, slug, [item if i.id == found.id else i for i in queue], f'chore(tasks): {slug} done {item.id}',
+               dry_run=dry_run)  # fmt: skip
     return item
 
 
