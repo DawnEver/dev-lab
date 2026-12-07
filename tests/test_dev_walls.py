@@ -66,6 +66,41 @@ def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: st
     assert walls.names_its_door(text) is expected
 
 
+@pytest.mark.parametrize(
+    'text',
+    [
+        (
+            'merge-resolution: commit REFUSED -- a conflicted file is not declared.\n'
+            'merge-resolution:   a.py: undeclared\n'
+            'merge-resolution: Remedy: one line per conflicted file, `<path>: <class> -- <why>`, then commit again.'
+        ),
+        'memory-adds: commit REFUSED -- an entry was rewritten.\nmemory-adds:   Remedy: commit each entry back.',
+        '[pushgate] refused.\n[pushgate] Remedy: the trunk WAITS for the forge.',
+        'SOME-RULE: refused.\nsome context\nDoor: python -m dev_lab.dev.thing fix',
+        (
+            'SCRATCH-IS-NEVER-COMMITTED: this session left 1 entry: x.\nPromote what is useful into src/ with tests '
+            '(a finding into memory), then python -m dev_lab.dev.scratch clear [--keep NAME ...] --yes'
+        ),
+    ],
+)
+def test_a_door_on_a_hook_prefixed_or_later_line_is_a_door(text: str) -> None:
+    """MEASURED: merge-resolution and scratch walls that printed their door were recorded door-less."""
+    assert walls.names_its_door(text)
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'merge-resolution: commit REFUSED -- a conflicted file is not declared. Remedy: declare it.',
+        'merge-resolution: commit REFUSED -- a conflicted file is not declared.\nmerge-resolution:   a.py: undeclared',
+        'SOME-RULE: refused.\nsee the remedy section of the manual',
+    ],
+)
+def test_a_refusal_with_no_door_line_stays_doorless(text: str) -> None:
+    """Sound both ways: a door folded onto the cause line, or a later line naming none, is no door."""
+    assert not walls.names_its_door(text)
+
+
 def test_the_live_and_recorded_paths_take_one_door_test(tmp_path: Path) -> None:
     """ONE DOOR TEST: ``names_its_door`` is the only one; a pointer-only refusal read live is door-less too."""
     assert not hasattr(walls, 'has_remedy')
