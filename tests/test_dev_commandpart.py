@@ -26,10 +26,13 @@ def _wired(tmp_path: Path, monkeypatch, *, code: int | None, part: str = 'base')
     """The command exits *code* (``None``: it cannot be started) inside serve's producer of *part*; the posts."""
     posted: list[dict[str, Any]] = []
     (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noutput = "out/logs"\n', encoding='utf-8')
+    real = commandpart._door.run
 
     def run(argv: list[str], **kwargs: Any) -> object:  # noqa: ANN401 -- subprocess keywords, passed through
         if argv[:2] == ['git', 'rev-parse']:
             return type('Done', (), {'returncode': 0, 'stdout': _SHA + '\n'})()
+        if Path(argv[0]).stem.lower() == 'git':  # the family guards list the tree through the same door: real git
+            return real(argv, **kwargs)
         _ENVS.append(cast('dict[str, str]', kwargs.get('env')))
         if code is None:
             raise FileNotFoundError(2, 'not found', argv[0])
