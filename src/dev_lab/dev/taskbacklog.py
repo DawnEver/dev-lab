@@ -204,7 +204,7 @@ def stop_check(payload: Mapping[str, object]) -> str | None:
     return f'work remains: {free.id} {free.title} ({free.source}, {free.days:g} d); door: {DOOR}'
 
 
-def main(argv: list[str] | None = None, *, stdin: TextIO | None = None, out: TextIO | None = None) -> int:
+def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """``stop``: the Stop hook -- hold a session whose task still holds unclaimed work, once per turn."""
     args = list(sys.argv[1:] if argv is None else argv)
     if args[:1] != ['stop']:
@@ -216,7 +216,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None, out: Tex
         found = {}
     payload = cast('dict[str, object]', found) if isinstance(found, dict) else {}
     if reason := stop_check(payload):
-        print(json.dumps({'decision': 'block', 'reason': reason}), file=out or sys.stdout)
+        emit(json.dumps({'decision': 'block', 'reason': reason}))
     return 0
 
 

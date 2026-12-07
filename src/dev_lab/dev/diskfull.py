@@ -54,7 +54,8 @@ class DiskFull(OSError):
 
 
 def _one(exc: BaseException) -> bool:
-    if isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or getattr(exc, 'winerror', None) in _WINERRORS):
+    windows_full = sys.platform == 'win32' and isinstance(exc, OSError) and exc.winerror in _WINERRORS
+    if isinstance(exc, OSError) and (exc.errno == errno.ENOSPC or windows_full):
         return True
     text = str(exc).lower()
     return any(pattern in text for pattern in _SAID)
@@ -72,7 +73,7 @@ def caused(exc: BaseException) -> bool:
         if _one(one):
             return True
         todo.extend(e for e in (one.__cause__, one.__context__) if e is not None)
-        members: tuple[BaseException, ...] = getattr(one, 'exceptions', ())  # an exception group's members
+        members: tuple[BaseException, ...] = one.exceptions if isinstance(one, BaseExceptionGroup) else ()
         todo.extend(members)
     return False
 
