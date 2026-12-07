@@ -5,7 +5,12 @@ session's lanes are the worktrees of its repository whose git state (``index``, 
 session began -- the transcript's creation -- plus the session's own tree. The checkout is SHARED (``SHARED-CHECKOUT``):
 a concurrent session's lane touched in the same window is reported too, which a report (never a block) may do.
 
-Each line names the lane, what it holds and its door: commit, then push through the retry wrapper.
+Each line names the lane, what it holds and its door (MERGE-OR-DELETE). A feature lane ``pr/<task>/<feature>``
+with commits no origin ref holds is judged against its task branch and the trunk, from local refs only: when every
+non-merge commit it holds is already in ``origin/pr/<task>/integration`` or the origin trunk, what is left is sync
+merges of a CLOSED or FOLDED lane, and the door is :data:`DELETE_DOOR` -- a push would meet
+NO-PUSH-ONTO-A-CLOSED-PR and a commit the frozen rows. Otherwise the PR's state is not read (no network inside the
+budget), so the line says so and names both doors: push while its PR is open, else :data:`FOLD_DOOR`.
 
 THE CENSUS HAS A BUDGET (#1542): a box of hundreds of lanes outran the Stop hook's limit, deferring the census every
 time. It reads local refs only -- "unpushed" and "never been pushed" are judged against the local remote-tracking refs,
@@ -50,8 +55,8 @@ from dev_lab.dev.gitdirs import common_dir, git_dir
 from dev_lab.dev.taskremind import PUSH_DOOR
 
 __all__ = [
-    'ALL_DOOR', 'CENSUS_BOUND_S', 'DOOR', 'LANE_BUDGET_S', 'LANE_WORKERS', 'OPEN_PR_CAP',
-    'cap_lines', 'leftovers', 'lines', 'main', 'own_open_prs', 'seat_open_prs',
+    'ALL_DOOR', 'CENSUS_BOUND_S', 'DELETE_DOOR', 'DOOR', 'EITHER_DOOR', 'FOLD_DOOR', 'LANE_BUDGET_S', 'LANE_WORKERS',
+    'OPEN_PR_CAP', 'cap_lines', 'leftovers', 'lines', 'main', 'own_open_prs', 'seat_open_prs',
 ]  # fmt: skip
 
 #: The most open PRs a seat holds before Stop reminds it (seat goal step 5). D474: a reminder only, never a refusal;
@@ -71,6 +76,18 @@ ALL_DOOR: Final = 'python -m dev_lab.dev.sessionlanes (every lane of this reposi
 
 #: What clears a leftover: commit the edits on the lane's branch, then push it.
 DOOR: Final = 'commit it, then ' + PUSH_DOOR
+#: A lane whose work its task branch or the trunk already holds: delete it, never push it (MERGE-OR-DELETE).
+DELETE_DOOR: Final = (
+    '{task_branch} or the trunk already holds its work (what is left is sync merges; a push onto a closed PR is '
+    'refused): python -m dev_lab.dev.branchset --apply, or python -m dev_lab.dev.worktrees --remove {name}'
+)
+#: A lane whose PR was closed or folded with work not yet landed: merge it into its task branch (D558).
+FOLD_DOOR: Final = (
+    'from where {task_branch} is checked out, git merge {branch}, then '
+    'python -m dev_lab.dev.netverb -- git push origin {task_branch}'
+)
+#: A feature lane with unlanded work whose PR state the census cannot read: both doors.
+EITHER_DOOR: Final = 'PR state unknown at Stop -- if its PR is open: {push}; if CLOSED or FOLDED: {fold}'
 
 #: The per-tree git files whose time says the tree was worked in.
 _STAMPS: Final = ('index', 'logs/HEAD', 'HEAD')
@@ -151,6 +168,51 @@ def _left(
     return found
 
 
+def _task_branch(branch: str) -> str:
+    """``pr/<task>/integration`` for a feature lane ``pr/<task>/<feature>``; ``''`` for any other branch."""
+    prefix, task, feature = [*branch.split('/', 2), '', ''][:3]
+    return f'pr/{task}/integration' if prefix == 'pr' and task and feature and feature != 'integration' else ''
+
+
+def _trunk(tree: Path) -> str:
+    with contextlib.suppress(Exception):  # an unreadable declaration: judge against the task branch alone
+        from dev_lab.dev.lanepolicy import load_policy  # noqa: PLC0415 -- read only for an unpushed feature lane
+
+        return load_policy(tree).integration
+    return ''
+
+
+def _door(
+    tree: Path, branch: str, left: list[str], until: float | None = None, clock: Callable[[], float] = time.monotonic
+) -> str:
+    """The door of *tree*'s *left*: MERGE-OR-DELETE's for a feature lane with commits no origin ref holds."""
+    if not branch:
+        return 'commit it on a branch (the tree is detached), then push'
+    push = DOOR.format(branch=branch)
+    task_branch = _task_branch(branch)
+    if not task_branch or not any('push' in what for what in left):
+        return push
+    held = [
+        f'refs/remotes/origin/{name}'
+        for name in (task_branch, _trunk(tree))
+        if name
+        and _git(tree, 'rev-parse', '--verify', '--quiet', f'refs/remotes/origin/{name}', until=until, clock=clock)
+    ]
+    own = _git(tree, 'rev-list', '--count', '--no-merges', 'HEAD', '--not', *held, until=until, clock=clock)
+    if held and own is not None and not int(own.strip() or 0):
+        return DELETE_DOOR.format(task_branch=task_branch, name=tree.name)
+    fold = FOLD_DOOR.format(task_branch=task_branch, branch=branch)
+    return EITHER_DOOR.format(push=push, fold=fold)
+
+
+def _check(
+    tree: Path, branch: str, until: float | None = None, clock: Callable[[], float] = time.monotonic
+) -> tuple[list[str], str]:
+    """``(what *tree* holds, its door)``; raises :class:`_Spent` past *until*."""
+    left = _left(tree, branch, until, clock)
+    return left, (_door(tree, branch, left, until, clock) if left else '')
+
+
 def leftovers(
     tree: Path,
     *,
@@ -172,12 +234,12 @@ def leftovers(
     lanes = sorted(_trees(main), key=lambda one: one[0].resolve() != own_at)
     deadline = None if budget_s is None else clock() + budget_s
     pool = ThreadPoolExecutor(max_workers=LANE_WORKERS, thread_name_prefix='lane')
-    checks: dict[int, Future[list[str]]] = {}
+    checks: dict[int, Future[tuple[list[str], str]]] = {}
     for at, (lane, branch) in enumerate(lanes):
         if lane.resolve() == main.resolve() and not branch:
             continue  # a detached main checkout is the session start's MAIN-CHECKOUT-ON-INTEGRATION, not a lane
         if (own_at is not None and lane.resolve() == own_at) or _touched(lane, since):
-            checks[at] = pool.submit(_left, lane, branch, deadline, clock)
+            checks[at] = pool.submit(_check, lane, branch, deadline, clock)
     said: list[str] = []
     try:
         said = _said(lanes, checks, own_at=own_at, budget_s=budget_s, deadline=deadline, clock=clock)
@@ -186,8 +248,10 @@ def leftovers(
     return said
 
 
-def _outcome(check: Future[list[str]], deadline: float | None, clock: Callable[[], float]) -> list[str] | None:
-    """*check*'s lines, or ``None`` when the census deadline passed before it answered."""
+def _outcome(
+    check: Future[tuple[list[str], str]], deadline: float | None, clock: Callable[[], float]
+) -> tuple[list[str], str] | None:
+    """*check*'s ``(lines, door)``, or ``None`` when the census deadline passed before it answered."""
     if deadline is None:
         return check.result()
     left_s = deadline - clock()
@@ -201,7 +265,7 @@ def _outcome(check: Future[list[str]], deadline: float | None, clock: Callable[[
 
 def _said(
     lanes: list[tuple[Path, str]],
-    checks: dict[int, Future[list[str]]],
+    checks: dict[int, Future[tuple[list[str], str]]],
     *,
     own_at: Path | None,
     budget_s: float | None,
@@ -213,17 +277,17 @@ def _said(
         check = checks.get(done)
         if check is None:
             continue
-        left = _outcome(check, deadline, clock)
-        if left is None:
+        outcome = _outcome(check, deadline, clock)
+        if outcome is None:
             said.append(
                 f'LEFTOVER census stopped at its {budget_s:g} s budget: {len(lanes) - done} of {len(lanes)} lane(s) '
                 f'not checked. Door: {ALL_DOOR}'
             )
             break
+        left, door = outcome
         if not left:
             continue
         mine = own_at is not None and lane.resolve() == own_at
-        door = DOOR.format(branch=branch) if branch else 'commit it on a branch (the tree is detached), then push'
         if own_at is not None and not mine:
             door = f'lane owner only: {door}'
         said.append(f'LEFTOVER: lane {lane.as_posix()} ({branch or "detached"}) has {" and ".join(left)}. Door: {door}')

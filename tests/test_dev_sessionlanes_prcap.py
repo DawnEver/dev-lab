@@ -93,6 +93,8 @@ def test_unpushed_work_is_judged_on_local_refs_only(monkeypatch: pytest.MonkeyPa
     calls: list[tuple[str, ...]] = []
 
     def local(_tree: Path, *args: str, **_k: object) -> tuple[str, str]:
+        assert args[0] == '--no-optional-locks'  # the census reads only, never taking index.lock
+        args = args[1:]
         calls.append(args)
         return ('2' if args[0] == 'rev-list' else ''), ''
 
