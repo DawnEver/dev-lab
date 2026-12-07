@@ -50,6 +50,7 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
 from dev_lab.dev._branch_lines import BranchLines, branch_summary, drop_tag, header
+from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
 from dev_lab.dev.branchcensus import short_refs, unpushed_count
 from dev_lab.dev.branchfate import discard, settle
 from dev_lab.dev.checkout import ancestry, authority_for, git_out, origin_branches
@@ -420,6 +421,19 @@ def _local_line(
     return f'{"deleted " if done else "FAILED  "} local   {row.name}  ({sha[:10]})'
 
 
+def _discard_door(root: Path, args: argparse.Namespace) -> int:
+    """``--discard BRANCH``: the user's words read whole (never a console's ``????``), its line echoed UTF-8."""
+    record_in_utf8()  # the line echoes the user's --approved words: the record, byte-exact
+    try:
+        words = approval(args.approved, args.approved_file, speaker='branchset')
+    except ValueError as lost:
+        emit(str(lost), err=True)
+        return 2
+    code, line = discard(root, declared_branchset(root), args.discard, words)
+    emit(line)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     """List the merge-and-delete candidates; ``--apply`` deletes the deletable LOCAL ones. Exit 2: unread."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.branchset', description=main.__doc__)
@@ -436,6 +450,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument('--discard', metavar='BRANCH', help='remove ONE unlanded lane: its worktree and local branch')
     parser.add_argument('--approved', default='', help="with --discard: the user's words approving it (required)")
+    parser.add_argument('--approved-file', default='', metavar='PATH', help=f'with --discard: {APPROVED_FILE_HELP}')
     args = parser.parse_args(argv)
     top = git_out(args.root, 'rev-parse', '--show-toplevel')
     if top is None:
@@ -443,9 +458,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     root = Path(top.strip())
     if args.discard:
-        code, line = discard(root, declared_branchset(root), args.discard, args.approved)
-        emit(line)
-        return code
+        return _discard_door(root, args)
     if args.apply:
         emit(header(root), flush=True)
         budget = parse('--budget', args.budget, 'duration')

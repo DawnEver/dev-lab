@@ -44,7 +44,6 @@ import argparse
 import functools
 import json
 import os
-import re
 import sys
 import time
 import urllib.parse
@@ -59,6 +58,7 @@ from lab_commons.quantity import parse
 
 from dev_lab.dev._branch_sweep import sweep
 from dev_lab.dev._branch_tags import delete_contained_tags
+from dev_lab.dev._userwords import approval, record_in_utf8
 from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hours
 from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_task, discard
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
@@ -88,7 +88,6 @@ __all__ = [
     'UNKNOWN_IDLE',
     'UNMERGED',
     'Row',
-    'approval',
     'listing',
     'main',
     'prune',
@@ -384,34 +383,6 @@ def _unapproved(argv: Sequence[str]) -> str:
     return '' if any(one.strip() for one in given) else UNAPPROVED
 
 
-#: What a console that could not carry the user's words left of them: U+FFFD, or a run of ``?`` (v1 #1 52053:
-#: Git Bash handed Windows Python ``?????17???`` for Chinese words). A lone ``?`` is a word the user may have typed.
-_LOST: Final = re.compile(r'�|\?{2,}')
-
-
-def approval(words: str, file: str = '') -> str:
-    """The user's approval words, whitespace-normalized: from *file* (UTF-8; ``-`` is stdin) when named, else *words*.
-
-    A provenance quote is never recorded lossy: words a console already replaced raise :class:`ValueError` naming
-    the file door, which carries every character whatever the console's code page.
-    """
-    raw = (sys.stdin.buffer.read() if file == '-' else Path(file).read_bytes()) if file else None
-    try:
-        text = words if raw is None else raw.decode('utf-8')
-    except UnicodeDecodeError as undecodable:
-        msg = f'[branchprune] the approval file {file} is not UTF-8 ({undecodable.reason}): save it as UTF-8'
-        raise ValueError(msg) from undecodable
-    text = ' '.join(text.split())
-    if _LOST.search(text):
-        msg = (
-            f'[branchprune] the approval words "{text}" were lost in transit (a console code page replaced them), '
-            'so they cannot be the record of the user order. Door: write the words to a UTF-8 file and pass '
-            '--approved-file <path> (or - for stdin)'
-        )
-        raise ValueError(msg)
-    return text
-
-
 def _said(line: str) -> None:
     """Say *line* at once: a long sweep piped to a file is never silent until its end."""
     emit(line, flush=True)
@@ -450,7 +421,8 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         client = client_for(root)
         session = current()
         if args.verb in {'discard', 'tag'}:
-            args.approved = approval(args.approved, args.approved_file)
+            record_in_utf8()  # the discard line echoes the user's words: the record, byte-exact
+            args.approved = approval(args.approved, args.approved_file, speaker='branchprune')
         if args.verb in {'delete', 'discard'}:
             door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
             return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)
