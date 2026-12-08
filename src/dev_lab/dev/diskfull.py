@@ -23,7 +23,7 @@ import errno
 import shutil
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from lab_commons.census import processes
 
@@ -73,7 +73,9 @@ def caused(exc: BaseException) -> bool:
         if _one(one):
             return True
         todo.extend(e for e in (one.__cause__, one.__context__) if e is not None)
-        members: tuple[BaseException, ...] = one.exceptions if isinstance(one, BaseExceptionGroup) else ()
+        members: tuple[BaseException, ...] = (
+            cast('BaseExceptionGroup[BaseException]', one).exceptions if isinstance(one, BaseExceptionGroup) else ()
+        )
         todo.extend(members)
     return False
 

@@ -366,6 +366,9 @@ def _batch_check(root: Path, probes: list[str], cost: tuple[int, int]) -> list[s
                 'idle host, report `dev_lab.dev.memoryadds` with these counts.'
             )
             raise MemoryAddsError(msg) from error
+    else:  # the second timeout raises above, so every finished loop broke with *done*
+        msg = 'memoryadds: published probe loop ended without an answer'
+        raise MemoryAddsError(msg)
     if done.returncode != 0:
         msg = f'git cat-file --batch-check failed: {done.stderr.decode("utf-8", "replace").strip()}'
         raise MemoryAddsError(msg)
