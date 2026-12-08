@@ -20,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from dev_lab.dev import _frozen_forum, _frozen_receipts, frozen
 from dev_lab.dev._frozen_receipts import Row
+from dev_lab.dev.layout_table import Layout, _with_family_rows
 from dev_lab.ops.consent.credential import params_hash, sign
 
 _SETTINGS = '.vscode/settings.json'
@@ -209,7 +210,9 @@ def test_a_request_per_row_then_the_rest_settles_the_apply(repo: Path) -> None:
 def test_a_whole_file_request_approves_the_freeze_file_as_drafted(repo: Path) -> None:
     _draft(repo, _SETTINGS, b'{"a": 6}\n')
     request = _request(repo, '--whole-file')
-    drafted = (repo / frozen.DRAFT_DIR / frozen.FREEZE_FILE).read_bytes()
+    draft = frozen.drafted(repo)
+    assert draft is not None
+    drafted = draft['freeze'].encode('utf-8')
     assert request['subject'] == frozen.subject(_REPO, drafted)
     assert _grant(repo, request) == ''
     assert _said(['apply']) == ''
@@ -256,6 +259,39 @@ def test_a_rows_grant_is_settled_by_a_receipt_for_its_row(repo: Path) -> None:
     assert _grant(repo, request) == ''
     _git(repo, 'add', frozen.RECEIPT_FILE)
     assert _frozen_forum.unreceipted(repo, 'origin/main', _commit(repo, 'chore: receipt')) == []
+
+
+# ---- the door's own output is declared: dated consent records, found across dates (v1 c165012) ----------------------
+
+
+def _family_layout() -> Layout:
+    return Layout(rows=_with_family_rows(Path('layout.toml'), {'output': frozenset(), 'output/logs': frozenset()}))
+
+
+def test_what_the_door_writes_passes_declared_layout(repo: Path) -> None:
+    """A draft and a request sidecar land in the family's dated consent kind, so DECLARED-LAYOUT admits them."""
+    from dev_lab.dev.layout import judge  # noqa: PLC0415
+
+    _draft(repo, f'{_SCHEMA}/case.toml', _RULED.replace('"b"', '"y"').encode())
+    _request(repo)
+    written = [p.relative_to(repo).as_posix() for p in (repo / 'output').rglob('*') if p.is_file()]
+    assert any('frozen-draft' in w for w in written), written
+    assert any('frozen-approves-' in w for w in written), written
+    assert not (repo / 'output' / 'consent').exists()
+    layout = _family_layout()
+    assert {w: judge(w, layout) for w in written if judge(w, layout)} == {}
+
+
+def test_a_receipt_finds_the_request_written_on_an_earlier_date(repo: Path) -> None:
+    """Draft and request on one day, receipt and apply on a later one: the sidecar and draft are found by digest."""
+    with pytest.MonkeyPatch.context() as earlier:
+        earlier.setattr('dev_lab.dev.datedlog.date_parts', lambda: ('26', '01', '02'))
+        _draft(repo, _SETTINGS, b'{"a": 9}\n')
+        request = _request(repo)
+    assert list((repo / 'output' / 'logs' / '26' / '01' / '02' / 'consent').glob('frozen-approves-*.json'))
+    assert _grant(repo, request) == ''
+    assert _said(['apply']) == ''
+    assert (repo / _SETTINGS).read_bytes() == b'{"a": 9}\n'
 
 
 # ---- FORMATS-MIGRATE-ONCE: a legacy whole-file receipt converts on the relock, and is refused by name elsewhere -----
