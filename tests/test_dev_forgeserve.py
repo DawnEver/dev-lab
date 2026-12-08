@@ -828,13 +828,18 @@ def _waiting(kind: str, waited_h: float, blocked: str) -> Ranked:
 
 
 def test_any_host_raises_starved_for_a_part_no_host_admits_and_n_hosts_page_once(monkeypatch, tmp_path: Path) -> None:
-    """Every host reads the queue ACROSS hosts; a part some host admits is no starvation, only a wait.
+    """Every host reads the queue ACROSS hosts; every candidate past its bound is starved, blocked or not (D558).
 
-    PLANTED CONTROLS: a blocked wait under the bound and a wait one host only has to finish raise nothing,
-    and a second host reading the same queue raises the same alarm on its own card.
+    PLANTED CONTROLS: a blocked wait under the bound and one held behind its own ref's run in flight raise nothing
+    (b9d4f5fa9: a host-local block such as a busy tree no longer exempts a candidate), and a second host reading the
+    same queue raises the same alarm on its own card.
     """
     nobody = 'no host admits it -- G lacking cpu; ada/alice lacking mem_gb'
-    queue = [_waiting('pr', 13, nobody), _waiting('pr', 11, nobody), _waiting('pr', 14, 'the tree is busy here')]
+    queue = [
+        _waiting('pr', 13, nobody),
+        _waiting('pr', 11, nobody),
+        _waiting('pr', 14, 'waiting behind its ref run in flight'),
+    ]
 
     _report, _said, alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ('tick',)), starving=tuple(queue))
     (alarm,) = alarms

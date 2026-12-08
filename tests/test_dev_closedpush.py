@@ -142,12 +142,15 @@ def test_a_landed_pr_whose_head_was_deleted_and_recreated_passes_on_the_pair_rou
 
 
 def test_an_unknown_close_names_the_explicit_read_and_the_stale_venv_door() -> None:
-    """A refusal no current code words is a stale checkout venv: the door says how to tell and how to refresh."""
+    """A refusal no current code words is a stale checkout venv: the door says how to tell and how to refresh.
 
-    def partial() -> StateForge:
-        raise ListingIncomplete(_PARTIAL)
+    An unreadable forge that is no rate limit still refuses (an incomplete listing fails open, below).
+    """
 
-    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=partial)
+    def unreadable() -> StateForge:
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 502, 'bad gateway', Diagnosis.FORGE_REFUSED),), 1))
+
+    found = refusals(Path(), _line('pr/x'), integration=_BASE, client=unreadable)
     assert 'python -m dev_lab.dev.forge pr list' in found[0], found[0]
     assert 'dev_lab.dev.dep --bootstrap' in found[0], found[0]
 
