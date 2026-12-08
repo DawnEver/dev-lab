@@ -168,7 +168,7 @@ def _deny(reason: str) -> str:
 class _Engine:
     """One resident ``node deny-commands.cjs --serve`` for one installed engine file, restarted when it changes."""
 
-    def __init__(self, engine: Path) -> None:
+    def __init__(self, engine: Path, node: str | None) -> None:
         import shutil  # noqa: PLC0415 -- the service's own imports, never the client verbs'
         import subprocess  # noqa: PLC0415
 
@@ -176,7 +176,7 @@ class _Engine:
 
         self.engine = engine
         self._stamp = engine.stat().st_mtime_ns
-        node = shutil.which('node')
+        node = node or shutil.which('node')
         if node is None:
             msg = 'no node on PATH'
             raise OSError(msg)
@@ -237,9 +237,13 @@ class _Engine:
 class Service:
     """The loaded engine processes and the dispatcher, answering one hook call at a time."""
 
-    def __init__(self, secret: str) -> None:
-        """A service answering calls that carry *secret*; no engine starts before its first shell call."""
+    def __init__(self, secret: str, node: str | None = None) -> None:
+        """A service answering calls that carry *secret*; no engine starts before its first shell call.
+
+        *node* runs the engine (default: the ``node`` on ``PATH``).
+        """
         self.secret = secret
+        self._node = node
         self._engines: dict[Path, _Engine] = {}
         self._lock = threading.Lock()
 
@@ -296,9 +300,8 @@ class Service:
 
         timeout = float(spec.get('timeout') or 15000) / 1000
         with routed():
-            code, out, err = run_module(
-                str(spec['module']), [str(one) for one in spec.get('argv') or []], str(spec.get('input') or ''), timeout
-            )
+            argv = [str(one) for one in cast('list[object]', spec.get('argv') or [])]
+            code, out, err = run_module(str(spec['module']), argv, str(spec.get('input') or ''), timeout)
         said: dict[str, Any] = {'status': code, 'stdout': out, 'stderr': err}
         if code is None:
             said['error'] = f'timed out after {timeout:g} s'
@@ -309,7 +312,7 @@ class Service:
         if resident is None or not resident.fresh():
             if resident is not None:
                 resident.close()
-            resident = self._engines[engine] = _Engine(engine)
+            resident = self._engines[engine] = _Engine(engine, self._node)
         return resident
 
     def _shell(self, payload: dict[str, Any], root: Path) -> str:
@@ -330,9 +333,10 @@ class Service:
 
     @staticmethod
     def _dispatch(event: str, text: str, root: Path) -> str:
+        from dev_lab.dev.harness import enter_project  # noqa: PLC0415
         from dev_lab.dev.hookdispatch import dispatch  # noqa: PLC0415 -- the dispatcher's imports, once per service
 
-        os.environ['CLAUDE_PROJECT_DIR'] = str(root)  # the dispatcher and its rows read the session's checkout here
+        enter_project(str(root))  # the dispatcher and its rows read the session's checkout from the harness context
         said, notes = dispatch(event, text)
         if notes:
             emit(notes, err=True)

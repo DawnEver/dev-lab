@@ -36,7 +36,7 @@ import os
 import sys
 import threading
 import time
-from collections.abc import Iterator, Sequence
+from collections.abc import Generator, Iterator, Sequence
 from pathlib import Path
 from typing import Any, Final, TextIO, cast
 
@@ -176,7 +176,7 @@ def run_module(module: str, argv: Sequence[str], text: str, timeout: float) -> t
 
 
 @contextlib.contextmanager
-def routed() -> Iterator[None]:
+def routed() -> Generator[None]:
     """Route the process's streams per thread for the block (already routed: as they are)."""
     streams = (sys.stdin, sys.stdout, sys.stderr)
     if all(isinstance(stream, _Routed) for stream in streams):

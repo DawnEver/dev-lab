@@ -7,7 +7,6 @@ The engine is DRIVEN, never modeled: the service's verdict on a shell call is co
 from __future__ import annotations
 
 import json
-import shutil
 import threading
 import urllib.request
 from pathlib import Path
@@ -18,6 +17,7 @@ import pytest
 from dev_lab.dev import hookserve
 from dev_lab.dev.agent_wiring import ENGINE_REL, RULES_REL, SERVICE_TOKEN_ENV, rows, service_url
 from dev_lab.dev.agenthooks import run_engine
+from dev_lab.dev.jsrun import node_path
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -26,8 +26,6 @@ REPO = Path(__file__).resolve().parents[1]
 DENIED = 'git stash'  # AGENT-GUARD: the shared deny machinery refuses a stash
 ALLOWED = 'ls -la'
 SECRET = 'x' * 43
-
-needs_node = pytest.mark.skipif(shutil.which('node') is None, reason='the engine runs on node')
 
 
 def _shell(command: str, cwd: Path = REPO) -> str:
@@ -50,12 +48,11 @@ def _reason(body: str) -> str | None:
 
 @pytest.fixture
 def service() -> Iterator[hookserve.Service]:
-    one = hookserve.Service(SECRET)
+    one = hookserve.Service(SECRET, str(node_path()))
     yield one
     one.close()
 
 
-@needs_node
 class TestTheServiceJudgesAsTheEngine:
     def test_a_denied_shell_call_is_denied_with_the_engines_words(self, service: hookserve.Service) -> None:
         engine = run_engine(REPO / ENGINE_REL, DENIED, REPO / RULES_REL, cwd=REPO, live_run=False)
@@ -159,12 +156,11 @@ class TestTheToken:
         assert 'already present' in hookserve.wire_token(root, home)
 
 
-@needs_node
 def test_the_service_answers_over_loopback_http(tmp_path: Path) -> None:
     """End to end: a real server on an ephemeral port, the tool's request shape, the engine's verdict."""
     from http.server import HTTPServer  # noqa: PLC0415
 
-    service = hookserve.Service(hookserve.token(tmp_path))
+    service = hookserve.Service(hookserve.token(tmp_path), str(node_path()))
     stopped = threading.Event()
     server = HTTPServer(('127.0.0.1', 0), hookserve._handler(service, stopped))
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -246,7 +242,6 @@ def test_warm_loads_every_declared_row_module_before_the_first_call() -> None:
         one.close()
 
 
-@needs_node
 def test_the_engines_python_questions_are_answered_in_process(
     service: hookserve.Service, monkeypatch: pytest.MonkeyPatch
 ) -> None:
