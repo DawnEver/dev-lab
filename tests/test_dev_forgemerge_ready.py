@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, HPC_REVIEWED, carry
 from test_dev_forgemerge import _MANIFEST, _work
@@ -614,3 +615,18 @@ def test_a_decision_that_did_not_change_posts_nothing_new(tmp_path: Path) -> Non
     ready(work, forge, number)
     ready(work, forge, number)
     assert _decisions(forge, head) == ['pending', 'failure']
+
+
+def test_a_head_the_checkout_never_fetched_is_fetched_from_its_pull_ref_and_judged(tmp_path: Path) -> None:
+    """document-lab#170 at bda0a4f: merge-ready posted error while admission said admissible.
+
+    An earlier run read the PR's NEW head, which its checkout never fetched, and git could not compare it.
+    """
+    work, forge, number, head = _pr(tmp_path)
+    origin = Path(git_out(work, 'remote', 'get-url', 'origin'))
+    run_git(origin, 'update-ref', f'refs/pull/{number}/head', head)
+    stale = tmp_path / 'stale'
+    run_git(tmp_path, 'clone', '-q', '--single-branch', '-b', 'integrate/main', str(origin), str(stale))
+    (stale / 'pyproject.toml').write_text((work / 'pyproject.toml').read_text(encoding='utf-8'), encoding='utf-8')
+    ready(stale, forge, number)
+    assert _merge_ready(forge, head)[0] == 'success', _merge_ready(forge, head)
