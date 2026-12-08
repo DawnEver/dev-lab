@@ -1119,3 +1119,34 @@ def test_a_hook_refusal_prefixed_by_its_hook_id_reaches_the_remedy(tmp_path: Pat
     assert 'fetch --prune origin`, then push again' in report.remedy
     assert 'memory-adds: Remedy: commit each entry back' in report.remedy
     assert 'failed: memory-adds' in report.remedy
+
+
+#: THE INCIDENT (2026-12-07): NO-PUSH-ONTO-A-CLOSED-PR refused a push because the forge answered GitHub's rate limit;
+#: the hook's line arrived wrapped and without the runner's indent, and git's own access-rights lines followed it.
+_RATE_LIMITED_HOOK_REFUSAL = (
+    'NO-PUSH-ONTO-A-CLOSED-PR: the forge cannot be read (ForgeCallFailed: 403 API rate\n'
+    'limit exceeded for user ID 1), so whether pr/x/integration was closed unmerged is unknown.\n'
+    'Door: retry this push through the retry wrapper once the forge answers\n'
+    'fatal: Could not read from remote repository.\n\n'
+    'Please make sure you have the correct access rights\nand the repository exists.\n'
+)
+
+
+def test_a_rate_limit_inside_a_hook_refusal_is_rate_limited_never_remote_absent() -> None:
+    """A rate limit is named before git's access-rights tail, even wrapped across lines: retryable after reset."""
+    assert classify(_RATE_LIMITED_HOOK_REFUSAL) is Diagnosis.RATE_LIMITED
+    assert is_retryable(Diagnosis.RATE_LIMITED)
+
+
+def test_a_rule_and_door_hook_refusal_is_hook_refused_before_remote_absent() -> None:
+    """A `<RULE-ID>: cause` / `Door:` refusal followed by git's access-rights lines is the hook's, with its door."""
+    said = _RATE_LIMITED_HOOK_REFUSAL.replace('403 API rate\nlimit exceeded for user ID 1', 'a closed PR')
+    assert classify(said) is Diagnosis.HOOK_REFUSED
+
+
+def test_a_rate_limit_that_does_not_clear_names_the_reset_door(tmp_path: Path) -> None:
+    """Exhausted on a rate limit, the remedy says to retry after the reset, not "looks transient"."""
+    argv, _counter = _child(tmp_path, fails=99, message=_RATE_LIMITED_HOOK_REFUSAL, stream='stderr')
+    report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
+    assert report.diagnosis is Diagnosis.RATE_LIMITED
+    assert 'retry after the rate limit resets' in report.remedy

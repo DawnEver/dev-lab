@@ -5,7 +5,8 @@ outside the box ledger and starved every verify on the machine; only verify's ca
 ``BOXED-CARGO`` deny row refuses the bare line and names this door, which runs it at the price
 :func:`dev_lab.dev.heavybox.cargo_cost` learned for the crate (the declared cold cost until one is measured), at the
 cores it claims -- the agent's own ``-j`` gives way to the claim -- and teaches the box what it ran at. ``cargo fmt``
-is :data:`~dev_lab.dev.heavybox.LIGHT` and runs as spelled. Usage::
+is :data:`~dev_lab.dev.heavybox.LIGHT` and runs as spelled. A machine binding ``[storage.roots] build`` (a full
+checkout volume, a Windows workstation: os error 112) has the build land there (:func:`targeted`). Usage::
 
     python -m dev_lab.dev.cargobox -- cargo test --release -p <crate> --lib -- <filter>
 """
@@ -21,10 +22,10 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, gitdirs, heavybox
+from dev_lab.dev import buildidentity, gitdirs, heavybox, storage
 from dev_lab.dev.platformparts import origin_url
 
-__all__ = ['asked_jobs', 'fitted', 'main', 'manifest', 'scaled', 'spelled', 'unjobbed']
+__all__ = ['asked_jobs', 'fitted', 'main', 'manifest', 'scaled', 'spelled', 'targeted', 'unjobbed']
 
 _USAGE = 'usage: python -m dev_lab.dev.cargobox -- cargo <command> [args...]'
 
@@ -109,6 +110,21 @@ def manifest(args: Sequence[str], *, root: Path, cwd: Path) -> str:
     return 'Cargo.toml'
 
 
+def targeted(args: Sequence[str], *, root: Path) -> list[str]:
+    """*args* building into the machine's bound ``build`` root (``--target-dir`` after the subcommand), else as is.
+
+    The caller's own ``--target-dir`` before cargo's ``--`` wins; an unbound machine keeps cargo's own target.
+    """
+    words = list(args)
+    head = words[: words.index('--')] if '--' in words else words
+    bound = storage.bound_root('build', root)
+    command = _command(words)
+    if bound is None or command is None or any(w == '--target-dir' or w.startswith('--target-dir=') for w in head):
+        return words
+    at = words.index(command) + 1
+    return [*words[:at], '--target-dir', str(bound), *words[at:]]
+
+
 def _command(args: Sequence[str]) -> str | None:
     """The cargo subcommand of *args*: the first word that is no option and no ``+toolchain``."""
     return next((one for one in args if not one.startswith(('-', '+'))), None)
@@ -144,7 +160,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             emit(said, err=True)
         if cost is None:
             return 2
-        run, record = spelled(args, root=root, cost=cost, outcome=Path(scratch) / 'outcome.json')
+        run, record = spelled(targeted(args, root=root), root=root, cost=cost, outcome=Path(scratch) / 'outcome.json')
         code = _door.run(run, cwd=cwd, check=False).returncode
         if record is None:
             return code

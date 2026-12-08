@@ -18,6 +18,7 @@ from dev_lab.dev import (
     _dep_python,
     buildidentity,
     nativelane,
+    nativeprebuilt,
     toolchain,
     venvcurrent,
     venvfollow,
@@ -99,8 +100,15 @@ def in_phases(
 
     The first sync leaves *natives* out and publishes; a source-only lane stops there, saying how to turn the build
     back on; otherwise the second builds them boxed, from the env just published, and republishes when it lands.
+    With the prebuilt switch on (:mod:`dev_lab.dev.nativeprebuilt`), a wheel for every native is fetched and installed
+    beside ONE Python-only sync instead; a source-only lane without one hears :func:`nativeprebuilt.absent`.
     """
     rebuilt = buildidentity.reinstall(live, natives)  # natives whose inputs the live env's build does not carry
+    prebuilt = nativeprebuilt.enabled(root) and (bool(rebuilt) or nativeprebuilt.fetched(live))
+    if prebuilt and (wheels := nativeprebuilt.resolved(root, natives)) is not None:
+        return sync(natives, nativelane.python_only(root, natives), census=census, wheels=wheels)
+    if prebuilt and nativelane.opted_out(root):
+        emit(nativeprebuilt.absent(root, natives))
     # A source-only lane never asks the box, first bootstrap or not: measured on a consumer 2026-12-03, a lane
     # whose env already existed took the one-sync path, rebuilt its natives and waited on the 8 GB claim.
     if not ((first or nativelane.opted_out(root)) and rebuilt):

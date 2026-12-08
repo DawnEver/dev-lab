@@ -220,7 +220,7 @@ def test_twice_gives_the_one_marked_line_and_keeps_the_users_own(box: Box) -> No
     assert lines[0] == '0 1 * * * echo mine'
     assert _ticked_names(lines) == {'dev-lab', 'alpha', 'beta'}
     [line] = [line for line in lines if cronline.MARK in line]
-    assert line.split(' ', 1)[0].endswith('-59/5'), 'the schedule default period'
+    assert line.split(' ', 1)[0].endswith('-59/30'), 'the schedule default period'
     assert 'flock -n' not in line, 'the tick takes its own lock, which names its holder'
     lock = shlex.quote(str(box.root / 'serve' / deploy_spec.TICK_LOCK))
     assert line.split(' >> ')[0].endswith(
@@ -1012,7 +1012,7 @@ def test_the_cron_period_is_the_schedule_tick_staggered_per_account(
         assert lines == cronline.cron_lines(spec, Path('/home') / user), 'deterministic'
         offsets.add(offset)
     assert len(offsets) > 1, 'accounts are staggered'
-    assert _cron_spec('', tmp_path).tick == 5 * 60
+    assert _cron_spec('', tmp_path).tick == 30 * 60
 
 
 @pytest.mark.parametrize('period', ['"7 min"', '"0 min"', '"2.5 min"', '"15"', '15', '"90 s"'])

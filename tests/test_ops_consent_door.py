@@ -147,7 +147,7 @@ def test_consent_plan_shows_the_plan_and_offers_it_only_when_the_door_passes(
     assert 'no green preflight' in capsys.readouterr().err
     record_preflight(PLAN)
     assert consent_main.main(['plan', str(path)], table={}, send=Wire(issuer)) == 0
-    assert 'offered: ask the user for the one code' in capsys.readouterr().out
+    assert 'offered: now run' in capsys.readouterr().out
 
 
 def test_a_green_preflight_is_recorded_only_when_the_issuer_agrees(issuer: Issuer, tmp_path: Path) -> None:
@@ -171,7 +171,7 @@ def test_sshhold_refuses_an_unoffered_plan_before_it_asks_for_the_code(
     path = tmp_path / 'plan.json'
     path.write_text(json.dumps({'hosts': list(PLAN.hosts), 'grants': list(PLAN.grants)}), encoding='utf-8')
     asked: list[object] = []
-    monkeypatch.setattr(sshhold, 'given_code', lambda code: asked.append(code) or '123456')
+    monkeypatch.setattr(sshhold, 'await_code', lambda path, **_k: asked.append(path) or '123456')
     assert sshhold.main(['open', '--hours', '1', '--plan', str(path), '--digest', PLAN.digest[:12]]) == 2
     assert asked == []
 

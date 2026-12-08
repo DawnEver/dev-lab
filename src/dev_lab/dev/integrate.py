@@ -76,8 +76,9 @@ DEPTH: Final = 64
 
 #: A promotion refused on its parts names the emergency door (every-wall-teaches).
 EMERGENCY: Final = (
-    'emergency: open a break-glass wave (python -m dev_lab.dev.forge breakglass open --code <code> --hours H '
-    '--max-merges N), then python -m dev_lab.dev.integrate promote <sha> --breakglass --reason "<why>"'
+    'emergency: open a break-glass wave (python -m dev_lab.dev.forge breakglass open --hours H '
+    '--max-merges N; it says READY: only then ask for the code), then python -m dev_lab.dev.integrate '
+    'promote <sha> --breakglass --reason "<why>"'
 )
 
 #: The refusal's id in the metrics log (:mod:`dev_lab.dev.metrics`).
