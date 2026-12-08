@@ -25,9 +25,10 @@ truncation, so the wait says what it waited for. No second lock: one ledger, one
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from math import ceil
 from pathlib import Path
 from typing import Final
@@ -54,6 +55,7 @@ __all__ = [
     'CARGO_MEM_GB',
     'CARGO_PRODUCER',
     'CARGO_WALL_S',
+    'JOBS_ENV',
     'LIGHT',
     'MEASURE_WAIT_S',
     'NO_NATIVE_HERE_DOOR',
@@ -72,6 +74,7 @@ __all__ = [
     'learn_cargo',
     'memory_killed',
     'never_fits',
+    'profile_id',
     'refused',
     'usable_cpus',
     'usable_mem_gb',
@@ -187,22 +190,42 @@ BUILD_WAIT_S: Final = 900.0
 BUILD_WALL_S: Final = 30 * 60
 #: Under what the learned table keeps a repo's native build (:mod:`lab_commons.compute.learned`).
 BUILD_PRODUCER: Final = 'dep:native-build'
+#: The variable cargo reads a build's cores from: the claim's, unless a host's build profile declares its own.
+JOBS_ENV: Final = 'CARGO_BUILD_JOBS'
 
 
-def build_cost(*, native: bool, repo: str, source: str) -> dict[str, float]:
+def profile_id(env: Mapping[str, str]) -> str:
+    """The identity of a native build profile (a host's ``[dev] native_build_env``): ``''`` for the default.
+
+    A stable, order-free hash of the overrides, so each profile's builds are learned and priced apart.
+    """
+    if not env:
+        return ''
+    text = '\n'.join(f'{key}={env[key]}' for key in sorted(env))
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]
+
+
+def _build_keys(source: str, profile: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The learned keys (warm, cold) of a build of *source* under *profile*; the default profile's carry no profile."""
+    return ((source, profile), (profile,)) if profile else ((source,), ())
+
+
+def build_cost(*, native: bool, repo: str, source: str, profile: str = '') -> dict[str, float]:
     """The cores and memory a dependency sync's build of *native* code claims; nothing for a pure-Python one.
 
     *source* is the native inputs' identity (:func:`dev_lab.dev.buildidentity.identity`): a re-run of a source the box
     measured claims that measure times :data:`~lab_commons.compute.learned.BOX_HEADROOM`; any other is a COLD build
     and claims at least :data:`BUILD_MEM_GB` -- a warm run's tiny peak never prices a rebuild (v1 forge #1 73371).
-    Nothing inside a claim already holding this tree (never counted twice).
+    *profile* (:func:`profile_id`) keys both measures: a low-memory profile is never priced by a fat-LTO peak (a weak
+    workstation 2026-12-08: one fat build pinned every cold claim OUT OF REACH). None inside a claim holding this tree.
     """
     if not native or inside_a_claim():
         return {}
-    warm = learned.run_of(repo, BUILD_PRODUCER, (source,)) if repo else None
+    warm_key, cold_key = _build_keys(source, profile)
+    warm = learned.run_of(repo, BUILD_PRODUCER, warm_key) if repo else None
     if warm is not None:
         return {**BUILD_COST, 'mem_gb': round(warm.peak_mem_gb * learned.BOX_HEADROOM, 3)}
-    cold = learned.run_of(repo, BUILD_PRODUCER, ()) if repo else None
+    cold = learned.run_of(repo, BUILD_PRODUCER, cold_key) if repo else None
     floor = 0.0 if cold is None else round(cold.peak_mem_gb * learned.BOX_HEADROOM, 3)
     return {**BUILD_COST, 'mem_gb': max(BUILD_MEM_GB, floor)}
 
@@ -219,8 +242,8 @@ def build_admitted(root: Path) -> bool:
     return any(one.key.startswith('dep:') and Path(one.key[4:]).resolve() == want for one in holdings())
 
 
-def learn_build(repo: str, record: Path, source: str) -> str | None:
-    """Keep what the box measured of the build of *source* recorded at *record*; why it did not build, or ``None``.
+def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> str | None:
+    """Keep what the box measured of the build of *source* under *profile*; why it did not build, or ``None``.
 
     The first build of a *source* is the repo's cold measure too. A memory kill is learned at no less than the cold
     floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445).
@@ -239,11 +262,12 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
         killed = ended.reason == 'memory'  # died at its claim: the retry claims at least the cold floor, never the same
         peak_gb = max(ended.peak_mem_bytes / GB, BUILD_MEM_GB / learned.BOX_HEADROOM if killed else 0.0)
         run = learned.Run(peak_gb, ended.cpu_s, max(ended.wall_s, 1e-3))
-        cold = learned.run_of(repo, BUILD_PRODUCER, ())
-        new = learned.run_of(repo, BUILD_PRODUCER, (source,)) is None
+        warm_key, cold_key = _build_keys(source, profile)
+        cold = learned.run_of(repo, BUILD_PRODUCER, cold_key)
+        new = learned.run_of(repo, BUILD_PRODUCER, warm_key) is None
         if killed or (new and (cold is None or peak_gb > cold.peak_mem_gb)):
-            learned.record_run(repo, BUILD_PRODUCER, (), run, ended=ended.reason)
-        learned.record_run(repo, BUILD_PRODUCER, (source,), run, ended=ended.reason)
+            learned.record_run(repo, BUILD_PRODUCER, cold_key, run, ended=ended.reason)
+        learned.record_run(repo, BUILD_PRODUCER, warm_key, run, ended=ended.reason)
     if ended.reason == 'memory':
         return (
             f'the box killed the native build at its memory claim ({ended.peak_mem_bytes / GB:.1f} GB): the next '
@@ -258,7 +282,7 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
 
 def build_env(cost: dict[str, float]) -> dict[str, str]:
     """The environment that makes a sync's native build run at the cores *cost* declared (declared == used)."""
-    return {'CARGO_BUILD_JOBS': str(int(cost['cpu']))} if cost else {}
+    return {JOBS_ENV: str(int(cost['cpu']))} if cost else {}
 
 
 def boxed(

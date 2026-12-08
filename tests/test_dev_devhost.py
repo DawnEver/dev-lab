@@ -887,3 +887,12 @@ def test_the_render_records_the_source_sha_it_was_rendered_from(tmp_path: Path) 
     rendered = tomllib.loads(devhost.render(clone, 'ws', tomllib.loads(LOCAL)))
     assert rendered['devhost']['source_sha'] == head
     assert devhost.drift(rendered) == []
+
+
+def test_a_hosts_native_build_env_renders_into_its_machine_file(tmp_path: Path) -> None:
+    """A weak workstation: ``[dev] native_build_env`` renders to ``[devhost]``, where dep reads it."""
+    host = HOST.replace(
+        'os = "windows"\n', 'os = "windows"\nnative_build_env = { CARGO_PROFILE_RELEASE_LTO = "thin" }\n'
+    )
+    rendered = tomllib.loads(devhost.render(_clone(tmp_path, host), 'ws', tomllib.loads(LOCAL)))
+    assert devdeclared.native_build_env(live=rendered) == {'CARGO_PROFILE_RELEASE_LTO': 'thin'}

@@ -430,3 +430,29 @@ def test_a_claim_larger_than_the_box_is_told_a_retry_cannot_help(tmp_path: Path)
     assert heavybox.never_fits(why)
     record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
     assert not heavybox.never_fits(heavybox.refused(outcome)[0]), 'PLANTED CONTROL: a room refusal'
+
+
+def test_a_build_profile_is_named_by_a_stable_hash_of_its_env_and_the_default_by_nothing() -> None:
+    """A host's ``[dev] native_build_env`` is the build's profile; key order never moves its identity."""
+    assert heavybox.profile_id({}) == ''
+    thin = heavybox.profile_id({'CARGO_PROFILE_RELEASE_LTO': 'thin', 'CARGO_BUILD_JOBS': '1'})
+    assert thin == heavybox.profile_id({'CARGO_BUILD_JOBS': '1', 'CARGO_PROFILE_RELEASE_LTO': 'thin'})
+    assert thin
+    assert thin != heavybox.profile_id({'CARGO_PROFILE_RELEASE_LTO': 'off'})
+
+
+@pytest.mark.usefixtures('outside_a_claim', 'learned_here')
+def test_a_low_memory_profile_is_priced_by_its_own_measure_never_the_fat_lto_peak(tmp_path: Path) -> None:
+    """2026-12-08: one fat-LTO build pinned every cold claim at ~8 GB, OUT OF REACH; a thin build fits in 4."""
+    _built(tmp_path, 'a', ProcessEnd(0, 'exit', 6 * GB, 60.0, 30.0, 'fake', 'k', None))
+    thin = heavybox.profile_id({'CARGO_PROFILE_RELEASE_LTO': 'thin'})
+    assert heavybox.build_cost(native=True, repo=V1, source='a', profile=thin)['mem_gb'] == heavybox.BUILD_MEM_GB
+    outcome = tmp_path / 'thin.json'
+    record(['--outcome', str(outcome)], ProcessEnd(0, 'exit', 3 * GB, 60.0, 30.0, 'fake', 'k', None))
+    assert heavybox.learn_build(V1, outcome, 'a', profile=thin) is None
+    warm = heavybox.build_cost(native=True, repo=V1, source='a', profile=thin)['mem_gb']
+    assert warm == pytest.approx(3.0 * learned.BOX_HEADROOM, abs=1e-9)
+    cold = heavybox.build_cost(native=True, repo=V1, source='b', profile=thin)['mem_gb']
+    assert cold == pytest.approx(3.0 * learned.BOX_HEADROOM, abs=1e-9), "a changed source: the profile's own cold floor"
+    fat = heavybox.build_cost(native=True, repo=V1, source='b')['mem_gb']
+    assert fat == pytest.approx(6.0 * learned.BOX_HEADROOM, abs=1e-9), 'the default profile keeps its own measure'

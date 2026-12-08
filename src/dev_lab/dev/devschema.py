@@ -54,7 +54,7 @@ SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
     'client_keys': list, 'hostname': str, 'key_account': str, 'forge_reach': list, 'servers': dict,
-    'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str,
+    'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str, 'native_build_env': dict,
 }  # fmt: skip
 #: ``[dev] forge_reach``: the transports this machine reaches the forge's approval doors (consent, break-glass) by,
 #: in its order of preference -- ``ssh`` (port 22) and/or ``https`` (443, :mod:`dev_lab.ops.httpsdoor`). Undeclared
@@ -92,7 +92,9 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_cache`; undeclared is ``.uv-cache`` beside the dev-lab
 #: checkout); ``uv_python`` -- the ``UV_PYTHON`` this seat's user environment sets ON PURPOSE, rendered as
 #: ``[devhost] uv_python``, which silences the session-start notice of a pin the repo refuses
-#: (:mod:`dev_lab.dev.uvpin`).
+#: (:mod:`dev_lab.dev.uvpin`); ``native_build_env`` -- the env overrides this machine's native builds run under (a
+#: weak host's low-memory profile), rendered as ``[devhost] native_build_env``
+#: (:func:`dev_lab.dev.devdeclared.native_build_env`).
 HOST_ONLY: Final = (
     'channels',
     'client_keys',
@@ -102,6 +104,7 @@ HOST_ONLY: Final = (
     'hpc_reach',
     'uv_cache',
     'uv_python',
+    'native_build_env',
 )
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
 #: the workstation login is one person's, so another person's machine names its own; ``key_account`` -- the account
