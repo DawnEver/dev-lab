@@ -65,11 +65,30 @@
  * (anthropics/claude-code#79321) where the rewrite is silently dropped; a denied call with an
  * exact rewrite hint in the reason is the reliable shape.
  *
- * Fail-open by construction: unparsable stdin, a missing/invalid rules file, or a bad regex in
- * one rule never blocks a tool call -- an engine that can error closed would turn a typo in the
- * data file into a locked session.
+ * FAILS CLOSED (dev-lab #1778 and its follow-up): unparsable stdin, a missing/invalid rules file, a malformed rule
+ * or a crash while judging blocks the call (exit 2) naming the cause and the re-render door -- a non-2 exit is a
+ * NON-BLOCKING hook error, so an engine that dies any other way lets the call run unjudged. The handlers below come
+ * first and stand alone, so they hold however early the crash. A syntax error in this file never reaches them: the
+ * wired PreToolUse line (agent_wiring.HOOK_COMMAND) turns that exit 1 into a blocking exit 2.
  */
 'use strict';
+
+function crashed(error) {
+  const root = process.argv[2] ? require('path').resolve(process.argv[2], '..', '..', '..') : '<repo>';
+  const reason =
+    `DENY-ENGINE-FAILS-CLOSED: the deny engine crashed: ${error && error.stack ? error.stack : error}, so this call ` +
+    `cannot be judged and is refused -- door: <venv python> -m dev_lab.dev.hook_adoption --repo ${root.replace(/\\/g, '/')} ` +
+    '(re-renders .claude/hooks/)';
+  process.stderr.write(`${reason}\n`);
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+    })
+  );
+  process.exit(2);
+}
+process.on('uncaughtException', crashed);
+process.on('unhandledRejection', crashed);
 
 const fs = require('fs');
 const path = require('path');
