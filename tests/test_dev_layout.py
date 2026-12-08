@@ -703,3 +703,13 @@ def test_an_undeclared_directory_alone_is_refused_under_declared_layout_only(tmp
     assert 'MERGE-OR-DELETE' not in refusal, 'the copy door is said only for a copy'
     _plant(root, 'scratch/old.patch')  # PLANTED CONTROL: a parked backup beside it names both rules
     assert (scan_refusal(root) or '').startswith('DECLARED-LAYOUT/NO-BACKUP-COPIES: 2 violation(s)')
+
+
+def test_a_stale_consent_tree_names_its_door(tmp_path) -> None:
+    """v1 c165012: frozen once drafted under output/consent/; the leftover names what to do."""
+    root = _checkout(tmp_path)
+    _plant(root, 'output/consent/freeze-draft/freeze.toml')
+    refusal = scan_refusal(root) or ''
+    assert 'output/consent/' in refusal, refusal
+    assert 'delete the directory' in refusal
+    assert 'frozen draft' in refusal

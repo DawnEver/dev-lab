@@ -289,7 +289,20 @@ def _listing(folder: Path) -> tuple[list[str], list[str]]:
     return sorted(files), sorted(dirs)
 
 
+#: Directories an earlier dev-lab door wrote and the current one no longer does -> what to do with the leftover:
+#: untracked output, never committed, so deleting it loses nothing a door cannot write again.
+RETIRED_OUTPUT: Final = {
+    'output/consent': (
+        'the retired home of `dev_lab.dev.frozen` drafts and request sidecars (now dated consent records, '
+        'output/logs/<yy>/<mm>/<dd>/consent/): untracked output, so delete the directory; a draft still pending is '
+        'drafted again with `python -m dev_lab.dev.frozen draft <file> --from <path>`'
+    ),
+}
+
+
 def _undeclared(rel_dir: str) -> str:
+    if retired := RETIRED_OUTPUT.get('/'.join(rel_dir.split('/')[:2])):
+        return f'{rel_dir}/ is not declared: it is {retired}'
     return (
         f'{rel_dir}/ is not declared: no row of {TABLE} matches it (no inheritance -- every directory declares '
         f'its own row; an open level is an explicit glob row)'
