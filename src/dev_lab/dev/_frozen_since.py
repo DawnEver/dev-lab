@@ -19,7 +19,16 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.frozen import Freeze
 
-__all__ = ['GIT_TIMEOUT_S', 'GitTimedOut', 'change_base', 'git', 'git_or_none', 'row_problems', 'rows_parse']
+__all__ = [
+    'GIT_TIMEOUT_S',
+    'GitTimedOut',
+    'branch_log',
+    'change_base',
+    'git',
+    'git_or_none',
+    'row_problems',
+    'rows_parse',
+]
 
 #: The budget of one git read of the frozen judgment (v1 #3027: a cold `git log` on a busy box overran it).
 GIT_TIMEOUT_S: Final = 60
@@ -96,7 +105,7 @@ def change_base(root: Path) -> str:
     return _EMPTY_TREE
 
 
-def _branch_log(root: Path, base: str, *, exclude: str | None = None, unpublished: bool = False) -> bytes:
+def branch_log(root: Path, base: str, *, exclude: str | None = None, unpublished: bool = False) -> bytes:
     """The messages of the commits this change carries past *base* (and past *exclude*, the pushed tip, if named).
 
     Both parents' side of a merge in progress. *unpublished*: only commits no remote-tracking ref holds -- a commit
@@ -169,7 +178,7 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
     ]
     if not (needs := _merge_made(root, needs)):
         return []
-    log = _branch_log(root, base)
+    log = branch_log(root, base)
     cites = _frozen_rows.citations([message or '', *log.decode('utf-8').split('\0')])
     if not cites:
         return needs
@@ -180,7 +189,7 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
     # A commit a remote ref already holds (merged in from another branch) was judged under ITS branch's task.
     pushed = git_or_none(root, 'rev-parse', '--verify', '-q', '@{u}')
     exclude = pushed.decode().strip() if pushed is not None else None
-    new_log = _branch_log(root, base, exclude=exclude, unpublished=True)
+    new_log = branch_log(root, base, exclude=exclude, unpublished=True)
     fresh = _frozen_rows.citations([message, *new_log.decode('utf-8').split('\0')])
     old = [cite for cite in cites if cite not in fresh]
     from dev_lab.dev import taskledger, taskpublish  # noqa: PLC0415 -- only a citing commit pays for the ledger
