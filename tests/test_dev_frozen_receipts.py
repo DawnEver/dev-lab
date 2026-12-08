@@ -1,0 +1,258 @@
+"""PER-ROW RECEIPTS (PROPOSED, a consumer board ask, #705 c163955): consent covers named frozen rows, not a file.
+
+Planted both ways: a receipt for one row covers that row only -- an unrelated changed row is named as uncovered and
+never voided by it; several small receipts settle one promotion; a request names the rows it asks for (all changed
+rows by default, a chosen few by ``--row``, the whole file by ``--whole-file``); a rows-mode row is covered by a
+receipt as by a ratification; an old whole-file credential converts while the file it approves stands.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from dev_lab.dev import _frozen_forum, _frozen_receipts, frozen
+from dev_lab.dev._frozen_receipts import Row
+from dev_lab.ops.consent.credential import params_hash, sign
+
+_SETTINGS = '.vscode/settings.json'
+_CFG = 'cfg.json'
+_SCHEMA = 'schema'
+_RULED = '[enum.Kind]  # RULED D90\nwords = ["a", "b"]\n'
+_REPO = 'acme-repo'
+_ISSUER = Ed25519PrivateKey.generate()
+_TASK = 'v1-migration'
+_JOURNAL = '- 2026-12-08 D700: (forum, the forum seat) pass: the change is sound\n'
+
+
+def _git(root: Path, *args: str) -> str:
+    done = subprocess.run(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args],  # noqa: S607
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
+def _credential(subject: str) -> dict[str, object]:
+    issued = time.time() - 86400
+    fields = {
+        'id': str(uuid.uuid4()), 'action': frozen.ACTION, 'subject': subject, 'params': {},
+        'params_hash': params_hash({}), 'scope': 'single', 'cap': None, 'plan': None, 'issued': issued,
+        'expires': issued + 900, 'issuer': 'test',
+    }  # fmt: skip
+    return sign(fields, _ISSUER)
+
+
+def _freeze_text(root: Path) -> str:
+    oids = {path: _git(root, 'hash-object', path) for path in (_SETTINGS, _CFG)}
+    lines = ''.join(f'"{path}" = "{oid}"\n' for path, oid in oids.items())
+    return f'[frozen]\n{lines}"{_SCHEMA}" = {{ mode = "rows" }}\n"{frozen.FREEZE_FILE}" = "self"\n'
+
+
+def _receive(root: Path, rows: set[Row]) -> None:
+    """The user's code granted for *rows*: its entry added to the receipt file, staged."""
+    entry = {
+        'rows': [r.as_json() for r in sorted(rows)],
+        'credential': _credential(_frozen_receipts.subject(_REPO, rows)),
+    }
+    receipt = root / frozen.RECEIPT_FILE
+    receipt.write_bytes(_frozen_receipts.add(receipt.read_bytes() if receipt.is_file() else None, entry))
+    _git(root, 'add', frozen.RECEIPT_FILE)
+
+
+def _repin(root: Path, path: str, data: bytes) -> Row:
+    """Change frozen *path* and re-pin it in freeze.toml (no receipt); the row the user must consent to."""
+    (root / path).write_bytes(data)
+    (root / frozen.FREEZE_FILE).write_text(_freeze_text(root), encoding='utf-8')
+    _git(root, 'add', '.')
+    return Row(path, None, _git(root, 'hash-object', path))
+
+
+@pytest.fixture(autouse=True)
+def issuer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(frozen, 'issuer_key', _ISSUER.public_key)
+
+
+@pytest.fixture
+def repo(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Two frozen files and a rows-mode schema on ``main`` (also ``origin/main``), receipted whole-file by the user."""
+    root = tmp_path_factory.mktemp('repo')
+    _git(root, 'init', '-q', '-b', 'main')
+    manifest = f'[project]\nname = "x"\n\n[tool.dev_lab.freeze]\nrepo = "{_REPO}"\n'
+    (root / 'pyproject.toml').write_text(manifest, encoding='utf-8')
+    (root / '.vscode').mkdir()
+    (root / _SETTINGS).write_bytes(b'{"a": 1}\n')
+    (root / _CFG).write_bytes(b'{"c": 1}\n')
+    (root / _SCHEMA).mkdir()
+    (root / _SCHEMA / 'case.toml').write_text(_RULED, encoding='utf-8')
+    text = _freeze_text(root)
+    (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    whole = {'freeze': text, 'credential': _credential(frozen.subject(_REPO, text.encode()))}
+    (root / frozen.RECEIPT_FILE).write_bytes(_frozen_receipts.add(None, whole))
+    _git(root, 'add', '.')
+    _git(root, 'commit', '-qm', 'chore: freeze')
+    _git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _git(root, 'switch', '-qc', f'pr/{_TASK}/integration')
+    ledger = tmp_path_factory.mktemp('ledger')
+    (ledger / _TASK).mkdir()
+    (ledger / _TASK / 'TASK.md').write_text('---\nstatus: open\nauthority: user\n---\n', encoding='utf-8')
+    (ledger / _TASK / 'JOURNAL.md').write_text(_JOURNAL, encoding='utf-8')
+    monkeypatch.setattr('dev_lab.dev.taskledger.ledger', lambda: ledger)
+    monkeypatch.setattr('dev_lab.dev.taskpublish.refresh', lambda _ledger: None)
+    monkeypatch.setattr(_frozen_forum, 'trunk_of', lambda _root: 'main')
+    monkeypatch.chdir(root)
+    return root
+
+
+def _said(argv: list[str]) -> str:
+    """The refusal *argv* yields; ``''`` when it succeeds (what a success reports is not a refusal)."""
+    out = io.BytesIO()
+    code = frozen.main(argv, stdout=out)
+    said = out.getvalue().decode('utf-8')
+    assert code == 0 or said, 'a refusal names its cause'
+    return said if code else ''
+
+
+def _commit(root: Path, message: str) -> str:
+    _git(root, 'commit', '-qm', message)
+    return _git(root, 'rev-parse', 'HEAD')
+
+
+# ---- the row set and its subject ------------------------------------------------------------------------------------
+
+
+def test_the_subject_is_the_digest_of_the_row_set_in_any_order() -> None:
+    a, b = Row('a', None, 'x' * 40), Row('s.toml', '[t]', None)
+    assert _frozen_receipts.subject(_REPO, [a, b]) == _frozen_receipts.subject(_REPO, [b, a])
+    assert _frozen_receipts.subject(_REPO, [a]) != _frozen_receipts.subject(_REPO, [a, b])
+    assert _frozen_receipts.subject(_REPO, [a]).startswith(f'{_REPO} ')
+
+
+def test_a_freeze_change_names_only_the_entries_that_moved() -> None:
+    old = frozen.parse(f'[frozen]\n"a" = "{"1" * 40}"\n"b" = "{"2" * 40}"\n"{frozen.FREEZE_FILE}" = "self"\n')
+    new = frozen.parse(f'[frozen]\n"a" = "{"3" * 40}"\n"b" = "{"2" * 40}"\n"c" = {{ mode = "rows" }}\n'
+                       f'"{frozen.FREEZE_FILE}" = "self"\n')  # fmt: skip
+    assert _frozen_receipts.freeze_changes(old, new) == {Row('a', None, '3' * 40), Row('c', None, 'rows')}
+
+
+# ---- commit time: a receipt covers its rows only --------------------------------------------------------------------
+
+
+def test_a_receipt_for_one_row_admits_that_row_and_names_the_other_uncovered(repo: Path) -> None:
+    _git(repo, 'switch', '-qc', f'pr/{_TASK}/feature')  # no provisional deferral off the integration branch
+    settings = _repin(repo, _SETTINGS, b'{"a": 2}\n')
+    _receive(repo, {settings})
+    assert _said(['commit']) == ''
+    _repin(repo, _CFG, b'{"c": 2}\n')
+    said = _said(['commit'])
+    assert f'no receipt covers the changed frozen row {_CFG}' in said
+    assert _SETTINGS not in said.split('Door:')[0]
+
+
+def test_a_forged_or_foreign_receipt_covers_nothing(repo: Path) -> None:
+    _git(repo, 'switch', '-qc', f'pr/{_TASK}/feature')
+    settings = _repin(repo, _SETTINGS, b'{"a": 2}\n')
+    other = Row(_SETTINGS, None, '0' * 40)
+    entry = {'rows': [settings.as_json()], 'credential': _credential(_frozen_receipts.subject(_REPO, {other}))}
+    (repo / frozen.RECEIPT_FILE).write_bytes(_frozen_receipts.add((repo / frozen.RECEIPT_FILE).read_bytes(), entry))
+    _git(repo, 'add', frozen.RECEIPT_FILE)
+    assert 'covers nothing' in _said(['commit'])
+
+
+# ---- the door: request names its rows ------------------------------------------------------------------------------
+
+
+def _draft(repo: Path, path: str, data: bytes) -> None:
+    source = repo / '.git' / 'proposed'
+    source.write_bytes(data)
+    assert _said(['draft', path, '--from', str(source)]) == ''
+
+
+def _request(repo: Path, *flags: str) -> dict[str, object]:
+    assert _said(['request', *flags]) == ''
+    newest = max((repo / 'output' / 'logs').rglob('freeze-*.json'), key=lambda p: p.stat().st_mtime_ns)
+    return json.loads(newest.read_text(encoding='utf-8'))
+
+
+def _grant(repo: Path, request: dict[str, object]) -> str:
+    credential = repo / '.git' / 'granted.json'
+    credential.write_text(json.dumps(_credential(str(request['subject']))), encoding='utf-8')
+    return _said(['receipt', str(credential)])
+
+
+def test_a_request_per_row_then_the_rest_settles_the_apply(repo: Path) -> None:
+    _draft(repo, _SETTINGS, b'{"a": 5}\n')
+    _draft(repo, _CFG, b'{"c": 5}\n')
+    one = _request(repo, '--row', _SETTINGS)
+    assert one['action'] == frozen.ACTION
+    assert _grant(repo, one) == ''
+    said = _said(['apply'])
+    assert f'no receipt covers the changed frozen row {_CFG}' in said
+    assert f'row {_SETTINGS}' not in said
+    rest = _request(repo)  # every changed row no receipt yet covers: cfg alone
+    assert rest['subject'] != one['subject']
+    assert _grant(repo, rest) == ''
+    assert _said(['apply']) == ''
+    assert (repo / _SETTINGS).read_bytes() == b'{"a": 5}\n'
+
+
+def test_a_whole_file_request_approves_the_freeze_file_as_drafted(repo: Path) -> None:
+    _draft(repo, _SETTINGS, b'{"a": 6}\n')
+    request = _request(repo, '--whole-file')
+    drafted = (repo / frozen.DRAFT_DIR / frozen.FREEZE_FILE).read_bytes()
+    assert request['subject'] == frozen.subject(_REPO, drafted)
+    assert _grant(repo, request) == ''
+    assert _said(['apply']) == ''
+
+
+def test_a_receipt_for_no_request_is_refused(repo: Path) -> None:
+    _draft(repo, _SETTINGS, b'{"a": 7}\n')
+    assert 'no request' in _grant(repo, {'subject': f'{_REPO} {"0" * 64}'})
+
+
+def test_an_old_whole_file_credential_converts_while_its_file_stands(repo: Path) -> None:
+    legacy = repo / frozen.RECEIPT_FILE
+    legacy.write_text(json.dumps(_credential(frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes()))))
+    assert _said(['receipt', str(legacy)]) == ''
+    entries = _frozen_receipts.entries_of(legacy.read_bytes())
+    assert [set(e) for e in entries] == [{'freeze', 'credential'}]
+
+
+# ---- promotion: every changed row past the trunk is covered, by any number of receipts ------------------------------
+
+
+def test_several_small_receipts_settle_one_promotion_naming_only_what_is_uncovered(repo: Path) -> None:
+    settings = _repin(repo, _SETTINGS, b'{"a": 2}\n')
+    _commit(repo, f'feat: settings\n\nForum-Pass: {_TASK}/D700\n')
+    cfg = _repin(repo, _CFG, b'{"c": 2}\n')
+    sha = _commit(repo, f'feat: cfg\n\nForum-Pass: {_TASK}/D700\n')
+    said = '\n'.join(_frozen_forum.unreceipted(repo, 'origin/main', sha))
+    assert _SETTINGS in said
+    assert _CFG in said
+    _receive(repo, {settings})
+    said = '\n'.join(_frozen_forum.unreceipted(repo, 'origin/main', _commit(repo, 'chore: receipt one')))
+    assert _CFG in said
+    assert _SETTINGS not in said
+    _receive(repo, {cfg})
+    assert _frozen_forum.unreceipted(repo, 'origin/main', _commit(repo, 'chore: receipt two')) == []
+
+
+def test_a_rows_grant_is_settled_by_a_receipt_for_its_row(repo: Path) -> None:
+    (repo / _SCHEMA / 'case.toml').write_text(_RULED.replace('"b"', '"z"'), encoding='utf-8')
+    _git(repo, 'add', _SCHEMA)
+    sha = _commit(repo, f'feat: row\n\nForum-Pass: {_TASK}/D700\n')
+    assert 'not yet ratified' in '\n'.join(_frozen_forum.unreceipted(repo, 'origin/main', sha))
+    request = _request(repo)
+    assert _grant(repo, request) == ''
+    _git(repo, 'add', frozen.RECEIPT_FILE)
+    assert _frozen_forum.unreceipted(repo, 'origin/main', _commit(repo, 'chore: receipt')) == []

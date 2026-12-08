@@ -13,6 +13,7 @@ from lab_commons.launch import run
 from lab_commons.log import emit
 
 from dev_lab.dev import _frozen_rows
+from dev_lab.dev._frozen_receipts import Row, covered
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -161,8 +162,19 @@ def _merge_made(root: Path, needs: list[str]) -> list[str]:
     return needs
 
 
+def _receipted(root: Path) -> set[Row]:
+    """The rows the staged receipt file covers; none when the repo names none or the file covers nothing."""
+    from dev_lab.dev import frozen  # noqa: PLC0415 -- the freeze module imports this one
+
+    try:
+        repo = frozen.repo_name(root)
+    except ValueError:
+        return set()
+    return covered(repo, git_or_none(root, 'show', f':{frozen.RECEIPT_FILE}'), frozen.issuer_key())[0]
+
+
 def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
-    """The row changes in *root*'s index since :func:`change_base` that lack a user ruling.
+    """The row changes in *root*'s index since :func:`change_base` that lack a user ruling or a covering receipt.
 
     *message*: the commit's own message, whose citations (with those of ``base..HEAD``) are judged against the task
     journal; ``None`` (the always-on check, where a host may hold no ledger) requires a citation present only.
@@ -171,12 +183,15 @@ def row_problems(root: Path, freeze: Freeze, message: str | None) -> list[str]:
         return []
     base = change_base(root)
     names = git(root, '-c', 'core.quotepath=off', 'diff', '--cached', '--name-only', '-z', base, '--', *freeze.rows)
-    needs = [
-        need
+    changed = [
+        (need, Row(path, key, digest))
         for path in sorted(p for p in names.decode('utf-8').split('\0') if p.endswith('.toml'))
-        for need in _frozen_rows.row_changes(path, _at(root, base, path), _at(root, '', path))
+        for need, key, digest in _frozen_rows.changes(path, _at(root, base, path), _at(root, '', path))
     ]
-    if not (needs := _merge_made(root, needs)):
+    if changed:  # a row a per-row receipt covers needs no ruling (PROPOSED, dev_lab.dev._frozen_receipts)
+        held = _receipted(root)
+        changed = [(need, row) for need, row in changed if row not in held]
+    if not (needs := _merge_made(root, [need for need, _ in changed])):
         return []
     log = branch_log(root, base)
     cites = _frozen_rows.citations([message or '', *log.decode('utf-8').split('\0')])

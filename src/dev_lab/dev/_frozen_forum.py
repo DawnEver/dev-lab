@@ -9,9 +9,10 @@ and the change commits on ``pr/<task>/integration`` under the trailer ``Forum-Pa
 so a promoter reading the trunk's window never guesses the task). That trailer is the PROVISIONAL GRANT: it stands
 in for the missing user receipt (:data:`dev_lab.dev.frozen.RECEIPT_FILE`) and for a rows-mode ``User-Ruling`` while
 the change is off the trunk. The user's consent is collected afterwards in ONE batch (:data:`BATCH_DOOR`) and gates
-ONLY the trunk: :func:`unreceipted` is what ``integrate promote`` refuses on, naming every grant still unsettled. A
-whole-file grant is settled by a receipt that verifies for the freeze file the promoted commit holds; a rows grant
-by the user's ratification of its forum row (it then reads as a user ruling).
+ONLY the trunk: :func:`unreceipted` is what ``integrate promote`` refuses on, naming every change still unsettled. A
+changed ``[frozen]`` row is settled by a receipt covering it (per-row receipts, PROPOSED,
+:mod:`dev_lab.dev._frozen_receipts`); a rows grant by the user's ratification of its forum row (it then reads as a
+user ruling) or by a receipt covering its rows.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from typing import TYPE_CHECKING, Final
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
     from pathlib import Path
+
+    from dev_lab.dev._frozen_receipts import Row
 
 __all__ = [
     'BATCH_DOOR',
@@ -51,9 +54,10 @@ DOOR: Final = (
 )
 BATCH_DOOR: Final = (
     "collect the user's consent in ONE batch (user ruling D656), on the task's pr/<task>/integration branch: "
-    '`python -m dev_lab.dev.frozen request` (one request for freeze.toml as it stands covers every whole-file '
-    'grant), ask the user for the code, `python -m dev_lab.ops.consent grant <request.json> --code <the code>`, '
-    '`python -m dev_lab.dev.frozen receipt <credential.json>` and commit freeze.receipt.json; for each rows grant '
+    '`python -m dev_lab.dev.frozen request` (one request names every changed frozen row past the trunk no receipt '
+    'covers yet, rows-mode rows included; `--row <path>` asks for some only, so unrelated rows never wait on each '
+    'other), ask the user for the code, `python -m dev_lab.ops.consent grant <request.json> --code <the code>`, '
+    '`python -m dev_lab.dev.frozen receipt <credential.json>` and commit freeze.receipt.json; or, for a rows grant, '
     'the user\'s words ratify its forum row, `python -m dev_lab.dev.task --task <task> ratify D<n> --reason "<their '
     'words>" --session <id>`; land it, then promote again'
 )
@@ -172,12 +176,14 @@ def _repo_at(root: Path, sha: str) -> str | None:
 
 
 def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str], str] = _journal) -> list[str]:
-    """Every provisional grant in ``trunk..sha`` that still lacks the user's consent, each named; empty to promote.
+    """Every frozen change in ``trunk..sha`` that still lacks the user's consent, each named; empty to promote.
 
-    Read from the commit *sha* alone, never the working tree: its freeze file and receipt, and the grants of the
-    commits it carries past *trunk* (``None``: all of them).
+    Read from the commit *sha* alone, never the working tree: every ``[frozen]`` row its freeze file changes against
+    the fork from *trunk* (``None``: all of them) must be covered by a receipt it holds (per-row receipts,
+    :mod:`dev_lab.dev._frozen_receipts`), so several small receipts settle one promotion; a rows-mode change under a
+    ``Forum-Pass`` is settled by the user's ratification of its forum row or by a receipt covering its rows.
     """
-    from dev_lab.dev import frozen  # noqa: PLC0415 -- the freeze judgment
+    from dev_lab.dev import _frozen_receipts, frozen  # noqa: PLC0415 -- the freeze judgment
     from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
 
     repo = _repo_at(root, sha)
@@ -188,44 +194,67 @@ def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str]
         freeze = frozen.parse(text.decode('utf-8'))
     except ValueError as exc:
         return [f'{frozen.FREEZE_FILE} at {sha[:12]} cannot be read: {exc}']
-    receipt = frozen.receipt_problems(repo, text, _at(root, sha, frozen.RECEIPT_FILE), frozen.issuer_key())
+    fork = git_or_none(root, 'merge-base', trunk, sha) if trunk else None
+    base = _at(root, fork.decode().strip(), frozen.FREEZE_FILE) if fork else None
+    try:
+        before = frozen.parse(base.decode('utf-8')) if base is not None else None
+    except ValueError:
+        before = None
+    receipt = _at(root, sha, frozen.RECEIPT_FILE)
+    problems = [
+        f'{frozen.FREEZE_FILE} at {sha[:12]}: {problem}'
+        for problem in frozen.consent_problems(repo, before, freeze, receipt)
+    ]
+    held, _ = _frozen_receipts.covered(repo, receipt, frozen.issuer_key())
     listed = git_or_none(root, 'log', '--format=%H%x01%B%x00', sha, *([f'^{trunk}'] if trunk else []))
-    problems: list[str] = []
     for entry in filter(None, (listed or b'').decode('utf-8').split('\0')):
         commit, _, message = entry.strip().partition('\x01')
         if found := grants([message]):
-            touched = git_or_none(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', commit) or b''
-            problems += _unsettled(
-                commit, found, touched.decode().split(), rows=freeze.rows, receipt=receipt, journal=journal
-            )
-    if receipt and not problems:
-        problems.append(f'{frozen.FREEZE_FILE} at {sha[:12]}: {"; ".join(receipt)}')
+            problems += _unratified(root, commit, found, rows=freeze.rows, held=held, journal=journal)
     return problems
 
 
-def _unsettled(
+def _rows_changed(root: Path, commit: str, rows: frozenset[str]) -> set[Row]:
+    """The RULED rows-mode rows *commit* changes against its first parent, as receipt rows."""
+    from dev_lab.dev import _frozen_rows  # noqa: PLC0415
+    from dev_lab.dev._frozen_receipts import Row  # noqa: PLC0415 -- the freeze modules import this one
+    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
+
+    listed = git_or_none(root, 'diff-tree', '--no-commit-id', '--name-only', '-r', '-z', '--root', commit) or b''
+    paths = [p for p in listed.decode('utf-8').split('\0') if any(p == r or p.startswith(f'{r}/') for r in rows)]
+    found: set[Row] = set()
+    for path in (p for p in paths if p.endswith('.toml')):
+        old, new = _at(root, f'{commit}^', path), _at(root, commit, path)
+        texts = (old.decode('utf-8') if old else None, new.decode('utf-8') if new else None)
+        found |= {Row(path, key, digest) for _, key, digest in _frozen_rows.changes(path, *texts)}
+    return found
+
+
+def _unratified(
+    root: Path,
     commit: str,
     found: list[Grant],
-    paths: list[str],
     *,
     rows: frozenset[str],
-    receipt: list[str],
+    held: set[Row],
     journal: Callable[[str], str],
 ) -> list[str]:
-    """The grants of one *commit* still unsettled: a whole-file one without a receipt, a rows one unratified."""
-    from dev_lab.dev.frozen import FREEZE_FILE  # noqa: PLC0415
+    """The rows grants of one *commit* still unsettled: neither ratified by the user nor covered by a receipt."""
     from dev_lab.dev.taskjournal import USER_RULING  # noqa: PLC0415
 
-    in_rows = any(p == r or p.startswith(f'{r}/') for p in paths for r in rows)
+    changed: set[Row] = _rows_changed(root, commit, rows) if rows else set()
+    if not changed or changed <= held:
+        return []
     problems: list[str] = []
     for grant in found:
-        if FREEZE_FILE in paths and receipt:
-            problems.append(f'{commit[:12]} Forum-Pass: {grant} (whole-file): {"; ".join(receipt)}')
-        if in_rows:
-            try:
-                said = _decisions(grant.task, journal).get(grant.n, '') if grant.task else ''
-            except OSError as exc:
-                said = f'unreadable ledger: {exc}'
-            if not USER_RULING.match(said):
-                problems.append(f'{commit[:12]} Forum-Pass: {grant} (rows) is not yet ratified by the user')
+        try:
+            said = _decisions(grant.task, journal).get(grant.n, '') if grant.task else ''
+        except OSError as exc:
+            said = f'unreadable ledger: {exc}'
+        if not USER_RULING.match(said):
+            rest = ', '.join(sorted(map(str, changed - held)))
+            problems.append(
+                f'{commit[:12]} Forum-Pass: {grant} (rows) is not yet ratified by the user, nor does a receipt cover '
+                f'{rest}'
+            )
     return problems
