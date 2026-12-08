@@ -45,11 +45,13 @@ from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = [
+    'AT_CLAIM_SHARE',
     'MEASURE_WAIT_S',
     'SELECTION_WALL_S',
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
     'boxed',
+    'claimed_mem_gb',
     'claimed_width',
     'declared_wall_s',
     'declared_worker_gb',
@@ -225,18 +227,51 @@ def selection_producer(files: Sequence[str]) -> str:
     return 'verify:' + hashlib.sha256('|'.join(sorted(files)).encode()).hexdigest()[:16]
 
 
-def learn_ended(root: Path, argv: Sequence[str], record: Path | None) -> None:
-    """Keep what the box measured of this selection's whole tree, by how it ended.
+#: The share of its memory claim a nonzero exit's peak must reach to have died OUT OF MEMORY at that claim. On
+#: Windows the job's commit limit fails an allocation rather than the box killing the tree, so an xdist worker
+#: dies ('node down: Not properly terminated') and the record says ``exit`` (c163894, a 1.453 GB claim).
+AT_CLAIM_SHARE: Final = 0.9
+
+
+def claimed_mem_gb(argv: Sequence[str]) -> float:
+    """The ``--mem-gb`` a boxed *argv* (:func:`lab_commons.box.command`) claims; ``0.0`` unboxed."""
+    for flag, value in itertools.pairwise(argv):
+        if flag == '--':
+            break
+        if flag == '--mem-gb':
+            return float(value)
+    return 0.0
+
+
+def learn_ended(root: Path, argv: Sequence[str], record: Path | None, *, claim_gb: float = 0.0) -> tuple[str, ...]:
+    """Keep what the box measured of this selection's whole tree, by how it ended; the out-of-memory cause, named.
 
     ``record_run`` prices only an exit and a memory kill (a floor that grows): a run the wall cut stopped
-    mid-climb teaches nothing, so it never refuses the next measure for memory it was never shown to need.
+    mid-climb teaches nothing, so it never refuses the next measure for memory it was never shown to need. A
+    nonzero exit whose peak reached :data:`AT_CLAIM_SHARE` of its *claim_gb* died out of memory AT that claim
+    (a worker's allocation failed under the limit): it is learned as a memory kill, so the next claim is the next
+    size, and returned as the truncation naming the size and the doors.
     """
     ended = None if record is None else read_ended(record)
     if not isinstance(ended, ProcessEnd) or ended.peak_mem_bytes <= 0:
-        return
-    run = learned.Run(ended.peak_mem_bytes / GB, ended.cpu_s, max(ended.wall_s, 1e-3))
-    producer = selection_producer(selection_files(root, argv))
-    learned.record_run(_repo(root), producer, (), run, ended=ended.reason)
+        return ()
+    peak_gb = ended.peak_mem_bytes / GB
+    failed = ended.reason == 'exit' and ended.returncode != 0
+    starved = failed and claim_gb > 0 and peak_gb >= AT_CLAIM_SHARE * claim_gb
+    run = learned.Run(max(peak_gb, claim_gb) if starved else peak_gb, ended.cpu_s, max(ended.wall_s, 1e-3))
+    files = selection_files(root, argv)
+    repo, producer = _repo(root), selection_producer(files)
+    learned.record_run(repo, producer, (), run, ended=learned.MEMORY_KILLED if starved else ended.reason)
+    if not starved:
+        return ()
+    nxt = selection_mem_gb(repo, files, 1)
+    why = (
+        f'pytest ran out of memory at {claim_gb:g} GiB: it exited {ended.returncode} at a peak of {peak_gb:.3f} GiB '
+        f'of that claim (an xdist worker that died "node down" here died of it, collection included). Learned: the '
+        f'next run claims {nxt:g} GiB. Door: re-run verify (it asks the next size), or declare the measured peak '
+        f'in pyproject.toml [tool.dev_lab.verify] worker_mem = "<size> GiB".'
+    )
+    return (why,)
 
 
 def claimed_width(argv: Sequence[str], cpu: str | None, *, xdist: bool) -> list[str]:
