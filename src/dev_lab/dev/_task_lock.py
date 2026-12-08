@@ -9,7 +9,10 @@ host. The holder deletes the record on release.
 * :func:`record` -- written by the process that took the lock; a record left by a holder that died (pid gone, or
   alive with another start time) is reaped first, said in one line;
 * :func:`describe` -- who holds it and for how long, said by a waiter and by the refusal at the end of the wait;
-* :func:`release` -- the holder's own record removed.
+* :func:`release` -- the holder's own record removed;
+* :func:`enqueue`, :func:`ahead` -- THE WAITERS' LINE: a ticket per waiter in ``task.lock.queue/``, named by its
+  arrival (ns) and pid; a waiter tries the lock only when no live ticket precedes its own (FIFO). A ticket whose pid
+  is gone is reaped by whoever reads the line.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ from lab_commons.log import emit
 from dev_lab.dev.native_session import current
 from dev_lab.supervise.reading import psutil_module
 
-__all__ = ['VERB_MAX', 'Holder', 'describe', 'gone', 'holder_path', 'read', 'record', 'release']
+__all__ = ['VERB_MAX', 'Holder', 'ahead', 'describe', 'enqueue', 'gone', 'holder_path', 'read', 'record', 'release']
 
 #: How much of a holder's command line its record keeps.
 VERB_MAX: Final = 200
@@ -143,3 +146,44 @@ def describe(lock: Path) -> tuple[str, str]:
         )
     ask = f'ask session {holder.session} what it is doing' if holder.session else f'see what pid {holder.pid} runs'
     return holder.said(), f'wait for it to finish, then retry; or {ask}'
+
+
+def _queue(lock: Path) -> Path:
+    return lock.with_name(lock.name + '.queue')
+
+
+def enqueue(lock: Path) -> Path:
+    """Take this process's ticket in *lock*'s line: a file named by its arrival (ns) and pid; the caller removes it."""
+    line = _queue(lock)
+    line.mkdir(parents=True, exist_ok=True)
+    ticket = line / f'{time.time_ns():020d}-{os.getpid()}'
+    ticket.touch()
+    return ticket
+
+
+def _alive(pid: int) -> bool:
+    psutil = psutil_module()
+    return True if psutil is None else bool(psutil.pid_exists(pid))
+
+
+#: A ticket older than this is a waiter that died without removing it: none waits past the bound, see ``LOCK_WAIT_S``.
+TICKET_STALE_S: Final = 600.0
+
+
+def ahead(lock: Path, ticket: Path) -> int:
+    """How many live waiters arrived before *ticket*; a ticket whose pid is gone, or past its age, is reaped."""
+    count = 0
+    try:
+        tickets = sorted(_queue(lock).iterdir(), key=lambda one: one.name)
+    except OSError:
+        return 0
+    for one in tickets:
+        if one.name >= ticket.name:
+            break
+        stamp, _, pid = one.name.partition('-')
+        stale = stamp.isdigit() and time.time_ns() - int(stamp) > TICKET_STALE_S * 1e9
+        if stale or (pid.isdigit() and not _alive(int(pid))):
+            one.unlink(missing_ok=True)
+            continue
+        count += 1
+    return count
