@@ -3,7 +3,7 @@
 Its tasks' queues and the inboxes of the sessions subscribed to it (never its own poster's); the tick that calls
 it is :func:`dev_lab.dev.forgefeed.poll_once`.
 
-BOARD-SEAT-WAKE: a changed issue labelled :data:`BOARD` has its new comments read (one read per changed board, from
+BOARD-SEAT-WAKE: a changed issue labeled :data:`BOARD` has its new comments read (one read per changed board, from
 its own cursor); a comment line opening ``**<SEAT>:**`` or ``**<SEAT> or <SEAT>:**`` (:data:`SEAT_LINE`), each SEAT
 a seat the task ledger assigns (:func:`ledger_seats`), wakes every session here whose subscribed tasks that seat
 holds (:func:`session_seats`) with the comment's id and first line -- once per session (:func:`wake`).
