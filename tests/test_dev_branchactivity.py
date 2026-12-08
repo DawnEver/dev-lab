@@ -115,7 +115,10 @@ def test_prefetch_reads_every_branch_once_and_concurrently() -> None:
             meet.wait()
             return super().call(method, path, body, landed)
 
-    answers = {f'{route}pr/a': {'updated_at': '2026-11-25T09:00:00Z'}, f'{route}pr/b': {'updated_at': ''}}
+    answers: dict[str, object] = {
+        f'{route}pr/a': {'updated_at': '2026-11-25T09:00:00Z'},
+        f'{route}pr/b': {'updated_at': ''},
+    }
     forge = Meeting(GITEA, answers)
     activity = ForgeActivity(forge, 'integrate/main')
     activity.prefetch(['pr/a', 'pr/b', 'pr/a'])

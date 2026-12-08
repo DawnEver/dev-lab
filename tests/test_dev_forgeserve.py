@@ -1243,7 +1243,7 @@ def _produce_one(monkeypatch, tmp_path: Path, proc: _Proc, **kwargs: object) -> 
     kwargs.setdefault('spawn', lambda *_a, **_k: proc)
     return forgeproduce.produce(
         tmp_path, item, client=_client, say=lambda _l: None,
-        lease=timedelta(hours=6), renew_s=30.0, fetch=lambda _root: None, **kwargs,
+        lease=timedelta(hours=6), renew_s=30.0, fetch=lambda _root: None, **cast('dict[str, Any]', kwargs),
     )  # fmt: skip
 
 

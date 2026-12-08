@@ -339,17 +339,6 @@ def _problems(root: Path, *, granted: Callable[[], bool] | None = None) -> list[
     return found + judge(freeze, lambda p: index_object(root, p)) + rows_parse(root, freeze)
 
 
-def _base_freeze(root: Path, base: str | None) -> Freeze | None:
-    """The freeze file as commit *base* holds it; ``None`` when it holds none (or *base* is none or unreadable)."""
-    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
-
-    found = git_or_none(root, 'show', f'{base}:{FREEZE_FILE}') if base else None
-    try:
-        return parse(found.decode('utf-8')) if found is not None else None
-    except ValueError:
-        return None
-
-
 def _provisional_problems(root: Path, message: str) -> list[str]:
     """The commit-msg judgment of a receipt the staged freeze file lacks: admitted only by a valid forum pass."""
     if not declared(root) or (text := _staged(root, FREEZE_FILE)) is None:
@@ -650,6 +639,7 @@ def _request(root: Path, now: datetime, picked: list[str] | None = None, *, whol
     freeze = parse(text.decode('utf-8'))  # a malformed draft is refused before the user spends a code
     repo = repo_name(root)
     if whole_file:
+        what = 'the whole freeze file'
         want, approves = subject(repo, text), {'freeze': text.decode('utf-8').replace('\r\n', '\n')}
     else:
         placed = root / RECEIPT_FILE
@@ -661,6 +651,7 @@ def _request(root: Path, now: datetime, picked: list[str] | None = None, *, whol
             msg = f'no changed frozen row awaits consent{f" among {picked}" if picked else ""}'
             raise ValueError(msg)
         want, approves = _frozen_receipts.subject(repo, rows), {'rows': [r.as_json() for r in sorted(rows)]}
+        what = '; '.join(map(str, sorted(rows)))
     digest = want.rsplit(' ', 1)[1]
     _requests(root).mkdir(parents=True, exist_ok=True)
     (_requests(root) / f'{digest}.json').write_text(json.dumps(approves, indent=2) + '\n', encoding='utf-8')
@@ -668,7 +659,6 @@ def _request(root: Path, now: datetime, picked: list[str] | None = None, *, whol
     where.mkdir(parents=True, exist_ok=True)
     request = where / f'freeze-{digest[:12]}.json'
     request.write_text(json.dumps({'action': ACTION, 'subject': want, 'params': {}}, indent=2) + '\n', encoding='utf-8')
-    what = 'the whole freeze file' if whole_file else '; '.join(map(str, sorted(rows)))
     return (
         f'wrote {request.as_posix()} for {ACTION} {want!r}, approving {what}; run '
         f'`{_python()} -m dev_lab.ops.consent grant {request.as_posix()}` (it says READY: only then ask the user for '
@@ -687,11 +677,11 @@ def _receipt(root: Path, credential: Path) -> list[str]:
         data = json.loads(credential.read_bytes().decode('utf-8'))
     except (ValueError, UnicodeError) as exc:
         return [f'{credential} is not a credential JSON: {exc}']
-    said = data.get('subject') if isinstance(data, dict) else None
+    said = cast('dict[str, object]', data).get('subject') if isinstance(data, dict) else None
     digest = said.rsplit(' ', 1)[-1] if isinstance(said, str) else ''
     asked = _requests(root) / f'{digest}.json'
     if digest and asked.is_file():
-        entry = json.loads(asked.read_text(encoding='utf-8'))
+        entry: dict[str, object] = json.loads(asked.read_text(encoding='utf-8'))
     else:
         text = _draft_freeze(root).read_text(encoding='utf-8').replace('\r\n', '\n')
         if subject(repo_name(root), text.encode('utf-8')) != said:

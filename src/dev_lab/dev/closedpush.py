@@ -41,7 +41,7 @@ import sys
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, Protocol
+from typing import TYPE_CHECKING, Final, Protocol, TypeGuard, cast
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
@@ -69,8 +69,10 @@ _UNREADABLE: Final = (ForgeCallFailed, OSError, ValueError)
 class _Close(Protocol):
     """What judging a close reads: the forge's answer, or the local record of it."""
 
-    number: int
-    head_sha: str
+    @property
+    def number(self) -> int: ...
+    @property
+    def head_sha(self) -> str: ...
 
 
 def closed_unmerged(newest: PullRequest | None) -> PullRequest | None:
@@ -102,7 +104,7 @@ def _seen(record: Path | None) -> dict[str, dict[str, object]]:
         raw = json.loads(record.read_text(encoding='utf-8'))
     except OSError, ValueError:
         return {}
-    return raw if isinstance(raw, dict) else {}
+    return cast('dict[str, dict[str, object]]', raw) if isinstance(raw, dict) else {}
 
 
 def _remember(record: Path | None, newest: dict[str, PullRequest | None], base: str) -> None:
@@ -128,7 +130,7 @@ class _Recorded:
         self.head_sha = str(raw.get('head_sha', ''))
 
 
-def _rate_limited(failed: Exception) -> bool:
+def _rate_limited(failed: Exception) -> TypeGuard[ForgeCallFailed]:
     return isinstance(failed, ForgeCallFailed) and failed.report.diagnosis is Diagnosis.RATE_LIMITED
 
 
