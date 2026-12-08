@@ -292,3 +292,47 @@ def test_a_receipt_finds_the_request_written_on_an_earlier_date(repo: Path) -> N
     assert _grant(repo, request) == ''
     assert _said(['apply']) == ''
     assert (repo / _SETTINGS).read_bytes() == b'{"a": 9}\n'
+
+
+# ---- FORMATS-MIGRATE-ONCE: a legacy whole-file receipt converts on the relock, and is refused by name elsewhere -----
+
+
+def _legacy(repo: Path) -> Path:
+    """The pre-#1775 receipt: one bare credential approving the committed freeze file, committed."""
+    placed = repo / frozen.RECEIPT_FILE
+    placed.write_text(json.dumps(_credential(frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes()))))
+    _git(repo, 'add', frozen.RECEIPT_FILE)
+    _git(repo, 'commit', '-qm', 'chore: the receipt as the old pin wrote it')
+    return placed
+
+
+def test_a_relock_across_the_format_change_converts_the_legacy_receipt_and_it_passes(repo: Path) -> None:
+    from dev_lab.dev import famfiles  # noqa: PLC0415
+
+    placed = _legacy(repo)
+    ran: list[list[str]] = []
+
+    def run(argv: list[str], root: Path) -> tuple[int, str]:  # the new pin's interpreter, in-process here
+        ran.append(argv)
+        if argv[1:3] == ['-m', 'dev_lab.dev.frozen']:
+            assert root == repo
+            return frozen.main(argv[3:], stdout=io.BytesIO()), ''
+        return 0, ''
+
+    famfiles.render_repo(repo, 'new-pin-python', run)
+    assert ['new-pin-python', '-m', 'dev_lab.dev.frozen', 'receipt', frozen.RECEIPT_FILE] in ran
+    assert [set(e) for e in _frozen_receipts.entries_of(placed.read_bytes())] == [{'freeze', 'credential'}]
+    _git(repo, 'add', frozen.RECEIPT_FILE)
+    assert _said(['commit']) == ''
+    ran.clear()
+    famfiles.render_repo(repo, 'new-pin-python', run)  # once: a converted receipt is left alone
+    assert not [argv for argv in ran if argv[1:3] == ['-m', 'dev_lab.dev.frozen']]
+
+
+def test_a_legacy_receipt_at_pre_commit_is_refused_naming_the_conversion_door(repo: Path) -> None:
+    _legacy(repo)
+    said = ' | '.join(frozen._problems(repo))  # the staged index pre-commit and the CI check judge, no grant
+    assert f'dev_lab.dev.frozen receipt {frozen.RECEIPT_FILE}' in said
+    assert 'no receipt covers' not in said
+    assert said.count('FORMATS-MIGRATE-ONCE') == 1
+    assert '\n' not in said
