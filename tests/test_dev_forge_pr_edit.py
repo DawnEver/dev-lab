@@ -133,7 +133,7 @@ def test_the_cli_retitles_and_scans_the_title_for_private_markers(server, tmp_pa
     assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'title': 'fix: plain'})]
     what, texts = _forgecli_args._PUBLISHED_TEXT['pr', 'edit']
     assert 'title' in what
-    assert 'fix: plain' in texts(argparse.Namespace(title='fix: plain', body_file=None, append_line=[]))
+    assert 'fix: plain' in texts(argparse.Namespace(title='fix: plain', body=None, body_file=None, append_line=[]))
 
 
 @pytest.mark.parametrize(('forge', 'host', 'root'), CASES)
@@ -144,6 +144,31 @@ def test_a_retitle_of_a_draft_keeps_its_wip_prefix(server, forge, host, root) ->
     _answer('PATCH', f'{root}/pulls/9', (200, _PR))
     pr_edit(_client(forge, _Loopback(server)), 9, title='fix(x): what it does now')
     assert _writes() == [('PATCH', f'{root}/pulls/9', {'title': 'WIP: fix(x): what it does now'})]
+
+
+def test_the_cli_body_sets_the_body_text(server, tmp_path: Path) -> None:
+    """`pr edit N --body B` writes B, as `pr create --body` does; argparse once read B as a --body-file path."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    _answer('PATCH', '/api/v1/repos/o/r/pulls/9', (200, _PR))
+    argv = ['pr', 'edit', '9', '--body', 'typed text']
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
+    assert _writes() == [('PATCH', '/api/v1/repos/o/r/pulls/9', {'body': 'typed text'})]
+
+
+@pytest.mark.parametrize(
+    'argv',
+    [
+        ['pr', 'edit', '9', '--body-f', 'x'],
+        ['pr', 'create', '--title', 't', '--base', 'b', '--head', 'h', '--bod', 'x'],
+    ],
+)
+def test_an_abbreviated_option_is_refused(server, tmp_path: Path, argv: list[str], capsys) -> None:
+    """No prefix silently selects another option: allow_abbrev is off on every forge parser."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    with pytest.raises(SystemExit):
+        issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server))
+    assert 'unrecognized arguments' in capsys.readouterr().err
+    assert _Recorder.received == []
 
 
 def test_a_missing_body_file_names_the_stdin_door_on_a_door_line(tmp_path: Path) -> None:
