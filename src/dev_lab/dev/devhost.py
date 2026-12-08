@@ -103,6 +103,7 @@ __all__ = [
     'notice',
     'render',
     'source_refusal',
+    'stale_reach_door',
 ]
 
 #: A key one side lacks (``None`` is not a TOML value, but a sentinel says so outright).
@@ -146,6 +147,24 @@ def cluster_reach(clone: Path, own: Mapping[str, str], family: Mapping[str, Any]
         cluster: {'reach': by, 'direct': [name for name, reach in direct.items() if reach.get(cluster) == 'direct']}
         for cluster, by in own.items()
     }
+
+
+def stale_reach_door(own: Mapping[str, Any], clusters: list[str]) -> str | None:
+    """The render door when the machine file lacks *clusters*' reach that its config source declares, else ``None``.
+
+    *own* is the machine file's ``[devhost]``: the host file it names declaring every cluster's ``[dev] hpc_reach``
+    makes the machine file a stale render; no source here, or one lacking a cluster, is ``None``.
+    """
+    host, source = own.get('host'), own.get('source')
+    if not host or not source or not (path := Path(source) / host_file(host)).is_file():
+        return None
+    try:
+        declared_reach = _reach_of(host, _read(path), _read(Path(source) / 'family.toml'))
+    except OSError, tomllib.TOMLDecodeError:
+        return None
+    if not set(clusters) <= set(declared_reach):
+        return None
+    return f'{running_interpreter()} -m dev_lab.dev.devhost render --host {host} --from {source} --write'
 
 
 def render(clone: Path, host: str, live: Mapping[str, Any]) -> str:
