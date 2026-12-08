@@ -228,6 +228,35 @@ def spent_ids(ids: list[str], table: Mapping[str, Any] | None = None, *, send: S
     return {ident for ident in answers[0] if ident in ids}
 
 
+def _is_console(stream: object) -> bool:
+    """Whether *stream* is a real console input (Windows: ``GetConsoleMode`` succeeds; NUL is a char device too)."""
+    if sys.platform != 'win32':
+        return True
+    import ctypes  # noqa: PLC0415 -- Windows only
+    import msvcrt  # noqa: PLC0415 -- Windows only
+
+    try:
+        handle = msvcrt.get_osfhandle(stream.fileno())  # type: ignore[attr-defined]
+    except AttributeError, OSError, ValueError:
+        return False
+    mode = ctypes.c_uint32()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))  # type: ignore[attr-defined]
+
+
+def interactive_stdin() -> bool:
+    """Whether a user can be asked on stdin: a tty that is a real console input.
+
+    ``isatty()`` alone lies on Windows: NUL is a character device, so a background shell's stdin reports True
+    (measured 2026-12-08: ``consent grant`` prompted, died on EOF and wasted the user's code twice). The console
+    check is a fact of the handle itself; an agent-marker env read would be a second, ENV-IS-READ-ONCE-refused
+    source. An agent always passes ``--code-from``, which wins regardless (READY, then the file).
+    """
+    stdin = sys.stdin
+    if stdin is None or not stdin.isatty():
+        return False
+    return _is_console(stdin)
+
+
 def given_code(
     code: str | None, *, tty: bool | None = None, ask: Callable[[str], str] = input,
     read: Callable[[], str] = sys.stdin.readline, what: str = 'this consent',
@@ -241,7 +270,7 @@ def given_code(
         ConsentRefused: not six digits (control characters from a Windows paste, a short copy): nothing is sent.
 
     """
-    on_tty = sys.stdin.isatty() if tty is None else tty
+    on_tty = interactive_stdin() if tty is None else tty
     given = code if code is not None or on_tty else read()
     try:
         return asked_code(given, what=what, ask=ask)
@@ -436,7 +465,7 @@ def grant(
     public_key(found)  # refused here, before the user spends a code
     request = json.loads(request_file.read_text(encoding='utf-8'))
     requested(request)
-    on_tty = sys.stdin.isatty() if tty is None else tty
+    on_tty = interactive_stdin() if tty is None else tty
     if code is not None or not on_tty:  # the code was asked BEFORE this call: a preflight must have preceded the ask
         require_receipt(request, home=home, now=now())  # local: refused before any network call
     else:  # the prompt follows a green preflight, run here
