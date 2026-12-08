@@ -156,6 +156,7 @@ def survey(
     now: datetime,
     activity: Activity,
     judging: Callable[[], bool] = lambda: True,
+    prefetch: Callable[[Iterable[str]], None] = lambda _: None,
 ) -> tuple[Row, ...]:
     """Every undeclared origin branch of *root* idle past the grace, as a :class:`Row`; read from local refs.
 
@@ -165,8 +166,10 @@ def survey(
     a branch only an ``-s ours`` merge made an ancestor is UNMERGED.
 
     Ancestry is read for every branch at once (:func:`~dev_lab.dev.deletejudge.ancestry`, one git per holder, not
-    one per branch). A row reached once *judging* says no git time is left is :data:`UNJUDGED`: listed, never acted
-    on -- a false "merged" deletes work, so an unjudged row is neither merged nor stale.
+    one per branch). Every branch whose activity is asked is handed to *prefetch* first, all at once
+    (:meth:`~dev_lab.dev.branchactivity.ForgeActivity.prefetch` reads them concurrently). A row reached once
+    *judging* says no git time is left is :data:`UNJUDGED`: listed, never acted on -- a false
+    "merged" deletes work, so an unjudged row is neither merged nor stale.
 
     Raises:
         OSError: git could not list origin's refs -- an unread origin is not a clean one.
@@ -180,14 +183,16 @@ def survey(
     heads = frozenset(open_heads)
     holders = _holders(root, policy)
     ancestors = ancestry(root, holders, ORIGIN)
+    bound = branchset.max_idle / _HOUR_S
+    refs = [
+        (name, sha, datetime.fromtimestamp(int(stamp), tz=UTC))
+        for ref, sha, stamp in (line.split('\t') for line in listed.splitlines())
+        if (name := ref.removeprefix(ORIGIN)) not in keep
+    ]
+    prefetch(name for name, _, committed in refs if (now - committed).total_seconds() / _HOUR_S >= bound)
     rows: list[Row] = []
-    for line in listed.splitlines():
-        ref, sha, stamp = line.split('\t')
-        name = ref.removeprefix(ORIGIN)
-        if name in keep:
-            continue
-        committed = datetime.fromtimestamp(int(stamp), tz=UTC)
-        idle_h = idle_hours(name, committed, now=now, bound=branchset.max_idle / _HOUR_S, activity=activity)
+    for name, sha, committed in refs:
+        idle_h = idle_hours(name, committed, now=now, bound=bound, activity=activity)
         if idle_h is not None and idle_h * _HOUR_S < branchset.max_idle:
             continue
         if branchset.is_ephemeral(name) and name in heads:
@@ -234,7 +239,7 @@ def listing(
     until = clock() + budget_s
     return survey(
         root, declared_branchset(root), policy, open_heads=heads, now=now, activity=activity,
-        judging=lambda: clock() < until,
+        judging=lambda: clock() < until, prefetch=activity.prefetch,
     )  # fmt: skip
 
 
