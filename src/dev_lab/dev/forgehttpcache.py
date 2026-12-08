@@ -23,7 +23,7 @@ home):
   budget question is answered by measurement (:func:`tally`), not by reading code.
 
 Gitea is not cached here: it sends no ``ETag`` on these listings (measured 2026-11-04) and has no hourly budget; its
-pass memo is :mod:`dev_lab.dev.forgememo`.
+pass memo is :mod:`dev_lab.dev.forgememo`. Every request sent to it is still a line of the call log (:func:`log_call`).
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from typing import Final
 from lab_commons import home as _home
 from lab_commons.compute.durable import durable_text
 
-__all__ = ['TTL_S', 'Held', 'HttpCache', 'cache_for', 'cache_root', 'route', 'tally']
+__all__ = ['TTL_S', 'Held', 'HttpCache', 'cache_for', 'cache_root', 'log_call', 'route', 'tally']
 
 #: How long a GitHub read is answered without asking: long enough that one pass's (and one tick's sibling
 #: sessions') repeated reads cost one request, short enough that a poll still hears a change within a beat.
@@ -137,19 +137,38 @@ class HttpCache:
 
     def log(self, method: str, path: str, kind: str, status: int = 0, headers: Mapping[str, str] | None = None) -> None:
         """One line of the day's call log; *kind* is ``sent`` (a request, a 304 by status) or ``ttl`` (no request)."""
-        now = self.clock()
-        row = {
-            'at': round(now, 3), 'pid': os.getpid(), 'by': self._argv, 'host': self.host, 'method': method,
-            'route': route(path), 'kind': kind, 'status': status,
-            'remaining': (headers or {}).get('X-RateLimit-Remaining', ''),
-        }  # fmt: skip
-        day = cache_root() / 'calls' / f'{time.strftime("%Y-%m-%d", time.gmtime(now))}.jsonl'
-        try:
-            day.parent.mkdir(parents=True, exist_ok=True)
-            with day.open('a', encoding='utf-8') as out:
-                out.write(json.dumps(row) + '\n')
-        except OSError:
-            return
+        log_call(self.host, method, path, kind, status=status, headers=headers, now=self.clock(), by=self._argv)
+
+
+def log_call(
+    host: str,
+    method: str,
+    path: str,
+    kind: str,
+    *,
+    status: int = 0,
+    headers: Mapping[str, str] | None = None,
+    now: float | None = None,
+    by: str | None = None,
+) -> None:
+    """One line of the day's call log for any forge *host*: a cached GitHub read, or a request sent uncached.
+
+    Every request a :class:`~dev_lab.dev.forgework.Client` sends is a line -- Gitea's and GitHub's writes too -- so
+    a budget question (how many calls per hour, by whom) is answered by :func:`tally`, never estimated.
+    """
+    now = time.time() if now is None else now
+    row = {
+        'at': round(now, 3), 'pid': os.getpid(), 'by': _caller(sys.argv) if by is None else by, 'host': host,
+        'method': method, 'route': route(path), 'kind': kind, 'status': status,
+        'remaining': (headers or {}).get('X-RateLimit-Remaining', ''),
+    }  # fmt: skip
+    day = cache_root() / 'calls' / f'{time.strftime("%Y-%m-%d", time.gmtime(now))}.jsonl'
+    try:
+        day.parent.mkdir(parents=True, exist_ok=True)
+        with day.open('a', encoding='utf-8') as out:
+            out.write(json.dumps(row) + '\n')
+    except OSError:
+        return
 
 
 def cache_for(host: str, owner: str, repo: str) -> HttpCache:

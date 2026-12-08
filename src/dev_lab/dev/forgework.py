@@ -81,7 +81,7 @@ from dev_lab.dev.forgefailure import (
     rate_limited,
     retried,
 )
-from dev_lab.dev.forgehttpcache import HttpCache
+from dev_lab.dev.forgehttpcache import HttpCache, log_call
 from dev_lab.dev.forgememo import ReadMemo
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
@@ -198,6 +198,8 @@ class Client(Verbs):
         if self.http_cache is not None:
             self.http_cache.observe(said)
             self.http_cache.log(method, path, 'sent', response.status, said)
+        else:  # Gitea: no cache, no budget, but every request it is sent is still a line of the call log
+            log_call(conn.host, method, path, 'sent', status=response.status, headers=said)
         return Answer(response.status, payload, said), bool(response.will_close)
 
     def _diagnosis(self, answer: Answer, text: str, path: str) -> Diagnosis:

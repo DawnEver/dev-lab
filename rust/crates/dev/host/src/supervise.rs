@@ -171,6 +171,7 @@ mod tests {
             stable_after_ms: 60_000,
             children: vec![ChildSpec { name: "quick".into(), argv, cwd: std::env::temp_dir() }],
             policy: crate::policy::PolicyConfig::default(),
+            forge: None,
         }
     }
 

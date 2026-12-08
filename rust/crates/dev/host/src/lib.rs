@@ -2,9 +2,11 @@
 //!
 //! It reads a config Python rendered (`dev_lab.dev.devlabhost`: Python declares, Rust executes) and owns two modules:
 //! SUPERVISION (stage 0: starts every declared child service, restarts a crashed one with exponential backoff,
-//! appends its output to the dated log tree) and the POLICY (stage 1: answers PreToolUse in-process, [`policy`]).
+//! appends its output to the dated log tree), the POLICY (stage 1: answers PreToolUse in-process, [`policy`]) and,
+//! opt-in, the FORGE relay (stage 2: each session's events from the machine's one forge reader, [`forge`]).
 //! Everything is served on loopback behind the per-user bearer token the resident hook service already uses.
 
+pub mod forge;
 pub mod http;
 pub mod policy;
 pub mod supervise;
@@ -41,6 +43,9 @@ pub struct Config {
     pub children: Vec<ChildSpec>,
     /// The PreToolUse policy's declaration.
     pub policy: policy::PolicyConfig,
+    /// The forge relay's declaration (stage 2, opt-in): absent, `/forge/...` is answered 404.
+    #[serde(default)]
+    pub forge: Option<forge::ForgeConfig>,
 }
 
 /// One supervised child service.
@@ -157,6 +162,7 @@ mod tests {
             stable_after_ms: 1,
             children: vec![],
             policy: policy::PolicyConfig::default(),
+            forge: None,
         };
         let path = dated_log(&config, "hookserve").unwrap();
         assert!(path.starts_with(&base) && path.ends_with("host/hookserve.log"));

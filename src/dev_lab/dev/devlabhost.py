@@ -6,14 +6,16 @@
 (:data:`~dev_lab.dev.agent_wiring.SERVICE_PORT`), warmed on the checkout. Stage 1 adds the POLICY: the host answers
 ``POST /hook/PreToolUse/...`` in-process over the checkout's ``deny-rules.json`` and hands a call a row fires on to
 that child's engine (``/hook/PreToolUse?engine-only=1``); a checkout opts in with
-``agent_guard --install --transport host``.
+``agent_guard --install --transport host``. Stage 2 (opt-in, ``--forge`` on ``serve``/``start``) adds the ``forge``
+child, the machine's ONE forge reader (:mod:`dev_lab.dev.forgefeedhost`), and the host relays ``GET /forge/...`` to it:
+``forgefeed await`` subscribes there instead of polling its inbox while the host serves it.
 
 The declaration is rendered to :func:`config_path` (``~/.config/dev-lab/host.json``) on every verb, so the binary
 always reads the current one and never parses Python. Verbs::
 
     python -m dev_lab.dev.devlabhost config   # render, print the path
-    python -m dev_lab.dev.devlabhost serve    # render, run the host in the foreground
-    python -m dev_lab.dev.devlabhost start    # render, start it detached unless it answers, wait for /health
+    python -m dev_lab.dev.devlabhost serve [--forge]  # render, run the host in the foreground
+    python -m dev_lab.dev.devlabhost start [--forge]  # render, start it detached unless it answers, wait for /health
     python -m dev_lab.dev.devlabhost status   # the running host's /health
     python -m dev_lab.dev.devlabhost stop     # stop the host and its children
 
@@ -62,13 +64,21 @@ def binary(root: Path) -> Path:
     return target / 'release' / ('devlab-host.exe' if sys.platform == 'win32' else 'devlab-host')
 
 
-def declaration(root: Path, python: str, home: Path | None = None) -> dict[str, object]:
-    """The host's config for checkout *root*: its port, token, dated log base and the one child, run by *python*."""
+def declaration(root: Path, python: str, home: Path | None = None, *, forge: bool = False) -> dict[str, object]:
+    """The host's config for checkout *root*: its port, token, dated log base and children, run by *python*.
+
+    *forge* (stage 2, opt-in) adds the ``forge`` child, the machine's one forge reader, and the relay's ``forge`` block.
+    """
+    from dev_lab.dev.forgefeedhost import FORGE_PORT, WAIT_MAX_S  # noqa: PLC0415
     from dev_lab.dev.hookserve import state_path, token  # noqa: PLC0415 -- the token is made on first use
 
     token(home)
     offset = dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
     hookserve = [python, '-m', 'dev_lab.dev.hookserve', 'serve', '--port', str(SERVICE_PORT), '--warm', str(root)]
+    children = [{'name': 'hookserve', 'argv': hookserve, 'cwd': str(root)}]
+    if forge:
+        reader = [python, '-m', 'dev_lab.dev.forgefeedhost', 'serve', '--port', str(FORGE_PORT)]
+        children.append({'name': 'forge', 'argv': reader, 'cwd': str(root)})
     return {
         'port': HOST_PORT,
         'token_file': str(state_path(home)),
@@ -77,7 +87,8 @@ def declaration(root: Path, python: str, home: Path | None = None) -> dict[str, 
         'backoff_initial_ms': _BACKOFF_INITIAL_MS,
         'backoff_max_ms': _BACKOFF_MAX_MS,
         'stable_after_ms': _STABLE_AFTER_MS,
-        'children': [{'name': 'hookserve', 'argv': hookserve, 'cwd': str(root)}],
+        'children': children,
+        'forge': {'port': FORGE_PORT, 'wait_max_ms': int(WAIT_MAX_S * 1000)} if forge else None,
         'policy': {
             'rules_rel': RULES_REL,
             'engine_port': SERVICE_PORT,
@@ -90,17 +101,19 @@ def declaration(root: Path, python: str, home: Path | None = None) -> dict[str, 
     }
 
 
-def render(root: Path, home: Path | None = None) -> Path:
-    """Write *root*'s declaration to :func:`config_path`; the path."""
+def render(root: Path, home: Path | None = None, *, forge: bool = False) -> Path:
+    """Write *root*'s declaration (with the forge reader when *forge*) to :func:`config_path`; the path."""
     from dev_lab.dev.venvpointer import current_interpreter  # noqa: PLC0415
 
     path = config_path(home)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(declaration(root, current_interpreter(), home), indent=2) + '\n', encoding='utf-8')
+    path.write_text(
+        json.dumps(declaration(root, current_interpreter(), home, forge=forge), indent=2) + '\n', encoding='utf-8'
+    )
     return path
 
 
-def _run(root: Path, verb: str) -> int:
+def _run(root: Path, verb: str, *, forge: bool = False) -> int:
     import lab_commons.launch as _door  # noqa: PLC0415
 
     exe = binary(root)
@@ -109,7 +122,7 @@ def _run(root: Path, verb: str) -> int:
 
         emit(f'[devlab-host] no binary at {exe.as_posix()} -- door: {BUILD}', err=True)
         return 2
-    config = render(root)
+    config = render(root, forge=forge) if verb in {'serve', 'start'} else config_path()
     if verb != 'start':
         return _door.run([str(exe), verb, str(config)], check=False).returncode
     if _door.run([str(exe), 'status', str(config)], check=False, capture_output=True).returncode == 0:
@@ -128,7 +141,7 @@ def _run(root: Path, verb: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """``python -m dev_lab.dev.devlabhost config|serve|start|status|stop``."""
+    """``python -m dev_lab.dev.devlabhost config | serve|start [--forge] | status|stop``."""
     from dev_lab.dev.gitdirs import checkout_of  # noqa: PLC0415
 
     args = list(sys.argv[1:] if argv is None else argv)
@@ -137,10 +150,12 @@ def main(argv: list[str] | None = None) -> int:
         case ['config']:
             sys.stdout.write(f'{render(root)}\n')
             return 0
+        case [('serve' | 'start') as verb, '--forge']:
+            return _run(root, verb, forge=True)
         case [('serve' | 'start' | 'status' | 'stop') as verb]:
             return _run(root, verb)
         case _:
-            sys.stderr.write('usage: python -m dev_lab.dev.devlabhost config|serve|start|status|stop\n')
+            sys.stderr.write('usage: python -m dev_lab.dev.devlabhost config | serve|start [--forge] | status|stop\n')
             return 2
 
 

@@ -57,7 +57,14 @@ def await_events(words: Sequence[str]) -> int:
     """``await``: the session first hears the task its checkout works on (:func:`hear_task`), then waits."""
     if said := hear_task(session_named(words), Path.cwd()):
         emit(said)
-    return sessionwake.cli(words, unread=unread)
+    return sessionwake.cli(words, unread=unread, host=_host)
+
+
+def _host(session: str, wait_s: float) -> list[str] | None:
+    """The session's events through devlab-host's forge reader (stage 2, opt-in); ``None``: no host serves the forge."""
+    from dev_lab.dev.forgefeedhost import ask  # noqa: PLC0415
+
+    return ask(session, wait_s)
 
 
 def session_named(words: Sequence[str]) -> str:

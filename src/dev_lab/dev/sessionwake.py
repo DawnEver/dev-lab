@@ -55,6 +55,7 @@ __all__ = [
     'follow',
     'goal_active',
     'main',
+    'said',
     'stop_check',
 ]
 
@@ -64,6 +65,8 @@ RULE: Final = 'TASK-HEARS-ITS-FORGE-EVENTS'
 DEFAULT_TIMEOUT_S: Final = 25 * 60
 #: How often an ``await`` looks at the queue.
 POLL_S: Final = 5.0
+#: One ``--follow`` long-poll round against the host's forge reader (stage 2).
+HOST_ROUND_S: Final = 240.0
 
 
 #: The await door in a command line, however its launcher quoted it.
@@ -211,15 +214,24 @@ def follow(
     poll_s: float = POLL_S,
     sleep: Callable[[float], None] = time.sleep,
     unread: Callable[[str, str], list[str]] | None = None,
+    host: Callable[[str, float], list[str] | None] | None = None,
 ) -> None:
-    """Stream *session*'s events, each as one line the moment it lands; never returns (its caller bounds it)."""
+    """Stream *session*'s events, each as one line the moment it lands; never returns (its caller bounds it).
+
+    Given *host* (devlab-host stage 2, opt-in), each round long-polls the host's forge reader; a round the host does
+    not serve (``None``) reads the inbox itself, today's path.
+    """
     while True:
-        for line in _said(session, _forgefeed_inbox.take_events(session), unread):
+        if host is not None and (lines := host(session, HOST_ROUND_S)) is not None:
+            for line in lines:
+                emit(line, flush=True)
+            continue
+        for line in said(session, _forgefeed_inbox.take_events(session), unread):
             emit(line, flush=True)  # a pipe block-buffers: unflushed, a follower hears nothing (v1 #705)
         sleep(poll_s)
 
 
-def _said(
+def said(
     session: str, events: Sequence[_forgefeed_inbox.Event], unread: Callable[[str, str], list[str]] | None
 ) -> list[str]:
     """Each event's line; under the first event on a thread, the comments *unread* says *session* has not read."""
@@ -233,12 +245,19 @@ def _said(
     return lines
 
 
-def cli(args: Sequence[str], *, unread: Callable[[str, str], list[str]] | None = None) -> int:
+def cli(
+    args: Sequence[str],
+    *,
+    unread: Callable[[str, str], list[str]] | None = None,
+    host: Callable[[str, float], list[str] | None] | None = None,
+) -> int:
     """``await [--session <id>] [--timeout <duration> | --follow]``: the events as a prompt, or the re-arm line.
 
     ``--follow`` streams each event as one line and never exits (:func:`follow`).
 
     *unread* (session, thread key) says the thread's comments the session has not read, moving its read receipt.
+    *host* (session, wait seconds) asks devlab-host's forge reader first (stage 2, opt-in; the thread comments are
+    then read by the host's one reader); ``None`` from it -- no host serves the forge -- is today's path.
     """
     words = list(args)
     session = timeout = ''
@@ -257,10 +276,13 @@ def cli(args: Sequence[str], *, unread: Callable[[str, str], list[str]] | None =
         emit(f'{RULE}: no session to wake; run inside a harness or pass --session <native id>', err=True)
         return 1
     if streams:
-        follow(session, unread=unread)
+        follow(session, unread=unread, host=host)
     bound = parse('--timeout', timeout, 'duration', positive=True) if timeout else DEFAULT_TIMEOUT_S
-    if found := await_events(session, timeout_s=bound):
-        emit(f"{RULE}: news on this session's task:\n" + '\n'.join(_said(session, found, unread)))
+    lines = None if host is None else host(session, bound)
+    if lines is None and (found := await_events(session, timeout_s=bound)):
+        lines = said(session, found, unread)
+    if lines:
+        emit(f"{RULE}: news on this session's task:\n" + '\n'.join(lines))
     else:
         emit(f'{RULE}: nothing in {bound:.0f} s; re-arm: {await_line(session)}')
     return 0

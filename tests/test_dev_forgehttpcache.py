@@ -128,3 +128,16 @@ def test_the_hearers_tick_reads_each_path_once_across_its_sessions(server) -> No
     built(GITEA).call('GET', '/api/v1/repos/o/r/pulls')
     built(GITEA).call('GET', '/api/v1/repos/o/r/pulls')
     assert len(_gets()) == 1
+
+
+def test_every_request_sent_to_gitea_is_a_call_log_line_though_never_cached(server) -> None:
+    answer('GET', '/api/v1/repos/o/r/pulls', (200, []))
+    client = Client(GITEA, 'T', transport=Loopback(server), sleep=lambda _s: None)
+    client.call('GET', '/api/v1/repos/o/r/pulls')
+    client.call('GET', '/api/v1/repos/o/r/pulls')
+    day = next((forgehttpcache.cache_root() / 'calls').glob('*.jsonl'))
+    rows = [json.loads(line) for line in day.read_text(encoding='utf-8').splitlines()]
+    assert [(row['kind'], row['status'], row['route']) for row in rows] == [
+        ('sent', 200, '/api/v1/repos/o/r/pulls')
+    ] * 2
+    assert len(_gets()) == 2, 'PLANTED CONTROL: logged, still never cached'

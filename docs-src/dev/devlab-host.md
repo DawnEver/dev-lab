@@ -175,3 +175,67 @@ stay until the user has seen this live result. Removing them, and adding the OS 
   --pid`). The next call, and the one after it, were blocked with `[http://127.0.0.1:47614/hook/PreToolUse/if-down/
   run/dev_lab.dev.devlabhost/start]: failed; blocking because onFailure is "block"`. Afterwards the default wiring
   was restored, nothing was listening on 47613 or 47614, and the settings were identical.
+
+## Stage 2 as built
+
+Built on `pr/toolchain/devlab-host-stage2`; **opt-in, not the default** (`devlabhost start --forge`).
+
+**What today's path already was (measured, shaping assumption).** A `forgefeed await` never polled the forge: it
+polls its own inbox file every 5 s. The machine already has ONE forge reader, the hearer (`forgefeed run`), detached by
+a session's SessionStart hook and reading every declared repository once per tick through the shared read cache
+(dev-lab #1766). The forge calls a subscriber itself made were the comment reads under each changed thread
+(`sessionreceipt.unread`), one per event per subscriber. Stage 2 therefore moves the hearer and those reads into one
+supervised process, and serves events to sessions instead of each polling a file.
+
+**Language choice (native-first).** The host SUPERVISES A PYTHON CHILD, `python -m dev_lab.dev.forgefeedhost serve`,
+as it does hookserve. The poller is network and orchestration work. The forge client, its credentials, the ETag cache,
+the rate budget, the call log, the routing to tasks and sessions, and the read receipts are all Python. Native-first
+places computation in Rust; a Rust poller would be a second forge client beside the Python one, which the principle
+forbids (no twin). What Rust owns here is what it is good at: the stable port, the token, the relay and the
+restart-with-backoff.
+
+- **The child** runs the hearer loop (`forgefeed.run`) in a thread. Because the host owns its interpreter, it yields
+  only to a superseded venv, not to "not the declared tool environment". While another hearer holds the machine lock,
+  it retries every 30 s, so a machine never hears twice. It serves `GET /forge/events?session=<id>[&task=<slug>]&wait=<s>`
+  (long-poll, at most 300 s). The call subscribes the session to *task* when named, answers the moment the inbox holds
+  an event, and resolves the unread comments in the child.
+- **The host** (`rust/crates/dev/host/src/forge.rs`) relays `GET /forge/...` behind the token, on its own thread. A
+  child that does not accept gets a `503` that names the door. Without `--forge`, the route is a `404`.
+- **`forgefeed await`** (`forgefeedhost.ask`, wired through `sessionwake.cli(host=...)`) asks the host first and
+  retries a `503` within its wait. When nothing answers, or the answer is a 401 or 404, it returns `None` and falls back
+  to today's inbox poll. `--follow` long-polls in 240 s rounds and falls back round by round.
+- **The call log** now has a line for every request sent to Gitea too (`forgehttpcache.log_call`), so both forges are
+  measured.
+- **The dual path is for the trial ONLY.** The next step, after the user sees this result, removes the session's own
+  inbox poll and the hearer's SessionStart detach (`forgefeed.ensure`), makes the host's forge child the only hearer,
+  and drops `--forge` (the child becomes always-on).
+
+**Live acceptance** (`scratch/devlab_host_stage2_live.py`, Windows, 2026-12-08). It ran 3 `forgefeed await --session
+trial-s2-{a,b,c} --follow` subscribers on tasks `v1-migration`, `toolchain` and `circuits-signals`, for 10 min in each
+phase:
+
+| measure | today (3 independent awaits) | host mode (3 subscribers on the host) |
+|---|---|---|
+| events that reached all 3 subscribers | 4 (all 3 outputs identical) | 15 (all 3 outputs identical) |
+| forge calls by the subscribers' side, per hour | awaits: 78/h (13 in 10 min) | forge child: 270/h (45 in 10 min, all Gitea comment reads, 3 per event) |
+| calls per event | 3 (one comment read per subscriber) | 3 (one per subscriber, now in one process) |
+| GitHub budget spent by the subscribers' side | counted in the 78/h | 0 counted (no GitHub event in the window) |
+| forge child killed (`stoprun --pid`) | -- | restarted by the host after 5.0 s (backoff 500 ms, Python start); every subscriber got 7 more lines after the kill, with no fallback |
+| `devlabhost start --forge` | -- | 2.4 s |
+
+Findings, stated plainly:
+
+1. **The hearer handover was refused.** `stoprun` will not stop the machine hearer (pid 5272) because this session did
+   not start it, and the door it names is the user. So the stable hearer kept the lock for the whole trial. The forge
+   child served events and retried the lock every 30 s, as designed. "One reader" therefore held, but through the
+   stable hearer, not the child. Handing it over needs the user, or a `forgefeed` hand-over verb. That verb is part of
+   the removal step.
+2. **Subscribers do not share comment reads yet.** Each subscriber's read receipt differs, so N subscribers on one
+   thread still cost N comment reads per event (for GitHub, the 20 s TTL cache absorbs the repeats). Reading each
+   thread once and filtering per receipt in the child would make it 1 per event. That is the measured next gain.
+3. **The per-hour totals differ because the event rates differed** (4 events against 15). Compare the per-event cost,
+   which is 3 in both phases. Gitea calls from the old hearer (stable env, older code) were not logged during the
+   baseline. Only processes running this branch log Gitea.
+
+Afterwards everything was restored: the host was stopped, nothing listened on 47613, 47614 or 47615, the stable hearer
+5272 still held the lock, `host.json` was re-rendered without `--forge`, and the trial sessions' records were deleted.

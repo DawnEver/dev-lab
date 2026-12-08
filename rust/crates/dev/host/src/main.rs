@@ -1,10 +1,12 @@
 //! `devlab-host serve <config.json>`: supervise the declared children, answer `/health` and PreToolUse
-//! (`POST /hook/PreToolUse/...`, the policy) until `POST /stop`.
+//! (`POST /hook/PreToolUse/...`, the policy) and, when declared, relay `GET /forge/...` to the forge child (stage 2)
+//! until `POST /stop`.
 //! `devlab-host status <config.json>`: print the running host's `/health`; exit 1 when it does not answer.
 //! `devlab-host stop <config.json>`: ask the running host to stop its children and exit.
 //!
 //! The config is rendered by `python -m dev_lab.dev.devlabhost` (Python declares, Rust executes).
 
+use std::io::Write;
 use std::net::TcpStream;
 use std::path::Path;
 use std::process::ExitCode;
@@ -45,6 +47,15 @@ fn hook(policy: &Arc<Policy>, mut stream: TcpStream, request: http::Request, aut
     });
 }
 
+/// Relay one forge long-poll on its own thread: it holds for minutes, never the accept loop.
+fn relay(forge: devlab_host::forge::ForgeConfig, mut stream: TcpStream, request: http::Request) {
+    std::thread::spawn(move || {
+        let raw = devlab_host::forge::relay(&forge, &request.path, &request.authorization);
+        stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
+        let _ = stream.write_all(&raw);
+    });
+}
+
 fn serve(config: &Config, secret: &str) -> ExitCode {
     let began = Instant::now();
     let policy = match Policy::new(config.policy.clone()) {
@@ -66,6 +77,12 @@ fn serve(config: &Config, secret: &str) -> ExitCode {
         if request.method == "POST" && request.path.starts_with("/hook/PreToolUse") {
             hook(&policy, stream, request, authorized);
             continue;
+        }
+        if let (true, "GET", Some(forge)) = (authorized, request.method.as_str(), config.forge.as_ref()) {
+            if request.path.starts_with("/forge/") {
+                relay(forge.clone(), stream, request);
+                continue;
+            }
         }
         let _ = match (authorized, request.method.as_str(), request.path.as_str()) {
             (false, _, _) => http::respond(&mut stream, 401, r#"{"error":"no or stale bearer token"}"#),
