@@ -36,6 +36,7 @@ from dev_lab.dev import ciworkflows
 from dev_lab.dev.lockcheck import UNRESOLVED
 from dev_lab.dev.locklag import LAG_WINDOW, floating_lag, hours
 from dev_lab.dev.roles import CI, HOST
+from dev_lab.ops.installunits import RELOCK_NOW
 
 __all__ = ['STATE_FILE', 'WORKFLOW', 'RelockForge', 'cron_interval', 'relock_interval', 'watch']
 
@@ -52,7 +53,7 @@ _CI_DOOR: Final = (
 )
 _HOST_DOOR: Final = (
     "Door: the ops host's `[ops.relock]` duty relocks this repo -- read its journal "
-    '(`python -m dev_lab.ops --config <toml> relock` runs it once by hand), then merge the `pr/relock` PR.'
+    f'(`{RELOCK_NOW}` runs it once by hand), then merge the `pr/relock` PR.'
 )
 
 

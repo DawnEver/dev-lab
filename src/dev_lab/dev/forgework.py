@@ -75,6 +75,7 @@ from dev_lab.dev.forgefailure import (
     UNAUTHENTICATED,
     Answer,
     ForgeCallFailed,
+    RateLimit,
     diagnose,
     permission_refused,
     rate_limited,
@@ -330,9 +331,9 @@ class Client(Verbs):
         self.journal.ack(key)
         return answer
 
-    def _failed(self, report: Report, resets_at: float | None) -> ForgeCallFailed:
+    def _failed(self, report: Report, rate: RateLimit | None) -> ForgeCallFailed:
         """The failure :func:`~dev_lab.dev.forgefailure.retried` raises, carrying whether the credential was kept."""
-        return ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at)
+        return ForgeCallFailed(report, credential_kept=self._kept, rate=rate)
 
     def _attempts(self, write: Write, data: bytes | None) -> Any:  # noqa: ANN401 -- JSON
         """*data* sent as *write* through :func:`~dev_lab.dev.forgefailure.retried`, a create's probe its *landed*."""

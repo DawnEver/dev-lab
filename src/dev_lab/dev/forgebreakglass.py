@@ -81,6 +81,7 @@ from dev_lab.ops.consent.client import await_code, grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint_send, reached, receipt_path
 from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
+from dev_lab.ops.installunits import UPGRADE_NOW
 from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.totp import STEP, write_private
 
@@ -223,7 +224,7 @@ def _clamped(args: argparse.Namespace) -> tuple[float, int]:
     if above:
         msg = (
             f'no code asked: {CLAMPED}, but you asked for more ({", ".join(above)}): ask within them, or upgrade '
-            'the server (`python -m dev_lab.ops upgrade --follow` on that host) so it judges the newer ceilings'
+            f'the server so it judges the newer ceilings (its upgrade timer follows the branch; now: `{UPGRADE_NOW}`)'
         )
         raise ConsentRefused(msg)
     hours = CLAMPED_WAVE_HOURS if args.hours is None else args.hours

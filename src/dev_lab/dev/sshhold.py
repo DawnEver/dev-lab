@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import re
 import subprocess
 import sys
 import threading
@@ -71,6 +72,9 @@ from dev_lab.dev.sshholdstate import audit, forget, read_session, state_dir, sta
 from dev_lab.dev.sshholdwire import HoldRefused, PendingCode, held, live, ping, request
 from dev_lab.ops.consent.client import await_code, given_code
 from dev_lab.ops.consent.credential import ConsentRefused
+
+#: A remote refusal of the privilege itself: sudo's (no row matched) and polkit's (``systemctl`` without sudo).
+_SUDO_REFUSED: Final = re.compile(r'(?i)sudo: a password is required|interactive authentication required')
 
 __all__ = [
     'DEFAULT_MAX_HOURS',
@@ -338,6 +342,22 @@ def _open(args: argparse.Namespace) -> int:
     return 0 if opened else 2
 
 
+def _run(args: argparse.Namespace) -> int:
+    """``run``: the command on the held session, its output said; a refused privilege names the allowed forms."""
+    words = args.command[1:] if args.command[:1] == ['--'] else args.command
+    if why := msyspath.refusal(words):
+        emit(f'sshhold: {why}', err=True)
+        return 2
+    output, status = run_command(args.dest, ' '.join(words), args.timeout)
+    if output:
+        emit(output.removesuffix('\n'))  # emit ends the line itself
+    if status and _SUDO_REFUSED.search(output):
+        from dev_lab.ops.installunits import SUDO_DOOR  # noqa: PLC0415 -- read only on that refusal
+
+        emit(f'sshhold: the host refused the privilege, not the session. {SUDO_DOOR}', err=True)
+    return status
+
+
 def main(argv: list[str] | None = None) -> int:
     """The CLI; ``run`` exits with the remote status, a refusal with 2, a lost session with 255."""
     args = _parser().parse_args(argv)
@@ -348,14 +368,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.verb == 'open':
             return _open(args)
         if args.verb == 'run':
-            words = args.command[1:] if args.command[:1] == ['--'] else args.command
-            if why := msyspath.refusal(words):
-                emit(f'sshhold: {why}', err=True)
-                return 2
-            output, status = run_command(args.dest, ' '.join(words), args.timeout)
-            if output:
-                emit(output.removesuffix('\n'))  # emit ends the line itself
-            return status
+            return _run(args)
         if args.verb == 'credential':
             emit(store_credential(args.dest, args.url, args.login, sys.stdin.readline().strip()))
         elif args.verb == 'probe':  # the open's first step alone: no code is read

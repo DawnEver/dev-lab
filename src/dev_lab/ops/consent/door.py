@@ -61,6 +61,7 @@ from dev_lab.ops.consent.actions import ACTIONS, read_answer
 from dev_lab.ops.consent.credential import FIELDS, ConsentRefused
 from dev_lab.ops.consent.plan import Plan, not_registered, unregistered
 from dev_lab.ops.httpsclient import https_send
+from dev_lab.ops.installunits import UPGRADE_NOW
 from dev_lab.ops.sshca import CertRefused, admits
 from dev_lab.ops.totp import write_private
 
@@ -105,8 +106,8 @@ CLIENT_UPGRADE: Final = (
 )
 #: The door of an issuer older than its client.
 ISSUER_UPGRADE: Final = (
-    "the consent issuer's dev-lab is older than this client: upgrade the issuer host (its `ops upgrade --follow` "
-    'timer installs [ops.upgrade] follow), then ask again'
+    "the consent issuer's dev-lab is older than this client: upgrade the issuer host (its upgrade-follow timer "
+    f'installs [ops.upgrade] follow; now: `{UPGRADE_NOW}`), then ask again'
 )
 #: How long a recorded green preflight offers its plan for a code: 24 h (user ruling 2026-11-22). It bounds how old
 #: the proof "the agent preflighted before it asked" may be. It was 3600 s with no recorded reason, and a user's
