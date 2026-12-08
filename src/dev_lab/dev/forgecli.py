@@ -176,7 +176,7 @@ def main(argv: Sequence[str], *, deadline_s: float = forgedeadline.DEADLINE_S) -
     if behind := env_behind_lock(argv, Path.cwd()):  # local and quick: said before the deadline clock starts
         emit(behind, err=True)
     code = forgedeadline.bounded(
-        lambda: forgegittimeout.bounded(lambda: _route(list(argv))),
+        lambda: forgegittimeout.bounded(lambda: _rate_limit_refused(list(argv))),
         argv,
         deadline_s=deadline_s,
     )
@@ -207,6 +207,23 @@ def env_behind_lock(args: Sequence[str], cwd: Path) -> str | None:
     return (f'ENV-BEHIND-LOCK: forge {" ".join(args[:2])} runs older code than {root.as_posix()} locks: '
             f'{stale} Or follow the checkout: {own} -m dev_lab.dev.venvfollow --root {root.as_posix()} '
             '(a forge verb runs on: the env blocks only verbs that run the checkout code)')  # fmt: skip
+
+
+def _rate_limit_refused(args: list[str]) -> int:
+    """*args* routed; a forge call that ended on a spent rate limit, from ANY verb, is refused by name with exit 1.
+
+    MEASURED 2026-12-07: ``pr breakglass`` in a batch died with a raw traceback inside ``paused(client)`` on GitHub's
+    403 rate limit; the refusal names the reset, the quota left and the door (``retry after HH:MM:SS UTC``).
+    """
+    from dev_lab.dev.forgefailure import ForgeCallFailed  # noqa: PLC0415 -- kept off the light start
+
+    try:
+        return _route(args)
+    except ForgeCallFailed as failed:
+        if failed.rate is None:
+            raise
+        emit(f'forge {" ".join(args[:2])}: {failed.rate.refusal()}', err=True)
+        return 1
 
 
 def _route(args: list[str]) -> int:

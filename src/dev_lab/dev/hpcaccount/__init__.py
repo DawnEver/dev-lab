@@ -195,6 +195,8 @@ def _tick(argv: list[str]) -> int:
     args = parser.parse_args(argv)
 
     def body(wall: tickwall.Wall | None) -> int:
+        if tick.skipped(args.repos, home=Path.home()):
+            return 0  # the reason is in the tick log; the cluster is slow, so this tick adds no load
         return max(tick.tick(name, home=Path.home(), wall=wall, request=args.request) for name in args.repos)
 
     if args.lock is None:

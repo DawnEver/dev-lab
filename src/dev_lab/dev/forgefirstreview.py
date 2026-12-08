@@ -57,7 +57,7 @@ _FINDINGS: Final = '\nFindings:\n'
 _FORGE: Final = 'python -m dev_lab.dev.forge review'
 _GRANT: Final = (
     'python -m dev_lab.dev.hpcaccount.session request [--task SLUG] > req.json && '
-    'python -m dev_lab.ops.consent grant req.json --code <code>'
+    'python -m dev_lab.ops.consent grant req.json (it says READY: only then ask for the code)'
 )
 
 

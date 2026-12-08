@@ -75,7 +75,7 @@ FAMILY_KINDS: Final[dict[str, dict[str, frozenset[str]]]] = {
     'parts': {'.': frozenset(), '*': frozenset({'.gz', '.tmp'})},  # platformparts: run records per head, durable
     'metrics': {'.': frozenset({'.jsonl'})},  # metrics: one line per event, by event kind
     'walls': {'.': frozenset({'.jsonl'})},  # walls: one line per wall an agent hit
-    'consent': {'.': frozenset({'.json'})},  # devhostadmit, forgeenroll, frozen, ops.secretplace: requests
+    'consent': {'.': frozenset({'.json', '.code'})},  # requests; .code: a code awaited at READY
     'units': {'.': frozenset({'.json'})},  # unit_slices: the slice table
     'purge': {'.': frozenset({'.jsonl'})},  # purge: one line per removed directory
     'land': {'.': frozenset({'.jsonl'})},  # forgeland: one line per PR outcome of a landing pass

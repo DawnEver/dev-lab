@@ -24,7 +24,7 @@ branch's task -- so an expired credential, another session's or task's, or a bra
 Granting it (the code is the USER's, CONSENT-CODE-FROM-THE-USER)::
 
     python -m dev_lab.dev.hpcaccount.session request [--task SLUG] [--hours H] > <request.json>
-    python -m dev_lab.ops.consent grant <request.json> --code <the user's code>
+    python -m dev_lab.ops.consent grant <request.json> (it says READY: only then ask for the code)
     python -m dev_lab.dev.hpcaccount.session status      # which identity gives this session the role
 """
 

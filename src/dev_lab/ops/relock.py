@@ -41,7 +41,7 @@ from lab_commons.config import CONFIG_ENV, FAMILY_TABLE
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.ops.clones import CloneUnusable, declared, git, sync
+from dev_lab.ops.clones import CloneUnusable, declared, git, read_only_helper, sync
 from dev_lab.ops.config import OpsConfig, repo_name
 
 __all__ = ['TIMEOUT_S', 'Outcome', 'credential_overlay', 'family_overlay', 'run']
@@ -70,12 +70,13 @@ Relock = Callable[[list[str], Path], tuple[int, str]]
 def credential_overlay(credentials: str) -> dict[str, str]:
     """The environment overlay giving every git a child starts ``credential.helper`` reading *credentials*.
 
-    Git's ``GIT_CONFIG_COUNT`` keys, so a git anywhere -- uv's cache included -- authenticates as the promote identity.
+    Git's ``GIT_CONFIG_COUNT`` keys, so a git anywhere -- uv's cache included -- authenticates as the promote identity;
+    the helper is :func:`~dev_lab.ops.clones.read_only_helper`, so no git ever writes or locks beside the file.
     """
     return {
         'GIT_CONFIG_COUNT': '1',
         'GIT_CONFIG_KEY_0': 'credential.helper',
-        'GIT_CONFIG_VALUE_0': f'store --file={credentials}',
+        'GIT_CONFIG_VALUE_0': read_only_helper(credentials),
     }
 
 
