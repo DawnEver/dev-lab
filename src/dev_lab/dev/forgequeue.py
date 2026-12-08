@@ -169,6 +169,7 @@ def forge_queue(
         declare=declare,
         judging=lambda: clock() < until,
         history=history.fresh,
+        prefetch_ages=history.prefetch_fresh,
     )  # fmt: skip
     waiting, in_flight = _standing(found, history, now)
     cost = expected_cost(learned(origin_url(root)), schedule.prior_cost_h)

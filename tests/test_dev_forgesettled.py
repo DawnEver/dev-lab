@@ -147,3 +147,19 @@ def test_the_previous_head_of_a_pr_is_remembered_across_ticks(tmp_path: Path) ->
     assert SettledHistories(forge).previous_head(7, 'b' * 40) == 'a' * 40, 'moved: the head it left'
     assert SettledHistories(forge).previous_head(8, 'c' * 40) == '', 'another PR is its own'
     assert SettledHistories(forge).previous_head(7, 'b' * 40) == 'b' * 40
+
+
+def test_prefetch_fresh_probes_every_kept_head_once_and_the_fresh_read_asks_no_more(tmp_path: Path) -> None:
+    """v1 2026-12-08: ``forge queue`` probed 187 kept heads one by one (5.8 s); the probes now run at once.
+
+    PLANTED CONTROL: a request asked on a kept head is still seen -- the prefetched probe reads its history again.
+    """
+    forge = _cached(tmp_path)
+    _post(forge, BASE, 'success', 'scope=full ran=3 hands=-')
+    SettledHistories(forge)(SHA)  # kept
+    _ask(forge)
+    read = SettledHistories(forge)
+    read.prefetch_fresh([SHA, SHA])
+    asked = len(forge.asked)
+    assert [one.context for one in read.fresh(SHA)] == ['tests/base', 'request/tests']
+    assert len(forge.asked) == asked, 'a prefetched probe was asked again'
