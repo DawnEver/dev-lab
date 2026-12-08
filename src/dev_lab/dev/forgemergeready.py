@@ -20,6 +20,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.branchset import declared_branchset
 from dev_lab.dev.forge import fetch_origin
+from dev_lab.dev.forgeadmission import fetch_pull
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import waiting
@@ -40,6 +41,7 @@ from dev_lab.dev.lanepolicy import (
 )
 from dev_lab.dev.reviewturn import review_turn
 from dev_lab.dev.roles import CI, MERGE, roles_at
+from dev_lab.dev.trialmerge import present
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
@@ -85,7 +87,7 @@ def ready(root: Path, client: Client, number: int) -> str:
         _decide(client, pull.head_sha, 'pending', EXTERNAL)
         return f'#{number} {pull.head_sha[:12]} {MERGE_READY_CONTEXT} pending: {EXTERNAL}'
     else:
-        decision = judged(root, client, policy, branch=pull.head, number=number, head=pull.head_sha)
+        decision = _judged(root, client, policy, pull)
         if undeclared:
             decision = dataclasses.replace(decision, notes=(*decision.notes, UNDECLARED_INTEGRATION))
     missing = decision.missing
@@ -105,6 +107,13 @@ def ready(root: Path, client: Client, number: int) -> str:
     if unpassed := decision.unreviewed or decision.review:
         client.issue_comment(number, f'Merged WITHOUT a passing review (advisory) -- {unpassed}')
     return said
+
+
+def _judged(root: Path, client: Client, policy: Policy, pull: PullRequest) -> Decision:
+    """:func:`judged` on *pull*'s head, fetched first when absent: a run started for an older head reads the new one."""
+    if not present(root, (pull.head_sha,)):  # document-lab#170: else git cannot compare it and the post is error
+        fetch_pull(root, policy.integration, pull.number)
+    return judged(root, client, policy, branch=pull.head, number=pull.number, head=pull.head_sha)
 
 
 def _stopped(client: Client, pull: PullRequest) -> str:
