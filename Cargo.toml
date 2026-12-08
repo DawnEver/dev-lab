@@ -1,0 +1,15 @@
+# The dev-lab Rust workspace (docs-src/dev/native-speed.md section 2.3): the tree mirrors src/dev_lab.
+[workspace]
+resolver = "3"
+members = ["rust/crates/dev/gate"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+publish = false
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "unwind"

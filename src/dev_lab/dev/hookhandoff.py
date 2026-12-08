@@ -36,9 +36,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final, cast
 
 from lab_commons.compute.durable import durable_text
-from lab_commons.liveness import creation_stamp, still_the_same_process
 
-from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.gitdirs import git_dir
 
 if TYPE_CHECKING:
@@ -103,6 +101,8 @@ def _read_json(path: Path) -> dict[str, Any] | None:
 def _alive(held: object) -> bool:
     """Whether *held* (``{'pid', 'created'}``) names a live process; a recycled pid, or anything torn, does not."""
     try:
+        from lab_commons.liveness import still_the_same_process  # noqa: PLC0415 -- off the hook's common path
+
         return isinstance(held, dict) and still_the_same_process(int(held['pid']), held.get('created'))
     except KeyError, TypeError, ValueError:
         return False
@@ -115,6 +115,8 @@ def runner_alive(queue: Path) -> bool:
 
 def detach(root: Path, job: Path) -> None:
     """Start the runner for *job*'s queue in *root*, outliving the hook and opening no window."""
+    from dev_lab.dev.backgroundrun import detach_argv  # noqa: PLC0415 -- 1 s of imports, only when a job starts
+
     detach_argv(root, ['-m', 'dev_lab.dev.hookdispatch', '--background', str(job)])
 
 
@@ -138,6 +140,8 @@ def _write(cwd: Path, event: str, text: str, wires: Sequence[Wire], *, root: Pat
     path = queue / f'{time.time_ns()}-{next(_SEQ):06d}-{os.getpid()}-{_UNSAFE.sub("_", event)}{suffix}'
     body: dict[str, Any] = {'event': event, 'payload': text, 'rows': [w.name for w in wires], 'root': str(root or cwd)}
     if suffix == PENDING:
+        from lab_commons.liveness import creation_stamp  # noqa: PLC0415 -- off the hook's common path
+
         body['writer'] = {'pid': os.getpid(), 'created': creation_stamp(os.getpid())}
     durable_text(path, json.dumps(body))
     return path
@@ -200,6 +204,8 @@ def _orphans(queue: Path) -> bool:
 @contextlib.contextmanager
 def _runner(queue: Path) -> Iterator[bool]:
     lock = queue / RUNNER_LOCK
+    from lab_commons.liveness import creation_stamp  # noqa: PLC0415 -- off the hook's common path
+
     me = {'pid': os.getpid(), 'created': creation_stamp(os.getpid())}
     for _ in range(2):
         try:

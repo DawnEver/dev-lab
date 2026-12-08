@@ -90,19 +90,36 @@ def test_a_quarantined_launcher_is_named_with_its_restore_door(repo: Path) -> No
     assert 'restore -- .claude/hooks/py.cjs' in cause.door
 
 
-def _wired(repo: Path) -> None:
+def _wired(repo: Path, transport: str = 'command') -> None:
     hooks = repo / '.claude' / 'hooks'
     (hooks / 'deny-commands.cjs').write_text('// engine', encoding='utf-8')
     (hooks / 'deny-rules.json').write_text('[]', encoding='utf-8')
     wired: dict[str, list[dict[str, object]]] = {}
-    for row in agent_wiring.rows(repo):
-        wired.setdefault(row.event, []).append({'hooks': [{'type': 'command', 'command': row.command}]})
+    for row in agent_wiring.rows(repo, transport):
+        hook = {'type': 'http', 'url': row.url} if row.url else {'type': 'command', 'command': row.command}
+        wired.setdefault(row.event, []).append({'hooks': [hook]})
     (repo / '.claude' / 'settings.json').write_text(json.dumps({'hooks': wired}), encoding='utf-8')
 
 
 def test_rendered_wiring_has_no_cause(repo: Path) -> None:
     _wired(repo)
     assert hookslive.wiring_causes(repo) == []
+
+
+def test_http_transport_wiring_has_no_cause(repo: Path) -> None:
+    _wired(repo, 'http')
+    assert hookslive.wiring_causes(repo) == []
+
+
+def test_an_http_wiring_missing_a_row_is_stale(repo: Path) -> None:
+    _wired(repo, 'http')
+    settings = repo / '.claude' / 'settings.json'
+    document = json.loads(settings.read_text(encoding='utf-8'))
+    del document['hooks']['Stop']
+    settings.write_text(json.dumps(document), encoding='utf-8')
+    (cause,) = hookslive.wiring_causes(repo)
+    assert cause.name == 'WIRING-STALE'
+    assert 'Stop' in cause.said
 
 
 def test_a_settings_file_missing_the_session_start_row_names_the_install_door(repo: Path) -> None:

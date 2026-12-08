@@ -45,7 +45,16 @@ from lab_commons.log import emit
 
 from dev_lab.dev import harness, native_session
 from dev_lab.dev._hook_admit import ASSUME_WIRED
-from dev_lab.dev.agent_wiring import ENGINE_REL, LAUNCHER_REL, RULES_REL, SETTINGS_REL, WIRING, WireRefused, rows
+from dev_lab.dev.agent_wiring import (
+    ENGINE_REL,
+    LAUNCHER_REL,
+    RULES_REL,
+    SETTINGS_REL,
+    TRANSPORTS,
+    WIRING,
+    WireRefused,
+    rows,
+)
 from dev_lab.dev.agenthooks import LIVE_RUN_ABSENT, METRICS_ROOT
 from dev_lab.dev.gitdirs import checkout_of, common_dir
 from dev_lab.dev.venvpath import running_interpreter
@@ -129,7 +138,7 @@ def _install_door(root: Path) -> str:
 
 
 def _settings_rows(path: Path) -> set[tuple[str, str]] | None:
-    """Every ``(event, command)`` hook row of the settings file at *path*; ``None`` when it cannot be read."""
+    """Every ``(event, command-or-url)`` hook row of the settings file at *path*; ``None`` when it cannot be read."""
     try:
         hooks: Any = json.loads(path.read_text(encoding='utf-8')).get('hooks') or {}
     except OSError, ValueError, AttributeError:
@@ -140,7 +149,8 @@ def _settings_rows(path: Path) -> set[tuple[str, str]] | None:
             inner: Any = cast('dict[str, Any]', entry).get('hooks') if isinstance(entry, dict) else None
             for hook in cast('list[Any]', inner) if isinstance(inner, list) else ():
                 if isinstance(hook, dict):
-                    found.add((event, str(cast('dict[str, Any]', hook).get('command', ''))))
+                    said = cast('dict[str, Any]', hook)
+                    found.add((event, str(said.get('url') or said.get('command', ''))))
     return found
 
 
@@ -161,10 +171,12 @@ def wiring_causes(root: Path) -> list[Cause]:
         out.append(Cause('WIRING-ABSENT', f'{SETTINGS_REL} is absent or unreadable, so no hook is wired', door))
         return out
     try:
-        want = rows(root)
+        wants = [rows(root, transport) for transport in TRANSPORTS]
     except (WireRefused, OSError, ValueError) as refused:
         return [*out, Cause('WIRING-REFUSED', f"the repo's declared hook rows are refused: {refused}", door)]
-    if missing := sorted({row.event for row in want if (row.event, row.command) not in have}):
+    # The checkout chose one transport (agent_guard --install --transport); it is live when either renders whole.
+    gaps = [sorted({row.event for row in want if (row.event, row.url or row.command) not in have}) for want in wants]
+    if missing := min(gaps, key=len):
         said = f'{SETTINGS_REL} lacks the rendered row of {", ".join(missing)}, so those hooks do not run as shipped'
         out.append(Cause('WIRING-STALE', said, door))
     return out

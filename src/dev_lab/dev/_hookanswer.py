@@ -17,14 +17,15 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Final
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Final, cast
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from dev_lab.dev.agent_wiring import Wire
 
-__all__ = ['CONTEXT_EVENTS', 'Outcome', 'answer', 'deferred_text', 'parsed']
+__all__ = ['ANSWER_CAP_BYTES', 'CONTEXT_EVENTS', 'Outcome', 'answer', 'capped', 'deferred_text', 'parsed']
 
 #: Events whose plain stdout the tool hands the model as context.
 _TEXT_IS_CONTEXT: Final = frozenset({'UserPromptSubmit', 'SessionStart'})
@@ -134,3 +135,45 @@ def _render(event: str, blocks: list[str], contexts: list[str], messages: list[s
     if messages:
         out['systemMessage'] = '\n'.join(messages)
     return json.dumps(out) if out else ''
+
+
+#: The most one hook event injects (stdout and stderr together, UTF-8 bytes); the rest spills to a log named in one
+#: line. Earned 2026-12-07: one Stop answer injected 725 KB into the session's context.
+ANSWER_CAP_BYTES: Final = 8 * 1024
+_POINTER_RESERVE: Final = 1024
+
+
+def _cut(text: str, budget: int) -> str:
+    raw = text.encode('utf-8')
+    return text if len(raw) <= budget else raw[: max(budget, 0)].decode('utf-8', 'ignore')
+
+
+def capped(said: str, notes: str, spill: Path) -> tuple[str, str]:
+    """``(said, notes)`` within :data:`ANSWER_CAP_BYTES`; past it the whole of both goes to *spill*, named in one line.
+
+    A refusal keeps its decision: only the texts are cut, the reason first in line for the budget, then the context,
+    then the system message, then the notes.
+    """
+    if len(said.encode('utf-8')) + len(notes.encode('utf-8')) <= ANSWER_CAP_BYTES:
+        return said, notes
+    spill.parent.mkdir(parents=True, exist_ok=True)
+    spill.write_text(f'--- stdout ---\n{said}\n--- stderr ---\n{notes}\n', encoding='utf-8')
+    pointer = f'[hook] answer cut at {ANSWER_CAP_BYTES // 1024} KB; the whole of it: {spill.as_posix()}'
+    budget = ANSWER_CAP_BYTES - _POINTER_RESERVE
+    out: dict[str, Any] = parsed(said) or {}
+    held = out.get('hookSpecificOutput')
+    specific: dict[str, Any] = cast('dict[str, Any]', held) if isinstance(held, dict) else {}
+    holders: tuple[tuple[dict[str, Any], str], ...] = (
+        (specific, 'permissionDecisionReason'), (out, 'reason'), (specific, 'additionalContext'), (out, 'systemMessage')
+    )  # fmt: skip
+    for holder, key in holders:
+        value = holder.get(key)
+        if isinstance(value, str):
+            holder[key] = cut = _cut(value, budget)
+            budget -= len(cut.encode('utf-8'))
+    for holder, key in ((specific, 'additionalContext'), (out, 'systemMessage')):
+        if isinstance(holder.get(key), str):
+            holder[key] = f'{holder[key]}\n{pointer}'
+            break
+    cut_notes = '\n'.join(line for line in (_cut(notes, max(budget, 0)), pointer) if line)
+    return (json.dumps(out) if out else ''), cut_notes
