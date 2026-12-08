@@ -63,7 +63,7 @@ from dev_lab.dev.lockwait import lock_wait
 from dev_lab.dev.logref import LogRef, UnverifiableLog, verify_log
 from dev_lab.dev.platformparts import part_context, part_of
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, RETRYABLE, Owner, ProducerExit, producing, release_reason
-from dev_lab.dev.reports import StepReport, read_lint, read_pytest, read_stages
+from dev_lab.dev.reports import StepReport, read_lint, read_pytest, read_stages, read_types
 from dev_lab.dev.runcache import CachedRun, record, runs
 from dev_lab.dev.skipallowance import SKIP_CEILING, MalformedAllowance, declared_skips, stale_declarations
 from dev_lab.dev.test_outcomes import OUTCOMES_DIR_VAR, CellRecorder, outcomes_dir, read_cells
@@ -468,6 +468,23 @@ class TestReadingRuff:
         report = read_lint('ruff check .', 2)
         assert report.failures == ()
         assert 'the checker erroring rather than reporting' in ' | '.join(report.truncated)
+
+
+class TestReadingTypes:
+    def test_a_crashed_pyright_is_a_named_failure_that_never_truncates_the_tests(self, tmp_path: Path) -> None:
+        """Pyright crashing is pyright's red, not a hole in the pytest proof: every test still reports."""
+        report = read_types('pyright', 2)
+        assert report.truncated == ()
+        assert report.failures == ('pyright',)
+        log = tmp_path / 'v.log'
+        log.write_text('1 passed\n', encoding='utf-8')
+        verdict = _verdict((report, StepReport(name='pytest', reported=('pytest', 't.py::a'))), log)
+        assert verdict.result.proof is not None
+        assert verdict.result.proof.complete
+
+    def test_a_clean_and_a_counted_pyright_read_as_lint(self) -> None:
+        assert read_types('pyright', 0) == read_lint('pyright', 0)
+        assert read_types('pyright', 1) == read_lint('pyright', 1)
 
 
 class TestTheSkipRatchet:
