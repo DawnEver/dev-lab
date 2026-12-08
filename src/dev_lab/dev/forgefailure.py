@@ -390,7 +390,7 @@ def retried(
         named = _seconds_until(answer.headers.get('Retry-After', ''), answer.headers.get('X-RateLimit-Reset', ''), at)
         remaining = answer.headers.get('X-RateLimit-Remaining', '')
         rate = RateLimit(None if named is None else at + named, remaining, past_cap=wait is None)
-    report = Report(label, tuple(made), DEFAULT_ATTEMPTS)
+    report = Report(label, tuple(made), DEFAULT_ATTEMPTS, repeats_persist=False)
     raise ForgeCallFailed(report, rate=rate) if failed is None else failed(report, rate)
 
 
