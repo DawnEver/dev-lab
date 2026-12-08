@@ -909,3 +909,22 @@ def test_a_checkout_chooses_its_transport_and_keeps_exactly_one_set_of_rows(
     assert not _urls(back)
     assert 'hookserve' not in json.dumps(back)
     assert agent_guard.guard_installation(repo).verdict == agent_guard.GUARDED
+
+
+def test_the_host_transport_is_opt_in_and_moves_only_the_shell_row(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``--transport host`` posts the shell row to devlab-host, fail closed; ``command`` restores today's rows."""
+    monkeypatch.setattr(Path, 'home', lambda: repo / 'home')
+    _declare(repo)
+    agent_guard.install_guard(repo)
+    before = json.loads((repo / agent_wiring.SETTINGS_REL).read_text(encoding='utf-8'))
+    assert agent_guard.transport_of(before) == 'command'  # never the default
+    assert agent_guard.report_guard(['--repo', str(repo), '--install', '--transport', 'host']) == 0
+    tracked = json.loads((repo / agent_wiring.SETTINGS_REL).read_text(encoding='utf-8'))
+    assert _urls(tracked) == [agent_wiring.host_url('PreToolUse')]
+    assert agent_guard.transport_of(tracked) == 'host'
+    assert 'devlabhost start' in json.dumps(tracked['hooks']['SessionStart'])
+    local = json.loads((repo / '.claude' / 'settings.local.json').read_text(encoding='utf-8'))
+    assert agent_wiring.SERVICE_TOKEN_ENV in local['env']
+    assert agent_guard.guard_installation(repo).verdict == agent_guard.GUARDED
+    agent_guard.install_guard(repo, transport='command')
+    assert json.loads((repo / agent_wiring.SETTINGS_REL).read_text(encoding='utf-8')) == before

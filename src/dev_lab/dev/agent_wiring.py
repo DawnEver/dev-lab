@@ -45,6 +45,9 @@ __all__ = [
     'HOOK_COMMAND',
     'HOOK_TIMEOUT_S',
     'HOOK_TRANSPORT',
+    'HOST_PORT',
+    'HOST_START',
+    'HOST_WIRE',
     'KIT_INSTALLED',
     'LAUNCHER_REL',
     'REINSTALL_COMMAND',
@@ -67,6 +70,7 @@ __all__ = [
     'dispatch_command',
     'events',
     'hook_command',
+    'host_url',
     'import_root',
     'rows',
     'service_url',
@@ -162,8 +166,11 @@ HOOK_COMMAND: Final = hook_command(DENY_FRONT)
 #: whose query names the door (:data:`SERVICE_START`). The other events fail open as their command rows do today;
 #: the tool ignores ``onFailure`` on Stop and SubagentStop.
 HOOK_TRANSPORT: Final[str] = 'command'
-#: Every transport a checkout may choose (``agent_guard --install --transport``).
-TRANSPORTS: Final = ('command', 'http')
+#: Every transport a checkout may choose (``agent_guard --install --transport``). ``'host'`` (PROPOSED,
+#: docs-src/dev/devlab-host.md stage 1, opt-in) posts the PreToolUse shell row to ``devlab-host``
+#: (:data:`HOST_PORT`), which answers a call no row fires on in-process and hands a fired one to the resident engine;
+#: every other row stays the command row, and a session start starts the host (:data:`HOST_WIRE`).
+TRANSPORTS: Final = ('command', 'http', 'host')
 #: Loopback only. ONE DECLARED PORT: the committed settings carry the URL and the tool interpolates no variable into
 #: it, so a random port could not reach the rows; a second user's service on the box is told apart by the token.
 SERVICE_HOST: Final = '127.0.0.1'
@@ -173,6 +180,17 @@ SERVICE_PORT: Final = 47613
 SERVICE_TOKEN_ENV: Final = 'DEV_LAB_HOOK_TOKEN'  # noqa: S105 -- the variable's NAME; the secret is per user
 #: The door that starts the service by hand; the session-start row runs the same verb.
 SERVICE_START: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.hookserve start'
+
+
+#: The per-user host's own loopback port (``devlab-host``, :mod:`dev_lab.dev.devlabhost`), beside the service's.
+HOST_PORT: Final = 47614
+#: The door that starts the host by hand; a refused PreToolUse names it through :func:`host_url`.
+HOST_START: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.devlabhost start'
+
+
+def host_url(event: str) -> str:
+    """The URL *event*'s row posts to under the host transport; its tail reads as the door (:data:`HOST_START`)."""
+    return f'http://{SERVICE_HOST}:{HOST_PORT}/hook/{event}/if-down/run/dev_lab.dev.devlabhost/start'
 
 
 def service_url(event: str) -> str:
@@ -313,6 +331,8 @@ _STOPS: Final = ('Stop', 'SubagentStop')
 #: The service's start at session start, under the http transport only: its OWN command row (:func:`rows`), not a
 #: handler of the dispatcher, so the transport is a fact of the checkout's settings alone and never of the package.
 SERVICE_WIRE: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.hookserve session-start'
+#: The host's start at session start, under the host transport only (its own command row, as :data:`SERVICE_WIRE`).
+HOST_WIRE: Final = HOST_START
 
 #: THE WIRING, ONE TABLE, AND EACH CHECK HAS ONE TRIGGER. Before every shell call: no handler -- a check judging a
 #: command is an engine deny row, so a shell call starts one interpreter (the journal door asks Python only on a
@@ -530,6 +550,10 @@ def events(wires: tuple[Wire, ...] = WIRING) -> tuple[str, ...]:
 
 
 def _row(event: str, matcher: str | None, command: str, transport: str) -> Row:
+    if transport == 'host':  # stage 1 moves the shell row only; the dispatcher rows stay commands
+        if command == HOOK_COMMAND:
+            return Row(event, matcher, '', HOOK_TIMEOUT_S, url=host_url(event), blocks=True)
+        return Row(event, matcher, command, HOOK_TIMEOUT_S)
     if transport == 'command' or event == SELF_HEAL_EVENT:
         return Row(event, matcher, command, HOOK_TIMEOUT_S)
     if transport == 'http':
@@ -543,7 +567,8 @@ def rows(root: Path | None = None, transport: str = HOOK_TRANSPORT) -> tuple[Row
 
     A row's matcher is the union of its handlers' tools -- none when any handler sees every call -- and every row's
     timeout is :data:`HOOK_TIMEOUT_S`: the dispatcher keeps its own budget inside it and hands the rest off. With
-    *transport* ``'http'`` every row but the session start's posts to the resident service (:data:`HOOK_TRANSPORT`).
+    *transport* ``'http'`` every row but the session start's posts to the resident service (:data:`HOOK_TRANSPORT`);
+    with ``'host'`` the shell row alone posts to the host (:func:`host_url`).
 
     Raises:
         WireRefused: *root*'s declaration is refused (:func:`declared`).
@@ -559,4 +584,6 @@ def rows(root: Path | None = None, transport: str = HOOK_TRANSPORT) -> tuple[Row
         out.append(_row(event, matcher, dispatch_command(event), transport))
     if transport == 'http':
         out.append(Row(SELF_HEAL_EVENT, None, SERVICE_WIRE, HOOK_TIMEOUT_S))
+    if transport == 'host':
+        out.append(Row(SELF_HEAL_EVENT, None, HOST_WIRE, HOOK_TIMEOUT_S))
     return tuple(out)

@@ -1,14 +1,18 @@
-//! `devlab-host serve <config.json>`: supervise the declared children and answer `/health` until `POST /stop`.
+//! `devlab-host serve <config.json>`: supervise the declared children, answer `/health` and PreToolUse
+//! (`POST /hook/PreToolUse/...`, the policy) until `POST /stop`.
 //! `devlab-host status <config.json>`: print the running host's `/health`; exit 1 when it does not answer.
 //! `devlab-host stop <config.json>`: ask the running host to stop its children and exit.
 //!
 //! The config is rendered by `python -m dev_lab.dev.devlabhost` (Python declares, Rust executes).
 
+use std::net::TcpStream;
 use std::path::Path;
 use std::process::ExitCode;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
+use devlab_host::policy::{Policy, deny_body};
 use devlab_host::supervise::Supervisor;
 use devlab_host::{DOOR, HOST, Config, http, load, token};
 
@@ -19,8 +23,34 @@ fn refused(why: &str) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Judge one PreToolUse call on its own thread: a fired row waits on the engine, never on the accept loop.
+fn hook(policy: &Arc<Policy>, mut stream: TcpStream, request: http::Request, authorized: bool) {
+    let policy = Arc::clone(policy);
+    std::thread::spawn(move || {
+        let began = Instant::now();
+        let body = if authorized {
+            let judged = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                policy.judge(&request.body, &request.authorization).body()
+            }));
+            judged.unwrap_or_else(|_| {
+                deny_body(&format!("devlab-host: the policy crashed judging this call -- refused (fail closed); door: {DOOR}"))
+            })
+        } else {
+            deny_body(&format!(
+                "devlab-host refused a call without its token (DEV_LAB_HOOK_TOKEN is unset or stale in this session), so                  nothing judged it -- door: python -m dev_lab.dev.agent_guard --install --transport host (writes the token                  into .claude/settings.local.json), then restart the session"
+            ))
+        };
+        stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
+        let _ = http::respond_timed(&mut stream, 200, &body, Some(began.elapsed().as_micros()));
+    });
+}
+
 fn serve(config: &Config, secret: &str) -> ExitCode {
     let began = Instant::now();
+    let policy = match Policy::new(config.policy.clone()) {
+        Ok(policy) => Arc::new(policy),
+        Err(why) => return refused(&format!("{why} -- door: {DOOR}")),
+    };
     let listener = match http::bind(config.port) {
         Ok(listener) => listener,
         Err(why) => return refused(&why),
@@ -33,6 +63,10 @@ fn serve(config: &Config, secret: &str) -> ExitCode {
         stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
         let Some(request) = http::read_request(&stream) else { continue };
         let authorized = http::same(&request.authorization, &want);
+        if request.method == "POST" && request.path.starts_with("/hook/PreToolUse") {
+            hook(&policy, stream, request, authorized);
+            continue;
+        }
         let _ = match (authorized, request.method.as_str(), request.path.as_str()) {
             (false, _, _) => http::respond(&mut stream, 401, r#"{"error":"no or stale bearer token"}"#),
             (true, "GET", "/health") => http::respond(&mut stream, 200, &http::health(began, &sup.snapshot())),

@@ -58,6 +58,7 @@ from dev_lab.dev.agent_wiring import (
     TRANSPORTS,
     WireRefused,
     declared,
+    host_url,
     rows,
     service_url,
 )
@@ -71,6 +72,7 @@ from dev_lab.dev.venvpath import running_interpreter
 
 #: Every URL a service row posts to starts here (the event and the door's query follow).
 _SERVICE_BASE: Final = service_url('').split('/hook/')[0] + '/hook/'
+_HOST_BASE: Final = host_url('').split('/hook/')[0] + '/hook/'
 
 __all__ = [
     'ABSENT',
@@ -272,7 +274,13 @@ def _inspect_wiring(path: Path, repo: Path) -> tuple[str, str]:
         settings = json.loads(path.read_text(encoding='utf-8'))
     except json.JSONDecodeError as error:
         return STALE, f'unreadable JSON ({error.msg}) -- the tool reads no hooks out of it'
-    return _inspect_served(settings, repo) if transport_of(settings) == 'http' else _inspect_engine_row(settings, repo)
+    match transport_of(settings):
+        case 'http':
+            return _inspect_served(settings, repo, service_url('PreToolUse'), 'the resident hook service')
+        case 'host':
+            return _inspect_served(settings, repo, host_url('PreToolUse'), 'devlab-host')
+        case _:
+            return _inspect_engine_row(settings, repo)
 
 
 def _inspect_engine_row(settings: dict[str, Any], repo: Path) -> tuple[str, str]:
@@ -289,14 +297,13 @@ def _inspect_engine_row(settings: dict[str, Any], repo: Path) -> tuple[str, str]
     return INSTALLED, f'PreToolUse {_MATCHER}: {HOOK_COMMAND}'
 
 
-def _inspect_served(settings: dict[str, Any], repo: Path) -> tuple[str, str]:
-    """The HTTP transport: a fail-closed post of every shell call to the resident service, and no drift."""
-    want = service_url('PreToolUse')
+def _inspect_served(settings: dict[str, Any], repo: Path, want: str, who: str) -> tuple[str, str]:
+    """An HTTP transport: a fail-closed post of every shell call to *want* (*who* answers it), and no drift."""
     served = [hook for hook in _hook_entries(settings) if hook.get('url') == want]
     if not served:
-        return ABSENT, f'no PreToolUse {_MATCHER} hook posts to the resident hook service ({want})'
+        return ABSENT, f'no PreToolUse {_MATCHER} hook posts to {who} ({want})'
     if served[0].get('onFailure') != 'block':
-        return STALE, 'the PreToolUse service row lacks onFailure: block, so an unreachable service lets every call run'
+        return STALE, f'the PreToolUse row to {who} lacks onFailure: block, so an unreachable {who} lets every call run'
     stale = _drift_lines(settings, repo)
     if stale:
         return STALE, '; '.join(stale) + ' -- re-install to upgrade'
@@ -314,12 +321,14 @@ def guard_installation(repo: Path) -> GuardReport:
 
 
 def transport_of(settings: dict[str, Any]) -> str:
-    """The transport *settings* is wired with: ``'http'`` when an owned row posts to the service, else the default.
+    """The transport *settings* is wired with: ``'http'``/``'host'`` by where an owned row posts, else the default.
 
     The checkout's tracked settings ARE the record of its choice (``--install --transport``); nothing else holds it.
     """
-    posts = any(json.loads(hook).get('url') for _event, _matcher, hook in _owned(settings))
-    return 'http' if posts else HOOK_TRANSPORT
+    urls = [str(json.loads(hook).get('url') or '') for _event, _matcher, hook in _owned(settings)]
+    if any(url.startswith(_HOST_BASE) for url in urls):
+        return 'host'
+    return 'http' if any(urls) else HOOK_TRANSPORT
 
 
 def wire_settings(settings: dict[str, Any], root: Path | None = None, transport: str | None = None) -> dict[str, Any]:
@@ -359,7 +368,7 @@ def _ours(hook: object) -> bool:
     fields = cast('dict[str, object]', hook)
     command, url = str(fields.get('command', '')), str(fields.get('url', ''))
     launched = Path(LAUNCHER_REL).name in command and '-m dev_lab.dev.' in command
-    return launched or Path(ENGINE_REL).name in command or url.startswith(_SERVICE_BASE)
+    return launched or Path(ENGINE_REL).name in command or url.startswith((_SERVICE_BASE, _HOST_BASE))
 
 
 def _owned(settings: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -460,8 +469,9 @@ def install_guard(
     rules whose exits do not exist in the tree reading them -- the sealed-road failure the registry
     was built to prevent.
 
-    *transport* (``'command'`` or ``'http'``) is THIS checkout's choice, written into its tracked settings as the one
-    set of rows; ``None`` keeps the transport those settings already carry (:func:`transport_of`).
+    *transport* (one of :data:`~dev_lab.dev.agent_wiring.TRANSPORTS`) is THIS checkout's choice, written into its
+    tracked settings as the one set of rows; ``None`` keeps the transport those settings already carry
+    (:func:`transport_of`).
 
     *kit* is the dev-lab rendering (default: the running one); :func:`~dev_lab.dev.trackedrender.check_render`
     decides with it whether a TRACKED file may move.
@@ -482,7 +492,7 @@ def install_guard(
         path.write_bytes(data)
     settings_path = repo / SETTINGS_REL
     wired = json.loads(settings_path.read_text(encoding='utf-8')) if settings_path.is_file() else {}
-    if transport_of(wired) == 'http':  # the rows post with the per-user token; the session reads it from local settings
+    if transport_of(wired) in {'http', 'host'}:  # the rows post with the per-user token, read from local settings
         from dev_lab.dev.hookserve import wire_token  # noqa: PLC0415 -- the service only under its transport
 
         actions.append(wire_token(repo))

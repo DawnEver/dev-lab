@@ -1,4 +1,5 @@
-//! The loopback API: `GET /health` and `POST /stop`, each behind `Authorization: Bearer <per-user token>`.
+//! The loopback API: `GET /health`, `POST /stop` and `POST /hook/PreToolUse/...` (the policy), each behind
+//! `Authorization: Bearer <per-user token>`.
 //!
 //! Plain HTTP/1.0 over `std::net`, no framework: the host's cold start is the hook budget's to spend, not a
 //! runtime's. A request without the token is answered 401 and judged nothing.
@@ -17,9 +18,13 @@ pub struct Request {
     pub method: String,
     pub path: String,
     pub authorization: String,
+    pub body: Vec<u8>,
 }
 
-/// Parse the request line and headers from *stream* (the body, if any, is ignored).
+/// The largest body read: a hook payload is a few kilobytes; a larger one is refused unread.
+const MAX_BODY: usize = 8 << 20;
+
+/// Parse the request line, headers and `Content-Length` body from *stream*.
 pub fn read_request(stream: impl Read) -> Option<Request> {
     let mut reader = BufReader::new(stream);
     let mut line = String::new();
@@ -27,18 +32,26 @@ pub fn read_request(stream: impl Read) -> Option<Request> {
     let mut words = line.split_whitespace();
     let (method, path) = (words.next()?.to_owned(), words.next()?.to_owned());
     let mut authorization = String::new();
+    let mut length = 0usize;
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header).ok()? == 0 || header.trim().is_empty() {
             break;
         }
-        if let Some((key, value)) = header.split_once(':')
-            && key.trim().eq_ignore_ascii_case("authorization")
-        {
-            authorization = value.trim().to_owned();
+        if let Some((key, value)) = header.split_once(':') {
+            if key.trim().eq_ignore_ascii_case("authorization") {
+                authorization = value.trim().to_owned();
+            } else if key.trim().eq_ignore_ascii_case("content-length") {
+                length = value.trim().parse().ok()?;
+            }
         }
     }
-    Some(Request { method, path, authorization })
+    if length > MAX_BODY {
+        return None;
+    }
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body).ok()?;
+    Some(Request { method, path, authorization, body })
 }
 
 /// Constant-time equality, so the token is not timed out of the comparison.
@@ -48,6 +61,11 @@ pub fn same(a: &str, b: &str) -> bool {
 
 /// Write one response.
 pub fn respond(stream: &mut impl Write, status: u16, body: &str) -> std::io::Result<()> {
+    respond_timed(stream, status, body, None)
+}
+
+/// Write one response; *judged_us*, when given, is reported as `X-Devlab-Judged-Us` (the time spent judging).
+pub fn respond_timed(stream: &mut impl Write, status: u16, body: &str, judged_us: Option<u128>) -> std::io::Result<()> {
     let reason = match status {
         200 => "OK",
         401 => "Unauthorized",
@@ -55,8 +73,9 @@ pub fn respond(stream: &mut impl Write, status: u16, body: &str) -> std::io::Res
     };
     write!(
         stream,
-        "HTTP/1.0 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
+        "HTTP/1.0 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n{}\r\n{body}",
+        body.len(),
+        judged_us.map_or_else(String::new, |us| format!("X-Devlab-Judged-Us: {us}\r\n"))
     )
 }
 
@@ -100,7 +119,21 @@ mod tests {
     fn reads_the_bearer() {
         let raw = b"GET /health HTTP/1.0\r\nHost: x\r\nauthorization: Bearer abc\r\n\r\n";
         let req = read_request(&raw[..]).unwrap();
-        assert_eq!(req, Request { method: "GET".into(), path: "/health".into(), authorization: "Bearer abc".into() });
+        let want = Request { method: "GET".into(), path: "/health".into(), authorization: "Bearer abc".into(), body: vec![] };
+        assert_eq!(req, want);
+    }
+
+    #[test]
+    fn reads_the_body() {
+        let raw = b"POST /hook/PreToolUse HTTP/1.1\r\nContent-Length: 4\r\n\r\n{\"a\"";
+        assert_eq!(read_request(&raw[..]).unwrap().body, b"{\"a\"");
+    }
+
+    #[test]
+    fn reports_the_judging_time() {
+        let mut out = Vec::new();
+        respond_timed(&mut out, 200, "", Some(42)).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains("X-Devlab-Judged-Us: 42\r\n"));
     }
 
     #[test]

@@ -1,9 +1,12 @@
-"""THE PER-USER HOST'S DECLARATION (PROPOSED; docs-src/dev/devlab-host.md, stage 0): Python declares, Rust executes.
+"""THE PER-USER HOST'S DECLARATION (PROPOSED; docs-src/dev/devlab-host.md, stages 0-1): Python declares, Rust executes.
 
 ``devlab-host`` (``rust/crates/dev/host``) supervises the child services this module declares and answers
 ``GET /health`` on loopback :data:`HOST_PORT` with the per-user bearer token the resident hook service already uses
-(:func:`dev_lab.dev.hookserve.token`). Stage 0 declares ONE child, the resident hook service itself
-(:data:`~dev_lab.dev.agent_wiring.SERVICE_PORT`); nothing about the hook wiring changes.
+(:func:`dev_lab.dev.hookserve.token`). It declares ONE child, the resident hook service itself
+(:data:`~dev_lab.dev.agent_wiring.SERVICE_PORT`), warmed on the checkout. Stage 1 adds the POLICY: the host answers
+``POST /hook/PreToolUse/...`` in-process over the checkout's ``deny-rules.json`` and hands a call a row fires on to
+that child's engine (``/hook/PreToolUse?engine-only=1``); a checkout opts in with
+``agent_guard --install --transport host``.
 
 The declaration is rendered to :func:`config_path` (``~/.config/dev-lab/host.json``) on every verb, so the binary
 always reads the current one and never parses Python. Verbs::
@@ -28,13 +31,12 @@ from pathlib import Path
 from typing import Final
 
 from dev_lab.dev import storage
-from dev_lab.dev.agent_wiring import SERVICE_PORT
+from dev_lab.dev._guard_repair import REPAIR_PATTERN, REPAIR_SEQUENCE
+from dev_lab.dev.agent_wiring import HOST_PORT, HOST_START, RULES_REL, SERVICE_PORT
 from dev_lab.dev.datedlog import dated_base, declared_output
 
 __all__ = ['BUILD', 'HOST_PORT', 'binary', 'config_path', 'declaration', 'main', 'render']
 
-#: The host's own loopback port, beside the hook service's.
-HOST_PORT: Final = 47614
 #: The door that builds the binary; an absent binary names it.
 BUILD: Final = 'python -m dev_lab.dev.cargobox -- cargo build --release -p devlab-host'
 _CONFIG: Final = ('.config', 'dev-lab', 'host.json')
@@ -43,6 +45,10 @@ _BACKOFF_INITIAL_MS: Final = 500
 _BACKOFF_MAX_MS: Final = 30_000
 _STABLE_AFTER_MS: Final = 60_000
 _START_WAIT_S: Final = 10.0
+#: How long a fired call waits for the engine child to accept (a cold child is warming), and the engine's own budget:
+#: both inside the row's five seconds (``HOOK_TIMEOUT_S``).
+_ENGINE_WAIT_MS: Final = 1_500
+_ENGINE_TIMEOUT_MS: Final = 3_000
 
 
 def config_path(home: Path | None = None) -> Path:
@@ -62,7 +68,7 @@ def declaration(root: Path, python: str, home: Path | None = None) -> dict[str, 
 
     token(home)
     offset = dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
-    hookserve = [python, '-m', 'dev_lab.dev.hookserve', 'serve', '--port', str(SERVICE_PORT)]
+    hookserve = [python, '-m', 'dev_lab.dev.hookserve', 'serve', '--port', str(SERVICE_PORT), '--warm', str(root)]
     return {
         'port': HOST_PORT,
         'token_file': str(state_path(home)),
@@ -72,6 +78,15 @@ def declaration(root: Path, python: str, home: Path | None = None) -> dict[str, 
         'backoff_max_ms': _BACKOFF_MAX_MS,
         'stable_after_ms': _STABLE_AFTER_MS,
         'children': [{'name': 'hookserve', 'argv': hookserve, 'cwd': str(root)}],
+        'policy': {
+            'rules_rel': RULES_REL,
+            'engine_port': SERVICE_PORT,
+            'engine_wait_ms': _ENGINE_WAIT_MS,
+            'engine_timeout_ms': _ENGINE_TIMEOUT_MS,
+            'repair_pattern': REPAIR_PATTERN,
+            'repair_door': REPAIR_SEQUENCE,
+            'host_door': HOST_START,
+        },
     }
 
 

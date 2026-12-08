@@ -15,7 +15,16 @@ from typing import TYPE_CHECKING
 import pytest
 
 from dev_lab.dev import hookserve
-from dev_lab.dev.agent_wiring import ENGINE_REL, RULES_REL, SERVICE_TOKEN_ENV, rows, service_url
+from dev_lab.dev.agent_wiring import (
+    ENGINE_REL,
+    HOOK_COMMAND,
+    HOST_WIRE,
+    RULES_REL,
+    SERVICE_TOKEN_ENV,
+    host_url,
+    rows,
+    service_url,
+)
 from dev_lab.dev.agenthooks import run_engine
 from dev_lab.dev.jsrun import node_path
 
@@ -135,6 +144,38 @@ class TestTheRenderedHttpRows:
         assert url.endswith('/hook/PreToolUse/if-down/run/dev_lab.dev.hookserve/start')
         assert '?' not in url
         assert '+' not in url
+
+
+class TestTheRenderedHostRows:
+    def test_only_the_shell_row_posts_to_the_host_and_blocks_on_failure(self) -> None:
+        posted = [row for row in rows(transport='host') if row.url]
+        assert [(row.event, row.matcher) for row in posted] == [('PreToolUse', 'Bash|PowerShell')]
+        hook = posted[0].hook()
+        assert hook['url'] == host_url('PreToolUse')
+        assert hook['onFailure'] == 'block'
+        assert hook['allowedEnvVars'] == [SERVICE_TOKEN_ENV]
+
+    def test_every_other_row_stays_its_command_and_a_session_start_starts_the_host(self) -> None:
+        host = [row for row in rows(transport='host') if not row.url]
+        command = [row for row in rows(transport='command') if row.command != HOOK_COMMAND]
+        assert [row for row in host if row.command != HOST_WIRE] == command
+        assert [row.event for row in host if row.command == HOST_WIRE] == ['SessionStart']
+
+    def test_the_host_url_names_its_door_as_a_readable_path(self) -> None:
+        assert host_url('PreToolUse').endswith('/hook/PreToolUse/if-down/run/dev_lab.dev.devlabhost/start')
+
+
+class TestTheEngineOnlyAnswer:
+    def test_it_is_the_engines_verdict_without_the_dispatcher(
+        self, service: hookserve.Service, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def no_dispatch(*_args: object) -> str:
+            msg = 'the dispatcher ran under engine_only'
+            raise AssertionError(msg)
+
+        monkeypatch.setattr(hookserve.Service, '_dispatch', staticmethod(no_dispatch))
+        assert _reason(service.answer('PreToolUse', _shell(DENIED), f'Bearer {SECRET}', engine_only=True))
+        assert service.answer('PreToolUse', _shell(ALLOWED), f'Bearer {SECRET}', engine_only=True) == ''
 
 
 class TestTheToken:

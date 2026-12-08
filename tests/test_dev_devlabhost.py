@@ -1,4 +1,8 @@
-"""The host's declaration: one child (the resident hook service), the shared token, the dated log base."""
+"""The host's declaration: its child, token, dated log base and PreToolUse policy.
+
+One child (the warmed resident hook service); the policy names the rules, the engine child's port, the repair
+pattern and the doors.
+"""
 
 from __future__ import annotations
 
@@ -8,7 +12,8 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import devlabhost
-from dev_lab.dev.agent_wiring import SERVICE_PORT
+from dev_lab.dev._guard_repair import REPAIR_PATTERN, REPAIR_SEQUENCE
+from dev_lab.dev.agent_wiring import HOST_START, RULES_REL, SERVICE_PORT
 
 
 def _checkout(tmp_path: Path) -> Path:
@@ -25,7 +30,7 @@ def test_declares_the_hook_service_as_the_one_child(tmp_path: Path) -> None:
     assert said['children'] == [
         {
             'name': 'hookserve',
-            'argv': ['py', '-m', 'dev_lab.dev.hookserve', 'serve', '--port', str(SERVICE_PORT)],
+            'argv': ['py', '-m', 'dev_lab.dev.hookserve', 'serve', '--port', str(SERVICE_PORT), '--warm', str(root)],
             'cwd': str(root),
         },
     ]
@@ -45,3 +50,14 @@ def test_an_absent_binary_names_the_build_door(tmp_path: Path, capsys: pytest.Ca
     root = _checkout(tmp_path)
     assert devlabhost._run(root, 'status') == 2
     assert devlabhost.BUILD in capsys.readouterr().err
+
+
+def test_declares_the_policy_from_the_one_source_of_each_fact(tmp_path: Path) -> None:
+    policy = devlabhost.declaration(_checkout(tmp_path), 'py', tmp_path / 'home')['policy']
+    assert isinstance(policy, dict)
+    assert policy['rules_rel'] == RULES_REL
+    assert policy['engine_port'] == SERVICE_PORT
+    assert policy['repair_pattern'] == REPAIR_PATTERN
+    assert policy['repair_door'] == REPAIR_SEQUENCE
+    assert policy['host_door'] == HOST_START
+    assert policy['engine_wait_ms'] + policy['engine_timeout_ms'] < 5_000  # inside the row's five seconds

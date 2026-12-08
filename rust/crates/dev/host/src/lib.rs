@@ -1,11 +1,12 @@
 //! devlab-host: the per-machine, per-user host for every agent tool (docs-src/dev/devlab-host.md, PROPOSED).
 //!
-//! Stage 0 owns one thing: SUPERVISION. It reads a config Python rendered (`dev_lab.dev.devlabhost`: Python
-//! declares, Rust executes), starts every declared child service, restarts a crashed one with exponential backoff,
-//! appends its output to the dated log tree, and answers `GET /health` on loopback with the per-user bearer token
-//! the resident hook service already uses. It decides nothing about any tool call.
+//! It reads a config Python rendered (`dev_lab.dev.devlabhost`: Python declares, Rust executes) and owns two modules:
+//! SUPERVISION (stage 0: starts every declared child service, restarts a crashed one with exponential backoff,
+//! appends its output to the dated log tree) and the POLICY (stage 1: answers PreToolUse in-process, [`policy`]).
+//! Everything is served on loopback behind the per-user bearer token the resident hook service already uses.
 
 pub mod http;
+pub mod policy;
 pub mod supervise;
 
 use std::fs;
@@ -38,6 +39,8 @@ pub struct Config {
     /// A child that ran this long before exiting is healthy again: its next delay restarts at the initial one.
     pub stable_after_ms: u64,
     pub children: Vec<ChildSpec>,
+    /// The PreToolUse policy's declaration.
+    pub policy: policy::PolicyConfig,
 }
 
 /// One supervised child service.
@@ -133,7 +136,9 @@ mod tests {
     #[test]
     fn load_refuses_a_path_name() {
         let body = r#"{"port":1,"token_file":"t","log_base":"l","utc_offset_s":0,"backoff_initial_ms":1,
-            "backoff_max_ms":2,"stable_after_ms":3,"children":[{"name":"../x","argv":["a"],"cwd":"."}]}"#;
+            "backoff_max_ms":2,"stable_after_ms":3,"children":[{"name":"../x","argv":["a"],"cwd":"."}],
+            "policy":{"rules_rel":"r","engine_port":1,"engine_wait_ms":1,"engine_timeout_ms":1,"repair_pattern":"^x$",
+            "repair_door":"d","host_door":"h"}}"#;
         assert!(load(&written("bad.json", body)).unwrap_err().contains("bare name"));
         let ok = body.replace("../x", "hookserve");
         assert_eq!(load(&written("ok.json", &ok)).unwrap().children[0].name, "hookserve");
@@ -151,6 +156,7 @@ mod tests {
             backoff_max_ms: 1,
             stable_after_ms: 1,
             children: vec![],
+            policy: policy::PolicyConfig::default(),
         };
         let path = dated_log(&config, "hookserve").unwrap();
         assert!(path.starts_with(&base) && path.ends_with("host/hookserve.log"));

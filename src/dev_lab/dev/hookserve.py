@@ -247,8 +247,13 @@ class Service:
         self._engines: dict[Path, _Engine] = {}
         self._lock = threading.Lock()
 
-    def answer(self, event: str, text: str, authorization: str) -> str:
-        """The body for *event*'s call with payload *text*: the JSON the command row would print, or ``''``."""
+    def answer(self, event: str, text: str, authorization: str, *, engine_only: bool = False) -> str:
+        """The body for *event*'s call with payload *text*: the JSON the command row would print, or ``''``.
+
+        *engine_only* answers the engine's verdict alone, no dispatcher row: ``devlab-host`` asks it so
+        (``POST /hook/PreToolUse?engine-only=1``) for a call a deny row fired on, its other rows staying their own
+        commands.
+        """
         import hmac  # noqa: PLC0415 -- 0.1 s of _hashlib, the service's alone
 
         if not hmac.compare_digest(authorization, f'Bearer {self.secret}'):
@@ -259,7 +264,7 @@ class Service:
         with self._lock:
             root = _root(payload)
             said = self._shell(payload, root) if event == 'PreToolUse' else ''
-            if _denied(said):
+            if engine_only or _denied(said):
                 return said
             return merged(said, self._dispatch(event, text, root))
 
@@ -392,9 +397,12 @@ def _handler(service: Service, stopped: threading.Event) -> type[BaseHTTPRequest
                 self._reply('{}')
                 stopped.set()
                 return
-            event = self.path.split('?', 1)[0].removeprefix('/hook/').split('/', 1)[0]  # the tail names the door
+            path, _, query = self.path.partition('?')
+            # devlab-host asks the engine's verdict alone; a service predating the query answers in full (fail safe)
+            engine_only = 'engine-only=1' in query.split('&')
+            event = path.removeprefix('/hook/').split('/', 1)[0]  # the tail names the door
             try:
-                body = service.answer(event, text, authorization)
+                body = service.answer(event, text, authorization, engine_only=engine_only)
             except Exception as crashed:  # noqa: BLE001 -- a crash answers, never kills the service
                 body = _deny(f'the resident hook service crashed: {crashed!r}') if event == 'PreToolUse' else ''
             self._reply(body)

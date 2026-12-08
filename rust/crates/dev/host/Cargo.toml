@@ -1,7 +1,7 @@
 [package]
 name = "devlab-host"
 version = "0.1.0"
-description = "The per-machine, per-user host for every agent tool: stage 0 supervises the declared child services (docs-src/dev/devlab-host.md)."
+description = "The per-machine, per-user host for every agent tool: supervision (stage 0) and the PreToolUse policy in-process (stage 1); docs-src/dev/devlab-host.md."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
@@ -11,6 +11,8 @@ name = "devlab-host"
 path = "src/main.rs"
 
 [dependencies]
+devlab-gate = { path = "../gate" }
+fancy-regex = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 

@@ -39,6 +39,8 @@ dependencies = [
 name = "devlab-host"
 version = "0.1.0"
 dependencies = [
+ "devlab-gate",
+ "fancy-regex",
  "serde",
  "serde_json",
 ]
