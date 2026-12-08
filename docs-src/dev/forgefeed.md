@@ -36,6 +36,14 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
   issue) in its own pyproject, `[tool.dev_lab.forum] threads = [1, 13]`; SessionStart subscribes the session to
   them by the checkout's origin, no task binding needed, and warns with the door while one is still unheard (hearer
   down, stale or not ticking; the repository under no `[repos]` entry): `dev_lab.dev.forumthreads`.
+- **The forum seat's verbs (PROPOSED, D656).** `python -m dev_lab.dev.forum watch [--repo R] [--self TAG]
+  [--seat S]... [--follow]` streams every comment repo-wide through the one forge client and a machine-local
+  cursor, marking PROPOSED, fast-review and D656 posts and dropping tidy, folded, superseded and retargeted ones;
+  `census [--seat S]... [--silent-min N] [--json]` gives each seat's last post (the seat an open ledger task or a
+  `--seat` names, else a `**TAG:**` opener) and each `origin/pr/*/integration` push, flagging SILENT and WAIT;
+  `read <id>...` prints comments whole. They are the first consumer-facing surface of the seat-presence and watch
+  layer, devlab-host stage 4 (`devlab-host.md`, `sessions` and `mailbox`): census computes presence from forge and
+  git facts today, and the host's `sessions` registry replaces that source in stage 4, the verbs unchanged.
 - **Heard at the next prompt.** Each change lands in its task's queue (`python -m dev_lab.dev.forgefeed
   task-pending <slug>` lists it); every session whose checkout is on the task's branch `pr/<slug>/integration` reads
   it once, through its own cursor. A cursor is per session and persisted under the machine home: an event
