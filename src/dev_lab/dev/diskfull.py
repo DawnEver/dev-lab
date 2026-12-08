@@ -15,6 +15,11 @@ turn such an exception into :func:`refusal`, never a traceback.
 THE REFUSAL names the volume and its free space, the largest reclaimable holders by venvprune's own judgment
 (abandoned builds and superseded environments across the checkout's family), the door, and the holders outside
 ``.venvs/`` with how to measure them (SQLite's temp volume, a per-user quota). It removes nothing: the door does.
+
+THE LASTING DOOR (2026-12-08: a 63 GB FSLogix profile at ``C:/Users/<user>`` held every ``.venvs`` and
+cargo target, 1.17 GB free, beside a ``C:`` with 255 GB free): the refusal names the host keys that move the heavy
+caches off the volume -- ``[storage.roots] venvs`` (:func:`dev_lab.dev.venvpointer.home`) and ``build``
+(:func:`dev_lab.dev.cargobox.targeted`) in this host's machine file.
 """
 
 from __future__ import annotations
@@ -23,9 +28,10 @@ import errno
 import shutil
 import sys
 from pathlib import Path
-from typing import Final
+from typing import Final, cast
 
 from lab_commons.census import processes
+from lab_commons.config import config_path
 
 from dev_lab.dev import venvprune
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
@@ -73,7 +79,9 @@ def caused(exc: BaseException) -> bool:
         if _one(one):
             return True
         todo.extend(e for e in (one.__cause__, one.__context__) if e is not None)
-        members: tuple[BaseException, ...] = one.exceptions if isinstance(one, BaseExceptionGroup) else ()
+        members: tuple[BaseException, ...] = (
+            cast('BaseExceptionGroup[BaseException]', one).exceptions if isinstance(one, BaseExceptionGroup) else ()
+        )
         todo.extend(members)
     return False
 
@@ -117,5 +125,9 @@ def refusal(exc: BaseException, root: Path, *, census: Census = processes) -> st
         f'{RULE}: a write failed for want of space ({exc}). {_volume(root)}. '
         f'Largest reclaimable environments (venvprune): {held}. '
         f'Door: {sys.executable} -m dev_lab.dev.venvprune --apply {family} (its dry run without --apply lists every '
-        f'environment it keeps and why), then rerun. Space held elsewhere: {REMEDIES["disk-full"]}'
+        f'environment it keeps and why), then rerun. Space held elsewhere: {REMEDIES["disk-full"]} '
+        f'To move the heavy caches off this volume for good, declare in this host machine file {config_path()}: '
+        f'[storage.roots] venvs = "<abs dir on a roomy volume>/{{repo}}/venvs" and '
+        f'build = "<abs dir on a roomy volume>/{{repo}}/target", then rebuild ({sys.executable} -m dev_lab.dev.dep '
+        f'--bootstrap {root}).'
     )

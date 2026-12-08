@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
-from dev_lab.dev._task_io import TaskRefused
+from dev_lab.dev._task_io import TaskRefused, refuse_if_dry
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgelabels import NotOneIssue, labeled_issues, one_labeled_issue
 from dev_lab.dev.taskjournal import superseded
@@ -187,6 +187,7 @@ def publish(found: Record, broadcast: Broadcast, number: int, *, comment: str = 
 
     A forge failure names the rebroadcast.
     """
+    refuse_if_dry('the forge broadcast')
     try:
         broadcast.edit(number, render(found))
         if comment:

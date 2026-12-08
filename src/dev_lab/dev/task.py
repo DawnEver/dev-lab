@@ -64,6 +64,7 @@ from dev_lab.dev._task_io import (
     TaskRefused,
     checkout_branches,
     commit,
+    dry_run,
     git,
     locked,
     today,
@@ -121,7 +122,7 @@ VERBS: Final = (
         'agent',
         (
             'open <slug> "<goal>" [--seat <seat>] | close <slug>... | seat <slug> <seat> | modules <slug> <module>... '
-            '| batch <file.toml>'
+            '| allocate <slug> <host> <what> | batch <file.toml>'
         ),
         (
             'ask the user: ONE `approve <code>` grants every item '
@@ -133,6 +134,15 @@ VERBS: Final = (
         'agent',
         '<slug> <module path>...',
         "set the task's TASK.md modules (D506) under the user's `modules` grant; a module another task claims refuses",
+    ),
+    (
+        'allocate',
+        'agent',
+        '<slug> <host> <account|software>',
+        (
+            "add host:what to the task's TASK.md allocations under the user's `allocate` grant; hosts-config must "
+            'record the reach (CONFIG-IS-ACCESS-TASK-IS-ALLOCATION)'
+        ),
     ),
     ('apply', 'agent', '<code>', 'apply an approved request: every item checked first, then each in order'),
     ('log', 'branch', '"<progress>"', 'a progress line'),
@@ -361,7 +371,7 @@ def _run(args: argparse.Namespace, cwd: Path) -> str:  # noqa: C901, PLR0911, PL
         if dry:
             return _dry(f'[task] would close {words[0]} and archive it to {where.as_posix()}', dry=dry)
         return f'[task] closed {words[0]}; archived to {where.as_posix()}'
-    if verb in {'request', 'apply', 'seat', 'modules'}:
+    if verb in {'request', 'apply', 'seat', 'modules', 'allocate'}:
         try:
             return _dry(taskbatch.run(verb, words, cwd=cwd, seat=args.seat or '', dry_run=dry), dry=dry)
         except taskbatch.UsageError:
@@ -448,19 +458,23 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
 
 def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
-    words = args.words
+    words, dry = args.words, args.dry_run
     if args.verb == 'next':
-        item = taskbacklog.claim(root, slug, taskbacklog.session())
+        item = taskbacklog.claim(root, slug, taskbacklog.session(), dry_run=dry)
+        if dry:
+            return _dry(f'[task] next for {slug} would claim: {item.line}', dry=dry)
         said = f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
         fix = openfix.task_line(cwd, slug)
         return f'{said}\n{fix}' if fix else said
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
-        item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate)
-        return f'[task] {slug} backlog: {item.line}'
+        item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
+                               dry_run=dry)  # fmt: skip
+        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
     if words[:1] == ['done'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
-        return f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1]).line}'
+        return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1], dry_run=dry).line}', dry=dry)
     if words[:1] == ['reopen'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
-        return f'[task] {slug} backlog: {taskbacklog.reopen(root, slug, words[1], reason=args.reason or "").line}'
+        item = taskbacklog.reopen(root, slug, words[1], reason=args.reason or '', dry_run=dry)
+        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
     if not words:
         return taskbacklog.listed(root, slug)
     raise _usage(args.verb)
@@ -514,7 +528,8 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--module')
     args = parser.parse_args(argv)
     try:
-        said = _run(args, cwd or Path.cwd())
+        with dry_run(on=args.dry_run):
+            said = _run(args, cwd or Path.cwd())
     except (
         TaskRefused,
         taskjournal.RepeatedId,

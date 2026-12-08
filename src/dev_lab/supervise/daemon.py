@@ -182,7 +182,7 @@ class Loop:
     stop: threading.Event = field(default_factory=threading.Event)
     definition: Definition | None = None
     migrate: Callable[[str], int] = boxmigrate.migrate
-    alarmed: set[str] = field(default_factory=set)
+    alarmed: set[str] = field(default_factory=set[str])
 
     def interval(self) -> int:
         """Return how long to wait between cycles.

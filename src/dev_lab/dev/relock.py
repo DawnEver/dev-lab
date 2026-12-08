@@ -106,6 +106,7 @@ __all__ = [
     'chosen',
     'detached_worktree',
     'door_upgrade',
+    'failure_line',
     'kit_spec',
     'lock_only_rerender',
     'lock_only_upgrade',
@@ -287,6 +288,13 @@ def _exit(argv: list[str], tree: Path, env: dict[str, str] | None = None) -> int
     return _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, env=env).returncode
 
 
+def _said(argv: list[str], tree: Path) -> tuple[int, str]:
+    """*argv* in *tree*, both streams captured: a renderer's exit and what it said, for the refusal to carry."""
+    done = _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, capture_output=True, text=True,
+                     encoding='utf-8', errors='replace')  # fmt: skip
+    return done.returncode, '\n'.join(part for part in (done.stdout or '', done.stderr or '') if part)
+
+
 def _net_exit(argv: list[str], tree: Path) -> int:
     """*argv* -- the render kit's uv steps, whose pip install reaches the index -- through the retry door."""
     return run_network_verb(argv, cwd=tree, timeout=DOOR_TIMEOUT_S).returncode
@@ -310,7 +318,7 @@ def _tree_python(tree: Path) -> str:
 
 
 def rerender(
-    tree: Path, *, run: Callable[[list[str], Path], int] = _exit, python: str | None = None
+    tree: Path, *, run: Callable[[list[str], Path], tuple[int, str]] = _said, python: str | None = None
 ) -> tuple[str, ...]:
     """The one door (:func:`dev_lab.dev.famfiles.render_repo`) in *tree*, under its NEW interpreter.
 
@@ -522,6 +530,15 @@ def _said_pr(said: str) -> str:
     return ''
 
 
+def failure_line(subject: str, failed: BaseException) -> str:
+    """The ``relock failed`` annotation of *failed*: ONE line, its own lines joined by `` | ``.
+
+    A reader of the line (the ops alert, ``dev_lab.ops.relock``) then keeps the tool output a multi-line cause carries.
+    """
+    said = ' | '.join(line.strip() for line in str(failed).splitlines() if line.strip())
+    return f'::error title=relock failed::{subject}: {said}'
+
+
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     """Carry the relock of ``--root`` (the CI job's and the ops duty's verb); then raise a silent relock as drift.
 
@@ -558,7 +575,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     except (OSError, ValueError) as failed:  # RelockFailed, a forge call, a refused cadence
         subject = f'the {policy.integration} lock could not be relocked'
         sound(Alarm(DRIFT, repo, subject, f'{failed}\nthe next scheduled run tries afresh', about='relock'), root=root)
-        emit(f'::error title=relock failed::{subject}: {failed}', err=True)
+        emit(failure_line(subject, failed), err=True)
         code = 1
     if (finding := relock_finding(root)) is not None:
         sound(alarm_of(repo, finding), root=root)

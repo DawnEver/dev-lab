@@ -49,7 +49,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev._task_io import GIT, TaskRefused, git, locked
+from dev_lab.dev._task_io import GIT, TaskRefused, git, locked, refuse_if_dry
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskjournal import LINE, QUESTION, scan
 from dev_lab.dev.taskledger import ledger
@@ -222,7 +222,11 @@ def _fetch_argv(root: Path) -> list[str]:
 
 
 def publish(root: Path) -> str | None:
-    """Merge origin into the ledger clone at *root*, then push it; ``None`` when published (or no origin), else why."""
+    """Merge origin into the ledger clone at *root*, then push it; ``None`` when published (or no origin), else why.
+
+    Refused inside a dry run (:func:`dev_lab.dev._task_io.dry_run`).
+    """
+    refuse_if_dry(f'the ledger publish of {root.as_posix()}')
     from dev_lab.dev.netverb import Diagnosis, run_network_verb  # noqa: PLC0415 -- the retry loop, only when a write landed
 
     if not _has_origin(root):
@@ -243,11 +247,13 @@ def publish(root: Path) -> str | None:
             return f'{unpublished}: the fetch failed: {fetched.remedy}\nDoor: {door(root)}'
         with locked(root):  # only the local merge holds the ledger lock: the fetch and the push run outside it
             refused = _merged(root)
-        if refused:
-            return refused
-        emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE}', err=True)
+            refspec = _refspec(root)  # read under the lock: the sha the merge just left
+        if refused or refspec is None:
+            detached = f'{root.as_posix()} is on no branch (detached HEAD), so no refs/heads/ destination exists'
+            return refused or f'{unpublished}: {detached}.' + chr(10) + f'Door: {door(root)}'
+        emit(f'[task] publishing {root.as_posix()}: pushing to {REMOTE} as {refspec}', err=True)
         report = run_network_verb(
-            [GIT, 'push', '-q', REMOTE, 'HEAD'],
+            [GIT, 'push', '-q', REMOTE, refspec],
             cwd=root,
             env=unlocated(),
             sleep=_sleep,
@@ -267,6 +273,18 @@ def publish(root: Path) -> str | None:
         f"another seat's push landing first; {left} local commit(s) of {root.as_posix()} stay unpublished "
         f'(never force-pushed).\nDoor: {door(root)}'
     )
+
+
+def _refspec(root: Path) -> str | None:
+    """``<sha>:refs/heads/<branch>`` for the clone's HEAD, or ``None`` on a detached HEAD.
+
+    A full destination always: git refuses a commit-object source whose destination is not a full refname.
+    """
+    code, branch = git(root, 'symbolic-ref', '--short', '-q', 'HEAD')
+    sha_code, sha = git(root, 'rev-parse', 'HEAD')
+    if code != 0 or sha_code != 0 or not branch:
+        return None
+    return f'{sha}:refs/heads/{branch}'
 
 
 def _merged(root: Path) -> str | None:

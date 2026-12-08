@@ -48,6 +48,9 @@ def test_a_write_verb_behind_the_lock_warns_naming_both_doors_and_runs_on(
     assert 'ENV-BEHIND-LOCK' in said
     assert f'dev-lab installed {_OLD[:12]}, uv.lock pins {_NEW[:12]}' in said
     assert 'dev_lab.dev.venvfollow --root' in said
+    from dev_lab.dev._walls_text import names_its_door  # noqa: PLC0415
+
+    assert names_its_door(said), 'MEASURED on a consumer: the door folded onto the cause line was recorded doorless'
     assert ran == [['pr', 'create', '--title', 't']]
 
 

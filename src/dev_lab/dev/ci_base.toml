@@ -308,7 +308,9 @@ actions = "write"
 # into integration (`forge merge ready`, no number: the ONE decision) and merges each ready head as the job token, the
 # way Gitea's merge.yml does. TRIGGERS: `status` and `schedule` run the DEFAULT branch's file (integrate/main), never a
 # PR head's, so the merging token runs no head's code; the schedule catches a status the job token posted (it starts
-# no workflow). merge-ready's own decision and a pending claim start nothing. A merge it makes starts no workflow, so
+# no workflow). A part the job token posts starts no workflow either, so the status that completes a PR is `admission`
+# (the user's token): a terminal admission runs the tick at once (learn-lab 2026-12-08: the guard skipped it and a
+# green PR waited ~11 h for the schedule). merge-ready's own decision and a pending claim start nothing. A merge it makes starts no workflow, so
 # it dispatches the merge's smoke run on integrate/main, as merge-ready does. When the decision calls a head's review
 # due (the review runs last, advisory), the `review` job below reviews it, and a later tick merges it. The tick is also
 # GitHub's RECORDS PRUNE (`forge records prune`; Gitea's is serve's tick): on the schedule, never per status event,
@@ -335,7 +337,7 @@ FAMILY_SOURCE = "${{ github.server_url }}/${{ github.repository_owner }}/"
 ["merge-tick.yml".jobs.merge-tick]
 role = "merge"  # ciworkflows renders it only where the family binds this role to ci (roles, D73)
 env = { GITHUB_TOKEN = "${{ github.token }}" }
-if = "${{ github.event_name != 'status' || (startsWith(github.event.context, 'tests/') && github.event.context != 'tests/merge-ready' && github.event.state != 'pending') }}"
+if = "${{ github.event_name != 'status' || ((github.event.context == 'admission' || (startsWith(github.event.context, 'tests/') && github.event.context != 'tests/merge-ready')) && github.event.state != 'pending') }}"
 runs-on = "ubuntu-latest"
 outputs = { due = "${{ steps.ready.outputs.due }}" }
 steps = [

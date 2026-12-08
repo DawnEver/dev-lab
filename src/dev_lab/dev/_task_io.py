@@ -12,7 +12,8 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
 
@@ -35,8 +36,10 @@ __all__ = [
     'TaskRefused',
     'checkout_branches',
     'commit',
+    'dry_run',
     'git',
     'locked',
+    'refuse_if_dry',
     'today',
 ]
 
@@ -146,8 +149,39 @@ def git(root: Path, *args: str) -> tuple[int, str]:
     return done.returncode, (done.stderr or done.stdout).strip()
 
 
+_DRY: ContextVar[bool] = ContextVar('task_dry_run', default=False)
+
+
+@contextlib.contextmanager
+def dry_run(*, on: bool) -> Generator[None]:
+    """Run a task verb as a dry run when *on*: every ledger commit, publish and lock below refuses or stands aside.
+
+    The ONE guard over every writing verb (2026-12-07: ``--dry-run backlog add`` committed and pushed a row): a verb
+    that forgets its own ``dry_run`` parameter is refused here, by name, before git or the network is reached.
+    """
+    token = _DRY.set(on)
+    try:
+        yield
+    finally:
+        _DRY.reset(token)
+
+
+def refuse_if_dry(what: str) -> None:
+    """Refuse *what* (a commit, a push, a forge write) inside a dry run, naming the gap and its door."""
+    if _DRY.get():
+        msg = (
+            f'a dry run reached {what}; nothing was committed or published, but the verb ignores --dry-run '
+            '(a mechanism gap).\nDoor: drop --dry-run to write, and report the verb so its dry path is fixed'
+        )
+        raise TaskRefused(msg)
+
+
 def commit(root: Path, message: str, *paths: str) -> None:
-    """Commit *paths* in the ledger at *root*; once the lock is released, a background publisher pushes it."""
+    """Commit *paths* in the ledger at *root*; once the lock is released, a background publisher pushes it.
+
+    Refused inside a dry run (:func:`dry_run`), before git is reached.
+    """
+    refuse_if_dry(f'the ledger commit {message!r}')
     # A path already moved by `git mv` is on neither disk nor index: `add` would refuse it; `commit` records it.
     present = [p for p in paths if (root / p).exists()]
     status, said = git(root, 'add', '-A', '--', *present) if present else (0, '')
@@ -181,7 +215,7 @@ def _publish(root: Path) -> None:
 
 
 @contextlib.contextmanager
-def locked(root: Path) -> Iterator[None]:
+def locked(root: Path) -> Generator[None]:
     """Hold the ledger's write lock for the block; waiters QUEUE first-come first-served, at most :data:`LOCK_WAIT_S`.
 
     Each waiter takes a ticket (``.git/task.lock.queue/<ns>-<pid>``) and tries the lock only at the head of the live
@@ -191,6 +225,9 @@ def locked(root: Path) -> Iterator[None]:
     inside the block is handed to the background publisher only AFTER the release: no network call ever runs under
     the ledger lock, so a hold is a local commit -- seconds, not the minutes a publish under it took.
     """
+    if _DRY.get():  # a dry run writes nothing: no lock, no lock file
+        yield
+        return
     from dev_lab.dev import _task_lock  # noqa: PLC0415
     from dev_lab.dev.servelock import held  # noqa: PLC0415
 

@@ -220,75 +220,77 @@ def _dotted(dotted: str, roots: Iterable[str]) -> set[str]:
 
 
 def _parse(path: str, text: str, top: frozenset[str]) -> _Parsed:
-    """The import candidates of module *path*, and whether it reaches the repo by path."""
+    """The import candidates of module *path*, whether it reaches the repo by path, its import sites and dynamics.
+
+    ONE pass over the tree: three walks per module (its candidates, its import sites, its dynamic imports) were 24 s
+    of a v1 ``forge queue`` read (1249 modules, 2026-12-08).
+    """
     try:
         tree = ast.parse(text, filename=path)
     except SyntaxError, ValueError:
         return _Parsed(frozenset(), by_path=True)
     roots = ['src', *_ancestors(path)]
     found: set[str] = set()
-    by_path = False
-    sites = _sites(tree)
-    dynamic = _dynamic(tree)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                found |= _dotted(alias.name, roots) | {IMPORT + alias.name.split('.')[0]}
-                by_path = by_path or alias.name.split('.')[0] in _PATH_MODULES
-        elif isinstance(node, ast.ImportFrom):
-            found |= _from(path, node, roots)
-            imported = (node.module or '').split('.')[0] if node.level == 0 else ''
-            found |= {IMPORT + imported} if imported else set()
-            by_path = by_path or imported in _PATH_MODULES
-        elif isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == 'pytest_plugins' for t in node.targets
-        ):
-            for item in ast.walk(node.value):
-                if isinstance(item, ast.Constant) and isinstance(item.value, str):
-                    found |= _dotted(item.value, roots) | {IMPORT + item.value.split('.')[0]}
-        by_path = by_path or _reads_by_path(node, top)
-    return _Parsed(frozenset(found), by_path=by_path, sites=sites, dynamic=dynamic)
-
-
-def _sites(tree: ast.Module) -> tuple[tuple[str, str], ...]:
-    """``(top-level name, where)`` of every absolute import in *tree*, ``where`` naming the enclosing function."""
     sites: dict[tuple[str, str], None] = {}
-
-    def visit(node: ast.AST, where: str) -> None:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.Import):
-                sites.update({(alias.name.split('.')[0], where): None for alias in child.names})
-            elif isinstance(child, ast.ImportFrom) and child.level == 0 and child.module:
-                sites[child.module.split('.')[0], where] = None
-            elif isinstance(child, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == 'pytest_plugins' for t in child.targets
-            ):
-                for item in ast.walk(child.value):
-                    if isinstance(item, ast.Constant) and isinstance(item.value, str):
-                        sites[item.value.split('.')[0], where] = None
-            inner = f'inside {child.name}()' if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else where
-            visit(child, inner if where == 'at module level' else where)
-
-    visit(tree, 'at module level')
-    return tuple(sites)
+    by_path = False
+    dynamic, dynamic_depth = '', -1
+    module_level = 'at module level'
+    todo: list[tuple[ast.AST, str, int]] = [(tree, module_level, 0)]
+    while todo:  # preorder: the first dynamic at the shallowest depth is ast.walk's (breadth-first) first
+        node, where, depth = todo.pop()
+        by_path = _imports_of(node, path, roots, where=where, found=found, sites=sites) or by_path
+        by_path = by_path or _reads_by_path(node, top)
+        if (dynamic_depth < 0 or depth < dynamic_depth) and (mechanism := _dynamic_of(node)):
+            dynamic, dynamic_depth = mechanism, depth
+        inner = where
+        if where == module_level and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            inner = f'inside {node.name}()'
+        todo += [(child, inner, depth + 1) for child in reversed(list(ast.iter_child_nodes(node)))]
+    return _Parsed(frozenset(found), by_path=by_path, sites=tuple(sites), dynamic=dynamic)
 
 
-def _dynamic(tree: ast.Module) -> str:
-    """The first mechanism by which *tree* can import by a name the AST cannot see, else ``''``."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            hit = [a.name.split('.')[0] for a in node.names if a.name.split('.')[0] in _DYNAMIC_MODULES]
-            if hit:
-                return hit[0]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            if (top := (node.module or '').split('.')[0]) in _DYNAMIC_MODULES:
-                return top
-            if hit := [a.name for a in node.names if a.name in _DYNAMIC_NAMES]:
-                return hit[0]
-        elif isinstance(node, ast.Name) and node.id in _DYNAMIC_NAMES:
-            return node.id
-        elif isinstance(node, ast.Attribute) and node.attr in _DYNAMIC_NAMES:
-            return node.attr
+def _imports_of(
+    node: ast.AST, path: str, roots: list[str], *, where: str, found: set[str], sites: dict[tuple[str, str], None]
+) -> bool:
+    """Add what import *node* (at *where*) names to *found* and *sites*; whether it imports a by-path module."""
+    by_path = False
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            head = alias.name.split('.')[0]
+            found |= _dotted(alias.name, roots) | {IMPORT + head}
+            by_path = by_path or head in _PATH_MODULES
+            sites[head, where] = None
+    elif isinstance(node, ast.ImportFrom):
+        found |= _from(path, node, roots)
+        imported = (node.module or '').split('.')[0] if node.level == 0 else ''
+        if imported:
+            found.add(IMPORT + imported)
+            sites[imported, where] = None
+        by_path = imported in _PATH_MODULES
+    elif isinstance(node, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id == 'pytest_plugins' for t in node.targets
+    ):
+        for item in ast.walk(node.value):
+            if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                found |= _dotted(item.value, roots) | {IMPORT + item.value.split('.')[0]}
+                sites[item.value.split('.')[0], where] = None
+    return by_path
+
+
+def _dynamic_of(node: ast.AST) -> str:
+    """The mechanism by which *node* can import by a name the AST cannot see, else ``''``."""
+    if isinstance(node, ast.Import):
+        hit = [a.name.split('.')[0] for a in node.names if a.name.split('.')[0] in _DYNAMIC_MODULES]
+        return hit[0] if hit else ''
+    if isinstance(node, ast.ImportFrom) and node.level == 0:
+        if (top := (node.module or '').split('.')[0]) in _DYNAMIC_MODULES:
+            return top
+        hit = [a.name for a in node.names if a.name in _DYNAMIC_NAMES]
+        return hit[0] if hit else ''
+    if isinstance(node, ast.Name) and node.id in _DYNAMIC_NAMES:
+        return node.id
+    if isinstance(node, ast.Attribute) and node.attr in _DYNAMIC_NAMES:
+        return node.attr
     return ''
 
 

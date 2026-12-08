@@ -483,3 +483,30 @@ def test_the_queue_fetch_reads_only_matching_heads_and_skips_the_fetch_when_noth
     seen.clear()
     assert forge.fetch_matching(clone, ['pr/*/integration']) == [], 'the control: nothing moved'
     assert [argv for argv in seen if 'fetch' in argv] == []
+
+
+def test_the_push_names_a_full_refs_heads_destination(clone: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A bare `<sha>` (or `HEAD`) source with no refs/ destination is refused by git: name `<sha>:refs/heads/<b>`."""
+    pushes: list[list[str]] = []
+    real = netverb.run_network_verb
+
+    def spy(
+        argv: list[str],
+        *,
+        cwd: Path,
+        env: Mapping[str, str] | None,
+        sleep: Callable[[float], None],
+        timeout: float | None,
+        deadline: float | None,
+    ) -> netverb.Report:
+        if 'push' in argv:
+            pushes.append(argv)
+        return real(argv, cwd=cwd, env=env, sleep=sleep, timeout=timeout, deadline=deadline)
+
+    monkeypatch.setattr(netverb, 'run_network_verb', spy)
+    _local_commit(clone, 'refspec')
+    assert taskpublish.publish(clone) is None
+    branch = _git(clone, 'symbolic-ref', '--short', 'HEAD')
+    sha = _git(clone, 'rev-parse', 'HEAD')
+    assert pushes, 'the control: the publish pushed'
+    assert pushes[-1][-1] == f'{sha}:refs/heads/{branch}'

@@ -86,6 +86,26 @@ def test_a_kit_job_that_ends_failed_exits_non_zero_naming_its_log(tmp_path: Path
     assert 'serve/kit-sync-79.log' in done.stdout
 
 
+def test_a_failed_kit_job_says_its_logs_first_build_error_line(tmp_path: Path) -> None:
+    """Measured 2026-12-07 (kit-sync-8671550): the deploy said only the log path; the cause sat in the log."""
+    serve = tmp_path / 'root' / 'serve'
+    serve.mkdir(parents=True)
+    log = f'  Resolved 90\n  {chr(0xD7)} Failed to build `dev-lab @ file:///gpfs01/home/u/lab/repos/dev-lab`\n  later\n'
+    (serve / 'kit-sync-80.log').write_text(log, encoding='utf-8', newline='\n')
+    stubs = _stubs(tmp_path, sbatch='echo 80', squeue='', sacct='echo FAILED', scancel='')
+    done = _run(tmp_path, stubs, in_job(_GRANT, _target(tmp_path), 'kit-sync', 'true', every_s=1))
+    assert done.returncode == 1, done.stdout
+    assert 'first error in' in done.stdout
+    assert 'Failed to build `dev-lab @ file:///gpfs01' in done.stdout, done.stdout
+    assert 'later' not in done.stdout, 'only the first error line'
+
+
+def test_a_kit_job_is_passed_its_named_env_whatever_sbatch_export_says(tmp_path: Path) -> None:
+    line = in_job(_GRANT, _target(tmp_path), 'kit-sync', 'true', env=('A_B', 'C'))
+    assert '--export=ALL,A_B,C ' in line
+    assert '--export' not in in_job(_GRANT, _target(tmp_path), 'kit-sync', 'true')
+
+
 def test_a_new_deploy_reaps_an_older_deploys_processes_and_pending_kit_jobs_each_said(tmp_path: Path) -> None:
     """An OLDER deploy's processes are killed and its PENDING kit jobs cancelled, each said by pid or job id.
 
