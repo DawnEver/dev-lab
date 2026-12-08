@@ -52,11 +52,14 @@ _GITHOOKS: Final = re.compile(r'(?m)^\[githooks\] [\w-]+: refused\b')
 #: The harness's own wrapper of a hook's refusal: a refusal whatever its body names.
 _HOOK_ERROR: Final = re.compile(r'(?m)^\w+:\w+ hook error:')
 #: A refusal's own door line after its cause line: ``Door:`` or ``Remedy:`` (any case) at a line start, past the
-#: speaker's own prefix (``merge-resolution:   Remedy:``, ``[pushgate] Remedy:``), or a line that runs a family
-#: module (``... then python -m dev_lab.dev.scratch clear``). MEASURED 2026-12-07: merge-resolution, merge-audit,
+#: speaker's own prefix (``merge-resolution:   Remedy:``, ``[pushgate] Remedy:``), a ``details: docs-src/...#anchor``
+#: pointer to the documented door, or a line that runs a module (``... then python -m dev_lab.dev.scratch clear``).
+#: MEASURED 2026-12-07 (a consumer issue): filechecks, conventional-commit, merge-resolution, merge-audit,
 #: memory-adds and SCRATCH-IS-NEVER-COMMITTED printed exactly these and were recorded as naming no door.
 DOOR_LINE: Final = re.compile(
-    r'(?i)^(?:(?:\[[\w.-]+\]|[\w.-]+:)[ \t]+)?(?:door|remedy):|\bpython\S*[ \t]+-m[ \t]+dev_lab\.'
+    r'(?i)^(?:(?:\[[\w.-]+\]|[\w.-]+:)[ \t]+)?(?:door|remedy):'
+    r'|^details:[ \t]+docs-src/\S+#[\w.-]+'
+    r'|\bpython\S*[ \t]+-m[ \t]+[A-Za-z_][\w.]*'
 )
 #: The engine's header when a command targets another checkout: context, not the cause or the door.
 _TARGET_HEADER: Final = re.compile(r'^\[targets .*\]$')
@@ -73,9 +76,9 @@ _TOKEN: Final = re.compile(r'\b(?:Bearer\s+)?(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-
 def names_its_door(text: str) -> bool:
     """Whether a refusal names its door on a line of its own, beyond its cause line.
 
-    The one test every wall takes, recorded at a choke point and read live alike. A door line is a :data:`DOOR_LINE`,
-    or -- in a family refusal, which carries its ``details:`` pointer -- any line between the cause and the pointer.
-    A pointer alone, a door folded onto the cause line, or output that is no family refusal names none: a second
+    The one test every wall takes, recorded at a choke point and read live alike. A door line is a :data:`DOOR_LINE`
+    (a ``details: docs-src/...#anchor`` pointer among them), or -- in a family refusal -- any line between the cause
+    and its pointer. A door folded onto the cause line, or output that is no family refusal, names none: a second
     line of arbitrary tool output is not a door.
     """
     raw = [line.strip() for line in _EXIT_LINE.sub('', text.lstrip(), count=1).splitlines()]

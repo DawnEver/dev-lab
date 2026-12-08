@@ -57,12 +57,13 @@ def test_a_wall_line_carries_a_digest_never_the_command(tmp_path: Path) -> None:
         (REMEDIED, True),
         ("[targets C:/x, which declares no door; repo files named below are C:/y's]\n" + REMEDIED, True),
         ('BLOCKED', False),
-        ('SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule', False),
+        ('SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule', True),
+        ('SOME-RULE: refused.\ndetails: see the manual', False),
         ('', False),
     ],
 )
-def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: str, *, expected: bool) -> None:
-    """PLANTED both ways: a one-line refusal, or one whose only second line is ``details:``, names no door."""
+def test_a_remedy_is_a_door_line_beyond_the_cause(text: str, *, expected: bool) -> None:
+    """PLANTED both ways: a one-line refusal names no door; a ``details: docs-src/...#anchor`` pointer is one."""
     assert walls.names_its_door(text) is expected
 
 
@@ -77,6 +78,8 @@ def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: st
         'memory-adds: commit REFUSED -- an entry was rewritten.\nmemory-adds:   Remedy: commit each entry back.',
         '[pushgate] refused.\n[pushgate] Remedy: the trunk WAITS for the forge.',
         'SOME-RULE: refused.\nsome context\nDoor: python -m dev_lab.dev.thing fix',
+        'filechecks: refused -- a.py fails.\nrun: uv run python -m lab_commons.fmt a.py',
+        'SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule (dev-lab)',
         (
             'SCRATCH-IS-NEVER-COMMITTED: this session left 1 entry: x.\nPromote what is useful into src/ with tests '
             '(a finding into memory), then python -m dev_lab.dev.scratch clear [--keep NAME ...] --yes'
@@ -102,9 +105,9 @@ def test_a_refusal_with_no_door_line_stays_doorless(text: str) -> None:
 
 
 def test_the_live_and_recorded_paths_take_one_door_test(tmp_path: Path) -> None:
-    """ONE DOOR TEST: ``names_its_door`` is the only one; a pointer-only refusal read live is door-less too."""
+    """ONE DOOR TEST: ``names_its_door`` is the only one; a refusal with no door line read live is door-less too."""
     assert not hasattr(walls, 'has_remedy')
-    text = 'PreToolUse:Bash hook error: SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule'
+    text = 'PreToolUse:Bash hook error: SOME-RULE: refused.\nsee the manual'
     payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {}, 'error': text}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
     assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
