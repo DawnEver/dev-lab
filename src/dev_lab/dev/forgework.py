@@ -80,6 +80,7 @@ from dev_lab.dev.forgefailure import (
     rate_limited,
     retried,
 )
+from dev_lab.dev.forgehttpcache import HttpCache
 from dev_lab.dev.forgememo import ReadMemo
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
@@ -138,6 +139,9 @@ class Client(Verbs):
     cache_dir: Path | None = None
     #: The pass memo answering repeated GETs (:class:`~dev_lab.dev.forgememo.ReadMemo`); ``None`` reads afresh.
     memo: ReadMemo | None = None
+    #: The machine's cross-process GitHub read cache and budget (:mod:`dev_lab.dev.forgehttpcache`);
+    #: :func:`~dev_lab.dev.forgeclient.stored_client` sets it on GitHub -- ``None`` reads everything afresh.
+    http_cache: HttpCache | None = None
     #: Whether :attr:`refresh` was spent, and whether the original credential was retained.
     _refreshed: bool = dataclasses.field(default=False, init=False, repr=False)
     _kept: bool = dataclasses.field(default=False, init=False, repr=False)
@@ -190,6 +194,9 @@ class Client(Verbs):
         self._location = response.getheader('Location') or ''
         said = {name: value for name in (*RATE_HEADERS, 'ETag') if (value := response.getheader(name))}
         payload = response.read()  # read whole: a kept connection's next answer starts after it
+        if self.http_cache is not None:
+            self.http_cache.observe(said)
+            self.http_cache.log(method, path, 'sent', response.status, said)
         return Answer(response.status, payload, said), bool(response.will_close)
 
     def _diagnosis(self, answer: Answer, text: str, path: str) -> Diagnosis:
@@ -323,6 +330,8 @@ class Client(Verbs):
             return self.memo.read((host, path), lambda: self._attempts(write, data))
         if self.memo is not None:
             self.memo.clear()
+        if self.http_cache is not None and method != 'GET':
+            self.http_cache.expire()
         if method == 'GET' or self.journal is None:
             return self._attempts(write, data)
         write = self.journal.record(write)
@@ -334,8 +343,45 @@ class Client(Verbs):
         """The failure :func:`~dev_lab.dev.forgefailure.retried` raises, carrying whether the credential was kept."""
         return ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at)
 
+    def _spent(self, method: str, path: str) -> None:
+        """Refuse by name, sending nothing, while the host's rate budget stands at 0 before its reset."""
+        if self.http_cache is None or (reset := self.http_cache.exhausted()) is None:
+            return
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(reset))
+        said = f'the forge rate limit is spent (0 remaining) until {stamp}: not sent; re-run after it'
+        refused = Attempt(1, HTTPStatus.FORBIDDEN, said, Diagnosis.RATE_LIMITED)
+        raise ForgeCallFailed(Report((method, path), (refused,), 1), resets_at=reset)
+
+    def _cached(self, write: Write) -> Any:  # noqa: ANN401 -- JSON
+        """A GitHub read via :attr:`http_cache`: fresh -> no request; else ``If-None-Match``, a 304 the held body."""
+        cache = cast('HttpCache', self.http_cache)
+        held = cache.held(write.path)
+        if held is not None and cache.fresh(held):
+            cache.log('GET', write.path, 'ttl')
+            return json.loads(held.payload) if held.payload else None
+        self._spent('GET', write.path)
+        extra = {'If-None-Match': held.etag} if held is not None and held.etag else None
+        got = cast(
+            'Answer',
+            retried(
+                ('GET', write.path),
+                lambda: self._once('GET', write.path, None, write.content_type, None, extra=extra),
+                diagnosis=lambda failed, text: self._diagnosis(failed, text, write.path),
+                sleep=self.sleep,
+                failed=self._failed,
+            ),
+        )
+        if got.status == HTTPStatus.NOT_MODIFIED and held is not None:
+            cache.renew(write.path, held)
+            return json.loads(held.payload) if held.payload else None
+        cache.store(write.path, got.payload, got.headers.get('ETag', ''))
+        return json.loads(got.payload) if got.payload else None
+
     def _attempts(self, write: Write, data: bytes | None) -> Any:  # noqa: ANN401 -- JSON
         """*data* sent as *write* through :func:`~dev_lab.dev.forgefailure.retried`, a create's probe its *landed*."""
+        if self.http_cache is not None and write.method == 'GET' and not write.host:
+            return self._cached(write)
+        self._spent(write.method, write.path)
         got = retried(
             (write.method, write.path),
             lambda: self._once(write.method, write.path, data, write.content_type, write.host or None),
