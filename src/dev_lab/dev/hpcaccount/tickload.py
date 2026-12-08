@@ -20,6 +20,7 @@ to change -- the record of why nothing ran. The next tick reads again; nothing i
 from __future__ import annotations
 
 import os
+import sys
 import time
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -63,6 +64,8 @@ def _metadata(home: Path, root: Path) -> None:
 
 
 def _load() -> float | None:
+    if sys.platform == 'win32':  # no load average here: nothing to judge
+        return None
     try:
         return os.getloadavg()[0] / (os.cpu_count() or 1)
     except AttributeError, OSError:  # no load average here (Windows): nothing to judge

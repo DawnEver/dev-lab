@@ -43,7 +43,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from pathlib import Path
 from typing import Final
 
@@ -161,7 +161,7 @@ def drain(root: Path) -> str | None:
 
 
 @contextlib.contextmanager
-def _joined(root: Path) -> Iterator[None]:
+def _joined(root: Path) -> Generator[None]:
     """Hold *root*'s publisher lock, first JOINING a running publisher (waiting at most :data:`JOIN_WAIT_S`)."""
     from dev_lab.dev.servelock import held  # noqa: PLC0415
 
@@ -329,7 +329,9 @@ def _renumbered(merged: str, theirs: str) -> tuple[str, dict[str, str]]:
     taken = {i for line in held if (i := _minted(line))}
     lines = merged.split('\n')
     ours = [n for n, line in enumerate(lines) if line not in held]
-    clashes = sorted({i for n in ours if (i := _minted(lines[n])) in taken}, key=lambda i: (i[0], int(i[1:])))
+    clashes = sorted(
+        {i for n in ours if (i := _minted(lines[n])) is not None and i in taken}, key=lambda i: (i[0], int(i[1:]))
+    )
     if not clashes:
         return merged, {}
     journal = scan(merged)
