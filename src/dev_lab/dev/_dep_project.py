@@ -12,7 +12,7 @@ import lab_commons.launch as _door
 from lab_commons import extras
 from lab_commons.log import emit
 
-from dev_lab.dev import uvrelease
+from dev_lab.dev import uvrelease, venvpointer
 from dev_lab.dev._dep_network import CHILD_WALL_S, run_change
 from dev_lab.dev._dep_python import NoFittingPythonRefused, bootstrap_python, env_fits, env_version, requires_python
 from dev_lab.dev.family import declared_table
@@ -147,7 +147,8 @@ def own_interpreter(root: Path, python: str) -> str:
     """
     candidate = Path(python) if Path(python).is_file() else Path(sys.executable)
     resolved = candidate.absolute()
-    owned = tuple(base / name for base in {root.absolute(), root.resolve()} for name in ('.venvs', '.venv'))
+    in_tree = (base / name for base in {root.absolute(), root.resolve()} for name in ('.venvs', '.venv'))
+    owned = (*in_tree, venvpointer.home(root).absolute())
     if Path(python).is_file() and any(resolved.is_relative_to(home) for home in owned):
         if env_fits(root, python):
             return python
