@@ -107,7 +107,7 @@ def _run(root: Path, *args: str) -> tuple[int, str, str]:
             f'git {" ".join(args[:2])} did not finish in {_GIT_TIMEOUT_S} s, so nothing could be judged. '
             'Remedy: a slow or locked repo (a concurrent gc, an antivirus scan, a network drive) is the usual cause; '
             'retry the push once it is idle. If it recurs, the judgment itself is the defect: report '
-            '`dev_lab.dev.memoryadds` with the ref and path counts (`git for-each-ref refs/remotes/origin`).'
+            '`dev_lab.dev.memoryadds` with the git verb and the memory path count.'
         )
         raise MemoryAddsError(msg) from error
     return done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace').strip()
@@ -288,54 +288,43 @@ def _added_notes(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, s
     return out
 
 
-def problems_between(root: Path, base: str, head: str) -> tuple[str, ...]:
+def problems_between(root: Path, base: str, head: str, also: Sequence[str] = ()) -> tuple[str, ...]:
     """What the commits of *head* since its merge-base with *base* do to memory beyond adding to it.
 
-    A memory path *head* holds byte-identical to an ``origin`` ref is published, not this range's: never re-judged.
+    A memory path *head* holds byte-identical to *base* or a ref of *also* is published, not this range's: never
+    re-judged. The set is FIXED -- the pre-push row passes ``origin/<trunk>`` and the pushed branch's own origin
+    ref -- since every branch folds into integration (D558); origin's other refs are never read.
     """
     try:
         since = range_base(root, base, head)
     except NoMergeBaseError as error:
         return (str(error),)
     rows = _changes(root, since, head)
-    published = _published(root, head, rows)
+    published = _published(root, head, rows, list(dict.fromkeys((base, *also))))
     return _judge(root, since, head, [row for row in rows if row[0] not in 'ACM' or row[2] not in published])
 
 
-def _published(root: Path, head: str, rows: list[tuple[str, str, str]]) -> set[str]:
-    """Memory paths whose blob in *head* is byte-identical to the one some ``origin`` ref holds.
+def _published(root: Path, head: str, rows: list[tuple[str, str, str]], refs: list[str]) -> set[str]:
+    """Memory paths whose blob in *head* is byte-identical to the one some ref of *refs* holds.
 
     Such a path was judged where it was published; a range that carries it (a merge-base fallen back past an
-    integration merge commit, #6602) neither adds nor edits it.
-
-    The cost is bounded by work, not by ref count: refs are reduced to distinct commits, each commit to its
-    memory DIRECTORY trees (one probe per commit and directory), and only the distinct trees -- a few, since
-    branches share most of memory -- are probed per path. Two ``cat-file --batch-check`` processes answer it
-    all (MEASURED 2026-12-07: 694 refs x 40 paths, one probe per pair, overran 60 s under load).
+    integration merge commit, #6602) neither adds nor edits it. ONE ``cat-file --batch-check`` answers
+    (1 + refs) x paths probes, refs being at most three (MEASURED 2026-12-08: probing every origin ref, 705 refs x 28
+    paths overran its budget and blocked a whole task's push).
     """
     paths = sorted({new for status, _, new in rows if status in 'ACM' and is_memory(new)})
-    refs = _git(root, 'for-each-ref', '--format=%(objectname)', 'refs/remotes/origin').split()
     if not paths or not refs:
         return set()
-    commits = sorted(set(refs))
-    by_dir: dict[str, list[str]] = {}
-    for path in paths:
-        folder, _, name = path.rpartition('/')
-        by_dir.setdefault(folder, []).append(name)
-    folders = sorted(by_dir)
-    emit(
-        f'memoryadds: checking {len(paths)} memory paths in {len(folders)} directories against '
-        f'{len(refs)} origin refs ({len(commits)} distinct commits)',
-        err=True,
-        flush=True,
-    )
-    cost = (len(paths), len(refs))
-    ours = dict(zip(paths, _batch_check(root, [f'{head}:{path}' for path in paths], cost), strict=True))
-    trees = _batch_check(root, [f'{commit}:{folder}' for commit in commits for folder in folders], cost)
-    distinct = sorted({(folders[at % len(folders)], tree) for at, tree in enumerate(trees) if _held(tree)})
-    probes = [(f'{folder}/{name}', f'{tree}:{name}') for folder, tree in distinct for name in by_dir[folder]]
-    held = _batch_check(root, [probe for _, probe in probes], cost)
-    return {path for (path, _), blob in zip(probes, held, strict=True) if _held(blob) and blob == ours[path]}
+    emit(f'memoryadds: checking {len(paths)} memory paths against {len(refs)} published refs', err=True, flush=True)
+    revs = [head, *refs]
+    answers = _batch_check(root, [f'{rev}:{path}' for rev in revs for path in paths], (len(paths), len(refs)))
+    ours = answers[: len(paths)]
+    theirs = answers[len(paths) :]
+    return {
+        path
+        for at, path in enumerate(paths)
+        if _held(ours[at]) and any(theirs[k * len(paths) + at] == ours[at] for k in range(len(refs)))
+    }
 
 
 def _held(answer: str) -> bool:
@@ -360,10 +349,13 @@ def _batch_check(root: Path, probes: list[str], cost: tuple[int, int]) -> list[s
                 continue
             msg = (
                 f'PUBLISHED-PROBE-OVER-BUDGET: {len(probes)} probes for {cost[0]} memory paths against {cost[1]} '
-                f'origin refs did not finish in {_PUBLISHED_BUDGET_S} s, twice '
-                f'(last attempt {time.monotonic() - started:.0f} s), so nothing could be judged. The probe is bounded '
-                'by distinct trees, so this is host load: rerun the push once the host is idle. If it recurs on an '
-                'idle host, report `dev_lab.dev.memoryadds` with these counts.'
+                f'published refs did not finish in {_PUBLISHED_BUDGET_S} s, twice '
+                f'(last attempt {time.monotonic() - started:.0f} s), so nothing could be judged. The probe is one '
+                'cat-file over at most three refs, independent of how many refs origin holds, so the object store '
+                'is what is slow: a concurrent gc or repack, an antivirus scan, or a pack never repacked. Door: '
+                'rerun the push once `git count-objects -v` shows no gc running; if it recurs on an idle host, run '
+                '`git maintenance run --task=gc` in this checkout, then report `dev_lab.dev.memoryadds` with these '
+                'counts.'
             )
             raise MemoryAddsError(msg) from error
     else:  # the second timeout raises above, so every finished loop broke with *done*
@@ -385,7 +377,8 @@ def pushed(root: Path, ref_lines: str) -> tuple[str, ...]:
     Before the push that founds a repo, origin holds no integration ref and so no published entry: the
     whole pushed history is judged from the empty tree, where every memory path is an add.
     """
-    integration = f'origin/{policy_at(root, "HEAD").integration}'
+    policy = policy_at(root, 'HEAD')
+    integration = f'origin/{policy.integration}'
     founded = _run(root, 'rev-parse', '--verify', '-q', f'{integration}^{{commit}}')[0] == 0
     out: list[str] = []
     for line in ref_lines.splitlines():
@@ -393,7 +386,8 @@ def pushed(root: Path, ref_lines: str) -> tuple[str, ...]:
         if len(parts) != _REF_LINE_FIELDS or parts[1] == _ZERO:
             continue
         if founded:
-            out.extend(problems_between(root, integration, parts[1]))
+            counterpart = parts[2].replace('refs/heads/', 'refs/remotes/origin/', 1)
+            out.extend(problems_between(root, integration, parts[1], (f'origin/{policy.trunk}', counterpart)))
         else:
             out.extend(_judge(root, EMPTY_TREE, parts[1], _changes(root, EMPTY_TREE, parts[1])))
     return tuple(out)
