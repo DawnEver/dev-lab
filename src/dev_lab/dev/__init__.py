@@ -46,6 +46,8 @@ are too unqualified to survive being flattened into a namespace this wide.
 * :mod:`dev_lab.dev.stallwatch` — ends a pytest step silent AND idle for twice its declared per-test timeout.
 * :mod:`dev_lab.dev.worktreeseeds` — ``[tool.dev_lab.worktree] seeds``: gitignored inputs ``dep --bootstrap``
   copies from the main checkout into a worktree that lacks them.
+* :mod:`dev_lab.dev.worktreeunbare` — a linked worktree of a repo whose shared config sets ``core.bare = true``
+  gets its own ``core.bare = false`` (``config.worktree``), written by every worktree creation.
 * :mod:`dev_lab.dev.docrules` — the ``PreToolUse`` row re-injecting the family's doc rules, quoted from their one home,
   before a document edit.
 * :mod:`dev_lab.dev.notices` — the third-party license notice from the installed environment; the product is

@@ -427,6 +427,7 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'changeselect',  # ORIGINAL: 2026-11-24, the tests a change reaches, run by verify --changed
     'stallwatch',  # ORIGINAL: 2026-11-24, a test run ends when it is dead, not when the wall says so
     'worktreeseeds',  # ORIGINAL: 2026-11-24, the gitignored files a worktree is gated with, as data
+    'worktreeunbare',  # ORIGINAL: 2026-12-08, a linked worktree of a shared core.bare=true repo gets bare = false
     'cratefresh',  # ORIGINAL: 2026-11-24, the Rust side of dependency freshness
     'toolchain',  # ORIGINAL: 2026-11-24, what a checkout needs on this host before its environment can build
     'docrows',  # ORIGINAL: 2026-11-24, a repo's documentation site built from data

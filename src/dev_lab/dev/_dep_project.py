@@ -31,6 +31,7 @@ from dev_lab.dev.lockcheck import (
 from dev_lab.dev.uvfollow import follow
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.venvpointer import current
+from dev_lab.dev.worktreeunbare import unbare
 
 #: The package every family kit builds on: a kit moved without it imports modules its floor does not carry (#994).
 FAMILY_FLOOR: Final = 'lab-commons'
@@ -66,6 +67,7 @@ def target_root(root: Path | None, cwd: Path) -> Path:
     if git_binary is None:
         msg = 'git is required to identify the target worktree safely'
         raise FileNotFoundError(msg)
+    unbare((cwd / root).resolve() if root is not None else cwd)  # a shared core.bare=true tree runs no git first
     current = _checkout(cwd, git_binary)
     target = (cwd / root).resolve() if root is not None else current[0] if current else cwd.resolve()
     checkout = _checkout(target, git_binary)

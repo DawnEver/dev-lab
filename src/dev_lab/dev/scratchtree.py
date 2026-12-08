@@ -35,6 +35,7 @@ from dev_lab.dev.sessioncheck import integration_wall
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.venvpointer import HOME, named
 from dev_lab.dev.worktreeplace import home as worktree_home
+from dev_lab.dev.worktreeunbare import unbare
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -79,6 +80,7 @@ def scratch(root: Path, name: str, sha: str, *, home: Path | None = None) -> str
         return f'refused: {tree} already exists'
     if git_out(main, 'worktree', 'add', '--detach', str(tree), sha) is None:
         return f'refused: git worktree add --detach {tree} {sha} failed'
+    unbare(tree)
     commit = (git_out(tree, 'rev-parse', 'HEAD') or '').strip()
     declared = marker(tree)
     if not commit or declared is None:
@@ -226,6 +228,7 @@ def lane(
     added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
     if added is None:
         return f'refused: {why}{_rolled_back(main, tree, branch)}'
+    unbare(tree)
     try:
         exited = venv(tree)
     except subprocess.TimeoutExpired:
