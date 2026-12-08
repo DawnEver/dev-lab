@@ -20,6 +20,7 @@ import re
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev._ir_errors import refuse
+from dev_lab.dev._ir_metadata import member
 from dev_lab.dev._irrust_metadata import metadata, rust_str
 from dev_lab.dev._irrust_runtime import RUNTIME_RS
 from dev_lab.dev.irmodel import CONSTANTS_MODULE
@@ -246,7 +247,7 @@ def _module(ir: IR, module: Module) -> list[str]:
     for enum in module.enums.values():
         lines += ['', '#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]']
         lines.append(f'pub enum {enum.name} {{')
-        lines += [f'    #[serde(rename = "{v}")]\n    {_camel(v)},' for v in enum.values]
+        lines += [f'    #[serde(rename = "{v}")]\n    {_camel(member(v))},' for v in enum.values]
         lines.append('}')
         lines += enum_py(ir, module, enum, _camel)
     path = functools.partial(_path, ir, here=module.name)

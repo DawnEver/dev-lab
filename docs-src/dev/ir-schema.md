@@ -46,6 +46,10 @@ values = ["a", "b"]                   # non-empty, unique, lower_snake
 # or, instead of values: the keys of a terms table, in file order
 # terms = "vocabulary/terms.toml"     # repo-relative
 # table = "finish"                    # dotted key of the table whose keys are the values
+# or: signed = "<Enum>"               # +<word> and -<word> per value of that earlier enum (member plus_<w>/minus_<w>)
+
+[registry.<Name>]
+constructors = ["record:<R>", ...]    # an open set: any module registers into it
 
 [record.<Name>]
 doc = "..."
@@ -54,6 +58,8 @@ string = "<field>"                    # a bare string written for the record is 
 array = ["<field>", ...]              # an entry written as an array is these fields, in order
 fill = ["<field>", ...]               # a bare number written for the record fills these int/float fields
 one_of = ["<field>", "<field>", ...]  # exactly one of these optional fields is present
+status = "proposed"                   # provenance: the row's freeze state
+decided_by = ["D401"]                 # provenance: the rulings that froze the row (also on a field or enum)
 [record.<Name>.field.<name>]
 type = "float"                        # see the table
 optional = false                      # default false; a required field never has a default
@@ -71,6 +77,14 @@ nonempty = true                       # lists only: at least one entry
 requires = "<field>"                  # optional fields only: written only beside that sibling
 minimum = "0.5 mm"                    # int/float only; "<number> <unit>" of the field's quantity, a bare number
 maximum = 1                           #   without one (TOLERANCE-CARRIES-A-UNIT); generated in absolute SI
+exclusive_minimum = 0.0               # int/float only: a bare number, strictly inside (and exclusive_maximum)
+length = 2                            # list or 1-d array: exactly this many entries (minimum_items: at least)
+unique_items = true                   # lists only: no entry twice
+finite = true                         # float, list:float or float array
+strictly_increasing = true            # a list or array of numbers
+exceeds = "<field>"                   # a sibling number of the same kind this one is strictly above
+status_of = "<list field>"            # a status list aligned entry by entry with that sibling list
+# instead of type: registry = "<Name>" -- one constructor of [registry.<Name>], kept as written
 ```
 
 | `type` | Python | Rust | Canonical JSON |
@@ -85,6 +99,7 @@ maximum = 1                           #   without one (TOLERANCE-CARRIES-A-UNIT)
 | `id:<R>` | `NewType('<R>Id', str)` | `struct <R>Id(String)` | string |
 | `list:<type>` | `tuple[T, ...]` | `Vec<T>` | array |
 | `foreign:<package>.<name>` | `object`, kept as written | `serde_json::Value` | as written |
+| `over:<set>:<inner>` | `object`, kept as written (one inner per element of the set; its forms are the owner's) | `serde_json::Value` | as written |
 | `array` | `NDArray[np.<dtype>]`, read-only | `ndarray::ArrayD<T>` | `{"data": base64, "shape": [...]}` |
 
 - A reference `<R>` or `<E>` is local, `<module>.<R>` for another module of this repo, or `<alias>.<R>`
@@ -105,6 +120,11 @@ maximum = 1                           #   without one (TOLERANCE-CARRIES-A-UNIT)
 - **Ragged data** is explicit CSR. An int64 `offsets` array names its values with `csr_values`. Offsets
   start at 0, never decrease and end at the values' first extent.
 - No quantity on `int`; counts are pure numbers.
+- **Provenance** (`decided_by`, a record's `status`) is admitted and checked in shape, never generated: it changes
+  no type. **Constraints** (`length`, `minimum_items`, `unique_items`, `finite`, `strictly_increasing`, `exceeds`,
+  `exclusive_minimum`, `exclusive_maximum`, `status_of`) are metadata like the next item: checked in shape, enforced
+  by the consumer's reader. Any other key is refused (IR-FIELD-SPEC), naming every key the row holds.
+- A `quantity` on a `list:float` (or `list:complex`) applies to each item: each crosses the unit boundary.
 - **Metadata** (`default`, `default_from`, `one_of`, `requires`, `nonempty`, `string`, `array`, `fill`,
   `minimum`, `maximum`) is ADMITTED and validated in shape: each names fields that exist, of a kind it can apply
   to, and a `default` fits its field's type (a float with a quantity writes it `"<number> <unit>"`, like a bound).
@@ -127,6 +147,7 @@ db_scale = 20                         # with db_reference: 20 (field) or 10 (pow
 [port_domain.<name>]
 effort = "<quantity>"
 flow = "<quantity>"                   # effort x flow must be a power ("1 2 -3 0 0 0 0")
+power_conjugate = false               # optional: a pseudo-power pair (thermal T x heat flow) skips that check
 ```
 
 `unit` is coherent SI: no prefix, no offset (`K`, never `degC`), absolute (`Pa`, never gauge), never `dB`.
@@ -320,7 +341,7 @@ The consuming crate's `build.rs` runs the generator into `OUT_DIR`; nothing is c
 | `IR-ID-WITHOUT-ID-FIELD` | `id:<R>` but `<R>` has no `id` field of that type | add the field |
 | `IR-UNIT-IN-SCHEMA` | a unit where a quantity name belongs | name a catalogue quantity |
 | `IR-UNKNOWN-QUANTITY` | a quantity missing from the catalogue | add it to the catalogue |
-| `IR-QUANTITY-ON-NON-FLOAT` | a quantity on bool/int/str/enum/id/record/list or an int array | remove it |
+| `IR-QUANTITY-ON-NON-FLOAT` | a quantity on bool/int/str/enum/id/record, a list of those, or an int array | remove it |
 | `IR-NON-SI-UNIT` | a catalogue unit that is prefixed, affine, gauge or logarithmic | use the coherent SI unit |
 | `IR-DIMENSION-MISMATCH` | a catalogue unit disagrees with its dimension, or a port domain is not a power | correct the row |
 | `IR-CONSTANT-SPEC` | a constant missing or emptying `value`/`unit`/`citation`/`reason`, an unknown key, a non-lower_snake name, a non-finite value or an expression outside numbers, `pi`, `e`, `+ - * / **`; a schema module named `constants` | the message names the key or the expression |

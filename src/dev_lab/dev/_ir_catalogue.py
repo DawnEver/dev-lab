@@ -75,8 +75,14 @@ def catalogue(source: str) -> tuple[dict[str, Quantity], dict[str, tuple[str, st
     domains = {}
     for name, row in data.get('port_domain', {}).items():
         effort, flow = quantities[row['effort']], quantities[row['flow']]
-        if tuple(a + b for a, b in zip(effort.dimension, flow.dimension, strict=True)) != _POWER:
-            refuse('IR-DIMENSION-MISMATCH', f'port_domain.{name}', 'effort x flow is not a power')
+        # A domain declaring power_conjugate = false (thermal: T x heat flow is a pseudo-power) skips the check.
+        product = tuple(a + b for a, b in zip(effort.dimension, flow.dimension, strict=True))
+        if row.get('power_conjugate', True) is not False and product != _POWER:
+            refuse(
+                'IR-DIMENSION-MISMATCH',
+                f'port_domain.{name}',
+                'effort x flow is not a power; a pseudo-power pair declares power_conjugate = false',
+            )
         domains[name] = (row['effort'], row['flow'])
     constants = {name: _constant(name, row) for name, row in data.get('constant', {}).items()}
     return quantities, domains, constants

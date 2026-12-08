@@ -14,6 +14,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev._ir_metadata import member
+
 if TYPE_CHECKING:
     from dev_lab.dev.irmodel import IR, Enum, Field, Module, Record, TypeRef
 
@@ -220,8 +222,8 @@ def record_py(ir: IR, module: Module, record: Record, path: Path, owned: Owned) 
 def enum_py(ir: IR, module: Module, enum: Enum, camel: Callable[[str], str]) -> list[str]:
     """``FromPyObject``/``IntoPyObject`` of *enum*, by value."""
     name = enum.name
-    arms = ''.join(f' "{v}" => Ok({name}::{camel(v)}),' for v in enum.values)
-    back = ''.join(f' {name}::{camel(v)} => "{v}",' for v in enum.values)
+    arms = ''.join(f' "{v}" => Ok({name}::{camel(member(v))}),' for v in enum.values)
+    back = ''.join(f' {name}::{camel(member(v))} => "{v}",' for v in enum.values)
     python = _python_module(ir, f'{module.name}.{name}')
     return [
         '',
