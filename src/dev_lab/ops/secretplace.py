@@ -63,7 +63,7 @@ from dev_lab.dev.toolrelease import resolve
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.ops import secretdistribute
 from dev_lab.ops.config import OpsConfig
-from dev_lab.ops.consent.client import grant, verify_held
+from dev_lab.ops.consent.client import grant, interactive_stdin, verify_held
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.served import credential_files
 
@@ -372,7 +372,7 @@ def _by_remote(action: str, remote: str) -> int:
         return 0
     for line in enter(
         path_of(storage_declared(), remote), storage=storage_declared(), ask=input, say=emit,
-        tty=sys.stdin.isatty(), grant=lambda asked: grant(asked, ask=input),
+        tty=interactive_stdin(), grant=lambda asked: grant(asked, ask=input),
         check=lambda name: check(name, repo=Path.cwd()), tool=lambda: resolve('rclone'),
         requests=Path('output/logs') / f'{datetime.now(UTC):%y/%m/%d}' / 'consent',
     ):  # fmt: skip
