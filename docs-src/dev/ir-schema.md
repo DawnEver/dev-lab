@@ -337,7 +337,7 @@ The consuming crate's `build.rs` runs the generator into `OUT_DIR`; nothing is c
 | refusal | cause | door |
 |---|---|---|
 | `IR-UNKNOWN-TYPE` | a `type` not in the table, or a dangling reference | fix the name or declare the target |
-| `IR-RECORD-CYCLE` | `record:` nesting reaches itself | break it with an `id:` reference |
+| `IR-RECORD-CYCLE` | a chain of required, non-list `record:` fields reaches its own record (never constructible) | make one link optional or a list (or an `id:` reference) |
 | `IR-ID-WITHOUT-ID-FIELD` | `id:<R>` but `<R>` has no `id` field of that type | add the field |
 | `IR-UNIT-IN-SCHEMA` | a unit where a quantity name belongs | name a catalogue quantity |
 | `IR-UNKNOWN-QUANTITY` | a quantity missing from the catalogue | add it to the catalogue |

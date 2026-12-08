@@ -20,7 +20,7 @@ from dev_lab.dev.irmodel import IR, Field, Record, TypeRef, parse
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['bounds', 'check', 'default_si', 'load', 'records_reached']
+__all__ = ['bounds', 'boxed', 'check', 'default_si', 'load', 'records_reached']
 
 #: The kinds a ``unique_by`` key may be, alone or as a list's item; an optional key is absent as ``null``.
 _KEYED: Final = frozenset({'id', 'str', 'int', 'enum'})
@@ -191,11 +191,14 @@ def _bounds(ir: IR, f: Field, where: str) -> None:
 
 
 def _cycles(ir: IR) -> None:
+    """Refuse an unbounded required cycle: required, non-list record links leading back, never constructible."""
+
     def walk(qualified: str, stack: tuple[str, ...]) -> None:
         if qualified in stack:
-            refuse('IR-RECORD-CYCLE', ' -> '.join((*stack, qualified)), 'a record contains itself')
-        for target in records_reached(ir.record(qualified)):
-            walk(target, (*stack, qualified))
+            refuse('IR-RECORD-CYCLE', ' -> '.join((*stack, qualified)), 'a record requires itself')
+        for f in ir.record(qualified).fields:
+            if not f.optional and f.type.kind == 'record':
+                walk(f.type.target, (*stack, qualified))
 
     for module in ir.modules.values():
         for name in module.records:
@@ -210,6 +213,25 @@ def records_reached(record: Record) -> tuple[str, ...]:
         if ref.kind == 'record':
             out.append(ref.target)
     return tuple(out)
+
+
+def boxed(ir: IR, owner: str, f: Field) -> bool:
+    """Whether *f* of the record *owner* (qualified) needs indirection: an optional ``record:`` that reaches *owner*.
+
+    A list already holds its items on the heap; a required link on a cycle is refused by IR-RECORD-CYCLE.
+    """
+    if not (f.optional and f.type.kind == 'record'):
+        return False
+    seen: set[str] = set()
+    todo = [f.type.target]
+    while todo:
+        here = todo.pop()
+        if here == owner:
+            return True
+        if here not in seen:
+            seen.add(here)
+            todo.extend(records_reached(ir.record(here)))
+    return False
 
 
 def check(ir: IR) -> None:

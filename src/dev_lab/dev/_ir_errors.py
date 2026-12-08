@@ -13,7 +13,7 @@ __all__ = ['IRSchemaError', 'refuse']
 
 _DOORS: Final = {
     'IR-UNKNOWN-TYPE': 'fix the name or declare the target',
-    'IR-RECORD-CYCLE': 'break the cycle with an id: reference',
+    'IR-RECORD-CYCLE': 'make one link optional or a list (or an id: reference)',
     'IR-ID-WITHOUT-ID-FIELD': 'give the target record a field `id` of type id:<Record>',
     'IR-UNIT-IN-SCHEMA': 'name a catalogue quantity; units live only in the catalogue',
     'IR-UNKNOWN-QUANTITY': 'add the quantity to the catalogue',
