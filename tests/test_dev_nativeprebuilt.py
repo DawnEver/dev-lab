@@ -42,8 +42,9 @@ def test_the_switch_defaults_off(tmp_path: Path) -> None:
 
 
 def test_an_asset_name_carries_identity_digest_and_wheel_and_parses_back() -> None:
+    """Stored as ``.zip`` (a wheel is one): Gitea refuses a ``.whl`` attachment (422, forbidden extension)."""
     name = nativeprebuilt.asset_name('abcd', 'f' * 64, _WHEEL)
-    assert name == f'native-abcd-{"f" * 16}-{_WHEEL}'
+    assert name == f'native-abcd-{"f" * 16}-{_WHEEL}.zip'
     assert nativeprebuilt.parsed(name) == ('abcd', 'f' * 16, _WHEEL)
     assert nativeprebuilt.parsed('run-123-base.json.gz') is None
 

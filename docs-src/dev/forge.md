@@ -606,8 +606,8 @@ The smallest complete path, keyed by the identity that already exists:
 - **Switch.** `[tool.dev_lab.native] prebuilt = true` in the repo's `pyproject.toml`; absent, nothing changes.
 - **Publish.** After the native part (`tests/rust`) passes at an integration tip, the forge serve host that produced
   it runs `python -m dev_lab.dev.nativeprebuilt publish`: it builds each declared native's wheel from the clean tree
-  (cargo `--locked`) and attaches it to the records home as `native-<identity>-<sha256[:16]>-<wheel>`. The identity
-  is the key, the digest is checked on fetch. One host per platform the seats run on publishes (today Windows).
+  (cargo `--locked`) and attaches it to the records home as `native-<identity>-<sha256[:16]>-<wheel>.zip` (a wheel
+  is a zip; Gitea refuses a `.whl` attachment). The identity is the key, the digest is checked on fetch. One host per platform the seats run on publishes (today Windows).
 - **Fetch.** `dep --sync` / `--bootstrap` (and so `venvfollow`, which runs it) asks for a fitting wheel of each
   declared native whose stamp is not the tree's. With all of them it syncs the Python env without the natives,
   installs the wheels into that env and stamps them; each carries a `BUILD_SOURCE` marker so the env key and verify

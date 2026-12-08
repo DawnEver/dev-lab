@@ -8,7 +8,8 @@ a tree needs; this module lets a seat fetch that binary instead of building it.
 * SWITCH. ``[tool.dev_lab.native] prebuilt = true`` in the repo's ``pyproject.toml``; absent or ``false`` leaves
   every path as it was (:func:`enabled`).
 * STORE. A wheel lives on the forge's records home (:mod:`dev_lab.dev.forgerecords`) as :func:`asset_name`:
-  ``native-<identity>-<sha256[:16]>-<wheel file name>`` -- the identity is the key, the digest is checked on fetch.
+  ``native-<identity>-<sha256[:16]>-<wheel file name>.zip`` (Gitea refuses ``.whl``) -- the identity is the key,
+  the digest is checked on fetch.
 * FETCH. ``dep`` (:func:`dev_lab.dev._dep_bootstrap.in_phases`) asks :func:`resolved` for a fitting wheel of each
   declared native (:func:`fits`: this Python, ABI and platform); with all of them it syncs the Python env without the
   natives and installs the wheels in the same seat (:func:`installing`), each marked with its source tree
@@ -59,7 +60,11 @@ CACHE: Final = 'prebuilt'
 NATIVE_PART: Final = 'tests/rust'
 _PREFIX: Final = 'native'
 _DIGEST: Final = 16
-_ASSET: Final = re.compile(rf'{_PREFIX}-(?P<identity>[0-9a-f]+)-(?P<digest>[0-9a-f]{{{_DIGEST}}})-(?P<wheel>.+\.whl)')
+_ASSET: Final = re.compile(
+    rf'{_PREFIX}-(?P<identity>[0-9a-f]+)-(?P<digest>[0-9a-f]{{{_DIGEST}}})-(?P<wheel>.+\.whl)\.zip'
+)
+#: The stored suffix: Gitea refuses a ``.whl`` attachment (422, forbidden extension) and a wheel IS a zip.
+_STORED: Final = '.zip'
 _CPYTHON: Final = re.compile(r'cp(\d)(\d+)')
 _LINUX_FAMILIES: Final = ('manylinux', 'musllinux')
 
@@ -75,7 +80,7 @@ def enabled(root: Path) -> bool:
 
 def asset_name(identity: str, sha256: str, wheel: str) -> str:
     """The forge asset name of *wheel*, built from inputs of *identity*, whose content hashes to *sha256*."""
-    return f'{_PREFIX}-{identity}-{sha256[:_DIGEST]}-{wheel}'
+    return f'{_PREFIX}-{identity}-{sha256[:_DIGEST]}-{wheel}{_STORED}'
 
 
 def parsed(name: str) -> tuple[str, str, str] | None:
