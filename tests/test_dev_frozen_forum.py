@@ -19,7 +19,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_forum, frozen, walls
+from dev_lab.dev import _frozen_forum, _frozen_receipts, frozen, walls
 from dev_lab.ops.consent.credential import params_hash, sign
 
 _SETTINGS = '.vscode/settings.json'
@@ -63,9 +63,14 @@ def _pin(root: Path, *, receipt: bool) -> None:
     text = f'[frozen]\n"{_SETTINGS}" = "{oid}"\n"{_SCHEMA}" = {{ mode = "rows" }}\n"{frozen.FREEZE_FILE}" = "self"\n'
     (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
     if receipt:
-        want = frozen.subject(_REPO, (root / frozen.FREEZE_FILE).read_bytes())
-        (root / frozen.RECEIPT_FILE).write_bytes(_credential(want))
+        (root / frozen.RECEIPT_FILE).write_bytes(_whole_file((root / frozen.FREEZE_FILE).read_bytes()))
     _git(root, 'add', '.')
+
+
+def _whole_file(freeze: bytes) -> bytes:
+    """The receipt file holding the user's whole-file approval of *freeze* (per-row receipts, PROPOSED)."""
+    credential = json.loads(_credential(frozen.subject(_REPO, freeze)))
+    return _frozen_receipts.add(None, {'freeze': freeze.decode('utf-8'), 'credential': credential})
 
 
 @pytest.fixture(autouse=True)
@@ -140,7 +145,7 @@ def test_pre_commit_still_refuses_a_frozen_file_freeze_toml_does_not_pin(repo: P
 def test_commit_msg_admits_a_missing_receipt_only_under_a_forum_pass(repo: Path) -> None:
     _change_settings_provisionally(repo)
     said = _message(repo, 'feat: change settings\n')
-    assert 'the user approved another freeze.toml' in said
+    assert f'no receipt covers the changed frozen row {_SETTINGS}' in said
     assert 'Forum-Pass: <task>/D<n>' in said
     assert walls.names_its_door(said)
     assert _message(repo, f'feat: change settings\n\nForum-Pass: {_TASK}/D700\n') == ''
@@ -162,7 +167,7 @@ def test_a_forum_pass_off_a_task_integration_branch_grants_nothing(repo: Path) -
     _git(repo, 'switch', '-qc', 'pr/v1-migration/feature')
     said = _message(repo, f'feat: x\n\nForum-Pass: {_TASK}/D700\n')
     assert 'pr/<task>/integration' in said
-    assert 'the user approved another freeze.toml' in said
+    assert f'no receipt covers the changed frozen row {_SETTINGS}' in said
 
 
 def test_a_ruled_row_changes_under_a_forum_pass_on_the_integration_branch(repo: Path) -> None:
@@ -176,7 +181,7 @@ def test_apply_writes_a_draft_without_a_receipt_under_a_forum_pass(repo: Path) -
     source = repo / '.git' / 'new-settings'
     source.write_bytes(b'{"a": 9}\n')
     assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
-    assert 'the user approved another' in _said(['apply'])
+    assert f'no receipt covers the changed frozen row {_SETTINGS}' in _said(['apply'])
     said = _said(['apply', '--forum-pass', f'{_TASK}/D701'])
     assert 'not a forum pass' in said
     assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
@@ -196,7 +201,7 @@ def test_the_family_check_admits_a_grant_only_while_it_is_off_the_trunk(repo: Pa
     _land_provisionally(repo)
     frozen.check(repo)
     _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')  # the grant reached the trunk without a receipt
-    with pytest.raises(AssertionError, match='the user approved another'):
+    with pytest.raises(AssertionError, match='no receipt covers the changed frozen row'):
         frozen.check(repo)
 
 
@@ -204,12 +209,11 @@ def test_promotion_names_every_unreceipted_grant_and_the_batch_door(repo: Path) 
     sha = _land_provisionally(repo)
     found = _frozen_forum.unreceipted(repo, 'origin/main', sha)
     said = '\n'.join(found)
-    assert f'Forum-Pass: {_TASK}/D700' in said
-    assert sha[:12] in said
+    assert f'no receipt covers the changed frozen row {_SETTINGS}' in said
     assert 'frozen request' in _frozen_forum.BATCH_DOOR
     assert 'ratify' in _frozen_forum.BATCH_DOOR
-    want = frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes())  # the batch: one receipt, committed
-    (repo / frozen.RECEIPT_FILE).write_bytes(_credential(want))
+    freeze = (repo / frozen.FREEZE_FILE).read_bytes()  # the batch: one whole-file receipt, committed
+    (repo / frozen.RECEIPT_FILE).write_bytes(_whole_file(freeze))
     _git(repo, 'add', frozen.RECEIPT_FILE)
     _git(repo, 'commit', '-qm', 'chore: the batch receipt')
     assert _frozen_forum.unreceipted(repo, 'origin/main', _git(repo, 'rev-parse', 'HEAD')) == []
