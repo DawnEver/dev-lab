@@ -61,6 +61,8 @@ from __future__ import annotations
 import argparse
 import functools
 import json
+import os
+import shutil
 import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
@@ -109,6 +111,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
     from dev_lab.dev.envseat import EnvironmentSeat
     from dev_lab.dev.liverun import Census, env_in_use, executing_from
     from dev_lab.dev.nativelock import UnlockedNative
+    from dev_lab.dev.venvpath import VENV_LAYOUTS
 
 __all__ = [
     'CHILD_WALL_S',
@@ -369,12 +372,22 @@ def _run(
         emit(f'REFUSED: {why}')
         return 1
     natives = buildidentity.declared(root)
-    # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source.
+    # A key another worktree already built is borrowed, not rebuilt (venvshare); natives build from this source
+    # into the overlay (D142).
     if (
         bootstrapping
         and not locking
-        and not natives
-        and (code := _dep_bootstrap.borrow(root, run=run, census=census)) is not None
+        and (
+            code := _dep_bootstrap.borrow(
+                root,
+                run=run,
+                census=census,
+                natives=_native_build(root, natives, environment=environment, run=run, census=census)
+                if natives
+                else None,
+            )
+        )
+        is not None
     ):
         return code
     if locking:
@@ -393,6 +406,49 @@ def _run(
         _sync, args, root, base=base, selected=selected, paths=paths, environment=environment, locking=locking, run=run
     )
     return _dep_bootstrap.in_phases(root, live, natives, sync, census=census, first=bootstrapping)
+
+
+def _native_build(
+    root: Path,
+    natives: dict[str, str],
+    *,
+    environment: dict[str, str],
+    run: Callable[..., Any],
+    census: Census,
+) -> Callable[[Path], int]:
+    """Build only *natives*, editable from *root*'s source, into a borrowed overlay at a prefix, then stamp them (D142).
+
+    The overlay already reads the donor's packages, so ``--no-deps`` installs nothing else; the build claims the box
+    like any native build (:func:`_change`), and an unstamped native fails it, so the overlay is never published.
+    """
+    sources = buildidentity.sources(root)
+
+    def build(prefix: Path) -> int:
+        python = str(prefix.joinpath(*VENV_LAYOUTS[os.name][1:]))
+        editables = [arg for name in natives for arg in ('-e', str(sources[name][0]))]
+        uv = shutil.which('uv') or 'uv'
+        argv = [uv, 'pip', 'install', '--python', python, '--no-deps', '--reinstall', *editables]
+        try:
+            result = _change(
+                argv,
+                port=Port(name=str(root), anchor_paths=lambda: ()),
+                prefix=str(prefix),
+                python=python,
+                base=python,
+                run=run,
+                dry_run=False,
+                cwd=root,
+                environment={**environment, 'VIRTUAL_ENV': str(prefix)},
+                census=census,
+                then=buildidentity.stamped(lambda: 0, prefix, natives),
+            )
+        except (HeldEnvironmentError, UnlockedNative) as exc:
+            emit(f'REFUSED: {exc}')
+            return 1
+        emit(result.render())
+        return result.returncode or 0
+
+    return build
 
 
 def _sync(
