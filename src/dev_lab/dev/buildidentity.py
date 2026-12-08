@@ -41,12 +41,17 @@ _Editable = tuple[str, metadata.Distribution, Path, bool]
 
 
 __all__ = [
-    'STAMP', 'UNSTAMPED', 'declared', 'identity', 'inputs_root', 'installed', 'keyed_lines', 'main', 'native_suffix',
-    'refusal', 'reinstall', 'stamp', 'stamped', 'synced',
+    'SOURCE', 'STAMP', 'UNSTAMPED', 'declared', 'identity', 'inputs_root', 'installed', 'keyed_lines', 'main',
+    'native_suffix',
+    'refusal', 'reinstall', 'sources', 'stamp',
+    'stamped', 'synced',
 ]  # fmt: skip
 
 #: The file in an editable native's ``.dist-info`` naming the identity of the inputs it was built from.
 STAMP: Final = 'BUILD_IDENTITY'
+#: The file in a FETCHED native's ``.dist-info`` naming the source tree its wheel was built from
+#: (:mod:`dev_lab.dev.nativeprebuilt`): a wheel install is no editable one, yet it is judged as that tree's build.
+SOURCE: Final = 'BUILD_SOURCE'
 #: The identity of a native nobody stamped: built outside ``dep``, or reinstalled since.
 UNSTAMPED: Final = 'unstamped'
 _CHARS: Final = 16
@@ -107,7 +112,9 @@ def identity(root: Path) -> str:
 
 
 def _source(dist: metadata.Distribution) -> Path | None:
-    """Where *dist* is installed editable from, or ``None`` when it is not an editable path install."""
+    """The tree *dist* is built from: its editable path, or a fetched wheel's :data:`SOURCE`; else ``None``."""
+    if fetched := (dist.read_text(SOURCE) or '').strip():
+        return Path(fetched)
     try:
         url = json.loads(dist.read_text('direct_url.json') or '{}')
     except ValueError:
@@ -160,8 +167,8 @@ def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str
     )
 
 
-def declared(root: Path) -> dict[str, str]:
-    """``{normalized name: identity}`` of *root*'s editable NATIVE path sources (``[tool.uv.sources]``).
+def sources(root: Path) -> dict[str, tuple[Path, str]]:
+    """``{normalized name: (source, identity)}`` of *root*'s editable NATIVE path sources (``[tool.uv.sources]``).
 
     The root project counts too when it is itself native (a root pyproject over a cargo workspace): uv installs it
     editable, so :func:`refusal` judges it, and an unstamped root would refuse forever.
@@ -171,19 +178,24 @@ def declared(root: Path) -> dict[str, str]:
         return {}
     doc = tomllib.loads(manifest.read_text(encoding='utf-8'))
     uv: dict[str, Any] = doc.get('tool', {}).get('uv', {})
-    sources: dict[str, Any] = uv.get('sources', {})
-    found: dict[str, str] = {}
+    entries: dict[str, Any] = uv.get('sources', {})
+    found: dict[str, tuple[Path, str]] = {}
     if isinstance(own := doc.get('project', {}).get('name'), str) and uv.get('package', True) is not False:
         inputs, native = inputs_root(root)
         if native:
-            found[_normalized(own)] = identity(inputs)
-    for name, row in sources.items():
+            found[_normalized(own)] = (root, identity(inputs))
+    for name, row in entries.items():
         entry = cast('dict[str, Any]', row) if isinstance(row, dict) else {}
         if entry.get('editable') and isinstance(path := entry.get('path'), str):
             inputs, native = inputs_root(root / path)
             if native:
-                found[_normalized(name)] = identity(inputs)
+                found[_normalized(name)] = (root / path, identity(inputs))
     return found
+
+
+def declared(root: Path) -> dict[str, str]:
+    """``{normalized name: identity}`` of *root*'s editable NATIVE path sources (:func:`sources`)."""
+    return {name: built for name, (_source, built) in sources(root).items()}
 
 
 def _site(prefix: Path) -> list[str]:
