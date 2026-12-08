@@ -126,10 +126,10 @@ def _repo_wires(root: Path) -> tuple[tuple[Wire, ...], str]:
         return (), f"[hook] the repo's declared wires did not run: {refused}"
 
 
-def _call(wire: Wire) -> int:
-    module = importlib.import_module(wire.module)
+def _call(name: str, argv: Sequence[str]) -> int:
+    module = importlib.import_module(name)
     try:
-        code = module.main(list(wire.argv))
+        code = module.main(list(argv))
     except SystemExit as exit_:
         code = exit_.code
     if code is None:
@@ -142,29 +142,51 @@ def _call(wire: Wire) -> int:
 
 def run_row(wire: Wire, text: str, *, timeout: float | None = None) -> Outcome:
     """Run *wire* on payload *text* in a thread of its own, bounded by *timeout* (default its inline bound)."""
+    began = time.monotonic()
+    code, out, err = run_module(wire.module, wire.argv, text, wire.inline_bound if timeout is None else timeout)
+    return Outcome(wire, code, out, err, time.monotonic() - began)
+
+
+def run_module(module: str, argv: Sequence[str], text: str, timeout: float) -> tuple[int | None, str, str]:
+    """``python -m <module> <argv>`` in-process on stdin *text*, in a thread bounded by *timeout*.
+
+    Its exit code (``None`` past the bound), stdout and stderr. Needs the routed streams :func:`routed` installs.
+    """
     out, err = io.StringIO(), io.StringIO()
     done: list[int] = []
     stdin, stdout, stderr = sys.stdin, sys.stdout, sys.stderr
     if not (isinstance(stdin, _Routed) and isinstance(stdout, _Routed) and isinstance(stderr, _Routed)):
-        msg = 'run_row needs the routed streams main() installs'
+        msg = 'run_module needs the routed streams routed() installs'
         raise TypeError(msg)
 
     def body() -> None:
         with stdin.bound(io.StringIO(text)), stdout.bound(out), stderr.bound(err):
             try:
-                done.append(_call(wire))
+                done.append(_call(module, argv))
             except Exception:  # noqa: BLE001 -- a crashed handler is one line, never the dispatcher's crash
                 import traceback  # noqa: PLC0415 -- 0.2 s of imports, only for a crash
 
                 err.write(traceback.format_exc())
                 done.append(1)
 
-    began = time.monotonic()
-    worker = threading.Thread(target=body, name=wire.name, daemon=True)
+    worker = threading.Thread(target=body, name=module, daemon=True)
     worker.start()
-    worker.join(wire.inline_bound if timeout is None else timeout)
-    elapsed = time.monotonic() - began
-    return Outcome(wire, done[0] if done else None, out.getvalue(), err.getvalue(), elapsed)
+    worker.join(timeout)
+    return (done[0] if done else None), out.getvalue(), err.getvalue()
+
+
+@contextlib.contextmanager
+def routed() -> Iterator[None]:
+    """Route the process's streams per thread for the block (already routed: as they are)."""
+    streams = (sys.stdin, sys.stdout, sys.stderr)
+    if all(isinstance(stream, _Routed) for stream in streams):
+        yield
+        return
+    sys.stdin, sys.stdout, sys.stderr = (_Routed(stream) for stream in streams)
+    try:
+        yield
+    finally:
+        sys.stdin, sys.stdout, sys.stderr = streams
 
 
 def _inline(wires: Sequence[Wire], text: str, started: float) -> tuple[list[Outcome], list[Wire]]:

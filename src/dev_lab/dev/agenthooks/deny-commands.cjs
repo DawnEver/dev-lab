@@ -683,6 +683,28 @@ function reasonFor(rule, reason, cmd, cwd, sessionRoot) {
  * refusal: a checkout without the kit has nobody to ask. A crash or a timeout REFUSES, unlike the rest of
  * this engine, because the harm this row guards (a run's tree changed under it) cannot be undone.
  */
+/* THE RESIDENT SERVICE ANSWERS THE PYTHON QUESTIONS. Under --serve every `python -m <module>` question below is put to
+ * the service driving this engine instead of a new interpreter (1-3 s each on a scanned box, which made a refusal take
+ * longer than the engine's bound): the judgment stops with {"ask": {key, module, argv, input, timeout}}, the service
+ * runs the module in-process and sends the request again with the answer under `answers[key]` -- the judgment is
+ * deterministic, so the second pass reaches the same question and reads it. `served` is that map under --serve and
+ * null in a one-shot run, which spawns the interpreter as it always did. */
+let served = null;
+class Ask {
+  constructor(spec) {
+    this.spec = spec;
+  }
+}
+function askPython(python, args, input, timeout) {
+  if (served === null) return spawnSync(python, args, { input, encoding: 'utf8', timeout, windowsHide: true });
+  const key = JSON.stringify([args, input || '']);
+  if (!Object.prototype.hasOwnProperty.call(served, key)) {
+    throw new Ask({ key, module: args[1], argv: args.slice(2), input: input || '', timeout });
+  }
+  const said = served[key];
+  return said.error ? { ...said, error: { message: said.error } } : said;
+}
+
 /** The session checkout's own interpreter, or null: a checkout without a venv has nobody to ask. */
 function venvPython(sessionRoot) {
   const tail = process.platform === 'win32' ? ['Scripts', 'python.exe'] : ['bin', 'python'];
@@ -701,11 +723,7 @@ function liveRunRefusal(target, sessionRoot, cwd) {
   }
   const python = venvPython(sessionRoot);
   if (!python) return '';
-  const done = spawnSync(python, ['-m', 'dev_lab.dev.liverun', '--tree', target], {
-    encoding: 'utf8',
-    timeout: 15000,
-    windowsHide: true,
-  });
+  const done = askPython(python, ['-m', 'dev_lab.dev.liverun', '--tree', target], undefined, 15000);
   if (done.status === 0) return '';
   const said = String(done.stdout || '').trim();
   if (done.status === 1 && said) return said;
@@ -730,12 +748,7 @@ function liveRunRefusal(target, sessionRoot, cwd) {
 function declaredRepoRefusal(command, sessionRoot) {
   const python = venvPython(sessionRoot);
   if (!python) return '';
-  const done = spawnSync(python, ['-m', 'dev_lab.dev.familyrepos', 'clone-check'], {
-    input: command,
-    encoding: 'utf8',
-    timeout: 15000,
-    windowsHide: true,
-  });
+  const done = askPython(python, ['-m', 'dev_lab.dev.familyrepos', 'clone-check'], command, 15000);
   const said = String(done.stdout || '').trim();
   return done.status === 1 && said ? said : '';
 }
@@ -745,12 +758,7 @@ function declaredRepoRefusal(command, sessionRoot) {
 function lifetimeRefusal(cmd, sessionRoot) {
   const python = venvPython(sessionRoot);
   if (!python) return null;
-  const done = spawnSync(python, ['-m', 'dev_lab.dev.shelllife', '--admit'], {
-    input: cmd,
-    encoding: 'utf8',
-    timeout: 15000,
-    windowsHide: true,
-  });
+  const done = askPython(python, ['-m', 'dev_lab.dev.shelllife', '--admit'], cmd, 15000);
   if (done.status === 0) return '';
   const said = String(done.stdout || '').trim();
   return done.status === 1 && said ? said : null;
@@ -772,12 +780,7 @@ function askedRefusal(module, sessionRoot, input) {
     return ''; // no resolver: nobody to ask
   }
   if (!python) return '';
-  const done = spawnSync(python, ['-m', module, '--admit'], {
-    input: JSON.stringify(input),
-    encoding: 'utf8',
-    timeout: 15000,
-    windowsHide: true,
-  });
+  const done = askPython(python, ['-m', module, '--admit'], JSON.stringify(input), 15000);
   const said = String(done.stdout || '').trim();
   return done.status === 1 ? said : '';
 }
@@ -798,12 +801,7 @@ function bypassAdmitted(rule, sessionRoot) {
     return null;
   }
   if (!python) return null;
-  const done = spawnSync(python, ['-m', 'dev_lab.dev.hookbypassdoor', '--admit'], {
-    input: JSON.stringify({ rule: rule.name, command: cmd, session: input.session_id || '', cwd: input.cwd || '' }),
-    encoding: 'utf8',
-    timeout: 4000,
-    windowsHide: true,
-  });
+  const done = askPython(python, ['-m', 'dev_lab.dev.hookbypassdoor', '--admit'], JSON.stringify({ rule: rule.name, command: cmd, session: input.session_id || '', cwd: input.cwd || '' }), 4000);
   return done.status === 0 ? String(done.stdout || '').trim() || `[hook-bypass] ${rule.name} admitted` : null;
 }
 
@@ -1252,7 +1250,8 @@ function judge(payload, rulesPath) {
 }
 
 if (process.argv[2] === '--serve') {
-  // One request per line, one answer per line, in order; a request that cannot be parsed or judged answers {"error"}.
+  // One request per line, one answer per line, in order: {"answer"}, {"ask"} for a Python question the service answers
+  // (askPython), or {"error"} for a request that cannot be parsed or judged.
   let pending = '';
   process.stdin.setEncoding('utf8');
   process.stdin.on('data', (chunk) => {
@@ -1265,9 +1264,12 @@ if (process.argv[2] === '--serve') {
       let said;
       try {
         const request = JSON.parse(line);
+        served = request.answers || {};
         said = { answer: judge(request.input, request.rules) };
       } catch (error) {
-        said = { error: String((error && error.stack) || error) };
+        said = error instanceof Ask ? { ask: error.spec } : { error: String((error && error.stack) || error) };
+      } finally {
+        served = null;
       }
       process.stdout.write(JSON.stringify(said) + '\n');
     }

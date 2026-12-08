@@ -19,30 +19,26 @@ command row's broken-guard branch does: the kit's repair invocations pass, every
 :data:`~dev_lab.dev._guard_repair.REPAIR_SEQUENCE`.
 
 Verbs: ``serve`` runs the service in the foreground; ``start`` starts it detached unless one answers and waits for
-its health (the hand door, :data:`~dev_lab.dev.agent_wiring.SERVICE_START`); ``session-start`` is the dispatcher row
-(:data:`~dev_lab.dev.agent_wiring.SERVICE_WIRE`) doing the same and writing the checkout's token, once per session;
+its health, naming what it found if it never answers (the hand door, :data:`~dev_lab.dev.agent_wiring.SERVICE_START`);
+``session-start`` is the dispatcher row (:data:`~dev_lab.dev.agent_wiring.SERVICE_WIRE`): it writes the checkout's
+token and launches the service detached WITHOUT waiting -- a cold service start (6 s on a scanned box) never fits the
+row's budget; the launched service then loads the checkout's rows and engine before its first call
+(:meth:`Service.warm`);
 ``health`` prints one status line and exits 0 when the service answers; ``stop`` asks it to exit.
 """
 
 from __future__ import annotations
 
 import contextlib
-import http.client
 import json
 import os
 import re
-import secrets
-import shutil
-import subprocess
+import socket
 import sys
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
-from typing import Any, Final, cast
-
-import lab_commons.launch as _door
-from lab_commons.log import emit
+from typing import TYPE_CHECKING, Any, Final, cast
 
 from dev_lab.dev._guard_repair import REPAIR_PATTERN, REPAIR_SEQUENCE
 from dev_lab.dev.agent_wiring import (
@@ -55,15 +51,32 @@ from dev_lab.dev.agent_wiring import (
     SHELL_TOOLS,
 )
 
-__all__ = ['Service', 'health', 'main', 'merged', 'state_path', 'token', 'wire_token']
+if TYPE_CHECKING:
+    import subprocess
+    from collections.abc import Callable
+    from http.server import BaseHTTPRequestHandler
+
+# The client verbs (start, session-start, health, stop) import no HTTP machinery: http.client and http.server cost
+# 0.6 s of email-package imports on a scanned box, so the service imports them and the client speaks raw HTTP/1.0.
+
+__all__ = ['Service', 'health', 'main', 'merged', 'session_start', 'start', 'state_path', 'token', 'wire_token']
 
 #: The per-user state: ``{"token": ...}``, under the user's home, never in a checkout.
 _STATE: Final = ('.config', 'dev-lab', 'hookserve.json')
 _LOCAL_SETTINGS: Final = '.claude/settings.local.json'
 _HEALTH_TIMEOUT_S: Final = 0.5
-#: How long ``start`` waits for a service it started to answer: inside the session-start guard's budget.
-_START_WAIT_S: Final = 3.0
+#: How long the hand door ``start`` waits for a service it started to answer: a cold start is 6 s on a scanned box.
+_START_WAIT_S: float = 20.0
 _ENGINE_WAIT_S: Final = 4.0
+#: How many Python questions one judgment may put before it counts as a broken engine.
+_ENGINE_ASKS: Final = 16
+
+
+def emit(text: str, *, err: bool = False) -> None:
+    """``lab_commons.log.emit``, imported at the first line said (0.3 s of logging no silent call needs)."""
+    from lab_commons.log import emit as said  # noqa: PLC0415
+
+    said(text, err=err)
 
 
 def state_path(home: Path | None = None) -> Path:
@@ -78,6 +91,8 @@ def token(home: Path | None = None) -> str:
         said = json.loads(path.read_text(encoding='utf-8'))['token']
         if isinstance(said, str) and len(said) >= 32:  # noqa: PLR2004 -- a token_urlsafe(32) is 43 characters
             return said
+    import secrets  # noqa: PLC0415 -- only the first use makes a token
+
     path.parent.mkdir(parents=True, exist_ok=True)
     made = secrets.token_urlsafe(32)
     path.write_text(json.dumps({'token': made}) + '\n', encoding='utf-8')
@@ -154,6 +169,11 @@ class _Engine:
     """One resident ``node deny-commands.cjs --serve`` for one installed engine file, restarted when it changes."""
 
     def __init__(self, engine: Path) -> None:
+        import shutil  # noqa: PLC0415 -- the service's own imports, never the client verbs'
+        import subprocess  # noqa: PLC0415
+
+        import lab_commons.launch as _door  # noqa: PLC0415
+
         self.engine = engine
         self._stamp = engine.stat().st_mtime_ns
         node = shutil.which('node')
@@ -176,12 +196,24 @@ class _Engine:
             return self._child.poll() is None and self.engine.stat().st_mtime_ns == self._stamp
         return False
 
-    def judge(self, payload: dict[str, Any], rules: Path) -> str:
+    def judge(self, payload: dict[str, Any], rules: Path, ask: Callable[[dict[str, Any]], dict[str, Any]]) -> str:
+        """The engine's answer on *payload*; each Python question it puts (``{"ask"}``) is answered by *ask*."""
+        answers: dict[str, dict[str, Any]] = {}
+        for _ in range(_ENGINE_ASKS):
+            said = self._round({'rules': str(rules), 'input': payload, 'answers': answers})
+            spec = said.get('ask')
+            if not isinstance(spec, dict):
+                return str(said.get('answer') or '')
+            answers[str(cast('dict[str, Any]', spec)['key'])] = ask(cast('dict[str, Any]', spec))
+        msg = f'the engine asked more than {_ENGINE_ASKS} questions'
+        raise OSError(msg)
+
+    def _round(self, request: dict[str, Any]) -> dict[str, Any]:
         child = self._child
         if child.stdin is None or child.stdout is None:
             msg = 'the engine has no pipes'
             raise OSError(msg)
-        child.stdin.write(json.dumps({'rules': str(rules), 'input': payload}) + '\n')
+        child.stdin.write(json.dumps(request) + '\n')
         child.stdin.flush()
         line: list[str] = []
         reader = threading.Thread(target=lambda: line.append(child.stdout.readline() if child.stdout else ''))
@@ -191,11 +223,11 @@ class _Engine:
             self.close()
             msg = 'the engine answered nothing' if line else f'the engine took over {_ENGINE_WAIT_S:g} s'
             raise OSError(msg)
-        said = json.loads(line[0])
+        said = cast('dict[str, Any]', json.loads(line[0]))
         if 'error' in said:
             msg = f'the engine crashed: {str(said["error"]).splitlines()[0]}'
             raise OSError(msg)
-        return str(said.get('answer') or '')
+        return said
 
     def close(self) -> None:
         with contextlib.suppress(OSError):
@@ -213,7 +245,9 @@ class Service:
 
     def answer(self, event: str, text: str, authorization: str) -> str:
         """The body for *event*'s call with payload *text*: the JSON the command row would print, or ``''``."""
-        if not secrets.compare_digest(authorization, f'Bearer {self.secret}'):
+        import hmac  # noqa: PLC0415 -- 0.1 s of _hashlib, the service's alone
+
+        if not hmac.compare_digest(authorization, f'Bearer {self.secret}'):
             return self._unauthorized(event)
         payload = _object(text)
         if payload is None:
@@ -234,6 +268,50 @@ class Service:
         )
         return _deny(why) if event == 'PreToolUse' else json.dumps({'systemMessage': f'[hook] {why}'})
 
+    def warm(self, root: Path) -> None:
+        """Load *root*'s row modules, the modules its engine asks, and the engine now: the first call pays for none."""
+        import importlib  # noqa: PLC0415
+
+        from dev_lab.dev.agent_wiring import declared  # noqa: PLC0415
+
+        names: list[str] = []
+        with contextlib.suppress(Exception):  # a row that cannot load fails at its call, naming why
+            names += [wire.module for wire in declared(root)]
+        with contextlib.suppress(OSError):  # the modules the engine asks (askPython), read from the engine itself
+            names += re.findall(r"askPython\(python, \['-m', '([\w.]+)'", (root / ENGINE_REL).read_text('utf-8'))
+        with contextlib.suppress(OSError, ValueError):  # and the ones its rules name as judges (``asks``)
+            rules = cast('list[object]', json.loads((root / RULES_REL).read_text('utf-8')))
+            asks = [cast('dict[str, object]', rule).get('asks') for rule in rules if isinstance(rule, dict)]
+            names += [str(one) for one in asks if one]
+        for name in dict.fromkeys(names):
+            with contextlib.suppress(Exception):
+                importlib.import_module(name)
+        with self._lock, contextlib.suppress(OSError, ValueError):
+            self._resident(root / ENGINE_REL)
+
+    @staticmethod
+    def _ask(spec: dict[str, Any]) -> dict[str, Any]:
+        """The engine's ``python -m <module> <argv>`` question, run in-process: what ``spawnSync`` would have read."""
+        from dev_lab.dev.hookdispatch import routed, run_module  # noqa: PLC0415 -- the service's import
+
+        timeout = float(spec.get('timeout') or 15000) / 1000
+        with routed():
+            code, out, err = run_module(
+                str(spec['module']), [str(one) for one in spec.get('argv') or []], str(spec.get('input') or ''), timeout
+            )
+        said: dict[str, Any] = {'status': code, 'stdout': out, 'stderr': err}
+        if code is None:
+            said['error'] = f'timed out after {timeout:g} s'
+        return said
+
+    def _resident(self, engine: Path) -> _Engine:
+        resident = self._engines.get(engine)
+        if resident is None or not resident.fresh():
+            if resident is not None:
+                resident.close()
+            resident = self._engines[engine] = _Engine(engine)
+        return resident
+
     def _shell(self, payload: dict[str, Any], root: Path) -> str:
         if payload.get('tool_name') not in SHELL_TOOLS:
             return ''
@@ -242,12 +320,7 @@ class Service:
             if not (engine.is_file() and rules.is_file()):
                 msg = f'no engine at {engine.as_posix()} or no rules at {rules.as_posix()}'
                 raise OSError(msg)  # noqa: TRY301 -- the one broken-guard branch below
-            resident = self._engines.get(engine)
-            if resident is None or not resident.fresh():
-                if resident is not None:
-                    resident.close()
-                resident = self._engines[engine] = _Engine(engine)
-            return resident.judge(payload, rules)
+            return self._resident(engine).judge(payload, rules, self._ask)
         except (OSError, ValueError) as broken:
             self._engines.pop(engine, None)
             command = str(cast('dict[str, Any]', payload.get('tool_input') or {}).get('command') or '')
@@ -287,6 +360,8 @@ def _root(payload: dict[str, Any]) -> Path:
 
 
 def _handler(service: Service, stopped: threading.Event) -> type[BaseHTTPRequestHandler]:
+    from http.server import BaseHTTPRequestHandler  # noqa: PLC0415 -- the service's import, never a client verb's
+
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: object) -> None:  # noqa: A002 -- the base class's name
             pass
@@ -313,7 +388,7 @@ def _handler(service: Service, stopped: threading.Event) -> type[BaseHTTPRequest
                 self._reply('{}')
                 stopped.set()
                 return
-            event = self.path.split('?', 1)[0].removeprefix('/hook/')
+            event = self.path.split('?', 1)[0].removeprefix('/hook/').split('/', 1)[0]  # the tail names the door
             try:
                 body = service.answer(event, text, authorization)
             except Exception as crashed:  # noqa: BLE001 -- a crash answers, never kills the service
@@ -323,8 +398,10 @@ def _handler(service: Service, stopped: threading.Event) -> type[BaseHTTPRequest
     return Handler
 
 
-def serve(port: int = SERVICE_PORT, home: Path | None = None) -> int:
-    """Run the service on loopback *port* until stopped."""
+def serve(port: int = SERVICE_PORT, home: Path | None = None, warm: Path | None = None) -> int:
+    """Run the service on loopback *port* until stopped; with *warm*, load that checkout's rows once listening."""
+    from http.server import HTTPServer  # noqa: PLC0415 -- the service's import, never a client verb's
+
     service = Service(token(home))
     stopped = threading.Event()
     try:
@@ -334,6 +411,8 @@ def serve(port: int = SERVICE_PORT, home: Path | None = None) -> int:
         return 1
     worker = threading.Thread(target=server.serve_forever, daemon=True)
     worker.start()
+    if warm is not None:
+        threading.Thread(target=service.warm, args=(warm,), daemon=True).start()
     stopped.wait()
     server.shutdown()
     service.close()
@@ -341,14 +420,25 @@ def serve(port: int = SERVICE_PORT, home: Path | None = None) -> int:
 
 
 def _request(method: str, path: str, port: int, secret: str) -> int | None:
-    connection = http.client.HTTPConnection(SERVICE_HOST, port, timeout=_HEALTH_TIMEOUT_S)
+    """The HTTP status of one loopback request, spoken as raw HTTP/1.0; ``None`` when nothing answers."""
+    head = f'{method} {path} HTTP/1.0\r\nHost: {SERVICE_HOST}\r\n'
+    ask = f'{head}Authorization: Bearer {secret}\r\nContent-Length: 0\r\n\r\n'
     try:
-        connection.request(method, path, headers={'Authorization': f'Bearer {secret}'})
-        return connection.getresponse().status
+        with socket.create_connection((SERVICE_HOST, port), timeout=_HEALTH_TIMEOUT_S) as connection:
+            connection.sendall(ask.encode('ascii'))
+            line = connection.makefile('rb').readline().decode('latin-1').split()
     except OSError:
         return None
-    finally:
-        connection.close()
+    return int(line[1]) if len(line) >= 2 and line[1].isdigit() else None  # noqa: PLR2004 -- 'HTTP/1.0 200 OK'
+
+
+def _listening(port: int) -> bool:
+    """Whether anything accepts a connection on loopback *port*."""
+    try:
+        with socket.create_connection((SERVICE_HOST, port), timeout=_HEALTH_TIMEOUT_S):
+            return True
+    except OSError:
+        return False
 
 
 def health(port: int = SERVICE_PORT, home: Path | None = None) -> bool:
@@ -356,26 +446,49 @@ def health(port: int = SERVICE_PORT, home: Path | None = None) -> bool:
     return _request('GET', '/health', port, token(home)) == 200  # noqa: PLR2004 -- HTTP OK
 
 
-def start(port: int = SERVICE_PORT, home: Path | None = None) -> tuple[bool, str]:
-    """Start the service detached unless it answers; whether it answers now, and the line saying so."""
-    if health(port, home):
-        return True, f'[hookserve] up on {SERVICE_HOST}:{port}'
+def _launch(port: int, root: Path | None) -> None:
+    """Start ``serve`` detached, warming *root*'s rows once it listens; returns at once."""
     from dev_lab.dev.backgroundrun import detach_argv  # noqa: PLC0415 -- only when a start is needed
 
-    detach_argv(Path.home(), ['-m', 'dev_lab.dev.hookserve', 'serve', '--port', str(port)])
-    deadline = time.monotonic() + _START_WAIT_S
-    while time.monotonic() < deadline:
+    warm = ['--warm', str(root)] if root is not None else []
+    detach_argv(Path.home(), ['-m', 'dev_lab.dev.hookserve', 'serve', '--port', str(port), *warm])
+
+
+def start(port: int = SERVICE_PORT, home: Path | None = None, root: Path | None = None) -> tuple[bool, str]:
+    """Start the service detached unless it answers, and wait for it; whether it answers, and the line saying so."""
+    if health(port, home):
+        return True, f'[hookserve] up on {SERVICE_HOST}:{port}'
+    _launch(port, root)
+    began = time.monotonic()
+    while time.monotonic() - began < _START_WAIT_S:
         if health(port, home):
-            return True, f'[hookserve] started on {SERVICE_HOST}:{port}'
+            return True, f'[hookserve] started on {SERVICE_HOST}:{port} in {time.monotonic() - began:.1f} s'
         time.sleep(0.1)
+    found = (
+        f"another process holds {SERVICE_HOST}:{port} and does not answer with this user's token (another user, or a "
+        'stale service from an older token)'
+        if _listening(port)
+        else f'nothing listens on {SERVICE_HOST}:{port}: the started service exited or is still loading'
+    )
     return False, (
-        f'[hookserve] NOT UP: the resident hook service did not answer on {SERVICE_HOST}:{port} within '
-        f'{_START_WAIT_S:g} s, so every PreToolUse call is refused until it does (another user may hold the port) -- '
+        f'[hookserve] NOT UP after {_START_WAIT_S:g} s: {found}; every PreToolUse call is refused until it answers -- '
         f'door: {SERVICE_START}; to see why, run it with serve in the foreground'
     )
 
 
-def main(argv: list[str] | None = None) -> int:
+def session_start(port: int, root: Path) -> str | None:
+    """The session-start row: write *root*'s token and launch the service without waiting; the message, if any."""
+    wired = wire_token(root)
+    if health(port):
+        return f'[hookserve] up on {SERVICE_HOST}:{port}; {wired}' if 'written' in wired.split(':', 1)[0] else None
+    _launch(port, root)
+    return (
+        f'[hookserve] starting on {SERVICE_HOST}:{port} (detached; a cold start takes seconds, and a tool call before '
+        f'it answers is refused -- if it never comes up, door: {SERVICE_START}); {wired}'
+    )
+
+
+def main(argv: list[str] | None = None) -> int:  # noqa: PLR0911 -- one return per verb
     """``python -m dev_lab.dev.hookserve serve|start|session-start|health|stop [--port N]``."""
     args = list(sys.argv[1:] if argv is None else argv)
     port = SERVICE_PORT
@@ -386,16 +499,16 @@ def main(argv: list[str] | None = None) -> int:
     match args:
         case ['serve']:
             return serve(port)
+        case ['serve', '--warm', root]:
+            return serve(port, warm=Path(root))
         case ['start']:
-            up, said = start(port)
+            up, said = start(port, root=_root({}))
             emit(said, err=not up)
             return 0 if up else 1
         case ['session-start']:
-            root = _root(_object(sys.stdin.read()) or {})
-            wired = wire_token(root)
-            up, said = start(port)
-            if 'written' in wired.split(':', 1)[0] or not up:
-                emit(json.dumps({'systemMessage': f'{said}; {wired}'}))
+            said = session_start(port, _root(_object(sys.stdin.read()) or {}))
+            if said:
+                emit(json.dumps({'systemMessage': said}))
             return 0
         case ['health']:
             up = health(port)

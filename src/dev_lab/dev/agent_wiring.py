@@ -176,8 +176,8 @@ SERVICE_START: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.de
 
 
 def service_url(event: str) -> str:
-    """The URL *event*'s HTTP row posts to; its query names the door, so the tool's failure line teaches it."""
-    return f'http://{SERVICE_HOST}:{SERVICE_PORT}/hook/{event}?if-down=run+dev_lab.dev.hookserve+start'
+    """The URL *event*'s HTTP row posts to; its tail reads as the door, so the tool's failure line teaches it."""
+    return f'http://{SERVICE_HOST}:{SERVICE_PORT}/hook/{event}/if-down/run/dev_lab.dev.hookserve/start'
 
 
 #: The tools that issue a command line. A rule about a COMMAND can only be enforced where a command

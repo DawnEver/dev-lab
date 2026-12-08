@@ -133,8 +133,11 @@ class TestTheRenderedHttpRows:
     def test_the_default_transport_renders_todays_command_rows(self) -> None:
         assert all(row.hook()['type'] == 'command' for row in rows())
 
-    def test_the_url_names_the_door(self) -> None:
-        assert 'hookserve+start' in service_url('PreToolUse')
+    def test_the_url_names_the_door_as_a_readable_path(self) -> None:
+        url = service_url('PreToolUse')
+        assert url.endswith('/hook/PreToolUse/if-down/run/dev_lab.dev.hookserve/start')
+        assert '?' not in url
+        assert '+' not in url
 
 
 class TestTheToken:
@@ -169,7 +172,7 @@ def test_the_service_answers_over_loopback_http(tmp_path: Path) -> None:
         port = server.server_address[1]
         assert hookserve.health(port, tmp_path)
         request = urllib.request.Request(
-            f'http://127.0.0.1:{port}/hook/PreToolUse?if-down=x',
+            f'http://127.0.0.1:{port}/hook/PreToolUse/if-down/run/dev_lab.dev.hookserve/start',
             data=_shell(DENIED).encode(),
             headers={'Authorization': f'Bearer {service.secret}', 'Content-Type': 'application/json'},
         )
@@ -187,3 +190,71 @@ def test_health_prints_one_line_when_up(monkeypatch: pytest.MonkeyPatch, capsys:
     out = capsys.readouterr().out.strip().splitlines()
     assert len(out) == 1
     assert 'up' in out[0]
+
+
+class TestStarting:
+    def test_session_start_launches_detached_and_never_waits(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    ) -> None:
+        launched: list[int] = []
+        monkeypatch.setattr(hookserve, 'health', lambda *_a, **_k: False)
+        monkeypatch.setattr(hookserve, '_launch', lambda port, _root: launched.append(port))
+        monkeypatch.setattr(hookserve, 'wire_token', lambda *_a, **_k: 'hook service token already present: x')
+        monkeypatch.setattr('sys.stdin', __import__('io').StringIO(json.dumps({'cwd': str(tmp_path)})))
+        began = __import__('time').monotonic()
+        assert hookserve.main(['session-start', '--port', '1']) == 0
+        assert __import__('time').monotonic() - began < 0.5
+        assert launched == [1]
+        assert 'starting' in json.loads(capsys.readouterr().out)['systemMessage']
+
+    def test_start_names_nothing_listening_rather_than_a_bare_not_up(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(hookserve, 'health', lambda *_a, **_k: False)
+        monkeypatch.setattr(hookserve, '_launch', lambda *_a: None)
+        monkeypatch.setattr(hookserve, '_START_WAIT_S', 0.2)
+        monkeypatch.setattr(hookserve, '_listening', lambda _port: False)
+        up, said = hookserve.start(1)
+        assert not up
+        assert 'nothing listens' in said
+
+    def test_start_names_a_port_held_by_another(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(hookserve, 'health', lambda *_a, **_k: False)
+        monkeypatch.setattr(hookserve, '_launch', lambda *_a: None)
+        monkeypatch.setattr(hookserve, '_START_WAIT_S', 0.2)
+        monkeypatch.setattr(hookserve, '_listening', lambda _port: True)
+        assert 'another process holds' in hookserve.start(1)[1]
+
+    def test_the_client_verbs_import_no_http_machinery(self) -> None:
+        import subprocess  # noqa: PLC0415
+        import sys  # noqa: PLC0415
+
+        heavy = '("http.client", "http.server", "email")'
+        probe = f'import sys, dev_lab.dev.hookserve; print(sorted(m for m in {heavy} if m in sys.modules))'
+        out = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, check=True).stdout
+        assert out.strip() == '[]'
+
+
+def test_warm_loads_every_declared_row_module_before_the_first_call() -> None:
+    import sys  # noqa: PLC0415
+
+    from dev_lab.dev.agent_wiring import declared  # noqa: PLC0415
+
+    one = hookserve.Service(SECRET)
+    try:
+        one.warm(REPO)
+        assert all(wire.module in sys.modules for wire in declared(REPO))
+    finally:
+        one.close()
+
+
+@needs_node
+def test_the_engines_python_questions_are_answered_in_process(
+    service: hookserve.Service, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A live-run row asks ``dev_lab.dev.liverun``: the resident service answers it, starting no interpreter."""
+    asked: list[str] = []
+    real = service._ask
+    monkeypatch.setattr(service, '_ask', lambda spec: asked.append(spec['module']) or real(spec))
+    payload = json.loads(_shell(DENIED))
+    del payload['dev_lab_live_run_absent']
+    assert _reason(service.answer('PreToolUse', json.dumps(payload), f'Bearer {SECRET}'))
+    assert 'dev_lab.dev.liverun' in asked
