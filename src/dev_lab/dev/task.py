@@ -150,7 +150,7 @@ VERBS: Final = (
         'decide',
         'branch',
         (
-            '"<decision>" [--reason "<the user words>"] [--supersedes D<n>[:<item>]]... [--standing] '
+            '"<decision>" [--reason "<the user words>"] [--supersedes D<n>[:<item>|:<slug>:Q<n>]]... [--standing] '
             '[--broadcast [--replace-hand-edit]] [--answers <slug>:Q<n>]...'
         ),
         (
@@ -211,7 +211,15 @@ VERBS: Final = (
         ),
         "the task's work queue; --check names every open task under a week; --module: the task carrying a row's owner",
     ),
-    ('next', 'agent', '[--module <path>]', "this session's claimed item, else the first open one, claimed"),
+    (
+        'next',
+        'agent',
+        '[--module <path>] [--defer B<n>]... [--reason "<why>"]',
+        (
+            "this session's claimed item, else the first open one, claimed; --defer skips items this session cannot "
+            'take, journaled with --reason, while the item is unchanged (PROPOSED)'
+        ),
+    ),
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
     ('list', 'agent', '', 'every open task: slug, open items, decisions, goal'),
     ('show', 'agent', '[<slug>]', 'TASK.md and the whole journal (an archived task too)'),
@@ -460,7 +468,8 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     """The work-queue verb on task *slug*; ``next`` also names an open FIX on the task's PR (D442)."""
     words, dry = args.words, args.dry_run
     if args.verb == 'next':
-        item = taskbacklog.claim(root, slug, taskbacklog.session(), dry_run=dry)
+        item = taskbacklog.claim(root, slug, taskbacklog.session(), defer=tuple(args.defer or ()),
+                                 reason=args.reason or '', dry_run=dry)  # fmt: skip
         if dry:
             return _dry(f'[task] next for {slug} would claim: {item.line}', dry=dry)
         said = f'[task] next for {slug}: {item.line}\nwhen done: python -m dev_lab.dev.task backlog done {item.id}'
@@ -526,6 +535,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--older')
     parser.add_argument('--answers', action='append')
     parser.add_argument('--module')
+    parser.add_argument('--defer', action='append')
     args = parser.parse_args(argv)
     try:
         with dry_run(on=args.dry_run):
