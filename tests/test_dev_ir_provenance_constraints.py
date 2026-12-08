@@ -84,6 +84,9 @@ optional = true
 type = "list:str"
 optional = true
 status_of = "values"
+[record.Row.field.directions]
+type = "over:segments:list:float"
+optional = true
 """
 
 
@@ -126,6 +129,10 @@ def test_the_rows_load_and_generate(repo: Path, monkeypatch: pytest.MonkeyPatch)
     row = {'shape': {'circle': {'radius': 1.0}}, 'sense': '+x', 'pair': [0.0, 1.0], 'names': ['a'], 'time': [0.0],
            'start': 0.0, 'end': 1.0, 'values': [2.0], 'radii': ['5 mm', 0.25]}  # fmt: skip
     assert codec.from_boundary(generated.Row, row).radii == (0.005, 0.25), 'a list of quantities crosses per item'
+    directions = rows.records['Row'].field('directions').type
+    assert directions.kind == 'foreign', 'an over:<set>:<inner> value is kept as written'
+    with_directions = codec.from_boundary(generated.Row, {**row, 'directions': {'s1': [1.0, 0.0]}})
+    assert with_directions.directions == {'s1': [1.0, 0.0]}
     text = irrust.render(ir)
     assert '#[serde(rename = "+x")]\n    PlusX,' in text
 
@@ -164,6 +171,8 @@ REFUSALS = [
     ('registry = "Shape"', 'registry = "Nowhere"', 'Nowhere'),
     ('registry = "Shape"', 'registry = "Shape"\ntype = "str"', 'registry'),
     ('"record:Square"]', '"record:Nowhere"]', 'Nowhere'),
+    ('type = "over:segments:list:float"', 'type = "over:segments"', 'over:'),
+    ('type = "over:segments:list:float"', 'type = "over:segments:nowhere"', 'nowhere'),
 ]
 
 
