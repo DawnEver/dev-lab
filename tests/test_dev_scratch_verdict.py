@@ -1,0 +1,133 @@
+"""PROMOTE OR DISCARD: each scratch entry's suggested class, and the per-entry ``discard <entry> --as <reason>`` door.
+
+Details: docs-src/dev/refusals.md#recursive-delete.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import time
+
+import pytest
+from lab_commons import hostenv, launch
+
+from dev_lab.dev import scratchorphans
+from dev_lab.dev._scratch_verdict import REASONS, suggest
+from dev_lab.dev.hpcaccount.session import INTEGRATOR
+from dev_lab.dev.scratch import SCRATCH_README, main
+from dev_lab.dev.scratchcensus import census
+
+SESSION_ENV = 'CLAUDE_CODE_SESSION_ID'
+
+
+@pytest.fixture(autouse=True)
+def machine_home(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv(hostenv.HOME_ENV, str(tmp_path / 'home'))
+    monkeypatch.setenv(SESSION_ENV, 'this-session')
+    monkeypatch.setattr(
+        scratchorphans, 'held', lambda session: frozenset({INTEGRATOR}) if session == 'boss' else frozenset()
+    )
+
+
+def _repo(root) -> None:
+    launch.run(['git', 'init', '-q', str(root)], check=True)
+    (root / 'layout.toml').write_text('', encoding='utf-8')
+    (root / 'scratch').mkdir()
+    (root / 'scratch' / SCRATCH_README).write_text('anchor\n', encoding='utf-8')
+    launch.run(['git', '-C', str(root), 'add', 'layout.toml', 'scratch'], check=True)
+
+
+def _plant(root, rel: str, text: str = 'x\n') -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding='utf-8')
+
+
+def _run(argv: list[str], root, session: str = 'this-session', claim: str = '') -> int:
+    payload = {'session_id': session, 'cwd': str(root), 'tool_input': {'file_path': str(root / claim)}}
+    return main(argv, stdin=io.StringIO(json.dumps(payload)))
+
+
+@pytest.mark.parametrize(
+    ('files', 'suggested'),
+    [
+        (['__pycache__/a.cpython-314.pyc'], 'discard:pycache'),
+        (['run.out', 'run.err'], 'discard:run-output'),
+        (['pr-1234.json', 'checks-99.txt'], 'discard:regenerable-forge-dump'),
+        ([], 'discard:empty'),
+        (['probe.py', 'data.csv'], 'promote-src'),
+        (['notes.md'], 'promote-memory'),
+        (['figure.png'], 'promote-memory'),
+        (['bench.jsonl'], 'promote-log'),
+    ],
+)
+def test_each_entry_gets_a_suggested_class_from_its_content(tmp_path, files, suggested) -> None:
+    (tmp_path / 'entry').mkdir()
+    for rel in files:
+        _plant(tmp_path, f'entry/{rel}')
+    assert suggest(tmp_path / 'entry') == suggested
+
+
+def test_discard_names_one_entry_and_its_reason_and_judges_derived_classes(tmp_path, monkeypatch, capsys) -> None:
+    """2026-12-08: the bulk ``clear --yes`` was refused by the auto-mode classifier; each discard is now explicit."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/cache/__pycache__/a.pyc')
+    _plant(tmp_path, 'scratch/mixed/__pycache__/a.pyc')
+    _plant(tmp_path, 'scratch/mixed/keep.py')
+    old = time.time() - 7200
+    for path in (tmp_path / 'scratch').rglob('*'):
+        os.utime(path, (old, old))
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/cache']) == 2  # PLANTED CONTROL: no reason, nothing deleted
+    assert '--as' in capsys.readouterr().out
+    assert (tmp_path / 'scratch/cache').exists()
+    assert main(['discard', 'scratch/mixed', '--as', 'pycache']) == 2  # PLANTED CONTROL: content contradicts it
+    assert 'keep.py' in capsys.readouterr().out
+    assert (tmp_path / 'scratch/mixed/keep.py').exists()
+    assert main(['discard', 'scratch/cache', 'scratch/mixed', '--as', 'pycache']) == 2  # one entry per discard
+    assert main(['discard', 'scratch/cache', '--as', 'nonsense']) == 2
+    capsys.readouterr()
+    assert main(['discard', 'scratch/cache', '--as', 'pycache']) == 0
+    assert 'discarded scratch/cache (pycache)' in capsys.readouterr().out
+    assert not (tmp_path / 'scratch/cache').exists()
+    assert main(['discard', 'scratch/mixed', '--as', 'empty']) == 2  # PLANTED CONTROL: it holds files
+    assert main(['discard', 'scratch/mixed', '--as', 'promoted']) == 0
+    assert set(REASONS) == {'pycache', 'regenerable-forge-dump', 'run-output', 'empty', 'promoted'}
+
+
+def test_the_stop_names_each_own_entry_with_its_class_and_door(tmp_path, capsys) -> None:
+    _repo(tmp_path)
+    assert _run(['claim', 'write'], tmp_path, claim='scratch/probe.py') == 0
+    _plant(tmp_path, 'scratch/probe.py')
+    assert _run(['claim', 'write'], tmp_path, claim='scratch/__pycache__/x.pyc') == 0
+    _plant(tmp_path, 'scratch/__pycache__/x.pyc')
+    assert _run(['stop'], tmp_path) == 0
+    reason = json.loads(capsys.readouterr().out)['reason']
+    assert 'scratch/probe.py: promote-src: move its content to src/ with tests' in reason
+    assert 'dev_lab.dev.scratch discard scratch/__pycache__ --as pycache' in reason
+    assert 'clear' not in reason
+    assert 'keep' not in reason
+
+
+def test_the_integrator_report_names_each_orphan_with_its_class_and_door(tmp_path, capsys) -> None:
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/old.out')
+    old = time.time() - 7200
+    os.utime(tmp_path / 'scratch/old.out', (old, old))
+    payload = {'session_id': 'boss', 'cwd': str(tmp_path)}
+    assert scratchorphans.main([], stdin=io.StringIO(json.dumps(payload))) == 0
+    said = json.loads(capsys.readouterr().out)['systemMessage']
+    assert 'dev_lab.dev.scratch discard scratch/old.out --as run-output' in said
+    assert 'clear' not in said
+
+
+def test_the_census_suggests_each_entrys_exit(tmp_path) -> None:
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/__pycache__/a.pyc')
+    _plant(tmp_path, 'scratch/probe.py')
+    assert {one.rel: one.suggested for one in census(tmp_path)} == {
+        'scratch/__pycache__': 'discard:pycache',
+        'scratch/probe.py': 'promote-src',
+    }

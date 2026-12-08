@@ -79,7 +79,7 @@ def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: st
         'SOME-RULE: refused.\nsome context\nDoor: python -m dev_lab.dev.thing fix',
         (
             'SCRATCH-IS-NEVER-COMMITTED: this session left 1 entry: x.\nPromote what is useful into src/ with tests '
-            '(a finding into memory), then python -m dev_lab.dev.scratch clear [--keep NAME ...] --yes'
+            '(a finding into memory), then python -m dev_lab.dev.scratch discard x --as one-off'
         ),
     ],
 )

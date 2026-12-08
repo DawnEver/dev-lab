@@ -2,7 +2,7 @@
 
 User-flagged gap 2026-12-04: handoffs, notes, ruling drafts, logs, queues and poll state piled up in a consumer's
 ``scratch/`` -- about 700 MB from many seats -- and are lost when it is cleared, because ``scratch/`` admits only a
-one-off experiment and is emptied by :mod:`dev_lab.dev.scratch` ``clear``. Every thing written has ONE home
+one-off experiment and is emptied by :mod:`dev_lab.dev.scratch` ``discard``. Every thing written has ONE home
 (:data:`dev_lab.dev.codeplace.FAMILY_HOMES`): a LOG or RECORD goes to the dated log tree
 ``output/logs/<yy>/<mm>/<dd>/<kind>/`` (:mod:`dev_lab.dev.datedlog`), KNOWLEDGE (a handoff, a note, a ruling draft)
 to ``.claude/memory/<yyyy>/<mm>/<dd>/``, and ``scratch/`` keeps only the experiment.

@@ -351,7 +351,7 @@ class Client(Verbs):
         stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(reset))
         said = f'the forge rate limit is spent (0 remaining) until {stamp}: not sent; re-run after it'
         refused = Attempt(1, HTTPStatus.FORBIDDEN, said, Diagnosis.RATE_LIMITED)
-        raise ForgeCallFailed(Report((method, path), (refused,), 1), resets_at=reset)
+        raise ForgeCallFailed(Report((method, path), (refused,), 1), rate=RateLimit(reset, '0'))
 
     def _cached(self, write: Write) -> Any:  # noqa: ANN401 -- JSON
         """A GitHub read via :attr:`http_cache`: fresh -> no request; else ``If-None-Match``, a 304 the held body."""
