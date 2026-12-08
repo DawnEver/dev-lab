@@ -36,6 +36,7 @@ from dev_lab.dev._writeroots_shell import shell_assignments, shell_writes
 from dev_lab.dev.codeplace import CODE_SUFFIXES, PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.shellplace import place
+from dev_lab.dev.writeroots import FORGE_BODY_DOOR
 
 __all__ = [
     'DOOR',
@@ -58,7 +59,8 @@ HAZARD: Final = (
 #: Where each kind goes instead -- the one statement every refusal and report ends on.
 DOOR: Final = (
     'a log or record goes to output/logs/<yy>/<mm>/<dd>/<kind>/ (the dated log tree); knowledge -- a handoff, a '
-    'note, a ruling draft -- to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md; scratch/ admits only a one-off experiment.'
+    'note, a ruling draft -- to .claude/memory/<yyyy>/<mm>/<dd>/<slug>.md; scratch/ admits only a one-off experiment. '
+    f'{FORGE_BODY_DOOR}'
 )
 #: The suffixes that make a file a record, and what each is.
 RECORD_SUFFIXES: Final = {'.log': 'a log', '.jsonl': 'a record stream', '.md': 'a note'}

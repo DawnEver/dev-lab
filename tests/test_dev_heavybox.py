@@ -245,6 +245,27 @@ def test_a_native_build_runs_in_the_box_and_its_peak_is_learned(tmp_path: Path) 
 
 
 @pytest.mark.usefixtures('learned_here')
+@pytest.mark.parametrize(
+    'said',
+    [
+        'dep build:/w/ga: not admitted -- OUT OF REACH -- needs 8.0 GB; this box has at most 7.5 GB free',
+        'dep build:/w/ga: refused -- the claim is larger than this box',
+    ],
+)
+def test_a_native_build_this_box_can_never_hold_names_the_forge_part_and_cc_door(tmp_path: Path, said: str) -> None:
+    # v1 #705 c162294: "OUT OF REACH" ended at "re-issue when it drains", a door that never opens on a small box.
+    outcome = tmp_path / 'build.json'
+    record(['--outcome', str(outcome)], Refused(said))
+    why = heavybox.learn_build('https://g/v1.git', outcome, 'a')
+    assert why is not None
+    assert said in why
+    assert 're-issue when it drains' not in why
+    assert 'tests/rust' in why
+    assert 'D632' in why
+    assert 'dev_lab.dev.nativelane off' in why
+
+
+@pytest.mark.usefixtures('learned_here')
 def test_a_native_build_the_box_did_not_admit_or_killed_is_named(tmp_path: Path) -> None:
     outcome = tmp_path / 'build.json'
     record(['--outcome', str(outcome)], Refused('dep build: not admitted -- lacking mem_gb (4 asked, 3 free)'))

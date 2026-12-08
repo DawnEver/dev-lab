@@ -56,6 +56,7 @@ from dev_lab.dev.branchfate import discard, settle
 from dev_lab.dev.checkout import ancestry, authority_for, git_out, origin_branches
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.familymanifest import manifest_text
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.reclaim import QUIET_S, reclaim
 from dev_lab.dev.venvpath import running_interpreter
 
@@ -284,9 +285,22 @@ def _bounds(table: dict, manifest: str) -> tuple[bool, float, int | None]:
     return prune, float(idle), ahead
 
 
+def _integration(root: Path) -> frozenset[str]:
+    """*root*'s declared integration branch (``[tool.dev_lab.integrator]``); none when the repo declares none."""
+    try:
+        return frozenset({load_policy(root).integration})
+    except OSError, ValueError:
+        return frozenset()
+
+
 def holders(root: Path, branchset: BranchSet) -> tuple[str, ...]:
-    """The refs whose history makes a tip safe to delete: the trunk's authority and every session."""
-    wanted = [r for s in sorted(branchset.sessions) for r in (f'refs/remotes/origin/{s}', f'refs/heads/{s}')]
+    """The refs whose history makes a tip safe to delete: the trunk's authority, the integration branch, every session.
+
+    The same law as origin's sweep (:mod:`dev_lab.dev._branch_sweep`): a tip integration or the trunk holds is landed,
+    whether or not a session names the integration branch.
+    """
+    named = sorted(branchset.sessions | _integration(root))
+    wanted = [r for s in named for r in (f'refs/remotes/origin/{s}', f'refs/heads/{s}')]
     listed = git_out(root, 'for-each-ref', '--format=%(refname)', *wanted) if wanted else ''
     present = frozenset((listed or '').split())
     return (authority_for(root, branchset.trunk), *(r for r in wanted if r in present))

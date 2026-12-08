@@ -82,11 +82,18 @@ __all__ = [
 
 RULE_ID: Final = 'WRITES-STAY-IN-THE-TREE'
 HAZARD: Final = 'outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.'
+#: A forge comment or PR body is text sent, never a file kept: the write refusals a body file meets name this
+#: door (MEASURED on a consumer: scratch/, output/logs and the job temp dir each refused it, none naming stdin).
+FORGE_BODY_DOOR: Final = (
+    'A forge comment or PR body needs no file: pipe it, `... | python -m dev_lab.dev.forge issue comment <N> '
+    '--body-file -`.'
+)
 #: What to do instead, by hand: the deny row's remedy opens it with ``No door:`` (no command door exists), a live
 #: refusal with ``Door:`` and the literal path to use (#1770: a refusal reading "No door" taught nothing).
 _BY_HAND: Final = (
     "write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an "
-    'experiment to scratch/ of the checkout you work in (user ruling 2026-11-23: no job temp dir either).'
+    'experiment to scratch/ of the checkout you work in (user ruling 2026-11-23: no job temp dir either). '
+    f'{FORGE_BODY_DOOR}'
 )
 REMEDY: Final = f'No door: {_BY_HAND}'
 
