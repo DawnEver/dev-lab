@@ -156,7 +156,9 @@ def refusal(distributions: Iterable[metadata.Distribution] | None = None) -> str
     return (
         f'verify: refused -- the installed native build is not the tree`s: {"; ".join(lines)}. A run here would judge '
         f'a binary of other inputs. Door: {sys.executable} -m dev_lab.dev.dep --sync (or --bootstrap <checkout>): '
-        'it rebuilds and stamps it.'
+        'it rebuilds and stamps it. A seat that holds native builds back needs neither: target only tests that do '
+        'not import the native (a targeted run then proceeds, dev_lab.dev.nativescope), or push and read the '
+        'native evidence on the forge parts (VERDICTS-FROM-THE-FORGE).'
     )
 
 

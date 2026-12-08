@@ -169,3 +169,18 @@ def test_an_abbreviated_option_is_refused(server, tmp_path: Path, argv: list[str
         issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server))
     assert 'unrecognized arguments' in capsys.readouterr().err
     assert _Recorder.received == []
+
+
+def test_a_missing_body_file_names_the_stdin_door_on_a_door_line(tmp_path: Path) -> None:
+    """MEASURED on a consumer: the write hooks refused every home the body file tried, then the read said only Errno 2.
+
+    A body needs no file at all: the refusal names ``--body-file -`` (stdin) on a door line the wall ledger reads.
+    """
+    from dev_lab.dev._walls_text import names_its_door  # noqa: PLC0415
+
+    args = argparse.Namespace(noun='issue', verb='comment', body='', body_file=str(tmp_path / 'absent.md'))
+    refused = _forgecli_args._body_read(args)
+    assert refused is not None
+    assert 'cannot be read' in refused
+    assert '--body-file -' in refused.splitlines()[-1], refused
+    assert names_its_door(refused), refused

@@ -19,10 +19,16 @@ Username ... terminal prompts disabled``.
 
 A failed pass is an alert naming what the verb said (:func:`dev_lab.ops.hostverbs.relock_verb`); one failing repo
 never stops the next.
+
+The verb's renderers read the repo's roles from the family layer (:func:`dev_lab.dev.roles.roles_of`), yet an ops
+host holds no rendered machine file: the layer is the file ``[ops.config] family`` puts at ``to``. The verb's
+environment points lab-commons at a machine file naming exactly that layer (:func:`family_overlay`), so the render
+reads the one roles table a workstation reads -- never a copied one.
 """
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tempfile
 from collections.abc import Callable
@@ -31,13 +37,14 @@ from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
+from lab_commons.config import CONFIG_ENV, FAMILY_TABLE
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.ops.clones import CloneUnusable, declared, git, sync
 from dev_lab.ops.config import OpsConfig, repo_name
 
-__all__ = ['TIMEOUT_S', 'Outcome', 'credential_overlay', 'run']
+__all__ = ['TIMEOUT_S', 'Outcome', 'credential_overlay', 'family_overlay', 'run']
 
 #: The bound on one repo's relock: twice the door's own (:data:`dev_lab.dev.relock.DOOR_TIMEOUT_S`).
 TIMEOUT_S: Final = 3600.0
@@ -72,9 +79,20 @@ def credential_overlay(credentials: str) -> dict[str, str]:
     }
 
 
-def _verb(python: str, credentials: str) -> Relock:
-    overlay = credential_overlay(credentials)
+def family_overlay(family: str, held: Path) -> dict[str, str]:
+    """The environment overlay pointing lab-commons at the family file *family*: a machine file in *held* naming it.
 
+    Empty when *family* is empty (the host declares no ``[ops.config] family``): the render then refuses naming
+    the missing layer (:class:`dev_lab.dev.roles.Unbound`).
+    """
+    if not family:
+        return {}
+    machine = held / 'relock-machine.toml'
+    machine.write_text(f'[{FAMILY_TABLE}]\nsource = {json.dumps(family)}\n', encoding='utf-8')
+    return {CONFIG_ENV: str(machine)}
+
+
+def _verb(python: str, overlay: dict[str, str]) -> Relock:
     def relock(argv: list[str], tree: Path) -> tuple[int, str]:
         try:
             done = _door.run([python, *argv], cwd=tree, capture_output=True, text=True, encoding='utf-8',
@@ -131,8 +149,12 @@ def run(config: OpsConfig, *, relock: Relock | None = None) -> list[Outcome]:
     if config.relock is None or config.promote is None:
         msg = f'{config.path} enables no [ops.relock]'
         raise ValueError(msg)
-    verb = _verb(config.python, config.promote.credentials) if relock is None else relock
-    outcomes = [_one(config, url, config.promote.credentials, verb) for url in config.relock.repos]
+    family = config.config_source.family.get('to', '') if config.config_source is not None else ''
+    config.home.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}relock-family-', dir=config.home) as held:
+        overlay = {**credential_overlay(config.promote.credentials), **family_overlay(family, Path(held))}
+        verb = _verb(config.python, overlay) if relock is None else relock
+        outcomes = [_one(config, url, config.promote.credentials, verb) for url in config.relock.repos]
     for outcome in outcomes:
         emit(f'[ops relock] {outcome.repo}: {outcome.state} {outcome.detail}'.rstrip())
     return outcomes

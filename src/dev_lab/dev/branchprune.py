@@ -60,7 +60,7 @@ from dev_lab.dev._branch_sweep import sweep
 from dev_lab.dev._branch_tags import delete_contained_tags
 from dev_lab.dev._userwords import approval, record_in_utf8
 from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hours
-from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_task, discard
+from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_landed, delete_task, discard
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, ancestry, landed, would_discard
@@ -382,8 +382,21 @@ def _said(line: str) -> None:
     emit(line, flush=True)
 
 
+def _delete_verb(
+    root: Path, args: argparse.Namespace, *, client: Client, session: str, say: Callable[[str], None]
+) -> int:
+    """``delete B...``, ``delete --all-landed`` (every landed branch, batched) or ``discard B...``."""
+    if args.verb == 'delete' and args.all_landed:
+        return delete_landed(root, client=client, session=session, say=say)
+    if not args.branches:
+        emit('[branchprune] delete: name the branches, or --all-landed for every landed one', err=True)
+        return 2
+    door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
+    return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)
+
+
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
-    """``python -m dev_lab.dev.branchprune {delete B... | tag T... | task S | sweep}``."""
+    """``python -m dev_lab.dev.branchprune {delete B... | delete --all-landed | tag T... | task S | sweep}``."""
     words = list(sys.argv[1:] if argv is None else argv)
     if why := retired(words) or _unapproved(words):
         emit(why, err=True)
@@ -391,7 +404,11 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser = argparse.ArgumentParser(prog='dev_lab.dev.branchprune', description=main.__doc__)
     verbs = parser.add_subparsers(dest='verb', required=True)
     deleted = verbs.add_parser('delete', help='a branch whose content is held elsewhere')
-    deleted.add_argument('branches', nargs='+')
+    deleted.add_argument('branches', nargs='*')
+    deleted.add_argument(
+        '--all-landed', action='store_true',
+        help='every landed undeclared origin branch: one ls-remote, local ancestry, chunked atomic pushes',
+    )  # fmt: skip
     discarded = verbs.add_parser('discard', help='a branch the user ordered dropped unlanded (their words required)')
     discarded.add_argument('branches', nargs='+')
     discarded.add_argument('--approved', default='', help="the user's own words ordering the drop (required)")
@@ -418,8 +435,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
             record_in_utf8()  # the discard line echoes the user's words: the record, byte-exact
             args.approved = approval(args.approved, args.approved_file, speaker='branchprune')
         if args.verb in {'delete', 'discard'}:
-            door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
-            return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)
+            return _delete_verb(root, args, client=client, session=session, say=say)
         if args.verb == 'tag':
             return delete_contained_tags(root, args.tags, fetch=fetch_origin, say=say, approved=args.approved)
         if args.verb == 'task':

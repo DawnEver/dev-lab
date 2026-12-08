@@ -45,7 +45,7 @@ from dev_lab.dev.hook_install import read_hooks
 from dev_lab.dev.lanepolicy import declares_no_test_roots
 from dev_lab.dev.logref import LogRef
 from dev_lab.dev.pytestout import strip_ansi
-from dev_lab.dev.reports import StepReport, read_lint, read_stages
+from dev_lab.dev.reports import StepReport, read_lint, read_stages, read_types
 from dev_lab.dev.selection import census_scope, is_targeted
 from dev_lab.dev.serialpass import PLUGIN, SEEN_ENV, SERIAL_BANNER, STAGE_ENV
 from dev_lab.dev.skipallowance import declared_skips, stale_declarations, vanished_shortfall
@@ -99,6 +99,10 @@ LINT_STEPS: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
     ('pyright', ('dev_lab.dev.typecheck',)),
     ('cargo lints', ('dev_lab.dev.cargolints',)),
 )
+
+
+#: A lint step read other than by :func:`read_lint`: a pyright crash is its own red, never a truncation.
+_READERS: Final = {'pyright': read_types}
 
 
 def lint_arguments(root: Path, arguments: tuple[str, ...]) -> tuple[str, ...]:
@@ -389,7 +393,7 @@ def run_verify(
                 reports.append(read_hooks(root, handle=handle))
             for name, arguments in LINT_STEPS:
                 reports.append(
-                    read_lint(
+                    _READERS.get(name, read_lint)(
                         name, _tee([sys.executable, '-m', *lint_arguments(root, arguments)], cwd=root, handle=handle)
                     )
                 )

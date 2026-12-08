@@ -34,7 +34,7 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.forgework import Client
 
-__all__ = ['CONTEXT', 'admitted', 'git_merge', 'main']
+__all__ = ['CONTEXT', 'admitted', 'fetch_pull', 'git_merge', 'main']
 
 #: The one commit-status context the admission record is said in.
 CONTEXT: Final = 'admission'
@@ -67,7 +67,7 @@ def admitted(root: Path, client: Client, number: int, *, at: str = '') -> tuple[
     return pull.head_sha, record
 
 
-def _fetch(root: Path, ref: str, number: int) -> None:
+def fetch_pull(root: Path, ref: str, number: int) -> None:
     """Fetch the base branch and PR *number*'s head from ``origin`` into a checkout; a failure leaves git to say so."""
     if rev(root, 'HEAD') is not None:
         wanted = [f'+refs/heads/{ref}:refs/remotes/origin/{ref}'] if ref else []
@@ -81,7 +81,7 @@ def git_merge(root: Path, raw: dict[str, object], number: int, head: str) -> tup
     base = str(side.get('sha') or '')
     try:
         if not base or len(present(root, (base, head))) < len((base, head)):  # both shas held
-            _fetch(root, ref, number)
+            fetch_pull(root, ref, number)
             base = base or rev(root, f'origin/{ref}') or ''
         found = trial(root, base or f'origin/{ref}', head)
     except (ValueError, OSError, subprocess.SubprocessError) as failed:

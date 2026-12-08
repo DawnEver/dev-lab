@@ -305,6 +305,9 @@ def main(
 ) -> int:
     """Bootstrap, sync or lock-upgrade the named worktree's own environment, with declared full extras.
 
+    It also selects the extras named for the vendors this host declares
+    (:func:`dev_lab.dev.depneeds.host_vendor_extras`), so a host's vendor API survives every sync.
+
     A sibling declared local (``--local NAME``, or the machine file's ``[dep] local``) is overlaid on the synced
     lock (:mod:`dev_lab.dev._dep_local`); with none declared the sync IS the lock.
     """
@@ -345,7 +348,8 @@ def _run(
     census: Census,
 ) -> int:
     """One ``dep`` run on *root*; a building one runs under :func:`venvcurrent.exclusive_build`."""
-    base, selected, paths = _dep_project.read_project(root, args.extra or depneeds.task_extras(root))
+    requested = [*(args.extra or depneeds.task_extras(root) or ()), *depneeds.host_vendor_extras(root)]
+    base, selected, paths = _dep_project.read_project(root, requested)
     live = Path(base).parent.parent
     if Path(base).is_file() and Path(_snapshot(base)[0]).resolve() != live.resolve():
         msg = f'{base} does not execute in its own environment {live}'

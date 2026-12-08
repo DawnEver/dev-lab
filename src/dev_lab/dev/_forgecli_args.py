@@ -313,7 +313,11 @@ def _body_read(args: argparse.Namespace) -> str | None:
         except TimeoutError as waited:
             return f'[forge] {args.noun} {args.verb}: --body-file - {waited}'
         except (OSError, UnicodeDecodeError) as unread:
-            return f'[forge] {args.noun} {args.verb}: --body-file {named} cannot be read as UTF-8 ({unread})'
+            return (
+                f'[forge] {args.noun} {args.verb}: --body-file {named} cannot be read as UTF-8 ({unread})\n'
+                f'Door: pipe the body on stdin, no file needed: `... | python -m dev_lab.dev.forge {args.noun} '
+                f'{args.verb} ... --body-file -` (a file must exist and be UTF-8)'
+            )
     if (args.noun, args.verb) == ('issue', 'comment') and not args.body.strip():
         return '[forge] issue comment: a body is required (--body "<text>" or --body-file <utf-8 file>)'
     return None

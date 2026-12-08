@@ -427,6 +427,24 @@ def _compute_fleet(monkeypatch: pytest.MonkeyPatch, ran: list[str]) -> _Fleet:
     return fleet
 
 
+def test_a_compute_step_asks_every_routed_partition_and_names_them(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The step's ``--partition`` is the routed list, never its first entry (2026-12-08: shortq drained, defq idle)."""
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _compute_fleet(monkeypatch, ran)
+    grant = Grant(user='u1', hosts=('login1',), slurm_account='acct1', partitions=('short', 'defq'))
+    monkeypatch.setattr(look, 'reached_machine', lambda _users: SimpleNamespace(grants=[grant]))
+
+    def runner(command: str, _stdin: str | None) -> str:
+        ran.append(command)
+        return 'acct1||normal\n' if command == ASSOC_COMMAND else _LMSTAT
+
+    fleet['pin'] = lambda _g, _host: runner
+    assert look.look('u1', 'licenses', 'ansys-uon/2026R1', on_compute=True, say=said.append, **fleet) == 0
+    assert 'srun --partition short,defq --account acct1 ' in ran[1]
+    assert said[0] == 'u1@login1: licenses ansys-uon/2026R1 (on a compute node: short,defq)'
+
+
 def test_licenses_on_compute_runs_the_same_probe_in_a_short_step_on_the_routed_partition(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
