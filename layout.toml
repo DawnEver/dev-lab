@@ -34,6 +34,9 @@ retired = [
 'rust/crates/dev' = []
 'rust/crates/dev/gate' = ['Cargo.toml']
 'rust/crates/dev/gate/src' = ['.rs']
+# devlab-host, the per-user host for every agent tool (docs-src/dev/devlab-host.md, PROPOSED; stage 0).
+'rust/crates/dev/host' = ['Cargo.toml']
+'rust/crates/dev/host/src' = ['.rs']
 '.codex/rules' = ['.rules']
 '.github' = []
 # The editor settings the vscode render step writes (#1141).

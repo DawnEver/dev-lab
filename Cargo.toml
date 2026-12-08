@@ -1,13 +1,28 @@
 # The dev-lab Rust workspace (docs-src/dev/native-speed.md section 2.3): the tree mirrors src/dev_lab.
 [workspace]
 resolver = "3"
-members = ["rust/crates/dev/gate"]
+members = ["rust/crates/dev/gate", "rust/crates/dev/host"]
 
 [workspace.package]
 edition = "2024"
 license = "MIT"
 publish = false
 
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+dbg_macro = "deny"
+todo = "deny"
+
+[workspace.lints.clippy.all]
+level = "deny"
+priority = -1
+
+[workspace.lints.clippy.pedantic]
+level = "warn"
+priority = -1
 [profile.release]
 opt-level = 3
 lto = true

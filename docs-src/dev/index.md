@@ -27,6 +27,7 @@ How the family's repositories are developed: who writes code, who proves it, and
 | [Fan-out](./fanout.md) | Parallel work in worktrees: environments, subagent bases, measuring, landing |
 | [The shared checkout](./shared-checkout.md) | What breaks when several parties write one checkout, and the habits that prevent it |
 | [Killed runs and orphans](./orphans.md) | What survives a stopped run, why a lock judges liveness, and how to reap |
+| [devlab-host](./devlab-host.md) | PROPOSED: the per-user Rust host for every agent tool -- modules, adapters, failure model, stages |
 | [Box resources](./box-resources.md) | What one workstation rations, and the broker every run declares its cost to |
 | [How a task hears the forge](./forgefeed.md) | One feed read per forge, `task:<slug>` labels, the inbox |
 | [The forge](./forge.md) | Parts, claims, `forge serve`, scheduling and `forge queue`: how a sha gets its verdict |

@@ -1,0 +1,133 @@
+"""THE PER-USER HOST'S DECLARATION (PROPOSED; docs-src/dev/devlab-host.md, stage 0): Python declares, Rust executes.
+
+``devlab-host`` (``rust/crates/dev/host``) supervises the child services this module declares and answers
+``GET /health`` on loopback :data:`HOST_PORT` with the per-user bearer token the resident hook service already uses
+(:func:`dev_lab.dev.hookserve.token`). Stage 0 declares ONE child, the resident hook service itself
+(:data:`~dev_lab.dev.agent_wiring.SERVICE_PORT`); nothing about the hook wiring changes.
+
+The declaration is rendered to :func:`config_path` (``~/.config/dev-lab/host.json``) on every verb, so the binary
+always reads the current one and never parses Python. Verbs::
+
+    python -m dev_lab.dev.devlabhost config   # render, print the path
+    python -m dev_lab.dev.devlabhost serve    # render, run the host in the foreground
+    python -m dev_lab.dev.devlabhost start    # render, start it detached unless it answers, wait for /health
+    python -m dev_lab.dev.devlabhost status   # the running host's /health
+    python -m dev_lab.dev.devlabhost stop     # stop the host and its children
+
+The binary is cargo's release build of the workspace (``cargobox -- cargo build --release -p devlab-host``), found
+under the machine's bound ``build`` root, else the checkout's ``target``; an absent binary is refused naming that door.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import sys
+import time
+from pathlib import Path
+from typing import Final
+
+from dev_lab.dev import storage
+from dev_lab.dev.agent_wiring import SERVICE_PORT
+from dev_lab.dev.datedlog import dated_base, declared_output
+
+__all__ = ['BUILD', 'HOST_PORT', 'binary', 'config_path', 'declaration', 'main', 'render']
+
+#: The host's own loopback port, beside the hook service's.
+HOST_PORT: Final = 47614
+#: The door that builds the binary; an absent binary names it.
+BUILD: Final = 'python -m dev_lab.dev.cargobox -- cargo build --release -p devlab-host'
+_CONFIG: Final = ('.config', 'dev-lab', 'host.json')
+#: Restart backoff: the first delay, its cap, and how long a run counts as stable (the delay resets).
+_BACKOFF_INITIAL_MS: Final = 500
+_BACKOFF_MAX_MS: Final = 30_000
+_STABLE_AFTER_MS: Final = 60_000
+_START_WAIT_S: Final = 10.0
+
+
+def config_path(home: Path | None = None) -> Path:
+    """Where the rendered declaration lives: ``~/.config/dev-lab/host.json``."""
+    return (Path.home() if home is None else home).joinpath(*_CONFIG)
+
+
+def binary(root: Path) -> Path:
+    """The release ``devlab-host`` of *root*'s workspace: under the bound ``build`` root, else ``root/target``."""
+    target = storage.bound_root('build', root) or root / 'target'
+    return target / 'release' / ('devlab-host.exe' if sys.platform == 'win32' else 'devlab-host')
+
+
+def declaration(root: Path, python: str, home: Path | None = None) -> dict[str, object]:
+    """The host's config for checkout *root*: its port, token, dated log base and the one child, run by *python*."""
+    from dev_lab.dev.hookserve import state_path, token  # noqa: PLC0415 -- the token is made on first use
+
+    token(home)
+    offset = dt.datetime.now().astimezone().utcoffset() or dt.timedelta(0)
+    hookserve = [python, '-m', 'dev_lab.dev.hookserve', 'serve', '--port', str(SERVICE_PORT)]
+    return {
+        'port': HOST_PORT,
+        'token_file': str(state_path(home)),
+        'log_base': str(dated_base(root, declared_output(root))),
+        'utc_offset_s': int(offset.total_seconds()),
+        'backoff_initial_ms': _BACKOFF_INITIAL_MS,
+        'backoff_max_ms': _BACKOFF_MAX_MS,
+        'stable_after_ms': _STABLE_AFTER_MS,
+        'children': [{'name': 'hookserve', 'argv': hookserve, 'cwd': str(root)}],
+    }
+
+
+def render(root: Path, home: Path | None = None) -> Path:
+    """Write *root*'s declaration to :func:`config_path`; the path."""
+    from dev_lab.dev.venvpointer import current_interpreter  # noqa: PLC0415
+
+    path = config_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(declaration(root, current_interpreter(), home), indent=2) + '\n', encoding='utf-8')
+    return path
+
+
+def _run(root: Path, verb: str) -> int:
+    import lab_commons.launch as _door  # noqa: PLC0415
+
+    exe = binary(root)
+    if not exe.is_file():
+        from lab_commons.log import emit  # noqa: PLC0415
+
+        emit(f'[devlab-host] no binary at {exe.as_posix()} -- door: {BUILD}', err=True)
+        return 2
+    config = render(root)
+    if verb != 'start':
+        return _door.run([str(exe), verb, str(config)], check=False).returncode
+    if _door.run([str(exe), 'status', str(config)], check=False, capture_output=True).returncode == 0:
+        return 0
+    from dev_lab.dev.backgroundrun import detach_argv  # noqa: PLC0415
+
+    detach_argv(root, ['serve', str(config)], python=exe)
+    began = time.monotonic()
+    while time.monotonic() - began < _START_WAIT_S:
+        said = _door.run([str(exe), 'status', str(config)], check=False, capture_output=True, text=True)
+        if said.returncode == 0:
+            sys.stdout.write(said.stdout)
+            return 0
+        time.sleep(0.05)
+    return _door.run([str(exe), 'status', str(config)], check=False).returncode
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python -m dev_lab.dev.devlabhost config|serve|start|status|stop``."""
+    from dev_lab.dev.gitdirs import checkout_of  # noqa: PLC0415
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    root = checkout_of(Path.cwd()) or Path.cwd()
+    match args:
+        case ['config']:
+            sys.stdout.write(f'{render(root)}\n')
+            return 0
+        case [('serve' | 'start' | 'status' | 'stop') as verb]:
+            return _run(root, verb)
+        case _:
+            sys.stderr.write('usage: python -m dev_lab.dev.devlabhost config|serve|start|status|stop\n')
+            return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
