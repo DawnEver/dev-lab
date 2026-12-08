@@ -134,8 +134,8 @@ DRAFT_DIR: Final = 'output/consent/freeze-draft'
 REMEDY: Final = (
     'Only the USER approves, and the agent never writes the file by hand: '
     '`{python} -m dev_lab.dev.frozen draft <file> --from <path with the proposed bytes>` (per file), then '
-    '`{python} -m dev_lab.dev.frozen request`, ask the user for the code, run its grant '
-    '`{python} -m dev_lab.ops.consent grant <request.json> --code <the code they gave>`, '
+    '`{python} -m dev_lab.dev.frozen request`, run its grant '
+    '`{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then ask for the code), '
     '`{python} -m dev_lab.dev.frozen receipt <credential.json>`, then `{python} -m dev_lab.dev.frozen apply` '
     f'writes the drafted files and {FREEZE_FILE}; commit them with {RECEIPT_FILE}. '
     'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
@@ -670,8 +670,9 @@ def _request(root: Path, now: datetime, picked: list[str] | None = None, *, whol
     request.write_text(json.dumps({'action': ACTION, 'subject': want, 'params': {}}, indent=2) + '\n', encoding='utf-8')
     what = 'the whole freeze file' if whole_file else '; '.join(map(str, sorted(rows)))
     return (
-        f'wrote {request.as_posix()} for {ACTION} {want!r}, approving {what}; ask the user for the cluster code, then '
-        f'run `{_python()} -m dev_lab.ops.consent grant {request.as_posix()} --code <the code they gave>` and '
+        f'wrote {request.as_posix()} for {ACTION} {want!r}, approving {what}; run '
+        f'`{_python()} -m dev_lab.ops.consent grant {request.as_posix()}` (it says READY: only then ask the user for '
+        'the cluster code) and '
         f'`{_python()} -m dev_lab.dev.frozen receipt <the credential it wrote>`'
     )
 

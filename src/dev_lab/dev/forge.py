@@ -10,6 +10,7 @@ and no comment has to assert that a URL is fine -- an assertion no checker can v
 
 from __future__ import annotations
 
+import fnmatch
 import getpass
 import http.client
 import json
@@ -37,7 +38,7 @@ from dev_lab.dev.forgecred import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
 __all__ = [
@@ -54,6 +55,7 @@ __all__ = [
     'authorization',
     'call',
     'credential_for',
+    'fetch_matching',
     'fetch_origin',
     'forge_from_remote',
     'forge_of_url',
@@ -275,10 +277,71 @@ def fetch_origin(root: Path, *, timeout: float = 300.0, deadline: float | None =
     """
     from dev_lab.dev import netverb  # noqa: PLC0415 -- 1.2 s of imports; `python -m` this module must start light
 
-    argv = [_GIT, 'fetch', '--prune', '--quiet', 'origin']
+    argv = [_GIT, 'fetch', '--prune', '--quiet', '--no-show-forced-updates', '--no-recurse-submodules', 'origin']
     report = netverb.run_network_verb(argv, cwd=root, timeout=timeout, deadline=deadline)
     if not report.ok:
         raise OSError(report.remedy)
+
+
+#: What a narrow tooling fetch never pays for: tags, FETCH_HEAD, a forced-update walk, submodules, maintenance.
+NARROW_FETCH: Final = (
+    '--no-tags', '--no-write-fetch-head', '--no-show-forced-updates', '--no-recurse-submodules',
+    '--no-auto-maintenance',
+)  # fmt: skip
+#: Refspecs per ``git fetch`` call: well inside the Windows command-line limit.
+_REFSPECS_PER_FETCH: Final = 150
+
+
+def _local(root: Path, *args: str) -> tuple[int, str]:
+    done = _door.run([_GIT, '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', check=False,
+                     timeout=_GIT_TIMEOUT_S)  # fmt: skip
+    return done.returncode, done.stdout
+
+
+def fetch_matching(
+    root: Path, patterns: Sequence[str], *, timeout: float = 300.0, deadline: float | None = None
+) -> list[str]:
+    """Bring ``refs/remotes/origin/*`` up to origin ONLY for heads matching the fnmatch *patterns*; the refs moved.
+
+    Measured 2026-12-07 on the v1 box (~700 heads): ``git fetch --prune origin`` 25-31 s, ``ls-remote --heads``
+    ~3.5 s. So: ONE ``ls-remote`` reads origin's tips; a matching tip already held is set without a fetch; only the
+    tips missing here are fetched, by explicit refspec with :data:`NARROW_FETCH`; a matching tracking ref origin no
+    longer shows is pruned. Nothing moved costs one ``ls-remote``. A read that fails raises ``OSError`` naming it.
+    """
+    from dev_lab.dev import netverb  # noqa: PLC0415 -- 1.2 s of imports; `python -m` this module must start light
+
+    def wanted(name: str) -> bool:
+        return any(fnmatch.fnmatchcase(name, one) for one in patterns)
+
+    listed = netverb.run_network_verb([_GIT, 'ls-remote', '--heads', 'origin'], cwd=root, timeout=timeout,
+                                      deadline=deadline)  # fmt: skip
+    if not listed.ok or not listed.attempts:
+        raise OSError(listed.remedy)
+    remote: dict[str, str] = {}
+    for line in listed.attempts[-1].output.splitlines():
+        sha, _, ref = line.partition('	')
+        if ref.startswith('refs/heads/') and wanted(name := ref.removeprefix('refs/heads/')):
+            remote[name] = sha.strip()
+    _, out = _local(root, 'for-each-ref', '--format=%(refname) %(objectname)', _ORIGIN_TRACKING)
+    local = {
+        ref.removeprefix('refs/remotes/origin/'): sha
+        for ref, _, sha in (line.partition(' ') for line in out.splitlines())
+        if wanted(ref.removeprefix('refs/remotes/origin/'))
+    }
+    moved = [name for name, sha in remote.items() if local.get(name) != sha]
+    missing = [name for name in moved if _local(root, 'cat-file', '-e', f'{remote[name]}^{{commit}}')[0] != 0]
+    for start in range(0, len(missing), _REFSPECS_PER_FETCH):
+        specs = [f'+refs/heads/{n}:refs/remotes/origin/{n}' for n in missing[start : start + _REFSPECS_PER_FETCH]]
+        report = netverb.run_network_verb([_GIT, 'fetch', '--quiet', *NARROW_FETCH, 'origin', *specs], cwd=root,
+                                          timeout=timeout, deadline=deadline)  # fmt: skip
+        if not report.ok:
+            raise OSError(report.remedy)
+    for name in moved:
+        if name not in missing:
+            _local(root, 'update-ref', f'refs/remotes/origin/{name}', remote[name])
+    for name in sorted(set(local) - set(remote)):
+        _local(root, 'update-ref', '-d', f'refs/remotes/origin/{name}')
+    return sorted(set(moved) | (set(local) - set(remote)))
 
 
 def call(

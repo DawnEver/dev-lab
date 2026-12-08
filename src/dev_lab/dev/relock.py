@@ -53,6 +53,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -240,7 +241,9 @@ def detached_worktree(root: Path, sha: str) -> Iterator[Path]:
         _git(root, 'worktree', 'remove', '--force', '--force', str(tree))  # twice: a killed run's lock too
 
 
-def door_upgrade(tree: Path, packages: Sequence[str] = (), *, lock_only: bool = False) -> int:
+def door_upgrade(
+    tree: Path, packages: Sequence[str] = (), *, lock_only: bool = False, run: Callable[..., int] | None = None
+) -> int:
     """The one writer of a lock: ``dev_lab.dev.dep --lock-upgrade <tree>``, moving only *packages* when named.
 
     *lock_only* (the CI relock, D129) resolves the lock from THIS kit with ``--lock-only``: no bootstrap, no sync,
@@ -264,7 +267,7 @@ def door_upgrade(tree: Path, packages: Sequence[str] = (), *, lock_only: bool = 
     moves = [f'--upgrade-package={package}' for package in packages]
     if lock_only:
         argv = [sys.executable, '-m', 'dev_lab.dev.dep', '--lock-upgrade', str(tree), '--lock-only', *moves]
-        return _exit(argv, tree, env=env)
+        return (run or _exit)(argv, tree, env=env)
     owned = [candidate for candidate in _interpreters(tree) if candidate.is_file()]
     if not owned:  # SYNC-OWNS-ITS-ENV refuses the caller's kit: take the door it names, then run the tree's own
         if code := _exit([sys.executable, '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)], tree, env=env):
@@ -286,6 +289,24 @@ def lock_writer_for(tree: Path, version: str | None = None) -> str:
 
 def _exit(argv: list[str], tree: Path, env: dict[str, str] | None = None) -> int:
     return _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, env=env).returncode
+
+
+#: How many of a failing door's last lines its refusal carries.
+_DOOR_LINES: Final = 8
+
+
+def _exit_said(argv: list[str], tree: Path, env: dict[str, str] | None = None) -> int:
+    """:func:`_exit`, both streams captured and passed on; RAISES :class:`RelockFailed` with its last lines."""
+    done = _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, env=env, capture_output=True, text=True,
+                     encoding='utf-8', errors='replace')  # fmt: skip
+    sys.stdout.write(done.stdout or '')
+    sys.stderr.write(done.stderr or '')
+    if done.returncode == 0:
+        return 0
+    said = f'{done.stdout or ""}{os.linesep}{done.stderr or ""}'
+    lines = [line.strip() for line in said.splitlines() if line.strip()]
+    msg = f'the dependency door exited {done.returncode}: {" | ".join(lines[-_DOOR_LINES:]) or "(said nothing)"}'
+    raise RelockFailed(msg)
 
 
 def _said(argv: list[str], tree: Path) -> tuple[int, str]:
@@ -376,8 +397,12 @@ def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _net_exit) -
 
 
 def lock_only_upgrade(tree: Path, packages: Sequence[str] = ()) -> int:
-    """:func:`door_upgrade` with ``lock_only``: the CI relock's writer, building no environment (D129)."""
-    return door_upgrade(tree, packages, lock_only=True)
+    """:func:`door_upgrade` with ``lock_only``: the CI relock's writer, building no environment (D129).
+
+    RAISES :class:`RelockFailed` carrying the door's last lines when it fails (:func:`_exit_said`): an exit code
+    alone left forge-a1's alert without its cause (2026-12-08).
+    """
+    return door_upgrade(tree, packages, lock_only=True, run=_exit_said)
 
 
 def lock_only_rerender(tree: Path) -> tuple[str, ...]:
@@ -405,13 +430,38 @@ def _uv_raise(lines: Sequence[str]) -> str | None:
     return None
 
 
+def _ref_sha(said: str) -> str:
+    """The sha of the ``<sha> refs/heads/BRANCH`` line ls-remote *said*; ``''`` when it said nothing at all.
+
+    RAISES :class:`RelockFailed` quoting *said* when it said something yet no such line: git exits 0 with a
+    credential helper's ``fatal:`` on stderr (forge-a1 2026-12-08, where that line became the lease).
+    """
+    ref = f'refs/heads/{BRANCH}'
+    for line in said.splitlines():
+        sha, _, name = line.strip().partition('\t')
+        if name.strip() == ref and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', sha):
+            return sha
+    if not said.strip():
+        return ''
+    quoted = ' | '.join(line.strip() for line in said.splitlines() if line.strip())
+    cause = (
+        'git could not write the credential store after authenticating: the ops user needs write access to the '
+        "credentials file's directory (`[ops.promote] credentials`, the helper's lock file sits beside it)"
+        if 'credential storage lock' in said
+        else 'origin answered with no ref, so absent and refused cannot be told apart'
+    )
+    msg = f'ls-remote origin {ref} said no ref line but: {quoted} -- {cause}'
+    raise RelockFailed(msg)
+
+
 def _remote_head(root: Path) -> str:
     """The sha origin's :data:`BRANCH` holds, fetched here when absent; ``''`` when origin holds none."""
     report = run_network_verb([_GIT, '-C', str(root), 'ls-remote', 'origin', f'refs/heads/{BRANCH}'], timeout=300)
     if not report.ok:
         msg = f'origin could not be asked for {BRANCH}: {report.remedy}'
         raise RelockFailed(msg)
-    sha = (report.attempts[-1].output.split() or [''])[0] if report.attempts else ''
+    said = report.attempts[-1].output if report.attempts else ''
+    sha = _ref_sha(said)
     if sha and _git(root, 'cat-file', '-e', f'{sha}^{{commit}}')[0] != 0:
         run_network_verb([_GIT, '-C', str(root), 'fetch', '--quiet', 'origin', sha], timeout=300)
     return sha

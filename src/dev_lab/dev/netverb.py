@@ -216,6 +216,9 @@ _REQUIRES: Final = re.compile(r'(?i)python(?: requirement:)? `?(?P<spec>[<>=!~][
 _HOOK_LINE: Final = re.compile(
     r'^(?:[a-z][a-z0-9-]*:\s+)?(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)'
 )
+#: A family rule's refusal line and its door line, as :func:`_speaks_as_hook` reads them.
+_HOOK_RULE: Final = re.compile(r'^(?:REFUSED:\s*)?[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: ')
+_HOOK_DOOR: Final = re.compile(r'^(?:Door|Remedy):')
 #: How many trailing lines of an unrecognized hook refusal are quoted, so the cause is never dropped.
 _HOOK_TAIL: Final = 6
 #: A compiler's error line (rustc ``error[E0063]: ...``, cargo ``error: could not compile ...``) and the
@@ -243,11 +246,24 @@ def classify(output: str) -> Diagnosis:
     over the WHOLE combined output: a hook writes its refusal to stdout while git writes its own
     failure to stderr, and a reader of one is blind to the other.
     """
-    haystack = output.lower()
+    raw = output.lower()
+    haystacks = (raw, ' '.join(raw.split()))  # a wrapped line ("api rate\nlimit exceeded") reads whole too
     for name, _retryable, patterns in ROWS:
-        if any(pattern in haystack for pattern in patterns):
+        if any(pattern in haystack for haystack in haystacks for pattern in patterns):
             return Diagnosis(name)
+        if name == Diagnosis.HOOK_REFUSED.value and _speaks_as_hook(output):
+            return Diagnosis.HOOK_REFUSED
     return Diagnosis.UNCLASSIFIED
+
+
+def _speaks_as_hook(output: str) -> bool:
+    """Whether *output* carries a hook's ``<RULE-ID>: cause`` line AND its ``Door:``/``Remedy:`` line.
+
+    Read at the hook row, so git's own tail after a refusing hook ("Could not read from remote repository ...
+    the repository exists") is never read as remote-absent (2026-12-07, NO-PUSH-ONTO-A-CLOSED-PR).
+    """
+    lines = [line.strip() for line in output.splitlines()]
+    return any(_HOOK_RULE.match(line) for line in lines) and any(_HOOK_DOOR.match(line) for line in lines)
 
 
 @dataclass(frozen=True, slots=True)

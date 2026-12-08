@@ -104,6 +104,7 @@ from dev_lab.dev.forgefeedstatus import (
     stable_python,
     status,
 )
+from dev_lab.dev.forgememo import remembering
 from dev_lab.dev.forgethreads import (
     declared_seconds,
     read_json,
@@ -315,8 +316,9 @@ def run(
         if not mine:
             return 1
         while not (why := yielding()):
-            poll_once(clients=clients, budget_s=period)
-            branchpolicy.duty_once(clients=clients, now=time.time(), every_s=duty_every, checkouts=_checkouts())
+            tick = remembering(clients)  # one tick, one read per path: sibling sessions share their PRs' reads
+            poll_once(clients=tick, budget_s=period)
+            branchpolicy.duty_once(clients=tick, now=time.time(), every_s=duty_every, checkouts=_checkouts())
             with contextlib.suppress(OSError):  # a reap the OS refuses is retried next tick, never a reason to stop
                 for line in sweep():
                     emit(line, err=True)
