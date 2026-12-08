@@ -124,7 +124,11 @@ def test_a_cache_entry_older_than_the_last_write_is_not_fresh(tmp_path) -> None:
 
 def test_the_hearers_tick_reads_each_path_once_across_its_sessions(server) -> None:
     answer('GET', '/api/v1/repos/o/r/pulls', (200, []))
-    built = remembering(lambda forge: Client(forge, 'T', transport=Loopback(server), sleep=lambda _s: None))
+
+    def client(forge: Forge) -> Client:
+        return Client(forge, 'T', transport=Loopback(server), sleep=lambda _s: None)
+
+    built = remembering(client)
     built(GITEA).call('GET', '/api/v1/repos/o/r/pulls')
     built(GITEA).call('GET', '/api/v1/repos/o/r/pulls')
     assert len(_gets()) == 1

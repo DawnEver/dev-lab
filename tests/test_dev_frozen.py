@@ -639,7 +639,9 @@ def _draft(repo: Path, path: str, data: bytes) -> int:
 
 
 def _drafted_subject(repo: Path) -> str:
-    return frozen.subject(_REPO, (repo / frozen.DRAFT_DIR / frozen.FREEZE_FILE).read_bytes())
+    draft = frozen.drafted(repo)
+    assert draft is not None
+    return frozen.subject(_REPO, draft['freeze'].encode('utf-8'))
 
 
 def test_draft_request_receipt_apply_writes_the_exact_bytes(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -656,7 +658,7 @@ def test_draft_request_receipt_apply_writes_the_exact_bytes(repo: Path, monkeypa
     assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
     assert (repo / _SETTINGS).read_bytes() == _NEW
     assert (repo / _DOCS / 'b.md').read_bytes() == b'# B\n'
-    assert not (repo / frozen.DRAFT_DIR).exists()
+    assert frozen.drafted(repo) is None
     _git(repo, 'add', '.')
     assert _commit_refusal(repo, monkeypatch) == ''
 

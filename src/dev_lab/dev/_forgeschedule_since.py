@@ -11,6 +11,7 @@ failed), at the integration branch (another ref's queue), or after :data:`DEPTH`
 
 from __future__ import annotations
 
+import shutil
 from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,11 +20,13 @@ from typing import Final
 import lab_commons.launch as _door
 
 from dev_lab.dev.fetchedrefs import commit_times, first_parents
-from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX
 from dev_lab.dev.forgestatus import CommitStatus
 
 __all__ = ['DEPTH', 'waiting_since', 'walks']
+
+#: The git executable every read here runs.
+_GIT: Final = shutil.which('git') or 'git'
 
 #: How many predecessors of a tip are read at most: each unsettled one is a status read per pass.
 DEPTH: Final = 12

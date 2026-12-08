@@ -47,7 +47,7 @@ from lab_commons.config import section
 from lab_commons.log import emit
 
 from dev_lab.ops.consent.certificate import certify
-from dev_lab.ops.consent.client import TABLE, await_code, code_file, grant, preflight, recover
+from dev_lab.ops.consent.client import TABLE, await_code, code_file, grant, interactive_stdin, preflight, recover
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import (
     PLAN_PREFLIGHT_DOOR,
@@ -132,11 +132,12 @@ def main(
 
 
 def _awaited(args: argparse.Namespace) -> Callable[[], str] | None:
-    """The read of the code an agent relays: READY, then the file (``None`` at a terminal: the user is asked).
+    """The read of the code an agent relays: READY, then the file (``None`` at an interactive console: asked).
 
-    The only agent path (2026-12-08): a code given in advance on argv reached the issuer past its 30 s step.
+    The only agent path (2026-12-08): a code given in advance on argv reached the issuer past its 30 s step. An
+    explicit ``--code-from`` always wins: a Windows background shell's stdin claims a tty (measured 2026-12-08).
     """
-    if sys.stdin.isatty():
+    if args.code_from is None and interactive_stdin():
         return None
     path = args.code_from or code_file('consent')
     return lambda: await_code(path, who='consent grant')
