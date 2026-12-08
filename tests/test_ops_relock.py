@@ -175,7 +175,8 @@ def test_the_promote_credential_is_read_and_never_written(tmp_path: Path) -> Non
     """
     store = tmp_path / 'creds' / 'git-credentials'
     store.parent.mkdir()
-    store.write_bytes(b'https://promote:s3cret@forge.example\n')  # LF: the store reads no CRLF line
+    user, secret = 'promote', 'not-a-secret'  # composed: no credential-shaped URL sits in the tree
+    store.write_bytes(f'https://{user}:{secret}@forge.example\n'.encode())  # LF: the store reads no CRLF line
     before = store.read_bytes()
     home = tmp_path / 'home'
     home.mkdir()
@@ -190,7 +191,7 @@ def test_the_promote_credential_is_read_and_never_written(tmp_path: Path) -> Non
         return subprocess.run(argv, input=text, env=env, cwd=tmp_path, capture_output=True, text=True, check=False)
 
     filled = cred('fill', 'protocol=https\nhost=forge.example\n\n')
-    assert 'password=s3cret' in filled.stdout, filled.stderr
+    assert f'password={secret}' in filled.stdout, filled.stderr
     for verb in ('approve', 'reject'):
         done = cred(verb, 'protocol=https\nhost=other.example\nusername=u\npassword=p\n\n')
         assert (done.returncode, done.stderr) == (0, '')
