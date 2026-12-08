@@ -227,6 +227,8 @@ class ForgeCallFailed(OSError):
             )
         super().__init__(message)
         self.report = report
+        #: When the forge's rate limit resets (epoch seconds), when it named it; ``None`` otherwise.
+        self.resets_at = resets_at
 
     @property
     def credential_refused(self) -> bool:

@@ -314,10 +314,115 @@ def test_the_printed_refusal_names_its_door_on_a_line_the_wall_ledger_reads(
 
     forge = client
     monkeypatch.setattr(
-        closedpush, 'refusals', lambda root, stdin: refusals(root, stdin, integration=_BASE, client=forge)
+        closedpush, 'refusals', lambda root, stdin, **_: refusals(root, stdin, integration=_BASE, client=forge)
     )
     monkeypatch.setattr('sys.stdin', io.StringIO(_line('pr/x')))
     assert closedpush.main([]) == 1
     printed = capsys.readouterr().err
     assert f'REFUSED: {RULE}:' in printed
     assert names_its_door(printed), printed
+
+
+def _spent(resets_at: float | None = 1_900_000_000.0) -> Callable[[], StateForge]:
+    def spent() -> StateForge:
+        attempt = Attempt(1, 403, 'API rate limit exceeded', Diagnosis.RATE_LIMITED)
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (attempt,), 1), resets_at=resets_at)
+
+    return spent
+
+
+def test_a_spent_quota_with_no_local_answer_lets_the_push_through_naming_the_reset(tmp_path, capsys) -> None:
+    """SHARED-CHECKOUT: pushing is an obligation, so a spent API quota alone never refuses a push."""
+    found = refusals(
+        tmp_path,
+        _line('pr/x'),
+        integration=_BASE,
+        record=tmp_path / 'closed.json',
+        client=_spent(),
+        is_ancestor=lambda *_: True,
+    )
+    assert found == []
+    warned = capsys.readouterr().err
+    assert 'rate limit' in warned
+    assert '2030-03-17T17:46:40Z' in warned, warned
+
+
+def test_a_spent_quota_still_refuses_a_close_the_forge_confirmed_before(tmp_path, capsys) -> None:
+    """PLANTED CONTROL: a close the forge answered is recorded, and judges the push while the quota is spent."""
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE))
+    assert refusals(
+        tmp_path,
+        _line('pr/x'),
+        integration=_BASE,
+        record=tmp_path / 'closed.json',
+        client=lambda: forge,
+        is_ancestor=lambda *_: True,
+    )
+    found = refusals(
+        tmp_path,
+        _line('pr/x'),
+        integration=_BASE,
+        record=tmp_path / 'closed.json',
+        client=_spent(),
+        is_ancestor=lambda *_: True,
+    )
+    assert len(found) == 1
+    assert found[0].startswith(f'{RULE}:')
+    assert 'last answered' in found[0], found[0]
+    assert (
+        refusals(
+            tmp_path,
+            _line('pr/y'),
+            integration=_BASE,
+            record=tmp_path / 'closed.json',
+            client=_spent(),
+            is_ancestor=lambda *_: True,
+        )
+        == []
+    )
+    capsys.readouterr()
+
+
+def test_a_recorded_close_is_forgotten_once_the_forge_answers_otherwise(tmp_path) -> None:
+    forge = StateForge()
+    number = forge.add_pull('pr/x', _BASE)
+    _close(forge, number)
+    assert refusals(
+        tmp_path,
+        _line('pr/x'),
+        integration=_BASE,
+        record=tmp_path / 'closed.json',
+        client=lambda: forge,
+        is_ancestor=lambda *_: True,
+    )
+    forge.add_pull('pr/x', _BASE)  # a newer open PR of the pair carries the push
+    assert (
+        refusals(
+            tmp_path,
+            _line('pr/x'),
+            integration=_BASE,
+            record=tmp_path / 'closed.json',
+            client=lambda: forge,
+            is_ancestor=lambda *_: True,
+        )
+        == []
+    )
+    assert (
+        refusals(
+            tmp_path,
+            _line('pr/x'),
+            integration=_BASE,
+            record=tmp_path / 'closed.json',
+            client=_spent(),
+            is_ancestor=lambda *_: True,
+        )
+        == []
+    )
+
+
+def test_another_unreadable_forge_still_refuses_and_records_nothing(tmp_path) -> None:
+    def down() -> StateForge:
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 503, 'down', Diagnosis.FORGE_REFUSED),), 1))
+
+    assert refusals(tmp_path, _line('pr/x'), integration=_BASE, record=tmp_path / 'closed.json', client=down)

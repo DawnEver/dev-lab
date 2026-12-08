@@ -21,16 +21,27 @@ A forge that cannot be read refuses differently: the close is UNKNOWN, so nothin
 is the same push retried through the retry wrapper. A forge that answered but whose listing stayed incomplete
 (``ListingIncomplete``: its listing and its pair route can never be reconciled) fails OPEN with a warning naming
 the disagreement and the read that settles it -- a wall that can never decide has no door.
+
+A SPENT API QUOTA IS NOT AN UNREADABLE FORGE (2026-12-08: every push was refused while the GitHub quota stood at 0,
+yet pushing to a seat-owned branch is an obligation, SHARED-CHECKOUT). Every close the forge confirms is written to
+a small local record of PRs seen closed (``<git-common-dir>/dev-lab/closed-prs.json``, shared by every worktree of
+the checkout; an answer that is not a close drops the branch from it). When the forge answers only a rate limit,
+that record answers instead: a recorded close in the pushed history still refuses, naming that it is the last
+answer; with no recorded close the push proceeds with a warning naming when the quota resets. (The shared forge
+HTTP cache of ``pr/toolchain/github-call-budget`` would be the richer answer; it is not on integration yet.)
 """
 
 from __future__ import annotations
 
+import contextlib
+import json
 import shutil
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Protocol
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
@@ -39,12 +50,13 @@ from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.netverb import Diagnosis
 from dev_lab.dev.refspec import pushed_refs
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['HOOK_ID', 'RULE', 'closed_unmerged', 'git_ancestry', 'main', 'refusals']
+__all__ = ['HOOK_ID', 'RULE', 'closed_record', 'closed_unmerged', 'git_ancestry', 'main', 'refusals']
 
 RULE: Final = 'NO-PUSH-ONTO-A-CLOSED-PR'
 #: The id this guard runs under in ``githooks/base.toml``.
@@ -52,6 +64,13 @@ HOOK_ID: Final = 'closed-pr'
 
 _GIT: Final = shutil.which('git') or 'git'
 _UNREADABLE: Final = (ForgeCallFailed, OSError, ValueError)
+
+
+class _Close(Protocol):
+    """What judging a close reads: the forge's answer, or the local record of it."""
+
+    number: int
+    head_sha: str
 
 
 def closed_unmerged(newest: PullRequest | None) -> PullRequest | None:
@@ -62,7 +81,98 @@ def closed_unmerged(newest: PullRequest | None) -> PullRequest | None:
     return newest if newest is not None and newest.state != 'open' and not newest.merged else None
 
 
-def _refusal(pull: PullRequest, branch: str, base: str) -> str:
+def closed_record(root: Path) -> Path | None:
+    """Where *root*'s checkout records the PRs seen closed unmerged; ``None`` outside a git checkout."""
+    done = _door.run(
+        [_GIT, '-C', str(root), 'rev-parse', '--path-format=absolute', '--git-common-dir'],
+        capture_output=True,
+        text=True,
+        encoding='utf-8',
+        check=False,
+        timeout=60,
+    )
+    common = done.stdout.strip()
+    return Path(common) / 'dev-lab' / 'closed-prs.json' if done.returncode == 0 and common else None
+
+
+def _seen(record: Path | None) -> dict[str, dict[str, object]]:
+    if record is None:
+        return {}
+    try:
+        raw = json.loads(record.read_text(encoding='utf-8'))
+    except OSError, ValueError:
+        return {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def _remember(record: Path | None, newest: dict[str, PullRequest | None], base: str) -> None:
+    """Write each confirmed close of *newest* to *record*; drop a branch the forge answered otherwise."""
+    if record is None:
+        return
+    seen = _seen(record)
+    for branch, pull in newest.items():
+        if (closed := closed_unmerged(pull)) is not None:
+            seen[branch] = {'number': closed.number, 'head_sha': closed.head_sha, 'base': base, 'at': time.time()}
+        else:
+            seen.pop(branch, None)
+    with contextlib.suppress(OSError):  # the record is a fallback: failing to write it never judges a push
+        record.parent.mkdir(parents=True, exist_ok=True)
+        record.write_text(json.dumps(seen, indent=1, sort_keys=True), encoding='utf-8')
+
+
+class _Recorded:
+    """A close read back from the local record, shaped as the forge's answer for :func:`_refusal`."""
+
+    def __init__(self, raw: dict[str, object]) -> None:
+        self.number = int(str(raw.get('number', 0)))
+        self.head_sha = str(raw.get('head_sha', ''))
+
+
+def _rate_limited(failed: Exception) -> bool:
+    return isinstance(failed, ForgeCallFailed) and failed.report.diagnosis is Diagnosis.RATE_LIMITED
+
+
+def _from_record(
+    failed: ForgeCallFailed,
+    pushed: dict[str, str],
+    base: str,
+    record: Path | None,
+    is_ancestor: Callable[[str, str], bool | None],
+) -> list[str]:
+    """The forge answered only a rate limit: judge by the closes it confirmed before, else pass with a warning."""
+    reset = (
+        time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(failed.resets_at))
+        if failed.resets_at is not None
+        else 'its next reset (GitHub resets hourly)'
+    )
+    seen = _seen(record)
+    found: list[str] = []
+    unjudged: list[str] = []
+    for branch, sha in pushed.items():
+        raw = seen.get(branch)
+        if not isinstance(raw, dict) or raw.get('base') != base:
+            unjudged.append(branch)
+            continue
+        pull = _Recorded(raw)
+        if _previous_incarnation(pull, sha, is_ancestor):
+            unjudged.append(branch)
+            continue
+        found.append(
+            _refusal(pull, branch, base)
+            + f'\n  (the forge is rate limited until {reset}; this close is its last answered state, recorded locally)'
+        )
+    if unjudged:
+        emit(
+            f'  WARNING: {RULE}: the forge API quota is spent (rate limit, resets at {reset}), so whether '
+            f'{", ".join(unjudged)} was closed unmerged cannot be asked, and no close of it was ever recorded; the '
+            'push proceeds (pushing is an obligation, SHARED-CHECKOUT). Read it after the reset: '
+            f'`python -m dev_lab.dev.forge pr list --state all --head {unjudged[0]}`',
+            err=True,
+        )
+    return found
+
+
+def _refusal(pull: _Close, branch: str, base: str) -> str:
     """The CONFIRMED close: the head stays as the closed PR left it, the new work goes to its task's branch (D558)."""
     prefix, task, feature = ([*branch.split('/', 2), '', ''])[:3]
     task_branch = f'pr/{task}/integration' if prefix == 'pr' and task and feature else 'pr/<task>/integration'
@@ -103,7 +213,7 @@ def git_ancestry(root: Path) -> Callable[[str, str], bool | None]:
     return ancestor
 
 
-def _previous_incarnation(pull: PullRequest, pushed: str, is_ancestor: Callable[[str, str], bool | None]) -> bool:
+def _previous_incarnation(pull: _Close, pushed: str, is_ancestor: Callable[[str, str], bool | None]) -> bool:
     """Whether closed *pull* was opened on an earlier incarnation of the branch: its head is not in *pushed*'s past."""
     return bool(pull.head_sha and pushed) and is_ancestor(pull.head_sha, pushed) is False
 
@@ -116,10 +226,13 @@ def refusals(
     trunk: str = '',
     client: Callable[[], Client] | None = None,
     is_ancestor: Callable[[str, str], bool | None] | None = None,
+    record: Path | None = None,
 ) -> list[str]:
     """Every refusal for the push *lines* describe; *integration* and *trunk* default to *root*'s declaration.
 
-    A pass this guard cannot confirm (an incomplete listing, a previous incarnation's close) is warned on stderr.
+    A pass this guard cannot confirm (an incomplete listing, a previous incarnation's close, a spent quota with no
+    recorded close) is warned on stderr. *record* is the local record of PRs seen closed (:func:`closed_record`);
+    ``None`` keeps none.
     """
     if not integration:
         policy = load_policy(root)
@@ -146,6 +259,9 @@ def refusals(
         )
         return []
     except _UNREADABLE as failed:
+        if _rate_limited(failed):
+            ancestry = git_ancestry(root) if is_ancestor is None else is_ancestor
+            return _from_record(failed, pushed, integration, record, ancestry)
         return [
             (
                 f'{RULE}: the forge cannot be read ({type(failed).__name__}: {failed}), so whether '
@@ -160,6 +276,7 @@ def refusals(
                 'rather than pushing the work under another name'
             )
         ]
+    _remember(record, newest, integration)
     ancestry = git_ancestry(root) if is_ancestor is None else is_ancestor
     found: list[str] = []
     for branch in branches:
@@ -192,7 +309,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = Path(top or Path.cwd())
     stdin = '' if sys.stdin is None or sys.stdin.isatty() else sys.stdin.read()
     try:
-        found = refusals(root, stdin)
+        found = refusals(root, stdin, record=closed_record(root))
     except (OSError, ValueError) as failed:
         found = [f'{RULE}: {root} declares no readable integrator, so the push cannot be judged: {failed}']
     if found:
