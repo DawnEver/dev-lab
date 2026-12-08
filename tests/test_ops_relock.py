@@ -124,3 +124,44 @@ def test_every_git_the_verb_starts_reads_the_promote_credential(tmp_path: Path) 
     argv = [shutil.which('git') or 'git', 'config', '--get', 'credential.helper']
     said = subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True, check=True)
     assert said.stdout.strip() == 'store --file=/srv/creds'
+
+
+def _gitea_repo(root: Path) -> Path:
+    root.mkdir()
+    git_exe = shutil.which('git')
+    assert git_exe is not None
+    subprocess.run([git_exe, 'init', '-q', str(root)], check=True)
+    subprocess.run([git_exe, '-C', str(root), 'remote', 'add', 'origin', 'https://forge.example/o/r.git'], check=True)
+    (root / 'pyproject.toml').write_text('[project]\nname = "r"\n[tool.dev_lab]\nforge = "gitea"\n', 'utf-8')
+    return root
+
+
+def test_a_relock_render_reads_the_ops_family_layer_with_no_machine_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from _roles_fixtures import _SEATS_FAMILY  # noqa: PLC0415
+
+    from dev_lab.dev.ciworkflows import workflows  # noqa: PLC0415
+    from dev_lab.ops.relock import family_overlay  # noqa: PLC0415
+
+    family = tmp_path / 'family.toml'
+    family.write_text(_SEATS_FAMILY.replace('{rhea}', 'research'), encoding='utf-8')
+    repo = _gitea_repo(tmp_path / 'repo')
+    monkeypatch.delenv('DEV_LAB_ROLES', raising=False)
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'absent.toml'))  # the ops host: no machine file
+    held = tmp_path / 'held'
+    held.mkdir()
+    for key, value in family_overlay(family.as_posix(), held).items():
+        monkeypatch.setenv(key, value)
+    relocked = workflows(repo)
+    workstation = tmp_path / 'workstation.toml'  # a dev machine naming the same family layer
+    workstation.write_text(f'[family]\nsource = "{family.as_posix()}"\n', encoding='utf-8')
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(workstation))
+    assert relocked == workflows(repo), 'the relock renders exactly what a workstation with the family layer renders'
+
+
+def test_a_host_naming_no_family_layer_carries_none() -> None:
+    from dev_lab.ops.relock import family_overlay  # noqa: PLC0415
+
+    assert family_overlay('', Path('unused')) == {}
