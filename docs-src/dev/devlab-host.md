@@ -104,8 +104,9 @@ never names an agent.
   and a run of 60 s resets the delay). Its stdout and stderr append to the dated log tree,
   `<output>/<yy>/<mm>/<dd>/host/<name>.log`.
 - **Stage-0 limit:** a host killed hard (not through `stop`) leaves its children running. The next host's hookserve
-  child then cannot bind its port and stays in backoff while the orphan answers. Stage 1 takes the service into the
-  host's own process, which removes the child.
+  child then cannot bind its port and stays in backoff while the orphan answers. Stopping the host by its process
+  tree (`python -m dev_lab.dev.stoprun --pid <host pid>`) takes the child with it. Built stage 1 keeps the child as
+  the engine of a fired row (below), so the limit stands until the engine's words move in-process.
 
 ## Stages and their live acceptance
 
@@ -133,3 +134,44 @@ switch left behind.
 - The one child is `python -m dev_lab.dev.hookserve serve --port 47613`. No hook row changes.
 - The live acceptance script is `scratch/devlab_host_stage0_live.py`. Its measured numbers are in the stage-0 commit
   message.
+
+## Stage 1 as built
+
+Built on `pr/toolchain/devlab-host-stage1` and accepted live; **opt-in, not the default**. `HOOK_TRANSPORT` stays
+`'command'`, and the per-call engine spawn, the hookserve child and the `DENY_FRONT`/`HOOK_TRANSPORT` switches all
+stay until the user has seen this live result. Removing them, and adding the OS supervision unit, is the next step.
+
+- **The policy module** (`rust/crates/dev/host/src/policy.rs`, over the `devlab-gate` library) answers
+  `POST /hook/PreToolUse/...`. It finds the checkout from the payload's `cwd`, compiles its `deny-rules.json` once per
+  file version (mtime and length), and runs the gate's decision. When no row fires, the host answers itself, with no
+  process started. When a row fires, the host hands the same payload and token to the resident hookserve child as
+  `POST /hook/PreToolUse?engine-only=1`. That returns the engine's verdict alone, with no dispatcher row. A service
+  that predates the query answers in full, so an old service fails safe. The host relays the engine's words (doors,
+  bypass, asks) unchanged. Every answer carries `X-Devlab-Judged-Us`.
+- **Fail closed:** each of these is a deny that names its cause and door: unreadable rules, a pattern that does not
+  compile, a payload that is not JSON, an engine that does not accept within `engine_wait_ms` or answer within
+  `engine_timeout_ms`, a policy panic, or a call without the token. Only the kit's repair invocations
+  (`REPAIR_PATTERN`) pass a broken guard. A host that is down is refused by the row's `onFailure: block`, and the URL
+  tail names the door (`/if-down/run/dev_lab.dev.devlabhost/start`).
+- **Declared by Python:** `devlabhost` renders a `policy` block into `host.json`: `rules_rel`, the engine port and
+  budgets (1.5 s + 3 s, inside the row's 5 s), `REPAIR_PATTERN`, `REPAIR_SEQUENCE` and the host door. `HOST_PORT`
+  lives in `agent_wiring` beside `SERVICE_PORT`. The child is warmed on the checkout (`--warm`).
+- **The claude adapter** is the install mode `agent_guard --install --transport host`. It posts the shell PreToolUse
+  row to the host. Every other row stays its command, a SessionStart row starts the host, and the token goes into
+  `.claude/settings.local.json`. `--transport command` restores the default byte for byte.
+- **Live acceptance** (`scratch/devlab_host_stage1_live.py`, Windows, the scanned box, 2026-12-08, run three times):
+
+| measure | target | measured |
+|---|---|---|
+| allow, inside the host (`git status`, n=20) | < 50 ms | median 2.9-6.5 ms; the first call compiles the rules, 39-44 ms |
+| deny, inside the host (`git stash`, n=20, via the resident engine) | < 500 ms | median 118-120 ms, max 262-276 ms |
+| cold start: binary spawned to first `/health` 200 (n=5) | < 1 s | median 58-135 ms, max 83-256 ms |
+| `devlabhost start` (the production entry, including its Python start) | -- | 2.1-3.0 s |
+
+  In a headless `claude -p` session wired with `--transport host`, `git status` ran, `git stash` was denied with the
+  full reason, and a Write into `scratch/` worked. In that session the stash was refused as TREE-HAS-A-LIVE-RUN,
+  because the acceptance script was itself a live run in the tree; a direct call returned the GIT-STASH reason with
+  its door. In a second session the host was stopped by its process tree through the session's own call (`stoprun
+  --pid`). The next call, and the one after it, were blocked with `[http://127.0.0.1:47614/hook/PreToolUse/if-down/
+  run/dev_lab.dev.devlabhost/start]: failed; blocking because onFailure is "block"`. Afterwards the default wiring
+  was restored, nothing was listening on 47613 or 47614, and the settings were identical.
