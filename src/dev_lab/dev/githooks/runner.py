@@ -359,7 +359,7 @@ def run_stage(
         msg = f'unknown hook stage {stage!r}; the family runs {list(STAGES)}'
         raise ValueError(msg)
     try:
-        if stage not in ADVISORY and (lagging := kitlag.kit_behind_integration(stage, root)):
+        if lagging := kitlag.kit_behind_integration(stage, root):
             emit(lagging, err=True)
             return 1
         return _run_stage(

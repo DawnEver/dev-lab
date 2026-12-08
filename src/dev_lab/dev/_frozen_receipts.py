@@ -45,6 +45,8 @@ __all__ = [
     'covered_by',
     'entries_of',
     'freeze_changes',
+    'is_legacy',
+    'legacy_refusal',
     'parse_rows',
     'subject',
     'uncovered',
@@ -112,6 +114,26 @@ def parse_rows(data: object) -> set[Row]:
     return found
 
 
+def is_legacy(receipt: bytes | None) -> bool:
+    """Whether *receipt* is the retired format: one bare whole-file credential, no ``{"receipts": [...]}``."""
+    try:
+        data = json.loads(receipt.decode('utf-8')) if receipt is not None else None
+    except ValueError, UnicodeError:
+        return False
+    return isinstance(data, dict) and 'receipts' not in data and 'subject' in data
+
+
+def legacy_refusal() -> str:
+    """The one line naming the retired receipt format and its one-time conversion door (FORMATS-MIGRATE-ONCE)."""
+    from dev_lab.dev.frozen import RECEIPT_FILE, _python  # noqa: PLC0415
+
+    return (
+        f'FORMATS-MIGRATE-ONCE: {RECEIPT_FILE} is the retired whole-file credential, not {{"receipts": [...]}} -- '
+        f'convert it once, in the commit that bumps dev-lab: `{_python()} -m dev_lab.dev.frozen receipt '
+        f'{RECEIPT_FILE}` (it becomes a whole-file approval of the freeze file it signed; a relock does it itself)'
+    )
+
+
 def entries_of(receipt: bytes | None) -> list[dict[str, Any]]:
     """The entries of a receipt file; ValueError names why it is no ``{"receipts": [...]}``."""
     from dev_lab.dev.frozen import RECEIPT_FILE  # noqa: PLC0415
@@ -123,13 +145,11 @@ def entries_of(receipt: bytes | None) -> list[dict[str, Any]]:
     except (ValueError, UnicodeError) as exc:
         msg = f'{RECEIPT_FILE} is not JSON: {exc}'
         raise ValueError(msg) from exc
+    if is_legacy(receipt):
+        raise ValueError(legacy_refusal())
     listed = cast('dict[str, object]', data).get('receipts') if isinstance(data, dict) else None
     if not isinstance(listed, list) or not all(isinstance(e, dict) for e in cast('list[object]', listed)):
-        msg = (
-            f'{RECEIPT_FILE} is not a receipt list `{{"receipts": [...]}}` (a whole-file credential of the old '
-            f'format is converted by `python -m dev_lab.dev.frozen receipt {RECEIPT_FILE}` while the freeze file '
-            'it approves stands)'
-        )
+        msg = f'{RECEIPT_FILE} is not a receipt list `{{"receipts": [...]}}`'
         raise ValueError(msg)
     return cast('list[dict[str, Any]]', listed)
 
@@ -184,6 +204,8 @@ def uncovered(repo: str, receipt: bytes | None, needs: Iterable[Row], key: Ed255
     wanted = set(needs)
     if not wanted:
         return []
+    if is_legacy(receipt):  # one named wall, never a "no receipt covers" line per row
+        return [legacy_refusal()]
     rows, problems = covered(repo, receipt, key)
     missing = sorted(wanted - rows)
     if not missing:

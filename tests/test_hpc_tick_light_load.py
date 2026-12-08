@@ -98,14 +98,15 @@ def test_planted_control_an_undeclared_cache_is_the_roots_hardlinked() -> None:
 
 
 def test_a_cache_outside_the_root_copies_and_a_declared_mode_wins(tmp_path: Path) -> None:
-    local = spec.parse({'deploy': {**_DEPLOY, 'uv_cache': '/local/acct-uv'}}, tmp_path)
+    node = tmp_path / 'acct-uv'  # a cache outside the root /r, written only under tmp_path
+    local = spec.parse({'deploy': {**_DEPLOY, 'uv_cache': str(node)}}, tmp_path)
     shared = spec.parse({'deploy': {**_DEPLOY, 'uv_cache': '/share/uv', 'uv_link_mode': 'clone'}}, tmp_path)
     assert local is not None
     assert shared is not None
-    assert spec.uv_placement(local) == (Path('/local/acct-uv'), 'copy')
+    assert spec.uv_placement(local) == (node, 'copy')
     assert spec.uv_placement(shared) == (Path('/share/uv'), 'clone')
     env = spec.tick_environment(tmp_path, '/r', uv=spec.uv_placement(local))
-    assert f'UV_CACHE_DIR={shlex.quote(str(Path("/local/acct-uv")))}' in env
+    assert f'UV_CACHE_DIR={shlex.quote(str(node))}' in env
     assert 'UV_LINK_MODE=copy' in env
     assert 'uv_cache = "/share/uv"' in spec.render(shared)
     with pytest.raises(ValueError, match='uv_link_mode'):
