@@ -12,7 +12,7 @@ from typing import Any, Final
 from lab_commons import config as machineconfig
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
-from dev_lab.dev import devservers, remote
+from dev_lab.dev import allocation, devservers, remote
 from dev_lab.dev.retired import family
 from dev_lab.ops import clientkeys
 
@@ -155,7 +155,8 @@ def _typed(
             except QuantityRefused as retired:
                 found.append(str(retired))
         elif key not in schema:
-            found.append(f'{where}.{key} is not a declared key')
+            if not allocation.is_allocation_key(key):  # allocation.key_refusals names its door
+                found.append(f'{where}.{key} is not a declared key')
         elif isinstance(schema[key], str):
             try:
                 parse(f'{where}.{key}', value, schema[key], positive=True)
@@ -351,7 +352,7 @@ def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> l
               for name in _table(host.get('dev', {}), 'hpc_reach') if name not in clusters]  # fmt: skip
     found += key_comment_defects(merged)
     found += [f'[dev].{key} is required (host or family file)' for key in REQUIRED if key not in merged]
-    return found
+    return found + allocation.key_refusals(host)
 
 
 def check_family(family: Mapping[str, Any]) -> list[str]:
@@ -364,7 +365,7 @@ def check_family(family: Mapping[str, Any]) -> list[str]:
         nested = [key for key in (*FAMILY_ONLY, *HOST_ONLY) if key in default]
         found += [f'[dev].default.{key} may not be declared in the default profile' for key in nested]
         found += _shape({k: v for k, v in default.items() if k not in nested}, '[dev].default')
-    return found
+    return found + allocation.key_refusals(family)
 
 
 def app_tables(family: Mapping[str, Any]) -> tuple[str, ...]:
