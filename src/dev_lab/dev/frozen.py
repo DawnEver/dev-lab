@@ -44,6 +44,11 @@ module, so an agent never writes a frozen file by hand:
    ``python -m dev_lab.dev.frozen receipt <credential.json>`` places the signed credential.
 3. ``python -m dev_lab.dev.frozen apply`` writes the drafted files and freeze file once the receipt approves exactly
    the drafted freeze file -- which pins each drafted file's object id, so the receipt approves exactly those bytes.
+
+PROVISIONAL GRANTS (user ruling v1-migration D656, :mod:`dev_lab.dev._frozen_forum`): on ``pr/<task>/integration``
+a forum pass journaled in the task ledger stands in for the receipt -- ``apply --forum-pass <task>/D<n>`` writes the
+draft, the commit carries ``Forum-Pass: <task>/D<n>`` -- and the user's receipt, collected afterwards in one batch,
+gates only ``integrate promote``. Every layer still requires the freeze file to pin the changed bytes.
 """
 
 from __future__ import annotations
@@ -63,10 +68,18 @@ from typing import TYPE_CHECKING, Any, BinaryIO, Final, cast
 
 import lab_commons.launch as _launch
 
-from dev_lab.dev import _frozen_rows
+from dev_lab.dev import _frozen_forum, _frozen_rows
 from dev_lab.dev._frozen_index import InspectionFailed, index_object
 from dev_lab.dev._frozen_shell import shell_targets
-from dev_lab.dev._frozen_since import GIT_TIMEOUT_S, GitTimedOut, git, row_problems, rows_parse
+from dev_lab.dev._frozen_since import (
+    GIT_TIMEOUT_S,
+    GitTimedOut,
+    branch_log,
+    change_base,
+    git,
+    row_problems,
+    rows_parse,
+)
 from dev_lab.dev.family import declared_table
 
 if TYPE_CHECKING:
@@ -119,7 +132,10 @@ REMEDY: Final = (
     '`{python} -m dev_lab.dev.frozen receipt <credential.json>`, then `{python} -m dev_lab.dev.frozen apply` '
     f'writes the drafted files and {FREEZE_FILE}; commit them with {RECEIPT_FILE}. '
     'File the question so it reaches the user: `{python} -m dev_lab.dev.task ask "<question>" --option "<a>" '
-    '--recommend a --frozen <path> --blocks <pr>`.'
+    '--recommend a --frozen <path> --blocks <pr>`. '
+    'Or PROVISIONALLY, without waiting (user ruling D656), on pr/<task>/integration only: '
+    + _frozen_forum.DOOR.replace('`python', '`{python}')
+    + '; `{python} -m dev_lab.dev.frozen apply --forum-pass <task>/D<n>` writes the draft.'
 )
 
 #: Said when this kit cannot read the staged freeze file: a format newer than the venv's dev-lab (v1 D401) is the
@@ -286,13 +302,18 @@ def _staged_freeze(root: Path) -> Freeze | None:
 def _rows_refusal(problems: list[str]) -> str:
     return (
         f'{RULE_ID}: {"; ".join(problems)} -- a RULED row of a rows-mode path changes, and a row is promoted to '
-        f'RULED, only under a user ruling (v1-migration D401).\nDoor: {_frozen_rows.DOOR}.\n'
+        f'RULED, only under a user ruling (v1-migration D401).\nDoor: {_frozen_rows.DOOR}; or provisionally '
+        f'(D656): {_frozen_forum.DOOR}.\n'
         'details: docs-src/dev/refusals.md#user-frozen-files (dev-lab)'
     )
 
 
-def _problems(root: Path) -> list[str]:
-    """The violations in *root*'s index: what a commit would carry, and what a CI checkout carries."""
+def _problems(root: Path, *, granted: Callable[[], bool] | None = None) -> list[str]:
+    """The violations in *root*'s index: what a commit would carry, and what a CI checkout carries.
+
+    *granted*: whether a provisional grant (:mod:`dev_lab.dev._frozen_forum`) stands in for the receipt, asked only
+    when the receipt does not approve the staged freeze file.
+    """
     if not declared(root):
         return []
     text = _staged(root, FREEZE_FILE)
@@ -305,8 +326,36 @@ def _problems(root: Path) -> list[str]:
         door = f'{_python()} -m dev_lab.dev.dep --bootstrap {root}'
         return [f'{exc} -- {UNREADABLE}, re-bootstrap the venv to the lock`s dev-lab first: {door}']
     receipt = _staged(root, RECEIPT_FILE)
-    found = receipt_problems(repo, text, receipt, issuer_key()) + judge(freeze, lambda p: index_object(root, p))
-    return found + rows_parse(root, freeze)
+    found = receipt_problems(repo, text, receipt, issuer_key())
+    if found and granted is not None and granted():
+        found = []
+    return found + judge(freeze, lambda p: index_object(root, p)) + rows_parse(root, freeze)
+
+
+def _provisional_problems(root: Path, message: str) -> list[str]:
+    """The commit-msg judgment of a receipt the staged freeze file lacks: admitted only by a valid forum pass."""
+    if not declared(root) or (text := _staged(root, FREEZE_FILE)) is None:
+        return []
+    try:
+        missing = receipt_problems(repo_name(root), text, _staged(root, RECEIPT_FILE), issuer_key())
+    except ValueError:
+        return []  # unreadable: the pre-commit row names it with its door
+    if not missing:
+        return []
+    cites = _frozen_forum.grants([message, *branch_log(root, change_base(root)).decode('utf-8').split('\0')])
+    if not cites:
+        return missing
+    if _frozen_forum.integration_task(root) is None:
+        return [*missing, 'a Forum-Pass grants provisionally only on a pr/<task>/integration branch, not this one']
+    return _frozen_forum.grant_problems(cites)
+
+
+def _forum_granted(root: Path, message: str) -> bool:
+    """Whether this commit on ``pr/<task>/integration`` carries forum passes, every one valid."""
+    if _frozen_forum.integration_task(root) is None:
+        return False
+    cites = _frozen_forum.grants([message, *branch_log(root, change_base(root)).decode('utf-8').split('\0')])
+    return bool(cites) and not _frozen_forum.grant_problems(cites)
 
 
 def _timed_out(exc: GitTimedOut) -> str:
@@ -327,10 +376,13 @@ def check(root: Path) -> None:
 
 
 def _check(root: Path) -> None:
-    if problems := _problems(root):
+    def off_trunk() -> bool:  # a grant still off the trunk awaits its batch receipt (D656); on the trunk none passes
+        return bool(_frozen_forum.window_grants(root))
+
+    if problems := _problems(root, granted=off_trunk):
         raise AssertionError(_refusal('; '.join(problems)))
     freeze = _staged_freeze(root) if declared(root) else None
-    if freeze is not None and (problems := row_problems(root, freeze, None)):
+    if freeze is not None and (problems := row_problems(root, freeze, None)) and not off_trunk():
         raise AssertionError(_rows_refusal(problems))
 
 
@@ -469,15 +521,21 @@ def _draft(root: Path, path: str, source: Path) -> str:
     )
 
 
-def _apply(root: Path) -> list[str]:
-    """Write the drafted files and freeze file once the placed receipt approves the drafted freeze file."""
+def _apply(root: Path, forum_pass: str | None = None) -> list[str]:
+    """Write the drafted files and freeze file once the placed receipt approves the drafted freeze file.
+
+    *forum_pass* (``<task>/D<n>``): on that task's ``pr/<task>/integration`` branch a valid forum pass stands in for
+    the receipt (user ruling D656); the commit then carries ``Forum-Pass: <task>/D<n>``.
+    """
     draft = root / DRAFT_DIR
     if not (draft / FREEZE_FILE).is_file():
         return [f'no draft under {DRAFT_DIR}: run `{_python()} -m dev_lab.dev.frozen draft <file> --from <path>` first']
     text = (draft / FREEZE_FILE).read_bytes()
     receipt = root / RECEIPT_FILE
     placed = receipt.read_bytes() if receipt.is_file() else None
-    if problems := receipt_problems(repo_name(root), text, placed, issuer_key()):
+    if (problems := receipt_problems(repo_name(root), text, placed, issuer_key())) and forum_pass is not None:
+        problems = _forum_pass_problems(root, forum_pass)
+    if problems:
         return problems
     files = draft / 'files'
     for source in sorted(files.rglob('*')) if files.is_dir() else []:
@@ -488,6 +546,17 @@ def _apply(root: Path) -> list[str]:
     (root / FREEZE_FILE).write_bytes(text)
     shutil.rmtree(draft)
     return []
+
+
+def _forum_pass_problems(root: Path, forum_pass: str) -> list[str]:
+    """Why *forum_pass* does not grant a provisional apply in *root*; empty when it does."""
+    cites = _frozen_forum.grants([f'Forum-Pass: {forum_pass}'])
+    if not cites:
+        return [f'--forum-pass {forum_pass!r} is not `<task>/D<n>`']
+    task = _frozen_forum.integration_task(root)
+    if task is None or task != cites[0].task:
+        return [f'--forum-pass {forum_pass} grants only on pr/{cites[0].task}/integration, not this branch']
+    return _frozen_forum.grant_problems(cites)
 
 
 def _worktree_object(root: Path, path: str) -> tuple[str, str] | None:
@@ -539,11 +608,11 @@ def _receipt(root: Path, credential: Path) -> list[str]:
     return problems
 
 
-def _door(file: Path | None, source: Path | None, out: BinaryIO) -> str | None:
+def _door(file: Path | None, source: Path | None, out: BinaryIO, forum_pass: str | None = None) -> str | None:
     """``draft`` *file* from *source* (both given), else ``apply``, in the working directory; the refusal, else none."""
     root = Path.cwd()
     if file is None or source is None:
-        problems = _apply(root)
+        problems = _apply(root, forum_pass)
         return _refusal('; '.join(problems)) if problems else None
     try:
         out.write(_draft(root, file.as_posix(), source).encode('utf-8') + b'\n')
@@ -565,6 +634,7 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     parser.add_argument('mode', nargs='?', choices=('commit', 'commit-msg', 'draft', 'request', 'receipt', 'apply'))
     parser.add_argument('file', nargs='?', type=Path, help='the credential, message file or drafted file')
     parser.add_argument('--from', dest='source', type=Path, help='draft: the file holding the proposed bytes')
+    parser.add_argument('--forum-pass', help='apply: the forum pass <task>/D<n> granting provisionally (D656)')
     parser.add_argument('--admit', action='store_true')
     args = parser.parse_args(argv)
     out = stdout or sys.stdout.buffer
@@ -579,6 +649,18 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
     return 1
 
 
+def _commit_msg(root: Path, message: str) -> str | None:
+    """The commit-msg refusal: rows since the base, then a missing receipt, each admitted by a forum pass (D656)."""
+    freeze = _staged_freeze(root) if declared(root) else None
+    problems = row_problems(root, freeze, message) if freeze is not None else []
+    if problems and _forum_granted(root, message):
+        problems = []
+    if problems:
+        return _rows_refusal(problems)
+    problems = _provisional_problems(root, message)
+    return _refusal('; '.join(problems)) if problems else None
+
+
 def _judged(
     parser: argparse.ArgumentParser, args: argparse.Namespace, stdin: BinaryIO | None, out: BinaryIO
 ) -> str | None:
@@ -591,7 +673,8 @@ def _judged(
         except ValueError, OSError, RuntimeError:
             return None
     elif args.mode == 'commit':
-        problems = _problems(Path.cwd())
+        root = Path.cwd()  # on pr/<task>/integration the receipt is judged at commit-msg, where a Forum-Pass is seen
+        problems = _problems(root, granted=lambda: _frozen_forum.integration_task(root) is not None)
         reason = _refusal('; '.join(problems)) if problems else None
     elif args.mode == 'request':
         root = Path.cwd()
@@ -600,13 +683,9 @@ def _judged(
         if reason is None:
             out.write(_request(root, datetime.now(UTC)).encode('utf-8') + b'\n')
     elif args.mode == 'commit-msg' and args.file is not None:
-        root = Path.cwd()
-        freeze = _staged_freeze(root) if declared(root) else None
-        message = args.file.read_text(encoding='utf-8')
-        problems = row_problems(root, freeze, message) if freeze is not None else []
-        reason = _rows_refusal(problems) if problems else None
+        reason = _commit_msg(Path.cwd(), args.file.read_text(encoding='utf-8'))
     elif args.mode == 'apply' or (args.mode == 'draft' and args.file is not None and args.source is not None):
-        reason = _door(args.file if args.mode == 'draft' else None, args.source, out)
+        reason = _door(args.file if args.mode == 'draft' else None, args.source, out, args.forum_pass)
     elif args.mode == 'receipt' and args.file is not None:
         problems = _receipt(Path.cwd(), args.file)
         reason = _refusal('; '.join(problems)) if problems else None

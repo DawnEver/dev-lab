@@ -1,0 +1,232 @@
+"""PROVISIONAL GRANTS (user ruling v1-migration D656): a forum pass lets a frozen change land on pr/<task>/integration.
+
+Planted both ways at each layer: the pre-commit row defers the receipt only on a task's integration branch; the
+commit-msg row admits a missing receipt only under a ``Forum-Pass: <task>/D<n>`` trailer whose journal row is a
+forum pass (or a user ruling); the always-on check admits it only while the grant sits off the trunk; and the
+promotion gate (:func:`dev_lab.dev._frozen_forum.unreceipted`) names every grant still lacking the user's receipt,
+with the batch door.
+"""
+
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import time
+import uuid
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from dev_lab.dev import _frozen_forum, frozen, walls
+from dev_lab.ops.consent.credential import params_hash, sign
+
+_SETTINGS = '.vscode/settings.json'
+_SCHEMA = 'schema'
+_RULED = '[enum.Kind]  # RULED D90\nwords = ["a", "b"]\n'
+_REPO = 'acme-repo'
+_ISSUER = Ed25519PrivateKey.generate()
+_TASK = 'v1-migration'
+_JOURNAL = (
+    '- 2026-12-08 D656 [standing]: (user, 2026-12-08) a forum pass lets a frozen change proceed\n'
+    '- 2026-12-08 D700: (forum, the forum seat) pass: the settings change is sound\n'
+    '- 2026-12-08 D701: agent proposal: rename the kind table\n'
+)
+
+
+def _git(root: Path, *args: str) -> str:
+    done = subprocess.run(
+        ['git', '-c', 'user.name=t', '-c', 'user.email=t@t', *args],  # noqa: S607
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return done.stdout.strip()
+
+
+def _credential(subject: str) -> bytes:
+    issued = time.time() - 86400
+    fields = {
+        'id': str(uuid.uuid4()), 'action': frozen.ACTION, 'subject': subject, 'params': {},
+        'params_hash': params_hash({}), 'scope': 'single', 'cap': None, 'plan': None, 'issued': issued,
+        'expires': issued + 900, 'issuer': 'test',
+    }  # fmt: skip
+    return json.dumps(sign(fields, _ISSUER)).encode()
+
+
+def _pin(root: Path, *, receipt: bool) -> None:
+    """Freeze the settings file at its working bytes and the schema per row; a receipt for it when *receipt*."""
+    _git(root, 'add', '.')
+    oid = _git(root, 'hash-object', _SETTINGS)
+    text = f'[frozen]\n"{_SETTINGS}" = "{oid}"\n"{_SCHEMA}" = {{ mode = "rows" }}\n"{frozen.FREEZE_FILE}" = "self"\n'
+    (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
+    if receipt:
+        want = frozen.subject(_REPO, (root / frozen.FREEZE_FILE).read_bytes())
+        (root / frozen.RECEIPT_FILE).write_bytes(_credential(want))
+    _git(root, 'add', '.')
+
+
+@pytest.fixture(autouse=True)
+def issuer(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(frozen, 'issuer_key', _ISSUER.public_key)
+
+
+@pytest.fixture
+def repo(tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A receipted freeze on ``main`` (also ``origin/main``), checked out on ``pr/v1-migration/integration``."""
+    root = tmp_path_factory.mktemp('repo')
+    _git(root, 'init', '-q', '-b', 'main')
+    manifest = f'[project]\nname = "x"\n\n[tool.dev_lab.freeze]\nrepo = "{_REPO}"\n'
+    (root / 'pyproject.toml').write_text(manifest, encoding='utf-8')
+    (root / '.vscode').mkdir()
+    (root / _SETTINGS).write_bytes(b'{"a": 1}\n')
+    (root / _SCHEMA).mkdir()
+    (root / _SCHEMA / 'case.toml').write_text(_RULED, encoding='utf-8')
+    _pin(root, receipt=True)
+    _git(root, 'commit', '-qm', 'chore: freeze')
+    _git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    _git(root, 'switch', '-qc', f'pr/{_TASK}/integration')
+    ledger = tmp_path_factory.mktemp('ledger')
+    (ledger / _TASK).mkdir()
+    (ledger / _TASK / 'TASK.md').write_text('---\nstatus: open\nauthority: user\n---\n', encoding='utf-8')
+    (ledger / _TASK / 'JOURNAL.md').write_text(_JOURNAL, encoding='utf-8')
+    monkeypatch.setattr('dev_lab.dev.taskledger.ledger', lambda: ledger)
+    monkeypatch.setattr('dev_lab.dev.taskpublish.refresh', lambda _ledger: None)
+    monkeypatch.setattr(_frozen_forum, 'trunk_of', lambda _root: 'main')
+    monkeypatch.chdir(root)
+    return root
+
+
+def _change_settings_provisionally(root: Path) -> None:
+    """The seat's drafted change: new bytes, re-pinned in freeze.toml, no receipt for it yet."""
+    (root / _SETTINGS).write_bytes(b'{"a": 2}\n')
+    _pin(root, receipt=False)
+
+
+def _said(argv: list[str]) -> str:
+    out = io.BytesIO()
+    code = frozen.main(argv, stdout=out)
+    said = out.getvalue().decode('utf-8')
+    assert (code == 1) == bool(said)
+    return said
+
+
+def _message(root: Path, message: str) -> str:
+    (root / '.git' / 'MSG').write_text(message, encoding='utf-8')
+    return _said(['commit-msg', str(root / '.git' / 'MSG')])
+
+
+# ---- commit time ----------------------------------------------------------------------------------------------------
+
+
+def test_pre_commit_defers_the_receipt_only_on_a_task_integration_branch(repo: Path) -> None:
+    _change_settings_provisionally(repo)
+    assert _said(['commit']) == ''
+    _git(repo, 'switch', '-qc', 'pr/v1-migration/feature')
+    said = _said(['commit'])
+    assert f'{frozen.RECEIPT_FILE}' in said
+    assert 'Forum-Pass' in said  # the refusal names the provisional door too
+    assert walls.names_its_door(said)
+
+
+def test_pre_commit_still_refuses_a_frozen_file_freeze_toml_does_not_pin(repo: Path) -> None:
+    (repo / _SETTINGS).write_bytes(b'{"a": 3}\n')
+    _git(repo, 'add', _SETTINGS)
+    assert 'is frozen and its blob changed' in _said(['commit'])
+
+
+def test_commit_msg_admits_a_missing_receipt_only_under_a_forum_pass(repo: Path) -> None:
+    _change_settings_provisionally(repo)
+    said = _message(repo, 'feat: change settings\n')
+    assert 'the user approved another freeze.toml' in said
+    assert 'Forum-Pass: <task>/D<n>' in said
+    assert walls.names_its_door(said)
+    assert _message(repo, f'feat: change settings\n\nForum-Pass: {_TASK}/D700\n') == ''
+    assert _message(repo, f'feat: change settings\n\nForum-Pass: {_TASK}/D656\n') == ''  # a user ruling outranks
+
+
+def test_a_forum_pass_that_is_not_one_is_refused_naming_its_door(repo: Path) -> None:
+    _change_settings_provisionally(repo)
+    said = _message(repo, f'feat: x\n\nForum-Pass: {_TASK}/D701\n')
+    assert 'D701' in said
+    assert 'not a forum pass' in said
+    assert 'task --task v1-migration decide "(forum) pass:' in said
+    assert 'no decision D999' in _message(repo, f'feat: x\n\nForum-Pass: {_TASK}/D999\n')
+    assert 'names no task' in _message(repo, 'feat: x\n\nForum-Pass: D700\n')
+
+
+def test_a_forum_pass_off_a_task_integration_branch_grants_nothing(repo: Path) -> None:
+    _change_settings_provisionally(repo)
+    _git(repo, 'switch', '-qc', 'pr/v1-migration/feature')
+    said = _message(repo, f'feat: x\n\nForum-Pass: {_TASK}/D700\n')
+    assert 'pr/<task>/integration' in said
+    assert 'the user approved another freeze.toml' in said
+
+
+def test_a_ruled_row_changes_under_a_forum_pass_on_the_integration_branch(repo: Path) -> None:
+    (repo / _SCHEMA / 'case.toml').write_text(_RULED.replace('"b"', '"z"'), encoding='utf-8')
+    _git(repo, 'add', _SCHEMA)
+    assert 'schema/case.toml [enum.Kind]' in _message(repo, 'feat: row\n')
+    assert _message(repo, f'feat: row\n\nForum-Pass: {_TASK}/D700\n') == ''
+
+
+def test_apply_writes_a_draft_without_a_receipt_under_a_forum_pass(repo: Path) -> None:
+    source = repo / '.git' / 'new-settings'
+    source.write_bytes(b'{"a": 9}\n')
+    assert frozen.main(['draft', _SETTINGS, '--from', str(source)], stdout=io.BytesIO()) == 0
+    assert 'the user approved another' in _said(['apply'])
+    said = _said(['apply', '--forum-pass', f'{_TASK}/D701'])
+    assert 'not a forum pass' in said
+    assert _said(['apply', '--forum-pass', f'{_TASK}/D700']) == ''
+    assert (repo / _SETTINGS).read_bytes() == b'{"a": 9}\n'
+
+
+# ---- the always-on check and the promotion gate ---------------------------------------------------------------------
+
+
+def _land_provisionally(root: Path) -> str:
+    _change_settings_provisionally(root)
+    _git(root, 'commit', '-qm', f'feat: change settings\n\nForum-Pass: {_TASK}/D700\n')
+    return _git(root, 'rev-parse', 'HEAD')
+
+
+def test_the_family_check_admits_a_grant_only_while_it_is_off_the_trunk(repo: Path) -> None:
+    _land_provisionally(repo)
+    frozen.check(repo)
+    _git(repo, 'update-ref', 'refs/remotes/origin/main', 'HEAD')  # the grant reached the trunk without a receipt
+    with pytest.raises(AssertionError, match='the user approved another'):
+        frozen.check(repo)
+
+
+def test_promotion_names_every_unreceipted_grant_and_the_batch_door(repo: Path) -> None:
+    sha = _land_provisionally(repo)
+    found = _frozen_forum.unreceipted(repo, 'origin/main', sha)
+    said = '\n'.join(found)
+    assert f'Forum-Pass: {_TASK}/D700' in said
+    assert sha[:12] in said
+    assert 'frozen request' in _frozen_forum.BATCH_DOOR
+    assert 'ratify' in _frozen_forum.BATCH_DOOR
+    want = frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes())  # the batch: one receipt, committed
+    (repo / frozen.RECEIPT_FILE).write_bytes(_credential(want))
+    _git(repo, 'add', frozen.RECEIPT_FILE)
+    _git(repo, 'commit', '-qm', 'chore: the batch receipt')
+    assert _frozen_forum.unreceipted(repo, 'origin/main', _git(repo, 'rev-parse', 'HEAD')) == []
+
+
+def test_a_rows_grant_is_settled_only_by_the_users_ratification(repo: Path) -> None:
+    (repo / _SCHEMA / 'case.toml').write_text(_RULED.replace('"b"', '"z"'), encoding='utf-8')
+    _git(repo, 'add', _SCHEMA)
+    _git(repo, 'commit', '-qm', f'feat: row\n\nForum-Pass: {_TASK}/D700\n')
+    sha = _git(repo, 'rev-parse', 'HEAD')
+    assert 'not yet ratified' in '\n'.join(_frozen_forum.unreceipted(repo, 'origin/main', sha))
+    from dev_lab.dev import taskledger  # noqa: PLC0415 -- the fixture's patched ledger
+
+    journal = taskledger.ledger() / _TASK / 'JOURNAL.md'
+    journal.write_text(_JOURNAL.replace('D700: (forum, the forum seat)', 'D700: (user, ratified)'), encoding='utf-8')
+    assert _frozen_forum.unreceipted(repo, 'origin/main', sha) == []
+
+
+def test_a_tree_with_no_grants_and_a_good_receipt_is_not_gated(repo: Path) -> None:
+    assert _frozen_forum.unreceipted(repo, 'origin/main', _git(repo, 'rev-parse', 'HEAD')) == []
