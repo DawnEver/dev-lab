@@ -17,6 +17,7 @@ from _ops_fixtures import config, git, origin
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.ops import hostverbs, install
+from dev_lab.ops.clones import read_only_helper
 from dev_lab.ops.config import OpsConfig
 from dev_lab.ops.relock import Outcome, credential_overlay, run
 
@@ -51,7 +52,7 @@ def test_the_checkout_pushes_with_the_promote_credential(tmp_path: Path) -> None
     helpers: list[str] = []
     run(host, relock=lambda _argv, tree: (helpers.append(git(tree, 'config', 'credential.helper')), (0, ''))[1])
     assert host.promote is not None
-    assert helpers == [f'store --file={host.promote.credentials}']
+    assert helpers == [read_only_helper(host.promote.credentials)]
 
 
 def test_a_failing_relock_is_a_failure_naming_what_it_said(tmp_path: Path) -> None:
@@ -123,7 +124,7 @@ def test_every_git_the_verb_starts_reads_the_promote_credential(tmp_path: Path) 
     elsewhere.mkdir()
     argv = [shutil.which('git') or 'git', 'config', '--get', 'credential.helper']
     said = subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True, check=True)
-    assert said.stdout.strip() == 'store --file=/srv/creds'
+    assert said.stdout.strip() == read_only_helper('/srv/creds')
 
 
 def _gitea_repo(root: Path) -> Path:
@@ -165,3 +166,33 @@ def test_a_host_naming_no_family_layer_carries_none() -> None:
     from dev_lab.ops.relock import family_overlay  # noqa: PLC0415
 
     assert family_overlay('', Path('unused')) == {}
+
+
+def test_the_promote_credential_is_read_and_never_written(tmp_path: Path) -> None:
+    """forge-a1 2026-12-08: the store helper could not lock its file in a root-owned dir, and git said ``fatal:``.
+
+    The overlay's helper answers ``get`` from the file and does nothing for ``store`` and ``erase``.
+    """
+    store = tmp_path / 'creds' / 'git-credentials'
+    store.parent.mkdir()
+    store.write_bytes(b'https://promote:s3cret@forge.example\n')  # LF: the store reads no CRLF line
+    before = store.read_bytes()
+    home = tmp_path / 'home'
+    home.mkdir()
+    env = {
+        'PATH': os.environ['PATH'], 'HOME': str(home), 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_TERMINAL_PROMPT': '0',
+        **credential_overlay(store.as_posix()),
+    }  # fmt: skip
+    git_exe = shutil.which('git') or 'git'
+
+    def cred(verb: str, text: str) -> subprocess.CompletedProcess[str]:
+        argv = [git_exe, 'credential', verb]
+        return subprocess.run(argv, input=text, env=env, cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    filled = cred('fill', 'protocol=https\nhost=forge.example\n\n')
+    assert 'password=s3cret' in filled.stdout, filled.stderr
+    for verb in ('approve', 'reject'):
+        done = cred(verb, 'protocol=https\nhost=other.example\nusername=u\npassword=p\n\n')
+        assert (done.returncode, done.stderr) == (0, '')
+    assert store.read_bytes() == before
+    assert sorted(path.name for path in store.parent.iterdir()) == ['git-credentials'], 'no lock file, no write'
