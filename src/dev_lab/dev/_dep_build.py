@@ -16,6 +16,8 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from lab_commons.log import emit
+
 from dev_lab.dev import buildidentity, cargostep, heavybox, nativelock
 from dev_lab.dev.platformparts import origin_url
 
@@ -58,10 +60,15 @@ class NativeBuild:
         cost = heavybox.build_cost(native=True, repo=repo, source=source)
         if not cost or sys.platform in heavybox.UNENFORCED_PLATFORMS:
             return cls(list(argv), repo, None, source, dict(nativelock.LOCKED_ENV))
+        cost, source, lean, note = heavybox.fit_build(
+            cost, repo=repo, source=source, reach_gb=heavybox.build_reach_gb()
+        )
+        if note:
+            emit(note, err=True)
         record = Path(tempfile.gettempdir()) / f'dep-build-{os.getpid()}.json'
         record.unlink(missing_ok=True)
         boxed = heavybox.build_boxed(argv, cost, root=cwd, outcome=record)
-        return cls(boxed, repo, record, source, {**nativelock.LOCKED_ENV, **heavybox.build_env(cost)})
+        return cls(boxed, repo, record, source, {**nativelock.LOCKED_ENV, **heavybox.build_env(cost), **lean})
 
     def refusal(self) -> str | None:
         """After the run: learn what the box measured; why the build did not complete, or ``None``."""

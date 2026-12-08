@@ -430,3 +430,35 @@ def test_a_claim_larger_than_the_box_is_told_a_retry_cannot_help(tmp_path: Path)
     assert heavybox.never_fits(why)
     record(['--outcome', str(outcome)], Refused('cargo: not admitted -- no room within the queue limit'))
     assert not heavybox.never_fits(heavybox.refused(outcome)[0]), 'PLANTED CONTROL: a room refusal'
+
+
+@pytest.mark.usefixtures('learned_here')
+def test_a_native_build_the_box_cannot_reach_builds_lean_at_a_scaled_claim() -> None:
+    """v1 #705 c163711/c163931: the build declared 8.0 GB on a box with at most 7.5 GB reach, refused forever.
+
+    Past the reach the build is LEAN -- ``-j 1``, no LTO, fewer codegen units -- at a claim scaled to match,
+    learned under its own key so a lean measure never prices the default build. PLANTED CONTROL: a claim within
+    the reach is kept as is, with no lean env and no note.
+    """
+    default = {'cpu': 2.0, 'mem_gb': 8.0}
+    kept = heavybox.fit_build(default, repo=V1, source='s', reach_gb=12.0)
+    assert kept == (default, 's', {}, ''), 'PLANTED: a reachable claim stays the default build'
+    cost, source, env, note = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
+    assert cost['cpu'] == 1
+    assert cost['mem_gb'] == pytest.approx(8.0 * heavybox.LEAN_SHARE)
+    assert cost['mem_gb'] <= 7.5
+    assert source == f's{heavybox.LEAN_KEY}'
+    assert env == heavybox.LEAN_ENV
+    assert env['CARGO_PROFILE_RELEASE_LTO'] == 'off'
+    assert int(env['CARGO_PROFILE_RELEASE_CODEGEN_UNITS']) < 16
+    assert '7.5' in note
+    assert 'lean' in note
+    assert heavybox.build_env(cost) == {'CARGO_BUILD_JOBS': '1'}
+    learned.record_run(V1, heavybox.BUILD_PRODUCER, (source,), learned.Run(2.0, 1.0, 1.0), ended=learned.EXITED)
+    warm, *_ = heavybox.fit_build(default, repo=V1, source='s', reach_gb=7.5)
+    assert warm['mem_gb'] == pytest.approx(2.0 * learned.BOX_HEADROOM)  # the lean build's own measure
+
+
+def test_a_native_build_out_of_reach_names_the_prebuilt_wheel_door() -> None:
+    """The refusal of a build no box here can admit names the prebuilt wheel switch (dev-lab #1774)."""
+    assert '[tool.dev_lab.native] prebuilt = true' in heavybox.NO_NATIVE_HERE_DOOR
