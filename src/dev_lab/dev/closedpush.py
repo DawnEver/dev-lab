@@ -69,7 +69,8 @@ def _refusal(pull: PullRequest, branch: str, base: str) -> str:
     return (
         f'{RULE}: {branch} is the head of PR #{pull.number} into {base}, which the forge closed unmerged, and no open '
         f'PR has it; this push would reach no integration branch. Keep {branch} as the closed PR left it -- never '
-        f'reopen #{pull.number} or push onto its head. Door: rescue the work under a NEW name -- '
+        f'reopen #{pull.number} or push onto its head.\n'
+        f'  Door: rescue the work under a NEW name -- '
         f'`git branch {branch}-2 {branch}` then `git push origin {branch}-2` -- and fold it into {task_branch} '
         f'(D558: the task has ONE branch; `git merge {branch}-2` from where {task_branch} is checked out, then push '
         f'{task_branch} normally; its one PR carries it). When the integrator FOLDED it '
@@ -149,7 +150,8 @@ def refusals(
             (
                 f'{RULE}: the forge cannot be read ({type(failed).__name__}: {failed}), so whether '
                 f'{", ".join(branches)} was closed unmerged is unknown -- an incomplete lookup, not a confirmed close; '
-                'nothing is pushed. Door: retry this push through the retry wrapper once the forge answers (`python '
+                'nothing is pushed.\n'
+                '  Door: retry this push through the retry wrapper once the forge answers (`python '
                 f'-m dev_lab.dev.netverb git push origin {branches[0]}`); read the PR state yourself with `python -m '
                 f'dev_lab.dev.forge pr list --state all --head {branches[0]}` (then `pr view <N>`). A merged PR passes '
                 'and a deleted head is judged on the pair route (v1 #1116), so a refusal that names a listing missing '

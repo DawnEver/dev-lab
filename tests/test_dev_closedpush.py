@@ -290,3 +290,34 @@ def test_a_closed_task_head_names_the_rescue_push_and_its_fold_into_the_task_bra
     assert len(found) == 1
     assert '`git branch pr/t/feat-2 pr/t/feat` then `git push origin pr/t/feat-2`' in found[0], found[0]
     assert 'fold it into pr/t/integration' in found[0], found[0]
+
+
+def _down() -> StateForge:
+    raise ForgeCallFailed(Report(('GET', 'pulls'), (Attempt(1, 503, 'down', Diagnosis.FORGE_REFUSED),), 1))
+
+
+def _closed() -> StateForge:
+    forge = StateForge()
+    _close(forge, forge.add_pull('pr/x', _BASE))
+    return forge
+
+
+@pytest.mark.parametrize('client', [_closed, _down], ids=['confirmed-close', 'unreadable-forge'])
+def test_the_printed_refusal_names_its_door_on_a_line_the_wall_ledger_reads(
+    client: Callable[[], StateForge], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MEASURED on a consumer: the Door folded onto the REFUSED line was recorded as a doorless wall."""
+    import io  # noqa: PLC0415
+
+    from dev_lab.dev import closedpush  # noqa: PLC0415
+    from dev_lab.dev._walls_text import names_its_door  # noqa: PLC0415
+
+    forge = client
+    monkeypatch.setattr(
+        closedpush, 'refusals', lambda root, stdin: refusals(root, stdin, integration=_BASE, client=forge)
+    )
+    monkeypatch.setattr('sys.stdin', io.StringIO(_line('pr/x')))
+    assert closedpush.main([]) == 1
+    printed = capsys.readouterr().err
+    assert f'REFUSED: {RULE}:' in printed
+    assert names_its_door(printed), printed

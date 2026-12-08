@@ -144,3 +144,18 @@ def test_a_retitle_of_a_draft_keeps_its_wip_prefix(server, forge, host, root) ->
     _answer('PATCH', f'{root}/pulls/9', (200, _PR))
     pr_edit(_client(forge, _Loopback(server)), 9, title='fix(x): what it does now')
     assert _writes() == [('PATCH', f'{root}/pulls/9', {'title': 'WIP: fix(x): what it does now'})]
+
+
+def test_a_missing_body_file_names_the_stdin_door_on_a_door_line(tmp_path: Path) -> None:
+    """MEASURED on a consumer: the write hooks refused every home the body file tried, then the read said only Errno 2.
+
+    A body needs no file at all: the refusal names ``--body-file -`` (stdin) on a door line the wall ledger reads.
+    """
+    from dev_lab.dev._walls_text import names_its_door  # noqa: PLC0415
+
+    args = argparse.Namespace(noun='issue', verb='comment', body='', body_file=str(tmp_path / 'absent.md'))
+    refused = _forgecli_args._body_read(args)
+    assert refused is not None
+    assert 'cannot be read' in refused
+    assert '--body-file -' in refused.splitlines()[-1], refused
+    assert names_its_door(refused), refused
