@@ -483,7 +483,7 @@ at most 64 links -- down to a full PASS. `forge request full` stays the explicit
 (box) producer still runs its part whole.
 
 EMERGENCY (user ruling D105): `integrate promote <sha> --breakglass --reason "<why>"` asks the open break-glass
-wave's server (`forge breakglass open --code ...` opened it) to move the trunk past the parts. The server keeps
+wave's server (`forge breakglass open` opened it) to move the trunk past the parts. The server keeps
 the shape rule -- `<sha>` on integration, a fast-forward -- pushes non-forced as the break-glass identity, counts
 it as one of the wave's merges and audits the parts state it read; it posts no status. `forge protect apply
 --family` makes that identity the trunk's only push-past-checks actor (GitHub: `bypass_mode: always` on the trunk

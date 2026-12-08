@@ -390,7 +390,10 @@ def _by_path(action: str, path: str, held: str) -> int:
         emit(json.dumps(request(str(Path(path).expanduser()), content)))
         return 0
     if not held:
-        msg = 'place needs --grant <id> (python -m dev_lab.ops.consent grant <request.json> --code <code>)'
+        msg = (
+            'place needs --grant <id> (python -m dev_lab.ops.consent grant <request.json>; it says READY: only '
+            'then ask for the code)'
+        )
         raise SecretRefused(msg)
     emit(place(
         workstation_declared(), 'this machine file ([storage.reach.<remote>] credentials_file)', path, content,
