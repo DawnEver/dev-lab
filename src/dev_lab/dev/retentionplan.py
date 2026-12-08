@@ -196,6 +196,11 @@ class Policy:
     collect_files: int = 16
     runs_keep: int = 2  # the newest failed runs per part whose tree stays live; older cited trees are packed
     unit_results: int = 256
+    # PROPOSED 2026-12-08 (Ada GPFS slowdown): the every-tick streamed sweep removes at most ``sweep_files`` entries
+    # per pass (0: unbounded) and sleeps ``sweep_pause`` after every ``sweep_batch`` -- never one mass delete
+    sweep_files: int = 50_000
+    sweep_batch: int = 1_000
+    sweep_pause: float = quantity('duration', 1.0)
 
 
 def load_policy(table: Mapping[str, Any]) -> Policy:

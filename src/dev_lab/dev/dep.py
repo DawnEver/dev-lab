@@ -97,6 +97,7 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         depneeds,
         devdeclared,
         diskfull,
+        nativeprebuilt,
         venvcurrent,
         venvprune,
     )
@@ -407,8 +408,11 @@ def _sync(
     locking: bool,
     run: Callable[..., Any],
     census: Census,
+    wheels: dict[str, Path] | None = None,
 ) -> int:
     """One sync into a fresh env beside the live one, published on success; *flags* select what it installs.
+
+    *wheels* (:mod:`dev_lab.dev.nativeprebuilt`) are installed after the sync, before the natives are stamped.
 
     A run that ends without reaching its publish -- a refusal, a raise -- drops the env it started (v1 #1319).
     """
@@ -431,6 +435,11 @@ def _sync(
         except (*_dep_project.REFUSALS, _dep_local.OverlayRefused) as exc:
             emit(f'REFUSED: {exc}')
             return 1
+        if wheels:
+            overlay = nativeprebuilt.installing(
+                overlay, root=root, wheels=wheels, uv=command[0], python=python, prefix=prefix, run=run,
+                env=environment,
+            )  # fmt: skip
         try:
             result = _change(
                 command,

@@ -16,7 +16,7 @@ from _forge_state import StateForge
 
 from dev_lab.dev.closedpush import RULE, refusals
 from dev_lab.dev.forge import Forge
-from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgefailure import ForgeCallFailed, RateLimit
 from dev_lab.dev.forgepulls import ListingIncomplete, pr_by_head
 from dev_lab.dev.netverb import Attempt, Diagnosis, Report
 
@@ -326,7 +326,7 @@ def test_the_printed_refusal_names_its_door_on_a_line_the_wall_ledger_reads(
 def _spent(resets_at: float | None = 1_900_000_000.0) -> Callable[[], StateForge]:
     def spent() -> StateForge:
         attempt = Attempt(1, 403, 'API rate limit exceeded', Diagnosis.RATE_LIMITED)
-        raise ForgeCallFailed(Report(('GET', 'pulls'), (attempt,), 1), resets_at=resets_at)
+        raise ForgeCallFailed(Report(('GET', 'pulls'), (attempt,), 1), rate=RateLimit(resets_at))
 
     return spent
 

@@ -141,8 +141,8 @@ def _from_record(
 ) -> list[str]:
     """The forge answered only a rate limit: judge by the closes it confirmed before, else pass with a warning."""
     reset = (
-        time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(failed.resets_at))
-        if failed.resets_at is not None
+        time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(failed.rate.resets_at))
+        if failed.rate is not None and failed.rate.resets_at is not None
         else 'its next reset (GitHub resets hourly)'
     )
     seen = _seen(record)

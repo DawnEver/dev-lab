@@ -14,7 +14,7 @@ import subprocess
 from datetime import UTC, datetime
 from pathlib import Path
 
-from dev_lab.dev._forgeschedule_since import waiting_since
+from dev_lab.dev._forgeschedule_since import waiting_since, walks
 from dev_lab.dev.forgestatus import CommitStatus
 
 _INTEGRATION = 'integrate/main'
@@ -75,3 +75,26 @@ def test_the_walk_stops_at_the_integration_branch(tmp_path: Path) -> None:
     tip = _commit(repo, 'a', 5)
     since = waiting_since(repo, tip, ('base',), lambda _sha: (), integration=_INTEGRATION, tip_at=_at(5))
     assert since == {'base': _at(5)}
+
+
+def test_one_git_walk_answers_every_tip_as_the_per_tip_walk_did(tmp_path: Path) -> None:
+    """v1 2026-12-08: two git processes per candidate (38 of them, 7 s); ONE walk now serves every tip.
+
+    The integration branch's own tip (stop ``''``) walks its own history; a PR tip stops at integration.
+    """
+    repo = _repo(tmp_path)
+    _commit(repo, 'a', 1)
+    second = _commit(repo, 'b', 2)
+    tip = _commit(repo, 'c', 3)
+    base = _git(repo, 'rev-parse', f'refs/remotes/origin/{_INTEGRATION}')
+    walked = walks(repo, {tip: _INTEGRATION, second: _INTEGRATION, base: ''}, 12)
+    assert [sha for sha, _ in walked[tip]] == [second, _git(repo, 'rev-parse', 'HEAD~2')]
+    assert walked[tip][0][1] == _at(2)
+    assert [sha for sha, _ in walked[second]] == [_git(repo, 'rev-parse', 'HEAD~2')]
+    assert walked[base] == []
+    statuses: dict[str, tuple[CommitStatus, ...]] = {}
+    since = waiting_since(
+        repo, tip, ('base',), lambda sha: statuses.get(sha, ()), integration=_INTEGRATION, tip_at=_at(3),
+        walked=walked[tip],
+    )  # fmt: skip
+    assert since == {'base': _at(1)}

@@ -56,6 +56,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
+import lab_commons.launch as _door
 from lab_commons.config import section
 from lab_commons.hpc.declared import pyproject_at
 from lab_commons.hpc.grants import declared_grants
@@ -63,7 +64,7 @@ from lab_commons.hpc.needsets import BASE
 
 from dev_lab.dev._forgebackends import backend_for
 from dev_lab.dev.family import declared_table
-from dev_lab.dev.forge import Forge, UnreadableRemote, forge_from_remote, forge_of_url
+from dev_lab.dev.forge import _GIT, Forge, UnreadableRemote, forge_from_remote, forge_of_url
 from dev_lab.dev.partrows import needs_of_row, row_part
 from dev_lab.dev.retired import family
 
@@ -95,6 +96,7 @@ __all__ = [
     'local_need_refusal',
     'machine_layer',
     'optional_needs_at',
+    'optional_needs_each',
     'optional_needs_from',
     'optional_parts',
     'performs',
@@ -481,6 +483,41 @@ def optional_needs_at(root: Path, sha: str) -> frozenset[str]:
         return optional_needs_from(pyproject_at(root, sha))
     except ValueError, OSError, subprocess.CalledProcessError:  # TOMLDecodeError is a ValueError; an unknown sha
         return frozenset()
+
+
+def optional_needs_each(root: Path, shas: Iterable[str]) -> dict[str, frozenset[str]]:
+    """:func:`optional_needs_at` of every one of *shas*, read through ONE ``git cat-file --batch``.
+
+    Per sha it cost two git processes (``ls-tree`` then ``show``): 7 s of a v1 ``forge queue`` (2026-12-08). A sha
+    with no pyproject, unknown to the clone, or whose declaration is malformed names none, as alone; a batch git
+    cannot run at all answers each alone.
+    """
+    shas = list(dict.fromkeys(shas))
+    if not shas:
+        return {}
+    try:
+        done = _door.run(
+            [_GIT, '-C', str(root), 'cat-file', '--batch'],
+            input=''.join(f'{sha}:pyproject.toml\n' for sha in shas).encode('utf-8'),
+            capture_output=True, timeout=120, check=True,
+        )  # fmt: skip
+    except OSError, subprocess.SubprocessError:
+        return {sha: optional_needs_at(root, sha) for sha in shas}
+    out, at, each = done.stdout, 0, {}
+    for sha in shas:
+        end = out.index(b'\n', at)
+        header = out[at:end].split()
+        at = end + 1
+        text = ''
+        if header[1:2] == [b'blob']:
+            size = int(header[2])
+            text = out[at : at + size].decode('utf-8', errors='replace')
+            at += size + 1
+        try:
+            each[sha] = optional_needs_from(text)
+        except ValueError:
+            each[sha] = frozenset()
+    return each
 
 
 def local_need_refusal(needs: Collection[str], optional: Collection[str]) -> str:

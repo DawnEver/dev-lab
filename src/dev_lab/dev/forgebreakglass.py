@@ -1,12 +1,14 @@
 """``forge breakglass open|close|ack|status|audit`` and ``forge pr breakglass <N> --reason "..."``: the waves' client.
 
 The client half of :mod:`dev_lab.ops.breakglass`. A WAVE opens on a ``breakglass.wave`` consent credential the USER
-granted. ``open --code <code> --hours H --max-merges N`` grants it AND opens in ONE call (the code lives one 30-second
-TOTP step, so a second command would spend its window) -- and ONLY after ``open --preflight --hours H --max-merges N``
-was green: it proves, with no code, that the consent issuer and this server answer -- the server judging the
+granted. ``open --hours H --max-merges N`` grants it AND opens in ONE call (the code lives one 30-second TOTP step, so
+a second command would spend its window): it warms, says READY and waits for the code in ``--code-from FILE`` (default
+:func:`dev_lab.ops.consent.client.code_file` ``("breakglass")``; ``--code`` was removed 2026-12-08) -- and ONLY after
+``open --preflight --hours H --max-merges N`` was green: it proves, with no code, that the consent issuer and this
+server answer -- the server judging the
 bounds by the very ceilings ``open`` judges (``max_merges_max``, ``wave_ceiling``) -- (a host key never enrolled is
-named with its ``devhost enroll`` door) and writes the receipt the ``--code`` call needs
-(:func:`dev_lab.ops.consent.client.preflight`); on it ``--code`` sends the code FIRST, and without one for the same
+named with its ``devhost enroll`` door) and writes the receipt the code call needs
+(:func:`dev_lab.ops.consent.client.preflight`); on it the code is sent FIRST, and without one for the same
 hours and max-merges it is refused unspent. Unnamed, ``--hours`` and ``--max-merges`` are a week and a thousand merges
 (:data:`dev_lab.ops.config.WAVE_HOURS` / ``WAVE_MERGES``, D495). ``open --via telegram`` asks no code: the user
 taps Approve on the message the consent issuer posts (PROPOSED, :mod:`dev_lab.ops.consent.tap`), then it opens.
@@ -77,10 +79,11 @@ from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
 from dev_lab.dev.netverb import Attempt, run_network_verb
 from dev_lab.dev.prcatchup import CatchUp, CatchUpError
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES
-from dev_lab.ops.consent.client import await_code, grant, preflight
+from dev_lab.ops.consent.client import await_code, code_file, grant, preflight
 from dev_lab.ops.consent.credential import ConsentRefused
 from dev_lab.ops.consent.door import RECEIPT_FRESH_S, SSH_FAILED, Send, endpoint_send, reached, receipt_path
 from dev_lab.ops.consent.tapgrant import TELEGRAM, tap_grant
+from dev_lab.ops.installunits import UPGRADE_NOW
 from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.totp import STEP, write_private
 
@@ -196,10 +199,10 @@ def _refuse_open(held: Path) -> int:
     emit(
         f"[breakglass] open needs the user's code or a granted {WAVE} credential ({held} is not one). The code lives "
         f'about {STEP} s, so spend it in ONE call after a green preflight: python -m dev_lab.dev.forge breakglass '
-        'open --preflight --hours <H> --max-merges <N>, then start open --code-from <file> --hours <H> --max-merges '
-        '<N> in the background and ask for the code when it says READY (preferred: starting the client costs more '
-        f'than the code lives). Or grant first -- write {ready} to <request.json>, run python -m '
-        'dev_lab.ops.consent grant <request.json> --code <code>, then open --credential <id>',
+        'open --preflight --hours <H> --max-merges <N>, then start open --hours <H> --max-merges <N> in the '
+        'background and ask for the code when it says READY (preferred: starting the client costs more than the code '
+        f'lives). Or grant first -- write {ready} to <request.json>, run python -m dev_lab.ops.consent grant '
+        '<request.json>, ask for the code when it says READY, then open --credential <id>',
         err=True,
     )
     return 2
@@ -223,7 +226,7 @@ def _clamped(args: argparse.Namespace) -> tuple[float, int]:
     if above:
         msg = (
             f'no code asked: {CLAMPED}, but you asked for more ({", ".join(above)}): ask within them, or upgrade '
-            'the server (`python -m dev_lab.ops upgrade --follow` on that host) so it judges the newer ceilings'
+            f'the server so it judges the newer ceilings (its upgrade timer follows the branch; now: `{UPGRADE_NOW}`)'
         )
         raise ConsentRefused(msg)
     hours = CLAMPED_WAVE_HOURS if args.hours is None else args.hours
@@ -232,7 +235,7 @@ def _clamped(args: argparse.Namespace) -> tuple[float, int]:
 
 def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, home: Path | None,
                preflight_: Preflight) -> int:  # fmt: skip
-    """``open --preflight``: the consent issuer and this server answer, with no code; the receipt ``--code`` needs.
+    """``open --preflight``: the consent issuer and this server answer, with no code; the receipt the code needs.
 
     A server older than the bounds check judges only the old limits itself, so the wave is clamped to them
     (:func:`_clamped`) and the receipt records it. *send* is already :func:`retrying`: a status read is idempotent.
@@ -253,8 +256,8 @@ def _preflight(args: argparse.Namespace, config: Mapping[str, Any], send: Send, 
         emit(f'[breakglass] preflight refused, ask the user for no code: {refused}', err=True)
         return 2
     emit(f'[breakglass] preflight green: start the warm client FIRST, in the background -- python -m dev_lab.dev.forge '
-         f'breakglass open --code-from <file> --hours {hours:g} --max-merges {merges} -- and only when '
-         f'it says READY ask the user for the code and write it to <file>: it is sent the moment it lands (starting '
+         f'breakglass open --hours {hours:g} --max-merges {merges} -- and only when it says READY ask the user for '
+         f'the code and write it to {code_file("breakglass")}: it is sent the moment it lands (starting '
          f"the client costs more than the code's {STEP} s). Receipt: {RECEIPT_FRESH_S:.0f} s")  # fmt: skip
     return 0
 
@@ -278,7 +281,7 @@ def _status_said(send: Send, config: Mapping[str, Any], hours: float, merges: in
 
 
 def _code_bounds(args: argparse.Namespace, home: Path | None) -> tuple[float, int]:
-    """``open --code`` bounds: a fresh clamped receipt supplies the unnamed ones, and its clamp line is said again."""
+    """``open`` bounds on a code: a fresh clamped receipt supplies the unnamed ones; its clamp line is said again."""
     hours, merges = _bounds(args)
     path = receipt_path(WAVE, _wave_request(0, 0)['subject'], home=home)
     try:
@@ -301,13 +304,14 @@ def _granted(
     """Grant the wave on the user's code; the credential, or ``None`` (refused, said) before anything opens."""
     request = state_dir(home) / 'breakglass-wave-request.json'
     request.parent.mkdir(parents=True, exist_ok=True)
-    wave = _wave_request(*(_code_bounds(args, home) if args.code or args.code_from else _bounds(args)))
+    wave = _wave_request(*(_bounds(args) if args.via else _code_bounds(args, home)))
     request.write_text(json.dumps(wave), encoding='utf-8')
     try:
         if args.via:
             written, _approver = tap_(wave, home=home)
         else:
-            code = await_code(Path(args.code_from), who='breakglass', sleep=sleep) if args.code_from else args.code
+            code = await_code(Path(args.code_from) if args.code_from else code_file('breakglass'), who='breakglass',
+                              sleep=sleep)  # fmt: skip
             written = grant_(request, code=code, home=home)
     except (ConsentRefused, OSError, ValueError) as refused:
         emit(f'[breakglass] the {WAVE} grant was refused, nothing opened: {refused}', err=True)
@@ -354,16 +358,16 @@ def wave_main(
         from dev_lab.dev import breakglassaudit  # noqa: PLC0415 -- 5 s of imports only `audit` reads (2026-12-05)
 
         return breakglassaudit.main(asked[1:])
-    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.forge breakglass', description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        prog='python -m dev_lab.dev.forge breakglass', description=__doc__.splitlines()[0], allow_abbrev=False
+    )
     parser.add_argument('action', choices=('open', 'close', 'ack', 'status', 'audit'))
     parser.add_argument('id', nargs='?', default='', help='ack: the wave (default: the oldest unacknowledged)')
     parser.add_argument('--credential', default='', help='open: the id of the breakglass.wave credential granted')
-    parser.add_argument('--preflight', action='store_true', help='open: prove, with no code, that --code can succeed')
-    parser.add_argument(
-        '--code', default='', help="open: the USER's code (after --preflight); grants and opens at once"
-    )
+    parser.add_argument('--preflight', action='store_true', help='open: prove, with no code, that the code can succeed')
     parser.add_argument('--code-from', default='', metavar='FILE',
-                        help='open: start warm, say READY, send the code once written to FILE')  # fmt: skip
+                        help='open: start warm, say READY, send the code once written to FILE (default: '
+                             f'{code_file("breakglass")})')  # fmt: skip
     parser.add_argument('--via', choices=(TELEGRAM,), default=None,
                         help='open: no code; the user taps Approve in Telegram (PROPOSED)')  # fmt: skip
     parser.add_argument('--hours', type=float, default=None, help='open: the wave window in hours (D495: a week)')
@@ -375,13 +379,13 @@ def wave_main(
         return _preflight(args, config, retrying(send, sleep=sleep), home, preflight_)
     request: dict[str, Any] = {'action': args.action}
     if args.action == 'open':
-        if args.code or args.code_from or args.via:
+        if args.via or not args.credential:  # READY, then the user's code: the one call that grants and opens
             if (credential := _granted(args, home, grant_, tap_, sleep)) is None:
                 return 2
             request['credential'] = credential
         else:
             held = state_dir(home) / f'{args.credential}.json'
-            if not args.credential or not held.is_file():
+            if not held.is_file():
                 return _refuse_open(held)
             request['credential'] = json.loads(held.read_text(encoding='utf-8'))
     if args.action == 'ack':

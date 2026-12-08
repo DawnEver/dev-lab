@@ -16,7 +16,7 @@ import pytest
 
 from dev_lab.dev import sshhold, sshholdprobe, sshholdstate
 from dev_lab.dev.sshholdwire import HoldRefused, PendingCode
-from dev_lab.ops.consent.client import await_code
+from dev_lab.ops.consent.client import await_code, code_file
 from dev_lab.ops.consent.credential import ConsentRefused
 
 FAKE = (sys.executable, str(Path(__file__).with_name('_sshhold_fake.py')))
@@ -63,7 +63,7 @@ def test_the_causes_ride_only_a_keyboard_interactive_denial() -> None:
     assert sshhold.denial_causes('unreachable', 3.0) == 'unreachable'
     said = sshhold.denial_causes('Permission denied (keyboard-interactive).', 41.25)
     assert 'reached ssh 41.2 s after it was given' in said
-    assert '--code-from' in said
+    assert 'READY' in said
     assert 'unmeasured' in sshhold.denial_causes('Permission denied (keyboard-interactive).', None)
 
 
@@ -91,10 +91,23 @@ def test_the_cli_waits_for_the_file_only_when_the_opener_asks_for_the_code(
     assert order == ['probe', 'warm', 'await sshhold code.txt', f'sent {CODE}']
 
 
-def test_code_and_code_from_are_one_choice(capsys: pytest.CaptureFixture[str]) -> None:
+def test_open_with_no_code_named_warms_says_ready_and_waits_on_the_default_code_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """READY-then-code is the only path: no ``--code-from`` waits on :func:`code_file`, never on stdin."""
+    awaited: list[Path] = []
+    monkeypatch.setattr(sshholdprobe, 'probe', lambda _dest, _ssh: 'proven')
+    monkeypatch.setattr(sshhold, 'await_code', lambda path, **_who: awaited.append(path) or CODE)
+    monkeypatch.setattr(sshhold, 'open_session', lambda dest, _h, code, *, ssh: f'{dest}: {code.get()} {ssh[0]}')
+    assert sshhold.main(['open', 'alice@login.example', '--hours', '1']) == 0
+    assert awaited == [code_file('sshhold')]
+
+
+def test_a_code_given_in_advance_is_no_longer_accepted(capsys: pytest.CaptureFixture[str]) -> None:
+    """``--code`` is gone (2026-12-08: a code typed into a chat reached ssh past its 30 s step, again and again)."""
     with pytest.raises(SystemExit):
-        sshhold.main(['open', 'alice@h', '--hours', '1', '--code', CODE, '--code-from', 'f'])
-    assert 'not allowed with argument' in capsys.readouterr().err
+        sshhold.main(['open', 'alice@h', '--hours', '1', '--code', CODE])
+    assert 'unrecognized arguments: --code' in capsys.readouterr().err
 
 
 def test_a_pending_code_is_read_once_for_every_host() -> None:
@@ -108,7 +121,7 @@ def test_a_pending_code_is_read_once_for_every_host() -> None:
 
 def test_no_code_in_time_names_the_sshhold_door_and_spends_nothing() -> None:
     clock = iter(range(0, 10_000, 100))
-    with pytest.raises(ConsentRefused, match='none was spent; door: run sshhold open --code-from again'):
+    with pytest.raises(ConsentRefused, match='none was spent; door: run the same sshhold command again'):
         await_code(
             Path('never.txt'), who='sshhold', wait_s=300, sleep=lambda _s: None, clock=lambda: float(next(clock))
         )

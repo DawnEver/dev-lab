@@ -56,6 +56,7 @@ from dev_lab.dev.lockpins import Installed, installed_git, locked_git, sync_door
 from dev_lab.dev.netverb import Report, run_network_verb
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import TITLE as RELOCK_TITLE
+from dev_lab.ops.installunits import RELOCK_NOW
 
 __all__ = [
     'DEFAULT_BOUND',
@@ -79,7 +80,7 @@ _KEYS: Final = frozenset({'max_behind'})
 _SHORT: Final = 12
 _RELOCK_REMEDY: Final = (
     'Merge the open `pr/relock` pull request; if none is open, run the relock: dispatch `relock.yml` (GitHub), '
-    "or the ops host's duty (`python -m dev_lab.ops --config <toml> relock`, Gitea)."
+    f"or the ops host's duty (`{RELOCK_NOW}`, Gitea)."
 )
 
 
@@ -264,7 +265,7 @@ def bound_of(data: Mapping[str, Any]) -> timedelta:
 #: host's duty (D139) on Gitea -- on integration.
 RELOCK_DOOR: Final = (
     'Run the relock and read its log: on GitHub dispatch `relock.yml` (workflow_dispatch on {integration}); on '
-    "Gitea the ops host's duty (`python -m dev_lab.ops --config <toml> relock`, its journal). "
+    f"Gitea the ops host's duty (`{RELOCK_NOW}`, its journal). "
     'A failing run names its cause.'
 )
 

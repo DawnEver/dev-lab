@@ -28,7 +28,7 @@ A task hears what it subscribes to without anyone relaying it (`TASK-HEARS-ITS-F
 - **Routed to its owning role.** An issue whose title names its owner -- `[integrator-tracked] ... (owner toolchain,
   ...)` -- or whose body carries an `owner: <role>` line belongs to the task of that name, so every session of the
   role hears it without a subscribe (`forgethreads.OWNER`).
-- A SEAT NAMED ON A BOARD IS WOKEN (PROPOSED): a new comment on an issue labelled `board` whose line opens
+- A SEAT NAMED ON A BOARD IS WOKEN (PROPOSED): a new comment on an issue labeled `board` whose line opens
   `**<SEAT>:**` or `**<SEAT> or <SEAT>:**` (each SEAT a seat of an open ledger task) reaches every session here
   subscribed to a task that seat holds, once per session; the forum seat's explicit door is
   `python -m dev_lab.dev.forgefeed notify <seat> <comment-url-or-id>`.
