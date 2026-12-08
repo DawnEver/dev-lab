@@ -42,6 +42,11 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   ``asks`` alarm (:func:`dev_lab.dev.forgealarm.sound`, the user's declared ``[alerts]`` channels) for each question
   of this machine's ledger still ``asked`` past ``[asks] alarm`` or ``presented`` past each ``[asks] stale``.
 
+* A SEAT NAMED ON A BOARD IS WOKEN (PROPOSED): a new comment on a ``board`` issue whose line opens ``**<SEAT>:**``
+  or ``**<SEAT> or <SEAT>:**`` reaches every session here whose subscribed task the ledger seats there
+  (:func:`dev_lab.dev._forgefeed_hear.hear_board`), once per session; ``notify <seat> <comment-url-or-id>`` is the
+  explicit door the forum seat calls to wake a named seat with one comment (:func:`_notify`).
+
 * ONE STABLE HEARER: ``start`` and the session-start hook run it from the DECLARED dev-lab tool environment
   (``[repos] dev-lab``, :func:`dev_lab.dev.forgefeedstatus.stable_python`) on every host layout -- never the caller's
   tree, which may be an empty root or on any branch; ``status [<slug>]`` answers whether it
@@ -55,6 +60,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -103,6 +109,7 @@ from dev_lab.dev.forgethreads import (
     read_json,
 )
 from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at
+from dev_lab.dev.issuecomments import comment_view
 from dev_lab.dev.sessionpoll import poll_session
 from dev_lab.ops.consent.door import endpoint_send
 
@@ -143,6 +150,11 @@ WATCHER: Final = 'forgefeed'
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
     f' | {_forgefeed_session.SUBSCRIBE_FORM} | await [--session <id>] [--timeout <duration> | --follow]'
+    ' | notify <seat> <comment-url-or-id>'
+)
+#: A comment's URL: ``https://<host>/<owner>/<repo>/(issues|pull|pulls)/<n>#issuecomment-<id>``.
+COMMENT_URL: Final = re.compile(
+    r'^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?:issues|pulls?)/\d+#issuecomment-(?P<id>\d+)$'
 )
 
 
@@ -468,6 +480,55 @@ def _start() -> int:
     return 0
 
 
+def _notify_words(words: list[str]) -> int:
+    """``notify <seat> <comment>`` from its words."""
+    seat, comment = words
+    return _notify(seat, comment)
+
+
+def _notify(seat: str, comment: str) -> int:
+    """``notify``: wake every session here holding *seat* with *comment* (a URL, or an id on this checkout's forge).
+
+    1, said by name with its door, when the ledger seats no task there, the comment cannot be named or read, or no
+    session on this machine holds the seat.
+    """
+    by_task = _forgefeed_hear.ledger_seats()
+    if seat not in by_task.values():
+        known = ', '.join(sorted(set(by_task.values()))) or 'none'
+        emit(f'{RULE}: no open task of the ledger has seat {seat!r} (seats: {known}); door: task seat <slug> <seat>',
+             err=True)  # fmt: skip
+        return 1
+    root = Path.cwd()
+    if found := COMMENT_URL.match(comment):
+        forge, ident = Forge(found['host'], found['owner'], found['repo']), int(found['id'])
+    elif comment.isdigit():
+        forge, ident = forge_from_remote(root), int(comment)
+    else:
+        emit(f'{RULE}: {comment!r} is no comment; name its URL (...#issuecomment-<id>) or its id', err=True)
+        return 1
+    try:
+        read = comment_view(clients_at(root)(forge), ident)
+    except (OSError, ValueError) as failed:
+        emit(f'{RULE}: comment {ident} on {forge.identity} could not be read -- {failed}', err=True)
+        return 1
+    held = _forgefeed_hear.session_seats(sessionfeed.subscribers(), by_task)
+    if not any(seat in mine for mine in held.values()):
+        emit(f'{RULE}: no session on this machine holds seat {seat}; door: that seat subscribes its task '
+             f'(python -m dev_lab.dev.forgefeed subscribe task:<slug>)', err=True)  # fmt: skip
+        return 1
+    woken = _forgefeed_hear.wake(f'{forge.identity}#{read.issue}', read, {seat}, held)
+    emit(f'forgefeed: seat {seat} woken in {len(woken)} session(s)' + ('' if woken else ' (already delivered)'))
+    return 0
+
+
+#: The verbs answered from their words alone, each by its door.
+_WORDED: Final[dict[str, Callable[[list[str]], int]]] = {
+    'await': _forgefeed_session.await_events,
+    'subscribe': _forgefeed_session.subscribe,
+    'notify': _notify_words,
+}
+
+
 def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """``run`` the hearer, ``start`` it, its ``status``, the ``session-start`` / ``inbox`` hook, or a task's events."""
     args = list(sys.argv[1:] if argv is None else argv)
@@ -490,10 +551,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             _session_start(stdin or sys.stdin)
         case ['inbox', *_]:
             _forgefeed_session.inbox_hook(stdin or sys.stdin)
-        case ['await', *words]:
-            return _forgefeed_session.await_events(words)
-        case ['subscribe', *words]:
-            return _forgefeed_session.subscribe(words)
+        case [('await' | 'subscribe') as verb, *_] | [('notify') as verb, _, _]:
+            return _WORDED[verb](args[1:])
         case ['task-pending', slug]:
             kept = _forgefeed_inbox.task_pending(slug)
             emit('\n'.join(kept) if kept else f'task {slug}: no events kept ({_forgefeed_inbox.queue(slug)})')
