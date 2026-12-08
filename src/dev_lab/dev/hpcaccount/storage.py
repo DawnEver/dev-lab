@@ -266,7 +266,8 @@ def sweep_spec(target: Target, *, apply: bool, full: bool = False) -> dict[str, 
 
     *full* (the account at its refuse line) takes every finished run tree whatever its age.
     """
-    keep_hours = quotawatch.declared_lines().min_age / 3600
+    policy = quotawatch.declared_lines()
+    keep_hours = policy.min_age / 3600
     return {
         'root': target.root, 'apply': apply, 'full': full,
         'runs_rule': RUNS_RULE, 'cache_rule': CACHE_RULE, 'record': 'record', 'keep_hours': keep_hours,
@@ -275,6 +276,7 @@ def sweep_spec(target: Target, *, apply: bool, full: bool = False) -> dict[str, 
         'retired_pointer': RETIRED_POINTER, 'pointer': POINTER, 'envs': ENVS_HOME,
         'building': BUILDING, 'build_wall_s': BUILD_WALL_S,
         'cargo_rule': RULE_REGISTRY, 'cargo_hours': keep_hours,
+        'delete_files': policy.sweep_files, 'batch_files': policy.sweep_batch, 'batch_pause_s': policy.sweep_pause,
     }  # fmt: skip
 
 
