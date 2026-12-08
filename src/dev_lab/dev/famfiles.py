@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import re
+import subprocess
 import sys
 import tomllib
 from collections.abc import Callable
@@ -88,6 +89,8 @@ def due_renderers(root: Path) -> tuple[Renderer, ...]:
     return tuple(renderer for renderer, why in plan(root) if why is None)
 
 
+#: How many trailing lines a failing renderer's refusal quotes: a traceback's last lines name its cause.
+_SAID_LINES: Final = 6
 #: Each renderer by name: what a :attr:`Renderer.needs` names.
 _NAMED: Final = {renderer.name: renderer for renderer in RENDERERS}
 
@@ -179,13 +182,14 @@ def render_argv(renderer: Renderer, root: Path, python: str) -> list[str]:
 
 
 def render_repo(
-    root: Path, python: str, run: Callable[[list[str], Path], int], kit: Kit | None = None
+    root: Path, python: str, run: Callable[[list[str], Path], tuple[int, str]], kit: Kit | None = None
 ) -> tuple[str, ...]:
-    """THE ONE DOOR: run every renderer due in *root* under *python* (``run(argv, root)``).
+    """THE ONE DOOR: run every renderer due in *root* under *python* (``run(argv, root)`` -> its exit and stderr).
 
     Answers one line per renderer of :data:`RENDERERS`, ``"<name>: rendered"`` or ``"<name>: skipped -- <why>"``.
-    RAISES :class:`ValueError` naming the renderer when a declared input is missing or it exits non-zero, before
-    any later renderer runs. A TRACKED file moves only under the checkout's own kit in a linked worktree
+    RAISES :class:`ValueError` naming the renderer when a declared input is missing or it exits non-zero -- with the
+    last :data:`_SAID_LINES` lines it said, one line -- before any later renderer runs. A TRACKED file moves only
+    under the checkout's own kit in a linked worktree
     (:mod:`dev_lab.dev.trackedrender`): *kit* is the one rendering, default the one *python* runs; otherwise every
     moved tracked file is put back and :class:`~dev_lab.dev.trackedrender.RenderRefused` names files, kit and door.
     """
@@ -193,16 +197,23 @@ def render_repo(
 
     def render() -> tuple[str, ...]:
         for renderer, _why, argv in steps:
-            if argv is not None and (exited := run(argv, root)) != 0:
+            if argv is None:
+                continue
+            exited, said = run(argv, root)
+            if exited != 0:
+                tail = ' | '.join([line.strip() for line in said.splitlines() if line.strip()][-_SAID_LINES:])
                 msg = f'the renderer {renderer.name} exited {exited} in {root}: {" ".join(argv[1:])}'
-                raise ValueError(msg)
+                raise ValueError(f'{msg} -- it said: {tail}' if tail else msg)
         return tuple(f'{r.name}: skipped -- {why}' if why else f'{r.name}: rendered' for r, why, _argv in steps)
 
     return guard_render(root, render, lambda: kit or interpreter_kit(python), RENDER_COMMAND)
 
 
-def _run(argv: list[str], root: Path) -> int:
-    return _door.run(argv, cwd=root, check=False).returncode
+def _run(argv: list[str], root: Path) -> tuple[int, str]:
+    """*argv* in *root*; its stdout stays live, its stderr is echoed and returned for the refusal to carry."""
+    done = _door.run(argv, cwd=root, check=False, stderr=subprocess.PIPE, text=True, encoding='utf-8', errors='replace')
+    sys.stderr.write(done.stderr or '')
+    return done.returncode, done.stderr or ''
 
 
 def delta_base(artifact: str) -> Base:

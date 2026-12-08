@@ -662,17 +662,27 @@ def test_a_tree_without_its_venv_is_refused_not_rendered_with_this_interpreter(t
 
 def test_rerender_runs_every_due_renderer_with_the_trees_interpreter_and_names_a_failure(tmp_path: Path) -> None:
     """PLANTED CONTROL: a tree with no generated file runs nothing, so it needs no interpreter at all."""
-    assert not any(line.endswith(': rendered') for line in rerender(tmp_path, run=lambda _argv, _tree: 1))
+    assert not any(line.endswith(': rendered') for line in rerender(tmp_path, run=lambda _argv, _tree: (1, '')))
     (tmp_path / '.claude' / 'hooks').mkdir(parents=True)
     (tmp_path / '.claude' / 'hooks' / 'deny-commands.cjs').write_text('x\n', encoding='utf-8')
     python = tmp_path / '.venv' / 'bin' / 'python'
     python.parent.mkdir(parents=True)
     python.write_text('', encoding='utf-8')
     ran: list[list[str]] = []
-    assert 'agent_guard: rendered' in rerender(tmp_path, run=lambda argv, _tree: ran.append(argv) or 0)
+    assert 'agent_guard: rendered' in rerender(tmp_path, run=lambda argv, _tree: ran.append(argv) or (0, ''))
     assert ran == [[str(python), '-m', 'dev_lab.dev.agent_guard', '--install', '--repo', str(tmp_path)]]
-    with pytest.raises(RelockFailed, match='the renderer agent_guard exited 4'):
-        rerender(tmp_path, run=lambda _argv, _tree: 4)
+    with pytest.raises(RelockFailed, match='the renderer agent_guard exited 4') as refused:
+        rerender(tmp_path, run=lambda _argv, _tree: (4, 'Traceback\nUnbound: names unknown roles [relock]'))
+    assert 'Unbound: names unknown roles [relock]' in str(refused.value), "the renderer's own words are carried"
+
+
+def test_a_multi_line_failure_is_one_annotation_line_carrying_every_line() -> None:
+    """forge-a1 2026-12-07: the ops alert reads the ``relock failed`` line, which cut uv's output at its newline."""
+    failed = RelockFailed('the newest resolution could not run (... output tail:\nerror: Failed to fetch\nfatal: x)')
+    line = relock.failure_line('the integrate/main lock could not be relocked', failed)
+    assert '\n' not in line
+    assert line.startswith('::error title=relock failed::the integrate/main lock could not be relocked: ')
+    assert line.endswith('output tail: | error: Failed to fetch | fatal: x)')
 
 
 def test_planted_control_a_tree_with_its_venv_renders_with_that_interpreter(tmp_path: Path) -> None:
