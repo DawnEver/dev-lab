@@ -30,6 +30,8 @@ from dev_lab.dev.roles import (
     Unbound,
     accounts,
     machine_layer,
+    optional_needs_at,
+    optional_needs_each,
     optional_needs_from,
     optional_parts,
     producible,
@@ -495,3 +497,30 @@ def test_the_unbound_refusal_names_the_render_door_for_a_rendered_machine(tmp_pa
     """A dev machine whose file predates [roles] heals by re-rendering it, not by hand-declaring [family]."""
     with pytest.raises(Unbound, match=r'devhost render --write'):
         roles_at(tmp_path, layer={}, env={})
+
+
+def test_optional_needs_of_every_commit_come_from_one_batch_read_as_each_read_alone(tmp_path: Path) -> None:
+    """v1 2026-12-08: two git processes per candidate for its pyproject (7 s of a queue read); now one for all.
+
+    PLANTED CONTROLS: a commit with no pyproject, an unknown sha and a malformed declaration each name no need.
+    """
+    git(tmp_path, 'init', '-q')
+    git(tmp_path, 'config', 'user.email', 't@t')
+    git(tmp_path, 'config', 'user.name', 't')
+    (tmp_path / 'x').write_text('x', encoding='utf-8')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-q', '-m', 'bare')
+    bare = git(tmp_path, 'rev-parse', 'HEAD')
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noptional_needs = ["jmag"]\n', encoding='utf-8')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-q', '-m', 'declared')
+    declared = git(tmp_path, 'rev-parse', 'HEAD')
+    (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.parts]\noptional_needs = 3\n', encoding='utf-8')
+    git(tmp_path, 'add', '-A')
+    git(tmp_path, 'commit', '-q', '-m', 'malformed')
+    malformed = git(tmp_path, 'rev-parse', 'HEAD')
+    unknown = 'f' * 40
+    shas = [bare, declared, malformed, unknown]
+    each = optional_needs_each(tmp_path, shas)
+    assert each == {sha: optional_needs_at(tmp_path, sha) for sha in shas}
+    assert each[declared] == frozenset({'jmag'})

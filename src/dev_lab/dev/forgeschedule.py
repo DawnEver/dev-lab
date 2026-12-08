@@ -92,7 +92,7 @@ from lab_commons.hpc.shell import FULL, INCREMENTAL
 from dev_lab.dev import cargostep
 from dev_lab.dev._forgeschedule_issues import optional
 from dev_lab.dev._forgeschedule_requests import request_candidates
-from dev_lab.dev._forgeschedule_since import waiting_since
+from dev_lab.dev._forgeschedule_since import waiting_since, walks
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.fetchedrefs import commit_times, origin_tips, ref_usage
 from dev_lab.dev.forgealarm import STARVED, Alarm
@@ -109,7 +109,7 @@ from dev_lab.dev.forgework import GITEA, Client
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
-from dev_lab.dev.roles import HPC, TESTS, optional_needs_at, optional_parts, roles_at
+from dev_lab.dev.roles import HPC, TESTS, optional_needs_each, optional_parts, roles_at
 from dev_lab.dev.vocabularies import vocabulary
 
 __all__ = [
@@ -341,6 +341,7 @@ def candidates(
     declare: Callable[..., Declared] = declared_request,
     judging: Callable[[], bool] = lambda: True,
     history: Callable[[str], Sequence[CommitStatus]] = lambda _: (),
+    prefetch_ages: Callable[[Iterable[str]], None] = lambda _: None,
 ) -> tuple[Candidate, ...]:
     """Every candidate, ONE per ref and part: the ref's newest sha (coalesced). Fetches nothing.
 
@@ -369,9 +370,11 @@ def candidates(
 
     A part's age runs from when its REF first waited for it, not from the tip's commit
     (:func:`~dev_lab.dev._forgeschedule_since.waiting_since`): a push never restarts a candidate's aging term.
+    Every ref's walk is read in one git pass (:func:`~dev_lab.dev._forgeschedule_since.walks`) and its commits are
+    handed to *prefetch_ages* before any row asks *history* of them (the reads it may make concurrently).
 
     A part needing a resource the sha's ``[tool.dev_lab.parts] optional_needs`` names is a LOCAL need, never a
-    candidate (user ruling 2026-12-04, :func:`~dev_lab.dev.roles.optional_needs_at`): never claimed nor starved.
+    candidate (user ruling 2026-12-04, :func:`~dev_lab.dev.roles.optional_needs_each`): never claimed nor starved.
 
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
@@ -399,6 +402,9 @@ def candidates(
     whens = commit_times(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
     hosts = origin_hosts(root, (sha for _, sha, *_ in served))
     cargostep.prefetch(root, (sha for _, sha, *_ in served))  # a few git processes for every sha's workspaces
+    optional_needs = optional_needs_each(root, (sha for _, sha, *_ in served))  # one git for every sha's declaration
+    walked = walks(root, {sha: '' if ref == policy.integration else policy.integration for ref, sha, *_ in served})
+    prefetch_ages(sha for walk in walked.values() for sha, _ in walk)
     unjudged = 0
     for ref, sha, kind, labels, number, pr_author in served:
         judged = judging()
@@ -410,7 +416,9 @@ def candidates(
             needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
         else:
             needed = _with_cargo(root, client, sha, parts(sha))
-        local = optional_parts(needed, optional_needs_at(root, sha))  # a local need: never forge work (2026-12-04)
+        local = optional_parts(
+            needed, optional_needs.get(sha, frozenset())
+        )  # a local need: never forge work (2026-12-04)
         needed = [row for row in needed if row not in local]
         if kind == PR and judged:
             skipped = waived(sha)
@@ -420,7 +428,11 @@ def candidates(
         by = (pr_author or head_login(client, sha)) if needed else ''
         stop = '' if ref == policy.integration else policy.integration
         tip_at = whens.get(sha, now)
-        since = waiting_since(root, sha, needed, history, integration=stop, tip_at=tip_at) if judged else {}
+        since = (
+            waiting_since(root, sha, needed, history, integration=stop, tip_at=tip_at, walked=walked.get(sha))
+            if judged
+            else {}
+        )
         found += [
             Candidate(
                 repo,
