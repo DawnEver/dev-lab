@@ -18,7 +18,8 @@ a tree needs; this module lets a seat fetch that binary instead of building it.
   the Python env and names the door (:func:`absent`, NATIVE-PREBUILT-ABSENT) -- it never builds.
 * PUBLISH. ``python -m dev_lab.dev.nativeprebuilt publish [ROOT]`` builds each declared native's wheel from a
   clean tree (cargo ``--locked``) and attaches it; the forge runs it after the native part passes at an
-  integration tip. Design: docs-src/dev/forge.md#the-native-follows-the-tree-proposed.
+  integration tip (:func:`after_pass`, from :func:`dev_lab.dev.forgeproduce.produce`), only an identity not yet
+  held. Design: docs-src/dev/forge.md#the-native-follows-the-tree-proposed.
 """
 
 from __future__ import annotations
@@ -44,7 +45,8 @@ from dev_lab.dev.harness import child_env
 from dev_lab.dev.venvpointer import HOME
 
 __all__ = [
-    'ABSENT', 'CACHE', 'absent', 'asset_name', 'enabled', 'fetched', 'fits', 'installing', 'main', 'mark_source',
+    'ABSENT', 'CACHE', 'NATIVE_PART', 'absent', 'after_pass', 'asset_name', 'due', 'enabled', 'fetched', 'fits',
+    'installing', 'main', 'mark_source',
     'parsed',
     'plan', 'resolved',
 ]  # fmt: skip
@@ -53,6 +55,8 @@ __all__ = [
 ABSENT: Final = 'NATIVE-PREBUILT-ABSENT'
 #: Where fetched wheels are kept, under the checkout's ``.venvs``: ``<CACHE>/<identity>/<wheel>``.
 CACHE: Final = 'prebuilt'
+#: The part whose PASS at an integration tip publishes that tree's native wheels (:func:`after_pass`).
+NATIVE_PART: Final = 'tests/rust'
 _PREFIX: Final = 'native'
 _DIGEST: Final = 16
 _ASSET: Final = re.compile(rf'{_PREFIX}-(?P<identity>[0-9a-f]+)-(?P<digest>[0-9a-f]{{{_DIGEST}}})-(?P<wheel>.+\.whl)')
@@ -264,9 +268,30 @@ def _dirty(root: Path, source: Path) -> bool:
     return bool(done.returncode or done.stdout.strip())
 
 
-def publish(root: Path, *, attach: Callable[[Path], object], run: Callable[..., Any] = _door.run) -> int:
-    """Build each declared native's wheel from *root*'s clean inputs and *attach* it under :func:`asset_name`."""
+def _held(names: Iterable[str], platforms: frozenset[str] | None, python: tuple[int, int] | None) -> set[str]:
+    """The identities *names* already hold a wheel of for this seat's platform."""
+    return {one[0] for name in names if (one := parsed(name)) and fits(one[2], platforms=platforms, python=python)}
+
+
+def publish(
+    root: Path,
+    *,
+    attach: Callable[[Path], object],
+    run: Callable[..., Any] = _door.run,
+    held: Iterable[str] = (),
+    platforms: frozenset[str] | None = None,
+    python: tuple[int, int] | None = None,
+) -> int:
+    """Build each declared native's wheel from *root*'s clean inputs and *attach* it under :func:`asset_name`.
+
+    A native whose identity *held* (asset names already on the records home) has a wheel of for this seat is
+    skipped: the tree's Rust inputs did not move, so its binary is already published.
+    """
+    have = _held(held, platforms, python)
     for name, (source, identity) in sorted(buildidentity.sources(root).items()):
+        if identity in have:
+            emit(f'[nativeprebuilt] {name}@{identity} is already published; not rebuilt.')
+            continue
         inputs, _native = buildidentity.inputs_root(source)
         if _dirty(root, inputs):
             emit(f'REFUSED: nativeprebuilt: {inputs} has uncommitted edits; a published wheel is a clean tree`s.')
@@ -284,6 +309,33 @@ def publish(root: Path, *, attach: Callable[[Path], object], run: Callable[..., 
     return 0
 
 
+def due(tree: Path, *, context: str, ref: str, returncode: int) -> bool:
+    """Whether a part's result publishes *tree*'s natives: a :data:`NATIVE_PART` PASS at the integration tip."""
+    if returncode != 0 or context != NATIVE_PART or not enabled(tree):
+        return False
+    from dev_lab.dev.checkoutfollow import integration  # noqa: PLC0415 -- read only once a native part passed
+
+    return ref.removeprefix('refs/heads/') == integration(tree)
+
+
+def after_pass(
+    tree: Path,
+    *,
+    context: str,
+    ref: str,
+    returncode: int,
+    names: Callable[[], Iterable[str]],
+    attach: Callable[[Path], object],
+) -> None:
+    """Publish *tree*'s missing native wheels when :func:`due`; a failure is said, never raised into the verdict."""
+    if not due(tree, context=context, ref=ref, returncode=returncode):
+        return
+    try:
+        publish(tree, attach=attach, held=tuple(names()))
+    except (OSError, ValueError, RuntimeError) as failed:
+        emit(f'[nativeprebuilt] the wheels of {tree} were not published: {failed}')
+
+
 def main(argv: list[str] | None = None) -> int:
     """``publish [ROOT]``: build and attach each declared native's wheel keyed by its tree identity."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.nativeprebuilt', description=__doc__)
@@ -294,7 +346,11 @@ def main(argv: list[str] | None = None) -> int:
     from dev_lab.dev.forgeclient import client_for  # noqa: PLC0415
 
     client = client_for(root)
-    return publish(root, attach=lambda path: forgerecords.attach(client, path, root=root))
+    return publish(
+        root,
+        attach=lambda path: forgerecords.attach(client, path, root=root),
+        held=[item.name for item in forgerecords.listing(client)],
+    )
 
 
 if __name__ == '__main__':

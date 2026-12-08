@@ -160,3 +160,82 @@ def test_a_no_build_seat_without_a_wheel_names_the_door_and_never_builds(tmp_pat
 def test_a_native_capable_seat_without_a_wheel_builds_as_before(tmp_path: Path, monkeypatch) -> None:
     calls = _phases(tmp_path, wheels=None, opted_out=False, monkeypatch=monkeypatch)
     assert calls == [({'native': 'moved'}, ('--reinstall-package=native',), None)]
+
+
+def _publishing(root: Path, *, held: tuple[str, ...]) -> tuple[int, list[list[str]], list[Path]]:
+    """``publish`` over *root* with a fake build that writes one wheel; the build argvs and attached paths."""
+    built: list[list[str]] = []
+    attached: list[Path] = []
+
+    class _Done:
+        returncode = 0
+
+    def run(argv: list[str], **_kw: object) -> _Done:
+        built.append(argv)
+        Path(argv[argv.index('--out-dir') + 1], _WHEEL).write_bytes(b'w')
+        return _Done()
+
+    code = nativeprebuilt.publish(root, attach=attached.append, run=run, held=held, platforms=_WIN, python=(3, 13))
+    return code, built, attached
+
+
+def test_publish_skips_an_identity_already_held_for_this_platform(tmp_path: Path, monkeypatch) -> None:
+    """A tests/rust PASS at every integration tip publishes only when the Rust tree's identity moved."""
+    monkeypatch.setattr(nativeprebuilt, '_dirty', lambda _root, _source: False)
+    root = _native_tree(tmp_path, prebuilt=True)
+    identity = buildidentity.sources(root)['example-native'][1]
+    code, built, attached = _publishing(root, held=(_asset(identity, b'w'),))
+    assert (code, built, attached) == (0, [], [])
+    other = _asset(identity, b'w', 'example_native-0.0.0-cp313-abi3-manylinux_2_28_x86_64.whl')
+    code, built, attached = _publishing(root, held=(other, _asset('0ff', b'w')))
+    assert code == 0
+    assert len(built) == 1
+    assert [p.name for p in attached] == [_asset(identity, b'w')]
+
+
+@pytest.mark.parametrize(
+    ('context', 'ref', 'returncode', 'switch', 'due'),
+    [
+        ('tests/rust', 'integrate/main', 0, True, True),
+        ('tests/rust', 'refs/heads/integrate/main', 0, True, True),
+        ('tests/rust', 'integrate/main', 1, True, False),
+        ('tests/rust', 'pr/x/integration', 0, True, False),
+        ('tests/python', 'integrate/main', 0, True, False),
+        ('tests/rust', 'integrate/main', 0, None, False),
+    ],
+)
+def test_publication_is_due_after_a_native_pass_at_the_integration_tip(
+    tmp_path: Path, monkeypatch, context: str, ref: str, returncode: int, *, switch: bool | None, due: bool
+) -> None:
+    from dev_lab.dev import checkoutfollow  # noqa: PLC0415
+
+    monkeypatch.setattr(checkoutfollow, 'integration', lambda _root: 'integrate/main')
+    root = _native_tree(tmp_path, prebuilt=switch)
+    assert nativeprebuilt.due(root, context=context, ref=ref, returncode=returncode) is due
+
+
+def test_after_pass_publishes_through_the_records_home_and_never_raises(tmp_path: Path, monkeypatch, capsys) -> None:
+    root = _native_tree(tmp_path, prebuilt=True)
+    monkeypatch.setattr(nativeprebuilt, 'due', lambda *_a, **_k: True)
+    seen: dict[str, object] = {}
+
+    def publish(tree: Path, *, attach, held) -> int:
+        seen.update(tree=tree, held=tuple(held))
+        attach(tree / 'w.whl')
+        return 0
+
+    monkeypatch.setattr(nativeprebuilt, 'publish', publish)
+    attached: list[Path] = []
+    nativeprebuilt.after_pass(root, context='tests/rust', ref='integrate/main', returncode=0,
+                              names=lambda: ('a',), attach=attached.append)  # fmt: skip
+    assert seen == {'tree': root, 'held': ('a',)}
+    assert attached == [root / 'w.whl']
+
+    def broken() -> tuple[str, ...]:
+        down = 'forge down'
+        raise OSError(down)
+
+    nativeprebuilt.after_pass(root, context='tests/rust', ref='integrate/main', returncode=0,
+                              names=broken, attach=attached.append)  # fmt: skip
+    out, err = capsys.readouterr()
+    assert 'forge down' in out + err, 'a failed publication is said, never a changed verdict'

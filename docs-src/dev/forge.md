@@ -615,9 +615,11 @@ The smallest complete path, keyed by the identity that already exists:
 - **No wheel yet.** A native-capable seat builds locally, as today. A no-build seat publishes the Python env and
   hears `NATIVE-PREBUILT-ABSENT`, naming the door: push and read `tests/rust`, or ask the CC (D632) to publish.
 
-Built: the fetch side (`dev_lab.dev.nativeprebuilt`, `_dep_bootstrap.in_phases`) and the publish verb, switch off.
-Open for the receipt: (1) wiring `publish` into the forge serve tick after a `tests/rust` PASS at an integration tip;
-(2) a retention row for `native-*` assets (they are not run records, so `forge records prune` keeps them -- keep the
+Built: the fetch side (`dev_lab.dev.nativeprebuilt`, `_dep_bootstrap.in_phases`), the publish verb, and its
+automatic run: the serve host's producer, after a `tests/rust` PASS at the integration tip, publishes from that clean
+tree before removing it (`nativeprebuilt.after_pass`), only an identity not yet held for its platform -- so a Rust
+tree change publishes once and any other land rebuilds nothing; a failed publication is said, never a changed verdict.
+Open for the receipt: (2) a retention row for `native-*` assets (they are not run records, so `forge records prune` keeps them -- keep the
 newest N identities); (3) `venvfollow` keying its staleness by the native identity too, so a Rust land alone (no
 `uv.lock` move) starts a follow -- today a seat follows at its next `dep --sync`.
 
