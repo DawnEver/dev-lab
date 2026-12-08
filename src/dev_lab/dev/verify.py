@@ -38,7 +38,7 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -88,6 +88,7 @@ __all__ = [
     'EXIT_CODES',
     'is_targeted',
     'main',
+    'missing_refusal',
     'project_root',
     'run_key',
 ]
@@ -130,6 +131,16 @@ def project_root(start: Path | None = None) -> Path:
         )
         raise SystemExit(msg) from exc
     return Path(found.stdout.strip()).resolve()
+
+
+def missing_refusal(root: Path, missing: Sequence[str]) -> str:
+    """Why selected *missing* paths refuse: verify tests only *root*'s own tree, and the door that runs them."""
+    return (
+        f'verify: refused -- selected path(s) not in the checkout {root}: {", ".join(missing)}. verify tests only the '
+        f'tree it runs in, never a sibling checkout or its build. Door: name paths relative to {root} that exist '
+        'there, or run verify from the checkout that holds them (its own interpreter); a tree without the build '
+        'those tests need pushes and reads the forge part tests/<part> (VERDICTS-FROM-THE-FORGE).'
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -225,9 +236,7 @@ def _main(argv: list[str] | None) -> int:
     targeted = is_targeted(root, arguments)
     outside, workstation = _outside(root, parsed.part, arguments, targeted=targeted)
     missing = missing_paths(root, arguments)
-    refused = (
-        f'verify: refused -- selected path(s) not in the checkout {root}: {", ".join(missing)}' if missing else None
-    )
+    refused = missing_refusal(root, missing) if missing else None
     # #1429: verify tests THIS tree, never another checkout's src/ its interpreter would import
     refused = refused or foreign_import_refusal(root) or (None if targeted else outside)
     refused = refused or _env_refusal(root, parsed.part, arguments, targeted=targeted)

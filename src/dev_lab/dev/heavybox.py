@@ -56,6 +56,8 @@ __all__ = [
     'CARGO_WALL_S',
     'LIGHT',
     'MEASURE_WAIT_S',
+    'NO_NATIVE_HERE_DOOR',
+    'OUT_OF_REACH',
     'SYNC_JOBS',
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
@@ -224,6 +226,8 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
     floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445).
     """
     ended = read_ended(record)
+    if isinstance(ended, Refused) and (never_fits(str(ended)) or OUT_OF_REACH in str(ended)):
+        return f'the box can never admit the native build here: {ended}. {NO_NATIVE_HERE_DOOR}'
     if isinstance(ended, Refused):
         return (
             f'the box did not admit the native build within {BUILD_WAIT_S:.0f} s (its bound): {ended}. '
@@ -279,6 +283,17 @@ def boxed(
     return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
 
+#: The words of the box's refusal of a claim that cannot start even once every claim ends (memory used outside it).
+OUT_OF_REACH: Final = 'OUT OF REACH'
+
+#: The door for a native build this box can never hold (v1 #705 c162294): waiting cannot open it, so the seat reads
+#: native evidence where it is produced, or hands the native step to a seat whose box holds it.
+NO_NATIVE_HERE_DOOR: Final = (
+    'Waiting cannot help on this box. Door: push, and read the native verdict from the forge part tests/rust '
+    '(VERDICTS-FROM-THE-FORGE); for a native step you must run, ask a native-capable seat CC (D632); stop '
+    're-queuing the build here with `python -m dev_lab.dev.nativelane off <root>` (a source-only lane).'
+)
+
 #: The words the box's at-once refusal carries (:func:`lab_commons.box.ledger.claim`): a claim it can NEVER admit.
 NEVER_FITS: Final = 'larger than this box'
 
@@ -301,7 +316,7 @@ def refused(record: Path | None) -> tuple[str, ...]:
                 '(heavybox.jobs caps cargo at the usable cores: relock a dev-lab that has it) or run on a producer '
                 'whose box is larger'
             )
-        elif 'OUT OF REACH' in str(ended):
+        elif OUT_OF_REACH in str(ended):
             door = (
                 'target one crate (`-p <crate> --lib`) and run it through `verify -- <paths>`, or declare the heavy '
                 'job as a `[tool.dev_lab.requests.<name>]` row with `mem = "<n> GiB"` (dev_lab.dev.forgerequest); '

@@ -2354,3 +2354,12 @@ def test_lead_still_waits_out_a_genuine_not_admitted(tmp_path: Path, monkeypatch
     monkeypatch.setattr(verify, 'POLL_S', 0.01)
     assert verify._lead(tmp_path, (), RunKey('t', 'e', 's'), tmp_path / 'c', wait_s=0.0, post=None) == 0
     assert calls == [1, 1]
+
+
+def test_a_selected_path_outside_the_checkout_names_the_checkout_that_must_run_it(tmp_path: Path) -> None:
+    # v1 #705 c162294: "not in the checkout" named no door.
+    why = verify.missing_refusal(tmp_path, ('../sibling/tests/test_x.py',))
+    assert str(tmp_path) in why
+    assert '../sibling/tests/test_x.py' in why
+    assert 'relative to' in why
+    assert 'tests/<part>' in why
