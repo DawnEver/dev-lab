@@ -29,7 +29,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cache, cached_property
 from pathlib import Path
-from typing import Final, NoReturn
+from typing import Final, NoReturn, cast
 
 __all__ = [
     'CLASSES',
@@ -132,21 +132,23 @@ def _row(raw: object, origin: str, at: int) -> Row:
     door = _DOOR.format(origin=origin)
     if not isinstance(raw, dict):
         _refuse(f'{where} is not a table: {door}')
-    if unknown := sorted(set(raw) - _FIELDS):
+    table = cast('dict[object, object]', raw)
+    if unknown := sorted(str(key) for key in set(table) - _FIELDS):
         _refuse(f'{where}: unknown key(s) {unknown}: {door}')
-    if missing := [key for key in _REQUIRED if not raw.get(key)]:
+    if missing := [key for key in _REQUIRED if not table.get(key)]:
         _refuse(f'{where}: missing {missing}: {door}')
-    if not all(isinstance(value, str) for value in raw.values()):
+    fields = {str(key): value for key, value in table.items() if isinstance(value, str)}
+    if len(fields) != len(table):
         _refuse(f'{where}: every value is a string: {door}')
     row = Row(
-        kind=raw['kind'],
-        old=raw['old'],
-        cls=raw['class'],
-        since=raw['since'],
-        scope=raw['scope'],
-        door=raw['door'],
-        new=raw.get('new', ''),
-        ruling=raw.get('ruling', ''),
+        kind=fields['kind'],
+        old=fields['old'],
+        cls=fields['class'],
+        since=fields['since'],
+        scope=fields['scope'],
+        door=fields['door'],
+        new=fields.get('new', ''),
+        ruling=fields.get('ruling', ''),
         origin=origin,
     )
     if defects := row_defects(row):
@@ -156,7 +158,7 @@ def _row(raw: object, origin: str, at: int) -> Row:
 
 def row_defects(row: Row) -> list[str]:
     """What breaks the schema in *row*: its kind, its class and what that class requires, its date."""
-    found = []
+    found: list[str] = []
     if row.kind not in KINDS:
         found.append(f'kind {row.kind!r} is none of {", ".join(KINDS)}')
     if row.cls not in CLASSES:
@@ -245,7 +247,9 @@ pub fn refusal(kind: &str, scope: &str, old: &str) -> Option<&'static str> {{
 
 def main(argv: Sequence[str] | None = None) -> int:
     """``rust [--root R] [--out F]``: print (or write) the generated Rust table of *R*'s layered registry."""
-    parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.retired', description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(
+        prog='python -m dev_lab.dev.retired', description=(__doc__ or '').partition('\n')[0]
+    )
     sub = parser.add_subparsers(dest='verb', required=True)
     rust = sub.add_parser('rust', help='render retired.rs from the layered registry')
     rust.add_argument('--root', type=Path, default=None, help='the checkout whose retired.toml layers the base')
