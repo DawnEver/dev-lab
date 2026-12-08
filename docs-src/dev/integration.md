@@ -311,7 +311,7 @@ re-run, a takeover, the judge's next tick) resumes it instead of resubmitting
 (`forgereview_batch`).
 
 The in-process reviewer's keys (`max_tokens`, `rules`), the round cap (`max_rounds`) and the re-judging
-command (`judge`) are retired and refused by name (`forgereview_declared.RETIRED_KEYS`).
+command (`judge`) are retired and refused by name (the registry `src/dev_lab/dev/retired.toml`, scope `[tool.dev_lab.review]`).
 
 ## Session branches: one writer, by git
 

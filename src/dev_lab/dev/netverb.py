@@ -165,6 +165,9 @@ class Diagnosis(StrEnum):
     #: git found an index.lock: a live git finishes; one left behind is cleared by ``dev_lab.dev.indexlock``.
     INDEX_LOCK = 'index-lock'
     STOPPED_BY_CALLER = 'stopped-by-caller'
+    #: Every allowed attempt failed retryably with the SAME output: whatever each was classified, a retry has been
+    #: shown not to change it (forge-a1 2026-12-07: three identical `uv lock` failures reported as "transient").
+    PERSISTENT = 'persistent'
 
 
 class Disposition(StrEnum):
@@ -189,6 +192,20 @@ _RETRYABLE: Final[frozenset[str]] = frozenset(name for name, retryable, _ in ROW
     Diagnosis.TIMED_OUT.value,
     Diagnosis.UNCLASSIFIED.value,
 }
+
+
+#: Digit runs, masked when comparing attempts: a duration or a counter is not a different answer.
+_DIGITS: Final = re.compile(r'\d+')
+#: How many identical failures make a run persistent: the default bound.
+_PERSISTS_AFTER: Final = DEFAULT_ATTEMPTS
+#: The diagnoses whose remedy is only "it may clear": a specific retryable (a ref race, an index lock) keeps its own.
+_GENERIC: Final = frozenset({Diagnosis.TRANSIENT, Diagnosis.UNCLASSIFIED})
+
+
+def _same_answer(attempts: Sequence[Attempt]) -> bool:
+    """Whether every attempt failed with a :data:`_GENERIC` diagnosis and one output, digits masked."""
+    said = {_DIGITS.sub('#', attempt.output.strip()) for attempt in attempts}
+    return len(said) == 1 and all(not attempt.ok and attempt.diagnosis in _GENERIC for attempt in attempts)
 
 
 #: The requirement uv names when no interpreter fits: ``... Python requirement: `>=3.13``` or ``for Python >=3.13``.
@@ -295,8 +312,17 @@ class Report:
 
     @property
     def diagnosis(self) -> Diagnosis:
-        """The last attempt's diagnosis -- what the run FINALLY hit, not what it survived."""
-        return self.attempts[-1].diagnosis if self.attempts else Diagnosis.SUCCEEDED
+        """The last attempt's diagnosis -- what the run FINALLY hit, not what it survived.
+
+        :attr:`Diagnosis.PERSISTENT` instead when all of at least :data:`_PERSISTS_AFTER` allowed attempts were made,
+        each a generic retryable (:data:`_GENERIC`), and all answered the same (:func:`_same_answer`): the repetition
+        itself is the evidence a retry cannot clear it.
+        """
+        if not self.attempts:
+            return Diagnosis.SUCCEEDED
+        if _PERSISTS_AFTER <= self.allowed_attempts == self.attempt_count and _same_answer(self.attempts):
+            return Diagnosis.PERSISTENT
+        return self.attempts[-1].diagnosis
 
     @property
     def disposition(self) -> Disposition:
@@ -335,6 +361,12 @@ class Report:
                 known = known.replace('<requires-python>', wanted['spec'])
             if self.diagnosis is Diagnosis.COMPILE_FAILED and (first := _first_compile_error(self.attempts[-1].output)):
                 known = f'the first compile error: {first}; {known}'
+            if self.diagnosis is Diagnosis.PERSISTENT:
+                known = (
+                    f'every attempt answered the same (each classified {self.attempts[-1].diagnosis.value}), so the '
+                    f'cause is in this output, not the network; final exit {self.returncode}, output tail:\n'
+                    + sanitized_tail(self.attempts[-1].output)
+                )
             return (
                 f'{verb}: REFUSED on attempt {self.attempt_count} with diagnosis '
                 f'{self.diagnosis.value} -- retrying cannot change this answer; '

@@ -208,7 +208,7 @@ def starving(queue: Sequence[Ranked], schedule: Schedule) -> list[tuple[int, Ran
     Measured 2026-12-07: every task integration tip waited unclaimed up to 31 h with no alarm: the alarm read only
     parts no host admits, and a tip ranked below a full pool carries no ``blocked`` reason at all.
     """
-    found = []
+    found: list[tuple[int, Ranked]] = []
     for position, item in enumerate(queue, start=1):
         bound = schedule.starve_after_hours.get(item.candidate.kind)
         if bound is not None and item.wait_h > bound and not item.blocked.startswith(WAITING_BEHIND):

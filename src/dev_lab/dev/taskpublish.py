@@ -32,7 +32,7 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev._task_io import GIT, TaskRefused, git, locked
+from dev_lab.dev._task_io import GIT, TaskRefused, git, locked, refuse_if_dry
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.taskledger import ledger
 
@@ -81,7 +81,11 @@ def _has_origin(root: Path) -> bool:
 
 
 def publish(root: Path) -> str | None:
-    """Merge origin into the ledger clone at *root*, then push it; ``None`` when published (or no origin), else why."""
+    """Merge origin into the ledger clone at *root*, then push it; ``None`` when published (or no origin), else why.
+
+    Refused inside a dry run (:func:`dev_lab.dev._task_io.dry_run`).
+    """
+    refuse_if_dry(f'the ledger publish of {root.as_posix()}')
     from dev_lab.dev.netverb import Diagnosis, run_network_verb  # noqa: PLC0415 -- the retry loop, only when a write landed
 
     if not _has_origin(root):
