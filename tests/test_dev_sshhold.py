@@ -128,7 +128,7 @@ def test_a_dead_holder_is_reported_and_its_state_removed() -> None:
 
 
 def test_the_cli_refuses_hours_above_the_ceiling(capsys: pytest.CaptureFixture[str]) -> None:
-    assert sshhold.main(['open', 'ops@x', '--hours', '99', '--code', '1']) == 2
+    assert sshhold.main(['open', 'ops@x', '--hours', '99']) == 2
     assert '[ssh.hold] ceiling' in capsys.readouterr().err
 
 
@@ -210,10 +210,10 @@ def test_the_cli_jump_rides_both_the_plain_and_the_planned_open(monkeypatch: pyt
         'open_planned',
         lambda *_a, routes, **_k: seen.append(routes('ops@inner')) or (True, ['granted', 'opened']),
     )
-    assert sshhold.main(['open', 'ops@inner', '--hours', '1', '--code', CODE, '--jump', 'ops@bastion']) == 0
+    assert sshhold.main(['open', 'ops@inner', '--hours', '1', '--jump', 'ops@bastion']) == 0
     plan = ['--plan', 'plan.json', '--digest', 'abc']
-    assert sshhold.main(['open', '--hours', '1', '--code', CODE, '--jump', 'ops@bastion', *plan]) == 0
-    assert sshhold.main(['open', 'ops@inner', '--hours', '1', '--code', CODE]) == 0
+    assert sshhold.main(['open', '--hours', '1', '--jump', 'ops@bastion', *plan]) == 0
+    assert sshhold.main(['open', 'ops@inner', '--hours', '1']) == 0
     assert seen == [('ssh', '-J', 'ops@bastion'), ('ssh', '-J', 'ops@bastion'), ('ssh',)]
 
 
@@ -268,7 +268,7 @@ def test_no_held_session_names_the_door_for_each_host_kind(monkeypatch: pytest.M
     text = str(refused.value)
     assert 'key-only' in text
     assert 'python -m lab_commons.hpc' in text
-    assert 'sshhold open alice@hpclogin01.example.org --hours N --code <code>' in text
+    assert 'sshhold open alice@hpclogin01.example.org --hours N' in text
     assert 'the code the user gives' not in text
 
 
@@ -373,13 +373,13 @@ def test_a_dest_without_its_user_is_refused_before_the_code_is_spent(
     """
     opened: list[str] = []
     monkeypatch.setattr(sshhold, 'open_session', lambda dest, *_a, **_k: opened.append(dest) or f'{dest}: open')
-    monkeypatch.setattr(sshhold, 'given_code', lambda _code: pytest.fail('the code must not be read'))
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **_k: pytest.fail('the code must not be read'))
     assert sshhold.main(['open', 'login.example', '--hours', '1']) == 2
     assert '<user>@login.example' in capsys.readouterr().err
     assert opened == []
-    monkeypatch.setattr(sshhold, 'given_code', lambda code: code or '1')
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **_k: '123456')
     monkeypatch.setattr(sshholdprobe, 'probe', lambda _dest, _ssh: 'proven')
-    assert sshhold.main(['open', 'alice@login.example', '--hours', '1', '--code', '1']) == 0
+    assert sshhold.main(['open', 'alice@login.example', '--hours', '1']) == 0
     assert opened == ['alice@login.example']
 
 

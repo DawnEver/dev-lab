@@ -5,8 +5,8 @@ master") and WSL was ruled out, so the session is a DETACHED holder process (:mo
 owning ONE ``ssh -T <dest> bash --noprofile --norc -s``. It listens on 127.0.0.1 behind a random token; this
 module is the client and the CLI::
 
-    python -m dev_lab.dev.sshhold open <dest> --hours H [--code CODE | --code-from FILE]   # stdin when omitted
-    python -m dev_lab.dev.sshhold open --hours H --plan <plan.json> --digest <D> [--steps S] [--code CODE]
+    python -m dev_lab.dev.sshhold open <dest> --hours H [--code-from FILE]   # READY, then the code in FILE
+    python -m dev_lab.dev.sshhold open --hours H --plan <plan.json> --digest <D> [--steps S] [--code-from FILE]
     python -m dev_lab.dev.sshhold open <dest> --hours H --jump <bastion> [...]   # through a ProxyJump
     python -m dev_lab.dev.sshhold run <dest> -- <command...>            # exits with the remote status
     python -m dev_lab.dev.sshhold credential <dest> --url <https url> --login <login>   # token on stdin
@@ -16,7 +16,9 @@ module is the client and the CLI::
 * The keyboard-interactive answer is the user's single-use code from THIS conversation
   (CONSENT-CODE-FROM-THE-USER). It reaches the holder on a pipe and the ssh child through ``SSH_ASKPASS``;
   never argv, disk or a log. An empty code is allowed (a host's trusted window accepts an empty answer).
-* WARM BEFORE THE CODE (``--code-from FILE``, incident 2026-12-05: a 30 s TOTP code reached pam stale behind a
+* WARM BEFORE THE CODE, the only path (``--code-from FILE``, default :func:`~dev_lab.ops.consent.client.code_file`
+  ``("sshhold")``; ``--code`` was removed 2026-12-08 after codes given in advance kept expiring; incident
+  2026-12-05: a 30 s TOTP code reached pam stale behind a
   93 s import): the holder imports and prepares everything, then says it is warm; only then does the door say
   READY and wait for the code in FILE (:func:`dev_lab.ops.consent.client.await_code`), and ssh spawns the moment
   it lands. A keyboard-interactive denial names its likely causes in order, with the code-to-ssh seconds measured.
@@ -70,7 +72,7 @@ from dev_lab.dev.devschema import RENAMED
 from dev_lab.dev.sshholdrun import DEFAULT_TIMEOUT_S, run_command, store_credential
 from dev_lab.dev.sshholdstate import audit, forget, read_session, state_dir, state_path
 from dev_lab.dev.sshholdwire import HoldRefused, PendingCode, held, live, ping, request
-from dev_lab.ops.consent.client import await_code, given_code
+from dev_lab.ops.consent.client import await_code, code_file, given_code
 from dev_lab.ops.consent.credential import ConsentRefused
 
 #: A remote refusal of the privilege itself: sudo's (no row matched) and polkit's (``systemctl`` without sudo).
@@ -181,7 +183,7 @@ def denial_causes(why: str, code_s: float | None) -> str:
     age = 'unmeasured' if code_s is None else f'{code_s:.1f} s'
     return (
         f'{why} -- likely causes, in order: (1) the code expired in its 30 s TOTP window: it reached ssh {age} after '
-        'it was given -- open with --code-from <file> and ask the user only once it says READY; (2) a wrong '
+        'it was given -- open again and ask the user only once it says READY; (2) a wrong '
         "authenticator entry: the code is not this host's account (check the entry's name), so a fresh code from the "
         'same entry fails again'
     )
@@ -261,14 +263,13 @@ def status_lines() -> list[str]:
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.sshhold', description=__doc__.split('\n')[0])
     verbs = parser.add_subparsers(dest='verb', required=True)
-    opening = verbs.add_parser('open', help='authenticate once and hold the connection')
+    opening = verbs.add_parser('open', help='authenticate once and hold the connection', allow_abbrev=False)
     opening.add_argument('dest', nargs='?', help='the host to open; omitted with --plan, which names its hosts')
     opening.add_argument('--hours', type=float, required=True)
-    given = opening.add_mutually_exclusive_group()
-    given.add_argument('--code', help='the code the user gave; read from stdin when omitted')
-    given.add_argument(
-        '--code-from', type=Path, metavar='FILE', help='wait for the code in FILE, asked of the user only after READY '
-        '(the holder warm), so a 30 s TOTP code is never dead on arrival; the file is removed once read'
+    opening.add_argument(
+        '--code-from', type=Path, metavar='FILE', default=None, help='wait for the code in FILE (default: '
+        f'{code_file("sshhold")}), asked of the user only after READY (the holder warm), so a 30 s TOTP code is never '
+        'dead on arrival; the file is removed once read'
     )  # fmt: skip
     opening.add_argument(
         '--plan', type=Path, help='a plan the same code consents to (python -m dev_lab.ops.consent plan)'
@@ -313,25 +314,24 @@ def _unopenable(dest: str | None, plan: Path | None) -> str:
     )
 
 
-def _pending(args: argparse.Namespace, started: float) -> PendingCode:
-    """The code as the opener will read it: from ``--code-from`` once the first holder is warm, else given now."""
-    if args.code_from:
-        return PendingCode(lambda: given_code(await_code(args.code_from, who='sshhold')))
-    if args.code is not None:
-        return PendingCode.given(given_code(args.code), started)
-    code = given_code(None)
-    return PendingCode.given(code, time.monotonic())
+def _pending(args: argparse.Namespace) -> PendingCode:
+    """The code as the opener will read it: from ``--code-from`` (default :func:`code_file`) once a holder is warm.
+
+    The only path (2026-12-08: a code given in advance reached ssh past its 30 s step, again and again).
+    """
+    path = args.code_from or code_file('sshhold')
+    return PendingCode(lambda: given_code(await_code(path, who='sshhold')))
 
 
 def _open(args: argparse.Namespace) -> int:
     """``open``: everything that can refuse does so BEFORE the code is read; then one host, or a plan's hosts."""
-    jump, started = args.jump, time.monotonic()  # a code given in advance is already counting down
-    if args.plan is not None:  # the preflight (it probes the plan's hosts); a fresh recorded green stands in for it
-        emit(sshholdplan.offered(args.plan, args.steps, code_given=args.code is not None))
+    jump = args.jump
+    if args.plan is not None:  # the preflight (it probes the plan's hosts), before READY asks for the code
+        emit(sshholdplan.offered(args.plan, args.steps))
     check_hours(args.hours, ceiling())
     if args.plan is None:
         emit(sshholdprobe.probe(args.dest, route(args.dest, jump)))  # partial success PROVEN, with no code
-    code = _pending(args, started)
+    code = _pending(args)
     if args.plan is None:
         emit(open_session(args.dest, args.hours, code, ssh=route(args.dest, jump)))
         return 0

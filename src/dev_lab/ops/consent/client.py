@@ -39,7 +39,9 @@ from lab_commons.log import emit
 from dev_lab.dev.ask import AskRefused
 from dev_lab.dev.ask import code as asked_code
 from dev_lab.dev.consentguard import state_dir
+from dev_lab.dev.datedlog import date_parts
 from dev_lab.dev.native_session import session_of
+from dev_lab.dev.storage import output_path
 from dev_lab.dev.taskledger import ledger, task_in
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, public_key_from, verify
 from dev_lab.ops.consent.door import (
@@ -190,7 +192,8 @@ def verify_held(
         credential = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError) as missing:
         msg = (f'no held {action} credential {credential_id!r} at {path} ({type(missing).__name__}): ask the user for '
-               f'a code and run `python -m dev_lab.ops.consent grant <request.json> --code <code>` for action '
+               'a code and run `python -m dev_lab.ops.consent grant <request.json>` (it says READY: only '
+               'then ask for the code) for action '
                f'{action} and subject {subject[:12]}..., then pass the granted id')  # fmt: skip
         raise ConsentRefused(msg) from missing
     return redeem(
@@ -253,6 +256,16 @@ CODE_WAIT_S: Final = 600.0
 CODE_POLL_S: Final = 0.2
 
 
+def code_file(who: str, tree: Path | None = None) -> Path:
+    """Where *who* waits for the user's code by default: ``output/logs/<yy>/<mm>/<dd>/consent/<who>.code``.
+
+    Under the checkout *tree* (default the working directory), where an agent already writes consent requests: a
+    machine-home path is outside every writable root (WRITES-STAY-IN-THE-TREE) and ``state/consent`` is the grant's
+    alone (CONSENT-CODE-FROM-THE-USER). READY prints the absolute path, so the agent is never handed a path to guess.
+    """
+    return output_path(Path.cwd() if tree is None else tree, 'logs', *date_parts(), 'consent', f'{who}.code').absolute()
+
+
 def await_code(
     path: Path,
     *,
@@ -266,12 +279,14 @@ def await_code(
     A TOTP code lives one 30 s step, and starting a client (its imports, the transport, a holder process) costs more
     than that (incident lessons 6 and 12; sshhold 2026-12-05: codes dead on arrival). So the client starts first, says
     READY, and only then is the code asked of the user and written to *path*; it is sent within the poll interval.
-    The one ``--code-from`` intake: ``breakglass open`` and ``sshhold open`` (its six digits checked by the caller).
+    The one intake of an agent-relayed code (``--code-from``, default :func:`code_file`): ``consent grant``,
+    ``breakglass open`` and ``sshhold open`` (its six digits checked by the caller).
 
     Raises:
         ConsentRefused: nothing was written within *wait_s* -- no code was spent, so the door is to run again.
 
     """
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.unlink(missing_ok=True)  # a stale code from an earlier run is never sent
     emit(f'[{who}] READY: warm and waiting {wait_s:.0f} s -- ask the user for a code NOW and write its six digits '
          f'to {path} (one line); it is sent the moment it lands', err=True)  # fmt: skip
@@ -281,7 +296,7 @@ def await_code(
             path.unlink(missing_ok=True)
             return text
         sleep(CODE_POLL_S)
-    msg = (f'no code reached {path} within {wait_s:.0f} s, so none was spent; door: run {who} open --code-from '
+    msg = (f'no code reached {path} within {wait_s:.0f} s, so none was spent; door: run the same {who} command '
            'again, then ask the user once it says READY')  # fmt: skip
     raise ConsentRefused(msg)
 
@@ -393,7 +408,7 @@ def grant(
     request_file: Path,
     *,
     table: Mapping[str, Any] | None = None,
-    code: str | None = None,
+    code: str | Callable[[], str] | None = None,
     tty: bool | None = None,
     ask: Callable[[str], str] = input,
     read: Callable[[], str] = sys.stdin.readline,
@@ -404,7 +419,9 @@ def grant(
 ) -> Path:
     """Ask the issuer for the credential *request_file* describes; the file it was written to.
 
-    A CODE GIVEN IN ADVANCE (``code``, or stdin) is the FIRST request: it is admitted only by a fresh receipt of the
+    *code* is the user's code, or the read that waits for it (:func:`await_code`: READY once every local check
+    passed, so the code is asked only then -- the CLI's one path for an agent). A CODE GIVEN IN ADVANCE is the
+    FIRST request: it is admitted only by a fresh receipt of the
     same request (:func:`.door.require_receipt`, local) and sent with no round trip before it -- a TOTP code lives
     one 30 s step, and a re-run preflight spent it (incident 2026-11-26: four codes in a row). A refusal is then
     reported with the no-code proof (:func:`_proved`) run after it. A code asked at the prompt is asked only after
@@ -424,7 +441,7 @@ def grant(
         require_receipt(request, home=home, now=now())  # local: refused before any network call
     else:  # the prompt follows a green preflight, run here
         preflight(request, table=found, send=send, home=home, now=now(), subjects=subjects)
-    given = _six_digits(given_code(code, tty=on_tty, ask=ask, read=read))
+    given = _six_digits(given_code(code() if callable(code) else code, tty=on_tty, ask=ask, read=read))
     try:
         return _issued(found, {'verb': 'issue', 'request': request, 'code': given}, send=send, home=home,
                        now=now())[0]  # fmt: skip
