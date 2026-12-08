@@ -1135,17 +1135,66 @@ function hooksLiveSaid(session, root) {
   } catch {}
 }
 
+// FAIL CLOSED (2026-12-08, forum c164115/c164122): until then an unreadable stdin or rules file exited 0 and a rule
+// that did not compile was skipped, so the call ran UNJUDGED. Now each blocks (exit 2: the harness refuses the call
+// and hands the agent stderr) naming its cause and the re-render door, and prints the same deny on stdout for a probe.
+const rulesPath = process.argv[2] || '';
+function renderDoor() {
+  const root = rulesPath ? path.resolve(path.dirname(rulesPath), '..', '..') : '<repo>';
+  let python = '<python carrying dev_lab>';
+  try {
+    python = posix(theResolver().interpreter(root)) || python;
+  } catch {}
+  return `door: ${python} -m dev_lab.dev.hook_adoption --repo ${posix(root)} (re-renders .claude/hooks/deny-rules.json)`;
+}
+function failClosed(cause) {
+  const reason = `DENY-ENGINE-FAILS-CLOSED: ${cause}, so this call cannot be judged and is refused -- ${renderDoor()}`;
+  process.stderr.write(`${reason}\n`);
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason },
+    })
+  );
+  process.exit(2);
+}
+function ruleLabel(rule, index) {
+  return rule && typeof rule === 'object' && typeof rule.name === 'string' && rule.name ? `${rule.name} (#${index})` : `#${index}`;
+}
+function malformed(rule) {
+  if (!rule || typeof rule !== 'object' || Array.isArray(rule)) return 'is not an object';
+  if (typeof rule.name !== 'string' || !rule.name) return 'has no name';
+  if (typeof rule.pattern !== 'string') return 'has no pattern';
+  for (const key of ['pattern', 'allow']) {
+    if (rule[key] === undefined) continue;
+    try {
+      new RegExp(rule[key]);
+    } catch (error) {
+      return `has an invalid ${key} (${error.message})`;
+    }
+  }
+  return '';
+}
+
 let input;
 let rules;
 try {
   input = JSON.parse(fs.readFileSync(0, 'utf8'));
-  rules = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
-} catch {
-  process.exit(0);
+} catch (error) {
+  failClosed(`the hook payload on stdin is not readable JSON (${error.message})`);
 }
+try {
+  rules = JSON.parse(fs.readFileSync(rulesPath, 'utf8'));
+} catch (error) {
+  failClosed(`the rules file ${posix(rulesPath)} is not readable JSON (${error.message})`);
+}
+if (!Array.isArray(rules)) failClosed(`the rules file ${posix(rulesPath)} is not a JSON array of rules`);
+rules.forEach((rule, index) => {
+  const why = malformed(rule);
+  if (why) failClosed(`rule ${ruleLabel(rule, index)} in ${posix(rulesPath)} ${why}`);
+});
 // EVERY TOOL THAT RUNS A COMMAND LINE. Until 2026-10-08 this read `!== 'Bash'`, and the PowerShell
 // tool -- the same `tool_input.command`, the same shell verbs -- ran every denied shape unjudged.
-if (!SHELL_TOOLS.has(input.tool_name) || !Array.isArray(rules)) process.exit(0);
+if (!input || typeof input !== 'object' || !SHELL_TOOLS.has(input.tool_name)) process.exit(0);
 // `agent_id` is present only when the hook fires inside a subagent (fork included); a row scoped
 // 'subagent' is judged only there. Keyed on agent_id, never agent_type: a main session launched
 // with --agent carries agent_type too.
@@ -1158,13 +1207,13 @@ const hints = [];
 const notLive = hooksLiveNotice(input.session_id, sessionRoot);
 let admitted = null;
 
-for (const rule of rules) {
+for (const [index, rule] of rules.entries()) {
   if (rule.scope === 'subagent' && !subagent) continue;
   let hit;
   try {
     hit = fires(rule, texts, cmd) && !(rule.allow && new RegExp(rule.allow).test(cmd));
-  } catch {
-    continue; // one malformed rule never blocks the session
+  } catch (error) {
+    failClosed(`rule ${ruleLabel(rule, index)} in ${posix(rulesPath)} cannot be judged (${error.message})`);
   }
   if (hit && admitsBy(rule, 'family-sibling-clone') && familySiblingClone(cmd, input.cwd)) continue;
   if (hit && admitsBy(rule, 'bound-worktree-home') && boundWorktreeHome(cmd, input.cwd)) continue;
