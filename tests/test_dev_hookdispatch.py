@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import agent_wiring, hookdispatch
+from dev_lab.dev import agent_wiring, hookdispatch, hookhandoff
 from dev_lab.dev._hookanswer import ANSWER_CAP_BYTES, capped
 from dev_lab.dev.agent_wiring import Wire
 
@@ -267,3 +267,12 @@ def test_an_answer_past_the_cap_is_cut_and_spills_whole(tmp_path: Path) -> None:
     assert spill.as_posix() in json.loads(out)['hookSpecificOutput']['additionalContext']
     assert big in spill.read_text(encoding='utf-8')
     assert capped('{}', 'small', spill) == ('{}', 'small')
+
+
+def test_a_spill_lands_in_the_hook_state_dir_not_an_undeclared_output_kind(tmp_path: Path) -> None:
+    """The spill sits beside the hand-off state, never under an undeclared ``output/logs/<day>/hook`` kind."""
+    spill = hookdispatch._spill(tmp_path, 'PostToolUse')
+    assert spill.is_relative_to(hookhandoff.state_dir(tmp_path) / hookdispatch.SPILL_DIR)
+    assert 'output' not in spill.relative_to(hookhandoff.state_dir(tmp_path)).parts
+    assert spill.name.startswith('PostToolUse-')
+    assert spill.suffix == '.log'

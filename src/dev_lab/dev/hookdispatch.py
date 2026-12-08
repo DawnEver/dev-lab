@@ -59,6 +59,8 @@ from dev_lab.dev.gitdirs import git_dir
 __all__ = ['Outcome', 'answer', 'main', 'run_row', 'selected']
 
 _RULE: Final = 'HOOK-UNDER-FIVE-SECONDS'
+#: The answers past the cap, whole, beside the hand-off state (``hookhandoff.state_dir``), outside the work tree.
+SPILL_DIR: Final = 'dev-lab-hook-spill'
 
 
 class _Routed(io.TextIOBase):
@@ -261,13 +263,11 @@ def _timing(event: str, outcomes: Sequence[Outcome], late: Sequence[Wire], start
     return '\n'.join([*rows, f'[hook-timing] {event} total {(time.monotonic() - started) * 1000:.0f} ms'])
 
 
-def _spill(root: Path, event: str) -> Path:
-    """Where an answer past the cap goes whole: ``output/logs/<yy>/<mm>/<dd>/hook/<event>-<time>.log`` of *root*."""
+def _spill(cwd: Path, event: str) -> Path:
+    """Where an answer past the cap goes whole: ``<state_dir>/dev-lab-hook-spill/<event>-<time>.log`` of *cwd*."""
     now = time.localtime()
-    day = time.strftime('%y/%m/%d', now)
-    return (
-        root / 'output' / 'logs' / day / 'hook' / f'{event}-{time.strftime("%H%M%S", now)}-{time.time_ns() % 10**9}.log'
-    )
+    stamp = f'{time.strftime("%y%m%d-%H%M%S", now)}-{time.time_ns() % 10**9}'
+    return hookhandoff.state_dir(cwd) / SPILL_DIR / f'{event}-{stamp}.log'
 
 
 def _lower_priority() -> None:
@@ -332,7 +332,7 @@ def main(argv: list[str] | None = None) -> int:
     said, notes = answer(event, outcomes, contexts=deferred, messages=handed)
     timed = _timing(event, outcomes, late, started, queued) if timing else ''
     notes = '\n'.join(line for line in (refused, notes, timed) if line)
-    said, notes = capped(said, notes, _spill(root, event))
+    said, notes = capped(said, notes, _spill(_cwd(payload), event))
     if notes:
         emit(notes, err=True)
     if said:
