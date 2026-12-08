@@ -166,9 +166,9 @@ def test_list_names_entries_oldest_first_and_discard_deletes_only_scratch_one_of
     rows = capsys.readouterr().out.splitlines()
     assert [row.split()[-1] for row in rows] == ['scratch/b.py', 'scratch/a.py']
     with pytest.raises(ValueError, match=r'src/keep.py'):
-        discard_scratch(['src/keep.py'], root=tmp_path)
+        discard_scratch('src/keep.py', 'run-output', root=tmp_path)
     with pytest.raises(ValueError, match='README'):
-        discard_scratch([f'scratch/{SCRATCH_README}'], root=tmp_path)
+        discard_scratch(f'scratch/{SCRATCH_README}', 'run-output', root=tmp_path)
     assert main(['discard', 'scratch/b.py', str(tmp_path / 'scratch' / 'a.py')]) == 0
     assert not (tmp_path / 'scratch/a.py').exists()
     assert not (tmp_path / 'scratch/b.py').exists()

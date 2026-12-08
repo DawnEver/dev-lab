@@ -45,7 +45,7 @@ import subprocess
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Final, TextIO
+from typing import Any, Final, TextIO
 
 from lab_commons import launch
 from lab_commons.log import emit
@@ -324,7 +324,7 @@ def _quoted(rule: str, line: dict[str, object]) -> str:
     return f'{rule} ({tool}at {line.get("ts", "?")}): "{cause}"'
 
 
-def _post_tool(payload: dict) -> None:
+def _post_tool(payload: dict[str, Any]) -> None:
     """Record a door-less refusal in the call's outcome: every pattern on FAILED, the structured ones on UNKNOWN."""
     ended, texts = outcome(payload)
     if door := next((said for text in texts if (said := indexlock.remedy(text))), ''):
@@ -345,7 +345,7 @@ def _post_tool(payload: dict) -> None:
         return
 
 
-def _stop(payload: dict) -> dict[str, str] | None:
+def _stop(payload: dict[str, Any]) -> dict[str, str] | None:
     if payload.get('stop_hook_active'):
         return None
     session = str(payload.get('session_id') or '')

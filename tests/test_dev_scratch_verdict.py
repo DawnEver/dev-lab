@@ -123,7 +123,7 @@ def test_the_integrator_report_names_each_orphan_with_its_class_and_door(tmp_pat
     assert 'clear' not in said
 
 
-def test_the_census_suggests_each_entrys_exit(tmp_path) -> None:
+def test_the_census_suggests_each_entry_its_exit(tmp_path) -> None:
     _repo(tmp_path)
     _plant(tmp_path, 'scratch/__pycache__/a.pyc')
     _plant(tmp_path, 'scratch/probe.py')
