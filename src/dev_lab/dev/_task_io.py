@@ -12,7 +12,7 @@ import re
 import shutil
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Protocol
@@ -153,7 +153,7 @@ _DRY: ContextVar[bool] = ContextVar('task_dry_run', default=False)
 
 
 @contextlib.contextmanager
-def dry_run(*, on: bool) -> Iterator[None]:
+def dry_run(*, on: bool) -> Generator[None]:
     """Run a task verb as a dry run when *on*: every ledger commit, publish and lock below refuses or stands aside.
 
     The ONE guard over every writing verb (2026-12-07: ``--dry-run backlog add`` committed and pushed a row): a verb
@@ -215,7 +215,7 @@ def _publish(root: Path) -> None:
 
 
 @contextlib.contextmanager
-def locked(root: Path) -> Iterator[None]:
+def locked(root: Path) -> Generator[None]:
     """Hold the ledger's write lock for the block, waiting at most :data:`LOCK_WAIT_S` for its named holder.
 
     The lock names its holder (:mod:`dev_lab.dev._task_lock`); a waiter says once whom it waits for, and the refusal
