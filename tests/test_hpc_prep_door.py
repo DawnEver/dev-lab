@@ -145,6 +145,24 @@ def test_a_partition_naming_no_held_qos_takes_the_associations_default() -> None
     assert (gpu.partitions, gpu.qos) == (('gpu',), {'gpu': 'free'})
 
 
+def test_the_prep_route_keeps_every_declared_partition_on_the_first_ones_qos() -> None:
+    """2026-12-08: envprep jobs asked shortq ALONE and sat PENDING for hours on its drained nodes while defq was idle.
+
+    The route keeps every declared partition the association admits on the first one's QOS
+    (:func:`~dev_lab.dev.hpcaccount._fleet_kit.cpu_partitions`), so Slurm starts the job wherever it fits first.
+    PLANTED CONTROL: a partition reached under another QOS stays out of the one submission.
+    """
+    for account in ('acct-free', 'acct-costed'):
+        cpu = prep.route(_grant(account, ('shortq', 'defq', 'gpu'), {'gpu': 'free'}), ASSOC_FOUR)
+        assert isinstance(cpu, Grant)
+        assert (cpu.partitions, cpu.qos, cpu.account_qos) == (('shortq', 'defq'), {}, '')
+    named = prep.route(_grant('acct-free', ('shortq', 'defq', 'gpu'), {'shortq': 'dev', 'defq': 'dev'}), ASSOC_FOUR)
+    assert isinstance(named, Grant)
+    assert (named.partitions, named.qos, named.account_qos) == (
+        ('shortq', 'defq'), {'shortq': 'dev', 'defq': 'dev'}, 'dev'
+    )  # fmt: skip
+
+
 def test_no_legal_prep_route_is_refused_naming_the_association() -> None:
     """Refused before anything is submitted: the line names the account, its association rows and what was asked."""
     said = prep.route(_grant('acct-free', ('costed',), {'costed': 'costed'}), ASSOC_TWO)
