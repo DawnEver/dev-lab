@@ -65,6 +65,7 @@ from dev_lab.dev.verdictenv import verdict_env
 from dev_lab.dev.verifybox import (
     WAIT_S,
     boxed,
+    claimed_mem_gb,
     ended_in_the_box,
     learn_ended,
     serial_width,
@@ -426,8 +427,8 @@ def run_verify(
                         stall_s=stall_window(root, pytest_args),
                     )
                 ]
-                learn_ended(root, pytest, record)
-                cut = ended_in_the_box(record)
+                starved = learn_ended(root, pytest, record, claim_gb=claimed_mem_gb(argv))
+                cut = ended_in_the_box(record) + starved
                 if seen.exists():  # the parallel stage deselected a `serial` test: it runs now, alone
                     handle.write(SERIAL_BANNER)
                     appended = [*covered, '--cov-append', *serial_width()]

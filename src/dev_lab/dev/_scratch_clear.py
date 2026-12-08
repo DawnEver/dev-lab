@@ -34,6 +34,7 @@ from dev_lab.dev._scratch_owners import (
     release,
     touched,
 )
+from dev_lab.dev._scratch_verdict import DISCARD_DOOR, door
 from dev_lab.dev.codeplace import PlacementNotDeclared, checkout_root, scratch_placement
 from dev_lab.dev.native_session import valid
 
@@ -47,7 +48,7 @@ RULE: Final = 'SCRATCH-IS-NEVER-COMMITTED'
 _SHOWN = 20
 #: The ONE tracked file under scratch: it anchors the directory and states the two exits.
 SCRATCH_README = 'README.md'
-DOOR: Final = 'python -m dev_lab.dev.scratch clear'
+DOOR: Final = DISCARD_DOOR
 
 
 class ScratchEscape(ValueError):
@@ -158,41 +159,36 @@ def in_use(root: Path, rel: str, session: str, records: Mapping[str, Owner], *, 
     return None
 
 
-def clear_scratch(
-    root: Path, names: Iterable[str], *, session: str = '', approved: str = '', now: float | None = None
-) -> list[str]:
+def clear_scratch(root: Path, names: Iterable[str], *, session: str = '', now: float | None = None) -> list[str]:
     """Delete the untracked top-level scratch entries of *root* named in *names*; return them root-relative.
 
     A link or junction entry is unlinked, never followed. Nothing is deleted when a name is no untracked entry (a
-    tracked file never is one), when a link inside an entry escapes scratch, or -- unless the user *approved* it, in
-    their words -- when an entry is in use by anyone but *session* (:func:`in_use`).
+    tracked file never is one), when a link inside an entry escapes scratch, or when an entry is in use by anyone
+    but *session* (:func:`in_use`).
 
     Raises:
         ScratchEscape: a name is no untracked entry, or a link inside an entry points outside scratch.
-        ScratchInUse: an entry is another live session's, or freshly touched, and no approval names the user's words.
+        ScratchInUse: an entry is another live session's, or freshly touched.
 
     """
     scratch = (root / scratch_placement(root).scratch).resolve()
     entries = {entry_name(rel): rel for rel, _, _ in untracked_scratch(root)}
     wanted = list(dict.fromkeys(entry_name(name) for name in names))
     if missing := [name for name in wanted if name not in entries]:
-        msg = f'{missing}: not an untracked entry of scratch (tracked, or absent); nothing cleared'
+        msg = f'{missing}: not an untracked entry of scratch (tracked, or absent); nothing deleted'
         raise ScratchEscape(msg)
     records = owners(root)
     stamp = time.time() if now is None else now
-    if not approved.strip() and (
-        busy := [why for name in wanted if (why := in_use(root, entries[name], session, records, now=stamp))]
-    ):
+    if busy := [why for name in wanted if (why := in_use(root, entries[name], session, records, now=stamp))]:
         msg = (
-            f'{RULE}: nothing cleared -- {"; ".join(busy)}. Leave it to its owner (its own Stop names it), or wait '
-            f'until it has been quiet {minutes(RECENT_S)}; if the user approves removing it, re-run naming it with '
-            f'--approved "<the user\'s words>"'
+            f'{RULE}: nothing deleted -- {"; ".join(busy)}. Leave it to its owner (its own Stop names it), or wait '
+            f'until it has been quiet {minutes(RECENT_S)}, then discard it with its reason'
         )
         raise ScratchInUse(msg)
     doomed = [(entries[name], root / entries[name]) for name in wanted]
     if escaping := [link for _, path in doomed for link in _escapes(path, scratch)]:
         shown = ', '.join(link.relative_to(root).as_posix() for link in escaping)
-        msg = f'{shown}: a link inside scratch points outside it; nothing cleared. Ask the user before removing it.'
+        msg = f'{shown}: a link inside scratch points outside it; nothing deleted. Ask the user before removing it.'
         raise ScratchEscape(msg)
     for _, path in doomed:
         if path.is_junction():
@@ -209,27 +205,34 @@ def clear_scratch(
 
 
 def by_owner(root: Path, session: str, *, now: float) -> tuple[list[str], list[tuple[str, Owner | None]]]:
-    """*root*'s untracked entries *session* made and does not keep, and those no live session owns or keeps."""
+    """*root*'s untracked entries *session* made, and those no live session owns."""
     records = owners(root)
     mine: list[str] = []
     loose: list[tuple[str, Owner | None]] = []
     for rel, _, _ in untracked_scratch(root):
         owner = records.get(entry_name(rel))
         if owner is not None and owner.session == session:
-            mine += [] if owner.kept else [rel]
-        elif owner is None or not (owner.kept or live(owner.session, now=now)):
+            mine.append(rel)
+        elif owner is None or not live(owner.session, now=now):
             loose.append((rel, owner))
     return mine, loose
 
 
 def own_entries(root: Path, session: str) -> list[str]:
-    """The untracked entries of *root*'s scratch *session* made and does not keep, oldest first."""
+    """The untracked entries of *root*'s scratch *session* made, oldest first."""
     return by_owner(root, session, now=time.time())[0]
 
 
 def shown(rels: list[str]) -> str:
     """*rels* joined, eliding past the first :data:`_SHOWN`."""
     return ', '.join(rels[:_SHOWN]) + (' ...' if len(rels) > _SHOWN else '')
+
+
+def doors(root: Path, rels: list[str]) -> str:
+    """How each of *rels* leaves scratch: its suggested class and its door, one per line."""
+    lines = '\n'.join(f'  {door(rel, root / rel)}' for rel in rels[:_SHOWN])
+    more = '\n  ...' if len(rels) > _SHOWN else ''
+    return f'each is promoted to its one owner or discarded, one entry per call, naming why:\n{lines}{more}'
 
 
 def plural(rels: list) -> str:
@@ -307,21 +310,17 @@ def _hook(mode: str, rest: list[str], stdin: TextIO | None) -> int:
         return 0
     root = found[0]
     if mine := own_entries(root, session):
-        hint = (
-            f'{RULE}: this session left {plural(mine)}: {shown(mine)}.\nDoor: promote what is useful into '
-            f'src/ with tests (a finding into memory), then {DOOR} [--keep NAME ...] --yes'
-        )
+        hint = f'{RULE}: this session left {plural(mine)}; {doors(root, mine)}'
         walls.refused_text(root, hint, reason='stop', rule=RULE, session=session)
         emit(json.dumps({'decision': 'block', 'reason': hint}))
     return 0
 
 
 def owner_label(records: Mapping[str, Owner], rel: str, session: str, *, now: float) -> str:
-    """Whose entry *rel* is, for ``list``: ``this``, ``live <id>``, ``gone <id>`` (``+kept``), or ``-``."""
+    """Whose entry *rel* is, for ``list``: ``this``, ``live <id>``, ``gone <id>``, or ``-``."""
     owner = records.get(entry_name(rel))
     if owner is None:
         return '-'
-    who = (
-        'this' if owner.session == session else f'{"live" if live(owner.session, now=now) else "gone"} {owner.session}'
-    )
-    return who + (' +kept' if owner.kept else '')
+    if owner.session == session:
+        return 'this'
+    return f'{"live" if live(owner.session, now=now) else "gone"} {owner.session}'

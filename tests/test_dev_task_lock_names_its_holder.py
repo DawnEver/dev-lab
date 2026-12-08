@@ -87,13 +87,58 @@ def test_a_commit_publishes_only_after_the_lock_is_released(root: Path, monkeypa
     lock = root / '.git' / 'task.lock'
     seen: list[bool] = []
 
-    def publish(_where: Path) -> None:
+    def request(_where: Path) -> None:
         with held(lock) as free:  # another process could take it: the network runs outside the lock
             seen.append(free)
 
-    monkeypatch.setattr(taskpublish, 'publish', publish)
+    monkeypatch.setattr(taskpublish, 'request', request)
     monkeypatch.setattr(_task_io, 'git', lambda *_a: (0, ''))
     with _task_io.locked(root):
         _task_io.commit(root, 'chore(tasks): x', 'x.md')
         assert seen == [], 'no publish under the lock'
     assert seen == [True]
+
+
+def test_waiters_are_served_first_come_first_served(root: Path) -> None:
+    """A burst of writers: the head of the live line takes the lock; one behind it waits even when the lock is free."""
+    lock = root / '.git' / 'task.lock'
+    first = _task_lock.enqueue(lock)
+    time.sleep(0.001)
+    second = _task_lock.enqueue(lock)
+    assert _task_lock.ahead(lock, first) == 0
+    assert _task_lock.ahead(lock, second) == 1, 'the later arrival waits behind the earlier one'
+    first.unlink()
+    assert _task_lock.ahead(lock, second) == 0, 'the control: served, the next in line is at the head'
+
+
+def test_a_dead_waiters_ticket_is_reaped_and_never_blocks_the_line(root: Path) -> None:
+    lock = root / '.git' / 'task.lock'
+    line = lock.with_name(lock.name + '.queue')
+    line.mkdir(parents=True, exist_ok=True)
+    dead = line / f'{1:020d}-{2**22 + 7}'  # arrived first, its pid long gone
+    dead.touch()
+    mine = _task_lock.enqueue(lock)
+    assert _task_lock.ahead(lock, mine) == 0
+    assert not dead.exists()
+
+
+def test_a_queued_waiter_past_its_bound_names_holder_pid_verb_hold_time_and_its_place(root: Path) -> None:
+    lock = root / '.git' / 'task.lock'
+    ahead_of_me = _task_lock.enqueue(lock)  # this live pid queued first: the waiter below stays behind it
+    _plant_record(lock)
+    with held(lock) as mine:
+        assert mine
+        with pytest.raises(_task_io.TaskRefused) as refused, _task_io.locked(root):
+            pass
+    said = str(refused.value)
+    assert f'pid {os.getpid()}' in said
+    assert '`task backlog add x`' in said
+    assert 'holding it 7' in said  # planted 75 s ago
+    assert '1 waiter(s) were still ahead in line' in said
+    ahead_of_me.unlink()
+    assert not list(lock.with_name(lock.name + '.queue').iterdir()), 'the refused waiter took its ticket with it'
+
+
+def test_the_bound_is_minutes_not_thirty_seconds() -> None:
+    """v1 2026-12-07: writers refused at 30 s while a publish held the lock; a hold is now a local commit."""
+    assert _task_io.LOCK_WAIT_S >= 120

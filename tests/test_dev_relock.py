@@ -1008,3 +1008,42 @@ def test_the_lag_never_fetches_a_short_sha_pin_as_a_branch() -> None:
     )
     assert floated(lock) == ()
     assert floating_lag(lock, _HOUR, behind=lambda *_: pytest.fail('a pin was fetched as a branch')) == ()
+
+
+# --- origin's relock head is read only off a ref line; the door's own words reach the refusal ----------------------
+
+
+def _ls_remote_saying(monkeypatch: pytest.MonkeyPatch, output: str) -> None:
+    from dev_lab.dev.netverb import Attempt, Diagnosis, Report  # noqa: PLC0415
+
+    attempt = Attempt(1, 0, output, Diagnosis.SUCCEEDED)
+    monkeypatch.setattr(relock, 'run_network_verb', lambda argv, **_kw: Report(tuple(argv), (attempt,), 3))
+    monkeypatch.setattr(relock, '_git', lambda _root, *_argv: (0, ''))
+
+
+def test_an_ls_remote_that_said_no_ref_line_is_a_named_refusal(monkeypatch, tmp_path: Path) -> None:
+    """forge-a1 2026-12-08: ls-remote exited 0 saying only a credential-store ``fatal:``; it became the lease."""
+    said = 'fatal: unable to get credential storage lock in 1000 ms: Permission denied'
+    _ls_remote_saying(monkeypatch, said)
+    with pytest.raises(RelockFailed, match=r'(?s)no ref line.*credential storage lock.*credential store'):
+        relock._remote_head(tmp_path)
+
+
+def test_origin_head_is_the_sha_of_the_ref_line_alone(monkeypatch, tmp_path: Path) -> None:
+    sha = 'a' * 40
+    _ls_remote_saying(monkeypatch, f'warning: noise\n{sha}\trefs/heads/{BRANCH}\n')
+    assert relock._remote_head(tmp_path) == sha
+    _ls_remote_saying(monkeypatch, '')
+    assert relock._remote_head(tmp_path) == ''
+
+
+def test_a_failing_lock_only_door_names_what_it_said(monkeypatch, tmp_path: Path) -> None:
+    """forge-a1 2026-12-08: 'the dependency door exited 1' carried no cause; the door's last lines must."""
+
+    def fake(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 1, 'Resolving\n', 'error: No solution found for pkg==9\n')
+
+    monkeypatch.setattr(relock._door, 'run', fake)
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: str(tmp_path / 'uv.exe'))
+    with pytest.raises(RelockFailed, match=r'exited 1.*No solution found for pkg==9'):
+        relock.lock_only_upgrade(tmp_path, ())

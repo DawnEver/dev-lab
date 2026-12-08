@@ -12,6 +12,7 @@ journaled ruling IS the consent.
 
 from __future__ import annotations
 
+import hashlib
 import re
 import tomllib
 from dataclasses import dataclass
@@ -24,6 +25,7 @@ __all__ = [
     'DOOR',
     'MODE',
     'Citation',
+    'changes',
     'citation_problems',
     'citations',
     'parse_problem',
@@ -108,8 +110,18 @@ def parse_problem(path: str, text: str) -> str | None:
 
 def row_changes(path: str, old: str | None, new: str | None) -> list[str]:
     """The changes in *path* (``None``: absent) that need a user ruling, each naming its row and ruling."""
+    return [need for need, _, _ in changes(path, old, new)]
+
+
+def changes(path: str, old: str | None, new: str | None) -> list[tuple[str, str, str | None]]:
+    """``(need, row key, new digest)`` of each change of *path* that needs the user's consent.
+
+    The row key names the row for a receipt (:mod:`dev_lab.dev._frozen_receipts`): the table for a plain table, else
+    the table plus the row's identity line (else its first key line); the digest is the sha256 of the row's new
+    lines, ``None`` once deleted.
+    """
     before, after = _by_table(rows(old or '')), _by_table(rows(new or ''))
-    needs: list[str] = []
+    needs: list[tuple[str, str, str | None]] = []
     for table in sorted(before.keys() | after.keys()):
         olds = [r for r in before.get(table, []) if r.ruling]
         news = list(after.get(table, []))
@@ -123,10 +135,25 @@ def row_changes(path: str, old: str | None, new: str | None) -> list[str]:
             if twin is not None:
                 news.remove(twin)
             single = not row.lines[0].lstrip().startswith('[[') and table in after
+            if twin is None and single and news:
+                twin = news.pop(0)
             how = 'changed' if twin is not None or single else 'deleted'
-            needs.append(f'{path} {_label(table, row)} is RULED ({row.ruling}) and was {how}')
-        needs += [f'{path} {_label(table, r)} is promoted to RULED ({r.ruling})' for r in news if r.ruling]
+            need = f'{path} {_label(table, row)} is RULED ({row.ruling}) and was {how}'
+            needs.append((need, _key(table, row), _digest(twin)))
+        needs += [
+            (f'{path} {_label(table, r)} is promoted to RULED ({r.ruling})', _key(table, r), _digest(r))
+            for r in news
+            if r.ruling
+        ]
     return needs
+
+
+def _key(table: str, row: Row) -> str:
+    return _label(table, row) if row.lines[0].lstrip().startswith('[[') else table
+
+
+def _digest(row: Row | None) -> str | None:
+    return None if row is None else hashlib.sha256('\n'.join(row.lines).encode('utf-8')).hexdigest()
 
 
 def tables(text: str) -> dict[str, list[Row]]:

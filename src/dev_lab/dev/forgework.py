@@ -75,6 +75,7 @@ from dev_lab.dev.forgefailure import (
     UNAUTHENTICATED,
     Answer,
     ForgeCallFailed,
+    RateLimit,
     diagnose,
     permission_refused,
     rate_limited,
@@ -339,9 +340,9 @@ class Client(Verbs):
         self.journal.ack(key)
         return answer
 
-    def _failed(self, report: Report, resets_at: float | None) -> ForgeCallFailed:
+    def _failed(self, report: Report, rate: RateLimit | None) -> ForgeCallFailed:
         """The failure :func:`~dev_lab.dev.forgefailure.retried` raises, carrying whether the credential was kept."""
-        return ForgeCallFailed(report, credential_kept=self._kept, resets_at=resets_at)
+        return ForgeCallFailed(report, credential_kept=self._kept, rate=rate)
 
     def _spent(self, method: str, path: str) -> None:
         """Refuse by name, sending nothing, while the host's rate budget stands at 0 before its reset."""
@@ -350,7 +351,7 @@ class Client(Verbs):
         stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(reset))
         said = f'the forge rate limit is spent (0 remaining) until {stamp}: not sent; re-run after it'
         refused = Attempt(1, HTTPStatus.FORBIDDEN, said, Diagnosis.RATE_LIMITED)
-        raise ForgeCallFailed(Report((method, path), (refused,), 1), resets_at=reset)
+        raise ForgeCallFailed(Report((method, path), (refused,), 1), rate=RateLimit(reset, '0'))
 
     def _cached(self, write: Write) -> Any:  # noqa: ANN401 -- JSON
         """A GitHub read via :attr:`http_cache`: fresh -> no request; else ``If-None-Match``, a 304 the held body."""

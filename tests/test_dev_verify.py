@@ -2363,3 +2363,35 @@ def test_a_selected_path_outside_the_checkout_names_the_checkout_that_must_run_i
     assert '../sibling/tests/test_x.py' in why
     assert 'relative to' in why
     assert 'tests/<part>' in why
+
+
+def test_a_worker_dead_at_its_memory_claim_is_named_and_the_next_run_asks_the_next_size(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """c163894: an xdist worker died in collection ('node down') inside a 1.453 GB claim; the run 'exited' nonzero.
+
+    On Windows the job's commit limit fails the allocation instead of the box killing the tree, so the record says
+    ``exit``. A nonzero exit whose peak reached the claim is out of memory AT that size: it is learned as a memory
+    kill (the next claim grows) and named with its door. PLANTED CONTROL: the same exit far below the claim, or
+    exiting 0 at it, teaches its plain peak and names nothing.
+    """
+    monkeypatch.setattr(verifybox, '_repo', lambda _root: 'https://g/oom.git')
+    (tmp_path / 'tests').mkdir()
+    (tmp_path / 'tests' / 'test_a.py').write_text('', encoding='utf-8')
+    files = verifybox.selection_files(tmp_path, ['tests'])
+    boxed_argv = ['py', '-m', 'lab_commons.box', 'run', '--cpu', '1', '--mem-gb', '1.453', '--wall', '9', '--', 'x']
+    assert verifybox.claimed_mem_gb(boxed_argv) == pytest.approx(1.453)
+    assert verifybox.claimed_mem_gb(['py', '-m', 'pytest']) == 0.0
+    record = tmp_path / 'o.json'
+    write_ended(record, box.ProcessEnd(1, 'exit', int(1.40 * GB), 1.0, 10.0, 'fake', 'k', None))
+    named = verifybox.learn_ended(tmp_path, ['tests'], record, claim_gb=1.453)
+    assert len(named) == 1, named
+    assert 'out of memory at 1.453 GiB' in named[0], named
+    assert 'worker_mem' in named[0], named  # the doors: a declared peak,
+    assert 're-run' in named[0], named  # or the next size
+    grown = verifybox.selection_mem_gb('https://g/oom.git', files, 1)
+    assert grown >= 1.453 * learned.OOM_GROWTH, grown
+    write_ended(record, box.ProcessEnd(1, 'exit', int(0.3 * GB), 1.0, 10.0, 'fake', 'k', None))
+    assert verifybox.learn_ended(tmp_path, ['tests'], record, claim_gb=1.453) == (), 'PLANTED: a failure far below'
+    write_ended(record, box.ProcessEnd(0, 'exit', int(1.40 * GB), 1.0, 10.0, 'fake', 'k', None))
+    assert verifybox.learn_ended(tmp_path, ['tests'], record, claim_gb=1.453) == (), 'PLANTED: a pass at the claim'
