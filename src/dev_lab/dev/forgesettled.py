@@ -130,7 +130,7 @@ class SettledHistories:
         self.prefetch(shas)
         wanted = [sha for sha in shas if sha in self._kept and sha not in self._probed]
         with ThreadPoolExecutor(max_workers=READERS) as pool:
-            list(pool.map(lambda sha: self._fresh(sha, copy.copy(self._client)), wanted))
+            list(pool.map(self._fresh, wanted, [copy.copy(self._client) for _ in wanted]))
 
     def _fresh(self, sha: str, client: Client) -> tuple[CommitStatus, ...]:
         found = self(sha)
@@ -139,7 +139,7 @@ class SettledHistories:
                 return found
             self._probed.add(sha)
         path = f'{client.repo}/commits/{sha}/statuses' if client.backend is GITHUB else f'{client.repo}/statuses/{sha}'
-        newest = client.call('GET', f'{path}?{client.backend.page_param}=1') or []
+        newest: list[dict[str, Any]] = client.call('GET', f'{path}?{client.backend.page_param}=1') or []
         kept = max((one.id for one in found), default=0)
         if not any(int(raw.get('id') or 0) > kept for raw in newest):
             return found

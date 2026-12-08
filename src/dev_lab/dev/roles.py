@@ -49,6 +49,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
@@ -64,7 +65,7 @@ from lab_commons.hpc.needsets import BASE
 
 from dev_lab.dev._forgebackends import backend_for
 from dev_lab.dev.family import declared_table
-from dev_lab.dev.forge import _GIT, Forge, UnreadableRemote, forge_from_remote, forge_of_url
+from dev_lab.dev.forge import Forge, UnreadableRemote, forge_from_remote, forge_of_url
 from dev_lab.dev.partrows import needs_of_row, row_part
 from dev_lab.dev.retired import family
 
@@ -108,6 +109,9 @@ __all__ = [
     'roles_of',
     'roles_of_url',
 ]
+
+#: The git executable every read here runs.
+_GIT: Final = shutil.which('git') or 'git'
 
 TESTS: Final = 'tests'
 REVIEW: Final = 'review'
@@ -503,7 +507,8 @@ def optional_needs_each(root: Path, shas: Iterable[str]) -> dict[str, frozenset[
         )  # fmt: skip
     except OSError, subprocess.SubprocessError:
         return {sha: optional_needs_at(root, sha) for sha in shas}
-    out, at, each = done.stdout, 0, {}
+    out, at = done.stdout, 0
+    each: dict[str, frozenset[str]] = {}
     for sha in shas:
         end = out.index(b'\n', at)
         header = out[at:end].split()

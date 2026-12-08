@@ -54,13 +54,14 @@ import dataclasses
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fnmatch import fnmatchcase
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, cast
 
 import lab_commons.launch as _door
 from lab_commons.compute.durable import durable_text
@@ -68,7 +69,6 @@ from lab_commons.compute.durable import durable_text
 from dev_lab.dev import footprint, lockreach
 from dev_lab.dev.fetchedrefs import tip_of
 from dev_lab.dev.footprint import ALWAYS, LOCK, Footprints, declared, test_files
-from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgeclaim import CLAIMED, Claim, assess
 from dev_lab.dev.forgecoalesce import WAITING_BEHIND, earlier_tips
 from dev_lab.dev.forgestatus import CARRIED_FROM, DOCS_ONLY, CommitStatus, status_history, status_post
@@ -100,6 +100,9 @@ __all__ = [
     'read_by',
     'read_by_each',
 ]
+
+#: The git executable every read here runs.
+_GIT: Final = shutil.which('git') or 'git'
 
 #: The states that are a part's verdict; ``pending`` is a claim and ``error`` a release.
 SETTLED: Final = frozenset({'success', 'failure'})
@@ -237,9 +240,13 @@ def _kept(root: Path) -> dict[str, bool] | None:
         saved = json.loads(path.read_text(encoding='utf-8'))
     except OSError, ValueError:
         return {}
-    if not isinstance(saved, dict) or saved.get('code') != _CODE or not isinstance(saved.get('answers'), dict):
+    if not isinstance(saved, dict):
         return {}
-    return {pair: told for pair, told in saved['answers'].items() if isinstance(told, bool)}
+    kept = cast('dict[str, object]', saved)
+    answers = kept.get('answers')
+    if kept.get('code') != _CODE or not isinstance(answers, dict):
+        return {}
+    return {str(pair): told for pair, told in cast('dict[object, object]', answers).items() if isinstance(told, bool)}
 
 
 def _keep(root: Path, answers: dict[str, bool]) -> None:

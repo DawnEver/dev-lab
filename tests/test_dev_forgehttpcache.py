@@ -60,7 +60,7 @@ def test_an_expired_read_is_conditional_and_a_304_answers_the_held_body(server) 
     assert gets[1]['headers']['If-None-Match'] == 'W/"abc"'
 
 
-def test_a_write_expires_the_repositorys_answers_so_the_next_read_asks_again(server) -> None:
+def test_a_write_expires_the_repositories_answers_so_the_next_read_asks_again(server) -> None:
     Recorder.etags[_PULLS] = '"v1"'
     answer('GET', _PULLS, (200, [{'number': 1}]), (200, [{'number': 1}, {'number': 2}]))
     answer('PATCH', '/repos/o/r/pulls/1', (200, {'number': 1}))
@@ -124,7 +124,11 @@ def test_a_cache_entry_older_than_the_last_write_is_not_fresh(tmp_path) -> None:
 
 def test_the_hearers_tick_reads_each_path_once_across_its_sessions(server) -> None:
     answer('GET', '/api/v1/repos/o/r/pulls', (200, []))
-    built = remembering(lambda forge: Client(forge, 'T', transport=Loopback(server), sleep=lambda _s: None))
+
+    def client(forge: Forge) -> Client:
+        return Client(forge, 'T', transport=Loopback(server), sleep=lambda _s: None)
+
+    built = remembering(client)
     built(GITEA).call('GET', '/api/v1/repos/o/r/pulls')
     built(GITEA).call('GET', '/api/v1/repos/o/r/pulls')
     assert len(_gets()) == 1
