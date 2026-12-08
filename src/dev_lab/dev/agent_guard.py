@@ -55,6 +55,7 @@ from dev_lab.dev.agent_wiring import (
     RULES_REL,
     SETTINGS_REL,
     SHELL_TOOLS,
+    TRANSPORTS,
     WireRefused,
     declared,
     rows,
@@ -500,7 +501,7 @@ def report_guard(argv: list[str] | None = None) -> int:
     parser.add_argument('--force', action='store_true', help='with --install: replace an engine not shipped here')
     parser.add_argument(
         '--transport',
-        choices=('command', 'http'),
+        choices=TRANSPORTS,
         help="with --install: this checkout's hook transport, written into its tracked settings (default: keep it)",
     )
     args = parser.parse_args(argv)

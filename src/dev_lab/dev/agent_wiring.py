@@ -57,6 +57,7 @@ __all__ = [
     'SERVICE_WIRE',
     'SETTINGS_REL',
     'SHELL_TOOLS',
+    'TRANSPORTS',
     'WIRING',
     'WRITE_TOOLS',
     'Row',
@@ -161,6 +162,8 @@ HOOK_COMMAND: Final = hook_command(DENY_FRONT)
 #: whose query names the door (:data:`SERVICE_START`). The other events fail open as their command rows do today;
 #: the tool ignores ``onFailure`` on Stop and SubagentStop.
 HOOK_TRANSPORT: Final[str] = 'command'
+#: Every transport a checkout may choose (``agent_guard --install --transport``).
+TRANSPORTS: Final = ('command', 'http')
 #: Loopback only. ONE DECLARED PORT: the committed settings carry the URL and the tool interpolates no variable into
 #: it, so a random port could not reach the rows; a second user's service on the box is told apart by the token.
 SERVICE_HOST: Final = '127.0.0.1'
@@ -530,7 +533,7 @@ def _row(event: str, matcher: str | None, command: str, transport: str) -> Row:
         return Row(event, matcher, command, HOOK_TIMEOUT_S)
     if transport == 'http':
         return Row(event, matcher, '', HOOK_TIMEOUT_S, url=service_url(event), blocks=event == 'PreToolUse')
-    msg = f"hook transport {transport!r} is neither 'command' nor 'http' (agent_wiring.HOOK_TRANSPORT)"
+    msg = f'hook transport {transport!r} is not one of {TRANSPORTS} (agent_wiring.TRANSPORTS)'
     raise ValueError(msg)
 
 
