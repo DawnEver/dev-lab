@@ -62,7 +62,7 @@ class Constant:
 def catalogue(source: str) -> tuple[dict[str, Quantity], dict[str, tuple[str, str]], dict[str, Constant]]:
     """The catalogue *source*'s quantities, port domains (effort, flow) and constants, each one checked."""
     data = tomllib.loads(source)
-    quantities = {}
+    quantities: dict[str, Quantity] = {}
     for name, row in data.get('quantity', {}).items():
         where = f'quantity.{name}'
         unit = _coherent_unit(row['unit'], where)
@@ -72,7 +72,7 @@ def catalogue(source: str) -> tuple[dict[str, Quantity], dict[str, tuple[str, st
             refuse('IR-DIMENSION-MISMATCH', where, f'unit {row["unit"]} has dimension {measured}')
         db = (float(row['db_reference']), int(row['db_scale'])) if 'db_reference' in row else None
         quantities[name] = Quantity(name, row['unit'], dimension, db)
-    domains = {}
+    domains: dict[str, tuple[str, str]] = {}
     for name, row in data.get('port_domain', {}).items():
         effort, flow = quantities[row['effort']], quantities[row['flow']]
         # A domain declaring power_conjugate = false (thermal: T x heat flow is a pseudo-power) skips the check.

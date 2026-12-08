@@ -178,7 +178,9 @@ class Module:
     dims: dict[str, tuple[int | None, int | None]]
     python: str = ''  # the importable module holding its generated Python
     terms: tuple[str, ...] = ()  # the terms files its enums read, repo-relative (a freshness source)
-    registries: dict[str, tuple[str, ...]] = field(default_factory=dict)  # [registry.<R>] constructors, as written
+    registries: dict[str, tuple[str, ...]] = field(
+        default_factory=dict[str, tuple[str, ...]]
+    )  # [registry.<R>] constructors, as written
 
 
 @dataclass(frozen=True)
