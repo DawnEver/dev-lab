@@ -401,3 +401,27 @@ def test_a_frame_leaves_no_state_in_the_held_shell_for_the_next_one() -> None:
     first, rest = done.stdout.split('__SSHHOLD_a_0\n', 1)
     assert first.strip() == 'in:leaked'
     assert sshholdwire.split_marker(rest, 'b') == ('after:clean\n', 0)
+
+
+@pytest.mark.parametrize(
+    'said', ['sudo: a password is required\n', 'Failed to restart x.service: Interactive authentication required.\n']
+)
+def test_a_run_refused_by_sudo_or_polkit_names_the_allowed_systemctl_forms(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], said: str
+) -> None:
+    """A sudo or polkit refusal names the ops account's allowed systemctl forms.
+
+    MEASURED 2026-12-07 (forge-a1): `sudo -n <python> -m dev_lab.ops ... upgrade --follow` asked for a password.
+    """
+    from dev_lab.dev import sshhold  # noqa: PLC0415
+    from dev_lab.ops.installunits import RELOCK_NOW, UPGRADE_NOW  # noqa: PLC0415
+
+    monkeypatch.setattr(sshhold, 'run_command', lambda *_a, **_k: (said, 1))
+    assert sshhold.main(['run', 'ops@forge.example', 'sudo', '-n', 'x']) == 1
+    out = capsys.readouterr()
+    door = out.out + out.err
+    assert 'Door:' in door
+    assert UPGRADE_NOW in door
+    assert RELOCK_NOW in door
+    assert UPGRADE_NOW == 'sudo -n /usr/bin/systemctl restart --no-block dev-lab-ops-upgrade-follow.service'
+    assert RELOCK_NOW == 'sudo -n /usr/bin/systemctl restart --no-block dev-lab-ops-relock.service'
