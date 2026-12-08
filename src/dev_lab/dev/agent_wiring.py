@@ -152,8 +152,10 @@ HOOK_COMMAND: Final = hook_command(DENY_FRONT)
 #: on-access scanner prices at 1-3 s a call. ``'http'`` renders every event but :data:`SELF_HEAL_EVENT` as an HTTP
 #: hook to the resident per-user service (:mod:`dev_lab.dev.hookserve`), which holds the engine and the dispatcher
 #: loaded and answers with the same rules and the same rows -- no process per call. The session start stays a
-#: command: it starts the service (:data:`SERVICE_WIRE`), once per session. Flip this and re-run
-#: ``agent_guard --install``; never both transports at once.
+#: command: it starts the service (:data:`SERVICE_WIRE`), once per session. This is the COMMITTED DEFAULT; a checkout
+#: chooses its own with ``agent_guard --install --transport http|command``, which rewrites the tracked settings'
+#: rows for that checkout, so exactly one set of rows exists (settings.local.json never carries a hook row: the
+#: tool merges both files' rows, and every hook would run twice).
 #: FAIL CLOSED WHERE A GUARD STANDS: an unreachable service is a NON-BLOCKING error to the tool, so every PreToolUse
 #: row carries ``onFailure: block`` (Claude Code 2.1.295+): the call is refused and the tool's error names the URL,
 #: whose query names the door (:data:`SERVICE_START`). The other events fail open as their command rows do today;
@@ -305,9 +307,9 @@ class Wire:
 
 _STOPS: Final = ('Stop', 'SubagentStop')
 
-#: The service's start at session start (``HOOK_TRANSPORT == 'http'`` only): a guard, so it runs first and inline --
-#: every later row of the session reaches the service it starts.
-SERVICE_WIRE: Final = Wire(('SessionStart',), 'dev_lab.dev.hookserve', ('session-start',), may_block=True)
+#: The service's start at session start, under the http transport only: its OWN command row (:func:`rows`), not a
+#: handler of the dispatcher, so the transport is a fact of the checkout's settings alone and never of the package.
+SERVICE_WIRE: Final = f'node "$CLAUDE_PROJECT_DIR/{LAUNCHER_REL}" -m dev_lab.dev.hookserve session-start'
 
 #: THE WIRING, ONE TABLE, AND EACH CHECK HAS ONE TRIGGER. Before every shell call: no handler -- a check judging a
 #: command is an engine deny row, so a shell call starts one interpreter (the journal door asks Python only on a
@@ -369,7 +371,6 @@ WIRING: Final = (
     Wire(('SessionStart',), 'dev_lab.dev.remretired', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.taskmodules', ('session-start',), once=True, detached=True),
     Wire(('SessionStart',), 'dev_lab.dev.machinehooks', ('SessionStart',), once=True, detached=True),
-    *((SERVICE_WIRE,) if HOOK_TRANSPORT == 'http' else ()),
 )
 
 
@@ -552,4 +553,6 @@ def rows(root: Path | None = None, transport: str = HOOK_TRANSPORT) -> tuple[Row
         tools = tuple(dict.fromkeys(tool for wire in wires for tool in wire.tools))
         matcher = None if any(not wire.tools for wire in wires) else '|'.join(tools)
         out.append(_row(event, matcher, dispatch_command(event), transport))
+    if transport == 'http':
+        out.append(Row(SELF_HEAL_EVENT, None, SERVICE_WIRE, HOOK_TIMEOUT_S))
     return tuple(out)

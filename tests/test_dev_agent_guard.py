@@ -881,3 +881,31 @@ def test_a_quarantined_venv_python_names_the_rebuild_door(tmp_path: Path) -> Non
     assert 'likely antivirus quarantine' in done.stderr
     assert '-m dev_lab.dev.dep --sync' in done.stderr
     assert 'node scripts/setup/setup.js' in done.stderr
+
+
+def _urls(settings: dict) -> list[str]:
+    return [h.get('url', '') for es in settings['hooks'].values() for e in es for h in e['hooks'] if h.get('url')]
+
+
+def test_a_checkout_chooses_its_transport_and_keeps_exactly_one_set_of_rows(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``--transport http`` rewires the tracked settings for this checkout; settings.local.json gets no hook row."""
+    monkeypatch.setattr(Path, 'home', lambda: repo / 'home')
+    _declare(repo)
+    assert agent_guard.report_guard(['--repo', str(repo), '--install', '--transport', 'http']) == 0
+    tracked = json.loads((repo / agent_wiring.SETTINGS_REL).read_text(encoding='utf-8'))
+    assert _urls(tracked)
+    assert not any(agent_wiring.DISPATCH_MODULE in json.dumps(e) for e in tracked['hooks']['PreToolUse'])
+    assert 'hookserve session-start' in json.dumps(tracked['hooks']['SessionStart'])
+    local = json.loads((repo / '.claude' / 'settings.local.json').read_text(encoding='utf-8'))
+    assert 'hooks' not in local
+    assert agent_wiring.SERVICE_TOKEN_ENV in local['env']
+    assert agent_guard.guard_installation(repo).verdict == agent_guard.GUARDED
+    agent_guard.install_guard(repo)  # no choice keeps the checkout's
+    assert json.loads((repo / agent_wiring.SETTINGS_REL).read_text(encoding='utf-8')) == tracked
+    agent_guard.install_guard(repo, transport='command')
+    back = json.loads((repo / agent_wiring.SETTINGS_REL).read_text(encoding='utf-8'))
+    assert not _urls(back)
+    assert 'hookserve' not in json.dumps(back)
+    assert agent_guard.guard_installation(repo).verdict == agent_guard.GUARDED

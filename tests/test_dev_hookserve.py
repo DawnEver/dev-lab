@@ -179,3 +179,11 @@ def test_the_service_answers_over_loopback_http(tmp_path: Path) -> None:
     finally:
         server.shutdown()
         service.close()
+
+
+def test_health_prints_one_line_when_up(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    monkeypatch.setattr(hookserve, 'health', lambda *_a, **_k: True)
+    assert hookserve.main(['health']) == 0
+    out = capsys.readouterr().out.strip().splitlines()
+    assert len(out) == 1
+    assert 'up' in out[0]

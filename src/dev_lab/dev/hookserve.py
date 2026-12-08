@@ -21,7 +21,7 @@ command row's broken-guard branch does: the kit's repair invocations pass, every
 Verbs: ``serve`` runs the service in the foreground; ``start`` starts it detached unless one answers and waits for
 its health (the hand door, :data:`~dev_lab.dev.agent_wiring.SERVICE_START`); ``session-start`` is the dispatcher row
 (:data:`~dev_lab.dev.agent_wiring.SERVICE_WIRE`) doing the same and writing the checkout's token, once per session;
-``health`` exits 0 when the service answers; ``stop`` asks it to exit.
+``health`` prints one status line and exits 0 when the service answers; ``stop`` asks it to exit.
 """
 
 from __future__ import annotations
@@ -398,7 +398,9 @@ def main(argv: list[str] | None = None) -> int:
                 emit(json.dumps({'systemMessage': f'{said}; {wired}'}))
             return 0
         case ['health']:
-            return 0 if health(port) else 1
+            up = health(port)
+            emit(f'[hookserve] {"up" if up else "NOT UP"} on {SERVICE_HOST}:{port}', err=not up)
+            return 0 if up else 1
         case ['stop']:
             return 0 if _request('POST', '/stop', port, token()) == 200 else 1  # noqa: PLR2004 -- HTTP OK
         case _:
