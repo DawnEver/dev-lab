@@ -552,9 +552,7 @@ def _shipping(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, 
     monkeypatch.setattr(forgeship, 'forge_from_remote', lambda _root: SimpleNamespace(repo='r'))
     big, root = home / 'big', home / 'repo'
     root.mkdir()
-    table = (
-        f'[tool.dev_lab.integrator]\nintegration = "{INTEGRATION_REF}"\n'  # declared first: tests append to artefacts
-    )
+    table = f'[tool.dev_lab.integrator]\nintegration = "{INTEGRATION_REF}"\n'  # declared first: tests append to it
     table += f'[tool.lab_commons.artefacts]\nbackend = "folder"\nremote = "{big.as_posix()}"\nthreshold = "1 MiB"\n'
     table += 'member_index_max_members = 100\nmember_index_max = "65536 B"\nmember_index_max_path = "4096 B"\n'
     (root / 'pyproject.toml').write_text(table, encoding='utf-8')
