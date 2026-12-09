@@ -344,6 +344,7 @@ def candidates(
     waived: Callable[[str], frozenset[str]] = lambda _: frozenset(),
     prefetch: Callable[[Iterable[str]], None] = lambda _: None,
     declare: Callable[..., Declared] = declared_request,
+    spent: Callable[[], bool] = lambda: False,
     judging: Callable[[], bool] = lambda: True,
     history: Callable[[str], Sequence[CommitStatus]] = lambda _: (),
     prefetch_ages: Callable[[Iterable[str]], None] = lambda _: None,
@@ -383,6 +384,10 @@ def candidates(
 
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
+
+    THE SWEEP IS WITHIN THE TICK'S SLICE: once *spent* says so, no further ref is swept but the integration branch,
+    and one line says how far it got (:data:`SLICE_SPENT`); the requests, read before the sweep, are all offered.
+    Measured 2026-12-03 (Ada): a serve swept for its whole 40-min wall, claimed nothing and said nothing.
     """
     if (tests := roles_at(root).kind(TESTS)) != HPC:
         say(f'[serve] the family binds {repo} tests to "{tests}": its parts are never offered here')
@@ -411,7 +416,11 @@ def candidates(
     walked = walks(root, {sha: '' if ref == policy.integration else policy.integration for ref, sha, *_ in served})
     prefetch_ages(sha for walk in walked.values() for sha, _ in walk)
     unjudged = 0
+    swept = 0
     for ref, sha, kind, labels, number, pr_author in served:
+        if ref != policy.integration and spent():
+            continue
+        swept += 1
         judged = judging()
         if not judged:  # the git budget is spent: its forge-derived parts, listed whole and unjudged
             unjudged += 1
@@ -455,6 +464,8 @@ def candidates(
             )
             for platform in needed
         ]
+    if swept < len(served):
+        say(f'[serve] {SLICE_SPENT}: candidates swept {swept} of {len(served)} served refs; the rest next tick')
     if unjudged:
         say(f'[serve] {unjudged} of {len(served)} refs listed unjudged: the local git budget was spent')
     found += requested
