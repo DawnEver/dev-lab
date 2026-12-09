@@ -7,6 +7,7 @@ The staleness reading is ``lockcheck.stale`` -- the one staleness reading -- so 
 
 from __future__ import annotations
 
+import importlib
 import os
 import shutil
 import subprocess
@@ -428,9 +429,11 @@ def test_no_integration_branch_is_a_named_refusal(tmp_path: Path) -> None:
 
 def test_no_serve_tick_relocks_each_forges_ci_does() -> None:
     """D129: freshness is ONE party's -- the CI relock job -- so the serve tick carries no relock step."""
-    assert not hasattr(forgeservesteps, 'relock')
+    with pytest.raises(AttributeError):
+        _ = importlib.import_module(forgeservesteps.__name__).relock
     assert 'relock' not in forgeservesteps.__all__
-    assert 'carry' not in vars(forgeservesteps)
+    with pytest.raises(AttributeError):
+        _ = importlib.import_module(forgeservesteps.__name__).carry
 
 
 def test_the_ci_relock_writes_the_lock_only_from_its_own_kit(monkeypatch, tmp_path: Path) -> None:

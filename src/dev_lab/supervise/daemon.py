@@ -33,9 +33,9 @@ having this module grow an opinion about files.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib.metadata
-import os
 import shlex
 import signal
 import sys
@@ -46,7 +46,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from types import FrameType
-from typing import Any, Final
+from typing import Any, Final, Protocol, runtime_checkable
 
 from lab_commons.box import NotAdmitted, Refused
 from lab_commons.log import emit
@@ -155,6 +155,20 @@ def _installed_version() -> str:
         return 'uninstalled'
 
 
+@runtime_checkable
+class _AtPath(Protocol):
+    """A box refusal naming its ledger (lab-commons' ``LedgerVersionRefused``, ``LedgerFull``)."""
+
+    path: object
+
+
+@runtime_checkable
+class _Behind(_AtPath, Protocol):
+    """A box refusal of a ledger behind this lab-commons' schema: its path and the version it found."""
+
+    found: object
+
+
 @dataclass
 class Loop:
     """Everything one running supervisor holds.
@@ -239,14 +253,16 @@ class Loop:
 
     def _migrated(self, exc: Refused) -> bool:
         """Whether *exc* is a ledger behind this lab-commons' schema that this process owns, now migrated once."""
-        path, found = getattr(exc, 'path', None), getattr(exc, 'found', None)
-        if not isinstance(path, Path) or not isinstance(found, int) or 'lab_commons.box migrate' not in str(exc):
+        if not isinstance(exc, _Behind) or 'lab_commons.box migrate' not in str(exc):
             return False
-        getuid = getattr(os, 'getuid', None)
-        try:
-            owned = getuid is not None and path.stat().st_uid == getuid()
-        except OSError:
-            owned = False
+        path, found = exc.path, exc.found
+        if not isinstance(path, Path) or not isinstance(found, int):
+            return False
+        owned = False
+        with contextlib.suppress(ImportError, OSError):
+            from os import getuid  # noqa: PLC0415 -- POSIX only: Windows has no owner id, so nothing is owned
+
+            owned = path.stat().st_uid == getuid()
         if not owned:
             return False
         emit(f'supervise: box ledger {path} is at schema version {found}; migrating it once', flush=True)
@@ -255,7 +271,7 @@ class Loop:
     def _refused(self, exc: Refused) -> None:
         """Log the refused cycle and alarm once per cause, naming the refusal's door."""
         emit(f'supervise: skipped, the box refused this cycle ({exc})', flush=True)
-        cause = f'{type(exc).__name__}:{getattr(exc, "path", "")}'
+        cause = f'{type(exc).__name__}:{exc.path if isinstance(exc, _AtPath) else ""}'
         if cause in self.alarmed:
             return
         self.alarmed.add(cause)

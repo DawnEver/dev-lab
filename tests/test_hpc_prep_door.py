@@ -459,6 +459,11 @@ def test_a_build_failing_on_a_broken_toolchain_heals_and_builds_once_more(
     _other, machine, ran = _broken_node(tmp_path / 'b', monkeypatch, heals=True)
     monkeypatch.setattr(tick, '_said', lambda *_a: '')
     monkeypatch.setattr(tick, '_runs', lambda *_a: True)
-    monkeypatch.setattr(tick, 'build', lambda step, *_a: setattr(step, 'output', 'link error') or 1)
+
+    def failing(step: steps.Step, *_a: object) -> int:
+        step.output = 'link error'
+        return 1
+
+    monkeypatch.setattr(tick, 'build', failing)
     assert tick.prep_build('alpha', home=tmp_path, config=machine) == 1
     assert not any('rustup toolchain uninstall' in line for line in ran)

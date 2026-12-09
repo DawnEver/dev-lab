@@ -17,6 +17,7 @@ host. The holder deletes the record on release.
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import json
 import os
@@ -120,7 +121,7 @@ def record(lock: Path) -> None:
     if (left := read(lock)) is not None:
         _reap(lock, left, gone(left) or 'gone (the OS freed its lock)')
     me = _me()
-    holder_path(lock).write_text(json.dumps(me.__dict__), encoding='utf-8')
+    holder_path(lock).write_text(json.dumps(dataclasses.asdict(me)), encoding='utf-8')
 
 
 def release(lock: Path) -> None:
