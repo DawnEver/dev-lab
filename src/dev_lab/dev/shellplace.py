@@ -62,17 +62,29 @@ _FOR: Final = re.compile(r'(?:^|[;&|\n(]\s*)for\s+([A-Za-z_]\w*)\s+in\s+([^;\n]*
 _REPO_LISTING: Final = re.compile(
     r'^"?\$\(\s*git\s+(?:ls-files\b|(?:diff|show|ls-tree)\b(?=[^)]*\s--name-only\b))[^()|;&`$<>]*\)"?$'
 )
+#: A word list of plain literal names: no separator, no ``..``, no expansion -- each item stays in the directory the
+#: target spells around it (#1760: ``for arm in 1 3; do ... > scratch/x/f-i$arm.toml``).
+_PLAIN_WORDS: Final = re.compile(r'^[\w.+,=@\s-]+$')
 #: What a repo-relative loop item stands for when the target is placed: a plain name below the line's cwd.
 LOOP_ITEM: Final = 'loop-item'
 
 
 def loop_variables(command: str) -> dict[str, bool]:
-    """Each ``for`` variable *command* binds, and whether its word list is a repo-relative listing (#1770).
+    """Each ``for`` variable *command* binds, and whether its items are resolved names below the line's cwd.
+
+    Resolved: a repo-relative listing (#1770) or plain literal names (#1760).
 
     Such an item is a path git prints relative to the checkout, so a target spelled from it is placed as a plain name
     below the line's cwd; any other word list (a literal, ``find``, a pipe, ``git -C <elsewhere>``) is unresolved.
     """
-    return {name: bool(_REPO_LISTING.match(words.strip())) for name, words in _FOR.findall(command)}
+    return {name: _resolved(words.strip()) for name, words in _FOR.findall(command)}
+
+
+def _resolved(words: str) -> bool:
+    """Whether every item of a ``for`` word list is a plain name below the line's cwd."""
+    if _REPO_LISTING.match(words):
+        return True
+    return bool(_PLAIN_WORDS.match(words)) and all(word.strip('.') for word in words.split())
 
 
 def unheld(spelled: str, command: str, env: Mapping[str, str]) -> str:
@@ -82,8 +94,9 @@ def unheld(spelled: str, command: str, env: Mapping[str, str]) -> str:
     name = next((one for one in names if one.casefold() not in held), names[0] if names else '')
     if name in loop_variables(command):
         return (
-            f'${name}, a loop variable whose word list is no repo-relative listing (only `$(git ls-files ...)` or a '
-            f'`--name-only` `git diff`/`show`/`ls-tree` of this checkout is resolved)'
+            f'${name}, a loop variable whose word list is no repo-relative listing nor plain literal names (only '
+            f'`$(git ls-files ...)`, a `--name-only` `git diff`/`show`/`ls-tree` of this checkout, or words without '
+            f'a separator or `..` are resolved)'
         )
     if re.search(rf'(?:^|[;&|\n]\s*){re.escape(name)}=', command):
         return f'${name}, assigned on this line from a computed value that is not resolved'

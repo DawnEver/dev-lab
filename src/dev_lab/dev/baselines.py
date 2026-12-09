@@ -1,18 +1,27 @@
-"""BASELINES LIVE IN THE RUN STORE -- a repo keeps ONE lock, never the data a test compares against.
+"""BASELINES LIVE IN THE OBJECT STORE -- a repo keeps the LOCKS, never the data a test compares against.
 
 User ruling 2026-11-24 (H2). Every recorded data file a test compares against (a golden, a reference curve, a
-vendor export) lives in the family's run store -- the content-addressed large-object store
-(:func:`dev_lab.dev.storage.run_objects`, ``[storage] objects``). The repo keeps :data:`LOCK`
-(``tests/baselines.lock``): one JSON row per baseline -- ``test`` (the test id comparing against it), ``sha256``
+vendor export) lives in the family's ONE store of lock-named objects (:func:`dev_lab.dev.storage.lock_objects`,
+``[storage] objects`` capped by ``objects_cap``). The repo keeps its locks -- :data:`LOCK`
+(``tests/baselines.lock``) by default, or any lock it declares (``references.lock`` of a case, below): one JSON
+row per baseline -- ``test`` (the test id comparing against it), ``sha256``
 (its content hash), ``name``, ``command`` (what produced it) and ``source_sha`` (the commit it was produced at).
 A test reads a baseline through the local cache, ``output/cache/<store>/baselines/<sha256>``, re-hashed on
 every read: a cache entry that no longer hashes is refetched, never served.
 
 THE DOOR, generic for any family repo::
 
-    python -m dev_lab.dev.baselines get <name> [<name> ...]      # fetch into the cache, print each path
-    python -m dev_lab.dev.baselines put <file> --name N --test T --command "<cmd>" [--source-sha S]
+    python -m dev_lab.dev.baselines get <name> [<name> ...] [--lock L]   # fetch into the cache, print each path
+    python -m dev_lab.dev.baselines put <file> --name N --test T --command "<cmd>" --kind K [--lock L] [--source-sha S]
     python -m dev_lab.dev.baselines verify [--commit <sha>]
+
+THE DOOR NAMES ITS LOCK. ``--lock`` is the repo-relative lock file the row lives in (default :data:`LOCK`); it must
+be one the repo declares (:func:`declared_locks`), so a consumer publishes data rows under its own
+``data/cases/<case>/references.lock``. ``put`` writes the row and uploads in ONE step through the one upload door
+(:mod:`dev_lab.dev._baselines_store`): only the sha256s THAT lock names are admitted, ``--kind`` is the object's
+class (``reference`` or ``raw-input``; anything regenerable is refused, ``ORACLE-SCOPE``), and an upload that would
+cross the family's cap is refused naming its size, the measured total and the cap (``ORACLE-CAPACITY``); a refused
+upload leaves the lock as it was. ``get`` reads only the rows of the lock it names.
 
 ``verify`` refuses (1) a malformed lock, (2) in a PRIVATE repo, a tracked DATA file under ``tests/`` (code and
 in-code expected values only, :func:`data_files`) -- a public repo keeps its synthetic fixtures in git, each scanned
@@ -49,21 +58,17 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import asdict, dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, Final, Protocol, cast
+from typing import Final, cast
 
 import lab_commons.launch as _door
-from lab_commons import storage
-from lab_commons.compute.store import Ref
 from lab_commons.log import emit
+from lab_commons.objects import STORE_ORDER, ObjectRefused
 
 from dev_lab.dev._baselines_scope import data_refusals
+from dev_lab.dev._baselines_store import Store, Undeclared, object_store
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.privatemarkers import repo_is_private
 from dev_lab.dev.reports import StepReport
-from dev_lab.dev.storage import run_objects
-
-if TYPE_CHECKING:
-    from lab_commons.objects import RcloneObjects
 
 __all__ = [
     'CACHE',
@@ -76,6 +81,7 @@ __all__ = [
     'Row',
     'Store',
     'Visibility',
+    'admitted',
     'data_files',
     'declared_locks',
     'get',
@@ -92,7 +98,7 @@ __all__ = [
     'write_lock',
 ]
 
-#: The one lock a repo keeps, relative to its root.
+#: The default lock, relative to the repo root; any lock the repo declares may be named instead.
 LOCK: Final = PurePosixPath('tests/baselines.lock')
 #: The local cache root, relative to the repo root; ``<store>/baselines/<sha256>`` beneath it.
 CACHE: Final = PurePosixPath('output/cache')
@@ -109,23 +115,6 @@ _NUMBER: Final = r'[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?'
 
 class LockRefused(ValueError):
     """The lock, a lookup in it, or a rewrite is refused -- the message names the row and the door."""
-
-
-class Store(Protocol):
-    """A content-addressed store: :meth:`put` a file and get its sha256; :meth:`get` those bytes back."""
-
-    @property
-    def name(self) -> str:
-        """The store's name in a lock row."""
-        ...
-
-    def put(self, path: Path) -> str:
-        """Store *path*; its sha256."""
-        ...
-
-    def get(self, sha256: str, dest: Path) -> Path:
-        """The bytes of *sha256* written to *dest*."""
-        ...
 
 
 @dataclass(frozen=True)
@@ -181,25 +170,55 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def put(root: Path, source: Path, *, name: str, test: str, command: str, source_sha: str, store: Store) -> Row:
-    """Store *source* and lock it as *name* (replacing that name's row); the row written."""
-    row = Row(test=test, sha256=store.put(source), name=name, command=command, source_sha=source_sha)
-    lock = root / LOCK
-    write_lock(lock, [*(one for one in read_lock(lock) if one.name != name), row])
+def admitted(root: Path, lock: PurePosixPath) -> Path:
+    """The file of *lock* (repo-relative) when *root* declares it (:func:`declared_locks`); else refused by name."""
+    globs = declared_locks(root)
+    if lock.is_absolute() or '..' in lock.parts or not lock_matches(str(lock), globs):
+        msg = (
+            f'{lock} is not a lock this repo declares ({", ".join(globs)}): name a repo-relative lock it declares, '
+            'or declare it in pyproject.toml [tool.dev_lab.baselines] locks'
+        )
+        raise LockRefused(msg)
+    return root / lock
+
+
+def put(
+    root: Path, source: Path, *, lock: PurePosixPath, name: str, test: str, command: str, source_sha: str, kind: str,
+    store: Store,
+) -> Row:  # fmt: skip
+    """Lock *source* as *name* in the declared *lock* (replacing that name's row) and upload it as *kind*, in one step.
+
+    The row is written FIRST, so the door admits the object as named by *lock*; a refused upload restores the lock.
+    """
+    path = admitted(root, lock)
+    before = read_lock(path)
+    row = Row(test=test, sha256=_sha256(source), name=name, command=command, source_sha=source_sha)
+    rows = [*(one for one in before if one.name != name), row]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_lock(path, rows)
+    try:
+        store.put(source, lock={one.sha256 for one in rows}, kind=kind)
+    except BaseException:
+        if before:
+            write_lock(path, before)
+        else:
+            path.unlink()
+        raise
     return row
 
 
-def get(root: Path, name: str, *, store: Store) -> Path:
-    """The cached path of baseline *name*, fetched when the cache lacks it or no longer hashes."""
-    rows = {row.name: row for row in read_lock(root / LOCK)}
+def get(root: Path, name: str, *, lock: PurePosixPath, store: Store) -> Path:
+    """The cached path of baseline *name* of *lock*, fetched when the cache lacks it or no longer hashes."""
+    path = root / lock
+    rows = {row.name: row for row in read_lock(path)}
     if name not in rows:
-        msg = f'baseline {name!r} is not in {root / LOCK} ({sorted(rows)}); add it with {DOOR} put'
+        msg = f'baseline {name!r} is not in {lock} ({sorted(rows)}); add it with {DOOR} put --lock {lock}'
         raise LockRefused(msg)
     row = rows[name]
     cached = root / CACHE / store.name / 'baselines' / row.sha256
     if cached.is_file() and _sha256(cached) == row.sha256:
         return cached
-    store.get(row.sha256, cached)
+    store.get(row.sha256, cached, lock={one.sha256 for one in rows.values()})
     if _sha256(cached) != row.sha256:
         cached.unlink()
         msg = f'baseline {name!r}: the store returned bytes that do not hash to {row.sha256[:16]}; discarded'
@@ -230,30 +249,6 @@ def data_files(tracked: Iterable[str]) -> list[str]:
         if pure.parts[:1] == ('tests',) and pure.suffix not in CODE_SUFFIXES and pure.name not in CODE_NAMES:
             found.append(path)
     return sorted(found)
-
-
-@dataclass(frozen=True)
-class _RunStore:
-    """The family run store (:class:`lab_commons.objects.RcloneObjects`) as a :class:`Store`."""
-
-    name: str
-    objects: RcloneObjects
-
-    def put(self, path: Path) -> str:
-        return self.objects.put(path).sha256
-
-    def get(self, sha256: str, dest: Path) -> Path:
-        objects = self.objects
-        return objects.get(Ref(objects.backend, objects.key(sha256), 0, sha256), dest)
-
-
-def _run_store(root: Path) -> Store:
-    declared = storage.declared()
-    objects = run_objects(root, declared=declared)
-    if objects is None:
-        msg = 'the family declares no run store ([storage] objects); baselines have nowhere to live'
-        raise LockRefused(msg)
-    return _RunStore(str(declared.objects_remote), objects)
 
 
 def _git(root: Path, *args: str) -> str:
@@ -383,12 +378,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = parser.add_subparsers(dest='verb', required=True)
     fetch = sub.add_parser('get', help='fetch baselines into the local cache and print each path')
     fetch.add_argument('names', nargs='+')
+    fetch.add_argument('--lock', type=PurePosixPath, default=LOCK, help=f'the lock naming them (default {LOCK})')
     store = sub.add_parser('put', help='store a file and lock it')
     store.add_argument('file', type=Path)
     store.add_argument('--name', required=True)
     store.add_argument('--test', required=True, help='the test id comparing against it')
     store.add_argument('--command', required=True, help='the command that produced it')
     store.add_argument('--source-sha', default='', help='the commit it was produced at (default: HEAD)')
+    store.add_argument('--kind', required=True, choices=STORE_ORDER, help='the object class it is stored as')
+    store.add_argument(
+        '--lock', type=PurePosixPath, default=LOCK, help=f'the declared lock it goes in (default {LOCK})'
+    )
     hook = sub.add_parser('check-message', help='commit-msg row: refuse an unquoted staged rewrite')
     hook.add_argument('message_file', type=Path)
     check = sub.add_parser('verify', help='refuse a malformed lock, tracked test data, an unquoted rewrite')
@@ -397,16 +397,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     root = Path.cwd()
     try:
         if parsed.verb == 'get':
-            target = _run_store(root)
+            target = object_store(root)
             for name in parsed.names:
-                emit(str(get(root, name, store=target)))
+                emit(str(get(root, name, lock=parsed.lock, store=target)))
         elif parsed.verb == 'put':
             sha = parsed.source_sha or _git(root, 'rev-parse', 'HEAD').strip()
             row = put(
-                root, parsed.file, name=parsed.name, test=parsed.test, command=parsed.command, source_sha=sha,
-                store=_run_store(root),
+                root, parsed.file, lock=parsed.lock, name=parsed.name, test=parsed.test, command=parsed.command,
+                source_sha=sha, kind=parsed.kind, store=object_store(root),
             )  # fmt: skip
-            emit(f'locked {row.name} = {row.sha256} in {LOCK}')
+            emit(f'locked {row.name} = {row.sha256} in {parsed.lock}')
         elif parsed.verb == 'check-message':
             return _check_message(root, parsed.message_file.read_text(encoding='utf-8'))
         else:
@@ -414,7 +414,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             for line in refusals:
                 emit(f'baselines: refused -- {line}', err=True)
             return 1 if refusals else 0
-    except LockRefused as why:
+    except (LockRefused, ObjectRefused, Undeclared) as why:
         emit(f'baselines: refused -- {why}', err=True)
         return 1
     return 0

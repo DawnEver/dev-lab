@@ -49,7 +49,7 @@ from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.served import app_of_forge
-from dev_lab.ops.statelock import StateBusy
+from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.totp import STEP
 from dev_lab.ops.wavesweep import Pull
 
@@ -1167,6 +1167,12 @@ def test_status_params_must_be_an_object(host: Host) -> None:
         host.ask('status', params=[1])
 
 
+def test_a_status_read_answers_while_another_session_holds_the_role_lock(host: Host) -> None:
+    host.open()
+    with exclusive(host.server.state, what='break-glass tick'):  # a long tick or merge in another session
+        assert 'open' in host.ask('status')
+
+
 def test_a_request_the_role_lock_keeps_busy_is_audited_never_alerted(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1174,7 +1180,7 @@ def test_a_request_the_role_lock_keeps_busy_is_audited_never_alerted(
     host.open()
 
     @contextlib.contextmanager
-    def busy(state: Path) -> Iterator[None]:
+    def busy(state: Path, **_kw: object) -> Iterator[None]:
         msg = f'another break-glass session held {state / "role.lock"} for 60 s'
         raise StateBusy(msg)
         yield  # pragma: no cover
