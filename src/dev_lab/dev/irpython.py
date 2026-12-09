@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev import _ir_runtime
 from dev_lab.dev._ir_errors import refuse
-from dev_lab.dev._ir_metadata import member
+from dev_lab.dev._ir_metadata import enforced, member
 from dev_lab.dev.irmodel import CONSTANTS_MODULE
 
 if TYPE_CHECKING:
@@ -131,6 +131,8 @@ def _spec(ir: IR, f: Field, ref: TypeRef, here: str, *, name: str) -> str:
         parts += _scalar_keys(ir, f)
     elif f.quantity and ref.kind in ('float', 'complex'):  # a list of quantities: each item crosses the boundary
         parts.append(f'unit={ir.quantities[f.quantity].unit!r}')
+    if name and (checks := enforced(f)):
+        parts.append(f'checks={checks!r}')
     if name and f.unique_by:
         attrs = [f'r.{_py_attr(ir, ref, key)}' for key in f.unique_by]
         parts.append(f'key=lambda r: {attrs[0] if len(attrs) == 1 else f"({', '.join(attrs)})"}')

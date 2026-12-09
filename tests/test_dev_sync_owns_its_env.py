@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dev_lab.dev import _dep_project, _dep_python, dep
+from dev_lab.dev import _dep_project, _dep_python, dep, walls
 from dev_lab.dev._dep_project import own_interpreter as real_own_interpreter
 
 
@@ -306,7 +306,17 @@ def test_a_child_uv_runs_the_declared_interpreter_whatever_the_ambient_pin(tmp_p
     root = _pinned(tmp_path / 'r', '==3.14.*')
     env = _dep_python.declared_env(root, {'UV_PYTHON': '3.13', 'PATH': 'p'})
     assert env == {'UV_PYTHON': '==3.14.*', 'PATH': 'p'}
-    assert f'{_dep_python.DECLARED_RULE}: the inherited UV_PYTHON=3.13' in capsys.readouterr().err
+    said = capsys.readouterr().err
+    assert f'{_dep_python.DECLARED_RULE}: the inherited UV_PYTHON=3.13' in said
+
+
+def test_the_declared_interpreter_notice_is_no_wall_and_never_hides_the_refusal_beside_it(tmp_path, capsys) -> None:
+    """Ledger O64: the notice said "refused", so walls recorded it (no door) in place of the real refusal after it."""
+    _dep_python.declared_env(_pinned(tmp_path / 'r', '==3.14.*'), {'UV_PYTHON': '3.13'})
+    notice = capsys.readouterr().err
+    real = 'TREE-HAS-A-LIVE-RUN: refused -- a run executes from the tree\nDoor: re-run when it ends'
+    assert walls.rule_of(f'{notice}{real}') == 'TREE-HAS-A-LIVE-RUN'
+    assert walls.rule_of(f'XX-YY: refused\n{real}') == 'XX-YY', 'PLANTED CONTROL: a refusing line first still names it'
 
 
 def test_a_fitting_or_absent_pin_is_set_from_the_declaration_silently(tmp_path, capsys) -> None:

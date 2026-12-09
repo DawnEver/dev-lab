@@ -42,12 +42,13 @@ __all__ = ['ALL', 'CHECKS', 'DOORS', 'LARGE_DOOR', 'Check', 'main']
 
 #: pre-commit-hooks' own default for the large-file check, kept so a repo's measured threshold holds.
 DEFAULT_MAX_KB: Final = 500
-#: What a large-file finding names: keep the file out, or narrow the check where the repo declares it.
+#: What a large-file finding names: recorded data to the store; a curated card split, or the check narrowed.
 LARGE_DOOR: Final = (
-    'keep it out of git -- recorded data a test compares against goes to the object store '
+    'recorded data a test compares against stays out of git, in the object store '
     '(`python -m dev_lab.dev.baselines put <file> --name N --test T --command "<cmd>"`, one tests/baselines.lock '
-    'lock row; docs in dev_lab.dev.baselines) -- or narrow the check in the repo pyproject: a '
-    '[[tool.dev_lab.hooks.pre-commit]] row '
+    'lock row; docs in dev_lab.dev.baselines); a curated text card the repo keeps in git (its layout places it, '
+    'e.g. under data/): split it into cards each under the ceiling, or -- with the user receipt where the repo '
+    'freezes its hook table -- narrow the check in the repo pyproject: a [[tool.dev_lab.hooks.pre-commit]] row '
     'id = "filechecks" restating the base run with --exclude large-files=<path regex> or --max-kb N'
 )
 

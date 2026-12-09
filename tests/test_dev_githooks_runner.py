@@ -23,7 +23,15 @@ from dev_lab.dev.githooks import _gitread, runner
 from dev_lab.dev.githooks import main as githooks_main
 from dev_lab.dev.githooks._gitread import ZERO_SHA, parse_push_lines
 from dev_lab.dev.githooks.gitfailure import git_failed
-from dev_lab.dev.githooks.runner import IMPORT_ERROR_ENV, PUSH_URL_ENV, borrowed_interpreter, resolve, run_stage
+from dev_lab.dev.githooks.runner import (
+    IMPORT_ERROR_ENV,
+    PUSH_URL_ENV,
+    borrowed_interpreter,
+    pathspec_commit,
+    resolve,
+    rewrote_lines,
+    run_stage,
+)
 from dev_lab.dev.githooks.table import STAGES, Hook, HookTableError, base_rows, hook_table, merge
 from dev_lab.dev.metrics import PUSH, REFUSAL, read
 
@@ -1029,3 +1037,19 @@ def test_a_rewrite_during_a_merge_names_the_one_retry_command(repo: Path, capsys
     err = capsys.readouterr().err
     assert 'Door: git add a.py && git commit --no-edit' in err
     assert 'MERGE_MSG' in err
+
+
+def test_a_rewrite_in_a_pathspec_commit_names_the_pathspec_door_never_git_add() -> None:
+    """#1737 item 5 (option A, user ruling): ``git add`` would sweep another session's staged files into the commit.
+
+    PLANTED CONTROL: a plain commit (git's own ``index.lock``) still names ``git add``.
+    """
+    assert pathspec_commit({'GIT_INDEX_FILE': '/r/.git/next-index-4242.lock'})
+    assert not pathspec_commit({'GIT_INDEX_FILE': '/r/.git/index.lock'})
+    assert not pathspec_commit({})
+    row = Hook(stage='pre-commit', id='generate-changelog', run=('tool',))
+    said = rewrote_lines(row, ['CHANGELOG.md'], merging=False, pathspec=True)
+    assert 'Door: git commit -- CHANGELOG.md <the paths you committed>' in said
+    assert 'git add CHANGELOG.md' not in said
+    assert walls.names_its_door(said)
+    assert 'git add CHANGELOG.md' in rewrote_lines(row, ['CHANGELOG.md'], merging=False), 'PLANTED CONTROL'

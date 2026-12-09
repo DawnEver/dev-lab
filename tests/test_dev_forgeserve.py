@@ -540,7 +540,7 @@ def test_a_producing_host_keeps_publishing_its_card_while_the_producer_runs(monk
     forge, cards = _Forge(), []
     local = Work('integrate/main', SHA, 'windows', 'mine', ME, argv=('verify',))
     _serve(monkeypatch, tmp_path, _claimed(local), {'verify': _Proc(0, beats=3)}, forge, cards=cards)
-    during = cards[1:-1]  # the first card says the serve is claiming, the last is the one published after it
+    during = cards[2:-1]  # the serving card, then the round's; the last is the one published after the tick
     assert len(during) == 3, 'one card per heartbeat while producing'
     assert all(card.holds[0].startswith(f'{SHA[:12]} windows producing') for card in during)
     assert len([d for c, s, d in forge.posts if s == 'pending']) == 3, 'every beat inside the renew interval renews'
@@ -884,7 +884,7 @@ def test_every_tick_publishes_the_host_card(monkeypatch, tmp_path: Path) -> None
     cards: list = []
     ticked = TickReport((), (), ('tick',), (), (_waiting('pr', 1, 'not admitted: lacking cpu'),))
     _serve(monkeypatch, tmp_path, ticked, seat=SEAT, cluster=_Slurm, cards=cards, host='base')
-    _serving, card = cards  # the serving card before the tick, then the tick's
+    *_, card = cards  # the serving card, one per round, then the closing one: the last carries the tick
     assert (card.host, card.login, card.platform) == ('ada/alice', 'alice', 'base')
     assert card.supply == {'cpu': 64.0, 'mem_gb': 128.0, 'submits': 10.0}
     assert card.facts == {'partitions': {'defq': 2880}}
@@ -897,7 +897,7 @@ def test_the_card_carries_the_probed_tools_never_the_declarations(monkeypatch, t
     cards: list = []
     found = Presence('femm', present=False, evidence=(Evidence('find', 'not found', NOW.isoformat()),))
     _serve(monkeypatch, tmp_path, TickReport((), (), ()), cards=cards, present=lambda _root: {'femm': found})
-    _serving, card = cards
+    *_, card = cards  # the serving card, one per round, then the closing one: the last carries the tick
     assert card.tools == {'femm': found.row()}
     assert card.tools_present() == frozenset(), 'absent as probed, whatever a machine file declares'
 
@@ -1484,12 +1484,12 @@ def test_a_cluster_host_publishes_its_card_before_each_run_it_advances(monkeypat
     """A run's gather, route, post or submit is slow; the card goes out before each, so a live host is never STALE.
 
     Ada 2026-10-17: one tick spent 47 min advancing runs with the card published only at its end, and
-    ``forge queue`` called the live host down. PLANTED CONTROL: a tick with no run publishes the serving card and
-    the tick's.
+    ``forge queue`` called the live host down. PLANTED CONTROL: a tick with no run publishes the serving card, its
+    round's card and the tick's.
     """
     cards: list = []
     _serve(monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm, cards=cards, host='base')
-    assert len(cards) == 2
+    assert len(cards) == 3
     shas = _runs_on_disk(monkeypatch, tmp_path, 2)
     published_before: list[int] = []
 
@@ -1502,8 +1502,8 @@ def test_a_cluster_host_publishes_its_card_before_each_run_it_advances(monkeypat
     report, _said, _alarms = _serve(
         monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm, cards=cards, host='base'
     )
-    assert published_before == [2, 3], 'a fresh card before every run, after the serving card'
-    assert len(cards) == 4, 'and the tick card at its end'
+    assert published_before == [3, 4], 'the serving and round cards, then a fresh card before every run'
+    assert len(cards) == 5, 'and the tick card at its end'
     assert sorted(report.in_flight) == shas
 
 

@@ -162,6 +162,24 @@ def test_the_admit_door_exits_one_with_the_refusal(repo: Path) -> None:
     assert hook_install.report_installation(['--admit'], stdin=io.BytesIO(payload), stdout=io.BytesIO()) == 0
 
 
+def test_a_shim_of_ours_another_kit_rendered_still_runs_its_stages_and_is_admitted(repo: Path) -> None:
+    """dev-lab #1802: a shim another kit rendered still execs ``githooks run``, so the guard admits it.
+
+    The JUDGING kit's rendering differs once a kit moved since the install (e.g. a verify that synced the venv); the
+    follow rewires it. PLANTED CONTROLS: a removed shim and a foreign hook run no family stage and are refused.
+    """
+    payload = json.dumps(_payload('git push origin HEAD', repo)).encode()
+    hook_install.install(repo)
+    slot = hook_install.hook_installation(repo).stages[0].path
+    slot.write_text(slot.read_text(encoding='utf-8') + '# rendered by another kit\n', encoding='utf-8', newline='\n')
+    assert hook_install.unwired(repo), 'the follow still sees it stale and rewires it'
+    assert hook_install.report_installation(['--admit'], stdin=io.BytesIO(payload), stdout=io.BytesIO()) == 0
+    slot.write_text('#!/bin/sh\nexit 0\n', encoding='utf-8', newline='\n')
+    assert hook_install.report_installation(['--admit'], stdin=io.BytesIO(payload), stdout=io.BytesIO()) == 1
+    slot.unlink()
+    assert hook_install.report_installation(['--admit'], stdin=io.BytesIO(payload), stdout=io.BytesIO()) == 1
+
+
 def test_the_row_asks_the_installer_and_prefilters_every_verb() -> None:
     row = rules_by_id(DENY_RULES)[_hook_admit.RULE_ID]
     assert row.asks == 'dev_lab.dev.hook_install'

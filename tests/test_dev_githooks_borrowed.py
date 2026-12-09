@@ -15,6 +15,7 @@ from pathlib import Path
 
 import pytest
 
+from dev_lab.dev import walls
 from dev_lab.dev.githooks._gitread import ZERO_SHA
 from dev_lab.dev.githooks.runner import run_stage
 from dev_lab.dev.githooks.table import ADVISORY, STAGES, Hook, base_rows, hook_table, merge
@@ -148,3 +149,19 @@ def test_a_borrowed_kit_behind_the_targets_lock_launches_no_bootstrap(
     if not launched:
         assert 'dev_lab.dev.venvfollow --root' in said
         assert 'dev_lab.dev.dep --bootstrap' in said
+
+
+def test_the_no_venv_refusal_names_its_bootstrap_door_on_a_line_the_walls_read_as_a_door(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """dev-lab #1801: the door folded onto the cause line was recorded as a wall naming no door (UNNAMED-REFUSAL).
+
+    The door is a line of its own after the cause, the form :func:`dev_lab.dev.walls.names_its_door` reads.
+    """
+    own = Hook(stage='pre-commit', id='ruff', run=('ruff', 'check'), always_run=True)
+    assert run_stage('pre-commit', root=repo, hooks=(own,), runner=_Recorder(), borrowed=True) == 1
+    said = capsys.readouterr().err
+    assert walls.names_its_door(said), said
+    door = next(line for line in said.splitlines() if 'dep --bootstrap' in line)
+    assert door.startswith('[githooks] pre-commit: Door: '), door
+    assert not walls.names_its_door(said.splitlines()[0]), 'PLANTED CONTROL: the cause line alone names no door'

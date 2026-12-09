@@ -213,16 +213,20 @@ VERBS: Final = (
         'agent',
         (
             '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
-            '| --check] [--module <path>]'
+            '| --check | --migrate-claims [--dry-run]] [--module <path>]'
         ),
-        "the task's work queue; --check names every open task under a week; --module: the task carrying a row's owner",
+        (
+            "the task's work queue; --check names every open task under a week; --migrate-claims moves pre-D164 "
+            "session-keyed claims to their seat; --module: the task carrying a row's owner"
+        ),
     ),
     (
         'next',
         'agent',
         '[--module <path>] [--seat <seat>] [--defer B<n>]... [--reason "<why>"]',
         (
-            "this session's claimed item, else the first open one its seat may take, claimed; --defer skips items "
+            "this seat's claimed item (any of its sessions'), else the first open one it may take, claimed; "
+            '--defer skips items '
             'this session cannot take, journaled with --reason, while the item is unchanged (PROPOSED)'
         ),
     ),
@@ -454,6 +458,8 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
     root = ledger()
     if args.verb == 'backlog' and args.check:
         return taskbacklog.check(root) or '[task] every open task holds a week of work'
+    if args.verb == 'backlog' and args.migrate_claims:
+        return taskbacklog.migrate_claims(root, dry_run=args.dry_run)
     said = ''
     if args.module:
         owner = taskmodules.module_owner(root, args.module)
@@ -569,6 +575,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser.add_argument('--replace-hand-edit', action='store_true')
     parser.add_argument('--live-only', action='store_true')
     parser.add_argument('--check', action='store_true')
+    parser.add_argument('--migrate-claims', action='store_true')
     parser.add_argument('--source')
     parser.add_argument('--estimate')
     parser.add_argument('--option', action='append')
