@@ -181,6 +181,7 @@ def test_the_tick_sounds_each_due_question(ledger: Path) -> None:
 
 
 def test_the_frozen_wall_names_the_ask_door() -> None:
-    assert 'task ask' in frozen.REMEDY
-    assert '--frozen <path>' in frozen.REMEDY
-    assert '--blocks <pr>' in frozen.REMEDY
+    """The live wall's second door line names the ask; the deny row's one-line REMEDY cannot hold it."""
+    assert 'task ask' in frozen.LIVE_DOORS
+    assert '--frozen <path>' in frozen.LIVE_DOORS
+    assert '--blocks <pr>' in frozen.LIVE_DOORS

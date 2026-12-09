@@ -15,13 +15,16 @@ path of another machine.
 ``ci-pause-fleet`` / ``ci-resume-fleet --credential <id>`` redeem, HERE and before any account is started, a granted
 :data:`~dev_lab.dev.hpcaccount.cicron.ACTION` credential whose subject is the one cluster and the sorted accounts this
 run would start (:mod:`~dev_lab.dev.hpcaccount.cicron`); a selection spanning two clusters, or a credential naming
-another cluster, account set or direction, starts nothing. A ``--dry-run`` spends nothing.
+another cluster, account set or direction, starts nothing. A ``--dry-run`` spends nothing. The credential is single-use,
+so every account's login is REACHED first (``true``, failing over its declared logins); one that answers on none
+refuses the run with nothing spent (measured 2026-12-09: a silent login node burned a credential).
 """
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Final
 
@@ -44,7 +47,7 @@ from dev_lab.dev.hpcaccount.fleet import (
     layer_refusal,
     layer_target,
 )
-from dev_lab.dev.hpcaccount.transport import Started, describe, outcomes, start
+from dev_lab.dev.hpcaccount.transport import Started, describe, held, ordered_targets, outcomes, proven, start
 
 __all__ = ['consent_of', 'main_fleet', 'select', 'start_on_selected']
 
@@ -83,6 +86,7 @@ def start_on_selected(
     serving_only: Callable[[Target], bool] | None = None,
     sourced: bool = True,
     consent: Consent | None = None,
+    reach: Callable[[str], None] | None = None,
 ) -> int:
     """Start ``<verb> --from <clone> --host <name> <args>`` on each selected account, then say each outcome.
 
@@ -91,7 +95,8 @@ def start_on_selected(
 
     With *serving_only*, an account it rejects is skipped when a ``--cluster`` selected it and refused when named by
     ``--account``: a research account has no CI cron by design. *sourced* passes ``--from`` and ``--host``. With
-    *consent*, the accounts about to start are admitted by it first, or none is started.
+    *consent*, every account about to start is first reached (*reach*, default :func:`_reach`, over each declared
+    login in turn) and then admitted by it; an account no login of which answers refuses the run before consent.
     """
     chosen = select(grants, accounts, clusters)
     if isinstance(chosen, str):
@@ -110,9 +115,15 @@ def start_on_selected(
             refused += grant.user in accounts
             continue
         ready.append((grant, target))
-    if consent is not None and (why := consent([grant for grant, _ in ready])):
-        say(f'{verb}-fleet: refused, no account started -- {why}')
-        return 2
+    if consent is not None:
+        reached = [(grant, _reached(grant, target, reach or _reach)) for grant, target in ready]
+        if silent := [f'{grant.user} ({target})' for grant, target in reached if isinstance(target, str)]:
+            say(f'{verb}-fleet: refused, no account started, nothing spent -- {_with_door("; ".join(silent))}')
+            return 2
+        ready = [(grant, target) for grant, target in reached if not isinstance(target, str)]
+        if why := consent([grant for grant, _ in ready]):
+            say(f'{verb}-fleet: refused, no account started -- {why}')
+            return 2
     started: list[tuple[str, Path, int | Started]] = []
     for grant, target in ready:
         dest = f'{grant.user}@{target.host}'
@@ -134,9 +145,28 @@ def start_on_selected(
     return 2 if refused else 1 if broke else 0
 
 
+def _reach(dest: str) -> None:
+    """*dest* answers: a live held session, else a BatchMode ``true`` (:func:`~.transport.proven`); else it raises."""
+    if not held(dest):
+        proven(dest)
+
+
+def _reached(grant: Grant, target: Target, reach: Callable[[str], None]) -> Target | str:
+    """*target* on the first of *grant*'s logins (the probed one leading) that *reach* admits; else why none did."""
+    tried: list[str] = []
+    for dest in ordered_targets(grant, f'{grant.user}@{target.host}'):
+        try:
+            reach(dest)
+        except (Unreachable, RuntimeError, OSError) as silent:  # HoldRefused and Unreachable are RuntimeErrors
+            tried.append(str(silent))
+            continue
+        return replace(target, host=dest.partition('@')[2])
+    return '; '.join(tried) or 'no declared login'
+
+
 def _with_door(why: str) -> str:
-    """*why* a login host did not answer, naming the door when it does not already."""
-    return why if '--at' in why else f'{why}; retry later, or name another declared login (--at <user@host>)'
+    """*why* a login host did not answer, with its door: every declared login was already tried, so retry later."""
+    return f'{why}; retry later, once a declared login of the account answers'
 
 
 def consent_of(verb: str, ident: str, redeem_with: cicron.Redeem | None = None) -> Consent:
