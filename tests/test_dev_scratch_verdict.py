@@ -94,7 +94,44 @@ def test_discard_names_one_entry_and_its_reason_and_judges_derived_classes(tmp_p
     assert not (tmp_path / 'scratch/cache').exists()
     assert main(['discard', 'scratch/mixed', '--as', 'empty']) == 2  # PLANTED CONTROL: it holds files
     assert main(['discard', 'scratch/mixed', '--as', 'promoted']) == 0
-    assert set(REASONS) == {'pycache', 'regenerable-forge-dump', 'run-output', 'empty', 'promoted'}
+    assert set(REASONS) == {'pycache', 'regenerable-forge-dump', 'run-output', 'empty', 'spent-helper', 'promoted'}
+
+
+def test_a_spent_helper_is_discarded_and_owned_shaped_work_is_refused(tmp_path, monkeypatch, capsys) -> None:
+    """2026-12-09: a one-off script for a finished step had no discard reason; a src-shaped module still refuses."""
+    _repo(tmp_path)
+    _plant(tmp_path, 'scratch/probe.py')
+    _plant(tmp_path, 'scratch/notes/plan.md')
+    _plant(tmp_path, 'scratch/notes/__pycache__/x.pyc')
+    _plant(tmp_path, 'scratch/pkg/__init__.py')
+    _plant(tmp_path, 'scratch/pkg/core.py')
+    _plant(tmp_path, 'scratch/pkg/test_core.py')
+    old = time.time() - 7200
+    for path in (tmp_path / 'scratch').rglob('*'):
+        os.utime(path, (old, old))
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/pkg', '--as', 'spent-helper']) == 2  # PLANTED CONTROL: a module with tests
+    said = capsys.readouterr().out
+    assert 'test_core.py' in said
+    assert '__init__.py' in said
+    assert (tmp_path / 'scratch/pkg').exists()
+    assert main(['discard', 'scratch/probe.py', '--as', 'spent-helper']) == 0
+    assert 'discarded scratch/probe.py (spent-helper)' in capsys.readouterr().out
+    assert main(['discard', 'scratch/notes', '--as', 'spent-helper']) == 0
+    assert not (tmp_path / 'scratch/probe.py').exists()
+    assert not (tmp_path / 'scratch/notes').exists()
+
+
+def test_the_refusal_and_the_stop_name_the_spent_helper_reason(tmp_path, monkeypatch, capsys) -> None:
+    _repo(tmp_path)
+    monkeypatch.chdir(tmp_path)
+    assert main(['discard', 'scratch/x', '--as', 'nonsense']) == 2
+    assert 'spent-helper' in capsys.readouterr().out
+    assert _run(['claim', 'write'], tmp_path, claim='scratch/probe.py') == 0
+    _plant(tmp_path, 'scratch/probe.py')
+    assert _run(['stop'], tmp_path) == 0
+    reason = json.loads(capsys.readouterr().out)['reason']
+    assert 'dev_lab.dev.scratch discard scratch/probe.py --as spent-helper' in reason
 
 
 def test_the_stop_names_each_own_entry_with_its_class_and_door(tmp_path, capsys) -> None:
