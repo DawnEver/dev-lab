@@ -203,12 +203,27 @@ def test_an_orphan_salvage_is_parented_on_integration_and_diffs_to_exactly_its_f
     """
     tip = _git(work, 'rev-parse', 'HEAD')
     _git(work, 'update-ref', 'refs/remotes/origin/integrate/main', tip)
+    (work / 'pyproject.toml').write_text(
+        '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n', encoding='utf-8'
+    )
     aside = _orphan(work)
     (aside / 'a.txt').write_text('only a', encoding='utf-8')
     assert any(line.startswith('removed') for line in reap_orphans(work, census=_idle, salvage=True))
     assert _git(work, 'rev-parse', 'salvage/lane.severed^') == tip
     assert _git(work, 'diff', '--name-only', tip, 'salvage/lane.severed') == 'a.txt'
     assert '.gitignore' in _git(work, 'ls-tree', '--name-only', 'salvage/lane.severed').splitlines()
+
+
+def test_an_orphan_salvage_is_parented_on_the_registered_branch_not_a_literal_one(work: Path) -> None:
+    """D82: the parent is the tip of the branch the repo registers; ``origin/integrate/main`` is the PLANTED CONTROL."""
+    tip = _git(work, 'rev-parse', 'HEAD')
+    _git(work, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'other')
+    _git(work, 'update-ref', 'refs/remotes/origin/integrate/main', _git(work, 'rev-parse', 'HEAD'))
+    _git(work, 'update-ref', 'refs/remotes/origin/line/x', tip)
+    (work / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "line/x"\n', encoding='utf-8')
+    (_orphan(work) / 'a.txt').write_text('only a', encoding='utf-8')
+    reap_orphans(work, census=_idle, salvage=True)
+    assert _git(work, 'rev-parse', 'salvage/lane.severed^') == tip
 
 
 def test_salvage_never_reaps_a_live_orphan(work: Path) -> None:

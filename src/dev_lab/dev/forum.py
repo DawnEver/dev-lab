@@ -27,7 +27,7 @@ import re
 import sys
 import time
 import urllib.parse
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -38,6 +38,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgethreads import feed_dir, read_json
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, load_policy
 
 __all__ = ['census', 'main', 'marks', 'noise', 'watch_once']
 
@@ -141,7 +142,25 @@ def _known(name: str, known: Sequence[str]) -> str:
     return next((k for k in known if k.lower() == name.lower()), name)
 
 
-def seat_of(body: str, seats: Iterable[str] = ()) -> str:
+def trunk_roles(root: Path | None) -> frozenset[str]:
+    """The header roles that mean "on the trunk": *root*'s registered integration branch and trunk, and ``''``.
+
+    With no checkout, or one registering no branch, the family defaults (:data:`FAMILY_INTEGRATION` and its trunk):
+    a post header names no repository, so only a known checkout can narrow it (user ruling D82).
+    """
+    family = Policy(integration=FAMILY_INTEGRATION)
+    try:
+        policy = load_policy(root) if root is not None else family
+    except ValueError:
+        policy = family
+    return frozenset({policy.integration, policy.trunk, ''})
+
+
+#: The trunk roles when no checkout is known.
+FAMILY_TRUNK_ROLES: Final = trunk_roles(None)
+
+
+def seat_of(body: str, seats: Iterable[str] = (), trunks: Collection[str] = FAMILY_TRUNK_ROLES) -> str:
     """The seat *body* speaks as, read from its HEAD only; ``''`` when the head names none.
 
     A post names its speaker first: its leading ``[...]`` tags, then the words right after them. In order:
@@ -151,7 +170,7 @@ def seat_of(body: str, seats: Iterable[str] = ()) -> str:
     2. the first word after the tags when it is a seat id or a known *seats* name (``M4-1: checked``), or an
        :data:`OPENER` there (``**lead-7:**``);
     3. the machine header ``[<host> · <agent> · <role>]`` alone: ``<host>-<role>``, the role a branch's task
-       (``pr/<task>/...``) or bare ``<host>`` on the trunk.
+       (``pr/<task>/...``) or bare ``<host>`` on the trunk -- a role in *trunks* (:func:`trunk_roles`).
 
     A seat merely NAMED later (``-> M5-3``, ``re: **ENG-2:**``) or a bold heading inside the text is never the speaker.
     """
@@ -176,7 +195,7 @@ def seat_of(body: str, seats: Iterable[str] = ()) -> str:
             host, _agent, role = bits
             if role.startswith('pr/'):
                 role = role.split('/')[1]
-            trunk = role in {'integrate/main', 'main', ''}
+            trunk = role in trunks
             found = (found or host) if trunk else f'{host}-{role}'
     return found
 
@@ -213,7 +232,14 @@ def _cursor(client: ForgeReader) -> Path:
     return feed_dir() / 'forum' / where.host / where.owner / f'{where.repo}.json'
 
 
-def watch_once(client: ForgeReader, *, self_tag: str = '', seats: Iterable[str] = (), now: datetime) -> list[str]:
+def watch_once(
+    client: ForgeReader,
+    *,
+    self_tag: str = '',
+    seats: Iterable[str] = (),
+    now: datetime,
+    trunks: Collection[str] = FAMILY_TRUNK_ROLES,
+) -> list[str]:
     """The lines of every comment new since the persisted cursor, which then moves past them."""
     known = {*seats, self_tag} - {''}
     path = _cursor(client)
@@ -227,7 +253,7 @@ def watch_once(client: ForgeReader, *, self_tag: str = '', seats: Iterable[str] 
         if int(c['id']) in seen:
             continue
         seen.add(int(c['id']))
-        if noise(_body(c)) or (self_tag and seat_of(_body(c), known).lower() == self_tag.lower()):
+        if noise(_body(c)) or (self_tag and seat_of(_body(c), known, trunks).lower() == self_tag.lower()):
             continue
         lines.append(_line(c))
     since = max([since, *(str(c.get('updated_at') or c['created_at']) for c in comments)])
@@ -276,12 +302,13 @@ def census(
     seats: Iterable[str] = (),
     hours: float = 6,
     silent_min: int = 30,
+    trunks: Collection[str] = FAMILY_TRUNK_ROLES,
 ) -> dict[str, list[dict[str, Any]]]:
     """Each seat's last post with its flags, and each integration branch's last push, oldest first."""
     known = set(seats)
     last: dict[str, Comment] = {}
     for c in fetch(client, _stamp(now - timedelta(hours=hours))):
-        if not noise(_body(c)) and (seat := seat_of(_body(c), known)):
+        if not noise(_body(c)) and (seat := seat_of(_body(c), known, trunks)):
             last[seat] = c
     rows: list[dict[str, Any]] = []
     for seat, c in sorted(last.items(), key=lambda kv: str(kv[1]['created_at'])):
@@ -331,6 +358,7 @@ class _Run:
     pushes: Callable[[], Mapping[str, str]]
     seats: Callable[[], Iterable[str]]
     sleep: Callable[[float], None]
+    trunks: Collection[str] = FAMILY_TRUNK_ROLES
 
 
 def _read(run: _Run, ids: Sequence[str]) -> int:
@@ -350,6 +378,7 @@ def _census(run: _Run, args: argparse.Namespace) -> int:
         seats=[*run.seats(), *args.seat],
         hours=args.hours,
         silent_min=args.silent_min,
+        trunks=run.trunks,
     )
     if args.json:
         emit(json.dumps(got, indent=2))
@@ -369,7 +398,7 @@ def _watch(run: _Run, *, self_tag: str, follow: bool, extra: Sequence[str]) -> i
     seats = [*run.seats(), *extra]
     while True:
         try:
-            for line in watch_once(run.client, self_tag=self_tag, seats=seats, now=run.clock()):
+            for line in watch_once(run.client, self_tag=self_tag, seats=seats, now=run.clock(), trunks=run.trunks):
                 emit(line, flush=True)
         except Exception as failed:  # a follow reports and keeps polling
             if not follow:
@@ -406,6 +435,7 @@ def main(
         pushes=pushes or (lambda: integration_pushes(root)),
         seats=seats or ledger_seat_names,
         sleep=sleep,
+        trunks=trunk_roles(root),
     )
     try:
         if args.verb == 'read':

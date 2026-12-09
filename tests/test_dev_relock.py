@@ -21,12 +21,12 @@ import pytest
 
 from dev_lab.dev import _dep_project, forgeservesteps, locklag, relock, uvfollow
 from dev_lab.dev._dep_project import OtherUvRefused
-from dev_lab.dev._relock_lockfile import DEFAULT_LINE, dist_of, floated, in_house, line_of
+from dev_lab.dev._relock_lockfile import dist_of, floated, in_house, line_of
 from dev_lab.dev.forgealarm import DRIFT, PROMPTS, Alarm
 from dev_lab.dev.forgesync import relock_floating
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.labsession import ORIGIN_HOST
-from dev_lab.dev.lanepolicy import Policy
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy
 from dev_lab.dev.lockcheck import UV_PIN
 from dev_lab.dev.locklag import LAG_WINDOW, Lag, _behind, floating_lag, hours, lag_of
 from dev_lab.dev.relock import (
@@ -841,7 +841,7 @@ _A_SHA = '0123456789abcdef0123456789abcdef01234567'
         ('rev=integrate/main', 'integrate/main'),
         ('rev=main', 'main'),
         ('branch=release%2Fx', 'release/x'),
-        ('', DEFAULT_LINE),
+        ('', FAMILY_INTEGRATION),
         (f'rev={_A_SHA}', None),
         (f'rev={_A_SHA[:12]}', _A_SHA[:12]),
         ('tag=v1', None),
