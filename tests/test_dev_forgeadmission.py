@@ -5,9 +5,13 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
+from _branch_repos import clone_pair, commit
+from _forge_fake import run_git
 from _forge_state import StateForge
+from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev.forgeadmission import CONTEXT, main
+from dev_lab.dev import forgegates
+from dev_lab.dev.forgeadmission import CONTEXT, admitted, main
 from dev_lab.dev.forgegates import (
     ADMISSIBLE,
     CONFLICT,
@@ -16,10 +20,12 @@ from dev_lab.dev.forgegates import (
     NEEDS_REVIEW,
     REVIEWER,
     admission,
+    parts_gap,
     ready_walls,
     substantive,
 )
 from dev_lab.dev.forgestatus import status_list
+from dev_lab.dev.increment import Verdict
 
 #: The a product repo's declared substantive globs (ruling D394): a fixture, never a dev-lab default.
 V1 = (
@@ -70,6 +76,22 @@ def test_a_failing_verdict_line_is_named_present_and_failing_with_its_doors() ->
     assert 'selector=tests/unit/test_x.py' in said
     assert 're-measure' in said
     assert 'breakglass' in said
+
+
+def test_a_failing_verdict_is_judged_against_its_base_new_failures_apart_from_inherited() -> None:
+    """D141: a failure that also fails on the base tree is no new failure and admits; only NEW ones block.
+
+    PLANTED CONTROL: one id new to the tree refuses, listing it apart from the inherited ones.
+    """
+    stamp = 'VERDICT result=FAIL tree=sha256:ab env=k log=sha256:cd@12 selector=tests/unit/test_x.py'
+    inherited = '  failed: ::family::NO-CJK -- its output: x.log\n  failed: ruff -- its output: x.log\n'
+    base = lambda: frozenset({'::family::NO-CJK', 'ruff'})  # noqa: E731
+    got = admission(('src/pkg/x.py',), f'{stamp}\n{inherited}', conflict=False, substantive=(), inherited=base)
+    assert got.evidence_present, got.describe()
+    body = f'{stamp}\n{inherited}  failed: tests/unit/test_x.py::test_new -- its output: x.log\n'
+    said = admission(('src/pkg/x.py',), body, conflict=False, substantive=(), inherited=base).describe()
+    assert 'NEW to this tree: tests/unit/test_x.py::test_new' in said
+    assert 'inherited from the base (red there too, not blocking): ::family::NO-CJK, ruff' in said
 
 
 def test_a_rust_diff_without_a_cargo_line_needs_evidence() -> None:
@@ -161,3 +183,95 @@ def test_the_verb_reads_the_conflict_flag_and_dry_run_posts_nothing(
     assert main([str(number), '--dry-run'], cwd=root, client=forge) == 0
     assert 'verdict=conflict' in capsys.readouterr().out
     assert [s for s in status_list(forge, HEAD) if s.context == CONTEXT] == []
+
+
+def _stale_flag(tmp_path: Path, head_text: str) -> tuple[StateForge, Path, int, str, str]:
+    """A PR the forge flags ``mergeable: false``: its head (``base.txt`` := *head_text*) lives only on origin."""
+    _bare, work = clone_pair(tmp_path)
+    run_git(work, 'checkout', '-q', '-b', 'integrate/main', 'origin/integrate/main')
+    base = commit(work, 'base.txt', 'base\nmoved on integration\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', 'integrate/main')
+    other = tmp_path / 'other'
+    run_git(tmp_path, 'clone', '-q', str(tmp_path / 'origin.git'), str(other))
+    run_git(other, 'checkout', '-q', '-b', 'lane', 'origin/main')
+    head = commit(other, 'base.txt', head_text) if head_text else commit(other, 'lane.txt', 'lane\n')
+    forge = StateForge()
+    number = forge.add_pull('pr/v1/x', 'integrate/main', body=VERDICT, sha=head)
+    run_git(other, 'push', '-q', '--no-verify', 'origin', f'lane:refs/pull/{number}/head')
+    forge.files[number] = ['lane.txt']
+    forge.pulls[number]['mergeable'] = False
+    forge.pulls[number]['base']['sha'] = base
+    return forge, _repo(work), number, base, head
+
+
+def test_a_stale_forge_conflict_flag_is_overruled_by_a_clean_git_merge(tmp_path: Path) -> None:
+    """#1873: Gitea's cached flag lags; git merging the exact shas cleanly does not send the head back."""
+    forge, root, number, base, head = _stale_flag(tmp_path, '')
+    _head, record = admitted(root, forge, number)
+    assert record.verdict == ADMISSIBLE
+    said = record.describe()
+    assert 'stale' in said
+    assert base[:12] in said
+    assert head[:12] in said
+
+
+def test_a_real_conflict_names_its_files(tmp_path: Path) -> None:
+    forge, root, number, _base, _head = _stale_flag(tmp_path, 'base\nmoved on the lane\n')
+    _sha, record = admitted(root, forge, number)
+    assert record.verdict == CONFLICT
+    assert 'base.txt' in record.describe()
+
+
+def test_the_forges_parts_at_the_head_are_the_verdict_and_the_cargo_evidence() -> None:
+    """VERDICTS-FROM-THE-FORGE: a standing tests/<part> verdict admits a Rust head whose body has no line at all.
+
+    PLANTED CONTROL: a gap from the forge refuses, and only that gap is said (no demand for a body line).
+    """
+    paths = ('rust/crates/a/src/lib.rs', 'src/pkg/x.py')
+    assert admission(paths, '', conflict=False, substantive=V1, parts=lambda: '').verdict == ADMISSIBLE
+    gap = 'the forge tests/<part> verdict at head bbbb does not stand: tests/rust missing'
+    got = admission(paths, '', conflict=False, substantive=V1, parts=lambda: gap)
+    assert got.verdict == NEEDS_EVIDENCE
+    assert got.evidence_missing == (gap,)
+
+
+def test_a_body_verdict_is_corroboration_and_never_reads_the_forge() -> None:
+    """A complete body admits without asking the forge (the parts reader is never called)."""
+
+    def unread() -> str:
+        raise AssertionError
+
+    assert admission(('src/pkg/x.py',), VERDICT, conflict=False, substantive=V1, parts=unread).evidence_present
+
+
+def _gap(
+    monkeypatch: pytest.MonkeyPatch, judged: Verdict, *, reds: dict[str, frozenset[str]], base: frozenset[str]
+) -> str:
+    forge = StateForge()
+    pull = forge.pr_view(forge.add_pull('pr/v1/x', 'integrate/main', sha=HEAD))
+    monkeypatch.setattr(forgegates, 'known_reds', lambda _c, _s: reds)
+    return parts_gap(
+        Path(), forge, pull, judge=lambda _sha: judged, inherited=lambda: base, producer=lambda: 'the tests role, X'
+    )
+
+
+def test_parts_gap_stands_on_pass_or_on_reds_inherited_from_the_merge_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PASS (full, or incremental on a standing base, D141) stands; reds all red on the base too stand.
+
+    PLANTED CONTROL: one red new to the head, or a missing part, is named with head, producer and door.
+    """
+    assert _gap(monkeypatch, Verdict(Conclusion.PASS), reds={}, base=frozenset()) == ''
+    failed = Verdict(Conclusion.FAIL, ('tests/unit is FAIL',))
+    assert _gap(monkeypatch, failed, reds={'tests/unit': frozenset({'t::a'})}, base=frozenset({'t::a', 't::b'})) == ''
+    said = _gap(monkeypatch, failed, reds={'tests/unit': frozenset({'t::a', 't::new'})}, base=frozenset({'t::a'}))
+    assert 'tests/unit is FAIL' in said
+    missing = _gap(
+        monkeypatch,
+        Verdict(Conclusion.INCONCLUSIVE, ('tests/rust has no status at the head',)),
+        reds={},
+        base=frozenset(),
+    )
+    assert f'at head {HEAD[:12]}' in missing
+    assert 'tests/rust has no status at the head' in missing
+    assert 'the tests role, X' in missing
+    assert 'forge request full' in missing

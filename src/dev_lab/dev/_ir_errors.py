@@ -13,11 +13,11 @@ __all__ = ['IRSchemaError', 'refuse']
 
 _DOORS: Final = {
     'IR-UNKNOWN-TYPE': 'fix the name or declare the target',
-    'IR-RECORD-CYCLE': 'break the cycle with an id: reference',
+    'IR-RECORD-CYCLE': 'make one link optional or a list (or an id: reference)',
     'IR-ID-WITHOUT-ID-FIELD': 'give the target record a field `id` of type id:<Record>',
     'IR-UNIT-IN-SCHEMA': 'name a catalogue quantity; units live only in the catalogue',
     'IR-UNKNOWN-QUANTITY': 'add the quantity to the catalogue',
-    'IR-QUANTITY-ON-NON-FLOAT': 'remove the quantity; only float and complex values carry one',
+    'IR-QUANTITY-ON-NON-FLOAT': 'remove the quantity; only float and complex values (or lists of them) carry one',
     'IR-NON-SI-UNIT': 'use the coherent SI unit (no prefix, offset, gauge or dB)',
     'IR-DIMENSION-MISMATCH': 'correct the catalogue row',
     'IR-FIELD-SPEC': 'see docs-src/dev/ir-schema.md, "A schema file"',

@@ -11,6 +11,7 @@ from _roles_fixtures import EVERY_CI, carry
 
 from dev_lab.dev import ciworkflows, nativewheeljobs, nativewheels, rusttoolchain
 from dev_lab.dev.ciworkflows import drift, workflows, write
+from dev_lab.dev.famtests import alwayson
 
 _MATURIN = """\
 [project]
@@ -366,3 +367,33 @@ def test_an_undeclared_repo_s_promote_dispatches_nothing_PLANTED(tmp_path: Path)
 def test_a_ci_without_a_promote_job_is_returned_as_is() -> None:
     ci: dict[str, Any] = {'jobs': {'parts': {'steps': []}}}
     assert nativewheels.dispatched(ci, _DECLARED, 'x') is ci
+
+
+def test_native_wheels_declared_flags_a_github_maturin_repo_with_no_wheels() -> None:
+    """NATIVE-WHEELS-DECLARED (2026-12-06): a GitHub maturin repo without the table is refused, the table its door."""
+    message = nativewheels.undeclared(_MATURIN, 'pyproject.toml', 'github') or ''
+    assert message.startswith(nativewheels.RULE_ID)
+    assert 'wheels = ["linux", "windows", "macos"]' in message
+    assert '# versioned = true' in message
+    assert '# existing = "keep"' in message
+    assert 'refusals.md#native-wheels-declared' in message
+
+
+def test_native_wheels_declared_is_clean_when_declared_non_native_or_on_gitea() -> None:
+    """The declared table, a pure-Python backend and a Gitea host (where wheels are refused) are each clean."""
+    pure = '[project]\nname = "p"\n\n[build-system]\nbuild-backend = "hatchling.build"\n'
+    assert nativewheels.undeclared(_DECLARED, 'pyproject.toml', 'github') is None
+    assert nativewheels.undeclared(pure, 'pyproject.toml', 'github') is None
+    assert not nativewheels.builds_native(pure)
+    assert nativewheels.undeclared(_MATURIN, 'pyproject.toml', 'gitea') is None
+
+
+def test_native_wheels_declared_rides_the_always_on_family_checks(tmp_path: Path) -> None:
+    """A declared family checkout building native gets the row; a non-native one does not."""
+    member = '\n[tool.dev_lab]\nmember = true\n'
+    native = _repo(tmp_path / 'native', _MATURIN + member)
+    pure = _repo(tmp_path / 'pure', '[project]\nname = "p"\n' + member)
+    for root in (native, pure):
+        (root / '.git').mkdir()
+    assert nativewheels.RULE_ID in alwayson._applicable(native, corpus=False)
+    assert nativewheels.RULE_ID not in alwayson._applicable(pure, corpus=False)

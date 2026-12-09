@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from dev_lab.dev import deptable, rustdeps
-from dev_lab.dev._layout_table import Layout, declared_layout
+from dev_lab.dev.layout_table import Layout, declared_layout
 
 if TYPE_CHECKING:
     from pathlib import Path

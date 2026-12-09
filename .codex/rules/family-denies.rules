@@ -81,6 +81,12 @@ prefix_rule(
 )
 
 prefix_rule(
+    pattern = ["cargo", ["test", "build", "clippy", "bench", "run"]],
+    decision = "forbidden",
+    justification = "BOXED-CARGO: a bare cargo build compiles on every core and memory it finds, outside the box ledger every verify on the machine queues through. details: docs-src/dev/refusals.md#boxed-cargo (dev-lab)",
+)
+
+prefix_rule(
     pattern = ["git", "push", ["--force", "-f", "--force-with-lease"]],
     decision = "forbidden",
     justification = "PUSH-FORCE: rewriting a shared ref invalidates every verdict taken against the old tree; --force-with-lease included. details: docs-src/dev/refusals.md#push-force (dev-lab)",
@@ -158,10 +164,12 @@ prefix_rule(
 # MAIN-ONLY-DOOR: scoped to subagents; Codex execpolicy has no agent scope
 # HEAVY-IS-THE-MAIN-SESSIONS: scoped to subagents; Codex execpolicy has no agent scope
 # CONSENT-CODE-FROM-THE-USER: judged on the path it writes or removes, not on the command word
+# TASK-AUTHORITY-FROM-THE-HARNESS: judged on the path it writes or removes, not on the command word
 # USER-FROZEN-FILES: judged on the path it writes or removes, not on the command word
 # REPORTS-LIVE-IN-MEMORY: judged on the path it writes or removes, not on the command word
 # OUTPUT-HOLDS-NO-CODE: judged on the path it writes or removes, not on the command word
 # WRITES-STAY-IN-THE-TREE: judged on the path it writes or removes, not on the command word
+# RECORDS-NEVER-LAND-IN-SCRATCH: judged on the path it writes or removes, not on the command word
 # LEDGER-WRITES-THROUGH-ITS-DOOR: judged on the path it writes or removes, not on the command word
 # NO-BACKUP-COPIES: judged on the path it writes or removes, not on the command word
 # RECURSIVE-DELETE: judged on the path it writes or removes, not on the command word

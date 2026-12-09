@@ -29,9 +29,9 @@ hooks that just judged this push ran an older family kit; the remedy is the repo
 judges its own environment, so this is no status.
 
 Both name the one remedy, :data:`SYNC` (``forge sync`` merges integration, lock included, and commits no relock on
-a child, :mod:`dev_lab.dev.forgesync`). The judgment is read at three doors: the forge's ``pr-current`` status on
+a child, :mod:`dev_lab.dev.forgesync`). The judgment is read at two doors: the forge's ``pr-current`` status on
 every open PR head, an ALARM the merge never waits on (:mod:`dev_lab.dev.forgeheadgate`, W5 dev-lab#644: the
-trial merge at merge time decides mergeability), ``forge pr ready`` (:func:`ready_refusals`), and the
+trial merge at merge time decides mergeability), and the
 ``pr-current`` pre-push row (:func:`main`, ``refs = '^refs/heads/pr/'``) -- a WARNING: the row is ``advisory``
 (dev-lab #661), because refusing a push on an alarm would be a merge gate that does not exist. The forge's own
 pushers' branches (:data:`dev_lab.dev.sessionbranch.MACHINE_BRANCHES`) are not judged (:func:`judged`): the relock
@@ -263,25 +263,21 @@ def refusals(
     return found
 
 
-def ready_refusals(
-    root: Path,
-    client: Client,
-    pull: PullRequest,
-    *,
-    fetch: Fetch = fetch_ref,
-    window: timedelta = LAG_WINDOW,
-) -> list[str]:
-    """Why PR *pull* may not be marked ready: :func:`judge` on its head as origin holds it -- never the local tree.
+def ready_refusals(root: Path, client: Client, pull: PullRequest, *, fetch: Fetch = fetch_ref) -> list[str]:
+    """Why PR *pull* may not be marked ready: only a head origin cannot serve -- staleness is never a refusal.
 
-    Ready is a forge API call on a pushed head (user ruling 2026-11-13): the checkout it runs from -- a main checkout
-    with an unrelated ``M uv.lock``, any worktree of the repo -- has no say, so no dirty-tree condition exists.
-    The required test statuses are NOT read (ruling 2026-11-07, D53): a draft is tested too (D395); ready is the event
-    that admits it to review, and the merge gate (:mod:`dev_lab.dev.forgemerge`) already requires them to pass.
+    User ruling D452 (dev-lab #1372): a ready PR lands within 24 h, so a head behind integration WITHOUT a conflict
+    is never bounced to its author -- the landing catches it up itself (:mod:`dev_lab.dev.prcatchup`) -- and a
+    ``uv.lock`` that differs or lags is derived: the catch-up takes integration's, relocking after a declared
+    dependency change. :func:`judge` stays the forge's ``pr-current`` ALARM and the pre-push warning; a real conflict
+    is the declared gates' refusal (:func:`dev_lab.dev.forgegates.ready_walls`). Ready is a forge API call on a pushed
+    head (user ruling 2026-11-13): the checkout it runs from has no say. The required test statuses are NOT read
+    (ruling 2026-11-07, D53): the merge gate (:mod:`dev_lab.dev.forgemerge`) requires them.
     """
     del client  # the head is read off the PR record; the forge itself is not asked again
     if (why := fetch(root, pull.head)) is not None:
         return [f'{RULE}: the head {pull.head} could not be fetched: {why}']
-    return judge(root, pull.head_sha, pull.base, fetch=fetch, window=window)
+    return []
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -297,3 +293,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))
+
+
+# ORIGINAL: a stale pr/* head was caught only after the push, by the forge's alarm (2026-11-07).
+__provenance__ = ('original',)

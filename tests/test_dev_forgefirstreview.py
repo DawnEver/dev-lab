@@ -110,7 +110,7 @@ def test_the_integrator_override_by_name_with_a_reason_answers_it() -> None:
     forge = StateForge()
     number = _pull(forge)
     _verdict(forge, number, 'seat-2', approve=False)
-    override(forge, forge.pr_view(number), seat='seat-2', reason='finding is out of scope', by='seat-0')
+    override(forge, forge.pr_view(number), seat='seat-2', reason='finding is out of scope', by='task t@a1')
     assert first_review_walls(forge, forge.pr_view(number)) == []
     assert any('finding is out of scope' in c['body'] for c in forge.comments[number])
     assert _status(forge, HEAD)[0] == 'success'
@@ -120,10 +120,10 @@ def test_an_override_needs_a_standing_changes_verdict_and_a_reason() -> None:
     forge = StateForge()
     number = _pull(forge)
     with pytest.raises(FirstReviewRefused, match='no standing changes'):
-        override(forge, forge.pr_view(number), seat='seat-2', reason='x', by='seat-0')
+        override(forge, forge.pr_view(number), seat='seat-2', reason='x', by='task t@a1')
     _verdict(forge, number, 'seat-2', approve=False)
     with pytest.raises(FirstReviewRefused, match='reason'):
-        override(forge, forge.pr_view(number), seat='seat-2', reason=' ', by='seat-0')
+        override(forge, forge.pr_view(number), seat='seat-2', reason=' ', by='task t@a1')
 
 
 def test_landing_asks_it_and_break_glass_waives_it(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -185,3 +185,25 @@ def test_the_verdict_verb_uses_the_session_seat(monkeypatch: pytest.MonkeyPatch)
     assert forgefirstreview_cli.main(argv, client=forge) == 0
     assert 'seat: seat-4' in forge.comments[number][0]['body']
     assert forgefirstreview_cli.main(['verdict', str(number), '--approve', '--missed-lens', 'x'], client=forge) == 2
+
+
+def test_an_override_without_the_integrator_role_is_refused_naming_the_grant_door() -> None:
+    forge = StateForge()
+    number = _pull(forge)
+    _verdict(forge, number, 'seat-2', approve=False)
+    with pytest.raises(FirstReviewRefused, match='integrator role') as refused:
+        override(forge, forge.pr_view(number), seat='seat-2', reason='out of scope', by=None)
+    assert 'hpcaccount.session request' in str(refused.value)
+    assert first_review_walls(forge, forge.pr_view(number)) != []
+
+
+def test_the_override_verb_records_the_integrator_holder(monkeypatch: pytest.MonkeyPatch) -> None:
+    forge = StateForge()
+    number = _pull(forge)
+    _verdict(forge, number, 'seat-2', approve=False)
+    argv = ['override', str(number), '--seat', 'seat-2', '--reason', 'out of scope']
+    monkeypatch.setattr(forgefirstreview_cli, 'holder', lambda: None)
+    assert forgefirstreview_cli.main(argv, client=forge) == 2
+    monkeypatch.setattr(forgefirstreview_cli, 'holder', lambda: 'task t@a1')
+    assert forgefirstreview_cli.main(argv, client=forge) == 0
+    assert any('overridden by integrator task t@a1' in c['body'] for c in forge.comments[number])

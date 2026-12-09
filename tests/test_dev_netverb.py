@@ -28,7 +28,8 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import hook_install, netverb
+from dev_lab.dev import _netverb_diverged, forge, hook_install, netverb, taskpublish
+from dev_lab.dev._dep_network import run_change
 from dev_lab.dev._netverb_argv import NotANetworkVerb, is_network_verb, spelled
 from dev_lab.dev._netverb_rows import ROWS
 from dev_lab.dev.netverb import (
@@ -111,10 +112,9 @@ def test_a_transient_that_clears_is_retried_and_reported_as_RECOVERED(tmp_path: 
 def test_a_transient_that_never_clears_STOPS_at_the_bound(tmp_path: Path) -> None:
     """The other half: bounded means bounded, and the report says it gave up rather than "blocked"."""
     clock = _Clock()
-    argv, counter = _child(tmp_path, fails=99, message='fatal: unable to access the forge: Connection reset\n')
+    argv = _varying_child(tmp_path, 'fatal: unable to access the forge: Connection reset')
     report = run_network_verb(argv, attempts=DEFAULT_ATTEMPTS, backoff_s=0.0, sleep=clock)
-    assert _ran(counter) == DEFAULT_ATTEMPTS, 'it must stop at the bound, not loop'
-    assert report.attempt_count == DEFAULT_ATTEMPTS
+    assert report.attempt_count == DEFAULT_ATTEMPTS, 'it must stop at the bound, not loop'
     assert report.disposition is Disposition.EXHAUSTED
     assert report.diagnosis is Diagnosis.TRANSIENT
     assert not report.ok
@@ -122,6 +122,78 @@ def test_a_transient_that_never_clears_STOPS_at_the_bound(tmp_path: Path) -> Non
     assert 'gave up after 3 of 3' in report.remedy
     assert 'report it' in report.remedy
     assert len(clock.waits) == DEFAULT_ATTEMPTS - 1, 'no backoff after the last attempt'
+
+
+def _varying_child(tmp_path: Path, message: str) -> list[str]:
+    """A real command failing with *message* and a word that changes per attempt, so no two outputs match."""
+    script = tmp_path / 'varying.py'
+    script.write_text(
+        'import pathlib, sys\n'
+        'counter = pathlib.Path(sys.argv[1])\n'
+        'seen = int(counter.read_text()) if counter.exists() else 0\n'
+        'counter.write_text(str(seen + 1))\n'
+        f'sys.stderr.write({message!r} + " via mirror " + "abcdef"[seen] + "\\n")\n'
+        'sys.exit(1)\n',
+        encoding='utf-8',
+    )
+    return [sys.executable, str(script), str(tmp_path / 'varying-count.txt')]
+
+
+def test_an_identical_failure_every_attempt_is_PERSISTENT_and_shows_its_output(tmp_path: Path) -> None:
+    """forge-a1 2026-12-07: `uv lock` failed the same way three times and was reported "transient", output unseen.
+
+    Identical answers on every allowed attempt are the evidence that a retry does not change it: the diagnosis is
+    persistent, the run is refused rather than exhausted, and the remedy carries what the command said.
+    """
+    message = (
+        'error: Failed to fetch: `https://forge.example/team/lib.git`\n'
+        "fatal: could not read Username for 'https://forge.example': terminal prompts disabled\n"
+    )
+    argv, counter = _child(tmp_path, fails=99, message=message)
+    report = run_network_verb(argv, attempts=DEFAULT_ATTEMPTS, backoff_s=0.0, sleep=_Clock())
+    assert _ran(counter) == DEFAULT_ATTEMPTS, 'every attempt still runs: one could have cleared'
+    assert [a.diagnosis for a in report.attempts] == [Diagnosis.TRANSIENT] * DEFAULT_ATTEMPTS
+    assert report.diagnosis is Diagnosis.PERSISTENT
+    assert report.disposition is Disposition.REFUSED
+    assert 'diagnosis persistent' in report.remedy
+    assert 'looks transient' not in report.remedy
+    assert 'terminal prompts disabled' in report.remedy, 'the output is shown'
+    assert 'Failed to fetch' in report.remedy
+
+
+def test_a_single_allowed_attempt_is_never_called_persistent(tmp_path: Path) -> None:
+    argv, _ = _child(tmp_path, fails=99, message='fatal: Connection reset\n')
+    assert run_network_verb(argv, attempts=1, backoff_s=0.0, sleep=_Clock()).diagnosis is Diagnosis.TRANSIENT
+
+
+def test_fetch_origin_giving_up_keeps_gits_exit_and_masked_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PLANTED CONTROL (a consumer's fetch report): a fake git fails three times; the OSError names the cause.
+
+    The final message carries the last exit code and git's distinctive stderr line, and masks the
+    token riding in the remote URL and the ``Authorization`` header -- still exactly three attempts.
+    """
+    planted = 'sekrit-tok-123'  # interpolated, so the planted secret is never a literal credential URL
+    said = (
+        f'fatal: unable to access https://oauth2:{planted}@forge.example/o/r.git/: '
+        'PLANTED-CAUSE-1942 Connection reset\nAuthorization: token sekrit-hdr-456\n'
+    )
+    argv, counter = _child(tmp_path, fails=99, message=said, code=128)
+    real = netverb.run_network_verb
+
+    def fake_git(_argv: list[str], *, cwd: Path, timeout: float, deadline: float | None) -> netverb.Report:
+        return real(argv, backoff_s=0.0, sleep=_Clock(), cwd=cwd, timeout=timeout, deadline=deadline)
+
+    monkeypatch.setattr(netverb, 'run_network_verb', fake_git)
+    with pytest.raises(OSError, match='REFUSED on attempt 3 with diagnosis persistent') as raised:
+        forge.fetch_origin(tmp_path)
+    message = str(raised.value)
+    assert _ran(counter) == DEFAULT_ATTEMPTS
+    assert 'final exit 128' in message
+    assert 'PLANTED-CAUSE-1942' in message
+    assert 'sekrit' not in message
+    assert 'https://***@forge.example' in message
 
 
 @pytest.mark.parametrize(
@@ -408,7 +480,7 @@ def test_a_wrapped_forge_verb_is_refused_naming_the_forge_door_itself(typed: lis
 def test_the_entry_point_refuses_a_bad_spelling_without_a_traceback(capsys: pytest.CaptureFixture[str]) -> None:
     """The measured crash: `-- push` used to raise FileNotFoundError; a non-verb is now exit 2."""
     assert main(['--', 'curl', 'https://x']) == 2
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out
     assert 'Traceback' not in err
     assert err.count('\n') == 1
 
@@ -678,6 +750,28 @@ def test_a_misfit_python_is_refused_naming_the_requirement_to_find() -> None:
     assert 'dev_lab.dev.dep --bootstrap' in report.remedy
 
 
+#: Measured 2026-12-04 downstream: `dep --sync` under the retry wrapper died on both shapes and
+#: was retried 3/3 as "unclassified -- looks transient" while the wall named no volume.
+_SQLITE_FULL = 'sqlite3.OperationalError: database or disk is full'
+_ENOSPC = 'OSError: [Errno 28] No space left on device'
+
+
+@pytest.mark.parametrize('output', [_SQLITE_FULL, _ENOSPC, 'There is not enough space on the disk.'])
+def test_a_full_volume_is_permanent_and_names_the_checks(output: str) -> None:
+    """A full volume (the file's, or SQLite's temp volume) is not cleared by a retry: refused once, naming checks."""
+    report = run_network_verb(
+        [sys.executable, '-c', f'import sys; sys.stderr.write({output!r}); sys.exit(1)'],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert classify(output) is Diagnosis.DISK_FULL
+    assert report.disposition is Disposition.REFUSED
+    assert report.attempt_count == 1
+    for named in ('TEMP', 'quota', 'integrity_check'):
+        assert named in report.remedy
+
+
 def test_a_planted_unrelated_missing_module_stays_unclassified() -> None:
     """PLANTED CONTROL: only the hook framework's module is the hook row; another missing module is unmeasured."""
     assert classify('No module named numpy') is Diagnosis.UNCLASSIFIED
@@ -746,7 +840,7 @@ _CERTAIN = (
         Diagnosis.RESOLUTION_FAILED,
     ),
     ('x.c(3): fatal error C1083: Cannot open include file\n  x Failed to build `x==1`', Diagnosis.BUILD_FAILED),
-    ('error: could not compile `wdg` (lib) due to 2 previous errors', Diagnosis.BUILD_FAILED),
+    ('error: could not compile `wdg` (lib) due to 2 previous errors', Diagnosis.COMPILE_FAILED),
     (
         # 2026-11-30 (a consumer): maturin's `cargo metadata` under a rustup with no default, as uv reports it.
         (
@@ -817,7 +911,7 @@ def test_a_push_from_an_unwired_checkout_is_refused_before_the_forge(
     monkeypatch.setattr(netverb, 'pushed_head', lambda *_: None)
     repo = _declaring_repo(tmp_path)
     assert main(['--cwd', str(repo), '--', 'git', 'push', 'origin', 'HEAD']) == 2
-    err = capsys.readouterr().err
+    err = capsys.readouterr().out  # stdout's FIRST line: a pipe through grep cannot hide it (v1 #3239 gap B)
     assert err.startswith('HOOKS-ARE-WIRED: ')
     assert '-m dev_lab.dev.hook_install --repo' in err
     assert ran == []
@@ -845,3 +939,214 @@ def test_a_rustup_with_no_default_is_answered_with_both_doors() -> None:
     assert report.diagnosis is Diagnosis.TOOLCHAIN_UNCHOSEN
     assert 'dev_lab.dev.rusttoolchain render' in report.remedy
     assert 'rustup default' in report.remedy
+
+
+def _diverged_repo(tmp_path: Path) -> Path:
+    """A clone 2 commits ahead of and 4 behind its upstream ``origin/main`` (consumer #1921)."""
+    git = shutil.which('git') or 'git'
+    bare, repo, other = tmp_path / 'origin.git', tmp_path / 'repo', tmp_path / 'other'
+    ident = ['-c', 'user.name=t', '-c', 'user.email=t@t']
+    subprocess.run([git, '-c', 'init.defaultBranch=main', 'init', '-q', '--bare', str(bare)], check=True)
+    subprocess.run([git, '-c', 'init.defaultBranch=main', 'init', '-q', str(repo)], check=True)
+    subprocess.run([git, '-C', str(repo), *ident, 'commit', '-q', '--allow-empty', '-m', 'base'], check=True)
+    subprocess.run([git, '-C', str(repo), 'remote', 'add', 'origin', str(bare)], check=True)
+    subprocess.run([git, '-C', str(repo), 'push', '-q', '-u', 'origin', 'main'], check=True, capture_output=True)
+    subprocess.run([git, 'clone', '-q', str(bare), str(other)], check=True, capture_output=True)
+    for n in range(4):
+        subprocess.run([git, '-C', str(other), *ident, 'commit', '-q', '--allow-empty', '-m', f'o{n}'], check=True)
+    subprocess.run([git, '-C', str(other), 'push', '-q', 'origin', 'main'], check=True, capture_output=True)
+    for n in range(2):
+        subprocess.run([git, '-C', str(repo), *ident, 'commit', '-q', '--allow-empty', '-m', f'l{n}'], check=True)
+    return repo
+
+
+def test_a_diverged_pull_is_refused_once_with_its_counts_and_the_sync_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumer #1921: `git pull --ff-only` on a diverged branch was 'unclassified' and retried 3 times."""
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(_netverb_diverged, 'ledger', lambda: tmp_path / 'tasks')
+    assert main(['--attempts', '3', '--backoff', '0', '--cwd', str(repo), '--', 'git', 'pull', '--ff-only']) != 0
+    err = capsys.readouterr().err
+    assert '[netverb] attempt 1/3: diverged' in err
+    assert 'attempt 2/3' not in err
+    assert '2 ahead, 4 behind' in err
+    assert 'forge sync' in err
+
+
+def test_a_diverged_tasks_ledger_names_its_publisher(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The tasks ledger is append-only history its publisher merges: the door is the publisher, not `forge sync`."""
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(_netverb_diverged, 'ledger', lambda: repo)
+    git = shutil.which('git') or 'git'
+    assert main(['--attempts', '3', '--backoff', '0', '--', git, '-C', str(repo), 'pull', '--ff-only']) != 0
+    err = capsys.readouterr().err
+    assert '2 ahead, 4 behind' in err
+    assert 'python -m dev_lab.dev.taskpublish' in err
+    assert 'forge sync' not in err.split('[netverb] diverged')[-1]
+
+
+def test_the_ledger_publisher_door_merges_and_pushes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo = _diverged_repo(tmp_path)
+    monkeypatch.setattr(taskpublish, 'ledger', lambda: repo)
+    monkeypatch.setattr(taskpublish, '_sleep', lambda _s: None)
+    assert taskpublish.main([]) == 0
+    git = shutil.which('git') or 'git'
+    behind = subprocess.run([git, '-C', str(repo), 'rev-list', '--count', 'HEAD..origin/main'],
+                            capture_output=True, text=True, encoding='utf-8', check=True).stdout.strip()  # fmt: skip
+    assert behind == '0'
+
+
+#: git's own words when another LOCAL process moved a ref between this fetch's read and its write (v1 #705).
+REF_LOCK_RACE = (
+    "error: cannot lock ref 'refs/remotes/origin/main': is at 1111111 but expected 2222222\n"
+    ' ! 2222222..3333333  main       -> origin/main  (unable to update local ref)\n'
+)
+
+
+def test_a_local_ref_lock_race_is_named_contention_not_a_network_failure() -> None:
+    """v1 #705: seats fetching one ledger clone at once raced on its ref lock; it read as 'looks transient'."""
+    assert classify(REF_LOCK_RACE) is Diagnosis.REF_LOCK_CONTENTION
+    assert is_retryable(Diagnosis.REF_LOCK_CONTENTION), 'the other process finishes: a later attempt can land'
+    assert classify(UNMEASURED) is Diagnosis.UNCLASSIFIED, 'the planted control: an unrelated output stays default'
+
+
+def test_an_exhausted_ref_lock_race_names_the_local_cause_and_the_serialized_door(tmp_path: Path) -> None:
+    script = tmp_path / 'race.py'
+    script.write_text(f'import sys\nsys.stderr.write({REF_LOCK_RACE!r})\nsys.exit(1)\n', 'utf-8')
+    report = run_network_verb([sys.executable, str(script)], attempts=2, backoff_s=0.0, sleep=_Clock())
+    assert report.attempt_count == 2
+    assert 'another process on this machine' in report.remedy
+    assert 'python -m dev_lab.dev.taskpublish' in report.remedy
+    assert 'looks transient' not in report.remedy
+
+
+def test_a_pull_misled_by_a_shared_fetch_head_names_the_ref_based_door() -> None:
+    """v1 #2117: concurrent fetches in one clone left FETCH_HEAD with several merge lines for `git pull`."""
+    said = 'fatal: Cannot fast-forward to multiple branches.\n'
+    assert classify(said) is Diagnosis.REF_LOCK_CONTENTION
+
+
+#: git's exact words when an index.lock stands in the worktree (v1 #1556).
+INDEX_LOCK_REFUSAL = (
+    "fatal: Unable to create 'D:/r/.git/worktrees/lane/index.lock': File exists.\n\n"
+    'Another git process seems to be running in this repository'
+)
+
+
+def test_an_index_lock_refusal_is_classified_and_names_the_lane_door(tmp_path: Path) -> None:
+    """v1 #1556: a network verb surfacing a stale index.lock names indexlock's lane door, not 'looks transient'."""
+    assert classify(INDEX_LOCK_REFUSAL) is Diagnosis.INDEX_LOCK
+    assert classify("fatal: Unable to create 'D:/r/.git/config.lock': File exists.") is not Diagnosis.INDEX_LOCK
+    script = tmp_path / 'locked.py'
+    script.write_text(f'import sys\nsys.stderr.write({INDEX_LOCK_REFUSAL!r})\nsys.exit(128)\n', 'utf-8')
+    report = run_network_verb([sys.executable, str(script)], attempts=2, backoff_s=0.0, sleep=_Clock())
+    assert 'python -m dev_lab.dev.indexlock reap --lane' in report.remedy
+    assert 'looks transient' not in report.remedy
+
+
+#: v1 #2397: the boxed native sync's rustc output, as cargo prints it under maturin and uv.
+_RUSTC_E0063 = (
+    '   Compiling wdg_native v0.1.0 (C:/w/rust/pybind/wdg_native)\n'
+    'error[E0063]: missing fields `far_field` and `near_wall` in initializer of `ConformingOptions`\n'
+    '    --> rust/pybind/wdg_native/src/lib.rs:1751:13\n'
+    '     |\n'
+    'error[E0425]: cannot find value `later` in this scope\n'
+    'error: could not compile `wdg_native` (lib) due to 2 previous errors\n'
+    '  x Failed to build `wdg-native @ file:///C:/w/rust/pybind/wdg_native`\n'
+)
+
+
+def test_a_rust_compile_error_is_permanent_and_names_the_first_error_and_its_door() -> None:
+    """v1 #2397: a deterministic rustc error is never retried; the refusal quotes the FIRST error and its place."""
+    assert classify(_RUSTC_E0063) is Diagnosis.COMPILE_FAILED
+    assert classify('error: could not compile `wdg` (lib) due to 2 previous errors') is Diagnosis.COMPILE_FAILED
+    report = run_network_verb(
+        [sys.executable, '-c', f'import sys; sys.stderr.write({_RUSTC_E0063!r}); sys.exit(1)'],
+        attempts=3,
+        backoff_s=0.0,
+        sleep=lambda _s: None,
+    )
+    assert report.attempt_count == 1
+    assert report.disposition is Disposition.REFUSED
+    first = 'error[E0063]: missing fields `far_field` and `near_wall` in initializer of `ConformingOptions`'
+    assert f'{first} at rust/pybind/wdg_native/src/lib.rs:1751:13' in report.remedy, report.remedy
+    assert 'E0425' not in report.remedy.split('the first compile error:')[1], 'only the first error is named'
+    assert 'fix the code' in report.remedy, report.remedy
+    assert 'python -m dev_lab.dev.forge sync' in report.remedy, report.remedy
+
+
+def test_a_dependency_change_classifies_what_its_child_printed(capsys: pytest.CaptureFixture[str]) -> None:
+    """v1 #2397: dep's runner streamed the child, so netverb read '' and retried as UNCLASSIFIED; it reads it now."""
+    calls: list[dict[str, object]] = []
+
+    def run(argv: list[str], **options: object) -> subprocess.CompletedProcess[str]:
+        calls.append(options)
+        captured = options.get('stdout') == subprocess.PIPE
+        return subprocess.CompletedProcess(argv, 1, _RUSTC_E0063 if captured else None, None)
+
+    code = run_change(['uv', 'sync', '--locked'], run=run, timeout=60, cwd=None, environment=None)
+    assert code == 1
+    assert len(calls) == 1, 'a compile error is not retried'
+    err = capsys.readouterr().err
+    assert 'compile-failed' in err, err
+    assert 'E0063' in err, err
+
+
+_PREFIXED_REFUSAL = (
+    'memory-adds: push REFUSED -- it edits, deletes or moves memory, or adds a misshapen entry (MEMORY-SHAPE).\n'
+    'memory-adds:   PUBLISHED-PROBE-OVER-BUDGET: checking 9 memory paths against 400 origin refs did not finish '
+    'in 20 s, so nothing could be judged. Remedy: drop stale origin refs with '
+    '`python -m dev_lab.dev.netverb -- fetch --prune origin`, then push again.\n'
+    'memory-adds: Remedy: commit each entry back to the text origin/<integration> holds.\n'
+    '[githooks] pre-push: 1 hook(s) failed: memory-adds\n'
+    "error: failed to push some refs to 'origin'\n"
+)
+
+
+def test_a_hook_refusal_prefixed_by_its_hook_id_reaches_the_remedy(tmp_path: Path) -> None:
+    """A hook writing `<hook-id>:   <RULE>: cause` is quoted, not reduced to the runner's summary line.
+
+    MEASURED (2026-12-07): memory-adds refused a push with PUBLISHED-PROBE-OVER-BUDGET and its door, and netverb
+    printed only `1 hook(s) failed: memory-adds`.
+    """
+    argv, _counter = _child(tmp_path, fails=99, message=_PREFIXED_REFUSAL, stream='stderr')
+    report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
+    assert report.diagnosis is Diagnosis.HOOK_REFUSED
+    assert 'PUBLISHED-PROBE-OVER-BUDGET: checking 9 memory paths' in report.remedy
+    assert 'fetch --prune origin`, then push again' in report.remedy
+    assert 'memory-adds: Remedy: commit each entry back' in report.remedy
+    assert 'failed: memory-adds' in report.remedy
+
+
+#: THE INCIDENT (2026-12-07): NO-PUSH-ONTO-A-CLOSED-PR refused a push because the forge answered GitHub's rate limit;
+#: the hook's line arrived wrapped and without the runner's indent, and git's own access-rights lines followed it.
+_RATE_LIMITED_HOOK_REFUSAL = (
+    'NO-PUSH-ONTO-A-CLOSED-PR: the forge cannot be read (ForgeCallFailed: 403 API rate\n'
+    'limit exceeded for user ID 1), so whether pr/x/integration was closed unmerged is unknown.\n'
+    'Door: retry this push through the retry wrapper once the forge answers\n'
+    'fatal: Could not read from remote repository.\n\n'
+    'Please make sure you have the correct access rights\nand the repository exists.\n'
+)
+
+
+def test_a_rate_limit_inside_a_hook_refusal_is_rate_limited_never_remote_absent() -> None:
+    """A rate limit is named before git's access-rights tail, even wrapped across lines: retryable after reset."""
+    assert classify(_RATE_LIMITED_HOOK_REFUSAL) is Diagnosis.RATE_LIMITED
+    assert is_retryable(Diagnosis.RATE_LIMITED)
+
+
+def test_a_rule_and_door_hook_refusal_is_hook_refused_before_remote_absent() -> None:
+    """A `<RULE-ID>: cause` / `Door:` refusal followed by git's access-rights lines is the hook's, with its door."""
+    said = _RATE_LIMITED_HOOK_REFUSAL.replace('403 API rate\nlimit exceeded for user ID 1', 'a closed PR')
+    assert classify(said) is Diagnosis.HOOK_REFUSED
+
+
+def test_a_rate_limit_that_does_not_clear_names_the_reset_door(tmp_path: Path) -> None:
+    """Exhausted on a rate limit, the remedy says to retry after the reset, not "looks transient"."""
+    argv, _counter = _child(tmp_path, fails=99, message=_RATE_LIMITED_HOOK_REFUSAL, stream='stderr')
+    report = run_network_verb(argv, backoff_s=0.0, sleep=_Clock())
+    assert report.diagnosis is Diagnosis.RATE_LIMITED
+    assert 'retry after the rate limit resets' in report.remedy

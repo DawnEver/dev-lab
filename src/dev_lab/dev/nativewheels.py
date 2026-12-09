@@ -36,6 +36,11 @@ the base workflows. A repo without the declaration renders nothing. Family repos
 
 GitHub only: Gitea runners carry no macOS or Windows host, so a Gitea repo declaring wheels is refused by name.
 
+NATIVE-WHEELS-DECLARED (user-approved 2026-12-06, rulings D17/D19/D36): a GitHub repo that builds a native
+extension (:func:`builds_native`: ``build-backend = "maturin"``, the detection the workflow itself keys on) and
+declares no ``wheels`` is refused by the always-on family check (:func:`check`), naming :data:`DOOR`. Family repos
+build from source; the declaration is what gives external users prebuilt wheels. A Gitea repo is not judged.
+
 VENDORED WHEELS (FAM-16): a third-party package the family pins at a commit that only builds from source (a C
 extension: every consumer would need a compiler) is declared once, in the repo that builds family wheels::
 
@@ -54,20 +59,30 @@ from __future__ import annotations
 
 import re
 import tomllib
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
+from dev_lab.dev._forgebackends import backend_for
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.nativewheeljobs import RUNNERS, Wheels, jobs
 from dev_lab.dev.pythontoolchain import VERSION
 
+if TYPE_CHECKING:
+    from pathlib import Path
+
 __all__ = [
+    'DOOR',
     'EXISTING',
     'ROLLING',
+    'RULE_ID',
     'VENDOR_SYSTEMS',
     'VENDOR_WORKFLOW',
     'WORKFLOW',
+    'builds_native',
+    'check',
     'dispatched',
+    'undeclared',
     'vendor_release',
     'vendor_workflow',
     'wheels_workflow',
@@ -79,6 +94,15 @@ WORKFLOW: Final = 'wheels.yml'
 ROLLING: Final = 'main-latest'
 #: What a trunk build does when its ``v<version>`` is released from another commit (the first is the default).
 EXISTING: Final = ('refuse', 'keep')
+RULE_ID: Final = 'NATIVE-WHEELS-DECLARED'
+#: The table a native GitHub repo adds; the D36 options are named as comments.
+DOOR: Final = (
+    '[tool.dev_lab.native]\n'
+    'wheels = ["linux", "windows", "macos"]\n'
+    '# versioned = true      # also publish v<version> (D36)\n'
+    '# existing = "keep"     # with versioned: leave a v<version> released from another commit (D36)'
+)
+_DETAILS: Final = 'details: docs-src/dev/refusals.md#native-wheels-declared (dev-lab)'
 _PYTHON: Final = re.compile(r'3\.\d+')
 _MANYLINUX: Final = re.compile(r'auto|2_\d+')
 #: The systems a vendored commit is built on: x86_64 Linux and Windows, arm64 macOS.
@@ -106,6 +130,49 @@ def _strings(value: object, where: str, what: str) -> tuple[str, ...]:
         msg = f'{where} must be a list of {what}'
         raise TypeError(msg)
     return tuple(str(item) for item in cast('list[object]', value))
+
+
+def _maturin(data: dict[str, Any]) -> bool:
+    return data.get('build-system', {}).get('build-backend') == 'maturin'
+
+
+def builds_native(text: str) -> bool:
+    """Whether pyproject *text* builds a native extension: its ``[build-system] build-backend`` is maturin. PURE."""
+    return _maturin(tomllib.loads(text))
+
+
+def undeclared(text: str, origin: str, forge: str) -> str | None:
+    """The NATIVE-WHEELS-DECLARED refusal of pyproject *text* hosted on *forge*, or ``None``. PURE.
+
+    Refused: a GitHub repo that builds native (:func:`builds_native`) with no ``[tool.dev_lab.native] wheels``.
+    """
+    data = tomllib.loads(text)
+    if forge != 'github' or not _maturin(data) or declared_table(data, 'native', {}).get('wheels') is not None:
+        return None
+    return (
+        f'{RULE_ID}: {origin} builds a native extension (build-backend = "maturin") on GitHub but declares no '
+        '[tool.dev_lab.native] wheels, so external users get no prebuilt wheel (D17/D19/D36: family repos build '
+        f'from source, external users take wheels); door -- add:\n{DOOR}\n{_DETAILS}'
+    )
+
+
+def check(root: Path) -> None:
+    """The always-on family check: raise :func:`undeclared`'s refusal of *root*, hosted where its ``origin`` points.
+
+    A checkout with no readable ``origin`` (not published yet) has no forge to judge against and is not judged.
+    """
+    manifest = root / 'pyproject.toml'
+    if not manifest.is_file():
+        return
+    text = manifest.read_text(encoding='utf-8')
+    if not builds_native(text):
+        return
+    try:
+        forge = backend_for(forge_from_remote(root)).name
+    except UnreadableRemote:
+        return
+    if refusal := undeclared(text, str(manifest), forge):
+        raise AssertionError(refusal)
 
 
 def _declared(text: str, origin: str) -> Wheels | None:
@@ -150,7 +217,7 @@ def _declared(text: str, origin: str) -> Wheels | None:
             else [f'existing = {existing!r} needs versioned = true and one of {list(EXISTING)}']
         ),
     ]
-    maturin = data.get('build-system', {}).get('build-backend') == 'maturin'
+    maturin = _maturin(data)
     if versioned is True and not (maturin and any(name.startswith('linux') for name in systems)):
         refusals.append('versioned reads the version from the sdist: it needs maturin and a Linux system')
     if refusals:

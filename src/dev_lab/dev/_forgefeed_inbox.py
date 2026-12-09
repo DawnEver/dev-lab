@@ -4,6 +4,11 @@
 A cursor is per session and persisted under the machine home, so an event read once is never replayed after either
 side restarts (D319 #5); it counts COMPLETE lines only, so an event the hearer is still appending is read on the
 next take rather than counted and lost (:func:`_complete`).
+
+A take is AT-MOST-ONCE: under the session's cursor lock it re-reads the cursor, moves it past what it read with an
+atomic replace (a reader never sees a truncated cursor and falls back to 0), and only then hands the events back to be
+printed. A take killed after the move loses its batch rather than replaying it; a replay of old news is the worse
+failure. The cursor never moves backward, so a slower concurrent take cannot rewind it.
 """
 
 from __future__ import annotations
@@ -15,9 +20,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from lab_commons import home as _home
+from lab_commons.compute.durable import durable_text
 
 from dev_lab.dev import native_session
 from dev_lab.dev.forgethreads import feed_dir
+from dev_lab.dev.servelock import held
 
 __all__ = [
     'Event',
@@ -78,22 +85,46 @@ def take_unread(session: str) -> list[str]:
 
 
 def take_events(session: str) -> list[Event]:
-    """*session*'s inbox events not yet read, oldest first, each with its thread; they are marked read."""
+    """*session*'s inbox events not yet read, oldest first, each with its thread; marked read BEFORE returned."""
     if not native_session.valid(session):
         return []
-    lines = _complete(_inbox(session))
-    try:
-        done = int(_cursor(session).read_text(encoding='utf-8').strip() or 0)
-    except OSError, ValueError:
-        done = 0
     fresh: list[Event] = []
-    for raw in lines[done:]:
+    for raw in _advance(_cursor(session), _complete(_inbox(session))):
         with contextlib.suppress(ValueError, TypeError, KeyError):
             row = json.loads(raw)
             fresh.append(Event(str(row['line']), str(row.get('thread') or '')))
-    _cursor(session).parent.mkdir(parents=True, exist_ok=True)
-    _cursor(session).write_text(str(len(lines)), encoding='utf-8')
     return fresh
+
+
+#: How long a take waits for another take of the same cursor.
+LOCK_WAIT_S = 10.0
+
+
+def _advance(cursor: Path, lines: list[str]) -> list[str]:
+    """*lines* past *cursor*; under its lock, the cursor is atomically moved past them first, never backward."""
+    deadline = time.monotonic() + LOCK_WAIT_S
+    while True:
+        with held(cursor.with_name(cursor.name + '.lock')) as mine:
+            if mine:
+                done = _count(cursor)
+                if len(lines) > done:
+                    _replace(cursor, str(len(lines)))
+                return lines[done:]
+        if time.monotonic() > deadline:
+            return []
+        time.sleep(0.02)
+
+
+def _count(cursor: Path) -> int:
+    try:
+        return int(cursor.read_text(encoding='utf-8').strip() or 0)
+    except OSError, ValueError:
+        return 0
+
+
+def _replace(path: Path, text: str) -> None:
+    """Write *text* to *path* atomically: a reader sees the old content or the new, never an empty file."""
+    durable_text(path, text)
 
 
 def queue(slug: str) -> Path:
@@ -114,15 +145,7 @@ def take_task_unread(session: str, slug: str) -> list[str]:
     """Task *slug*'s events *session* has not read yet, oldest first; marked read for *session* only."""
     if not native_session.valid(session):
         return []
-    found = task_pending(slug)
-    cursor = _home.home() / native_session.SESSIONS / f'{session}.{slug}.read'
-    try:
-        done = int(cursor.read_text(encoding='utf-8').strip() or 0)
-    except OSError, ValueError:
-        done = 0
-    cursor.parent.mkdir(parents=True, exist_ok=True)
-    cursor.write_text(str(len(found)), encoding='utf-8')
-    return found[done:]
+    return _advance(_home.home() / native_session.SESSIONS / f'{session}.{slug}.read', task_pending(slug))
 
 
 def keep(slug: str, line: str) -> None:

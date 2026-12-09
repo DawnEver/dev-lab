@@ -72,3 +72,38 @@ def test_the_bracket_is_read_back_as_data() -> None:
     assert journal.decisions == ((2, '2026-11-30', 'text'),)
     assert journal.supersedes == {2: ('D1:5', 'D0')}
     assert journal.standing == frozenset({2})
+
+
+def test_the_digest_lists_standing_then_latest_live_bounded() -> None:
+    """U-RULINGS-MEMORY: the SessionStart digest -- standing first, then the newest live, never a superseded one."""
+    rows = [f'- 2026-11-{n:02d} D{n}: ruling {n} ' + 'x' * 300 for n in range(1, 20)]
+    rows.append('- 2026-11-20 D20 [standing]: the standing one')
+    rows.append('- 2026-11-21 D21 [supersedes D19]: replaces nineteen')
+    lines = taskjournal.digest(taskjournal.parse('\n'.join(rows)), limit=4, width=60)
+    assert [line.split(' ', 1)[0] for line in lines] == ['D20', 'D21', 'D18', 'D17']
+    assert all(len(line) <= 60 for line in lines), 'each line is bounded'
+    assert lines[2].endswith('...')
+
+
+_D657 = (
+    '- 2026-12-08 D657: batch answers: constitutive-laws Q3 (a) reserved fill conductor; '
+    'numerics-lab-gaps Q3 (a) #197 stays in numerics-lab'
+)
+
+
+def test_a_scoped_supersede_replaces_one_batch_question_and_the_rest_stands(ledger: Path) -> None:
+    """c164207: D658 supersedes only D657's constitutive-laws Q3; live-only still shows D657, that item marked."""
+    (ledger / 'v1-migration' / 'JOURNAL.md').write_text(_D657 + '\n', encoding='utf-8')
+    line = task.decide('v1-migration', 'the reserved fill conductor is withdrawn', date=_DAY,
+                       supersedes=('D657:constitutive-laws:Q3',))  # fmt: skip
+    assert '[supersedes D657:constitutive-laws:Q3]' in line
+    live = task.rulings('v1-migration', [], live_only=True)
+    assert 'D657 (2026-12-08) item constitutive-laws:Q3 SUPERSEDED by D658:' in live
+    assert 'D658 (2026-11-30) LIVE [supersedes D657:constitutive-laws:Q3]' in live
+    assert taskjournal.digest(taskjournal.parse((ledger / 'v1-migration' / 'JOURNAL.md').read_text('utf-8')))
+
+
+def test_a_scoped_supersede_of_a_question_the_row_does_not_name_is_refused(ledger: Path) -> None:
+    (ledger / 'v1-migration' / 'JOURNAL.md').write_text(_D657 + '\n', encoding='utf-8')
+    with pytest.raises(TaskRefused, match=r'D657:constitutive-laws:Q9.*Door'):
+        task.decide('v1-migration', 'x', supersedes=('D657:constitutive-laws:Q9',), date=_DAY)

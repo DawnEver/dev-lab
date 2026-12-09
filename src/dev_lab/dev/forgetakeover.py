@@ -375,3 +375,6 @@ def main(
         emit(f'[review] refused: {e}', err=True)
         return 2
     return 0
+
+
+__provenance__ = ('original',)

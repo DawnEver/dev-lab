@@ -6,13 +6,14 @@ import hashlib
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import metrics, standby, walls
+from dev_lab.dev import metrics, privatemarkers, standby, walls
 from dev_lab.dev.datedlog import date_parts
 
 SESSION = 'session-a'
@@ -62,7 +63,51 @@ def test_a_wall_line_carries_a_digest_never_the_command(tmp_path: Path) -> None:
 )
 def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: str, *, expected: bool) -> None:
     """PLANTED both ways: a one-line refusal, or one whose only second line is ``details:``, names no door."""
-    assert walls.has_remedy(text) is expected
+    assert walls.names_its_door(text) is expected
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        (
+            'merge-resolution: commit REFUSED -- a conflicted file is not declared.\n'
+            'merge-resolution:   a.py: undeclared\n'
+            'merge-resolution: Remedy: one line per conflicted file, `<path>: <class> -- <why>`, then commit again.'
+        ),
+        'memory-adds: commit REFUSED -- an entry was rewritten.\nmemory-adds:   Remedy: commit each entry back.',
+        '[pushgate] refused.\n[pushgate] Remedy: the trunk WAITS for the forge.',
+        'SOME-RULE: refused.\nsome context\nDoor: python -m dev_lab.dev.thing fix',
+        (
+            'SCRATCH-IS-NEVER-COMMITTED: this session left 1 entry: x.\nPromote what is useful into src/ with tests '
+            '(a finding into memory), then python -m dev_lab.dev.scratch discard x --as one-off'
+        ),
+    ],
+)
+def test_a_door_on_a_hook_prefixed_or_later_line_is_a_door(text: str) -> None:
+    """MEASURED: merge-resolution and scratch walls that printed their door were recorded door-less."""
+    assert walls.names_its_door(text)
+
+
+@pytest.mark.parametrize(
+    'text',
+    [
+        'merge-resolution: commit REFUSED -- a conflicted file is not declared. Remedy: declare it.',
+        'merge-resolution: commit REFUSED -- a conflicted file is not declared.\nmerge-resolution:   a.py: undeclared',
+        'SOME-RULE: refused.\nsee the remedy section of the manual',
+    ],
+)
+def test_a_refusal_with_no_door_line_stays_doorless(text: str) -> None:
+    """Sound both ways: a door folded onto the cause line, or a later line naming none, is no door."""
+    assert not walls.names_its_door(text)
+
+
+def test_the_live_and_recorded_paths_take_one_door_test(tmp_path: Path) -> None:
+    """ONE DOOR TEST: ``names_its_door`` is the only one; a pointer-only refusal read live is door-less too."""
+    assert not hasattr(walls, 'has_remedy')
+    text = 'PreToolUse:Bash hook error: SOME-RULE: refused.\ndetails: docs-src/dev/refusals.md#some-rule'
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {}, 'error': text}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
 
 
 def test_a_refusal_lands_in_both_the_metrics_and_the_ledger_through_one_call(tmp_path: Path) -> None:
@@ -135,6 +180,7 @@ def test_a_foreign_denial_seen_after_a_tool_call_is_an_unremedied_wall(tmp_path:
         ('box: refused -- verify:x: not admitted -- no room within the queue limit', 'UNNAMED-BOX'),
         ('Exit code 1\nsomething was refused upstream', 'UNNAMED-REFUSAL'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
+        ('FIRST-REVIEW: fix -- the earlier mesh was refused\nbox: refused -- no room', 'UNNAMED-BOX'),
     ],
 )
 def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
@@ -175,6 +221,22 @@ def test_a_family_refusal_through_a_write_tool_denial_is_never_door_less(tmp_pat
     # Planted control: the same denial WITHOUT the family pointer is a door-less wall.
     bare = {**payload, 'error': 'PreToolUse:Write hook error: OTHER-RULE: blocked'}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(bare))) == 0
+    assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
+
+
+def test_a_refusal_that_prints_its_own_door_line_is_remedied(tmp_path: Path) -> None:
+    """G-WALLS-DOOR-LINE: the PRIVATE-MARKERS refusal names its door on a ``Door:`` line, with no ``details:``."""
+    shown = privatemarkers.text_refusal('x', 'PR body', (re.compile('x'),))
+    assert shown is not None
+    door_only = '\n'.join(line for line in shown.splitlines() if not line.startswith('details:'))
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'tool_input': {}}
+    hooked = f'PreToolUse:Bash hook error: {door_only}'
+    for text in (hooked, hooked.replace('Door:', 'door:'), hooked.replace('\nDoor:', '\n  DOOR:')):
+        assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps({**payload, 'error': text}))) == 0
+    assert not walls.ledger(tmp_path).exists()
+    # Planted control: the same refusal with no door line is still a door-less wall.
+    bare = hooked.split('\n', 1)[0]
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps({**payload, 'error': bare}))) == 0
     assert [one['remedy_present'] for one in _lines(tmp_path)] == [False]
 
 
@@ -523,6 +585,7 @@ _UNKNOWN_QUIET = {
     'netverb narration': _NETVERB,
     'merge-tree': _MERGE_TREE,
     'review verdict line': 'FIRST-REVIEW: land -- the seat approves\nfindings: none\n',
+    'review verdict describing a refusal': 'FIRST-REVIEW: fix -- the earlier mesh was refused\n',
 }
 
 
@@ -541,6 +604,7 @@ def test_a_statusless_codex_call_is_unknown_and_nothing_is_inferred_from_what_it
     [
         ('OTHER-RULE: refused -- a family refusal that names no door', 'OTHER-RULE'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
+        ('LANDING-NEEDS-FIRST-REVIEW-ANSWERED: refused -- unresolved review', 'LANDING-NEEDS-FIRST-REVIEW-ANSWERED'),
         ('[githooks] pre-commit: refused -- the checkout has no venv of its own', 'UNNAMED-REFUSAL'),
     ],
 )
@@ -576,3 +640,98 @@ def test_a_scalar_response_beside_a_status_and_an_empty_error_lose_nothing(tmp_p
     stated = {'session_id': SESSION, 'cwd': str(tmp_path), 'hook_event_name': 'PostToolUse', **payload}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(stated))) == 0
     assert [(line['rule'], line['remedy_present']) for line in _lines(tmp_path)] == [('UNNAMED-BOX', False)]
+
+
+#: LIVE 2026-12-02: the typecheck's PASS line, leading a failed call's text whose later output said "refused".
+_RATCHET_AT_RECORD = 'TYPES-RATCHET: 4648 type error(s), every owner at its record'
+
+
+@pytest.mark.parametrize(
+    'payload_of',
+    [
+        lambda root: _stated('verify', 1, f'{_RATCHET_AT_RECORD}\n1 failed: test_x asserts a door is refused\n', root),
+        lambda root: _codex_real('typecheck', f'{_RATCHET_AT_RECORD}\nnothing refused\n', root),
+    ],
+)
+def test_a_rule_line_reporting_a_pass_is_never_a_wall(tmp_path: Path, payload_of) -> None:
+    """A rule line is a wall only when IT carries a denial; a ratchet at its record refused nothing."""
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload_of(tmp_path)))) == 0
+    assert not walls.ledger(tmp_path).exists()
+    denied = _stated('verify', 1, 'TYPES-RATCHET: refused -- 4649 type error(s), above the record\n', tmp_path)
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(denied))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['TYPES-RATCHET']  # PLANTED CONTROL
+
+
+#: LIVE 2026-12-03 (consumer #2346): cargolints' CLEAN line, above an unrelated gate's refusal in a failed verify.
+_RUST_LINTS_CLEAN = 'RUST-LINTS: every workspace holds the family lints and every member inherits them'
+
+
+def test_a_clean_rule_line_never_names_the_wall_another_gate_refused(tmp_path: Path) -> None:
+    """The wall is the line that DENIES: a pass summary above another gate's refusal is not that gate's rule."""
+    unrelated = f'{_RUST_LINTS_CLEAN}\nbox: refused -- no room within the queue limit\n'
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(_stated('verify', 1, unrelated, tmp_path)))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-BOX']
+    walls.ledger(tmp_path).unlink()
+    denied = f'{_RUST_LINTS_CLEAN}\nRUST-LINTS: refused -- crate x does not inherit\nbox: refused -- full\n'
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(_stated('verify', 1, denied, tmp_path)))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['RUST-LINTS']  # PLANTED CONTROL
+
+
+#: LIVE 2026-12-02: a rule id quoted from a peer's report inside an Agent prompt the session wrote.
+_QUOTED = 'SCRATCH-IS-NEVER-COMMITTED: refused -- the peer reported scratch/probe.py staged'
+
+
+@pytest.mark.parametrize(
+    'extra',
+    [
+        {'tool_response': f'{_QUOTED}\nfix it'},
+        {'tool_response': {'output': f'{_QUOTED}\nfix it', 'exit_code': 1}},
+        {'error': f'{_QUOTED}\nfix it'},
+    ],
+)
+def test_text_the_session_wrote_is_never_a_refusal(tmp_path: Path, extra: dict) -> None:
+    """Only tool OUTPUT refuses: a line the session's own input carries (an Agent prompt) is its own words."""
+    payload = {
+        'session_id': SESSION,
+        'cwd': str(tmp_path),
+        'tool_name': 'Agent',
+        'tool_input': {'description': 'fix scratch', 'prompt': f'{_QUOTED}\nfix it'},
+        **extra,
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert not walls.ledger(tmp_path).exists()
+
+
+def test_the_stop_quotes_each_open_walls_refusal_text_tool_and_time(tmp_path: Path) -> None:
+    """MEASURED 2026-12-07: an UNNAMED-REFUSAL wall no session could trace: the notice named only the rule."""
+    payload = {
+        'session_id': SESSION,
+        'cwd': str(tmp_path),
+        'tool_name': 'Bash',
+        'tool_input': {'command': 'x'},
+        'error': 'PreToolUse:Bash hook error: some plugin said no -- blocked',
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    (line,) = _lines(tmp_path)
+    assert (line['rule'], line['tool']) == ('UNNAMED-REFUSAL', 'Bash')
+    reason = str((_stop(tmp_path) or {})['reason'])
+    assert 'UNNAMED-REFUSAL' in reason
+    assert 'some plugin said no -- blocked' in reason
+    assert 'tool Bash' in reason
+    assert str(line['ts']) in reason
+
+
+_HARNESS_SLEEP_BLOCK = (
+    'Blocked: sleep 60 followed by: tail -30 out.txt. To wait for a condition, use Monitor with an until-loop '
+    '(e.g. `until <check>; do sleep 2; done`). To wait for a command you started, use run_in_background: true. '
+    'Do not chain shorter sleeps to work around this block.'
+)
+
+
+@pytest.mark.parametrize('text', [_HARNESS_SLEEP_BLOCK, f'<tool_use_error>{_HARNESS_SLEEP_BLOCK}</tool_use_error>'])
+def test_the_harness_foreground_sleep_block_is_excluded_with_a_named_reason(tmp_path: Path, text: str) -> None:
+    """The harness's own sleep block is no dev-lab wall: dev-lab cannot change it, and it names its own door."""
+    assert walls.harness_exclusion(text)
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'error': text}
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert not walls.ledger(tmp_path).exists()

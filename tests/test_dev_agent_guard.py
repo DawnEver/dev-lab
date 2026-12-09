@@ -193,6 +193,7 @@ def test_unreadable_rules_are_stale_rather_than_present(repo: Path) -> None:
 # The shell the tool runs a hook line in, found as the hooks find it: a serve host's scheduled task has
 # ``git`` on PATH but no bash (G, 2026-10-24), so a bare lookup would test the PATH rather than the guard.
 _SHELL = bash_executable()
+_GIT = shutil.which('git') or 'git'
 
 
 def _wired_line(repo: Path) -> str:
@@ -603,7 +604,7 @@ def test_the_installed_node_launcher_and_python_share_the_exact_native_identity_
     if accepted:
         assert native_session.session_of({'CODEX_THREAD_ID': value}) == value
         assert done.returncode == 0, done.stderr
-        assert 'no .venv interpreter' in done.stderr
+        assert 'VENV-HAS-ITS-INTERPRETER: no interpreter in' in done.stderr
     else:
         with pytest.raises(ValueError, match='Door:'):
             native_session.session_of({'CODEX_THREAD_ID': value})
@@ -796,3 +797,87 @@ def test_a_refused_declaration_is_stale_by_name_and_the_install_refuses_it(repo:
     assert 'missing_guard_wire' in part.detail
     with pytest.raises(agent_wiring.WireRefused, match='missing_guard_wire'):
         agent_guard.install_guard(repo)
+
+
+def _hook(root: Path, event: str) -> subprocess.CompletedProcess[str]:
+    """The wired dispatch row for *event*, run by the tool's shell against the checkout at *root*."""
+    node = node_path().parent.as_posix()
+    env = {**os.environ, 'CLAUDE_PROJECT_DIR': str(root), 'PATH': f'{node}{os.pathsep}{os.environ["PATH"]}'}
+    return subprocess.run(
+        [_SHELL, '-c', agent_wiring.dispatch_command(event)],
+        input='{}', capture_output=True, text=True, encoding='utf-8', env=env, check=False,
+    )  # fmt: skip
+
+
+def test_a_quarantined_launcher_names_its_cause_and_door(tmp_path: Path) -> None:
+    """2026-12-03: antivirus deleted the tracked py.cjs and every hook died on node's bare `Cannot find module`."""
+    done = _hook(tmp_path, 'Stop')
+    assert done.returncode == 0, done.stderr
+    assert 'py.cjs absent (likely antivirus quarantine)' in done.stderr
+    assert f'git restore {agent_wiring.LAUNCHER_REL}' in done.stderr
+    assert 'Cannot find module' not in done.stderr
+
+
+def test_session_start_restores_a_quarantined_launcher_from_the_index(tmp_path: Path) -> None:
+    """At SessionStart the row restores the tracked launcher itself, and still names the cause."""
+    agent_guard.install_guard(tmp_path)
+    for argv in (['init', '-q'], ['add', '-f', agent_wiring.LAUNCHER_REL]):
+        subprocess.run([_GIT, *argv], cwd=tmp_path, check=True, capture_output=True)
+    launcher = tmp_path / agent_wiring.LAUNCHER_REL
+    launcher.unlink()
+    done = _hook(tmp_path, 'SessionStart')
+    assert launcher.read_text(encoding='utf-8') == agent_guard.launcher_source()
+    assert 'restored py.cjs (likely antivirus quarantine)' in done.stderr
+    assert 'Cannot find module' not in done.stderr
+
+
+def test_a_quarantined_base_python_names_the_reinstall_door(tmp_path: Path) -> None:
+    """2026-12-03: antivirus deleted uv's base python.exe; the venv's interpreter can no longer start."""
+    env = _venv_with_dev_lab_at(tmp_path, 'a' * 40, 'a' * 40)
+    cfg = tmp_path / '.venv' / 'pyvenv.cfg'
+    lines = [
+        f'home = {tmp_path / "quarantined"}' if line.startswith('home') else line
+        for line in cfg.read_text(encoding='utf-8').splitlines()
+    ]
+    cfg.write_text('\n'.join([*lines, 'version_info = 3.12.7']) + '\n', encoding='utf-8')
+    done = subprocess.run(
+        [str(node_path()), str(tmp_path / agent_wiring.LAUNCHER_REL), '-c', 'pass'],
+        input='{}', capture_output=True, text=True, encoding='utf-8', env=env, cwd=tmp_path, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    assert 'base python' in done.stderr
+    assert 'uv python install 3.12.7 --reinstall' in done.stderr
+
+
+def _launch(root: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [str(node_path()), str(root / agent_wiring.LAUNCHER_REL), '-c', 'pass'],
+        input='{}', capture_output=True, text=True, encoding='utf-8', env=env, cwd=root, check=False,
+    )  # fmt: skip
+
+
+def test_a_quarantined_base_python_executable_names_the_reinstall_door(tmp_path: Path) -> None:
+    """Sophos deletes only the base python.exe: its directory stays, so the home check alone missed it."""
+    env = _venv_with_dev_lab_at(tmp_path, 'a' * 40, 'a' * 40)
+    (tmp_path / 'base').mkdir()
+    cfg = tmp_path / '.venv' / 'pyvenv.cfg'
+    lines = [
+        f'home = {tmp_path / "base"}' if line.startswith('home') else line
+        for line in cfg.read_text(encoding='utf-8').splitlines()
+    ]
+    cfg.write_text('\n'.join([*lines, 'version_info = 3.12.7']) + '\n', encoding='utf-8')
+    done = _launch(tmp_path, env)
+    assert done.returncode == 0, done.stderr
+    assert 'uv python install 3.12.7 --reinstall' in done.stderr
+
+
+def test_a_quarantined_venv_python_names_the_rebuild_door(tmp_path: Path) -> None:
+    """Sophos deletes the venv's Scripts/python.exe and leaves the venv (pythonw.exe, pyvenv.cfg): it is rebuilt."""
+    env = _venv_with_dev_lab_at(tmp_path, 'a' * 40, 'a' * 40)
+    for tail in ('Scripts/python.exe', 'bin/python'):
+        (tmp_path / '.venv' / tail).unlink(missing_ok=True)
+    done = _launch(tmp_path, env)
+    assert done.returncode == 0, done.stderr
+    assert 'likely antivirus quarantine' in done.stderr
+    assert '-m dev_lab.dev.dep --sync' in done.stderr
+    assert 'node scripts/setup/setup.js' in done.stderr

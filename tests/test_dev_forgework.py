@@ -34,9 +34,9 @@ from dev_lab.dev import _forgework_verbs, branchnotices, forge, forgecred, pradm
 from dev_lab.dev.family.forgefacts import ClientFacts
 from dev_lab.dev.forge import Forge, NoCredential
 from dev_lab.dev.forgeclaim import forge_now
-from dev_lab.dev.forgecli import issue_and_pr
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgeissuepr import issue_and_pr
 from dev_lab.dev.forgememo import ReadMemo
 from dev_lab.dev.forgepages import ISSUE_PAGE
 from dev_lab.dev.forgepr import pr_close
@@ -1013,6 +1013,40 @@ def test_a_comment_carries_attachments_each_printed_with_its_link_and_sha256(ser
     assert b'x,y\n1,2\n' in sent['raw']
     out = capsys.readouterr().out
     assert f'attached ref.csv https://f.example/attachments/9 sha256={hashlib.sha256(b"x,y\n1,2\n").hexdigest()}' in out
+
+
+def test_repeated_attachment_groups_keep_every_file_in_order(server, tmp_path: Path, capsys) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    first, second = tmp_path / 'first.txt', tmp_path / 'second.txt'
+    first.write_bytes(b'first')
+    second.write_bytes(b'next')
+    _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 55, 'body': 'b', 'html_url': 'u'}))
+    assets = '/api/v1/repos/o/r/issues/comments/55/assets'
+    _answer(
+        'POST',
+        assets,
+        (201, {'id': 9, 'name': 'first.txt', 'size': 5, 'browser_download_url': 'https://f.example/attachments/9'}),
+        (201, {'id': 10, 'name': 'second.txt', 'size': 4, 'browser_download_url': 'https://f.example/attachments/10'}),
+    )
+    argv = ['issue', 'comment', '7', '--body', 'pinned', '--attach', str(first), '--attach', str(second)]
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
+    uploads = [r for r in _Recorder.received if r['method'] == 'POST' and r['path'].startswith(assets)]
+    assert [r['path'] for r in uploads] == [f'{assets}?name=first.txt', f'{assets}?name=second.txt']
+    assert b'\r\nfirst\r\n' in uploads[0]['raw']
+    assert b'\r\nnext\r\n' in uploads[1]['raw']
+    receipts = [line.split()[1] for line in capsys.readouterr().out.splitlines() if line.startswith('attached ')]
+    assert receipts == ['first.txt', 'second.txt']
+
+
+def test_an_unreadable_earlier_attachment_refuses_the_comment(server, tmp_path: Path, capsys) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    good = tmp_path / 'good.txt'
+    good.write_bytes(b'good')
+    missing = tmp_path / 'missing.txt'
+    argv = ['issue', 'comment', '7', '--body', 'pinned', '--attach', str(missing), '--attach', str(good)]
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    assert 'missing.txt' in capsys.readouterr().err
+    assert not [r for r in _Recorder.received if r['method'] == 'POST'], 'a refused attachment posted something'
 
 
 def test_an_attachment_on_github_or_past_the_bound_is_refused_before_anything_is_posted(

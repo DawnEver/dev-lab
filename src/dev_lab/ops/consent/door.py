@@ -61,12 +61,12 @@ from dev_lab.ops.consent.actions import ACTIONS, read_answer
 from dev_lab.ops.consent.credential import FIELDS, ConsentRefused
 from dev_lab.ops.consent.plan import Plan, not_registered, unregistered
 from dev_lab.ops.httpsclient import https_send
+from dev_lab.ops.installunits import UPGRADE_NOW
 from dev_lab.ops.sshca import CertRefused, admits
 from dev_lab.ops.totp import write_private
 
 __all__ = [
     'CLIENT_UPGRADE',
-    'CODE_PREFLIGHT_FRESH_S',
     'ISSUER_UPGRADE',
     'PLAN_PREFLIGHT_DOOR',
     'PREFLIGHT_DOOR',
@@ -76,7 +76,6 @@ __all__ = [
     'Send',
     'endpoint_send',
     'fresh_receipts',
-    'green_age',
     'handshake',
     'hello',
     'installed_commit',
@@ -105,17 +104,13 @@ CLIENT_UPGRADE: Final = (
 )
 #: The door of an issuer older than its client.
 ISSUER_UPGRADE: Final = (
-    "the consent issuer's dev-lab is older than this client: upgrade the issuer host (its `ops upgrade --follow` "
-    'timer installs [ops.upgrade] follow), then ask again'
+    "the consent issuer's dev-lab is older than this client: upgrade the issuer host (its upgrade-follow timer "
+    f'installs [ops.upgrade] follow; now: `{UPGRADE_NOW}`), then ask again'
 )
 #: How long a recorded green preflight offers its plan for a code: 24 h (user ruling 2026-11-22). It bounds how old
 #: the proof "the agent preflighted before it asked" may be. It was 3600 s with no recorded reason, and a user's
 #: code met a green 31161 s old.
 PREFLIGHT_FRESH_S: Final = 24 * 3600.0
-#: How long a recorded green of the SAME plan digest admits a code given IN ADVANCE to ``sshhold open --plan``
-#: (ruling 2026-11-23: the ~11 s re-run spent a chat-delivered code's 30 s window). Short, so the green is still the
-#: plan's state; older, the door re-runs the preflight itself and sends the code only on green (#1064).
-CODE_PREFLIGHT_FRESH_S: Final = 300.0
 #: How long a lone request's green preflight admits the code the user gives for it, sent first with no re-run: the
 #: same 24 h, for the same reason (it was 300 s: a code given five minutes after the ask was refused, and lost).
 RECEIPT_FRESH_S: Final = PREFLIGHT_FRESH_S
@@ -376,11 +371,6 @@ def preflighted_steps(plan: Plan, *, home: Path | None = None) -> Path | None:
     except OSError, ValueError, AttributeError:
         return None
     return Path(named) if isinstance(named, str) and Path(named).is_file() else None
-
-
-def green_age(plan: Plan, *, home: Path | None = None, now: float | None = None) -> float | None:
-    """Seconds since *plan*'s last recorded green preflight; None when none is recorded."""
-    return _age(_stamp(plan.digest, home), time.time() if now is None else now)
 
 
 def plan_preflights(*, home: Path | None = None, now: float | None = None) -> list[tuple[str, float]]:

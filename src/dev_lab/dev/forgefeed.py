@@ -22,10 +22,30 @@ How a task hears the forge (docs-src/dev/forgefeed.md):
   status read (:func:`dev_lab.dev.sessionpoll.poll_session`) -- the only per-PR read left.
 * THE TICK IS A SETTING: ``[forgefeed] tick`` in the machine file (:func:`tick_s`, a duration such as ``"2 min"``),
   default :data:`DEFAULT_TICK_S`; anything but a positive duration is refused by name.
+* A TICK IS BOUNDED BY ITS INTERVAL: the PR reads stop once one tick interval is spent, the beat is written anyway
+  with the deferral as a fault, and the next tick starts at the session it did not reach (``resume`` in the beat).
+  MEASURED 2026-12-04 (WS5): ~380 serial reads per tick, each waiting out a rate limit up to twice, kept one tick
+  running for hours. Every read is bounded by the client's socket timeout and retry budget; the hearer's lock
+  carries its watchdog (:data:`STALL_INTERVALS` intervals, :func:`dev_lab.dev.forgefeedstatus.stalled`).
 * THE PRUNE DUTY RIDES ON ITS OWN INTERVAL: where the family binds ``prune`` to THIS machine (``{ host = "<name>" }``),
   every ``[forgefeed] prune_duty`` (:func:`dev_lab.dev.branchpolicy.prune_duty_s`) the hearer runs
   :func:`dev_lab.dev.branchpolicy.run_here` over its declared checkouts -- one fetch and one branch survey per repo
   per interval: close landed PRs, sweep, prune merged heads, observe the branch policy (D46).
+
+* THE REAP RIDES ON EVERY TICK (user ruling D496): :func:`dev_lab.dev.reap.sweep` stops the machine's leaked
+  processes past their bound (``reap --apply``), and each stop is said, so a leak never waits for a session event.
+* THE SCRATCH CENSUS RIDES ON THE TICK (D500: hooks may be off on a workstation, the hearer is a daemon): at most
+  every :data:`dev_lab.dev.scratchcensus.EVERY_S` it reports each NEW record under a declared checkout's scratch once
+  to the integrator sessions (:func:`dev_lab.dev.scratchcensus.tick`), read-only.
+
+* THE QUESTIONS AWAITING THE USER RIDE ON THE TICK (PROPOSED, #1521): :func:`dev_lab.dev.taskasks.tick` sounds an
+  ``asks`` alarm (:func:`dev_lab.dev.forgealarm.sound`, the user's declared ``[alerts]`` channels) for each question
+  of this machine's ledger still ``asked`` past ``[asks] alarm`` or ``presented`` past each ``[asks] stale``.
+
+* A SEAT NAMED ON A BOARD IS WOKEN (PROPOSED): a new comment on a ``board`` issue whose line opens ``**<SEAT>:**``
+  or ``**<SEAT> or <SEAT>:**`` reaches every session here whose subscribed task the ledger seats there
+  (:func:`dev_lab.dev._forgefeed_hear.hear_board`), once per session; ``notify <seat> <comment-url-or-id>`` is the
+  explicit door the forum seat calls to wake a named seat with one comment (:func:`_notify`).
 
 * ONE STABLE HEARER: ``start`` and the session-start hook run it from the DECLARED dev-lab tool environment
   (``[repos] dev-lab``, :func:`dev_lab.dev.forgefeedstatus.stable_python`) on every host layout -- never the caller's
@@ -40,9 +60,11 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
@@ -55,12 +77,16 @@ from dev_lab.dev import (
     _forgefeed_inbox,
     _forgefeed_session,
     branchpolicy,
+    forgealarm,
     forgewaves,
     forumthreads,
     native_session,
+    reap,
+    scratchcensus,
     sessionfeed,
     sessionprs,
     sessionwake,
+    taskasks,
 )
 from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.forge import Forge, forge_from_remote
@@ -71,17 +97,20 @@ from dev_lab.dev.forgefeedstatus import (
     beat_path,
     current_hearer,
     deaf,
+    hearer_faults,
     hearer_retired,
     lock_path,
     running,
     stable_python,
     status,
 )
+from dev_lab.dev.forgememo import remembering
 from dev_lab.dev.forgethreads import (
     declared_seconds,
     read_json,
 )
 from dev_lab.dev.forgewatch import SESSION_EVERY_S, YIELDED, clients_at
+from dev_lab.dev.issuecomments import comment_view
 from dev_lab.dev.sessionpoll import poll_session
 from dev_lab.ops.consent.door import endpoint_send
 
@@ -112,14 +141,21 @@ DEFAULT_TICK_S: Final = 120
 POLL_S: Final = SESSION_EVERY_S
 #: A beat older than this is a watcher that stopped polling: two default ticks missed.
 FRESH_S: Final = 2 * max(POLL_S, DEFAULT_TICK_S)
-#: How long ``start`` waits for the hearer it spawned to tick before it says so.
-START_WAIT_S: Final = 30.0
+#: How long ``start`` waits for the spawned hearer's first heartbeat (its lock taken, or a beat) before failing loud.
+HEARTBEAT_S: Final = 10.0
+#: A hearer with no beat for this many tick intervals is STALLED: its status says so and ``start`` replaces it.
+STALL_INTERVALS: Final = 10
 #: The directory, under the machine home, holding the hearer's lock, beat, cursors and task queues.
 WATCHER: Final = 'forgefeed'
 #: Every verb and its argument: what a call matching none of them is answered with.
 USAGE: Final = (
     'usage: python -m dev_lab.dev.forgefeed run | start | status [<slug>] | session-start | inbox | task-pending <slug>'
-    f' | {_forgefeed_session.SUBSCRIBE_FORM} | await [--session <id>] [--timeout <duration>]'
+    f' | {_forgefeed_session.SUBSCRIBE_FORM} | await [--session <id>] [--timeout <duration> | --follow]'
+    ' | notify <seat> <comment-url-or-id>'
+)
+#: A comment's URL: ``https://<host>/<owner>/<repo>/(issues|pull|pulls)/<n>#issuecomment-<id>``.
+COMMENT_URL: Final = re.compile(
+    r'^https?://(?P<host>[^/]+)/(?P<owner>[^/]+)/(?P<repo>[^/]+)/(?:issues|pulls?)/\d+#issuecomment-(?P<id>\d+)$'
 )
 
 
@@ -134,11 +170,18 @@ def tick_s(table: object = None) -> float:
 
 
 @contextlib.contextmanager
-def held() -> Iterator[bool]:
-    """Hold the machine lock for the block; ``False`` (holding nothing) while a live watcher has it."""
+def held(*, stall_s: float | None = None) -> Iterator[bool]:
+    """Hold the machine lock for the block; ``False`` (holding nothing) while a live watcher has it.
+
+    The lock records when it was taken and, given, the holder's watchdog *stall_s*.
+    """
     lock = lock_path()
     lock.parent.mkdir(parents=True, exist_ok=True)
-    me = {'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'python': sys.executable}
+    me: dict[str, object] = {
+        'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'python': sys.executable, 'at': time.time()
+    }  # fmt: skip
+    if stall_s is not None:
+        me['stall_s'] = stall_s
     for _ in range(2):
         try:
             fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -173,20 +216,44 @@ def _forges() -> list[Forge]:
     return forges
 
 
+def _rotated(sessions: list[str], resume: object) -> list[str]:
+    """*sessions* starting at *resume* (the one the last tick did not reach), else as given."""
+    if resume not in sessions:
+        return sessions
+    at = sessions.index(str(resume))
+    return [*sessions[at:], *sessions[:at]]
+
+
 def poll_once(
-    *, clients: Callable[[Forge], Client], forges: Callable[[], Iterable[Forge]] | None = None, now: float | None = None
+    *,
+    clients: Callable[[Forge], Client],
+    forges: Callable[[], Iterable[Forge]] | None = None,
+    now: float | None = None,
+    budget_s: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> tuple[str, ...]:
     """ONE tick: one read per declared repository, then each session's OPEN PR statuses (no listing carries one).
 
     The beat records the hosts whose feed was read, the PR keys whose statuses were read, and this tick's FAULTS: each
     row the forge could not answer (row, branch, the error), also said once on stderr -- one bad row never stops the
-    hearer (v1 #1 comment 62476).
+    hearer (v1 #1 comment 62476). Given *budget_s*, no PR row is read once that many seconds of *clock* are spent
+    (one row at least); the session it stopped in is the beat's ``resume``, where the next tick starts.
     """
     started = time.time() if now is None else now
-    hosts = _forgefeed_hear.hear_feed(clients, (forges or _forges)())
-    covers: list[str] = []
+    deadline = None if budget_s is None else clock() + budget_s
+
+    def spent() -> bool:
+        return deadline is not None and clock() >= deadline
+
     faults: list[str] = []
-    for session in _forgefeed_inbox.sessions():
+    hosts = _forgefeed_hear.hear_feed(clients, (forges or _forges)(), faults)
+    covers: list[str] = []
+    sessions = _rotated(sorted(_forgefeed_inbox.sessions()), read_json(beat_path()).get('resume'))
+    resume = ''
+    for index, session in enumerate(sessions):
+        if index and spent():
+            resume = session
+            break
         polled = {row.key for row in sessionprs.open_rows(session)}
         polled |= {sessionprs.Row(row.forge, row.branch).key for row in sessionprs.pending_rows(session)}
         poll_session(
@@ -195,15 +262,20 @@ def poll_once(
             say=lambda line, s=session: _forgefeed_inbox.deliver(s, line),
             seen=sessionprs.heard(session),
             faults=faults,
+            spent=spent,
         )
         covers += [
             row.key
             for row in sessionprs.open_rows(session)
             if row.key in polled or sessionprs.Row(row.forge, row.branch).key in polled
         ]
+    if resume:
+        faults.append(
+            f'tick budget {budget_s:.0f} s spent; the sessions from {resume} on are read first by the next tick'
+        )
     beat = {
         'pid': os.getpid(), 'created': creation_stamp(os.getpid()), 'at': started, 'covers': sorted(covers),
-        'hosts': sorted(hosts), 'fresh_s': FRESH_S, 'faults': faults,
+        'hosts': sorted(hosts), 'fresh_s': FRESH_S, 'faults': faults, **({'resume': resume} if resume else {}),
     }  # fmt: skip
     for fault in faults:
         emit(f'{RULE}: a row the forge cannot answer, skipped this tick -- {fault}', err=True)
@@ -230,6 +302,7 @@ def run(
     every_s: float | None = None,
     sleep: Callable[[float], None] = time.sleep,
     yielding: Callable[[], str] = hearer_retired,
+    sweep: Callable[[], Iterable[str]] = reap.sweep,
 ) -> int:
     """Hold the machine lock and poll until the venv is wanted (:data:`YIELDED`); 1 when another watcher runs.
 
@@ -239,18 +312,22 @@ def run(
     """
     period = tick_s() if every_s is None else every_s
     duty_every = branchpolicy.prune_duty_s()
-    with held() as mine:
+    with held(stall_s=STALL_INTERVALS * period) as mine:
         if not mine:
             return 1
         while not (why := yielding()):
-            try:
-                poll_once(clients=clients)
-            except Exception as died:
-                record_crash(died)
-                raise
-            branchpolicy.duty_once(clients=clients, now=time.time(), every_s=duty_every, checkouts=_checkouts())
+            tick = remembering(clients)  # one tick, one read per path: sibling sessions share their PRs' reads
+            poll_once(clients=tick, budget_s=period)
+            branchpolicy.duty_once(clients=tick, now=time.time(), every_s=duty_every, checkouts=_checkouts())
+            with contextlib.suppress(OSError):  # a reap the OS refuses is retried next tick, never a reason to stop
+                for line in sweep():
+                    emit(line, err=True)
             with contextlib.suppress(OSError, ValueError):  # the wave audit is news, never a reason to stop hearing
                 forgewaves.refresh(endpoint_send)
+            with contextlib.suppress(OSError, ValueError):  # a scratch record is news, never a reason to stop hearing
+                scratchcensus.tick(_checkouts())
+            with contextlib.suppress(OSError, ValueError):  # a waiting question is news, never a reason to stop hearing
+                taskasks.tick(forgealarm.sound)
             sleep(period)
         emit(why, err=True)
         return YIELDED
@@ -259,6 +336,30 @@ def run(
 def crash_path() -> Path:
     """Where a hearer that died records why: what ``start`` reports instead of claiming it started."""
     return beat_path().with_name('crash.json')
+
+
+def stderr_path() -> Path:
+    """Where a running hearer's stderr goes: it is detached, so a death's traceback is kept here for ``start``."""
+    return beat_path().with_name('hearer.stderr')
+
+
+def _run_logged() -> int:
+    """``run`` with its stderr kept in :func:`stderr_path` and ANY death recorded (:func:`record_crash`).
+
+    A cause before the loop (credentials, the machine file, the tick setting) killed the hearer with no word as
+    surely as one in a tick; every one is now recorded where ``start`` and ``status`` read it.
+    """
+    stderr_path().parent.mkdir(parents=True, exist_ok=True)
+    with stderr_path().open('w', encoding='utf-8', errors='replace') as kept:
+        before, sys.stderr = sys.stderr, kept
+        try:
+            return run(clients=clients_at(Path.cwd()))
+        except Exception as died:
+            record_crash(died)
+            traceback.print_exc(file=kept)
+            raise
+        finally:
+            sys.stderr = before
 
 
 def record_crash(died: BaseException) -> None:
@@ -281,7 +382,10 @@ def ensure() -> bool:
     if current_hearer():
         return False
     tool, python = stable_python()
-    detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python)
+    if detach_argv(tool, ['-m', 'dev_lab.dev.forgefeed', 'run'], python=python) is False:
+        died = OSError('Windows refused the breakaway, so the hearer dies with the process that started it')
+        record_crash(died)
+        raise died
     return True
 
 
@@ -319,40 +423,112 @@ def _session_start(stdin: TextIO) -> None:
         emit(notice)
 
 
-def _first_tick(since: float) -> str | None:
-    """Wait up to :data:`START_WAIT_S` for a hearer spawned at *since*: ``None`` once it ticked, else why not."""
-    deadline = time.monotonic() + START_WAIT_S
+def _first_heartbeat(since: float) -> str | None:
+    """Wait :data:`HEARTBEAT_S` for a hearer spawned at *since*: ``None`` once it holds the lock alive or ticked.
+
+    A hearer that never beats is reported with its cause: its :func:`crash_path` record, else its kept stderr, else
+    the bound passed -- never "started" over a dead process.
+    """
+    deadline = time.monotonic() + HEARTBEAT_S
     while True:
         crash = cast('dict[str, object]', read_json(crash_path()))
         at = crash.get('at')
         if isinstance(at, int | float) and at >= since:
-            return f'the hearer exited in its first tick: {crash.get("error")}'
+            return f'the hearer died at start: {crash.get("error")}'
+        held = cast('dict[str, object]', read_json(lock_path()))
+        if isinstance(held.get('at'), int | float) and float(cast('float', held['at'])) >= since and alive(held):
+            return None
         tick = cast('dict[str, object]', read_json(beat_path())).get('at')
         if isinstance(tick, int | float) and tick >= since:
             return None
         if time.monotonic() >= deadline:
-            return f'the hearer did not tick within {START_WAIT_S:.0f} s; ask: python -m dev_lab.dev.forgefeed status'
-        time.sleep(0.2)
+            return f'no heartbeat within {HEARTBEAT_S:.0f} s -- {_stderr_tail()}'
+        time.sleep(0.1)
+
+
+def _stderr_tail() -> str:
+    """The last line the hearer wrote on its kept stderr, or that it wrote none."""
+    with contextlib.suppress(OSError):
+        lines = [line for line in stderr_path().read_text(encoding='utf-8').splitlines() if line.strip()]
+        if lines:
+            return f'its stderr ({stderr_path().as_posix()}) ends: {lines[-1].strip()}'
+    return f'it wrote no cause ({stderr_path().as_posix()} is empty); ask: python -m dev_lab.dev.forgefeed status'
 
 
 def _start() -> int:
-    """``start``: the hearer from the stable interpreter, unless one runs; 1 when none runs after it.
+    """``start``: the hearer from the stable interpreter, unless a serving one runs; 1 when none serves after it.
 
-    "started" is said only once the spawned hearer TICKED; one that exits first is reported with its cause.
+    "started" is said only at the spawned hearer's first heartbeat (:func:`_first_heartbeat`); "already running" only
+    of a live hearer :func:`~dev_lab.dev.forgefeedstatus.hearer_faults` finds nothing wrong with.
     """
     since = time.time()
     try:
         if not ensure():
-            emit('forgefeed: already running')
+            if faults := hearer_faults(time.time()):
+                said = ' | '.join(f'{cause}; door: {door}' for cause, door in faults)
+                emit(f'{RULE}: forgefeed is not running -- {said}', err=True)
+                return 1
+            held = cast('dict[str, object]', read_json(lock_path()))
+            python = held.get('python') or 'interpreter unrecorded'
+            emit(f'forgefeed: already running (pid {held.get("pid")}, {python})')
             return 0
-    except NoStableInterpreter as refused:
-        emit(str(refused), err=True)
+    except (NoStableInterpreter, OSError) as refused:
+        emit(f'{RULE}: forgefeed did not start -- {refused}', err=True)
         return 1
-    if why := _first_tick(since):
+    if why := _first_heartbeat(since):
         emit(f'{RULE}: forgefeed did not start -- {why}', err=True)
         return 1
     emit('forgefeed: started')
     return 0
+
+
+def _notify_words(words: list[str]) -> int:
+    """``notify <seat> <comment>`` from its words."""
+    seat, comment = words
+    return _notify(seat, comment)
+
+
+def _notify(seat: str, comment: str) -> int:
+    """``notify``: wake every session here holding *seat* with *comment* (a URL, or an id on this checkout's forge).
+
+    1, said by name with its door, when the ledger seats no task there, the comment cannot be named or read, or no
+    session on this machine holds the seat.
+    """
+    by_task = _forgefeed_hear.ledger_seats()
+    if seat not in by_task.values():
+        known = ', '.join(sorted(set(by_task.values()))) or 'none'
+        emit(f'{RULE}: no open task of the ledger has seat {seat!r} (seats: {known}); door: task seat <slug> <seat>',
+             err=True)  # fmt: skip
+        return 1
+    root = Path.cwd()
+    if found := COMMENT_URL.match(comment):
+        forge, ident = Forge(found['host'], found['owner'], found['repo']), int(found['id'])
+    elif comment.isdigit():
+        forge, ident = forge_from_remote(root), int(comment)
+    else:
+        emit(f'{RULE}: {comment!r} is no comment; name its URL (...#issuecomment-<id>) or its id', err=True)
+        return 1
+    try:
+        read = comment_view(clients_at(root)(forge), ident)
+    except (OSError, ValueError) as failed:
+        emit(f'{RULE}: comment {ident} on {forge.identity} could not be read -- {failed}', err=True)
+        return 1
+    held = _forgefeed_hear.session_seats(sessionfeed.subscribers(), by_task)
+    if not any(seat in mine for mine in held.values()):
+        emit(f'{RULE}: no session on this machine holds seat {seat}; door: that seat subscribes its task '
+             f'(python -m dev_lab.dev.forgefeed subscribe task:<slug>)', err=True)  # fmt: skip
+        return 1
+    woken = _forgefeed_hear.wake(f'{forge.identity}#{read.issue}', read, {seat}, held)
+    emit(f'forgefeed: seat {seat} woken in {len(woken)} session(s)' + ('' if woken else ' (already delivered)'))
+    return 0
+
+
+#: The verbs answered from their words alone, each by its door.
+_WORDED: Final[dict[str, Callable[[list[str]], int]]] = {
+    'await': _forgefeed_session.await_events,
+    'subscribe': _forgefeed_session.subscribe,
+    'notify': _notify_words,
+}
 
 
 def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
@@ -362,7 +538,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         case _ if {'-h', '--help'} & set(args):  # help on any verb is the usage, never a target (v1 #1465)
             emit(USAGE)
         case ['run']:
-            return run(clients=clients_at(Path.cwd()))
+            return _run_logged()
         case ['start']:
             return _start()
         case ['status'] | ['status', _]:
@@ -377,10 +553,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
             _session_start(stdin or sys.stdin)
         case ['inbox', *_]:
             _forgefeed_session.inbox_hook(stdin or sys.stdin)
-        case ['await', *words]:
-            return sessionwake.cli(words, unread=_forgefeed_session.unread)
-        case ['subscribe', *words]:
-            return _forgefeed_session.subscribe(words)
+        case [('await' | 'subscribe') as verb, *_] | [('notify') as verb, _, _]:
+            return _WORDED[verb](args[1:])
         case ['task-pending', slug]:
             kept = _forgefeed_inbox.task_pending(slug)
             emit('\n'.join(kept) if kept else f'task {slug}: no events kept ({_forgefeed_inbox.queue(slug)})')
@@ -392,3 +566,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: one machine hearer reads declared repos' updated issues into task inboxes (D79, D81)
+__provenance__ = ('original',)

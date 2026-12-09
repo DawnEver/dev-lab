@@ -1,9 +1,13 @@
 """The detached holder behind :mod:`dev_lab.dev.sshhold`: one ssh connection, served on 127.0.0.1 by token.
 
-Started by ``sshhold open`` with the code on its stdin. It hands the code to the ssh child ALONE, through
-``SSH_ASKPASS`` (a helper that prints an environment variable -- the helper file carries no secret), proves the
-login with one framed probe, then says one JSON word on stdout (``{"ok": true}`` or ``{"error": ...}``) and
-serves until ``close``, its ceiling, a configured idle limit, a command timeout, or the ssh child's end.
+Started by ``sshhold open``. It WARMS FIRST -- every import, the askpass helper, the ssh argv and environment --
+and says ``{"warm": true}`` on stdout; only then does it read the code on its stdin (incident 2026-12-05: the holder
+imported after the code was read, and a 30 s TOTP code reached pam stale). ssh reads ``SSH_ASKPASS`` only when it
+spawns, so ssh starts the moment the code lands, with nothing left to import; the seconds from code read to ssh
+spawn ride the final word as ``code_to_spawn_s``. It hands the code to the ssh child ALONE, through ``SSH_ASKPASS``
+(a helper that prints an environment variable -- the helper file carries no secret), proves the login with one
+framed probe, then says one JSON word (``{"ok": true}`` or ``{"error": ...}``) and serves until ``close``, its
+ceiling, a configured idle limit, a command timeout, or the ssh child's end.
 """
 
 from __future__ import annotations
@@ -48,6 +52,13 @@ def askpass_helper() -> Path:
     return helper
 
 
+def askpass_env() -> dict[str, str]:
+    """The ssh child's environment without the code: built while warm, before the code is read."""
+    env = child_env({'SSH_ASKPASS': str(askpass_helper()), 'SSH_ASKPASS_REQUIRE': 'force'})
+    env.setdefault('DISPLAY', ':0')  # an ssh before 8.4 consults askpass only with a DISPLAY
+    return env
+
+
 def ssh_argv(ssh: list[str], dest: str) -> list[str]:
     """The one held connection: no tty, keepalives, ONE answer tried, a bare bash, on PATH's ssh.
 
@@ -60,10 +71,8 @@ def ssh_argv(ssh: list[str], dest: str) -> list[str]:
 class Holder:
     """The ssh child, its output queue, and the framed exchange over it."""
 
-    def __init__(self, argv: list[str], code: str) -> None:
-        env = child_env({'SSH_ASKPASS': str(askpass_helper()), 'SSH_ASKPASS_REQUIRE': 'force'})
-        env.setdefault('DISPLAY', ':0')  # an ssh before 8.4 consults askpass only with a DISPLAY
-        env[_ANSWER_ENV] = code
+    def __init__(self, argv: list[str], env: dict[str, str], code: str) -> None:
+        env = {**env, _ANSWER_ENV: code}
         pipe = subprocess.PIPE
         self.child = _door.popen(argv, stdin=pipe, stdout=pipe, stderr=pipe, env=env)
         self.chunks: queue.Queue[bytes | None] = queue.Queue()
@@ -117,8 +126,10 @@ class Holder:
             self.child.wait(timeout=10)
 
 
-def _say(word: dict[str, Any]) -> None:
+def _say(word: dict[str, Any], *, last: bool = True) -> None:
     os.write(sys.stdout.fileno(), (json.dumps(word) + '\n').encode('ascii'))  # a pipe to the opener, not a console
+    if not last:
+        return
     devnull = os.open(os.devnull, os.O_WRONLY)
     os.dup2(devnull, sys.stdout.fileno())  # the opener stops reading; nothing more goes to its pipe
 
@@ -143,7 +154,7 @@ def _answer(conn: socket.socket, token: str, holder: Holder, one_run: threading.
     return {'error': f'unknown verb {verb!r}'}, False
 
 
-def serve(dest: str, hours: float, holder: Holder, listener: socket.socket) -> None:
+def serve(dest: str, hours: float, holder: Holder, listener: socket.socket, spawn_s: float) -> None:
     """Record the session, then answer each client on its own thread until a verb, the ceiling or an idle limit.
 
     Runs share the one ssh connection under a lock; a ping or a close answers at once, so a holder busy with a
@@ -167,7 +178,7 @@ def serve(dest: str, hours: float, holder: Holder, listener: socket.socket) -> N
         if ends:
             ending.set()
 
-    _say({'ok': True, 'pid': session.pid})
+    _say({'ok': True, 'pid': session.pid, 'code_to_spawn_s': spawn_s})
     listener.settimeout(_TICK_S)
     try:
         while not ending.is_set() and not sshhold.session_over(
@@ -192,16 +203,20 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--hours', type=float, required=True)
     parser.add_argument('--ssh', default='["ssh"]', help='the ssh program argv, JSON (a test injects a fake)')
     args = parser.parse_args(argv)
+    argv_, env = ssh_argv(json.loads(args.ssh), args.dest), askpass_env()
+    _say({'warm': True}, last=False)  # everything that needs no code is done: the opener may now ask for it
     code = sys.stdin.buffer.readline().decode('utf-8').rstrip('\r\n')
-    holder = Holder(ssh_argv(json.loads(args.ssh), args.dest), code)
+    read = time.monotonic()
+    holder = Holder(argv_, env, code)
+    spawn_s = time.monotonic() - read
     del code
     probe = holder.exchange('echo ready', _PROBE_S)
     if 'error' in probe:
         holder.stop()
-        _say({'error': f'not authenticated: {probe["error"]}'})
+        _say({'error': f'not authenticated: {probe["error"]}', 'code_to_spawn_s': spawn_s})
         return 1
     with socket.create_server(('127.0.0.1', 0)) as listener:
-        serve(args.dest, args.hours, holder, listener)
+        serve(args.dest, args.hours, holder, listener, spawn_s)
     return 0
 
 

@@ -22,6 +22,10 @@ differently, and one states none, so it is classified here BEFORE any line of ou
   what a listing prints.
 
 Each text is one stream; a refusal LEADS its stream, so the streams of a response are inspected one by one.
+
+Only what the TOOL said refuses: every line the session itself wrote into the call's input (an Agent or SendMessage
+prompt, a file's content, a command) is dropped from each text first (:func:`own_lines`). MEASURED 2026-12-02: a
+rule id quoted from a peer's report inside an Agent prompt came back in the call's text and was recorded as a wall.
 """
 
 from __future__ import annotations
@@ -31,7 +35,7 @@ import re
 from enum import StrEnum
 from typing import Any, Final, cast
 
-__all__ = ['EXIT_KEYS', 'Outcome', 'exit_status', 'outcome']
+__all__ = ['EXIT_KEYS', 'Outcome', 'exit_status', 'outcome', 'own_lines']
 
 #: The names an exit status is carried under, across harnesses and their response shapes.
 EXIT_KEYS: Final = ('exit_code', 'exitCode', 'returncode', 'return_code', 'exit_status')
@@ -71,8 +75,30 @@ def exit_status(payload: dict[str, Any]) -> int | None:
     return None
 
 
+def own_lines(written: object) -> frozenset[str]:
+    """Every non-blank line, stripped, of every string in *written* (a call's input): the session's own words."""
+    if isinstance(written, str):
+        return frozenset(line.strip() for line in written.splitlines() if line.strip())
+    if isinstance(written, dict):
+        values: list[object] = list(cast('dict[str, object]', written).values())
+    else:
+        values = list(cast('list[object]', written)) if isinstance(written, list) else []
+    return frozenset[str]().union(*map(own_lines, values))
+
+
+def _tool_said(text: str, own: frozenset[str]) -> str:
+    """*text* less every line the session wrote itself."""
+    return '\n'.join(line for line in text.splitlines() if line.strip() not in own) if own else text
+
+
 def outcome(payload: dict[str, Any]) -> tuple[Outcome, tuple[str, ...]]:
-    """``(outcome, texts)`` of the payload: how the call ended, and each stream of its text to inspect."""
+    """``(outcome, texts)`` of the payload: how the call ended, and each stream of what the TOOL said to inspect."""
+    ended, texts = _outcome(payload)
+    own = own_lines(payload.get('tool_input'))
+    return ended, tuple(said for text in texts if (said := _tool_said(text, own)).strip())
+
+
+def _outcome(payload: dict[str, Any]) -> tuple[Outcome, tuple[str, ...]]:
     said = payload.get('error')
     if isinstance(said, str) and said.strip():
         return Outcome.FAILED, (said,)

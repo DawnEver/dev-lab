@@ -16,7 +16,8 @@ Both the claim pass (:mod:`dev_lab.dev.forgetake`) and the queue (:mod:`dev_lab.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Generator, Sequence
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Final
@@ -30,7 +31,7 @@ from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.platformparts import part_context
 
-__all__ = ['DRAINING', 'EARLIER_TIPS', 'PUBLISHING', 'WAITING_BEHIND', 'behind', 'earlier_tips']
+__all__ = ['DRAINING', 'EARLIER_TIPS', 'PUBLISHING', 'WAITING_BEHIND', 'behind', 'earlier_tips', 'tips_held']
 
 #: The prefix of :attr:`Ranked.blocked` for a coalesced tip waiting on its ref's run in flight.
 WAITING_BEHIND: Final = 'waiting behind'
@@ -79,12 +80,38 @@ def earlier_tips(root: Path, tip: str, *, since: str = '') -> list[str]:
     """*tip*'s first-parent history before it, newest first: the same on every host (module docstring).
 
     *since* names a ref whose commits are left out (a child's own commits only); one git cannot read leaves none out.
+    Inside :func:`tips_held` each ``(tip, since)`` is read once.
     """
+    key = (str(root), tip, since)
+    held = _HELD_TIPS[-1] if _HELD_TIPS else None
+    if held is not None and key in held:
+        return list(held[key])
     exclude = [f'^{since}'] if since and _resolves(root, since) else []
     args = [_GIT, '-C', str(root), 'rev-list', '--first-parent', '-n', str(EARLIER_TIPS), f'{tip}~1', *exclude, '--']
     done = _door.run(args, capture_output=True, text=True, encoding='utf-8', timeout=_GIT_TIMEOUT_S, check=False)
     listed = done.stdout if done.returncode == 0 else ''  # a root commit has no history before it
-    return [sha for sha in listed.splitlines() if sha]
+    found = [sha for sha in listed.splitlines() if sha]
+    if held is not None:
+        held[key] = tuple(found)
+    return found
+
+
+_HELD_TIPS: list[dict[tuple[str, str, str], tuple[str, ...]]] = []  # the read in progress, innermost last
+
+
+@contextmanager
+def tips_held() -> Generator[None]:
+    """Within it, :func:`earlier_tips` answers each ``(tip, since)`` once -- one READ, never a process.
+
+    A queue read asks it of every row, and a sha has one row per part (both :func:`behind` and the docs-only carry
+    ask), so the same ``rev-list`` ran ~10x per sha on a consumer (2026-12-03). *since* names a moving ref, so the
+    answers are dropped when the read ends: a long-lived serve never reads a stale exclusion.
+    """
+    _HELD_TIPS.append(_HELD_TIPS[-1] if _HELD_TIPS else {})
+    try:
+        yield
+    finally:
+        _HELD_TIPS.pop()
 
 
 _RESOLVED: set[tuple[str, str]] = set()
@@ -103,3 +130,6 @@ def _resolves(root: Path, ref: str) -> bool:
     if done.returncode == 0:
         _RESOLVED.add((str(root), ref))
     return done.returncode == 0
+
+
+__provenance__ = ('original',)

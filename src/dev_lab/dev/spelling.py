@@ -8,8 +8,8 @@ carries a copy, so the vocabulary moves for the whole family at one relock.
 
 WHAT IS CHECKED: every TRACKED file (issue #995: an untracked build artifact is never scanned) except dated memory
 that is already history. A published memory entry is immutable (the memory rules refuse an edit), so it is checked
-only while it is NEW: an entry dated before the ruling (:data:`MEMORY_CUTOFF`) is never checked, and one dated on
-or after it is skipped once it sits byte-identical at the repo's declared integration branch
+only while it is NEW: an entry dated before the ruling (:data:`dev_lab.dev.memoryentry.MEMORY_CUTOFF`) is never
+checked, and one dated on or after it is skipped once it sits byte-identical at the repo's declared integration branch
 (``[tool.dev_lab.integrator] integration``), read from ``origin/<integration>`` with no fetch (:func:`published`).
 A new or locally changed entry is checked like any other file; a repo declaring no integration branch, or whose
 ref is absent, falls back to the cutoff alone. A BINARY file
@@ -27,18 +27,17 @@ from __future__ import annotations
 
 import argparse
 import io
-import re
 import shutil
 import sys
 import sysconfig
 from collections.abc import Iterable, Mapping
-from datetime import date
 from pathlib import Path
 from typing import IO, Final
 
 import lab_commons.launch as _door
 
 from dev_lab.dev.lanepolicy import load_policy
+from dev_lab.dev.memoryentry import DATED_MEMORY, memory_history
 
 __all__ = [
     'CLEAN',
@@ -48,7 +47,6 @@ __all__ = [
     'ERRORED',
     'FOUND',
     'INSTALL_DOOR',
-    'MEMORY_CUTOFF',
     'binary',
     'check',
     'check_files',
@@ -61,9 +59,6 @@ __all__ = [
 #: The family's one typos config.
 CONFIG: Final = Path(__file__).with_name('typos.toml')
 
-#: The ruling's date: dated memory before it is history and is not checked.
-MEMORY_CUTOFF: Final = date(2026, 11, 24)
-
 CLEAN: Final = 0
 FOUND: Final = 1
 ERRORED: Final = 2
@@ -71,7 +66,6 @@ ERRORED: Final = 2
 #: What a missing checker is fixed by: typos ships in the ``dev-lab[test]`` kit.
 INSTALL_DOOR: Final = 'python -m dev_lab.dev.dep --sync (typos ships in the dev-lab[test] extra)'
 
-_DATED: Final = re.compile(r'^\.claude/memory/(\d{4})/(\d{2})/(\d{2})/')
 _GIT: Final = shutil.which('git') or 'git'
 _TYPOS_FOUND: Final = 2
 #: How much of a file's head is read to call it binary: git's own heuristic, a NUL in the first 8000 bytes.
@@ -95,17 +89,16 @@ def checked(
 ) -> tuple[str, ...]:
     """*paths* (repo-relative, ``/``-separated) without the dated memory that is history.
 
-    History is an entry dated before :data:`MEMORY_CUTOFF`, or one whose *local* blob id equals its *upstream* one
-    (the blob at ``origin/<integration>``): published and unchanged, so immutable.
+    History is :func:`~dev_lab.dev.memoryentry.memory_history` (dated before the cutoff), or one whose *local* blob
+    id equals its *upstream* one (the blob at ``origin/<integration>``): published and unchanged, so immutable.
     """
     upstream = upstream or {}
     local = local or {}
 
     def kept(path: str) -> bool:
-        dated = _DATED.match(path)
-        if dated is None:
+        if DATED_MEMORY.match(path) is None:
             return True
-        if date(*map(int, dated.groups())) < MEMORY_CUTOFF:
+        if memory_history(path):
             return False
         blob = upstream.get(path)
         return blob is None or local.get(path) != blob
@@ -130,7 +123,7 @@ def published(root: Path) -> dict[str, str]:
     if done.returncode != 0:
         return {}
     rows = (row.split('\t', 1) for row in done.stdout.split('\0') if row)
-    return {path: meta.split()[2] for meta, path in rows if _DATED.match(path)}
+    return {path: meta.split()[2] for meta, path in rows if DATED_MEMORY.match(path)}
 
 
 def _local_blobs(root: Path, paths: Iterable[str]) -> dict[str, str]:

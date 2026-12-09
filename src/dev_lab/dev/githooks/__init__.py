@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import argparse
 import shutil
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -54,7 +55,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev.githooks import runner
 from dev_lab.dev.githooks.table import STAGES
-from dev_lab.dev.harness import child_env
+from dev_lab.dev.harness import PYTHON_ENV, child_env
 
 __all__ = [
     'FRAGMENT',
@@ -62,8 +63,8 @@ __all__ = [
     'HOOKS',
     'HOOK_SUFFIX',
     'KINDS',
-    'PYTHON_ENV',
     'SCRIPTS',
+    'SCRIPT_TIMEOUT_S',
     'WRAPPER',
     'HookNotShipped',
     'NoBash',
@@ -107,13 +108,6 @@ KINDS: Final[dict[str, str]] = {
 #: The subset that is wired as a git hook entry -- derived from both, so a script whose kind changes
 #: leaves this set without anyone editing it.
 HOOKS: Final[tuple[str, ...]] = tuple(name for name in SCRIPTS if KINDS.get(name) == HOOK)
-
-#: THE INTERPRETER HANDSHAKE. ``run_hook`` exports this variable and a shipped script that needs
-#: this package reads it: a bash hook cannot recover ``sys.executable``, and guessing one from
-#: ``PATH`` would let an ImportError be reported as a policy refusal. Named here, once, because the
-#: dispatcher that sets it and the script that reads it must agree, and a second spelling of the
-#: name is how they stop agreeing.
-PYTHON_ENV: Final = 'LAB_PYTHON'
 
 
 class HookNotShipped(LookupError):
@@ -234,6 +228,10 @@ def bash_executable() -> str:
     raise NoBash(msg)
 
 
+#: The wall on one shipped hook script under bash: a script is a check, never a build.
+SCRIPT_TIMEOUT_S: Final = 900
+
+
 def run_hook(name: str, args: Sequence[str] = (), *, cwd: Path | None = None) -> int:
     """Run a shipped hook and return ITS exit code, unaltered.
 
@@ -259,12 +257,22 @@ def run_hook(name: str, args: Sequence[str] = (), *, cwd: Path | None = None) ->
             f'done nothing, which reads exactly like a hook that passed.'
         )
         raise NotRunnable(msg)
-    done = _door.run(
-        [bash_executable(), str(hook_path(name)), *args],
-        cwd=None if cwd is None else str(cwd),
-        check=False,
-        env=child_env({PYTHON_ENV: sys.executable}),
-    )
+    try:
+        done = _door.run(
+            [bash_executable(), str(hook_path(name)), *args],
+            cwd=None if cwd is None else str(cwd),
+            check=False,
+            env=child_env({PYTHON_ENV: sys.executable}),
+            timeout=SCRIPT_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired:
+        emit(
+            f'[githooks] GITHOOKS-SCRIPT-TIMEOUT -- hook script {name} outran its {SCRIPT_TIMEOUT_S}s wall and was '
+            f'stopped. Door: run `python -m dev_lab.dev.githooks script {name}` alone to see where it stalls, fix '
+            f'that, and retry the git command.',
+            err=True,
+        )
+        return 1
     return done.returncode
 
 

@@ -129,8 +129,9 @@ def sweep(
     """Ask *land* for every green, non-draft PR of each of *repos* while *wave* names an open wave; what each said.
 
     *land* is the server's one admission and merge (``None``: held back, logged by it); a PR it refuses
-    with *refused*, or the forge refuses (:class:`ForgeCallFailed`), is skipped and logged, never forced. The
-    caller holds the role lock. No open wave: nothing is read and nothing merges.
+    with *refused*, or the forge refuses (:class:`ForgeCallFailed`), is skipped and logged, never forced. *wave* and
+    *land* take the role lock themselves; the forge reads between them hold none. No open wave: nothing is read and
+    nothing merges.
     """
     said: list[str] = []
     for url in repos:

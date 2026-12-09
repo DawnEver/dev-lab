@@ -89,6 +89,26 @@ def test_memory_and_tasks_are_english_only_d26(tmp_path: Path) -> None:
     assert 'move the content under .claude/memory' not in refusal
 
 
+def test_dated_memory_before_the_cutoff_is_history(tmp_path: Path) -> None:
+    """User ruling 2026-12-06 (option A, D26 stands): dated memory before the cutoff is history, not scanned."""
+    planted = {
+        '.claude/memory/2026/11/23/old.md': False,  # before the cutoff: immutable history, passes
+        '.claude/memory/2026/11/24/new.md': True,  # on the cutoff: English only, refused
+        '.claude/memory/2026/12/01/new.md': True,  # after it: refused
+        'src/pkg/mod.py': True,  # source: refused
+    }
+    paths = []
+    for name in planted:
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(chr(0x4E2D) + '\n', encoding='utf-8')
+        paths.append(path)
+    scan = scan_files(paths, root=tmp_path)
+    assert sorted({o.path for o in scan.occurrences}) == sorted(name for name, refused in planted.items() if refused)
+    assert scan.exempted == ('.claude/memory/2026/11/23/old.md',)
+    assert '.claude/memory/2026/11/23/old.md' not in scan_non_ascii(paths, root=tmp_path).by_file
+
+
 def test_exempted_matches_a_nested_directory_and_not_a_nested_lookalike() -> None:
     assert exempted('src/consumer_a/hamilton/attic/x.md')
     assert exempted('src/pkg/attic/old.py')

@@ -11,6 +11,12 @@ A SOURCE-ONLY LANE (v1 #1813) opts out by a declared per-worktree git config key
 this module's door: ``python -m dev_lab.dev.nativelane off|on [ROOT]``. Its bootstrap stops after the Python env, and
 the refusal names the door that turns the build back on. The key is worktree-scoped (``git config --worktree``, the
 door enabling ``extensions.worktreeConfig``), so one lane's opt-out never reaches a sibling.
+
+DECIDED UP FRONT (consumer #1816): ``off`` exists only after ``worktree add``, whose post-checkout hook has already
+detached the first bootstrap. So a lane is created source-only by ``git -c lab.nativeBuild=false worktree add ...``:
+git hands the ``-c`` key to the hook, and the post-checkout follow (:mod:`dev_lab.dev.venvfollow` ``--checkout``)
+keeps it in the new worktree's own config (:func:`adopt`) BEFORE it detaches that bootstrap. No second door: the key
+is the one declaration, and the command line only sets it at creation.
 """
 
 from __future__ import annotations
@@ -27,7 +33,7 @@ from lab_commons.log import emit
 
 from dev_lab.dev import buildidentity
 
-__all__ = ['KEY', 'held_back', 'main', 'missing', 'opted_out', 'pending', 'python_only', 'queued', 'refusal']
+__all__ = ['KEY', 'adopt', 'held_back', 'main', 'missing', 'opted_out', 'pending', 'python_only', 'queued', 'refusal']
 
 #: The per-worktree git config key; ``false`` declares a source-only lane.
 KEY: Final = 'lab.nativeBuild'
@@ -52,6 +58,39 @@ def opted_out(root: Path) -> bool:
     except OSError:
         return False
     return code == 0 and value == 'false'
+
+
+def _declared_here(root: Path) -> bool:
+    """Whether *root*'s own worktree config holds :data:`KEY` ``= false`` (a ``-c`` key is not in it)."""
+    code, value = _git(root, 'config', '--worktree', '--type=bool', '--get', KEY)
+    return code == 0 and value == 'false'
+
+
+def _declare(root: Path, state: str) -> str:
+    """Write *state* (``on``/``off``) into *root*'s worktree config; the refusal naming a failed step, else ``''``."""
+    if state == 'off':
+        steps = [('config', 'extensions.worktreeConfig', 'true'), ('config', '--worktree', KEY, 'false')]
+    else:
+        steps = [('config', '--worktree', '--unset-all', KEY)]
+    for step in steps:
+        code, said = _git(root, *step)
+        if code and not (state == 'on' and code == _UNSET):  # 5: the key was not set -- already on
+            return f'REFUSED: git {" ".join(step)} in {root} failed ({said}); {root} must be a git worktree.'
+    return ''
+
+
+def adopt(root: Path) -> str:
+    """Keep a creation-time ``git -c lab.nativeBuild=false worktree add`` in *root*'s own config; the line it says."""
+    if not opted_out(root) or _declared_here(root):
+        return ''
+    return _declare(root, 'off') or f'[dep] {root} is a source-only lane: its creation-time {KEY}=false is kept.'
+
+
+#: The door on a box that cannot build the native (v1 #705 c162294): the evidence is produced elsewhere.
+NO_NATIVE_HERE: Final = (
+    'push, and read the native verdict from the forge part tests/rust (VERDICTS-FROM-THE-FORGE); for a native step '
+    'you must run, ask a native-capable seat CC (D632).'
+)
 
 
 def _door_line(root: Path, state: str) -> str:
@@ -91,7 +130,8 @@ def queued(root: Path) -> str:
     """The line saying the Python env is current and the native build now waits for the box."""
     return (
         f'[dep] the Python env of {root} is published (dev_lab, hooks and lint run now); the native build is queued '
-        f'for the box. A source-only lane skips it: {_door_line(root, "off")}'
+        f'for the box. A source-only lane skips it: {_door_line(root, "off")}, or up front: '
+        f'git -c {KEY}=false worktree add ...'
     )
 
 
@@ -118,13 +158,14 @@ def refusal(root: Path, prefix: Path) -> str | None:
         return (
             f'verify: refused (SOURCE-ONLY-LANE) -- {root} is a source-only lane ({KEY}=false), so its '
             f'environment carries no native build ({names}) for these tests to import. '
-            f'Door: {_door_line(root, "on")}, then {_bootstrap_line(root)}'
+            f'Door: {_door_line(root, "on")}, then {_bootstrap_line(root)}; {NO_NATIVE_HERE}'
         )
     return (
         f'verify: refused (NATIVE-BUILD-PENDING) -- the native build ({names}) of {root} is pending: its '
         f'environment is the Python-first one, published while the native build waits for the box or after the '
         f'box refused it. Door: '
-        f'{_bootstrap_line(root)} (it queues the build again), or wait for the queued one to republish.'
+        f'{_bootstrap_line(root)} (it queues the build again), or wait for the queued one to republish. A host that '
+        f'holds native builds back, or a box too small to build it, needs neither: {NO_NATIVE_HERE}'
     )
 
 
@@ -135,15 +176,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('root', nargs='?', type=Path, default=Path())
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    if args.state == 'off':
-        steps = [('config', 'extensions.worktreeConfig', 'true'), ('config', '--worktree', KEY, 'false')]
-    else:
-        steps = [('config', '--worktree', '--unset-all', KEY)]
-    for step in steps:
-        code, said = _git(root, *step)
-        if code and not (args.state == 'on' and code == _UNSET):  # 5: the key was not set -- already on
-            emit(f'REFUSED: git {" ".join(step)} in {root} failed ({said}); {root} must be a git worktree.')
-            return 1
+    if refused := _declare(root, args.state):
+        emit(refused)
+        return 1
     emit(f'{root}: native build {"skipped (source-only lane)" if args.state == "off" else "on"}')
     return 0
 

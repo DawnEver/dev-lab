@@ -336,3 +336,6 @@ def main(
     for one in routed:
         emit(f'{title_of(one.area)} {one.action}' + (f' #{one.number}' if one.number else ''))
     return 0
+
+
+__provenance__ = ('original',)

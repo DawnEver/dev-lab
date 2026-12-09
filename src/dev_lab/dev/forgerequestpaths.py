@@ -192,3 +192,6 @@ def path_refusal(path: str, roots: Sequence[str], files: Mapping[str, bytes], sh
     if pure.suffix != '.py':
         return f'{path!r} is not a test file (.py)'
     return '' if path in files else f'{path!r} does not exist at {sha[:12]}'
+
+
+__provenance__ = ('original',)

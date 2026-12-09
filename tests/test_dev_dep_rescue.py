@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from dev_lab.dev import dep as dep_module
-from dev_lab.dev._dep_rescue import RULE, rescue_argv
+from dev_lab.dev._dep_rescue import RULE, rescue, rescue_argv
 from dev_lab.dev.venvpointer import HOME, POINTER, named
 
 _FAKE_UV = """import os, sys
@@ -118,3 +118,19 @@ def test_planted_control_a_foreign_import_error_is_not_dressed_as_the_floor(
     (tmp_path / 'pyproject.toml').write_text('[project]\nname = "x"\n')
     with pytest.raises(ImportError, match='no numpy'):
         dep_module.main(['--root', str(tmp_path), '--sync', '--dry-run'])
+
+
+def test_the_rescue_sync_never_inherits_an_ambient_interpreter_pin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Consumer #1934: the plain rebuild resolves the project's requires-python, never a user-wide UV_PYTHON."""
+    monkeypatch.setenv('UV_PYTHON', '3.13')
+    seen: dict[str, str] = {}
+
+    def run(_argv: object, *, env: dict[str, str], **_k: object) -> subprocess.CompletedProcess[str]:
+        seen.update(env)
+        return subprocess.CompletedProcess([], 1)
+
+    (tmp_path / 'uv.lock').write_text('version = 1\n')
+    rescue(tmp_path, 'why', run=run, uv='uv', say=lambda _line: None)
+    assert 'UV_PYTHON' not in seen
