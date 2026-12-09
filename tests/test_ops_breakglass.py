@@ -43,7 +43,7 @@ from dev_lab.dev.servelock import held
 from dev_lab.ops import breakglass as breakglass_module
 from dev_lab.ops import hostverbs
 from dev_lab.ops.breakglass import BreakglassRefused, Server, merge_message
-from dev_lab.ops.breakglassforge import ClientForge, NotAncestor, NotFastForward, fast_forward, merge_at
+from dev_lab.ops.breakglassforge import ClientForge, MergeRules, NotAncestor, NotFastForward, fast_forward, merge_at
 from dev_lab.ops.config import WAVE_HOURS, WAVE_MERGES, Breakglass, OpsConfig
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
@@ -106,6 +106,11 @@ class FakeForge:
     def open_pulls(self) -> list[Pull]:
         """No open PR unless a subclass lists some: the LAND tick reads every served repo's."""
         return []
+
+    def merge_rules(self, branch: str) -> MergeRules:
+        """Rules that wall nothing: the LAND tick reads them for every served repo with an open PR."""
+        del branch
+        return MergeRules(can_merge=True, required=())
 
     def labels(self, number: int) -> tuple[str, ...]:
         if number in self.unreadable:

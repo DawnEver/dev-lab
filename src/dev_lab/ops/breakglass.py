@@ -583,7 +583,7 @@ class Server:
         """
         try:
             repos = [relockwatch.Repo(repo_name(url), roles_of_url(url).kind(RELOCK), self.forge_for(url))
-                     for url in self.role.repos]  # fmt: skip
+                     for url in self.served(retired=False)]  # fmt: skip
             return relockwatch.watch(
                 repos, state=self.state, now=self.now(), alert=self._send,
                 integration_of=lambda one: policy_from(one.declaration(FAMILY_INTEGRATION), 'pyproject').integration,
