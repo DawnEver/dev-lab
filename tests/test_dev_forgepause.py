@@ -53,7 +53,7 @@ def test_a_green_pr_is_not_merged_while_paused_and_merges_once_resumed(tmp_path:
     assert state == 'pending'
     assert 'LANDING-PAUSED' in description
     assert RESUME_DOOR in description
-    assert 'merged' not in said
+    assert '; merged' not in said  # the REASON itself says double-merged
     resume(forge)
     assert '; merged' in ready(work, forge, number)
 
