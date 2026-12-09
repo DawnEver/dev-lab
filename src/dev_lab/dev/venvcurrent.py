@@ -228,7 +228,7 @@ def building(env: Path) -> bool:
         return False
 
 
-def reclaimed(env: Path) -> str:
+def reclaimed(env: Path, *, remove: bool = True) -> str:
     """Remove *env* whole or not at all: kept untouched while a process holds a file of it, else MOVED ASIDE, removed.
 
     Measured 2026-12-04: a holder the census missed (launched through the ``.venv`` link) ran from an environment
@@ -236,6 +236,8 @@ def reclaimed(env: Path) -> str:
     its standard library mid-run. The files are probed first (:func:`dev_lab.dev.diskusage.held_file`); a held
     environment keeps its name and every file. Moved aside, an unheld one is never resolvable while it goes; a
     removal a holder still stops (one that started after the probe) stays under the reclaiming name for the next run.
+    Without *remove* it is only moved aside (one rename, instant even for ~30k files): a later call on the reclaiming
+    name removes it, as a background pass does with the time it has left (:mod:`dev_lab.dev.machinereclaim`).
     """
     if held := held_file(env):
         return f'kept     {env}  (a process holds {held}; reclaimed once it exits)'
@@ -243,6 +245,8 @@ def reclaimed(env: Path) -> str:
     try:
         if aside != env:
             env.replace(aside)
+        if not remove:
+            return f'reclaimed {env}  (moved aside; its removal follows)'
         abandon(aside)
     except OSError as exc:
         return f'kept     {aside if aside.exists() else env}  ({exc}; the next reclaim retries it)'
