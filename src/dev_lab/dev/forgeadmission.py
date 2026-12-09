@@ -33,6 +33,7 @@ from dev_lab.dev.forgegates import (
     changed_paths,
     parts_gap,
     reviewed_at,
+    rolling_relock,
     substantive,
 )
 from dev_lab.dev.forgestatus import status_list, status_post
@@ -74,6 +75,7 @@ def admitted(root: Path, client: Client, number: int, *, at: str = '') -> tuple[
         conflict_note=note,
         inherited=lambda: base_reds(client, pull),
         parts=lambda: parts_gap(root, client, pull),
+        relock=rolling_relock(pull),
     )
     return pull.head_sha, record
 
