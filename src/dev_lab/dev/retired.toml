@@ -1273,16 +1273,6 @@ since = "2026-11-07"
 scope = "family"
 
 [[retired]]
-kind = "option"
-old = "--max-merges"
-class = "renamed"
-new = "consent"
-door = "consent enroll; a breakglass.wave consent credential whose params are hours and max_merges"
-ruling = "user-approved design 2026-11-07: the wave TOTP check moved onto consent credentials; no code path stays"
-since = "2026-11-07"
-scope = "family"
-
-[[retired]]
 kind = "field"
 old = "tool.lab_commons.areas"
 class = "renamed"
