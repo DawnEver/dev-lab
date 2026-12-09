@@ -177,7 +177,7 @@ def test_planted_control_without_its_exemption_the_cluster_stream_is_named() -> 
     """The exemption is what passes ``archivestream``; the scan itself still sees its write."""
     stream = next(path for path in source_modules() if _name(path) == 'src/dev_lab/dev/hpcaccount/archivestream.py')
     assert unowned_console_writes((stream,)) == ()
-    assert 'src/dev_lab/dev/hpcaccount/archivestream.py:293' in unowned_console_writes((stream,), exempt={})
+    assert 'src/dev_lab/dev/hpcaccount/archivestream.py:100' in unowned_console_writes((stream,), exempt={})
 
 
 def test_planted_control_an_exemption_without_a_reason_or_over_the_ceiling_is_refused() -> None:

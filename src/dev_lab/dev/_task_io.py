@@ -30,6 +30,7 @@ __all__ = [
     'GIT',
     'LOCAL_GIT_TIMEOUT_S',
     'LOCK_WAIT_S',
+    'NON_INTERACTIVE',
     'Branches',
     'Forge',
     'ForgeIssues',
@@ -49,7 +50,8 @@ LOCK_WAIT_S: Final = 120.0
 #: How long one local ledger git step (merge, commit, rev-list ...) may run before it is cut and refused by name.
 LOCAL_GIT_TIMEOUT_S: Final = 60.0
 #: A ledger git never waits on a reader that is not there: no editor, no terminal or credential prompt.
-_NON_INTERACTIVE: Final = {'GIT_TERMINAL_PROMPT': '0', 'GIT_EDITOR': 'true', 'GCM_INTERACTIVE': 'never'}
+#: The environment keys that close every prompt off a git call: a prompt with no reader is a silent hang.
+NON_INTERACTIVE: Final = {'GIT_TERMINAL_PROMPT': '0', 'GIT_EDITOR': 'true', 'GCM_INTERACTIVE': 'never'}
 
 
 class TaskRefused(ValueError):
@@ -137,7 +139,7 @@ def git(root: Path, *args: str) -> tuple[int, str]:
             text=True,
             encoding='utf-8',
             check=False,
-            env={**unlocated(), **_NON_INTERACTIVE},
+            env={**unlocated(), **NON_INTERACTIVE},
             timeout=LOCAL_GIT_TIMEOUT_S,
         )
     except subprocess.TimeoutExpired:

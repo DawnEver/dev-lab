@@ -48,10 +48,9 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
   (:mod:`~dev_lab.dev.hpcaccount.inventory`). Its reads are built by :mod:`~.lookwords` (the argument grammar),
   :mod:`~.lookmodule` (the Lmod and license reads), :mod:`~.lookcheckout` (the compute-node checkout) and
   :mod:`~.lookslurm` (job, runs and preps).
-* ``archive --account <user> <path> [--as <name>] [--apply]`` / ``archive-clean ...``
-  (:mod:`~dev_lab.dev.hpcaccount.archive`) send ``~/<path>`` to the family's run store as tar parts, each read back
-  and its sha256 compared, under a manifest; then delete it through ``lab_commons.hpc clean`` only once that
-  archive is proved and the tree unchanged.
+* ``archive-clean --account <user> <path> [--regenerable '<why>'] [--apply]`` (:mod:`~dev_lab.dev.hpcaccount.archive`)
+  deletes ``~/<path>`` through ``lab_commons.hpc clean`` only once every file under it is named by a declared lock
+  (published through ``baselines put --lock``) or declared regenerable; else refused, naming the unpublished files.
 * ``salvage --account <user> <path> [--into <repo> --reason <why> --apply]`` (:mod:`~dev_lab.dev.hpcaccount.salvage`)
   brings every checkout's own git work under ``~/<path>`` home before the account is cleaned -- the commits on no
   remote, and the tracked diff with the untracked files as one commit -- through the Runner's stdout, writing nothing
@@ -104,7 +103,7 @@ _USAGE = (
     'usage: python -m dev_lab.dev.hpcaccount '
     '{deploy [...] | deploy-fleet [...] | drift[-fleet] [...] | ci-pause[-fleet] [...] | '
     'ci-resume[-fleet] [...] | forget [...] | retention [...] | credential [...] | keys [...] | look [...] | '
-    'archive [...] | archive-clean [...] | salvage [...] | '
+    'archive-clean [...] | salvage [...] | '
     'reclaim-foreign [...] | storage-check [...] | '
     'tick-status [...] | tick-stop [...] | prep-retry [...] | pass [...] | '
     'tick <repo>... [--lock <path> --wall-minutes <m>] | prep-build <repo> | femm-build | allocate [...]}'
@@ -150,8 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         'credential': credential.main,
         'keys': keys.main,
         'look': look.main,
-        'archive': archive.main,
-        'archive-clean': lambda rest: archive.main(rest, verb='archive-clean'),
+        'archive-clean': archive.main,
         'salvage': salvage.main,
         'reclaim-foreign': reclaim.main,
         'tick-status': tickstop.main_status,
