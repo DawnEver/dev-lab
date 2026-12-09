@@ -3,6 +3,13 @@
 :func:`store` names it (keyed by the ledger's resolved path, :func:`key_of`); :func:`locked` serializes its writers,
 :func:`append` adds one event and :func:`events` reads them back. :func:`fold` brings a retired rem history in
 verbatim, converting rem's millisecond ``at`` to seconds. What the events MEAN is :mod:`dev_lab.dev.taskauthority`'s.
+
+THE SHARED RECORD (user ruling D163): the history is machine-local, so a grant issued on another seat could not be
+verified here. :func:`share` therefore also writes each grant's ``granted``, ``consumed`` and ``revoked`` event into
+the ledger itself, ``<ledger>/.authority/<id>.jsonl`` (:data:`SHARED_DIR`), and commits it there; the ledger's
+publisher carries it to every seat, where :func:`shared` reads it back. One file per grant id, written only by the
+seat that holds the grant, so two seats never conflict on it. The record keeps the grant's verb, slug, session,
+prompt hash and time -- never the prompt text or the local transcript path.
 """
 
 from __future__ import annotations
@@ -17,12 +24,16 @@ from typing import Final, cast
 
 from lab_commons.home import part
 
-__all__ = ['LOCK_WAIT_S', 'append', 'events', 'fold', 'key_of', 'locked', 'store']
+__all__ = ['LOCK_WAIT_S', 'SHARED_DIR', 'append', 'events', 'fold', 'key_of', 'locked', 'share', 'shared', 'store']
 
 #: How long a writer waits for the store's lock, in seconds.
 LOCK_WAIT_S: Final = 30.0
 #: rem dated its events in epoch MILLISECONDS: an ``at`` above this is one (epoch seconds reach it in the year 5138).
 MS_FLOOR: Final = 1e11
+#: The ledger directory holding each grant's shared record (a leading dot: never a task slug).
+SHARED_DIR: Final = '.authority'
+#: The fields a shared record never carries: the user's words and this machine's transcript path.
+_PRIVATE: Final = frozenset({'prompt', 'transcript'})
 
 
 def key_of(ledger: Path) -> str:
@@ -71,6 +82,49 @@ def append(file: Path, event: dict[str, object]) -> None:
     file.parent.mkdir(parents=True, exist_ok=True)
     with file.open('a', encoding='utf-8', newline='\n') as out:
         out.write(json.dumps(event, ensure_ascii=False) + '\n')
+
+
+def _shared_file(ledger: Path, grant: str) -> Path:
+    return ledger / SHARED_DIR / f'{grant}.jsonl'
+
+
+def shared(ledger: Path, grant: str) -> list[dict[str, object]]:
+    """Every event of grant *grant*'s shared record in *ledger*, in order; ``[]`` when the ledger holds none."""
+    if not grant.isalnum():  # an id names one file below SHARED_DIR, never a path
+        return []
+    try:
+        text = _shared_file(ledger, grant).read_text(encoding='utf-8')
+    except OSError:
+        return []
+    out: list[dict[str, object]] = []
+    for line in text.splitlines():
+        with contextlib.suppress(ValueError):
+            if isinstance(event := json.loads(line), dict):
+                out.append(cast('dict[str, object]', event))
+    return out
+
+
+def share(ledger: Path, event: dict[str, object]) -> None:
+    """Append *event* (its private fields dropped) to its grant's shared record in *ledger* and commit it there.
+
+    A ledger that is no git clone has no seat to share with: the record is written and nothing committed. The commit
+    takes the ledger lock unless this process already holds it (a task verb spending the grant).
+    """
+    from dev_lab.dev._task_io import commit, holding, locked  # noqa: PLC0415 -- the prompt hook loads it only to grant
+
+    grant = str(event['id'])
+    file = _shared_file(ledger, grant)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    with file.open('a', encoding='utf-8', newline='\n') as out:
+        out.write(json.dumps({k: v for k, v in event.items() if k not in _PRIVATE}, ensure_ascii=False) + '\n')
+    if not (ledger / '.git').exists():
+        return
+    message, rel = f'chore(tasks): authority {grant} {event["event"]}', f'{SHARED_DIR}/{grant}.jsonl'
+    if holding(ledger):
+        commit(ledger, message, rel)
+        return
+    with locked(ledger):
+        commit(ledger, message, rel)
 
 
 def fold(ledger: Path, lines: Sequence[str]) -> int:

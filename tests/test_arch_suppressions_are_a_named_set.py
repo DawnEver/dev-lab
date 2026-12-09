@@ -765,6 +765,11 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.servelock import held',
     ): 'the prompt hook runs on every prompt and imports nothing it does not use',
     (
+        'src/dev_lab/dev/taskgrantstore.py',
+        'PLC0415',
+        'from dev_lab.dev._task_io import commit, holding, locked',
+    ): 'same prompt hook: the ledger commit loads only when a grant is shared (D163)',
+    (
         'src/dev_lab/dev/taskauthority.py',
         'PLC0415',
         'from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger',

@@ -32,8 +32,9 @@ or no approval reached the row -- which is live only where the session repo's ow
 
 THE DECIDER SEAT (TASK-DECIDER-DECLARED) is :mod:`dev_lab.dev.taskdecider`'s.
 
-:func:`problem` is the detection: an id the history does not hold as granted and consumed is an error; no history at
-all (another machine) is only a warning.
+:func:`problem` is the detection: an id neither this machine's history nor the SHARED ledger record
+(:func:`~dev_lab.dev.taskgrantstore.share`, user ruling D163) holds as granted and consumed is an error -- a grant
+issued on another seat verifies through the ledger it published, and a forged id is refused by name everywhere.
 
 A GRANT PROVES THE HARNESS (measured 2026-12-03: a synthetic ``UserPromptSubmit`` payload piped into the hook from an
 agent's shell recorded grant ``6197eca2e022``). The payload on stdin is the agent's to write, and a pipe from the hook
@@ -71,7 +72,7 @@ from typing import Final, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev.taskgrantstore import append, events, locked, store
+from dev_lab.dev.taskgrantstore import append, events, locked, share, shared, store
 from dev_lab.dev.taskproof import (
     belongs,
     harness_projects,
@@ -275,6 +276,8 @@ def _record(
     with locked(file):
         for grant in grants:
             append(file, grant)
+    for grant in grants:  # every seat verifies it from the ledger (D163)
+        share(ledger, grant)
     return grants
 
 
@@ -406,7 +409,9 @@ def consume(
         hit = max(live, key=lambda e: float(e.get('at', 0)))
         if dry_run:
             return str(hit['id'])
-        append(file, {'event': 'consumed', 'id': hit['id'], 'verb': verb, 'slug': slug, 'at': at})
+        record = {'event': 'consumed', 'id': hit['id'], 'verb': verb, 'slug': slug, 'at': at}
+        append(file, record)
+    share(ledger, record)
     return str(hit['id'])
 
 
@@ -423,12 +428,9 @@ def applied(ledger: Path, code: str) -> set[tuple[str, str]]:
 
 def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:
     """``(level, why)`` when *authority* does not hold up for opening *slug*; ``None`` when it does."""
-    history = events(ledger)
-    if not history:
-        return 'warning', 'no local authority history for this ledger -- cannot be checked on this machine'
-    mine = [e for e in history if e.get('id') == authority]
+    mine = [e for e in events(ledger) if e.get('id') == authority] + shared(ledger, authority)
     if not any(e.get('event') == 'granted' for e in mine):
-        return 'error', f'authority {authority} is not in the authority history'
+        return 'error', f'authority {authority} is in neither the authority history nor the shared ledger'
     if revoked := [e for e in mine if e.get('event') == 'revoked']:
         return 'error', f'authority {authority} was revoked: {revoked[-1].get("reason", "")}'
     if not any(e.get('event') == 'consumed' and e.get('verb') == 'open' and e.get('slug') == slug for e in mine):
@@ -443,8 +445,10 @@ def revoke(ledger: Path, authority: str, reason: str, *, now: float | None = Non
         if not _of(events(ledger), 'granted', id=authority):
             msg = f'no grant {authority} in {file.as_posix()}: nothing to revoke'
             raise LookupError(msg)
-        append(file, {'event': 'revoked', 'id': authority, 'reason': reason, 'by': getpass.getuser(),
-                       'at': time.time() if now is None else now})  # fmt: skip
+        revoked = {'event': 'revoked', 'id': authority, 'reason': reason, 'by': getpass.getuser(),
+                   'at': time.time() if now is None else now}  # fmt: skip
+        append(file, revoked)
+    share(ledger, revoked)
 
 
 def _parser() -> argparse.ArgumentParser:
