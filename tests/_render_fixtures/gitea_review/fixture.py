@@ -12,8 +12,9 @@ name = "gitea"
 
 [tool.dev_lab.ci."review.yml"]
 """
-#: The executor kind each role binds, as :data:`~dev_lab.dev.roles.ROLES_ENV` carries them.
-ROLES = {'merge': 'ci', 'promote': 'ci', 'prune': 'ci', 'review': 'ci', 'tests': 'ci'}
+#: The executor kind each role binds, as :data:`~dev_lab.dev.roles.ROLES_ENV` carries them: a Gitea repo
+#: relocks on its ops host (user ruling D139).
+ROLES = {'merge': 'ci', 'promote': 'ci', 'prune': 'ci', 'review': 'ci', 'tests': 'ci', 'relock': 'host'}
 
 DELTAS = {
     '.gitignore': Delta(repo='gitea', added=('/data/',), dropped={}, ceiling=1),

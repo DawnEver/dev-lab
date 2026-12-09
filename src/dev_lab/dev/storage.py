@@ -49,6 +49,7 @@ __all__ = [
     'Run',
     'StaleTree',
     'StoreUnreached',
+    'bound_root',
     'check',
     'checkout_output_path',
     'kind_root',
@@ -99,6 +100,12 @@ def kind_root(kind: str, tree: Path, *, declared: _storage.Storage | None = None
     """Where *kind* of the checkout *tree* lives: bound by this machine, or its in-tree default."""
     main = main_of(tree)
     return _storage.root(kind, main.name, main, storage=declared)
+
+
+def bound_root(kind: str, tree: Path, *, declared: _storage.Storage | None = None) -> Path | None:
+    """Where this machine BINDS *kind* of the checkout *tree*; ``None`` when it is unbound (the caller's default)."""
+    held = declared if declared is not None else _storage.declared()
+    return kind_root(kind, tree, declared=held) if kind in held.roots else None
 
 
 def worktrees_root(tree: Path, *, declared: _storage.Storage | None = None) -> Path:

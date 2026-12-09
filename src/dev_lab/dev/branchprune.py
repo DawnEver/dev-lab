@@ -44,7 +44,6 @@ import argparse
 import functools
 import json
 import os
-import re
 import sys
 import time
 import urllib.parse
@@ -55,11 +54,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from lab_commons.log import emit
+from lab_commons.quantity import parse
 
 from dev_lab.dev._branch_sweep import sweep
 from dev_lab.dev._branch_tags import delete_contained_tags
+from dev_lab.dev._userwords import approval, record_in_utf8
 from dev_lab.dev.branchactivity import UNKNOWN, Activity, activity_of, idle_hours
-from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_task, discard
+from dev_lab.dev.branchdelete import DOOR, MERGE_OR_DISCARD, UNAPPROVED, delete, delete_landed, delete_task, discard
 from dev_lab.dev.branchset import BranchSet, BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import ORIGIN, ancestry, landed, would_discard
@@ -70,6 +71,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgepulls import ListingIncomplete, open_pr_on, pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.native_session import current
+from dev_lab.dev.retired import family
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -87,7 +89,6 @@ __all__ = [
     'UNKNOWN_IDLE',
     'UNMERGED',
     'Row',
-    'approval',
     'listing',
     'main',
     'prune',
@@ -155,6 +156,7 @@ def survey(
     now: datetime,
     activity: Activity,
     judging: Callable[[], bool] = lambda: True,
+    prefetch: Callable[[Iterable[str]], None] = lambda _: None,
 ) -> tuple[Row, ...]:
     """Every undeclared origin branch of *root* idle past the grace, as a :class:`Row`; read from local refs.
 
@@ -164,8 +166,10 @@ def survey(
     a branch only an ``-s ours`` merge made an ancestor is UNMERGED.
 
     Ancestry is read for every branch at once (:func:`~dev_lab.dev.deletejudge.ancestry`, one git per holder, not
-    one per branch). A row reached once *judging* says no git time is left is :data:`UNJUDGED`: listed, never acted
-    on -- a false "merged" deletes work, so an unjudged row is neither merged nor stale.
+    one per branch). Every branch whose activity is asked is handed to *prefetch* first, all at once
+    (:meth:`~dev_lab.dev.branchactivity.ForgeActivity.prefetch` reads them concurrently). A row reached once
+    *judging* says no git time is left is :data:`UNJUDGED`: listed, never acted on -- a false
+    "merged" deletes work, so an unjudged row is neither merged nor stale.
 
     Raises:
         OSError: git could not list origin's refs -- an unread origin is not a clean one.
@@ -179,14 +183,16 @@ def survey(
     heads = frozenset(open_heads)
     holders = _holders(root, policy)
     ancestors = ancestry(root, holders, ORIGIN)
+    bound = branchset.max_idle / _HOUR_S
+    refs = [
+        (name, sha, datetime.fromtimestamp(int(stamp), tz=UTC))
+        for ref, sha, stamp in (line.split('\t') for line in listed.splitlines())
+        if (name := ref.removeprefix(ORIGIN)) not in keep
+    ]
+    prefetch(name for name, _, committed in refs if (now - committed).total_seconds() / _HOUR_S >= bound)
     rows: list[Row] = []
-    for line in listed.splitlines():
-        ref, sha, stamp = line.split('\t')
-        name = ref.removeprefix(ORIGIN)
-        if name in keep:
-            continue
-        committed = datetime.fromtimestamp(int(stamp), tz=UTC)
-        idle_h = idle_hours(name, committed, now=now, bound=branchset.max_idle / _HOUR_S, activity=activity)
+    for name, sha, committed in refs:
+        idle_h = idle_hours(name, committed, now=now, bound=bound, activity=activity)
         if idle_h is not None and idle_h * _HOUR_S < branchset.max_idle:
             continue
         if branchset.is_ephemeral(name) and name in heads:
@@ -233,7 +239,7 @@ def listing(
     until = clock() + budget_s
     return survey(
         root, declared_branchset(root), policy, open_heads=heads, now=now, activity=activity,
-        judging=lambda: clock() < until,
+        judging=lambda: clock() < until, prefetch=activity.prefetch,
     )  # fmt: skip
 
 
@@ -350,24 +356,17 @@ def _write_log(root: Path, lines: Sequence[str]) -> None:
     log.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
-#: RETIRED-NAMES-REGISTERED: the spellings of the tag-held delete D22 retired (2026-11-17: "no tags -- either merge
-#: or delete"), each refused by name with the door that replaced it, never parsed as unknown.
-RETIRED: Final = {
-    'delete-tag': 'tags are no place to keep work (D22); a branch is merged or deleted: ' + DOOR,
-    '--approved': 'no tag-held delete (D22); a refused branch names its doors: MERGE it, or on the user words '
-    'discard it: python -m dev_lab.dev.branchprune discard <branch> --approved "<the user words>"; a landed one: '
-    + DOOR,
-}
-
-
 def retired(argv: Sequence[str]) -> str:
     """The refusal naming the first retired spelling in *argv* and its door; ``''`` when none."""
     if list(argv[:1]) in (['discard'], ['tag']):
         argv = [word for word in argv if word.partition('=')[0] != '--approved']
+    registry = family()
     for word in argv:
-        door = RETIRED.get(word.partition('=')[0])
-        if door:
-            return f'[branchprune] `{word.partition("=")[0]}` is retired: {door}'
+        spelled = word.partition('=')[0]
+        if said := registry.refusal('verb', spelled, 'branchprune') or registry.refusal(
+            'option', spelled, 'branchprune'
+        ):
+            return f'[branchprune] {said}'
     return ''
 
 
@@ -383,36 +382,26 @@ def _unapproved(argv: Sequence[str]) -> str:
     return '' if any(one.strip() for one in given) else UNAPPROVED
 
 
-#: What a console that could not carry the user's words left of them: U+FFFD, or a run of ``?`` (v1 #1 52053:
-#: Git Bash handed Windows Python ``?????17???`` for Chinese words). A lone ``?`` is a word the user may have typed.
-_LOST: Final = re.compile(r'�|\?{2,}')
+def _said(line: str) -> None:
+    """Say *line* at once: a long sweep piped to a file is never silent until its end."""
+    emit(line, flush=True)
 
 
-def approval(words: str, file: str = '') -> str:
-    """The user's approval words, whitespace-normalized: from *file* (UTF-8; ``-`` is stdin) when named, else *words*.
-
-    A provenance quote is never recorded lossy: words a console already replaced raise :class:`ValueError` naming
-    the file door, which carries every character whatever the console's code page.
-    """
-    raw = (sys.stdin.buffer.read() if file == '-' else Path(file).read_bytes()) if file else None
-    try:
-        text = words if raw is None else raw.decode('utf-8')
-    except UnicodeDecodeError as undecodable:
-        msg = f'[branchprune] the approval file {file} is not UTF-8 ({undecodable.reason}): save it as UTF-8'
-        raise ValueError(msg) from undecodable
-    text = ' '.join(text.split())
-    if _LOST.search(text):
-        msg = (
-            f'[branchprune] the approval words "{text}" were lost in transit (a console code page replaced them), '
-            'so they cannot be the record of the user order. Door: write the words to a UTF-8 file and pass '
-            '--approved-file <path> (or - for stdin)'
-        )
-        raise ValueError(msg)
-    return text
+def _delete_verb(
+    root: Path, args: argparse.Namespace, *, client: Client, session: str, say: Callable[[str], None]
+) -> int:
+    """``delete B...``, ``delete --all-landed`` (every landed branch, batched) or ``discard B...``."""
+    if args.verb == 'delete' and args.all_landed:
+        return delete_landed(root, client=client, session=session, say=say)
+    if not args.branches:
+        emit('[branchprune] delete: name the branches, or --all-landed for every landed one', err=True)
+        return 2
+    door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
+    return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)
 
 
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
-    """``python -m dev_lab.dev.branchprune {delete B... | tag T... | task S | sweep}``."""
+    """``python -m dev_lab.dev.branchprune {delete B... | delete --all-landed | tag T... | task S | sweep}``."""
     words = list(sys.argv[1:] if argv is None else argv)
     if why := retired(words) or _unapproved(words):
         emit(why, err=True)
@@ -420,7 +409,11 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     parser = argparse.ArgumentParser(prog='dev_lab.dev.branchprune', description=main.__doc__)
     verbs = parser.add_subparsers(dest='verb', required=True)
     deleted = verbs.add_parser('delete', help='a branch whose content is held elsewhere')
-    deleted.add_argument('branches', nargs='+')
+    deleted.add_argument('branches', nargs='*')
+    deleted.add_argument(
+        '--all-landed', action='store_true',
+        help='every landed undeclared origin branch: one ls-remote, local ancestry, chunked atomic pushes',
+    )  # fmt: skip
     discarded = verbs.add_parser('discard', help='a branch the user ordered dropped unlanded (their words required)')
     discarded.add_argument('branches', nargs='+')
     discarded.add_argument('--approved', default='', help="the user's own words ordering the drop (required)")
@@ -434,25 +427,31 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     swept = verbs.add_parser('sweep')
     swept.add_argument('--local', action='store_true', help='also local branches and clean landed worktrees')
     swept.add_argument('--log', action='store_true', help=f'write to output/logs/.../{_LOG_KIND}/, not the console')
+    swept.add_argument('--dry-run', action='store_true', help='judge and say would delete; close and delete nothing')
+    swept.add_argument('--budget', default='10 min', help='how long origin is judged before the rest is deferred')
     args = parser.parse_args(words)
     root = Path.cwd() if cwd is None else cwd
     lines: list[str] = []
-    say: Callable[[str], None] = lines.append if args.verb == 'sweep' and args.log else emit
+    say: Callable[[str], None] = lines.append if args.verb == 'sweep' and args.log else _said
     try:
         client = client_for(root)
         session = current()
         if args.verb in {'discard', 'tag'}:
-            args.approved = approval(args.approved, args.approved_file)
+            record_in_utf8()  # the discard line echoes the user's words: the record, byte-exact
+            args.approved = approval(args.approved, args.approved_file, speaker='branchprune')
         if args.verb in {'delete', 'discard'}:
-            door = functools.partial(discard, approved=args.approved) if args.verb == 'discard' else delete
-            return door(root, args.branches, client=client, session=session, fetch=fetch_origin, say=say)
+            return _delete_verb(root, args, client=client, session=session, say=say)
         if args.verb == 'tag':
             return delete_contained_tags(root, args.tags, fetch=fetch_origin, say=say, approved=args.approved)
         if args.verb == 'task':
             return delete_task(root, args.slug, client=client, session=session, fetch=fetch_origin, say=say)
-        return sweep(root, client=client, session=session, fetch=fetch_origin, say=say, local=args.local)
+        budget = parse('--budget', args.budget, 'duration')
+        return sweep(
+            root, client=client, session=session, fetch=fetch_origin, say=say, local=args.local and not args.dry_run,
+            budget_s=budget, dry_run=args.dry_run,
+        )  # fmt: skip
     except (BranchSetNotDeclared, ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
-        if say is emit:
+        if say is _said:
             emit(f'[branchprune] {failed}', err=True)
         else:
             say(f'[branchprune] {failed}')

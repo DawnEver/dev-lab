@@ -410,3 +410,13 @@ def test_dry_run_writes_nothing_on_any_writing_verb(
     # PLANTED CONTROL: the same verb without --dry-run writes.
     assert task.main(['decide', 'use A'], cwd=work) == 0
     assert journal.read_text(encoding='utf-8') != before
+
+
+def test_an_unknown_verb_names_the_venvfollow_door(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """A verb this install lacks (a venv behind its checkout) is refused naming the follow door, not bare argparse."""
+    with pytest.raises(SystemExit):
+        task.main(['no-such-verb'], cwd=tmp_path)
+    said = capsys.readouterr().err
+    assert 'invalid choice' in said
+    assert 'dev_lab.dev.venvfollow --root' in said
+    assert tmp_path.as_posix() in said

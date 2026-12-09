@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import mergeaudit, pushgate
+from dev_lab.dev import increment, mergeaudit, pushgate
 from dev_lab.dev.forge import NoCredential
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.platformparts import Part, part_context
@@ -82,6 +82,21 @@ def test_the_trunk_refuses_anything_but_every_part_a_full_pass(statuses: list[Co
     decided = _trunk(statuses)
     assert not decided.allowed
     assert why in decided.message
+
+
+def test_an_incremental_trunk_head_is_admitted_only_on_a_verified_base_chain() -> None:
+    """D141: an incremental part stands for the trunk when its base chain stands (:func:`increment.stands`).
+
+    PLANTED CONTROL: the same part, the chain not standing, refuses naming the missing link.
+    """
+    part = Part('base', 'incremental', Conclusion.PASS, ran=10, base='0123456789ab')
+    statuses = [CommitStatus(part_context('base'), part.state, part.description(), '')]
+    standing = increment.Verdict(Conclusion.PASS)
+    assert pushgate.decide(pushgate.TRUNK, head=HEAD, statuses=lambda: statuses, chain=lambda: standing).allowed
+    broken = increment.Verdict(Conclusion.INCONCLUSIVE, ('base on base 0123456789ab, which does not stand PASS',))
+    decided = pushgate.decide(pushgate.TRUNK, head=HEAD, statuses=lambda: statuses, chain=lambda: broken)
+    assert not decided.allowed
+    assert 'which does not stand PASS' in decided.message
 
 
 def test_other_contexts_are_not_parts() -> None:

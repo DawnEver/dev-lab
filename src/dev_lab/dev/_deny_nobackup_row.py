@@ -17,7 +17,7 @@ __all__ = ['NO_BACKUP_COPIES']
 
 _P = r'[^\s"\'<>|;&]'
 #: A path under any output/ or scratch/: the destination this row refuses.
-_ROOT = rf'["\']?(?:{_P}*[/\\])?(?:output|scratch)(?:[/\\]{_P}*)?["\']?'
+_ROOT = rf'["\']?(?:{_P}*[/\\])?(?:output|scratch)(?=[/\\"\'\s]|$)(?:[/\\]{_P}*)?["\']?'
 _END = r'\s*(?=$|[;&|)])'
 _GIT = r'\bgit\s+(?:-C\s+\S+\s+)?'
 _ARGS = r'[^;&|\n]*'

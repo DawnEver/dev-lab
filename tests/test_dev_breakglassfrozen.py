@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import breakglassfrozen, frozen
+from dev_lab.dev import _frozen_receipts, breakglassfrozen, frozen
 from dev_lab.dev._forge_records import PullRequest
 from dev_lab.dev.forgegates import frozen_walls
 from dev_lab.ops.consent.credential import params_hash, sign
@@ -55,7 +55,8 @@ def _pin(root: Path) -> None:
     oid = _git(root, 'rev-parse', f':{_KEPT}')
     text = f'[frozen]\n"{_KEPT}" = "{oid}"\n"{frozen.FREEZE_FILE}" = "{frozen.SELF}"\n'
     (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
-    (root / frozen.RECEIPT_FILE).write_bytes(_credential(frozen.subject(_REPO, text.encode())))
+    credential = json.loads(_credential(frozen.subject(_REPO, text.encode())))
+    (root / frozen.RECEIPT_FILE).write_bytes(_frozen_receipts.add(None, {'freeze': text, 'credential': credential}))
     _git(root, 'add', '.')
     _git(root, 'commit', '-qm', 'pin')
 

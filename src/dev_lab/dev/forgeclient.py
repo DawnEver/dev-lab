@@ -16,11 +16,12 @@ from lab_commons.log import emit
 
 from dev_lab.dev import forge as _forge
 from dev_lab.dev._forge_journal import journal_at, outbox_dir
-from dev_lab.dev._forgebackends import actions_token, backend_for
+from dev_lab.dev._forgebackends import GITHUB, actions_token, backend_for
 from dev_lab.dev.familymanifest import live_config
 from dev_lab.dev.forge import Forge, Transport, forge_from_remote, forge_of_url, forge_transport
 from dev_lab.dev.forgecred import CredentialRefresh
 from dev_lab.dev.forgehome import home
+from dev_lab.dev.forgehttpcache import cache_for
 from dev_lab.dev.forgestamp import provenance
 from dev_lab.dev.forgework import Client
 
@@ -80,14 +81,19 @@ def stored_client(
         NoCredential: the store holds no credential for the host.
 
     """
+    backend = backend_for(forge)
     if job := token or actions_token(forge, os.environ if env is None else env):
-        return Client(forge, job, transport=transport, username=backend_for(forge).actions_login, stamp=stamp)
-    username, secret = _forge.credential_for(forge.host, cwd=cwd, env=env)
+        made = Client(forge, job, transport=transport, username=backend.actions_login, stamp=stamp)
+    else:
+        username, secret = _forge.credential_for(forge.host, cwd=cwd, env=env)
 
-    def refresh(refused_user: str, refused: str) -> CredentialRefresh:
-        return _forge.refresh_credential(forge.host, (refused_user, refused), cwd=cwd, env=env)
+        def refresh(refused_user: str, refused: str) -> CredentialRefresh:
+            return _forge.refresh_credential(forge.host, (refused_user, refused), cwd=cwd, env=env)
 
-    return Client(forge, secret, transport=transport, username=username, stamp=stamp, refresh=refresh)
+        made = Client(forge, secret, transport=transport, username=username, stamp=stamp, refresh=refresh)
+    if backend is GITHUB:  # the hourly budget is GitHub's; gitea sends no ETag on listings (forgememo)
+        made.http_cache = cache_for(backend.host(forge), forge.owner, forge.repo)
+    return made
 
 
 # the one place a forge Client is built, split from forgework (module-size band)

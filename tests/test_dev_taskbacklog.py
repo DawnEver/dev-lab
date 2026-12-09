@@ -5,6 +5,7 @@ conftest gives each test its own machine home, so the ledger planted here is ``<
 
 from __future__ import annotations
 
+import contextlib
 import io
 import json
 import shutil
@@ -78,7 +79,8 @@ def test_check_names_every_task_under_a_week(ledger: Path) -> None:
 
 def _stop(payload: dict[str, object]) -> str:
     out = io.StringIO()
-    assert taskbacklog.main(['stop'], stdin=io.StringIO(json.dumps(payload)), out=out) == 0
+    with contextlib.redirect_stdout(out):
+        assert taskbacklog.main(['stop'], stdin=io.StringIO(json.dumps(payload))) == 0
     return out.getvalue()
 
 
@@ -199,3 +201,79 @@ def test_next_skips_an_item_whose_text_names_another_seat_and_says_so(
     assert 'skipped B1: assigned to S-1' in said
     assert 'B2' in said
     assert 'free work' in said
+
+
+def test_reopen_restores_a_done_item_and_journals_why(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    _cli('backlog', 'add', 'first', '--source', '#12', '--estimate', '2d', cwd=work, capsys=capsys)
+    _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)
+    code, said = _cli('backlog', 'reopen', 'B1', '--reason', 'verdict FAIL on its head', cwd=work, capsys=capsys)
+    assert code == 0, said
+    assert [(i.id, i.state) for i in taskbacklog.items(ledger, 'toolchain')] == [('B1', 'open')]
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'B1 reopened: verdict FAIL on its head' in journal
+
+
+def test_reopen_refuses_without_a_reason_or_on_an_open_item(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    _cli('backlog', 'add', 'first', '--source', '#12', '--estimate', '2d', cwd=work, capsys=capsys)
+    assert _cli('backlog', 'reopen', 'B1', cwd=work, capsys=capsys)[0] != 0
+    with pytest.raises(TaskRefused, match='not done'):
+        taskbacklog.reopen(ledger, 'toolchain', 'B1', reason='why')
+
+
+def test_next_defer_skips_the_named_item_journals_why_and_shows_in_backlog(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """c164023: a seat that cannot take the top item defers it through ``next`` and is handed the next one."""
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    for title in ('first', 'second', 'third'):
+        _cli('backlog', 'add', title, '--source', '#12', '--estimate', '1d', cwd=work, capsys=capsys)
+    code, said = _cli('next', '--defer', 'B1', '--reason', 'needs a Linux box', cwd=work, capsys=capsys)
+    assert code == 0, said
+    assert 'B2' in said
+    assert [(i.id, i.state) for i in taskbacklog.items(ledger, 'toolchain')][:2] == [
+        ('B1', 'open'),
+        ('B2', 'claimed:s1'),
+    ]
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'B1 deferred by session s1' in journal
+    assert 'needs a Linux box' in journal
+    listing = _cli('backlog', cwd=work, capsys=capsys)[1]
+    assert 'B1 open' in listing
+    assert 'deferred by s1: needs a Linux box' in listing
+
+
+def test_defer_releases_the_held_claim_and_lives_until_the_item_changes(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    for title in ('first', 'second'):
+        _cli('backlog', 'add', title, '--source', '#12', '--estimate', '1d', cwd=work, capsys=capsys)
+    assert 'B1' in _cli('next', cwd=work, capsys=capsys)[1]
+    assert 'B2' in _cli('next', '--defer', 'B1', cwd=work, capsys=capsys)[1], 'a held claim is released by defer'
+    assert taskbacklog.items(ledger, 'toolchain')[0].state == 'open'
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's2')
+    assert 'B1' in _cli('next', cwd=work, capsys=capsys)[1], 'a deferral is the deferring seat only'
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's1')
+    _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)
+    _cli('backlog', 'done', 'B2', cwd=work, capsys=capsys)
+    _cli('backlog', 'reopen', 'B1', '--reason', 'verdict FAIL', cwd=work, capsys=capsys)
+    assert 'B1' in _cli('next', cwd=work, capsys=capsys)[1], 'a reopened item is a changed item: the deferral ended'
+
+
+def test_defer_of_every_open_item_names_the_deferrals_and_the_door(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    del ledger
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    _cli('backlog', 'add', 'first', '--source', '#12', '--estimate', '1d', cwd=work, capsys=capsys)
+    code, said = _cli('next', '--defer', 'B1', '--reason', 'no box', cwd=work, capsys=capsys)
+    assert code == 1
+    assert 'B1 deferred by s1: no box' in said
+    assert 'backlog add' in said
+    assert _cli('next', '--defer', 'B9', cwd=work, capsys=capsys)[0] == 1, 'an unknown item is refused'

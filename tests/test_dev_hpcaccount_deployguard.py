@@ -30,7 +30,9 @@ def _bash() -> str:
 
 def _unix(path: Path) -> str:
     probe = f'cygpath -u {path.as_posix()!r} 2>/dev/null || echo {path.as_posix()!r}'
-    return subprocess.run([_bash(), '-c', probe], capture_output=True, text=True, check=True).stdout.strip()
+    return subprocess.run(
+        [_bash(), '-c', probe], capture_output=True, text=True, encoding='utf-8', check=True
+    ).stdout.strip()
 
 
 def _stubs(tmp_path: Path, **tools: str) -> Path:
@@ -45,8 +47,8 @@ def _stubs(tmp_path: Path, **tools: str) -> Path:
 def _run(tmp_path: Path, stubs: Path, script: str, timeout: float = 60) -> subprocess.CompletedProcess[str]:
     env = {**os.environ, 'STUBS': _unix(stubs)}
     line = f'export PATH="$STUBS:$PATH"; {script}'
-    return subprocess.run([_bash(), '-c', line], capture_output=True, text=True, env=env, cwd=tmp_path,
-                          timeout=timeout, check=False)  # fmt: skip
+    return subprocess.run([_bash(), '-c', line], capture_output=True, text=True, encoding='utf-8', env=env,
+                          cwd=tmp_path, timeout=timeout, check=False)  # fmt: skip
 
 
 def _target(tmp_path: Path) -> Target:
@@ -84,6 +86,26 @@ def test_a_kit_job_that_ends_failed_exits_non_zero_naming_its_log(tmp_path: Path
     assert 'serve/kit-sync-79.log' in done.stdout
 
 
+def test_a_failed_kit_job_says_its_logs_first_build_error_line(tmp_path: Path) -> None:
+    """Measured 2026-12-07 (kit-sync-8671550): the deploy said only the log path; the cause sat in the log."""
+    serve = tmp_path / 'root' / 'serve'
+    serve.mkdir(parents=True)
+    log = f'  Resolved 90\n  {chr(0xD7)} Failed to build `dev-lab @ file:///gpfs01/home/u/lab/repos/dev-lab`\n  later\n'
+    (serve / 'kit-sync-80.log').write_text(log, encoding='utf-8', newline='\n')
+    stubs = _stubs(tmp_path, sbatch='echo 80', squeue='', sacct='echo FAILED', scancel='')
+    done = _run(tmp_path, stubs, in_job(_GRANT, _target(tmp_path), 'kit-sync', 'true', every_s=1))
+    assert done.returncode == 1, done.stdout
+    assert 'first error in' in done.stdout
+    assert 'Failed to build `dev-lab @ file:///gpfs01' in done.stdout, done.stdout
+    assert 'later' not in done.stdout, 'only the first error line'
+
+
+def test_a_kit_job_is_passed_its_named_env_whatever_sbatch_export_says(tmp_path: Path) -> None:
+    line = in_job(_GRANT, _target(tmp_path), 'kit-sync', 'true', env=('A_B', 'C'))
+    assert '--export=ALL,A_B,C ' in line
+    assert '--export' not in in_job(_GRANT, _target(tmp_path), 'kit-sync', 'true')
+
+
 def test_a_new_deploy_reaps_an_older_deploys_processes_and_pending_kit_jobs_each_said(tmp_path: Path) -> None:
     """An OLDER deploy's processes are killed and its PENDING kit jobs cancelled, each said by pid or job id.
 
@@ -112,9 +134,7 @@ def test_a_new_deploy_reaps_an_older_deploys_processes_and_pending_kit_jobs_each
     assert 'scancel 88' in calls
 
 
-@pytest.mark.skipif(
-    os.name == 'nt', reason='MSYS bash has no POSIX process group for `kill 0`; the login hosts are Linux'
-)
+@pytest.mark.linux  # MSYS bash has no POSIX process group for `kill 0`; the login hosts are Linux
 def test_a_deploy_dies_with_its_ssh_session(tmp_path: Path) -> None:
     """Once the session's process is gone, the watchdog ends the deploy's process group: no orphan stays behind."""
     stubs = _stubs(tmp_path, squeue='', scancel='')
@@ -147,3 +167,18 @@ def test_a_deploys_progress_lines_are_said_as_they_land(tmp_path: Path) -> None:
     first = said.index('  [deploy] alice: queued in Slurm: job 1 PENDING (Resources)')
     assert first < said.index('nap'), said
     assert said.count('  [deploy] alice: queued in Slurm: job 1 PENDING (Resources)') == 2, 'once live, once in tail'
+
+
+def test_a_kit_job_may_start_on_any_cpu_partition_and_names_the_move_door() -> None:
+    """Measured 2026-12-06 on Ada: every shortq node drained (GPFS restart), defq idle, the prep jobs PENDING for hours.
+
+    Slurm starts a comma list's job on the first partition that can run it; the GPU partition (its own qos) stays out.
+    """
+    grant = Grant(
+        user='alice', hosts=('h',), slurm_account='acct', partitions=('shortq', 'defq', 'ampereq'),
+        qos={'ampereq': 'free'},
+    )  # fmt: skip
+    line = in_job(grant, Target('h', '/r'), 'envprep', 'true')
+    assert '--partition=shortq,defq ' in line
+    assert 'ampereq' not in line
+    assert 'scontrol update job=$id partition=shortq,defq' in line

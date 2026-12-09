@@ -52,7 +52,7 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-__all__ = ['DEFAULT_PREFIXES', 'HISTORY_CEILING', 'SHAPE', 'TYPES', 'main', 'refusal']
+__all__ = ['DEFAULT_PREFIXES', 'EXPECTED', 'HISTORY_CEILING', 'SHAPE', 'TYPES', 'main', 'refusal']
 
 #: The commit types the family's ``cz_conventional_commits`` config accepted.
 TYPES: Final[tuple[str, ...]] = (
@@ -81,7 +81,8 @@ DEFAULT_PREFIXES: Final[tuple[str, ...]] = ('Merge', 'Revert', 'fixup!', 'squash
 HISTORY_CEILING: Final = 1
 
 _SCISSORS: Final = '# ------------------------ >8 ------------------------'
-_EXPECTED: Final = f'expected `type(scope)!: subject` with type one of {", ".join(TYPES)}'
+#: The form a refusal names: the shape and every accepted type (also the door the hook runner prints on any failure).
+EXPECTED: Final = f'expected `type(scope)!: subject` with type one of {", ".join(TYPES)}'
 
 
 def _recorded(text: str) -> str:
@@ -100,7 +101,7 @@ def refusal(message: str) -> str | None:
     if message.startswith(DEFAULT_PREFIXES) or SHAPE.match(message):
         return None
     subject = message.splitlines()[0] if message else ''
-    return f'{subject!r} -- {_EXPECTED}'
+    return f'{subject!r} -- {EXPECTED}'
 
 
 def _range(spec: str, published: Sequence[str]) -> list[tuple[str, str]]:
@@ -167,7 +168,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         published = [*args.published, *(entry['through'] for entry in history)]
         judged = _range(args.rev_range, published)
     else:
-        text = args.message if args.message is not None else args.commit_msg_file.read_text(encoding='utf-8')
+        text = (
+            args.message
+            if args.message is not None
+            else args.commit_msg_file.read_text(encoding='utf-8', errors='replace')
+        )
         judged = [('', _recorded(text))]
     if judged == [('', '')]:
         emit('[commit-msg] empty message -- an abort, nothing to judge')

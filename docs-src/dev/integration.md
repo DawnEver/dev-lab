@@ -14,8 +14,8 @@ per-feature branch, lane write-back or `train/<module>` exists (D558).
 2. The forge produces its `tests/<part>` parts, and they GATE THE MERGE (RED-INTEGRATION-MERGES, user rulings
    2026-11-06/11-12/11-17, D18): every part it needs RAN at the head and each FAIL is ON RECORD as a
    `Red-On-Record: <part> -- <residual>` line in the PR; integration may be red, only `main` must be green
-   (`integrate promote` asks every part PASS at scope full). Each tick (`forge integration`,
-   and every `forge serve`), a PR whose parts, review and `tests/security` stand, whose head merges cleanly into `integrate/main`, and whose merge passes the
+   (`integrate promote` asks every part PASS at scope full, or incremental on a base that stands, D141). Each
+   tick (`forge integration`, and every `forge serve`), a PR whose parts, review and `tests/security` stand, whose head merges cleanly into `integrate/main`, and whose merge passes the
    merge audit is MERGED BY THE FORGE: a merge commit carrying `Merged-Branch: <head>` and `Forge-Pull: <N>`
    (`dev_lab.dev.forgemerge`), the `pr/*` head deleted with it. Otherwise its one integration comment says
    what is missing -- on a conflict, "merge `integrate/main` into the branch".
@@ -148,8 +148,13 @@ Each tick, and nothing else:
 2. `python -m dev_lab.dev.forge integration` -- every child's standing, the forge's merges, the branch rows.
 3. A PR stuck past an hour: its reason is already its one integration comment; route it to its task's seat.
    A task carries ONE PR, its `pr/<task>/integration` (D558): land it as one, and close every other PR of the task
-   after folding its head into that branch, with a comment naming the cause (`folded into #<N>`).
-4. `integrate promote <sha>` when an integration commit's every part stands PASS at scope `full`.
+   after folding its head into that branch, with a comment naming the cause (`folded into #<N>`). The landing
+   itself does the closing (`dev_lab.dev.landingfolds`, the merge tick and break-glass alike): every PR the task PR
+   names on a `Folds: #12, #34` body line, or whose head is `pr/<task>/*`, is closed `folded into #<N> (landed as
+   <sha>)` and its head deleted once its content is on integration; one that is not is reported on the task PR as
+   `named but not folded`, and a failed cleanup never undoes the merge (the serve sweep retries it).
+4. `integrate promote <sha>` when an integration commit's every part stands PASS at scope `full`, or `incremental`
+   on a base that stands (D141).
 5. Break-glass notices: read the `integration` issue each break-glass commit opened, and close it with the PR
    that moves `pr_merges_since` past the commit.
 6. A PR left open after its head landed is closed by the forge's tick; to do it now:
@@ -306,7 +311,7 @@ re-run, a takeover, the judge's next tick) resumes it instead of resubmitting
 (`forgereview_batch`).
 
 The in-process reviewer's keys (`max_tokens`, `rules`), the round cap (`max_rounds`) and the re-judging
-command (`judge`) are retired and refused by name (`forgereview_declared.RETIRED_KEYS`).
+command (`judge`) are retired and refused by name (the registry `src/dev_lab/dev/retired.toml`, scope `[tool.dev_lab.review]`).
 
 ## Session branches: one writer, by git
 
@@ -462,12 +467,23 @@ stores it, so a duplicate or lost wake changes nothing.
 ## Promoting the trunk
 
 `TRUNK-MOVES-BY-FAST-FORWARD`: `integrate promote <sha>` moves the trunk to an integration commit when every
-required `tests/<part>` part stands PASS at scope `full`. It refuses naming the missing parts, and refuses a
-trunk that is not an ancestor of `<sha>` rather than merging. No merge commit ever lands on the trunk; the
-push admission row checks the same standing when the holder pushes it.
+required `tests/<part>` part stands PASS at scope `full`, or at scope `incremental` on a base that stands. It
+refuses naming the missing parts or the missing link, and refuses a trunk that is not an ancestor of `<sha>`
+rather than merging. No merge commit ever lands on the trunk; the push admission row checks the same standing
+when the holder pushes it.
+
+INCREMENTAL VERIFICATION (user ruling D141): no landing pause waits for a verdict -- integration keeps landing, and
+a tip is judged by what changed since the last PASS, never by a full re-run. For an integration head the cluster
+producer takes as BASE the nearest first parent that stands PASS, runs only the test files whose footprint meets
+`git diff base tip` (`dev_lab.dev.increment`), and posts the part at scope `incremental` naming `base=<sha12>`
+beside `ran=<n>`. A change to an input in every footprint (`pyproject.toml`, the interpreter pin, a root
+`conftest.py`, a declared `everywhere` glob), any doubt, or no PASS ancestor widens that run to `full`. A tip
+stands when each incremental part's base is its ancestor and itself stands -- transitively, each link verified,
+at most 64 links -- down to a full PASS. `forge request full` stays the explicit door to a full run. A local
+(box) producer still runs its part whole.
 
 EMERGENCY (user ruling D105): `integrate promote <sha> --breakglass --reason "<why>"` asks the open break-glass
-wave's server (`forge breakglass open --code ...` opened it) to move the trunk past the parts. The server keeps
+wave's server (`forge breakglass open` opened it) to move the trunk past the parts. The server keeps
 the shape rule -- `<sha>` on integration, a fast-forward -- pushes non-forced as the break-glass identity, counts
 it as one of the wave's merges and audits the parts state it read; it posts no status. `forge protect apply
 --family` makes that identity the trunk's only push-past-checks actor (GitHub: `bypass_mode: always` on the trunk

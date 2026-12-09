@@ -170,10 +170,12 @@ def test_a_green_pr_that_is_not_current_still_lands(tmp_path) -> None:
 # consent, never by a wave -- and a label the forge cannot read is a skip, never a merge (fail closed).
 
 
-def _consent_host(tmp_path, **forge: object) -> Fleet:
+def _consent_host(
+    tmp_path, *, labeled: dict[int, tuple[str, ...]] | None = None, unreadable: frozenset[int] = frozenset()
+) -> Fleet:
     pulls = [Pull(7, 'integrate/main', HEAD, draft=False), Pull(8, 'integrate/main', 'b' * 40, draft=False)]
-    return Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"', glass=GLASS),
-                 forge=ListingForge(pulls=pulls, **forge))  # fmt: skip
+    forge = ListingForge(pulls=pulls, labeled=labeled or {}, unreadable=unreadable)
+    return Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"', glass=GLASS), forge=forge)
 
 
 def test_the_same_pr_without_the_label_is_landed(tmp_path) -> None:  # PLANTED CONTROL

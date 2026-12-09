@@ -73,7 +73,7 @@ REFUSALS = [
     ('IR-UNKNOWN-TYPE', W, 'type = "enum:Finish"', 'type = "enum:Paint"'),
     ('IR-UNKNOWN-TYPE', S, 'type = "str"', 'type = "text"'),
     ('IR-UNKNOWN-TYPE', S, 'type = "record:widgets.Widget"', 'type = "record:nowhere.Widget"'),
-    ('IR-RECORD-CYCLE', S, 'type = "list:record:Sample"', 'type = "list:record:Batch"'),
+    ('IR-RECORD-CYCLE', S, 'type = "record:widgets.Widget"\noptional = true', 'type = "record:Sample"'),
     ('IR-ID-WITHOUT-ID-FIELD', W, 'type = "id:Widget"', 'type = "str"'),
     ('IR-UNIT-IN-SCHEMA', W, 'quantity = "mass"', 'quantity = "kg"'),
     ('IR-UNKNOWN-QUANTITY', W, 'quantity = "mass"', 'quantity = "heft"'),
@@ -115,3 +115,29 @@ def test_each_refusal_names_its_code_and_a_door(repo: Path, code: str, relative:
         load(repo)
     assert caught.value.code == code
     assert ' -- ' in str(caught.value), 'a refusal names its door after " -- "'
+
+
+def test_a_self_reference_through_an_optional_or_a_list_loads(repo: Path) -> None:
+    ir = load(_ir_fixture_repo.add_node(repo))
+    assert ir is not None
+    node = ir.modules['samples'].records['Node']
+    assert node.field('parent').type.target == 'samples.Node'
+    children = node.field('children').type.item
+    assert children is not None
+    assert children.target == 'samples.Node'
+
+
+def test_a_required_link_closed_by_an_optional_one_loads(repo: Path) -> None:
+    _edit(repo, S, 'type = "record:widgets.Widget"\noptional = true', 'type = "record:Batch"')
+    _edit(repo, S, 'type = "list:record:Sample"', 'type = "record:Sample"\noptional = true')
+    assert load(repo) is not None
+
+
+def test_an_unbounded_required_cycle_names_the_chain_and_the_fix(repo: Path) -> None:
+    _edit(repo, S, 'type = "record:widgets.Widget"\noptional = true', 'type = "record:Batch"')
+    _edit(repo, S, 'type = "list:record:Sample"', 'type = "record:Sample"')
+    with pytest.raises(IRSchemaError) as caught:
+        load(repo)
+    assert caught.value.code == 'IR-RECORD-CYCLE'
+    assert 'samples.Sample -> samples.Batch -> samples.Sample' in str(caught.value)
+    assert 'make one link optional or a list' in str(caught.value)

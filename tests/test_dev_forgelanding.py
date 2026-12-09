@@ -120,6 +120,29 @@ def test_a_manifest_with_its_own_merge_checks_is_the_declared_exception(
     assert PRODUCER not in _rules(tmp_path, forge, _pull(forge))
 
 
+def test_a_manifest_lands_on_its_merge_checks_without_a_verdict_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repo gated by its merge_checks runs no ``verify``: its evidence is those checks, never a body VERDICT line.
+
+    The config repo: every ready, clean, check-green PR was refused LANDING-NEEDS-ADMISSION on a VERDICT line its
+    workflow cannot produce, so each waited for a hand merge.
+    """
+    (tmp_path / 'pyproject.toml').write_text(
+        "[tool.dev_lab.integrator]\nintegration = 'main'\nmerge_checks = ['check / check (pull_request)']\n",
+        encoding='utf-8',
+    )
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    assert _rules(tmp_path, forge, _pull(forge, body='a manifest change')) == []
+    conflicted = _pull(forge, body='a manifest change')  # PLANTED CONTROL: a conflict is still refused by name
+    forge.pulls[conflicted]['mergeable'] = False
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(conflicted), breakglass=False)
+    assert wall.rule == ADMISSION
+    assert 'merge conflict' in wall.cause
+    assert 'VERDICT' not in wall.cause
+
+
 def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     _repo(tmp_path)
     _bound(monkeypatch, HPC)
