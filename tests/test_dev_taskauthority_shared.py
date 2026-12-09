@@ -87,3 +87,35 @@ def test_the_shared_record_carries_no_prompt_text_or_local_transcript_path(tmp_p
     shared = taskgrantstore.shared(a, authority)
     assert [e['event'] for e in shared] == ['granted', 'consumed']
     assert not [e for e in shared if 'prompt' in e or 'transcript' in e]
+
+
+def _local_only(seat: Path, slug: str, session: str) -> str:
+    """A grant spent before the shared record existed: in this machine's history only."""
+    authority = _spent_on(seat, slug, session)
+    shutil.rmtree(seat / taskgrantstore.SHARED_DIR)
+    _git(seat, 'add', '-A')
+    _git(seat, 'commit', '-q', '-m', 'chore(tasks): before D163')
+    assert taskgrantstore.shared(seat, authority) == []
+    return authority
+
+
+def test_a_grant_held_only_locally_heals_into_the_shared_ledger_on_its_first_check(tmp_path: Path) -> None:
+    a, b = _seat(tmp_path / 'a'), _seat(tmp_path / 'b')
+    authority = _local_only(a, 'x', 'sess-a')
+    assert taskauthority.problem(a, 'x', authority) is None, 'an existing grant never turns into an error'
+    assert [e['event'] for e in taskgrantstore.shared(a, authority)] == ['granted', 'consumed']
+    _pull(b, a)
+    assert taskauthority.problem(b, 'x', authority) is None
+    taskauthority.problem(a, 'x', authority)
+    assert len(taskgrantstore.shared(a, authority)) == 2, 'healing twice adds nothing'
+
+
+def test_the_share_history_door_publishes_every_local_grant_once(tmp_path: Path) -> None:
+    a, b = _seat(tmp_path / 'a'), _seat(tmp_path / 'b')
+    first, second = _local_only(a, 'x', 'sess-a'), _local_only(a, 'y', 'sess-b')
+    assert taskgrantstore.share_history(a) == 4
+    assert taskgrantstore.share_history(a) == 0, 'idempotent'
+    _pull(b, a)
+    assert taskauthority.problem(b, 'x', first) is None
+    assert taskauthority.problem(b, 'y', second) is None
+    assert not [e for g in (first, second) for e in taskgrantstore.shared(b, g) if 'prompt' in e or 'transcript' in e]

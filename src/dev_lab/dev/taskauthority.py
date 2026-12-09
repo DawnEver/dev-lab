@@ -72,7 +72,7 @@ from typing import Final, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev.taskgrantstore import append, events, locked, share, shared, store
+from dev_lab.dev.taskgrantstore import append, events, heal, locked, share, shared, store
 from dev_lab.dev.taskproof import (
     belongs,
     harness_projects,
@@ -409,7 +409,7 @@ def consume(
         hit = max(live, key=lambda e: float(e.get('at', 0)))
         if dry_run:
             return str(hit['id'])
-        record = {'event': 'consumed', 'id': hit['id'], 'verb': verb, 'slug': slug, 'at': at}
+        record: dict[str, object] = {'event': 'consumed', 'id': hit['id'], 'verb': verb, 'slug': slug, 'at': at}
         append(file, record)
     share(ledger, record)
     return str(hit['id'])
@@ -428,7 +428,10 @@ def applied(ledger: Path, code: str) -> set[tuple[str, str]]:
 
 def problem(ledger: Path, slug: str, authority: str) -> tuple[str, str] | None:
     """``(level, why)`` when *authority* does not hold up for opening *slug*; ``None`` when it does."""
-    mine = [e for e in events(ledger) if e.get('id') == authority] + shared(ledger, authority)
+    mine = [e for e in events(ledger) if e.get('id') == authority]
+    if authority.isalnum() and any(e.get('event') == 'granted' for e in mine):
+        heal(ledger, authority)  # a grant older than the shared record reaches every seat (D163)
+    mine += shared(ledger, authority)
     if not any(e.get('event') == 'granted' for e in mine):
         return 'error', f'authority {authority} is in neither the authority history nor the shared ledger'
     if revoked := [e for e in mine if e.get('event') == 'revoked']:
@@ -445,8 +448,8 @@ def revoke(ledger: Path, authority: str, reason: str, *, now: float | None = Non
         if not _of(events(ledger), 'granted', id=authority):
             msg = f'no grant {authority} in {file.as_posix()}: nothing to revoke'
             raise LookupError(msg)
-        revoked = {'event': 'revoked', 'id': authority, 'reason': reason, 'by': getpass.getuser(),
-                   'at': time.time() if now is None else now}  # fmt: skip
+        revoked: dict[str, object] = {'event': 'revoked', 'id': authority, 'reason': reason, 'by': getpass.getuser(),
+                                      'at': time.time() if now is None else now}  # fmt: skip
         append(file, revoked)
     share(ledger, revoked)
 
