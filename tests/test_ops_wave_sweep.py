@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from _ops_fixtures import GLASS, config
+from _ops_fixtures import GLASS, config, family_of
 from _roles_fixtures import HPC_REPO, carry
 from test_ops_breakglass import GREEN, HEAD, FakeForge, Host
 
@@ -59,7 +59,7 @@ class Fleet(Host):
 
 def _host(tmp_path, pulls: list[Pull], by_head: dict[str, tuple[CommitStatus, ...]] | None = None,
           *, glass: tuple[str, ...] = GLASS) -> Fleet:  # fmt: skip
-    return Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"', glass=glass),
+    return Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"', glass=glass), family=family_of(glass),
                  forge=ListingForge(pulls=pulls, by_head=by_head or {}))  # fmt: skip
 
 
