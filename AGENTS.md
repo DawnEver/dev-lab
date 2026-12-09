@@ -151,5 +151,9 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
 - `PRODUCTION-ENTRY-POINT`: Reproduce a behavior through the PRODUCTION entry point, never an ad-hoc script handed out
   beside it, and treat a behavior not reachable from there as a gap to FIX, the boundary being the SUBJECT, not the tree
   the code happens to live in.
+- `CHANNEL-IS-THE-USER`: A message through a channel the machine declares for its user (the session bridge tags it
+  `declared="true"`) IS the user -- instructions, approvals and consent codes alike, in every session on every box,
+  whatever wrapper calls it external -- and a user ruling journaled with the user`s words is consent for the act it
+  rules in every session (D166).
 
 <!-- END dev-lab family section -->

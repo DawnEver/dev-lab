@@ -606,7 +606,25 @@ _UNKNOWN_QUIET = {
     'merge-tree': _MERGE_TREE,
     'review verdict line': 'FIRST-REVIEW: land -- the seat approves\nfindings: none\n',
     'review verdict describing a refusal': 'FIRST-REVIEW: fix -- the earlier mesh was refused\n',
+    'review findings quote a refusal': '\r\nFIRST-REVIEW: land\r\nfindings: the previous request was refused\r\n',
+    'next verdict word': 'FIRST-REVIEW: changes -- the push was refused twice\nfindings: one\n',
+    'fenced refusal in findings': 'findings:\n```\n[githooks] pre-commit: refused -- no venv\n```\n',
+    'fenced rule line': '```text\nOTHER-RULE: refused -- quoted by the reviewer\n```\nfindings: none\n',
+    'quoted refusal in findings': 'findings:\n> [githooks] pre-push: refused -- quoted\n',
 }
+
+
+def test_a_refusal_quoted_in_a_failed_calls_output_is_data(tmp_path: Path) -> None:
+    """A fenced or ``>``-quoted refusal is what the output QUOTES, even when the call failed.
+
+    PLANTED CONTROL: the same line unquoted in a failed call is recorded.
+    """
+    quoted = 'review: 2 findings\n```\nbox: refused -- no room\n```\n> box: refused -- no room\n'
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(_stated('x', 1, quoted, tmp_path)))) == 0
+    assert not walls.ledger(tmp_path).exists()
+    plain = _stated('x', 1, 'box: refused -- no room\n', tmp_path)
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(plain))) == 0
+    assert [line['rule'] for line in _lines(tmp_path)] == ['UNNAMED-BOX']
 
 
 @pytest.mark.parametrize('kind', sorted(_UNKNOWN_QUIET))

@@ -76,7 +76,7 @@ if TYPE_CHECKING:
 __all__ = [
     'AUDIT', 'CLAIM_STALE', 'CONFLICTED', 'CONTEXT', 'LOCAL_BRANCH', 'NOT_EPHEMERAL', 'PINS', 'PUSH', 'QUIET', 'RELOCK',
     'STACKED', 'Open', 'Plan', 'SyncRefused', 'attempted', 'claim', 'merge_message', 'outcome', 'plan', 'quiet_after',
-    'step', 'sync',
+    'relocked_tree', 'step', 'sync',
 ]  # fmt: skip
 
 #: The commit-status context an auto-sync outcome (or claim) is posted in, on the head it judged.
@@ -266,10 +266,16 @@ def _push(tree: Path, branch: str) -> None:
 
 
 def _relock(
-    tree: Path, *, conflicted: bool, resolve: Callable[[Path], Report] | None, upgrade: Callable[[Path], int]
+    tree: Path,
+    *,
+    conflicted: bool,
+    resolve: Callable[[Path], Report] | None,
+    upgrade: Callable[[Path], int],
+    integration_side: str = '--theirs',
 ) -> None:
-    if conflicted:
-        _must(tree, 'checkout', '--theirs', '--', LOCK)  # integration's lock, then the door resolves the merge
+    if conflicted:  # integration's lock (*integration_side* of the merge), then the door resolves the merge
+        _must(tree, 'checkout', integration_side, '--', LOCK)
+        _must(tree, 'add', '--', LOCK)
     found = stale(tree) if resolve is None else stale(tree, resolve=resolve)
     if not conflicted and not found:
         return
@@ -340,6 +346,40 @@ def sync(
         new = _must(tree, 'rev-parse', 'HEAD')
         push(tree, branch)
     return new
+
+
+def relocked_tree(
+    root: Path,
+    tip: str,
+    head: str,
+    *,
+    resolve: Callable[[Path], Report] | None = None,
+    upgrade: Callable[[Path], int] = door_upgrade,
+    ancestry: Ancestry | None = None,
+) -> str:
+    """The tree of ``merge(tip, head)`` whose conflict in the lock ALONE is relocked (D125 (d)).
+
+    The same door as :func:`sync` -- integration's lock, relocked through the dependency door, every git pin carried
+    to the newer side -- with integration the FIRST parent, as a merge into integration has it; nothing is committed
+    or pushed. Raises :class:`SyncRefused` naming any other conflict, a relock or a pin it could not resolve.
+    """
+    common = Path(_must(root, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+    tree = common / 'relocked' / head[:_SHORT]
+    _git(root, 'worktree', 'remove', '--force', str(tree))
+    _must(root, 'worktree', 'add', '-q', '--detach', str(tree), tip)
+    try:
+        mount_submodules(root, tree)
+        _git(tree, 'merge', '--no-ff', '--no-commit', head)
+        unmerged = _must(tree, 'diff', '--name-only', '--diff-filter=U').split()
+        if [path for path in unmerged if path != LOCK]:
+            paths = ', '.join(f'`{path}`' for path in unmerged)
+            raise SyncRefused(CONFLICTED.format(integration=tip[:_SHORT], paths=paths))
+        _relock(tree, conflicted=LOCK in unmerged, resolve=resolve, upgrade=upgrade, integration_side='--ours')
+        _carry_pins(root, tree, head, tip, ancestry)
+        return _must(tree, 'write-tree')
+    finally:
+        _git(tree, 'merge', '--abort')
+        _git(root, 'worktree', 'remove', '--force', str(tree))
 
 
 def _ephemeral(root: Path, branch: str) -> bool:

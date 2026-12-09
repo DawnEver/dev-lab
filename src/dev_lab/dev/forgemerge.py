@@ -53,7 +53,9 @@ fifth conditions, which a serve host posts):
   never disarms it; absent, ``error`` or ``failure`` waits. ``pr-current``, ``lock/lag`` and ``hooks-wired`` are
   ALARMS, never waited on (W5, dev-lab#644): a stale head is judged by the trial merge below, at merge time;
 * its head merges into ``origin/<integration>`` with no conflict (it contains integration, or the
-  three-way merge is clean -- :func:`dev_lab.dev.trialmerge.trial`);
+  three-way merge is clean -- :func:`dev_lab.dev.trialmerge.trial`); a conflict in ``uv.lock`` ALONE on an ephemeral
+  head is never a refusal (D125 (d)) -- the PR waits (:data:`LOCK_ALONE`) while auto-sync relocks its head
+  (:func:`dev_lab.dev.forgeautosync.relocked_tree` builds that same tree);
 * the merge commit the forge will write passes the merge audit
   (:func:`dev_lab.dev.mergeaudit.judge`, the same judgment the commit-msg hook makes) -- its message
   names the branch (``Merged-Branch:``), so INTEGRATION-IS-MERGES-ONLY holds of it too;
@@ -64,6 +66,8 @@ fifth conditions, which a serve host posts):
   merge is the one place no client can skip it; a repo declaring no such row is not judged on messages;
 * a head that adds a crate (a ``Cargo.toml``) carries a measured ``Port-Measured:`` trailer
   (:func:`dev_lab.dev.portmeasure.unmeasured`, MEASURE-BEFORE-PORTING);
+* integration's tip does not stand red: while its ``tests/cargo`` is failing or not yet run, only a fix PR naming
+  that tip (``Fixes-Red: <sha>``) merges (:mod:`dev_lab.dev.forgetipred`, TIP-RED-STOPS-MERGES, D125 (a));
 * every merge commit its head adds over integration declares each file its parents conflict on
   (:func:`dev_lab.dev.mergeresolution.unresolved`, MERGE-RESOLUTION-DECLARED) -- the one place no client and no
   web-UI merge can skip it.
@@ -83,6 +87,7 @@ from typing import TYPE_CHECKING, Final
 
 import lab_commons.launch as _door
 
+from dev_lab.dev.branchset import BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.failprint import Fingerprints, new_subjects, refusal
 from dev_lab.dev.forgecontexts import MERGE_READY_CONTEXT
 from dev_lab.dev.forgedraft import WAITING
@@ -104,7 +109,9 @@ from dev_lab.dev.forgereview_declared import load_review
 from dev_lab.dev.forgereview_gate import review_gate
 from dev_lab.dev.forgereview_independent import independence
 from dev_lab.dev.forgestatus import fingerprints_at, known_reds, status_list
+from dev_lab.dev.forgetipred import tip_red
 from dev_lab.dev.hostedparts import pull_request_parts
+from dev_lab.dev.lockcheck import LOCK
 from dev_lab.dev.mergeaudit import MergeAuditError, judge
 from dev_lab.dev.mergeresolution import unresolved
 from dev_lab.dev.portmeasure import unmeasured
@@ -122,6 +129,7 @@ if TYPE_CHECKING:
 __all__ = [
     'EXTERNAL',
     'FORGE_PULL',
+    'LOCK_ALONE',
     'Decision',
     'decide',
     'external',
@@ -132,6 +140,12 @@ __all__ = [
 
 #: The merge decision's ``pending`` line for a PR the forge never merges (:func:`external`).
 EXTERNAL: Final = 'external PR: a maintainer merges it'
+
+#: The wait of an ephemeral head whose merge conflicts in the lock ALONE (D125 (d)): a wait, never a refusal.
+LOCK_ALONE: Final = (
+    f'its {LOCK} relocked: it and `{{into}}` differ in {LOCK} alone -- auto-sync merges `{{into}}` into the head, '
+    f'relocking it through the dependency door; it then merges'
+)
 
 #: The trailer naming the pull request a forge merge closed.
 FORGE_PULL: Final = 'Forge-Pull'
@@ -210,19 +224,10 @@ def decide(
     except Unbound as undeclared:  # a malformed producer is named, never merged
         waits = [f'its producer: {undeclared}']
     missing += waits + unrecorded
-    tried = trial(root, base, head)
-    if not tried.clean:
-        files = ', '.join(f'`{name}`' for name in tried.conflicts)
-        missing.append(
-            f'a clean merge: it conflicts with `{into}` in {files} -- merge `{into}` '
-            f'into the branch (python -m dev_lab.dev.forge sync) and push it'
-        )
-    else:
-        try:
-            problems = judge(root, [base, head], tried.tree, message, roots=policy.test_roots, label=f'#{number}')
-        except MergeAuditError as error:
-            problems = (str(error),)
-        missing += [f'a merge the audit passes: {problem}' for problem in problems]
+    lock_alone, merging = _merge_waits(root, policy, branch=branch, base=base, head=head, message=message,
+                                       number=number)  # fmt: skip
+    waits += lock_alone
+    missing += lock_alone + merging
     if (off := message_wait(root, base, head)) is not None:
         missing.append(f'conventional commit messages: {off}')
     try:
@@ -245,6 +250,36 @@ def decide(
     waiting = len(missing) == len(waits) and not red_checks(statuses, systems=policy.merge_systems, hosted=hosted)
     notes = _notes(root, statuses, systems=policy.merge_systems, hosted=hosted)
     return Decision(tuple(missing), message, unreviewed, waived, notes, waiting)
+
+
+def _merge_waits(
+    root: Path, policy: Policy, *, branch: str, base: str, head: str, message: str, number: int
+) -> tuple[list[str], list[str]]:
+    """``(waits, walls)`` of the merge itself: the lock-alone wait (D125 (d)), else a clean merge the audit passes."""
+    into = policy.integration
+    tried = trial(root, base, head)
+    if tried.conflicts == (LOCK,) and _ephemeral(root, branch):  # auto-sync relocks it: a wait, never a refusal
+        return [LOCK_ALONE.format(into=into)], []
+    if not tried.clean:
+        files = ', '.join(f'`{name}`' for name in tried.conflicts)
+        conflicted = (
+            f'a clean merge: it conflicts with `{into}` in {files} -- merge `{into}` '
+            f'into the branch (python -m dev_lab.dev.forge sync) and push it'
+        )
+        return [], [conflicted]
+    try:
+        problems = judge(root, [base, head], tried.tree, message, roots=policy.test_roots, label=f'#{number}')
+    except MergeAuditError as error:
+        problems = (str(error),)
+    return [], [f'a merge the audit passes: {problem}' for problem in problems]
+
+
+def _ephemeral(root: Path, branch: str) -> bool:
+    """Whether auto-sync relocks *branch* (``[tool.dev_lab.branchset] ephemeral``)."""
+    try:
+        return declared_branchset(root).is_ephemeral(branch)
+    except BranchSetNotDeclared:
+        return False
 
 
 def _hosted(root: Path) -> frozenset[str]:
@@ -357,6 +392,8 @@ def judged(root: Path, client: Client, policy: Policy, *, branch: str, number: i
     others = (*independent.refusals, *others)  # REVIEW BY ANOTHER SESSION (2026-11-29, F)
     others = (*map(str, merge_walls(root, client, pull)), *others)  # D323-REVIEWER: contracts tier only (D335 (2))
     others = (*map(str, landing_walls(root, client, pull, breakglass=False)), *others)  # the landing gate
+    if (red := tip_red(root, client, policy, pull.body)) is not None:  # TIP-RED-STOPS-MERGES (D125 (a))
+        others = (red, *others)
     if pull.draft:  # DRAFT-UNTIL-READY (D53): a draft never lands, whatever else is green
         others = (WAITING.format(n=number), *others)
     if is_held(pull.labels):  # HOLD: a held PR never lands, on a forge that refuses its draft too
