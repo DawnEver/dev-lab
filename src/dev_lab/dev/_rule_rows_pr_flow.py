@@ -169,6 +169,17 @@ ROWS: tuple[tuple[str, str, tuple[str | tuple[str, str], ...]], ...] = (
         ('tests/test_dev_forgemerge.py', 'tests/test_ops_breakglass.py', 'tests/test_dev_integrate.py'),
     ),
     (
+        'TIP-RED-STOPS-MERGES',
+        (
+            # Why: user rulings D125 (a) and D163 -- two PRs green at their own heads broke integration together.
+            'A red integration tip stops the merge queue: while the integration tip tracks a Cargo workspace and its '
+            '`tests/cargo` is failing or not yet run, the forge merges NO PR; the wall names the last merged PR (the '
+            "tip's `Forge-Pull:`) and two doors -- revert it through the forge, or a fix PR -- either admitted by one "
+            'PR body line `Fixes-Red: <tip sha>`, which expires when the tip moves (`forgetipred`, `forgemerge`).'
+        ),
+        ('tests/test_dev_forgetipred.py',),
+    ),
+    (
         'MEASURE-BEFORE-PORTING',
         (
             # Why: a port priced at 10x measured 2x -- numpy/scipy hot paths are already compiled code.
