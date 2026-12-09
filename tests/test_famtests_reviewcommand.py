@@ -133,7 +133,8 @@ def test_a_retired_capability_is_refused_naming_its_replacement() -> None:
 def test_a_capability_field_is_retired_into_a_runtime_field() -> None:
     """PLANTED: a host value is where a runtime lives, never a capability (user ruling 2026-10-28)."""
     stale = "command = ['{capabilities.corpus.path}', '{range}']"
-    with pytest.raises(ValueError, match=r'\{capabilities\.corpus\.path\} is retired: \{runtimes\.corpus\.path\}'):
+    retired = r'\{capabilities\.corpus\.path\}: `machine file capabilities` is retired .*\{runtimes\.corpus\.path\}'
+    with pytest.raises(ValueError, match=retired):
         review_from(f'[tool.dev_lab.review]\n{stale}\n', 'p')
 
 
