@@ -99,8 +99,11 @@ with importing(entry=__name__ == '__main__', rescue=_rescue):
         depneeds,
         devdeclared,
         diskfull,
+        hoststrength,
+        nativelane,
         nativeprebuilt,
         venvcurrent,
+        venvpointer,
         venvprune,
     )
     from dev_lab.dev._dep_aftersync import retire_anchors
@@ -329,7 +332,7 @@ def main(
             abandoned = () if args.lock_only else venvprune.prune_builds(root, census=census)
             for line in abandoned:  # abandoned kits go before the build (v1 #2743)
                 emit(f'[dep] before the build: {line}')
-            return _run(args, root, locking=locking, run=run, census=census)
+            return _published(args, root, lambda: _run(args, root, locking=locking, run=run, census=census))
     except ImportError as missing:  # a lab-commons name imported INSIDE a function, past the load-time floor
         if (code := floor_exit(missing, root, lambda what: _rescue(what, argv))) is None:
             raise
@@ -348,6 +351,16 @@ def main(
         ) is None:
             raise
         return code
+
+
+def _published(args: argparse.Namespace, root: Path, change: Callable[[], int]) -> int:
+    """*change*'s exit, refused when it is a bootstrap that ended 0 with no environment published."""
+    before = venvpointer.current(root)
+    code = change()
+    if code or args.bootstrap is None or venvpointer.current(root) != before:
+        return code
+    emit(_dep_bootstrap.unpublished(root, before))
+    return 1
 
 
 def _run(
@@ -390,8 +403,8 @@ def _run(
                 run=run,
                 census=census,
                 natives=_native_build(root, natives, environment=environment, run=run, census=census)
-                if natives
-                else None,
+                if natives and not (nativelane.opted_out(root) or hoststrength.weak_here())
+                else None,  # a source-only lane or a weak host never asks the box for the native price
             )
         )
         is not None

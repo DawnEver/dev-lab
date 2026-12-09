@@ -17,6 +17,7 @@ from dev_lab.dev import (
     _dep_project,
     _dep_python,
     buildidentity,
+    heavybox,
     hoststrength,
     nativelane,
     nativeprebuilt,
@@ -37,7 +38,16 @@ if TYPE_CHECKING:
 
     from dev_lab.dev.liverun import Census
 
-__all__ = ['borrow', 'floor_after', 'in_phases', 'prerequisites', 'settle', 'sync_refusal', 'unbuildable']
+__all__ = [
+    'borrow',
+    'floor_after',
+    'in_phases',
+    'prerequisites',
+    'settle',
+    'sync_refusal',
+    'unbuildable',
+    'unpublished',
+]
 
 
 def unbuildable(root: Path, environment: dict[str, str], *, dry_run: bool) -> str | None:
@@ -133,8 +143,8 @@ def in_phases(
     if stop := nativelane.held_back(root):
         emit(stop)
         return 0
-    emit(nativelane.queued(root))
-    if code := sync(natives, buildidentity.reinstall(live, natives), census=census):
+    build = lambda: sync(natives, buildidentity.reinstall(live, natives), census=census)  # noqa: E731
+    if code := nativelane.while_queued(root, build, heavybox.build_admitted):
         emit(nativelane.pending(root))
     return code
 
@@ -165,6 +175,16 @@ def settle(
     elif not dry_run:
         emit(sync_refusal(root, prefix, returncode, failure_line()))
     return returncode or (after_sync(root, python, run=run, relocked=relocked) if synced else 0) or stale
+
+
+def unpublished(root: Path, before: Path) -> str:
+    """The closing line of a bootstrap that ended without publishing an env: its cause and its door."""
+    return (
+        f'REFUSED: the bootstrap of {root} published no environment ({root / POINTER} still names {before}) -- '
+        f'cause: the refusal above (a box that did not admit a build names it `not admitted: <reason>`) -- door: '
+        f'{nativelane.bootstrap_line(root)} once the cause clears; a lane that needs no native: '
+        f'{nativelane.door_line(root, "off")} first'
+    )
 
 
 def sync_refusal(root: Path, prefix: Path, returncode: int | None, cause: str) -> str:
