@@ -71,6 +71,7 @@ from dev_lab.dev.processkinds import (
     FORGE_HEARER,
     command,
     describe,
+    is_bridge_server,
     is_session,
     is_transient,
     is_viewer,
@@ -395,11 +396,12 @@ def refusal(root: Path | str, runs: Sequence[Process], owner: str = '') -> str:
 
     A SESSION holder is worked around in another worktree, never offered to ``stoprun``: it is another
     agent's live work, not a run the refused agent owns. An sshhold holder is offered ``sshhold close``, the
-    door that ends it (``stoprun`` refuses a process with no run signature).
+    door that ends it (``stoprun`` refuses a process with no run signature). A tree held only by session-bridge
+    channel servers is offered claude-code-config's ``setup.js --update``: stopping one cuts a session off its Topic.
     """
     rule = rules_by_id(DENY_RULES)[RULE_ID]
     first, more = runs[0], len(runs) - 1
-    shown = label(first) if is_session(first) or ssh_holder_dest(first) else command(first)
+    shown = label(first) if is_session(first) or ssh_holder_dest(first) or is_bridge_server(first) else command(first)
     who = f'pid {first.pid} ({shown})' + (f' and {more} more' if more else '')
     clause = f'{RULE_ID}: {Path(root).as_posix()} is in use by {who}; changing it or its .venv now corrupts that work.'
     stoppable = next((one for one in runs if not is_session(one)), None)
@@ -407,6 +409,11 @@ def refusal(root: Path | str, runs: Sequence[Process], owner: str = '') -> str:
         exit_text = (
             'Work in another worktree: git worktree add --detach .claude/worktrees/<name> <sha> '
             '(a session is not yours to stop).'
+        )
+    elif all(is_bridge_server(one) for one in runs if not is_session(one)):
+        exit_text = (
+            'Work in another worktree, or move the tree under the live session-bridge server: '
+            f'node {Path(root).as_posix()}/scripts/setup/setup.js --update.'
         )
     else:
         dest = ssh_holder_dest(stoppable)
