@@ -213,10 +213,12 @@ VERBS: Final = (
         'agent',
         (
             '[add "<title>" --source <#issue|D<n>> --estimate <n>d | done B<n> | reopen B<n> --reason "<why>" '
+            '| claim B<n> --seat <seat> '
             '| --check | --migrate-claims [--dry-run]] [--module <path>]'
         ),
         (
-            "the task's work queue; --check names every open task under a week; --migrate-claims moves pre-D164 "
+            "the task's work queue; claim: the integrator re-keys one claimed row to a known seat (D164); "
+            '--check names every open task under a week; --migrate-claims moves pre-D164 '
             "session-keyed claims to their seat; --module: the task carrying a row's owner"
         ),
     ),
@@ -527,14 +529,25 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
         item = taskbacklog.add(root, slug, ' '.join(words[1:]), source=args.source, estimate=args.estimate,
                                dry_run=dry)  # fmt: skip
         return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
-    if words[:1] == ['done'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
-        return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, words[1], dry_run=dry).line}', dry=dry)
-    if words[:1] == ['reopen'] and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
-        item = taskbacklog.reopen(root, slug, words[1], reason=args.reason or '', dry_run=dry)
-        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
+    if words[:1] in (['done'], ['reopen'], ['claim']) and len(words) == 2:  # noqa: PLR2004 -- the verb and its item
+        return _row(args, root, slug)
     if not words:
         return taskbacklog.listed(root, slug)
     raise _usage(args.verb)
+
+
+def _row(args: argparse.Namespace, root: Path, slug: str) -> str:
+    """One backlog row's verb: ``done``, ``reopen`` or the integrator's ``claim`` (D164)."""
+    (verb, ref), dry = args.words, args.dry_run
+    if verb == 'done':
+        return _dry(f'[task] {slug} backlog: {taskbacklog.done(root, slug, ref, dry_run=dry).line}', dry=dry)
+    if verb == 'reopen':
+        item = taskbacklog.reopen(root, slug, ref, reason=args.reason or '', dry_run=dry)
+        return _dry(f'[task] {slug} backlog: {item.line}', dry=dry)
+    if not args.seat:
+        raise _usage(args.verb)
+    old, item = taskbacklog.rekey(root, slug, ref, args.seat, dry_run=dry)
+    return _dry(f'{slug} {item.id} {old} -> {item.state}', dry=dry)
 
 
 class _Parser(argparse.ArgumentParser):

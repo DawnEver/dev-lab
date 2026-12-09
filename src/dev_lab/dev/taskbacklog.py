@@ -52,6 +52,7 @@ from lab_commons.log import emit
 from dev_lab.dev import native_session, taskjournal, taskledger, taskmodules
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
 from dev_lab.dev.mainsync import tracking
 
 if TYPE_CHECKING:
@@ -77,6 +78,7 @@ __all__ = [
     'main',
     'map_rows',
     'migrate_claims',
+    'rekey',
     'reopen',
     'session',
     'stop_check',
@@ -502,6 +504,38 @@ def done(root: Path, slug: str, item_id: str, *, dry_run: bool = False) -> Item:
         _write(root, slug, [item if i.id == found.id else i for i in queue], f'chore(tasks): {slug} done {item.id}',
                dry_run=dry_run)  # fmt: skip
     return item
+
+
+def rekey(root: Path, slug: str, item_id: str, seat: str, *, dry_run: bool = False) -> tuple[str, Item]:
+    """The integrator re-keys claimed *item_id* of *slug*'s backlog to *seat* (D164); ``(old state, item)``.
+
+    *seat* is a known seat: an open task's ``seat:`` or an open task's slug. *dry_run*: validated, nothing written.
+    """
+    if INTEGRATOR not in roles():
+        msg = (
+            f'backlog claim belongs to the integrator alone and this session does not hold the {INTEGRATOR} role (a '
+            'consent credential: python -m dev_lab.dev.hpcaccount.session status); a seat takes its own work with '
+            f'{DOOR} --seat <seat>'
+        )
+        raise TaskRefused(msg)
+    with locked(root):
+        fields = _open_fields(root)
+        known = set(fields) | {s for f in fields.values() if (s := f.get('seat', '').strip())}
+        if seat not in known:
+            msg = f'{seat!r} is no known seat (an open task seat: or slug): {", ".join(sorted(known)) or "none"}'
+            raise TaskRefused(msg)
+        queue = items(root, slug)
+        found = next((i for i in queue if i.id == item_id.upper()), None)
+        if found is None:
+            msg = f'no item {item_id} in the {slug} backlog; task backlog lists it'
+            raise TaskRefused(msg)
+        if not found.state.startswith('claimed:'):
+            msg = f'{found.id} is {found.state}, not claimed; an open row is taken with {DOOR} --seat {seat}'
+            raise TaskRefused(msg)
+        item = Item(found.id, f'claimed:{seat}', found.days, found.source, found.title)
+        _write(root, slug, [item if i.id == found.id else i for i in queue],
+               f'chore(tasks): {slug} {item.id} claimed by {seat} (D164)', dry_run=dry_run)  # fmt: skip
+    return found.state, item
 
 
 def reopen(root: Path, slug: str, item_id: str, *, reason: str, dry_run: bool = False) -> Item:
