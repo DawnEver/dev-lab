@@ -7,7 +7,7 @@ repo, its age and its CURRENT gate -- the first that holds it, in landing order:
 * :data:`CONFLICT` -- admission's merge-conflict clause;
 * :data:`FIRST` -- a standing first-review changes verdict (:mod:`dev_lab.dev.forgefirstreview`);
 * :data:`FINAL` -- the integrator's final review: a substantive head without a success review status;
-* :data:`EVIDENCE` -- the rest of the landing gate (body evidence, frozen files, the producer binding), or a
+* :data:`EVIDENCE` -- the rest of the landing gate (body evidence, the producer binding), or a
   ``tests/<part>`` status not standing ``success`` at the head (each named);
 * :data:`AWAITING` -- admissible, awaiting the forge's auto-merge (its next tick lands it); never a client push.
 

@@ -22,6 +22,7 @@ from lab_commons import launch
 from lab_commons.log import emit
 
 from dev_lab.dev._machinefile import merged
+from dev_lab.dev.mainsync import registered
 
 if TYPE_CHECKING:
     import argparse
@@ -89,12 +90,14 @@ def _git(cwd: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def write(clone: Path, proposal: Proposal, *, confirmed: bool, base: str = 'origin/main') -> tuple[Path, str]:
+def write(clone: Path, proposal: Proposal, *, confirmed: bool, base: str = '') -> tuple[Path, str]:
     """Write *proposal* on its branch in a new worktree of *clone*, from *base*, and commit; the worktree and sha.
+
+    *base* defaults to ``origin/<the clone's registered integration branch>`` (:func:`dev_lab.dev.mainsync.registered`).
 
     Raises:
         Unconfirmed: the user did not confirm (nothing is touched).
-        ValueError: the row is malformed, or the machine has no host file at *base*.
+        ValueError: the row is malformed, the clone registers no branch, or the machine has no host file at *base*.
         RuntimeError: git refused (the branch or worktree exists, *base* is unknown).
 
     """
@@ -105,6 +108,7 @@ def write(clone: Path, proposal: Proposal, *, confirmed: bool, base: str = 'orig
     if found := proposal.defects():
         msg = f'the vendor row is malformed: {"; ".join(found)}'
         raise ValueError(msg)
+    base = base or f'origin/{registered(clone)}'
     branch = branch_for(proposal)
     tree = clone / '.claude' / 'worktrees' / f'vendor-{proposal.host}-{proposal.program}'
     host_file = f'hosts/{proposal.host}.toml'
@@ -125,7 +129,7 @@ def add_vendor_row(row: argparse.ArgumentParser) -> None:
     row.add_argument('--program', required=True, help='the vendor program, e.g. jmag')
     row.add_argument('--version', dest='program_version', required=True, help='its installed version')
     row.add_argument('--home', required=True, help='its absolute install home')
-    row.add_argument('--base', default='origin/main', help="the source's trunk the branch is cut from")
+    row.add_argument('--base', default='', help='the ref the branch is cut from (default: origin/<registered branch>)')
     row.add_argument('--confirmed', action='store_true', help='the user confirmed this location')
 
 

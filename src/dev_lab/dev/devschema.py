@@ -12,7 +12,8 @@ from typing import Any, Final
 from lab_commons import config as machineconfig
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
-from dev_lab.dev import devservers, remote
+from dev_lab.dev import allocation, devservers, remote
+from dev_lab.dev.retired import family
 from dev_lab.ops import clientkeys
 
 __all__ = [
@@ -30,7 +31,6 @@ __all__ = [
     'MACHINE_TABLES',
     'RENAMED',
     'RESOURCES',
-    'RETIRED_KEYS',
     'SCHEMA',
     'SSH',
     'SSH_HOLD',
@@ -41,19 +41,10 @@ __all__ = [
     'check_family',
     'declared_channels',
     'hpc_reach',
-    'key_comment_defects',
     'ssh_defects',
     'usable',
 ]  # fmt: skip
 
-#: Retired ``[dev]`` keys, each with its remedy (refused by name, never read).
-RETIRED_KEYS: Final = {
-    'role': (
-        'retired (user correction 2026-11-12): the integrator is a SESSION identity, never a host one -- a host '
-        'declares only what the machine may reach, [dev] hpc; a session proves the integrator role with a consent '
-        'credential (dev_lab.dev.hpcaccount.session)'
-    ),
-}
 #: One vendor install's keys. ``seats`` (a positive int or "unlimited") is parsed by lab-commons ``seat_count`` in
 #: :func:`dev_lab.ops.configcheck.vendor_seat_defects`, not here: this module is on the hook path, the box is not.
 VENDOR: Final = {'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
@@ -61,9 +52,14 @@ VENDOR: Final = {'seats': object, 'version': str, 'home': str, 'license_server':
 SCHEMA: Final = {
     'hpc': list, 'ref': str, 'os': str, 'forges': dict, 'vendors': dict, 'resources': dict, 'detect': dict,
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
-    'client_keys': list, 'hostname': str, 'key_account': str, 'forge_reach': list, 'servers': dict,
-    'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str,
+    'client_keys': list, 'hostname': str, 'forge_reach': list, 'servers': dict,
+    'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str, 'native_build_env': dict,
+    'session_worktrees': int,
 }  # fmt: skip
+#: ``[dev] session_worktrees``: the most live linked worktrees one agent session holds per checkout -- the family
+#: default in ``family.toml``, a host may declare its own; enforced when a lane is cut
+#: (:mod:`dev_lab.dev.sessionworktrees`). Undeclared: no cap.
+SESSION_WORKTREES: Final = 'session_worktrees'
 #: ``[dev] forge_reach``: the transports this machine reaches the forge's approval doors (consent, break-glass) by,
 #: in its order of preference -- ``ssh`` (port 22) and/or ``https`` (443, :mod:`dev_lab.ops.httpsdoor`). Undeclared
 #: is ``["ssh"]``. Rendered as the machine file's ``[devhost] forge_reach``; read by
@@ -93,14 +89,16 @@ FAMILY_ONLY: Final = ('default', 'apps', 'servers')
 #: ``[dev]`` keys that are one machine's facts and never the family's: ``channels`` -- session channel source ->
 #: the user whose messages through it ARE the machine's user (an undeclared channel or user carries no authority);
 #: ``client_keys`` -- the machine's ssh client public keys, from which a server derives who may reach its approval
-#: accounts (:mod:`dev_lab.ops.clientkeys`); ``hostname`` -- the machine's own host name, the part after ``@`` in
-#: every one of its key comments (:func:`key_comment_defects`); ``forge_reach`` -- the transports its own network lets
+#: accounts (:mod:`dev_lab.ops.clientkeys`); ``hostname`` -- the machine's own host name, one of the labels
+#: it is known by (:func:`dev_lab.dev.machineroutes.identities`); ``forge_reach`` -- the transports its own network lets
 #: it reach the forge by (:data:`FORGE_REACH`); ``hpc_reach`` -- how its network reaches each cluster
 #: (:data:`HPC_REACH`); ``uv_cache`` -- the absolute path uv caches in on this machine, rendered as the machine file's
 #: ``[devhost] uv_cache`` (:func:`dev_lab.dev.devdeclared.uv_cache`; undeclared is ``.uv-cache`` beside the dev-lab
 #: checkout); ``uv_python`` -- the ``UV_PYTHON`` this seat's user environment sets ON PURPOSE, rendered as
 #: ``[devhost] uv_python``, which silences the session-start notice of a pin the repo refuses
-#: (:mod:`dev_lab.dev.uvpin`).
+#: (:mod:`dev_lab.dev.uvpin`); ``native_build_env`` -- the env overrides this machine's native builds run under (a
+#: weak host's low-memory profile), rendered as ``[devhost] native_build_env``
+#: (:func:`dev_lab.dev.devdeclared.native_build_env`).
 HOST_ONLY: Final = (
     'channels',
     'client_keys',
@@ -110,12 +108,12 @@ HOST_ONLY: Final = (
     'hpc_reach',
     'uv_cache',
     'uv_python',
+    'native_build_env',
 )
 #: ``[dev]`` keys the family declares for every machine and a host may OVERRIDE with a different value: ``forges`` --
-#: the workstation login is one person's, so another person's machine names its own; ``key_account`` -- the account
-#: named before ``@`` in every client key comment, likewise one person's. A host restating the family's value is still
-#: refused: one fact, one place.
-OVERRIDABLE: Final = ('forges', 'key_account')
+#: the workstation login is one person's, so another person's machine names its own. A host restating the family's
+#: value is still refused: one fact, one place.
+OVERRIDABLE: Final = ('forges',)
 #: The machine-file table ``[dev] channels`` renders into, as ``[agent] channels``: its consumer is the agent session
 #: (the harness and its channel plugins), not the dev tooling, so the table is named for who reads it.
 CHANNELS_TABLE: Final = 'agent'
@@ -134,7 +132,7 @@ CPU_SHARES: Final = ('session-fair',)
 REQUIRED: Final = ('ref',)
 #: The machine-file tables a host file may declare for its machine (each open: its consumer owns its keys;
 #: ``test_budget`` -- this host's test budget, checked by :func:`dev_lab.dev.testcost.budget_defects`).
-MACHINE_TABLES: Final = ('capabilities', 'serve', 'reserve', 'workstation', 'storage', 'test_budget')
+MACHINE_TABLES: Final = ('capabilities', 'serve', 'reserve', 'storage', 'test_budget')
 #: The machine file's ``[ssh]`` table as a host file declares it (rendered by :func:`dev_lab.dev.devhost.render`,
 #: read by :mod:`dev_lab.dev.sshhold`): ``jump`` -- destination -> bastion, the declared per-host route; ``hold`` --
 #: :data:`SSH_HOLD`; ``host_keys`` -- endpoint host -> its ``"<type> <base64>"`` host key, the one key a declared
@@ -163,7 +161,8 @@ def _typed(
             except QuantityRefused as retired:
                 found.append(str(retired))
         elif key not in schema:
-            found.append(f'{where}.{key} is not a declared key')
+            if not allocation.is_allocation_key(key):  # allocation.key_refusals names its door
+                found.append(f'{where}.{key} is not a declared key')
         elif isinstance(schema[key], str):
             try:
                 parse(f'{where}.{key}', value, schema[key], positive=True)
@@ -255,10 +254,18 @@ def _bridge(table: Mapping[str, Any], where: str) -> list[str]:
     return found
 
 
+def _cap_defects(table: Mapping[str, Any], where: str) -> list[str]:
+    cap = table.get(SESSION_WORKTREES)
+    if isinstance(cap, int) and not isinstance(cap, bool) and cap < 1:
+        return [f'{where}.{SESSION_WORKTREES} = {cap} must be a positive count of worktrees']
+    return []
+
+
 def _shape(table: Mapping[str, Any], where: str) -> list[str]:
     """Defects of one ``[dev]`` table (host or family) by itself."""
-    found = [f'{where}.{key} is {remedy}' for key, remedy in RETIRED_KEYS.items() if key in table]
-    found += _typed({k: v for k, v in table.items() if k not in RETIRED_KEYS}, SCHEMA, where)
+    found = [f'{where}: {said}' for said in family().refusals('field', table, '[dev]')]
+    live = {key: value for key, value in table.items() if family().refusal('field', key, '[dev]') is None}
+    found += _typed(live, SCHEMA, where) + _cap_defects(table, where)
     hpc = table.get('hpc', [])
     if not (isinstance(hpc, list) and all(isinstance(role, str) and role for role in hpc)):
         found.append(f'{where}.hpc must list account role names (e.g. ["research"]), or be [] for none')
@@ -288,7 +295,7 @@ def _shape(table: Mapping[str, Any], where: str) -> list[str]:
         found.append(f'{where}.forge_reach must list, once each and in preference order, some of {list(FORGE_REACH)}')
     found += [f'{where}.hpc_reach.{cluster} = {by!r} must be one of {list(HPC_REACH)}'
               for cluster, by in _table(table, 'hpc_reach').items() if by not in HPC_REACH]  # fmt: skip
-    found += [f'{where}.{key} must be a non-empty name with no "@" or space' for key in ('hostname', 'key_account')
+    found += [f'{where}.{key} must be a non-empty name with no "@" or space' for key in ('hostname',)
               if isinstance(table.get(key), str) and not _NAME.fullmatch(table[key])]  # fmt: skip
     found += _named_lists(table, 'detect', where, 'glob patterns')
     found += _resources(table, where)
@@ -302,29 +309,6 @@ def _shape(table: Mapping[str, Any], where: str) -> list[str]:
 
 
 _NAME: Final = re.compile(r'[^@\s]+')
-
-
-def key_comment_defects(dev: Mapping[str, Any], where: str = '[dev]') -> list[str]:
-    """Why a client key's comment is not ``<key_account>@<hostname>`` of *dev* (a host's merged ``[dev]``).
-
-    A machine's key names who holds it and where: the comment is DERIVED from the declared account and host name,
-    so a key copied from another machine, or labeled by hand, is refused by name.
-    """
-    keys, host, account = dev.get('client_keys'), dev.get('hostname'), dev.get('key_account')
-    if not isinstance(keys, list) or clientkeys.defects(keys, f'{where}.client_keys'):
-        return []  # absent, or already refused by its shape
-    door = ('declare [dev] hostname (the machine host name, in this host file) and [dev] key_account (the key '
-            "holder's account, in the family file or this host file)")  # fmt: skip
-    if not (isinstance(host, str) and isinstance(account, str)):
-        return [f'{where}.client_keys needs a declared <key_account>@<hostname> to check its comments against: {door}']
-    expected = f'{account}@{host}'
-    return [
-        f'{where}.client_keys[{index}] comment is {actual!r}, expected {expected!r} (<key_account>@<hostname>): '
-        f'relabel the key (ssh-keygen -c -C {expected} -f <its private key>) and its line in this host file, '
-        f'or correct [dev] hostname / key_account'
-        for index, key in enumerate(keys)
-        if (actual := ' '.join(key.split()[2:])) != expected
-    ]
 
 
 def _leaves(table: Mapping[str, Any], prefix: str = '') -> Iterator[tuple[str, Any]]:
@@ -356,9 +340,8 @@ def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> l
     clusters = shared.get('hpc', {}).get('clusters', {})
     found += [f'[dev].hpc_reach.{name} names no family [hpc.clusters] cluster; declared: {sorted(clusters)}'
               for name in _table(host.get('dev', {}), 'hpc_reach') if name not in clusters]  # fmt: skip
-    found += key_comment_defects(merged)
     found += [f'[dev].{key} is required (host or family file)' for key in REQUIRED if key not in merged]
-    return found
+    return found + allocation.key_refusals(host)
 
 
 def check_family(family: Mapping[str, Any]) -> list[str]:
@@ -371,7 +354,7 @@ def check_family(family: Mapping[str, Any]) -> list[str]:
         nested = [key for key in (*FAMILY_ONLY, *HOST_ONLY) if key in default]
         found += [f'[dev].default.{key} may not be declared in the default profile' for key in nested]
         found += _shape({k: v for k, v in default.items() if k not in nested}, '[dev].default')
-    return found
+    return found + allocation.key_refusals(family)
 
 
 def app_tables(family: Mapping[str, Any]) -> tuple[str, ...]:

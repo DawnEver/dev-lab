@@ -29,6 +29,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Final
@@ -63,7 +64,7 @@ from dev_lab.dev.lockwait import lock_wait
 from dev_lab.dev.logref import LogRef, UnverifiableLog, verify_log
 from dev_lab.dev.platformparts import part_context, part_of
 from dev_lab.dev.producer import OUTCOME_VAR, PRODUCING_VAR, RETRYABLE, Owner, ProducerExit, producing, release_reason
-from dev_lab.dev.reports import StepReport, read_lint, read_pytest, read_stages
+from dev_lab.dev.reports import StepReport, read_lint, read_pytest, read_stages, read_types
 from dev_lab.dev.runcache import CachedRun, record, runs
 from dev_lab.dev.skipallowance import SKIP_CEILING, MalformedAllowance, declared_skips, stale_declarations
 from dev_lab.dev.test_outcomes import OUTCOMES_DIR_VAR, CellRecorder, outcomes_dir, read_cells
@@ -468,6 +469,23 @@ class TestReadingRuff:
         report = read_lint('ruff check .', 2)
         assert report.failures == ()
         assert 'the checker erroring rather than reporting' in ' | '.join(report.truncated)
+
+
+class TestReadingTypes:
+    def test_a_crashed_pyright_is_a_named_failure_that_never_truncates_the_tests(self, tmp_path: Path) -> None:
+        """Pyright crashing is pyright's red, not a hole in the pytest proof: every test still reports."""
+        report = read_types('pyright', 2)
+        assert report.truncated == ()
+        assert report.failures == ('pyright',)
+        log = tmp_path / 'v.log'
+        log.write_text('1 passed\n', encoding='utf-8')
+        verdict = _verdict((report, StepReport(name='pytest', reported=('pytest', 't.py::a'))), log)
+        assert verdict.result.proof is not None
+        assert verdict.result.proof.complete
+
+    def test_a_clean_and_a_counted_pyright_read_as_lint(self) -> None:
+        assert read_types('pyright', 0) == read_lint('pyright', 0)
+        assert read_types('pyright', 1) == read_lint('pyright', 1)
 
 
 class TestTheSkipRatchet:
@@ -1552,10 +1570,10 @@ def test_a_held_box_exits_3_from_a_real_process(tmp_path: Path) -> None:
         assert 'box unenforced' in done.stderr, done.stdout + done.stderr
         # The probe selects no node, so the unboxed run is INCONCLUSIVE on its own proof (exit 3 too):
         # what an unenforced box rules out is the HELD refusal, not the exit code it shares.
-        assert 'this box is held' not in done.stderr, 'an unenforced box cannot hold the step'
+        assert 'VERIFY REFUSED' not in done.stderr, 'an unenforced box cannot hold the step'
         return
-    assert done.returncode == ProducerExit.INCONCLUSIVE, done.stdout + done.stderr
-    assert 'this box is held and nothing was measured' in done.stderr
+    assert done.returncode == ProducerExit.REFUSED, done.stdout + done.stderr
+    assert done.stderr.rstrip().splitlines()[-1].startswith('VERIFY REFUSED, will not run:'), done.stderr
     assert 'planted-holder' in done.stderr, 'the refusal names the holder'
 
 
@@ -1948,6 +1966,7 @@ def test_a_refused_selection_names_the_offer_to_another_host(tmp_path: Path, mon
     (tmp_path / 'tests').mkdir()
     (tmp_path / 'tests' / 'test_a.py').write_text('', encoding='utf-8')
     monkeypatch.setattr(forgerequest, 'status_paths', lambda _root: ())
+    monkeypatch.setattr(forgerequest, 'ci_tests_door', lambda _root: '')  # a host-tested repo; a CI one says push
     offer = forgerequest.offer_line(tmp_path, 'b' * 40, ('tests/test_a.py',))
     door = f'{running_interpreter()} -m dev_lab.dev.forge request tests --sha {"b" * 40} --paths tests/test_a.py'
     assert door in offer, offer  # the interpreter by ABSOLUTE path: an agent runs it from any cwd
@@ -2293,7 +2312,7 @@ def test_the_ruff_lints_never_judge_the_declared_scratch_but_still_judge_code_be
 
 def _planted_hold(error: Exception) -> object:
     @contextlib.contextmanager
-    def refusing(*_args: object, **_kwargs: object):  # noqa: ANN202 -- a context manager whose ENTER refuses
+    def refusing(*_args: object, **_kwargs: object) -> Iterator[None]:  # a context manager whose ENTER refuses
         raise error
         yield
 
@@ -2322,7 +2341,7 @@ def test_lead_still_waits_out_a_genuine_not_admitted(tmp_path: Path, monkeypatch
     calls: list[int] = []
 
     @contextlib.contextmanager
-    def seat_taken_once(*_args: object, **_kwargs: object):  # noqa: ANN202
+    def seat_taken_once(*_args: object, **_kwargs: object) -> Iterator[None]:
         calls.append(1)
         if len(calls) == 1:
             msg = 'seat taken'
@@ -2336,3 +2355,44 @@ def test_lead_still_waits_out_a_genuine_not_admitted(tmp_path: Path, monkeypatch
     monkeypatch.setattr(verify, 'POLL_S', 0.01)
     assert verify._lead(tmp_path, (), RunKey('t', 'e', 's'), tmp_path / 'c', wait_s=0.0, post=None) == 0
     assert calls == [1, 1]
+
+
+def test_a_selected_path_outside_the_checkout_names_the_checkout_that_must_run_it(tmp_path: Path) -> None:
+    # v1 #705 c162294: "not in the checkout" named no door.
+    why = verify.missing_refusal(tmp_path, ('../sibling/tests/test_x.py',))
+    assert str(tmp_path) in why
+    assert '../sibling/tests/test_x.py' in why
+    assert 'relative to' in why
+    assert 'tests/<part>' in why
+
+
+def test_a_worker_dead_at_its_memory_claim_is_named_and_the_next_run_asks_the_next_size(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """c163894: an xdist worker died in collection ('node down') inside a 1.453 GB claim; the run 'exited' nonzero.
+
+    On Windows the job's commit limit fails the allocation instead of the box killing the tree, so the record says
+    ``exit``. A nonzero exit whose peak reached the claim is out of memory AT that size: it is learned as a memory
+    kill (the next claim grows) and named with its door. PLANTED CONTROL: the same exit far below the claim, or
+    exiting 0 at it, teaches its plain peak and names nothing.
+    """
+    monkeypatch.setattr(verifybox, '_repo', lambda _root: 'https://g/oom.git')
+    (tmp_path / 'tests').mkdir()
+    (tmp_path / 'tests' / 'test_a.py').write_text('', encoding='utf-8')
+    files = verifybox.selection_files(tmp_path, ['tests'])
+    boxed_argv = ['py', '-m', 'lab_commons.box', 'run', '--cpu', '1', '--mem-gb', '1.453', '--wall', '9', '--', 'x']
+    assert verifybox.claimed_mem_gb(boxed_argv) == pytest.approx(1.453)
+    assert verifybox.claimed_mem_gb(['py', '-m', 'pytest']) == 0.0
+    record = tmp_path / 'o.json'
+    write_ended(record, box.ProcessEnd(1, 'exit', int(1.40 * GB), 1.0, 10.0, 'fake', 'k', None))
+    named = verifybox.learn_ended(tmp_path, ['tests'], record, claim_gb=1.453)
+    assert len(named) == 1, named
+    assert 'out of memory at 1.453 GiB' in named[0], named
+    assert 'worker_mem' in named[0], named  # the doors: a declared peak,
+    assert 're-run' in named[0], named  # or the next size
+    grown = verifybox.selection_mem_gb('https://g/oom.git', files, 1)
+    assert grown >= 1.453 * learned.OOM_GROWTH, grown
+    write_ended(record, box.ProcessEnd(1, 'exit', int(0.3 * GB), 1.0, 10.0, 'fake', 'k', None))
+    assert verifybox.learn_ended(tmp_path, ['tests'], record, claim_gb=1.453) == (), 'PLANTED: a failure far below'
+    write_ended(record, box.ProcessEnd(0, 'exit', int(1.40 * GB), 1.0, 10.0, 'fake', 'k', None))
+    assert verifybox.learn_ended(tmp_path, ['tests'], record, claim_gb=1.453) == (), 'PLANTED: a pass at the claim'

@@ -115,7 +115,8 @@ def refusal(stale: Iterable[tuple[Installed, str]], *, door: str) -> str | None:
     lagging = '; '.join(f'{one.name} installed {one.commit[:12]}, uv.lock pins {pin[:12]}' for one, pin in rows)
     return (
         f'the environment is STALE -- {lagging}. A run here would judge this commit against dependencies its '
-        f"lock does not pin. Remedy: {door} (a frozen sync from the checkout's uv.lock), then re-run."
+        'lock does not pin.\n'
+        f"Remedy: {door} (a frozen sync from the checkout's uv.lock), then re-run."
     )
 
 

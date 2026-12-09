@@ -79,7 +79,7 @@ def test_a_remedy_is_a_line_beyond_the_cause_that_is_not_only_a_pointer(text: st
         'SOME-RULE: refused.\nsome context\nDoor: python -m dev_lab.dev.thing fix',
         (
             'SCRATCH-IS-NEVER-COMMITTED: this session left 1 entry: x.\nPromote what is useful into src/ with tests '
-            '(a finding into memory), then python -m dev_lab.dev.scratch clear [--keep NAME ...] --yes'
+            '(a finding into memory), then python -m dev_lab.dev.scratch discard x --as one-off'
         ),
     ],
 )
@@ -181,6 +181,9 @@ def test_a_foreign_denial_seen_after_a_tool_call_is_an_unremedied_wall(tmp_path:
         ('Exit code 1\nsomething was refused upstream', 'UNNAMED-REFUSAL'),
         ('PreToolUse:Bash hook error: OTHER-RULE: blocked', 'OTHER-RULE'),
         ('FIRST-REVIEW: fix -- the earlier mesh was refused\nbox: refused -- no room', 'UNNAMED-BOX'),
+        ('<tool_use_error>Blocked: sleep 60 followed by: ls x. Use Monitor</tool_use_error>', 'HARNESS-REFUSAL'),
+        ('Blocked: sleep 60 followed by: ls x', 'HARNESS-REFUSAL'),
+        ('This action was blocked by auto mode: pushing is not allowed for a subagent', 'HARNESS-REFUSAL'),
     ],
 )
 def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
@@ -190,6 +193,23 @@ def test_every_wall_names_a_rule_never_unknown(text: str, rule: str) -> None:
     (``UNNAMED-<DOOR>`` -- that door is the gap), else ``UNNAMED-REFUSAL``.
     """
     assert walls.rule_of(text) == rule
+
+
+def test_a_harness_refusal_is_recorded_as_such_with_its_text(tmp_path: Path) -> None:
+    """A subagent's tool refusal from the harness names no rule dev-lab could add: HARNESS-REFUSAL, its text kept."""
+    said = '<tool_use_error>Blocked: sleep 60 followed by: ls x</tool_use_error>'
+    payload = {
+        'hook_event_name': 'PostToolUseFailure',
+        'tool_name': 'Bash',
+        'tool_input': {'command': 'sleep 60; ls x'},
+        'error': said,
+        'cwd': str(tmp_path),
+        'session_id': SESSION,
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    (line,) = _lines(tmp_path)
+    assert line['rule'] == walls.HARNESS_REFUSAL
+    assert 'Blocked: sleep 60' in str(line['cause'])
 
 
 @pytest.mark.parametrize(
@@ -698,5 +718,40 @@ def test_text_the_session_wrote_is_never_a_refusal(tmp_path: Path, extra: dict) 
         'tool_input': {'description': 'fix scratch', 'prompt': f'{_QUOTED}\nfix it'},
         **extra,
     }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    assert not walls.ledger(tmp_path).exists()
+
+
+def test_the_stop_quotes_each_open_walls_refusal_text_tool_and_time(tmp_path: Path) -> None:
+    """MEASURED 2026-12-07: an UNNAMED-REFUSAL wall no session could trace: the notice named only the rule."""
+    payload = {
+        'session_id': SESSION,
+        'cwd': str(tmp_path),
+        'tool_name': 'Bash',
+        'tool_input': {'command': 'x'},
+        'error': 'PreToolUse:Bash hook error: some plugin said no -- blocked',
+    }
+    assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
+    (line,) = _lines(tmp_path)
+    assert (line['rule'], line['tool']) == ('UNNAMED-REFUSAL', 'Bash')
+    reason = str((_stop(tmp_path) or {})['reason'])
+    assert 'UNNAMED-REFUSAL' in reason
+    assert 'some plugin said no -- blocked' in reason
+    assert 'tool Bash' in reason
+    assert str(line['ts']) in reason
+
+
+_HARNESS_SLEEP_BLOCK = (
+    'Blocked: sleep 60 followed by: tail -30 out.txt. To wait for a condition, use Monitor with an until-loop '
+    '(e.g. `until <check>; do sleep 2; done`). To wait for a command you started, use run_in_background: true. '
+    'Do not chain shorter sleeps to work around this block.'
+)
+
+
+@pytest.mark.parametrize('text', [_HARNESS_SLEEP_BLOCK, f'<tool_use_error>{_HARNESS_SLEEP_BLOCK}</tool_use_error>'])
+def test_the_harness_foreground_sleep_block_is_excluded_with_a_named_reason(tmp_path: Path, text: str) -> None:
+    """The harness's own sleep block is no dev-lab wall: dev-lab cannot change it, and it names its own door."""
+    assert walls.harness_exclusion(text)
+    payload = {'session_id': SESSION, 'cwd': str(tmp_path), 'tool_name': 'Bash', 'error': text}
     assert walls.main(['post-tool'], stdin=io.StringIO(json.dumps(payload))) == 0
     assert not walls.ledger(tmp_path).exists()

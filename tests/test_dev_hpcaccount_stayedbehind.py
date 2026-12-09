@@ -50,14 +50,16 @@ def _account(tmp_path: Path, *, head: str, tip: str, origin: str = _URL) -> tupl
     (stubs / 'git').chmod(0o755)
     unix = subprocess.run(
         [_bash(), '-c', f'cygpath -u {stubs.as_posix()!r} 2>/dev/null || echo {stubs.as_posix()!r}'],
-        capture_output=True, text=True, check=True,
+        capture_output=True, text=True, encoding='utf-8', check=True,
     ).stdout.strip()  # fmt: skip
     return target, {**os.environ, 'STUBS': unix}
 
 
 def _run(line: str, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     script = f'export PATH="$STUBS:$PATH"; {line}'
-    return subprocess.run([_bash(), '-c', script], capture_output=True, text=True, env=env, check=False)
+    return subprocess.run(
+        [_bash(), '-c', script], capture_output=True, text=True, encoding='utf-8', env=env, check=False
+    )
 
 
 def test_a_repo_left_behind_its_target_fails_naming_repo_head_target_why_and_door(tmp_path: Path) -> None:

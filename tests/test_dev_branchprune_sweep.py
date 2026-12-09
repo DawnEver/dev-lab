@@ -211,21 +211,72 @@ def test_a_landed_branch_an_open_pr_took_since_the_listing_is_kept(tmp_path: Pat
     assert any('pr/late' in line and 'open PR' in line for line in said), said
 
 
-def test_a_closed_unmerged_head_and_a_rescue_branch_are_never_swept_even_when_landed(tmp_path: Path) -> None:
+def test_a_closed_unmerged_head_integration_holds_goes_and_only_an_unlanded_unfolded_one_stays(tmp_path: Path) -> None:
     work = _repo(tmp_path)
     tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
     for name in ('pr/refused/x', 'pr/rescue/y', 'feat/done'):
         run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/{name}')
+    unlanded = advance(work, 'pr/refused/kept', 'k.txt', 'k\n')
     forge = StateForge()
-    number = forge.add_pull('pr/refused/x', 'integrate/main', sha=tip)
-    forge.pulls[number] |= {'state': 'closed', 'merged': False}
+    for head, sha in (('pr/refused/x', tip), ('pr/refused/kept', unlanded)):
+        number = forge.add_pull(head, 'integrate/main', sha=sha)
+        forge.pulls[number] |= {'state': 'closed', 'merged': False}
     code, said, _ = _sweep(work, forge)
     assert code == 0, said
-    assert _on_origin(work, 'pr/refused/x'), 'a PR closed unmerged is a refusal, never cleaned away'
-    assert any('closed unmerged' in line and 'pr/refused/x' in line for line in said), said
+    assert not _on_origin(work, 'pr/refused/x'), 'its tip is an ancestor of integration: lossless, whatever its PR'
+    assert _on_origin(work, 'pr/refused/kept'), 'closed unmerged, no fold note, unlanded commits: a refusal stays'
+    assert any('a refusal stays' in line and 'pr/refused/kept' in line for line in said), said
     assert _on_origin(work, 'pr/rescue/y'), 'a rescue branch is dropped only by the discard door'
     assert not _on_origin(work, 'feat/done'), 'PLANTED CONTROL: a landed branch with no such PR goes'
     assert said[-1].startswith('summary  origin'), said[-1]
+
+
+def _closed_with_note(forge: StateForge, head: str, sha: str, note: str, *, in_body: bool = False) -> int:
+    number = forge.add_pull(head, 'integrate/main', sha=sha, body=note if in_body else '')
+    forge.pulls[number] |= {'state': 'closed', 'merged': False}
+    if not in_body:
+        forge.call('POST', f'{forge.repo}/issues/{number}/comments', {'body': note})
+    return number
+
+
+def test_a_head_closed_as_folded_into_a_merged_pr_goes_when_that_merge_holds_its_changes(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    advance(work, 'integrate/main', 'i.txt', 'i\n')
+    taken = advance(work, 'pr/fold/taken', 't.txt', 't\n')
+    noted = advance(work, 'pr/fold/noted', 'n.txt', 'n\n')
+    missing = advance(work, 'pr/fold/missing', 'm.txt', 'm\n')
+    plain = advance(work, 'pr/fold/plain', 'p.txt', 'p\n')
+    run_git(work, 'checkout', '-q', '-B', 'tmp-land', 'origin/integrate/main')
+    run_git(work, 'merge', '-q', '--squash', 'origin/pr/fold/taken', 'origin/pr/fold/noted')
+    run_git(work, 'commit', '-q', '--no-verify', '-m', 'task land')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/integrate/main')
+    merge = git_out(work, 'rev-parse', 'HEAD').strip()
+    run_git(work, 'checkout', '-q', '--detach', 'origin/main')
+    forge = StateForge()
+    task = forge.add_pull('pr/elsewhere/integration', 'integrate/main', sha=merge)
+    forge.pulls[task] |= {'state': 'closed', 'merged': True, 'merge_commit_sha': merge}
+    _closed_with_note(forge, 'pr/fold/taken', taken, f'folded into #{task}')
+    _closed_with_note(forge, 'pr/fold/noted', noted, f'Closed: folded into #{task}.', in_body=True)
+    _closed_with_note(forge, 'pr/fold/missing', missing, f'folded into #{task}')
+    _closed_with_note(forge, 'pr/fold/plain', plain, 'not wanted')
+    said: list[str] = []
+    sweep(work, client=forge, session=SESSION, fetch=fetch_origin, say=said.append, dry_run=True)
+    assert any(line.startswith('would delete origin  pr/fold/taken') for line in said), said
+    assert any(line.startswith('would delete origin  pr/fold/noted') for line in said), said
+    assert any('pr/fold/missing' in line and f'not in #{task}' in line for line in said), said
+    assert any('pr/fold/plain' in line and 'a refusal stays' in line for line in said), said
+    summary = said[-1]
+    assert 'would delete (folded) 2' in summary, summary
+    assert 'kept (folded, changes not in the merged tree) 1' in summary, summary
+    assert 'kept (refusal) 1' in summary, summary
+    listings = [a for a in forge.asked if a.startswith(f'GET {forge.repo}/issues/comments')]
+    assert len(listings) == 1, f'the comments are read once per sweep, batched: {listings}'
+    code, said, _ = _sweep(work, forge)
+    assert code == 0, said
+    assert not _on_origin(work, 'pr/fold/taken'), said
+    assert not _on_origin(work, 'pr/fold/noted'), said
+    assert _on_origin(work, 'pr/fold/missing'), 'PLANTED CONTROL: its changes are not in the folding merge'
+    assert _on_origin(work, 'pr/fold/plain'), 'PLANTED CONTROL: no fold note, unlanded: a refusal'
 
 
 def test_a_dry_run_deletes_nothing_and_a_spent_budget_defers_every_branch(tmp_path: Path) -> None:

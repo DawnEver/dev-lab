@@ -80,3 +80,31 @@ def test_a_current_checkout_is_left_as_it_is(tmp_path: Path) -> None:
     git(main, 'switch', '-q', 'main')
     git(main, 'merge', '-q', '--ff-only', 'origin/main')
     assert _sync(main) == ''
+
+
+def _declare(main: Path, integration: str) -> None:
+    text = f'[project]\nname = "x"\n\n[tool.dev_lab.integrator]\nintegration = "{integration}"\n'
+    (main / 'pyproject.toml').write_text(text, encoding='utf-8')
+
+
+def test_the_default_branch_is_the_registered_integration_branch(tmp_path: Path) -> None:
+    """D82: tracking main is a breach; the default follows the repo's registered integration branch."""
+    bare, main = _origin_and_main(tmp_path)
+    git(main, 'push', '-q', str(bare), 'refs/remotes/origin/main:refs/heads/integrate/main')
+    _declare(main, 'integrate/main')
+    assert mainsync.sync(main, bootstrap=_NO_BOOTSTRAP) == ''
+    assert git(main, 'branch', '--show-current').strip() == 'integrate/main'
+
+
+def test_an_explicit_branch_still_wins(tmp_path: Path) -> None:
+    _, main = _origin_and_main(tmp_path)
+    _declare(main, 'integrate/main')
+    assert _sync(main) == ''
+    assert git(main, 'branch', '--show-current').strip() == 'main'
+
+
+def test_an_undeclared_repo_is_refused_naming_both_doors(tmp_path: Path) -> None:
+    _, main = _origin_and_main(tmp_path)
+    why = mainsync.sync(main, bootstrap=_NO_BOOTSTRAP)
+    assert 'integration' in why
+    assert '--branch' in why

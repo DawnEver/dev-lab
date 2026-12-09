@@ -25,13 +25,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Protocol
 
+import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import taskledger
@@ -59,6 +59,8 @@ HOOK_ID: Final = 'task-bound'
 COMMIT_HOOK_ID: Final = 'task-bound-commit'
 _TABLE: Final = 'task'
 _OPENED: Final = re.compile(r'(?:pr|issue) opened: (\S+)')
+#: A claim commit's ``rev-list --parents`` line: the commit itself and its one parent.
+_ITSELF_AND_ONE_PARENT: Final = 2
 _PULL: Final = re.compile(r'/pulls?/(\d+)\b')
 
 
@@ -133,7 +135,7 @@ def refusal(root: Path, *, env: Mapping[str, str], pushed: Sequence[PushedRef] =
 
 
 def _git_out(root: Path, *args: str) -> str:
-    done = subprocess.run(
+    done = _door.run(
         [shutil.which('git') or 'git', '-C', str(root), *args],
         capture_output=True, text=True, encoding='utf-8', check=False, timeout=30,
     )  # fmt: skip
@@ -142,7 +144,10 @@ def _git_out(root: Path, *args: str) -> str:
 
 def _claims_only(root: Path, ref: PushedRef) -> bool:
     """Whether *ref* creates a branch at one commit changing no file -- its tree is its one parent's: a claim."""
-    if not ref.created or len(_git_out(root, 'rev-list', '--parents', '-n', '1', ref.local_sha).split()) != 2:  # noqa: PLR2004 -- itself and one parent
+    if (
+        not ref.created
+        or len(_git_out(root, 'rev-list', '--parents', '-n', '1', ref.local_sha).split()) != _ITSELF_AND_ONE_PARENT
+    ):
         return False
     tree = _git_out(root, 'rev-parse', f'{ref.local_sha}^{{tree}}')
     return bool(tree) and tree == _git_out(root, 'rev-parse', f'{ref.local_sha}^1^{{tree}}')

@@ -170,7 +170,7 @@ def test_the_repo_wide_pass_runs_the_census_and_never_relocks_and_a_failure_is_s
     """The census rides the elected poller's repo-wide pass; one that cannot run is said, never a crash."""
     order: list[str] = []
     for name in ('serve_continue_landed', 'prune_duty', 'hygiene', 'malformed_requests', 'request_statuses', 'starved',
-                 'prompt', 'trunk_step'):  # fmt: skip
+                 'prompt', 'trunk_step', 'relock_step'):  # fmt: skip
         monkeypatch.setattr(forgeservesteps, name, lambda *_a, **_k: None)
     carry(monkeypatch, HPC_REPO)  # the hpc tick prunes: prune is bound to hpc
 
@@ -184,7 +184,7 @@ def test_the_repo_wide_pass_runs_the_census_and_never_relocks_and_a_failure_is_s
     forgeservesteps.repo_wide(
         tmp_path, 'r', lambda _r: None, 'h', (), clock=lambda: _NOW, say=said.append, alarm=lambda _a: None
     )  # fmt: skip
-    assert order == ['drift'], 'no tick relocks: the CI relock job does (D129)'
+    assert order == ['drift'], 'no tick relocks itself: it triggers the bound executor (D129, D79)'
     assert said == ['[serve] the drift census did not run: git show failed']
 
 

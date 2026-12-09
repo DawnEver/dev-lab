@@ -24,7 +24,7 @@ from typing import Any, cast
 import pytest
 from _branch_repos import advance, clone_pair
 from _forge_fake import Loopback, Recorder, answer, git_out, run_git, serve
-from _ops_fixtures import ALPHA, GLASS, MIRROR, NOW, code, config
+from _ops_fixtures import ALPHA, GLASS, MIRROR, NOW, code, config, family_of
 from _roles_fixtures import HPC_REPO, carry
 
 from dev_lab.dev.breakglass import reason
@@ -38,6 +38,7 @@ from dev_lab.dev.forgepause import Pause
 from dev_lab.dev.forgestatus import CommitStatus
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.netverb import Report
+from dev_lab.dev.relocktrigger import Run
 from dev_lab.dev.reviewgate import DeclarationUnread
 from dev_lab.dev.servelock import held
 from dev_lab.ops import breakglass as breakglass_module
@@ -49,7 +50,7 @@ from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.issuer import Issuer
 from dev_lab.ops.request import BOUNDS_JUDGED, server_version
 from dev_lab.ops.served import app_of_forge
-from dev_lab.ops.statelock import StateBusy
+from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.totp import STEP
 from dev_lab.ops.wavesweep import Pull
 
@@ -84,6 +85,11 @@ class FakeForge:
     refuse_ff: str = ''
     #: A standing landing pause (D132); none by default.
     pause: Pause | None = None
+    #: The integration ``uv.lock`` the relock watch reads; empty plants one the forge cannot serve.
+    lock: str = ''
+    #: ``relock.yml`` runs (epoch seconds) and the dispatches the watch made.
+    runs: list[Run] = field(default_factory=list)
+    dispatched: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Not fields, so a subclass built from ``**kwargs`` keeps its signature: what the merge-at tests plant."""
@@ -93,7 +99,7 @@ class FakeForge:
         self.refuse_at = ''
         #: A planted forge refusal of the PR merge (a head moved past the pinned one), and the branch it leaves.
         self.refuse_merge: Exception | None = None
-        self.holds = True
+        self.branch_holds = True
 
     def paused(self) -> Pause | None:
         return self.pause
@@ -102,6 +108,20 @@ class FakeForge:
         if number in self.unreadable:
             raise ForgeCallFailed(Report(f'GET /pulls/{number}', (), 1))
         return self.labeled.get(number, ())
+
+    def file_at(self, path: str, ref: str) -> str:
+        if not self.lock:
+            unread = f'{path} at {ref} cannot be read: 404'
+            raise DeclarationUnread(unread)
+        return self.lock
+
+    def workflow_runs(self, workflow: str) -> list[Run]:
+        del workflow
+        return self.runs
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        self.dispatched.append(f'{workflow}@{ref}')
+        self.runs.insert(0, Run(0.0, active=True))  # queued: the next tick sees it in flight
 
     def declaration(self, ref: str) -> str:
         if ref not in self.manifests:
@@ -123,6 +143,9 @@ class FakeForge:
     def comment(self, number: int, body: str) -> None:
         self.calls.append(('comment', number, body))
 
+    def comments(self, number: int) -> list[str]:
+        return [str(call[2]) for call in self.calls if call[0] == 'comment' and call[1] == number]
+
     def merge(self, number: int, *, head: str, message: str) -> str:
         del head
         self.calls.append(('merge', number, message))
@@ -139,7 +162,7 @@ class FakeForge:
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """The integration branch re-read after a merge: it holds the merged head (a planted one may not)."""
         self.calls.append(('contains', 0, f'{branch}@{sha}'))
-        return TIP, self.holds
+        return TIP, self.branch_holds
 
     def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
         """The landing's fold cleanup: recorded; what it says is the line (a planted failure says so)."""
@@ -171,6 +194,8 @@ class Host:
     #: Seconds every clock read sleeps: widens each read-modify-write window, as a loaded host would.
     delay: float = 0.0
 
+    #: The family layer's ``[family_repos]``: what this host serves (user ruling 2026-12-06).
+    family: dict[str, dict[str, object]] = field(default_factory=lambda: family_of(GLASS))
     #: Replaces the issuer's registration (``None``: the real one).
     register: Callable[[Any, int], object] | None = None
 
@@ -184,7 +209,7 @@ class Host:
     def server(self) -> Server:
         issuer = self.issuer
         return Server(self.config, self._forge, self._alert, self._now, consent_key=issuer.public(),
-                      register=self.register or issuer.register, key=self.key)  # fmt: skip
+                      register=self.register or issuer.register, family=self.family, key=self.key)  # fmt: skip
 
     def grant(self, *, hours: float = 4, max_merges: int = 3) -> dict[str, Any]:
         """A ``breakglass.wave`` credential the user granted now (each grant spends the next TOTP step)."""
@@ -552,13 +577,39 @@ def test_each_repo_is_merged_on_its_own_forge(host: Host) -> None:
     assert host.asked == [GLASS[1], GLASS[0]]  # one name, two forges: each merged on its own
 
 
-def test_break_glass_serves_its_own_repos_not_the_promoted_ones(tmp_path: Path) -> None:
+def test_break_glass_serves_the_family_repos_not_the_promoted_ones(tmp_path: Path) -> None:
     promoted = 'https://gitea.example/owner/beta.git'
     planted = Host(config(tmp_path, [promoted]))
     planted.open()
     with pytest.raises(BreakglassRefused, match='beta is not a repository'):
         planted.merge(repo='gitea.example/owner/beta')
-    planted.merge(repo=MIRROR)  # control: a repo break-glass declares, promoted here or not
+    planted.merge(repo=MIRROR)  # control: a repo [family_repos] names, promoted here or not
+
+
+def test_a_retired_family_row_is_merged_on_request_but_never_swept_by_the_tick(tmp_path: Path) -> None:
+    """User ruling 2026-12-06: a retired row is served while it has open PRs; the LAND tick never serves it."""
+    planted = Host(config(tmp_path, [], extra='wave_ceiling = "4 h"'), family=family_of(GLASS, retired=(GLASS[1],)))
+    assert planted.config.breakglass is not None
+    planted.forge = _Sweeping(state_dir=Path(planted.config.breakglass.state))
+    planted.open()
+    planted.server.tick()
+    assert set(planted.asked) == {GLASS[0]}  # the retired mirror is never listed
+    assert planted.server.repo(MIRROR) == GLASS[1]  # ... yet a request for it is admitted
+
+
+@pytest.mark.parametrize(
+    ('family', 'why'),
+    [
+        ({}, 'names no repo'),
+        (family_of((*GLASS, 'https://gitlab.example/owner/alpha.git')), 'gitlab.example names no token'),
+        (family_of((*GLASS, 'https://gitea.example/owner/alpha')), 'twice'),
+    ],
+)
+def test_a_family_set_the_credentials_cannot_serve_is_refused_naming_its_source(
+    tmp_path: Path, family: dict[str, dict[str, object]], why: str
+) -> None:
+    with pytest.raises(BreakglassRefused, match=why):
+        Host(config(tmp_path, []), family=family).server.repo(ALPHA)
 
 
 def test_an_undeclared_ceiling_is_the_d495_week(tmp_path: Path) -> None:
@@ -583,10 +634,8 @@ def test_a_request_above_the_d495_week_is_refused_naming_it(
 @pytest.mark.parametrize(
     ('bad', 'why'),
     [
-        ({'apps': {}}, 'github.com names no token'),  # planted: a forge with no credential
-        ({'tokens': {'gitea.example': 't', 'gitlab.example': 'l'}}, 'gitlab.example'),  # unused
-        ({'repos': (*GLASS, 'https://gitea.example/owner/alpha')}, 'twice'),  # the exact same identity again
-        ({'repos': ()}, 'serves no repo'),
+        ({'tokens': {'github.com': 't'}}, 'both a token and an app'),
+        ({'apps': {'github.com': {'app_id': 0, 'key_file': 'k'}}}, 'app_id'),
         ({'wave_ceiling': 0.0}, 'must be positive'),
         ({'wave_ceiling': float('nan')}, 'must be positive'),
         ({'max_merges_max': -1}, 'must not be negative'),
@@ -597,7 +646,7 @@ def test_a_break_glass_declaration_that_lies_is_refused_at_load(
 ) -> None:
     built = config(tmp_path, [])
     assert built.breakglass is not None
-    table: dict[str, Any] = {'account': 'b', 'state': 's', 'log': 'l', 'repos': GLASS,
+    table: dict[str, Any] = {'account': 'b', 'state': 's', 'log': 'l',
              'tokens': {'gitea.example': 't'}, 'apps': {'github.com': {'app_id': 1, 'key_file': 'k'}},
              **bad}  # fmt: skip
     with pytest.raises(ValueError, match=why):
@@ -606,10 +655,9 @@ def test_a_break_glass_declaration_that_lies_is_refused_at_load(
 
 def test_one_name_on_two_forges_or_owners_is_two_repos(tmp_path: Path) -> None:
     other = 'https://github.com/someone/alpha.git'
-    built = config(tmp_path, [], glass=(*GLASS, other))
-    assert built.breakglass is not None
-    assert [built.breakglass.repo(i) for i in (ALPHA, MIRROR, 'github.com/someone/alpha')] == [*GLASS, other]
-    assert built.breakglass.repo('alpha') is None
+    server = Host(config(tmp_path, [], glass=(*GLASS, other)), family=family_of((*GLASS, other))).server
+    assert [server.repo(i) for i in (ALPHA, MIRROR, 'github.com/someone/alpha')] == [*GLASS, other]
+    assert server.repo('alpha') is None
 
 
 def test_each_forge_names_its_credential_once(host: Host) -> None:
@@ -1121,6 +1169,12 @@ def test_status_params_must_be_an_object(host: Host) -> None:
         host.ask('status', params=[1])
 
 
+def test_a_status_read_answers_while_another_session_holds_the_role_lock(host: Host) -> None:
+    host.open()
+    with exclusive(host.server.state, what='break-glass tick'):  # a long tick or merge in another session
+        assert 'open' in host.ask('status')
+
+
 def test_a_request_the_role_lock_keeps_busy_is_audited_never_alerted(
     host: Host, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1128,7 +1182,7 @@ def test_a_request_the_role_lock_keeps_busy_is_audited_never_alerted(
     host.open()
 
     @contextlib.contextmanager
-    def busy(state: Path) -> Iterator[None]:
+    def busy(state: Path, **_kw: object) -> Iterator[None]:
         msg = f'another break-glass session held {state / "role.lock"} for 60 s'
         raise StateBusy(msg)
         yield  # pragma: no cover
@@ -1249,7 +1303,7 @@ def test_the_forge_refusing_a_moved_head_is_reported(host: Host) -> None:
     host.forge.refuse_merge = MergeRefused(
         'the head moved: re-review it', ForgeCallFailed(Report(('POST', '/pulls/7/merge'), (), 1))
     )
-    host.forge.holds = False
+    host.forge.branch_holds = False
     with pytest.raises(BreakglassRefused, match='the head moved'):
         host.merge()
     assert host.forge.calls[0][0] == 'merge'
@@ -1280,6 +1334,20 @@ def test_merge_at_pushes_a_merge_of_the_ancestor_and_refuses_one_off_the_head(tm
     assert git_out(bare, 'rev-parse', 'integrate/main') == tip
     assert git_out(bare, 'rev-parse', f'{tip}^1', f'{tip}^2').split() == [moved, reviewed]
     assert 'x2.txt' not in git_out(bare, 'ls-tree', '--name-only', tip)
+
+
+def test_the_tick_alarms_a_served_repo_whose_relock_stalled(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RELOCK-IS-CURRENT (PROPOSED): the tick triggers a lagging lock's relock and alerts once (D79)."""
+    from dev_lab.ops import relockwatch  # noqa: PLC0415 -- the watch the tick runs
+
+    late = ('uv.lock pins lab-commons 3 landings (51.9 h) behind its integrate/main (window 8.0 h)',)
+    monkeypatch.setattr(relockwatch, 'floating_lag', lambda _lock, _window: late)
+    host.forge.lock = 'LOCK'
+    host.server.tick()
+    host.server.tick()
+    stalled = [title for title, _ in host.alerts if title.startswith('RELOCK STALLED')]
+    assert len(stalled) == 1, host.alerts
+    assert host.forge.dispatched == ['relock.yml@integrate/main'], 'the lag triggered it once; then in flight'
 
 
 def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never_undoes_it(host: Host) -> None:

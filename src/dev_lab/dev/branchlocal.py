@@ -4,7 +4,8 @@ Wall 2026-11-25 (a user-ruled cleanup of ~170 landed local branches across the f
 rule and spared the live lanes -- ``branchset --apply`` also reclaims worktrees, ``branchprune`` acts on origin.
 This one touches LOCAL refs only and nothing else:
 
-* a local branch is DELETABLE when its tip is an ancestor of ``origin/integrate/main``, of any ``origin/pr/*``
+* a local branch is DELETABLE when its tip is an ancestor of ``origin/<integration>`` (the repo's REGISTERED
+  integration branch, :func:`dev_lab.dev.lanepolicy.load_policy`; none when undeclared), of any ``origin/pr/*``
   head, or of a ref the caller declares with ``--contained-in`` -- every commit on it is held there;
 * never one checked out in any worktree, one matching a ``--keep`` glob, nor the trunk or integration branch;
 * a dry run LISTS (the default); ``--apply`` deletes each pinned to the sha it was judged at
@@ -24,11 +25,10 @@ from lab_commons.log import emit
 
 from dev_lab.dev.branchset import checked_out
 from dev_lab.dev.checkout import git_out
+from dev_lab.dev.lanepolicy import load_policy
 
-__all__ = ['ALWAYS_KEPT', 'INTEGRATION', 'main', 'reclaim_gone', 'sweep_local']
+__all__ = ['ALWAYS_KEPT', 'integration_ref', 'main', 'reclaim_gone', 'sweep_local']
 
-#: The origin integration ref every family repo lands on.
-INTEGRATION: Final = 'refs/remotes/origin/integrate/main'
 #: Local branches never deleted by this door, whatever contains them.
 ALWAYS_KEPT: Final = ('main', 'integrate/main')
 
@@ -38,9 +38,18 @@ def _contained(root: Path, sha: str, holders: Sequence[str]) -> str:
     return next((ref for ref in holders if git_out(root, 'merge-base', '--is-ancestor', sha, ref) is not None), '')
 
 
+def integration_ref(root: Path) -> str | None:
+    """``refs/remotes/origin/<integration>`` for *root*'s registered integration branch; ``None`` when undeclared."""
+    try:
+        return f'refs/remotes/origin/{load_policy(root).integration}'
+    except OSError, ValueError:
+        return None
+
+
 def _holders(root: Path, contained_in: Sequence[str]) -> tuple[str, ...]:
     listed = git_out(root, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin/pr/') or ''
-    found = [INTEGRATION] if git_out(root, 'rev-parse', '--verify', '--quiet', INTEGRATION) else []
+    ref = integration_ref(root)
+    found = [ref] if ref and git_out(root, 'rev-parse', '--verify', '--quiet', ref) else []
     return (*found, *listed.split(), *contained_in)
 
 

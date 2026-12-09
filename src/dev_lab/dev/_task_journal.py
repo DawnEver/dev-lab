@@ -25,11 +25,15 @@ from typing import Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import _task_broadcast, taskasks, taskdecider, taskjournal, taskproof, taskpublish
+from dev_lab.dev import taskasks, taskdecider, taskjournal, taskproof, taskpublish
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev._task_record import append_line, one_line, open_record
+from dev_lab.dev.lazymodule import lazy
 from dev_lab.dev.taskjournal import LINE
 from dev_lab.dev.taskledger import ledger
+
+# The forge broadcast loads only when a journal write publishes (VERBS-IN-SECONDS budget).
+_task_broadcast = lazy('dev_lab.dev._task_broadcast')
 
 __all__ = ['JOURNAL_VERBS', 'amend', 'append', 'decide', 'ratify', 'rebroadcast', 'rulings']
 
@@ -103,14 +107,23 @@ def append(
 
 
 def _cited(found: taskjournal.Record, cited: str) -> str:
-    """*cited* (``D<n>`` or ``D<n>:<item>``) when *found*'s journal holds it; refused naming the door."""
+    """*cited* (``D<n>``, ``D<n>:<item>`` or ``D<n>:<slug>:Q<n>``) when *found*'s journal holds it; else refused."""
     if (m := taskjournal.CITED.fullmatch(cited)) is None:
-        msg = f'decide refused: {cited!r} is no decision id. Door: cite D<n> or D<n>:<item>'
+        msg = f'decide refused: {cited!r} is no decision id. Door: cite D<n>, D<n>:<item> or D<n>:<slug>:Q<n>'
         raise TaskRefused(msg)
     row = next((t for n, _, t in found.journal.decisions if n == int(m[1])), None)
     if row is None:
         msg = f'decide refused: D{m[1]} is no decision of {found.slug}. Door: python -m dev_lab.dev.task rulings'
         raise TaskRefused(msg)
+    if m[2] is not None and ':' in m[2]:
+        topic, question = m[2].split(':')
+        if not re.search(rf'\b{re.escape(topic)}\b[^;]*?\b{question}\b', row):
+            msg = (
+                f'decide refused: D{m[1]} names no question {question} of {topic}, so {cited} cites nothing. '
+                f'Door: cite D{m[1]} whole, or D{m[1]}:<slug>:Q<n> as the row writes it ("<slug> Q<n> ...")'
+            )
+            raise TaskRefused(msg)
+        return cited
     items = re.findall(r'\((\d+)\)', row)
     if m[2] is not None and m[2] not in items:
         msg = (
@@ -137,11 +150,12 @@ def decide(
     (:mod:`dev_lab.dev.taskasks`). Only a user ruling closes a question, so *answers* refuses, writing nothing,
     unless *reason* is proven the user's words.
 
-    With *broadcast* the ONE step continues: the broadcast issue's body (``TASK.md`` ``broadcast:``) is read first
-    and a hand edit refuses before anything is written (unless *replace_hand_edit*); then the row is journaled and
-    committed, the body regenerated from the journal and one comment ``D<n>: <text> (supersedes ...)`` posted. No
-    path broadcasts without the row. *dry_run* validates the row and reaches no forge. A leading ``D<n>:`` in *text*
-    is stripped: the journal mints the id, and the user's words start after it.
+    With *broadcast* the ONE step continues: the body of the ONE issue playing the ``TASK.md`` ``broadcast:`` role
+    (found by its label, zero or two refused) is read first and a hand edit refuses before anything is written (unless
+    *replace_hand_edit*); then the row is journaled and committed, the body regenerated from the journal and one comment
+    ``D<n>: <text> (supersedes ...)`` posted. No path broadcasts without the row. *dry_run* validates the row and
+    reaches no forge. A leading ``D<n>:`` in *text* is stripped: the journal mints the id, and the user's words start
+    after it.
     """
     text = _OWN_ID.sub('', text, count=1)
     if stale := taskpublish.refresh(ledger()):
@@ -154,13 +168,16 @@ def decide(
         msg = 'decide refused: --answers needs --reason "<the user words>": a question is closed only by a user ruling'
         raise TaskRefused(msg)
     mark = '; '.join([*(['standing'] if standing else []), *([f'supersedes {", ".join(cited)}'] if cited else [])])
-    number = _task_broadcast.issue_of(found) if broadcast is not None else 0
+    number = _task_broadcast.issue_of(found, broadcast) if broadcast is not None else 0
     if broadcast is not None and not dry_run and not replace_hand_edit:
         _task_broadcast.refuse_hand_edit(number, broadcast.view(number))
     said = None
     if reason:
         try:
             said = taskproof.user_said(reason)
+        except taskproof.Mangled as why:
+            msg = f'decide refused, nothing written: {why}'
+            raise TaskRefused(msg) from why
         except taskproof.Unsaid as why:
             if questions:
                 msg = (
@@ -176,7 +193,7 @@ def decide(
         after = open_record(ledger(), slug)
         minted = max(n for n, _, _ in after.journal.decisions)
         said = f'D{minted}: {text}' + (f' (supersedes {", ".join(cited)})' if cited else '')
-        _task_broadcast.publish(after, broadcast, comment=said)
+        _task_broadcast.publish(after, broadcast, number, comment=said)
     return line
 
 
@@ -203,8 +220,9 @@ def rulings(slug: str, words: Sequence[str], *, live_only: bool = False, say: Ca
 def rebroadcast(slug: str, *, broadcast: _task_broadcast.Broadcast) -> str:
     """Regenerate *slug*'s broadcast body from the journal alone (the door after a failed broadcast)."""
     found = open_record(ledger(), slug)
-    _task_broadcast.publish(found, broadcast)
-    return f'[task] #{_task_broadcast.issue_of(found)} regenerated from the {slug} journal'
+    number = _task_broadcast.issue_of(found, broadcast)
+    _task_broadcast.publish(found, broadcast, number)
+    return f'[task] #{number} regenerated from the {slug} journal'
 
 
 def amend(

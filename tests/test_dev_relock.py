@@ -21,12 +21,12 @@ import pytest
 
 from dev_lab.dev import _dep_project, forgeservesteps, locklag, relock, uvfollow
 from dev_lab.dev._dep_project import OtherUvRefused
-from dev_lab.dev._relock_lockfile import DEFAULT_LINE, dist_of, floated, in_house, line_of
+from dev_lab.dev._relock_lockfile import dist_of, floated, in_house, line_of
 from dev_lab.dev.forgealarm import DRIFT, PROMPTS, Alarm
 from dev_lab.dev.forgesync import relock_floating
 from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.labsession import ORIGIN_HOST
-from dev_lab.dev.lanepolicy import Policy
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy
 from dev_lab.dev.lockcheck import UV_PIN
 from dev_lab.dev.locklag import LAG_WINDOW, Lag, _behind, floating_lag, hours, lag_of
 from dev_lab.dev.relock import (
@@ -662,17 +662,27 @@ def test_a_tree_without_its_venv_is_refused_not_rendered_with_this_interpreter(t
 
 def test_rerender_runs_every_due_renderer_with_the_trees_interpreter_and_names_a_failure(tmp_path: Path) -> None:
     """PLANTED CONTROL: a tree with no generated file runs nothing, so it needs no interpreter at all."""
-    assert not any(line.endswith(': rendered') for line in rerender(tmp_path, run=lambda _argv, _tree: 1))
+    assert not any(line.endswith(': rendered') for line in rerender(tmp_path, run=lambda _argv, _tree: (1, '')))
     (tmp_path / '.claude' / 'hooks').mkdir(parents=True)
     (tmp_path / '.claude' / 'hooks' / 'deny-commands.cjs').write_text('x\n', encoding='utf-8')
     python = tmp_path / '.venv' / 'bin' / 'python'
     python.parent.mkdir(parents=True)
     python.write_text('', encoding='utf-8')
     ran: list[list[str]] = []
-    assert 'agent_guard: rendered' in rerender(tmp_path, run=lambda argv, _tree: ran.append(argv) or 0)
+    assert 'agent_guard: rendered' in rerender(tmp_path, run=lambda argv, _tree: ran.append(argv) or (0, ''))
     assert ran == [[str(python), '-m', 'dev_lab.dev.agent_guard', '--install', '--repo', str(tmp_path)]]
-    with pytest.raises(RelockFailed, match='the renderer agent_guard exited 4'):
-        rerender(tmp_path, run=lambda _argv, _tree: 4)
+    with pytest.raises(RelockFailed, match='the renderer agent_guard exited 4') as refused:
+        rerender(tmp_path, run=lambda _argv, _tree: (4, 'Traceback\nUnbound: names unknown roles [relock]'))
+    assert 'Unbound: names unknown roles [relock]' in str(refused.value), "the renderer's own words are carried"
+
+
+def test_a_multi_line_failure_is_one_annotation_line_carrying_every_line() -> None:
+    """forge-a1 2026-12-07: the ops alert reads the ``relock failed`` line, which cut uv's output at its newline."""
+    failed = RelockFailed('the newest resolution could not run (... output tail:\nerror: Failed to fetch\nfatal: x)')
+    line = relock.failure_line('the integrate/main lock could not be relocked', failed)
+    assert '\n' not in line
+    assert line.startswith('::error title=relock failed::the integrate/main lock could not be relocked: ')
+    assert line.endswith('output tail: | error: Failed to fetch | fatal: x)')
 
 
 def test_planted_control_a_tree_with_its_venv_renders_with_that_interpreter(tmp_path: Path) -> None:
@@ -831,7 +841,7 @@ _A_SHA = '0123456789abcdef0123456789abcdef01234567'
         ('rev=integrate/main', 'integrate/main'),
         ('rev=main', 'main'),
         ('branch=release%2Fx', 'release/x'),
-        ('', DEFAULT_LINE),
+        ('', FAMILY_INTEGRATION),
         (f'rev={_A_SHA}', None),
         (f'rev={_A_SHA[:12]}', _A_SHA[:12]),
         ('tag=v1', None),
@@ -998,3 +1008,42 @@ def test_the_lag_never_fetches_a_short_sha_pin_as_a_branch() -> None:
     )
     assert floated(lock) == ()
     assert floating_lag(lock, _HOUR, behind=lambda *_: pytest.fail('a pin was fetched as a branch')) == ()
+
+
+# --- origin's relock head is read only off a ref line; the door's own words reach the refusal ----------------------
+
+
+def _ls_remote_saying(monkeypatch: pytest.MonkeyPatch, output: str) -> None:
+    from dev_lab.dev.netverb import Attempt, Diagnosis, Report  # noqa: PLC0415
+
+    attempt = Attempt(1, 0, output, Diagnosis.SUCCEEDED)
+    monkeypatch.setattr(relock, 'run_network_verb', lambda argv, **_kw: Report(tuple(argv), (attempt,), 3))
+    monkeypatch.setattr(relock, '_git', lambda _root, *_argv: (0, ''))
+
+
+def test_an_ls_remote_that_said_no_ref_line_is_a_named_refusal(monkeypatch, tmp_path: Path) -> None:
+    """forge-a1 2026-12-08: ls-remote exited 0 saying only a credential-store ``fatal:``; it became the lease."""
+    said = 'fatal: unable to get credential storage lock in 1000 ms: Permission denied'
+    _ls_remote_saying(monkeypatch, said)
+    with pytest.raises(RelockFailed, match=r'(?s)no ref line.*credential storage lock.*credential store'):
+        relock._remote_head(tmp_path)
+
+
+def test_origin_head_is_the_sha_of_the_ref_line_alone(monkeypatch, tmp_path: Path) -> None:
+    sha = 'a' * 40
+    _ls_remote_saying(monkeypatch, f'warning: noise\n{sha}\trefs/heads/{BRANCH}\n')
+    assert relock._remote_head(tmp_path) == sha
+    _ls_remote_saying(monkeypatch, '')
+    assert relock._remote_head(tmp_path) == ''
+
+
+def test_a_failing_lock_only_door_names_what_it_said(monkeypatch, tmp_path: Path) -> None:
+    """forge-a1 2026-12-08: 'the dependency door exited 1' carried no cause; the door's last lines must."""
+
+    def fake(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 1, 'Resolving\n', 'error: No solution found for pkg==9\n')
+
+    monkeypatch.setattr(relock._door, 'run', fake)
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: str(tmp_path / 'uv.exe'))
+    with pytest.raises(RelockFailed, match=r'exited 1.*No solution found for pkg==9'):
+        relock.lock_only_upgrade(tmp_path, ())

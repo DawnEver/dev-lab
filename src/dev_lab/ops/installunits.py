@@ -18,12 +18,25 @@ from dev_lab.ops.proberole import Probe
 from dev_lab.ops.upgradefollow import AUDIT, TIMER
 from dev_lab.supervise.daemon import watchdog_seconds
 
-__all__ = ['SUPERVISE', 'UNIT', 'door', 'scheduled', 'service_unit']
+__all__ = ['RELOCK_NOW', 'SUDO_DOOR', 'SUPERVISE', 'UNIT', 'UPGRADE_NOW', 'door', 'scheduled', 'service_unit']
 
 #: The prefix of every unit ``ops install`` renders.
 UNIT: Final = 'dev-lab-ops'
 #: The supervisor's own service.
 SUPERVISE = 'dev-lab-supervise'
+#: The ops account's sudo allows only ``/usr/bin/systemctl restart|reload|status <unit>``: a ``dev_lab.ops`` verb runs
+#: by starting its unit, never by ``sudo -n <python> -m dev_lab.ops ...`` (forge-a1 2026-12-07: "a password is
+#: required"), and plain ``systemctl`` asks polkit ("Interactive authentication required"). ``--no-block`` returns
+#: at once; the unit's journal holds what it said.
+UPGRADE_NOW: Final = f'sudo -n /usr/bin/systemctl restart --no-block {UNIT}-upgrade-follow.service'
+RELOCK_NOW: Final = f'sudo -n /usr/bin/systemctl restart --no-block {UNIT}-relock.service'
+#: The door a remote ``sudo``/polkit refusal names: the allowed forms, and that the upgrade already follows by timer.
+SUDO_DOOR: Final = (
+    "Door: the ops account's sudo runs only `/usr/bin/systemctl restart|reload|status <unit>`, so start the verb's "
+    f'unit: upgrade `{UPGRADE_NOW}` (its timer {UNIT}-upgrade-follow.timer already follows [ops.upgrade] follow every '
+    f'tick, so waiting for it also works), relock `{RELOCK_NOW}`; read what it said with '
+    f'`journalctl -u {UNIT}-<verb>.service`'
+)
 
 
 def door(config: OpsConfig, *verb: str) -> str:

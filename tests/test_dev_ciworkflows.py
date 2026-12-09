@@ -25,6 +25,7 @@ import pytest
 from _roles_fixtures import CI_REPO, EVERY_CI, carry
 
 from dev_lab.dev import ciworkflowrefusals, ciworkflows, ciworkflowshape
+from dev_lab.dev._forge_records import READY_ONLY
 from dev_lab.dev.ciworkflows import (
     RENDER_COMMAND,
     RUNNERS,
@@ -38,7 +39,6 @@ from dev_lab.dev.ciworkflows import (
     write,
 )
 from dev_lab.dev.ciworkflowshape import BASE_PATH, PR_EVENTS, USE_STEPS, _bare, base_names, expand, merge, ready_only
-from dev_lab.dev.forgedraft import READY_ONLY
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.jobparts import PULL_REQUEST_SYSTEMS, systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON

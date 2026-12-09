@@ -182,6 +182,17 @@ def test_verify_over_an_env_missing_its_native_names_the_pending_build(lane) -> 
     assert f'-m dev_lab.dev.dep --bootstrap {lane}' in why
 
 
+def test_a_lane_without_its_native_names_the_forge_part_and_the_cc_route(lane) -> None:
+    # v1 #705 c162294: a fan-out worktree on a box that can never build native needs a door that opens there.
+    pending = nativelane.refusal(lane, lane / 'no-env')
+    assert nativelane.main(['off', str(lane)]) == 0
+    opted = nativelane.refusal(lane, lane / 'no-env')
+    for why in (pending, opted):
+        assert why is not None
+        assert 'tests/rust' in why
+        assert 'D632' in why
+
+
 def test_verify_over_an_opted_out_lane_names_the_door_to_turn_it_back_on(lane) -> None:
     assert nativelane.main(['off', str(lane)]) == 0
     why = nativelane.refusal(lane, lane / 'no-env')
@@ -205,3 +216,27 @@ def test_a_targeted_run_that_never_imports_the_missing_native_is_admitted(lane) 
     assert native[0] is not None
     assert 'tests/test_native.py imports native at module level' in native[0]
     assert 'forge' in native[0], 'native evidence of a held-back build comes from the forge parts'
+
+
+def test_a_weak_host_holds_the_native_back_before_the_box_claim_and_names_the_forge_door(
+    lane: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """weakhost-1 met 'needs 8.0 GB; this box has at most 6.4 GB free' mid-way (2026-12-06): a weak host never asks."""
+    from dev_lab.dev import hoststrength, native_session  # noqa: PLC0415
+
+    clone = tmp_path / 'hosts-config'
+    (clone / 'hosts').mkdir(parents=True)
+    (clone / 'hosts' / 'weakhost.toml').write_text('[dev.resources]\ncores = 4\n', encoding='utf-8')
+    (clone / 'hosts' / 'stronghost.toml').write_text('[dev.resources]\ncores = 24\n', encoding='utf-8')
+    monkeypatch.setattr(hoststrength, 'hosts_clone', lambda: clone)
+    monkeypatch.setattr(native_session, 'machine_name', lambda: 'weakhost')
+    syncs, run = _box(admits=True)
+    assert dep.main(['--bootstrap', str(lane)], run=run, cwd=lane) == 0
+    assert dep.main(['--bootstrap', str(lane)], run=run, cwd=lane) == 0
+    assert len(syncs) == 2
+    assert not any('--outcome' in sync for sync in syncs), 'a weak host asked the box for the native build'
+    assert venvpointer.current(lane) is not None, 'the Python-only env was not published'
+    said = ''.join(capsys.readouterr())
+    assert 'weak host: weakhost has 4 physical cores < 8' in said
+    assert "forge's tests/rust part; push and read it" in said
+    assert 'strong host: stronghost' in said

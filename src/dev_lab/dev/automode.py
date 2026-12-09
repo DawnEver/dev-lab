@@ -17,8 +17,8 @@ So the family ``.gitignore`` ignores it in every consumer, and it is rendered on
 * what the REPO declares, committed and host-free: :data:`INTENTS` (one per agent door of the policy table),
   its own ``[tool.dev_lab.policy] intents`` (prose, never a kit-held text), and its ``origin`` and branch set;
 * what the MACHINE holds (:func:`read_fleet`): every workstation of the synced workstation registry
-  (``hosts.json``, named by the machine file's ``[workstation] registry``) and every ``[[hpc.grant]]`` account
-  with its login hosts, by NAME so the classifier recognizes them.
+  (``hosts.json``, found under the OneDrive sync root by :func:`~dev_lab.dev.workstationregistry.located`) and
+  every ``[[hpc.grant]]`` account with its login hosts, by NAME so the classifier recognizes them.
 
 It is rendered by the dependency door's bootstrap and sync (:mod:`dev_lab.dev.dep`) and by
 ``python -m dev_lab.dev.automode {write [--repo R] | session-start}`` (the latter reads a ``SessionStart`` hook
@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final, TextIO
 
-from lab_commons.config import config_path, section
+from lab_commons.config import config_path
 from lab_commons.hpc.grants import Grant, load_grants
 from lab_commons.log import emit
 
@@ -48,7 +48,7 @@ from dev_lab.dev.autodoors import cli_doors
 from dev_lab.dev.branchset import BranchSetNotDeclared, declared_branchset
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forge import UnreadableRemote, forge_from_remote
-from dev_lab.dev.workstationregistry import FORGE_ROLE, REGISTRY_TABLE
+from dev_lab.dev.workstationregistry import FORGE_ROLE, NoRegistry, located
 
 __all__ = [
     'AUTOMODE_REL',
@@ -84,6 +84,11 @@ _ENVIRONMENT: Final = (
         'Test verdicts are produced once per commit by the forge serve hosts and posted as commit statuses; a '
         'session reads them rather than running the full gate itself.'
     ),
+    (
+        "Keeping every family repository's lock current with the newest dev-lab and lab-commons is a standing "
+        "default duty of every box: whenever a lock lags, the forge ticks start that repository's own rolling "
+        'relock, so no session opens a relock pull request by hand.'
+    ),
 )
 
 #: THE ACTION CATEGORIES an agent may take unattended, keyed by the door or rule that bounds each one.
@@ -113,12 +118,12 @@ class Fleet:
 
 def read_fleet() -> Fleet:
     """The fleet from its two machine-local sources; :class:`SourcesUnavailable` naming the one that did not read."""
-    registry = section(REGISTRY_TABLE).get('registry')
-    if not isinstance(registry, str) or not registry:
-        msg = f'no [{REGISTRY_TABLE}] registry in {config_path()}: the workstation registry is unreadable here'
-        raise SourcesUnavailable(msg)
     try:
-        hosts = json.loads(Path(registry).expanduser().read_text(encoding='utf-8-sig'))['hosts']
+        registry = located()
+    except NoRegistry as missing:
+        raise SourcesUnavailable(str(missing)) from None
+    try:
+        hosts = json.loads(registry.read_text(encoding='utf-8-sig'))['hosts']
         grants = load_grants().grants
     except (OSError, ValueError, KeyError, TypeError) as bad:
         msg = f'the fleet sources did not read ({registry}, {config_path()}): {bad}'

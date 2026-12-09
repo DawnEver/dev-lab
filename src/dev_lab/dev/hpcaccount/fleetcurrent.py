@@ -24,6 +24,7 @@ from typing import Any
 
 import lab_commons.launch as _door
 from lab_commons.config import section
+from lab_commons.hpc.grants import AccessRefused
 from lab_commons.log import emit
 
 from dev_lab.dev import venvfollow
@@ -31,13 +32,26 @@ from dev_lab.dev.checkout import git_out
 from dev_lab.dev.checkoutfollow import integration
 from dev_lab.dev.diskusage import remove_tree
 from dev_lab.dev.familyroot import family_root
+from dev_lab.dev.harness import child_env
+from dev_lab.dev.hpcaccount import session as hpcsession
+from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.spec import KIT
 from dev_lab.dev.hpcaccount.transport import DEPLOY_S
 from dev_lab.dev.prcurrent import fetch_ref
 from dev_lab.dev.venvpath import VENV_LAYOUTS
 from dev_lab.dev.worktreeplace import home
 
-__all__ = ['AT_INTEGRATION', 'PINNED', 'RULE', 'at_integration', 'deploy_gate', 'kit_behind', 'kit_checkout', 'say']
+__all__ = [
+    'AT_INTEGRATION',
+    'PINNED',
+    'RULE',
+    'at_integration',
+    'deploy_gate',
+    'kit_behind',
+    'kit_checkout',
+    'role_refusal',
+    'say',
+]
 
 RULE = 'DEPLOY-FROM-INTEGRATION'
 AT_INTEGRATION = '--at-integration'
@@ -136,7 +150,7 @@ def deploy_gate(args: argparse.Namespace) -> int | None:
     kit, running = found
     if args.at_integration:
         rest = [*(f'--account={a}' for a in args.account), *(['--dry-run'] if args.dry_run else [])]
-        return at_integration(kit, rest, say=say, ref=args.ref)
+        return at_integration(kit, rest, say=say, ref=args.ref, admit=lambda: role_refusal(args.account))
     why = kit_behind(kit, pinned=args.pinned) if running else (
         f'{RULE}: this runs dev_lab installed in {sys.prefix}, not the kit checkout {kit}, so what it '
         f'would deploy cannot be judged current: rerun with {AT_INTEGRATION}, or from {kit}'
@@ -165,6 +179,26 @@ def _pin(root: Path, name: str, ref: str, fetch: Fetch) -> str:
     return pin
 
 
+def role_refusal(accounts: Sequence[str], *, reach: Callable[[Sequence[str]], object] | None = None) -> str | None:
+    """Why the deploy of *accounts* is refused before any worktree: one needs the integrator role this run lacks.
+
+    *reach* (default :func:`~dev_lab.dev.hpcaccount.division.reached_machine`) is every verb's one load, so only a
+    selected account outside this machine's own reach -- a verification account on a research host -- needs the
+    role: a research-only deploy proceeds without it. Any other refusal is left to the inner run to name.
+    """
+    try:
+        (reach or reached_machine)(accounts)
+    except AccessRefused as refused:
+        return (
+            f'deploy-fleet: refused before the worktree -- {refused}. Door: python -m dev_lab.dev.hpcaccount.session '
+            'status; ask the user for `python -m dev_lab.dev.hpcaccount.session request --task <slug>` (or '
+            '`request` for this session) and grant it, then rerun from a checkout on that task'
+        )
+    except LookupError, ValueError, PermissionError:
+        return None
+    return None
+
+
 def at_integration(
     root: Path,
     argv: Sequence[str],
@@ -174,15 +208,24 @@ def at_integration(
     run: Callable[..., Any] = _door.run,
     integration_of: Integration = integration,
     ref: str = '',
+    admit: Callable[[], str | None] = lambda: None,
 ) -> int:
     """Deploy ``origin/<integration>`` from a temporary worktree: bootstrap it, run ``deploy-fleet *argv*``, remove.
 
     The sha is resolved ONCE (origin's tip, or *ref* when it is already on integration), the worktree is cut at it and
     the inner run is judged against it (``--pinned``), so integration moving during the build refuses nothing.
+
+    *admit* refuses HERE, before the slow worktree and bootstrap (:func:`role_refusal` from the CLI), and the child
+    -- in a detached worktree naming no task -- is
+    passed this run's proving checkout (:data:`~dev_lab.dev.hpcaccount.session.CHECKOUT_ENV`), from which it verifies
+    the same task grant itself.
     """
-    if (name := integration_of(root)) is None:
-        say(f'deploy-fleet: refused -- {RULE}: {root} declares no integration branch')
+    name = integration_of(root)
+    why = admit() or ('' if name else f'deploy-fleet: refused -- {RULE}: {root} declares no integration branch')
+    if why or not name:
+        say(why)
         return 2
+    checkout = str(hpcsession.proving_checkout()[0])
     say(f'[deploy] fetch -- origin/{name} into {root} (bounded by the network retry) ...')
     pin = _pin(root, name, ref, fetch)
     if pin.startswith(RULE):
@@ -217,7 +260,9 @@ def at_integration(
             f'deploy-fleet: bootstrapped; starting the deploy -- it waits up to {DEPLOY_S / 60:.0f} min for the '
             "remotes after a live serve tick ends: a caller's timeout shorter than that cuts it mid-deploy"
         )
-        rc = run(inner, cwd=tree, check=False).returncode
+        # The child runs in a detached worktree naming no task: it proves the role by THIS run's checkout.
+        env = child_env({hpcsession.CHECKOUT_ENV: checkout})
+        rc = run(inner, cwd=tree, check=False, env=env).returncode
         if rc:
             say(f'deploy-fleet: FAILED -- the deploy of origin/{name} from {tree} exited {rc}; each account says why')
         else:
