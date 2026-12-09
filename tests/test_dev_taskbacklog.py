@@ -49,7 +49,7 @@ def test_next_claims_items_in_order_and_done_retires_them(
     assert _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)[0] == 0
     assert 'B2' in _cli('next', cwd=work, capsys=capsys)[1]
     items = taskbacklog.items(ledger, 'toolchain')
-    assert [(i.id, i.state) for i in items] == [('B1', 'done'), ('B2', 'claimed:s1')]
+    assert [(i.id, i.state) for i in items] == [('B1', 'done'), ('B2', 'claimed:toolchain')], 'no seat: the task'
 
 
 def test_next_on_an_empty_backlog_names_the_door(
@@ -129,7 +129,7 @@ def test_next_on_an_empty_backlog_serves_the_seats_open_items_in_order(
     assert _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)[0] == 0
     code, said = _cli('next', cwd=work, capsys=capsys)
     assert 'from sibling O1' in said, "the seat's other task is served after its own"
-    assert [(i.state, i.source) for i in taskbacklog.items(ledger, 'sibling')] == [('claimed:s1', 'O1')]
+    assert [(i.state, i.source) for i in taskbacklog.items(ledger, 'sibling')] == [('claimed:s-a', 'O1')]
 
 
 def test_next_with_nothing_for_this_seat_counts_other_seats_and_names_the_doors(
@@ -251,7 +251,7 @@ def test_next_defer_skips_the_named_item_journals_why_and_shows_in_backlog(
     assert 'B2' in said
     assert [(i.id, i.state) for i in taskbacklog.items(ledger, 'toolchain')][:2] == [
         ('B1', 'open'),
-        ('B2', 'claimed:s1'),
+        ('B2', 'claimed:toolchain'),
     ]
     journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
     assert 'B1 deferred by session s1' in journal
@@ -271,10 +271,11 @@ def test_defer_releases_the_held_claim_and_lives_until_the_item_changes(
     assert 'B2' in _cli('next', '--defer', 'B1', cwd=work, capsys=capsys)[1], 'a held claim is released by defer'
     assert taskbacklog.items(ledger, 'toolchain')[0].state == 'open'
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's2')
-    assert 'B1' in _cli('next', cwd=work, capsys=capsys)[1], 'a deferral is the deferring seat only'
+    assert 'B2' in _cli('next', cwd=work, capsys=capsys)[1], "D164: the seat's claim is continued by its next session"
+    _cli('backlog', 'done', 'B2', cwd=work, capsys=capsys)
+    assert 'B1' in _cli('next', cwd=work, capsys=capsys)[1], 'a deferral binds the deferring session only'
     monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 's1')
     _cli('backlog', 'done', 'B1', cwd=work, capsys=capsys)
-    _cli('backlog', 'done', 'B2', cwd=work, capsys=capsys)
     _cli('backlog', 'reopen', 'B1', '--reason', 'verdict FAIL', cwd=work, capsys=capsys)
     assert 'B1' in _cli('next', cwd=work, capsys=capsys)[1], 'a reopened item is a changed item: the deferral ended'
 
@@ -290,6 +291,50 @@ def test_defer_of_every_open_item_names_the_deferrals_and_the_door(
     assert 'B1 deferred by s1: no box' in said
     assert 'backlog add' in said
     assert _cli('next', '--defer', 'B9', cwd=work, capsys=capsys)[0] == 1, 'an unknown item is refused'
+
+
+def test_a_claim_binds_to_the_seat_so_its_next_session_continues_it(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D164: session A of seat S claims; session B of S continues it with no release; seat T never takes it."""
+    open_task(ledger, 'toolchain', extra='seat: s-a\n')
+    open_task(ledger, 'other', extra='seat: s-b\n')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    for title in ('first', 'second'):
+        _cli('backlog', 'add', title, '--source', '#12', '--estimate', '1d', cwd=work, capsys=capsys)
+    assert 'B1' in _cli('next', cwd=work, capsys=capsys)[1]
+    assert taskbacklog.items(ledger, 'toolchain')[0].state == 'claimed:s-a'
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'sB')
+    said = _cli('next', cwd=work, capsys=capsys)[1]
+    assert 'B1' in said, said
+    assert 'B2' not in said, 'the claim is continued, not doubled'
+    monkeypatch.setenv('CLAUDE_CODE_SESSION_ID', 'sT')
+    said = _cli('--task', 'toolchain', 'next', '--seat', 's-b', cwd=work, capsys=capsys)[1]
+    assert 'B1' not in said, "another seat's claim is never taken"
+    assert [i.state for i in taskbacklog.items(ledger, 'toolchain')] == ['claimed:s-a', 'open']
+
+
+def test_migrate_claims_rewrites_session_keyed_rows_to_their_seat_and_names_the_undetermined(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    open_task(ledger, 'toolchain', extra='seat: s-a\n')
+    open_task(ledger, 'other', extra='seat: s-b\n')
+    work = on_branch(tmp_path / 'w', 'pr/toolchain/x')
+    lines = [
+        '- B1 claimed:3f2a-uuid 1d #1 -- first',
+        '- B2 claimed:s-a 1d #2 -- second',
+        '- B3 claimed:mixed 1d #3 -- x',
+    ]
+    (ledger / 'toolchain' / 'BACKLOG.md').write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    (ledger / 'other' / 'BACKLOG.md').write_text('- B1 claimed:mixed 1d #4 -- y\n', encoding='utf-8')
+    code, said = _cli('backlog', '--migrate-claims', '--dry-run', cwd=work, capsys=capsys)
+    assert code == 0, said
+    assert taskbacklog.items(ledger, 'toolchain')[0].state == 'claimed:3f2a-uuid', 'a dry run writes nothing'
+    code, said = _cli('backlog', '--migrate-claims', cwd=work, capsys=capsys)
+    assert code == 0, said
+    assert [i.state for i in taskbacklog.items(ledger, 'toolchain')] == ['claimed:s-a', 'claimed:s-a', 'claimed:mixed']
+    assert 'toolchain B1 claimed:3f2a-uuid -> claimed:s-a' in said
+    assert 'session mixed' in said, 'a session whose seat is ambiguous is left and named'
 
 
 def _weak_here(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
