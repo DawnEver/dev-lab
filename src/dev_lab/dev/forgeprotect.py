@@ -69,7 +69,7 @@ from dev_lab.dev.forgework import Client
 from dev_lab.dev.jobparts import rows
 from dev_lab.dev.lanepolicy import policy_from
 from dev_lab.dev.reviewgate import manifest_at
-from dev_lab.dev.roles import retired_placement, roles_of
+from dev_lab.dev.roles import retired_keys, roles_of
 
 __all__ = [
     'INTEGRATION',
@@ -165,7 +165,7 @@ class Target:
 def declaration_from(text: str, origin: str) -> Declaration:
     """The table *text* declares; refused naming *origin* when absent, unknown-keyed or approving with no judge."""
     # FIRST, so a retired key is refused with its migration and never as an "unknown key" naming no door
-    if retired := retired_placement(text, origin):  # a repo declares no placement (dev_lab.dev.roles, D73)
+    if retired := retired_keys(text, origin):  # a repo declares no placement (dev_lab.dev.roles, the registry)
         raise ValueError('; '.join(retired))
     table = declared_table(tomllib.loads(text), _TABLE, None)
     if not isinstance(table, dict) or not table.get('forges'):
@@ -368,3 +368,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit(f'[protect] {refused}', err=True)
         return 2
     return _one(args.verb, client, wanted)
+
+
+# branch protection declared, planned and applied on both forges, new here
+__provenance__ = ('original',)

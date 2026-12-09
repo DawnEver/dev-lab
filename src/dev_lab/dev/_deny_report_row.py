@@ -11,6 +11,8 @@ hands back the same hazard and remedy from this row. A program that writes its o
 
 from __future__ import annotations
 
+from dev_lab.dev.writeroots import FORGE_BODY_DOOR
+
 __all__ = ['REPORTS_LIVE_IN_MEMORY']
 
 REPORTS_LIVE_IN_MEMORY: dict[str, object] = {
@@ -24,7 +26,7 @@ REPORTS_LIVE_IN_MEMORY: dict[str, object] = {
     'and output/ holds only what a program can regenerate.',
     'remedy': 'No door: write it with your Write tool as a dated memory entry: '
     '.claude/memory/<yyyy>/<mm>/<dd>/<slug>.md with the MEMORY-SHAPE frontmatter '
-    '(name, description, created; never accessed).',
+    f'(name, description, created; never accessed). {FORGE_BODY_DOOR}',
     'needs': None,
     'refuses': (
         'echo x > output/logs/26/10/10/audit/test-suite-audit.md',
@@ -36,6 +38,6 @@ REPORTS_LIVE_IN_MEMORY: dict[str, object] = {
         'git log > output/logs/26/10/11/merge/log.txt',
         'echo x > .claude/memory/2026/10/11/audit.md',
         'cat output/logs/26/10/10/audit/test-suite-audit.md',
-        'cargo run -- --out output/logs/26/10/11/case/comparison.md',
+        'python -m dev_lab.dev.cargobox -- cargo run -- --out output/logs/26/10/11/case/comparison.md',
     ),
 }

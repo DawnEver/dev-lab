@@ -352,3 +352,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: a session's PRs in every repo, read by `forge watch --session` (2026-11-11)
+__provenance__ = ('original',)

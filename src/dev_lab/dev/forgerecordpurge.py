@@ -68,3 +68,7 @@ def main(
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL: no door purged the pre-generation unit results a records home still held (2026-11-17).
+__provenance__ = ('original',)

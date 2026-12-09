@@ -43,10 +43,14 @@ THE JOB'S PARTITION AND QOS ARE THE ACCOUNT'S OWN (:func:`route`, G-PREP-QOS). T
 ``partitions`` and ``qos`` are shared by every account on it, so one account's legal pair is another's
 ``Invalid qos specification`` (measured 2026-12-02: research accounts holding only the free association were asked
 the costed QOS). Before a submit, this user's associations are read (:data:`ASSOC_COMMAND`) and each grant is
-narrowed to the first declared partition its DECLARED slurm_account's association admits, on a QOS that
-association holds -- the declared QOS when it does, else the partition's namesake, else none when the association
-names no QOS (the account default). No legal pair refuses before anything is submitted (:data:`NO_ROUTE`), naming
-the association.
+narrowed to the first declared partition its DECLARED slurm_account's association admits, on a QOS that association
+holds -- then widened to EVERY declared partition it admits on that same QOS (:func:`~._fleet_kit.cpu_partitions`, the
+planner's one-qos rule), so Slurm starts the job wherever it fits first (2026-12-08: envprep jobs asked shortq alone and
+sat PENDING for hours on its drained nodes while defq was idle). A partition's declared QOS when the association holds
+it (one it lacks passes the partition over); undeclared, the partition's namesake when held, else no ``--qos`` at all --
+the association's own default (measured 2026-12-03: asking only named QOSes sent every free-account prep to the one GPU
+partition whose declared QOS it held, and found the costed account no route). No legal pair refuses before anything is
+submitted (:data:`NO_ROUTE`), naming the association.
 """
 
 from __future__ import annotations
@@ -64,6 +68,7 @@ from lab_commons.hpc.grants import Grant, Machine, load_grants
 
 from dev_lab.dev import venvpointer
 from dev_lab.dev.forgestatus import head_sha
+from dev_lab.dev.hpcaccount._fleet_kit import cpu_partitions
 from dev_lab.dev.hpcaccount.spec import KIT, Deployment, Repo, checkout_of
 from dev_lab.dev.hpcaccount.steps import STAMP
 
@@ -148,7 +153,7 @@ NO_ROUTE: Final = 'prep job not submitted: no legal partition and QOS'
 
 
 def route(grant: Grant, assoc: str) -> Grant | str:
-    """*grant* narrowed to the one partition and QOS its slurm_account's association admits; else why none does.
+    """*grant* narrowed to the partitions and QOS its slurm_account's association admits; else why none does.
 
     *assoc* is :data:`ASSOC_COMMAND`'s output. The module docstring gives the rule.
     """
@@ -160,17 +165,26 @@ def route(grant: Grant, assoc: str) -> Grant | str:
         return (
             f'{NO_ROUTE}: {grant.user} holds no association of slurm_account {grant.slurm_account} (sacctmgr: {listed})'
         )
+    pairs: list[tuple[str, str]] = []
     for partition in grant.partitions or tuple(dict.fromkeys(part for part, _ in mine if part)) or ('',):
         admits = [qos for part, qos in mine if part in {'', partition}]
         if not admits:
             continue
         allowed = frozenset[str]().union(*admits)
-        asked = grant.qos.get(partition) or grant.account_qos
-        qos = next((one for one in (asked, partition) if one and one in allowed), None if allowed else '')
+        if asked := grant.qos.get(partition) or grant.account_qos:
+            qos = asked if asked in allowed else (None if allowed else '')
+        else:
+            qos = partition if partition in allowed else ''
         if qos is not None:
-            narrowed = (partition,) if partition else ()
-            return dataclasses.replace(grant, partitions=narrowed, qos={partition: qos} if partition and qos else {},
-                                       account_qos=qos)  # fmt: skip
+            pairs.append((partition, qos))
+    if pairs and not pairs[0][0]:
+        return dataclasses.replace(grant, partitions=(), qos={}, account_qos=pairs[0][1])
+    if pairs:
+        legal = dataclasses.replace(grant, partitions=tuple(p for p, _ in pairs if p),
+                                    qos={p: q for p, q in pairs if p and q}, account_qos='')  # fmt: skip
+        kept = cpu_partitions(legal)
+        return dataclasses.replace(legal, partitions=kept, qos={p: legal.qos[p] for p in kept if p in legal.qos},
+                                   account_qos=pairs[0][1])  # fmt: skip
     asked = ', '.join(grant.partitions) or 'none declared'
     return (
         f'{NO_ROUTE}: {grant.user} association {held} admits no declared partition ({asked}) on a QOS it holds -- '

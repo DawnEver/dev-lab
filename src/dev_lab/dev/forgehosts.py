@@ -58,7 +58,7 @@ import json
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Final
 
@@ -141,6 +141,8 @@ class HostCard:
     role: str = ''  # a cluster account's [deploy] role (dev_lab.dev.hpcaccount.spec); '' on a box
     held: Mapping[str, Any] = field(default_factory=dict)  # a cron tick found its lock held: the holder (mark_held)
     test_s: float = 0.0  # [test_budget] test_s, seconds (dev_lab.dev.testcost); 0: none declared, every test runs
+    #: A cluster seat's [serve.requests] bound (dev_lab.dev.forgeseatrequest.RequestBound.card); {}: it runs none.
+    requests: Mapping[str, float] = field(default_factory=dict[str, float])
 
     def favors(self, candidate: Candidate) -> bool:
         """Whether this host's declared ``[priority]`` orders *candidate* first."""
@@ -150,9 +152,27 @@ class HostCard:
         """The tools this card's probe found present."""
         return frozenset(name for name, row in self.tools.items() if row.get('present'))
 
+    def heard(self) -> datetime:
+        """The last proof of life: ``ticked``, or a later cron tick that found the serve holding its lock."""
+        ticked = datetime.fromisoformat(self.ticked)
+        seen = self.held.get('seen')
+        return max(ticked, datetime.fromisoformat(seen)) if seen else ticked
+
+    def staleness(self, now: datetime) -> str:
+        """Why this card is stale -- silent past :data:`STALE_TICKS` of its own period -- or ``''`` while it is live."""
+        age = now - self.heard()
+        if age <= timedelta(seconds=STALE_TICKS * self.tick):
+            return ''
+        held = self.held
+        holder = f', held by pid {held.get("pid")} since {held.get("since")} (seen {held.get("seen")})' if held else ''
+        return (
+            f'silent {int(age.total_seconds() // 60)} min > {STALE_TICKS} ticks of {self.tick:g} s '
+            f'(ticked {self.ticked}{holder}): no tick since -- the host is down or its cron stopped'
+        )
+
     def stale(self, now: datetime) -> bool:
-        """Older than :data:`STALE_TICKS` of its own period on the forge's clock."""
-        return now - datetime.fromisoformat(self.ticked) > timedelta(seconds=STALE_TICKS * self.tick)
+        """Silent past :data:`STALE_TICKS` of its own period (:meth:`staleness`); a held tick's ``seen`` is life."""
+        return bool(self.staleness(now))
 
     def redacted(self) -> HostCard:
         """The card as a PUBLIC repository may show it: an opaque host id and only what scheduling reads."""
@@ -261,16 +281,19 @@ def _delete_card(client: Client, number: int, host: str) -> bool:
     return found is not None
 
 
-def mark_held(client: Client, host: str, held: Mapping[str, Any]) -> str:
-    """Republish *host*'s card carrying *held* (``pid``, ``since``, ``phase``), its ``ticked`` unchanged.
+def mark_held(client: Client, host: str, held: Mapping[str, Any], *, now: datetime | None = None) -> str:
+    """Republish *host*'s card carrying *held* (``pid``, ``since``, ``phase``) seen *now*, its ``ticked`` unchanged.
 
     A cron tick that finds its lock held calls this, so ``forge queue`` says what holds the host instead of guessing
-    STALE (measured 2026-11-23); the next card the serve publishes carries none. ``absent`` when the host has no card.
+    STALE (measured 2026-11-23); ``seen`` keeps the card live (:meth:`HostCard.heard`) while cron ticks keep finding
+    the serve alive -- without it a long serve's card read stale and ``forge try`` refused (measured 2026-12-03). The
+    next card the serve publishes carries none. ``absent`` when the host has no card.
     """
     card = next((one for one in read_cards(client) if one.host in {host, host_id(host)}), None)
     if card is None:
         return 'absent'
-    return publish(client, dataclasses.replace(card, host=host, held=dict(held)))
+    seen = (now or datetime.now(UTC)).isoformat()
+    return publish(client, dataclasses.replace(card, host=host, held={**held, 'seen': seen}))
 
 
 def read_cards(client: Client) -> tuple[HostCard, ...]:
@@ -369,6 +392,7 @@ def publish_card(
     verify: Sequence[str] = (),
     role: str = '',
     test_s: float = 0.0,
+    requests: Mapping[str, float] | None = None,
 ) -> None:
     """Publish this serving host's card, with the *alarms* it raised; a refusal is said, never fatal.
 
@@ -378,7 +402,8 @@ def publish_card(
     ``[serve] parts`` rule, *size* a box's size (what a part larger than any live host is refused against),
     *verify* the contexts this account produces first (:mod:`dev_lab.dev.forgeaffinity`), *role* a cluster
     account's ``[deploy] role`` (:mod:`dev_lab.dev.hpcaccount.spec`), *test_s* its ``[test_budget] test_s``
-    (:func:`dev_lab.dev.testcost.read_budget`; ``0`` for none), read by every host's starvation guard.
+    (:func:`dev_lab.dev.testcost.read_budget`; ``0`` for none), read by every host's starvation guard, *requests* a
+    cluster seat's request bound (:mod:`dev_lab.dev.forgeseatrequest`), read by ``forge try``.
     """
     progress = progress or {}
     built = client(root)
@@ -409,6 +434,7 @@ def publish_card(
             verify=tuple(verify),
             role=role,
             test_s=test_s,
+            requests=dict(requests or {}),
         )
         say(f'[serve] host card {publish(built, card)}')
     except (ForgeCallFailed, ListingIncomplete, HostsIssueLost, OSError) as failed:
@@ -428,3 +454,6 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
         return 1
     emit(f'[hosts] {args.host}: {outcome}')
     return 0
+
+
+__provenance__ = ('original',)

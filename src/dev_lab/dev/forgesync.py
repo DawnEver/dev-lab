@@ -59,6 +59,7 @@ from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.lockcheck import LOCK
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import RelockFailed, door_upgrade, rerender, siblings
+from dev_lab.dev.syncsettle import STEP_FAILED, pending, settle
 from dev_lab.dev.trialmerge import Trial, rev, trial
 
 __all__ = [
@@ -82,13 +83,11 @@ UPSTREAM_SET: Final = 'DOWNSTREAM-SYNCS-INTEGRATION'
 STARTS_FROM_A_COMMIT: Final = 'SYNC-STARTS-FROM-A-COMMIT'
 #: A ref whose trial merge conflicts stops the sync before anything is merged; the owner resolves it.
 STOPS_ON_A_CONFLICT: Final = 'SYNC-STOPS-ON-A-CONFLICT'
-#: A step (fetch, merge commit, relock) failed; a failed merge is aborted and a failed relock restored.
-STEP_FAILED: Final = 'SYNC-STEP-FAILED'
 _RERUN: Final = 'then rerun forge sync'
 
 
 def _refusal(rule: str, cause: str, door: str) -> str:
-    """``<rule>: <cause>`` with ``Door: <door>`` on a line of its own (:func:`dev_lab.dev.walls.has_remedy`)."""
+    """``<rule>: <cause>`` with ``Door: <door>`` on a line of its own (:func:`dev_lab.dev.walls.names_its_door`)."""
     return f'{rule}: {cause}\nDoor: {door}'
 
 
@@ -191,18 +190,22 @@ def sync(root: Path, policy: Policy, refs: Sequence[str] | None = None) -> tuple
     found = plan(root, policy, refs)
     if found.conflicting:
         return found, ()
-    merged = []
+    merged: list[str] = []
     for ref, tried in found.trials:
         if tried.behind == 0:
             continue
-        done = _git(root, 'merge', '--no-ff', '--no-commit', ref)
-        if done.returncode != 0 and (shadowed := _untracked_in_the_way(done)):
-            _adopt(root, ref, shadowed)
-            done = _git(root, 'merge', '--no-ff', '--no-commit', ref)
-        if done.returncode == 0:
-            done = _hooked(root, 'commit', '-q', '--no-edit', *_trailer_args())
+        try:
+            done = _hooked(root, 'merge', '--no-ff', '--no-commit', ref)
+            if done.returncode != 0 and (shadowed := _untracked_in_the_way(done)):
+                _adopt(root, ref, shadowed)
+                done = _hooked(root, 'merge', '--no-ff', '--no-commit', ref)
+            if done.returncode == 0:
+                done = _hooked(root, 'commit', '-q', '--no-edit', *_trailer_args())
+        except subprocess.SubprocessError as exc:
+            raise OSError(_failed_merge(root, ref, merged, ' '.join(str(exc).split()), 'timed out')) from exc
         if done.returncode != 0:
-            raise OSError(_failed_merge(root, ref, merged, done))
+            why = ' '.join((done.stderr or done.stdout).split()) or f'exit {done.returncode}'
+            raise OSError(_failed_merge(root, ref, merged, why, f'exit {done.returncode}'))
         merged.append(ref)
     return found, tuple(merged)
 
@@ -285,7 +288,9 @@ def _hooked(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
     """``git <args>`` for a command that runs the repo's commit hooks: NO TIMEOUT.
 
     The hook runner itself runs them unbounded (:mod:`dev_lab.dev.githooks.runner`); acme-consumer's exceed 30 s
-    (2026-11-07) and a sync's merge commit died on the fixed 30 s (2026-11-13), so any ceiling here is a guess.
+    (2026-11-07) and a sync's merge commit died on the fixed 30 s (2026-11-13), so any ceiling here is a guess. The
+    merge itself rides here too: it writes the worktree, and a 1132-file merge measured 14-17 s on a Windows box
+    (2026-12-03), so the network-sized 30 s stranded a staged merge (#1861).
     """
     argv = [_GIT, *args]
     return _door.run(argv, cwd=root, capture_output=True, text=True, encoding='utf-8', errors='replace', check=False)
@@ -324,17 +329,15 @@ def _adopt(root: Path, ref: str, shadowed: Sequence[str]) -> None:
     emit(f'[sync] adopted {", ".join(shadowed)}: untracked, byte-identical to what {ref} tracks')
 
 
-def _failed_merge(root: Path, ref: str, merged: Sequence[str], done: subprocess.CompletedProcess[str]) -> str:
-    """The state a failed merge of *ref* left -- aborted when uncommitted, else what HEAD holds -- and its door."""
-    why = ' '.join((done.stderr or done.stdout).split()) or f'exit {done.returncode}'
+def _failed_merge(root: Path, ref: str, merged: Sequence[str], why: str, failed: str) -> str:
+    """The state a failed merge of *ref* left and its door: settled when pending (:func:`settle`), else HEAD named."""
     so_far = f'merged so far: {", ".join(merged) or "nothing"}'
-    if _git(root, 'rev-parse', '-q', '--verify', 'MERGE_HEAD').returncode != 0:
+    if pending(_git, root) is None:
         head = _git(root, 'rev-parse', '--short', 'HEAD').stdout.strip()
-        cause = f'git merge {ref} exited {done.returncode} but no merge is pending; HEAD is {head} ({so_far}): {why}'
+        cause = f'git merge {ref} failed ({failed}) but no merge is pending; HEAD is {head} ({so_far}): {why}'
         return _refusal(STEP_FAILED, cause, f'git log -1 {head} to see what HEAD holds, {_RERUN}')
-    _git(root, 'merge', '--abort')
-    cause = f'git merge {ref} was NOT committed (exit {done.returncode}) and was aborted ({so_far}): {why}'
-    return _refusal(STEP_FAILED, cause, f'fix what the commit hooks refused, {_RERUN}')
+    fix = 'fix what the commit hooks refused' if failed.startswith('exit') else 'fix what the cause names'
+    return settle(_git, root, ref, failed, fix=fix, detail=f'{so_far}: {why}')
 
 
 def _trailer_args() -> list[str]:
@@ -404,12 +407,14 @@ def task_refusal(root: Path) -> str | None:
 def _refuse(root: Path, text: str, *, reason: str) -> int:
     """Print one refusal -- rule line, door line, ``details:`` pointer -- and record its wall; exit 2.
 
-    A text naming no rule (a failed fetch, a relock step) is a :data:`STEP_FAILED`: a step failing partway leaves no
-    half-done state (a failed merge is aborted, a failed relock restored), so fixing the cause and rerunning is the
-    door.
+    A text naming no rule (a failed fetch, a relock step) is a :data:`STEP_FAILED`: fixing the cause and rerunning is
+    the door -- unless a merge is pending, which :func:`settle` aborts when it is only the step's own and otherwise
+    names with its two doors (finish or ``git merge --abort``), never "rerun" (#1861).
     """
     if walls.rule_of(text).startswith(walls.UNNAMED):
-        text = _refusal(STEP_FAILED, ' '.join(text.split()), f'fix what the line above names, {_RERUN}')
+        cause = ' '.join(text.split())
+        door = f'fix what the line above names, {_RERUN}'
+        text = settle(_git, root, None, cause) if pending(_git, root) else _refusal(STEP_FAILED, cause, door)
     shown = f'{text}\n{details_for(walls.rule_of(text))}'
     emit(shown, err=True)
     walls.refused_text(root, shown, reason=reason)
@@ -466,3 +471,6 @@ def main(
     did = ', '.join([*(f'merged {ref}' for ref in merged), *(['relocked'] if relocked else [])])
     emit(f'[sync] {did}; now measure what you touched, then push {found.branch}; the forge produces its parts')
     return 0
+
+
+__provenance__ = ('original',)

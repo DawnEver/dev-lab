@@ -21,8 +21,9 @@ from __future__ import annotations
 
 import fnmatch
 import subprocess
+import time
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -33,6 +34,8 @@ from lab_commons.census import processes
 from dev_lab.dev.checkout import (
     _GIT,
     _GIT_TIMEOUT_S,
+    Ancestry,
+    ancestry,
     git_bytes,
     git_out,
     locked_trees,
@@ -42,7 +45,7 @@ from dev_lab.dev.checkout import (
     unmerged_changes,
     worktrees,
 )
-from dev_lab.dev.diskusage import remove_tree
+from dev_lab.dev.diskusage import held_file, remove_tree
 from dev_lab.dev.disposable import disposable_base, unheld_head
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgereview_runtimes import host_runtimes
@@ -50,11 +53,16 @@ from dev_lab.dev.liverun import Census, removal_holders
 from dev_lab.dev.livesession import LIVE_SESSION, live_session
 
 __all__ = [
+    'ASIDE',
+    'DEFERRED',
+    'LIVE_REASON',
     'QUIET_S',
     'UNLANDED_DOORS',
     'Lease',
     'blockers',
     'declared_generated',
+    'delete_whole',
+    'half_removed',
     'orphan_reason',
     'reclaim',
     'reclaimable',
@@ -65,6 +73,12 @@ __all__ = [
     'unlanded_work',
     'untracked_work',
 ]
+
+#: The suffix :func:`delete_whole` moves a tree aside under before deleting it. A directory carrying it is a
+#: deletion ALREADY DECIDED (past the reclaim judgment or the user's approval) that stopped halfway: an interrupted
+#: ``worktrees --remove`` left ``x.reclaiming`` (and, renaming again, ``x.reclaiming.reclaiming``) that git lists
+#: nowhere. The reclaim pass and ``--reap-orphans`` finish it; :func:`delete_whole` resumes it, never renaming twice.
+ASIDE: Final = '.reclaiming'
 
 #: How many paths a kept line names before it counts the rest.
 _SHOWN: Final = 5
@@ -171,14 +185,38 @@ def _squash_landed(tree: Path, holder: str) -> bool:
     return bool(_patch_ids(tree, whole) & _patch_ids(tree, landed))
 
 
-def _landed(tree: Path, branch: str, holders: tuple[str, ...]) -> bool:
-    """CONTENT on a holder (``git cherry`` empty), or -- its origin ref deleted -- squash-merged into one."""
-    if any(unmerged_changes(tree, holder, 'HEAD') == 0 for holder in holders):
+class _OutOfTime(Exception):
+    """The run's deadline passed in the middle of one tree's content check."""
+
+
+def _in_time(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() > deadline:
+        raise _OutOfTime
+
+
+def _landed(tree: Path, branch: str, judge: _Judge) -> bool:
+    """HEAD an ancestor of a holder (the batched read), CONTENT on one (``git cherry`` empty), or a squash of it.
+
+    The cheap ancestry answer comes first; each per-holder content check is taken only while the run has time, and a
+    squash is looked for only when the branch's origin ref is gone.
+    """
+    head = (git_out(tree, 'rev-parse', '--verify', '--quiet', 'HEAD') or '').strip()
+    if head and judge.ancestry is not None and judge.ancestry.held(head):
         return True
+    for holder in judge.holders:
+        _in_time(judge.deadline)
+        if unmerged_changes(tree, holder, 'HEAD') == 0:
+            return True
     if branch == 'detached':
         return False
     track = git_out(tree, 'for-each-ref', '--format=%(upstream:track)', f'refs/heads/{branch}')
-    return (track or '').strip() == '[gone]' and any(_squash_landed(tree, holder) for holder in holders)
+    if (track or '').strip() != '[gone]':
+        return False
+    for holder in judge.holders:
+        _in_time(judge.deadline)
+        if _squash_landed(tree, holder):
+            return True
+    return False
 
 
 def occupancy(*, census: Census = processes, me: int | None = None) -> Callable[[Path], bool]:
@@ -187,7 +225,9 @@ def occupancy(*, census: Census = processes, me: int | None = None) -> Callable[
     return lambda path: bool(removal_holders(path, census=lambda: table, me=me))
 
 
-_LIVE: Final = 'live -- a process works in, executes from or reads it'
+LIVE_REASON: Final = 'live -- a process works in, executes from or reads it'
+#: Why a tree was not judged: the run's time budget ran out first. Never a removal; the next run takes it.
+DEFERRED: Final = 'deferred -- the time budget ran out before this tree was judged; the next run takes it'
 
 
 @dataclass(frozen=True)
@@ -195,6 +235,8 @@ class _Judge:
     holders: tuple[str, ...]
     generated: tuple[str, ...]
     quiet_s: float
+    ancestry: Ancestry | None = None
+    deadline: float | None = None
 
 
 #: The doors of a tree holding unlanded work (D31): it is merged, or the user discards it -- never parked.
@@ -247,7 +289,6 @@ def scrap_unsaved(tree: Path, base: str, generated: tuple[str, ...]) -> str:
 
 
 def _tree_reason(tree: Path, branch: str, judge: _Judge, *, locked: bool) -> str:
-    holders = judge.holders
     if locked:
         return 'locked (git worktree unlock first)'
     base = disposable_base(tree)
@@ -256,8 +297,8 @@ def _tree_reason(tree: Path, branch: str, judge: _Judge, *, locked: bool) -> str
         return unsaved
     if live := live_session(tree, judge.quiet_s):
         return live
-    if not base and not _landed(tree, branch, holders):
-        return f'not landed -- its content is on none of {", ".join(holders)}'
+    if not base and not _landed(tree, branch, judge):
+        return f'not landed -- its content is on none of {", ".join(judge.holders)}'
     return unsaved
 
 
@@ -293,14 +334,22 @@ def runtime_of(tree: Path, runtimes: Mapping[str, Mapping[str, Any]]) -> str:
     )
 
 
+def half_removed(path: Path) -> bool:
+    """True when *path* is a deletion :func:`delete_whole` moved aside and did not finish (:data:`ASIDE`)."""
+    return path.name.endswith(ASIDE)
+
+
 def orphan_reason(orphan: Path, is_occupied: Callable[[Path], bool]) -> str:
     """Why *orphan* stays: occupied, or SEVERED -- it still has a ``.git`` file (incident 2026-10-27).
 
     A directory git no longer lists that holds a ``.git`` FILE was a linked worktree whose repository record is
-    gone (a deleted main checkout, a re-clone): nothing else holds what was never pushed.
+    gone (a deleted main checkout, a re-clone): nothing else holds what was never pushed. A :func:`half_removed`
+    home is no such copy -- its deletion was already decided -- so only a live process keeps it.
     """
     if is_occupied(orphan):
-        return _LIVE
+        return LIVE_REASON
+    if half_removed(orphan):
+        return ''
     return _SEVERED if (orphan / '.git').is_file() else ''
 
 
@@ -312,8 +361,13 @@ def reclaimable(
     occupied: Callable[[Path], bool] | None = None,
     quiet_s: float = QUIET_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
-) -> tuple[Lease, ...] | None:
-    """Every LINKED worktree and orphan directory of *root*, judged; ``None`` when git could not answer.
+    deadline: float | None = None,
+) -> Iterator[Lease] | None:
+    """Every LINKED worktree and orphan directory of *root*, judged ONE AT A TIME; ``None`` when git could not answer.
+
+    The listings are read up front; each lease is judged only when the caller takes it, so a caller says each
+    verdict the moment it exists (measured 2026-12-06, v1: judging 175 trees before the first line was silent for
+    40 min). Past *deadline* (``time.monotonic()``) a tree is not judged at all: its lease carries :data:`DEFERRED`.
 
     A linked worktree (never the main one) is reclaimable iff ALL hold, checked in this order:
 
@@ -339,30 +393,49 @@ def reclaimable(
     if trees is None or locked is None or orphans is None:
         return None
     is_occupied = occupied or occupancy()
-    judge = _Judge(holders, declared_generated(root), quiet_s)
+    judge = _Judge(holders, declared_generated(root), quiet_s, ancestry(root, holders), deadline)
     declared = host_runtimes() if runtimes is None else runtimes
-    leases: list[Lease] = []
-    for path, branch in trees[1:]:
-        tree = path.resolve()
-        reason = _tree_reason(tree, branch, judge, locked=tree in locked) or runtime_of(tree, declared)
-        leases.append(Lease(tree, branch, reason or (_LIVE if is_occupied(tree) else '')))
-    leases += [
-        Lease(orphan, '', runtime_of(orphan, declared) or orphan_reason(orphan, is_occupied)) for orphan in orphans
-    ]
-    return tuple(leases)
+
+    def leases() -> Iterator[Lease]:
+        for path, branch in trees[1:]:
+            tree = path.resolve()
+            try:
+                _in_time(deadline)
+                reason = _tree_reason(tree, branch, judge, locked=tree in locked) or runtime_of(tree, declared)
+            except _OutOfTime:
+                yield Lease(tree, branch, DEFERRED)
+                continue
+            yield Lease(tree, branch, reason or (LIVE_REASON if is_occupied(tree) else ''))
+        for orphan in orphans:
+            yield Lease(orphan, '', runtime_of(orphan, declared) or orphan_reason(orphan, is_occupied))
+
+    return leases()
 
 
-def _removed(tree: Path) -> str:
+def delete_whole(tree: Path) -> str:
     """Delete *tree* all or nothing; ``''`` when gone, else the line saying why it stays and in what state.
 
-    Incident 2026-10-31: a deletion refused partway by a held interpreter left every tracked file deleted. So
-    the tree is first MOVED ASIDE -- Windows refuses to move a directory a process holds, before a byte is gone
-    -- and a deletion that still fails moves it back and restores its tracked files from HEAD.
+    Incident 2026-10-31: a deletion refused partway by a held interpreter left every tracked file deleted. So a
+    tree a process holds an executable image of (:func:`dev_lab.dev.diskusage.held_file`) is kept untouched --
+    Windows lets a directory whose ``python.exe`` runs be moved (measured 2026-12-04: a venv moved aside and gutted
+    around its running interpreter), and nothing restores its untracked files. A free tree is MOVED ASIDE first,
+    and a deletion that still fails moves it back and restores its tracked files from HEAD. A tree already
+    carrying :data:`ASIDE` is a removal that stopped halfway: it is resumed in place, never renamed again.
     """
-    aside = tree.with_name(f'{tree.name}.reclaiming')
+    if held := held_file(tree):
+        return f'kept     {{label}}  (in use -- a process holds {held}; nothing was deleted)'
+    if half_removed(tree):
+        try:
+            remove_tree(tree)
+        except OSError as error:
+            return f'FAILED   {{label}}  ({error}; left half-deleted at {tree}, the next run resumes it)'
+        return ''
+    aside = tree.with_name(f'{tree.name}{ASIDE}')
     link = tree / '.git'
     gitfile = link.read_bytes() if link.is_file() else None
     try:
+        if aside.exists():  # an earlier removal of the same name stopped halfway: finish it first
+            remove_tree(aside)
         tree.rename(aside)
     except OSError as error:
         return f'kept     {{label}}  (in use -- {error}; nothing was deleted)'
@@ -396,7 +469,7 @@ def _taken(root: Path, tree: Path, label: str) -> tuple[str, str]:
     """Delete a reclaimable *tree*, its ``output/`` with it (NO-BACKUP-COPIES: nothing moves home); line, verdict."""
     if unmoved := repository_at(root, tree):
         return f'kept     {label}  ({unmoved}; nothing was deleted)', _kind(unmoved)
-    if refused := _removed(tree):
+    if refused := delete_whole(tree):
         line = refused.replace('{label}', label)
         return line, 'in use' if line.startswith('kept') else 'failed'
     return f'removed  {label}', 'removed'
@@ -407,13 +480,13 @@ def removed_approved(root: Path, tree: Path, *, quiet_s: float = QUIET_S) -> str
 
     The approval replaces only the landed-and-clean judgment: the main checkout or a repository, a live session
     (a HEAD moved within *quiet_s*, :func:`dev_lab.dev.livesession.live_session`) still refuse, and the delete is
-    the same all-or-nothing :func:`_removed`.
+    the same all-or-nothing :func:`delete_whole`.
     """
     if refused := repository_at(root, tree):
         return refused
     if live := live_session(tree, quiet_s):
         return live
-    if refused := _removed(tree):
+    if refused := delete_whole(tree):
         return refused.replace('{label}', str(tree))
     git_out(root, 'worktree', 'prune')
     return ''
@@ -423,6 +496,21 @@ def _summary(counts: Mapping[str, int], kept: Mapping[str, int]) -> str:
     done = ', '.join(f'{verb} {n}' for verb, n in counts.items())
     why = ', '.join(f'{kind} {n}' for kind, n in sorted(kept.items()))
     return f'summary  {done}, kept {sum(kept.values())}' + (f' ({why})' if why else '')
+
+
+def _lease_line(
+    root: Path, lease: Lease, label: str, *, apply: bool, limit: int | None, removed: int
+) -> tuple[str, str]:
+    """One lease's line and verdict: deferred (out of time, or *removed* reached *limit*), kept, prunable, or taken."""
+    if lease.reason == DEFERRED:
+        return f'deferred {label}  (time budget reached; the next run takes it)', 'deferred'
+    if not lease.reclaimable:
+        return f'kept     {label}  ({lease.reason})', _kind(lease.reason)
+    if not apply:
+        return f'prunable {label}', 'prunable'
+    if limit is not None and removed >= limit:
+        return f'deferred {label}  (batch of {limit} reached)', 'deferred'
+    return _taken(root, lease.path, label)
 
 
 def reclaim(
@@ -435,33 +523,37 @@ def reclaim(
     limit: int | None = None,
     quiet_s: float = QUIET_S,
     runtimes: Mapping[str, Mapping[str, Any]] | None = None,
+    say: Callable[[str], None] | None = None,
+    deadline: float | None = None,
 ) -> tuple[str, ...] | None:
     """Remove every reclaimable lease; one line per lease, then a summary line. ``None``: unreadable.
+
+    *say* hears each line the moment it is decided, so a long run is never silent.
+
 
     A reclaimable lease is deleted WHOLE, its ``output/`` included -- regenerable logs and cache; nothing moves
     into the main checkout (NO-BACKUP-COPIES, user 2026-11-23: moving outputs home was a backup) -- and git's
     registration is pruned. A removed tree's branch stays for ``dev_lab.dev.branchset.apply_local``, which
     deletes it pinned to its sha. *runtimes* is :func:`reclaimable`'s. Without *apply* nothing is touched;
-    past *limit* removals the rest are ``deferred`` to a later run. The last line counts the verdicts and every
+    past *limit* removals, or past *deadline* (``time.monotonic()``, :func:`reclaimable`), the rest are
+    ``deferred`` to a later run. The last line counts the verdicts and every
     kept tree BY REASON, so what stays is visible at a glance.
     """
-    leases = reclaimable(root, holders, home=home, occupied=occupied, quiet_s=quiet_s, runtimes=runtimes)
+    leases = reclaimable(
+        root, holders, home=home, occupied=occupied, quiet_s=quiet_s, runtimes=runtimes, deadline=deadline
+    )
     if leases is None:
         return None
     out: list[str] = []
-    counts = {'removed': 0, 'deferred': 0, 'failed': 0} if apply else {'prunable': 0}
+    counts = {'removed': 0, 'deferred': 0, 'failed': 0} if apply else {'prunable': 0, 'deferred': 0}
     kept: dict[str, int] = {}
     for lease in leases:
-        label = f'{lease.path}  [{lease.branch}]' if lease.branch else f'{lease.path}  (unregistered)'
-        if not lease.reclaimable:
-            line, verdict = f'kept     {label}  ({lease.reason})', _kind(lease.reason)
-        elif not apply:
-            line, verdict = f'prunable {label}', 'prunable'
-        elif limit is not None and counts['removed'] >= limit:
-            line, verdict = f'deferred {label}  (batch of {limit} reached)', 'deferred'
-        else:
-            line, verdict = _taken(root, lease.path, label)
+        bare = '(half-removed: finishing its deletion)' if half_removed(lease.path) else '(unregistered)'
+        label = f'{lease.path}  [{lease.branch}]' if lease.branch else f'{lease.path}  {bare}'
+        line, verdict = _lease_line(root, lease, label, apply=apply, limit=limit, removed=counts.get('removed', 0))
         out.append(line)
+        if say:
+            say(line)
         if verdict in counts:
             counts[verdict] += 1
         else:
@@ -469,4 +561,7 @@ def reclaim(
     if apply:
         git_out(root, 'worktree', 'prune')
     shown = {verb: n for verb, n in counts.items() if n or verb in {'removed', 'prunable'}}
-    return (*out, _summary(shown, kept))
+    summary = _summary(shown, kept)
+    if say:
+        say(summary)
+    return (*out, summary)

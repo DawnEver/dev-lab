@@ -17,7 +17,7 @@ from lab_commons.compute.model import INTEGRATION, PR
 
 from dev_lab.dev import forgeschedule
 from dev_lab.dev._forge_records import PullRequest
-from dev_lab.dev.forgeschedule import _part_refs, coalesced, load_schedule
+from dev_lab.dev.forgeschedule import coalesced, load_schedule, served_refs
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.lanepolicy import load_policy
 
@@ -70,7 +70,7 @@ def _served(
     repo: Path, monkeypatch: pytest.MonkeyPatch, pulls: tuple[PullRequest, ...] = ()
 ) -> list[tuple[str, str, str, tuple[str, ...], int, str]]:
     monkeypatch.setattr(forgeschedule, 'pr_list', lambda _client: pulls)
-    return _part_refs(repo, cast('Client', object()), load_schedule(repo), load_policy(repo), say=lambda _: None)
+    return served_refs(repo, cast('Client', object()), load_schedule(repo), load_policy(repo), say=lambda _: None)
 
 
 def test_only_the_integration_tip_is_served_not_the_heads_it_superseded(tmp_path, monkeypatch) -> None:
@@ -101,10 +101,10 @@ def test_a_draft_pr_head_is_queued_as_a_pr(tmp_path, monkeypatch) -> None:
     """
     repo = _repo(tmp_path)
     _publish(repo)
-    draft = PullRequest(7, 't', 'open', '', 'u', 'me', 'pr/x/draft', _INTEGRATION, 'd' * 40, draft=True)
+    draft = PullRequest(7, 't', 'open', '', 'u', 'me', 'pr/x/integration', _INTEGRATION, 'd' * 40, draft=True)
     elsewhere = PullRequest(8, 't', 'open', '', 'u', 'me', 'pr/x/other', 'main', 'e' * 40)
     served = {(ref, sha, kind) for ref, sha, kind, *_ in _served(repo, monkeypatch, (draft, elsewhere))}
-    assert ('pr/x/draft', 'd' * 40, PR) in served
+    assert ('pr/x/integration', 'd' * 40, PR) in served
     assert not any(ref == 'pr/x/other' for ref, *_ in served)
 
 
@@ -128,3 +128,26 @@ def test_a_declared_train_ref_is_served_as_a_pr_head_for_its_cargo_part_alone(tm
     served = {(ref, sha, kind) for ref, sha, kind, *_ in _served(repo, monkeypatch)}
     assert ('pr/t/train-bh', train, PR) in served
     assert not any(ref == 'pr/t/feature' for ref, *_ in served)
+
+
+def test_task_integration_tips_are_pr_heads_and_a_per_feature_head_is_no_candidate(tmp_path, monkeypatch) -> None:
+    """D558: a task lands only through ``pr/<task>/integration``.
+
+    Measured 2026-12-07: the hosts spent their claims on old per-feature PR heads (oldest first in the PR tier)
+    while every task integration tip waited unclaimed, some for 31 h. A task integration tip is a PR head with or
+    without an open PR; a per-feature head is no candidate, its PR open or not (the user, 2026-12-07: every useless
+    HPC run goes). PLANTED CONTROL: the integration branch itself is still served.
+    """
+    repo = _repo(tmp_path)
+    _publish(repo)
+    tip = _commit(repo, 'tip', '2026-11-30T12:00:00+00:00')
+    for ref in ('pr/a/integration', 'pr/b/integration', 'pr/v1/old-feature', 'pr/v1/orphan-feature'):
+        _git(repo, 'update-ref', f'refs/remotes/origin/{ref}', tip)
+    with_pr = PullRequest(9, 't', 'open', '', 'u', 'me', 'pr/b/integration', _INTEGRATION, tip)
+    feature = PullRequest(3, 't', 'open', '', 'u', 'me', 'pr/v1/old-feature', _INTEGRATION, tip)
+    served = {ref: kind for ref, _sha, kind, *_ in _served(repo, monkeypatch, (with_pr, feature))}
+    assert served['pr/a/integration'] == PR
+    assert served['pr/b/integration'] == PR
+    assert 'pr/v1/old-feature' not in served
+    assert 'pr/v1/orphan-feature' not in served
+    assert served[_INTEGRATION] == INTEGRATION

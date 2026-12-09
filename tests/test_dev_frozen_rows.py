@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dev_lab.dev._frozen_rows import Citation, citation_problems
+from dev_lab.dev._frozen_rows import DOOR, Citation, citation_problems, row_changes
 
 #: v1-migration D246 exactly as journaled (#1872): a titled row whose title is followed by ``(user, <date>; ...``.
 D246 = (
@@ -56,3 +56,60 @@ def test_a_row_opening_with_user_is_a_user_ruling() -> None:
 def test_a_row_not_in_the_users_words_is_refused() -> None:
     (said,) = _problems('- 2026-11-28 D246: Vendor words out of the case (agent proposal; users asked later)')
     assert 'is not a user ruling' in said
+
+
+def test_a_proposed_batch_title_followed_by_user_is_a_user_ruling() -> None:
+    assert _problems('- 2026-12-03 D246: PROPOSED batch 4 (user, 2026-12-03, accepted as recommended): rows 1-9') == []
+
+
+def test_user_only_in_a_later_sentence_is_refused() -> None:
+    (said,) = _problems('- 2026-11-28 D246: Agent proposal. The user later said (user, 2026-11-29) nothing')
+    assert '(user' in said
+    assert 'first sentence' in said
+
+
+def test_a_quoted_user_marker_is_refused() -> None:
+    (said,) = _problems("- 2026-11-28 D246: Agent quotes '(user, 2026-11-28)' from another row")
+    assert 'is not a user ruling' in said
+    (said,) = _problems('- 2026-11-28 D246: Agent quotes "(user) yes" from another row')
+    assert 'is not a user ruling' in said
+
+
+_A = '[[adm]]  # RULED (D1)\ncarrier = ["mesh"]\n'
+_B = '[[adm]]  # RULED (D1)\ncarrier = ["cells"]\n'
+_P = '[[adm]]  # PROPOSED\ncarrier = ["new"]\n'
+
+
+def test_inserting_a_proposed_array_row_before_ruled_rows_needs_no_ruling() -> None:
+    assert row_changes('s.toml', _A + _B, _P + _A + _P + _B) == []
+
+
+def test_deleting_a_ruled_array_row_is_refused_naming_it() -> None:
+    (need,) = row_changes('s.toml', _A + _B, _P + _B)
+    assert 'carrier = ["mesh"]' in need
+    assert 'deleted' in need
+
+
+def test_editing_a_ruled_array_row_is_refused() -> None:
+    assert len(row_changes('s.toml', _A + _B, _A + _B.replace('cells', 'tubes'))) == 1
+
+
+def test_an_edited_row_with_an_id_is_named_changed() -> None:
+    old = '[[t]]  # RULED\nid = "x"\nv = 1\n'
+    (need,) = row_changes('s.toml', old, _P.replace('adm', 't') + old.replace('v = 1', 'v = 2'))
+    assert 'id = "x"' in need
+    assert 'changed' in need
+
+
+def test_promoting_an_array_row_to_ruled_is_refused() -> None:
+    assert len(row_changes('s.toml', _A, _A + _P.replace('PROPOSED', 'RULED (D2)'))) == 1
+
+
+def test_a_ruled_rows_moved_evidence_path_needs_a_ruling_and_the_door_says_how() -> None:
+    """v1 #3058: a LANDED row whose evidence moved is an edit of a RULED row (D401 freezes the row, not its meaning)."""
+    old = '[[item]]  # RULED\nid = "BM-001"\nstatus = "landed"\nevidence = ["tests/a.py"]\n'
+    (need,) = row_changes('m.toml', old, old.replace('tests/a.py', 'tests/b.py'))
+    assert 'id = "BM-001"' in need
+    assert 'changed' in need
+    for door in ('User-Ruling: <task>/D<n>', 'task decide', 'task ratify', 'git merge', 'cherry-pick', 'task ask'):
+        assert door in DOOR, door

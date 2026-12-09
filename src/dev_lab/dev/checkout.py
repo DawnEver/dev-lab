@@ -44,7 +44,9 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Final
 
@@ -55,9 +57,11 @@ from dev_lab.dev.storage import worktrees_root
 __all__ = [
     'DEFAULT_PROTECTED',
     'SUBMODULE_DOOR',
+    'Ancestry',
     'Debris',
     'OriginBranch',
     'WorktreeBranch',
+    'ancestry',
     'authority_for',
     'classify',
     'debris',
@@ -238,6 +242,64 @@ def authority_for(root: Path, trunk: str) -> str:
     available, which is what the caller can act on.
     """
     return f'origin/{trunk}' if _has_origin(root, trunk) else trunk
+
+
+@dataclass(frozen=True)
+class Ancestry:
+    """Which ref tips are ancestors of a holder, read in ONE ``for-each-ref --merged`` call per run.
+
+    Measured 2026-12-06 (v1: 175 trees, 1141 refs, 17 holders): asking ``merge-base --is-ancestor`` per tip per holder
+    meant ~19 000 git processes before the first verdict. Every ref tip is answered by the batch; only a sha no ref
+    points at (a detached HEAD) falls back to one ``merge-base`` per holder.
+    """
+
+    root: Path
+    holders: tuple[str, ...]
+    #: Every ref read (``refs/heads/x``) and the commit its tip names, a tag peeled.
+    commits: Mapping[str, str]
+    #: The refs whose tip is reachable from at least one holder.
+    held_refs: frozenset[str]
+
+    @cached_property
+    def _tips(self) -> frozenset[str]:
+        return frozenset(self.commits.values())
+
+    @cached_property
+    def _held(self) -> frozenset[str]:
+        return frozenset(self.commits[ref] for ref in self.held_refs if ref in self.commits)
+
+    def held_ref(self, ref: str) -> bool:
+        """Whether full refname *ref* (``refs/heads/x``) has its tip on a holder; an unread ref is not held."""
+        return ref in self.held_refs
+
+    def held(self, sha: str) -> bool:
+        """Whether commit *sha* is an ancestor of (or equal to) at least one holder."""
+        if sha in self._tips:
+            return sha in self._held
+        return any(git_out(self.root, 'merge-base', '--is-ancestor', sha, h) is not None for h in self.holders)
+
+
+#: The namespaces whose tips :func:`ancestry` reads in one call.
+_TIP_SPACES: Final = ('refs/heads/', 'refs/remotes/origin/', 'refs/tags/')
+_TIP_FORMAT: Final = '--format=%(refname) %(objectname) %(*objectname)'
+
+
+def _tips(out: str) -> dict[str, str]:
+    rows = (line.split() for line in out.splitlines())
+    return {row[0]: row[-1] for row in rows if row[1:]}
+
+
+def ancestry(root: Path, holders: tuple[str, ...]) -> Ancestry | None:
+    """:class:`Ancestry` of *root*'s branch and tag tips against *holders*; ``None`` when git cannot answer.
+
+    git ORs repeated ``--merged`` filters: a ref is listed when its tip is reachable from at least one of them.
+    """
+    every = git_out(root, 'for-each-ref', _TIP_FORMAT, *_TIP_SPACES)
+    merged = [f'--merged={h}' for h in holders]
+    held = git_out(root, 'for-each-ref', _TIP_FORMAT, *merged, *_TIP_SPACES) if holders else ''
+    if every is None or held is None:
+        return None
+    return Ancestry(root, holders, _tips(every), frozenset(_tips(held)))
 
 
 def unmerged_changes(root: Path, base: str, head: str) -> int | None:

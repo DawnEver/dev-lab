@@ -277,14 +277,16 @@ def _main_checkout(root: Path) -> Path | None:
     return gitdir.parent.parent.parent if gitdir.parent.name == 'worktrees' else None
 
 
-def remedy_interpreter(root: Path, *, os_name: str) -> str:
+def remedy_interpreter(root: Path, *, os_name: str, fallback: str | None = None) -> str:
     """The ABSOLUTE interpreter a remedy about *root* names, POSIX-separated.
 
-    The checkout's own pointer ``<root>/.venv``, UNRESOLVED (:func:`door_interpreter` says why);
-    else, for a linked worktree with none,
-    the main checkout's (the one that can bootstrap it); else the running interpreter, which exists -- a printed door
-    never names a missing one (dev-lab #1306: a fresh worktree's remedy named its absent ``.venv``). The JS twin
-    ``remedyPython`` falls back the same way, to the session's.
+    The first that EXISTS of: the checkout's own pointer ``<root>/.venv``, UNRESOLVED (:func:`door_interpreter` says
+    why); for a linked worktree, the main checkout's (v1 #705: never main's ABSENT one); else *fallback*, by default
+    the running interpreter, which exists -- a printed door never names a missing one (dev-lab #1306: a fresh
+    worktree's remedy named its absent ``.venv``).
+    The JS twin ``remedyPython`` sees no running Python: it falls back to the SESSION checkout's interpreter, else
+    to the bootstrap to run first, so a caller predicting what the engine prints passes that
+    (:func:`dev_lab.dev.famtests.agentguard.reason_for`).
     """
     tail = VENV_LAYOUTS[os_name][1:]
     own = Path(root).absolute().joinpath(POINTER, *tail)
@@ -293,7 +295,7 @@ def remedy_interpreter(root: Path, *, os_name: str) -> str:
     main = _main_checkout(Path(root).absolute())
     if main is not None and main.joinpath(POINTER, *tail).is_file():
         return main.joinpath(POINTER, *tail).as_posix()
-    return running_interpreter()
+    return running_interpreter() if fallback is None else fallback
 
 
 #: A RELATIVE venv interpreter: one no path segment precedes, so ``<checkout>/.venv/...`` is left alone.
@@ -310,12 +312,15 @@ def slotted(command: str) -> str:
     return _RELATIVE_SPELLING.sub(PYTHON_SLOT, command)
 
 
-def expand_interpreter(text: str, root: Path, *, os_name: str) -> str:
-    """*text* with the slots filled: :data:`DOOR_SLOT` by the running interpreter, the others by the target's."""
+def expand_interpreter(text: str, root: Path, *, os_name: str, fallback: str | None = None) -> str:
+    """*text* with the slots filled: :data:`DOOR_SLOT` by the running interpreter, the others by the target's.
+
+    *fallback* is :func:`remedy_interpreter`'s: what the target slots name when *root* has no interpreter.
+    """
     text = text.replace(DOOR_SLOT, running_interpreter())
     if PYTHON_SLOT not in text and VENV_PYTHON_SLOT not in text:
         return text
-    interpreter = remedy_interpreter(root, os_name=os_name)
+    interpreter = remedy_interpreter(root, os_name=os_name, fallback=fallback)
     return text.replace(PYTHON_SLOT, interpreter).replace(VENV_PYTHON_SLOT, interpreter)
 
 

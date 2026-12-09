@@ -8,9 +8,10 @@ from typing import TYPE_CHECKING
 import lab_commons.launch as _door
 import pytest
 
-from dev_lab.dev import verify
+from dev_lab.dev import changeselect
 from dev_lab.dev.changeselect import changed_paths, select
 from dev_lab.dev.footprint import Footprints
+from dev_lab.dev.producer import ProducerExit
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -72,16 +73,16 @@ def test_the_working_tree_is_read_new_tests_and_edits_included(root: Path) -> No
 def test_verify_changed_runs_the_selection_and_says_when_it_selects_nothing(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(verify, 'changed_paths', lambda _root, _range: ['src/pkg/b.py'])
-    assert verify._changed_selection(root, '') == ('tests/test_a.py', 'tests/test_b.py')
-    monkeypatch.setattr(verify, 'changed_paths', lambda _root, _range: ['src/pkg/lonely.py'])
-    assert verify._changed_selection(root, '') == verify.EXIT_CODES[verify.Conclusion.PASS]
-    monkeypatch.setattr(verify, 'changed_paths', lambda _root, _range: ['pyproject.toml'])
-    assert verify._changed_selection(root, '') == ()  # the whole suite is no selection: the producer's rule holds
+    monkeypatch.setattr(changeselect, 'changed_paths', lambda _root, _range: ['src/pkg/b.py'])
+    assert changeselect.changed_selection(root, '') == ('tests/test_a.py', 'tests/test_b.py')
+    monkeypatch.setattr(changeselect, 'changed_paths', lambda _root, _range: ['src/pkg/lonely.py'])
+    assert changeselect.changed_selection(root, '') == ProducerExit.PASS
+    monkeypatch.setattr(changeselect, 'changed_paths', lambda _root, _range: ['pyproject.toml'])
+    assert changeselect.changed_selection(root, '') == ()  # the whole suite is no selection: the producer's rule holds
 
     def refused(_root: Path, _range: str) -> list[str]:
         why = 'git diff bad failed'
         raise ValueError(why)
 
-    monkeypatch.setattr(verify, 'changed_paths', refused)
-    assert verify._changed_selection(root, 'bad') == 2
+    monkeypatch.setattr(changeselect, 'changed_paths', refused)
+    assert changeselect.changed_selection(root, 'bad') == 2

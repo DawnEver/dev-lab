@@ -16,7 +16,8 @@ if TYPE_CHECKING:
     from lab_commons.census import Process
 
 __all__ = [
-    'FORGE_HEARER', 'WATCH', 'describe', 'is_session', 'is_transient', 'is_viewer', 'is_watch', 'label',
+    'COMMAND_WIDTH', 'FORGE_HEARER', 'WATCH', 'command', 'describe', 'is_session', 'is_transient', 'is_viewer',
+    'is_watch', 'label',
     'session_command', 'ssh_holder_dest',
 ]  # fmt: skip
 
@@ -96,6 +97,24 @@ def label(one: Process) -> str:
     return module[1] if module else program
 
 
+#: How much of a holder's command line a message carries: enough to tell whose run it is, never a wall of text.
+COMMAND_WIDTH: Final = 72
+
+
+def command(one: Process) -> str:
+    """*one*'s command line, its program shortened to its stem and cut at :data:`COMMAND_WIDTH` -- who to tell."""
+    words = (one.command_line or one.executable or '?').split()
+    text = ' '.join([Path(words[0].strip('"')).stem, *words[1:]]) if words else '?'
+    return text if len(text) <= COMMAND_WIDTH else f'{text[: COMMAND_WIDTH - 3]}...'
+
+
 def describe(runs: Iterable[Process]) -> str:
-    """One line per holder: its pid and short label -- what the reader waits for, never its full command line."""
-    return '\n'.join(f'  live run: pid {one.pid} ({label(one)})' for one in runs)
+    """One line per holder: its pid and what it is -- a session or watch by kind, any other run by its command line.
+
+    A pid alone cannot be told apart (``pid 36860 (bash)``); its truncated command line names whose run it is.
+    """
+
+    def what(one: Process) -> str:
+        return label(one) if is_session(one) or is_watch(one) else command(one)
+
+    return '\n'.join(f'  live run: pid {one.pid} ({what(one)})' for one in runs)

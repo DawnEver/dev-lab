@@ -166,14 +166,16 @@ def test_list_names_entries_oldest_first_and_discard_deletes_only_scratch_one_of
     rows = capsys.readouterr().out.splitlines()
     assert [row.split()[-1] for row in rows] == ['scratch/b.py', 'scratch/a.py']
     with pytest.raises(ValueError, match=r'src/keep.py'):
-        discard_scratch(['src/keep.py'], root=tmp_path)
+        discard_scratch('src/keep.py', 'run-output', root=tmp_path)
     with pytest.raises(ValueError, match='README'):
-        discard_scratch([f'scratch/{SCRATCH_README}'], root=tmp_path)
-    assert main(['discard', 'scratch/b.py', str(tmp_path / 'scratch' / 'a.py')]) == 0
+        discard_scratch(f'scratch/{SCRATCH_README}', 'run-output', root=tmp_path)
+    assert main(['discard', 'scratch/b.py', str(tmp_path / 'scratch' / 'a.py')]) == 2, 'one entry per discard'
+    assert main(['discard', 'scratch/b.py', '--as', 'promoted']) == 0
+    assert main(['discard', str(tmp_path / 'scratch' / 'a.py'), '--as', 'promoted']) == 0
     assert not (tmp_path / 'scratch/a.py').exists()
     assert not (tmp_path / 'scratch/b.py').exists()
     assert (tmp_path / 'src/keep.py').exists()
-    assert main(['discard', 'src/keep.py']) == 2
+    assert main(['discard', 'src/keep.py', '--as', 'run-output']) == 2
     assert (tmp_path / 'src/keep.py').exists()
 
 
@@ -184,7 +186,7 @@ def test_a_checkout_with_no_layout_uses_the_family_scratch(tmp_path, monkeypatch
     _plant(tmp_path, 'scratch/probe.py', age_days=1.0)
     assert main(['list']) == 0
     assert capsys.readouterr().out.split()[-1] == 'scratch/probe.py'
-    assert main(['discard', 'scratch/probe.py']) == 0
+    assert main(['discard', 'scratch/probe.py', '--as', 'promoted']) == 0
     assert not (tmp_path / 'scratch/probe.py').exists()
     assert main(['bogus']) == 2
 

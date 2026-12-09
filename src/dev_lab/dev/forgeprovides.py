@@ -63,3 +63,6 @@ def unserved(needs: Collection[str], hosts: Sequence[frozenset[str]]) -> str:
         return f'{NO_HOST} serves it'
     missing = sorted(name for name in wanted if not any(name in have for have in hosts))
     return f'{NO_PROVIDER} {missing[0] if missing else "+".join(sorted(wanted))}'
+
+
+__provenance__ = ('original',)

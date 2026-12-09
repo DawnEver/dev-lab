@@ -129,6 +129,16 @@ def test_an_unstamped_native_refuses_and_a_pure_editable_never_does(tmp_path: Pa
     assert buildidentity.refusal(_dists(_site(tmp_path / 'pure', 'lib', root / 'lib'))) is None
 
 
+def test_the_stale_native_refusal_names_a_door_a_seat_that_never_builds_native_can_use(tmp_path: Path) -> None:
+    """D73: a seat holding native builds back cannot take ``dep --sync``; the wall names push + forge verdict."""
+    root = _repo(tmp_path)
+    why = buildidentity.refusal(_dists(_site(tmp_path, 'native', root / 'rust' / 'pybind' / 'native')))
+    assert why is not None
+    assert 'push' in why
+    assert 'VERDICTS-FROM-THE-FORGE' in why
+    assert 'do not import' in why  # the import-scoped targeted run is named as the other door
+
+
 def test_dep_stamps_the_declared_natives_with_the_identity_it_built_from(tmp_path: Path) -> None:
     """The declared editable natives (``[tool.uv.sources]``) are read before the build and stamped after it."""
     root = _repo(tmp_path)
@@ -342,6 +352,7 @@ def test_a_targeted_test_whose_closure_imports_the_native_is_still_refused(tmp_p
         why, note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
         assert why is not None
         assert '--sync' in why
+        assert 'tests/test_native.py reaches native import(s): native' in why
         assert note is None
 
 
@@ -352,10 +363,59 @@ def test_an_untargeted_run_over_a_stale_native_is_still_refused(tmp_path: Path) 
     assert note is None
 
 
-def test_a_selection_whose_closure_cannot_be_read_fails_closed(tmp_path: Path) -> None:
-    """A test reading the repo by path has an EVERYTHING footprint; a non-Python selection has none at all."""
+def test_a_targeted_test_names_the_module_importing_the_native_and_where(tmp_path: Path) -> None:
+    """The refusal names WHICH module imports the native, and whether at module level or inside a function."""
     root, dists = _scoped(tmp_path)
-    (root / 'tests' / 'test_path.py').write_text('X = __file__\n', encoding='utf-8')
-    for selected in (('tests/test_path.py',), ('README',)):
+    (root / 'tests' / 'conftest.py').write_text('def fixture():\n    import native\n', encoding='utf-8')
+    why, _note = nativescope.refusal(root, ('tests/test_native.py',), targeted=True, distributions=dists)
+    assert why is not None
+    assert 'lib/fast.py imports native at module level' in why
+    assert 'tests/conftest.py imports native inside fixture()' in why
+
+
+def test_a_path_read_cannot_import_a_native_so_it_is_admitted(tmp_path: Path) -> None:
+    """A read by path (``__file__``, a data literal) loads no extension, so it is admitted.
+
+    It widens the CARRY footprint, never the
+    native question -- reading a file loads no extension, and the imports past it are still walked.
+    """
+    root, dists = _scoped(tmp_path)
+    (root / 'lib' / 'pathprobe.py').write_text('X = __file__\n', encoding='utf-8')
+    (root / 'tests' / 'test_path.py').write_text('from lib import pathprobe\n', encoding='utf-8')
+    why, note = nativescope.refusal(root, ('tests/test_path.py',), targeted=True, distributions=dists)
+    assert why is None
+    assert note is not None
+    (root / 'lib' / 'pathprobe.py').write_text('X = __file__\nfrom lib import fast\n', encoding='utf-8')
+    why, _note = nativescope.refusal(root, ('tests/test_path.py',), targeted=True, distributions=dists)
+    assert why is not None, 'PLANTED CONTROL: a native import BEYOND the path-reading module is still reached'
+    assert 'lib/fast.py imports native at module level' in why
+
+
+def test_a_dynamic_import_or_a_non_python_selection_fails_closed(tmp_path: Path) -> None:
+    """A dynamic import, or a non-Python selection, keeps the refusal.
+
+    A module importing by a name the AST cannot see (``import_module``, a subprocess) is named with its mechanism,
+    naming the module and the mechanism; carry.reads is NOT its door (it bounds reads, not imports).
+    """
+    root, dists = _scoped(tmp_path)
+    (root / 'lib' / 'reads.py').write_text('from importlib.resources import files\n', encoding='utf-8')
+    (root / 'tests' / 'test_reads.py').write_text('from lib import reads\n', encoding='utf-8')
+    assert nativescope.refusal(root, ('tests/test_reads.py',), targeted=True, distributions=dists)[0] is None, (
+        'importlib.resources reads; it imports nothing'
+    )
+    (root / 'lib' / 'dyn.py').write_text('import importlib\nM = importlib.import_module("x")\n', encoding='utf-8')
+    (root / 'tests' / 'test_dyn.py').write_text('from lib import dyn\n', encoding='utf-8')
+    for selected in (('tests/test_dyn.py',), ('README',)):
         why, _note = nativescope.refusal(root, selected, targeted=True, distributions=dists)
         assert why is not None
+        if selected == ('tests/test_dyn.py',):
+            assert 'lib/dyn.py can import dynamically (import_module)' in why
+            assert 'carry.reads' not in why
+
+    why, note = nativescope.refusal(
+        root, ('tests/test_dyn.py', 'tests/test_native.py', 'tests/test_dyn.py'), targeted=True, distributions=dists
+    )
+    assert why is not None
+    assert why.count('tests/test_dyn.py: lib/dyn.py can import dynamically') == 1
+    assert 'tests/test_native.py reaches native import(s): native' in why
+    assert note is None

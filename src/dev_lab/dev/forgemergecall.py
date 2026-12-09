@@ -217,3 +217,7 @@ def _delete_head(client: Client, branch: str) -> None:
     except ForgeCallFailed as refused:
         if not _gone(refused):
             raise
+
+
+# ORIGINAL: split out of forgemerge inside the kit by responsibility (2026-11-13); no consumer held them.
+__provenance__ = ('original',)

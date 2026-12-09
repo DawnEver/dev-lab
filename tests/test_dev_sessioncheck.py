@@ -20,6 +20,8 @@ from dev_lab.dev import machinehooks, sessioncheck, sessionlanes
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import pytest
+
 _GIT = shutil.which('git') or 'git'
 _DECLARED = '[tool.dev_lab.integrator]\nintegration = "integrate/main"\n'
 
@@ -93,12 +95,48 @@ def test_lane_with_unpushed_and_uncommitted_work_is_reported(tmp_path: Path) -> 
     assert sessionlanes.leftovers(root, since=0.0) == []
 
 
+def test_a_landed_lane_whose_branch_was_deleted_is_not_a_leftover(tmp_path: Path) -> None:
+    """A lane whose commits an origin branch (integration) holds has nothing to push, whatever its own branch.
+
+    CONTROL: the same lane before integration holds its commit is reported as never pushed.
+    """
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
+    (lane / 'pyproject.toml').write_text(_DECLARED + '# edit\n', encoding='utf-8')
+    _git(lane, 'commit', '-q', '-am', 'c2')
+    assert any('never been pushed' in line for line in sessionlanes.leftovers(root, since=0.0))
+    _git(root, 'update-ref', 'refs/remotes/origin/integrate/main', 'pr/t/f')
+    assert sessionlanes.leftovers(root, since=0.0) == []
+
+
 def test_lane_untouched_since_the_session_began_is_not_this_sessions(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     lane = tmp_path / 'lane'
     _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
     (lane / 'pyproject.toml').write_text('dirty\n', encoding='utf-8')
     assert sessionlanes.leftovers(root, since=4e9) == []
+
+
+def test_stop_reads_untouched_stamps_without_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _repo(tmp_path)
+    first = tmp_path / 'lane with spaces'
+    second = tmp_path / 'second'
+    for lane in (first, second):
+        _git(root, 'worktree', 'add', '-q', '--detach', str(lane))
+    (first / 'pyproject.toml').write_text('dirty\n', encoding='utf-8')
+    original = sessionlanes.git_answer
+    calls: list[Path] = []
+
+    def counted(tree: Path, *args: str, **kwargs: float) -> tuple[str | None, str]:
+        calls.append(tree)
+        return original(tree, *args, **kwargs)
+
+    monkeypatch.setattr(sessionlanes, 'git_answer', counted)
+    assert sessionlanes.leftovers(root, since=4e9) == []
+    assert not {first, second}.intersection(calls)
+    shared = sessionlanes.leftovers(root, since=0.0, own=root)
+    assert any(first.as_posix() in line and 'lane owner only' in line for line in shared)
 
 
 def test_trampoline_runs_the_machine_checks_in_the_stable_interpreter(tmp_path: Path) -> None:
@@ -128,3 +166,26 @@ def test_trampoline_runs_in_process_when_no_stable_interpreter(tmp_path: Path) -
     payload = json.dumps({'cwd': str(root)})
     machinehooks.main(['SessionStart'], stdin=StringIO(payload), out=out, stable=lambda: sys.executable)
     assert 'detached' in out.getvalue()
+
+
+def test_the_leftover_census_runs_only_read_only_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A census killed at its budget mid ``git status`` left a stale ``index.lock`` in a lane (2026-12-07).
+
+    PLANTED CONTROL: the lane is dirty, so the census does run its status there.
+    """
+    root = _repo(tmp_path)
+    lane = tmp_path / 'lane'
+    _git(root, 'worktree', 'add', '-q', '-b', 'pr/t/f', str(lane), 'integrate/main')
+    (lane / 'pyproject.toml').write_text(_DECLARED + '# edit\n', encoding='utf-8')
+    original = sessionlanes.git_answer
+    argvs: list[tuple[str, ...]] = []
+
+    def recorded(tree: Path, *args: str, **kwargs: float) -> tuple[str | None, str]:
+        argvs.append(args)
+        return original(tree, *args, **kwargs)
+
+    monkeypatch.setattr(sessionlanes, 'git_answer', recorded)
+    said = sessionlanes.leftovers(root, since=0.0, budget_s=60.0)
+    assert any('uncommitted' in line for line in said), said
+    assert any('status' in args for args in argvs)
+    assert all(args[0] == '--no-optional-locks' for args in argvs), argvs

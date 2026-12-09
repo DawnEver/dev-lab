@@ -50,7 +50,7 @@ from __future__ import annotations
 
 import re
 import shutil
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Final
@@ -89,6 +89,7 @@ __all__ = [
     'guard',
     'lint',
     'tracked_files',
+    'tracked_texts',
     'unadopted',
     'unresolved',
 ]
@@ -378,6 +379,41 @@ def tracked_files(root: Path) -> frozenset[str]:
         msg = f'git ls-files failed in {root}: {done.stderr.strip() or done.returncode}'
         raise UnenforceableRule(msg)
     return frozenset(done.stdout.splitlines())
+
+
+#: Git's own binary test: a NUL in the first 8000 bytes (what ``git grep -I`` skips).
+_BINARY_PROBE: Final = 8000
+
+
+def tracked_texts(root: Path, judged: Callable[[str], bool], *, ascii_too: bool = True) -> Iterator[tuple[str, str]]:
+    """``(name, text)`` of every tracked text file under *root* whose name *judged* accepts, streamed.
+
+    The portable scan the always-on checks share instead of ``git grep -P``, which a git built without
+    PCRE (the HPC verification hosts) refuses as a usage error. Names come from ONE ``git ls-files -z``
+    (unquoted, so a non-ASCII name is read, not skipped); each judged working-tree file is read and
+    yielded one at a time. A binary file, one missing from the working copy, and -- with
+    ``ascii_too=False``, for a check hunting only non-ASCII characters -- a pure-ASCII one are skipped.
+    Raises :class:`UnenforceableRule` naming the cause when git is absent or fails.
+    """
+    git = shutil.which('git')
+    if git is None:
+        msg = f'git is not on PATH, so the tracked files under {root} cannot be listed; install git on this host.'
+        raise UnenforceableRule(msg)
+    done = _door.run([git, '-C', str(root), 'ls-files', '-z'], capture_output=True, timeout=120, check=False)
+    if done.returncode != 0:
+        msg = f'git ls-files failed in {root}: {done.stderr.decode("utf-8", "replace").strip() or done.returncode}'
+        raise UnenforceableRule(msg)
+    listed: bytes = done.stdout
+    for name in sorted(filter(None, listed.decode('utf-8', 'surrogateescape').split('\0'))):
+        if not judged(name):
+            continue
+        try:
+            data: bytes = (root / name).read_bytes()
+        except OSError:
+            continue
+        if b'\0' in data[:_BINARY_PROBE] or (not ascii_too and data.isascii()):
+            continue
+        yield name, data.decode('utf-8', 'replace')
 
 
 def lint_selection(config: Path) -> tuple[frozenset[str], frozenset[str]]:

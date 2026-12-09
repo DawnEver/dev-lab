@@ -129,6 +129,12 @@ ALLOWED: Final[dict[Site, str]] = {
         'claimed: bool,',
     ): 'a parametrized case argument: pytest passes it by name, so the positional-bool hazard cannot occur',
     (
+        'src/dev_lab/dev/taskbatch.py',
+        'PLC0415',
+        'from dev_lab.dev import task',
+    ): 'task imports taskbatch at module scope for its batch verbs, so a module-scope import back is a cycle '
+    'that fails at import time; the door is resolved where one batch item runs',
+    (
         'src/dev_lab/dev/forgerequest.py',
         'PLC0415',
         'from dev_lab.dev.forgeunit import unit_request',
@@ -754,7 +760,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'return status(taskjournal.record(folder))',
     ): 'record() returns Record | None and the branch above already proved the folder holds one',
     (
-        'src/dev_lab/dev/taskauthority.py',
+        'src/dev_lab/dev/taskgrantstore.py',
         'PLC0415',
         'from dev_lab.dev.servelock import held',
     ): 'the prompt hook runs on every prompt and imports nothing it does not use',
@@ -764,9 +770,19 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev.taskledger import LedgerUnresolvedError, ledger',
     ): 'same prompt hook: the ledger loads only for a prompt that is a task command',
     (
+        'src/dev_lab/dev/taskproof.py',
+        'PLC0415',
+        'from dev_lab.dev.harness import context',
+    ): 'same prompt hook: the harness context loads only for a task command',
+    (
+        'src/dev_lab/dev/taskproof.py',
+        'PLC0415',
+        'from dev_lab.dev.native_session import session_of',
+    ): 'same prompt hook: the session file loads only when a grant is spent',
+    (
         'src/dev_lab/dev/taskauthority.py',
         'arg-type',
-        'payload = json.load(stdin or sys.stdin)',
+        'raw: object = json.load(stdin or sys.stdin)',
     ): 'sys.stdin is TextIO | None in typeshed; a hook always has one',
     (
         'src/dev_lab/dev/taskgate.py',
@@ -797,7 +813,7 @@ ALLOWED: Final[dict[Site, str]] = {
         'tests/test_dev_storage_run_objects.py',
         'arg-type',
         "assert forgeunit.main(['unit=x'], cwd=_checkout(tmp_path), client=object()) == 2",
-    ): 'planted control: a client that is not one, to prove the refusal happens before any call',
+    ): 'planted control: a client that is not one, to prove the Job is refused before any forge call',
     (
         'tests/test_dev_writeroots.py',
         'S108',
@@ -1090,6 +1106,16 @@ ALLOWED: Final[dict[Site, str]] = {
         'def spy(argv: Sequence[str], **kw: Any) -> subprocess.CompletedProcess[Any]:',
     ): _LAUNCH_KEYWORDS,
     (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def counted(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
+        'tests/test_dev_memoryadds.py',
+        'ANN401',
+        'def slow_probe(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
+    ): _LAUNCH_KEYWORDS,
+    (
         'tests/test_dev_mergeaudit.py',
         'ANN401',
         'def guarded(argv: list[str], **kwargs: Any) -> subprocess.CompletedProcess[bytes]:',
@@ -1136,7 +1162,17 @@ ALLOWED: Final[dict[Site, str]] = {
         'load only to find the stable interpreter'
     ),
     (
-        'src/dev_lab/dev/taskauthority.py',
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import sessioncheck',
+    ): 'same trampoline: Stop never pays the SessionStart checks (repomaint, the venv and dep imports: seconds cold)',
+    (
+        'src/dev_lab/dev/machinehooks.py',
+        'PLC0415',
+        'from dev_lab.dev import sessionlanes',
+    ): 'same trampoline: SessionStart never pays the Stop census and its forge-stamp imports',
+    (
+        'src/dev_lab/dev/taskdecider.py',
         'PLC0415',
         'from dev_lab.dev.native_session import machine_name',
     ): 'same prompt hook: the machine file loads only for a decider check',
@@ -1153,7 +1189,7 @@ ALLOWED: Final[dict[Site, str]] = {
     (
         'src/dev_lab/dev/_frozen_rows.py',
         'PLC0415',
-        'from dev_lab.dev.taskjournal import scan',
+        'from dev_lab.dev.taskjournal import USER_RULING, scan',
     ): "frozen's rows run in the write hook's hot path; only a commit that cites a ruling pays for the journal",
 }
 

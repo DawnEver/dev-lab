@@ -40,7 +40,7 @@ beside a ``src/`` (an exported tree), or a :data:`BACKUP_SUFFIXES` file (a bundl
 its door MERGE-OR-DELETE: land the work through its branch, or delete it; and THE FAMILY'S DATED KINDS
 (:data:`dev_lab.dev.datedlog.FAMILY_KINDS`, the kinds dev-lab's own mechanisms write under
 ``output/logs/<yy>/<mm>/<dd>/``) are rows of every repo's table without being listed there
-(:data:`~dev_lab.dev._layout_table.FAMILY_ROWS`, with the dated levels above them): a repo row naming one is
+(:data:`~dev_lab.dev.layout_table.FAMILY_ROWS`, with the dated levels above them): a repo row naming one is
 refused, and inside one only the family's rows judge, so a repo's open ``<day>/*`` row never widens it. A repo
 lists only its own kinds.
 
@@ -86,10 +86,16 @@ from importlib import metadata
 from pathlib import Path
 from typing import Final
 
+from lab_commons.compute.durable import durable_text
 from lab_commons.log import emit
 
 from dev_lab.dev import floors, gitdirs
-from dev_lab.dev._layout_table import (
+from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
+from dev_lab.dev.agent_wiring import KIT_INSTALLED
+from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
+from dev_lab.dev.disclosure import details_for
+from dev_lab.dev.kitretired import RETIRED, door
+from dev_lab.dev.layout_table import (
     RULE_ID,
     TABLE,
     AmbiguousRowError,
@@ -100,11 +106,6 @@ from dev_lab.dev._layout_table import (
     declared_layout,
     row_for,
 )
-from dev_lab.dev._layout_vendor import doc_site_refusal, vendor_refusal
-from dev_lab.dev.agent_wiring import KIT_INSTALLED
-from dev_lab.dev.codeplace import FAMILY_HOMES, LAYOUT_FILE, PRUNED_NAMES
-from dev_lab.dev.disclosure import details_for
-from dev_lab.dev.kitretired import RETIRED, door
 
 __all__ = [
     'BACKUP_SUFFIXES',
@@ -272,10 +273,7 @@ def _write_journal(path: Path | None, digest: str, dirs: dict[str, list]) -> Non
     if path is None:
         return
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix('.tmp')
-        tmp.write_text(json.dumps({'digest': digest, 'dirs': dirs}), encoding='utf-8')
-        tmp.replace(path)
+        durable_text(path, json.dumps({'digest': digest, 'dirs': dirs}))
     except OSError:
         return  # a journal is a cache: an unwritable one costs the next scan a full walk, never a verdict
 
@@ -291,7 +289,20 @@ def _listing(folder: Path) -> tuple[list[str], list[str]]:
     return sorted(files), sorted(dirs)
 
 
+#: Directories an earlier dev-lab door wrote and the current one no longer does -> what to do with the leftover:
+#: untracked output, never committed, so deleting it loses nothing a door cannot write again.
+RETIRED_OUTPUT: Final = {
+    'output/consent': (
+        'the retired home of `dev_lab.dev.frozen` drafts and request sidecars (now dated consent records, '
+        'output/logs/<yy>/<mm>/<dd>/consent/): untracked output, so delete the directory; a draft still pending is '
+        'drafted again with `python -m dev_lab.dev.frozen draft <file> --from <path>`'
+    ),
+}
+
+
 def _undeclared(rel_dir: str) -> str:
+    if retired := RETIRED_OUTPUT.get('/'.join(rel_dir.split('/')[:2])):
+        return f'{rel_dir}/ is not declared: it is {retired}'
     return (
         f'{rel_dir}/ is not declared: no row of {TABLE} matches it (no inheritance -- every directory declares '
         f'its own row; an open level is an explicit glob row)'
