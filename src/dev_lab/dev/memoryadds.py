@@ -121,6 +121,15 @@ def _git(root: Path, *args: str) -> str:
     return out
 
 
+def _blob(root: Path, rev: str, path: str) -> str:
+    """The text of *path* at *rev*, read by object name.
+
+    ``git show <rev>:<path>`` also stats its argument as a file and dies ``failed to stat ... Filename too long`` on a
+    long memory path in a deep worktree (measured 2026-12-09), refusing a well-formed add.
+    """
+    return _git(root, 'cat-file', 'blob', f'{rev}:{path}')
+
+
 def _changes(root: Path, *spec: str) -> list[tuple[str, str, str]]:
     """``(status, old, new)`` rows of ``git diff -M -C --name-status`` over *spec*."""
     fields = _git(root, 'diff', '-M', '-C', '--name-status', '-z', *spec).split('\0')
@@ -139,7 +148,7 @@ def _without_redacting_renames(
     """*rows* without the memory moves that are admitted redacting renames, as ``R`` or as ``D`` + ``A``."""
 
     def admitted(old: str, new: str) -> bool:
-        before, after = _git(root, 'show', f'{old_rev}:{old}'), _git(root, 'show', f'{new_rev}:{new}')
+        before, after = _blob(root, old_rev, old), _blob(root, new_rev, new)
         return only_renamed_redacting(old, new, before, after)
 
     renamed = {(old, new) for status, old, new in rows if status == 'R' and is_memory(old) and admitted(old, new)}
@@ -219,7 +228,7 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
     out = list(_unapproved_deletions(root, old_rev, new_rev, rows))
     for status, old, new in rows:
         if status in 'AC' and is_memory(new):
-            text = _git(root, 'show', f'{new_rev}:{new}')
+            text = _blob(root, new_rev, new)
             out.extend((*shape_problems(new, text), *merged_entry_problems(new, text, exists)))
         elif status == 'R' and is_memory(new) and not is_memory(old):
             out.append(
@@ -227,7 +236,7 @@ def _judge(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, str, st
                 'archived in the global tasks repo by `python -m dev_lab.dev.task close`, never in a checkout)'
             )
         elif status == 'M' and is_memory(old):
-            before, after = _git(root, 'show', f'{old_rev}:{old}'), _git(root, 'show', f'{new_rev}:{new}')
+            before, after = _blob(root, old_rev, old), _blob(root, new_rev, new)
             if not (
                 only_volatile_stripped(before, after)
                 or only_redacted(before, after)
@@ -283,8 +292,8 @@ def _added_notes(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, s
     out: set[str] = set()
     for status, old, new in rows:
         if status in 'ACM' and is_memory(new) and new.endswith('.md'):
-            before = _git(root, 'show', f'{old_rev}:{old}') if status == 'M' else ''
-            out |= amendment_notes(_git(root, 'show', f'{new_rev}:{new}')) - amendment_notes(before)
+            before = _blob(root, old_rev, old) if status == 'M' else ''
+            out |= amendment_notes(_blob(root, new_rev, new)) - amendment_notes(before)
     return out
 
 
