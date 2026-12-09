@@ -85,6 +85,7 @@ from dev_lab.dev.lockcheck import (
     stale,
     uv_version,
 )
+from dev_lab.dev.nativelane import SCRATCH_KEY
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.dev.trackedrender import RenderRefused
 from dev_lab.dev.venvpointer import current
@@ -234,7 +235,8 @@ def detached_worktree(root: Path, sha: str) -> Iterator[Path]:
     _git(root, 'worktree', 'remove', '--force', '--force', str(tree))  # twice: a killed run's lock too
     shutil.rmtree(tree, ignore_errors=True)  # files a pruned registration left behind
     _git(root, 'worktree', 'prune')
-    _must(root, 'worktree', 'add', '--detach', str(tree), sha)
+    # Its caller bootstraps it: no post-checkout follow may race that bootstrap for the build lock (2026-12-09).
+    _must(root, '-c', f'{SCRATCH_KEY}=false', 'worktree', 'add', '--detach', str(tree), sha)
     try:
         mount_submodules(root, tree)
         yield tree

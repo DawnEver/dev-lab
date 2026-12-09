@@ -39,6 +39,7 @@ from dev_lab.dev.lockcheck import (
     unrendered,
     uv_version,
 )
+from dev_lab.dev.nativelane import SCRATCH_KEY
 from dev_lab.dev.relock import detached_worktree
 
 _GIT = shutil.which('git') or 'git'
@@ -478,6 +479,32 @@ def test_a_relock_tree_a_killed_run_left_registered_is_rebuilt(tmp_path: Path, *
         shutil.rmtree(tree)  # the killed run's tree is gone; its registration is not
         with detached_worktree(repo, sha) as again:
             assert (again / 'a.txt').is_file()
+
+
+def test_the_relock_tree_is_added_as_a_scratch_tree_its_post_checkout_sees(tmp_path: Path) -> None:
+    """The relock bootstraps its own tree: its add declares the scratch key, so post-checkout detaches no race.
+
+    PLANTED CONTROL: the hook reads the key at all -- a plain add in the same repository reads nothing.
+    """
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    _git(repo, 'init', '-q', '-b', 'main')
+    sha = _commit(repo, {'a.txt': 'a'})
+    _commit(repo, {'b.txt': 'b'})
+    seen = tmp_path / 'seen.txt'
+    hooks = tmp_path / 'hooks'
+    hooks.mkdir()
+    (hooks / 'post-checkout').write_text(
+        f'#!/bin/sh\ngit config --get {SCRATCH_KEY} >> "{seen.as_posix()}" || echo unset >> "{seen.as_posix()}"\n',
+        encoding='utf-8',
+    )
+    (hooks / 'post-checkout').chmod(0o755)
+    _git(repo, 'config', 'core.hooksPath', hooks.as_posix())
+    with detached_worktree(repo, sha):
+        pass
+    assert seen.read_text(encoding='utf-8').split() == ['false']
+    _git(repo, 'worktree', 'add', '-q', '--detach', str(tmp_path / 'plain'), sha)
+    assert seen.read_text(encoding='utf-8').split() == ['false', 'unset']
 
 
 def test_a_relock_dir_left_unregistered_is_cleared(tmp_path: Path) -> None:

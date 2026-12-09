@@ -99,6 +99,7 @@ __all__ = [
     'follow',
     'kit_lag',
     'main',
+    'scratch',
     'stale',
     'stamp',
     'toplevel',
@@ -321,6 +322,11 @@ def kit_lag(root: Path, *, now: float, installed: Iterable[Installed] | None = N
     )
 
 
+def scratch(root: Path) -> bool:
+    """Whether *root* declares :data:`~dev_lab.dev.nativelane.SCRATCH_KEY` ``= false`` (config or a creating ``-c``)."""
+    return (git_out(root, 'config', '--type=bool', '--get', nativelane.SCRATCH_KEY) or '').strip() == 'false'
+
+
 def toplevel(cwd: Path) -> Path | None:
     """The checkout *cwd* lies in, or ``None`` outside git."""
     out = (git_out(cwd, 'rev-parse', '--show-toplevel') or '').strip()
@@ -376,7 +382,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
         if root is None:
             return 0
         if args.background or args.session_start or args.checkout:
-            wanted = not venv_python(root).is_file() if args.checkout else due(root)
+            wanted = (not venv_python(root).is_file() and not scratch(root)) if args.checkout else due(root)
             if wanted and args.checkout and (kept := nativelane.adopt(root)):  # before the bootstrap it governs
                 emit(kept)
             if wanted and not detach_argv(root, ['-m', 'dev_lab.dev.venvfollow', '--root', str(root)]):
