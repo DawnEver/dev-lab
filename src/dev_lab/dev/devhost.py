@@ -337,6 +337,13 @@ _HEADER: Final = re.compile(
 )
 
 
+STALE_REFUSES = (
+    'until re-rendered, every reader of the machine file sees the old family keys: Oracle uploads refuse '
+    '(ORACLE-CAPACITY on a renamed [storage] key), as does any check reading a key the family file moved'
+)
+"""What refuses while a render is stale (v1 c165917: uploads refused for hours on a renamed ``[storage]`` key)."""
+
+
 def stale_render(text: str) -> list[str]:
     """One ``HOST-CONFIG STALE`` line when the sources moved since the machine file *text* was rendered; else ``[]``.
 
@@ -359,7 +366,7 @@ def stale_render(text: str) -> list[str]:
     if not moved and (recorded := own.get(SOURCE_SHA)) and (head := _head(clone)) and head != recorded:
         moved.append(f'rendered from {recorded[:12]}, the config source {clone.as_posix()} is now at {head[:12]}')
     door = _host_render_door(host)
-    return [f'HOST-CONFIG STALE: {"; ".join(moved)} -- re-render: {door}'] if moved else []
+    return [f'HOST-CONFIG STALE: {"; ".join(moved)} -- {STALE_REFUSES} -- re-render: {door}'] if moved else []
 
 
 def notice(live: Mapping[str, Any] | None = None) -> str | None:
