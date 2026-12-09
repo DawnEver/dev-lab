@@ -85,6 +85,14 @@ _SCISSORS: Final = '# ------------------------ >8 ------------------------'
 EXPECTED: Final = f'expected `type(scope)!: subject` with type one of {", ".join(TYPES)}'
 
 
+#: Why an empty message is refused, not left to git's abort: later commit-msg rows stamp trailers (``Forge-Host:``,
+#: ``Lab-Session:``), so git records a commit whose message is only trailers (measured on a consumer, 2026-12-09).
+NO_SUBJECT: Final = (
+    'an empty message -- no subject before the trailers the later commit-msg rows stamp, so git would record a '
+    f'trailers-only commit; {EXPECTED}, e.g. `fix(scope): what the change does`'
+)
+
+
 def _recorded(text: str) -> str:
     """The message git records: comment lines and everything under the scissors line dropped."""
     lines: list[str] = []
@@ -188,8 +196,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         judged = [('', _recorded(text))]
     if judged == [('', '')]:
-        emit('[commit-msg] empty message -- an abort, nothing to judge')
-        return 0
+        emit(f'[commit-msg] refused {NO_SUBJECT}')
+        return 1
     refused = [(sha, why) for sha, body in judged if (why := refusal(body)) is not None]
     emit(f'[commit-msg] {len(judged) - len(refused)}/{len(judged)} message(s) conventional')
     for sha, why in refused:

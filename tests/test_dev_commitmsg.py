@@ -108,13 +108,17 @@ def test_a_commit_msg_file_ignores_comments_and_the_scissors(tmp_path: Path, mon
 
 
 @pytest.mark.parametrize('text', ['', '\n\n', '# only a comment\n'])
-def test_an_EMPTY_message_is_an_abort_not_a_refusal(
+def test_an_EMPTY_message_is_refused_since_later_rows_stamp_trailers_onto_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], text: str
 ) -> None:
-    """Git aborts an empty commit itself; refusing it would only add noise (commitizen's ``--allow-abort``)."""
+    """Git's own abort never fires: the stamp rows after this one add trailers, so a trailers-only commit lands."""
     monkeypatch.chdir(tmp_path)
-    assert commitmsg.main(['--commit-msg-file', _file(tmp_path, text)]) == 0
-    assert 'empty' in capsys.readouterr().out
+    assert commitmsg.main(['--commit-msg-file', _file(tmp_path, text)]) == 1
+    assert 'no subject before the trailers' in capsys.readouterr().out
+
+
+def test_a_TRAILERS_ONLY_message_is_refused() -> None:
+    assert commitmsg.refusal('Forge-Host: host-a\nLab-Session: claude:x') is not None
 
 
 def test_planted_an_off_format_file_fails_with_the_refusal_LAST(
