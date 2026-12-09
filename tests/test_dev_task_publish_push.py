@@ -82,7 +82,9 @@ def _push(seen: Seen) -> tuple[list[str], Mapping[str, str] | None, float | None
 def test_the_publish_push_is_spelled_as_the_netverb_door_spells_it(clone: Path, seen: Seen) -> None:
     assert taskpublish.publish(clone) is None
     argv, _, _, _ = _push(seen)
-    assert argv == spelled([_task_io.GIT, 'push', taskpublish.REMOTE, 'HEAD'])
+    refspec = taskpublish._refspec(clone)  # the full destination main's publish pushes
+    assert refspec is not None
+    assert argv == spelled([_task_io.GIT, 'push', taskpublish.REMOTE, refspec])
     assert '--no-follow-tags' in argv, 'the control: the door pins a push to the tags it names'
 
 
