@@ -100,12 +100,20 @@ def test_a_dev_host_file_passes_with_its_family(tmp_path: Path) -> None:
         (HOST.replace('[dev]\n', '[dev]\nref = "main"\n', 1), 'restates'),
         (HOST + '\n[consent]\nendpoint = "consent@elsewhere"\n', 'consent.endpoint restates'),
         (HOST + '\n[bogus_table]\nx = 1\n', 'bogus_table'),
+        (HOST.replace('[dev]\n', '[dev]\nsession_worktrees = "1"\n', 1), 'session_worktrees'),
+        (HOST.replace('[dev]\n', '[dev]\nsession_worktrees = 0\n', 1), 'session_worktrees'),
     ],
 )
 def test_a_dev_host_defect_is_refused_by_name(tmp_path: Path, host: str, named: str) -> None:
     clone = _clone(tmp_path, host)
     found = check_host(clone / 'hosts/ws.toml', clone / 'family.toml')
     assert [line for line in found if named in line], found
+
+
+def test_a_host_session_worktree_cap_passes_and_is_declared(tmp_path: Path) -> None:
+    clone = _clone(tmp_path, HOST.replace('[dev]\n', '[dev]\nsession_worktrees = 1\n', 1))
+    assert check_host(clone / 'hosts/ws.toml', clone / 'family.toml') == []
+    assert devhost.declared(clone / 'hosts/ws.toml', clone / 'family.toml')['session_worktrees'] == 1
 
 
 def test_a_host_forge_login_equal_to_the_family_one_is_refused(tmp_path: Path) -> None:
@@ -845,3 +853,79 @@ def test_a_vendor_seat_count_is_a_positive_int_or_unlimited(tmp_path: Path, seat
         assert rendered.get('capabilities', {}).get('femm', {}).get('seats') == (declared or None)
     else:
         assert any('vendors.femm.seats' in line and defect in line for line in found), found
+
+
+def _git_clone(tmp_path: Path) -> Path:
+    """The config source as a real main clone: ``main`` checked out with one commit."""
+    clone = _clone(tmp_path)
+    git(clone, 'init', '-q', '-b', 'main')
+    git(clone, 'add', '.')
+    git(clone, '-c', 'user.name=t', '-c', 'user.email=t@example', 'commit', '-q', '-m', 'hosts')
+    return clone
+
+
+def test_render_refuses_a_worktree_source_naming_the_main_clone_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone = _git_clone(tmp_path)
+    worktree = tmp_path / 'wt'
+    git(clone, 'worktree', 'add', '-q', '-b', 'side', str(worktree))
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    before = machine.read_bytes()
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(worktree), '--write']) == 2
+    said = capsys.readouterr().err
+    assert 'is a worktree' in said
+    assert 'main clone' in said
+    assert machine.read_bytes() == before
+
+
+def test_a_render_preview_reads_a_worktree_draft_and_says_it_is_not_main(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone = _git_clone(tmp_path)
+    worktree = tmp_path / 'wt'
+    git(clone, 'worktree', 'add', '-q', '-b', 'draft', str(worktree))
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    before = machine.read_bytes()
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(worktree)]) == 0
+    out = capsys.readouterr()
+    assert 'previewed draft' in out.err
+    assert git(worktree, 'rev-parse', 'HEAD') in out.err
+    assert 'NOT main' in out.err
+    assert '[devhost]' in out.out
+    assert machine.read_bytes() == before
+
+
+def test_render_write_refuses_a_detached_source(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    clone = _git_clone(tmp_path)
+    git(clone, 'checkout', '-q', '--detach')
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    argv = ['--machine', str(machine), 'render', '--host', 'ws', '--from', str(clone), '--write']
+    assert devhost.main(argv) == 2
+    said = capsys.readouterr().err
+    assert 'detached HEAD' in said
+    assert 'main checked out and fetched' in said
+
+
+def test_a_render_preview_of_main_says_no_draft_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    clone = _git_clone(tmp_path)
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(clone)]) == 0
+    assert 'previewed draft' not in capsys.readouterr().err
+
+
+def test_the_render_records_the_source_sha_it_was_rendered_from(tmp_path: Path) -> None:
+    clone = _git_clone(tmp_path)
+    head = git(clone, 'rev-parse', 'HEAD')
+    rendered = tomllib.loads(devhost.render(clone, 'ws', tomllib.loads(LOCAL)))
+    assert rendered['devhost']['source_sha'] == head
+    assert devhost.drift(rendered) == []
+
+
+def test_a_hosts_native_build_env_renders_into_its_machine_file(tmp_path: Path) -> None:
+    """A weak workstation: ``[dev] native_build_env`` renders to ``[devhost]``, where dep reads it."""
+    host = HOST.replace(
+        'os = "windows"\n', 'os = "windows"\nnative_build_env = { CARGO_PROFILE_RELEASE_LTO = "thin" }\n'
+    )
+    rendered = tomllib.loads(devhost.render(_clone(tmp_path, host), 'ws', tomllib.loads(LOCAL)))
+    assert devdeclared.native_build_env(live=rendered) == {'CARGO_PROFILE_RELEASE_LTO': 'thin'}

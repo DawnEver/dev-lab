@@ -19,7 +19,8 @@ claim (``python -m lab_commons.box claim``).
    (:mod:`dev_lab.dev.workstationregistry`).
 3. CHECKOUTS at ``<forge home>/repos/<repo>`` (:func:`checkout`), the dev-lab kit always among them, derived
    from the platform data dir and never configured (user ruling 2026-10-26: they are neither user-visible
-   nor shared with dev checkouts): clone ``<forge>/<repo>.git`` at ``--ref``, or fast-forward an existing
+   nor shared with dev checkouts): clone ``<forge>/<repo>.git`` onto its registered integration branch
+   (:func:`dev_lab.dev.mainsync.registered`; ``--ref`` pins another), or fast-forward an existing
    CLEAN checkout to its upstream (the KIT REFRESH); a dirty one is refused.
 4. VENVS: ``-m dev_lab.dev.dep --bootstrap <checkout>`` when the venv is missing or its ``pyproject.toml``
    or ``uv.lock`` changed since its last sync (a stamp in the venv, written only after a sync succeeds).
@@ -41,8 +42,8 @@ A REFUSAL IN STEPS 3-5 BELONGS TO ITS REPO (incident 2026-10-13, the cluster dep
 reported with its reason and skipped by the later steps; the deploy finishes for the others, raises one forge
 ``run`` alarm per refused repo (:mod:`dev_lab.dev.forgealarm`), and exits 2 naming each.
 
-A RETIRED VERB OR FLAG is refused by name with its ruling and its door (:data:`RETIRED_VERBS`,
-:data:`RETIRED_FLAGS`).
+A RETIRED VERB OR FLAG is refused by name with its ruling and its door, read from the family registry
+(:mod:`dev_lab.dev.retired`, scopes ``workstation`` and ``workstation deploy``).
 """
 
 from __future__ import annotations
@@ -64,6 +65,8 @@ from dev_lab.dev.forgealarm import RUN, Alarm, sound
 from dev_lab.dev.hostrefresh import Moved, follow, network, read, sync_venv
 from dev_lab.dev.hpcaccount.spec import KIT
 from dev_lab.dev.hpcaccount.steps import Step, Tools
+from dev_lab.dev.mainsync import registered
+from dev_lab.dev.retired import family
 from dev_lab.dev.servelock import forge_home
 from dev_lab.dev.toolrelease import RELEASES, ToolAbsent, resolve, tool_dir
 from dev_lab.dev.venvfollow import venv_python
@@ -71,24 +74,10 @@ from dev_lab.dev.workstationfile import ROLES, capabilities, deploy_tables, mach
 from dev_lab.dev.workstationprobe import CREDENTIAL_REMEDY, com_server, missing, refused_credentials
 from dev_lab.dev.workstationregistry import forge_refusal, this_computer
 
-__all__ = ['RETIRED_FLAGS', 'RETIRED_TASK', 'RETIRED_VERBS', 'Programs', 'checkout', 'deploy', 'main', 'repos']
+__all__ = ['RETIRED_TASK', 'Programs', 'checkout', 'deploy', 'main', 'repos']
 
 #: The Scheduled Task an older deploy registered to serve from this box; a deploy deletes it where installed.
 RETIRED_TASK: Final = 'lab-forge-serve'
-
-_PRODUCERS: Final = (
-    "a workstation never serves a merge's parts (user ruling 2026-11-16): the executors the family layer binds "
-    'each role to produce them (dev_lab.dev.roles)'
-)
-#: A retired ``workstation`` verb -> its ruling and door; refused by name, never parsed.
-RETIRED_VERBS: Final = {
-    'serve': f'{_PRODUCERS}; read where a sha stands with `python -m dev_lab.dev.forge queue`, and re-run '
-    f'`python -m dev_lab.dev.workstation deploy` to delete a {RETIRED_TASK} Task still installed',
-}
-#: A retired ``workstation deploy`` flag -> its remedy; refused by name, never silently ignored.
-RETIRED_FLAGS: Final = {
-    '--root': 'checkouts are derived as <forge home>/repos/<repo> (dev_lab.dev.servelock.forge_home); drop the flag',
-}
 
 
 def repos(home: Path) -> Path:
@@ -103,10 +92,9 @@ def checkout(home: Path, repo: str) -> Path:
 
 def _retired(word: str) -> str | None:
     """The refusal of *word* when it is a retired ``workstation`` verb or flag, naming its door."""
-    if word in RETIRED_VERBS:
-        return f'`workstation {word}` is retired: {RETIRED_VERBS[word]}'
-    if word in RETIRED_FLAGS:
-        return f'`workstation {word}` is retired: {RETIRED_FLAGS[word]}'
+    registry = family()
+    if said := registry.refusal('verb', word, 'workstation') or registry.refusal('option', word, 'workstation deploy'):
+        return said
     return refusal('workstation', word)
 
 
@@ -150,7 +138,9 @@ def _parser() -> argparse.ArgumentParser:
     dep.add_argument('--capabilities', type=capabilities, default=None, help='comma-separated name or name:seats')
     dep.add_argument('--role', choices=sorted(ROLES), help='a declared profile (ROLES): its capabilities')
     dep.add_argument('--forge', default='', help='https base a missing checkout is cloned from: <forge>/<repo>.git')
-    dep.add_argument('--ref', default='integrate/main', help='the branch a new clone follows')
+    dep.add_argument(
+        '--ref', default='', help="the branch a new clone follows (default: the repo's registered integration branch)"
+    )
     dep.add_argument('--dry-run', action='store_true', help='print every action; change nothing')
     tpl = verbs.add_parser('template', help='print the machine-file tables a --role deploy writes')
     tpl.add_argument('--role', choices=sorted(ROLES), required=True)
@@ -165,10 +155,24 @@ def _url(programs: Programs, checkout: Path, name: str, forge: str) -> str:
 
 def _checkout(step: Step, programs: Programs, checkout: Path, *, url: str, ref: str) -> Moved:
     if not (checkout / '.git').exists():
-        what = f'{checkout.name}: git clone -b {ref} {url} {checkout}'
-        clone = [*programs.git, 'clone', '-q', '-b', ref, url, str(checkout)]
-        return Moved(step.change(what, [])) if step.dry else network(step, what, clone)
+        pinned = ['-b', ref] if ref else []
+        what = ' '.join([f'{checkout.name}: git clone', *pinned, url, str(checkout)])
+        clone = [*programs.git, 'clone', '-q', *pinned, url, str(checkout)]
+        if step.dry:
+            return Moved(step.change(what + ('' if ref else ', then switch to its registered branch'), []))
+        cloned = network(step, what, clone)
+        return cloned if cloned.rc or ref else _onto_registered(step, programs, checkout)
     return follow(step, programs.git, checkout)
+
+
+def _onto_registered(step: Step, programs: Programs, checkout: Path) -> Moved:
+    """Switch a fresh clone of *checkout* to the integration branch its own manifest registers (user ruling D82)."""
+    try:
+        branch = registered(checkout)
+    except ValueError as exc:
+        return Moved(2, why=str(exc))
+    switch = [*programs.git, '-C', str(checkout), 'switch', '-q', branch]
+    return Moved(step.change(f'{checkout.name}: switch to its registered branch {branch}', switch))
 
 
 def _hooks(step: Step, programs: Programs, checkout: Path, name: str) -> int:

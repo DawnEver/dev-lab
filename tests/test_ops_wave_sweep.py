@@ -133,10 +133,10 @@ class RefusingForge(ListingForge):
 
     refuses: int = 0
 
-    def merge(self, number: int, *, head: str, message: str) -> None:
+    def merge(self, number: int, *, head: str, message: str) -> str:
         if number == self.refuses:
             raise ForgeCallFailed(Report(f'PUT /pulls/{number}/merge', (), 1))
-        super().merge(number, head=head, message=message)
+        return super().merge(number, head=head, message=message)
 
 
 def test_a_refused_merge_is_skipped_and_the_next_pr_still_merges(tmp_path) -> None:  # PLANTED CONTROL
@@ -170,10 +170,12 @@ def test_a_green_pr_that_is_not_current_still_lands(tmp_path) -> None:
 # consent, never by a wave -- and a label the forge cannot read is a skip, never a merge (fail closed).
 
 
-def _consent_host(tmp_path, **forge: object) -> Fleet:
+def _consent_host(
+    tmp_path, *, labeled: dict[int, tuple[str, ...]] | None = None, unreadable: frozenset[int] = frozenset()
+) -> Fleet:
     pulls = [Pull(7, 'integrate/main', HEAD, draft=False), Pull(8, 'integrate/main', 'b' * 40, draft=False)]
-    return Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"', glass=GLASS),
-                 forge=ListingForge(pulls=pulls, **forge))  # fmt: skip
+    forge = ListingForge(pulls=pulls, labeled=labeled or {}, unreadable=unreadable)
+    return Fleet(config(tmp_path, [], extra='wave_ceiling = "4 h"', glass=GLASS), forge=forge)
 
 
 def test_the_same_pr_without_the_label_is_landed(tmp_path) -> None:  # PLANTED CONTROL

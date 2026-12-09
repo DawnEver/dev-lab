@@ -36,10 +36,12 @@ import contextlib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 
-import pytest
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
+
+if TYPE_CHECKING:
+    import pytest
 
 __all__ = [
     'BUDGET_KEYS',
@@ -193,6 +195,8 @@ def refuse_cost_markers(items: list[pytest.Item]) -> None:
         if item.get_closest_marker(name) is not None
     ]
     if refused:
+        import pytest  # noqa: PLC0415 -- the CLI reads budgets without pytest; only a session refuses
+
         raise pytest.UsageError('\n'.join(refused))
 
 
@@ -254,6 +258,8 @@ def schedule(config: pytest.Config, items: list[pytest.Item], *, budget: Budget 
                 f'testcost: {len(handed)} test(s) measured over this host budget '
                 f'({budget.test:g} s) are handed to the forge: {", ".join(sorted(handed))}'
             )
+    import pytest  # noqa: PLC0415 -- the CLI reads budgets without pytest; only a session schedules
+
     recorder = config.pluginmanager.get_plugin('lab-commons-durations')
     for item in items:
         if item.get_closest_marker('timeout') is None:

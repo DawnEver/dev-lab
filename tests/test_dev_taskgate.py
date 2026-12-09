@@ -63,7 +63,7 @@ def test_an_agent_on_no_task_branch_is_refused_naming_the_branch_door(tmp_path: 
     assert said is not None
     assert taskgate.RULE in said
     assert 'main is none' in said, 'the refusal names the branch it judged'
-    assert 'pr/<slug>/<feature>' in said
+    assert 'pr/<slug>/integration' in said
     assert '/task open' in said
 
 
@@ -167,8 +167,8 @@ def test_every_refusal_puts_its_door_on_a_line_of_its_own(tmp_path: Path, ledger
     """
     said = _every_refusal(tmp_path, ledger)
     assert all(text is not None and text.startswith(f'{taskgate.RULE}:') for text in said.values()), said
-    assert {name for name, text in said.items() if not walls.has_remedy(text or '')} == set()
-    assert {name for name, text in said.items() if walls.has_remedy(' '.join((text or '').splitlines()))} == set()
+    assert {name for name, text in said.items() if not walls.names_its_door(text or '')} == set()
+    assert {name for name, text in said.items() if walls.names_its_door(' '.join((text or '').splitlines()))} == set()
 
 
 def test_an_opened_pr_is_appended_through_the_task_door_to_the_branches_task(
@@ -262,7 +262,31 @@ def test_a_claim_push_publishes_no_work_so_it_is_not_judged_from_the_claiming_ch
     _git(root, 'add', 'b.txt')
     _git(root, 'commit', '-q', '-m', 'feat: b')
     work = _git(root, 'rev-parse', 'HEAD')
-    carried = pushed_refs([f'refs/heads/pr/toolchain/x {work} refs/heads/pr/toolchain/x {zero}'])
+    carried = pushed_refs([f'refs/heads/feat-x {work} refs/heads/feat-x {zero}'])
     assert taskgate.refusal(root, env=AGENT, pushed=carried) is not None
-    onto = pushed_refs([f'refs/heads/pr/toolchain/x {claim} refs/heads/pr/toolchain/x {work}'])
+    onto = pushed_refs([f'refs/heads/feat-x {claim} refs/heads/feat-x {work}'])
     assert taskgate.refusal(root, env=AGENT, pushed=onto) is not None  # CONTROL: an update is never a claim
+
+
+def test_a_push_of_task_heads_is_judged_by_the_heads_not_the_checkout(tmp_path: Path, ledger: Path) -> None:
+    """A consumer (2026-12-05): the breakglass catch-up pushes a PR's ``pr/<task>/...`` head from integrate/main."""
+    root = _repo(tmp_path, required=True, branch='integrate/main')
+    (root / 'b.txt').write_text('b\n', encoding='utf-8')
+    _git(root, 'add', 'b.txt')
+    _git(root, 'commit', '-q', '-m', 'chore(merge): catch up')
+    work, base = _git(root, 'rev-parse', 'HEAD'), _git(root, 'rev-parse', 'HEAD^')
+
+    def push(*heads: str) -> str | None:
+        lines = [f'HEAD {work} refs/heads/{head} {base}' for head in heads]
+        return taskgate.refusal(root, env=AGENT, pushed=pushed_refs(lines))
+
+    assert push('pr/toolchain/a', 'pr/other/integration') is None, 'every pushed head names an open task'
+    assert taskgate.refusal(root, env=AGENT) is not None, 'CONTROL: a commit still judges the checkout'
+    unknown = push('pr/toolchain/a', 'pr/nosuch/b')
+    assert unknown is not None
+    assert 'pr/nosuch/b' in unknown, 'the refusal names the pushed head it judged'
+    mixed = push('pr/toolchain/a', 'feat-x')
+    assert mixed is not None, 'CONTROL: a non-task head falls back to the checkout, which names none'
+    assert 'integrate/main is none' in mixed
+    _close(ledger)
+    assert push('pr/toolchain/a') is not None, 'a closed task head is refused'

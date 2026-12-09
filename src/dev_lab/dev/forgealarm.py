@@ -15,7 +15,8 @@ origin's branch hygiene (:mod:`dev_lab.dev.branchprune`), raised by whichever ho
 branches it deleted, or a prune that failed (``pruned``), and unmerged branches idle past the grace
 (``stale-branch``), which are never deleted; and an account whose storage is still near its quota after
 the retention pass (``storage``), and jobs on a cluster account that carry no session tag
-(``untagged``), and a served repo's declared tool that no longer runs on its account (``needs``),
+(``untagged``), and a question awaiting the user's ruling past its bound (``asks``, :mod:`dev_lab.dev.taskasks`),
+and a served repo's declared tool that no longer runs on its account (``needs``),
 and a fleet gone dark -- every host of a platform stale, or a tick serving nothing
 (``fleet``, :mod:`dev_lab.dev.forgefleet`), and a host PRESSED for disk, memory or CPU (``pressure``,
 :mod:`dev_lab.dev.hostalarm`, ruling D54), keyed by which pressure so each repeats on its own, and a lock
@@ -65,6 +66,7 @@ if TYPE_CHECKING:
     from dev_lab.dev._forge_records import PullRequest
 
 __all__ = [
+    'ASKS',
     'AUTH',
     'DRIFT',
     'ESCAPE',
@@ -128,10 +130,12 @@ ESCAPE: Final = 'escape'
 FAMILY: Final = 'family'
 #: A vendor capability with no declared seat count, withheld from this host's supply (:mod:`.forgeservedeclared`).
 SEAT: Final = 'seat'
+#: A question awaiting the user's ruling past its bound (:mod:`dev_lab.dev.taskasks`, PROPOSED); *about* names it.
+ASKS: Final = 'asks'
 
 
 #: The alarms that are a prompt or a notice, not a failure: they are no host failure in the metrics log.
-PROMPTS: Final = (INTEGRATION, STALE_BRANCH)
+PROMPTS: Final = (INTEGRATION, STALE_BRANCH, ASKS)
 
 
 #: ``[alerts]`` keys retired by the 2026-11-25 ruling (the value carries its unit), refused with their new line.

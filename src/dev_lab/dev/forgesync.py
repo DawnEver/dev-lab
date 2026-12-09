@@ -87,7 +87,7 @@ _RERUN: Final = 'then rerun forge sync'
 
 
 def _refusal(rule: str, cause: str, door: str) -> str:
-    """``<rule>: <cause>`` with ``Door: <door>`` on a line of its own (:func:`dev_lab.dev.walls.has_remedy`)."""
+    """``<rule>: <cause>`` with ``Door: <door>`` on a line of its own (:func:`dev_lab.dev.walls.names_its_door`)."""
     return f'{rule}: {cause}\nDoor: {door}'
 
 

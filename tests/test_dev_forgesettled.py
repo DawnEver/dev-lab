@@ -103,3 +103,63 @@ def test_prefetch_reads_each_unheld_history_once_concurrently_and_serves_it_afte
     assert peak[0] > 1, 'independent reads ran one at a time'
     assert history('b') == ()
     assert sorted(reads) == ['a', 'b', 'c', 'held'], 'a prefetched history was read again'
+
+
+def _ask(forge: StateForge, state: str = 'pending', description: str = 'asked by bob') -> None:
+    forge.call(
+        'POST', f'{forge.repo}/statuses/{SHA}', {'context': 'request/tests', 'state': state, 'description': description}
+    )
+
+
+def test_a_waiting_request_keeps_its_head_unsettled_and_a_verdict_settles_it(tmp_path: Path) -> None:
+    """D525: a request is a status on its head; while it waits the head is read every tick.
+
+    PLANTED CONTROL: its verdict settles the head again.
+    """
+    forge = _cached(tmp_path)
+    _post(forge, BASE, 'success', 'scope=full ran=3 hands=-')
+    _ask(forge)
+    assert not settled(status_history(forge, SHA))
+    _ask(forge, 'failure', 'request failed: exit 1 on host-g')
+    assert settled(status_history(forge, SHA))
+
+
+def test_a_request_asked_on_a_kept_head_is_seen_by_the_fresh_read(tmp_path: Path) -> None:
+    """A head kept settled is asked for its newest status; a newer post (a request) reads the history again.
+
+    PLANTED CONTROL: with nothing newer, the fresh read answers the kept history after one short read.
+    """
+    forge = _cached(tmp_path)
+    _post(forge, BASE, 'success', 'scope=full ran=3 hands=-')
+    SettledHistories(forge)(SHA)  # kept
+    read = SettledHistories(forge)
+    assert [one.context for one in read.fresh(SHA)] == ['tests/base']
+    _ask(forge)
+    again = SettledHistories(forge)
+    assert [one.context for one in again.fresh(SHA)] == ['tests/base', 'request/tests']
+    assert [one.context for one in again(SHA)] == ['tests/base', 'request/tests'], 'the pass reads it as fresh'
+
+
+def test_the_previous_head_of_a_pr_is_remembered_across_ticks(tmp_path: Path) -> None:
+    forge = _cached(tmp_path)
+    assert SettledHistories(forge).previous_head(7, 'a' * 40) == ''
+    assert SettledHistories(forge).previous_head(7, 'a' * 40) == 'a' * 40, 'unmoved: its own head'
+    assert SettledHistories(forge).previous_head(7, 'b' * 40) == 'a' * 40, 'moved: the head it left'
+    assert SettledHistories(forge).previous_head(8, 'c' * 40) == '', 'another PR is its own'
+    assert SettledHistories(forge).previous_head(7, 'b' * 40) == 'b' * 40
+
+
+def test_prefetch_fresh_probes_every_kept_head_once_and_the_fresh_read_asks_no_more(tmp_path: Path) -> None:
+    """v1 2026-12-08: ``forge queue`` probed 187 kept heads one by one (5.8 s); the probes now run at once.
+
+    PLANTED CONTROL: a request asked on a kept head is still seen -- the prefetched probe reads its history again.
+    """
+    forge = _cached(tmp_path)
+    _post(forge, BASE, 'success', 'scope=full ran=3 hands=-')
+    SettledHistories(forge)(SHA)  # kept
+    _ask(forge)
+    read = SettledHistories(forge)
+    read.prefetch_fresh([SHA, SHA])
+    asked = len(forge.asked)
+    assert [one.context for one in read.fresh(SHA)] == ['tests/base', 'request/tests']
+    assert len(forge.asked) == asked, 'a prefetched probe was asked again'

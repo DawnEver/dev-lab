@@ -69,7 +69,11 @@ def test_planted_control_the_python_slot_still_names_the_targets_own_interpreter
 
 #: The doors the RECURSIVE-DELETE remedy itself must name (user ruling 2026-11-27, #1041): the 285-char deny-remedy
 #: budget stays, so the remedy carries only these; every other door lives in refusals.md#recursive-delete.
-ESSENTIAL_DOORS = ('dev_lab.dev.worktrees --remove', 'dev_lab.dev.scratch clear', 'never a worktree, else ask the user')
+ESSENTIAL_DOORS = (
+    'dev_lab.dev.worktrees --remove',
+    'dev_lab.dev.scratch discard',
+    'never a worktree, else ask the user',
+)
 
 
 def missing_essentials(remedy: str) -> tuple[str, ...]:

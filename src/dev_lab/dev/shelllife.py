@@ -124,7 +124,8 @@ def admission(line: str, now: float, grants: Grants = _credential) -> str | None
     return _refusal(
         why,
         f'Ask the user: write {request} to output/logs/<yy>/<mm>/<dd>/consent/<name>.json, ask them for the code, run '
-        '`<python> -m dev_lab.ops.consent grant <that file> --code <the code they gave>`, then re-issue as '
+        '`<python> -m dev_lab.ops.consent grant <that file>` (it says READY: only then ask for the code), '
+        'then re-issue as '
         f'{GRANT_VAR}=<the granted credential id> timeout {minutes}m <command>. Or keep it within timeout {default}.',
     )
 

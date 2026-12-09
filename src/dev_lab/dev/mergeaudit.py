@@ -58,6 +58,7 @@ from lab_commons.log import emit
 from dev_lab.dev.blobfetch import fetch_blobs, is_partial, missing
 from dev_lab.dev.breakglass import BREAK_GLASS, empty_reason
 from dev_lab.dev.forge import _GIT
+from dev_lab.dev.indextree import IndexTreeError, index_tree
 from dev_lab.dev.lanepolicy import policy_at
 from dev_lab.dev.rangebase import NoMergeBaseError, merge_bases
 
@@ -69,6 +70,7 @@ __all__ = [
     'CONFLICTED',
     'LOST',
     'TRAILER',
+    'AuditReadError',
     'Deviation',
     'MergeAuditError',
     'audit',
@@ -88,6 +90,8 @@ ALTERED: Final = 'ALTERED'
 CONFLICTED: Final = 'CONFLICTED'
 #: The trailer key a merge commit names each deviation under: ``Merge-Audit: <KIND> <test> -- <reason>``.
 TRAILER: Final = 'Merge-Audit'
+#: The refusal's last header; every line after it is a trailer to paste, ``<reason>`` to fill.
+PASTE_HEADER: Final = 'merge-audit: Paste into the message, filling <reason>:'
 
 _LINE: Final = re.compile(
     rf'^{TRAILER}:\s*(?P<kind>[A-Z]+)\s+(?P<test>\S+)(?:\s+--\s*(?P<reason>\S.*))?$', re.MULTILINE
@@ -105,6 +109,19 @@ _PARENTS: Final = 2
 
 class MergeAuditError(RuntimeError):
     """The audit could not read what it must judge -- refused, never read as a clean merge."""
+
+
+class AuditReadError(MergeAuditError):
+    """The audit's OWN read (``git cat-file --batch``) failed twice: the cause is the audit, not the merge."""
+
+
+#: The refusal when the audit's own read failed after its one retry: it names the audit as the cause and the door.
+READ_FAILED: Final = (
+    'merge-audit: commit REFUSED -- the audit could not read the test blobs it judges (its own git read failed '
+    'twice; this says nothing about your merge): {error}\n'
+    'merge-audit: Door: rerun the commit (`git commit` again); if it fails the same way, the error above names '
+    'what git could not read.'
+)
 
 
 @dataclass(frozen=True, order=True)
@@ -221,6 +238,12 @@ def unnamed(found: Sequence[Deviation], message: str) -> tuple[str, ...]:
     return tuple(problems)
 
 
+def paste(found: Sequence[Deviation], message: str) -> tuple[str, ...]:
+    """The trailer, pre-filled with its kind and test, for each of *found* that *message* does not name."""
+    named = {Deviation(m['kind'], m['test']) for m in _LINE.finditer(message) if m['reason']}
+    return tuple(f'{TRAILER}: {d.kind} {d.test} -- <reason>' for d in sorted(set(found) - named))
+
+
 def batch_timeout(objects: int) -> float:
     """The seconds a ``cat-file --batch`` of *objects* may take: bounded by the work, never one constant."""
     return _GIT_TIMEOUT_S + objects * _BATCH_S_PER_OBJECT
@@ -258,10 +281,22 @@ def _blob_bytes(root: Path, oids: set[str]) -> dict[str, bytes]:
     if not oids:
         return {}
     ordered = sorted(oids)
-    out = _git(
-        root, 'cat-file', '--batch', data=''.join(f'{oid}\n' for oid in ordered).encode(),
-        timeout=batch_timeout(len(ordered)),
-    )  # fmt: skip
+    failure: Exception | None = None
+    for _attempt in range(2):  # a failed read is retried once, then named as the audit's own failure
+        try:
+            out = _git(
+                root, 'cat-file', '--batch', data=''.join(f'{oid}\n' for oid in ordered).encode(),
+                timeout=batch_timeout(len(ordered)),
+            )  # fmt: skip
+            return _parsed(ordered, out)
+        except (MergeAuditError, ValueError, IndexError) as error:
+            failure = error
+    msg = f'git cat-file --batch of {len(ordered)} blob(s): {failure}'
+    raise AuditReadError(msg) from failure
+
+
+def _parsed(ordered: Sequence[str], out: bytes) -> dict[str, bytes]:
+    """Split one ``cat-file --batch`` answer into the bytes of each of *ordered*; ``ValueError`` when malformed."""
     contents: dict[str, bytes] = {}
     cursor = 0
     for oid in ordered:  # `--batch` answers in request order: `<oid> blob <size>\n<bytes>\n`
@@ -333,19 +368,28 @@ def _audit(
 def pending(root: Path, message: str) -> tuple[str, ...]:
     """What *message* fails to name about the merge being committed in *root*; empty for a non-merge.
 
-    The merged tree is the INDEX (``git write-tree``) -- exactly what the commit will record -- and the test
+    The merged tree is the INDEX (:func:`dev_lab.dev.indextree.index_tree`, never taking ``index.lock``) -- exactly
+    what the commit will record -- and the test
     roots are the ones THAT tree declares (:func:`dev_lab.dev.lanepolicy.policy_at`), never the working
     tree's. A non-merge reads no declaration at all: only a merge in progress is judged.
     """
+    return unnamed(pending_deviations(root), message)
+
+
+def pending_deviations(root: Path) -> tuple[Deviation, ...]:
+    """The deviations of the merge being committed in *root* (its INDEX, its own test roots); empty for a non-merge."""
     parents = pending_parents(root)
     if parents is None:
         return ()
-    tree = _git(root, 'write-tree').decode().strip()
+    try:
+        tree = index_tree(root)  # a scratch copy: `git write-tree` on the real index takes index.lock
+    except IndexTreeError as error:
+        raise MergeAuditError(str(error)) from error
     try:
         roots = policy_at(root, tree).test_roots
     except ValueError as error:
         raise MergeAuditError(str(error)) from error
-    return judge(root, parents, tree, message, roots=roots, label='the merge being committed')
+    return _audit(root, 'the merge being committed', parents, tree, roots=roots)
 
 
 def judge(
@@ -366,15 +410,20 @@ def main(argv: Sequence[str] | None = None) -> int:
     if len(args) != 1:
         emit('merge-audit: pass exactly the commit message file (git hands it to commit-msg)', err=True)
         return 1
+    message = ''
     try:
         root = Path(_git(Path.cwd(), 'rev-parse', '--show-toplevel').decode().strip())
         message = Path(args[0]).read_text(encoding='utf-8', errors='replace')
         if empty_reason(message):
             emit(f'merge-audit: commit REFUSED -- a {BREAK_GLASS}: trailer must name its reason', err=True)
             return 1
-        problems = pending(root, message)
+        found = pending_deviations(root)
+        problems = unnamed(found, message)
+    except AuditReadError as error:
+        emit(READ_FAILED.format(error=error), err=True)
+        return 1
     except (MergeAuditError, OSError) as error:
-        problems = (str(error),)
+        found, problems = (), (str(error),)
     if not problems:
         return 0
     remedy = (
@@ -386,6 +435,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         *(f'merge-audit:   {line}' for line in problems),
         remedy,
     ]
+    if lines_to_paste := paste(found, message):
+        lines += [PASTE_HEADER, *lines_to_paste]
     emit('\n'.join(lines), err=True)
     return 1
 

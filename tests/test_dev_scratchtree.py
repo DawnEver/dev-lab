@@ -236,6 +236,28 @@ def test_a_lane_add_cut_short_rolls_back_its_branch_lock_and_tree(
     assert not (work / '.git' / 'worktrees' / 'cut').exists(), 'no lock or admin directory is left'
 
 
+def test_a_scratch_tree_git_refuses_quotes_git_and_names_the_retry_door(tmp_path: Path) -> None:
+    """MEASURED on a consumer: ``--scratch`` said only ``git worktree add --detach ... failed``; git's error lost."""
+    work = _repo(tmp_path)
+    made = scratch(work, 'nosha', 'no-such-sha')
+    assert _refused(made, 'no-such-sha'), made
+    assert 'invalid reference' in made, made
+    assert '--scratch nosha <sha>' in made, made
+    assert not (work / '.claude' / 'worktrees' / 'nosha').exists()
+
+
+def test_a_scratch_add_cut_short_rolls_back_its_lock_and_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """MEASURED on a consumer: ``--scratch`` ran git under the 30 s ref-read bound and left a tree locked mid-add."""
+    work = _repo(tmp_path)
+    monkeypatch.setattr(door, 'ADD_TIMEOUT_S', 0.001)
+    made = scratch(work, 'cut', 'HEAD')
+    assert _refused(made, 'did not answer within'), made
+    tree = work / '.claude' / 'worktrees' / 'cut'
+    assert tree.as_posix() not in {Path(p).as_posix() for p in _registered(work)}
+    assert not tree.exists()
+    assert not (work / '.git' / 'worktrees' / 'cut').exists(), 'no lock or admin directory is left'
+
+
 def test_a_lane_never_deletes_a_branch_it_did_not_create(tmp_path: Path) -> None:
     work = _repo(tmp_path)
     _run(work, 'branch', 'pr/x/held')
@@ -377,3 +399,31 @@ def test_a_bootstrap_never_admitted_is_backstopped_past_the_box_own_queue_bound(
     got, killed = _bootstrapped(monkeypatch, tmp_path, runs_s=bound + 60, admitted_at=float('inf'))
     assert isinstance(got, subprocess.TimeoutExpired), got
     assert killed == [4242]
+
+
+def test_a_session_at_its_worktree_cap_is_refused_a_new_lane_naming_the_cap_and_door(tmp_path: Path) -> None:
+    """SESSION-WORKTREE-CAP: ``[dev] session_worktrees`` bounds the live lanes one session holds in a checkout."""
+    work = _repo(tmp_path)
+
+    def cut(name: str, session: str) -> str:
+        return lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: session, cap=lambda: 1)
+
+    assert cut('first', 'sess-a').startswith('made')
+    refused = cut('second', 'sess-a')
+    assert _refused(refused, 'session_worktrees = 1'), refused
+    assert 'first' in refused
+    assert '--remove first' in refused
+    assert not (work / '.claude' / 'worktrees' / 'second').exists()
+    assert cut('other', 'sess-b').startswith('made'), 'another session holds its own count'
+    _run(work, 'worktree', 'remove', '--force', str(work / '.claude' / 'worktrees' / 'first'))
+    assert cut('second', 'sess-a').startswith('made'), 'a removed lane frees its seat'
+
+
+def test_no_declared_cap_or_no_session_cuts_freely(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    for name in ('a', 'b'):
+        made = lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: 's', cap=lambda: None)
+        assert made.startswith('made'), made
+    for name in ('c', 'd'):
+        made = lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: '', cap=lambda: 1)
+        assert made.startswith('made'), made

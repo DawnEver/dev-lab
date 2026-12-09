@@ -10,21 +10,28 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
-from typing import Final, TextIO, cast
+from typing import TYPE_CHECKING, Final, TextIO, cast
 
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev.taskledger import slug_on
 
-__all__ = ['REMINDER', 'main', 'reminder']
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+__all__ = ['PUSH_DOOR', 'REMINDER', 'main', 'reminder', 'unpublished']
 
 _GIT: Final = shutil.which('git') or 'git'
-_GIT_TIMEOUT_S: Final = 30
+#: A Stop row never stalls the turn: a git read slower than this (a slow object store) skips the reminder.
+_GIT_TIMEOUT_S: Final = 5
 #: What the reminder says after naming the work.
 REMINDER: Final = 'push before ending the turn so another session can take it over'
+#: The one door that publishes a branch: the retry wrapper's push (NETWORK-RETRY-THEN-REPORT).
+PUSH_DOOR: Final = 'python -m dev_lab.dev.netverb -- git push -u origin {branch}'
 
 
 def _git(cwd: Path, *args: str) -> tuple[int, str]:
@@ -35,18 +42,58 @@ def _git(cwd: Path, *args: str) -> tuple[int, str]:
     return done.returncode, str(done.stdout).strip()
 
 
+def _branch(cwd: Path) -> str | None:
+    """The branch checked out at *cwd*, read from its ``HEAD`` file (no subprocess); ``None`` when detached or none."""
+    for at in (cwd, *cwd.parents):
+        dot = at / '.git'
+        if dot.is_file():
+            pointer = dot.read_text(encoding='utf-8').strip().removeprefix('gitdir:').strip()
+            dot = (at / pointer).resolve()
+        if dot.is_dir():
+            head = (dot / 'HEAD').read_text(encoding='utf-8').strip()
+            return head.removeprefix('ref: refs/heads/') if head.startswith('ref: refs/heads/') else None
+    return None
+
+
 def reminder(cwd: Path) -> str | None:
-    """Uncommitted or unpushed work on the task branch checked out at *cwd*, said as a reminder; else ``None``."""
-    code, branch = _git(cwd, 'symbolic-ref', '--quiet', '--short', 'HEAD')
-    if code != 0 or slug_on(branch) is None:
+    """Uncommitted or unpushed work on the task branch checked out at *cwd*, said as a reminder; else ``None``.
+
+    A git read past :data:`_GIT_TIMEOUT_S` skips the reminder with one line naming the cause, never stalling the hook.
+    """
+    try:
+        branch = _branch(cwd)
+    except OSError:
         return None
-    found = ['uncommitted changes'] if _git(cwd, 'status', '--porcelain', '--untracked-files=no')[1] else []
-    code, ahead = _git(cwd, 'rev-list', '--count', f'refs/remotes/origin/{branch}..HEAD')
-    if code != 0:
-        found.append('never been pushed')
-    elif ahead != '0':
-        found.append(f'{ahead} unpushed commit(s)')
-    return f'[task] {branch} has {" and ".join(found)}: {REMINDER}.' if found else None
+    if branch is None or slug_on(branch) is None:
+        return None
+    try:
+        return _said(cwd, branch)
+    except subprocess.TimeoutExpired as slow:
+        verb = ' '.join(map(str, slow.cmd[3:5]))
+        return f'[task] reminder skipped: `{verb}` took over {_GIT_TIMEOUT_S} s (slow git).'
+
+
+def unpublished(git: Callable[..., tuple[int, str]], branch: str) -> list[str]:
+    """What *branch* (checked out where *git* runs) holds that no remote has; empty when nothing is to publish.
+
+    A branch with no remote counterpart whose every commit is already on an ``origin`` branch (zero beyond
+    integration: an observe-only lane, a merged branch whose remote was deleted) has NOTHING to publish -- pushing
+    it would only recreate an empty branch, MERGE-OR-DELETE debt.
+    """
+    code, ahead = git('rev-list', '--count', f'refs/remotes/origin/{branch}..HEAD')
+    if code == 0:
+        return [] if ahead == '0' else [f'{ahead} unpushed commit(s)']
+    code, fresh = git('rev-list', '--count', 'HEAD', '--not', '--remotes=origin')
+    return [f'never been pushed ({fresh} commit(s) on no remote branch)'] if code == 0 and fresh != '0' else []
+
+
+def _said(cwd: Path, branch: str) -> str | None:
+    dirty = bool(_git(cwd, 'status', '--porcelain', '--untracked-files=no')[1])
+    found = (['uncommitted changes'] if dirty else []) + unpublished(lambda *a: _git(cwd, *a), branch)
+    if not found:
+        return None
+    door = ('commit it, then ' if dirty else '') + PUSH_DOOR.format(branch=branch)
+    return f'[task] {branch} has {" and ".join(found)}: {REMINDER}. Door: {door}'
 
 
 def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:

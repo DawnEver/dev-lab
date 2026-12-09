@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import subprocess
+import sys
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime, timedelta
 from http.server import ThreadingHTTPServer
@@ -175,6 +177,14 @@ def test_comments_since_reads_the_repo_wide_listing_and_names_each_issue(server)
     assert 'since=2026-10-01T09%3A00%3A00Z' in Recorder.received[-1]['path']
 
 
+def test_comments_since_names_the_pull_request_of_a_gitea_pr_comment(server) -> None:
+    """Gitea's repo-wide listing leaves ``issue_url`` empty on a PR's comment and names it in ``pull_request_url``."""
+    on_pr = _raw(6, '', 'b') | {'pull_request_url': 'https://forge.example.org/o/r/pulls/298'}
+    answer('GET', f'{_ROOT}/issues/comments', (200, [on_pr]))
+    [found] = comments_since(client(_FORGE, Loopback(server)), '2026-10-01T09:00:00Z')
+    assert found.issue == 298
+
+
 def test_issue_comments_passes_since_only_when_given(server) -> None:
     answer('GET', f'{_ROOT}/issues/7/comments', (200, [_raw(1, 'https://forge.example.org/o/r/issues/7', 'b')]))
     assert issue_comments(client(_FORGE, Loopback(server)), 7) == (
@@ -293,6 +303,17 @@ def test_a_forge_that_pages_lists_every_page_once(server) -> None:
     answer('GET', f'{_ROOT}/issues/5/comments', (200, rows[:50]), (200, rows[50:100]), (200, rows[100:]))
     found = issue_comments(client(_FORGE, Loopback(server)), 5)
     assert [c.id for c in found] == [100 + n for n in range(120)]
+
+
+def test_the_module_door_runs_main_and_never_exits_silently() -> None:
+    """``python -m dev_lab.dev.forgeissue comment-view <id>`` printed nothing and exited 0: the module had no entry.
+
+    PLANTED: a call missing its id must reach the parser and be refused (exit 2, the usage on stderr).
+    """
+    argv = [sys.executable, '-m', 'dev_lab.dev.forgeissue', 'comment-view']
+    done = subprocess.run(argv, capture_output=True, text=True, encoding='utf-8', check=False, timeout=120)
+    assert done.returncode == 2, done.stderr
+    assert 'comment-view' in done.stderr
 
 
 # --- tracked tasks: plan, leased claims, the queue body, scope, verification (#442) ---------------------------------

@@ -10,12 +10,14 @@ import json
 import re
 import shutil
 import socket
+import threading
 import time
+from collections.abc import Callable
 from typing import Any, Final
 
 from dev_lab.dev.sshholdstate import Session, forget, read_session, state_path
 
-__all__ = ['HoldRefused', 'frame', 'held', 'live', 'ping', 'request', 'resolved', 'split_marker']
+__all__ = ['HoldRefused', 'PendingCode', 'frame', 'held', 'live', 'ping', 'request', 'resolved', 'split_marker']
 
 CONNECT_S: Final = 5.0
 #: How many 0.1 s ticks :func:`held` waits for an ending holder to remove its own state file.
@@ -24,6 +26,36 @@ _GONE_TICKS: Final = 30
 
 class HoldRefused(RuntimeError):
     """A session verb that cannot proceed; the message says why and what to do."""
+
+
+class PendingCode:
+    """The user's ONE code, read once on first use and shared by every holder that asks for it.
+
+    ``--code-from`` builds it on a read that waits for the code file (:func:`dev_lab.ops.consent.client.await_code`),
+    so the first holder to be WARM asks for it and the others get the same text; a code already given is
+    :meth:`given`. *received* is the monotonic time the code was given, for the code-to-ssh seconds a refusal names.
+    """
+
+    def __init__(self, read: Callable[[], str]) -> None:
+        """A code not yet read: *read* fetches it on the first :meth:`get`."""
+        self._read, self._lock = read, threading.Lock()
+        self._text: str | None = None
+        self.received: float | None = None
+
+    @classmethod
+    def given(cls, code: str, received: float | None = None) -> PendingCode:
+        """A code in hand: given (or prompted) at monotonic *received*, else read now."""
+        pending = cls(lambda: code)
+        pending._text, pending.received = code, received
+        return pending
+
+    def get(self) -> str:
+        """The code, read on the first call (stamping :attr:`received` when not given); later calls reuse it."""
+        with self._lock:
+            if self._text is None:
+                self._text = self._read()
+                self.received = time.monotonic()
+            return self._text
 
 
 def resolved(argv: list[str]) -> list[str]:
@@ -88,7 +120,8 @@ def live(dest: str) -> Session:
             f'no held session for {dest}. A key-only host (Ada) needs no code and no session: use the '
             '`python -m lab_commons.hpc` doors (plan|submit|status|gather|retry|run, and '
             '`clean --root <abs> [--dry-run] --at <user@host> <name>...`). A key+TOTP host: '
-            f'`python -m dev_lab.dev.sshhold open {dest} --hours N --code <code>`, the code the user gave.'
+            f'`python -m dev_lab.dev.sshhold open {dest} --hours N` (it says READY: only then ask for the '
+            'code), the code the user gave.'
         )
         raise HoldRefused(msg)
     return session

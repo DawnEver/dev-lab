@@ -25,13 +25,13 @@ from __future__ import annotations
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final, Protocol
 
+import lab_commons.launch as _door
 from lab_commons.log import emit
 
 from dev_lab.dev import taskledger
@@ -59,6 +59,8 @@ HOOK_ID: Final = 'task-bound'
 COMMIT_HOOK_ID: Final = 'task-bound-commit'
 _TABLE: Final = 'task'
 _OPENED: Final = re.compile(r'(?:pr|issue) opened: (\S+)')
+#: A claim commit's ``rev-list --parents`` line: the commit itself and its one parent.
+_ITSELF_AND_ONE_PARENT: Final = 2
 _PULL: Final = re.compile(r'/pulls?/(\d+)\b')
 
 
@@ -76,11 +78,10 @@ def required(root: Path) -> bool:
     return isinstance(table, dict) and table.get('required') is True
 
 
-def _off_task(root: Path) -> str | None:
-    """Why the checkout at *root* works on no open task: its branch names none, or one the ledger holds not open."""
-    branch = taskledger.branch_of(root)
+def _off_task(root: Path, branch: str | None) -> str | None:
+    """Why *branch* (the checkout's, or a pushed head) names no open task: none, or one the ledger holds not open."""
     try:
-        task = taskledger.task_of(root)
+        task = taskledger.task_on(root, branch)
     except taskledger.LedgerUnresolvedError as unresolved:
         return f'{RULE}: {branch} names a task, and the task ledger cannot be read: {unresolved}'
     except ValueError as closed:
@@ -93,6 +94,12 @@ def _off_task(root: Path) -> str | None:
     return None
 
 
+def _head(ref: PushedRef) -> str | None:
+    """The branch *ref* pushes to, or ``None`` for a tag or another non-branch ref."""
+    prefix = 'refs/heads/'
+    return ref.remote_ref[len(prefix) :] if ref.remote_ref.startswith(prefix) else None
+
+
 def refusal(root: Path, *, env: Mapping[str, str], pushed: Sequence[PushedRef] = ()) -> str | None:
     """Why an agent's push (or ``forge sync`` commit) in *root* is refused, or ``None``.
 
@@ -103,6 +110,12 @@ def refusal(root: Path, *, env: Mapping[str, str], pushed: Sequence[PushedRef] =
     creating a branch at one commit that changes no file, made by the checkout running ``task start`` BEFORE the
     task's worktree exists (dev-lab #1472: a fresh worktree of a native repo has no venv for the push gates).
     ``session-branch`` (P7) still judges that the head names an open task.
+
+    A push is judged by the heads it PUBLISHES, not the checkout it runs from: when every ref carrying work is a
+    task head (``pr/<slug>/<feature>``), each must name a task the ledger holds open and the checkout's own branch
+    is not asked. The catch-up merge of ``forge pr breakglass`` and landing (:mod:`dev_lab.dev.prcatchup`) runs in
+    an integrator checkout on the integration branch and pushes the PR's own ``pr/<task>/...`` head; judging the
+    checkout refused it with a wrong door (a consumer, 2026-12-05). A commit (no *pushed*) still judges the checkout.
     """
     if pushed and all(ref.deleted for ref in pushed):
         return None
@@ -110,13 +123,19 @@ def refusal(root: Path, *, env: Mapping[str, str], pushed: Sequence[PushedRef] =
         judged = required(root) and bool(session_of(env))
     except ValueError as unread:
         return f'{RULE}: this repo requires an agent session on a task branch, and the session cannot be read: {unread}'
-    if not judged or (pushed and all(ref.deleted or _claims_only(root, ref) for ref in pushed)):
+    if not judged:
         return None
-    return _off_task(root)
+    work = [ref for ref in pushed if not ref.deleted and not _claims_only(root, ref)]
+    if pushed and not work:
+        return None
+    heads = [_head(ref) for ref in work]
+    if work and all(taskledger.slug_on(head) for head in heads):
+        return next((said for head in heads if (said := _off_task(root, head))), None)
+    return _off_task(root, taskledger.branch_of(root))
 
 
 def _git_out(root: Path, *args: str) -> str:
-    done = subprocess.run(
+    done = _door.run(
         [shutil.which('git') or 'git', '-C', str(root), *args],
         capture_output=True, text=True, encoding='utf-8', check=False, timeout=30,
     )  # fmt: skip
@@ -125,7 +144,10 @@ def _git_out(root: Path, *args: str) -> str:
 
 def _claims_only(root: Path, ref: PushedRef) -> bool:
     """Whether *ref* creates a branch at one commit changing no file -- its tree is its one parent's: a claim."""
-    if not ref.created or len(_git_out(root, 'rev-list', '--parents', '-n', '1', ref.local_sha).split()) != 2:  # noqa: PLR2004 -- itself and one parent
+    if (
+        not ref.created
+        or len(_git_out(root, 'rev-list', '--parents', '-n', '1', ref.local_sha).split()) != _ITSELF_AND_ONE_PARENT
+    ):
         return False
     tree = _git_out(root, 'rev-parse', f'{ref.local_sha}^{{tree}}')
     return bool(tree) and tree == _git_out(root, 'rev-parse', f'{ref.local_sha}^1^{{tree}}')

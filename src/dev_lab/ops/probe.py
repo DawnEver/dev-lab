@@ -32,6 +32,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
+from lab_commons.compute.durable import durable_text
+
 from dev_lab.dev import forgeprotect
 from dev_lab.dev._forgebackends import backend_for
 from dev_lab.dev.forge import Forge, forge_of_url
@@ -120,9 +122,7 @@ def _load(path: Path) -> dict[str, str]:
 
 
 def _save(path: Path, state: dict[str, str]) -> None:
-    partial = path.with_suffix('.partial')
-    partial.write_text(json.dumps(state, indent=2, sort_keys=True) + '\n', encoding='utf-8')
-    partial.replace(path)
+    durable_text(path, json.dumps(state, indent=2, sort_keys=True) + '\n')
 
 
 def run(config: OpsConfig, api_for: Callable[[str], forgeprotect.Api], alert: Callable[[str, str], bool]) -> list[str]:
@@ -141,7 +141,7 @@ def run(config: OpsConfig, api_for: Callable[[str], forgeprotect.Api], alert: Ca
         raise ValueError(msg)
     layer = forgeprotection.family_layer(config.config_source)
     state_dir = Path(role.state)
-    with exclusive(state_dir):
+    with exclusive(state_dir, what='probe'):
         before = _load(state_dir / _STATE)
         after: dict[str, str] = {}
         said = []

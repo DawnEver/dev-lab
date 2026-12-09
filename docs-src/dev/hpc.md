@@ -77,7 +77,7 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
 - `--dry-run` prints every action; `--remove` deletes the marked crontab lines only.
 - **The crontab line** -- exactly ONE per account (ONE-LOGIN-POLLER), ticking every served repo, every
   `[schedule] tick` (whole minutes dividing an
-  hour, default `"5 min"`; the host card is judged stale against the same number) at a minute offset derived from the
+  hour or whole hours dividing a day, default `"30 min"`; the host card is judged stale against the same number) at a minute offset derived from the
   account's home, so accounts never tick in lockstep. Each tick refreshes its repo and serves its queue only
   where the family binds a role of the repo to the account's grant (`[roles.<forge>]`, `dev_lab.dev.roles`, D73;
   ruling 2026-11-16). The line:
@@ -95,6 +95,19 @@ places a minted token of a declared login: `python -m dev_lab.dev.hpcaccount cre
   `sacct` rows and the log its kind writes (an envprep's `prep.log`, a deploy job's `serve/<name>-<id>.log`, a run's
   `results.jsonl`); a read that prints nothing says why; `inventory` lists each entry's files, bytes and newest change and judges every git checkout under
   the path pushed or NOT PUSHED (`dev_lab.dev.hpcaccount.inventory`).
+  **A tick adds little load to the shared filesystem** (PROPOSED 2026-12-08, Ada GPFS slowdown). It first takes two
+  cheap readings and SKIPS ITSELF, exit 0, one `[tick] skipped ...` line in its log naming the reading and its key,
+  when a `stat` of the home and root takes longer than `[schedule] slow_stat` (default `"2 s"`) or the login node's
+  load per CPU exceeds `[schedule] slow_load` (default `2.0`; `0` reads none) (`dev_lab.dev.hpcaccount.tickload`).
+  Its every-tick sweep of finished run trees removes at most `[retention] sweep_files` entries (default 50000; `0`
+  unbounded) and sleeps `sweep_pause` (`"1 s"`) after every `sweep_batch` (1000), never one mass delete; a tree the
+  budget cut short is marked and finished by the next passes, and a tree whose build caches are gone is not walked
+  again (`dev_lab.dev.accountsweep`). The environment is rebuilt only when its key moves (its lock, install, python
+  and needs; `steps.env_key`), never per tick. The uv cache is `<root>/cache/uv`, envs hardlinked from it (one inode
+  per file on the fileset); `[deploy] uv_cache` places it elsewhere -- a cache both verification accounts share, or a
+  node-local path that costs the shared filesystem no files -- and `[deploy] uv_link_mode` (`hardlink`, `copy`,
+  `clone`, `symlink`) is derived when undeclared: `hardlink` inside the root, `copy` outside it, where a hardlink
+  cannot cross the fileset or another account's files (`dev_lab.dev.hpcaccount.uvplacement`).
   A failed environment prep job is reported every tick, never retried blind; one that failed under an older kit
   commit is resubmitted once by the tick itself, and `prep-retry --account <user> <repo>` resubmits one under the
   current kit once its cause is fixed (`dev_lab.dev.hpcaccount.prepretry`; the failed line names it).
@@ -135,15 +148,11 @@ diff and untracked files as one commit on its HEAD (`...-@worktree`). Then push 
 (`python -m dev_lab.dev.netverb -- git -C <repo> push origin <branches>`, the line the door prints). The invoking
 checkout's `output/logs/<yy>/<mm>/<dd>/salvage/` keeps one JSON record per run -- branch, sha, source checkout and
 the reason -- never a bundle or diff (user ruling A, 2026-11-27; `dev_lab.dev.hpcaccount.salvage`). Anything holding results of record
-is first archived,
-`python -m dev_lab.dev.hpcaccount archive --account <user> <path> [--as <name>] [--apply]`: tar parts of at most
-4 GiB piped from the account to `<[storage] objects>/archive/<user>/<path>/part-NNNNN.tar`, each read back from the
-store (`rclone hashsum sha256 --download`) and compared with the sha256 taken on the way up, then
-`manifest.json` (source, tree state, both hashes per part, the whole stream's sha256, `verified`). Then
-`hpcaccount archive-clean --account <user> <path> [--apply]` deletes it through the clean door only when that
-manifest is verified, every part is on the store at its size and the tree is unchanged since (files, bytes, newest
-change). An undeclared `[storage] objects`, or an account that does not reach it (`secretplace distribute --remote
-<name>`, then `hpcaccount storage-check`), is refused by name (`dev_lab.dev.hpcaccount.archive`).
+is first published through `python -m dev_lab.dev.baselines put <file> --lock <references.lock> --kind ...` (Oracle
+holds lock-named objects only, user ruling 2026-12-03); then `python -m dev_lab.dev.hpcaccount archive-clean
+--account <user> <path> [--regenerable '<why>'] [--apply]` deletes it through the clean door only when every file
+under it hashes to a sha256 a declared lock of the family's checkouts names, or the rest is declared regenerable
+(the reason is logged); else it refuses, naming the unpublished files (`dev_lab.dev.hpcaccount.archive`).
 
 A learned row no run can supersede (an OOM-inflated `slurm|` peak, say) is forgotten on the accounts that hold it
 with `python -m dev_lab.dev.hpcaccount forget --repo <url> --row "slurm|" (--fleet | --account <user>...) [--dry-run]`:
@@ -216,8 +225,10 @@ movable = "30 min"                   # rerun-safe AND this short = movable
     reader (`lab_commons.hpc.affinity`, filled by `dev_lab.dev.forgeaffinity.research_affinity`).
   - *Research side.* A job-file submit goes to the other accounts only, by the rules above, even when a verify
     account is idle. Work they cannot take now waits there; nothing is cancelled or reserved.
-  - *Claim side.* A research seat never claims a verify part that a live verify card covers, however long it has
-    waited. With no live verify card at all nothing is deferred, so the forge never deadlocks.
+  - *Claim side.* A research seat never claims a `tests/<part>`, however long it has waited (user ruling
+    2026-12-03: research and verification accounts are strictly separate). With no live verify card covering it the
+    part waits, named `no verification seat live for tests/<part>`; the cure is a live verification seat, never a
+    research fallback.
   - *The only opt-in* is the expiring allocation record:
     `python -m dev_lab.dev.hpcaccount allocate --until 2026-10-31T09:00Z --borrow research->verify` (research may land
     on a verify account) or `--borrow verify->research` (a research seat may claim a verify part). Both readers

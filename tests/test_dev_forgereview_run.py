@@ -272,6 +272,7 @@ def test_the_jobs_own_git_config_slots_survive_and_the_header_takes_the_next(tmp
     monkeypatch.setenv('GIT_CONFIG_VALUE_0', '*')
     reviewgitauth.take(read, api)
     env = reviewgitauth.git_env()
+    assert env is not None
     assert (env['GIT_CONFIG_COUNT'], env['GIT_CONFIG_KEY_0'], env['GIT_CONFIG_VALUE_0']) == ('2', 'safe.directory', '*')
     assert env['GIT_CONFIG_KEY_1'] == 'http.https://forge.example/.extraHeader'
     assert env['GIT_CONFIG_VALUE_1'] == _HEADER

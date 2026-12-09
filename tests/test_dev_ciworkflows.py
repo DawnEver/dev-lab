@@ -25,6 +25,7 @@ import pytest
 from _roles_fixtures import CI_REPO, EVERY_CI, carry
 
 from dev_lab.dev import ciworkflowrefusals, ciworkflows, ciworkflowshape
+from dev_lab.dev._forge_records import READY_ONLY
 from dev_lab.dev.ciworkflows import (
     RENDER_COMMAND,
     RUNNERS,
@@ -38,7 +39,6 @@ from dev_lab.dev.ciworkflows import (
     write,
 )
 from dev_lab.dev.ciworkflowshape import BASE_PATH, PR_EVENTS, USE_STEPS, _bare, base_names, expand, merge, ready_only
-from dev_lab.dev.forgedraft import READY_ONLY
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.jobparts import PULL_REQUEST_SYSTEMS, systems_for
 from dev_lab.dev.nightlycron import NIGHTLY_CRON
@@ -56,7 +56,7 @@ _NO_MEASURE = "inputs.measurement_paths == '' && inputs.measurement_sha == ''"
 #: A judge repo's identity; its review is bound to a host by the kinds the test carries (CI_REPO).
 _JUDGE_REVIEW = '[tool.dev_lab.review]\njudge_login = "judge"\n'
 
-_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review-again.yml'}
+_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review-again.yml'}
 _GITEA_BASE = {'review.yml', 'merge.yml', 'gates.yml'}
 
 
@@ -1097,7 +1097,7 @@ def test_every_workflow_that_installs_from_the_family_source_declares_it_once(tm
     )
     rendered = workflows(tmp_path)
     readers = {name for name, workflow in rendered.items() if '${FAMILY_SOURCE}' in render(workflow)}
-    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review.yml', 'review-again.yml'}  # GitHub's base
+    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review.yml', 'review-again.yml'}
     for name in readers:
         assert rendered[name]['env'].get('FAMILY_SOURCE'), f'{name} reads FAMILY_SOURCE but declares none'
         assert 'FAMILY_SOURCE:-' not in render(rendered[name]), f'{name}: a second source'
@@ -1227,7 +1227,9 @@ def test_a_job_never_repacks_the_whole_mirror(tmp_path: Path) -> None:
     """
     run = _fetch_the_head(tmp_path)['run']
     assert 'git -C "$MIRROR" -c gc.auto=0 fetch' in run
-    assert 'repack -q -d --geometric=2' in run
+    assert 'repack -q -d --geometric=2 || echo "::warning::' in run, (
+        'a failed repack warns; it never fails the merge job'
+    )
     assert run.index('-c gc.auto=0 fetch') < run.index('--geometric=2') < run.index(') 9>"$MIRROR.lock"')
     assert not any(bad in run for bad in (' gc ', ' gc\n', 'repack -a', 'repack -A', 'repack -q -a'))
 

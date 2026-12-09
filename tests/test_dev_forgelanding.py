@@ -12,7 +12,7 @@ from _forge_state import StateForge
 from dev_lab.dev import forgebreakglass, forgelanding, forgemergecall
 from dev_lab.dev.forge import Forge
 from dev_lab.dev.forgecontexts import REVIEW_CONTEXT
-from dev_lab.dev.forgelanding import ADMISSION, PRODUCER, REVIEW, breakglass_landing, landing_walls
+from dev_lab.dev.forgelanding import ADMISSION, CLAIM_ONLY, PRODUCER, REVIEW, breakglass_landing, landing_walls
 from dev_lab.dev.forgestatus import status_post
 from dev_lab.dev.roles import CI, HPC, Roles
 
@@ -49,6 +49,21 @@ def test_an_admitted_head_with_hpc_verdicts_meets_no_wall(tmp_path: Path, monkey
     _bound(monkeypatch, HPC)
     forge = StateForge()
     assert _rules(tmp_path, forge, _pull(forge)) == []
+
+
+@pytest.mark.parametrize('breakglass', [False, True])
+def test_a_claim_only_head_is_refused_naming_the_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, breakglass: bool
+) -> None:
+    """A head that is only ``task start``'s empty claim commit changes no path: nothing lands, not even by a wave."""
+    _repo(tmp_path)
+    _bound(monkeypatch, HPC)
+    forge = StateForge()
+    number = _pull(forge, paths=())
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(number), breakglass=breakglass)
+    assert wall.rule == CLAIM_ONLY == 'CLAIM-ONLY-HEAD'
+    assert 'nothing to land yet' in wall.cause
+    assert 'push the feature commits' in wall.door
 
 
 def test_a_head_without_its_evidence_is_refused_naming_admission(
@@ -103,6 +118,29 @@ def test_a_manifest_with_its_own_merge_checks_is_the_declared_exception(
     _bound(monkeypatch, CI)
     forge = StateForge()
     assert PRODUCER not in _rules(tmp_path, forge, _pull(forge))
+
+
+def test_a_manifest_lands_on_its_merge_checks_without_a_verdict_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repo gated by its merge_checks runs no ``verify``: its evidence is those checks, never a body VERDICT line.
+
+    The config repo: every ready, clean, check-green PR was refused LANDING-NEEDS-ADMISSION on a VERDICT line its
+    workflow cannot produce, so each waited for a hand merge.
+    """
+    (tmp_path / 'pyproject.toml').write_text(
+        "[tool.dev_lab.integrator]\nintegration = 'main'\nmerge_checks = ['check / check (pull_request)']\n",
+        encoding='utf-8',
+    )
+    _bound(monkeypatch, CI)
+    forge = StateForge()
+    assert _rules(tmp_path, forge, _pull(forge, body='a manifest change')) == []
+    conflicted = _pull(forge, body='a manifest change')  # PLANTED CONTROL: a conflict is still refused by name
+    forge.pulls[conflicted]['mergeable'] = False
+    (wall,) = landing_walls(tmp_path, forge, forge.pr_view(conflicted), breakglass=False)
+    assert wall.rule == ADMISSION
+    assert 'merge conflict' in wall.cause
+    assert 'VERDICT' not in wall.cause
 
 
 def test_a_substantive_head_needs_a_review_status_success(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

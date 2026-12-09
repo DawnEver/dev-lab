@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -112,7 +113,8 @@ def test_a_family_without_layout_policy_has_not_opted_into_the_layout_guard(
         },
     )
     result = _run(pytester, monkeypatch)
-    result.assert_outcomes(passed=1 + len(alwayson.rows()))
+    # test_x and every required row: a tracked .py also brings the siblingprivates tree check (D42)
+    result.assert_outcomes(passed=1 + len(alwayson.required_ids(pytester.path)))
     assert 'MODULE-SIZE-ALARM' not in result.stdout.str()
 
 
@@ -157,7 +159,8 @@ def test_a_malformed_layout_policy_is_a_failed_runtime_guard(
         },
     )
     result = _run(pytester, monkeypatch)
-    result.assert_outcomes(passed=1 + len(alwayson.rows()), failed=1)
+    # test_x and every other required row pass; the malformed layout guard fails
+    result.assert_outcomes(passed=len(alwayson.required_ids(pytester.path)), failed=1)
     result.stdout.fnmatch_lines(['*layout*'])
 
 
@@ -213,8 +216,8 @@ def test_an_always_on_rule_cannot_be_waived_or_copied() -> None:
     assert 'NO-CJK-IN-TRACKED-SOURCE' not in rules.unadopted(rules.RULES, rules.Adoption(app_name='x'))
 
 
-def test_the_git_grep_path_finds_a_planted_file_and_skips_exempt_and_binary(tmp_path: Path) -> None:
-    """THE PLANTED CONTROL for the fast path: one ``git grep`` names the dirty file and nothing else."""
+def test_the_scan_finds_a_planted_file_and_skips_exempt_and_binary(tmp_path: Path) -> None:
+    """THE PLANTED CONTROL for the candidate scan: it names the dirty file and nothing else."""
     _git_repo(
         tmp_path,
         {
@@ -269,9 +272,10 @@ def test_a_zh_json_beside_its_json_passes_and_an_orphan_names_its_source(tmp_pat
 
 def test_the_pattern_is_derived_from_the_shared_ranges() -> None:
     narrowed = ((0x4E00, 0x4E00),)
-    assert alwayson.cjk_pattern(narrowed) == r'(*UTF)[\x{4e00}-\x{4e00}]'
+    assert alwayson.cjk_pattern(narrowed).pattern == f'[{chr(0x4E00)}-{chr(0x4E00)}]'
     for lo, hi in cjk.CJK_RANGES:
-        assert rf'\x{{{lo:04x}}}-\x{{{hi:04x}}}' in alwayson.cjk_pattern()
+        assert alwayson.cjk_pattern().search(chr(lo))
+        assert alwayson.cjk_pattern().search(chr(hi))
 
 
 def test_the_always_on_set_is_registry_data_read_off_the_rule_rows() -> None:
@@ -309,7 +313,7 @@ def test_the_required_identity_catalog_matches_actual_collected_items(
     actual = json.loads((pytester.path / 'collected.json').read_text(encoding='utf-8'))
     required = set(alwayson.required_ids(pytester.path))
     assert required == set(actual) - {'test_x.py::test_x'}
-    assert len(required) == len(alwayson.rows()) + 1, 'the declared layout table opts MODULE-SIZE-ALARM in'
+    assert '::family::MODULE-SIZE-ALARM' in required, 'the declared layout table opts MODULE-SIZE-ALARM in'
     alwayson.assert_required_collected(pytester.path, actual)
 
 
@@ -402,3 +406,24 @@ def test_known_family_git_read_failure_remains_visible_as_failed_runtime_items(
     result = _run(pytester, monkeypatch)
     result.assert_outcomes(passed=1, failed=len(alwayson.rows()) + 1)
     result.stdout.fnmatch_lines(['*git*recollect*'])
+
+
+def test_the_cjk_check_needs_no_pcre_git(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The HPC hosts' git has no ``grep -P``: the check must still name the planted file there."""
+    real: Callable[..., subprocess.CompletedProcess[bytes]] = rules._door.run
+
+    def no_pcre(argv: list[str], *args: object, **kwargs: object) -> subprocess.CompletedProcess[bytes]:
+        if 'grep' in argv:
+            return subprocess.CompletedProcess(argv, 128, b'', b'fatal: cannot use Perl-compatible regexes')
+        return real(argv, *args, **kwargs)
+
+    _git_repo(tmp_path, {'dirty.py': f'x = 1  # {_CHAR}\n', 'clean.md': 'plain\n'})
+    monkeypatch.setattr(rules._door, 'run', no_pcre)
+    monkeypatch.setattr(alwayson, 'run', no_pcre, raising=False)
+    with pytest.raises(AssertionError, match=r'dirty\.py'):
+        alwayson.check_no_cjk(tmp_path)
+
+
+def test_a_tracked_file_named_in_cjk_is_read_not_skipped(tmp_path: Path) -> None:
+    _git_repo(tmp_path, {f'{_CHAR}.md': 'plain\n', 'd.md': f'{_CHAR}\n'})
+    assert alwayson.candidates(tmp_path) == ('d.md',)

@@ -25,15 +25,18 @@ if sys.platform == 'win32':
     import _winapi
 
 __all__ = [
+    'CHECKOUT_MARK',
     'HOME',
     'POINTER',
     'RETIRED_POINTER',
     'current',
     'current_interpreter',
     'env_checkout',
+    'home',
     'is_link',
     'lock_digest',
     'named',
+    'pin_started_env',
     'shell_function',
     'shell_interpreter',
     'superseded',
@@ -44,8 +47,25 @@ __all__ = [
 POINTER: Final = '.venv'
 #: Where every published environment lives, side by side.
 HOME: Final = '.venvs'
+#: The file a BOUND home carries naming its checkout, so a bound environment still traces back to it.
+CHECKOUT_MARK: Final = '.checkout'
 #: The retired pointer file (2026-11-16 .. 2026-11-20): the migration removes it once, the guard refuses its spelling.
 RETIRED_POINTER: Final = '.venv-current'
+
+
+def home(root: Path) -> Path:
+    """Where *root*'s published environments live: ``ROOT/.venvs``, or the machine's bound ``venvs`` root.
+
+    A host whose checkout volume is small (a 63 GB FSLogix profile at ``C:/Users/<user>``, full, beside
+    a ``C:`` with 255 GB free) declares ``[storage.roots] venvs = "<abs>/{repo}"`` in its machine file; each checkout
+    then publishes into ``<bound>/<checkout name>/.venvs``, marked with :data:`CHECKOUT_MARK`. The JS and POSIX twins
+    resolve the ``.venv`` link wherever it points, so only the Python writers read this.
+    """
+    from dev_lab.dev.storage import bound_root  # noqa: PLC0415 -- lazy: venvpath resolves through this module
+
+    root = Path(root)
+    bound = bound_root('venvs', root)
+    return root / HOME if bound is None else bound / root.name / HOME
 
 
 def is_link(path: Path) -> bool:
@@ -55,8 +75,8 @@ def is_link(path: Path) -> bool:
 
 #: How often a reader re-reads a MISSING pointer before believing it, and how long it waits between reads. A rename
 #: over a link is atomic to the link's state, not to every concurrent lookup: macOS (APFS) was measured
-#: (dev-lab CI run 44895307619) letting a reader find no ``.venv`` mid ``os.replace``, and the Windows swap has its
-#: measured 5-8 ms gap (:mod:`dev_lab.dev.venvcurrent`). A miss that outlives the rereads is real.
+#: (dev-lab CI run 44895307619) letting a reader find no ``.venv`` mid ``os.replace`` (the Windows junction is
+#: retargeted in place: no gap). A miss that outlives the rereads is real.
 REREADS: Final = 10
 REREAD_WAIT_S: Final = 0.002
 
@@ -104,7 +124,8 @@ def env_checkout(prefix: str | Path) -> Path | None:
     """The checkout whose environment *prefix* is (a ``ROOT/.venvs/<name>`` or a ``ROOT/.venv``), else ``None``."""
     prefix = Path(prefix)
     if prefix.parent.name == HOME:
-        return prefix.parent.parent
+        mark = prefix.parent / CHECKOUT_MARK
+        return Path(mark.read_text(encoding='utf-8').strip()) if mark.is_file() else prefix.parent.parent
     return prefix.parent if prefix.name == POINTER else None
 
 
@@ -132,6 +153,33 @@ def current_interpreter(executable: str | Path | None = None) -> str:
         return str(python)
     candidate = current(root) / python.parent.name / python.name
     return str(candidate) if candidate.is_file() else str(python)
+
+
+def pin_started_env() -> None:
+    """Hold THIS process in the environment it started in: resolve a linked ``sys.prefix`` once, at start.
+
+    A process launched through ``ROOT/.venv/Scripts/python.exe`` has its prefix, executable and site directories
+    spelled through the link; a later :func:`swap` would serve its lazy imports from the NEW environment (mixed
+    versions). Rewriting every such path to the published ``.venvs/<name>`` the link names now pins it; children
+    still start from the current environment (:func:`current_interpreter`). A prefix that is no link is left alone.
+    """
+    link = Path(sys.prefix)
+    if not is_link(link):
+        return
+    try:
+        target = link.resolve(strict=True)
+    except OSError:
+        return
+    spelled = os.path.normcase(str(link))
+
+    def pinned(path: str) -> str:
+        folded = os.path.normcase(path)
+        if folded == spelled or folded.startswith((spelled + os.sep, spelled + '/')):
+            return str(target) + path[len(spelled) :]
+        return path
+
+    sys.prefix, sys.exec_prefix, sys.executable = pinned(sys.prefix), pinned(sys.exec_prefix), pinned(sys.executable)
+    sys.path[:] = [pinned(entry) for entry in sys.path]
 
 
 #: The rendered POSIX twin's home and markers (``node venv_resolver.cjs --shell``).
@@ -171,8 +219,62 @@ def _link(link: Path, env: Path) -> None:
         link.symlink_to(env, target_is_directory=True)
 
 
+#: ``FSCTL_SET_REPARSE_POINT`` and the mount-point (junction) reparse tag (winioctl.h, winnt.h).
+_SET_REPARSE_POINT: Final = 0x000900A4
+_MOUNT_POINT_TAG: Final = 0xA0000003
+
+
+def _retarget_junction(link: Path, env: Path) -> None:
+    """Rewrite junction *link*'s target to *env* IN PLACE: one reparse-point write, so no lookup ever misses it.
+
+    Measured 2026-12-09: the removal-and-rename swap left a gap in which a process running through ``.venv`` lazily
+    imported ``dev_lab/ops/forgerunner.py`` and got ``FileNotFoundError`` mid ``dep --sync``. A handle already open
+    keeps the old target; every later lookup resolves the new one.
+    """
+    import ctypes  # noqa: PLC0415 -- Windows only
+    import struct  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    substitute, printed = f'\\??\\{env}'.encode('utf-16-le'), str(env).encode('utf-16-le')
+    names = substitute + b'\0\0' + printed + b'\0\0'
+    data = struct.pack('<HHHH', 0, len(substitute), len(substitute) + 2, len(printed)) + names
+    buffer = struct.pack('<IHH', _MOUNT_POINT_TAG, len(data), 0) + data
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+        wintypes.HANDLE,
+    ]  # fmt: skip
+    kernel32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+    ]  # fmt: skip
+    generic_write, share_all, open_existing = 0x40000000, 0x7, 3
+    backup_semantics, open_reparse_point = 0x02000000, 0x00200000
+    handle = kernel32.CreateFileW(
+        str(link), generic_write, share_all, None, open_existing, backup_semantics | open_reparse_point, None
+    )
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        returned = wintypes.DWORD()
+        if not kernel32.DeviceIoControl(
+            handle, _SET_REPARSE_POINT, buffer, len(buffer), None, 0, ctypes.byref(returned), None
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def swap(link: Path, env: Path, *, tries: int = 200) -> None:
-    """Point *link* at *env*: a temp link first, then the one short step that replaces *link* (module docstring)."""
+    """Point *link* at *env* with no moment where *link* is missing (module docstring).
+
+    A Windows junction is retargeted in place (:func:`_retarget_junction`); otherwise a temp link is made first and
+    renamed over *link* -- atomic for a POSIX symlink, and on Windows only ever onto a free name.
+    """
+    if sys.platform == 'win32' and os.path.isjunction(link):
+        _retarget_junction(link, Path(env).absolute())
+        return
     temporary = link.with_name(f'{link.name}.{os.getpid()}.tmp')
     if is_link(temporary):
         _unlink(temporary)
@@ -180,7 +282,7 @@ def swap(link: Path, env: Path, *, tries: int = 200) -> None:
     for attempt in range(tries):
         try:
             if sys.platform == 'win32' and is_link(link):
-                _unlink(link)  # Windows replaces no directory atomically: removal and rename, the gap measured
+                _unlink(link)  # a Windows symlink (never made here) is not retargetable in place: remove, rename
             temporary.replace(link)
         except PermissionError:
             if attempt == tries - 1:

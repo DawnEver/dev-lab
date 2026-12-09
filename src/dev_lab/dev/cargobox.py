@@ -5,7 +5,8 @@ outside the box ledger and starved every verify on the machine; only verify's ca
 ``BOXED-CARGO`` deny row refuses the bare line and names this door, which runs it at the price
 :func:`dev_lab.dev.heavybox.cargo_cost` learned for the crate (the declared cold cost until one is measured), at the
 cores it claims -- the agent's own ``-j`` gives way to the claim -- and teaches the box what it ran at. ``cargo fmt``
-is :data:`~dev_lab.dev.heavybox.LIGHT` and runs as spelled. Usage::
+is :data:`~dev_lab.dev.heavybox.LIGHT` and runs as spelled. A machine binding ``[storage.roots] build`` (a full
+checkout volume, a Windows workstation: os error 112) has the build land there (:func:`targeted`). Usage::
 
     python -m dev_lab.dev.cargobox -- cargo test --release -p <crate> --lib -- <filter>
 """
@@ -21,16 +22,41 @@ import lab_commons.launch as _door
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
-from dev_lab.dev import buildidentity, gitdirs, heavybox
+from dev_lab.dev import buildidentity, gitdirs, heavybox, storage
 from dev_lab.dev.platformparts import origin_url
 
-__all__ = ['main', 'manifest', 'spelled', 'unjobbed']
+__all__ = [
+    'asked_jobs',
+    'fitted',
+    'main',
+    'manifest',
+    'priced',
+    'priced_as',
+    'scaled',
+    'spelled',
+    'targeted',
+    'unjobbed',
+]
 
 _USAGE = 'usage: python -m dev_lab.dev.cargobox -- cargo <command> [args...]'
 
 
+def asked_jobs(args: Sequence[str]) -> int | None:
+    """The caller's own ``-j``/``--jobs`` before cargo's ``--``; ``None`` when it gives none."""
+    for at, one in enumerate(args):
+        if one == '--':
+            return None
+        if one in {'-j', '--jobs'} and at + 1 < len(args) and args[at + 1].isdigit():
+            return int(args[at + 1])
+        if one.startswith('--jobs=') and one[7:].isdigit():
+            return int(one[7:])
+        if one.startswith('-j') and one[2:].isdigit():
+            return int(one[2:])
+    return None
+
+
 def unjobbed(args: Sequence[str]) -> list[str]:
-    """*args* without the caller's ``-j``/``--jobs`` before cargo's own ``--``: the claim alone sets the cores."""
+    """*args* without the caller's ``-j``/``--jobs`` before cargo's own ``--``: the box re-spells it."""
     kept: list[str] = []
     rest = list(args)
     while rest:
@@ -44,6 +70,45 @@ def unjobbed(args: Sequence[str]) -> list[str]:
     return kept
 
 
+def scaled(cost: dict[str, float], jobs: int) -> dict[str, float]:
+    """*cost* (learned at its own ``cpu`` jobs) claimed at *jobs*: a base plus *jobs* times the per-job memory.
+
+    The base is :data:`~dev_lab.dev.heavybox.CARGO_FLOOR_GB` (cargo and the link that do not widen with ``-j``).
+    """
+    base = heavybox.CARGO_FLOOR_GB
+    per_job = max(0.0, cost['mem_gb'] - base) / max(1.0, cost['cpu'])
+    return {**cost, 'cpu': float(jobs), 'mem_gb': round(base + jobs * per_job, 3)}
+
+
+def fitted(cost: dict[str, float], asked: int | None, usable_gb: float) -> tuple[dict[str, float] | None, str]:
+    """The claim to run at within *usable_gb*, and what to say; ``None`` and the refusal when none can fit.
+
+    An *asked* ``-j`` is kept exactly; the default (*cost*'s cores) lowers to the largest ``-j`` that fits, down to 1.
+    The claim is never above *usable_gb*.
+    """
+    top = asked or int(cost['cpu'])
+    for jobs in range(top, 0, -1):
+        claim = scaled(cost, jobs)
+        if claim['mem_gb'] <= usable_gb:
+            if jobs == top:
+                return claim, ''
+            if asked is None:
+                return claim, (
+                    f'cargobox: -j lowered from {top} to {jobs}: the claim at -j {top} '
+                    f'({scaled(cost, top)["mem_gb"]:g} GB) exceeds the usable {usable_gb:g} GB; '
+                    f'-j {jobs} claims {claim["mem_gb"]:g} GB'
+                )
+            return None, (
+                f'cargobox: refused -- the asked -j {asked} claims {scaled(cost, asked)["mem_gb"]:g} GB, more than '
+                f'the usable {usable_gb:g} GB, so it could never be admitted; ask -j {jobs} (or omit -j)'
+            )
+    return None, (
+        f'cargobox: refused -- even -j 1 claims {scaled(cost, 1)["mem_gb"]:g} GB, more than the usable '
+        f'{usable_gb:g} GB, so it could never be admitted here; run it as the forge tests/rust part, or take the '
+        f'compile check (CC <sha>, D632) from another native-capable seat'
+    )
+
+
 def manifest(args: Sequence[str], *, root: Path, cwd: Path) -> str:
     """The crate manifest the run builds, as learned: the named ``--manifest-path``, else the nearest ``Cargo.toml``."""
     if '--manifest-path' in args:
@@ -54,6 +119,50 @@ def manifest(args: Sequence[str], *, root: Path, cwd: Path) -> str:
         if folder == root:
             break
     return 'Cargo.toml'
+
+
+def priced_as(args: Sequence[str], crate: str) -> str:
+    """The key the run is priced and learned under: *crate* (the manifest), plus the verb and packages it selects.
+
+    ``-p``/``--package`` before cargo's ``--`` narrows the build to those packages, so it is priced by its own
+    measure, not the workspace's (v1 c165803: ``check -p <crate>`` asked 10.7 GB); ``--workspace``/``--all`` or no
+    selection builds the whole manifest.
+    """
+    head = list(args[: list(args).index('--')] if '--' in args else args)
+    if '--workspace' in head or '--all' in head:
+        return crate
+    picked: set[str] = set()
+    for at, one in enumerate(head):
+        if one in {'-p', '--package'} and at + 1 < len(head):
+            picked.add(head[at + 1])
+        elif one.startswith('--package='):
+            picked.add(one[10:])
+        elif one.startswith('-p') and one != '-p':
+            picked.add(one[2:])
+    if not picked:
+        return crate
+    return f'{crate}#{_command(head)} ' + ' '.join(f'-p {one}' for one in sorted(picked))
+
+
+def priced(key: str, crate: str, *, repo: str, source: str) -> dict[str, float]:
+    """The uncapped claim of the run learned under *key* (:func:`priced_as`) on *crate*, cold priced by its scope."""
+    cold = heavybox.CARGO_MEM_GB if key == crate else heavybox.CARGO_PACKAGE_MEM_GB
+    return heavybox.cargo_cost(repo=repo, crate=key, source=source, cap_gb=float('inf'), cold_gb=cold)
+
+
+def targeted(args: Sequence[str], *, root: Path) -> list[str]:
+    """*args* building into the machine's bound ``build`` root (``--target-dir`` after the subcommand), else as is.
+
+    The caller's own ``--target-dir`` before cargo's ``--`` wins; an unbound machine keeps cargo's own target.
+    """
+    words = list(args)
+    head = words[: words.index('--')] if '--' in words else words
+    bound = storage.bound_root('build', root)
+    command = _command(words)
+    if bound is None or command is None or any(w == '--target-dir' or w.startswith('--target-dir=') for w in head):
+        return words
+    at = words.index(command) + 1
+    return [*words[:at], '--target-dir', str(bound), *words[at:]]
 
 
 def _command(args: Sequence[str]) -> str | None:
@@ -83,13 +192,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         repo = ''
     crate = manifest(args, root=root, cwd=cwd)
     source = buildidentity.identity((root / crate).parent)
+    key = priced_as(args, crate)
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
-        cost = heavybox.cargo_cost(repo=repo, crate=crate, source=source)
-        run, record = spelled(args, root=root, cost=cost, outcome=Path(scratch) / 'outcome.json')
+        usable = heavybox.usable_mem_gb()
+        learned = priced(key, crate, repo=repo, source=source)
+        cost, said = fitted(learned, asked_jobs(args), usable)
+        if said:
+            emit(said, err=True)
+        if cost is None:
+            return 2
+        run, record = spelled(targeted(args, root=root), root=root, cost=cost, outcome=Path(scratch) / 'outcome.json')
         code = _door.run(run, cwd=cwd, check=False).returncode
         if record is None:
             return code
-        heavybox.learn_cargo(repo, record, crate, source)
+        heavybox.learn_cargo(repo, record, key, source)
         if cut := heavybox.refused(record):
             emit(f'cargobox: {"; ".join(cut)}', err=True)
             return code or 1  # a refusal or a missing record never passes as the box's 0

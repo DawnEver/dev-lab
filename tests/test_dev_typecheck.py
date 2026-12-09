@@ -44,39 +44,83 @@ def test_the_ratchet_is_two_sided() -> None:
     assert typecheck.problems({'alpha': 3}, {'alpha': 3}) == []
     assert 'a regression of 1' in typecheck.problems({'alpha': 4}, {'alpha': 3})[0]
     assert 'lower the record to 2' in typecheck.problems({'alpha': 2}, {'alpha': 3})[0]
-    assert 'records no beta' in typecheck.problems({'alpha': 3, 'beta': 1}, {'alpha': 3})[0]
+    assert 'record has no beta' in typecheck.problems({'alpha': 3, 'beta': 1}, {'alpha': 3})[0]
     assert '(delete the entry)' in typecheck.problems({}, {'alpha': 3})[0]
 
 
-def _repo(root: Path, errors: str) -> None:
-    (root / 'src/pkg/alpha').mkdir(parents=True)
+def test_the_running_platform_names_its_record() -> None:
+    assert typecheck.platform_key('win32') == 'windows'
+    assert typecheck.platform_key('linux') == 'linux'
+    assert typecheck.platform_key('darwin') == 'darwin'
+    with pytest.raises(ValueError, match='no types record'):
+        typecheck.platform_key('cygwin')
+
+
+def _repo(root: Path, records: str) -> None:
+    (root / 'src/pkg/alpha').mkdir(parents=True, exist_ok=True)
     (root / 'src/pkg/__init__.py').write_text('', encoding='utf-8')
     (root / 'src/pkg/alpha/__init__.py').write_text('', encoding='utf-8')
     (root / 'src/pkg/alpha/bad.py').write_text('def f() -> int:\n    return "no"\n', encoding='utf-8')
     (root / 'pyproject.toml').write_text(
         '[project]\nname = "pkg"\n\n[tool.pyright]\ninclude = ["src"]\nstrict = ["src"]\ntypeCheckingMode = "basic"\n'
-        f'\n[tool.dev_lab.typecheck]\nerrors = {errors}\n',
+        f'\n[tool.dev_lab.typecheck.errors]\n{records}\n',
         encoding='utf-8',
     )
 
 
-def test_the_real_checker_reads_a_planted_error(tmp_path: Path) -> None:
-    """THE PLANTED CONTROL through pyright itself: one error, recorded passes; unrecorded refuses; --write records."""
-    assert typecheck.binary() is not None, 'pyright is in the `test` extra: python -m dev_lab.dev.dep --sync <tree>'
-    _repo(tmp_path, '{ alpha = 1 }')
+def _text(root: Path) -> str:
+    return (root / 'pyproject.toml').read_text(encoding='utf-8')
+
+
+def test_the_real_checker_judges_each_platform_against_its_own_record(tmp_path: Path) -> None:
+    """THE PLANTED CONTROL through pyright itself: each platform's record judges only that platform."""
+    assert typecheck.command() is not None, 'pyright is in the `test` extra: python -m dev_lab.dev.dep --sync <tree>'
+    _repo(tmp_path, 'linux = { alpha = 1 }\nwindows = { alpha = 7 }')
     out = io.StringIO()
-    assert typecheck.check(tmp_path, handle=out) == typecheck.CLEAN, out.getvalue()
-    _repo_text = (tmp_path / 'pyproject.toml').read_text(encoding='utf-8')
-    (tmp_path / 'pyproject.toml').write_text(_repo_text.replace('{ alpha = 1 }', '{}'), encoding='utf-8')
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.CLEAN, out.getvalue()
     out = io.StringIO()
-    assert typecheck.check(tmp_path, handle=out) == typecheck.FOUND
-    assert 'records no alpha' in out.getvalue()
-    assert typecheck.check(tmp_path, handle=io.StringIO(), write=True) == typecheck.CLEAN
-    assert 'alpha = 1' in (tmp_path / 'pyproject.toml').read_text(encoding='utf-8')
-    (tmp_path / 'pyproject.toml').write_text(_repo_text.replace('{ alpha = 1 }', '{ alpha = 0 }'), encoding='utf-8')
+    assert typecheck.check(tmp_path, handle=out, platform='windows') == typecheck.FOUND
+    assert 'lower the record to 1' in out.getvalue()
+    assert typecheck.check(tmp_path, handle=io.StringIO(), platform='windows', write=True) == typecheck.CLEAN
+    assert 'windows = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
+    assert 'linux = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
+
+
+def test_write_never_raises_and_touches_only_its_platform(tmp_path: Path) -> None:
+    _repo(tmp_path, 'linux = { alpha = 0 }\nwindows = { alpha = 5 }')
     out = io.StringIO()
-    assert typecheck.check(tmp_path, handle=out, write=True) == typecheck.FOUND
+    assert typecheck.check(tmp_path, handle=out, platform='linux', write=True) == typecheck.FOUND
     assert 'never raises' in out.getvalue()
+    assert 'windows = { alpha = 5 }' in _text(tmp_path)
+    assert 'linux = { alpha = 0 }' in _text(tmp_path)
+
+
+def test_a_platform_without_a_record_is_refused_with_its_door(tmp_path: Path) -> None:
+    """A first record is written only through --record-platform, never by --write and never over a record."""
+    _repo(tmp_path, 'windows = { alpha = 1 }')
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.FOUND
+    assert 'no linux record' in out.getvalue()
+    assert '--record-platform' in out.getvalue()
+    assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux', write=True) == typecheck.FOUND
+    assert 'linux' not in _text(tmp_path)
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='windows', record_platform=True) == typecheck.FOUND
+    assert 'already records' in out.getvalue()
+    assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux', record_platform=True) == typecheck.CLEAN
+    assert 'linux = {alpha = 1}' in _text(tmp_path).replace('{ ', '{').replace(' }', '}')
+    assert typecheck.check(tmp_path, handle=io.StringIO(), platform='linux') == typecheck.CLEAN
+
+
+def test_a_flat_record_is_refused_as_unkeyed_with_its_door(tmp_path: Path) -> None:
+    """EVERY-WALL-TEACHES: the pre-D137 flat record names the nesting to write and the rule's details."""
+    _repo(tmp_path, 'alpha = 1')
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.ERRORED
+    text = out.getvalue()
+    assert 'platform -> { owner -> count' in text
+    assert 'nest it under the platform it was measured on: linux = { alpha = 1 }' in text
+    assert typecheck._DETAILS in text
 
 
 def test_a_repo_without_the_base_is_not_judged_and_says_so(tmp_path: Path) -> None:
@@ -84,3 +128,33 @@ def test_a_repo_without_the_base_is_not_judged_and_says_so(tmp_path: Path) -> No
     out = io.StringIO()
     assert typecheck.check(tmp_path, handle=out) == typecheck.CLEAN
     assert 'not judged' in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ('stderr', 'cause'),
+    [
+        ('Config file "pyproject.toml" could not be parsed', 'its configuration'),
+        ("'node' is not recognized as an internal or external command", 'its Node.js runtime'),
+        ("ModuleNotFoundError: No module named 'nodeenv'", 'an import'),
+        ('something else entirely', 'an unclassified crash'),
+    ],
+)
+def test_a_crashed_pyright_shows_its_stderr_cause_and_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stderr: str, cause: str
+) -> None:
+    """EVERY-WALL-TEACHES: exit 2+ is pyright crashing, never a count -- its own words, a named cause, a door."""
+    import subprocess  # noqa: PLC0415
+
+    _repo(tmp_path, 'linux = { alpha = 1 }')
+    monkeypatch.setattr(
+        typecheck._door,
+        'run',
+        lambda argv, **_: subprocess.CompletedProcess(argv, 3, stdout='', stderr=f'{stderr}\nsecond line\n'),
+    )
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.ERRORED
+    text = out.getvalue()
+    assert 'pyright exited 3' in text
+    assert stderr in text
+    assert cause in text
+    assert 'Door:' in text

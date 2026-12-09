@@ -27,19 +27,29 @@ import argparse
 import re
 import sys
 import tomllib
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from importlib import metadata
 from pathlib import Path
-from typing import Final
+from typing import Any, Final, cast
 
 from lab_commons import extras
+from lab_commons.config import section
 from lab_commons.hpc.needsets import BASE
 from lab_commons.log import emit
 
-from dev_lab.dev import taskledger
+from dev_lab.dev import devdeclared, taskledger
 from dev_lab.dev.partrows import needs_of_row
 
-__all__ = ['declared_needs', 'extras_for', 'flags', 'main', 'missing_for_part', 'task_extras', 'task_needs']
+__all__ = [
+    'declared_needs',
+    'extras_for',
+    'flags',
+    'host_vendor_extras',
+    'main',
+    'missing_for_part',
+    'task_extras',
+    'task_needs',
+]
 
 #: A requirement's distribution name: the leading identifier, before extras, versions, URLs or markers.
 _NAME: Final = re.compile(r'\s*([A-Za-z0-9][A-Za-z0-9._-]*)')
@@ -140,6 +150,27 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _names(requirements: list[str]) -> list[str]:
     """Distribution names of *requirements*, skipping any with an environment marker (not evaluated here)."""
     return [m.group(1) for req in requirements if ';' not in req and (m := _NAME.match(req))]
+
+
+def host_vendor_extras(
+    root: Path,
+    *,
+    capabilities: Mapping[str, object] | None = None,
+    vendors: Mapping[str, object] | None = None,
+) -> tuple[str, ...]:
+    """Every extra of *root* named for a vendor THIS host declares (``[capabilities.<v>]`` or ``[dev.vendors.<v>]``).
+
+    The extra name equals the vendor name; a vendor with no such extra selects nothing. *capabilities* defaults to
+    the rendered machine file's ``[capabilities]``, *vendors* to this machine's effective ``[dev] vendors``
+    (:func:`dev_lab.dev.devdeclared.this_machine`), so a sync on a SIMBA host never drops ``aesim.simba``.
+    """
+    if capabilities is None:
+        capabilities = section('capabilities')
+    if vendors is None:
+        vendors = cast('Mapping[str, object]', devdeclared.this_machine().get('vendors') or {})
+    project = cast('Mapping[str, Any]', _manifest(root).get('project', {}))
+    available = cast('Mapping[str, object]', project.get('optional-dependencies', {}))
+    return tuple(name for name in dict.fromkeys([*capabilities, *vendors]) if name in available)
 
 
 def task_extras(root: Path) -> tuple[str, ...] | None:

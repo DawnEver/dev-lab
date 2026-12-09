@@ -56,7 +56,7 @@ from dev_lab.dev.hpcaccount import salvageread
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import declared_target
 from dev_lab.dev.hpcaccount.inventory import sized
-from dev_lab.dev.hpcaccount.look import home_path
+from dev_lab.dev.hpcaccount.lookwords import home_path
 from dev_lab.dev.hpcaccount.salvagerepo import JOIN, Refused, Where, fetched, matched, tree_entries, worktree_commit
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
@@ -67,7 +67,7 @@ __all__ = [
 
 #: The largest untracked file carried as data, in bytes. Hand-made work -- sources, notes, tables, configs -- sits
 #: far below it; above it sit build products and results (a compiled extension, a mesh, a field dump), which
-#: regenerate or belong to ``hpcaccount archive``, and would cost 4/3 of their size on the Runner's stdout.
+#: regenerate or are published by ``baselines put --lock``, and would cost 4/3 of their size on the Runner's stdout.
 CARRIED: Final = 1 << 20
 #: The dated output kind the salvage RECORD lands under: one ``.json`` per run, never the work itself.
 KIND: Final = 'salvage'
@@ -76,12 +76,12 @@ FORMAT: Final = 2
 #: Seconds one account read may take: a checkout's data is one read.
 TIMEOUT: Final = 3600.0
 
-#: The home (``.``) as a segment: not a ``look.REPO_NAME`` character.
+#: The home (``.``) as a segment: not a ``lookwords.REPO_NAME`` character.
 _HOME: Final = '~'
 
 
 def salvage_path(path: str) -> str:
-    """*path* when it is ``.`` (the home) or a home-relative path of names (:func:`~.look.home_path`)."""
+    """*path* when it is ``.`` (the home) or a home-relative path of names (:func:`~.lookwords.home_path`)."""
     return path if path == '.' else home_path(path)
 
 
@@ -143,7 +143,8 @@ def _refusal(user: str, path: str, why: str) -> str:
     """Why git-unreadable checkout *path* is refused, and its doors."""
     return (
         f'git cannot read it ({why}): nothing of it can be salvaged through git; read it with `python -m '
-        f'dev_lab.dev.hpcaccount look --account {user} inventory {path}` and keep its files with `hpcaccount archive`'
+        f'dev_lab.dev.hpcaccount look --account {user} inventory {path}` and publish its '
+        'results of record with `baselines put --lock`'
     )
 
 

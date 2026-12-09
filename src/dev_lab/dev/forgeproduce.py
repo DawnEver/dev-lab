@@ -20,8 +20,8 @@ on this machine's box ledger at exactly the demand the tick admitted it at
 :data:`~lab_commons.compute.learned.BOX_WALL_S`, a request's declared ``wall_h``). A box with no
 room releases the claim retryable; a kill is released naming it -- both read from the box's record
 beside the run's tree, never from the exit code, which is the producer's own. A REQUEST (context
-``request/<n>``) is the same job on the same path; its producer knows nothing of the forge, so its result
-is SETTLED here from the exit code (:func:`dev_lab.dev.forgerequesthost.settle`).
+``request/<producer>``) is the same job on the same path; its producer knows nothing of the forge, so its result
+is SETTLED here from the exit code, the verdict naming its record (:func:`dev_lab.dev.forgerequesthost.verdict`).
 
 THE PART IS JUDGED AT THE CLAIMED SHA, in a tree this producer owns (:mod:`dev_lab.dev.shatree`):
 the declared argv (read at the sha) runs with that tree's own interpreter, cwd = the tree, and the tree
@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import functools
 import math
 import subprocess
 import threading
@@ -63,15 +64,14 @@ from lab_commons.box import Claim as BoxClaim
 from lab_commons.compute.learned import Run
 from lab_commons.proccpu import TreeCpu
 
-from dev_lab.dev import forgerequest, producer
+from dev_lab.dev import forgerecords, forgerequest, nativeprebuilt, producer
 from dev_lab.dev._forgeproduce_box import box_claim, boxed, learn_box_run, tree_gb
 from dev_lab.dev.forge import fetch_origin
 from dev_lab.dev.forgecarry import SETTLED, carry_target
 from dev_lab.dev.forgeclaim import Claim, Work, forge_now, publish
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeintent import Intent, forget, journal
-from dev_lab.dev.forgelabels import LabelMissing
-from dev_lab.dev.forgerequesthost import result, settle
+from dev_lab.dev.forgerequesthost import result, verdict
 from dev_lab.dev.forgestatus import CommitStatus, status_history, status_post
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.harness import child_env
@@ -120,13 +120,18 @@ def produce(
     learn: Callable[..., object] = learn_box_run,
     meter: Callable[[int], Callable[[], float | None]] = lambda pid: TreeCpu(pid).sample,
     capacity: Callable[[], Capacity] | None = None,
+    after: Callable[[Path, Work, int], object] | None = None,
 ) -> Produced:
     """Run one local part's argv in its tree at the sha, streaming it and holding its claim; release what it left.
 
     The tree is built first and removed last (:mod:`dev_lab.dev.shatree`); the argv runs in the box
     (:func:`~dev_lab.dev._forgeproduce_box.boxed`, sized against *capacity*, default this box's). At each heartbeat the
     ref is renewed; a ref that moved on never stops the producer -- *fetch* reads the tip once, at the end, to carry to.
+    *after* sees the tree with the part's exit before it goes; the default publishes its native wheels after a
+    ``tests/rust`` PASS at the integration tip (:func:`dev_lab.dev.nativeprebuilt.after_pass`).
     """
+    if after is None:
+        after = functools.partial(_publish_natives, client=lambda: client(root))
     with _released(item):  # the box claim the tick took: dropped however this ends (no-op once its run adopted it)
         journal(root, _intent(item))  # intent before action: a restarted host re-attaches (forgeintent)
         try:
@@ -151,10 +156,19 @@ def produce(
                             say=say, lease=lease, renew_s=renew_s, fetch=fetch, heard=heard, declared_gb=declared,
                             beat_s=renew_s if beat_s is None else beat_s, beat=beat, sample=sample, learn=learn,
                             meter=meter)  # fmt: skip
+            after(tree.path, item, produced.returncode)  # the clean tree at the sha, before it is removed
         finally:
             say(f'{run_tag(item.platform, item.sha)} {close_tree(root, item.sha, item.context, log="".join(heard))}')
         forget(root, item.sha, item.context)  # released: only a run that never got here is re-attached
         return produced
+
+
+def _publish_natives(tree: Path, item: Work, returncode: int, *, client: Callable[[], Client]) -> None:
+    nativeprebuilt.after_pass(
+        tree, context=item.context, ref=item.ref, returncode=returncode,
+        names=lambda: [one.name for one in forgerecords.listing(client())],
+        attach=lambda path: forgerecords.attach(client(), path, root=tree),
+    )  # fmt: skip
 
 
 def _intent(item: Work, pid: int = 0) -> Intent:
@@ -235,7 +249,7 @@ def _run(
             client(root),
             item,
             (returncode, boxed_out, said),
-            (''.join(heard), record_manifest(root, item.sha, item.context)),
+            record_manifest(root, item.sha, item.context),
             say,
         )  # a request: its producer posts nothing
     elif posts and posts[-1].state == 'pending':
@@ -321,21 +335,19 @@ def _settle(
     client: Client,
     item: Work,
     ended: tuple[int, str | None, Owner | None],
-    made: tuple[str, tuple[str, tuple[tuple[str, str], ...]]],
+    record: tuple[str, tuple[tuple[str, str], ...]],
     say: Callable[[str], None],
 ) -> None:
-    """A request's result -- the box's release when it ended the run, else the exit code's -- commented, then posted."""
+    """A request's result -- the box's release when it ended the run, else the exit code's -- posted on its context.
+
+    The verdict overwrites the request's own ``request/<producer>`` status (D525), naming where *record*
+    (:func:`~dev_lab.dev.shatree.record_manifest`) is kept.
+    """
     returncode, boxed_out, said = ended
-    log, record = made  # the run's log, and its record (shatree.record_manifest)
     host = (item.holder.machine or item.holder.login) if item.holder else '-'
     named = _named(returncode, record)
     state, description = ('error', boxed_out) if boxed_out else result(returncode, host, outage=said, detail=named)
-    try:
-        number = int(item.context.removeprefix(forgerequest.CONTEXT_PREFIX))
-        settle(client, number, state, description, log=log, host=host, record=record)
-    except (ForgeCallFailed, LabelMissing) as failed:
-        say(f'{run_tag(item.platform, item.sha)} could not comment the result: {failed}')
-    _post(client, item, state, description, say)
+    _post(client, item, state, verdict(description, host=host, record=record), say)
 
 
 def _post(client: Client, item: Work, state: str, description: str, say: Callable[[str], None]) -> None:

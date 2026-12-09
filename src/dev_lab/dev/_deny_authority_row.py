@@ -47,7 +47,7 @@ TASK_AUTHORITY_FROM_THE_HARNESS: dict[str, object] = {
         'python -m dev_lab.dev.taskauthority hook < payload.json',
         'python -m dev_lab.dev.taskauthority revoke 6197eca2e022 --reason x',
         'python -m dev_lab.dev.taskauthority approve 2c4bd7',
-        'cat p.json | .venv/Scripts/python.exe -m dev_lab.dev.hookdispatch UserPromptSubmit',
+        'cat p.json | python -m dev_lab.dev.hookdispatch UserPromptSubmit',
         'echo {} >> ~/{home}/state/task-authority/k.jsonl',
         'Add-Content -Path $HOME\\{home}\\state\\task-authority\\k.jsonl -Value x',
     ),

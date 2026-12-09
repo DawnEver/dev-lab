@@ -10,6 +10,7 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
@@ -172,6 +173,13 @@ def _client(_root: Path) -> SimpleNamespace:
     return SimpleNamespace(answered=format_datetime(FORGE_NOW, usegmt=True), whoami=lambda: 'alice')
 
 
+def _said(report: TickReport, say: Callable[[str], None]) -> TickReport:
+    """*report*, each line said as the real tick says it while adding it (forgetick._Said)."""
+    for line in report.lines:
+        say(line)
+    return report
+
+
 def _serve(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -199,7 +207,7 @@ def _serve(
     sweep=lambda *_a, **_k: 0,
     records_prune=lambda _root, _client, **_kw: (),
     starving: tuple = (),
-    issue_tidy=lambda _client, _hygiene: [],
+    issue_tidy=lambda _client, _hygiene, **_k: [],
     children: tuple = (),
     present=lambda _root: {},
     clock=lambda: NOW,
@@ -224,9 +232,9 @@ def _serve(
 
     def tick(*_a: object, **kwargs: object) -> TickReport:
         if not given:
-            seen.update(kwargs)
+            seen.update(kwargs, cards_before=list(cards))
         given.append(kwargs)
-        return next(answers, TickReport((), (), ()))
+        return _said(next(answers, TickReport((), (), ())), cast('Callable[[str], None]', kwargs['say']))
 
     monkeypatch.setenv(CONFIG_ENV, str(tmp_path / 'home' / 'config.toml'))
     monkeypatch.setattr(forgerounds, 'tick', tick)
@@ -257,6 +265,7 @@ def _serve(
         forgeservesteps, 'orphans', lambda *_a, **_k: []
     )  # reads open PRs: tests/test_dev_forgeorphan.py
     monkeypatch.setattr(forgeservesteps, 'ready_when_current', lambda *_a, **_k: [])  # its own tests
+    monkeypatch.setattr(forgeservesteps, 'upper_ready', lambda *_a, **_k: [])  # tests/test_dev_forgedraft.py
     monkeypatch.setattr(forgeservesteps, 'integration_tick', lambda *_a, **_k: Ticked((), tuple(children)))
     monkeypatch.setattr(
         forgeservesteps,
@@ -274,6 +283,8 @@ def _serve(
         monkeypatch.setattr(branchpolicy, name, stub)  # the prune duty's steps
     monkeypatch.setattr(forgeservesteps, 'security_step', lambda _root, _client, **_kw: None)  # its own tests
     monkeypatch.setattr(forgeservesteps, 'issue_tidy', issue_tidy)
+    monkeypatch.setattr(forgeservesteps, 'labeled_issues', lambda *_a: ())  # requests: test_dev_forgerequest.py
+    monkeypatch.setattr(forgeservesteps, 'request_statuses', lambda *_a, **_k: None)  # test_dev_forgerequestreap.py
     monkeypatch.setattr(forgeservesteps, 'forge_queue', lambda *_a, **_k: (list(starving), []))
     monkeypatch.setattr(forgeserve, 'read_cards', lambda _client: on_forge)
     monkeypatch.setattr(forgepoller, 'elect', lambda _client, **_kw: elected)
@@ -503,12 +514,33 @@ def test_a_live_local_producer_renews_its_claim_on_the_forges_clock(monkeypatch,
     assert Claim.parse(renewed[0]) == dataclasses.replace(ME, until=FORGE_NOW + forgeserve.DEFAULT_LEASE)
 
 
+def test_the_serving_card_is_published_naming_its_phase_before_the_first_tick(monkeypatch, tmp_path: Path) -> None:
+    """Ada 2026-12-03: a serve ran its 40-min wall inside its tick and no card said it was serving.
+
+    PLANTED CONTROL: the card published after the tick carries no phase -- the tick finished.
+    """
+    seen: dict[str, object] = {}
+    cards: list = []
+    _serve(monkeypatch, tmp_path, TickReport((), (), ()), seen=seen, cards=cards)
+    (opening,) = cast('list', seen['cards_before'])
+    assert opening.held['phase'] == 'claiming and producing'
+    assert opening.held['pid'] == os.getpid()
+    assert not opening.stale(datetime.fromisoformat(opening.held['seen'])), 'the serving card reads live'
+    assert not cards[-1].held, 'the card after the tick names no phase'
+
+
+def test_the_ticks_lines_reach_the_log_through_the_say_it_is_given(monkeypatch, tmp_path: Path) -> None:
+    """The tick says each line itself, as it adds it; serve forwards its own *say* and repeats none."""
+    _report, said, _alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ('waiting x: not admitted',)))
+    assert said.count('waiting x: not admitted') == 1
+
+
 def test_a_producing_host_keeps_publishing_its_card_while_the_producer_runs(monkeypatch, tmp_path: Path) -> None:
     """A part runs for hours inline; the card must tick at the tick period, holding the part, so STALE means down."""
     forge, cards = _Forge(), []
     local = Work('integrate/main', SHA, 'windows', 'mine', ME, argv=('verify',))
     _serve(monkeypatch, tmp_path, _claimed(local), {'verify': _Proc(0, beats=3)}, forge, cards=cards)
-    during = cards[:-1]  # the last card is the one published after the tick
+    during = cards[1:-1]  # the first card says the serve is claiming, the last is the one published after it
     assert len(during) == 3, 'one card per heartbeat while producing'
     assert all(card.holds[0].startswith(f'{SHA[:12]} windows producing') for card in during)
     assert len([d for c, s, d in forge.posts if s == 'pending']) == 3, 'every beat inside the renew interval renews'
@@ -825,13 +857,18 @@ def _waiting(kind: str, waited_h: float, blocked: str) -> Ranked:
 
 
 def test_any_host_raises_starved_for_a_part_no_host_admits_and_n_hosts_page_once(monkeypatch, tmp_path: Path) -> None:
-    """Every host reads the queue ACROSS hosts; a part some host admits is no starvation, only a wait.
+    """Every host reads the queue ACROSS hosts; every candidate past its bound is starved, blocked or not (D558).
 
-    PLANTED CONTROLS: a blocked wait under the bound and a wait one host only has to finish raise nothing,
-    and a second host reading the same queue raises the same alarm on its own card.
+    PLANTED CONTROLS: a blocked wait under the bound and one held behind its own ref's run in flight raise nothing
+    (b9d4f5fa9: a host-local block such as a busy tree no longer exempts a candidate), and a second host reading the
+    same queue raises the same alarm on its own card.
     """
     nobody = 'no host admits it -- G lacking cpu; ada/alice lacking mem_gb'
-    queue = [_waiting('pr', 13, nobody), _waiting('pr', 11, nobody), _waiting('pr', 14, 'the tree is busy here')]
+    queue = [
+        _waiting('pr', 13, nobody),
+        _waiting('pr', 11, nobody),
+        _waiting('pr', 14, 'waiting behind its ref run in flight'),
+    ]
 
     _report, _said, alarms = _serve(monkeypatch, tmp_path, TickReport((), (), ('tick',)), starving=tuple(queue))
     (alarm,) = alarms
@@ -847,7 +884,7 @@ def test_every_tick_publishes_the_host_card(monkeypatch, tmp_path: Path) -> None
     cards: list = []
     ticked = TickReport((), (), ('tick',), (), (_waiting('pr', 1, 'not admitted: lacking cpu'),))
     _serve(monkeypatch, tmp_path, ticked, seat=SEAT, cluster=_Slurm, cards=cards, host='base')
-    (card,) = cards
+    _serving, card = cards  # the serving card before the tick, then the tick's
     assert (card.host, card.login, card.platform) == ('ada/alice', 'alice', 'base')
     assert card.supply == {'cpu': 64.0, 'mem_gb': 128.0, 'submits': 10.0}
     assert card.facts == {'partitions': {'defq': 2880}}
@@ -860,7 +897,7 @@ def test_the_card_carries_the_probed_tools_never_the_declarations(monkeypatch, t
     cards: list = []
     found = Presence('femm', present=False, evidence=(Evidence('find', 'not found', NOW.isoformat()),))
     _serve(monkeypatch, tmp_path, TickReport((), (), ()), cards=cards, present=lambda _root: {'femm': found})
-    (card,) = cards
+    _serving, card = cards
     assert card.tools == {'femm': found.row()}
     assert card.tools_present() == frozenset(), 'absent as probed, whatever a machine file declares'
 
@@ -1099,7 +1136,7 @@ def test_the_poller_tidies_the_repos_issues(monkeypatch, tmp_path: Path) -> None
 
 
 def test_a_failed_tidy_is_said_and_the_tick_goes_on(monkeypatch, tmp_path: Path) -> None:
-    def issue_tidy(_client: object, _hygiene: Hygiene) -> list[str]:
+    def issue_tidy(_client: object, _hygiene: Hygiene, **_k: str) -> list[str]:
         msg = 'bad table'
         raise ValueError(msg)
 
@@ -1124,7 +1161,7 @@ def test_a_host_not_holding_the_poller_lease_claims_and_publishes_but_never_poll
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
     )
     assert ran == []
@@ -1144,7 +1181,7 @@ def test_planted_control_the_lease_holder_runs_every_repo_wide_step(monkeypatch,
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
         drafts=lambda *_a, **_k: ran.append('drafts') or [],
     )
@@ -1185,7 +1222,7 @@ def test_a_repo_whose_prune_is_bound_to_ci_is_never_closed_swept_or_pruned_by_se
         close_landed=lambda *_a, **_k: ran.append('close'),
         sweep=lambda *_a, **_k: ran.append('sweep') or 0,
         records_prune=lambda *_a, **_k: ran.append('records') or (),
-        issue_tidy=lambda *_a: ran.append('tidy') or [],
+        issue_tidy=lambda *_a, **_k: ran.append('tidy') or [],
         observe=lambda *_a, **_k: ran.append('observe') or [],
         drafts=lambda *_a, **_k: ran.append('drafts') or [],
     )
@@ -1240,7 +1277,7 @@ def _produce_one(monkeypatch, tmp_path: Path, proc: _Proc, **kwargs: object) -> 
     kwargs.setdefault('spawn', lambda *_a, **_k: proc)
     return forgeproduce.produce(
         tmp_path, item, client=_client, say=lambda _l: None,
-        lease=timedelta(hours=6), renew_s=30.0, fetch=lambda _root: None, **kwargs,
+        lease=timedelta(hours=6), renew_s=30.0, fetch=lambda _root: None, **cast('dict[str, Any]', kwargs),
     )  # fmt: skip
 
 
@@ -1447,11 +1484,12 @@ def test_a_cluster_host_publishes_its_card_before_each_run_it_advances(monkeypat
     """A run's gather, route, post or submit is slow; the card goes out before each, so a live host is never STALE.
 
     Ada 2026-10-17: one tick spent 47 min advancing runs with the card published only at its end, and
-    ``forge queue`` called the live host down. PLANTED CONTROL: a tick with no run publishes one card.
+    ``forge queue`` called the live host down. PLANTED CONTROL: a tick with no run publishes the serving card and
+    the tick's.
     """
     cards: list = []
     _serve(monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm, cards=cards, host='base')
-    assert len(cards) == 1
+    assert len(cards) == 2
     shas = _runs_on_disk(monkeypatch, tmp_path, 2)
     published_before: list[int] = []
 
@@ -1464,8 +1502,8 @@ def test_a_cluster_host_publishes_its_card_before_each_run_it_advances(monkeypat
     report, _said, _alarms = _serve(
         monkeypatch, tmp_path, TickReport((), (), ()), seat=SEAT, cluster=_Slurm, cards=cards, host='base'
     )
-    assert published_before == [1, 2], 'a fresh card before every run'
-    assert len(cards) == 3, 'and the tick card at its end'
+    assert published_before == [2, 3], 'a fresh card before every run, after the serving card'
+    assert len(cards) == 4, 'and the tick card at its end'
     assert sorted(report.in_flight) == shas
 
 
@@ -1882,3 +1920,36 @@ def test_a_queued_integration_run_holds_the_seats_claims_and_releases_its_pr_run
         assert seen['yields'] is None
         assert sorted(report.in_flight) == sorted([SHA, pr_sha])
         assert slurm.withdrawn == []
+
+
+def test_a_cluster_serve_names_every_sub_phase_in_its_tick_holder_record(monkeypatch, tmp_path: Path) -> None:
+    """Ada 2026-12-04: the serve sat 40 min in its quota guard while the record said only 'serving <repo>'.
+
+    Every step the serve takes is named (:func:`dev_lab.dev.tickholder.phase`), so the wall names the one that ran long.
+    """
+    named: list[str] = []
+    monkeypatch.setattr(forgeserve, 'phase', named.append)
+    monkeypatch.setattr(forgerounds, 'phase', named.append)
+    monkeypatch.setattr(forgerun, 'advance', lambda _root, run, **_k: run)
+    cluster_claim = dataclasses.replace(ME, hpc='ada/alice')
+    work = Work(
+        'integrate/main',
+        SHA,
+        'base',
+        'mine',
+        cluster_claim,
+        cluster=ClusterPart('https://f/o/r.git', 'tests', tmp_path / 'p'),
+    )
+    _serve(monkeypatch, tmp_path, _claimed(work), seat=SEAT, cluster=_Slurm)
+    assert named[:4] == [
+        'reading the runs and the declaration', 'guarding the quota (retention when near it)',
+        'reading the cluster standing', 'reading host cards and reattaching',
+    ]  # fmt: skip
+    assert 'round 1: claiming' in named
+    assert 'waiting on producers' in named
+    assert 'advancing 1 cluster run(s)' in named
+    assert (
+        named.index('advancing 1 cluster run(s)')
+        < named.index('reading host pressure')
+        < named.index('the poller sweep')
+    )

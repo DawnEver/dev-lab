@@ -18,7 +18,7 @@ import pytest
 from _venv_fake import built_env
 from lab_commons.census import Process, processes
 
-from dev_lab.dev import dep, venvcurrent, venvpointer
+from dev_lab.dev import dep, diskusage, venvcurrent, venvpointer
 from dev_lab.dev.jsrun import node_path
 from dev_lab.dev.servelock import held
 from dev_lab.dev.venvpath import VENV_LAYOUTS
@@ -123,11 +123,12 @@ def test_an_unpublished_checkout_reclaims_its_stale_builds_and_names_what_it_kee
     assert f'kept     {held_env}  (1 holder(s)' in text
 
 
-def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_measured_gap(tmp_path) -> None:
-    """A reader sees the old env or the new one; on Windows, at most the measured gap.
+def test_a_reader_sees_the_old_env_or_the_new_one_never_a_missing_pointer(tmp_path) -> None:
+    """A reader sees the old env or the new one, never no ``.venv`` -- not even one raw lookup, without rereads.
 
-    POSIX swaps the symlink atomically; Windows replaces no directory atomically (module docstring), so a reader
-    there may find no ``.venv`` for the swap's few milliseconds -- and then names the bootstrap door.
+    POSIX swaps the symlink atomically; Windows retargets the junction IN PLACE (one reparse-point write), since a
+    removal and a rename left a gap in which a running process's lazy import found no file (``FileNotFoundError:
+    .venv/Lib/site-packages/dev_lab/ops/forgerunner.py`` mid ``dep --sync``).
     """
     root = tmp_path / 'main'
     _project(root)
@@ -138,9 +139,16 @@ def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_mea
     stop = threading.Event()
 
     def read() -> None:
+        link = root / venvpointer.POINTER
         while not stop.is_set():
-            env = venvpointer.named(root)
-            seen.add(env.name if env else None)
+            if sys.platform == 'win32':  # one raw lookup: the in-place swap leaves no gap to reread over
+                try:
+                    seen.add(link.resolve(strict=True).name)
+                except OSError:
+                    seen.add(None)
+            else:  # a lookup racing a rename may miss on APFS (CI run 44895307619): named() rereads it
+                env = venvpointer.named(root)
+                seen.add(env.name if env else None)
 
     reader = threading.Thread(target=read)
     reader.start()
@@ -150,7 +158,7 @@ def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_mea
     finally:
         stop.set()
         reader.join()
-    allowed = {*names, 'old'} | ({None} if sys.platform == 'win32' else set())
+    allowed = {*names, 'old'}
     assert seen <= allowed, f'a partial or missing pointer was read: {seen - allowed}'
     assert set(names) <= seen, 'PLANTED CONTROL: the reader saw both publications'
 
@@ -388,16 +396,106 @@ def test_planted_a_held_lock_whose_recorded_pid_runs_names_it_as_running(tmp_pat
     assert 'stoprun --pid 4141' in said
 
 
-def test_a_stopped_build_is_reclaimed_and_a_held_one_kept(tmp_path: Path) -> None:
-    """v1 #1 65743: a stopped build's ``.building`` environment is reclaimed by the next dep build, not left behind."""
-    home = tmp_path / venvpointer.HOME
-    stopped, holding = home / 'stopped', home / 'held'
-    for env in (stopped, holding):
-        (env / 'Lib').mkdir(parents=True)
-        env.with_name(env.name + venvcurrent.BUILDING).write_text('', encoding='utf-8')
-    holder = Process(9, 0, str(holding / 'python.exe'), 'python', 60.0, str(holding))
-    lines = venvcurrent.reclaim_stopped(tmp_path, census=lambda: [holder])
-    assert not stopped.exists()
-    assert not stopped.with_name('stopped' + venvcurrent.BUILDING).exists()
-    assert holding.is_dir()
-    assert any(line.startswith('kept') and 'held' in line for line in lines)
+def test_a_held_file_is_found_before_any_removal_and_a_free_tree_has_none(tmp_path: Path) -> None:
+    """The scan over a built environment; the OS's held-image probe is faked so it runs on every OS."""
+    env = built_env(tmp_path / 'env')
+    (env / 'Lib').mkdir()
+    (env / 'Lib' / 'mod.pyd').write_bytes(b'')
+    assert diskusage.held_file(env, probe=lambda _p: False) is None, 'PLANTED CONTROL: nothing holds a free tree'
+    assert diskusage.held_file(env, probe=lambda p: p.name == 'mod.pyd') == env / 'Lib' / 'mod.pyd'
+
+
+def _hardlinked_env(tmp_path: Path) -> tuple[Path, Path, Path]:
+    """A built environment whose ``mod.pyd`` is one link of a file another tree also holds (uv's cache, hardlinked)."""
+    env = built_env(tmp_path / 'env')
+    (env / 'Lib').mkdir()
+    mine = env / 'Lib' / 'mod.pyd'
+    other = tmp_path / 'cache' / 'mod.pyd'
+    other.parent.mkdir()
+    other.write_bytes(b'')
+    os.link(other, mine)
+    return env, mine, other
+
+
+def test_a_hardlink_another_tree_loads_is_not_held_by_this_tree(tmp_path: Path) -> None:
+    """A hardlink another tree's process loads is not held here.
+
+    Incident 2026-12-06: uv hardlinks from its cache, so a ``.pyd`` ANY python loads refuses the write-open through
+    every link and 23 lanes read as held. Windows deletes a link nothing maps THROUGH (measured), so for a hardlinked
+    file only a loaded image path inside the tree is evidence.
+    """
+    env, mine, other = _hardlinked_env(tmp_path)
+    assert diskusage.held_file(env, probe=lambda p: p == mine, loaded=lambda: {os.path.normcase(other)}) is None
+    held = diskusage.held_file(env, probe=lambda p: p == mine, loaded=lambda: {os.path.normcase(mine)})
+    assert held == mine, 'PLANTED CONTROL: a process loading the link inside the tree holds it'
+
+
+def test_a_single_link_file_keeps_the_write_open_as_its_evidence(tmp_path: Path) -> None:
+    """One link: the write-open refusal stays the evidence (an open handle the image census cannot see)."""
+    env = built_env(tmp_path / 'env')
+    (env / 'Lib').mkdir()
+    (env / 'Lib' / 'mod.pyd').write_bytes(b'')
+    assert diskusage.held_file(env, probe=lambda p: p.name == 'mod.pyd', loaded=frozenset) == env / 'Lib' / 'mod.pyd'
+
+
+def test_a_reclaim_the_census_cannot_see_a_holder_for_keeps_the_held_environment_whole(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """Measured 2026-12-04: ``kept ... ([WinError 5] Access is denied: '...<env>.reclaiming/Scripts/python.exe')``.
+
+    A process launched through the ``.venv`` link keeps that launch path, so the census of ``.venvs/<name>`` misses
+    it once the link moves on; the reclaim moved the env aside and deleted all but the running interpreter under it.
+    Held, an environment is kept WHOLE under its own name. The OS's held-image probe is faked, so this runs on every
+    OS. PLANTED CONTROL: freed, it is reclaimed.
+    """
+    root = tmp_path / 'main'
+    old = _project(root)
+    new = built_env(root / venvpointer.HOME / 'new')
+    venvcurrent.publish(root, new, census=list)
+    interpreter = old.joinpath(*TAIL)
+    monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=lambda p: p == interpreter))
+    (line,) = venvcurrent.reclaim(root, census=list)  # the census sees no holder
+    assert line.startswith(f'kept     {old}'), line
+    assert str(interpreter) in line, 'the held file is named'
+    assert interpreter.is_file(), 'the interpreter stays'
+    assert (old / 'pyvenv.cfg').is_file(), 'nothing of the held environment is removed'
+    assert not old.with_name(old.name + venvcurrent.RECLAIMING).exists(), 'nor moved aside'
+    monkeypatch.setattr(venvcurrent, 'held_file', lambda t: diskusage.held_file(t, probe=lambda _p: False))
+    assert venvcurrent.reclaim(root, census=list) == (f'reclaimed {old}',)
+    assert not old.exists()
+    assert venvpointer.named(root) == new.resolve()
+
+
+def test_a_moved_aside_environment_still_held_is_kept_as_it_is(tmp_path: Path, monkeypatch) -> None:
+    """A ``.reclaiming`` tree a process still holds is retried later, never torn at; a free one goes."""
+    aside = built_env(tmp_path / venvpointer.HOME / f'x{venvcurrent.RECLAIMING}')
+    held_file = aside.joinpath(*TAIL)
+    monkeypatch.setattr(venvcurrent, 'held_file', lambda tree: held_file if tree == aside else None)
+    assert venvcurrent.reclaimed(aside).startswith(f'kept     {aside}')
+    assert held_file.is_file()
+    monkeypatch.undo()
+    assert venvcurrent.reclaimed(aside) == f'reclaimed {aside}', 'PLANTED CONTROL: freed, it goes'
+    assert not aside.exists()
+
+
+def test_a_published_environment_without_its_interpreter_keeps_every_other_and_names_the_door(tmp_path: Path) -> None:
+    """Measured 2026-12-04: ``.venv`` linked to an environment whose ``python.exe`` was gone; nothing launched.
+
+    Its siblings are then the only interpreters left to rebuild it from, so the reclaim keeps every one and names
+    the bootstrap door. PLANTED CONTROL: rebuilt, the sibling is reclaimed.
+    """
+    root = tmp_path / 'main'
+    old = _project(root)
+    new = built_env(root / venvpointer.HOME / 'new')
+    venvcurrent.publish(root, new, census=list)
+    new.joinpath(*TAIL).unlink()
+    why = venvcurrent.interpreterless(root)
+    assert f'holds no interpreter ({new.joinpath(*TAIL)})' in why
+    assert f'-m dev_lab.dev.dep --bootstrap {root}' in why, 'the door'
+    (line,) = venvcurrent.reclaim(root, census=list)
+    assert line.startswith(f'kept     every environment of {root}'), line
+    assert why in line
+    assert old.joinpath(*TAIL).is_file()
+    built_env(new)
+    assert venvcurrent.interpreterless(root) == ''
+    assert venvcurrent.reclaim(root, census=list) == (f'reclaimed {old}',)

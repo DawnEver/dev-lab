@@ -196,11 +196,12 @@ def test_an_offered_unit_is_served_by_the_same_executor_and_its_result_comes_bac
     monkeypatch.setattr(forgeunit, 'load_config', lambda _root: Config())
     monkeypatch.setattr(forgeunit, 'store_for', lambda *_a, **_k: folder)
     monkeypatch.setattr(forgeunit, 'resolve', lambda entry, dest, **_k: folder.get(ref_of_entry(entry), dest))
-    monkeypatch.setattr(forgeunit, 'load_schedule', lambda _root: SimpleNamespace(request_label='request'))
 
-    def publish(_root: Path, _client: object, producer: str, sha: str, **kw: tuple[str, ...]) -> SimpleNamespace:
-        published.append((producer, sha, kw['paths']))
-        return SimpleNamespace(number=12)
+    def publish(_root: Path, _client: object, producer: str, sha: str, **kw: object) -> SimpleNamespace:
+        published.append((producer, sha, kw['paths']))  # type: ignore[arg-type]
+        keyed = UnitJob.of(kw['paths']).unit_hash[:16]  # type: ignore[arg-type]
+        assert kw['key'] == keyed, 'a unit is its own job: keyed by its hash (D525)'
+        return SimpleNamespace(context=f'request/unit:{kw["key"]}')
 
     monkeypatch.setattr(forgeunit, 'publish', publish)
     (tmp_path / 'n.txt').write_text('5', encoding='utf-8')
@@ -217,7 +218,7 @@ def test_an_offered_unit_is_served_by_the_same_executor_and_its_result_comes_bac
         offer=offering(repo, client, env.sha),
     )
     offered = box.run(Graph({'sq': unit}))['sq']
-    assert (offered.state, offered.job) == (OFFERED, '#12')
+    assert (offered.state, offered.job) == (OFFERED, f'request/unit:{offered.unit_hash[:16]} at {env.sha[:12]}')
     assert RAN_HERE == []
     [(producer, sha, paths)] = published
     assert (producer, sha) == (UNIT, env.sha)
@@ -253,9 +254,8 @@ def test_a_bundle_that_is_not_its_jobs_unit_is_refused(
     monkeypatch.setattr(forgeunit, 'load_config', lambda _root: Config())
     monkeypatch.setattr(forgeunit, 'store_for', lambda *_a, **_k: folder)
     monkeypatch.setattr(forgeunit, 'resolve', lambda entry, dest, **_k: folder.get(ref_of_entry(entry), dest))
-    monkeypatch.setattr(forgeunit, 'load_schedule', lambda _root: SimpleNamespace(request_label='request'))
     monkeypatch.setattr(
-        forgeunit, 'publish', lambda *_a, **kw: published.append(kw['paths']) or SimpleNamespace(number=1)
+        forgeunit, 'publish', lambda *_a, **kw: published.append(kw['paths']) or SimpleNamespace(context='request/x')
     )
     (tmp_path / 'n.txt').write_text('5', encoding='utf-8')
     unit = Unit(
