@@ -1980,6 +1980,21 @@ ALLOWED: Final[dict[Site, str]] = {
         'from dev_lab.dev._task_journal import append',
     ): 'the journal door imports the ledger graph',
     (
+        'src/dev_lab/dev/taskbacklog.py',
+        'PLC0415',
+        'from dev_lab.dev.mainsync import tracking',
+    ): 'mainsync pulls the forge and box stacks onto the hook path; only map_rows reads it (test_dev_hook_budget)',
+    (
+        'src/dev_lab/dev/hpcaccount/session.py',
+        'PLC0415',
+        'from dev_lab.ops.consent.client import public_key',
+    ): 'the consent client pulls the ops stack onto the hook path; only a held-role check reads the key',
+    (
+        'src/dev_lab/dev/forgelandverdict.py',
+        'PLC0415',
+        'from dev_lab.dev.forgepulls import comment_list, pr_list',
+    ): 'the walls read only the verdict grammar on the hook path; the forge client loads where sources() reads',
+    (
         'src/dev_lab/dev/taskmodules.py',
         'PLC0415',
         'from dev_lab.dev._task_record import current',

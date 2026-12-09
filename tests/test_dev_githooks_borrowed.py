@@ -8,6 +8,7 @@ text (``kit_only``), so the stage runs on the borrowed interpreter. A row a repo
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from collections.abc import Mapping
@@ -65,9 +66,14 @@ def test_a_push_of_committed_work_runs_every_base_row_on_a_borrowed_interpreter(
     seen = _Recorder()
     line = _committed(repo)
     assert run_stage('pre-push', ('origin', 'url'), root=repo, stdin=line, runner=seen, borrowed=True) == 0
-    declared = [' '.join(hook.run[1:]) for hook in hook_table(repo)['pre-push']]
+    pushed = line.split()[0]
+    declared = [
+        ' '.join(hook.run[1:])
+        for hook in hook_table(repo)['pre-push']
+        if hook.refs is None or re.search(hook.refs, pushed)  # a row filtered to other refs has nothing to judge
+    ]
     assert declared, 'the floor: a stage with no row would pass by judging nothing'
-    assert seen.ran == declared, 'every row ran, in order, none skipped for want of a venv'
+    assert seen.ran == declared, 'every row the pushed ref selects ran, in order, none skipped for want of a venv'
     assert 'refused' not in capsys.readouterr().err
 
 

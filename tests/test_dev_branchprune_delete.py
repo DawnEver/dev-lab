@@ -248,7 +248,7 @@ def test_the_retired_tag_held_spellings_are_refused_by_name(argv: list[str], tmp
     assert main(argv, cwd=tmp_path) == 2
     err = capsys.readouterr().err
     spelling = argv[0] if argv[0] == 'delete-tag' else '--approved'
-    assert f'`{spelling}` is retired' in err
+    assert f'`branchprune {spelling}` is retired' in err
     assert 'dev_lab.dev.branchprune delete <branch>' in err
 
 
