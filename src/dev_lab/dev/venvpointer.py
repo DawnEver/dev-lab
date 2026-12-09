@@ -74,8 +74,8 @@ def is_link(path: Path) -> bool:
 
 #: How often a reader re-reads a MISSING pointer before believing it, and how long it waits between reads. A rename
 #: over a link is atomic to the link's state, not to every concurrent lookup: macOS (APFS) was measured
-#: (dev-lab CI run 44895307619) letting a reader find no ``.venv`` mid ``os.replace``, and the Windows swap has its
-#: measured 5-8 ms gap (:mod:`dev_lab.dev.venvcurrent`). A miss that outlives the rereads is real.
+#: (dev-lab CI run 44895307619) letting a reader find no ``.venv`` mid ``os.replace`` (the Windows junction is
+#: retargeted in place: no gap). A miss that outlives the rereads is real.
 REREADS: Final = 10
 REREAD_WAIT_S: Final = 0.002
 
@@ -191,8 +191,62 @@ def _link(link: Path, env: Path) -> None:
         link.symlink_to(env, target_is_directory=True)
 
 
+#: ``FSCTL_SET_REPARSE_POINT`` and the mount-point (junction) reparse tag (winioctl.h, winnt.h).
+_SET_REPARSE_POINT: Final = 0x000900A4
+_MOUNT_POINT_TAG: Final = 0xA0000003
+
+
+def _retarget_junction(link: Path, env: Path) -> None:
+    """Rewrite junction *link*'s target to *env* IN PLACE: one reparse-point write, so no lookup ever misses it.
+
+    Measured 2026-12-09: the removal-and-rename swap left a gap in which a process running through ``.venv`` lazily
+    imported ``dev_lab/ops/forgerunner.py`` and got ``FileNotFoundError`` mid ``dep --sync``. A handle already open
+    keeps the old target; every later lookup resolves the new one.
+    """
+    import ctypes  # noqa: PLC0415 -- Windows only
+    import struct  # noqa: PLC0415
+    from ctypes import wintypes  # noqa: PLC0415
+
+    substitute, printed = f'\\??\\{env}'.encode('utf-16-le'), str(env).encode('utf-16-le')
+    names = substitute + b'\0\0' + printed + b'\0\0'
+    data = struct.pack('<HHHH', 0, len(substitute), len(substitute) + 2, len(printed)) + names
+    buffer = struct.pack('<IHH', _MOUNT_POINT_TAG, len(data), 0) + data
+    kernel32 = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    kernel32.CreateFileW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+        wintypes.HANDLE,
+    ]  # fmt: skip
+    kernel32.DeviceIoControl.argtypes = [
+        wintypes.HANDLE, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID, wintypes.DWORD,
+        ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+    ]  # fmt: skip
+    generic_write, share_all, open_existing = 0x40000000, 0x7, 3
+    backup_semantics, open_reparse_point = 0x02000000, 0x00200000
+    handle = kernel32.CreateFileW(
+        str(link), generic_write, share_all, None, open_existing, backup_semantics | open_reparse_point, None
+    )
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        returned = wintypes.DWORD()
+        if not kernel32.DeviceIoControl(
+            handle, _SET_REPARSE_POINT, buffer, len(buffer), None, 0, ctypes.byref(returned), None
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def swap(link: Path, env: Path, *, tries: int = 200) -> None:
-    """Point *link* at *env*: a temp link first, then the one short step that replaces *link* (module docstring)."""
+    """Point *link* at *env* with no moment where *link* is missing (module docstring).
+
+    A Windows junction is retargeted in place (:func:`_retarget_junction`); otherwise a temp link is made first and
+    renamed over *link* -- atomic for a POSIX symlink, and on Windows only ever onto a free name.
+    """
+    if sys.platform == 'win32' and os.path.isjunction(link):
+        _retarget_junction(link, Path(env).absolute())
+        return
     temporary = link.with_name(f'{link.name}.{os.getpid()}.tmp')
     if is_link(temporary):
         _unlink(temporary)
@@ -200,7 +254,7 @@ def swap(link: Path, env: Path, *, tries: int = 200) -> None:
     for attempt in range(tries):
         try:
             if sys.platform == 'win32' and is_link(link):
-                _unlink(link)  # Windows replaces no directory atomically: removal and rename, the gap measured
+                _unlink(link)  # a Windows symlink (never made here) is not retargetable in place: remove, rename
             temporary.replace(link)
         except PermissionError:
             if attempt == tries - 1:
