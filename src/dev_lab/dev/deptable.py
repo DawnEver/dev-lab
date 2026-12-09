@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, NoReturn
 
 from dev_lab.dev.importedges import cycle
+from dev_lab.dev.retired import family
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -52,7 +53,6 @@ __all__ = [
     'FILE',
     'KINDS',
     'LOADS',
-    'RETIRED',
     'STD_KINDS',
     'Declared',
     'DependenciesError',
@@ -75,13 +75,6 @@ KINDS: Final = frozenset({'normal', 'build', 'dev'})
 STD_KINDS: Final = frozenset({'normal', 'build'})
 #: When a Python package row's import runs: at module load (default), or only inside a function (heavy-optional).
 LOADS: Final = frozenset({'eager', 'deferred'})
-#: Tables a newer shape replaced, each with its door (refused by name, never read).
-RETIRED: Final = {
-    ('rust', 'crates'): 'the crate graph derives from crate paths: put the crate at rust/crates/<owner path> and '
-    'declare its edges in [python.owners] / [python.siblings."<package>"]',
-    ('python', 'native'): 'a native crate is the stage its path names (<package>_native.<owner>_<child> is '
-    'rust/crates/<owner>/<child>); delete the table',
-}
 _RULE: Final = 'OWNER-DAG'
 _SHAPE: Final = {
     'python': {'owners', 'siblings', 'importers', 'packages', 'stdlib'},
@@ -314,8 +307,8 @@ def _read(path: Path) -> dict[str, Any]:
         if top not in _SHAPE or not isinstance(value, dict):
             _refuse(f'unknown table [{top}]; the shape is {sorted(_SHAPE)}')
         for sub in value:
-            if (door := RETIRED.get((top, sub))) is not None:
-                _refuse(f'[{top}.{sub}] is retired: {door}')
+            if (said := family().refusal('field', f'{top}.{sub}', FILE)) is not None:
+                _refuse(said)
             if sub not in _SHAPE[top] or not isinstance(value[sub], dict):
                 _refuse(f'unknown table [{top}.{sub}]; [{top}] holds {sorted(_SHAPE[top])}')
     return data

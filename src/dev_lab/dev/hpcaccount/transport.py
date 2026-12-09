@@ -152,8 +152,8 @@ def _probed(dest: str, runner: Runner) -> Runner:
 def grant_runner(grant: Grant, timeout: float = _TIMEOUT, *, first: str = '') -> Runner:
     """The grant's login hosts, *first* leading: the first with a live held session, else key-only ssh in order.
 
-    A host failed over TO is probed first with a short bound (:data:`PROBE_S`), so a silent one costs seconds,
-    never the full *timeout*.
+    Every host, the lead included, is probed first with a short bound (:data:`PROBE_S`), so a silent one (hpclogin01,
+    2026-12-05: it authenticates and never answers) costs seconds, never the full *timeout*.
     """
     order = ordered_targets(grant, first)
     for dest in order:

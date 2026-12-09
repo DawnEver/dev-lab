@@ -144,9 +144,9 @@ def test_salvage_through_the_cli(work: Path, capsys: pytest.CaptureFixture[str])
 
 
 def _orphan(work: Path) -> Path:
-    """``lane`` moved aside to ``lane.reclaiming`` and its git record pruned: git lists it nowhere."""
+    """``lane`` moved to ``lane.severed`` and its git record pruned: git lists it nowhere, its gitdir vanished."""
     tree = _tree(work, 'lane')
-    aside = tree.with_name('lane.reclaiming')
+    aside = tree.with_name('lane.severed')
     tree.rename(aside)
     _git(work, 'worktree', 'prune')
     return aside
@@ -157,7 +157,7 @@ def test_an_orphan_whose_files_all_live_in_reachable_objects_is_reaped(work: Pat
     (aside / '.venv').mkdir()
     (aside / '.venv' / 'junk.txt').write_text('ignored, regenerable', encoding='utf-8')
     lines = reap_orphans(work, census=_idle)
-    assert any(line.startswith('removed') and 'lane.reclaiming' in line for line in lines), lines
+    assert any(line.startswith('removed') and 'lane.severed' in line for line in lines), lines
     assert not aside.exists()
 
 
@@ -188,12 +188,12 @@ def test_salvage_then_reap_records_every_unreachable_file_and_removes_the_orphan
     (aside / 'sub').mkdir()
     (aside / 'sub' / 'b.txt').write_text('only b', encoding='utf-8')
     lines = reap_orphans(work, census=_idle, salvage=True)
-    assert any(line.startswith('salvaged') and 'salvage/lane.reclaiming' in line for line in lines), lines
+    assert any(line.startswith('salvaged') and 'salvage/lane.severed' in line for line in lines), lines
     assert any(line.startswith('removed') for line in lines), lines
     assert not aside.exists()
-    files = _git(work, 'ls-tree', '-r', '--name-only', 'salvage/lane.reclaiming').splitlines()
+    files = _git(work, 'ls-tree', '-r', '--name-only', 'salvage/lane.severed').splitlines()
     assert sorted(files) == ['a.txt', 'sub/b.txt'], 'only the unreachable files, nothing reachable copied'
-    assert _git(work, 'show', 'salvage/lane.reclaiming:sub/b.txt') == 'only b'
+    assert _git(work, 'show', 'salvage/lane.severed:sub/b.txt') == 'only b'
 
 
 def test_an_orphan_salvage_is_parented_on_integration_and_diffs_to_exactly_its_files(work: Path) -> None:
@@ -206,9 +206,9 @@ def test_an_orphan_salvage_is_parented_on_integration_and_diffs_to_exactly_its_f
     aside = _orphan(work)
     (aside / 'a.txt').write_text('only a', encoding='utf-8')
     assert any(line.startswith('removed') for line in reap_orphans(work, census=_idle, salvage=True))
-    assert _git(work, 'rev-parse', 'salvage/lane.reclaiming^') == tip
-    assert _git(work, 'diff', '--name-only', tip, 'salvage/lane.reclaiming') == 'a.txt'
-    assert '.gitignore' in _git(work, 'ls-tree', '--name-only', 'salvage/lane.reclaiming').splitlines()
+    assert _git(work, 'rev-parse', 'salvage/lane.severed^') == tip
+    assert _git(work, 'diff', '--name-only', tip, 'salvage/lane.severed') == 'a.txt'
+    assert '.gitignore' in _git(work, 'ls-tree', '--name-only', 'salvage/lane.severed').splitlines()
 
 
 def test_salvage_never_reaps_a_live_orphan(work: Path) -> None:
@@ -219,7 +219,7 @@ def test_salvage_never_reaps_a_live_orphan(work: Path) -> None:
     lines = reap_orphans(work, census=lambda: (holder,), salvage=True)
     assert any('pid 79' in line for line in lines), lines
     assert aside.is_dir()
-    assert not _git(work, 'branch', '--list', 'salvage/lane.reclaiming')
+    assert not _git(work, 'branch', '--list', 'salvage/lane.severed')
 
 
 def test_reap_orphans_salvage_through_the_cli(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -295,3 +295,31 @@ def test_a_live_orphan_is_kept_naming_its_pid(work: Path) -> None:
     lines = reap_orphans(work, census=lambda: (holder,))
     assert any('pid 78' in line for line in lines), lines
     assert aside.is_dir()
+
+
+def _half_removed(work: Path, name: str) -> Path:
+    """``lane`` moved aside under *name* by an interrupted removal, its ``.git`` already deleted: git lists none."""
+    tree = _tree(work, 'lane')
+    aside = tree.with_name(name)
+    tree.rename(aside)
+    (aside / '.git').unlink()
+    (aside / 'leftover.txt').write_text('half deleted', encoding='utf-8')
+    _git(work, 'worktree', 'prune')
+    return aside
+
+
+@pytest.mark.parametrize('name', ['lane.reclaiming', 'lane.reclaiming.reclaiming'])
+def test_a_half_removed_home_is_found_and_its_deletion_finished(work: Path, name: str) -> None:
+    """An interrupted ``--remove`` left ``*.reclaiming`` homes git lists nowhere; the reap finishes them."""
+    aside = _half_removed(work, name)
+    lines = reap_orphans(work, census=_idle)
+    assert any(line.startswith('removed') and name in line for line in lines), lines
+    assert not aside.exists()
+
+
+def test_the_listing_names_a_half_removed_home(work: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    _half_removed(work, 'lane.reclaiming')
+    main(['--root', str(work)])
+    out = capsys.readouterr().out
+    assert 'lane.reclaiming' in out, out
+    assert 'half-removed' in out, out

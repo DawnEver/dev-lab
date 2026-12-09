@@ -182,6 +182,17 @@ def test_verify_over_an_env_missing_its_native_names_the_pending_build(lane) -> 
     assert f'-m dev_lab.dev.dep --bootstrap {lane}' in why
 
 
+def test_a_lane_without_its_native_names_the_forge_part_and_the_cc_route(lane) -> None:
+    # v1 #705 c162294: a fan-out worktree on a box that can never build native needs a door that opens there.
+    pending = nativelane.refusal(lane, lane / 'no-env')
+    assert nativelane.main(['off', str(lane)]) == 0
+    opted = nativelane.refusal(lane, lane / 'no-env')
+    for why in (pending, opted):
+        assert why is not None
+        assert 'tests/rust' in why
+        assert 'D632' in why
+
+
 def test_verify_over_an_opted_out_lane_names_the_door_to_turn_it_back_on(lane) -> None:
     assert nativelane.main(['off', str(lane)]) == 0
     why = nativelane.refusal(lane, lane / 'no-env')

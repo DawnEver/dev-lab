@@ -128,3 +128,33 @@ def test_a_repo_without_the_base_is_not_judged_and_says_so(tmp_path: Path) -> No
     out = io.StringIO()
     assert typecheck.check(tmp_path, handle=out) == typecheck.CLEAN
     assert 'not judged' in out.getvalue()
+
+
+@pytest.mark.parametrize(
+    ('stderr', 'cause'),
+    [
+        ('Config file "pyproject.toml" could not be parsed', 'its configuration'),
+        ("'node' is not recognized as an internal or external command", 'its Node.js runtime'),
+        ("ModuleNotFoundError: No module named 'nodeenv'", 'an import'),
+        ('something else entirely', 'an unclassified crash'),
+    ],
+)
+def test_a_crashed_pyright_shows_its_stderr_cause_and_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stderr: str, cause: str
+) -> None:
+    """EVERY-WALL-TEACHES: exit 2+ is pyright crashing, never a count -- its own words, a named cause, a door."""
+    import subprocess  # noqa: PLC0415
+
+    _repo(tmp_path, 'linux = { alpha = 1 }')
+    monkeypatch.setattr(
+        typecheck._door,
+        'run',
+        lambda argv, **_: subprocess.CompletedProcess(argv, 3, stdout='', stderr=f'{stderr}\nsecond line\n'),
+    )
+    out = io.StringIO()
+    assert typecheck.check(tmp_path, handle=out, platform='linux') == typecheck.ERRORED
+    text = out.getvalue()
+    assert 'pyright exited 3' in text
+    assert stderr in text
+    assert cause in text
+    assert 'Door:' in text

@@ -89,3 +89,21 @@ def test_an_editable_kit_carries_no_git_commit_and_is_exempt(lane: Path) -> None
 def test_an_absent_integration_ref_is_skipped_quietly(lane: Path) -> None:
     _git(lane, 'update-ref', '-d', 'refs/remotes/origin/integrate/main')
     assert kitlag.kit_behind_integration('pre-push', lane, installed=_kit(OLD)) is None
+
+
+@pytest.mark.parametrize('stage', ['pre-commit', 'commit-msg'])
+def test_a_commit_is_never_refused_so_the_merge_and_the_work_in_progress_can_land(lane: Path, stage: str) -> None:
+    """c164662: refusing pre-commit/commit-msg refused both doors -- the WIP commit and the merge commit itself."""
+    assert kitlag.kit_behind_integration(stage, lane, installed=_kit(OLD)) is None
+
+
+def test_a_dirty_lane_is_told_to_commit_the_named_paths_first(lane: Path) -> None:
+    (lane / 'uv.lock').write_text('edited\n', encoding='utf-8')
+    (lane / 'new.txt').write_text('x\n', encoding='utf-8')
+    said = kitlag.kit_behind_integration('pre-push', lane, installed=_kit(OLD))
+    assert said is not None
+    commit, merge = said.index('(0) commit'), said.index('(1) merge')
+    assert commit < merge
+    assert 'uv.lock' in said
+    assert 'new.txt' in said
+    assert 'stash' not in said

@@ -81,11 +81,26 @@ def test_a_verification_account_serving_a_github_repo_is_refused_and_a_gitea_one
     assert '[tool.dev_lab.parts] hosted' in found[0]
 
 
-def test_a_github_row_serving_nothing_or_claiming_nothing_passes() -> None:
-    """The kit's checkout of a GitHub repo is inert when no role binds it here, or when the row claims nothing."""
+def test_a_github_kit_row_serving_nothing_passes() -> None:
+    """The kit's checkout of a GitHub repo is inert when no role binds it here and it declares no verify or claims."""
     assert account_refusals('c-v', _account(GITHUB_ROW), tomllib.loads(FAMILY)) == []
-    claimed = GITHUB_ROW.replace(' }', ', claims = "none" }')
-    assert account_refusals('c-v', _account(claimed), tomllib.loads(FAMILY + ON_HPC)) == []
+
+
+def test_a_github_row_declaring_verify_or_claims_is_refused_with_its_door() -> None:
+    """User ruling 2026-12-06: an Ada account may deploy a GitHub repo as the kit, never verify it.
+
+    The row names its repo only; its remote is read from ``[family_repos]``. PLANTED CONTROL: the Gitea row with the
+    same keys passes.
+    """
+    layer = tomllib.loads(FAMILY)
+    for keys in (', verify = ["tests/*"]', ', claims = "none"', ', claims = "integration"'):
+        assert account_refusals('c-v', _account(f'{{ name = "wdg"{keys} }}'), layer) == []
+        found = account_refusals('c-v', _account(f'{{ name = "learn-lab"{keys} }}'), layer)
+        assert len(found) == 1, (keys, found)
+        assert 'learn-lab' in found[0]
+        assert 'github.com' in found[0]
+        assert 'GitHub CI is its verifier' in found[0]
+        assert 'GITHUB-TESTS-ON-ACTIONS' in found[0]
 
 
 def test_configcheck_runs_both_refusals(tmp_path: Path) -> None:

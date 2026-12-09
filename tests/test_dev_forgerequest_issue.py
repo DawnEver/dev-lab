@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from _forge_state import StateForge
 
-from dev_lab.dev import _forgecli_args, forgecli, forgepublish, forgerequest, roles
+from dev_lab.dev import _forgecli_args, forgeissuepr, forgepublish, forgerequest, roles
 from dev_lab.dev.forge import forge_transport
 
 SHA = '0123456789abcdef0123456789abcdef01234567'
@@ -22,8 +22,8 @@ def test_a_request_issue_is_refused_before_the_post_naming_the_status_door(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     forge = StateForge()
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
-    assert forgecli.issue_and_pr(_create('forge:request'), cwd=tmp_path, env={}) == 1
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    assert forgeissuepr.issue_and_pr(_create('forge:request'), cwd=tmp_path, env={}) == 1
     said = capsys.readouterr().err
     assert 'REQUEST-IS-A-STATUS' in said
     assert 'forge try <paths>' in said

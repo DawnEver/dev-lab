@@ -69,6 +69,7 @@ __all__ = [
     'CONFLICTED',
     'LOST',
     'TRAILER',
+    'AuditReadError',
     'Deviation',
     'MergeAuditError',
     'audit',
@@ -107,6 +108,19 @@ _PARENTS: Final = 2
 
 class MergeAuditError(RuntimeError):
     """The audit could not read what it must judge -- refused, never read as a clean merge."""
+
+
+class AuditReadError(MergeAuditError):
+    """The audit's OWN read (``git cat-file --batch``) failed twice: the cause is the audit, not the merge."""
+
+
+#: The refusal when the audit's own read failed after its one retry: it names the audit as the cause and the door.
+READ_FAILED: Final = (
+    'merge-audit: commit REFUSED -- the audit could not read the test blobs it judges (its own git read failed '
+    'twice; this says nothing about your merge): {error}\n'
+    'merge-audit: Door: rerun the commit (`git commit` again); if it fails the same way, the error above names '
+    'what git could not read.'
+)
 
 
 @dataclass(frozen=True, order=True)
@@ -266,10 +280,22 @@ def _blob_bytes(root: Path, oids: set[str]) -> dict[str, bytes]:
     if not oids:
         return {}
     ordered = sorted(oids)
-    out = _git(
-        root, 'cat-file', '--batch', data=''.join(f'{oid}\n' for oid in ordered).encode(),
-        timeout=batch_timeout(len(ordered)),
-    )  # fmt: skip
+    failure: Exception | None = None
+    for _attempt in range(2):  # a failed read is retried once, then named as the audit's own failure
+        try:
+            out = _git(
+                root, 'cat-file', '--batch', data=''.join(f'{oid}\n' for oid in ordered).encode(),
+                timeout=batch_timeout(len(ordered)),
+            )  # fmt: skip
+            return _parsed(ordered, out)
+        except (MergeAuditError, ValueError, IndexError) as error:
+            failure = error
+    msg = f'git cat-file --batch of {len(ordered)} blob(s): {failure}'
+    raise AuditReadError(msg) from failure
+
+
+def _parsed(ordered: Sequence[str], out: bytes) -> dict[str, bytes]:
+    """Split one ``cat-file --batch`` answer into the bytes of each of *ordered*; ``ValueError`` when malformed."""
     contents: dict[str, bytes] = {}
     cursor = 0
     for oid in ordered:  # `--batch` answers in request order: `<oid> blob <size>\n<bytes>\n`
@@ -388,6 +414,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         found = pending_deviations(root)
         problems = unnamed(found, message)
+    except AuditReadError as error:
+        emit(READ_FAILED.format(error=error), err=True)
+        return 1
     except (MergeAuditError, OSError) as error:
         found, problems = (), (str(error),)
     if not problems:
