@@ -37,6 +37,8 @@ RETIRED: Final = (
                                         '(#311); the ceiling is [ops.breakglass] max_merges_max'),
     Retired('breakglass', 'lockout_after', 'move it to [ops.consent] lockout_after (#311: the issuer locks codes out)'),
     Retired('breakglass', 'lockout_minutes', 'move it to [ops.consent] lockout = "<n> min" (#311)'),
+    Retired('breakglass', 'repos', 'delete [ops.breakglass] repos: the set derives from [family_repos] '
+                                   '(user ruling 2026-12-06)'),
     Retired('forge', 'read_only', 'declare each login as [ops.forge.accounts.<login>] role = "read", '
                                   'repos = ["<owner>/<name>", ...] (#402)'),
 )  # fmt: skip
