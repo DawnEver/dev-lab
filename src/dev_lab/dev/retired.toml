@@ -2395,6 +2395,15 @@ scope = "[dev]"
 
 [[retired]]
 kind = "field"
+old = "key_account"
+class = "capability-dropped"
+door = "a client key comment is no longer checked against <key_account>@<hostname> -- delete the key"
+ruling = "user ruling 2026-12-06"
+since = "2026-12-06"
+scope = "[dev]"
+
+[[retired]]
+kind = "field"
 old = "max_tokens"
 class = "baggage"
 door = "the review command bounds its own output; delete the key"
@@ -2485,3 +2494,21 @@ new = "runtimes"
 door = "write {runtimes.<name>.<key>} ([runtimes.<name>] <key> in the machine file)"
 since = "2026-11-05"
 scope = "machine file"
+
+[[retired]]
+kind = "public-name"
+old = "hpcaccount archive --account"
+class = "capability-dropped"
+door = "python -m dev_lab.dev.baselines put --lock <references.lock> --kind ... (results of record); hpcaccount archive-clean ... --regenerable '<why>' for the rest"
+ruling = "user ruling 2026-12-03: Oracle holds lock-named objects only (D332); the directory upload retired"
+since = "2026-12-03"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PART_BYTES"
+class = "capability-dropped"
+door = "python -m dev_lab.dev.baselines put --lock <references.lock> --kind ... (results of record); hpcaccount archive-clean ... --regenerable '<why>' for the rest"
+ruling = "user ruling 2026-12-03: Oracle holds lock-named objects only (D332); the directory upload retired"
+since = "2026-12-03"
+scope = "family"

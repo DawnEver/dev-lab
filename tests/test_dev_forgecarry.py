@@ -12,6 +12,7 @@ from datetime import UTC, datetime, timedelta
 from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 from _box_fake import ended, record
@@ -365,6 +366,24 @@ def test_a_pr_head_reaches_only_the_test_files_its_diff_from_the_integration_bra
     assert forgecarry.reached_tests(tmp_path, REF, docs) == frozenset({'tests/test_a.py'}), 'the PR diff, whole'
     run_git(tmp_path, 'checkout', '-q', '-b', 'docs-pr', base)
     assert forgecarry.reached_tests(tmp_path, REF, _commit(tmp_path, DOCS, 'only docs')) == frozenset()
+
+
+def test_the_carry_reads_earlier_statuses_a_window_at_a_time_and_stops_at_the_first_tested(tmp_path: Path) -> None:
+    """A consumer 2026-12-03: one status read per earlier tip, one after another (15.6 s of a queue read).
+
+    PLANTED CONTROL: the answer is the one without a prefetch; nothing past the tested tip's window is read.
+    """
+    a = _repo(tmp_path)
+    heads = [_commit(tmp_path, {f'docs/n{i}.md': f'{i}\n'}, f'd{i}') for i in range(6)]
+    head = heads[-1]
+    stand = cast('Callable[[str], CommitStatus | str]', _stand(**{a: _VERDICT}))
+    windows: list[list[str]] = []
+    carry = forgecarry.docs_only(tmp_path, head, stand, prefetch=lambda shas: windows.append(list(shas)))
+    assert carry == forgecarry.docs_only(tmp_path, head, stand)
+    earlier = [*reversed(heads[:-1]), a]  # newest first: five docs heads, then the tested a
+    size = forgecarry.STANDING_WINDOW
+    assert windows == [earlier[i : i + size] for i in range(0, len(earlier), size)]
+    assert sum(map(len, windows)) <= len(earlier) + size - 1
 
 
 def test_read_by_each_reads_history_once_whatever_the_runs_and_tips(tmp_path: Path, monkeypatch) -> None:
