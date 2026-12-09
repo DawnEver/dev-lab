@@ -4,7 +4,7 @@ The data lives on the account, so the account hashes it: the workstation streams
 <spec>``, :mod:`dev_lab.dev.hpcaccount.archive`) with the sha256 of every object a declared lock of the family
 repos names. Nothing is imported from the account's kit, so its version never decides what is kept.
 
-THE RELEASE (user ruling 2026-12-03, option 甲): Oracle holds lock-named objects only (D332), so a directory is
+THE RELEASE (user ruling 2026-12-03, option \u7532): Oracle holds lock-named objects only (D332), so a directory is
 released for the clean door when EVERY regular file under it either hashes to a sha256 a declared lock names
 (published through ``baselines put --lock``) or the caller declared the rest regenerable (``spec['regenerable']``,
 its reason). Anything else refuses, naming the unpublished files and both doors. Symlinks are not followed and

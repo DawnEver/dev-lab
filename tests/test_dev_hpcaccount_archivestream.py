@@ -1,6 +1,6 @@
 """The account half of ``hpcaccount archive-clean``: every file named by a lock, or the rest declared regenerable.
 
-User ruling 2026-12-03 (option 甲): Oracle holds lock-named objects only, so the release is proved by sha256
+User ruling 2026-12-03 (option \u7532): Oracle holds lock-named objects only, so the release is proved by sha256
 against the family's declared locks, not by an archive. The planted control: an unpublished file refuses, named,
 with both doors.
 """
