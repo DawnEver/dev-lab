@@ -554,6 +554,7 @@ def _shipping(home: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path, 
     root.mkdir()
     table = f'[tool.lab_commons.artefacts]\nbackend = "folder"\nremote = "{big.as_posix()}"\nthreshold = "1 MiB"\n'
     table += 'member_index_max_members = 100\nmember_index_max = "65536 B"\nmember_index_max_path = "4096 B"\n'
+    table += f'[tool.dev_lab.integrator]\nintegration = "{INTEGRATION_REF}"\n'  # every repo declares it
     (root / 'pyproject.toml').write_text(table, encoding='utf-8')
     record = records.write_record({'sha': SHA, 'platform': 'linux', 'req': 'r1', 'cells': {}}, home / 'gathered')
     tree = record.parent / 'tree'
@@ -2083,7 +2084,7 @@ def test_an_old_spelling_record_beside_a_current_one_is_named_and_the_current_on
     assert forgerunstate.live(run.repo_url, refused=heard.append) == (run,)
     assert len(heard) == 1
     assert heard[0].split(maxsplit=1)[0] == str(old), 'the refusal names the file first: the alarm is about it'
-    assert "'artefact' (now 'artifact')" in heard[0]  # spelling-ignore-line
+    assert 'artefact` is retired (renamed, now `artifact`)' in heard[0]  # spelling-ignore-line
     assert forgerunstate.MIGRATE in heard[0]
     with pytest.raises(forgerunstate.RetiredKeys):
         forgerunstate.live(run.repo_url)
