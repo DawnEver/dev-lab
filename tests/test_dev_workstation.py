@@ -45,7 +45,8 @@ if args[:2] == ['-c', 'credential.interactive=never']:
     sys.exit(128 if any(f'/{d}.git' in args[-2] for d in denied) else 0)
 if args[0] == 'clone':
     git = pathlib.Path(args[-1], '.git'); git.mkdir(parents=True)
-    (git.parent / 'pyproject.toml').write_text('[project]\nname = "x"\n')
+    declared = '[project]\nname = "x"\n[tool.dev_lab.integrator]\nintegration = "line/x"\n'
+    (git.parent / 'pyproject.toml').write_text(declared)
     for name, text in (('URL', args[-2]), ('HEAD_SHA', 'a' * 40), ('UP_SHA', 'a' * 40)): (git / name).write_text(text)
     sys.exit(0)
 git, rest = pathlib.Path(args[1], '.git'), args[2:]
@@ -81,7 +82,7 @@ elif args[0] == '/Delete':
 """
 
 #: Every argv fragment that CHANGES something; a second run and a dry run log none of them.
-CHANGES: Final = ('clone', 'merge', 'fetch', 'bootstrap', '--install', '/Delete')
+CHANGES: Final = ('clone', 'switch', 'merge', 'fetch', 'bootstrap', '--install', '/Delete')
 
 
 @dataclass(frozen=True)
@@ -160,7 +161,8 @@ def test_a_fresh_box_is_cloned_bootstrapped_hooked_and_declared_and_nothing_is_s
     assert box.deploy() == 0
     calls = box.calls()
     for name in ('dev-lab', 'alpha', 'beta'):
-        assert f'git clone -q -b integrate/main {FORGE}/{name}.git {box.root / name}' in calls
+        assert f'git clone -q {FORGE}/{name}.git {box.root / name}' in calls, 'no literal branch is pinned (D82)'
+        assert f'git -C {box.root / name} switch -q line/x' in calls, 'the clone follows its registered branch'
         assert f'bootstrap {box.root / name}' in calls
         assert (box.root / name / '.git' / 'HOOKED').exists()
     declared = tomllib.loads(box.machine.read_text(encoding='utf-8'))

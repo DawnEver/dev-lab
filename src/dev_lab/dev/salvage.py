@@ -31,6 +31,7 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev.checkout import linked, worktrees
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.liverun import Census, removal_holders
+from dev_lab.dev.mainsync import tracking
 from dev_lab.dev.processkinds import describe
 from dev_lab.dev.reclaim import delete_whole, half_removed, repository_at
 
@@ -40,8 +41,6 @@ __all__ = ['BRANCH', 'reap_orphans', 'salvage', 'salvaged', 'snapshot']
 BRANCH: Final = 'salvage/{name}'
 
 _GIT: Final = 'git'
-#: The ref an orphan's salvage commit is parented on.
-INTEGRATION: Final = 'refs/remotes/origin/integrate/main'
 _TIMEOUT_S: Final = 600
 
 
@@ -196,15 +195,19 @@ def _unheld_files(main: Path, directory: Path, reachable: frozenset[str]) -> lis
 def _salvaged_orphan(main: Path, directory: Path, unheld: list[tuple[str, str]]) -> str:
     """Record *unheld* on ``salvage/<dir name>``; its sha, or ``''`` when git failed.
 
-    The commit's parent is ``origin/integrate/main`` and its tree that tip's tree with *unheld* overlaid at their
-    paths, so its diff against integration is exactly the salvaged files and it merges like any lane (a
-    parentless record could not: the merge hooks refuse unrelated histories). No integration ref: parentless.
+    The commit's parent is the tip of the repo's registered integration branch
+    (:func:`~dev_lab.dev.mainsync.tracking`) and its tree that tip's tree with *unheld* overlaid at their paths, so
+    its diff against integration is exactly the salvaged files and it merges like any lane (a parentless record
+    could not: the merge hooks refuse unrelated histories). No integration ref, or none registered: parentless.
     """
     paths = '\n'.join(path for path, _ in unheld) + '\n'
     where = _where(main, directory)
     if _git(directory, *where, 'hash-object', '-w', '--stdin-paths', stdin=paths) is None:
         return ''
-    base = _rev(main, f'{INTEGRATION}^{{commit}}')
+    try:
+        base = _rev(main, f'{tracking(main)}^{{commit}}')
+    except ValueError:
+        base = ''
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}salvage-') as scratch:
         index = Path(scratch) / 'index'
         if base and _git(main, 'read-tree', base, index=index) is None:

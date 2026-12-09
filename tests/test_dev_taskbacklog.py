@@ -136,10 +136,11 @@ def test_next_with_nothing_for_this_seat_counts_other_seats_and_names_the_doors(
 
 
 def _maps(work: Path, text: str) -> None:
-    """Plant *text* as ``migration/maps/m.toml`` at the checkout's ``origin/integrate/main``."""
+    """Plant *text* as ``migration/maps/m.toml`` at the tip of the checkout's registered ``origin/line/x`` (D82)."""
     (work / 'migration' / 'maps').mkdir(parents=True)
     (work / 'migration' / 'maps' / 'm.toml').write_text(text, encoding='utf-8')
-    for args in (['add', 'migration'], ['commit', '-qm', 'maps'], ['update-ref', taskbacklog.MAPS_REF, 'HEAD']):
+    (work / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "line/x"\n', encoding='utf-8')
+    for args in (['add', 'migration'], ['commit', '-qm', 'maps'], ['update-ref', 'refs/remotes/origin/line/x', 'HEAD']):
         subprocess.run([shutil.which('git') or 'git', *args], cwd=work, check=True, capture_output=True)
 
 

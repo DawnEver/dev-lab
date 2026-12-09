@@ -47,6 +47,19 @@ def test_a_confirmed_row_is_committed_on_its_branch_and_reads_back(tmp_path: Pat
     assert '# seats: a ruling' in (tree / 'hosts' / 'ws-x.toml').read_text(encoding='utf-8')
 
 
+def test_the_default_base_is_the_clones_registered_branch_not_main(tmp_path: Path) -> None:
+    """D82: with no --base the row is cut from origin/<registered>; ``origin/main`` is the PLANTED CONTROL."""
+    clone = _source(tmp_path)
+    registered_tip = git(clone, 'rev-parse', 'HEAD')
+    (clone / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "line/x"\n', encoding='utf-8')
+    git(clone, 'add', 'pyproject.toml')
+    git(clone, 'commit', '-q', '-m', 'declare')
+    git(clone, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
+    git(clone, 'update-ref', 'refs/remotes/origin/line/x', registered_tip)
+    tree, _sha = vendorrow.write(clone, GOOD, confirmed=True)
+    assert git(tree, 'rev-parse', 'HEAD~1') == registered_tip
+
+
 def test_an_unconfirmed_proposal_is_refused_and_writes_nothing(tmp_path: Path) -> None:
     clone = _source(tmp_path)
     with pytest.raises(Unconfirmed, match='--confirmed'):
