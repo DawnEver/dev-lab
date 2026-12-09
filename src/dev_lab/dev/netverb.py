@@ -165,6 +165,9 @@ class Diagnosis(StrEnum):
     #: git found an index.lock: a live git finishes; one left behind is cleared by ``dev_lab.dev.indexlock``.
     INDEX_LOCK = 'index-lock'
     STOPPED_BY_CALLER = 'stopped-by-caller'
+    #: Every allowed attempt failed retryably with the SAME output: whatever each was classified, a retry has been
+    #: shown not to change it (forge-a1 2026-12-07: three identical `uv lock` failures reported as "transient").
+    PERSISTENT = 'persistent'
 
 
 class Disposition(StrEnum):
@@ -191,11 +194,31 @@ _RETRYABLE: Final[frozenset[str]] = frozenset(name for name, retryable, _ in ROW
 }
 
 
+#: Digit runs, masked when comparing attempts: a duration or a counter is not a different answer.
+_DIGITS: Final = re.compile(r'\d+')
+#: How many identical failures make a run persistent: the default bound.
+_PERSISTS_AFTER: Final = DEFAULT_ATTEMPTS
+#: The diagnoses whose remedy is only "it may clear": a specific retryable (a ref race, an index lock) keeps its own.
+_GENERIC: Final = frozenset({Diagnosis.TRANSIENT, Diagnosis.UNCLASSIFIED})
+
+
+def _same_answer(attempts: Sequence[Attempt]) -> bool:
+    """Whether every attempt failed with a :data:`_GENERIC` diagnosis and one output, digits masked."""
+    said = {_DIGITS.sub('#', attempt.output.strip()) for attempt in attempts}
+    return len(said) == 1 and all(not attempt.ok and attempt.diagnosis in _GENERIC for attempt in attempts)
+
+
 #: The requirement uv names when no interpreter fits: ``... Python requirement: `>=3.13``` or ``for Python >=3.13``.
 _REQUIRES: Final = re.compile(r'(?i)python(?: requirement:)? `?(?P<spec>[<>=!~][^`\s]*)')
 #: The lines a refusing hook speaks in: the githooks runner's ``REFUSED:``/``Remedy:``, a family row's
 #: ``<RULE-ID>: <cause>`` with ``Door:``, and the runner's ``[githooks] ... failed: <ids>`` naming who refused.
-_HOOK_LINE: Final = re.compile(r'^(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)')
+#: A hook may prefix each line with its own id (``memory-adds:   PUBLISHED-PROBE-OVER-BUDGET: ...``).
+_HOOK_LINE: Final = re.compile(
+    r'^(?:[a-z][a-z0-9-]*:\s+)?(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)'
+)
+#: A family rule's refusal line and its door line, as :func:`_speaks_as_hook` reads them.
+_HOOK_RULE: Final = re.compile(r'^(?:REFUSED:\s*)?[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: ')
+_HOOK_DOOR: Final = re.compile(r'^(?:Door|Remedy):')
 #: How many trailing lines of an unrecognized hook refusal are quoted, so the cause is never dropped.
 _HOOK_TAIL: Final = 6
 #: A compiler's error line (rustc ``error[E0063]: ...``, cargo ``error: could not compile ...``) and the
@@ -223,11 +246,24 @@ def classify(output: str) -> Diagnosis:
     over the WHOLE combined output: a hook writes its refusal to stdout while git writes its own
     failure to stderr, and a reader of one is blind to the other.
     """
-    haystack = output.lower()
+    raw = output.lower()
+    haystacks = (raw, ' '.join(raw.split()))  # a wrapped line ("api rate\nlimit exceeded") reads whole too
     for name, _retryable, patterns in ROWS:
-        if any(pattern in haystack for pattern in patterns):
+        if any(pattern in haystack for haystack in haystacks for pattern in patterns):
             return Diagnosis(name)
+        if name == Diagnosis.HOOK_REFUSED.value and _speaks_as_hook(output):
+            return Diagnosis.HOOK_REFUSED
     return Diagnosis.UNCLASSIFIED
+
+
+def _speaks_as_hook(output: str) -> bool:
+    """Whether *output* carries a hook's ``<RULE-ID>: cause`` line AND its ``Door:``/``Remedy:`` line.
+
+    Read at the hook row, so git's own tail after a refusing hook ("Could not read from remote repository ...
+    the repository exists") is never read as remote-absent (2026-12-07, NO-PUSH-ONTO-A-CLOSED-PR).
+    """
+    lines = [line.strip() for line in output.splitlines()]
+    return any(_HOOK_RULE.match(line) for line in lines) and any(_HOOK_DOOR.match(line) for line in lines)
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,6 +310,9 @@ class Report:
     attempts: tuple[Attempt, ...]
     allowed_attempts: int
     bound: float | None = None
+    #: Whether identical generic failures read as :attr:`Diagnosis.PERSISTENT`. A forge HTTP call says False: its
+    #: 5xx/401 body is canonical, so three identical answers are no evidence a retry cannot clear it.
+    repeats_persist: bool = True
 
     @property
     def ok(self) -> bool:
@@ -292,8 +331,21 @@ class Report:
 
     @property
     def diagnosis(self) -> Diagnosis:
-        """The last attempt's diagnosis -- what the run FINALLY hit, not what it survived."""
-        return self.attempts[-1].diagnosis if self.attempts else Diagnosis.SUCCEEDED
+        """The last attempt's diagnosis -- what the run FINALLY hit, not what it survived.
+
+        :attr:`Diagnosis.PERSISTENT` instead (where :attr:`repeats_persist`) when all of at least
+        :data:`_PERSISTS_AFTER` allowed attempts were made, each a generic retryable (:data:`_GENERIC`), and all
+        answered the same (:func:`_same_answer`): the repetition itself is the evidence a retry cannot clear it.
+        """
+        if not self.attempts:
+            return Diagnosis.SUCCEEDED
+        if (
+            self.repeats_persist
+            and _PERSISTS_AFTER <= self.allowed_attempts == self.attempt_count
+            and _same_answer(self.attempts)
+        ):
+            return Diagnosis.PERSISTENT
+        return self.attempts[-1].diagnosis
 
     @property
     def disposition(self) -> Disposition:
@@ -332,6 +384,12 @@ class Report:
                 known = known.replace('<requires-python>', wanted['spec'])
             if self.diagnosis is Diagnosis.COMPILE_FAILED and (first := _first_compile_error(self.attempts[-1].output)):
                 known = f'the first compile error: {first}; {known}'
+            if self.diagnosis is Diagnosis.PERSISTENT:
+                known = (
+                    f'every attempt answered the same (each classified {self.attempts[-1].diagnosis.value}), so the '
+                    f'cause is in this output, not the network; final exit {self.returncode}, output tail:\n'
+                    + sanitized_tail(self.attempts[-1].output)
+                )
             return (
                 f'{verb}: REFUSED on attempt {self.attempt_count} with diagnosis '
                 f'{self.diagnosis.value} -- retrying cannot change this answer; '

@@ -74,7 +74,7 @@ def test_the_door_runs_the_live_command_in_the_box_at_the_crate_cost(tmp_path: P
         '--',
         'planar',
         '--test-threads=1',
-    ]  # the agent's own `-j 2` gives way to the claim
+    ]  # one -j, the claim's: main sets the claim's cpu to the caller's own -j (fitted)
 
 
 @pytest.mark.parametrize('jobs', [['-j', '2'], ['-j2'], ['--jobs', '2'], ['--jobs=2']])
@@ -111,6 +111,7 @@ def _door_ends(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, what: ProcessEnd
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cargobox, 'origin_url', lambda _root: '')
     monkeypatch.setattr(cargobox.buildidentity, 'identity', lambda _folder: 'src')
+    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: 64.0)
 
     def ran(argv: list[str], **_kw: object) -> subprocess.CompletedProcess[str]:
         record(argv, what)
@@ -147,3 +148,77 @@ def test_a_clean_box_run_exits_0(monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     """PLANTED CONTROL: the box ran cargo to its end and recorded it -- the door passes its 0 on."""
     _door_ends(monkeypatch, tmp_path, ProcessEnd(0, 'exit', GB, 1.0, 1.0, 'fake', 'k', None))
     assert cargobox.main(['--', 'cargo', 'test', '-p', 'mesh-core']) == 0
+
+
+#: The WS5 deadlock (2026-12-08): a 13.15 GB claim learned at -j 4 on a box with 12 GB usable waited forever.
+WS5 = {'cpu': 4.0, 'mem_gb': 13.15}
+BOX_GB = 12.0
+
+
+@pytest.mark.parametrize('jobs', [['-j', '1'], ['-j1'], ['--jobs', '1'], ['--jobs=1']])
+def test_the_callers_own_jobs_is_read_never_stripped(jobs: list[str]) -> None:
+    assert cargobox.asked_jobs(['test', *jobs, '--', '-j', '9']) == 1
+    assert cargobox.asked_jobs(['test', '--', '-j', '9']) is None
+
+
+def test_the_claim_scales_with_the_job_count() -> None:
+    assert cargobox.scaled(WS5, 4)['mem_gb'] == pytest.approx(13.15)
+    one = cargobox.scaled(WS5, 1)
+    assert one == {'cpu': 1.0, 'mem_gb': pytest.approx(1.0 + 12.15 / 4, abs=1e-3)}
+
+
+def test_an_explicit_j1_is_kept_and_fits_the_ws5_box() -> None:
+    claim, said = cargobox.fitted(WS5, 1, BOX_GB)
+    assert claim is not None
+    assert claim['cpu'] == 1
+    assert claim['mem_gb'] <= BOX_GB
+    assert not said
+
+
+def test_the_default_jobs_lowers_to_the_largest_that_fits_and_says_so() -> None:
+    claim, said = cargobox.fitted(WS5, None, BOX_GB)
+    assert claim is not None
+    assert claim['cpu'] == 3  # 1 + 3 * 3.0375 = 10.11 GB fits; -j 4 (13.15 GB) does not
+    assert 'lowered from 4 to 3' in said
+
+
+def test_an_explicit_jobs_that_cannot_fit_is_refused_naming_one_that_does() -> None:
+    claim, said = cargobox.fitted(WS5, 4, BOX_GB)
+    assert claim is None
+    assert 'ask -j 3' in said
+
+
+def test_when_even_j1_cannot_fit_it_refuses_naming_the_cause_and_the_doors() -> None:
+    claim, said = cargobox.fitted(WS5, None, 3.0)
+    assert claim is None
+    assert 'even -j 1' in said
+    assert 'tests/rust' in said
+    assert 'D632' in said
+
+
+def test_the_usable_memory_is_the_total_less_the_reserve() -> None:
+    assert 0 < heavybox.usable_mem_gb() < float('inf')
+
+
+def test_a_learned_claim_is_capped_at_the_box(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: BOX_GB)
+    monkeypatch.setattr(heavybox.learned, 'run_of', lambda *_a, **_k: None)
+    monkeypatch.setattr(heavybox.learned, 'demand', lambda *_a, **_k: {'mem_gb': 13.15 / heavybox.learned.BOX_HEADROOM})
+    assert heavybox.cargo_cost(repo='r', crate='c', source='s')['mem_gb'] == BOX_GB
+    raw = heavybox.cargo_cost(repo='r', crate='c', source='s', cap_gb=float('inf'))
+    assert raw['mem_gb'] == pytest.approx(13.15)
+
+
+@pytest.mark.usefixtures('enforced')
+def test_the_door_runs_the_ws5_case_at_the_callers_j1(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """End to end: the deadlocked WS5 line now runs, at -j 1 and a claim within the box."""
+    _door_ends(monkeypatch, tmp_path, ProcessEnd(0, 'exit', GB, 1.0, 1.0, 'fake', 'k', None))
+    monkeypatch.setattr(heavybox, 'usable_mem_gb', lambda: BOX_GB)
+    monkeypatch.setattr(heavybox, 'cargo_cost', lambda **_k: dict(WS5))
+    seen: list[list[str]] = []
+    ran = cargobox._door.run
+    monkeypatch.setattr(cargobox._door, 'run', lambda argv, **kw: (seen.append(argv), ran(argv, **kw))[1])
+    assert cargobox.main(['--', 'cargo', 'test', '-j', '1', '-p', 'mesh-core']) == 0
+    child = seen[0][seen[0].index('--') + 1 :]
+    assert child[:4] == ['cargo', 'test', '-j', '1']
+    assert float(seen[0][seen[0].index('--mem-gb') + 1]) <= BOX_GB

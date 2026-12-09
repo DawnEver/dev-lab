@@ -19,10 +19,11 @@ A pin is a FINDING when it has been behind longer than the declared bound (:func
 host mismatch is always a finding. Each finding is ONE alarm of kind :data:`dev_lab.dev.forgealarm.DRIFT`,
 ``about`` the dependency, so it repeats on its own and no oftener than the alarm path's repeat window.
 
-A SILENT RELOCK IS ITS OWN FINDING (user ruling D129, 2026-12-05): the relock runs in each forge's CI
-(``relock.yml``), and a job that never runs says nothing. :func:`relock_finding` -- keyed ``relock`` -- is raised
-when the newest relock commit on ``origin/<integration>`` or ``origin/pr/relock`` is older than the bound while an
-in-house sibling has been ahead of its pin for longer than it; it names the door, a dispatch of the relock job.
+A SILENT RELOCK IS ITS OWN FINDING (user ruling D129, 2026-12-05): the relock runs scheduled -- a GitHub repo's in
+``relock.yml``, a Gitea repo's as its ops host's ``[ops.relock]`` duty (D139) -- and a run that never happens says
+nothing. :func:`relock_finding` -- keyed ``relock`` -- is raised when the newest relock commit on
+``origin/<integration>`` or ``origin/pr/relock`` is older than the bound while an in-house sibling has been ahead of
+its pin for longer than it; it names the door, a run of the relock.
 
 The rendered files are not read separately: each repo's suite already refuses a render that differs from its
 PINNED dev-lab (``ciworkflows check``), so a stale render is a stale pin, and the pin is what this reads.
@@ -55,6 +56,7 @@ from dev_lab.dev.lockpins import Installed, installed_git, locked_git, sync_door
 from dev_lab.dev.netverb import Report, run_network_verb
 from dev_lab.dev.relock import BRANCH as RELOCK_BRANCH
 from dev_lab.dev.relock import TITLE as RELOCK_TITLE
+from dev_lab.ops.installunits import RELOCK_NOW
 
 __all__ = [
     'DEFAULT_BOUND',
@@ -77,7 +79,8 @@ _TABLE: Final = 'drift'
 _KEYS: Final = frozenset({'max_behind'})
 _SHORT: Final = 12
 _RELOCK_REMEDY: Final = (
-    'Merge the open `pr/relock` pull request; if none is open, dispatch the relock workflow (`relock.yml`).'
+    'Merge the open `pr/relock` pull request; if none is open, run the relock: dispatch `relock.yml` (GitHub), '
+    f"or the ops host's duty (`{RELOCK_NOW}`, Gitea)."
 )
 
 
@@ -258,10 +261,12 @@ def bound_of(data: Mapping[str, Any]) -> timedelta:
     return DEFAULT_BOUND if text is None else duration('max_behind', str(text))
 
 
-#: How the silent-relock finding names its door: the CI job (D129), dispatched on integration.
+#: How the silent-relock finding names its door: a run of the bound relock -- the CI job (D129) on GitHub, the ops
+#: host's duty (D139) on Gitea -- on integration.
 RELOCK_DOOR: Final = (
-    'Dispatch the relock workflow (`relock.yml`, workflow_dispatch on {integration}) and read its log; '
-    'a failing run names its cause.'
+    'Run the relock and read its log: on GitHub dispatch `relock.yml` (workflow_dispatch on {integration}); on '
+    f"Gitea the ops host's duty (`{RELOCK_NOW}`, its journal). "
+    'A failing run names its cause.'
 )
 
 

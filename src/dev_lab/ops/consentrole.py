@@ -90,12 +90,14 @@ class Access:
     command line, ``*`` as sudoers reads it), ``issuer`` the Authenticator's label. ``permit_open`` is the
     ``host:port`` targets the account may forward to (``ssh -J`` through this host); empty, it forwards nothing.
     ``totp`` is the host's ONE TOTP secret (base32, root 600); empty, the consent issuer's ``totp`` is it. ``oath``
-    is DERIVED from it at install, never a second secret.
+    is DERIVED from it at install, never a second secret. ``groups`` are supplementary groups the account joins
+    (``systemd-journal`` reads the journal without sudo); a live install ensures them, it never removes one.
     """
 
     account: str
     keys: tuple[str, ...] = ()
     commands: tuple[str, ...] = ()
+    groups: tuple[str, ...] = ()
     permit_open: tuple[str, ...] = ()
     totp: str = ''
     oath: str = '/etc/dev-lab/ops/users.oath'

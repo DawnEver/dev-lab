@@ -86,6 +86,13 @@ def adopt(root: Path) -> str:
     return _declare(root, 'off') or f'[dep] {root} is a source-only lane: its creation-time {KEY}=false is kept.'
 
 
+#: The door on a box that cannot build the native (v1 #705 c162294): the evidence is produced elsewhere.
+NO_NATIVE_HERE: Final = (
+    'push, and read the native verdict from the forge part tests/rust (VERDICTS-FROM-THE-FORGE); for a native step '
+    'you must run, ask a native-capable seat CC (D632).'
+)
+
+
 def _door_line(root: Path, state: str) -> str:
     return f'{sys.executable} -m dev_lab.dev.nativelane {state} {root}'
 
@@ -157,13 +164,14 @@ def refusal(root: Path, prefix: Path) -> str | None:
         return (
             f'verify: refused (SOURCE-ONLY-LANE) -- {root} is a source-only lane ({KEY}=false), so its '
             f'environment carries no native build ({names}) for these tests to import. '
-            f'Door: {_door_line(root, "on")}, then {_bootstrap_line(root)}'
+            f'Door: {_door_line(root, "on")}, then {_bootstrap_line(root)}; {NO_NATIVE_HERE}'
         )
     return (
         f'verify: refused (NATIVE-BUILD-PENDING) -- the native build ({names}) of {root} is pending: its '
         f'environment is the Python-first one, published while the native build waits for the box or after the '
         f'box refused it. Door: '
-        f'{_bootstrap_line(root)} (it queues the build again), or wait for the queued one to republish.'
+        f'{_bootstrap_line(root)} (it queues the build again), or wait for the queued one to republish. A host that '
+        f'holds native builds back, or a box too small to build it, needs neither: {NO_NATIVE_HERE}'
     )
 
 

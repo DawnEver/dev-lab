@@ -20,10 +20,25 @@ from dev_lab.dev.irmodel import IR, Field, Record, TypeRef, parse
 if TYPE_CHECKING:
     from pathlib import Path
 
-__all__ = ['bounds', 'check', 'default_si', 'load', 'records_reached']
+__all__ = ['bounds', 'boxed', 'check', 'default_si', 'load', 'records_reached']
 
 #: The kinds a ``unique_by`` key may be, alone or as a list's item; an optional key is absent as ``null``.
 _KEYED: Final = frozenset({'id', 'str', 'int', 'enum'})
+
+
+def _registries(ir: IR) -> dict[str, tuple[str, ...]]:
+    """Every ``[registry.<R>]`` of the repo (any module registers into one), each constructor a declared record."""
+    found: dict[str, tuple[str, ...]] = {}
+    for module in ir.modules.values():
+        for name, constructors in module.registries.items():
+            where = f'{module.name}.registry.{name}'
+            for text in constructors:
+                if not text.startswith('record:'):
+                    refuse('IR-FIELD-SPEC', where, f'a constructor is "record:<R>", got {text!r}')
+                local = text.removeprefix('record:')
+                _resolve(ir, TypeRef('record', local if '.' in local else f'{module.name}.{local}'), where)
+            found[name] = (*found.get(name, ()), *constructors)
+    return found
 
 
 def _resolve(ir: IR, ref: TypeRef, where: str) -> None:
@@ -46,7 +61,12 @@ def _resolve(ir: IR, ref: TypeRef, where: str) -> None:
 
 def _floating(f: Field) -> bool:
     kind = f.type.kind
-    return kind in ('float', 'complex') or (kind == 'array' and f.dtype in ('float32', 'float64', 'complex128'))
+    item = f.type.item.kind if kind == 'list' and f.type.item is not None else ''
+    return (
+        kind in ('float', 'complex')
+        or item in ('float', 'complex')
+        or (kind == 'array' and f.dtype in ('float32', 'float64', 'complex128'))
+    )
 
 
 def _quantity(ir: IR, f: Field, where: str) -> None:
@@ -171,11 +191,14 @@ def _bounds(ir: IR, f: Field, where: str) -> None:
 
 
 def _cycles(ir: IR) -> None:
+    """Refuse an unbounded required cycle: required, non-list record links leading back, never constructible."""
+
     def walk(qualified: str, stack: tuple[str, ...]) -> None:
         if qualified in stack:
-            refuse('IR-RECORD-CYCLE', ' -> '.join((*stack, qualified)), 'a record contains itself')
-        for target in records_reached(ir.record(qualified)):
-            walk(target, (*stack, qualified))
+            refuse('IR-RECORD-CYCLE', ' -> '.join((*stack, qualified)), 'a record requires itself')
+        for f in ir.record(qualified).fields:
+            if not f.optional and f.type.kind == 'record':
+                walk(f.type.target, (*stack, qualified))
 
     for module in ir.modules.values():
         for name in module.records:
@@ -192,12 +215,34 @@ def records_reached(record: Record) -> tuple[str, ...]:
     return tuple(out)
 
 
+def boxed(ir: IR, owner: str, f: Field) -> bool:
+    """Whether *f* of the record *owner* (qualified) needs indirection: an optional ``record:`` that reaches *owner*.
+
+    A list already holds its items on the heap; a required link on a cycle is refused by IR-RECORD-CYCLE.
+    """
+    if not (f.optional and f.type.kind == 'record'):
+        return False
+    seen: set[str] = set()
+    todo = [f.type.target]
+    while todo:
+        here = todo.pop()
+        if here == owner:
+            return True
+        if here not in seen:
+            seen.add(here)
+            todo.extend(records_reached(ir.record(here)))
+    return False
+
+
 def check(ir: IR) -> None:
     """Refuse what only the whole IR can show; silent when it holds."""
+    registries = _registries(ir)
     for module in ir.modules.values():
         for record in module.records.values():
             for f in record.fields:
                 where = f'{module.name}.{record.name}.{f.name}'
+                if f.registry and f.registry not in registries:
+                    refuse('IR-FIELD-SPEC', where, f'`registry` names {f.registry!r}; no [registry.<R>] declares it')
                 _resolve(ir, f.type, where)
                 _quantity(ir, f, where)
                 _keys(ir, record, f, where)

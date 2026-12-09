@@ -34,8 +34,10 @@ from typing import Final
 
 from lab_commons.box import GB, ProcessEnd, Refused, command, holdings, inside_a_claim, read_ended
 from lab_commons.box.machine import own_reserve, reserve_table
+from lab_commons.box.supply import Reading
 from lab_commons.compute import learned
 from lab_commons.config import section
+from lab_commons.proc import system_memory
 
 from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S
@@ -53,8 +55,13 @@ __all__ = [
     'CARGO_MEM_GB',
     'CARGO_PRODUCER',
     'CARGO_WALL_S',
+    'LEAN_ENV',
+    'LEAN_KEY',
+    'LEAN_SHARE',
     'LIGHT',
     'MEASURE_WAIT_S',
+    'NO_NATIVE_HERE_DOOR',
+    'OUT_OF_REACH',
     'SYNC_JOBS',
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
@@ -63,7 +70,9 @@ __all__ = [
     'build_boxed',
     'build_cost',
     'build_env',
+    'build_reach_gb',
     'cargo_cost',
+    'fit_build',
     'jobs',
     'learn_build',
     'learn_cargo',
@@ -71,6 +80,7 @@ __all__ = [
     'never_fits',
     'refused',
     'usable_cpus',
+    'usable_mem_gb',
 ]
 
 #: The cores a cargo build NEEDS, at most the box's usable ones (:func:`jobs`): the ``-j`` it runs at.
@@ -97,6 +107,19 @@ def usable_cpus() -> float:
     return cores - own_reserve({'cpu': cores}, reserve_table(section('reserve')))['cpu']
 
 
+def usable_mem_gb() -> float:
+    """The memory the box can ever admit here, in GB: the host's total less the ``[reserve]`` margin.
+
+    The box's own :class:`lab_commons.box.Capacity` memory, read without probing its seats or devices. Unbounded when
+    the machine's memory cannot be read (the box then admits nothing anyway and says so itself).
+    """
+    memory = system_memory()
+    if memory is None:
+        return float('inf')
+    total = memory.total_bytes / GB
+    return total - own_reserve({'mem_gb': total}, reserve_table(section('reserve')))['mem_gb']
+
+
 def jobs() -> int:
     """The Cargo width and claim, leaving spare capacity for activity outside the ledger.
 
@@ -115,20 +138,23 @@ CARGO_FLOOR_GB: Final = 1.0
 CARGO_PRODUCER: Final = 'verify:cargo'
 
 
-def cargo_cost(*, repo: str, crate: str, source: str) -> dict[str, float]:
+def cargo_cost(*, repo: str, crate: str, source: str, cap_gb: float | None = None) -> dict[str, float]:
     """The claim of a cargo step on *crate* (its manifest) at *source* (:func:`dev_lab.dev.buildidentity.identity`).
 
     Its :func:`~lab_commons.compute.learned.demand`: a re-run of a measured source claims that measure, any other
     source of a measured crate the crate's largest (a rebuild) -- times
     :data:`~lab_commons.compute.learned.BOX_HEADROOM`, at least :data:`CARGO_FLOOR_GB`; a crate never measured (or
-    no *repo* to learn under) claims :data:`CARGO_COST`.
+    no *repo* to learn under) claims :data:`CARGO_COST`. Never above *cap_gb* (default :func:`usable_mem_gb`): a
+    claim larger than the box could never be admitted, so it would wait forever (WS5, 2026-12-08: 13.15 GB learned on
+    a 12.1 GB box).
     """
+    cap = usable_mem_gb() if cap_gb is None else cap_gb
     if not repo:
-        return dict(CARGO_COST)
+        return {**CARGO_COST, 'mem_gb': min(CARGO_MEM_GB, cap)}
     cold = learned.Run(peak_mem_gb=CARGO_MEM_GB / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
     prior = learned.run_of(repo, CARGO_PRODUCER, (crate,)) or cold
     peak = learned.demand(repo, CARGO_PRODUCER, (crate, source), prior=prior)['mem_gb']
-    return {**CARGO_COST, 'mem_gb': max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3))}
+    return {**CARGO_COST, 'mem_gb': min(cap, max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3)))}
 
 
 def learn_cargo(repo: str, record: Path, crate: str, source: str) -> None:
@@ -187,6 +213,46 @@ def build_cost(*, native: bool, repo: str, source: str) -> dict[str, float]:
     return {**BUILD_COST, 'mem_gb': max(BUILD_MEM_GB, floor)}
 
 
+#: A LEAN native build's claim as a share of the default one it replaces: ``-j 1``, no LTO, fewer codegen units
+#: (v1 #705 c163931: an 8.0 GB build on a box reaching 7.5 GB was refused forever). The declared estimate until the
+#: box measured a lean build, which is learned under its own key (:data:`LEAN_KEY`).
+LEAN_SHARE: Final = 0.5
+#: What makes a build lean: cargo's release profile with LTO off and fewer codegen units (cargo reads it from env).
+LEAN_ENV: Final[dict[str, str]] = {'CARGO_PROFILE_RELEASE_LTO': 'off', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '4'}
+#: Appended to a lean build's source identity: its measure never prices the default build, nor the reverse.
+LEAN_KEY: Final = '+lean'
+
+
+def build_reach_gb() -> float:
+    """The most memory a build could ever be admitted at here: free now plus every claim's own use, at most usable."""
+    held = holdings()
+    reading = Reading.now([one.pid for one in held])
+    released = sum(use.resident_bytes for pid, use in reading.usage.items() if pid in {one.pid for one in held})
+    return min(usable_mem_gb(), (reading.available_bytes + released) / GB)
+
+
+def fit_build(
+    cost: dict[str, float], *, repo: str, source: str, reach_gb: float
+) -> tuple[dict[str, float], str, dict[str, str], str]:
+    """``(claim, learned source, extra env, note)``: *cost* as is when within *reach_gb*, else the LEAN build.
+
+    A lean build claims its own measure times the headroom, else :data:`LEAN_SHARE` of *cost*, on one core, and
+    runs with :data:`LEAN_ENV`. A lean claim still past the reach is returned anyway: the box refuses it OUT OF
+    REACH and :func:`learn_build` names the doors (:data:`NO_NATIVE_HERE_DOOR`).
+    """
+    if not cost or cost['mem_gb'] <= reach_gb:
+        return cost, source, {}, ''
+    lean = f'{source}{LEAN_KEY}'
+    warm = learned.run_of(repo, BUILD_PRODUCER, (lean,)) if repo else None
+    mem = round(warm.peak_mem_gb * learned.BOX_HEADROOM if warm else cost['mem_gb'] * LEAN_SHARE, 3)
+    claim = {**cost, 'cpu': 1.0, 'mem_gb': mem}
+    note = (
+        f'dep: the native build claims {cost["mem_gb"]:g} GB, past the {reach_gb:.1f} GB this box can reach: it builds '
+        f'lean (-j 1, LTO off, codegen-units {LEAN_ENV["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"]}) at {mem:g} GB'
+    )
+    return claim, lean, dict(LEAN_ENV), note
+
+
 def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outcome: Path) -> list[str]:
     """*argv* (the sync that builds) run in the box at *cost*, admitted within :data:`BUILD_WAIT_S`, recorded."""
     what = f'dep build:{run_owner(root)}'
@@ -206,6 +272,8 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
     floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445).
     """
     ended = read_ended(record)
+    if isinstance(ended, Refused) and (never_fits(str(ended)) or OUT_OF_REACH in str(ended)):
+        return f'the box can never admit the native build here: {ended}. {NO_NATIVE_HERE_DOOR}'
     if isinstance(ended, Refused):
         return (
             f'the box did not admit the native build within {BUILD_WAIT_S:.0f} s (its bound): {ended}. '
@@ -261,6 +329,19 @@ def boxed(
     return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
 
+#: The words of the box's refusal of a claim that cannot start even once every claim ends (memory used outside it).
+OUT_OF_REACH: Final = 'OUT OF REACH'
+
+#: The door for a native build this box can never hold (v1 #705 c162294): waiting cannot open it, so the seat reads
+#: native evidence where it is produced, or hands the native step to a seat whose box holds it.
+NO_NATIVE_HERE_DOOR: Final = (
+    'Waiting cannot help on this box. Door: push, and read the native verdict from the forge part tests/rust '
+    '(VERDICTS-FROM-THE-FORGE); for a native step you must run, ask a native-capable seat CC (D632); stop '
+    're-queuing the build here with `python -m dev_lab.dev.nativelane off <root>` (a source-only lane); or install '
+    'the forge-published wheel instead of building: `[tool.dev_lab.native] prebuilt = true` in pyproject.toml '
+    '(dev-lab #1774).'
+)
+
 #: The words the box's at-once refusal carries (:func:`lab_commons.box.ledger.claim`): a claim it can NEVER admit.
 NEVER_FITS: Final = 'larger than this box'
 
@@ -283,7 +364,7 @@ def refused(record: Path | None) -> tuple[str, ...]:
                 '(heavybox.jobs caps cargo at the usable cores: relock a dev-lab that has it) or run on a producer '
                 'whose box is larger'
             )
-        elif 'OUT OF REACH' in str(ended):
+        elif OUT_OF_REACH in str(ended):
             door = (
                 'target one crate (`-p <crate> --lib`) and run it through `verify -- <paths>`, or declare the heavy '
                 'job as a `[tool.dev_lab.requests.<name>]` row with `mem = "<n> GiB"` (dev_lab.dev.forgerequest); '
