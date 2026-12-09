@@ -71,3 +71,7 @@ def assert_rows_sound(row: Row, live_text: str) -> None:
     if defects:
         msg = f'{row.origin} {row.kind} {row.spelled!r}: {"; ".join(defects)}'
         raise RetiredSpelling(msg)
+
+
+# a new capability, superseding nothing (O54, D87)
+__provenance__ = ('original',)

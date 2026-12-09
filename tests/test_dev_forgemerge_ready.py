@@ -162,7 +162,9 @@ def test_on_gitea_the_merge_job_merges_a_ready_pr_only_where_merge_is_bound_to_c
     assert merged == number
     assert (body['Do'], body['head_commit_id'], body['delete_branch_after_merge']) == ('merge', head, False)
     assert said.endswith(
-        '; merged; head branch pr/x deleted (its ' + head[:12] + ' is in integrate/main by merge eeeeeeeeeeee)'
+        '; merged; head branch pr/x deleted (its '
+        + head[:12]
+        + ' is in integrate/main by merge eeeeeeeeeeee); folds cleaned'
     )
 
 
@@ -262,7 +264,9 @@ def test_a_merged_pr_whose_head_branch_is_already_gone_is_merged(
     work, forge, number, _head = _hub_pr(tmp_path)
     _refusing_deletes(forge, monkeypatch, code, said)
     line = ready(work, forge, number)
-    assert line.endswith(' is in integrate/main by merge eeeeeeeeeeee)'), 'already gone is the delete done'
+    assert line.endswith(' is in integrate/main by merge eeeeeeeeeeee); folds cleaned'), (
+        'already gone is the delete done'
+    )
     assert 'NOT merged' not in line
     assert [one[0] for one in forge.merges] == [number]
 
@@ -372,7 +376,7 @@ def test_a_merge_call_refused_because_the_pr_was_merged_meanwhile_is_said_merged
     work, forge, number, _head = _hub_pr(tmp_path)
     _auto_merging(forge, monkeypatch, when='call')
     line = ready(work, forge, number)
-    assert line.endswith('; merged (by the forge before this call)')
+    assert line.endswith('; merged (by the forge before this call); folds cleaned')
     assert 'refused' not in line
     assert [one[0] for one in forge.merges] == [number]
 
