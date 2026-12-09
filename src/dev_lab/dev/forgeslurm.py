@@ -34,7 +34,7 @@ from __future__ import annotations
 import functools
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -391,12 +391,29 @@ class SlurmCluster:
             'untagged': sum(s.usage[''].tasks for s, _, _ in read if '' in s.usage),  # hpc.slurm.stream_of
         }
         day = hpcusage.parse(shell(hpcusage.COMMAND, None))  # the ONE sacct read: the budget's and the card's
-        return Standing(supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed))
+        return Standing(
+            supply, day.per_run(), {**facts, 'usage': day.summary()}, grantable_gb(probed), cores_held(probed)
+        )
 
     @property
     def scope(self) -> str:
         """What this account's supply is named: ``slurm:<user>``."""
         return f'slurm:{self.machine.grants[0].user}'
+
+
+def cores_held(probed: Sequence[tuple[Grant, Snapshot]]) -> str:
+    """Each ceilinged grant's concurrent-core use, as a ``cpu`` refusal names it; ``''`` when no grant has a ceiling.
+
+    The use is every core the caller's pending and running tasks hold on the account (the standing's ``squeue``),
+    the figure admission judges against :attr:`~lab_commons.hpc.grants.Grant.concurrent_cores` (U-HPC-CONCURRENT).
+    """
+    said = [
+        f'{grant.user}/{grant.slurm_account} holds {sum(one.cpus for one in snapshot.usage.values()):g} '
+        f'of {grant.concurrent_cores}'
+        for grant, snapshot in probed
+        if grant.concurrent_cores is not None
+    ]
+    return f'concurrent_cores: {", ".join(said)} (pending + running)' if said else ''
 
 
 def entry_of(part: str) -> dict[str, str]:

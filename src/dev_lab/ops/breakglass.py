@@ -27,8 +27,8 @@ One request is one JSON line with an ``action``:
   it, never clamped, and before its use is registered, so it is not spent. Then it verifies offline and its ONE use
   is registered with the issuer (:func:`dev_lab.ops.consent.client.redeem`): an issuer that cannot be reached refuses;
 * ``merge {repo, pr, head, reason}`` (``repo`` is ``<host>/<owner>/<name>``) -- refused outside an open wave, past
-  the cap, for a repo not in
-  ``[ops.breakglass] repos``, a short reason, a declaration the forge cannot serve, a PR not open, not into the repo's
+  the cap, for a repo the family layer's ``[family_repos]`` does not name, a short reason, a declaration the forge
+  cannot serve, a PR not open, not into the repo's
   declared integration branch, whose head is not the one shown, or that carries the ``hold`` label (user ruling
   D48, 2026-11-17: refused naming ``forge pr release <N>``, :mod:`dev_lab.dev.forgehold`), or while landing is paused
   (D132, :mod:`dev_lab.dev.forgepause`; a ``promote`` too) -- NEVER for its tests
@@ -70,18 +70,17 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 from typing import Any, Final
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
-from lab_commons.config import section
 from lab_commons.log import emit
 
 from dev_lab.dev.breakglass import BREAK_GLASS
-from dev_lab.dev.familymanifest import FAMILY_TABLE
+from dev_lab.dev.forge import forge_of_url
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR, is_held
 from dev_lab.dev.forgemerge import hidden_reds
@@ -113,6 +112,7 @@ from dev_lab.ops.landtick import (
     landing_state,
     toolchain_repo,
 )
+from dev_lab.ops.served import family_remotes, served_by
 from dev_lab.ops.statelock import StateBusy, exclusive
 from dev_lab.ops.wave import merged_label, tests_at
 from dev_lab.ops.wavesweep import policy_at_base, sweep
@@ -204,7 +204,8 @@ class Server:
     """The role over one configuration; *forge_for* builds the forge of a repo URL, *alert* sends ``(title, body)``.
 
     Every request, and each step of a tick that reads or writes the waves, runs under the role's one exclusive lock
-    (:mod:`dev_lab.ops.statelock`), so the waves are read and written by one session at a time. The tick's forge
+    (:mod:`dev_lab.ops.statelock`), so the waves are read and written by one session at a time;
+    ``status`` only reads, so it takes no lock. The tick's forge
     reads run OUTSIDE it (hosts-config #149/#150, 2026-12-04: a tick sweeping every served repo held it past a
     request's wait, and the request crashed). *consent_key* verifies a ``breakglass.wave`` credential and
     *register* records its one use with the issuer (:mod:`dev_lab.ops.consent`).
@@ -217,13 +218,12 @@ class Server:
     now: Callable[[], float]
     consent_key: Ed25519PublicKey
     register: Register
+    #: The family layer's ``[family_repos]`` table: the repos it serves derive from it (user ruling 2026-12-06).
+    family: Mapping[str, Any]
     #: The fingerprint of the ssh key this session authenticated with (:mod:`dev_lab.ops.sshkey`), ``''`` unknown.
     key: str = ''
     #: The dev-lab sha this server runs (:func:`dev_lab.ops.upgrade.running_commit`), ``''`` unknown.
     version: str = ''
-    #: The family layer's ``[family_repos]`` table, read when the tick runs: the LAND tick's repos and the toolchain
-    #: repo its health issue lives in (:mod:`dev_lab.ops.landtick`).
-    family: Callable[[], Mapping[str, Any]] = field(default=lambda: section(FAMILY_TABLE))
 
     @property
     def role(self) -> Breakglass:
@@ -232,6 +232,28 @@ class Server:
             msg = f'{self.config.path} enables no [ops.breakglass]'
             raise BreakglassRefused(msg)
         return self.config.breakglass
+
+    def served(self, *, retired: bool = True) -> tuple[str, ...]:
+        """The clone URLs this host serves, from ``[family_repos]`` (:func:`dev_lab.ops.served.family_remotes`).
+
+        *retired* ``False`` is the LAND tick's set: a retired row is admitted only by request, never swept. The whole
+        set is checked against the role's credentials each time, so a family row whose forge names none is refused.
+        """
+        everything = family_remotes(self.family, retired=True)
+        if not everything:
+            msg = ('[family_repos] names no repo: break-glass serves the family layer rows -- declare them in '
+                   'hosts-config family.toml [family_repos]')  # fmt: skip
+            raise BreakglassRefused(msg)
+        try:
+            served_by(everything, self.role.tokens, self.role.apps, '[ops.breakglass]')
+        except ValueError as lies:
+            msg = f'{lies} (the repos derive from [family_repos])'
+            raise BreakglassRefused(msg) from lies
+        return everything if retired else family_remotes(self.family, retired=False)
+
+    def repo(self, identity: str) -> str | None:
+        """The clone URL of the served repository ``<host>/<owner>/<repo>`` *identity*, else ``None``."""
+        return next((url for url in self.served() if forge_of_url(url).identity == identity), None)
 
     @property
     def state(self) -> Path:
@@ -306,7 +328,9 @@ class Server:
             'ack': self._ack, 'status': self._status,
         }  # fmt: skip
         try:
-            with exclusive(self.state):
+            if parsed.action == 'status':  # a read: never waits on a long tick or merge (#1427)
+                return verbs['status'](parsed.fields)
+            with exclusive(self.state, what=f'break-glass {parsed.action}'):
                 return verbs[parsed.action](parsed.fields)
         except StateBusy as busy:
             self._audit({'action': parsed.action, 'outcome': f'busy: {busy}'})
@@ -350,7 +374,7 @@ class Server:
         forge, policy = self._admit(asked)
         integration = policy.integration
         hidden = hidden_reds(forge.fingerprints, head, integration, posted := forge.statuses(head))
-        by = roles_of_url(self.role.repo(repo) or repo).kind(TESTS)
+        by = roles_of_url(self.repo(repo) or repo).kind(TESTS)
         hosted = pull_request_parts(forge.declaration(integration))
         tests = tests_at(posted, head, tests=by, systems=policy.merge_systems, hosted=hosted)
         tests += f'; {hidden}' if hidden else ''  # D18: on record
@@ -425,7 +449,7 @@ class Server:
         if (held := self._current()) is None:
             msg = 'no break-glass wave is open: the user opens one (forge breakglass open, with their code)'
             raise BreakglassRefused(msg)
-        url = self.role.repo(asked.repo)
+        url = self.repo(asked.repo)
         if url is None:
             msg = f'{asked.repo} is not a repository this host serves'
             raise BreakglassRefused(msg)
@@ -457,7 +481,7 @@ class Server:
         return said
 
     def _admit(self, asked: requests.Merge) -> tuple[Forge, Policy]:
-        url = self.role.repo(asked.repo)
+        url = self.repo(asked.repo)
         if url is None:
             msg = f'{asked.repo} is not a repository this host serves'
             raise BreakglassRefused(msg)
@@ -500,25 +524,29 @@ class Server:
         return f'wave {found.id} acknowledged by {found.acked_by}'
 
     def _status(self, asked: requests.Status | None) -> str:
+        """Every wave and its state, read WITHOUT the role lock.
+
+        :func:`dev_lab.ops.wave.save` replaces each file atomically, so a read sees a whole wave, never half
+        of one; an expiry is reported, closed by the next writer.
+        """
         params = None if asked is None else asked.params
         if params is not None:
             _bounds(params, self.role)  # a preflight: the ceilings open will judge, judged before any code
-        self._current()
         listed = [f'wave {w.id}: {w.state(self.now())}, {len(w.merges)} merge(s)' for w in waves.held(self.state)]
         return '\n'.join([requests.version_line(self.version, params), *(listed or ['no wave'])])
 
     def tick(self) -> str:
         """The timer's step: the LAND tick, land what is green, end an expired wave, resend unsent summaries.
 
-        First every PR of the family's repos (``[family_repos]`` but the retired rows -- derived, never
-        ``[ops.breakglass] repos``, which is a wave's set) that is ready, has a verdict and is marked LAND merges
+        First every PR of the family's repos (``[family_repos]`` but the retired rows) that is ready, has a
+        verdict and is marked LAND merges
         (:mod:`dev_lab.ops.landtick`, no wave needed), and every :data:`~dev_lab.ops.landtick.HEALTH_EVERY_S` its
         health line is posted (:meth:`_health`). Then an open wave lands each green, non-draft PR it serves
         (:mod:`dev_lab.ops.wavesweep`)
         through :meth:`_merge`. Only each wave read and each landing hold the role lock; the forge reads between them
         do not, so a request waits for one landing at most, never for the whole sweep.
         """
-        family = self.family()
+        family = self.family
         ruled = self.state / 'landing-rules.json'
         with exclusive(self.state):
             walls: dict[str, list[str]] = json.loads(ruled.read_text(encoding='utf-8')) if ruled.is_file() else {}
@@ -538,10 +566,10 @@ class Server:
             )
         lines += self._health(health(passes, now=now, rules=walls), family)
         lines += self._board()
-        landed = lines + sweep(self.role.repos, self.forge_for, wave=self._locked_open_id, land=self._locked_land,
-                       refused=BreakglassRefused)  # fmt: skip
+        landed = lines + sweep(self.served(retired=False), self.forge_for, wave=self._locked_open_id,
+                               land=self._locked_land, refused=BreakglassRefused)  # fmt: skip
         watched = self._watch_relocks()
-        with exclusive(self.state):
+        with exclusive(self.state, what='break-glass tick'):
             for wave in waves.held(self.state):
                 if wave.closed is not None:
                     self._summarize(wave)
@@ -660,11 +688,11 @@ class Server:
             return None
 
     def _locked_land(self, asked: requests.Merge) -> str | None:
-        with exclusive(self.state):
+        with exclusive(self.state, what='break-glass tick landing'):
             return self._sweep_land(asked)
 
     def _locked_open_id(self) -> str | None:
-        with exclusive(self.state):
+        with exclusive(self.state, what='break-glass tick'):
             return self._open_id()
 
     def _open_id(self) -> str | None:

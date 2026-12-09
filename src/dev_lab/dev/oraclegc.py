@@ -1,9 +1,9 @@
-"""``python -m dev_lab.dev.oraclegc report`` -- which objects of the family's run store no lock names (ruling D86).
+"""``python -m dev_lab.dev.oraclegc report`` -- which objects of the family's object store no lock names (ruling D86).
 
-The run store (``[storage] objects``, :func:`dev_lab.dev.storage.run_objects`) is content-addressed and write-once: an
-object lives under ``<prefix>/<sha[:2]>/<sha>``, and a repo names the objects it needs by sha256 in a committed lock
-file (:data:`LOCK_NAMES`). The GC ROOTS are every lock on EVERY branch of EVERY family repo (``[repos]`` of the machine
-file): a branch nobody has merged yet still needs its objects.
+The object store (``[storage] objects``, :func:`dev_lab.dev.storage.lock_objects`) is content-addressed and
+write-once: an object lives under ``sha256/<sha>`` (:data:`lab_commons.objects.OBJECTS_PREFIX`), and a repo names
+the objects it needs by sha256 in a committed lock file (:data:`LOCK_NAMES`). The GC ROOTS are every lock on EVERY
+branch of EVERY family repo (``[repos]`` of the machine file): a branch nobody has merged yet still needs its objects.
 
 This lane is REPORT-ONLY: there is no delete verb. ``report`` writes, under
 ``<output>/<yy>/<mm>/<dd>/oraclegc/``, the objects no root names (size and age), the sha256s a lock names that the
@@ -48,11 +48,12 @@ from lab_commons import launch as _door
 from lab_commons.config import section
 from lab_commons.home import repos
 from lab_commons.log import emit
+from lab_commons.objects import OBJECTS_PREFIX
 
 from dev_lab.dev.artifactstores import RcloneStore
 from dev_lab.dev.datedlog import dated_log, declared_output
 from dev_lab.dev.netverb import run_network_verb
-from dev_lab.dev.storage import run_objects
+from dev_lab.dev.storage import lock_objects
 
 __all__ = [
     'FAMILY_TABLE',
@@ -78,13 +79,13 @@ __all__ = [
     'undeclared_locks',
 ]
 
-#: The basenames of the files that name run-store objects by sha256, at any depth of a tree.
-LOCK_NAMES: Final = ('references.lock',)
+#: The basenames of the files that name stored objects by sha256, at any depth of a tree (the object door's locks).
+LOCK_NAMES: Final = ('references.lock', 'baselines.lock')
 #: The report's kind: its leaf directory under the dated output tree.
 KIND: Final = 'oraclegc'
 
-#: A stored object's key: ``<sha[:2]>/<sha>``, two segments.
-_SHARDED: Final = 2
+#: A stored object's key: ``sha256/<sha>``, two segments.
+_KEY_SEGMENTS: Final = 2
 _SHA256: Final = re.compile(r'(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])')
 _HEAD: Final = re.compile(r'^([0-9a-f]{40})\trefs/heads/(\S+)$', re.MULTILINE)
 _GIT: Final = 'git'
@@ -138,10 +139,10 @@ class Forge(Protocol):
 
 
 class Store(Protocol):
-    """The run store's listing: ``rclone lsjson -R`` rows (``Path``, ``Size``, ``ModTime``) under its prefix."""
+    """The object store's listing: ``rclone lsjson -R`` rows (``Path``, ``Size``, ``ModTime``), every key."""
 
     def files(self) -> list[dict[str, Any]]:
-        """Every file under the object prefix, paths relative to it."""
+        """Every file the store holds, paths relative to its root."""
         ...
 
 
@@ -349,7 +350,7 @@ def _listed(rows: Iterable[Mapping[str, Any]]) -> tuple[list[Stored], list[str]]
     foreign: list[str] = []
     for row in rows:
         parts = PurePosixPath(row['Path']).parts
-        if len(parts) == _SHARDED and _SHA256.fullmatch(parts[1]) and parts[0] == parts[1][:2]:
+        if len(parts) == _KEY_SEGMENTS and parts[0] == OBJECTS_PREFIX and _SHA256.fullmatch(parts[1]):
             when = datetime.fromisoformat(str(row['ModTime']))
             stored.append(Stored(parts[1], int(row['Size']), when))
         else:
@@ -422,17 +423,17 @@ def render(found: Report, *, now: datetime) -> str:
 
 
 @dataclass(frozen=True)
-class _RunStore:
-    """The declared run store's listing, through :class:`~dev_lab.dev.artifactstores.RcloneStore`."""
+class _ObjectStore:
+    """The declared object store's listing, through :class:`~dev_lab.dev.artifactstores.RcloneStore`."""
 
     tree: Path
 
     def files(self) -> list[dict[str, Any]]:
-        objects = run_objects(self.tree)
+        objects = lock_objects(self.tree)
         if objects is None:
-            msg = 'the family declares no run store ([storage] runs): there is nothing to collect'
+            msg = 'the family declares no object store ([storage] objects): there is nothing to collect'
             raise SystemExit(msg)
-        return RcloneStore(objects.remote, objects.prefix, objects.rclone).files(objects.prefix)
+        return RcloneStore(objects.remote, '', objects.rclone).files('')
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -457,7 +458,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         found = report(
             repos(),
             GitForge(),
-            _RunStore(tree),
+            _ObjectStore(tree),
             now=now,
             names=(*LOCK_NAMES, *cast('list[str]', args.lock or [])),
             family=family,

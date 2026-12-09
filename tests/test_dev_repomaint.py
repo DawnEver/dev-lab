@@ -37,6 +37,12 @@ def _repo(tmp_path: Path, commits: int = 3) -> Path:
     return root
 
 
+def _measured(root: Path) -> repomaint.Reading:
+    reading = repomaint.measure(root)
+    assert reading is not None, 'a git repository is measured'
+    return reading
+
+
 def test_the_reading_counts_loose_objects_in_the_common_dir(tmp_path: Path) -> None:
     root = _repo(tmp_path)
     tree = tmp_path / 'lane'
@@ -45,7 +51,7 @@ def test_the_reading_counts_loose_objects_in_the_common_dir(tmp_path: Path) -> N
     assert reading is not None
     assert reading.loose >= 9  # three commits, three trees, three blobs
     assert reading.packs == 0
-    assert reading.common == repomaint.measure(root).common  # type: ignore[union-attr]
+    assert reading.common == _measured(root).common
 
 
 def test_under_the_thresholds_nothing_is_said(tmp_path: Path) -> None:
@@ -92,7 +98,7 @@ def test_a_held_index_lock_keeps_the_run_off(tmp_path: Path) -> None:
     lock.write_text('', encoding='utf-8')
     lines = repomaint.maintain(root)
     assert any(line.startswith('kept') and 'index.lock' in line for line in lines)
-    assert repomaint.measure(root).loose > 0  # type: ignore[union-attr]
+    assert _measured(root).loose > 0
     assert not (root / '.git' / repomaint.STAMP).exists()
 
 
@@ -115,7 +121,7 @@ def test_the_cli_measures_without_apply(tmp_path: Path, capsys) -> None:
     assert repomaint.main(['--repo', str(root)]) == 0
     out = capsys.readouterr().out
     assert 'loose' in out
-    assert repomaint.measure(root).loose > 0  # type: ignore[union-attr]
+    assert _measured(root).loose > 0
 
 
 def test_a_fresh_maintenance_lock_keeps_the_run_off_named(tmp_path: Path) -> None:
@@ -136,7 +142,7 @@ def test_a_stale_maintenance_lock_no_git_holds_is_cleared_and_the_run_proceeds(t
     os.utime(lock, (old, old))
     lines = repomaint.maintain(root, census=list)
     assert any(line.startswith('cleared') and 'maintenance.lock' in line for line in lines), lines
-    assert repomaint.measure(root).loose == 0  # type: ignore[union-attr]
+    assert _measured(root).loose == 0
 
 
 def test_a_run_that_changes_nothing_while_due_fails_loud(tmp_path: Path, monkeypatch) -> None:

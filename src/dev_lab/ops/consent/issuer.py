@@ -217,7 +217,7 @@ class Issuer:
 
     def _issue(self, rows: list[_Row], code: str | None, *, plan: str | None, **audit: str) -> list[dict[str, Any]]:
         """Sign *rows*; *code* is checked first unless ``None`` (a tap grant, whose *audit* fields the ledger adds)."""
-        with exclusive(self.state):
+        with exclusive(self.state, what='consent issue'):
             key = self._private()
             if code is not None:
                 self._code(code)
@@ -250,7 +250,7 @@ class Issuer:
         if not full_digest(plan):
             msg = 'fetch-unspent names a plan by its full SHA-256 digest'
             raise ConsentRefused(msg)
-        with exclusive(self.state):
+        with exclusive(self.state, what='consent fetch-unspent'):
             lines = self.ledger.read_text(encoding='utf-8').splitlines() if self.ledger.is_file() else []
             events = [json.loads(line) for line in lines if line]
             used = {event.get('id') for event in events if event.get('event') == 'used'}
@@ -307,7 +307,7 @@ class Issuer:
         if not isinstance(public, str):
             msg = 'ssh-cert carries the public key as one OpenSSH line'
             raise ConsentRefused(msg)
-        with exclusive(self.state):
+        with exclusive(self.state, what='consent certify'):
             now = self.now()
             found = verify(credential, self.public(), now=now)
             if (left := found.expires - now) <= 0:
@@ -333,7 +333,7 @@ class Issuer:
         if not isinstance(ids, list) or not all(isinstance(ident, str) for ident in ids):
             msg = 'spent asks about a list of credential ids'
             raise ConsentRefused(msg)
-        with exclusive(self.state):
+        with exclusive(self.state, what='consent spent'):
             lines = self.ledger.read_text(encoding='utf-8').splitlines() if self.ledger.is_file() else []
             used = {event.get('id') for event in map(json.loads, filter(None, lines)) if event.get('event') == 'used'}
         return [ident for ident in ids if ident in used]
@@ -348,7 +348,7 @@ class Issuer:
         if isinstance(amount, bool) or not isinstance(amount, int) or amount < 1:
             msg = 'a use spends a positive integer amount'
             raise ConsentRefused(msg)
-        with exclusive(self.state):
+        with exclusive(self.state, what='consent register'):
             found = verify(credential, self.public(), now=self.now())
             uses = [event for event in self._events(found.id) if event.get('event') == 'used']
             if found.cap is None:
