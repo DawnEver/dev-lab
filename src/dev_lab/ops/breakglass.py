@@ -72,6 +72,7 @@ import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Final
 
@@ -85,14 +86,16 @@ from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR, is_held
 from dev_lab.dev.forgemerge import hidden_reds
 from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import refusal
+from dev_lab.dev.forgepulls import Marker, marker
 from dev_lab.dev.hostedparts import pull_request_parts
-from dev_lab.dev.lanepolicy import Policy, policy_from
-from dev_lab.dev.roles import TESTS, roles_of_url
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION, Policy, policy_from
+from dev_lab.dev.roles import RELOCK, TESTS, roles_of_url
+from dev_lab.ops import relockwatch
 from dev_lab.ops import request as requests
 from dev_lab.ops import wave as waves
 from dev_lab.ops.breakglassforge import Forge, NotAncestor, NotFastForward
 from dev_lab.ops.breakglassrecord import judged, merged_text, not_merged_text
-from dev_lab.ops.config import Breakglass, OpsConfig
+from dev_lab.ops.config import Breakglass, OpsConfig, repo_name
 from dev_lab.ops.configcheck import LABEL
 from dev_lab.ops.consent.client import Register, redeem
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -372,7 +375,7 @@ class Server:
             failed = error
         tip, cause = judged(forge.contains, integration, head, failed)
         if cause:  # the branch does not hold it: said so on the PR, then refused (MergeRefused: its cause and door)
-            self._comment(forge, pr, not_merged_text(held.id, head, integration, cause))
+            self._refuse_once(forge, pr, head, not_merged_text(held.id, head, integration, cause), cause)
             if failed is None or isinstance(failed, MergeRefused):
                 raise BreakglassRefused(cause if failed is None else str(failed)) from failed
             raise failed
@@ -381,9 +384,10 @@ class Server:
         said = f'{merged_label(tests)} {repo}#{pr} at {head[:12]} into {integration} (wave {held.id})'
         said += f'; {deleted}' if deleted else ''
         self._audit({'wave': held.id, 'outcome': 'merged', 'consent': held.consent, 'repo': repo, 'pr': pr,
-                     'head': head, 'reason': reason, 'tests': tests, 'tip': tip})  # fmt: skip
+                     'head': asked.head, 'landed': head, 'reason': reason, 'tests': tests,
+                     'tip': tip})  # fmt: skip
         body = merged_text(held.id, head, integration, tip, label=merged_label(tests), reason=reason, tests=tests)
-        if at:
+        if at and at != asked.head:
             body += (f'\n\n#{pr} stays OPEN: the commits after {at[:12]} up to {asked.head[:12]} remain on its '
                      'branch; land them by their own review (or close the PR when nothing is left)')  # fmt: skip
         said += '' if self._comment(forge, pr, body) else '; its PR comment failed (audited)'
@@ -394,6 +398,21 @@ class Server:
             self._close(held)
             said += f'; the cap of {held.max_merges} ended the wave'
         return said
+
+    def _refuse_once(self, forge: Forge, pr: int, head: str, body: str, cause: str) -> None:
+        """Say a NOT MERGED on PR *pr* once per (*head*, *cause*): a wave tick re-trying it stays silent.
+
+        The comment carries a hidden :attr:`~dev_lab.dev.forgepulls.Marker.BREAKGLASS_REFUSAL` keyed by the head and a
+        digest of the cause; the wave log still records every attempt (:meth:`ask`'s refusal line).
+        """
+        line = marker(Marker.BREAKGLASS_REFUSAL, f'{head}:{sha256(cause.encode()).hexdigest()[:16]}')
+        try:
+            said = any(line in posted for posted in forge.comments(pr))
+        except OSError as failed:  # unread: say it rather than stay silent on a refusal
+            self._audit({'pr': pr, 'outcome': f'comments unread: {type(failed).__name__}: {failed}'})
+            said = False
+        if not said:
+            self._comment(forge, pr, f'{line}\n{body}')
 
     def _comment(self, forge: Forge, pr: int, body: str) -> bool:
         """Post *body* on PR *pr*; a failure is audited and never undoes what the branch holds."""
@@ -505,11 +524,27 @@ class Server:
         """
         landed = sweep(self.served(retired=False), self.forge_for, wave=self._locked_open_id, land=self._locked_land,
                        refused=BreakglassRefused)  # fmt: skip
+        watched = self._watch_relocks()
         with exclusive(self.state):
             for wave in waves.held(self.state):
                 if wave.closed is not None:
                     self._summarize(wave)
-            return '\n'.join([*landed, self._status(None)])
+            return '\n'.join([*landed, *watched, self._status(None)])
+
+    def _watch_relocks(self) -> list[str]:
+        """RELOCK-IS-CURRENT (PROPOSED, :mod:`dev_lab.ops.relockwatch`) over every served repo; never fatal.
+
+        Outside the role lock: its forge reads are the sweep's kind, and its own record is the tick's alone.
+        """
+        try:
+            repos = [relockwatch.Repo(repo_name(url), roles_of_url(url).kind(RELOCK), self.forge_for(url))
+                     for url in self.role.repos]  # fmt: skip
+            return relockwatch.watch(
+                repos, state=self.state, now=self.now(), alert=self._send,
+                integration_of=lambda one: policy_from(one.declaration(FAMILY_INTEGRATION), 'pyproject').integration,
+            )  # fmt: skip
+        except (OSError, ValueError) as failed:
+            return [f'[relockwatch] did not run: {type(failed).__name__}: {failed}']
 
     def _sweep_land(self, asked: requests.Merge) -> str | None:
         """:meth:`_merge` for the sweep; a PR a label holds back (consent, hold) is ``None``, logged once per wave."""

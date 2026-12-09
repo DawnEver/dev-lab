@@ -93,10 +93,9 @@ def test_an_expired_grant_is_refused_at_decision_time(issuer: Issuer, tmp_path: 
 
 def test_a_never_bypassable_rule_is_refused_at_preflight(issuer: Issuer, tmp_path: Path) -> None:
     table = {'endpoint': 'consent@forge', 'public_key': public_text(issuer.public())}
-    assert SUBJECTS[ACTION] is subject_problem
     for rule in NEVER_CLASSES:
         assert rule in NEVER_BYPASSED
-        assert 'never bypassable' in subject_problem(f'{rule}:origin')
+        assert 'never bypassable' in subject_problem(f'{rule}:origin') == SUBJECTS[ACTION](f'{rule}:origin')
         with pytest.raises(ConsentRefused, match='never bypassable'):
             preflight({'action': ACTION, 'subject': f'{rule}:origin', 'params': {}, 'ttl': 3600.0}, table=table,
                       send=Wire(issuer), home=tmp_path, now=NOW)  # fmt: skip

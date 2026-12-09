@@ -25,12 +25,14 @@ if sys.platform == 'win32':
     import _winapi
 
 __all__ = [
+    'CHECKOUT_MARK',
     'HOME',
     'POINTER',
     'RETIRED_POINTER',
     'current',
     'current_interpreter',
     'env_checkout',
+    'home',
     'is_link',
     'lock_digest',
     'named',
@@ -44,8 +46,25 @@ __all__ = [
 POINTER: Final = '.venv'
 #: Where every published environment lives, side by side.
 HOME: Final = '.venvs'
+#: The file a BOUND home carries naming its checkout, so a bound environment still traces back to it.
+CHECKOUT_MARK: Final = '.checkout'
 #: The retired pointer file (2026-11-16 .. 2026-11-20): the migration removes it once, the guard refuses its spelling.
 RETIRED_POINTER: Final = '.venv-current'
+
+
+def home(root: Path) -> Path:
+    """Where *root*'s published environments live: ``ROOT/.venvs``, or the machine's bound ``venvs`` root.
+
+    A host whose checkout volume is small (a 63 GB FSLogix profile at ``C:/Users/<user>``, full, beside
+    a ``C:`` with 255 GB free) declares ``[storage.roots] venvs = "<abs>/{repo}"`` in its machine file; each checkout
+    then publishes into ``<bound>/<checkout name>/.venvs``, marked with :data:`CHECKOUT_MARK`. The JS and POSIX twins
+    resolve the ``.venv`` link wherever it points, so only the Python writers read this.
+    """
+    from dev_lab.dev.storage import bound_root  # noqa: PLC0415 -- lazy: venvpath resolves through this module
+
+    root = Path(root)
+    bound = bound_root('venvs', root)
+    return root / HOME if bound is None else bound / root.name / HOME
 
 
 def is_link(path: Path) -> bool:
@@ -104,7 +123,8 @@ def env_checkout(prefix: str | Path) -> Path | None:
     """The checkout whose environment *prefix* is (a ``ROOT/.venvs/<name>`` or a ``ROOT/.venv``), else ``None``."""
     prefix = Path(prefix)
     if prefix.parent.name == HOME:
-        return prefix.parent.parent
+        mark = prefix.parent / CHECKOUT_MARK
+        return Path(mark.read_text(encoding='utf-8').strip()) if mark.is_file() else prefix.parent.parent
     return prefix.parent if prefix.name == POINTER else None
 
 

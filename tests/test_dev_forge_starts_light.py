@@ -29,7 +29,9 @@ _HEAVY = (
 def _loaded(*modules: str) -> set[str]:
     """The modules a fresh interpreter holds after importing *modules*."""
     probe = f'import json, sys\nimport {", ".join(modules)}\nprint(json.dumps(sorted(sys.modules)))'
-    done = subprocess.run([sys.executable, '-c', probe], capture_output=True, text=True, check=True, timeout=300)
+    done = subprocess.run(
+        [sys.executable, '-c', probe], capture_output=True, text=True, encoding='utf-8', check=True, timeout=300
+    )
     return set(json.loads(done.stdout))
 
 

@@ -41,7 +41,7 @@ from dev_lab.dev.forgeclaim import this_machine, this_seat
 from dev_lab.dev.forgefleet import serve_off
 from dev_lab.dev.forgehosts import card_host, mark_held
 from dev_lab.dev.forgeoutbox import unprompted_client
-from dev_lab.dev.hpcaccount import prep, tickquota
+from dev_lab.dev.hpcaccount import prep, tickload, tickquota
 from dev_lab.dev.hpcaccount.checks import ALWAYS, PINNED_RUST, broken_toolchain, follow_uv, runs, said, tool_plan
 from dev_lab.dev.hpcaccount.grantslice import RERENDER
 from dev_lab.dev.hpcaccount.spec import (
@@ -54,7 +54,7 @@ from dev_lab.dev.hpcaccount.spec import (
     load,
     served,
     serves_here,
-    uv_cache,
+    uv_placement,
 )
 from dev_lab.dev.hpcaccount.steps import Step, Tools, build, declared, env_key, prune_uv, sharing_cache, update
 from dev_lab.dev.hpcaccount.tickwall import WALL, Wall, within
@@ -62,7 +62,7 @@ from dev_lab.dev.lockcheck import TOOLCHAIN
 from dev_lab.dev.roles import Unbound
 from dev_lab.dev.tickholder import Holder
 
-__all__ = ['account', 'announce_held', 'prep_build', 'prep_retry', 'tick']
+__all__ = ['account', 'announce_held', 'prep_build', 'prep_retry', 'skipped', 'tick']
 
 
 def account() -> str:
@@ -194,7 +194,9 @@ def prep_build(name: str, *, home: Path, config: Path | None = None, tools: Tool
     try:
         needs = declared(checkout).needs
         installs, uninstallable = tool_plan(needs, found=heal.found)
-        cache = {'UV_CACHE_DIR': str(uv_cache(spec.root))}  # `uv tool install`: the ONE cache, not the user default
+        cache = {
+            'UV_CACHE_DIR': str(uv_placement(spec).cache)
+        }  # `uv tool install`: the ONE cache, not the user default
         for tool, script in installs:
             step.change(f'install {tool}: {script}', [*step.tools.sh, sharing_cache(script)], env=cache)
         if 'cargo' in needs and (checkout / TOOLCHAIN).is_file():
@@ -274,6 +276,23 @@ def _ours(spec: Deployment, repo: Repo) -> bool | str:
         return str(undeclared)
     except ValueError as refused:  # the layered reader's own refusal (lab_commons.config.section)
         return f'{refused} -- {RERENDER}'
+
+
+def skipped(
+    names: list[str], *, home: Path, config: Path | None = None, slow: Callable[..., str] = tickload.slow
+) -> str:
+    """Why this whole tick of *names* is skipped because the cluster is slow (:mod:`.tickload`); ``''`` runs it.
+
+    The lines are the account's ``[schedule]``; a declaration that cannot be read decides nothing here -- each
+    repo's own tick names it.
+    """
+    found = _declared(names[0], config or config_path()) if names else ''
+    if isinstance(found, str):
+        return ''
+    spec, _repo = found
+    if why := slow(home, Path(spec.root), spec.slow):
+        emit(f'[tick] skipped, nothing refreshed or served this tick: {why} (tickload; the next tick reads again)')
+    return why
 
 
 def tick(

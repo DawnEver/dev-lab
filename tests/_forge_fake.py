@@ -65,6 +65,10 @@ class Recorder(BaseHTTPRequestHandler):
     accept: ClassVar[Callable[[str], bool] | None] = None
     #: When set, the ``Date`` every answer carries -- the forge's clock, skewed from the host's at will.
     date: ClassVar[str | None] = None
+    #: Path -> ETag: an answer on that path carries it, and a GET sending it in ``If-None-Match`` is answered 304.
+    etags: ClassVar[dict[str, str]] = {}
+    #: Headers every answer carries besides its own (the forge's ``X-RateLimit-*``).
+    sent: ClassVar[dict[str, str]] = {}
 
     def date_time_string(self, timestamp: float | None = None) -> str:
         """The answer's ``Date``: :attr:`date` when a test set one, else the server's own clock."""
@@ -84,6 +88,12 @@ class Recorder(BaseHTTPRequestHandler):
             answers = {(method, self.path): [(401, {'message': 'invalid username, password or token'})]}
         found = answers.get((method, self.path)) or answers.get((method, self.path.split('?')[0]))
         queue = found or [(404, {'message': 'not found'})]
+        etag = type(self).etags.get(self.path)
+        if etag and method == 'GET' and self.headers.get('If-None-Match') == etag:
+            self.send_response(HTTPStatus.NOT_MODIFIED)
+            self._extra(etag)
+            self.end_headers()
+            return
         status, payload = queue.pop(0) if len(queue) > 1 else queue[0]
         if status is None:  # APPLIED, then the response is lost: the connection drops unanswered
             self.close_connection = True
@@ -98,8 +108,13 @@ class Recorder(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header('Content-Type', 'application/json')
         self.send_header('Content-Length', str(len(encoded)))
+        self._extra(etag)
         self.end_headers()
         self.wfile.write(encoded)
+
+    def _extra(self, etag: str | None) -> None:
+        for name, value in {**type(self).sent, **({'ETag': etag} if etag else {})}.items():
+            self.send_header(name, value)
 
     def do_GET(self) -> None:
         """Recorded then answered."""
@@ -131,6 +146,8 @@ def serve() -> Iterator[ThreadingHTTPServer]:
     Recorder.answers = {}
     Recorder.accept = None
     Recorder.date = None
+    Recorder.etags = {}
+    Recorder.sent = {}
     httpd = ThreadingHTTPServer(('127.0.0.1', 0), Recorder)
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()

@@ -221,3 +221,48 @@ def test_a_gh_secret_set_is_retried_through_netverb_and_its_output_never_reporte
     monkeypatch.setattr(forgesecrets, 'run_network_verb', functools.partial(run_network_verb, sleep=lambda _: None))
     forgesecrets.set_secret(Target('hub', Path(), _GITHUB), 'AI_LAB_KEYS_LIVE', 'bundle')
     assert [call['input'] for call in calls] == ['bundle', 'bundle']
+
+
+def test_a_rate_limit_names_its_reset_its_remaining_quota_and_the_retry_after_door() -> None:
+    """THE INCIDENT (2026-12-07): `forge pr breakglass` died on a 403 rate limit inside `paused(client)`."""
+    reset = int(time.time() + RATE_WAIT_CAP_S) + 600
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(reset)})
+    wire, slept = _Wire({_ISSUE: [limited]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('GET', _ISSUE)
+    clock = datetime.fromtimestamp(reset, UTC).strftime('%H:%M:%S')
+    assert failed.value.rate_limited
+    assert 'FORGE-RATE-LIMITED' in str(failed.value)
+    assert '0 request(s) remaining' in str(failed.value)
+    assert f'retry after {clock} UTC' in str(failed.value)
+
+
+def test_a_rate_limit_that_outlasts_the_attempts_inside_the_cap_names_its_reset_too() -> None:
+    reset = int(time.time()) + 2
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(reset)})
+    wire, slept = _Wire({_ISSUE: [limited]}), []
+    with pytest.raises(ForgeCallFailed) as failed:
+        _client(wire, slept).call('GET', _ISSUE)
+    clock = datetime.fromtimestamp(reset, UTC).strftime('%H:%M:%S')
+    assert f'retry after {clock} UTC' in str(failed.value)
+
+
+def test_every_forge_verb_turns_a_rate_limit_into_a_named_refusal_never_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The forge CLI's one route catches it, so `pr breakglass` (and every verb) refuses by name with exit 1."""
+    from dev_lab.dev import forgecli  # noqa: PLC0415
+
+    reset = int(time.time() + RATE_WAIT_CAP_S) + 600
+    limited = (403, _LIMITED, {'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': str(reset)})
+
+    def verb(_argv: list[str]) -> int:
+        _client(_Wire({_ISSUE: [limited]}), []).call('GET', _ISSUE)
+        return 0
+
+    monkeypatch.setitem(forgecli.PR_VERBS, 'breakglass', verb)
+    assert forgecli.main(['pr', 'breakglass', '1', '--reason', 'r']) == 1
+    said = capsys.readouterr().err
+    assert 'FORGE-RATE-LIMITED' in said
+    assert 'retry after' in said
+    assert 'Traceback' not in said

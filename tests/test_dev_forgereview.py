@@ -52,7 +52,6 @@ from dev_lab.dev.forgereview_declared import (
     FAMILY_COMMAND,
     PATHS_FIELD,
     RANGE_FIELD,
-    RETIRED_KEYS,
     Review,
     command_for,
     review_from,
@@ -64,6 +63,7 @@ from dev_lab.dev.forgestatus import CommitStatus, status_list
 from dev_lab.dev.forgework import ACTIONS_BOT
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.platformparts import HOLD_CONTEXT, REVIEW_CONTEXT, standing
+from dev_lab.dev.retired import family
 from dev_lab.dev.reviewbudget import NO_REVIEW_ALLOTMENT, NoReviewAllotment, Spend
 from dev_lab.dev.reviewcap import UNREVIEWED, unreviewed_line, waiver_of
 from dev_lab.dev.reviewgate import github_posted, status_gate
@@ -595,10 +595,10 @@ def test_a_pr_grown_to_the_declared_multiple_is_reviewed_once_more(tmp_path: Pat
     assert marker(Marker.REVIEW, big) in forge.comments[number][-1]['body']
 
 
-@pytest.mark.parametrize('key', sorted(RETIRED_KEYS))
+@pytest.mark.parametrize('key', [row.old for row in family().rows_in('field', '[tool.dev_lab.review]')])
 def test_a_key_of_the_retired_in_process_reviewer_is_refused_by_name(key: str) -> None:
     """PLANTED control: the same table without the retired key loads (the declaration test)."""
-    with pytest.raises(ValueError, match=f'{key} is retired: '):
+    with pytest.raises(ValueError, match=f'`[tool.dev_lab.review] {key}` is retired '):
         review_from(f"[tool.dev_lab.review]\n{key} = 'x'\nmax_diff = '5 B'\n", 'p')
     assert review_from('[tool.dev_lab.review]\nmax_diff = "5 B"\n', 'p').max_diff == 5
 

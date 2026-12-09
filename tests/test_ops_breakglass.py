@@ -32,6 +32,7 @@ from dev_lab.dev.failprint import Fingerprints
 from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgehold import HOLD_LABEL, RELEASE_DOOR
 from dev_lab.dev.forgemerge import hidden_reds
+from dev_lab.dev.forgemergecall import MergeRefused
 from dev_lab.dev.forgepause import RESUME_DOOR as PAUSE_RESUME_DOOR
 from dev_lab.dev.forgepause import Pause
 from dev_lab.dev.forgestatus import CommitStatus
@@ -83,6 +84,11 @@ class FakeForge:
     refuse_ff: str = ''
     #: A standing landing pause (D132); none by default.
     pause: Pause | None = None
+    #: The integration ``uv.lock`` the relock watch reads; empty plants one the forge cannot serve.
+    lock: str = ''
+    #: ``relock.yml`` runs (epoch seconds) and the dispatches the watch made.
+    runs: list[float] = field(default_factory=list)
+    dispatched: list[str] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Not fields, so a subclass built from ``**kwargs`` keeps its signature: what the merge-at tests plant."""
@@ -90,6 +96,9 @@ class FakeForge:
         self.read: list[str] = []
         #: A non-empty reason plants a landed sha the PR head does not descend from.
         self.refuse_at = ''
+        #: A planted forge refusal of the PR merge (a head moved past the pinned one), and the branch it leaves.
+        self.refuse_merge: Exception | None = None
+        self.holds = True
 
     def paused(self) -> Pause | None:
         return self.pause
@@ -98,6 +107,19 @@ class FakeForge:
         if number in self.unreadable:
             raise ForgeCallFailed(Report(f'GET /pulls/{number}', (), 1))
         return self.labeled.get(number, ())
+
+    def file_at(self, path: str, ref: str) -> str:
+        if not self.lock:
+            unread = f'{path} at {ref} cannot be read: 404'
+            raise DeclarationUnread(unread)
+        return self.lock
+
+    def workflow_runs(self, workflow: str) -> list[float]:
+        del workflow
+        return self.runs
+
+    def dispatch(self, workflow: str, ref: str) -> None:
+        self.dispatched.append(f'{workflow}@{ref}')
 
     def declaration(self, ref: str) -> str:
         if ref not in self.manifests:
@@ -119,9 +141,14 @@ class FakeForge:
     def comment(self, number: int, body: str) -> None:
         self.calls.append(('comment', number, body))
 
+    def comments(self, number: int) -> list[str]:
+        return [str(call[2]) for call in self.calls if call[0] == 'comment' and call[1] == number]
+
     def merge(self, number: int, *, head: str, message: str) -> str:
         del head
         self.calls.append(('merge', number, message))
+        if self.refuse_merge is not None:
+            raise self.refuse_merge
         return ''
 
     def merge_at(self, number: int, *, sha: str, integration: str, message: str) -> str:
@@ -133,7 +160,7 @@ class FakeForge:
     def contains(self, branch: str, sha: str) -> tuple[str, bool]:
         """The integration branch re-read after a merge: it holds the merged head (a planted one may not)."""
         self.calls.append(('contains', 0, f'{branch}@{sha}'))
-        return TIP, True
+        return TIP, self.holds
 
     def clean_folds(self, number: int, *, landed_as: str, policy: Policy) -> str:
         """The landing's fold cleanup: recorded; what it says is the line (a planted failure says so)."""
@@ -1247,11 +1274,40 @@ def test_at_a_commit_the_head_does_not_descend_from_is_refused_naming_the_door(h
     assert 'merged' in host.merge(at=REVIEWED)  # CONTROL: the refusal spent nothing
 
 
-def test_at_the_head_is_the_normal_merge(host: Host) -> None:
+def test_at_the_head_lands_that_exact_sha_never_the_prs_merge(host: Host) -> None:
+    """v1 #3364: a PR merge lands the head the forge holds THEN; --at equal to the head lands exactly that sha."""
     host.open()
     host.merge(at=HEAD)
-    assert [call[0] for call in host.forge.calls] == ['merge', 'contains', 'comment', 'folds']
-    assert 'stays OPEN' not in host.forge.calls[2][2]
+    assert [call[0] for call in host.forge.calls] == ['merge_at', 'contains', 'comment', 'folds']
+    assert host.forge.calls[0][2].startswith(f'integrate/main@{HEAD}')
+    assert 'stays OPEN' not in host.forge.calls[2][2]  # nothing remains on the branch to name
+
+
+def test_a_head_moved_since_the_review_is_refused_naming_both(host: Host) -> None:
+    host.open()
+    with pytest.raises(BreakglassRefused, match=rf'#7 head is {HEAD[:12]}, not the {REVIEWED[:12]}'):
+        host.merge(head=REVIEWED, at=REVIEWED)
+    assert host.forge.calls == []
+
+
+def test_the_forge_refusing_a_moved_head_is_reported(host: Host) -> None:
+    host.open()
+    host.forge.refuse_merge = MergeRefused(
+        'the head moved: re-review it', ForgeCallFailed(Report(('POST', '/pulls/7/merge'), (), 1))
+    )
+    host.forge.holds = False
+    with pytest.raises(BreakglassRefused, match='the head moved'):
+        host.merge()
+    assert host.forge.calls[0][0] == 'merge'
+
+
+def test_the_audit_records_the_pr_head_and_the_landed_sha(host: Host) -> None:
+    host.open()
+    host.merge(at=REVIEWED)
+    assert host.config.breakglass is not None
+    lines = [json.loads(line) for line in Path(host.config.breakglass.log).read_text(encoding='utf-8').splitlines()]
+    merged = next(line for line in lines if line.get('outcome') == 'merged')
+    assert (merged['head'], merged['landed']) == (HEAD, REVIEWED)
 
 
 def test_merge_at_pushes_a_merge_of_the_ancestor_and_refuses_one_off_the_head(tmp_path: Path) -> None:
@@ -1270,6 +1326,20 @@ def test_merge_at_pushes_a_merge_of_the_ancestor_and_refuses_one_off_the_head(tm
     assert git_out(bare, 'rev-parse', 'integrate/main') == tip
     assert git_out(bare, 'rev-parse', f'{tip}^1', f'{tip}^2').split() == [moved, reviewed]
     assert 'x2.txt' not in git_out(bare, 'ls-tree', '--name-only', tip)
+
+
+def test_the_tick_alarms_a_served_repo_whose_relock_stalled(host: Host, monkeypatch: pytest.MonkeyPatch) -> None:
+    """RELOCK-IS-CURRENT (PROPOSED): the hourly tick reads each served repo's lock by lock/lag and alerts once."""
+    from dev_lab.ops import relockwatch  # noqa: PLC0415 -- the watch the tick runs
+
+    late = ('uv.lock pins lab-commons 3 landings (51.9 h) behind its integrate/main (window 8.0 h)',)
+    monkeypatch.setattr(relockwatch, 'floating_lag', lambda _lock, _window: late)
+    host.forge.lock = 'LOCK'
+    host.server.tick()
+    host.server.tick()
+    stalled = [title for title, _ in host.alerts if title.startswith('RELOCK STALLED')]
+    assert len(stalled) == 1, host.alerts
+    assert host.forge.dispatched == ['relock.yml@integrate/main'], 'no run listed: the host dispatched it once'
 
 
 def test_a_landing_cleans_its_folds_in_the_same_merge_and_a_failed_cleanup_never_undoes_it(host: Host) -> None:

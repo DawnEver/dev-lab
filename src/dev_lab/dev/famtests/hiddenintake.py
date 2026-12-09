@@ -7,24 +7,23 @@ row (:mod:`dev_lab.dev.famtests.alwayson`), over the forms a hidden prompt takes
 writes: Python's ``getpass`` and ``msvcrt`` key loops, a shell's silent ``read`` and echo switched off, PowerShell's
 secure string and intercepted key, and a JavaScript prompt hiding its echo.
 
-ONE ``git grep -P`` over tracked code files; ``attic/``, ``archived/`` and ``.claude/memory/`` are records, not
-intakes. The floor: ``git ls-files`` lists at least one file, so an unreadable corpus never reads as clean.
+ONE Python scan of the tracked code files (:func:`dev_lab.dev.rules.tracked_texts`), never ``git grep -P``, which a
+git built without PCRE refuses; ``attic/``, ``archived/`` and ``.claude/memory/`` are records, not intakes. The
+floor: ``git ls-files`` lists at least one file, so an unreadable corpus never reads as clean.
 """
 
 from __future__ import annotations
 
-import shutil
+import re
 from pathlib import Path
 from typing import Final
 
-from lab_commons.launch import run
-
 from dev_lab.dev.ask import RULE_ID
-from dev_lab.dev.rules import tracked_files
+from dev_lab.dev.rules import tracked_files, tracked_texts
 
 __all__ = ['FORMS', 'check', 'hits']
 
-#: Each hidden-intake form as a PCRE, joined into one pattern (the near-misses: ``getpass.getuser``, ``read -r``).
+#: Each hidden-intake form as a regex, joined into one pattern (the near-misses: ``getpass.getuser``, ``read -r``).
 FORMS: Final = (
     r'\bgetpass\.getpass\b',
     r'\bmsvcrt\.getw?ch\b',
@@ -34,26 +33,23 @@ FORMS: Final = (
     r'ReadKey\(\s*\$true',
     r'\bhideEchoBack\b',
 )
-_CODE: Final = ('*.py', '*.sh', '*.bash', '*.ps1', '*.psm1', '*.js', '*.mjs', '*.cjs', '*.ts')
-_EXEMPT: Final = (':(exclude,glob)attic/**', ':(exclude,glob)archived/**', ':(exclude,glob).claude/memory/**')
-_GIT: Final = shutil.which('git') or 'git'
-_GIT_TIMEOUT_S: Final = 60
+_CODE: Final = ('.py', '.sh', '.bash', '.ps1', '.psm1', '.js', '.mjs', '.cjs', '.ts')
+_EXEMPT: Final = ('attic/', 'archived/', '.claude/memory/')
+_PATTERN: Final = re.compile('|'.join(FORMS))
+
+
+def _judged(name: str) -> bool:
+    return name.endswith(_CODE) and not name.startswith(_EXEMPT)
 
 
 def hits(root: Path) -> tuple[tuple[str, int], ...]:
     """``(path, line)`` of every tracked code line under *root* holding a hidden-intake form; raises when git fails."""
-    out = run(
-        [_GIT, '-c', 'core.quotepath=off', 'grep', '-I', '-n', '-P', '|'.join(FORMS), '--', *_CODE, *_EXEMPT],
-        cwd=root, capture_output=True, check=False, timeout=_GIT_TIMEOUT_S,
-    )  # fmt: skip
-    if out.returncode not in (0, 1):  # 1 means no match
-        msg = f'git grep failed in {root}: {out.stderr.decode("utf-8", "replace").strip()}'
-        raise AssertionError(msg)
-    found = []
-    for line in out.stdout.decode('utf-8', 'replace').splitlines():
-        path, number, _text = line.split(':', 2)
-        found.append((path, int(number)))
-    return tuple(found)
+    return tuple(
+        (name, number)
+        for name, text in tracked_texts(root, _judged)
+        for number, line in enumerate(text.splitlines(), 1)
+        if _PATTERN.search(line)
+    )
 
 
 def check(root: Path) -> None:

@@ -137,3 +137,17 @@ def test_the_flags_door_prints_the_part_selection_and_refuses_an_undeclared_defa
     assert capsys.readouterr().out.strip() == '--extra dev --extra simba'
     undeclared = _root(tmp_path, _MANIFEST.replace('extras=["dev"]\n', ''))
     assert depneeds.main(['flags', '--root', str(undeclared)]) == 2, 'planted: no declared extras is refused'
+
+
+def test_a_vendor_this_host_declares_selects_its_same_named_extra(tmp_path: Path) -> None:
+    """A host declaring simba (``[capabilities.simba]`` or ``[dev.vendors.simba]``) syncs the ``simba`` extra."""
+    root = _root(tmp_path)
+    assert depneeds.host_vendor_extras(root, capabilities={'simba': {'seats': 1}}, vendors={}) == ('simba',)
+    assert depneeds.host_vendor_extras(root, capabilities={}, vendors={'simba': {'home': 'x'}}) == ('simba',)
+
+
+def test_a_declared_vendor_with_no_same_named_extra_selects_nothing(tmp_path: Path) -> None:
+    """PLANTED CONTROL: jmag has no extra in the manifest; an undeclared vendor's extra is not selected."""
+    root = _root(tmp_path)
+    assert depneeds.host_vendor_extras(root, capabilities={'jmag': {}, 'workstation': {}}, vendors={}) == ()
+    assert depneeds.host_vendor_extras(root, capabilities={}, vendors={}) == ()
