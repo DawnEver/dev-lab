@@ -112,7 +112,7 @@ def test_every_remedy_this_kit_prints_names_an_absolute_interpreter(tmp_path: Pa
         'forge credential gone': forgecred.AUTH_GONE,
         'forge credential kept': forgecred.AUTH_KEPT,
         'forge outbox': forgeoutbox._REMEDY,
-        'write-root live door': writeroots._door('x.txt', root),
+        'write-root live door': writeroots.door_line('x.txt', root),
         'scratch record live refusal': scratchrecords._refusal(root / 'scratch' / 'x.log', root, 'a log'),
     }
     assert_remedies_name_absolute_interpreters(texts, floor=len(DENY_RULES))
