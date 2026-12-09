@@ -16,8 +16,11 @@ committed inside the bound is not idle, and :func:`idle_hours` asks the forge on
 
 from __future__ import annotations
 
+import copy
+import threading
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final
 
@@ -27,12 +30,14 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
-__all__ = ['UNKNOWN', 'Activity', 'activity_of', 'idle_hours', 'last_activity']
+__all__ = ['READERS', 'UNKNOWN', 'Activity', 'ForgeActivity', 'activity_of', 'idle_hours', 'last_activity']
 
 #: How an unread activity is said wherever an idle age is printed.
 UNKNOWN: Final = 'UNKNOWN'
 _HOUR_S: Final = 3600.0
 _NOT_FOUND: Final = 404
+#: How many branch activities :meth:`ForgeActivity.prefetch` reads at once: independent GETs, one per branch.
+READERS: Final = 8
 
 #: A branch name -> when it was last pushed or its PR last updated; ``None`` when the forge records neither.
 type Activity = Callable[[str], datetime | None]
@@ -91,9 +96,48 @@ def last_activity(client: Client, branch: str, integration: str) -> datetime | N
     return max(found, default=None)
 
 
-def activity_of(client: Client, integration: str) -> Activity:
+class ForgeActivity:
+    """:func:`last_activity` of a client's branches against an integration branch: each read once per pass.
+
+    :meth:`prefetch` reads many branches :data:`READERS` at once -- one PR read per idle branch, asked serially,
+    cost ``forge queue`` 38 s of its read on a consumer (367 GETs, v1 2026-12-08).
+    """
+
+    def __init__(self, client: Client, integration: str) -> None:
+        """The activity of *client*'s branches against *integration*."""
+        self._client, self._integration = client, integration
+        self._held: dict[str, datetime | None] = {}
+        self._lock = threading.Lock()
+
+    def __call__(self, branch: str) -> datetime | None:
+        """When *branch* was last active (:func:`last_activity`), read at most once."""
+        if branch not in self._held:
+            self._keep(branch, last_activity(self._client, branch, self._integration))
+        return self._held[branch]
+
+    def prefetch(self, branches: Iterable[str]) -> None:
+        """Read every one of *branches* not yet held, concurrently; each reader asks through its own client copy.
+
+        Raises:
+            ForgeCallFailed: a read failed for a reason other than "not found".
+
+        """
+        wanted = sorted({branch for branch in branches if branch not in self._held})
+
+        def read(branch: str) -> None:
+            self._keep(branch, last_activity(copy.copy(self._client), branch, self._integration))
+
+        with ThreadPoolExecutor(max_workers=READERS) as pool:
+            list(pool.map(read, wanted))
+
+    def _keep(self, branch: str, at: datetime | None) -> None:
+        with self._lock:
+            self._held[branch] = at
+
+
+def activity_of(client: Client, integration: str) -> ForgeActivity:
     """:func:`last_activity` of *client*'s branches against *integration*, as the callable the judges take."""
-    return lambda branch: last_activity(client, branch, integration)
+    return ForgeActivity(client, integration)
 
 
 def idle_hours(branch: str, committed: datetime, *, now: datetime, bound: float, activity: Activity) -> float | None:

@@ -49,10 +49,14 @@ def cron_lines(
     repos = ticked(spec, serves=serves)
     if not repos:
         return []
-    step = spec.tick // 60
-    minute = f'{zlib.crc32(str(home).encode()) % step}-59/{step}'
+    step, offset = spec.tick // 60, zlib.crc32(str(home).encode())
+    if step < 60:  # noqa: PLR2004 -- an hour
+        when = f'{offset % step}-59/{step} * * * *'
+    else:  # whole hours dividing a day (spec._cron_step)
+        hours = step // 60
+        when = f'{offset % 60} {offset % hours}-23/{hours} * * *'
     command = tick_command(spec, home, repos, log=True, slurm=slurm, setup=setup)
-    return [f'{minute} * * * * {command} {MARK}{TICK_LINE}']
+    return [f'{when} {command} {MARK}{TICK_LINE}']
 
 
 def crontab_refusal(text: str) -> str:

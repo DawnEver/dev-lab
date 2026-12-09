@@ -13,7 +13,8 @@ refused by ``--remove`` because git lists no such tree, with no door at all.
   clean-tree judgment nor the quiet wait -- the salvage is not a live session, and an edit after it is.
 * :func:`reap_orphans` removes a directory under the worktree home that git does not list and whose ``.git``
   points at a vanished gitdir, once every file in it that git does not ignore is a blob some ref reaches; else it
-  is kept with the first such file named.
+  is kept with the first such file named. A ``*.reclaiming`` home (:func:`dev_lab.dev.reclaim.half_removed`) is a
+  deletion already decided that stopped halfway, ``.git`` or not: it is finished, a live process aside.
 """
 
 from __future__ import annotations
@@ -30,8 +31,9 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev.checkout import linked, worktrees
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.liverun import Census, removal_holders
+from dev_lab.dev.mainsync import tracking
 from dev_lab.dev.processkinds import describe
-from dev_lab.dev.reclaim import delete_whole, repository_at
+from dev_lab.dev.reclaim import delete_whole, half_removed, repository_at
 
 __all__ = ['BRANCH', 'reap_orphans', 'salvage', 'salvaged', 'snapshot']
 
@@ -39,8 +41,6 @@ __all__ = ['BRANCH', 'reap_orphans', 'salvage', 'salvaged', 'snapshot']
 BRANCH: Final = 'salvage/{name}'
 
 _GIT: Final = 'git'
-#: The ref an orphan's salvage commit is parented on.
-INTEGRATION: Final = 'refs/remotes/origin/integrate/main'
 _TIMEOUT_S: Final = 600
 
 
@@ -163,7 +163,9 @@ def _orphans(main: Path) -> Iterator[Path]:
     home = main / '.claude' / 'worktrees'
     registered = {path.resolve() for path, _ in worktrees(main) or ()}
     for directory in sorted(home.iterdir()) if home.is_dir() else ():
-        if directory.is_dir() and directory.resolve() not in registered and _vanished(directory):
+        if not directory.is_dir() or directory.resolve() in registered:
+            continue
+        if half_removed(directory) or _vanished(directory):
             yield directory
 
 
@@ -193,15 +195,19 @@ def _unheld_files(main: Path, directory: Path, reachable: frozenset[str]) -> lis
 def _salvaged_orphan(main: Path, directory: Path, unheld: list[tuple[str, str]]) -> str:
     """Record *unheld* on ``salvage/<dir name>``; its sha, or ``''`` when git failed.
 
-    The commit's parent is ``origin/integrate/main`` and its tree that tip's tree with *unheld* overlaid at their
-    paths, so its diff against integration is exactly the salvaged files and it merges like any lane (a
-    parentless record could not: the merge hooks refuse unrelated histories). No integration ref: parentless.
+    The commit's parent is the tip of the repo's registered integration branch
+    (:func:`~dev_lab.dev.mainsync.tracking`) and its tree that tip's tree with *unheld* overlaid at their paths, so
+    its diff against integration is exactly the salvaged files and it merges like any lane (a parentless record
+    could not: the merge hooks refuse unrelated histories). No integration ref, or none registered: parentless.
     """
     paths = '\n'.join(path for path, _ in unheld) + '\n'
     where = _where(main, directory)
     if _git(directory, *where, 'hash-object', '-w', '--stdin-paths', stdin=paths) is None:
         return ''
-    base = _rev(main, f'{INTEGRATION}^{{commit}}')
+    try:
+        base = _rev(main, f'{tracking(main)}^{{commit}}')
+    except ValueError:
+        base = ''
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}salvage-') as scratch:
         index = Path(scratch) / 'index'
         if base and _git(main, 'read-tree', base, index=index) is None:
@@ -233,6 +239,19 @@ def _reachable_blobs(main: Path) -> frozenset[str] | None:
             return None
         blobs.update(line.split(maxsplit=1)[0] for line in listed.splitlines() if line)
     return frozenset(blobs)
+
+
+def _finished(directory: Path, census: Census) -> str:
+    """Finish the interrupted deletion of a :func:`~dev_lab.dev.reclaim.half_removed` *directory*; its one line.
+
+    Its deletion was already decided (past the reclaim judgment or the user's approval), so only a live process
+    keeps it -- no reachability judgment, which a half-deleted tree (its ``.gitignore`` gone) could never pass.
+    """
+    if live := removal_holders(directory, census=census):
+        return f'kept     {directory}  (live; nothing was deleted)\n{describe(live)}'
+    if refused := delete_whole(directory):
+        return refused.replace('{label}', str(directory))
+    return f'removed  {directory}  (a half-removed home: its interrupted deletion was finished)'
 
 
 def _reaped(main: Path, directory: Path, reachable: frozenset[str], census: Census, *, salvage: bool) -> list[str]:
@@ -269,4 +288,12 @@ def reap_orphans(root: Path, *, census: Census = processes, salvage: bool = Fals
     reachable = _reachable_blobs(main)
     if reachable is None:
         return (f'refused  git could not list the reachable blobs of {main}; nothing was removed',)
-    return tuple(line for directory in orphans for line in _reaped(main, directory, reachable, census, salvage=salvage))
+    return tuple(
+        line
+        for directory in orphans
+        for line in (
+            [_finished(directory, census)]
+            if half_removed(directory)
+            else _reaped(main, directory, reachable, census, salvage=salvage)
+        )
+    )

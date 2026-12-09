@@ -19,7 +19,7 @@ from dev_lab.ops.served import app_of_forge, credential_files
 from tests._ops_fixtures import GLASS, config
 
 APP = {'app_id': 4242, 'key_file': '/etc/forge-breakglass/ops-app.pem'}
-BASE: dict[str, Any] = {'account': 'b', 'state': 's', 'log': 'l', 'repos': GLASS}
+BASE: dict[str, Any] = {'account': 'b', 'state': 's', 'log': 'l'}
 
 
 def test_a_github_app_serves_breakglass_and_gitea_keeps_its_token() -> None:

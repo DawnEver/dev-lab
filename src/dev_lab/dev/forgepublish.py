@@ -169,7 +169,9 @@ def main(
     if argv[:1] == [FULL_WORD]:
         from dev_lab.dev.forgerequestfull import main as full_main  # noqa: PLC0415 -- its own door, imported on use
 
-        return full_main(argv[1:], cwd=cwd, env=env, transport=transport, fetch=fetch)
+        return full_main(
+            argv[1:], cwd=cwd, env=dict(os.environ) if env is None else env, transport=transport, fetch=fetch
+        )
     args = parser.parse_args(argv)
     if args.run and not args.seat:
         parser.error('--run starts a research seat pass: name the seat with --seat <account>')

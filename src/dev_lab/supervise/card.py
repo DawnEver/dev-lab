@@ -8,7 +8,9 @@ host's existing allowlist, and ``python -m dev_lab.dev.opsserver <server|all> ca
 What it says, first things first: the cycle's ``status``; each enabled component ``up`` or ``down`` (down: an anomaly
 of this cycle came from it); the supervisor's own memory against its cgroup cap; every metric the checks reported
 (disk free, RAM, a queue depth a probe declares); the last error with its time -- kept across quiet cycles, redacted
-(:func:`dev_lab.supervise.report.redact`); the installed dev-lab sha; the last auto-upgrade audit line.
+(:func:`dev_lab.supervise.report.redact`); the installed dev-lab sha; when the writing process started (``started``:
+an upgrade's follow tick proves the supervisor came back on the new code by a card both written AND started after
+the install, :mod:`dev_lab.ops.upgradefollow`); the last auto-upgrade audit line.
 
 A HISTORY WITHOUT A SECOND STORE (2026-11-20): each series ``--card-history`` declares keeps, ON THE CARD, its latest
 value and one bucket per UTC hour (n, min, avg, max, and how many cycles could not read it) for the last
@@ -73,6 +75,7 @@ def card(
     upgrade: Mapping[str, Any] | None = None,
     memory: Mapping[str, float | None] | None = None,
     history: Sequence[str] = (),
+    started: str = '',
 ) -> dict[str, Any]:
     """The card of one cycle: *result* at *at*, the enabled *components*, and the host facts beside it.
 
@@ -95,6 +98,7 @@ def card(
         'history': _folded((previous or {}).get('history'), result.metrics, at, history) if history else None,
         'last_error': last_error,
         'dev_lab': installed,
+        'started': started,
         'upgrade': dict(upgrade) if upgrade is not None else None,
     }
 

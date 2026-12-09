@@ -55,7 +55,8 @@ def clean_folds(
     *landed_as* is the integration commit holding the landing; *ephemeral* says which heads may be deleted.
     """
     opened = {pr.head: pr for pr in pr_list(client)}
-    refused, merged_heads, _ = closed_listing(client, opened)
+    listed = closed_listing(client, opened)
+    refused, merged_heads = listed.refused, listed.merged_heads
     named = fold_list(task.body)
     slug = slug_on(task.head)
     numbered = {pr.number: pr.head for pr in opened.values()} | {n: h for h, n in refused.items()}
@@ -66,7 +67,9 @@ def clean_folds(
     candidates -= {policy.integration, policy.trunk}
     folds = dict.fromkeys(candidates - {task.head}, task.number)
     tips = ancestry(root, tuple(f'{ORIGIN}{name}' for name in (policy.integration, policy.trunk)))
-    judge = Judge(root, policy, opened, refused, merged_heads, tips, {}, lambda: 0.0, None, folds)
+    judge = Judge(
+        root, policy, opened, refused, merged_heads, tips, {}, lambda: 0.0, None, folds, listed.merges, listed.noted
+    )
     unnamed = sorted(n for n in named if n not in numbered)
     failed: list[str] = [f'#{n}: named on the Folds line but no open or refused PR has that number' for n in unnamed]
     closed: list[str] = []

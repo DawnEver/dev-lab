@@ -62,7 +62,7 @@ prepares its bundle itself (:func:`~dev_lab.dev.reviewbundle.fetched`), so nothi
 must still wire the judge as a producer (:func:`placed`).
 
 A DRAFT RUNS NOTHING (user ruling 2026-11-05): every job of a workflow a PR event starts (:data:`PR_EVENTS`) is
-AND-guarded at render by :data:`~dev_lab.dev.forgedraft.READY_ONLY` (:func:`ready_only`) -- never typed per job.
+AND-guarded at render by :data:`~dev_lab.dev._forge_records.READY_ONLY` (:func:`ready_only`) -- never typed per job.
 
 WHO PRODUCES IS THE FORGE'S DATA (:attr:`~dev_lab.dev._forgebackends.Backend.producers`, user ruling 2026-11-11):
 a repo whose review is a producer its forge does not wire is refused at render (:func:`placed`). The judge host is

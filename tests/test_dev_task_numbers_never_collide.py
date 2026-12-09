@@ -1,4 +1,4 @@
-"""Two clones of one ledger racing: a ``B<n>``, ``D<n>``, ``O<n>`` minted on both is never published twice.
+"""Two clones of one ledger racing: a ``B<n>`` minted on both is never published twice.
 
 The origin is a LOCAL bare repository. The machine's clone mints while another clone pushes the same number first;
 the publish renumbers the local, unpublished id, rewrites its references in one commit and says so. The planted
@@ -33,6 +33,7 @@ def clones(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]
                        'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(taskpublish, '_sleep', lambda _s: None)
+    monkeypatch.setattr(taskpublish, '_spawn', taskpublish.drain)  # the background publisher, run inline
     origin = tmp_path / 'origin.git'
     subprocess.run([_GIT, 'init', '-q', '--bare', str(origin)], check=True, capture_output=True)
     mine = plant_ledger()
@@ -41,6 +42,7 @@ def clones(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, Path]
     open_task(mine, _SLUG)
     (mine / _SLUG / 'JOURNAL.md').write_text('- 2026-12-01 opened: the task\n', encoding='utf-8')
     commit(mine, 'seed', '.gitattributes', _SLUG)
+    _git(mine, 'push', '-q', 'origin', 'HEAD')  # the seed is origin's before either clone mints
     other = tmp_path / 'other'
     subprocess.run([_GIT, 'clone', '-q', str(origin), str(other)], check=True, capture_output=True)
     return mine, other
@@ -50,6 +52,7 @@ def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
     """The local mint lands before origin moves: it numbers from its own copy and is not yet published."""
     monkeypatch.setattr(taskpublish, 'refresh', lambda _root: None)
     monkeypatch.setattr(taskpublish, 'publish', lambda _root: None)
+    monkeypatch.setattr(taskpublish, '_spawn', lambda _root: None)
 
 
 def _append(root: Path, path: str, line: str) -> None:
@@ -75,30 +78,6 @@ def test_a_backlog_item_minted_on_both_clones_is_renumbered_locally_with_its_ref
     queue = _git(origin, 'show', f'HEAD:{_SLUG}/BACKLOG.md').splitlines()
     assert queue == ['- B1 open 2d #2 -- theirs', '- B2 open 1d #1 -- mine'], 'both items kept, none merged'
     assert '- 2026-12-02 progress: B2 queued for the solver' in _git(origin, 'show', f'HEAD:{_SLUG}/JOURNAL.md')
-
-
-def test_a_journal_item_and_decision_minted_on_both_clones_are_renumbered_locally(
-    clones: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
-) -> None:
-    mine, other = clones
-    journal = f'{_SLUG}/JOURNAL.md'
-    with monkeypatch.context() as m:
-        _offline(m)
-        _append(mine, journal, '- 2026-12-02 O1 open: mine')
-        _append(mine, journal, '- 2026-12-02 D1: mine, per O1')
-        commit(mine, 'mine', journal)
-    _append(other, journal, '- 2026-12-02 O1 open: theirs')
-    _append(other, journal, '- 2026-12-02 D1: theirs')
-    commit(other, 'theirs', journal)
-    capsys.readouterr()
-    assert taskpublish.publish(mine) is None
-    said = capsys.readouterr().err
-    assert 'O1 renumbered to O2: origin took O1 concurrently' in said
-    assert 'D1 renumbered to D2: origin took D1 concurrently' in said
-    origin = Path(_git(mine, 'remote', 'get-url', 'origin'))
-    lines = _git(origin, 'show', f'HEAD:{journal}').splitlines()
-    assert {'- 2026-12-02 O1 open: theirs', '- 2026-12-02 D1: theirs', '- 2026-12-02 O2 open: mine',
-            '- 2026-12-02 D2: mine, per O2'} <= set(lines)  # fmt: skip
 
 
 def test_a_clone_that_sees_origin_first_numbers_next_free_and_renumbers_nothing(

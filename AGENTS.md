@@ -116,6 +116,7 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
 - `NEVER-STOP`: Blocked is not a status: while one item waits, a seat takes the next one.
 - `WORK-FROM-THE-QUEUE`: A seat takes its work with `task next` and sees it with `task backlog`.
 - `ASSIGN-BY-MODULE`: The integrator assigns work only through the task ledger: TASK.md `modules:` and ONE `seat:`.
+- `CONFIG-IS-ACCESS-TASK-IS-ALLOCATION`: hosts-config holds access only; who uses what for what is a TASK.md allocation.
 - `PROPOSED-BEFORE-COMMIT`: A new term, verb, schema row or frozen change waits as PROPOSED for a user receipt.
 - `CHECK-RULINGS-BEFORE-ASKING`: Before asking the user, a seat reads `task rulings <term> --live-only`.
 - `ONE-BRANCH-PER-SESSION`: Each task keeps ONE integration branch, `pr/<task>/integration`, and every session on the
@@ -129,18 +130,12 @@ _Each rule is cited by ID; its full statement and refusing mechanism live in `de
 - `STACKED-ON-DECLARED`: A task PR built on another task`s open PR (its `pr/<other>/integration` watched through
   `labSyncFrom`) declares it with `forge pr create --stacked-on N`.
 - `DOWNSTREAM-SYNCS-INTEGRATION`: A task`s integration branch `pr/<task>/integration` (and any local fan-out branch
-  below it) merges ONLY the integration branch, so another task`s work reaches it once, through integration, unless the
-  owner opts in to watch named refs (another task`s integration branch it depends on) recorded in the checkout`s own git
-  config (`branch.<child>.labSyncFrom`), never in a file, and `forge sync` merges integration first, then the watched
-  refs, refusing any other ref by name; a seat syncs with its task by pulling `pr/<task>/integration`, which needs no PR
-  to have landed (D558).
+  below it) merges ONLY the integration branch, unless its owner opts in to watch named refs.
 - `SUBAGENT-NO-PUSH`: A subagent never publishes (no push, no PR opened or readied, no skipped hook): it commits on its
   lane and hands the SHA back to the main session, which merges and pushes, the forge produces the verdict
   (VERDICTS-FROM-THE-FORGE), and a targeted measure of the tests it touched stays its own.
 - `VERDICTS-FROM-THE-FORGE`: A verdict is a fact about (tree, env key, part), produced ONCE after the push by the forge
-  serve host that claims its `tests/<part>` part and read from the forge: no pre-push hook runs a test, a full tier
-  refuses outside the producer naming the remedy (push, then read the part), a targeted measure needs no claim, and a
-  producer cites a stored PASS of its key rather than re-run.
+  serve host that claims its `tests/<part>` part, and read from the forge.
 - `TRUNK-MOVES-BY-FAST-FORWARD`: The trunk moves only by fast-forward to an integration commit whose every required
   `tests/<part>` part stands PASS at scope full, through `integrate promote`; it refuses with the missing parts named
   and the emergency door, and refuses a trunk that cannot fast-forward rather than merging into it.

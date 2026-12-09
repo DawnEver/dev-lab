@@ -189,6 +189,10 @@ def _marker_is_the_runs_own(marker: str, text: str) -> bool:
     session (a pytester run) verbatim and unindented, so its ``INTERNALERROR>`` is the child's, not this
     run's (live 2026-12-04: it released a finished 33-failed run INCONCLUSIVE). The section ends at the
     next pytest rule, a ``___`` test header or a ``===`` banner.
+
+    A failure's own summary reprints its assertion unindented (``assert {'+ Timeout +', ...} == ...``), so an
+    ``assert `` line is the subject too, and pytest-timeout's banner leads its line with its own ``+`` rule
+    (live 2026-12-06: a finished Linux run was released as died-by-timeout off a set diff).
     """
     captured = False
     for line in text.splitlines():
@@ -197,12 +201,15 @@ def _marker_is_the_runs_own(marker: str, text: str) -> bool:
             continue
         if captured and _SECTION_END.match(line):
             captured = False
-        if captured or line[:1].isspace() or line.startswith('E '):
+        if captured or line[:1].isspace() or line.startswith(('E ', 'assert ')):
             continue
-        if marker in line:
+        if marker in line and (marker not in _LEADS_ITS_LINE or line.startswith(marker[0])):
             return True
     return False
 
+
+#: Markers that are a rule of their own and so lead the line they are reported on.
+_LEADS_ITS_LINE: Final = frozenset({'+ Timeout +'})
 
 #: pytest's rule opening a captured-output section, and the rules that close one.
 _CAPTURED: Final = re.compile(r'-{3,} Captured .* -{3,}$')

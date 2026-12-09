@@ -78,6 +78,7 @@ def test_the_base_declares_the_family_stages_with_a_floor() -> None:
         'session-branch',
         'milestone-base',
         'closed-pr',
+        'land-wait',
         'lossless-delete',
         'pr-current',
         'pr-notices',
@@ -169,6 +170,7 @@ def test_a_repo_layer_is_read_from_its_pyproject(tmp_path: Path) -> None:
         'session-branch',
         'milestone-base',
         'closed-pr',
+        'land-wait',
         'lossless-delete',
         'pr-current',
         'pr-notices',
@@ -995,7 +997,35 @@ def test_a_row_whose_executable_is_missing_refuses_naming_row_file_and_door(tmp_
     assert code == 1
     assert 'ruff-msg' in said
     assert missing in said
-    assert f'python -m dev_lab.dev.dep --sync in {tmp_path.as_posix()}' in said
+    assert f'python -m dev_lab.dev.dep --bootstrap {tmp_path.as_posix()}' in said
     real = runner._run_hook(hook, [[missing, 'msg']], tmp_path, None, None, env={}, tree='')
     assert real[0] == 1, 'the real subprocess runner is caught the same way'
     assert missing in real[1]
+
+
+def test_a_stage_this_dev_lab_does_not_know_is_skipped_with_its_door(capsys: pytest.CaptureFixture[str]) -> None:
+    """A shim newer than its interpreter's dev_lab (a stale venv) never fails the git command it rides on (#1765)."""
+    assert githooks_main(['run', 'post-future-stage']) == 0
+    note = capsys.readouterr().err
+    assert 'post-future-stage' in note
+    assert 'dev_lab.dev.dep --bootstrap' in note
+
+
+def test_a_rewrite_during_a_merge_names_the_one_retry_command(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """#1737 item 3: during a merge the door is ``git add`` then ``git commit --no-edit`` (MERGE_MSG keeps lines)."""
+    (repo / 'a.py').write_text('x = 1\n', encoding='utf-8')
+    _git(repo, 'add', 'a.py')
+    _git(repo, 'commit', '-qm', 'init', '--no-verify')
+    (repo / '.git' / 'MERGE_HEAD').write_text(_git(repo, 'rev-parse', 'HEAD'), encoding='utf-8')
+    (repo / 'a.py').write_text('x = 2\n', encoding='utf-8')
+    _git(repo, 'add', 'a.py')
+
+    def rewrite(_argv: list[str], cwd: Path, _stdin: str | None, _env: object) -> tuple[int, str]:
+        (cwd / 'a.py').write_text('x = 3\n', encoding='utf-8')
+        return 0, ''
+
+    fmt = Hook(stage='pre-commit', id='fmt', run=('tool',), pass_files=True)
+    assert run_stage('pre-commit', root=repo, hooks=(fmt,), runner=rewrite) == 1
+    err = capsys.readouterr().err
+    assert 'Door: git add a.py && git commit --no-edit' in err
+    assert 'MERGE_MSG' in err

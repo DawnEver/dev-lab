@@ -28,8 +28,10 @@ from typing import Any, Final, cast
 from lab_commons import config as machineconfig
 
 from dev_lab.dev import devprofile
+from dev_lab.dev.devprofile import merge
 
 __all__ = [
+    'NATIVE_BUILD_ENV',
     'OWN_TABLE',
     'UV_CACHE',
     'UV_CACHE_ENV',
@@ -38,7 +40,7 @@ __all__ = [
     'declared_by',
     'hardlink_notice',
     'layered',
-    'merge',
+    'native_build_env',
     'this_machine',
     'uv_cache',
     'uv_env',
@@ -64,19 +66,6 @@ def _read(path: Path) -> dict[str, Any]:
     return tomllib.loads(path.read_text(encoding='utf-8'))
 
 
-def merge(under: Mapping[str, Any], over: Mapping[str, Any]) -> dict[str, Any]:
-    """*under* with *over* laid on top, tables merged key by key and every other value replaced."""
-    out = dict(under)
-    for key, value in over.items():
-        below: object = out.get(key)
-        out[key] = (
-            merge(cast('Mapping[str, Any]', below), cast('Mapping[str, Any]', value))
-            if isinstance(value, Mapping) and isinstance(below, Mapping)
-            else value
-        )
-    return out
-
-
 def layered(live: Mapping[str, Any]) -> dict[str, Any]:
     """*live* over the family file its ``[family] source`` names (``[dev]`` aside): the whole machine a reader sees.
 
@@ -100,7 +89,7 @@ def declared(host_file: Path, family_file: Path) -> dict[str, Any]:
     if not host_file.is_file():
         host, _ = devprofile.host_declaration(family_file.parent, host_file.stem)
         return {**shared, **host['dev']}  # the profile REPLACES a shared key: its forges = {} grants no account
-    return merge(shared, _read(host_file).get('dev', {}))
+    return merge(shared, devprofile.with_profile(_read(host_file), family).get('dev', {}))
 
 
 def declared_by(own: Mapping[str, Any]) -> dict[str, Any]:
@@ -164,3 +153,20 @@ def hardlink_notice(output: str, env: Mapping[str, str]) -> str | None:
         'filesystems, so every venv is a full copy. Door: declare [dev] uv_cache = "<absolute path on the venvs '
         'volume>" in this host file and re-render the machine file (docs-src/dev/topology.md, a workstation).'
     )
+
+
+#: The host file's ``[dev]`` key naming the environment this machine's native builds run under (a weak host's
+#: low-memory profile, e.g. thin LTO and one job), rendered under :data:`OWN_TABLE`.
+NATIVE_BUILD_ENV: Final = 'native_build_env'
+
+
+def native_build_env(*, live: Mapping[str, Any] | None = None) -> dict[str, str]:
+    """The env overrides this machine's native builds run under (``[devhost] native_build_env``); ``{}`` undeclared.
+
+    *live* is a machine file's tables (default: this machine's). Its one reader is
+    :func:`dev_lab.dev.heavybox.fit_build`, which runs the build under them and prices it by their profile.
+    """
+    tables = machineconfig.machine() if live is None else live
+    table: Mapping[str, Any] = tables.get(OWN_TABLE) or {}
+    declared_env: Mapping[str, Any] = table.get(NATIVE_BUILD_ENV) or {}
+    return {str(key): str(value) for key, value in declared_env.items()}

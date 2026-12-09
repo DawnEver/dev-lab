@@ -39,20 +39,21 @@ their own names this door (:func:`second_root`).
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.branchlocal import main, reclaim_gone
-from dev_lab.dev.branchset import checked_out
+from dev_lab.dev.branchset import checked_out, declared_branchset
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.deletejudge import NOTHING_LANDED, ORIGIN, Verdict, grant, judge, unlanded, wrote_nothing
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
 from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
-from dev_lab.dev.netverb import run_network_verb
+from dev_lab.dev.netverb import Report, run_network_verb
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -67,9 +68,11 @@ __all__ = [
     'UNAPPROVED',
     'TaskBranches',
     'delete',
+    'delete_landed',
     'delete_task',
     'discard',
     'landed',
+    'ls_remote_heads',
     'second_root',
 ]
 
@@ -156,6 +159,121 @@ def delete(
         body = f'{branch} at {found.sha[:12]}, held by {found.container}; by session {session or "none"}'
         alarm(Alarm(PRUNED, client.forge.repo, f'{branch} deleted (lossless)', body))
         say(f'{branch}: deleted at {found.sha[:12]} -- held by {found.container}')
+    return 1 if failed else 0
+
+
+#: How many branches one atomic delete push carries.
+BATCH_CHUNK: Final = 100
+#: The door that retries the branches whose lease failed (one at a time, judged again after a fresh fetch).
+RETRY_DOOR: Final = 'python -m dev_lab.dev.branchprune delete {branches}'
+#: A branch name holding this word carries salvaged work (D533): never deleted here.
+_RESCUE: Final = 'rescue'
+#: git's porcelain summary of a ref an atomic push refused only because another ref of the push failed.
+_ATOMIC_ONLY: Final = 'atomic push failed'
+#: A ``push --porcelain`` ref line: flag, ``from:to``, summary.
+_PORCELAIN_FIELDS: Final = 3
+
+
+def ls_remote_heads(root: Path) -> dict[str, str]:
+    """``{branch: tip}`` of every origin head, read live in ONE ``ls-remote --heads`` (never the tracking refs).
+
+    Raises:
+        OSError: the forge did not answer; its diagnosis is the message.
+
+    """
+    report = run_network_verb([_GIT, 'ls-remote', '--heads', 'origin'], cwd=root, timeout=300)
+    if not report.ok:
+        msg = f'ls-remote origin failed: {report.remedy}'
+        raise OSError(msg)
+    rows = (line.split('\t') for line in report.attempts[-1].output.splitlines() if '\trefs/heads/' in line)
+    return {ref.strip().removeprefix('refs/heads/'): sha.strip() for sha, ref in rows}
+
+
+def _missing(root: Path, shas: Sequence[str]) -> set[str]:
+    """The commits of *shas* this clone does not hold, read in one ``cat-file --batch-check``."""
+    done = subprocess.run(
+        [_GIT, 'cat-file', '--batch-check'], cwd=root, input='\n'.join(shas) + '\n', capture_output=True,
+        text=True, check=False, timeout=300,
+    )  # fmt: skip
+    out = done.stdout if done.returncode == 0 else ''
+    return {line.split()[0] for line in out.splitlines() if line.endswith(' missing')}
+
+
+def _rejected(report: Report) -> dict[str, str]:
+    """``{branch: cause}`` of every ref a ``push --porcelain`` refused for a cause of its own."""
+    out = report.attempts[-1].output if report.attempts else ''
+    causes: dict[str, str] = {}
+    for line in out.splitlines():
+        parts = line.split('\t')
+        if len(parts) >= _PORCELAIN_FIELDS and parts[0] == '!' and _ATOMIC_ONLY not in parts[2]:
+            causes[parts[1].rpartition(':')[2].removeprefix('refs/heads/')] = parts[2].strip()
+    return causes
+
+
+def delete_landed(
+    root: Path,
+    *,
+    client: Client,
+    session: str,
+    say: Callable[[str], None],
+    chunk: int = BATCH_CHUNK,
+    remote_tips: Callable[[Path], dict[str, str]] = ls_remote_heads,
+    network: Callable[..., Report] = run_network_verb,
+) -> int:
+    """Delete EVERY landed undeclared origin branch in chunked atomic pushes; 0 unless a lease or push failed.
+
+    ONE ``ls-remote`` gives each tip (the lease is that live sha, never a stale tracking ref); a tip this clone lacks
+    is fetched by its ref; each tip is then judged LOCALLY an ancestor of integration or the trunk at their live
+    tips. The landed ones go *chunk* at a time in ``push --atomic --force-with-lease=refs/heads/b:<sha> ...``; a
+    chunk a lease refused is retried once without the refused refs, each of which is named with git's cause and
+    :data:`RETRY_DOOR`. Declared branches, open PR heads and rescue branches are never touched.
+    """
+    policy = load_policy(root)
+    tips = remote_tips(root)
+    holders = [tips[name] for name in (policy.integration, policy.trunk) if name in tips]
+    keep = declared_branchset(root).declared | {policy.integration, policy.trunk}
+    opened = {pr.head for pr in pr_list(client)}
+    wanted = {n: sha for n, sha in tips.items() if n not in keep and n not in opened and _RESCUE not in n.lower()}
+    absent = _missing(root, [*holders, *wanted.values()])
+    if absent:
+        names = [n for n, sha in tips.items() if sha in absent]
+        specs = [f'+refs/heads/{n}:refs/remotes/origin/{n}' for n in names]
+        report = network([_GIT, 'fetch', '--no-tags', 'origin', *specs], cwd=root, timeout=600)
+        if not report.ok:
+            say(f'[branchprune] fetching {len(names)} unseen tip(s) failed: {report.remedy}')
+    landed_now = {
+        n: sha
+        for n, sha in sorted(wanted.items())
+        if any(git_out(root, 'merge-base', '--is-ancestor', sha, h) is not None for h in holders)
+    }
+    say(f'[branchprune] {len(landed_now)} landed of {len(wanted)} undeclared origin branch(es); deleting')
+    failed: dict[str, str] = {}
+    names = list(landed_now)
+    for at in range(0, len(names), max(chunk, 1)):
+        batch = names[at : at + max(chunk, 1)]
+        for _ in range(2):
+            leases = [f'--force-with-lease=refs/heads/{n}:{landed_now[n]}' for n in batch]
+            argv = [_GIT, 'push', '--atomic', '--porcelain', 'origin', *leases, *(f':refs/heads/{n}' for n in batch)]
+            report = network(argv, cwd=root, timeout=900)
+            if report.ok:
+                for n in batch:
+                    record = {'event': DELETED_EVENT, 'ref': n, 'sha': landed_now[n], 'container': policy.integration}
+                    say(json.dumps(record | {'session': session or None}))
+                    say(f'deleted  origin  {n}  ({landed_now[n][:10]}, held by {policy.integration} or {policy.trunk})')
+                break
+            own = _rejected(report) or dict.fromkeys(batch, report.remedy)
+            failed |= {n: why for n, why in own.items() if n in batch}
+            batch = [n for n in batch if n not in failed]
+            if not batch:
+                break
+        else:
+            failed |= dict.fromkeys(batch, 'the atomic push failed twice')
+    for n, why in sorted(failed.items()):
+        say(f'FAILED   origin  {n}  (lease at {landed_now.get(n, "?")[:10]}: {why})')
+    if failed:
+        say(f'retry just those: {RETRY_DOOR.format(branches=" ".join(sorted(failed)))}')
+    kept = len(wanted) - len(landed_now)
+    say(f'summary  origin deleted {len(landed_now) - len(failed)}, failed {len(failed)}, kept {kept}')
     return 1 if failed else 0
 
 

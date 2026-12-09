@@ -1,16 +1,17 @@
-"""LEDGER NUMBERS NEVER COLLIDE ACROSS CLONES: :mod:`dev_lab.dev.taskpublish`'s merge renumbers a local mint.
+"""BACKLOG NUMBERS NEVER COLLIDE ACROSS CLONES: :mod:`dev_lab.dev.taskpublish`'s merge renumbers a local ``B<n>``.
 
-Two clones that number from their own copies can both mint ``B24`` (a backlog item), ``D<n>``, ``O<n>`` or ``Q<n>``
-(journal ids). The writers number from a freshly fetched ledger; this is the backstop for the race that remains.
-Before publish merges origin, :func:`renumber` finds every id minted on BOTH sides since the merge base -- each
-side's own, so two different things -- and moves the LOCAL, unpublished one to the next free number of its kind,
-rewriting every reference to it on the lines the local side added under that task, in ONE commit. Each move is said
-in one line (``B24 renumbered to B25: origin took B24 concurrently``). Nothing is dropped or merged: origin's id
-stays, the local item keeps its line under its new number.
+Two clones that number from their own copies can both mint ``B24``. ``task backlog add`` numbers from a freshly
+fetched ledger; this is the backstop for the race that remains. Before publish merges origin, :func:`renumber` finds
+every backlog item minted on BOTH sides since the merge base -- each side's own, so two different items -- and moves
+the LOCAL, unpublished one to the next free ``B<n>``, rewriting every reference to it on the lines the local side
+added under that task, in ONE commit. Each move is said in one line (``B24 renumbered to B25: origin took B24
+concurrently``). Nothing is dropped or merged: origin's item stays, the local item keeps its line under its new
+number. The journals' ``D<n>``/``O<n>``/``Q<n>`` are renumbered after the merge
+(:func:`dev_lab.dev.taskpublish._unique_ids`).
 
-:func:`resolve_backlog` settles the conflict two appends at a ``BACKLOG.md``'s end leave (the journal merges by
-union): origin's queue, the local side's state moves of items it shares, then the local side's new items. A state
-both sides moved differently (two claims of one item) stays a conflict for the merge door.
+:func:`resolve_backlog` settles the conflict two appends at a ``BACKLOG.md``'s end leave: origin's queue, the local
+side's state moves of items it shares, then the local side's new items. A state both sides moved differently (two
+claims of one item) stays a conflict for the merge door.
 """
 
 from __future__ import annotations
@@ -19,14 +20,12 @@ import re
 from pathlib import Path, PurePosixPath
 from typing import Final
 
-from dev_lab.dev import taskjournal
 from dev_lab.dev._task_io import git
 
 __all__ = ['renumber', 'resolve_backlog']
 
 _BACKLOG: Final = 'BACKLOG.md'  # taskbacklog.FILE: taskbacklog imports taskpublish, which imports this
-_JOURNAL: Final = 'JOURNAL.md'
-_ID: Final = re.compile(r'\b([BDOQ])(\d+)\b')
+_ID: Final = re.compile(r'\bB\d+\b')
 
 
 def _show(root: Path, rev: str, path: str) -> str:
@@ -34,21 +33,9 @@ def _show(root: Path, rev: str, path: str) -> str:
     return text if code == 0 else ''
 
 
-def _minted(path: str, text: str) -> list[str]:
-    """The ids *text* (a ``BACKLOG.md`` or ``JOURNAL.md``) mints, in order."""
-    if path.endswith(_BACKLOG):
-        return [m[1] for line in text.splitlines() if (m := _LINE.match(line))]
-    found: list[str] = []
-    for line in text.splitlines():
-        if (m := taskjournal.LINE.match(line)) is not None:
-            tag = taskjournal.QUESTION.match(m[2])
-            if tag is not None and tag[2] == 'asked':
-                found.append(f'Q{tag[1]}')
-            elif tag is None and m[3]:
-                found.append(f'D{m[3]}')
-            elif tag is None and m[6] == 'open':
-                found.append(f'O{m[5]}')
-    return found
+def _minted(text: str) -> list[str]:
+    """The ``B<n>`` a ``BACKLOG.md`` *text* mints, in order."""
+    return [m[1] for line in text.splitlines() if (m := _LINE.match(line))]
 
 
 _LINE: Final = re.compile(r'^- (B\d+) ')
@@ -60,24 +47,23 @@ def _changed(root: Path, base: str, rev: str) -> set[str]:
 
 
 def renumber(root: Path, base: str, upstream: str) -> list[str]:
-    """Commit the renumbering of every local id origin minted concurrently since *base*; the lines said."""
+    """Commit the renumbering of every local ``B<n>`` origin minted concurrently since *base*; the lines said."""
     ours, theirs = _changed(root, base, 'HEAD'), _changed(root, base, upstream)
     moves: dict[str, dict[str, str]] = {}
     said: list[str] = []
-    for path in sorted(p for p in ours & theirs if PurePosixPath(p).name in {_BACKLOG, _JOURNAL}):
-        was = set(_minted(path, _show(root, base, path)))
-        mine = [i for i in _minted(path, _show(root, 'HEAD', path)) if i not in was]
-        took = [i for i in _minted(path, _show(root, upstream, path)) if i not in was]
+    for path in sorted(p for p in ours & theirs if PurePosixPath(p).name == _BACKLOG):
+        was = set(_minted(_show(root, base, path)))
+        mine = [i for i in _minted(_show(root, 'HEAD', path)) if i not in was]
+        took = [i for i in _minted(_show(root, upstream, path)) if i not in was]
         taken = set(mine) | set(took)
         slug = str(PurePosixPath(path).parent)
-        for kind_id in mine:
-            if kind_id not in took:
+        for item in mine:
+            if item not in took:
                 continue
-            kind = kind_id[0]
-            free = f'{kind}{max(int(i[1:]) for i in taken if i[0] == kind) + 1}'
+            free = f'B{max(int(i[1:]) for i in taken) + 1}'
             taken.add(free)
-            moves.setdefault(slug, {})[kind_id] = free
-            said.append(f'{kind_id} renumbered to {free}: origin took {kind_id} concurrently')
+            moves.setdefault(slug, {})[item] = free
+            said.append(f'{item} renumbered to {free}: origin took {item} concurrently')
     if not moves:
         return []
     touched: list[str] = []

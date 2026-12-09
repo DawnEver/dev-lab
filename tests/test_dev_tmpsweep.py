@@ -132,7 +132,12 @@ _SCRIPTS = frozenset({'.py', '.md'})
 def test_the_session_report_names_scripts_written_since_the_session_began(planted: dict[str, Path]) -> None:
     mentions = 'cat > fresh.py; echo > loose.py'
     reason = session_report(
-        _roots(planted), _excluded(planted), since=time.time() - 3600, suffixes=_SCRIPTS, mentions=mentions
+        _roots(planted),
+        _excluded(planted),
+        since=time.time() - 3600,
+        suffixes=_SCRIPTS,
+        mentions=mentions,
+        checkout=planted['temp'],
     )
     assert reason is not None
     assert reason.startswith('WRITES-STAY-IN-THE-TREE: ')
@@ -140,7 +145,17 @@ def test_the_session_report_names_scripts_written_since_the_session_began(plante
     assert 'loose.py' in reason
     assert 'dev-lab-old.py' not in reason
     late = time.time() + 60
-    assert session_report(_roots(planted), _excluded(planted), since=late, suffixes=_SCRIPTS, mentions=mentions) is None
+    assert (
+        session_report(
+            _roots(planted),
+            _excluded(planted),
+            since=late,
+            suffixes=_SCRIPTS,
+            mentions=mentions,
+            checkout=planted['temp'],
+        )
+        is None
+    )
 
 
 def test_a_file_no_tool_call_of_the_session_names_is_not_the_sessions(planted: dict[str, Path]) -> None:
@@ -148,12 +163,24 @@ def test_a_file_no_tool_call_of_the_session_names_is_not_the_sessions(planted: d
     (planted['temp'] / 'svc-port.4242.txt').write_text('52583', encoding='utf-8')
     suffixes = _SCRIPTS | {'.txt'}
     since = time.time() - 3600
-    reason = session_report(_roots(planted), _excluded(planted), since=since, suffixes=suffixes, mentions='fresh.py')
+    reason = session_report(
+        _roots(planted),
+        _excluded(planted),
+        since=since,
+        suffixes=suffixes,
+        mentions='fresh.py',
+        checkout=planted['temp'],
+    )
     assert reason is not None
     assert 'fresh.py' in reason  # PLANTED CONTROL: the session's own write is still named
     assert 'svc-port.4242.txt' not in reason
     assert 'loose.py' not in reason
-    assert session_report(_roots(planted), _excluded(planted), since=since, suffixes=suffixes, mentions='') is None
+    assert (
+        session_report(
+            _roots(planted), _excluded(planted), since=since, suffixes=suffixes, mentions='', checkout=planted['temp']
+        )
+        is None
+    )
 
 
 def test_the_tool_text_is_what_the_sessions_tool_calls_said(tmp_path: Path) -> None:
@@ -286,3 +313,20 @@ def test_only_the_sessions_writing_calls_attribute_a_file(tmp_path: Path) -> Non
         assert theirs not in said
     for mine in ('mine.py', 'edited.py', 'shelled.txt', 'ps.txt'):
         assert mine in said
+
+
+def test_the_session_report_ends_on_a_door_naming_scratch_and_the_stdin_body(planted: dict[str, Path]) -> None:
+    """#1737 item 1: the deferred report names its door (scratch/, an issue body piped) -- never ``No door``."""
+    reason = session_report(
+        _roots(planted),
+        _excluded(planted),
+        since=time.time() - 3600,
+        suffixes=_SCRIPTS,
+        mentions='fresh.py',
+        checkout=planted['temp'],
+    )
+    assert reason is not None
+    assert 'No door' not in reason
+    door = next(line for line in reason.splitlines() if line.startswith('Door: '))
+    assert 'scratch/' in door
+    assert 'forge issue create --title <title> --body-file -' in door

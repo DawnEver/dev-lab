@@ -335,6 +335,7 @@ def test_a_native_git_under_the_verify_prefix_reads_the_staged_file(tmp_path: Pa
     _bash(tmp_path, stage_command(_STAMP), _stored('forge-ci', 'forge.example', _MINTED) + '\n')
     fill = (
         "import subprocess; print(subprocess.run(['git', 'credential', 'fill'], capture_output=True, text=True, "
+        "encoding='utf-8', "
         "input='protocol=https\\nhost=forge.example\\n\\n').stdout)"
     )
     asked = verify_prefix('forge.example', _STAMP) + shlex.join([Path(sys.executable).as_posix(), '-c', fill])

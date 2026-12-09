@@ -48,6 +48,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO
@@ -87,6 +88,7 @@ __all__ = [
     'ENV_STAMP',
     'FAILED',
     'FAMILY_KIT',
+    'LAG_WINDOW_S',
     'SKIPPED',
     'behind_notice',
     'bootstrap_timed_out',
@@ -95,6 +97,7 @@ __all__ = [
     'due',
     'env_key',
     'follow',
+    'kit_lag',
     'main',
     'stale',
     'stamp',
@@ -106,6 +109,10 @@ __all__ = [
 ENV_INPUTS: Final = ('pyproject.toml', 'uv.lock')
 #: The key of :data:`ENV_INPUTS` the venv was last bootstrapped at, written only after a bootstrap succeeds.
 ENV_STAMP: Final = '.lab-host-env'
+
+#: How long a lag of the last-fetched integration may stand before :func:`kit_lag` says it loudly: a follow lands a
+#: fresh pin within minutes, so a lag past an hour is one nothing is following (a dead hearer's kit, 2026-12-07).
+LAG_WINDOW_S: Final = 3600.0
 
 #: What :func:`follow` did.
 CURRENT: Final = 'current'
@@ -238,11 +245,11 @@ def _pin(lock: str) -> str | None:
     return None
 
 
-def behind_notice(root: Path, *, installed: Iterable[Installed] | None = None) -> str | None:
-    """One line when *root* or its venv lags the last-fetched integration, naming the update door; else ``None``.
+def _lags(root: Path, installed: Iterable[Installed] | None) -> tuple[list[str], str, int, float] | None:
+    """*root*'s lags of the last-fetched integration: ``(lags, authority, behind, since)``; ``None`` if none.
 
-    Integration is ``origin/<trunk>``, the trunk the main checkout's branch. HEAD is judged only on the trunk (a lane
-    behind it is normal); the venv's :data:`FAMILY_KIT` against the pin in that ref's ``uv.lock`` everywhere.
+    *since* is when the oldest lag began: the commit time of the oldest integration commit HEAD lacks (judged on the
+    trunk only), or of the last commit that moved integration's ``uv.lock`` when the venv's kit is not its pin.
     """
     trees = worktrees(root)
     if not trees:
@@ -251,19 +258,41 @@ def behind_notice(root: Path, *, installed: Iterable[Installed] | None = None) -
     authority = authority_for(root, trunk)
     if authority == trunk:
         return None  # no fetched origin: nothing to compare with offline
-    lags = []
+    lags: list[str] = []
+    began: list[float] = []
     branch = (git_out(root, 'rev-parse', '--abbrev-ref', 'HEAD') or '').strip()
     behind = int((git_out(root, 'rev-list', '--count', f'HEAD..{authority}') or '0').strip() or 0)
-    if branch == trunk and behind:
+    behind = behind if branch == trunk else 0
+    if behind:
         lags.append(f'HEAD is {behind} commit(s) behind {authority} (last fetch)')
+        began += _first_time(git_out(root, 'log', '--reverse', '--format=%ct', f'HEAD..{authority}'))
     pinned = _pin(git_out(root, 'show', f'{authority}:uv.lock') or '')
     kit = next((one.commit for one in (installed_git() if installed is None else installed) if one.name == FAMILY_KIT),
                None)  # fmt: skip
     if pinned and kit and kit != pinned:
         lags.append(f'venv {FAMILY_KIT} {kit[:10]} is not {pinned[:10]}, the pin in {authority}')
+        began += _first_time(git_out(root, 'log', '-1', '--format=%ct', authority, '--', 'uv.lock'))
     if not lags:
         return None
-    if branch == trunk and behind:
+    return lags, authority, behind, min(began, default=0.0)
+
+
+def _first_time(out: str | None) -> list[float]:
+    """The first commit time of a ``--format=%ct`` listing, as a one-item list; ``[]`` when there is none."""
+    stamps = (out or '').split()
+    return [float(stamps[0])] if stamps and stamps[0].isdigit() else []
+
+
+def behind_notice(root: Path, *, installed: Iterable[Installed] | None = None) -> str | None:
+    """One line when *root* or its venv lags the last-fetched integration, naming the update door; else ``None``.
+
+    Integration is ``origin/<trunk>``, the trunk the main checkout's branch. HEAD is judged only on the trunk (a lane
+    behind it is normal); the venv's :data:`FAMILY_KIT` against the pin in that ref's ``uv.lock`` everywhere.
+    """
+    if (found := _lags(root, installed)) is None:
+        return None
+    lags, authority, behind, _since = found
+    if behind:
         why = checkoutfollow.obstacle(root)
         return f'BEHIND: {"; ".join(lags)}. ' + (
             f'The primary checkout stays behind {authority}; the follow leaves it: {why}.'
@@ -272,6 +301,24 @@ def behind_notice(root: Path, *, installed: Iterable[Installed] | None = None) -
         )
     door = sync_door(root).replace('<venv python>', str(venv_python(root)))
     return f'BEHIND: {"; ".join(lags)}. Sync it: {door} {root}'
+
+
+def kit_lag(root: Path, *, now: float, installed: Iterable[Installed] | None = None) -> str | None:
+    """One LOUD line when *root* has lagged the last-fetched integration past :data:`LAG_WINDOW_S`; else ``None``.
+
+    The lags :func:`behind_notice` reads (one check), aged: a lag no follow took within the window means none runs
+    for this checkout -- a hearer on such a kit was dead for 589000 s (2026-12-07) and only a person noticed. Said at
+    session start and on the hearer's tick, naming the follow door.
+    """
+    if (found := _lags(root, installed)) is None:
+        return None
+    lags, _authority, _behind, since = found
+    if not since or now - since <= LAG_WINDOW_S:
+        return None
+    return (
+        f'KIT LAGS for {(now - since) / 3600:.1f} h (past the {LAG_WINDOW_S / 3600:.0f} h window): {"; ".join(lags)}. '
+        f'Follow it: {venv_python(root)} -m dev_lab.dev.venvfollow --root {root.as_posix()}'
+    )
 
 
 def toplevel(cwd: Path) -> Path | None:
@@ -311,7 +358,7 @@ def _session_notices(root: Path) -> None:
     """What a session start says of *root*: a published venv without its interpreter, then the behind notice."""
     if broken := venvcurrent.interpreterless(root):
         emit(f'venv {root}: {broken}')
-    if notice := behind_notice(root):
+    if notice := kit_lag(root, now=time.time()) or behind_notice(root):
         emit(notice)
 
 
