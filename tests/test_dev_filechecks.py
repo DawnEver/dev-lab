@@ -193,8 +193,7 @@ def test_line_ending_and_eof_doors_name_a_normalize_command(tmp_path: Path, caps
 def test_a_mixed_line_ending_door_names_the_declared_eol_and_the_renormalize_add(tmp_path: Path, capsys) -> None:
     """v1 2026-12-06: a mixed-CRLF .toml refused at pre-commit; the door names its declared EOL and git's own door."""
     git = shutil.which('git')
-    if git is None:
-        pytest.skip('git is not installed')
+    assert git is not None, 'git is a dev-lab prerequisite: install git and put it on PATH'
     subprocess.run([git, 'init', '-q', str(tmp_path)], check=True, capture_output=True)
     (tmp_path / '.gitattributes').write_text('* text=auto eol=lf\n*.bat text eol=crlf\n', encoding='utf-8')
     for name, eol in (('c.toml', 'lf'), ('run.bat', 'crlf')):
