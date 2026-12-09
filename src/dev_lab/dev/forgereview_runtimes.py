@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any, Final
 
 from lab_commons.config import section
 
+from dev_lab.dev.retired import family
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
@@ -22,7 +24,6 @@ __all__ = [
     'DERIVED_RUNTIMES',
     'HOST_FIELD',
     'RETIRED_FIELD',
-    'RETIRED_RUNTIMES',
     'RUNTIMES_TABLE',
     'host_runtimes',
     'retired_field',
@@ -33,18 +34,14 @@ __all__ = [
 
 #: The machine-file table a host declares WHERE its runtimes live in: ``[runtimes.<name>] <key> = "<path>"``.
 RUNTIMES_TABLE: Final = 'runtimes'
+#: The registry scope of the machine file's tables (:mod:`dev_lab.dev.retired`).
+MACHINE_FILE: Final = 'machine file'
 
 #: A placeholder for a value THIS host declares: ``{runtimes.<name>.<key>}`` (``~`` expanded).
 HOST_FIELD: Final = re.compile(r'\{runtimes\.(?P<name>[a-z][a-z0-9_]*)\.(?P<key>[a-z][a-z0-9_]*)\}')
 
 #: The retired spelling of a host value, refused naming its ``{runtimes.<name>.<key>}`` replacement.
 RETIRED_FIELD: Final = re.compile(r'\{capabilities\.(?P<name>[a-z][a-z0-9_]*)\.(?P<key>[a-z][a-z0-9_]*)\}')
-
-#: Host values the family retired, each refused in a command naming what replaced it.
-RETIRED_RUNTIMES: Final = {
-    'sharp_review': 'ai-lab packages the method: drop it (the family command needs none)',
-}
-
 
 #: Runtimes no host declares, each with where it comes from instead: a machine file naming one is refused.
 DERIVED_RUNTIMES: Final = {
@@ -61,11 +58,11 @@ def retired_field(args: Iterable[str]) -> str | None:
     for arg in args:
         for field in (*RETIRED_FIELD.finditer(arg), *HOST_FIELD.finditer(arg)):
             name, key = field['name'], field['key']
-            why = RETIRED_RUNTIMES.get(name)
-            if why is None and RETIRED_FIELD.fullmatch(field[0]):
-                why = f'{{{RUNTIMES_TABLE}.{name}.{key}}} ([{RUNTIMES_TABLE}.{name}] {key} in the machine file)'
-            if why is not None:
-                return f'{field[0]} is retired: {why}'
+            if said := family().refusal('field', name, RUNTIMES_TABLE):
+                return f'{field[0]}: {said}'
+            if RETIRED_FIELD.fullmatch(field[0]):
+                said = family().refusal('field', 'capabilities', MACHINE_FILE)
+                return f'{field[0]}: {said} -- here {{{RUNTIMES_TABLE}.{name}.{key}}}'
     return None
 
 

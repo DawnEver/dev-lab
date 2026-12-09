@@ -319,7 +319,7 @@ def test_the_one_door_runs_every_due_renderer_with_its_declared_inputs(tmp_path:
     (tmp_path / '.gitignore').write_text('x\n', encoding='utf-8')
     _declare(tmp_path, 'deltas = "d.py"\nadoption = "scripts/deny_rules.py"\n')
     ran: list[list[str]] = []
-    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or 0)
+    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or (0, ''))
     assert [line.split(':')[0] for line in lines if line.endswith(': rendered')] == [
         'famfiles', 'pythontoolchain', 'claudesettings', 'agent_guard', 'hook_adoption', 'autodoors',
         'vscodesettings', 'ciworkflows',
@@ -327,9 +327,9 @@ def test_the_one_door_runs_every_due_renderer_with_its_declared_inputs(tmp_path:
     assert ran[4][-2:] == ['--adoption', 'scripts/deny_rules.py']
     (hooks / 'deny-rules.json').unlink()
     _declare(tmp_path, 'deltas = "d.py"\n')
-    assert f'hook_adoption: skipped -- {_NO_ADOPTION}' in render_repo(tmp_path, 'py', lambda _argv, _root: 0)
+    assert f'hook_adoption: skipped -- {_NO_ADOPTION}' in render_repo(tmp_path, 'py', lambda _argv, _root: (0, ''))
     with pytest.raises(ValueError, match='the renderer famfiles exited 3'):
-        render_repo(tmp_path, 'py', lambda _argv, _root: 3)
+        render_repo(tmp_path, 'py', lambda _argv, _root: (3, ''))
 
 
 def test_a_family_repo_with_no_render_table_gets_its_workflows(tmp_path: Path) -> None:
@@ -338,13 +338,13 @@ def test_a_family_repo_with_no_render_table_gets_its_workflows(tmp_path: Path) -
     PLANTED CONTROL: the same tree without the table is no family repo, and every renderer says why it skipped.
     """
     ran: list[list[str]] = []
-    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or 0)
+    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or (0, ''))
     assert ran == []
     assert len(lines) == len(RENDERERS)
     skipped = (': skipped -- not a family repo', 'is not declared', 'no file it writes is present')
     assert all(any(why in line for why in skipped) for line in lines)
     (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.integrator]\nintegration = "main"\n', encoding='utf-8')
-    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or 0)
+    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or (0, ''))
     assert 'ciworkflows: rendered' in lines
     assert ['py', '-m', 'dev_lab.dev.ciworkflows', 'render', '--root', str(tmp_path)] in ran
     assert f'hook_adoption: skipped -- {_NO_ADOPTION}' in lines
@@ -371,11 +371,13 @@ def test_the_guard_waits_for_the_deny_rules_it_installs_over(tmp_path: Path) -> 
     PLANTED CONTROL: declaring the adoption makes both due.
     """
     _declare(tmp_path, 'deltas = "d.py"\n')
-    lines = render_repo(tmp_path, 'py', lambda _argv, _root: 0)
+    lines = render_repo(tmp_path, 'py', lambda _argv, _root: (0, ''))
     skipped = f'agent_guard: skipped -- it needs hook_adoption, skipped: {_NO_ADOPTION}'
     assert skipped in lines
     _declare(tmp_path, 'adoption = "a.py"\n')
-    assert {'agent_guard: rendered', 'hook_adoption: rendered'} <= set(render_repo(tmp_path, 'py', lambda _a, _r: 0))
+    assert {'agent_guard: rendered', 'hook_adoption: rendered'} <= set(
+        render_repo(tmp_path, 'py', lambda _a, _r: (0, ''))
+    )
 
 
 def test_the_module_door_runs_and_its_check_says_no_to_a_stale_file(tmp_path: Path) -> None:
@@ -425,3 +427,13 @@ def test_the_toolchain_renders_only_where_the_repo_carries_one(tmp_path: Path) -
     assert 'rusttoolchain' not in {renderer.name for renderer in due_renderers(tmp_path)}
     (tmp_path / 'rust-toolchain.toml').write_text('[toolchain]\nchannel = "1.0.0"\n', encoding='utf-8')
     assert 'rusttoolchain' in {renderer.name for renderer in due_renderers(tmp_path)}
+
+
+def test_a_failing_renderer_is_named_with_what_it_said(tmp_path: Path) -> None:
+    """forge-a1 2026-12-07: a relock said only "the renderer ciworkflows exited 1"; its traceback was lost."""
+    (tmp_path / '.gitignore').write_text('x\n', encoding='utf-8')
+    said = 'Traceback (most recent call last):\n' + '  frame\n' * 40 + 'dev_lab.dev.roles.Unbound: unknown roles\n'
+    with pytest.raises(ValueError, match='the renderer famfiles exited 1') as refused:
+        render_repo(tmp_path, 'py', lambda _argv, _root: (1, said))
+    assert str(refused.value).endswith('dev_lab.dev.roles.Unbound: unknown roles'), 'the last line, the cause'
+    assert '\n' not in str(refused.value)

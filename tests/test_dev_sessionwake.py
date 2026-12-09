@@ -120,6 +120,28 @@ def test_no_goal_a_met_goal_or_a_second_stop_is_never_held(tmp_path: Path) -> No
     assert sessionwake.stop_check({'session_id': _SID, 'transcript_path': str(tmp_path / 'gone')}, table=dict) is None
 
 
+def _queued(tmp_path: Path, *contents: str, met: tuple[bool, ...] = ()) -> Path:
+    """A transcript where each of *contents* was typed while a turn ran (queued), then *met* goal_status attachments."""
+    lines = [json.dumps({'type': 'queue-operation', 'operation': 'enqueue', 'content': c}) for c in contents]
+    lines += [json.dumps({'type': 'attachment', 'attachment': {'type': 'goal_status', 'met': m}}) for m in met]
+    path = tmp_path / 'q.jsonl'
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return path
+
+
+def test_a_goal_typed_mid_turn_is_still_a_goal(tmp_path: Path) -> None:
+    """A /goal queued mid-turn is the user's goal.
+
+    Measured v1 #705, 2026-12-07: a /goal typed or pasted while a turn ran was queued and delivered as text, never
+    run, so no goal_status was written and the Stop hook let a seat idle.
+    """
+    assert sessionwake.goal_active(_queued(tmp_path, '<pasted_content id="f74b">\n/goal land the module'))
+    assert sessionwake.goal_active(_queued(tmp_path, '/goal land the module'))
+    assert not sessionwake.goal_active(_queued(tmp_path, 'see /goal in the docs')), 'PLANTED CONTROL: a mention'
+    assert not sessionwake.goal_active(_queued(tmp_path, '/goal land it', '/goal clear')), 'a queued clear ends it'
+    assert not sessionwake.goal_active(_queued(tmp_path, '/goal land it', met=(True,))), 'a later goal_status rules'
+
+
 def test_the_stop_hook_blocks_with_the_reason(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:

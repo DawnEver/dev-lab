@@ -31,6 +31,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
+from lab_commons.log import emit
+
 from dev_lab.dev.family import is_member
 from dev_lab.dev.rules import tracked_files
 
@@ -217,7 +219,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     """Print the audit over the checkout roots in *argv* (each named by its directory); 1 when any borrow."""
     roots = {Path(arg).resolve().name: Path(arg).resolve() for arg in (sys.argv[1:] if argv is None else argv)}
     lines = audit({name: root for name, root in roots.items() if (root / '.git').exists()})
-    sys.stdout.write(''.join(f'{line}\n' for line in lines))
+    for line in lines:
+        emit(line)
     return 1 if lines else 0
 
 

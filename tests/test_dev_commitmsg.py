@@ -260,3 +260,25 @@ def test_an_entry_the_base_already_holds_is_named_removable(
     capsys.readouterr()
     assert commitmsg.main(['--rev-range', f'{seed}..HEAD', '--published', 'base']) == 0
     assert 'removable' in capsys.readouterr().out
+
+
+def test_a_message_file_not_in_utf8_is_judged_not_a_traceback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An editor that saved the message in a legacy codepage crashed the reader, and the refusal named no form."""
+    monkeypatch.chdir(tmp_path)
+    message = tmp_path / 'MSG'
+    message.write_bytes(b'r\xe9sum\xe9 off format\n')
+    assert commitmsg.main(['--commit-msg-file', str(message)]) == 1
+    assert commitmsg.EXPECTED in capsys.readouterr().out
+
+
+def test_the_hook_runner_names_the_form_on_any_failure_of_the_row() -> None:
+    """A row crash (a borrowed or half-built interpreter) prints no refusal line; the runner's door still names it."""
+    from dev_lab.dev.githooks._rowdoor import door_lines  # noqa: PLC0415 -- the runner's door, not this module's
+    from dev_lab.dev.githooks.table import Hook  # noqa: PLC0415
+
+    hook = Hook(stage='commit-msg', id='conventional-commit', run=('python', '-m', 'dev_lab.dev.commitmsg'))
+    door = door_lines('commit-msg', hook)
+    assert 'type(scope)!: subject' in door
+    assert all(kind in door for kind in TYPES)

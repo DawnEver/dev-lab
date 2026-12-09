@@ -53,6 +53,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -106,6 +107,7 @@ __all__ = [
     'chosen',
     'detached_worktree',
     'door_upgrade',
+    'failure_line',
     'kit_spec',
     'lock_only_rerender',
     'lock_only_upgrade',
@@ -191,6 +193,25 @@ def _must(root: Path, *argv: str) -> str:
     return out
 
 
+def _commit(tree: Path, message: str) -> None:
+    """Commit *tree*'s index with *message* passed through the family commit-msg stage first.
+
+    HOOKS-ARE-WIRED: the relock commits where no family hook is installed (a CI runner, a fresh detached tree), so
+    git runs no stage; the relock runs the same stage itself, as the installed shim would (every commit-msg row is
+    ``kit_only``, so this kit's interpreter runs it), under the forge's env (no session), and its commit carries the
+    ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads
+    (:func:`dev_lab.dev.forgeheadgate.stamped_verdict`) -- never an exemption keyed on who commits.
+    """
+    with tempfile.TemporaryDirectory(prefix='relock-msg-') as held:
+        file = Path(held) / 'COMMIT_EDITMSG'
+        file.write_text(message, encoding='utf-8')
+        stage = [sys.executable, '-m', 'dev_lab.dev.githooks', 'run', 'commit-msg', str(file)]
+        if code := _exit(stage, tree, env=machine_env(tree)):
+            msg = f'the family commit-msg stage exited {code} on the relock commit in {tree} (its rows said why above)'
+            raise RelockFailed(msg)
+        _must(tree, 'commit', '-q', '--cleanup=verbatim', '-F', str(file))
+
+
 def _changes(lines: Sequence[str]) -> str:
     return '\n'.join(f'- {line}' for line in lines)
 
@@ -220,7 +241,9 @@ def detached_worktree(root: Path, sha: str) -> Iterator[Path]:
         _git(root, 'worktree', 'remove', '--force', '--force', str(tree))  # twice: a killed run's lock too
 
 
-def door_upgrade(tree: Path, packages: Sequence[str] = (), *, lock_only: bool = False) -> int:
+def door_upgrade(
+    tree: Path, packages: Sequence[str] = (), *, lock_only: bool = False, run: Callable[..., int] | None = None
+) -> int:
     """The one writer of a lock: ``dev_lab.dev.dep --lock-upgrade <tree>``, moving only *packages* when named.
 
     *lock_only* (the CI relock, D129) resolves the lock from THIS kit with ``--lock-only``: no bootstrap, no sync,
@@ -244,7 +267,7 @@ def door_upgrade(tree: Path, packages: Sequence[str] = (), *, lock_only: bool = 
     moves = [f'--upgrade-package={package}' for package in packages]
     if lock_only:
         argv = [sys.executable, '-m', 'dev_lab.dev.dep', '--lock-upgrade', str(tree), '--lock-only', *moves]
-        return _exit(argv, tree, env=env)
+        return (run or _exit)(argv, tree, env=env)
     owned = [candidate for candidate in _interpreters(tree) if candidate.is_file()]
     if not owned:  # SYNC-OWNS-ITS-ENV refuses the caller's kit: take the door it names, then run the tree's own
         if code := _exit([sys.executable, '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)], tree, env=env):
@@ -268,6 +291,36 @@ def _exit(argv: list[str], tree: Path, env: dict[str, str] | None = None) -> int
     return _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, env=env).returncode
 
 
+#: How many of a failing door's last lines its refusal carries.
+_DOOR_LINES: Final = 8
+
+
+def _exit_said(argv: list[str], tree: Path, env: dict[str, str] | None = None) -> int:
+    """:func:`_exit`, both streams captured and passed on; RAISES :class:`RelockFailed` with its last lines."""
+    done = _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, env=env, capture_output=True, text=True,
+                     encoding='utf-8', errors='replace')  # fmt: skip
+    sys.stdout.write(done.stdout or '')
+    sys.stderr.write(done.stderr or '')
+    if done.returncode == 0:
+        return 0
+    said = f'{done.stdout or ""}{os.linesep}{done.stderr or ""}'
+    lines = [line.strip() for line in said.splitlines() if line.strip()]
+    msg = f'the dependency door exited {done.returncode}: {" | ".join(lines[-_DOOR_LINES:]) or "(said nothing)"}'
+    raise RelockFailed(msg)
+
+
+def _said(argv: list[str], tree: Path) -> tuple[int, str]:
+    """*argv* in *tree*, both streams captured: a renderer's exit and what it said, for the refusal to carry."""
+    done = _door.run(argv, check=False, timeout=DOOR_TIMEOUT_S, cwd=tree, capture_output=True, text=True,
+                     encoding='utf-8', errors='replace')  # fmt: skip
+    return done.returncode, '\n'.join(part for part in (done.stdout or '', done.stderr or '') if part)
+
+
+def _net_exit(argv: list[str], tree: Path) -> int:
+    """*argv* -- the render kit's uv steps, whose pip install reaches the index -- through the retry door."""
+    return run_network_verb(argv, cwd=tree, timeout=DOOR_TIMEOUT_S).returncode
+
+
 def _interpreters(tree: Path) -> tuple[Path, Path]:
     return current(tree) / 'Scripts' / 'python.exe', current(tree) / 'bin' / 'python'
 
@@ -286,7 +339,7 @@ def _tree_python(tree: Path) -> str:
 
 
 def rerender(
-    tree: Path, *, run: Callable[[list[str], Path], int] = _exit, python: str | None = None
+    tree: Path, *, run: Callable[[list[str], Path], tuple[int, str]] = _said, python: str | None = None
 ) -> tuple[str, ...]:
     """The one door (:func:`dev_lab.dev.famfiles.render_repo`) in *tree*, under its NEW interpreter.
 
@@ -321,7 +374,7 @@ def kit_spec(tree: Path) -> list[str]:
     raise RelockFailed(msg)
 
 
-def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _exit) -> str:
+def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _net_exit) -> str:
     """A venv at *home* holding ONLY the dev-lab *tree*'s lock now pins (:func:`kit_spec`); its interpreter.
 
     The lock-only relock's renderer (D129): the renders follow the NEW pin, and the tracked-render guard
@@ -344,8 +397,12 @@ def render_kit(tree: Path, home: Path, *, run: Callable[..., int] = _exit) -> st
 
 
 def lock_only_upgrade(tree: Path, packages: Sequence[str] = ()) -> int:
-    """:func:`door_upgrade` with ``lock_only``: the CI relock's writer, building no environment (D129)."""
-    return door_upgrade(tree, packages, lock_only=True)
+    """:func:`door_upgrade` with ``lock_only``: the CI relock's writer, building no environment (D129).
+
+    RAISES :class:`RelockFailed` carrying the door's last lines when it fails (:func:`_exit_said`): an exit code
+    alone left forge-a1's alert without its cause (2026-12-08).
+    """
+    return door_upgrade(tree, packages, lock_only=True, run=_exit_said)
 
 
 def lock_only_rerender(tree: Path) -> tuple[str, ...]:
@@ -373,13 +430,38 @@ def _uv_raise(lines: Sequence[str]) -> str | None:
     return None
 
 
+def _ref_sha(said: str) -> str:
+    """The sha of the ``<sha> refs/heads/BRANCH`` line ls-remote *said*; ``''`` when it said nothing at all.
+
+    RAISES :class:`RelockFailed` quoting *said* when it said something yet no such line: git exits 0 with a
+    credential helper's ``fatal:`` on stderr (forge-a1 2026-12-08, where that line became the lease).
+    """
+    ref = f'refs/heads/{BRANCH}'
+    for line in said.splitlines():
+        sha, _, name = line.strip().partition('\t')
+        if name.strip() == ref and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', sha):
+            return sha
+    if not said.strip():
+        return ''
+    quoted = ' | '.join(line.strip() for line in said.splitlines() if line.strip())
+    cause = (
+        'git could not write the credential store after authenticating: the ops user needs write access to the '
+        "credentials file's directory (`[ops.promote] credentials`, the helper's lock file sits beside it)"
+        if 'credential storage lock' in said
+        else 'origin answered with no ref, so absent and refused cannot be told apart'
+    )
+    msg = f'ls-remote origin {ref} said no ref line but: {quoted} -- {cause}'
+    raise RelockFailed(msg)
+
+
 def _remote_head(root: Path) -> str:
     """The sha origin's :data:`BRANCH` holds, fetched here when absent; ``''`` when origin holds none."""
     report = run_network_verb([_GIT, '-C', str(root), 'ls-remote', 'origin', f'refs/heads/{BRANCH}'], timeout=300)
     if not report.ok:
         msg = f'origin could not be asked for {BRANCH}: {report.remedy}'
         raise RelockFailed(msg)
-    sha = (report.attempts[-1].output.split() or [''])[0] if report.attempts else ''
+    said = report.attempts[-1].output if report.attempts else ''
+    sha = _ref_sha(said)
     if sha and _git(root, 'cat-file', '-e', f'{sha}^{{commit}}')[0] != 0:
         run_network_verb([_GIT, '-C', str(root), 'fetch', '--quiet', 'origin', sha], timeout=300)
     return sha
@@ -480,7 +562,7 @@ def carry(
         rerender(tree)
         _must(tree, 'add', '--all')  # the relock's own detached tree: all it holds is the lock and the renders
         body = _body(tip, scope, lines, held)
-        _must(tree, 'commit', '-q', '-m', TITLE, '-m', body, '-m', f'{SCOPE}: {scope}')
+        _commit(tree, f'{TITLE}\n\n{body}\n\n{SCOPE}: {scope}\n')
         push(tree, lease)
     if rolling is not None:
         edit(rolling.number, body)
@@ -496,6 +578,15 @@ def _said_pr(said: str) -> str:
     if said.startswith('relocked '):
         return said.rstrip('/').rpartition('/')[2]
     return ''
+
+
+def failure_line(subject: str, failed: BaseException) -> str:
+    """The ``relock failed`` annotation of *failed*: ONE line, its own lines joined by `` | ``.
+
+    A reader of the line (the ops alert, ``dev_lab.ops.relock``) then keeps the tool output a multi-line cause carries.
+    """
+    said = ' | '.join(line.strip() for line in str(failed).splitlines() if line.strip())
+    return f'::error title=relock failed::{subject}: {said}'
 
 
 def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
@@ -534,7 +625,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None) -> int:
     except (OSError, ValueError) as failed:  # RelockFailed, a forge call, a refused cadence
         subject = f'the {policy.integration} lock could not be relocked'
         sound(Alarm(DRIFT, repo, subject, f'{failed}\nthe next scheduled run tries afresh', about='relock'), root=root)
-        emit(f'::error title=relock failed::{subject}: {failed}', err=True)
+        emit(failure_line(subject, failed), err=True)
         code = 1
     if (finding := relock_finding(root)) is not None:
         sound(alarm_of(repo, finding), root=root)

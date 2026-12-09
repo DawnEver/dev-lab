@@ -218,3 +218,11 @@ def test_a_real_pytest_subprocess_is_read_by_every_reader(tmp_path: Path, flag: 
     assert counts.get('passed') == 1, counts
     assert counts.get('failed') == 1, counts
     assert markers_in(plain) == (), run.stdout
+
+
+def test_a_set_diff_quoting_the_timeout_marker_is_not_a_timeout() -> None:
+    """A failure summary reprints its assertion unindented; only pytest-timeout's own ``+`` banner is a death."""
+    echoed = "assert {'+ Timeout +', 'Killed'} == {'+ Timeout +'}\n" + COMPLETE
+    assert markers_in(echoed) == ()
+    died = '++++++++++++++++ Timeout ++++++++++++++++\n'
+    assert markers_in(died) == ('+ Timeout +',)

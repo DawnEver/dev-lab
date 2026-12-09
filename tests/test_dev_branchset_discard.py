@@ -121,3 +121,48 @@ def test_an_unlanded_commit_still_needs_approval(lane: Path) -> None:
     code, line = discard(lane, _DECLARED, 'lane/x', '', quiet_s=0)
     assert code == 1
     assert '--approved' in line
+
+
+def test_a_non_local_branch_names_the_origin_doors(lane: Path) -> None:
+    """An origin-only branch is told the origin doors: branchprune delete (landed), discard (approved)."""
+    code, line = discard(lane, _DECLARED, 'lane/nowhere', _WORDS, quiet_s=0)
+    assert code == 1
+    assert 'branchprune delete lane/nowhere' in line, line
+    assert 'branchprune discard lane/nowhere --approved' in line, line
+
+
+def test_cjk_approval_words_round_trip_byte_exact_through_a_cp1252_pipe(
+    lane: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MEASURED 2026-12-07: a CJK approval was recorded as '????' -- the door echoed it through a cp1252 pipe."""
+    import io  # noqa: PLC0415
+    import sys  # noqa: PLC0415
+
+    from dev_lab.dev import branchset  # noqa: PLC0415
+
+    words = '\u540c\u610f\u5220\u9664 lane'  # CJK written as escapes: tracked source carries no CJK
+    raw = io.BytesIO()
+    pipe = io.TextIOWrapper(raw, encoding='cp1252', write_through=True)
+    monkeypatch.setattr(sys, 'stdout', pipe)
+    monkeypatch.setattr(branchset, 'declared_branchset', lambda _root: _DECLARED)
+    monkeypatch.setattr(branchset, 'discard', lambda _r, _b, name, said: (0, f'discarded {name} -- approved: "{said}"'))
+    assert branchset.main(['--root', str(lane), '--discard', 'lane/x', '--approved', words]) == 0
+    pipe.flush()
+    assert f'approved: "{words}"'.encode() in raw.getvalue(), raw.getvalue()
+
+
+def test_words_lost_on_the_argv_are_refused_and_a_utf8_file_carries_them(
+    lane: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Git Bash hands Windows Python '????' for CJK argv: never recorded so; the --approved-file door is named."""
+    from dev_lab.dev import branchset  # noqa: PLC0415
+
+    got: list[str] = []
+    monkeypatch.setattr(branchset, 'declared_branchset', lambda _root: _DECLARED)
+    monkeypatch.setattr(branchset, 'discard', lambda _r, _b, _name, said: (got.append(said), (0, 'ok'))[1])
+    assert branchset.main(['--root', str(lane), '--discard', 'lane/x', '--approved', '????']) == 2
+    assert '--approved-file' in capsys.readouterr().err
+    words = tmp_path / 'words.txt'
+    words.write_bytes('\u540c\u610f'.encode())
+    assert branchset.main(['--root', str(lane), '--discard', 'lane/x', '--approved-file', str(words)]) == 0
+    assert got == ['\u540c\u610f']

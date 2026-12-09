@@ -1,4 +1,4 @@
-"""``dev_lab.dev.scratch list|clear|claim|stop``: who made each scratch entry, the stop that names it, and the door.
+"""``dev_lab.dev.scratch list|discard|claim|stop``: who made each scratch entry, the stop that names it, and the door.
 
 Details: docs-src/dev/refusals.md#recursive-delete.
 """
@@ -168,8 +168,8 @@ def test_the_stop_names_only_what_this_session_made(tmp_path, capsys) -> None:
     assert 'scratch/ours' in reason
     assert 'salvage1125' not in reason
     assert 'unnamed' not in reason
-    assert 'dev_lab.dev.scratch clear' in reason
-    assert '--keep' in reason
+    assert 'scratch/ours: promote-memory: move its content to .claude/memory/' in reason
+    assert 'dev_lab.dev.scratch discard scratch/ours --as promoted' in reason
     assert _stop(tmp_path, session='other-session') == 0
     reason = _reason(capsys)
     assert 'scratch/salvage1125' in reason
@@ -208,45 +208,17 @@ def test_the_record_of_a_former_entry_never_captures_a_new_one_of_the_same_name(
     assert owners(tmp_path)['never.txt'].session == 'this-session'
 
 
-def test_clear_with_no_names_takes_only_this_sessions_entries(tmp_path, monkeypatch, capsys) -> None:
-    _repo(tmp_path)
-    _write(tmp_path, 'scratch/probe.py')
-    _write(tmp_path, 'scratch/keepme/x.txt')
-    _plant(tmp_path, 'scratch/clone/x.txt')
-    _shell(tmp_path, 'git init scratch/clone')
-    _nested_repo(tmp_path)
-    _write(tmp_path, 'scratch/theirs.py', session='other-session')
-    _plant(tmp_path, 'scratch/unnamed.py')
-    _plant(tmp_path, 'src/outside.py')
-    monkeypatch.chdir(tmp_path)
-    assert main(['clear']) == 2  # no --yes: it names what would go and deletes nothing
-    assert 'scratch/probe.py' in capsys.readouterr().out
-    assert (tmp_path / 'scratch/probe.py').exists()
-    assert main(['clear', '--keep', 'keepme', '--yes']) == 0
-    names = sorted(p.name for p in (tmp_path / 'scratch').iterdir())
-    assert names == [SCRATCH_README, 'keepme', 'theirs.py', 'tracked.txt', 'unnamed.py']
-    assert (tmp_path / 'src/outside.py').exists()
-    assert 'scratch/clone' in capsys.readouterr().out
-    assert main(['clear', 'tracked.txt', '--yes']) == 2  # a tracked file is never an entry
-    assert (tmp_path / 'scratch/tracked.txt').exists()
-
-
-def test_clear_REFUSES_another_live_sessions_entry_naming_its_owner_and_the_door(tmp_path, monkeypatch, capsys) -> None:
-    """PLANTED CONTROL: by name, another live session's entry is refused -- however quiet -- until the user approves."""
+def test_discard_REFUSES_another_live_sessions_entry_naming_its_owner(tmp_path, monkeypatch, capsys) -> None:
+    """PLANTED CONTROL: by name, another live session's entry is refused however quiet; no approval reaches past it."""
     _repo(tmp_path)
     _write(tmp_path, 'scratch/salvage1125/f.txt', session='other-session')
     _age(tmp_path / 'scratch/salvage1125', 2 * RECENT_S)
-    _write(tmp_path, 'scratch/mine.txt')
     monkeypatch.chdir(tmp_path)
-    assert main(['clear', 'salvage1125', 'mine.txt', '--yes']) == 2
-    out = capsys.readouterr().out
-    assert 'scratch/salvage1125 belongs to live session other-session' in out
-    assert '--approved' in out
+    assert main(['discard', 'scratch/salvage1125', '--as', 'promoted']) == 2
+    assert 'scratch/salvage1125 belongs to live session other-session' in capsys.readouterr().out
     assert (tmp_path / 'scratch/salvage1125/f.txt').exists()
-    assert (tmp_path / 'scratch/mine.txt').exists()  # the whole clear is refused
-    assert main(['clear', 'salvage1125', '--approved', ' ', '--yes']) == 2  # an empty approval approves nothing
-    assert main(['clear', 'salvage1125', '--approved', 'the user: drop salvage1125', '--yes']) == 0
-    assert not (tmp_path / 'scratch/salvage1125').exists()
+    _gone('other-session')
+    assert main(['discard', 'scratch/salvage1125', '--as', 'promoted']) == 0
     assert 'salvage1125' not in owners(tmp_path)
 
 
@@ -288,71 +260,6 @@ def test_a_gone_sessions_entry_is_reported_to_the_integrator_only(tmp_path, caps
     assert 'working.txt' not in reason
     assert 'fresh.txt' not in reason
     assert 'integrator' in reason
-
-
-def test_keep_acks_an_entry_so_no_stop_names_it_and_refuses_another_live_sessions(
-    tmp_path, monkeypatch, capsys
-) -> None:
-    _repo(tmp_path)
-    _write(tmp_path, 'scratch/evidence.txt')
-    _write(tmp_path, 'scratch/theirs.txt', session='other-session')
-    _write(tmp_path, 'scratch/left.txt', session='gone-session')
-    _age(tmp_path / 'scratch/left.txt', 2 * RECENT_S)
-    _gone('gone-session')
-    monkeypatch.chdir(tmp_path)
-    assert main(['clear', '--keep', 'evidence.txt']) == 0
-    assert main(['clear', '--keep', 'theirs.txt']) == 2
-    assert 'other-session' in capsys.readouterr().out
-    assert _stop(tmp_path) == 0
-    assert capsys.readouterr().out == ''
-    assert (tmp_path / 'scratch/evidence.txt').exists()
-    monkeypatch.setenv(SESSION_ENV, 'integrator-session')
-    assert _report(tmp_path, 'integrator-session') == 0
-    assert 'scratch/left.txt' in _message(capsys)
-    assert main(['clear', '--keep', 'left.txt']) == 0
-    capsys.readouterr()
-    assert _stop(tmp_path, session='integrator-session') == 0
-    assert _report(tmp_path, 'integrator-session') == 0
-    assert capsys.readouterr().out == ''
-    assert _stop(tmp_path, session='other-session') == 0
-    assert 'scratch/theirs.txt' in _reason(capsys)
-
-
-def test_a_no_names_clear_says_what_it_left_and_all_takes_it_with_approval(tmp_path, monkeypatch, capsys) -> None:
-    """dev-lab#1124: a no-names clear with nothing of its own exited 0 silent beside unowned entries.
-
-    PLANTED CONTROLS: ``--all`` without approval refuses; a live session's entry survives ``--all``.
-    """
-    _repo(tmp_path)
-    _plant(tmp_path, 'scratch/unowned.py')
-    _write(tmp_path, 'scratch/stale.py', session='gone-session')
-    _gone('gone-session')
-    _write(tmp_path, 'scratch/theirs.py', session='other-session')
-    monkeypatch.chdir(tmp_path)
-    assert main(['clear', '--yes']) == 0
-    out = capsys.readouterr().out
-    assert '2 untracked scratch entries of no live session kept' in out, out
-    assert '--all --approved' in out
-    assert (tmp_path / 'scratch/unowned.py').exists()
-    assert main(['clear', '--all', '--yes']) == 2  # PLANTED CONTROL: no approval, nothing cleared
-    assert '--approved' in capsys.readouterr().out
-    assert (tmp_path / 'scratch/unowned.py').exists()
-    assert main(['clear', '--all', '--approved', 'the user: clear it all', '--yes']) == 0
-    assert not (tmp_path / 'scratch/unowned.py').exists()
-    assert not (tmp_path / 'scratch/stale.py').exists()
-    assert (tmp_path / 'scratch/theirs.py').exists(), "PLANTED CONTROL: a live session's entry stays"
-    assert main(['clear', '--yes']) == 0
-    assert 'nothing to clear' in capsys.readouterr().out
-
-
-def test_clear_with_no_native_session_refuses_without_names(tmp_path, monkeypatch, capsys) -> None:
-    _repo(tmp_path)
-    _plant(tmp_path, 'scratch/probe.py')
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.delenv(SESSION_ENV)
-    assert main(['clear', '--yes']) == 2
-    assert (tmp_path / 'scratch/probe.py').exists()
-    assert 'name' in capsys.readouterr().out
 
 
 def test_list_says_whose_each_entry_is(tmp_path, monkeypatch, capsys) -> None:
@@ -427,12 +334,13 @@ def test_discard_removes_a_directory_this_session_owns_and_refuses_one_it_does_n
     (tmp_path / 'scratch/hbprobe1/.git/config').chmod(stat.S_IREAD)
     _write(tmp_path, 'scratch/theirs/x.py', session='other-session')
     _plant(tmp_path, 'src/pkg/x.py')
-    assert main(['discard', 'scratch/theirs']) == 2  # PLANTED CONTROL: another live session's entry survives
+    # PLANTED CONTROL: another live session's entry survives
+    assert main(['discard', 'scratch/theirs', '--as', 'promoted']) == 2
     assert (tmp_path / 'scratch/theirs/x.py').exists()
-    assert main(['discard', 'src/pkg']) == 2  # PLANTED CONTROL: never a directory outside scratch
-    assert main(['discard', 'scratch/hbprobe1/.git']) == 2  # only a top-level entry, as clear names them
-    assert main(['discard', 'scratch']) == 2
+    assert main(['discard', 'src/pkg', '--as', 'promoted']) == 2  # PLANTED CONTROL: never a directory outside scratch
+    assert main(['discard', 'scratch/hbprobe1/.git', '--as', 'promoted']) == 2  # only a top-level entry
+    assert main(['discard', 'scratch', '--as', 'promoted']) == 2
     assert (tmp_path / 'src/pkg/x.py').exists()
-    assert main(['discard', 'scratch/hbprobe1/']) == 0
+    assert main(['discard', 'scratch/hbprobe1/', '--as', 'promoted']) == 0
     assert not (tmp_path / 'scratch/hbprobe1').exists()
     assert (tmp_path / 'scratch/tracked.txt').exists()
