@@ -12,7 +12,8 @@ the change is off the trunk. The user's consent is collected afterwards in ONE b
 ONLY the trunk: :func:`unreceipted` is what ``integrate promote`` refuses on, naming every change still unsettled. A
 changed ``[frozen]`` row is settled by a receipt covering it (per-row receipts, PROPOSED,
 :mod:`dev_lab.dev._frozen_receipts`); a rows grant by the user's ratification of its forum row (it then reads as a
-user ruling) or by a receipt covering its rows.
+user ruling) or by a receipt covering its rows. Since user ruling D82 it is THE frozen gate: every receipt, pin and
+rows citation the commit hooks and break-glass once judged at landing is judged here, once, over the promoted span.
 """
 
 from __future__ import annotations
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from dev_lab.dev._frozen_receipts import Row
+    from dev_lab.dev.frozen import Freeze
 
 __all__ = [
     'BATCH_DOOR',
@@ -207,11 +209,65 @@ def unreceipted(root: Path, trunk: str | None, sha: str, journal: Callable[[str]
     ]
     held, _ = _frozen_receipts.covered(repo, receipt, frozen.issuer_key())
     listed = git_or_none(root, 'log', '--format=%H%x01%B%x00', sha, *([f'^{trunk}'] if trunk else []))
+    messages: list[str] = []
     for entry in filter(None, (listed or b'').decode('utf-8').split('\0')):
         commit, _, message = entry.strip().partition('\x01')
+        messages.append(message)
         if found := grants([message]):
             problems += _unratified(root, commit, found, rows=freeze.rows, held=held, journal=journal)
+    base = fork.decode().strip() if fork else None
+    return problems + _span_problems(root, (base, sha), (before, freeze), held, messages)
+
+
+def _span_problems(
+    root: Path, span: tuple[str | None, str], freezes: tuple[Freeze | None, Freeze], held: set[Row], messages: list[str]
+) -> list[str]:
+    """What the commit gates judged at landing before user ruling D82, judged once over the promoted span instead.
+
+    A pinned path the span touches must match its pin at the tip (:func:`dev_lab.dev.frozen.judge`); a RULED
+    rows-mode row it changes, uncovered by a receipt, must be cited by a ``User-Ruling`` or ``Forum-Pass`` trailer
+    of the span (a forum grant is then judged by :func:`_unratified`).
+    """
+    from dev_lab.dev import _frozen_rows, frozen  # noqa: PLC0415 -- the freeze judgment
+    from dev_lab.dev._frozen_receipts import Row  # noqa: PLC0415 -- the freeze modules import this one
+    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
+
+    (base, sha), (before, freeze) = span, freezes
+    diff = git_or_none(root, '-c', 'core.quotepath=off', 'diff', '--name-only', '-z', base or _EMPTY_TREE, sha)
+    names = [n for n in (diff or b'').decode('utf-8').split('\0') if n]
+    pinned = frozenset({*(before.frozen if before else ()), *freeze.frozen, frozen.RECEIPT_FILE})
+    problems: list[str] = []
+    if any(_covers(pinned, n) for n in names):
+        problems += [f'{sha[:12]}: {p}' for p in frozen.judge(freeze, lambda p: _object(root, sha, p))]
+    if not (base and freeze.rows) or _frozen_rows.citations(messages) or grants(messages):
+        return problems
+    for name in sorted(n for n in names if n.endswith('.toml') and _covers(freeze.rows, n)):
+        old, new = _at(root, base, name), _at(root, sha, name)
+        texts = (old.decode('utf-8') if old else None, new.decode('utf-8') if new else None)
+        problems += [
+            f'{sha[:12]}: {need} -- {_frozen_rows.DOOR}'
+            for need, key, digest in _frozen_rows.changes(name, *texts)
+            if Row(name, key, digest) not in held
+        ]
     return problems
+
+
+#: git's empty tree: the base of a span with no trunk.
+_EMPTY_TREE: Final = '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
+
+
+def _covers(paths: frozenset[str], name: str) -> bool:
+    return any(name == p or name.startswith(f'{p.rstrip("/")}/') for p in paths)
+
+
+def _object(root: Path, sha: str, path: str) -> tuple[str, str] | None:
+    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
+
+    oid = git_or_none(root, 'rev-parse', '--verify', '-q', f'{sha}:{path}')
+    if oid is None:
+        return None
+    kind = git_or_none(root, 'cat-file', '-t', oid.decode().strip())
+    return (kind or b'blob').decode().strip(), oid.decode().strip()
 
 
 def _rows_changed(root: Path, commit: str, rows: frozenset[str]) -> set[Row]:

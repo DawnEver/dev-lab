@@ -50,7 +50,7 @@ from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import breakglassfrozen, breakglassstatic, frozen
+from dev_lab.dev import breakglassstatic
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, EVIDENCE_PREFIX, NOT_PARTS
@@ -85,7 +85,6 @@ __all__ = [
     'changed_paths',
     'counts_as_verdict',
     'declares',
-    'frozen_walls',
     'merge_walls',
     'ready_walls',
     'reviewed_at',
@@ -471,14 +470,6 @@ def _verdict(client: Client, pull: PullRequest) -> list[Wall]:
     )]  # fmt: skip
 
 
-def frozen_walls(root: Path, pull: PullRequest) -> list[Wall]:
-    """USER-FROZEN-FILES of *pull*'s head: an unreceipted change to a frozen path (#1269); empty when none."""
-    return [
-        Wall(frozen.RULE_ID, f'#{pull.number} head {pull.head_sha[:12]}: {"; ".join(found)}', breakglassfrozen.DOOR)
-        for found in [breakglassfrozen.problems(root, pull.base, pull.head_sha)] if found
-    ]  # fmt: skip
-
-
 def static_walls(root: Path, pull: PullRequest) -> list[Wall]:
     """OWNER-DAG and DECLARED-LAYOUT of *pull*'s head merged into its base (ruling 2026-12-02); empty when clean."""
     found = breakglassstatic.problems(root, pull.base, pull.head_sha)
@@ -492,7 +483,7 @@ def static_walls(root: Path, pull: PullRequest) -> list[Wall]:
 def breakglass_walls(root: Path, client: Client, pull: PullRequest) -> Sequence[Wall]:
     """Why *pull* may not merge by break-glass, when *root* opts in: no verdict, or no contracts review.
 
-    Admission and frozen files are the landing gate's, asked of break-glass too
+    Admission is the landing gate's, asked of break-glass too
     (:func:`dev_lab.dev.forgelanding.landing_walls`).
     """
     if not declares(root, BREAKGLASS):

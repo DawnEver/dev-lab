@@ -11,7 +11,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
   forge, the record ``forge admission`` posts): no textual conflict with the target and the evidence its diff asks
   for in the body -- a manifest gated by its own ``merge_checks`` shows its evidence through those checks, never a
   body line it cannot produce. Admission's review clause is judged by :data:`REVIEW` below, never twice.
-* ``USER-FROZEN-FILES`` -- no unreceipted change to a frozen path (:func:`dev_lab.dev.forgegates.frozen_walls`, #1269).
+* never ``USER-FROZEN-FILES``: frozen receipts act at promotion to the trunk, never at landing on integration (user
+  ruling D82, :func:`dev_lab.dev._frozen_forum.unreceipted` read by ``integrate promote``).
 * ``OWNER-DAG`` and ``DECLARED-LAYOUT`` at break-glass -- the trial-merge tree passes both static checks
   (:func:`dev_lab.dev.forgegates.static_walls`, user ruling 2026-12-02); a normal landing meets them in the tests.
 * :data:`PRODUCER` -- the repo's ``tests`` role is bound to THE producer its forge accepts (:data:`ACCEPTED`, user
@@ -26,8 +27,8 @@ serve tick and ``forge merge ready``) and break-glass's (``forge pr breakglass N
 
 BREAK-GLASS (user waves, D395/D396) bypasses the tests and the reviews -- :data:`PRODUCER`, :data:`REVIEW`,
 :data:`FIRST_REVIEW` and admission's body test-evidence clause are not asked, its opt-in
-:func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause, the frozen check
-or the owner-DAG and layout checks.
+:func:`~dev_lab.dev.forgegates.breakglass_walls` is -- and NEVER admission's merge-conflict clause or the
+owner-DAG and layout checks.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from typing import TYPE_CHECKING, Final
 from dev_lab.dev.forgeadmission import admitted
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, REVIEW_CONTEXT
 from dev_lab.dev.forgefirstreview import FIRST_REVIEW, first_review_walls
-from dev_lab.dev.forgegates import Wall, breakglass_walls, frozen_walls, static_walls
+from dev_lab.dev.forgegates import Wall, breakglass_walls, static_walls
 from dev_lab.dev.forgestatus import status_list
 from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.roles import CI, HPC, TESTS, roles_at
@@ -70,7 +71,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
     """Why *pull*'s head may not land under *root*'s declarations; empty when nothing refuses.
 
     *breakglass*: the door is a user wave, which waives the tests (the producer and the body's test evidence) and the
-    review, never a merge conflict, frozen files, an owner-DAG or a layout violation.
+    review, never a merge conflict, an owner-DAG or a layout violation.
     """
     head, record = admitted(root, client, pull.number, at=pull.head_sha)  # an --at pull is judged at its sha
     if record.empty:  # never waived, not even by a wave: there is nothing to land, and landing closes the PR
@@ -92,7 +93,6 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
             f'supply what it names (sync a conflict; put the VERDICT line in the PR body), push; python -m '
             f'dev_lab.dev.forge admission {pull.number} says the record',
         ))  # fmt: skip
-    walls += frozen_walls(root, pull)
     if breakglass:
         return [*walls, *static_walls(root, pull), *breakglass_walls(root, client, pull)]
     accepted = ACCEPTED.get(client.backend.name, HPC)
@@ -120,7 +120,7 @@ def landing_walls(root: Path, client: Client, pull: PullRequest, *, breakglass: 
 
 
 def breakglass_landing(root: Path, client: Client, pull: PullRequest) -> list[Wall]:
-    """:func:`landing_walls` as break-glass asks it: no conflict, frozen, DAG or layout fault; no tests, no review."""
+    """:func:`landing_walls` as break-glass asks it: no conflict, DAG or layout fault; no tests, no review."""
     return landing_walls(root, client, pull, breakglass=True)
 
 

@@ -34,7 +34,10 @@ read this module (no server-side protection):
 1. the agent hooks: the ``codeplace`` Write/Edit hook calls :func:`refuse_write`, and the shell deny row
    :mod:`dev_lab.dev._deny_frozen_row` asks :func:`main` ``--admit`` on a write-verb line -- a frozen file is never
    written by an agent;
-2. the pre-commit row ``frozen-files`` (``main commit``) judges the INDEX;
+2. the pre-commit row ``frozen-files`` (``main commit``) and the ``commit-msg`` row judge the INDEX, REFUSING only
+   a commit on the registered trunk: on any other branch (each lands into integration) they SAY what they found and
+   exit 0, since frozen receipts act at promotion, never at landing (user ruling D82, :data:`PROMOTION_NOTICE`;
+   ``integrate promote`` refuses through :func:`dev_lab.dev._frozen_forum.unreceipted`);
 3. the always-on family check :func:`check` judges the same index -- a CI checkout's index IS the pushed commit -- so
    the PR's own test run reds.
 
@@ -762,9 +765,33 @@ def main(argv: list[str] | None = None, *, stdin: BinaryIO | None = None, stdout
         reason = _timed_out(exc)
     if reason is None:
         return 0
+    code = 1
+    if args.mode in {'commit', 'commit-msg'} and (trunk := _deferred_to(Path.cwd())) is not None:
+        reason, code = PROMOTION_NOTICE.format(trunk=trunk) + reason, 0
     out.write(reason.encode('utf-8') + b'\n')
     out.flush()
-    return 1
+    return code
+
+
+#: Said, never refused, on a commit landing toward the integration branch (user ruling D82): the receipt gates only
+#: ``integrate promote``, the fast-forward of the trunk.
+PROMOTION_NOTICE: Final = (
+    'warning (USER-FROZEN-FILES, user ruling D82): committed -- a frozen change is judged at promotion to {trunk}, '
+    'never at landing on integration; `python -m dev_lab.dev.integrate promote` refuses it until its receipt lands:\n'
+)
+
+
+def _deferred_to(root: Path) -> str | None:
+    """The registered trunk when a commit here only lands toward integration (D82), else ``None`` (refuse now).
+
+    Every branch but the trunk lands into the registered integration branch, whose promotion judges the receipts;
+    a repo registering no integration branch has no promotion to defer to, so its commits are judged here.
+    """
+    from dev_lab.dev._frozen_since import git_or_none  # noqa: PLC0415
+
+    trunk = _frozen_forum.trunk_of(root)
+    head = git_or_none(root, 'symbolic-ref', '--quiet', '--short', 'HEAD') if trunk else None
+    return None if trunk is None or (head is not None and head.decode().strip() == trunk) else trunk
 
 
 def _commit_msg(root: Path, message: str) -> str | None:
