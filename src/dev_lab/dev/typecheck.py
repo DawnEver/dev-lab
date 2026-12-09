@@ -36,7 +36,7 @@ import sys
 import tomllib
 from collections import Counter
 from pathlib import Path, PurePosixPath
-from typing import IO, TYPE_CHECKING, Final
+from typing import IO, TYPE_CHECKING, Final, cast
 
 import lab_commons.launch as _door
 import tomlkit
@@ -55,9 +55,11 @@ __all__ = [
     'FOUND',
     'INSTALL_DOOR',
     'RULE_ID',
+    'PyrightCrashedError',
     'check',
     'command',
     'counts',
+    'crash_diagnosis',
     'main',
     'owner',
     'platform_key',
@@ -137,7 +139,16 @@ def problems(measured: Mapping[str, int], recorded: Mapping[str, int]) -> list[s
     return out
 
 
-def _recorded(root: Path) -> tuple[bool, dict[str, dict[str, int]]]:
+def _shape_door(errors: object, key: str) -> str:
+    """The door out of a malformed record: a flat ``owner -> count`` table nests under the platform measuring it."""
+    table = cast('dict[str, object]', errors) if isinstance(errors, dict) else {}
+    if table and all(isinstance(count, int) for count in table.values()):
+        body = ', '.join(f'{owner} = {count}' for owner, count in table.items())
+        return f'nest it under the platform it was measured on: {key} = {{ {body} }}'
+    return f'delete the table, then {_RECORD_DOOR.format(flag=f" --platform {key}")}'
+
+
+def _recorded(root: Path, key: str) -> tuple[bool, dict[str, dict[str, int]]]:
     """Whether *root* adopts the base (a ``[tool.pyright]`` table), and its recorded counts per platform."""
     path = root / 'pyproject.toml'
     data = tomllib.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
@@ -149,11 +160,49 @@ def _recorded(root: Path) -> tuple[bool, dict[str, dict[str, int]]]:
     if not shaped:
         msg = (
             f'[tool.dev_lab.typecheck.errors] must map platform -> {{ owner -> count >= 0 }} '
-            f'(platforms {sorted(_KEYS)}), not {errors!r}'
+            f'(platforms {sorted(_KEYS)}), not {errors!r} -- {_shape_door(cast("object", errors), key)}\n{_DETAILS}'
         )
         raise ValueError(msg)
     records = {str(k): {str(o): int(c) for o, c in r.items()} for k, r in errors.items()}
     return 'pyright' in data.get('tool', {}), records
+
+
+#: A crashed pyright's words -> the cause named and its door, first match wins (EVERY-WALL-TEACHES).
+_CRASH_CAUSES: Final = (
+    (('modulenotfounderror', 'importerror', 'no module named'), 'an import', INSTALL_DOOR),
+    (
+        ('config', 'pyproject', 'could not be parsed'),
+        'its configuration',
+        'fix [tool.pyright] in pyproject.toml (`python -m pyright` in the checkout shows the error)',
+    ),
+    (
+        ('node', 'npm', 'nodeenv'),
+        'its Node.js runtime',
+        INSTALL_DOOR + '; pyright downloads Node on first run, so a box without network needs Node on PATH',
+    ),
+)
+#: How many of a crashed pyright's lines are shown; the rest is in the checker's own run.
+_CRASH_LINES: Final = 8
+
+
+class PyrightCrashedError(RuntimeError):
+    """Pyright exited 2+ (a crash, a config or runtime error) rather than reporting counts; carries its diagnosis."""
+
+
+def crash_diagnosis(returncode: int, stderr: str, stdout: str) -> str:
+    """Pyright's own first error lines, the cause named from them and its door. Pure over its arguments."""
+    said = [line for line in (stderr.splitlines() + stdout.splitlines()) if line.strip()][:_CRASH_LINES]
+    lowered = '\n'.join(said).lower()
+    cause, remedy = 'an unclassified crash', f'run `python -m pyright` in the checkout and read its error; {_DETAILS}'
+    for words, named, door in _CRASH_CAUSES:
+        if any(word in lowered for word in words):
+            cause, remedy = named, door
+            break
+    shown = ''.join(f'  | {line}\n' for line in said) or '  | (pyright printed nothing)\n'
+    return (
+        f'{RULE_ID}: pyright exited {returncode}, a crash of the checker rather than a count; cause: {cause}\n'
+        f'{shown}Door: {remedy}\n'
+    )
 
 
 def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object]:
@@ -167,6 +216,8 @@ def _measure(root: Path, pyright: tuple[str, ...], key: str) -> dict[str, object
         check=False,
         timeout=1200,
     )
+    if done.returncode >= ERRORED:
+        raise PyrightCrashedError(crash_diagnosis(done.returncode, done.stderr or '', done.stdout or ''))
     report = json.loads(done.stdout)
     if not isinstance(report, dict):
         raise TypeError(done.stdout[:200])
@@ -189,7 +240,7 @@ def _write(root: Path, key: str, measured: Mapping[str, int]) -> None:
 def _measured(root: Path, handle: IO[str], key: str) -> tuple[dict[str, int], dict[str, dict[str, int]]] | int:
     """``(measured, records)``, or the exit code when there is nothing to judge (not adopted, or not run)."""
     try:
-        adopted, recorded = _recorded(root)
+        adopted, recorded = _recorded(root, key)
     except (OSError, ValueError) as exc:
         handle.write(f'{RULE_ID}: {exc}\n')
         return ERRORED
@@ -202,6 +253,9 @@ def _measured(root: Path, handle: IO[str], key: str) -> tuple[dict[str, int], di
         return ERRORED
     try:
         report = _measure(root, pyright, key)
+    except PyrightCrashedError as exc:
+        handle.write(str(exc))
+        return ERRORED
     except (ValueError, TypeError) as exc:
         handle.write(f'{RULE_ID}: pyright gave no JSON report ({exc})\n')
         return ERRORED

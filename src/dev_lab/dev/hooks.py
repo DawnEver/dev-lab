@@ -139,7 +139,7 @@ NEVER_BYPASSED: Final[Mapping[str, str]] = MappingProxyType(
 #: The door every bypassable refusal names, its rule id in place of ``{rule}``: one line, rendered once, here.
 _BYPASS_DOOR: Final = (
     "Bypass only by the user's TOTP, time-boxed: {python} -m dev_lab.dev.hookbypassdoor preflight "
-    '{rule}:<host-or-target> --hours <=8, then its grant --code <their code>.'
+    '{rule}:<host-or-target> --hours <=8, then its grant (it says READY: only then ask for the code).'
 )
 
 

@@ -6,10 +6,11 @@ decision), ``O<n> open`` / ``O<n> closed`` (an item) or ``Q<n> asked|presented|r
 a user ruling, :class:`Ask`, PROPOSED). Only ``D<n>``, ``O<n> open`` and ``Q<n> asked`` MINT an id. A decision may carry
 DATA in one bracket after its id, ``D<n> [standing; supersedes D78:5, D278]``: ``standing`` makes it a standing order
 (the broadcast body, :mod:`dev_lab.dev._task_broadcast`) and ``supersedes`` names the rows or items ``D<n>:<item>`` it
-replaces (workflow design 4.1). A decision in the USER'S OWN WORDS carries the marker :data:`USER_RULING`, written only
-by :func:`ruled` from words proven typed by the user (:func:`dev_lab.dev.taskproof.user_said`), which keeps them at
-the row's end (:func:`words_of`). :func:`superseded` derives the latest replacement of every cited id and
-:func:`rulings` the topic read; the supersede link is never parsed from prose.
+replaces (workflow design 4.1), or one question ``D<n>:<slug>:Q<n>`` a batch decision answered (PROPOSED). A
+decision in the USER'S OWN WORDS carries the marker :data:`USER_RULING`, written only by :func:`ruled` from words
+proven typed by the user (:func:`dev_lab.dev.taskproof.user_said`), which keeps them at the row's end
+(:func:`words_of`). :func:`superseded` derives the latest replacement of every cited id and :func:`rulings` the topic
+read; the supersede link is never parsed from prose.
 
 THE LEDGER IS MERGED BY UNION (``.gitattributes``: ``JOURNAL.md merge=union``), so two machines' journals can mint
 one id twice. :func:`scan` reads TOLERANTLY -- every repeat recorded with its 1-based line and the next free id of
@@ -60,8 +61,10 @@ QUESTION: Final = re.compile(r'^Q(\d+) (asked|presented|ruled|withdrawn)(?: \[([
 #: The separator of a question's parts in its text: the question, ``why: ...`` and each ``(<letter>) <option>``.
 _PART: Final = ' -- '
 _OPTION: Final = re.compile(r'^\(([a-z])\) (.+)$')
-#: One cited id in a ``supersedes`` mark: a decision ``D<n>`` or one of its items ``D<n>:<item>``.
-CITED: Final = re.compile(r'D(\d+)(?::(\d+))?')
+#: One cited id in a ``supersedes`` mark: a decision ``D<n>``, one of its numbered items ``D<n>:<item>``, or one
+#: question of a batch decision ``D<n>:<slug>:Q<n>`` (a SCOPED supersede, PROPOSED, c164207): only that item is
+#: replaced and the rest of the row stands.
+CITED: Final = re.compile(r'D(\d+)(?::(\d+|[a-z0-9][a-z0-9-]*:Q\d+))?')
 #: A decision in the user's own words: ``(user) ...``, ``user: ...`` or ``USER RULING ...``, optionally behind its
 #: own id, or a ``(user``/``(user,`` parenthesis inside the row's FIRST SENTENCE, e.g. a title's (``Vendor words out of
 #: the case (user, 2026-11-28; ...``, #1872). The prefix stops at a sentence end, a colon or any quote, so a later
@@ -267,7 +270,8 @@ def _marks(n: int, journal: Journal, replaced: dict[str, int]) -> tuple[bool, st
     """Whether D*n* is wholly superseded, and its status mark (``LIVE``, ``SUPERSEDED by D<m>``, item marks)."""
     if (whole := replaced.get(f'D{n}')) is not None:
         return True, f'SUPERSEDED by D{whole}'
-    items = sorted((int(c.split(':')[1]), m) for c, m in replaced.items() if c.startswith(f'D{n}:'))
+    scoped = ((c.split(':', 1)[1], m) for c, m in replaced.items() if c.startswith(f'D{n}:'))
+    items = sorted(scoped, key=lambda im: (not im[0].isdigit(), int(im[0]) if im[0].isdigit() else 0, im[0]))
     if items:
         return False, ', '.join(f'item {i} SUPERSEDED by D{m}' for i, m in items)
     cites = journal.supersedes.get(n)

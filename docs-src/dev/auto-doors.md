@@ -97,6 +97,10 @@ deny rule's ID to the command that repo offers as its exit. Both clients are ren
 
 No rendering may promise a raw verb (`promises_raw`).
 
+Every `main` door the classifier is told about also renders its narrow `permissions.allow` row (user ruling
+D608): the classifier may refuse prose even after the user's words, the row does not. A door keeps its own bounds
+in code -- `forge pr breakglass` still needs the integrator role, an open wave and `--at` the current head.
+
 ## Auto-mode prose: `<repo>/.claude/automode.json` (machine-local, never committed)
 
 Claude Code reads `autoMode` only from user, managed or `--settings` files, so the user's launcher passes a trusted

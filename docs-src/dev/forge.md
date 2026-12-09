@@ -51,7 +51,7 @@ Each tick it:
 6. ON THE ONE POLLER of the repo ([one poller per repo](#one-poller-per-repo)): closes landed PRs, prunes
    merged branches and old records, tidies the issues, raises starved parts, keeps one forge issue per
    integration row (prompting the session whose row it is when it writes one, [integration alarm](#alarms));
-   it never relocks -- each forge's CI does (`relock.yml`, user ruling D129);
+   it never relocks -- the bound relock executor does (`relock.yml` on GitHub, the ops host on Gitea, D129, D139);
 7. ON EVERY HOST, poller or not, runs the PR review where its declared command can run (a host whose
    `[runtimes]` cannot fill or start it says so once and reads no PR; the head's claim keeps one review
    per head across hosts; a head held over its cap is the integrator's takeover,
@@ -139,14 +139,16 @@ What every host still reads, kept small:
   checked-out sha; no pre-push row reads the lock, user ruling 2026-10-24) a commit
   that commits no lock, or that holds a requirement below the newest (an upper bound, an exact
   pin, a git rev) with no reason on its line or the comment line above. A reasoned range is the only way to
-  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the forge's
-  own CI (user ruling D129, 2026-12-05) -- the rendered `relock.yml`, hourly and on `workflow_dispatch`, on GitHub
-  Actions for a GitHub repo and on the Gitea Actions `light` runner for a Gitea repo, never a serve host, HPC account
-  or workstation -- relocks `origin/<integration>` LOCK-ONLY (`dep --lock-upgrade --lock-only`: no environment of the
-  repo is built; a due render runs under a dev-lab-only kit of the new pin) through THE one rolling `pr/relock` pull
-  request (`dev_lab.dev.relock`; user ruling 2026-11-05), pushed with the job token. A relock that did not happen
+  stay below latest. Every commit is judged on its pin alone (user ruling 2026-10-22): freshness is ONE party's job, the
+  family-bound `relock` executor -- for a GitHub repo its own CI by default (user rulings D129, D131: the rendered
+  `relock.yml`, hourly and on `workflow_dispatch`), for a Gitea repo, which carries no relock workflow, the hourly
+  `[ops.relock]` duty of the ops host `[roles.gitea] relock = { host = "<name>" }` names (user ruling D139,
+  `dev_lab.ops.relock`), never a serve tick, HPC account or workstation -- relocks `origin/<integration>` LOCK-ONLY
+  (`dep --lock-upgrade --lock-only`: no environment of the repo is built; a due render runs under a dev-lab-only kit
+  of the new pin) through THE one rolling `pr/relock` pull request (`dev_lab.dev.relock`; user ruling 2026-11-05),
+  pushed with the job token or the ops host's forge identity. A relock that did not happen
   -- an in-house sibling ahead past `[tool.dev_lab.drift] max_behind` and no relock commit inside it -- is the drift
-  census's `relock` finding (`dev_lab.dev.drift.relock_finding`), naming the dispatch as its door: a run that finds the lock stale again rebuilds it on the current
+  census's `relock` finding (`dev_lab.dev.drift.relock_finding`), naming a run of the relock as its door: a run that finds the lock stale again rebuilds it on the current
   integration tip and force-pushes it with a lease, so at most one relock PR exists and it carries the newest
   resolution. In-house siblings (a git source following a line) move at the next tick; third-party moves (index
   packages, the Rust toolchain, the uv pin) wait for `[tool.dev_lab.relock] third_party_every` (default `1 day`),
@@ -584,6 +586,38 @@ identity. The mechanism is the module docstring of
   branch glob to gitea usernames (`jmag = ["alice"]`, `"lane/*" = ["bob"]`); each matching owner is
   @-mentioned in a `cc` line closing the issue body. No table, no mentions; a malformed name is refused.
 - A run's declared outputs travel separately, through [the artifact store](artifacts.md).
+
+## The native follows the tree (PROPOSED)
+
+A shared venv's native extension was built from whatever the trunk was at its last bootstrap, so after every Rust
+land it is stale: verify refuses it (`buildidentity.refusal`), a production verb crashes on a symbol the old binary
+lacks, and a seat that never builds native (D73, a source-only lane) has no door. What exists already: the build
+identity (`dev_lab.dev.buildidentity`, a hash of the native's tracked inputs, stamped into its `.dist-info`) names
+which binary a tree needs; `nativelane` publishes a Python-only env when a seat does not build; `nativescope` admits
+a targeted run that imports no native. `nativewheels` is for EXTERNAL users -- GitHub runners, trunk-keyed rolling
+releases, one version per name -- so it cannot key a binary by tree and a Gitea repo cannot render it.
+
+The smallest complete path, keyed by the identity that already exists:
+
+- **Switch.** `[tool.dev_lab.native] prebuilt = true` in the repo's `pyproject.toml`; absent, nothing changes.
+- **Publish.** After the native part (`tests/rust`) passes at an integration tip, the forge serve host that produced
+  it runs `python -m dev_lab.dev.nativeprebuilt publish`: it builds each declared native's wheel from the clean tree
+  (cargo `--locked`) and attaches it to the records home as `native-<identity>-<sha256[:16]>-<wheel>.zip` (a wheel
+  is a zip; Gitea refuses a `.whl` attachment). The identity is the key, the digest is checked on fetch. One host per platform the seats run on publishes (today Windows).
+- **Fetch.** `dep --sync` / `--bootstrap` (and so `venvfollow`, which runs it) asks for a fitting wheel of each
+  declared native whose stamp is not the tree's. With all of them it syncs the Python env without the natives,
+  installs the wheels into that env and stamps them; each carries a `BUILD_SOURCE` marker so the env key and verify
+  judge it as that tree's build. Wheels are cached under `.venvs/prebuilt/<identity>/`.
+- **No wheel yet.** A native-capable seat builds locally, as today. A no-build seat publishes the Python env and
+  hears `NATIVE-PREBUILT-ABSENT`, naming the door: push and read `tests/rust`, or ask the CC (D632) to publish.
+
+Built: the fetch side (`dev_lab.dev.nativeprebuilt`, `_dep_bootstrap.in_phases`), the publish verb, and its
+automatic run: the serve host's producer, after a `tests/rust` PASS at the integration tip, publishes from that clean
+tree before removing it (`nativeprebuilt.after_pass`), only an identity not yet held for its platform -- so a Rust
+tree change publishes once and any other land rebuilds nothing; a failed publication is said, never a changed verdict.
+Open for the receipt: (2) a retention row for `native-*` assets (they are not run records, so `forge records prune` keeps them -- keep the
+newest N identities); (3) `venvfollow` keying its staleness by the native identity too, so a Rust land alone (no
+`uv.lock` move) starts a follow -- today a seat follows at its next `dep --sync`.
 
 ## Issues and pull requests: the door
 

@@ -17,10 +17,11 @@ from pathlib import Path
 import pytest
 from lab_commons.hpc.grants import Grant
 
+from dev_lab.dev import claudesettings
 from dev_lab.dev._dep_aftersync import refresh_automode
 from dev_lab.dev._famconfig_rows import GITIGNORE_CLAUDE_SECTION
 from dev_lab.dev.agent_wiring import WIRING
-from dev_lab.dev.agentpolicy import POLICY, USER
+from dev_lab.dev.agentpolicy import MAIN, POLICY, USER
 from dev_lab.dev.autodoors import claude_rows, codex_rules, doors
 from dev_lab.dev.automode import (
     _ENVIRONMENT,
@@ -35,6 +36,7 @@ from dev_lab.dev.automode import (
     refresh,
     spelled_commands,
 )
+from dev_lab.dev.doorrows import allow_rows
 from dev_lab.dev.famtests.visibility import plant_checkout
 from dev_lab.dev.workstationregistry import LAYOUT, ONEDRIVE_ROOTS
 
@@ -378,3 +380,24 @@ def test_a_declared_cli_door_is_a_classifier_intent_and_says_whether_it_acts(tmp
     spelled = '\n[tool.dev_lab.cli_doors]\ndoors = [{verb = ["x"], why = "run `python -m planted x`"}]\n'
     with pytest.raises(ValueError, match='spell a command'):
         automode(_repo(tmp_path / 'b', spelled), _FLEET)
+
+
+def test_every_privileged_automode_door_has_its_deterministic_allow_rule() -> None:
+    """D608: a main-only door the classifier is told about is also a deterministic ``permissions.allow`` row.
+
+    The classifier judges prose and can refuse even after the user's words (it blocked ``forge pr breakglass``);
+    the rendered row lets the door run without it. Both derive from POLICY; the door's own bounds (role, open
+    wave, ``--at`` the current head) stay in its code.
+    """
+    root = Path(__file__).resolve().parents[1]
+    allow = set(claudesettings.document(root)['permissions']['allow'])
+    committed = set(
+        json.loads((root / '.claude' / 'settings.json').read_text(encoding='utf-8'))['permissions']['allow']
+    )
+    privileged = [door for door in POLICY if door.actor == MAIN and door.argv and door.intent in INTENTS]
+    assert any(door.argv[3:5] == ('pr', 'breakglass') for door in privileged)
+    missing = {
+        ' '.join(door.argv): [row for row in allow_rows(door.argv) if row not in allow or row not in committed]
+        for door in privileged
+    }
+    assert {door: rows for door, rows in missing.items() if rows} == {}

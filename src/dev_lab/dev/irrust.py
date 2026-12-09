@@ -20,8 +20,10 @@ import re
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev._ir_errors import refuse
+from dev_lab.dev._ir_metadata import member
 from dev_lab.dev._irrust_metadata import metadata, rust_str
 from dev_lab.dev._irrust_runtime import RUNTIME_RS
+from dev_lab.dev.ircheck import boxed
 from dev_lab.dev.irmodel import CONSTANTS_MODULE
 from dev_lab.dev.irpython import FINGERPRINT_PREFIX, fingerprint
 from dev_lab.dev.irrustpy import PY_RUNTIME_RS, enum_py, id_py, record_py
@@ -152,8 +154,10 @@ def _canonicalize(ir: IR, record: Record, here: str) -> list[str]:
     return lines
 
 
-def _field_line(ir: IR, f: Field, here: str) -> list[str]:
+def _field_line(ir: IR, f: Field, here: str, owner: str) -> list[str]:
     rust = _rust_type(ir, f, f.type, here)
+    if boxed(ir, owner, f):
+        rust = f'Box<{rust}>'
     attributes = []
     if f.type.kind == 'array':
         module = 'opt_array' if f.optional else 'array'
@@ -176,7 +180,7 @@ def _record(ir: IR, module: Module, record: Record) -> list[str]:
         lines.append('#[serde(deny_unknown_fields)]')
     lines.append(f'pub struct {name} {{')
     for f in record.fields:
-        lines += _field_line(ir, f, module.name)
+        lines += _field_line(ir, f, module.name, f'{module.name}.{name}')
     if record.rest:
         lines += [f'    /// Every undeclared key, a `foreign:{record.rest}` value its owner validates.']
         lines += ['    #[serde(flatten)]', '    pub rest: serde_json::Map<String, serde_json::Value>,']
@@ -246,7 +250,7 @@ def _module(ir: IR, module: Module) -> list[str]:
     for enum in module.enums.values():
         lines += ['', '#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]']
         lines.append(f'pub enum {enum.name} {{')
-        lines += [f'    #[serde(rename = "{v}")]\n    {_camel(v)},' for v in enum.values]
+        lines += [f'    #[serde(rename = "{v}")]\n    {_camel(member(v))},' for v in enum.values]
         lines.append('}')
         lines += enum_py(ir, module, enum, _camel)
     path = functools.partial(_path, ir, here=module.name)

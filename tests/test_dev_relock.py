@@ -25,6 +25,7 @@ from dev_lab.dev._relock_lockfile import DEFAULT_LINE, dist_of, floated, in_hous
 from dev_lab.dev.forgealarm import DRIFT, PROMPTS, Alarm
 from dev_lab.dev.forgesync import relock_floating
 from dev_lab.dev.forgework import Client, PullRequest
+from dev_lab.dev.labsession import ORIGIN_HOST
 from dev_lab.dev.lanepolicy import Policy
 from dev_lab.dev.lockcheck import UV_PIN
 from dev_lab.dev.locklag import LAG_WINDOW, Lag, _behind, floating_lag, hours, lag_of
@@ -576,6 +577,29 @@ def test_a_relock_commit_is_the_forges_and_carries_no_session(monkeypatch, tmp_p
     assert 'PATH' in {key.upper() for key in seen['env']}
 
 
+def test_a_relock_commit_runs_the_family_commit_stage_and_carries_its_stamp(world: tuple[Path, Path, str]) -> None:
+    """HOOKS-ARE-WIRED: a relock commit carries the ``Forge-Host`` stamp the head gate's ``hooks-wired`` reads.
+
+    It commits where no hook is installed (a CI runner), so it runs the commit-msg stage itself, or every relock PR
+    reads unwired.
+
+    The world opts in to the family hooks (``[tool.dev_lab.hooks]``): a repo that does not runs no stage at all.
+    PLANTED control: the integration commit made with no stage carries none.
+    """
+    clone, origin, _ = world
+    with (clone / 'pyproject.toml').open('a', encoding='utf-8') as pyproject:
+        pyproject.write('\n[tool.dev_lab.hooks]\n')
+    _git(clone, 'commit', '-q', '-am', 'opt in to the family hooks')
+    _git(clone, 'push', '-q', 'origin', 'HEAD:integrate/main')
+    _git(clone, 'fetch', '-q', 'origin')
+    sha = _git(clone, 'rev-parse', 'origin/integrate/main')
+    _carry(clone, _Forge(), resolve=_stale)
+    stamp = f'--format=%(trailers:key={ORIGIN_HOST},valueonly)'
+    assert _git(origin, 'log', '-1', stamp, BRANCH).strip(), 'the relock commit names its origin host'
+    assert _git(origin, 'log', '-1', stamp, sha).strip() == ''
+    assert _scope(origin) == 'full', 'the stage keeps the relock trailer'
+
+
 def test_a_toolchain_behind_the_newest_stable_is_carried_like_a_stale_lock(world: tuple[Path, Path, str]) -> None:
     """User ruling 2026-10-25: the forge refreshes ``rust-toolchain.toml`` by the same pull request as the lock."""
     clone, origin, _ = world
@@ -638,17 +662,27 @@ def test_a_tree_without_its_venv_is_refused_not_rendered_with_this_interpreter(t
 
 def test_rerender_runs_every_due_renderer_with_the_trees_interpreter_and_names_a_failure(tmp_path: Path) -> None:
     """PLANTED CONTROL: a tree with no generated file runs nothing, so it needs no interpreter at all."""
-    assert not any(line.endswith(': rendered') for line in rerender(tmp_path, run=lambda _argv, _tree: 1))
+    assert not any(line.endswith(': rendered') for line in rerender(tmp_path, run=lambda _argv, _tree: (1, '')))
     (tmp_path / '.claude' / 'hooks').mkdir(parents=True)
     (tmp_path / '.claude' / 'hooks' / 'deny-commands.cjs').write_text('x\n', encoding='utf-8')
     python = tmp_path / '.venv' / 'bin' / 'python'
     python.parent.mkdir(parents=True)
     python.write_text('', encoding='utf-8')
     ran: list[list[str]] = []
-    assert 'agent_guard: rendered' in rerender(tmp_path, run=lambda argv, _tree: ran.append(argv) or 0)
+    assert 'agent_guard: rendered' in rerender(tmp_path, run=lambda argv, _tree: ran.append(argv) or (0, ''))
     assert ran == [[str(python), '-m', 'dev_lab.dev.agent_guard', '--install', '--repo', str(tmp_path)]]
-    with pytest.raises(RelockFailed, match='the renderer agent_guard exited 4'):
-        rerender(tmp_path, run=lambda _argv, _tree: 4)
+    with pytest.raises(RelockFailed, match='the renderer agent_guard exited 4') as refused:
+        rerender(tmp_path, run=lambda _argv, _tree: (4, 'Traceback\nUnbound: names unknown roles [relock]'))
+    assert 'Unbound: names unknown roles [relock]' in str(refused.value), "the renderer's own words are carried"
+
+
+def test_a_multi_line_failure_is_one_annotation_line_carrying_every_line() -> None:
+    """forge-a1 2026-12-07: the ops alert reads the ``relock failed`` line, which cut uv's output at its newline."""
+    failed = RelockFailed('the newest resolution could not run (... output tail:\nerror: Failed to fetch\nfatal: x)')
+    line = relock.failure_line('the integrate/main lock could not be relocked', failed)
+    assert '\n' not in line
+    assert line.startswith('::error title=relock failed::the integrate/main lock could not be relocked: ')
+    assert line.endswith('output tail: | error: Failed to fetch | fatal: x)')
 
 
 def test_planted_control_a_tree_with_its_venv_renders_with_that_interpreter(tmp_path: Path) -> None:
@@ -974,3 +1008,42 @@ def test_the_lag_never_fetches_a_short_sha_pin_as_a_branch() -> None:
     )
     assert floated(lock) == ()
     assert floating_lag(lock, _HOUR, behind=lambda *_: pytest.fail('a pin was fetched as a branch')) == ()
+
+
+# --- origin's relock head is read only off a ref line; the door's own words reach the refusal ----------------------
+
+
+def _ls_remote_saying(monkeypatch: pytest.MonkeyPatch, output: str) -> None:
+    from dev_lab.dev.netverb import Attempt, Diagnosis, Report  # noqa: PLC0415
+
+    attempt = Attempt(1, 0, output, Diagnosis.SUCCEEDED)
+    monkeypatch.setattr(relock, 'run_network_verb', lambda argv, **_kw: Report(tuple(argv), (attempt,), 3))
+    monkeypatch.setattr(relock, '_git', lambda _root, *_argv: (0, ''))
+
+
+def test_an_ls_remote_that_said_no_ref_line_is_a_named_refusal(monkeypatch, tmp_path: Path) -> None:
+    """forge-a1 2026-12-08: ls-remote exited 0 saying only a credential-store ``fatal:``; it became the lease."""
+    said = 'fatal: unable to get credential storage lock in 1000 ms: Permission denied'
+    _ls_remote_saying(monkeypatch, said)
+    with pytest.raises(RelockFailed, match=r'(?s)no ref line.*credential storage lock.*credential store'):
+        relock._remote_head(tmp_path)
+
+
+def test_origin_head_is_the_sha_of_the_ref_line_alone(monkeypatch, tmp_path: Path) -> None:
+    sha = 'a' * 40
+    _ls_remote_saying(monkeypatch, f'warning: noise\n{sha}\trefs/heads/{BRANCH}\n')
+    assert relock._remote_head(tmp_path) == sha
+    _ls_remote_saying(monkeypatch, '')
+    assert relock._remote_head(tmp_path) == ''
+
+
+def test_a_failing_lock_only_door_names_what_it_said(monkeypatch, tmp_path: Path) -> None:
+    """forge-a1 2026-12-08: 'the dependency door exited 1' carried no cause; the door's last lines must."""
+
+    def fake(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(argv, 1, 'Resolving\n', 'error: No solution found for pkg==9\n')
+
+    monkeypatch.setattr(relock._door, 'run', fake)
+    monkeypatch.setattr(relock, 'lock_writer_for', lambda _tree: str(tmp_path / 'uv.exe'))
+    with pytest.raises(RelockFailed, match=r'exited 1.*No solution found for pkg==9'):
+        relock.lock_only_upgrade(tmp_path, ())

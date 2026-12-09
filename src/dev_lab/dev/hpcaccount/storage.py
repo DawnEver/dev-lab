@@ -1,4 +1,4 @@
-"""``python -m dev_lab.dev.hpcaccount retention (--account <user>... | --fleet) [--apply|--census]``.
+"""``python -m dev_lab.dev.hpcaccount retention (--account <user>...|--fleet) [--apply|--census|--auto] [--at u@h]``.
 
 AN ACCOUNT'S STORAGE, READ AND RECLAIMED FROM THE WORKSTATION. Every serve tick runs the account's retention
 (:mod:`dev_lab.dev.retention`, in-flight aware), so a full quota means either the tick is not running or retention
@@ -20,13 +20,18 @@ grant's own login hosts (never an agent's own ssh -- HPC-THROUGH-THE-DOOR):
   account's deployed -- old -- kit judged trees; a fix now acts before the account is redeployed) -- this
   workstation's version, run by the account's interpreter from stdin, nothing
   written there, so an account too full to update its kit is still reclaimed. THEN the account's OWN ``python -m
-  dev_lab.dev.retention --cluster`` in its declared checkout: the in-flight-aware rules (runs, trees, builds, logs)
+  dev_lab.dev.retention --cluster`` in its declared checkout, over a FRESH failover across every login host
+  (measured 2026-12-07: the first step had failed over, the kit step reused the drained runner and refused "no login
+  host answered" with hpclogin02 alive): the in-flight-aware rules (runs, trees, builds, logs)
   need the forge's run state and the kit, so they are decided by the code that serves there.
 * with ``--auto`` (user ruling 2026-12-05: "no approval -- build the mechanism, run it automatically"): the caller's
-  rules with ``--apply``, no approval; at the declared ``refuse`` line (0.95) also the full pass (every finished tree
+  rules with ``--apply``, no approval; at the declared ``pressure`` line (0.80) also the full pass (every finished tree
   whatever its age, and the kit's own rules); and only when that still leaves the account at the line, the
   ``storage`` alarm on the machine's ``[alerts]`` channels (Telegram; :func:`dev_lab.dev.forgealarm.sound`) -- never
   a forge issue.
+
+``--at <user@host>`` leads with that login host, the account's other declared hosts its failover (as
+``lab_commons.hpc``'s doors take it, so the outage door a silent host names is a door this verb opens).
 
 ``--research`` selects every account whose role does not serve (a research account: no tick of its own), so the
 workstation's ``--research --auto`` is what keeps them clean; ``--fleet`` is every account.
@@ -261,7 +266,8 @@ def sweep_spec(target: Target, *, apply: bool, full: bool = False) -> dict[str, 
 
     *full* (the account at its refuse line) takes every finished run tree whatever its age.
     """
-    keep_hours = quotawatch.declared_lines().min_age / 3600
+    policy = quotawatch.declared_lines()
+    keep_hours = policy.min_age / 3600
     return {
         'root': target.root, 'apply': apply, 'full': full,
         'runs_rule': RUNS_RULE, 'cache_rule': CACHE_RULE, 'record': 'record', 'keep_hours': keep_hours,
@@ -270,6 +276,7 @@ def sweep_spec(target: Target, *, apply: bool, full: bool = False) -> dict[str, 
         'retired_pointer': RETIRED_POINTER, 'pointer': POINTER, 'envs': ENVS_HOME,
         'building': BUILDING, 'build_wall_s': BUILD_WALL_S,
         'cargo_rule': RULE_REGISTRY, 'cargo_hours': keep_hours,
+        'delete_files': policy.sweep_files, 'batch_files': policy.sweep_batch, 'batch_pause_s': policy.sweep_pause,
     }  # fmt: skip
 
 
@@ -328,17 +335,25 @@ def _streamed(grant: Grant, shell: Runner, target: Target, lines: list[str], *, 
     lines.extend(shell(command, SWEEP_SOURCE).rstrip().splitlines())
 
 
-def _auto(grant: Grant, shell: Runner, target: Target, lines: list[str], alarm: Callable[[Alarm], object]) -> bool:
-    """``--auto`` (module docstring): apply, harder at the refuse line, alarm only when that still fails."""
+def _auto(
+    grant: Grant,
+    shell: Runner,
+    target: Target,
+    lines: list[str],
+    *,
+    kit: Callable[[], Runner],
+    alarm: Callable[[Alarm], object],
+) -> bool:
+    """``--auto`` (module docstring): apply, the full pass at the pressure line, alarm only when that still fails."""
     _streamed(grant, shell, target, lines, apply=True, full=False)
     watch = judged(shell(USAGE, None))
-    if not watch.full:
+    if not watch.near:
         return True
     _streamed(grant, shell, target, lines, apply=True, full=True)
-    ok = _kit_rules(grant, shell, target, lines, apply=True)
+    ok = _kit_rules(grant, kit(), target, lines, apply=True)
     after = judged(shell(USAGE, None))
     lines.append(f'{grant.user}: after the full pass: {after.text or "under the declared lines"}')
-    if after.full:
+    if after.near:
         subject = f'{grant.user} storage is still at {after.name} on {after.binding} after the full retention pass'
         alarm(Alarm(STORAGE, grant.user, subject, after.text))
     return ok
@@ -349,12 +364,16 @@ def _one(
     shell: Runner,
     pin: Pin,
     *,
+    kit: Callable[[], Runner] | None = None,
     apply: bool,
     census: bool,
     serves: bool,
     auto: bool = False,
     alarm: Callable[[Alarm], object] = sound,
 ) -> tuple[bool, list[str]]:
+    # the kit's step runs on a FRESH failover over every login host: the shared runner has dropped each host that
+    # failed during the long first step, so a host lost then would leave the kit step no host to fail over to
+    kit = kit or (lambda: shell)
     target = declared_target(grant, shell)
     if isinstance(target, str):
         return False, [target]
@@ -374,10 +393,10 @@ def _one(
         lines.extend(census_rows(shell(CENSUS_BYTES, None), kib=True))
         return True, lines
     if auto:
-        return _auto(grant, shell, target, lines, alarm), lines
+        return _auto(grant, shell, target, lines, kit=kit, alarm=alarm), lines
     # the caller's rules first, streamed: they need nothing of the account's kit, which may be the thing that is full
     _streamed(grant, shell, target, lines, apply=apply, full=False)
-    return _kit_rules(grant, shell, target, lines, apply=apply), lines
+    return _kit_rules(grant, kit(), target, lines, apply=apply), lines
 
 
 def retention_fleet(
@@ -408,7 +427,8 @@ def retention_fleet(
     for user in accounts or sorted(fleet):
         try:
             ok, lines = _one(
-                fleet[user], connect(fleet[user]), pin, apply=apply, census=census, serves=serves(fleet[user]),
+                fleet[user], connect(fleet[user]), pin, kit=functools.partial(connect, fleet[user]),
+                apply=apply, census=census, serves=serves(fleet[user]),
                 auto=auto, alarm=alarm,
             )  # fmt: skip
         except subprocess.TimeoutExpired as slow:
@@ -436,14 +456,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         help='apply, no approval; the full pass at the refuse line; alarm only if still over it',
     )  # fmt: skip
     parser.add_argument('--timeout', type=float, default=TIMEOUT, help='seconds per remote command (default 3600)')
+    parser.add_argument(
+        '--at', default='', metavar='USER@HOST',
+        help="the login host tried first (the account's other declared hosts stay its failover)",
+    )  # fmt: skip
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    if args.at and (args.at.partition('@')[0] not in args.account or len(args.account) != 1):
+        emit(f'retention: refused -- --at {args.at} names one login host of ONE account: pass --account <its user>')
+        return 2
     try:
         machine = reached_machine(args.account)
         grants, division = machine.grants, division_of(machine)
     except (PermissionError, LookupError, ValueError) as refused:
         emit(f'retention: refused -- {refused}')
         return 2
-    connect = functools.partial(grant_runner, timeout=args.timeout)
+    connect = functools.partial(grant_runner, timeout=args.timeout, first=args.at)
     pin = functools.partial(on_host, timeout=args.timeout)
 
     def serves(grant: Grant) -> bool:

@@ -51,6 +51,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -88,6 +89,8 @@ __all__ = [
 
 _GIT = shutil.which('git') or 'git'
 _GIT_TIMEOUT_S = 120
+_PUBLISHED_BUDGET_S = 60  # a last-resort safety per probe: its cost is bounded by distinct trees, not wall clock
+_RETRY_BACKOFF_S = 5  # one retry after a timeout: a host-load hiccup is not a refusal
 _ZERO = '0' * 40
 _REF_LINE_FIELDS: Final = 4  # git pre-push: <local ref> <local sha> <remote ref> <remote sha>
 
@@ -104,7 +107,7 @@ def _run(root: Path, *args: str) -> tuple[int, str, str]:
             f'git {" ".join(args[:2])} did not finish in {_GIT_TIMEOUT_S} s, so nothing could be judged. '
             'Remedy: a slow or locked repo (a concurrent gc, an antivirus scan, a network drive) is the usual cause; '
             'retry the push once it is idle. If it recurs, the judgment itself is the defect: report '
-            '`dev_lab.dev.memoryadds` with the ref and path counts (`git for-each-ref refs/remotes/origin`).'
+            '`dev_lab.dev.memoryadds` with the git verb and the memory path count.'
         )
         raise MemoryAddsError(msg) from error
     return done.returncode, done.stdout.decode('utf-8', 'replace'), done.stderr.decode('utf-8', 'replace').strip()
@@ -285,52 +288,87 @@ def _added_notes(root: Path, old_rev: str, new_rev: str, rows: list[tuple[str, s
     return out
 
 
-def problems_between(root: Path, base: str, head: str) -> tuple[str, ...]:
+def problems_between(root: Path, base: str, head: str, also: Sequence[str] = ()) -> tuple[str, ...]:
     """What the commits of *head* since its merge-base with *base* do to memory beyond adding to it.
 
-    A memory path *head* holds byte-identical to an ``origin`` ref is published, not this range's: never re-judged.
+    A memory path *head* holds byte-identical to *base* or a ref of *also* is published, not this range's: never
+    re-judged. The set is FIXED -- the pre-push row passes ``origin/<trunk>`` and the pushed branch's own origin
+    ref -- since every branch folds into integration (D558); origin's other refs are never read.
     """
     try:
         since = range_base(root, base, head)
     except NoMergeBaseError as error:
         return (str(error),)
     rows = _changes(root, since, head)
-    published = _published(root, head, rows)
+    published = _published(root, head, rows, list(dict.fromkeys((base, *also))))
     return _judge(root, since, head, [row for row in rows if row[0] not in 'ACM' or row[2] not in published])
 
 
-def _published(root: Path, head: str, rows: list[tuple[str, str, str]]) -> set[str]:
-    """Memory paths whose blob in *head* is byte-identical to the one some ``origin`` ref holds.
+def _published(root: Path, head: str, rows: list[tuple[str, str, str]], refs: list[str]) -> set[str]:
+    """Memory paths whose blob in *head* is byte-identical to the one some ref of *refs* holds.
 
     Such a path was judged where it was published; a range that carries it (a merge-base fallen back past an
-    integration merge commit, #6602) neither adds nor edits it.
-
-    One ``ls-tree`` per revision lists the memory blobs under the memory roots the paths sit in: a
-    ``<ref>:<path>`` probe that misses costs a quarter second on Windows, and a branch adding 45 entries
-    against 50 origin refs made 2,295 of them -- 8 minutes, past the git timeout.
+    integration merge commit, #6602) neither adds nor edits it. ONE ``cat-file --batch-check`` answers
+    (1 + refs) x paths probes, refs being at most three (MEASURED 2026-12-08: probing every origin ref, 705 refs x 28
+    paths overran its budget and blocked a whole task's push).
     """
     paths = sorted({new for status, _, new in rows if status in 'ACM' and is_memory(new)})
-    refs = _git(root, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').split()
     if not paths or not refs:
         return set()
-    wanted = set(paths)
-    roots = sorted({path[: path.index(MEMORY_DIR) + len(MEMORY_DIR) - 1] for path in paths})
+    emit(f'memoryadds: checking {len(paths)} memory paths against {len(refs)} published refs', err=True, flush=True)
+    revs = [head, *refs]
+    answers = _batch_check(root, [f'{rev}:{path}' for rev in revs for path in paths], (len(paths), len(refs)))
+    ours = answers[: len(paths)]
+    theirs = answers[len(paths) :]
+    return {
+        path
+        for at, path in enumerate(paths)
+        if _held(ours[at]) and any(theirs[k * len(paths) + at] == ours[at] for k in range(len(refs)))
+    }
 
-    def blobs(rev: str) -> dict[str, str]:
-        out = _git(root, 'ls-tree', '-r', '-z', '--full-tree', rev, '--', *roots)
-        held: dict[str, str] = {}
-        for record in filter(None, out.split('\0')):
-            meta, path = record.split('\t', 1)
-            if path in wanted:
-                held[path] = meta.split()[2]
-        return held
 
-    ours = blobs(head)
-    published: set[str] = set()
-    for ref in refs:
-        theirs = blobs(ref)
-        published |= {path for path, blob in ours.items() if theirs.get(path) == blob}
-    return published
+def _held(answer: str) -> bool:
+    return not answer.endswith(' missing')
+
+
+def _batch_check(root: Path, probes: list[str], cost: tuple[int, int]) -> list[str]:
+    """One ``cat-file --batch-check`` answering *probes*; a timeout is retried once, then refused with its door."""
+    if not probes:
+        return []
+    command = [_GIT, '-C', str(root), 'cat-file', '--batch-check=%(objectname)']
+    data = ''.join(f'{probe}\n' for probe in probes).encode('utf-8')
+    for attempt in range(2):
+        started = time.monotonic()
+        try:
+            done = _door.run(command, input=data, capture_output=True, check=False, timeout=_PUBLISHED_BUDGET_S)
+            break
+        except subprocess.TimeoutExpired as error:
+            if attempt == 0:
+                emit(f'memoryadds: published probe timed out; retrying in {_RETRY_BACKOFF_S} s', err=True, flush=True)
+                time.sleep(_RETRY_BACKOFF_S)
+                continue
+            msg = (
+                f'PUBLISHED-PROBE-OVER-BUDGET: {len(probes)} probes for {cost[0]} memory paths against {cost[1]} '
+                f'published refs did not finish in {_PUBLISHED_BUDGET_S} s, twice '
+                f'(last attempt {time.monotonic() - started:.0f} s), so nothing could be judged. The probe is one '
+                'cat-file over at most three refs, independent of how many refs origin holds, so the object store '
+                'is what is slow: a concurrent gc or repack, an antivirus scan, or a pack never repacked. Door: '
+                'rerun the push once `git count-objects -v` shows no gc running; if it recurs on an idle host, run '
+                '`git maintenance run --task=gc` in this checkout, then report `dev_lab.dev.memoryadds` with these '
+                'counts.'
+            )
+            raise MemoryAddsError(msg) from error
+    else:  # the second timeout raises above, so every finished loop broke with *done*
+        msg = 'memoryadds: published probe loop ended without an answer'
+        raise MemoryAddsError(msg)
+    if done.returncode != 0:
+        msg = f'git cat-file --batch-check failed: {done.stderr.decode("utf-8", "replace").strip()}'
+        raise MemoryAddsError(msg)
+    answers = done.stdout.decode('utf-8', 'replace').splitlines()
+    if len(answers) != len(probes):
+        msg = f'git cat-file --batch-check answered {len(answers)} of {len(probes)} probes'
+        raise MemoryAddsError(msg)
+    return answers
 
 
 def pushed(root: Path, ref_lines: str) -> tuple[str, ...]:
@@ -339,7 +377,8 @@ def pushed(root: Path, ref_lines: str) -> tuple[str, ...]:
     Before the push that founds a repo, origin holds no integration ref and so no published entry: the
     whole pushed history is judged from the empty tree, where every memory path is an add.
     """
-    integration = f'origin/{policy_at(root, "HEAD").integration}'
+    policy = policy_at(root, 'HEAD')
+    integration = f'origin/{policy.integration}'
     founded = _run(root, 'rev-parse', '--verify', '-q', f'{integration}^{{commit}}')[0] == 0
     out: list[str] = []
     for line in ref_lines.splitlines():
@@ -347,7 +386,8 @@ def pushed(root: Path, ref_lines: str) -> tuple[str, ...]:
         if len(parts) != _REF_LINE_FIELDS or parts[1] == _ZERO:
             continue
         if founded:
-            out.extend(problems_between(root, integration, parts[1]))
+            counterpart = parts[2].replace('refs/heads/', 'refs/remotes/origin/', 1)
+            out.extend(problems_between(root, integration, parts[1], (f'origin/{policy.trunk}', counterpart)))
         else:
             out.extend(_judge(root, EMPTY_TREE, parts[1], _changes(root, EMPTY_TREE, parts[1])))
     return tuple(out)

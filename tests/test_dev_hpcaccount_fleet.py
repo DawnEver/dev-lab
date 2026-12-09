@@ -613,7 +613,10 @@ def test_a_first_install_clones_only_the_kit() -> None:
     """
     command = first_install(_FLEET[0], Target('login02.example', '/r/src', repos=_KIT_ROWS))
     assert 'git clone -q --branch integrate/main https://forge.example/team/dev-lab.git /r/src/repos/dev-lab' in command
-    assert 'product' not in command
+    assert 'product.git' not in command
+    assert '/r/src/repos/product;' not in command
+    # WHY 'product' itself may appear (1ca610f72): the version export guards a product checkout that already exists
+    # (`[ -d .../product/.git ]`), so a venv rebuilt beside a checked-out product never runs git on the compute node.
 
 
 def test_a_layer_naming_no_role_takes_its_grants_role(tmp_path: Path) -> None:

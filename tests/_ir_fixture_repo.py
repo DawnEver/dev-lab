@@ -349,3 +349,24 @@ def build(dest: Path) -> Path:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding='utf-8', newline='\n')
     return dest
+
+
+#: A self-referencing record (D643): an optional parent and a list of children reach the record itself.
+NODE: Final[str] = """
+[record.Node]
+doc = "One node of a tree."
+[record.Node.field.label]
+type = "str"
+[record.Node.field.parent]
+type = "record:Node"
+optional = true
+[record.Node.field.children]
+type = "list:record:Node"
+"""
+
+
+def add_node(root: Path) -> Path:
+    """Append :data:`NODE` to the fixture's ``samples`` module and return *root*."""
+    with (root / 'ir' / 'samples.toml').open('a', encoding='utf-8', newline='\n') as handle:
+        handle.write(NODE)
+    return root
