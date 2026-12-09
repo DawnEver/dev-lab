@@ -258,7 +258,9 @@ def _candidate_loads(config: OpsConfig, probe: Runner, candidate: Callable[[OpsC
 
 
 def install_locked(config: OpsConfig, ref: str, install: Runner | None, fetch: Fetcher) -> tuple[int, str]:
-    """Install dev-lab at the commit *ref* names, with that commit's locked family as overrides, then migrate (*install*: uv's).
+    """Install dev-lab at the commit *ref* names, with that commit's locked family as overrides, then migrate.
+
+    *install* defaults to uv's.
 
     LEDGER-MIGRATES-ON-INSTALL: the installed lab-commons refuses an unmigrated box ledger, so it is migrated
     (:func:`dev_lab.dev.boxmigrate.migrate`) before anything -- the supervisor's next cycle -- opens it; a failed

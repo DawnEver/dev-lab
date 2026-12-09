@@ -55,7 +55,6 @@ from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.netverb import run_network_verb
 from dev_lab.ops import upgrade, upgraderebuild
 from dev_lab.ops.config import OpsConfig
-from dev_lab.ops.installunits import SUPERVISE
 from dev_lab.ops.statelock import exclusive
 from dev_lab.supervise import card as status_card
 from dev_lab.supervise.daemon import watchdog_seconds
@@ -247,6 +246,8 @@ def _prove(
                f'({seen}), and restoring {last["from"]} FAILED ({said})')  # fmt: skip
         _record(config, alert, {**row, 'result': 'failed', 'detail': door(config, why)})
         return 1, why
+    from dev_lab.ops.installunits import SUPERVISE  # noqa: PLC0415 -- installunits imports this module
+
     unit = f'{SUPERVISE}.service'
     restarted, said = restart(['systemctl', 'restart', unit])
     restart_said = f'restarted {unit}' if restarted == 0 else f'restarting {unit} FAILED ({said.strip()[-200:]})'
