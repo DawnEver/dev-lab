@@ -44,6 +44,7 @@ from dev_lab.ops.judgerole import Judge
 from dev_lab.ops.pgroles import Postgres
 from dev_lab.ops.placement import Placement
 from dev_lab.ops.proberole import Probe
+from dev_lab.ops.retireunits import UNIT_NAME
 from dev_lab.ops.served import served_by
 from dev_lab.supervise.config import ENV_PREFIX, load_config
 
@@ -256,6 +257,8 @@ class OpsConfig:
     ssh_ca: SshCa | None = None
     gitea: Gitea | None = None
     relock: Relock | None = None
+    #: Units a live install disables and removes with their drop-ins (:mod:`dev_lab.ops.retireunits`).
+    retired_units: tuple[str, ...] = ()
 
     def checkout(self, url: str) -> Path:
         """Where the host keeps its clone of *url*."""
@@ -265,7 +268,7 @@ class OpsConfig:
 #: Every key ``[ops]`` declares: its scalars and its role tables (``config`` is :class:`ConfigSource`). A key
 #: outside it is refused at load, as each role refuses a key outside its own fields.
 OPS_KEYS: Final = frozenset({
-    'home', 'python', 'repos', 'environment_file', 'relock',
+    'home', 'python', 'repos', 'environment_file', 'relock', 'retired_units',
     'promote', 'breakglass', 'consent', 'consent_client', 'backup', 'access', 'caddy', 'supervise', 'judge',
     'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', 'gitea', clientkeys.TABLE,
 })  # fmt: skip
@@ -394,6 +397,10 @@ def load(
             )
             raise ValueError(msg)
     repos = tuple(ops.get('repos', ()))
+    retired = tuple(str(unit) for unit in ops.get('retired_units', ()))
+    if wrong := [unit for unit in retired if not UNIT_NAME.fullmatch(unit)]:
+        msg = f'[ops] retired_units must each be a unit file name (name.service, name.timer, ...): {wrong}'
+        raise ValueError(msg)
     if len(set(names := [repo_name(url) for url in repos])) != len(names):
         msg = f'[ops] repos name one repository twice: {names}'
         raise ValueError(msg)
@@ -426,6 +433,7 @@ def load(
         ssh_ca=_role(SshCa, ops.get('ssh_ca'), '[ops.ssh_ca]'),
         gitea=_role(Gitea, ops.get('gitea'), '[ops.gitea]'),
         relock=_role(Relock, ops.get('relock'), '[ops.relock]'),
+        retired_units=retired,
     )
     found = _with_clients(found, ops.get(clientkeys.TABLE))
     doors = {name: role for name, role in (('consent', found.consent), ('breakglass', found.breakglass))

@@ -208,6 +208,7 @@ class Marker(StrEnum):
     FIRST_REVIEW_OVERRIDE = 'first-review-override'  #: the integrator's override of a standing changes verdict
     LANDING_BOARD = 'landing-board'  #: the integration thread's one D452 overdue list (forgelandingboard)
     REQUEST_FORM = 'request-form'  #: the one reply naming the request form to a malformed ask (forgerequesthost)
+    BREAKGLASS_REFUSAL = 'breakglass-refusal'  #: a break-glass NOT MERGED, keyed by head and cause (ops.breakglass)
 
 
 def marker(kind: Marker, key: str = '') -> str:
@@ -278,14 +279,17 @@ def _of_pair(pull: PullRequest, head: str, base: str) -> bool:
 
 
 def _last_closed(client: Client, head: str, base: str) -> PullRequest | None:
-    """Gitea's most recently updated closed PR of *head* into *base*, read page by page up to its first entry."""
+    """Gitea's most recently updated closed PR of *head* into *base*, read page by page up to its first entry.
+
+    A short page does not end the read: a forge serving fewer than asked per page would hide every later page.
+    """
     for page in range(1, _PAGES + 1):
         params = {'state': 'closed', 'sort': 'recentupdate', client.backend.page_param: str(_PAGE), 'page': str(page)}
         listed = client.call('GET', f'{client.repo}/pulls?{urllib.parse.urlencode(params)}')
         for raw in listed:
             if _of_pair(pull := pull_of(raw), head, base):
                 return pull
-        if len(listed) < _PAGE:
+        if not listed:  # a gitea capped below _PAGE (MAX_RESPONSE_ITEMS) answers short pages: only empty ends it
             break
     return None
 

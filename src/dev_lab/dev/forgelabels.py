@@ -16,7 +16,10 @@ from dev_lab.dev._forgebackends import GITHUB
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
 
-__all__ = ['LABEL_COLOR', 'LabelMissing', 'add_label', 'ensure_labels', 'label_ids', 'relabel', 'remove_label']
+__all__ = [
+    'LABEL_COLOR', 'LabelMissing', 'NotOneIssue', 'add_label', 'ensure_labels', 'label_ids', 'labeled_issues',
+    'one_labeled_issue', 'relabel', 'remove_label',
+]  # fmt: skip
 
 #: The color a label this module creates gets (neutral grey).
 LABEL_COLOR: Final = 'cccccc'
@@ -26,6 +29,10 @@ _PAGE: Final = 50
 
 class LabelMissing(LookupError):
     """A label the repository does not have; the message names it."""
+
+
+class NotOneIssue(LookupError):
+    """A role label carried by no open issue, or by two; the message names the label and every carrier."""
 
 
 def _listed(client: Client) -> dict[str, Any]:
@@ -111,6 +118,31 @@ def relabel(client: Client, number: int, *, add: Iterable[str], remove: Iterable
             add_label(client, number, name)
     for name in removing:
         remove_label(client, number, name)
+
+
+def labeled_issues(client: Client, label: str) -> tuple[int, ...]:
+    """The number of every open issue of *client*'s repository labeled *label*, ascending."""
+    return tuple(sorted(one.number for one in client.issue_list(state='open', limit=50, labels=(label,))))
+
+
+def one_labeled_issue(numbers: Iterable[int], label: str, repo: str) -> int:
+    """The ONE issue in *numbers* (the open carriers of role label *label* in *repo*).
+
+    Raises:
+        NotOneIssue: none carries it, or two do; the message names the label and each carrier.
+
+    """
+    found = sorted(numbers)
+    if len(found) == 1:
+        return found[0]
+    held = ', '.join(f'#{n}' for n in found)
+    said = f'{len(found)} open issues ({held})' if found else 'no open issue'
+    msg = (
+        f'{repo}: {said} carry the label `{label}`, which names ONE issue by its role.\n'
+        f'Door: `forge issue label <N> --add {label}` on the one issue'
+        + (f', `--remove {label}` from the others' if found else '')
+    )
+    raise NotOneIssue(msg)
 
 
 __provenance__ = ('original',)

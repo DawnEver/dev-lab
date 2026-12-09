@@ -55,6 +55,7 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev._writeroots_shell import shell_assignments, shell_targets
 from dev_lab.dev.disclosure import details_for
 from dev_lab.dev.shellplace import LOOP_ITEM, loop_variables, place, unheld
+from dev_lab.dev.venvpath import DOOR_SLOT, current_os_name, expand_interpreter
 from dev_lab.dev.writeallow import DOOR, allow_defects
 
 __all__ = [
@@ -82,11 +83,20 @@ __all__ = [
 
 RULE_ID: Final = 'WRITES-STAY-IN-THE-TREE'
 HAZARD: Final = 'outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.'
+#: A forge comment or PR body is text sent, never a file kept: the write refusals a body file meets name this
+#: door (MEASURED on a consumer: scratch/, output/logs and the job temp dir each refused it, none naming stdin).
+#: It names its interpreter by :data:`DOOR_SLOT` (a family door; famtests.remedypaths): the deny engine fills it,
+#: and a live refusal passes through :func:`expand_interpreter`.
+FORGE_BODY_DOOR: Final = (
+    f'A forge comment or PR body needs no file: pipe it, `... | {DOOR_SLOT} -m dev_lab.dev.forge issue comment <N> '
+    '--body-file -`.'
+)
 #: What to do instead, by hand: the deny row's remedy opens it with ``No door:`` (no command door exists), a live
 #: refusal with ``Door:`` and the literal path to use (#1770: a refusal reading "No door" taught nothing).
 _BY_HAND: Final = (
     "write in the checkout. A program's artifact goes to output/logs/<yy>/<mm>/<dd>/<kind>/, an "
-    'experiment to scratch/ of the checkout you work in (user ruling 2026-11-23: no job temp dir either).'
+    'experiment to scratch/ of the checkout you work in (user ruling 2026-11-23: no job temp dir either). '
+    f'{FORGE_BODY_DOOR}'
 )
 REMEDY: Final = f'No door: {_BY_HAND}'
 
@@ -293,7 +303,8 @@ def _door(name: str, checkout: Path) -> str:
 
     EVERY-WALL-TEACHES (#1070, #997): the door is its own LINE, so :func:`dev_lab.dev.walls.names_its_door` sees it.
     """
-    return f'Door: {_BY_HAND} Here: {(checkout / "scratch" / (name or "<name>")).as_posix()}.'
+    said = f'Door: {_BY_HAND} Here: {(checkout / "scratch" / (name or "<name>")).as_posix()}.'
+    return expand_interpreter(said, checkout, os_name=current_os_name())
 
 
 def _claude_config(env: Mapping[str, str], *, home: Path | None = None) -> Path:

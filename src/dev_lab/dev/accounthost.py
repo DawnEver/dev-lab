@@ -21,6 +21,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any, Final, cast
 
+from dev_lab.dev.allocation import is_allocation_key
 from dev_lab.dev.devschema import app_tables
 from dev_lab.dev.hpcaccount.grantslice import granted_root
 from dev_lab.dev.hpcaccount.spec import VERIFICATION, parse, scheduled
@@ -135,6 +136,8 @@ def _leaves(table: Mapping[str, Any], prefix: str = '') -> Iterator[str]:
 def _undeclared(table: Mapping[str, Any], schema: Mapping[str, Any], prefix: str = '') -> Iterator[str]:
     """Each undeclared dotted key of *table*, with the keys its level declares and where one is opened."""
     for key, value in table.items():
+        if is_allocation_key(key):  # allocation.key_refusals names its door
+            continue
         if key not in schema:
             level = f'[{prefix[:-1]}] declares' if prefix else 'an account file declares'
             tables = ', '.join(sorted(schema))

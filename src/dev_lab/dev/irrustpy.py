@@ -14,6 +14,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Final
 
+from dev_lab.dev._ir_metadata import member
+from dev_lab.dev.ircheck import boxed
+
 if TYPE_CHECKING:
     from dev_lab.dev.irmodel import IR, Enum, Field, Module, Record, TypeRef
 
@@ -160,6 +163,7 @@ def record_py(ir: IR, module: Module, record: Record, path: Path, owned: Owned) 
     *path* maps a qualified target to its Rust path; *owned* is a field's owned Rust type.
     """
     name = record.name
+    qualified = f'{module.name}.{name}'
     lines = ['', _CFG, f"pub struct {name}View<'py> {{"]
     for f in record.fields:
         view = _view_type(f, f.type, path, owned)
@@ -180,8 +184,9 @@ def record_py(ir: IR, module: Module, record: Record, path: Path, owned: Owned) 
     lines += ['            _py: std::marker::PhantomData,', '        })', '    }', '}', '', _CFG]
     lines += [f"impl<'py> {name}View<'py> {{", f'    pub fn into_owned(self) -> {name} {{', f'        {name} {{']
     for f in record.fields:
+        item = _owned(f, f.type, 'x')
         owned = (
-            f'self.{f.rust_name}.map(|x| {_owned(f, f.type, "x")})'
+            f'self.{f.rust_name}.map(|x| {f"Box::new({item})" if boxed(ir, qualified, f) else item})'
             if f.optional
             else _owned(f, f.type, f'self.{f.rust_name}')
         )
@@ -200,7 +205,7 @@ def record_py(ir: IR, module: Module, record: Record, path: Path, owned: Owned) 
         '        let kwargs = pyo3::types::PyDict::new(py);',
     ]
     for f in record.fields:
-        write = _write(ir, f, f.type, 'x')
+        write = _write(ir, f, f.type, '*x' if boxed(ir, qualified, f) else 'x')
         if f.optional:
             value = f'match self.{f.rust_name} {{ Some(x) => {write}, None => py.None().into_bound(py) }}'
         else:
@@ -220,8 +225,8 @@ def record_py(ir: IR, module: Module, record: Record, path: Path, owned: Owned) 
 def enum_py(ir: IR, module: Module, enum: Enum, camel: Callable[[str], str]) -> list[str]:
     """``FromPyObject``/``IntoPyObject`` of *enum*, by value."""
     name = enum.name
-    arms = ''.join(f' "{v}" => Ok({name}::{camel(v)}),' for v in enum.values)
-    back = ''.join(f' {name}::{camel(v)} => "{v}",' for v in enum.values)
+    arms = ''.join(f' "{v}" => Ok({name}::{camel(member(v))}),' for v in enum.values)
+    back = ''.join(f' {name}::{camel(member(v))} => "{v}",' for v in enum.values)
     python = _python_module(ir, f'{module.name}.{name}')
     return [
         '',
