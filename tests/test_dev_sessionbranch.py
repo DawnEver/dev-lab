@@ -731,6 +731,12 @@ def test_a_human_push_and_the_forge_are_not_judged(repo: Path) -> None:
     assert not [line for line in head_refusals(repo, tip, 'pr/x') if line.startswith(P7)]
 
 
+def test_the_relock_home_the_lock_refusal_names_is_admitted(repo: Path) -> None:
+    """PR-HEAD-IS-CURRENT's exit sends a relock to the machine branch; P7 must not refuse that door."""
+    _tasks()
+    assert _p7(repo, RELOCK_BRANCH, _AGENT) == []
+
+
 @pytest.mark.parametrize('branch', ['lane/x', 'feat/x', 'fix/x'])
 def test_local_fan_out_is_never_a_task_head(repo: Path, branch: str) -> None:
     _tasks()
