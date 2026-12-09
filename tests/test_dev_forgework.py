@@ -12,6 +12,7 @@ and the normalized results are identical across backends; only the request shape
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import subprocess
 import sys
@@ -29,13 +30,13 @@ from _forge_fake import credential_env, serve
 from _forge_fake import make_repo as _repo
 from _forge_fake import run_git as _run
 
-from dev_lab.dev import branchnotices, forge, forgecred, pradmit, walls
+from dev_lab.dev import _forgework_verbs, branchnotices, forge, forgecred, pradmit, walls
 from dev_lab.dev.family.forgefacts import ClientFacts
 from dev_lab.dev.forge import Forge, NoCredential
 from dev_lab.dev.forgeclaim import forge_now
-from dev_lab.dev.forgecli import issue_and_pr
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.forgeissuepr import issue_and_pr
 from dev_lab.dev.forgememo import ReadMemo
 from dev_lab.dev.forgepages import ISSUE_PAGE
 from dev_lab.dev.forgepr import pr_close
@@ -555,6 +556,22 @@ def test_the_cli_prints_the_normalized_result_as_json(server, tmp_path: Path, ca
     assert json.loads(capsys.readouterr().out)['number'] == 7
 
 
+def test_issue_view_prints_the_thread_each_comment_with_author_and_time(server, tmp_path: Path, capsys) -> None:
+    """v1 #442: a bare ``issue view N`` showed only the title line; the comments are what a reader came for."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    _answer('GET', '/api/v1/repos/o/r/issues/7', (200, _ISSUE))
+    raw = [
+        {'id': n, 'body': f'note {n}', 'user': {'login': who}, 'created_at': f'2026-11-30T1{n}:00:00Z'}
+        for n, who in ((1, 'alice'), (2, 'bob'))
+    ]
+    _answer('GET', '/api/v1/repos/o/r/issues/7/comments', (200, raw))
+    env = credential_env(tmp_path)
+    assert issue_and_pr(['issue', 'view', '7'], cwd=repo, env=env, transport=_Loopback(server)) == 0
+    out = capsys.readouterr().out
+    assert out.index('#7 [open] a bug') < out.index('#1 alice 2026-11-30T11:00:00Z') < out.index('note 1')
+    assert out.index('note 1') < out.index('#2 bob 2026-11-30T12:00:00Z') < out.index('note 2')
+
+
 def test_the_cli_stamps_from_the_environment(server, tmp_path: Path, capsys) -> None:
     repo = _repo(tmp_path, 'https://f.example/o/r.git', branch='lane')
     _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 1, 'body': 'b', 'html_url': 'u'}))
@@ -978,3 +995,74 @@ def test_a_body_a_console_damaged_is_refused_naming_the_file_door_and_never_sent
     assert 'damaged in transit' in err
     assert '--body-file' in err
     assert not [r for r in _Recorder.received[sent:] if r.get('body')], 'nothing was posted'
+
+
+def test_a_comment_carries_attachments_each_printed_with_its_link_and_sha256(server, tmp_path: Path, capsys) -> None:
+    """A consumer pins reference data as comment attachments (2026-12-01): the CLI had no door to post one."""
+    repo = _repo(tmp_path, 'https://f.example/o/r.git', branch='lane')
+    data = tmp_path / 'ref.csv'
+    data.write_bytes(b'x,y\n1,2\n')
+    _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 55, 'body': 'b', 'html_url': 'u'}))
+    asset = {'id': 9, 'name': 'ref.csv', 'size': 8, 'browser_download_url': 'https://f.example/attachments/9'}
+    _answer('POST', '/api/v1/repos/o/r/issues/comments/55/assets', (201, asset))
+    argv = ['issue', 'comment', '7', '--body', 'pinned', '--attach', str(data)]
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
+    sent = _Recorder.received[-1]
+    assert (sent['method'], sent['path']) == ('POST', '/api/v1/repos/o/r/issues/comments/55/assets?name=ref.csv')
+    assert b'name="attachment"; filename="ref.csv"' in sent['raw']
+    assert b'x,y\n1,2\n' in sent['raw']
+    out = capsys.readouterr().out
+    assert f'attached ref.csv https://f.example/attachments/9 sha256={hashlib.sha256(b"x,y\n1,2\n").hexdigest()}' in out
+
+
+def test_repeated_attachment_groups_keep_every_file_in_order(server, tmp_path: Path, capsys) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    first, second = tmp_path / 'first.txt', tmp_path / 'second.txt'
+    first.write_bytes(b'first')
+    second.write_bytes(b'next')
+    _answer('POST', '/api/v1/repos/o/r/issues/7/comments', (201, {'id': 55, 'body': 'b', 'html_url': 'u'}))
+    assets = '/api/v1/repos/o/r/issues/comments/55/assets'
+    _answer(
+        'POST',
+        assets,
+        (201, {'id': 9, 'name': 'first.txt', 'size': 5, 'browser_download_url': 'https://f.example/attachments/9'}),
+        (201, {'id': 10, 'name': 'second.txt', 'size': 4, 'browser_download_url': 'https://f.example/attachments/10'}),
+    )
+    argv = ['issue', 'comment', '7', '--body', 'pinned', '--attach', str(first), '--attach', str(second)]
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 0
+    uploads = [r for r in _Recorder.received if r['method'] == 'POST' and r['path'].startswith(assets)]
+    assert [r['path'] for r in uploads] == [f'{assets}?name=first.txt', f'{assets}?name=second.txt']
+    assert b'\r\nfirst\r\n' in uploads[0]['raw']
+    assert b'\r\nnext\r\n' in uploads[1]['raw']
+    receipts = [line.split()[1] for line in capsys.readouterr().out.splitlines() if line.startswith('attached ')]
+    assert receipts == ['first.txt', 'second.txt']
+
+
+def test_an_unreadable_earlier_attachment_refuses_the_comment(server, tmp_path: Path, capsys) -> None:
+    repo = _repo(tmp_path, 'https://f.example/o/r.git')
+    good = tmp_path / 'good.txt'
+    good.write_bytes(b'good')
+    missing = tmp_path / 'missing.txt'
+    argv = ['issue', 'comment', '7', '--body', 'pinned', '--attach', str(missing), '--attach', str(good)]
+    assert issue_and_pr(argv, cwd=repo, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    assert 'missing.txt' in capsys.readouterr().err
+    assert not [r for r in _Recorder.received if r['method'] == 'POST'], 'a refused attachment posted something'
+
+
+def test_an_attachment_on_github_or_past_the_bound_is_refused_before_anything_is_posted(
+    server, tmp_path: Path, capsys, monkeypatch
+) -> None:
+    """GitHub has no comment-attachment API, and a file past the bound is refused naming its door; nothing posts."""
+    data = tmp_path / 'ref.csv'
+    data.write_bytes(b'0123456789')
+    for box in ('hub', 'tea'):
+        (tmp_path / box).mkdir()
+    hub = _repo(tmp_path / 'hub', 'https://github.com/o/r.git')
+    argv = ['issue', 'comment', '7', '--body', 'pinned', '--attach', str(data)]
+    assert issue_and_pr(argv, cwd=hub, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    assert 'GitHub has no REST API that attaches a file to a comment' in capsys.readouterr().err
+    monkeypatch.setattr(_forgework_verbs, 'ATTACH_MAX_BYTES', 4)
+    tea = _repo(tmp_path / 'tea', 'https://f.example/o/r.git')
+    assert issue_and_pr(argv, cwd=tea, env=credential_env(tmp_path), transport=_Loopback(server)) == 1
+    assert 'past the attachment bound of 4 bytes' in capsys.readouterr().err
+    assert not [r for r in _Recorder.received if r['method'] == 'POST'], 'a refused attachment posted something'

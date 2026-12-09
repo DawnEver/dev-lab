@@ -585,6 +585,19 @@ def test_an_account_file_passes_and_renders_its_grant_role(tmp_path: Path) -> No
     assert rendered['hpc']['grant'][0]['user'] == 'u1', 'the family grants ride along unchanged'
 
 
+def test_an_account_render_drops_a_stale_local_copy_of_an_account_table(tmp_path: Path) -> None:
+    """User ruling 2026-12-02: an account table is its layer's, never local -- a research account renders no [schedule].
+
+    Measured 2026-12-02: four research accounts kept a pre-ruling ``[schedule] tick_minutes`` as a "local" table and
+    every deploy refused on it. PLANTED CONTROL: a truly local table (``[user]``) is still kept.
+    """
+    clone = _account(tmp_path)
+    live = {'schedule': {'tick_minutes': 15}, 'user': {'editor': 'vi'}}
+    rendered = tomllib.loads(devhost.render(clone, 'c-u1', live))
+    assert 'schedule' not in rendered
+    assert rendered['user'] == {'editor': 'vi'}
+
+
 @pytest.mark.parametrize(
     ('name', 'text', 'named'),
     [
@@ -789,6 +802,28 @@ def test_report_prints_the_row_or_names_the_searched_paths(
     assert '[dev.vendors.solverx]' in capsys.readouterr().out
 
 
+def test_an_account_repo_row_renders_its_family_remote_and_branch(tmp_path: Path) -> None:
+    """A ``[deploy] repos`` row naming a ``[family_repos]`` row renders whole: the deploy reads url and ref (#44).
+
+    PLANTED CONTROL: the stated ``verify`` stays, and the row keeps its declared order.
+    """
+    clone = _account(tmp_path, ACCOUNT.replace(
+        'repos = [{ name = "dev-lab", url = "https://forge.example/o/dev-lab.git", ref = "integrate/main" }]',
+        'repos = [{ name = "dev-lab", verify = ["tests/*"] }]',
+    ))  # fmt: skip
+    family = clone / 'family.toml'
+    row = '\n[family_repos]\ndev-lab = { remote = "https://forge.example/o/dev-lab.git", branch = "integrate/main" }\n'
+    family.write_text(family.read_text(encoding='utf-8') + row, encoding='utf-8')
+    rendered = tomllib.loads(devhost.render(clone, 'c-u1', {}))
+    want = {
+        'name': 'dev-lab',
+        'url': 'https://forge.example/o/dev-lab.git',
+        'ref': 'integrate/main',
+        'verify': ['tests/*'],
+    }
+    assert rendered['deploy']['repos'] == [want]
+
+
 @pytest.mark.parametrize(
     ('seats', 'defect'),
     [
@@ -810,3 +845,45 @@ def test_a_vendor_seat_count_is_a_positive_int_or_unlimited(tmp_path: Path, seat
         assert rendered.get('capabilities', {}).get('femm', {}).get('seats') == (declared or None)
     else:
         assert any('vendors.femm.seats' in line and defect in line for line in found), found
+
+
+def _git_clone(tmp_path: Path) -> Path:
+    """The config source as a real main clone: ``main`` checked out with one commit."""
+    clone = _clone(tmp_path)
+    git(clone, 'init', '-q', '-b', 'main')
+    git(clone, 'add', '.')
+    git(clone, '-c', 'user.name=t', '-c', 'user.email=t@example', 'commit', '-q', '-m', 'hosts')
+    return clone
+
+
+def test_render_refuses_a_worktree_source_naming_the_main_clone_door(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    clone = _git_clone(tmp_path)
+    worktree = tmp_path / 'wt'
+    git(clone, 'worktree', 'add', '-q', '-b', 'side', str(worktree))
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    before = machine.read_bytes()
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(worktree), '--write']) == 2
+    said = capsys.readouterr().err
+    assert 'is a worktree' in said
+    assert 'main clone' in said
+    assert machine.read_bytes() == before
+
+
+def test_render_refuses_a_detached_source(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    clone = _git_clone(tmp_path)
+    git(clone, 'checkout', '-q', '--detach')
+    machine = _write(tmp_path, 'machine/m.toml', LOCAL)
+    assert devhost.main(['--machine', str(machine), 'render', '--host', 'ws', '--from', str(clone)]) == 2
+    said = capsys.readouterr().err
+    assert 'detached HEAD' in said
+    assert 'main checked out and fetched' in said
+
+
+def test_the_render_records_the_source_sha_it_was_rendered_from(tmp_path: Path) -> None:
+    clone = _git_clone(tmp_path)
+    head = git(clone, 'rev-parse', 'HEAD')
+    rendered = tomllib.loads(devhost.render(clone, 'ws', tomllib.loads(LOCAL)))
+    assert rendered['devhost']['source_sha'] == head
+    assert devhost.drift(rendered) == []

@@ -298,7 +298,7 @@ def test_the_merge_door_is_a_merge_commit_pinned_to_the_judged_head() -> None:
     assert merged == number
     assert body['Do'] == 'merge'
     assert body['head_commit_id'] == 'a' * 40
-    assert body['delete_branch_after_merge'] is True
+    assert forge.deleted_refs == ['pr/x'], 'merged at its tip: the head is deleted losslessly'
     assert f'{MERGED_BRANCH}: pr/x' in body['MergeMessageField']
 
 
@@ -347,9 +347,9 @@ def test_the_tick_merges_a_green_pr_once_declared_and_never_without(tmp_path: Pa
     _tick(work, forge, head, _DECLARED)
     assert forge.merges == []
     _tick(work, forge, head, POLICY)
-    ((merged, body),) = forge.merges
+    ((merged, _),) = forge.merges
     assert merged == number
-    assert body['delete_branch_after_merge'] is True, 'a pr/* head is ephemeral: the forge deletes it'
+    assert forge.deleted_refs == ['pr/x'], 'a pr/* head is ephemeral: deleted losslessly after the merge'
     (comment,) = forge.comments[number]
     assert marker(Marker.INTEGRATION) in comment['body']
     assert 'merged by the forge' in comment['body']
@@ -748,3 +748,13 @@ def test_a_head_adding_a_crate_waits_for_its_measured_port_record(tmp_path: Path
         reviewed=status_gate(github_posted),
     )
     assert found.ready, found.missing
+
+
+def test_a_red_part_failing_only_where_its_base_fails_is_inherited_and_waits_on_nothing() -> None:
+    """D141: a part whose every red id is red on the merge base too is no new failure; one new id is its own wait."""
+    from dev_lab.dev.forgemergewaits import inherited_parts  # noqa: PLC0415
+
+    base = {'tests/base': frozenset({'::family::NO-CJK', 'ruff'})}
+    assert inherited_parts({'tests/base': frozenset({'ruff'})}, base) == {'tests/base'}
+    assert inherited_parts({'tests/base': frozenset({'ruff', 'tests/t.py::new'})}, base) == frozenset()
+    assert inherited_parts({'tests/base': frozenset()}, base) == frozenset(), 'CONTROL: nothing read inherits nothing'

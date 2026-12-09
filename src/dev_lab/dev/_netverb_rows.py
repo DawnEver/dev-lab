@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from typing import Final
 
+from dev_lab.dev.indexlock import LANE_DOOR
+
 #: ``(diagnosis, retryable, patterns)`` -- the diagnosis spelling matches
 #: :class:`dev_lab.dev.netverb.Diagnosis`'s values, which is the only coupling between the two
 #: halves. Order matters: the FIRST row whose pattern is present wins, so the permanent rows are
@@ -70,12 +72,32 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('unable to find lockfile',),
     ),
     (
+        # A FULL VOLUME. Measured 2026-12-04 downstream: `dep --sync` died with `sqlite3.
+        # OperationalError: database or disk is full` and `[Errno 28] No space left on device` while C: showed 232 GB
+        # free, and was retried 3/3 as unclassified. SQLITE_FULL is raised for the database's volume OR SQLite's
+        # temp volume (TEMP/TMP on Windows); a retry writes into the same full disk, so only freeing it clears it.
+        'disk-full',
+        False,
+        ('database or disk is full', 'no space left on device', 'not enough space on the disk'),
+    ),
+    (
         # A GIT HOOK THAT CANNOT START. Measured 2026-11-26: a push failed on a retired pre-commit framework shim
         # (`No module named pre_commit`) and netverb called it transient 3/3; the hook file names a module its
         # interpreter lacks, so only reinstalling the hooks changes the answer.
         'hook-unrunnable',
         False,
         ('no module named pre_commit', "no module named 'pre_commit'"),
+    ),
+    (
+        # A RATE LIMIT, ABOVE THE 403 ROW BECAUSE IT IS ANSWERED AS A 403. Measured 2026-11-05: GitHub's
+        # `403 API rate limit exceeded` read as a refused credential and was never retried. The limit
+        # resets on its own clock, so an attempt after the wait clears it; the forge door reads that
+        # wait off `Retry-After` / `X-RateLimit-Reset` (`forgefailure.pause`). ABOVE THE HOOK ROW too
+        # (2026-12-07): NO-PUSH-ONTO-A-CLOSED-PR refused a push because the forge answered this limit and the
+        # push was called remote-absent ("retrying cannot help"); the limit clears at its reset whoever reports it.
+        'rate-limited',
+        True,
+        ('rate limit exceeded', 'secondary rate limit', 'too many requests', 'error: 429', 'http 429'),
     ),
     (
         # A PRE-PUSH HOOK'S REFUSAL. Measured 2026-09-17 in this session: a repo's pre-push hook
@@ -106,6 +128,13 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ('[rejected]', 'non-fast-forward', 'fetch first', 'updates were rejected'),
     ),
     (
+        # THE BRANCH AND ITS UPSTREAM DIVERGED: a fast-forward cannot move it. Measured 2026-12-03 (consumer #1921):
+        # `git pull --ff-only` 2 ahead and 4 behind was 'unclassified' and retried 3 times to the same answer.
+        'diverged',
+        False,
+        ('not possible to fast-forward', "diverging branches can't be fast-forwarded", 'have diverged'),
+    ),
+    (
         # THE COMMAND WAS SPELLED WRONG. Measured 2026-11-26: deterministic refusals were
         # retried 3x as "transient"; an argument parser answers the same argv identically every time.
         'usage-refused',
@@ -131,11 +160,28 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         ),
     ),
     (
+        # RUSTUP HAS NO TOOLCHAIN TO RUN. Measured 2026-11-30 (a consumer): a fresh-worktree `dep --bootstrap` failed in
+        # maturin's `cargo metadata` on every attempt -- rustup had `stable` installed and no default in a non-login
+        # process, and the repo declared no rust-toolchain.toml. Above the build row: uv reports it as a failed
+        # build, whose remedy ("fix the error") names no door.
+        'toolchain-unchosen',
+        False,
+        ('no default is configured', 'no default toolchain is configured', 'no default toolchain configured'),
+    ),
+    (
+        # RUST DID NOT COMPILE. Measured 2026-12-04 (v1 #2397): a boxed native `dep --sync` stopped three times at the
+        # same rustc E0063 and was retried as unclassified. Above the build row, whose `failed to build` uv prints
+        # around it: the source is the cause, so the remedy names the first error and the code's door.
+        'compile-failed',
+        False,
+        ('error[e', 'could not compile `'),
+    ),
+    (
         # A BUILD STEP FAILED -- a compiler error, a build backend that exited non-zero. Measured 2026-11-26 (v1 #1):
         # a C compile error was retried 3x as "transient"; the same sources compile the same way every attempt.
         'build-failed',
         False,
-        ('failed to build', 'subprocess-exited-with-error', 'fatal error c', 'could not compile `'),
+        ('failed to build', 'subprocess-exited-with-error', 'fatal error c'),
     ),
     (
         # THE NAMED REF DOES NOT EXIST on the remote or locally: no attempt creates it.
@@ -148,15 +194,6 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
         'permission-refused',
         False,
         ('permission denied (publickey',),
-    ),
-    (
-        # A RATE LIMIT, ABOVE THE 403 ROW BECAUSE IT IS ANSWERED AS A 403. Measured 2026-11-05: GitHub's
-        # `403 API rate limit exceeded` read as a refused credential and was never retried. The limit
-        # resets on its own clock, so an attempt after the wait clears it; the forge door reads that
-        # wait off `Retry-After` / `X-RateLimit-Reset` (`forgefailure.pause`).
-        'rate-limited',
-        True,
-        ('rate limit exceeded', 'secondary rate limit', 'too many requests', 'error: 429', 'http 429'),
     ),
     (
         # THE FORGE REFUSED THE IDENTITY IT ALREADY RESOLVED. A 403 is an answered request: the
@@ -176,6 +213,24 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
             # token, never git's expiring OAuth one, so no refresh between attempts can change it.
             'bad credentials',
         ),
+    ),
+    (
+        # ANOTHER LOCAL PROCESS MOVED THE REF MID-UPDATE. Measured 2026-12-03 (v1 #705): several seats on one box
+        # fetched the one task-ledger clone at once; git refused `cannot lock ref 'refs/remotes/origin/main': is at X
+        # but expected Y` -- its LOCAL ref transaction saw a sibling's write -- and the run gave up 3/3 as
+        # 'unclassified', "looks transient". The sibling finishes, so a later attempt lands: retryable.
+        # The FETCH_HEAD half of the same race (v1 #2117): concurrent fetches left several for-merge lines and a `git
+        # pull` refused `Cannot fast-forward to multiple branches`; merging the ref (never FETCH_HEAD) does not race.
+        'ref-lock-contention',
+        True,
+        ('cannot lock ref', 'unable to update local ref', 'cannot fast-forward to multiple branches'),
+    ),
+    (
+        # A LEFT-BEHIND INDEX LOCK (v1 #1556): git refuses `Unable to create '<dir>/index.lock': File exists`. A live
+        # git finishes and a later attempt lands; one a killed hook left behind only clears through its own door.
+        'index-lock',
+        True,
+        ("index.lock': file exists",),
     ),
     (
         # THE REMOTE DOES NOT EXIST. No backoff creates a repository.
@@ -236,6 +291,16 @@ ROWS: Final[tuple[tuple[str, bool, tuple[str, ...]], ...]] = (
 
 #: What to DO about a permanent diagnosis whose answer is not in the command's own output.
 REMEDIES: Final[dict[str, str]] = {
+    'index-lock': (
+        'git refused on an index.lock: a stale index.lock (zero-byte or old, no live git in the worktree) is cleared '
+        f'when nothing holds it by: {LANE_DOOR}'
+    ),
+    'ref-lock-contention': (
+        'another process on this machine updated the same ref of this checkout at the same moment (a local race, '
+        'not the network) -- serialize the writers: the task ledger publishes under its write lock through '
+        '`python -m dev_lab.dev.taskpublish` (fetch, then merge the ref origin/<branch>, never FETCH_HEAD); any other '
+        'checkout reruns once its sibling git command finished, merging the ref rather than pulling'
+    ),
     'transport-refused': (
         'a LOCAL-path remote (a submodule cloned from a checkout .git/modules directory) needs '
         '`git -c protocol.file.allow=always ...` on that one command -- '
@@ -259,6 +324,15 @@ REMEDIES: Final[dict[str, str]] = {
         'the project has no uv.lock, so there is nothing to build -- a repo with no Python environment (config '
         'only) needs no bootstrap; a Python project locks first (`uv lock`) and commits uv.lock'
     ),
+    'disk-full': (
+        "a volume this command writes is full: the file's own volume, or SQLite's temp volume ($env:TEMP / $TMP, "
+        'often C: while the free space is on another drive), or a per-user NTFS quota (`fsutil quota query <drive>:`) '
+        'that `Get-PSDrive` does not show -- measure each (`Get-PSDrive -PSProvider FileSystem`, '
+        "`[IO.DriveInfo]::new('<drive>').AvailableFreeSpace`, `$env:TEMP`), and for the box ledger "
+        '(state/box.sqlite under the machine home, or $LAB_COMMONS_BOX) its size, its -wal size and '
+        '`PRAGMA integrity_check`; '
+        'free that volume or point TEMP/TMP at one with room, then rerun -- never retry it'
+    ),
     'hook-unrunnable': (
         'a git hook could not start: it imports a module its interpreter lacks (a retired pre-commit framework '
         'shim) -- reinstall the family hooks: `<venv python> -m dev_lab.dev.hook_install --install`, then retry'
@@ -268,7 +342,24 @@ REMEDIES: Final[dict[str, str]] = {
         'the resolver proved the requirements unsatisfiable on this platform -- move the requirement or the pin it '
         'names (`<venv python> -m dev_lab.dev.dep --lock-upgrade <tree>`), never retry it'
     ),
+    'toolchain-unchosen': (
+        'rustup has toolchains and no default in this process, and nothing chose one -- declare it in the repo '
+        '(`python -m dev_lab.dev.rusttoolchain render --repo <checkout>` writes the family rust-toolchain.toml; '
+        'commit it), or give this host a default: `rustup default stable`'
+    ),
+    'compile-failed': (
+        'the same source fails to compile the same way on every attempt -- fix the code; if the base itself is red, '
+        'sync the repaired integration branch with `python -m dev_lab.dev.forge sync` and build that instead'
+    ),
     'build-failed': 'a build step failed the same way it will fail again -- fix the error the build output names',
+    'diverged': (
+        'the branch and its upstream diverged, so no fast-forward moves it -- merge integration with '
+        '`python -m dev_lab.dev.forge sync` (the tasks ledger: its publisher `python -m dev_lab.dev.taskpublish`)'
+    ),
+    'rate-limited': (
+        'the forge rate limit did not reset within the attempts -- retry after the rate limit resets (the time its '
+        'X-RateLimit-Reset names, quoted by the forge client as "resets at"), never in a loop before it'
+    ),
     'ref-absent': 'the ref named does not exist there -- check the spelling with `git ls-remote <remote>`',
     'permission-refused': 'the server refused this credential -- fix the key or the grant it names, then retry once',
     # A forge refusal's answer is a JSON body no reader sees unless it is quoted: ForgeCallFailed appends it.

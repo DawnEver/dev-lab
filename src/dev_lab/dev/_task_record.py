@@ -25,6 +25,8 @@ __all__ = [
     'STATUS_BYTES',
     'append_line',
     'archived',
+    'check_seat',
+    'check_text',
     'clip',
     'current',
     'one_line',
@@ -40,6 +42,10 @@ ARCHIVE: Final = 'archive'
 SLUG: Final = re.compile(r'[a-z0-9]+(?:-[a-z0-9]+)*')
 #: The status a verb prints stays under this many bytes.
 STATUS_BYTES: Final = 2048
+#: A seat value holding a second seat (a list) or a non-module split key: row-id parity or a row-id range.
+_SPLIT: Final = re.compile(
+    r'[,;+&]|\band\b|\b(?:odd|even|parity|rows?|row-?ids?|ranges?)\b|(?<![\w-])#?\d+\s*-\s*#?\d+', re.IGNORECASE
+)
 
 
 def slug_of(slug: str) -> str:
@@ -57,6 +63,27 @@ def one_line(text: str, what: str) -> str:
         msg = f'{what} holds non-English script ({"".join(c for _, _, c in found[:8])}): write it in English'
         raise TaskRefused(msg)
     return text
+
+
+def check_text(text: str, what: str) -> str:
+    """*text* as a TASK.md front-matter value: one English line holding no double quote."""
+    if '"' in one_line(text, what):
+        msg = f'{what} holds no double quote'
+        raise TaskRefused(msg)
+    return text
+
+
+def check_seat(seat: str) -> str:
+    """*seat* as ONE task seat (ASSIGN-BY-MODULE, D488): no second seat, no row-id parity or other non-module split."""
+    check_text(seat, 'the task seat')
+    if found := _SPLIT.search(seat):
+        msg = (
+            f'task seat {seat!r} splits the task ({found.group(0).strip()!r}): ASSIGN-BY-MODULE -- one seat per task, '
+            'never split by row-id parity, a row range or any non-module key; a cross-module move of the whole task '
+            'needs a user ruling and `task seat <slug> <seat>`'
+        )
+        raise TaskRefused(msg)
+    return seat
 
 
 def open_record(root: Path, slug: str, *, strict: bool = True) -> Record:
@@ -128,10 +155,13 @@ def read(slug: str) -> Record | None:
     return found if found is not None and found.status == 'open' else None
 
 
-def task_head(slug: str, goal: str, authority: str, issue: str, date: str) -> str:
+def task_head(slug: str, goal: str, authority: str, issue: str, date: str, *, seat: str = '', modules: str = '') -> str:
+    """TASK.md as ``task open`` writes it; *modules* is its whole ``modules:`` line, ``''`` for none."""
     return '\n'.join((
         '---', f'name: {slug}', f'description: "{goal}"', 'kind: task', 'opened_by: user', f'authority: {authority}',
-        f'issue: {issue}', f'created: {date}', 'status: open', '---', '', f'# {slug}', '', f'Goal: {goal}', '',
+        f'issue: {issue}', f'created: {date}', 'status: open', *([f'seat: {seat}'] if seat else []),
+        *([modules] if modules else []), '---', '',
+        f'# {slug}', '', f'Goal: {goal}', '',
         f'Identity: {issue} -- this directory journals that one issue.', '',
         'Progress, decisions (Dn), open items (On) and handoffs are in JOURNAL.md (append-only).', '',
     ))  # fmt: skip

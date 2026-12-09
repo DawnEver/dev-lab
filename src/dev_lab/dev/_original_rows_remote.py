@@ -69,6 +69,8 @@ ORIGINAL_MODULES: Final[tuple[str, ...]] = (
     'fleet',
     # ORIGINAL: 2026-11-21, deploy-fleet's run-wide refusals, split from fleet at the module-size band.
     'fleetguard',
+    # ORIGINAL: 2026-12-02, DEPLOY-FROM-INTEGRATION: deploy-fleet refuses a checkout behind origin integration.
+    'fleetcurrent',
     # ORIGINAL: 2026-11-21, the machine file's [hpc] slice (grants, login hosts), split from spec at the size band.
     'grantslice',
     # ORIGINAL: 2026-11-28, an account's one marked cron line, merged and checked, split from spec at the size band.

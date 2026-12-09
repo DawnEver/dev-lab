@@ -14,17 +14,31 @@ from typing import Final
 
 import lab_commons.launch as _door
 from lab_commons.hpc.builds import Builds, cargo_target, key_of, read_builds
+from lab_commons.hpc.shell import UV_CACHE_LOCK_FD
 from lab_commons.log import emit
 
-from dev_lab.dev import boxmigrate, venvcurrent, venvpointer
+from dev_lab.dev import boxmigrate, nativelock, venvcurrent, venvpointer
 from dev_lab.dev.harness import child_env
 from dev_lab.dev.hpcaccount import selfclean
-from dev_lab.dev.hpcaccount.checkout import clone, converge
+from dev_lab.dev.hpcaccount.checkout import clone, converge, read_only
 from dev_lab.dev.hpcaccount.checks import LOGIN_MARK, login_files, login_line
 from dev_lab.dev.hpcaccount.cronline import crontab_refusal, deployed, merge_crontab
-from dev_lab.dev.hpcaccount.spec import Deployment, Repo, checkout_of, uv_cache
+from dev_lab.dev.hpcaccount.spec import Deployment, Repo, checkout_of, uv_placement
 
-__all__ = ['STAMP', 'Step', 'Tools', 'build', 'crontab', 'declared', 'env_key', 'login', 'prune_uv', 'update']
+__all__ = [
+    'STAMP',
+    'Step',
+    'Tools',
+    'build',
+    'crontab',
+    'declared',
+    'env_key',
+    'login',
+    'prune_uv',
+    'sharing_cache',
+    'uncrontab',
+    'update',
+]
 
 #: The stamp in a live environment naming the key it was built for (:func:`env_key`): written last, by the build.
 STAMP: Final = '.lab-deploy-env'
@@ -86,6 +100,17 @@ class Step:
         return done.returncode
 
 
+def sharing_cache(script: str) -> str:
+    """*script* run holding the account's ONE uv cache lock (``$UV_CACHE_DIR.lock``) SHARED, as every run's build does.
+
+    The lock is :mod:`lab_commons.hpc.shell`'s (:data:`~lab_commons.hpc.shell.UV_CACHE_LOCK_FD`): builds share it,
+    a prune takes it exclusive or skips (:func:`prune_uv`). Measured 2026-12-01 (20:15-20:30Z, ``deploy-fleet``):
+    the deploy's prep jobs installed and pruned the cache no run's build could see, beside in-flight env builds.
+    """
+    fd = UV_CACHE_LOCK_FD
+    return f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -s {fd}\n{script}'
+
+
 def _key(step: Step, checkout: Path, paths: Sequence[str], *recipe: str) -> str:
     oids = {}
     for path in paths:
@@ -139,8 +164,9 @@ def build(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
     env = {
         'UV_PYTHON': spec.python,
         'UV_PYTHON_PREFERENCE': 'only-managed',
-        'UV_CACHE_DIR': str(uv_cache(spec.root)),
-        'UV_LINK_MODE': 'hardlink',
+        'UV_CACHE_DIR': str(uv_placement(spec).cache),
+        'UV_LINK_MODE': uv_placement(spec).link,
+        **nativelock.LOCKED_ENV,  # maturin through uv runs cargo --locked: crates as the committed lock pins
     }
     key = env_key(step, spec, repo, builds)
     live = venvpointer.current(checkout)  # the one rule (dev-lab #641): the env a launch there takes
@@ -175,7 +201,9 @@ def _beside(step: Step, name: str, checkout: Path, install: str, env: dict[str, 
     for attempt in range(2):
         beside = venvcurrent.fresh(checkout)
         env['UV_PROJECT_ENVIRONMENT'] = str(beside)
-        if not (rc := step.change(f'{name}: {install}', [*step.tools.sh, install], cwd=checkout, env=env)):
+        if not (
+            rc := step.change(f'{name}: {install}', [*step.tools.sh, sharing_cache(install)], cwd=checkout, env=env)
+        ):
             return beside
         venvcurrent.abandon(beside)
         for path in selfclean.uv_temporaries(cache):
@@ -189,9 +217,18 @@ def _beside(step: Step, name: str, checkout: Path, install: str, env: dict[str, 
 
 
 def prune_uv(step: Step, spec: Deployment) -> int:
-    """``uv cache prune`` of the account's ONE cache after the venvs: what no env links any more goes now."""
-    cache = str(uv_cache(spec.root))
-    step.change(f'uv cache prune --cache-dir {cache}', [*step.tools.uv, 'cache', 'prune', '--cache-dir', cache])
+    """``uv cache prune`` of the account's ONE cache after the venvs: what no env links any more goes now.
+
+    Only under the cache lock held EXCLUSIVE without waiting (:func:`sharing_cache`): while any build -- a run's
+    env, another deploy's -- holds it shared, the prune is skipped, never racing that build's extraction.
+    """
+    cache, fd = uv_placement(spec).cache, UV_CACHE_LOCK_FD
+    prune = shlex.join([*step.tools.uv, 'cache', 'prune', '--cache-dir', str(cache)])
+    script = (
+        f'exec {fd}> "$UV_CACHE_DIR.lock"; flock -xn {fd} || '
+        f'{{ echo "a build holds $UV_CACHE_DIR.lock: not pruned, retention prunes later"; exit 0; }}; {prune}'
+    )
+    step.change(f'uv cache prune --cache-dir {cache}', [*step.tools.sh, script], env={'UV_CACHE_DIR': str(cache)})
     return 0  # a prune that failed frees nothing; retention prunes again
 
 
@@ -203,7 +240,8 @@ def _native(step: Step, root: str, checkout: Path, builds: Builds, env: dict[str
     if _stamped(stamp, key):
         emit(f'  {checkout.name}: native build current (key {key[:12]})')
         return 0
-    script = f'mkdir -p "$CARGO_TARGET_DIR" && exec 8> "$CARGO_TARGET_DIR.lock" && flock 8 && {builds.native_build}'
+    native = f'mkdir -p "$CARGO_TARGET_DIR" && exec 8> "$CARGO_TARGET_DIR.lock" && flock 8 && {builds.native_build}'
+    script = sharing_cache(native)
     env |= {'LAB_CI_NATIVE': str(out), 'CARGO_TARGET_DIR': str(Path(root) / cargo_target(key))}
     if rc := step.change(
         f'{checkout.name}: native {builds.native_build}', [*step.tools.sh, script], cwd=checkout, env=env
@@ -214,15 +252,16 @@ def _native(step: Step, root: str, checkout: Path, builds: Builds, env: dict[str
     return 0
 
 
-def update(step: Step, spec: Deployment, _home: Path, repo: Repo) -> int:
+def update(step: Step, spec: Deployment, home: Path, repo: Repo) -> int:
     """Clone *repo*, or converge its checkout on the declared ref; then its submodules at their pinned commits.
 
-    An existing checkout is made the ref whatever an interrupted deploy left (:func:`.checkout.converge`); one that
-    holds a commit or a tracked change of its own is refused by name. A path dependency into a submodule
-    cannot resolve in a checkout without its submodules.
+    An existing checkout is made the ref whatever an interrupted deploy left (:func:`.checkout.converge`); what it
+    held of its own is reported and dropped. Either way it is left read-only (:func:`.checkout.read_only`). A path
+    dependency into a submodule cannot resolve in a checkout without its submodules.
     """
     checkout, git = checkout_of(spec, repo), step.tools.git
     rc = converge(step, checkout, repo) if (checkout / '.git').exists() else clone(step, checkout, repo)
+    rc = rc or read_only(step, home, checkout)
     if rc or not (checkout / '.gitmodules').is_file():
         return rc
     return step.change(
@@ -256,6 +295,34 @@ def crontab(step: Step, lines: Sequence[str]) -> int:
     return step.change(
         f'crontab: write {len(lines)} marked line(s), every other line kept', [*step.tools.crontab, '-'], stdin=wanted
     )
+
+
+#: The ruling a non-serving account's deploy names when it removes or refuses a scheduled line.
+RESEARCH_NO_CRON: Final = 'research hosts carry no scheduled task (user rulings 2026-12-02, 2026-12-05)'
+
+
+def uncrontab(step: Step, role: str) -> int:
+    """A non-serving account has NO cron (:data:`RESEARCH_NO_CRON`): no line written, a marked one removed.
+
+    A line this tool did not write is the account owner's: it is reported by the ruling, never deleted.
+
+    Only a crontab that READS and holds a line a deploy wrote is rewritten: a cluster that forbids crontab (Cirrus,
+    measured 2026-11-20) can hold no line, so its refusal is said and the deploy goes on.
+    """
+    emit(f'[cron] none on a {role} account ({RESEARCH_NO_CRON}): any marked line a former role left is removed')
+    listed = step.read([*step.tools.crontab, '-l'])
+    if listed.returncode:
+        emit(f'  crontab -l exited {listed.returncode} ({listed.stderr.strip()}): no line can be there, none removed')
+        return 0
+    lines = [line.strip() for line in listed.stdout.splitlines()]
+    scheduled = [line for line in lines if line and line[0] != '#' and '=' not in line.split()[0]]  # no NAME=value
+    for line in scheduled:
+        if not deployed(line):
+            emit(f'  crontab: a scheduled line this tool did not write, against the ruling -- remove it: {line}')
+    if not any(deployed(line) for line in scheduled):
+        emit('  crontab: no marked line')
+        return 0
+    return crontab(step, [])
 
 
 def login(step: Step, home: Path, root: str) -> int:

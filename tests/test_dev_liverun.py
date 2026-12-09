@@ -22,12 +22,14 @@ import pytest
 from lab_commons.census import Process, processes
 from lab_commons.proc import kill_process_tree
 
-from dev_lab.dev import agenthooks, dep, liverun, worktreeplace
+from dev_lab.dev import agenthooks, dep, liverun, processkinds, worktreeplace
 from dev_lab.dev.disclosure import problems
 from dev_lab.dev.hook_adoption import HookAdoption, render
 from dev_lab.dev.hooks import DENY_RULES, denies, rules_by_id
 from dev_lab.dev.jsrun import node_path
 
+#: The real owner door, kept before the autouse fixture plants a stand-in.
+_TELL_OWNER = liverun.tell_owner
 _SCRIPTS = 'Scripts' if os.name == 'nt' else 'bin'
 _PYTHON = 'python.exe' if os.name == 'nt' else 'python'
 
@@ -43,6 +45,12 @@ def _proc(
     """A process; by default a sweep, whose cwd is the checkout its venv interpreter lives in."""
     where = str(Path(exe).parents[2]) if cwd is None and exe else str(cwd or '')
     return Process(pid, ppid, str(exe), cmd or f'{exe} -m app case sweep cases/x', age, where)
+
+
+@pytest.fixture(autouse=True)
+def _no_owner_is_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A planted pid may be a real process of this box: no test reads its environment or writes its inbox."""
+    monkeypatch.setattr(liverun, 'tell_owner', lambda _root, one: f'Owner: planted for pid {one.pid}.')
 
 
 @pytest.fixture
@@ -80,6 +88,15 @@ def test_a_serve_in_its_own_work_root_locks_the_venv_and_not_the_tree(tree: Path
     serve = _proc(5151, _venv_python(tree), cwd=tree / '.claude' / 'worktrees', cmd='python -m dev_lab.dev.forge serve')
     assert liverun.live_runs(tree, census=lambda: [serve], me=1) == ()
     assert liverun.executing_from(tree / '.venv', census=lambda: [serve], me=1) == (serve,)
+
+
+def test_an_armed_forgefeed_await_is_not_a_run_of_the_tree_and_a_sweep_beside_it_still_is(tree: Path) -> None:
+    """PLANTED (v1 #1509): the armed TASK-HEARS-ITS-FORGE-EVENTS await only reads the forge; a sweep locks."""
+    python = _venv_python(tree)
+    hearer = _proc(6161, python, cmd=f'{python} -m dev_lab.dev.forgefeed await --task t')
+    sweep = _proc(4242, python)
+    assert liverun.live_runs(tree, census=lambda: [hearer], me=1) == ()
+    assert liverun.live_runs(tree, census=lambda: [hearer, sweep], me=1) == (sweep,)
 
 
 def test_a_log_tail_in_the_tree_is_not_a_reader_and_a_script_it_names_is(tree: Path) -> None:
@@ -248,7 +265,8 @@ def test_the_hook_denies_an_edit_of_a_tree_with_a_live_run_and_names_it(
     assert decision['permissionDecision'] == 'deny'
     reason = decision['permissionDecisionReason']
     assert reason.startswith('TREE-HAS-A-LIVE-RUN:')
-    assert 'pid 4242 (app)' in reason
+    assert 'pid 4242 (python -m app deck run cases/x)' in reason
+    assert 'Owner: planted for pid 4242.' in reason
     assert 'another worktree' in reason
 
 
@@ -304,7 +322,7 @@ def test_dep_refuses_an_environment_a_live_process_executes_from(tmp_path: Path)
     user = _proc(5151, prefix / _SCRIPTS / _PYTHON, cmd='python -m app deck run cases/x')
     ran: list[object] = []
     port = dep.Port(name='repo', anchor_paths=lambda: (), key=lambda: 'k')
-    with pytest.raises(dep.HeldEnvironmentError, match=r'pid 5151 \(app\)'):
+    with pytest.raises(dep.HeldEnvironmentError, match=r'pid 5151 \(python -m app deck run'):
         dep._change(
             ['uv', 'sync'], port=port, prefix=str(prefix), python=None, run=ran.append, dry_run=False,
             census=lambda: [user],
@@ -459,6 +477,9 @@ def test_a_live_run_probe_that_cannot_answer_refuses_and_names_the_target(tmp_pa
         'cd {tree} && git merge origin/integrate/main && cd {other}',
         'git -C {other} log -1; cd {tree} && uv sync',
         'python -m dev_lab.dev.dep --lock-upgrade {tree}',
+        # 2026-12-06: a worktree's own sync was judged against the session cwd, where another seat's watcher sat.
+        'python -m dev_lab.dev.dep --root {tree} --sync',
+        'python -m dev_lab.dev.dep --sync --root={tree}',
         # 2026-11-17: a wrapper hid the mutating command, and a `cd` inside `bash -c` was never followed.
         'timeout 50m python -m dev_lab.dev.dep --lock-upgrade {tree}',
         "timeout 50m bash -c 'cd {tree} && git merge origin/integrate/main'",
@@ -559,14 +580,43 @@ def test_an_argument_whose_stat_raises_is_no_path_and_the_census_survives(
 # ------------------------------------------------------------------------------------- the refusal's text
 
 
-def test_the_refusal_fits_the_budget_names_the_pid_and_a_short_label_not_the_command_line(tree: Path) -> None:
+def test_the_refusal_fits_the_budget_names_the_pid_and_its_command_line_cut_short(tree: Path) -> None:
 
     long_cmd = 'python.exe -m app deck run cases/x ' + '--flag value ' * 40
     text = liverun.refusal(tree, [_proc(4242, _venv_python(tree), cmd=long_cmd)])
     assert problems(_own_words(text, tree), 'refusal') == []
-    assert 'pid 4242 (app)' in text
-    assert '--flag value' not in text
+    assert 'pid 4242 (python -m app deck run cases/x --flag value' in text
+    assert long_cmd not in text
+    assert 'its owner stops it:' in text
     assert 'dev_lab.dev.stoprun --pid 4242' in text
+
+
+def test_the_owner_session_is_named_and_told_through_its_inbox(tree: Path) -> None:
+    """2026-12-06: another seat's watcher blocked a sync, and the refusal named neither its owner nor told it."""
+    watcher = _proc(4242, 'C:/py/python.exe', cmd='python.exe watch.py --poll 60', cwd=tree)
+    told: list[tuple[str, str]] = []
+    env = {'CLAUDE_CODE_SESSION_ID': '0d5a3f9e-1111-2222-3333-444455556666'}
+    line = _TELL_OWNER(tree, watcher, environ=lambda _pid: env, deliver=lambda s, t: told.append((s, t)))
+    assert told, told
+    assert told[0][0] == env['CLAUDE_CODE_SESSION_ID'], told
+    assert 'pid 4242' in told[0][1]
+    assert 'stoprun --pid 4242' in told[0][1]
+    assert env['CLAUDE_CODE_SESSION_ID'] in line
+    assert 'told' in line
+    assert 'outside the checkout' in line
+    text = liverun.refusal(tree, [watcher], line)
+    assert problems(_own_words(text, tree), 'refusal') == []
+    assert 'watch.py --poll 60' in text
+    assert line in text
+
+
+def test_an_owner_no_environment_names_is_said_plainly_and_told_nothing(tree: Path) -> None:
+    watcher = _proc(4242, 'C:/py/python.exe', cmd='python.exe watch.py', cwd=tree)
+    told: list[tuple[str, str]] = []
+    line = _TELL_OWNER(tree, watcher, environ=lambda _pid: None, deliver=lambda s, t: told.append((s, t)))
+    assert told == []
+    assert 'Owner: unknown' in line
+    assert 'no channel can tell it' in line
 
 
 def test_a_claude_session_holder_is_a_session_and_is_never_offered_to_stop(tree: Path) -> None:
@@ -591,10 +641,30 @@ def test_an_ssh_holder_names_the_session_close_verb_not_stoprun(tree: Path) -> N
     assert 'stoprun' not in text
 
 
+def test_a_deep_interpreter_is_counted_once_per_line_so_every_door_fits_the_budget(
+    tree: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """G-LIVERUN-REMEDY-BUDGET: a deep worktree's interpreter twice on one line ran 416 chars.
+
+    PLANTED: the slot expands to a path outside the tree, so the stand-in does not shorten it.
+    """
+    deep = Path('/').absolute().as_posix() + 'nested/' * 18 + '.venv/Scripts/python.exe'  # absolute on every OS
+    monkeypatch.setattr(sys, 'executable', deep)
+    for holder in (
+        _proc(4242, _venv_python(tree)),
+        _proc(5151, _venv_python(tree), cmd='python.exe -m dev_lab.dev._sshholder box --hours 2 --ssh ["ssh"]'),
+    ):
+        text = liverun.refusal(tree, [holder])
+        assert problems(_own_words(text, tree), 'refusal') == []
+        assert all(line.count(deep) <= 1 for line in text.splitlines())
+        assert f'{deep} -m dev_lab.dev.reap.' in text
+
+
 def test_several_holders_are_counted_not_listed(tree: Path) -> None:
     runs = [_proc(pid, _venv_python(tree)) for pid in (11, 12, 13)]
     text = liverun.refusal(tree, runs)
-    assert 'pid 11 (app) and 2 more' in text
+    assert 'pid 11 (' in text
+    assert 'and 2 more' in text
     assert len(text.splitlines()) == 3
 
 
@@ -763,3 +833,13 @@ def test_a_bridge_server_holder_names_the_update_door_not_stoprun(tree: Path) ->
     mixed = liverun.refusal(tree, [server, _proc(4242, _venv_python(tree))])
     assert 'dev_lab.dev.stoprun --pid' in mixed
     assert 'setup.js --update' not in mixed
+
+
+def test_a_holder_is_described_by_its_command_line_truncated() -> None:
+    """EVERY-WALL-TEACHES: a pid alone cannot be told apart; its command line says whose run it is."""
+    wake = Process(36860, 1, r'C:\Program Files\Git\usr\bin\bash.exe', 'bash scratch/x/wake.sh', 1.0, '')
+    assert 'pid 36860 (bash scratch/x/wake.sh)' in processkinds.describe([wake])
+    long = Process(7, 1, '/usr/bin/python', '/usr/bin/python -m app ' + 'x' * 300, 1.0, '')
+    said = processkinds.describe([long])
+    assert 'python -m app' in said
+    assert len(said) < 140, 'a long command line is truncated'

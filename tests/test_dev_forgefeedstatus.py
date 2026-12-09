@@ -22,7 +22,7 @@ import pytest
 from _forge_fake import run_git
 from _forge_state import FORGE, StateForge
 
-from dev_lab.dev import _forgefeed_inbox, forgecli, forgefeed, forgefeedstatus, sessionfeed, sessionprs
+from dev_lab.dev import _forgefeed_inbox, forgefeed, forgefeedstatus, forgeissuepr, sessionfeed, sessionprs
 from dev_lab.dev.forge import Transport
 from dev_lab.dev.forgefeedstatus import NoStableInterpreter, stable_python, status, unheard_notice
 from dev_lab.dev.forgework import Client
@@ -81,6 +81,15 @@ def test_no_declared_tool_env_refuses_naming_the_door_and_starts_nothing(
     _main, lane = _empty_root_with_lane(tmp_path)
     with pytest.raises(NoStableInterpreter, match=r'\[repos\] dev-lab'):
         stable_python({})  # PLANTED CONTROL: nothing declared
+    with pytest.raises(
+        NoStableInterpreter, match=r'cd <that checkout> && <a python with dev_lab> -m dev_lab\.dev\.dep'
+    ):
+        stable_python({})
+    (tmp_path / 'bare').mkdir()
+    missing = _tool_checkout(tmp_path / 'bare', venv=False)
+    with pytest.raises(NoStableInterpreter) as bare:
+        stable_python({'dev-lab': str(missing)})
+    assert f'cd {missing} && <a python with dev_lab> -m dev_lab.dev.dep --bootstrap {missing}' in str(bare.value)
     tool = _tool_checkout(tmp_path, venv=False)
     started: list[object] = []
     monkeypatch.setattr(forgefeed, 'detach_argv', lambda *a, **_k: started.append(a))
@@ -134,11 +143,11 @@ def test_a_task_label_written_while_no_hearer_runs_names_the_start_door(
         assert unheard_notice(['task:v1']) is None, 'PLANTED CONTROL: a running hearer hears it'
     forge = StateForge()
     number = forge.add_issue('x')
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
-    assert forgecli.issue_and_pr(['issue', 'label', str(number), '--add', 'task:v1'], cwd=tmp_path, env={}) == 0
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    assert forgeissuepr.issue_and_pr(['issue', 'label', str(number), '--add', 'task:v1'], cwd=tmp_path, env={}) == 0
     assert 'forgefeed start' in capsys.readouterr().err
     argv = ['issue', 'create', '--title', 't', '--kind', 'need', '--label', 'task:v1']
-    assert forgecli.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
+    assert forgeissuepr.issue_and_pr(argv, cwd=tmp_path, env={}) == 0
     assert 'forgefeed start' in capsys.readouterr().err
 
 
@@ -201,9 +210,9 @@ def test_a_hanging_read_ends_inside_its_budget_naming_the_cause(
         transport = given['transport']
         return Client(FORGE, 'T', transport=transport, sleep=lambda _s: None)
 
-    monkeypatch.setattr(forgecli, 'client_for', built)
+    monkeypatch.setattr(forgeissuepr, 'client_for', built)
     began = time.monotonic()
-    code = forgecli.issue_and_pr(['issue', 'view', '1'], cwd=tmp_path, env={}, transport=to_silent, budget_s=1.0)
+    code = forgeissuepr.issue_and_pr(['issue', 'view', '1'], cwd=tmp_path, env={}, transport=to_silent, budget_s=1.0)
     spent = time.monotonic() - began
     err = capsys.readouterr().err
     assert code == 1
@@ -216,8 +225,8 @@ def test_a_read_that_answers_is_untouched_by_the_budget(tmp_path: Path, monkeypa
     """PLANTED CONTROL beside the hang: an answering forge reads normally under the same budget."""
     forge = StateForge()
     number = forge.add_issue('x')
-    monkeypatch.setattr(forgecli, 'client_for', lambda *_a, **_k: forge)
-    assert forgecli.issue_and_pr(['issue', 'view', str(number)], cwd=tmp_path, env={}, budget_s=1.0) == 0
+    monkeypatch.setattr(forgeissuepr, 'client_for', lambda *_a, **_k: forge)
+    assert forgeissuepr.issue_and_pr(['issue', 'view', str(number)], cwd=tmp_path, env={}, budget_s=1.0) == 0
     assert f'#{number}' in capsys.readouterr().out
 
 
@@ -311,3 +320,89 @@ def test_start_replaces_a_stale_hearer_and_leaves_a_current_one(
         assert forgefeed.ensure(), 'a stale hearer is replaced'
     assert stopped == [os.getpid()]
     assert [p.resolve() for p in started] == [tool.joinpath(*_INTERPRETER).resolve()]
+
+
+def test_a_hearer_running_from_a_retired_venv_exits_on_its_own_tick_naming_the_door(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """MEASURED 2026-11-30 (v1 #442): a hearer ran from a retired consumer venv while status expected dev-lab's env."""
+    tool = _tool_checkout(tmp_path, venv=True)
+    monkeypatch.setattr(forgefeedstatus, 'section', lambda name: {'dev-lab': str(tool)} if name == 'repos' else {})
+    current = tool.joinpath(*_INTERPRETER)
+    retired = tmp_path / 'consumer' / '.venvs' / 'f6259bdae1a4-old' / 'Scripts' / 'python.exe'
+    assert forgefeedstatus.foreign_env(str(current)) == '', 'PLANTED CONTROL: the current tool env keeps hearing'
+    said = forgefeedstatus.foreign_env(str(retired))
+    assert str(retired) in said
+    assert str(current) in said
+    assert f'{current} -m dev_lab.dev.forgefeed start' in said, 'names the door'
+    monkeypatch.setattr(forgefeed.sys, 'executable', str(retired))
+    polled: list[int] = []
+    monkeypatch.setattr(forgefeed, 'poll_once', lambda **_k: polled.append(1))
+    assert forgefeed.run(clients=lambda _f: StateForge(), every_s=0, sleep=lambda _s: None) == forgefeed.YIELDED
+    assert polled == [], 'it never polls from the retired venv'
+    assert 'forgefeed start' in capsys.readouterr().err
+
+
+def test_status_lists_a_session_subscribed_to_no_task_as_deaf_to_its_task() -> None:
+    sessionfeed.subscribe('s-pr', threads=('f/o/r#1',), at=NOW - 60)
+    sessionfeed.subscribe('s-task', tasks=('alpha',), at=NOW - 60)
+    said = _per_session()
+    assert 'session s-pr: DEAF-TO-ITS-TASK' in said
+    assert 'forgefeed subscribe --session s-pr task:<slug>' in said
+    assert 'session s-task: DEAF-TO-ITS-TASK' not in said, 'PLANTED CONTROL: a session hearing a task'
+
+
+# --- WS5 2026-12-04: a hearer that stopped ticking read "running" for 3.6 h and `start` said "already running" ------
+
+
+def _stalled_holder(age_s: float) -> None:
+    """Rewrite the live lock as a hearer started *age_s* ago that never beat since, with a 60 s watchdog."""
+    held: dict[str, object] = json.loads(forgefeedstatus.lock_path().read_text(encoding='utf-8'))
+    body = {**held, 'at': time.time() - age_s, 'stall_s': 60.0}
+    forgefeedstatus.lock_path().write_text(json.dumps(body), encoding='utf-8')
+
+
+def test_a_hearer_past_its_watchdog_reads_stalled_with_the_door_that_replaces_it() -> None:
+    with forgefeed.held():
+        _stalled_holder(10.0)
+        assert forgefeedstatus.stalled(time.time()) == '', 'PLANTED CONTROL: a young hearer is not stalled'
+        _stalled_holder(600.0)
+        cause = forgefeedstatus.stalled(time.time())
+        said = '\n'.join(status(None, clients=lambda _f: StateForge(), forges=[], pending=lambda _s: []))
+        reasons = forgefeedstatus.deaf('s1', now=time.time())
+    assert 'STALLED' in cause
+    assert '60 s' in cause, 'names its watchdog'
+    assert 'hearer: STALLED' in said
+    assert 'hearer: running' not in said
+    assert 'forgefeed start' in said, 'the door'
+    assert any('STALLED' in why and 'forgefeed start' in door for why, door in reasons), 'a session hears why'
+
+
+def test_a_beat_after_the_start_keeps_a_hearer_alive() -> None:
+    with forgefeed.held():
+        _stalled_holder(600.0)
+        forgefeed.poll_once(clients=lambda _f: StateForge(), forges=list)
+        assert forgefeedstatus.stalled(time.time()) == ''
+
+
+def test_start_and_the_session_start_hook_replace_a_stalled_hearer_saying_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tool = _tool_checkout(tmp_path, venv=True)
+    monkeypatch.setattr(forgefeedstatus, 'section', lambda name: {'dev-lab': str(tool)} if name == 'repos' else {})
+    started: list[Path] = []
+    stopped: list[int] = []
+    monkeypatch.setattr(forgefeed, 'detach_argv', lambda _root, _args, python: started.append(python))
+    monkeypatch.setattr(forgefeedstatus, '_stop_hearer', stopped.append)
+    with forgefeed.held():
+        _held_from(tool.joinpath(*_INTERPRETER))
+        _stalled_holder(10.0)
+        assert not forgefeed.ensure(), 'PLANTED CONTROL: a ticking hearer is left running'
+        _stalled_holder(600.0)
+        payload = json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(tmp_path)})
+        assert forgefeed.main(['session-start'], stdin=io.StringIO(payload)) == 0
+    assert stopped == [os.getpid()]
+    assert len(started) == 1
+    said = capsys.readouterr().out
+    assert 'STALLED' in said, 'the session sees the stalled hearer'
+    assert 'replac' in said

@@ -151,3 +151,57 @@ def test_an_unknown_activity_is_listed_and_never_deleted_or_retired(tmp_path: Pa
     forge.activity = dict.fromkeys(('lane/merged', 'lane/unmerged', 'feat/session'), '')
     _prune(root, forge)
     assert 'lane/merged' in _on_origin(origin), 'an UNKNOWN age never deletes'
+
+
+def _write(root: Path, name: str, text: str, message: str) -> None:
+    (root / name).write_text(text, encoding='utf-8')
+    _git(root, 'add', name)
+    _git(root, 'commit', '-qm', message)
+
+
+def _stale(tmp_path: Path, *, lane_only: bool) -> tuple[Path, str]:
+    """A lane carrying an OLD integration snapshot of ``shared`` (v1) that integration later moved to v2.
+
+    Integration writes ``shared`` v1 then v2; ``lane/stale`` writes the same v1 blob (a stale snapshot, not merged) and
+    its own ``own`` file -- plus, with *lane_only*, a ``lost`` file -- then integration merges it keeping v2 and
+    ``own`` but not ``lost``.
+    """
+    root, _ = _planted(tmp_path)
+    _git(root, 'checkout', '-q', 'integrate/main')
+    _write(root, 'shared', 'v1\n', 'shared v1')
+    _write(root, 'shared', 'v2\n', 'shared v2')
+    _git(root, 'checkout', '-qb', 'lane/stale', 'main')
+    _write(root, 'shared', 'v1\n', 'stale snapshot of shared')
+    _write(root, 'own', 'own\n', 'own')
+    if lane_only:
+        _write(root, 'lost', 'lost\n', 'lost')
+    tip = _git(root, 'rev-parse', 'HEAD')
+    _git(root, 'checkout', '-q', 'integrate/main')
+    _git(root, 'merge', '-q', '--no-ff', '--no-commit', '-X', 'ours', 'lane/stale')
+    if lane_only:
+        _git(root, 'rm', '-q', '--cached', 'lost')
+        (root / 'lost').unlink()
+    _git(root, 'commit', '-qm', 'merge lane/stale')
+    _git(root, 'push', '-q', 'origin', 'integrate/main')
+    _git(root, 'fetch', '-q', '--prune', 'origin')
+    return root, tip
+
+
+def test_a_stale_snapshot_integration_superseded_is_not_lost(tmp_path: Path) -> None:
+    """SUPERSEDED IS NOT LOST: the lane's blob of ``shared`` is a historical version on the integration line."""
+    root, tip = _stale(tmp_path, lane_only=False)
+    assert _git(root, 'show', f'{_HOLDER}:shared') == 'v2'
+    assert discarded(root, tip, _HOLDER) is None
+    verdict = judge(root, load_policy(root), 'lane/stale', tip, open_heads={})
+    assert verdict.refused == ''
+    assert verdict.container == 'integrate/main'
+
+
+def test_a_lane_only_blob_beside_a_stale_snapshot_still_refuses(tmp_path: Path) -> None:
+    """PLANTED control: a blob that never appeared on the integration line blocks, and is the only path named."""
+    root, tip = _stale(tmp_path, lane_only=True)
+    found = discarded(root, tip, _HOLDER)
+    assert found is not None
+    assert found[1] == ('lost',)
+    verdict = judge(root, load_policy(root), 'lane/stale', tip, open_heads={})
+    assert 'kept none of its content in: lost' in verdict.refused

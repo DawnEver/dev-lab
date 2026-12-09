@@ -17,13 +17,14 @@ The delete is a lease on the judged sha through the network door, recorded as on
 :data:`DELETED_EVENT` line and a ``pruned`` alarm naming the ``Lab-Session`` and the container.
 
 LANDED-BRANCHES-SWEPT (user ruling 2026-10-29: "after a merge, clean up every branch it now includes -- as a
-mechanism, in every repo"): :func:`sweep` judges EVERY undeclared origin branch, with no grace, by one question
--- does integration (or the trunk) now contain it? By ancestry, else by CONTENT (:func:`landed`, built on the
-judge LOSSLESS-DELETE uses: a squash-landed or forge-synced branch carries other shas). A landed open PR is
+mechanism, in every repo"): :mod:`~dev_lab.dev._branch_sweep` judges EVERY undeclared origin branch, with no
+grace, by one question -- does integration (or the trunk) now contain it? By ancestry, else by CONTENT
+(:func:`landed`, built on the judge LOSSLESS-DELETE uses: a squash-landed or forge-synced branch carries other
+shas). A landed open PR is
 closed (:func:`dev_lab.dev.prlanded.close_pr`), then its branch is lease-deleted; anything else is kept and said
 with its reason. ``--local`` then reclaims the clean landed worktrees and deletes the landed local branches
 (:func:`dev_lab.dev.branchset.apply_local`, then the content judge for those checked out nowhere). It runs
-wherever integration moves: the forge's repo-wide serve pass (:func:`serve_sweep`) and the GitHub job a push to
+wherever integration moves: the forge's repo-wide serve pass (``serve_sweep``) and the GitHub job a push to
 integration runs (``ci_base.toml``); on a workstation, :mod:`dev_lab.dev.reclaimrun` reclaims the local half.
 
 THE USER'S ORDER TO DROP A BRANCH is :func:`discard` (``branchprune discard <branch> --approved "<the user's
@@ -38,23 +39,21 @@ their own names this door (:func:`second_root`).
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from dev_lab.dev.backgroundrun import held
 from dev_lab.dev.branchlocal import main, reclaim_gone
-from dev_lab.dev.branchset import BranchSetNotDeclared, apply_local, checked_out, declared_branchset
+from dev_lab.dev.branchset import checked_out, declared_branchset
 from dev_lab.dev.checkout import git_out
-from dev_lab.dev.deletejudge import ORIGIN, Verdict, grant, judge, unlanded
+from dev_lab.dev.deletejudge import NOTHING_LANDED, ORIGIN, Verdict, grant, judge, unlanded, wrote_nothing
 from dev_lab.dev.forge import _GIT
 from dev_lab.dev.forgealarm import PRUNED, Alarm, sound
-from dev_lab.dev.forgefailure import ForgeCallFailed
-from dev_lab.dev.forgepulls import ListingIncomplete, pr_list
+from dev_lab.dev.forgepulls import pr_list
 from dev_lab.dev.lanepolicy import Policy, load_policy
-from dev_lab.dev.netverb import run_network_verb
-from dev_lab.dev.prlanded import close_pr
+from dev_lab.dev.netverb import Report, run_network_verb
 
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client
@@ -69,12 +68,12 @@ __all__ = [
     'UNAPPROVED',
     'TaskBranches',
     'delete',
+    'delete_landed',
     'delete_task',
     'discard',
     'landed',
+    'ls_remote_heads',
     'second_root',
-    'serve_sweep',
-    'sweep',
 ]
 
 #: The ``event`` of the one structured line each LOSSLESS-DELETE writes.
@@ -111,7 +110,7 @@ def second_root(verdict: Verdict) -> str:
     )
 
 
-def _push_delete(root: Path, branch: str, sha: str) -> str:
+def push_delete(root: Path, branch: str, sha: str) -> str:
     """Delete origin's *branch* if still at *sha* (a lease), through the network door; ``''``, or why not.
 
     The push runs the pre-push ``lossless-delete`` row, which judges the delete again (:mod:`dev_lab.dev.pushdelete`).
@@ -132,7 +131,7 @@ def delete(
     session: str,
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
-    push: Callable[[Path, str, str], str] = _push_delete,
+    push: Callable[[Path, str, str], str] = push_delete,
     alarm: Callable[[Alarm], object] = sound,
 ) -> int:
     """LOSSLESS-DELETE each of *branches* after a fresh fetch; 0 when every one was deleted, else 1.
@@ -163,6 +162,121 @@ def delete(
     return 1 if failed else 0
 
 
+#: How many branches one atomic delete push carries.
+BATCH_CHUNK: Final = 100
+#: The door that retries the branches whose lease failed (one at a time, judged again after a fresh fetch).
+RETRY_DOOR: Final = 'python -m dev_lab.dev.branchprune delete {branches}'
+#: A branch name holding this word carries salvaged work (D533): never deleted here.
+_RESCUE: Final = 'rescue'
+#: git's porcelain summary of a ref an atomic push refused only because another ref of the push failed.
+_ATOMIC_ONLY: Final = 'atomic push failed'
+#: A ``push --porcelain`` ref line: flag, ``from:to``, summary.
+_PORCELAIN_FIELDS: Final = 3
+
+
+def ls_remote_heads(root: Path) -> dict[str, str]:
+    """``{branch: tip}`` of every origin head, read live in ONE ``ls-remote --heads`` (never the tracking refs).
+
+    Raises:
+        OSError: the forge did not answer; its diagnosis is the message.
+
+    """
+    report = run_network_verb([_GIT, 'ls-remote', '--heads', 'origin'], cwd=root, timeout=300)
+    if not report.ok:
+        msg = f'ls-remote origin failed: {report.remedy}'
+        raise OSError(msg)
+    rows = (line.split('\t') for line in report.attempts[-1].output.splitlines() if '\trefs/heads/' in line)
+    return {ref.strip().removeprefix('refs/heads/'): sha.strip() for sha, ref in rows}
+
+
+def _missing(root: Path, shas: Sequence[str]) -> set[str]:
+    """The commits of *shas* this clone does not hold, read in one ``cat-file --batch-check``."""
+    done = subprocess.run(
+        [_GIT, 'cat-file', '--batch-check'], cwd=root, input='\n'.join(shas) + '\n', capture_output=True,
+        text=True, check=False, timeout=300,
+    )  # fmt: skip
+    out = done.stdout if done.returncode == 0 else ''
+    return {line.split()[0] for line in out.splitlines() if line.endswith(' missing')}
+
+
+def _rejected(report: Report) -> dict[str, str]:
+    """``{branch: cause}`` of every ref a ``push --porcelain`` refused for a cause of its own."""
+    out = report.attempts[-1].output if report.attempts else ''
+    causes: dict[str, str] = {}
+    for line in out.splitlines():
+        parts = line.split('\t')
+        if len(parts) >= _PORCELAIN_FIELDS and parts[0] == '!' and _ATOMIC_ONLY not in parts[2]:
+            causes[parts[1].rpartition(':')[2].removeprefix('refs/heads/')] = parts[2].strip()
+    return causes
+
+
+def delete_landed(
+    root: Path,
+    *,
+    client: Client,
+    session: str,
+    say: Callable[[str], None],
+    chunk: int = BATCH_CHUNK,
+    remote_tips: Callable[[Path], dict[str, str]] = ls_remote_heads,
+    network: Callable[..., Report] = run_network_verb,
+) -> int:
+    """Delete EVERY landed undeclared origin branch in chunked atomic pushes; 0 unless a lease or push failed.
+
+    ONE ``ls-remote`` gives each tip (the lease is that live sha, never a stale tracking ref); a tip this clone lacks
+    is fetched by its ref; each tip is then judged LOCALLY an ancestor of integration or the trunk at their live
+    tips. The landed ones go *chunk* at a time in ``push --atomic --force-with-lease=refs/heads/b:<sha> ...``; a
+    chunk a lease refused is retried once without the refused refs, each of which is named with git's cause and
+    :data:`RETRY_DOOR`. Declared branches, open PR heads and rescue branches are never touched.
+    """
+    policy = load_policy(root)
+    tips = remote_tips(root)
+    holders = [tips[name] for name in (policy.integration, policy.trunk) if name in tips]
+    keep = declared_branchset(root).declared | {policy.integration, policy.trunk}
+    opened = {pr.head for pr in pr_list(client)}
+    wanted = {n: sha for n, sha in tips.items() if n not in keep and n not in opened and _RESCUE not in n.lower()}
+    absent = _missing(root, [*holders, *wanted.values()])
+    if absent:
+        names = [n for n, sha in tips.items() if sha in absent]
+        specs = [f'+refs/heads/{n}:refs/remotes/origin/{n}' for n in names]
+        report = network([_GIT, 'fetch', '--no-tags', 'origin', *specs], cwd=root, timeout=600)
+        if not report.ok:
+            say(f'[branchprune] fetching {len(names)} unseen tip(s) failed: {report.remedy}')
+    landed_now = {
+        n: sha
+        for n, sha in sorted(wanted.items())
+        if any(git_out(root, 'merge-base', '--is-ancestor', sha, h) is not None for h in holders)
+    }
+    say(f'[branchprune] {len(landed_now)} landed of {len(wanted)} undeclared origin branch(es); deleting')
+    failed: dict[str, str] = {}
+    names = list(landed_now)
+    for at in range(0, len(names), max(chunk, 1)):
+        batch = names[at : at + max(chunk, 1)]
+        for _ in range(2):
+            leases = [f'--force-with-lease=refs/heads/{n}:{landed_now[n]}' for n in batch]
+            argv = [_GIT, 'push', '--atomic', '--porcelain', 'origin', *leases, *(f':refs/heads/{n}' for n in batch)]
+            report = network(argv, cwd=root, timeout=900)
+            if report.ok:
+                for n in batch:
+                    record = {'event': DELETED_EVENT, 'ref': n, 'sha': landed_now[n], 'container': policy.integration}
+                    say(json.dumps(record | {'session': session or None}))
+                    say(f'deleted  origin  {n}  ({landed_now[n][:10]}, held by {policy.integration} or {policy.trunk})')
+                break
+            own = _rejected(report) or dict.fromkeys(batch, report.remedy)
+            failed |= {n: why for n, why in own.items() if n in batch}
+            batch = [n for n in batch if n not in failed]
+            if not batch:
+                break
+        else:
+            failed |= dict.fromkeys(batch, 'the atomic push failed twice')
+    for n, why in sorted(failed.items()):
+        say(f'FAILED   origin  {n}  (lease at {landed_now.get(n, "?")[:10]}: {why})')
+    if failed:
+        say(f'retry just those: {RETRY_DOOR.format(branches=" ".join(sorted(failed)))}')
+    kept = len(wanted) - len(landed_now)
+    say(f'summary  origin deleted {len(landed_now) - len(failed)}, failed {len(failed)}, kept {kept}')
+    return 1 if failed else 0
+
+
 def discard(
     root: Path,
     branches: Sequence[str],
@@ -172,7 +286,7 @@ def discard(
     session: str,
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
-    push: Callable[[Path, str, str], str] = _push_delete,
+    push: Callable[[Path, str, str], str] = push_delete,
     alarm: Callable[[Alarm], object] = sound,
 ) -> int:
     """Delete each of *branches* from origin WITHOUT landing it, on the user's *approved* words.
@@ -234,6 +348,9 @@ def landed(root: Path, policy: Policy, ref: str) -> Verdict:
     for name in holders:
         if git_out(root, 'merge-base', '--is-ancestor', sha, f'{ORIGIN}{name}') is not None:
             return Verdict(branch, sha, container=name)
+    if wrote_nothing(root, sha, holders):
+        lost = (git_out(root, 'rev-list', sha, '--not', *(f'{ORIGIN}{name}' for name in holders)) or '').split()
+        return Verdict(branch, sha, lost=tuple(lost), refused=NOTHING_LANDED.format(branch=branch))
     files = unlanded(root, sha, holders, policy.integration, exempt=frozenset())
     if not files:
         return Verdict(branch, sha, container=f'{policy.integration} (by content: no content it lacks)')
@@ -250,7 +367,7 @@ def delete_task(
     session: str,
     fetch: Callable[[Path], None],
     say: Callable[[str], None],
-    push: Callable[[Path, str, str], str] = _push_delete,
+    push: Callable[[Path, str, str], str] = push_delete,
     alarm: Callable[[Alarm], object] = sound,
 ) -> int:
     """LOSSLESS-DELETE every ``pr/<slug>/*`` head on origin: a closed task prunes its branches (user ruling D25).
@@ -262,7 +379,7 @@ def delete_task(
         msg = f'{slug!r} is not a task slug (one path segment, no glob characters)'
         raise ValueError(msg)
     fetch(root)
-    heads = [name for name in _origin_branches(root) if name.startswith(f'pr/{slug}/')]
+    heads = [name for name in origin_branches(root) if name.startswith(f'pr/{slug}/')]
     if not heads:
         say(f'task {slug}: no pr/{slug}/* head on origin')
         return 0
@@ -309,7 +426,7 @@ class TaskBranches:
     client: Client
     session: str
     fetch: Callable[[Path], None]
-    push: Callable[[Path, str, str], str] = _push_delete
+    push: Callable[[Path, str, str], str] = push_delete
     alarm: Callable[[Alarm], object] = field(default=sound)
 
     def unmerged(self, slug: str) -> list[str]:
@@ -340,90 +457,12 @@ class TaskBranches:
         return said
 
 
-def _origin_branches(root: Path) -> list[str]:
+def origin_branches(root: Path) -> list[str]:
     listed = git_out(root, 'for-each-ref', '--format=%(refname)', ORIGIN)
     if listed is None:
         msg = f'git could not list the origin refs of {root}; nothing was swept'
         raise OSError(msg)
     return sorted(ref.removeprefix(ORIGIN) for ref in listed.split())
-
-
-def sweep(
-    root: Path,
-    *,
-    client: Client,
-    session: str,
-    fetch: Callable[[Path], None],
-    say: Callable[[str], None],
-    local: bool = False,
-    push: Callable[[Path, str, str], str] = _push_delete,
-    alarm: Callable[[Alarm], object] = sound,
-) -> int:
-    """Delete every undeclared branch integration now contains; 0 unless a landed branch failed to delete.
-
-    Origin first: a landed open PR is closed, then its branch is lease-deleted at the judged sha. With *local*,
-    the local branches and clean landed worktrees follow. A kept branch is said with its reason, never a failure.
-    """
-    fetch(root)
-    policy = load_policy(root)
-    keep = declared_branchset(root).declared | {policy.integration, policy.trunk, 'HEAD'}
-    opened = {pr.head: pr for pr in pr_list(client)}
-    tip = (git_out(root, 'rev-parse', f'{ORIGIN}{policy.integration}') or '').strip()
-    deleted: list[Verdict] = []
-    failed = 0
-    for name in _origin_branches(root):
-        if name in keep:
-            continue
-        found = landed(root, policy, f'{ORIGIN}{name}')
-        if found.refused:
-            say(found.refused)
-            continue
-        if name in opened:
-            close_pr(client, opened[name], head=found.sha, merged_by=tip, session=session, say=say)
-        why = push(root, name, found.sha)
-        if why:
-            say(f'{name}: the delete failed: {why}')
-            failed += 1
-            continue
-        record = {'event': DELETED_EVENT, 'ref': name, 'sha': found.sha, 'container': found.container}
-        say(json.dumps(record | {'session': session or None}))
-        deleted.append(found)
-    if deleted:
-        body = '\n'.join(f'{one.branch} {one.sha[:12]} held by {one.container}' for one in deleted)
-        alarm(Alarm(PRUNED, client.forge.repo, f'{len(deleted)} landed branch(es) deleted from origin', body))
-    if local:
-        _sweep_local(root, policy, keep, say)
-    return 1 if failed else 0
-
-
-def _sweep_local(root: Path, policy: Policy, keep: frozenset[str], say: Callable[[str], None]) -> None:
-    """Reclaim clean landed worktrees, then delete the landed local branches; under the per-repo reclaim lock."""
-    with held(root) as mine:
-        if not mine:
-            say('[sweep] local: another run holds the reclaim lock; nothing done locally')
-            return
-        for line in apply_local(root, declared_branchset(root)) or ('[sweep] local: git could not read branches',):
-            say(line)
-        busy = checked_out(root)
-        for name in (git_out(root, 'for-each-ref', '--format=%(refname:short)', 'refs/heads/') or '').split():
-            if name in keep or name in busy:
-                say(f'kept     local   {name}: {"declared" if name in keep else "checked out in a worktree"}')
-                continue
-            found = landed(root, policy, f'refs/heads/{name}')
-            if found.refused:
-                say(f'kept     local   {found.refused}')
-                continue
-            done = git_out(root, 'update-ref', '-d', f'refs/heads/{name}', found.sha) is not None
-            say(f'{"deleted " if done else "FAILED  "} local   {name}  ({found.sha[:10]}, held by {found.container})')
-
-
-def serve_sweep(root: Path, client: Client, *, say: Callable[[str], None], alarm: Callable[[Alarm], object]) -> int:
-    """The serve pass's step: :func:`sweep` of origin over the refs the tick fetched; a failure only alarms."""
-    try:
-        return sweep(root, client=client, session='forge-serve', fetch=lambda _r: None, say=say, alarm=alarm)
-    except (BranchSetNotDeclared, ForgeCallFailed, ListingIncomplete, OSError, ValueError) as failed:
-        alarm(Alarm(PRUNED, client.forge.repo, 'the landed-branch sweep failed', str(failed)))
-        return 2
 
 
 if __name__ == '__main__':

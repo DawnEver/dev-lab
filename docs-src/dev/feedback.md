@@ -8,7 +8,7 @@ user ruling 2026-11-13). This page is the one description of the loop; the princ
 
 | layer | where it refuses | its door is written in |
 |---|---|---|
-| deny rows | `PreToolUse`: `.claude/hooks/deny-commands.js` judges each shell call | the row's `remedy` ([refusals.md](refusals.md)) |
+| deny rows | `PreToolUse`: `.claude/hooks/deny-commands.cjs` judges each shell call | the row's `remedy` ([refusals.md](refusals.md)) |
 | door refusals | a family door (`python -m dev_lab.dev.<door>`) refusing its own misuse | the door's message |
 | preflight | git hooks at `pre-commit`, `commit-msg`, `pre-push` (`dev_lab.dev.githooks.runner`) | the failed hook's own output |
 | stop hooks | `Stop`/`SubagentStop`: hand-back, pushed heads, scratch, walls | the block's reason |
@@ -29,7 +29,7 @@ A gap found late is closed at the earliest layer that could have caught it.
   `ts`, `session`, `rule` (the one a denial names, else its source: `HARNESS-PERMISSION` or `UNNAMED-<DOOR>`,
   `walls.rule_of`), `command_sha256` (a 16-hex prefix; never the command, which may hold a token),
   `remedy_present`. A closure line carries `closed_by` instead.
-- `remedy_present` is `walls.has_remedy`: a line beyond the cause that is not only the `details:` pointer.
+- `remedy_present` is `walls.names_its_door`: a line beyond the cause that is not only the `details:` pointer.
 
 ## Closing a gap
 

@@ -42,6 +42,8 @@ __all__ = [
     'Answer',
     'BudgetSpent',
     'ForgeCallFailed',
+    'NetworkClock',
+    'RateLimit',
     'diagnose',
     'pause',
     'permission_refused',
@@ -117,8 +119,10 @@ _HTTP_RETRYABLE_4XX: Final = frozenset({408, _TOO_MANY})
 RATE_HEADERS: Final = ('Retry-After', 'X-RateLimit-Remaining', 'X-RateLimit-Reset')
 
 #: The longest wait for a rate limit's reset inside one call. Past it the call is reported, not slept through:
-#: GitHub's primary limit resets hourly, and a caller blocked for an hour is a hang, not a retry.
-RATE_WAIT_CAP_S: Final = 60.0
+#: GitHub's primary limit resets hourly, and a caller blocked for an hour is a hang, not a retry; a reset minutes
+#: away is waited out (a PR body or verdict refresh stopped on one, dev-lab #1461). Past it the report names the
+#: reset time and the door: re-run after it.
+RATE_WAIT_CAP_S: Final = 15 * 60.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,15 +162,76 @@ def within(
     return opened
 
 
+class NetworkClock:
+    """A monotonic clock that stands still while :meth:`aside` runs: a :func:`within` budget counts forge waits only.
+
+    Measured 2026-12-03 (a Gitea with ~299 open PRs): ``forge pr create``'s LOCAL trial-merge walk over every open
+    head ran on the verb's wall clock, so the POST found its write budget spent "before asking" the forge.
+    """
+
+    def __init__(self, now: Callable[[], float] = time.monotonic) -> None:
+        """Start at *now*'s reading, nothing set aside."""
+        self._now = now
+        self._aside = 0.0
+        self._start = 0.0
+
+    def __call__(self) -> float:
+        """*now* less every second spent in :meth:`aside`."""
+        return self._now() - self._aside
+
+    def aside(self) -> NetworkClock:
+        """``with clock.aside():`` runs the block off the clock: its seconds never spend the budget."""
+        return self
+
+    def __enter__(self) -> None:
+        """Stop the clock."""
+        self._start = self._now()
+
+    def __exit__(self, *_exc: object) -> None:
+        """Restart it, the block's seconds set aside."""
+        self._aside += self._now() - self._start
+
+
+#: The rule a rate-limited forge call is refused under, wherever it was made.
+RATE_LIMITED_RULE: Final = 'FORGE-RATE-LIMITED'
+
+
+@dataclass(frozen=True)
+class RateLimit:
+    """A spent forge rate limit: its reset (epoch seconds; ``None`` unnamed), the quota left, whether past the cap."""
+
+    resets_at: float | None
+    remaining: str = ''
+    past_cap: bool = False
+
+    def refusal(self) -> str:
+        """``FORGE-RATE-LIMITED: ... -- retry after HH:MM:SS UTC``: the reset, the quota left, and the door."""
+        left = f'{self.remaining or "?"} request(s) remaining'
+        if self.resets_at is None:
+            return f'{RATE_LIMITED_RULE}: the forge rate limit is spent ({left}) and names no reset -- retry later'
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(self.resets_at))
+        clock = time.strftime('%H:%M:%S', time.gmtime(self.resets_at))
+        cap = f', past the {RATE_WAIT_CAP_S:.0f} s wait cap: re-run after it' if self.past_cap else ''
+        return f'{RATE_LIMITED_RULE}: the forge rate limit resets at {stamp} ({left}){cap} -- retry after {clock} UTC'
+
+
 class ForgeCallFailed(OSError):
     """A forge call that did not succeed within the bound; :attr:`report` is netverb's report of it."""
 
-    def __init__(self, report: Report, *, credential_gone: bool = False, credential_kept: bool = False) -> None:
+    def __init__(
+        self,
+        report: Report,
+        *,
+        credential_gone: bool = False,
+        credential_kept: bool = False,
+        rate: RateLimit | None = None,
+    ) -> None:
         """Carry the report; on a 401/403 the message adds what the credential check and refresh MEASURED.
 
         *credential_gone*: the refresh left the store holding no credential -- retried and measured, never a re-login.
         *credential_kept*: the store cannot refresh, so the refused credential was kept -- retried and measured.
-        A rate limit says nothing about the credential, so its message adds nothing.
+        A rate limit says nothing about the credential; *rate*, when the call ended rate limited, adds its
+        :meth:`RateLimit.refusal`: the reset time, the quota left and the door.
         """
         attempt = report.attempts[-1] if report.attempts else None
         last = attempt.returncode if attempt else 0
@@ -179,8 +244,16 @@ class ForgeCallFailed(OSError):
         message = f'{report.remedy}. {said}' if auth else report.remedy
         if attempt is not None and attempt.diagnosis is Diagnosis.FORGE_REFUSED and not auth:
             message += f'; the forge answered {last}: {_reason(attempt.output)}'
+        if rate is not None:
+            message += f'; {rate.refusal()}'
         super().__init__(message)
         self.report = report
+        self.rate = rate
+
+    @property
+    def rate_limited(self) -> bool:
+        """Whether the call ended on a spent forge rate limit (:attr:`rate` says when it resets)."""
+        return self.rate is not None
 
     @property
     def credential_refused(self) -> bool:
@@ -270,19 +343,23 @@ def retried(
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], float] = time.time,
     landed: Callable[[], object] | None = None,
-    failed: Callable[[Report], Exception] = ForgeCallFailed,
+    failed: Callable[[Report, RateLimit | None], Exception] | None = None,
 ) -> object:
     """*once* until it answers below :data:`HTTP_ERROR_FLOOR`, is refused, or the attempts run out.
 
-    The answering :class:`Answer` (or what *landed* found) is returned; otherwise ``failed(report)`` is raised
-    after at most :data:`~dev_lab.dev.netverb.DEFAULT_ATTEMPTS`. *diagnosis* reads a failed answer (default
-    :func:`diagnose`); a dropped connection (``OSError``) is status 0 and transient. Before each retry the loop
-    waits :func:`pause`, then asks *landed* whether the lost attempt landed: what it returns, unless ``None``, is
-    the result, and a :class:`ForgeCallFailed` from it stops the loop -- whether a write landed is then unknowable,
-    and a blind retry may duplicate it. A :class:`BudgetSpent` is re-raised naming *label*, never retried.
+    The answering :class:`Answer` (or what *landed* found) is returned; otherwise ``failed(report, rate)`` (default
+    :class:`ForgeCallFailed`) is raised after at most :data:`~dev_lab.dev.netverb.DEFAULT_ATTEMPTS`,
+    given a :class:`RateLimit` when the last answer was a rate limit, else ``None``. *diagnosis* reads a failed
+    answer (default :func:`diagnose`); a dropped connection (``OSError``) is status 0 and transient.
+    Before each retry the loop waits :func:`pause`, then asks *landed* whether the lost attempt landed: what it
+    returns, unless ``None``, is the result, and a :class:`ForgeCallFailed` from it stops the loop -- whether a
+    write landed is then unknowable, and a blind retry may duplicate it. A :class:`BudgetSpent` is re-raised
+    naming *label*, never retried.
     """
     read = diagnosis or (lambda answer, text: diagnose(answer.status, text, answer.headers))
     made: list[Attempt] = []
+    answer = Answer(0, b'')
+    wait: float | None = DEFAULT_BACKOFF_S
     for index in range(1, DEFAULT_ATTEMPTS + 1):
         try:
             answer = once()
@@ -307,4 +384,14 @@ def retried(
                 break
             if found is not None:
                 return found
-    raise failed(Report(label, tuple(made), DEFAULT_ATTEMPTS))
+    rate = None
+    if made and made[-1].diagnosis is Diagnosis.RATE_LIMITED:
+        at = now()
+        named = _seconds_until(answer.headers.get('Retry-After', ''), answer.headers.get('X-RateLimit-Reset', ''), at)
+        remaining = answer.headers.get('X-RateLimit-Remaining', '')
+        rate = RateLimit(None if named is None else at + named, remaining, past_cap=wait is None)
+    report = Report(label, tuple(made), DEFAULT_ATTEMPTS, repeats_persist=False)
+    raise ForgeCallFailed(report, rate=rate) if failed is None else failed(report, rate)
+
+
+__provenance__ = ('original',)

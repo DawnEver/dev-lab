@@ -10,7 +10,11 @@ green. Measured on a workstation 2026-11-20 (the walls, in the order they were h
    (:func:`dev_lab.dev.devprofile.bridge_python`) and exists; never a hand-set or invented path;
 4. ``dev-lab-kit`` -- the ``[repos] dev-lab`` checkout lags the family's ``[dev] ref`` by no more than
    :data:`~dev_lab.dev.locklag.LAG_WINDOW`, THE one "current enough" (:func:`kit`): a stale kit is a wall, never a
-   silent older behavior (2026-11-23);
+   silent older behavior (2026-11-23). At SessionStart (:func:`stale_kit`, said by ``devhost session-start`` from a
+   session in ANY repo -- consumer v1 #705: a kit sat 4254 commits behind for weeks) a stale kit is also FOLLOWED: the
+   lossless :mod:`dev_lab.dev.venvfollow` follow is detached from the kit's own interpreter, and when
+   :func:`dev_lab.dev.checkoutfollow.obstacle` says it stays (dirt, divergence, a live run) the line names why and
+   the door; a dirty or diverged checkout is never moved;
 5. ``machine-file`` -- the machine file is its render (:func:`dev_lab.dev.devhost.drift`);
 6. ``client-key`` -- one of this machine's ssh public keys (``~/.ssh/*.pub``) is declared in its host file's
    ``[dev] client_keys``: the ONE place the approval servers derive their authorized keys from
@@ -37,12 +41,14 @@ from typing import Any, Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import devprofile, devservers, familyrepos, forgecredential
+from dev_lab.dev import checkoutfollow, devprofile, devservers, familyrepos, forgecredential
+from dev_lab.dev.backgroundrun import detach_argv
 from dev_lab.dev.devdeclared import OWN_TABLE, declared, declared_by
 from dev_lab.dev.forge import _GIT, _GIT_TIMEOUT_S
 from dev_lab.dev.gitenv import unlocated
 from dev_lab.dev.locklag import LAG_WINDOW, LOCAL_ONLY, Lag, hours, lag_of
 from dev_lab.dev.relock import RelockFailed
+from dev_lab.dev.venvfollow import venv_python
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.ops.clientkeys import DEV_KEY
 from dev_lab.ops.consent.credential import ConsentRefused
@@ -90,13 +96,37 @@ def kit(checkout: str, ref: str, *, measure: Measure = checkout_lag) -> Wall:
     return Wall('dev-lab-kit', green=False, said=f'{said}: in {checkout}, {pull}, then uv sync --frozen')
 
 
-def stale_kit(live: Mapping[str, Any], *, measure: Measure = checkout_lag) -> list[str]:
-    """The SessionStart line of a ``dev-lab-kit`` wall on the machine whose *live* file is given; ``[]`` when none."""
+def _detach_follow(checkout: Path) -> bool:
+    """Detach *checkout*'s own follow from its own interpreter; whether it outlives the hook."""
+    return detach_argv(
+        checkout, ['-m', 'dev_lab.dev.venvfollow', '--root', str(checkout)], python=venv_python(checkout)
+    )
+
+
+def _follow(checkout: Path, detach: Callable[[Path], bool]) -> str:
+    """Start the lossless follow of a stale kit *checkout*; what it does, or why it stays and the door."""
+    why = checkoutfollow.obstacle(checkout)
+    if not why and detach(checkout):
+        return 'the follow fast-forwards it and syncs its venv in the background'
+    why = why or "its background follow could not leave this hook's job (Windows refused the breakaway)"
+    door = f'{venv_python(checkout).as_posix()} -m dev_lab.dev.venvfollow --root {checkout.as_posix()}'
+    return f'the follow leaves {checkout.as_posix()}: {why}. Door: {door}'
+
+
+def stale_kit(
+    live: Mapping[str, Any], *, measure: Measure = checkout_lag, detach: Callable[[Path], bool] = _detach_follow,
+) -> list[str]:  # fmt: skip
+    """The SessionStart line of a ``dev-lab-kit`` wall on the machine whose *live* file is given; ``[]`` when none.
+
+    A stale kit's lossless follow is started (*detach*); the line says so, or why it stays and its door.
+    """
     checkout = live.get(familyrepos.LOCAL_TABLE, {}).get(devprofile.BRIDGE_CHECKOUT)
     ref = declared_by(live.get(OWN_TABLE, {})).get('ref')
     lag = measure(str(checkout), str(ref)) if checkout and ref else None  # unread: bringup says so, not every session
-    wall = kit(str(checkout), str(ref), measure=lambda _c, _r: lag) if lag is not None else None
-    return [f'DEV-LAB-KIT STALE: {wall.said}'] if wall is not None and not wall.green else []
+    if lag is None or not lag.past(LAG_WINDOW):
+        return []
+    said = f'{lag} behind origin/{ref} (window {hours(LAG_WINDOW)})'
+    return [f'DEV-LAB-KIT STALE: {said}; {_follow(Path(str(checkout)), detach)}']
 
 
 #: ssh's exit status when it could not reach the host at all (no route, timeout, refused authentication).

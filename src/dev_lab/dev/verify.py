@@ -26,6 +26,10 @@ EXIT CODES, and the two non-zero ones are DIFFERENT ON PURPOSE:
 * ``1`` -- FAIL. The proof held and the failures are NAMED. Fix the code.
 * ``3`` -- INCONCLUSIVE. The run cannot say. Re-run it, or fix what truncated it. A caller that
   collapses 1 and 3 has rebuilt the bug the verdict algebra exists to end.
+* ``6`` -- REFUSED. The box (or the environment seat) refused admission within the ``--lock-wait`` queue bound:
+  NOTHING WILL RUN, and waiting on this process gains nothing. Its last line is ``VERIFY REFUSED, will not run:
+  <cause>`` naming the door -- wait for the first holder until its deadline and re-run, or shrink the ask
+  (fewer targets, fewer workers with ``-n <k>``). See docs-src/dev/refusals.md#verify-refused.
 
 ``2`` stays argparse's refused argv: these are the producer exit contract (:mod:`dev_lab.dev.producer`).
 """
@@ -36,24 +40,28 @@ import argparse
 import functools
 import json
 import os
+import sqlite3
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Final
 
 import lab_commons.launch as _door
-from lab_commons.box import POLL_S, Refused
+from lab_commons.box import POLL_S, Holding, Refused
+from lab_commons.box.demand import not_admitted
+from lab_commons.box.ledger import holdings
 from lab_commons.hpc.needsets import BASE
 from lab_commons.hpc.retired import refusal
 from lab_commons.log import emit
 from lab_commons.outcomes import Conclusion
 
-from dev_lab.dev import cargostep, depneeds, ownerdag, passthrough, verifiedby
+from dev_lab.dev import cargostep, depneeds, diskfull, nativescope, ownerdag, passthrough, verifiedby
 from dev_lab.dev._hook_shim import INSTALL_COMMAND
 from dev_lab.dev._verify_address import tree_address
-from dev_lab.dev.changeselect import changed_paths, select
-from dev_lab.dev.footprint import Footprints
+from dev_lab.dev._verify_native import native_selection
+from dev_lab.dev._verify_tree import foreign_import_refusal
+from dev_lab.dev.changeselect import changed_selection
 from dev_lab.dev.forgeclaim import this_machine
 from dev_lab.dev.forgeclient import client_for
 from dev_lab.dev.forgerequest import offer_line
@@ -61,7 +69,7 @@ from dev_lab.dev.forgestatus import head_sha, verdict_commit
 from dev_lab.dev.forgework import Client
 from dev_lab.dev.hook_install import HOOKS_STEP
 from dev_lab.dev.inflight import RunKey, box_directory, run_once
-from dev_lab.dev.irschema import changed_reach, stale_refusal
+from dev_lab.dev.irschema import stale_refusal
 from dev_lab.dev.layout import scan_refusal
 from dev_lab.dev.localpart import part_selection, post_cited, post_part
 from dev_lab.dev.lockpins import lock_freshness
@@ -78,6 +86,7 @@ from dev_lab.dev.verdictstore import ContentKey, Found
 from dev_lab.dev.verifybox import (
     MEASURE_WAIT_S,
     WAIT_S,
+    holders_line,
     serial_width,
 )
 from dev_lab.dev.verifysteps import run_verify
@@ -87,6 +96,7 @@ __all__ = [
     'EXIT_CODES',
     'is_targeted',
     'main',
+    'missing_refusal',
     'project_root',
     'run_key',
 ]
@@ -131,8 +141,33 @@ def project_root(start: Path | None = None) -> Path:
     return Path(found.stdout.strip()).resolve()
 
 
+def missing_refusal(root: Path, missing: Sequence[str]) -> str:
+    """Why selected *missing* paths refuse: verify tests only *root*'s own tree, and the door that runs them."""
+    return (
+        f'verify: refused -- selected path(s) not in the checkout {root}: {", ".join(missing)}. verify tests only the '
+        f'tree it runs in, never a sibling checkout or its build. Door: name paths relative to {root} that exist '
+        'there, or run verify from the checkout that holds them (its own interpreter); a tree without the build '
+        'those tests need pushes and reads the forge part tests/<part> (VERDICTS-FROM-THE-FORGE).'
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
-    """``python -m dev_lab.dev.verify [-- pytest args]``. Returns the process exit code.
+    """``python -m dev_lab.dev.verify [-- pytest args]``: :func:`_main`, a full volume refused as DISK-FULL.
+
+    A write that failed for want of space -- the box ledger, the run cache, a log -- measured nothing: one
+    :mod:`dev_lab.dev.diskfull` line naming the volume, its holders and the door, and INCONCLUSIVE.
+    """
+    try:
+        return _main(argv)
+    except Exception as exc:
+        if not diskfull.caused(exc):
+            raise
+        emit(f'verify: inconclusive -- nothing was measured: {diskfull.refusal(exc, project_root())}', err=True)
+        return EXIT_CODES[Conclusion.INCONCLUSIVE]
+
+
+def _main(argv: list[str] | None) -> int:
+    """Run the verdict. Returns the process exit code.
 
     Output goes through :func:`lab_commons.log.emit` rather than ``print``: this family never
     waives ruff's T201, and ``emit`` is the shared one-line idiom that exists for exactly this --
@@ -145,8 +180,8 @@ def main(argv: list[str] | None = None) -> int:
     exits INCONCLUSIVE, because nothing was measured.
 
     :class:`~lab_commons.box.Refused` -- the environment seat held, or no room in the box -- takes one
-    route, with one exit code: nothing was measured, and INCONCLUSIVE is what a run that cannot say is
-    required to say. The line NAMES the holder and the remedy, because "busy" sends its reader to the
+    route, with one exit code, REFUSED (6): nothing ran and nothing will, which a waiting caller must tell
+    apart from INCONCLUSIVE. The line NAMES the holder and the remedy, because "busy" sends its reader to the
     process table to guess and guessing wrong kills somebody's evidence.
 
     ONLY THE PRODUCER POSTS (VERDICTS-FROM-THE-FORGE): a run inside the process ``forge serve`` spawned for
@@ -168,7 +203,8 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog='python -m dev_lab.dev.verify',
         description='Run ruff check, ruff format --check, typos and pytest, and print a citable verdict.',
-        epilog='Exit codes: 0 pass, 1 fail (failures named), 2 refused argv, 3 inconclusive (the run cannot say).',
+        epilog='Exit codes: 0 pass, 1 fail (failures named), 2 refused argv, 3 inconclusive (the run cannot say), '
+        '6 refused by the box (nothing will run; the last line names the door).',
     )
     parser.add_argument(
         '--lock-wait',
@@ -204,15 +240,15 @@ def main(argv: list[str] | None = None) -> int:
         return ProducerExit.USAGE
     parsed = parser.parse_args(argv)
     root = project_root()
-    chosen = () if parsed.changed is None else _changed_selection(root, parsed.changed)
+    chosen = () if parsed.changed is None else changed_selection(root, parsed.changed)
     arguments = (*(() if isinstance(chosen, int) else chosen), *parsed.pytest_args, *_mode_args(parsed))
     targeted = is_targeted(root, arguments)
     outside, workstation = _outside(root, parsed.part, arguments, targeted=targeted)
     missing = missing_paths(root, arguments)
-    refused = (
-        f'verify: refused -- selected path(s) not in the checkout {root}: {", ".join(missing)}' if missing else None
-    )
-    refused = refused or (None if targeted else outside)
+    refused = missing_refusal(root, missing) if missing else None
+    # #1429: verify tests THIS tree, never another checkout's src/ its interpreter would import
+    refused = refused or foreign_import_refusal(root) or (None if targeted else outside)
+    refused = refused or _env_refusal(root, parsed.part, arguments, targeted=targeted)
     try:
         posted, arguments = (
             arguments,
@@ -220,7 +256,6 @@ def main(argv: list[str] | None = None) -> int:
         )
     except ValueError as why:
         refused = refused or f'verify: refused -- {why}'
-    refused = refused or _needs_refusal(root, parsed.part)
     refused = refused or scan_refusal(root)  # DECLARED-LAYOUT / NO-BACKUP-COPIES: the incremental scan, every run
     # IR-STALE-GENERATED / IR-VERSION-NOT-BUMPED (dev.irschema); OWNER-DAG / NO-DETOUR, when declared
     refused = refused or stale_refusal(root) or ownerdag.refusal(root) or passthrough.refusal(root)
@@ -267,7 +302,11 @@ def _lead(
         code, lines = _judge(root, arguments, key, cache, wait_s=wait_s, post=post)
         return json.dumps({'code': code, 'lines': lines})
 
-    answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
+    try:
+        answer, attached = run_once(key, lead, directory=box_directory(), poll_s=POLL_S)
+    except Refused as exc:  # the Box refused before any leader (a free-space floor): its own cause and door, unchanged
+        code, _lines = _refused(exc, wait_s=wait_s, offer='')
+        return unreachable(f'the box refused: {exc}', Owner.SCHEDULING) if post is not None else code
     shared = json.loads(answer)
     if attached:
         emit('verify: ATTACHED to the run already in flight for this tree, env and selection; its answer:')
@@ -321,12 +360,21 @@ def _post_cited(root: Path, log: str, posted: tuple[str, ...], *, part: str, pro
         emit(post_cited(root, log, posted, head=head_sha(root), dirt=status_paths(root), part=part))
 
 
-def _needs_refusal(root: Path, part: str) -> str | None:
-    """A part whose need maps to an extra this environment lacks, refused with its sync door (D78)."""
-    if not part:
-        return None
+def _env_refusal(root: Path, part: str, asked: tuple[str, ...], *, targeted: bool) -> str | None:
+    """The environment unfit to judge, refused with its sync door.
+
+    A native built from other inputs than the tree's (:mod:`dev_lab.dev.buildidentity`), so neither the run cache
+    nor pytest ever judges a stale binary -- unless a targeted run's tests never import it
+    (:mod:`dev_lab.dev.nativescope`, which names why), or the runner routes the whole selection to Cargo.
+    A part may also require an extra this environment lacks (D78).
+    """
+    if targeted and not part:
+        pytest_args, scripts, crates = native_selection(root, asked)
+        if crates and not (pytest_args or scripts):
+            return None
+    stale = nativescope.gate(root, asked, targeted=targeted)
     try:
-        return depneeds.missing_for_part(root, part)
+        return stale or (depneeds.missing_for_part(root, part) if part else None)
     except ValueError as why:
         return f'verify: refused -- {why}'
 
@@ -357,30 +405,6 @@ def _mode_args(parsed: argparse.Namespace) -> tuple[str, ...]:
     return (*price, *(serial_width() if parsed.serial or parsed.price else ()))
 
 
-def _changed_selection(root: Path, range_spec: str) -> tuple[str, ...] | int:
-    """The paths ``--changed`` selects, or the exit code when it selects nothing to run."""
-    try:
-        changed = changed_paths(root, range_spec)
-        changed = changed_reach(root, changed, range_spec)  # an IR change reaches by its class (dev.irschema)
-    except ValueError as why:
-        emit(f'verify: refused -- --changed: {why}', err=True)
-        return ProducerExit.USAGE
-    try:
-        footprints = Footprints.working(root)
-        picked = select(footprints, changed)
-    except ValueError as why:
-        emit(f'verify: refused -- --changed: {why}', err=True)
-        return ProducerExit.USAGE
-    if not picked:
-        emit(f'verify: --changed selects no test -- {len(changed)} changed path(s) reach none; nothing ran.')
-        return EXIT_CODES[Conclusion.PASS]
-    if len(picked) == len(footprints.tests()):
-        emit('verify: --changed reaches every test file: this is the whole suite, not a selection', err=True)
-        return ()
-    emit(f'verify: --changed selects {len(picked)} test file(s) from {len(changed)} change(s)')
-    return picked
-
-
 def _retired(argv: list[str]) -> str | None:
     """The refusal of the first retired word in *argv* (:mod:`lab_commons.hpc.retired`), else ``None``."""
     return next(filter(None, (refusal('verify', word) for word in argv)), None)
@@ -393,6 +417,36 @@ def run_key(root: Path, pytest_args: tuple[str, ...]) -> RunKey:
         env=verdict_env(root),
         selector=' '.join(('verify', *pytest_args)),
     )
+
+
+def refused_line(exc: Refused, held: list[Holding], wait_s: float) -> str:
+    """The ONE terminal line of a run the box refused: its cause and its door (docs-src/dev/refusals.md#verify-refused).
+
+    The door's holder is read off the ledger (*held*, structured), never parsed out of the refusal text.
+    """
+    named = [h for h in held if h.what in str(exc)]  # the holders the box itself names as blocking, if any
+    first = holders_line(named or held, mine='').split(', ')[0] if held else ''
+    if not not_admitted(str(exc)):  # not a full queue (a disk floor, a seat): the refusal's own text is its door
+        wait = 'clear the cause it names and re-run'
+    else:
+        wait = f'wait for {first} and re-run' if first else 're-run once the box has room'
+    return (
+        f'VERIFY REFUSED, will not run: {exc}. Door: {wait}; or shrink the ask -- fewer targets, or fewer workers '
+        f'with -n <k> after -- ; --lock-wait "<duration>" sets the {wait_s:.0f} s queue bound.'
+    )
+
+
+def _refused(exc: Refused, *, wait_s: float, offer: str) -> tuple[int, list[str]]:
+    """A run the box refused: its offer (if any), then :func:`refused_line` LAST, and the REFUSED exit code."""
+    try:
+        held = holdings()
+    except OSError, sqlite3.Error:  # an unreadable ledger still refuses, with the door unnamed
+        held = []
+    if offer:
+        emit(offer, err=True)
+    line = refused_line(exc, held, wait_s)
+    emit(line, err=True)
+    return ProducerExit.REFUSED, [*([offer] if offer else []), line]
 
 
 def _inconclusive(line: str) -> tuple[int, list[str]]:
@@ -432,12 +486,7 @@ def _judge(
     except MalformedAllowance as exc:
         return _inconclusive(f'verify refuses to run: {exc}')
     except Refused as exc:  # CAPACITY, never a verdict: a producer's claim goes back to claimable (UNREACHABLE)
-        code, lines = _inconclusive(
-            f'verify: inconclusive -- this box is held and nothing was measured. Held by: {exc}. '
-            f'Wait for it, or stop that holder, then re-run; '
-            f'--lock-wait "<duration>" raises or drops the {wait_s:.0f} s ceiling on the wait. '
-            f'{offer_line(root, head, arguments)}'
-        )
+        code, lines = _refused(exc, wait_s=wait_s, offer=offer_line(root, head, arguments))
         return (unreachable(f'the box is held: {exc}', Owner.SCHEDULING) if post is not None else code), lines
     except UnverifiableLog as exc:
         return _inconclusive(

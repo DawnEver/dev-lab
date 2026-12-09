@@ -81,18 +81,33 @@ def store_outputs(
         packed.path.unlink()
 
 
-def tidy(root: Path, client: Client, *, account: str, say: Callable[[str], None]) -> tuple[str, ...]:
-    """Clean *account*'s runs in every store this repo writes: past ``retain``, then down to ``cap``."""
+def tidy(
+    root: Path,
+    client: Client,
+    *,
+    account: str,
+    say: Callable[[str], None],
+    spent: Callable[[], bool] = lambda: False,
+) -> tuple[str, ...]:
+    """Clean *account*'s runs in every store this repo writes: past ``retain``, then down to ``cap``.
+
+    Once *spent* answers true it stops between deletions; the next tidy lists what is left.
+    """
     config = load_config(root)
     stores: list[ArtifactStore] = [ForgeStore(client)]
     large = large_store(config, forge_from_remote(root).repo)
     stores += [large] if large is not None else []
     keep, now = pinned(client, say=say), forge_now(client)
-    gone = []
+    gone: list[str] = []
     for store in stores:
         cap = config.cap if store is large else 0
         retain_days = config.retain / 86400
         for ref in clean(store, account=account, now=now, retain_days=retain_days, cap_bytes=cap, pinned=keep):
             gone.append(f'{ref.backend}:{ref.ref}')
             say(f'[artifacts] deleted {ref.backend}:{ref.ref}')
+            if spent():
+                return tuple(gone)
     return tuple(gone)
+
+
+__provenance__ = ('original',)

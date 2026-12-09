@@ -219,3 +219,34 @@ def test_the_role_request_uses_the_actual_codex_thread_without_creating_a_creden
     assert hpcsession.main(['request', '--hours', '24']) == 0
     request = json.loads(capsys.readouterr().out)
     assert request == {'action': hpcsession.ACTION, 'subject': _SESSION, 'ttl': 24 * 3600}
+
+
+def test_a_child_proves_the_task_by_the_parents_checkout_only(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A child in a detached worktree naming no task holds the role by the checkout its parent passed, nothing else."""
+    task = _task_checkout(tmp_path / 'repo')
+    _task_credential(tmp_path, task)
+    on_branch(tmp_path / 'repo', f'pr/{_TASK}/x')
+    detached = tmp_path / 'detached'
+    detached.mkdir()
+    monkeypatch.chdir(detached)
+    monkeypatch.delenv(hpcsession.CHECKOUT_ENV, raising=False)
+    assert _held(tmp_path) == frozenset(), 'planted control: a detached worktree names no task'
+    assert 'no parent' in hpcsession.looked_for(_SESSION)
+    monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(tmp_path / 'repo'))
+    assert _holder(tmp_path) == f'task {task}'
+    assert "the parent's checkout" in hpcsession.looked_for(_SESSION)
+    elsewhere = tmp_path / 'elsewhere'
+    on_branch(elsewhere, 'pr/no-such-task/x')
+    monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(elsewhere))
+    assert _held(tmp_path) == frozenset(), 'a passed checkout whose branch names no open task grants nothing'
+
+
+def test_a_passed_checkout_still_needs_a_valid_grant(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    task = _task_checkout(tmp_path / 'repo')
+    on_branch(tmp_path / 'repo', f'pr/{_TASK}/x')
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(hpcsession.CHECKOUT_ENV, str(tmp_path / 'repo'))
+    _task_credential(tmp_path, task, expires=_NOW - 3600)
+    assert _held(tmp_path) == frozenset(), 'expired: the child cannot self-claim by naming a path'
+    _task_credential(tmp_path, task)
+    assert _held(tmp_path) == {hpcsession.INTEGRATOR}

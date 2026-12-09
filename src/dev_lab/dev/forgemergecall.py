@@ -6,8 +6,9 @@ The merge is a MERGE COMMIT (never squash or rebase: the merge audit reads merge
 
 from __future__ import annotations
 
+import urllib.parse
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from dev_lab.dev import forgepr, forgestatus, sessionprs
 from dev_lab.dev.forgefailure import ForgeCallFailed
@@ -15,9 +16,9 @@ from dev_lab.dev.forgework import GITHUB
 from dev_lab.dev.prcurrent import HOOK_ID, RULE, SYNC
 
 if TYPE_CHECKING:
-    from dev_lab.dev.forgework import Client
+    from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['MERGE_REFUSALS', 'MergeRefused', 'auto_merge', 'merge']
+__all__ = ['MERGE_REFUSALS', 'MergeRefused', 'auto_merge', 'delete_merged_head', 'merge']
 
 #: GitHub's answer to deleting a ref that is already gone (a repo that auto-deletes head branches on merge).
 _REF_GONE: Final = 'Reference does not exist'
@@ -68,8 +69,8 @@ def auto_merge(client: Client, number: int) -> str:
     return f'#{number}: auto-merge enabled -- GitHub merges it (a merge commit) once its required checks are green'
 
 
-def merge(client: Client, number: int, *, head: str, message: str, delete_branch: bool, force: bool = False) -> None:
-    """Ask the forge to merge PR *number* at *head* with a merge commit saying *message*.
+def merge(client: Client, number: int, *, head: str, message: str, delete_branch: bool, force: bool = False) -> str:
+    """Ask the forge to merge PR *number* at *head* with a merge commit saying *message*; the head-delete line said.
 
     *force* is break-glass's alone (:meth:`dev_lab.ops.breakglassforge.ClientForge.merge`): the merge is asked to
     OVERRIDE the branch's unmet required checks. Gitea overrides them only when the request says so
@@ -78,23 +79,69 @@ def merge(client: Client, number: int, *, head: str, message: str, delete_branch
     from that login (measured 2026-11-22 on a repo whose one branch requires its check workflow). GitHub has no
     such flag: the ruleset's bypass actor merges past it as itself. Every other door leaves it ``False``.
 
-    Both forges refuse a *head* that is no longer the PR's (Gitea ``head_commit_id``, GitHub ``sha``). On GitHub,
-    which deletes no branch with a merge, *delete_branch* deletes the PR's head branch after it: a branch already gone
-    (404, or 422 "Reference does not exist" -- the repo auto-deletes head branches; DawnEver/cc-market #12,
-    2026-11-13) is the delete done, any other refusal raises. The merged PR ends in every session record holding it
-    (:func:`dev_lab.dev.sessionprs.ended`) before that delete is asked.
-
-    Before GitHub deletes the head, every open PR STACKED on it (its base) is retargeted to the merged PR's base
-    with one comment saying why (:func:`dev_lab.dev.forgepr.retarget_children`): GitHub CLOSES a PR whose base
-    branch is deleted, and a closed PR whose base is gone cannot be reopened (dev-lab #1003, document-lab #67).
-    Gitea retargets the children itself when its merge deletes the head (``RETARGET_CHILDREN_ON_MERGE``, on by
-    default since Gitea 1.20).
+    Both forges refuse a *head* that is no longer the PR's (Gitea ``head_commit_id``, GitHub ``sha``). The merged PR
+    ends in every session record holding it (:func:`dev_lab.dev.sessionprs.ended`). *delete_branch* (the caller's
+    branch-set judgment: an ephemeral head, never a declared long-lived branch) then deletes the head branch
+    LOSSLESSLY, on both forges alike (:func:`delete_merged_head`); the forge's own delete-on-merge is never asked, as
+    it deletes whatever the branch holds by then. A delete that fails or is withheld is SAID in the returned line,
+    never raised and never retried: the merge stands.
 
     A forge's refusal of the merge request itself (:data:`MERGE_REFUSALS`; never a step after it) raises
     :class:`MergeRefused` naming its cause and door (:func:`_why`): a conflict with the base, a head that is not
     current, else the forge's own text.
     """
-    _merge(client, number, head=head, message=message, delete_branch=delete_branch, force=force)
+    _merge(client, number, head=head, message=message, force=force)
+    return delete_merged_head(client, number, head=head) if delete_branch else ''
+
+
+def delete_merged_head(client: Client, number: int, *, head: str) -> str:
+    """Delete merged PR *number*'s head branch on origin when that loses nothing; the line said.
+
+    LOSSLESS: the forge holds the PR merged (its ``merged`` flag and merge sha), the PR's head is the *head* that was
+    merged, and the branch's tip on the forge is still that *head* -- so every commit on it is in the base through
+    the merge commit. A fork's branch is never deleted, nor the PR's own base. Every open PR STACKED on the branch is
+    first retargeted to the merged PR's base with one comment saying why
+    (:func:`dev_lab.dev.forgepr.retarget_children`): a forge CLOSES a PR whose base branch is deleted (dev-lab #1003).
+    A branch already gone is the delete done. ONE call, never a retry loop: a refusal is said, naming the branch.
+    """
+    landed = client.pr_view(number)
+    branch = landed.head
+    if (withheld := _withheld(client, landed, head)) is not None:
+        return withheld
+    forgepr.retarget_children(client, branch, onto=landed.base, landed=number)
+    try:
+        _delete_head(client, branch)
+    except ForgeCallFailed as refused:
+        return f'head branch {branch} NOT deleted: {refused}'
+    return f'head branch {branch} deleted (its {head[:12]} is in {landed.base} by merge {landed.merge_sha[:12]})'
+
+
+def _withheld(client: Client, landed: PullRequest, head: str) -> str | None:
+    """Why merged *landed*'s head branch may not be deleted losslessly, or ``None``: its tip is the merged *head*."""
+    branch = landed.head
+    kept = f'head branch {branch} KEPT'
+    why = (
+        f'the forge does not hold #{landed.number} merged, so its commits are not known in {landed.base}'
+        if not landed.merged or not landed.merge_sha
+        else f'{"a fork" if landed.fork else "the base"} branch is never deleted by a merge'
+        if landed.fork or branch == landed.base
+        else f'#{landed.number} head is {landed.head_sha[:12]}, not the merged {head[:12]}'
+        if landed.head_sha != head
+        else ''
+    )
+    if why:
+        return f'{kept}: {why}'
+    try:
+        found = client.call('GET', f'{client.repo}/branches/{urllib.parse.quote(branch, safe="")}')
+    except ForgeCallFailed as unread:
+        if _gone(unread):
+            return f'head branch {branch} already gone'
+        return f'{kept}: its tip could not be read ({unread}); delete it with branchprune once it can'
+    commit = cast('dict[str, str]', found.get('commit') or {})
+    tip = commit.get('id') or commit.get('sha') or ''
+    if tip != head:
+        return f'{kept}: it moved to {tip[:12] or "an unread tip"} past the merged {head[:12]}; that work is unlanded'
+    return None
 
 
 def _asked(client: Client, method: str, number: int, head: str, body: Mapping[str, object]) -> None:
@@ -131,7 +178,7 @@ def _why(client: Client, number: int, head: str, refused: ForgeCallFailed) -> st
     return f'{name}: the forge refused the merge: {refused}'
 
 
-def _merge(client: Client, number: int, *, head: str, message: str, delete_branch: bool, force: bool) -> None:
+def _merge(client: Client, number: int, *, head: str, message: str, force: bool) -> None:
     title, _, body = message.partition('\n\n')
     if client.backend is GITHUB:
         _asked(
@@ -142,28 +189,35 @@ def _merge(client: Client, number: int, *, head: str, message: str, delete_branc
             {'commit_title': title, 'commit_message': body, 'sha': head, 'merge_method': 'merge'},
         )
         sessionprs.ended(client.forge, number)
-        if delete_branch:
-            landed = client.pr_view(number)
-            forgepr.retarget_children(client, landed.head, onto=landed.base, landed=number)
-            _delete_head(client, landed.head)
         return
     asked = {
         'Do': 'merge',
         'MergeTitleField': title,
         'MergeMessageField': body,
         'head_commit_id': head,
-        'delete_branch_after_merge': delete_branch,
+        'delete_branch_after_merge': False,
     }
     _asked(client, 'POST', number, head, asked | ({'force_merge': True} if force else {}))
     sessionprs.ended(client.forge, number)
 
 
+def _gone(refused: ForgeCallFailed) -> bool:
+    """Whether *refused* says the branch is already gone: 404, or GitHub's 422 "Reference does not exist"."""
+    last = refused.report.attempts[-1] if refused.report.attempts else None
+    code = last.returncode if last else 0
+    return code == _NOT_FOUND or (code == _UNPROCESSABLE and _REF_GONE in (last.output if last else ''))
+
+
 def _delete_head(client: Client, branch: str) -> None:
-    """Delete *branch* on GitHub; already gone is deleted, any other refusal raises."""
+    """Delete *branch* (GitHub ``git/refs``, Gitea ``branches``); already gone is deleted, any other refusal raises."""
+    quoted = urllib.parse.quote(branch, safe='')
+    route = f'git/refs/heads/{branch}' if client.backend is GITHUB else f'branches/{quoted}'
     try:
-        client.call('DELETE', f'{client.repo}/git/refs/heads/{branch}')
+        client.call('DELETE', f'{client.repo}/{route}')
     except ForgeCallFailed as refused:
-        last = refused.report.attempts[-1] if refused.report.attempts else None
-        code = last.returncode if last else 0
-        if code != _NOT_FOUND and not (code == _UNPROCESSABLE and _REF_GONE in (last.output if last else '')):
+        if not _gone(refused):
             raise
+
+
+# ORIGINAL: split out of forgemerge inside the kit by responsibility (2026-11-13); no consumer held them.
+__provenance__ = ('original',)

@@ -56,7 +56,7 @@ _NO_MEASURE = "inputs.measurement_paths == '' && inputs.measurement_sha == ''"
 #: A judge repo's identity; its review is bound to a host by the kinds the test carries (CI_REPO).
 _JUDGE_REVIEW = '[tool.dev_lab.review]\njudge_login = "judge"\n'
 
-_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review-again.yml'}
+_GITHUB_BASE = {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review-again.yml'}
 _GITEA_BASE = {'review.yml', 'merge.yml', 'gates.yml'}
 
 
@@ -1097,7 +1097,7 @@ def test_every_workflow_that_installs_from_the_family_source_declares_it_once(tm
     )
     rendered = workflows(tmp_path)
     readers = {name for name, workflow in rendered.items() if '${FAMILY_SOURCE}' in render(workflow)}
-    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'review.yml', 'review-again.yml'}  # GitHub's base
+    assert readers == {'ci.yml', 'continue.yml', 'merge-tick.yml', 'relock.yml', 'review.yml', 'review-again.yml'}
     for name in readers:
         assert rendered[name]['env'].get('FAMILY_SOURCE'), f'{name} reads FAMILY_SOURCE but declares none'
         assert 'FAMILY_SOURCE:-' not in render(rendered[name]), f'{name}: a second source'
@@ -1227,7 +1227,9 @@ def test_a_job_never_repacks_the_whole_mirror(tmp_path: Path) -> None:
     """
     run = _fetch_the_head(tmp_path)['run']
     assert 'git -C "$MIRROR" -c gc.auto=0 fetch' in run
-    assert 'repack -q -d --geometric=2' in run
+    assert 'repack -q -d --geometric=2 || echo "::warning::' in run, (
+        'a failed repack warns; it never fails the merge job'
+    )
     assert run.index('-c gc.auto=0 fetch') < run.index('--geometric=2') < run.index(') 9>"$MIRROR.lock"')
     assert not any(bad in run for bad in (' gc ', ' gc\n', 'repack -a', 'repack -A', 'repack -q -a'))
 
@@ -1710,10 +1712,27 @@ def test_every_job_syncs_only_the_declared_extras_and_a_part_adds_its_own_needs(
     part = [step['run'] for step in flow['jobs']['part']['steps'] if step.get('name') == "Sync the part's extras"]
     assert part == [
         (
-            f'uv sync --frozen {RUNNER_SYNC_FLAGS} '
+            f'uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen {RUNNER_SYNC_FLAGS} '
             '$(uv run --no-sync python -m dev_lab.dev.depneeds flags --part "${{ matrix.part }}")'
         )
     ]
+
+
+def test_every_job_that_verifies_syncs_its_natives_rebuilt_and_stamped(tmp_path: Path) -> None:
+    """v1 #1274: a hosted part's bare ``uv sync`` left numerics-lab's root native unstamped; verify refused it.
+
+    Every job running verify (a part, the measurement) syncs last through ``buildidentity`` -- dep --sync's reinstall
+    and stamp -- so the environment verify judges is the tree's build.
+    """
+    _hosted(tmp_path)
+    (tmp_path / 'pyproject.toml').write_text(ACTIONS_REPO + _EXTRAS, encoding='utf-8')
+    jobs = workflows(tmp_path)['ci.yml']['jobs']
+    door = 'uv run --no-sync python -m dev_lab.dev.buildidentity -- uv sync --frozen'
+    for name in ('part', 'measurement'):
+        runs = [step.get('run', '') for step in jobs[name]['steps']]
+        syncs = [at for at, run in enumerate(runs) if 'uv sync' in run]
+        assert runs[syncs[-1]].startswith(door), f'{name}: its last sync stamps the natives'
+        assert all(door not in run for run in runs[syncs[-1] + 1 :] if 'uv sync' in run)
 
 
 def test_a_repo_with_optional_dependencies_and_no_declared_extras_is_refused_at_render(tmp_path: Path) -> None:

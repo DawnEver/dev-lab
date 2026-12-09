@@ -743,9 +743,13 @@ def test_the_real_approved_python_controller_and_child_stop_without_stopping_a_b
     child, child_created = None, None
     try:
         deadline = time.monotonic() + 20
-        while not receipt.is_file() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        controller, child = json.loads(receipt.read_text())
+        said = ''
+        while not said and time.monotonic() < deadline:
+            try:  # a just-renamed file can be held a moment on Windows (a scanner): retry, never race it
+                said = receipt.read_text()
+            except OSError:
+                time.sleep(0.05)
+        controller, child = json.loads(said)
         _await(announced)  # the child's own interpreter (a launcher's second process) exists before the census
         child_created = creation_stamp(child)
         table = process_table()
@@ -1035,3 +1039,101 @@ def test_a_venv_build_and_its_follow_are_runs_the_build_lock_wall_may_name() -> 
     assert identify('python.exe -m dev_lab.dev.dep --bootstrap D:/r/.claude/worktrees/w')
     assert identify('python.exe -m dev_lab.dev.venvfollow --root D:/r/.claude/worktrees/w')
     assert not identify('python.exe -m dev_lab.dev.depcites'), 'PLANTED CONTROL: a sibling module is no build'
+
+
+def test_the_orphans_of_a_dead_root_are_found_by_its_pid() -> None:
+    """dev-lab #1222: the agent's record names the root it started; the root died and its children did not."""
+    table = {31: (30, 'python -m app case sweep a'), 32: (30, 'python -m app case sweep b'), 33: (31, 'worker')}
+    born = {31: 200, 32: 201, 33: 300}.get
+    killed: list[int] = []
+    code, lines = stop(30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born=born)
+    assert code == 0, lines
+    assert sorted(killed) == [31, 32, 33]
+    assert killed.index(33) < killed.index(31), 'children first'
+
+
+def test_the_orphans_of_a_recycled_root_are_found_by_start_time_and_the_new_holder_is_spared() -> None:
+    """The root's pid now names a YOUNGER unrelated process: only the children born before it are the old root's."""
+    table = {30: (1, 'notepad.exe'), 31: (30, 'python -m app case sweep a'), 34: (30, 'notepad child')}
+    born = {30: 500, 31: 200, 34: 600, 1: 1}.get
+    killed: list[int] = []
+    code, lines = stop(30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born=born)
+    assert code == 0, lines
+    assert killed == [31]
+    assert any('recycled' in line for line in lines)
+
+
+def test_an_orphan_of_another_checkout_is_refused(tmp_path: Path) -> None:
+    table = {31: (30, 'python -m app case sweep a')}
+    killed: list[int] = []
+    code, lines = stop(
+        30, table, dry_run=False, kill=killed.append, claimed=_none_claimed, born={31: 200}.get,
+        checkout=tmp_path / 'mine', cwds={31: str(tmp_path / 'other')},
+    )  # fmt: skip
+    assert code == 3, lines
+    assert killed == []
+
+
+def test_a_real_root_killed_by_its_timeout_leaves_orphans_stoprun_finds() -> None:
+    """The repro with real processes: a root that forks two sleepers and is killed alone, as ``timeout`` does.
+
+    Each platform's own behavior, no skip: Windows keeps the dead root's pid as each orphan's parent, so stoprun
+    finds and stops them; POSIX hands each orphan to init, so nothing names the root and stoprun refuses it as gone.
+    """
+    sleeper = 'import time; time.sleep(120)'
+    # the base interpreter, not a venv shim: a shim's pid would not be the root's
+    base = Path(sys.base_prefix)
+    minor = f'python{sys.version_info[0]}.{sys.version_info[1]}'
+    real = str(base / 'python.exe' if os.name == 'nt' else base / 'bin' / minor)
+    spawn = (
+        'import subprocess, sys, time; d = subprocess.DEVNULL; '
+        f'[subprocess.Popen([sys.executable, "-c", "{sleeper}"], stdin=d, stdout=d, stderr=d) for _ in range(2)]; '
+        'time.sleep(120)'
+    )
+    root = subprocess.Popen([real, '-c', spawn])
+    kids: list[int] = []
+    try:
+        for _ in range(100):
+            kids = [p for p, (pp, *_) in process_table().items() if pp == root.pid]
+            if len(kids) == 2:
+                break
+            time.sleep(0.1)
+        assert len(kids) == 2
+        root.kill()
+        root.wait(timeout=30)
+        code, lines = stop(root.pid, process_table(), dry_run=False, claimed=_none_claimed)
+        if os.name != 'nt':
+            assert not any(pp == root.pid for pid, (pp, *_) in process_table().items() if pid in kids)
+            assert code == 3, lines
+            assert any(f'no process {root.pid}' in line for line in lines), lines
+            return
+        assert code == 0, lines
+        for _ in range(100):
+            if not any(pid_alive(kid) for kid in kids):
+                break
+            time.sleep(0.1)
+        assert not any(pid_alive(kid) for kid in kids)
+    finally:
+        for kid in kids:
+            with contextlib.suppress(OSError):
+                os.kill(kid, signal.SIGTERM)
+
+
+def test_a_run_whose_cwd_is_elsewhere_is_the_lanes_when_its_command_line_names_the_lane(tmp_path: Path) -> None:
+    """MEASURED: a verify run's cwd was the temp dir, so ``--lane`` refused it and its door repeated itself."""
+    lane = tmp_path / 'lane'
+    lane.mkdir()
+    table = {7: (1, f'python -m dev_lab.dev.verify --tree {lane} -- tests')}
+    assert door.owner_refusal(7, table, {7: str(tmp_path / 'tmp')}, lane) == []
+    venv = door.current(lane)
+    table = {7: (1, f'"{venv / "Scripts" / "python.exe"}" -m dev_lab.dev.verify -- tests')}
+    assert door.owner_refusal(7, table, {7: str(tmp_path / 'tmp')}, lane) == []
+
+
+def test_a_foreign_run_refusal_names_what_it_checked_and_no_door_that_just_failed(tmp_path: Path) -> None:
+    lane = tmp_path / 'lane'
+    lane.mkdir()
+    table = {7: (1, 'python -m elsewhere')}
+    said = '\n'.join(door.owner_refusal(7, table, {7: str(tmp_path)}, lane))
+    assert 'names neither that checkout nor its interpreter' in said
+    assert '--lane <worktree>' not in said

@@ -32,7 +32,8 @@ HAZARD: Final = (
 )
 REMEDY: Final = (
     'Write the request JSON under output/logs/<yy>/<mm>/<dd>/consent/, ask the user for the cluster code; '
-    'once they approve, run `{python} -m dev_lab.ops.consent grant <request.json> --code <the code they gave>`.'
+    'once they approve, run `{python} -m dev_lab.ops.consent grant <request.json>` (it says READY: only then '
+    'ask for the code).'
 )
 
 

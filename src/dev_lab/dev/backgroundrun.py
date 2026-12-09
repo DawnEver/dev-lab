@@ -15,7 +15,7 @@ import sys
 import time
 from collections.abc import Generator
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 import lab_commons.launch as _door
 from lab_commons.liveness import creation_stamp, still_the_same_process
@@ -117,12 +117,12 @@ def detach_argv(root: Path, args: list[str], *, python: Path | None = None) -> b
     A caller whose run must finish does not count on it then.
     """
     argv = [current_interpreter() if python is None else str(python), *args]
-    quiet = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
+    quiet: dict[str, Any] = {'stdin': subprocess.DEVNULL, 'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL}
     if sys.platform != 'win32':
-        _door.popen(argv, cwd=root, start_new_session=True, **quiet)
+        _door.popen(argv, cwd=root, outlive=True, **quiet)  # its own session, never one of the door's groups
         return True
-    try:
-        _door.popen(argv, cwd=root, creationflags=_DETACHED | _BREAKAWAY, **quiet)
+    try:  # outlive: the door adds the breakaway and never ties the run to its kill-on-close job
+        _door.popen(argv, cwd=root, outlive=True, creationflags=_DETACHED | _BREAKAWAY, **quiet)
     except OSError:  # the job forbids breakaway: still detached from the console and the process group
         _door.popen(argv, cwd=root, creationflags=_DETACHED, **quiet)
         return False

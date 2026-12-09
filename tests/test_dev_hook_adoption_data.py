@@ -14,7 +14,7 @@ import pytest
 from dev_lab.dev import agent_wiring, hook_adoption
 from dev_lab.dev.famfiles import RENDERERS, render_argv, render_repo
 from dev_lab.dev.hook_adoption import HookAdoption, adoption_from_table, render
-from dev_lab.dev.hooks import Remedy, UnremediedRule
+from dev_lab.dev.hooks import DENY_RULES, Remedy, UnremediedRule
 from dev_lab.dev.venvpath import current_os_name, venv_interpreter
 
 _TABLE = """\
@@ -62,6 +62,17 @@ def test_a_repo_declaring_neither_door_is_refused_naming_both(tmp_path: Path) ->
     assert not (tmp_path / agent_wiring.RULES_REL).exists()
 
 
+def test_an_absent_table_refusal_shows_the_table_to_declare(tmp_path: Path) -> None:
+    """A consumer's render exited 1 on a repo with no table: the wall shows a pasteable table of every rule."""
+    with pytest.raises(SystemExit) as refused:
+        hook_adoption.main(['--repo', str(tmp_path)])
+    text = str(refused.value)
+    assert '[tool.dev_lab.hook_adoption]' in text
+    assert 'declared_absent = [' in text
+    for rule_id in hook_adoption.needing(DENY_RULES):
+        assert rule_id in text, f'{rule_id} is not named in the example'
+
+
 @pytest.mark.parametrize(
     ('table', 'refusal'),
     [
@@ -90,12 +101,12 @@ def test_the_one_door_renders_hook_adoption_from_the_table_alone(tmp_path: Path)
     PLANTED CONTROL: without the table both skip, naming the two ways to declare it.
     """
     (tmp_path / 'pyproject.toml').write_text('[tool.dev_lab.render]\ndeltas = "d.py"\n', encoding='utf-8')
-    lines = render_repo(tmp_path, 'py', lambda _argv, _root: 0)
+    lines = render_repo(tmp_path, 'py', lambda _argv, _root: (0, ''))
     why = 'hook_adoption: skipped -- [tool.dev_lab.render] adoption is not declared, nor [tool.dev_lab.hook_adoption]'
     assert why in lines
     (tmp_path / 'pyproject.toml').write_text(_TABLE, encoding='utf-8')
     ran: list[list[str]] = []
-    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or 0)
+    lines = render_repo(tmp_path, 'py', lambda argv, _root: ran.append(argv) or (0, ''))
     assert {'agent_guard: rendered', 'hook_adoption: rendered'} <= set(lines)
     named = {renderer.name: renderer for renderer in RENDERERS}
     assert render_argv(named['hook_adoption'], tmp_path, 'py') == [

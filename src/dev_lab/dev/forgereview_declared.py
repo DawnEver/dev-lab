@@ -36,7 +36,8 @@ THE COMMAND IS THE FAMILY'S (:data:`FAMILY_COMMAND`): a repo declares only where
 
 WHO reviews is never declared here: it is the family's binding of ``review`` (:mod:`dev_lab.dev.roles`, D73) -- a
 ``host`` (the independent judge over a verified bundle), an ``hpc`` executor's serve tick, or ``ci`` (the forge's
-review job). Retired keys (:data:`RETIRED_KEYS`: ``max_tokens``, ``rules``, ``max_rounds``, ``judge``, ``where``,
+review job). Retired keys (registry scope ``[tool.dev_lab.review]``:
+``max_tokens``, ``rules``, ``max_rounds``, ``judge``, ``where``,
 ``preparers``) are refused by name.
 """
 
@@ -60,6 +61,7 @@ from dev_lab.dev.forgereview_command import ReviewUnsupported
 from dev_lab.dev.forgereview_runtimes import DERIVED_RUNTIMES, HOST_FIELD, RUNTIMES_TABLE, retired_field, runtime_names
 from dev_lab.dev.forgereview_scope import Budget
 from dev_lab.dev.lanepolicy import policy_from
+from dev_lab.dev.retired import family
 from dev_lab.dev.reviewgate import DeclarationUnread, manifest_at
 from dev_lab.dev.rules import RULES
 
@@ -81,7 +83,6 @@ __all__ = [
     'MODEL_FIELD',
     'PATHS_FIELD',
     'RANGE_FIELD',
-    'RETIRED_KEYS',
     'RULES_FIELD',
     'STRICT',
     'Review',
@@ -157,16 +158,6 @@ DEFAULT_CLAIM_STALE: Final = '1 h'
 DEFAULT_QUIET: Final = '10 min'
 #: How long a ready head may wait on ``tests/review`` before the backlog alarm pages (:mod:`dev_lab.dev.forgebacklog`).
 DEFAULT_BACKLOG: Final = '6 h'
-
-#: The keys of the retired in-process reviewer, each refused naming where its concern lives now.
-RETIRED_KEYS: Final = {
-    'max_tokens': 'the review command bounds its own output',
-    'rules': 'the review command reads the rules and profiles of the method it packages',
-    'max_rounds': 'a PR is reviewed once (user ruling 2026-11-06): there are no rounds to cap',
-    'judge': 'a one-shot review re-judges nothing and adjudicates no claim (user ruling 2026-11-06)',
-    'where': "a repo declares no placement: bind review in the family layer's [roles.<forge>] (D73)",
-    'preparers': 'the judge fetches each head and prepares its bundle itself (D77): no preparer is read',
-}
 
 _TABLE: Final = 'review'
 #: The keys declared as sizes (``"400 kB"``); a :class:`Review` holds them in bytes.
@@ -248,7 +239,7 @@ class Review:
 def review_from(text: str, origin: str) -> Review:
     """The :class:`Review` *text* declares, defaults for what it omits; a retired or unknown key is refused."""
     declared = declared_table(tomllib.loads(text), _TABLE, {})
-    if retired := [f'{key} is retired: {RETIRED_KEYS[key]}' for key in declared if key in RETIRED_KEYS]:
+    if retired := family().refusals('field', declared, f'[tool.dev_lab.{_TABLE}]'):
         msg = f'[tool.dev_lab.{_TABLE}] in {origin}: ' + '; '.join(retired)
         raise ValueError(msg)
     try:
@@ -457,3 +448,6 @@ def command_for(
 
     declared = review.bundle if bundle else review.synthesis if synthesis else review.command
     return [one for arg in declared for one in filled(arg)]
+
+
+__provenance__ = ('original',)

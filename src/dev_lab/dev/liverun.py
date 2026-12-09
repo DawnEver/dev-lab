@@ -64,9 +64,21 @@ from lab_commons import storage
 from lab_commons.census import Process, processes
 from lab_commons.log import emit
 
-from dev_lab.dev import gitdirs
+from dev_lab.dev import _forgefeed_inbox, gitdirs, native_session, sessionowner
 from dev_lab.dev._deny_liverun_row import LIVE_RUN
 from dev_lab.dev.hooks import DENY_RULES, rules_by_id
+from dev_lab.dev.processkinds import (
+    FORGE_HEARER,
+    command,
+    describe,
+    is_bridge_server,
+    is_session,
+    is_transient,
+    is_watch,
+    label,
+    ssh_holder_dest,
+)
+from dev_lab.dev.reap import family_orphan
 from dev_lab.dev.venvpath import PYTHON_SLOT, current_os_name, expand_interpreter, running_interpreter
 from dev_lab.dev.venvpointer import POINTER, RETIRED_POINTER
 
@@ -75,16 +87,15 @@ __all__ = [
     'RULE_ID',
     'RUN_FLOOR_S',
     'SPAWN_WORKER',
-    'WATCH',
     'checkout_of',
     'env_in_use',
     'executing_from',
     'in_tree',
-    'is_transient',
     'live_runs',
     'main',
     'occupants',
     'refusal',
+    'tell_owner',
 ]
 
 #: The deny row both halves of the guard render their refusal from (:mod:`dev_lab.dev._deny_liverun_row`).
@@ -194,6 +205,7 @@ def _others(table: Sequence[Process], inside: Callable[[Process], bool], me: int
         and inside(one)
         and not kin(one)
         and not (SPAWN_WORKER.search(one.command_line) and one.ppid not in by_pid)
+        and not family_orphan(by_pid, one)  # leaked, not live: the reap door (dev_lab.dev.reap) stops it
         and (one.age_s is None or one.age_s >= RUN_FLOOR_S)
     )
 
@@ -287,8 +299,15 @@ def reads_tree(one: Process, root: Path | str) -> bool:
 
 
 def live_runs(root: Path | str, *, census: Census = processes, me: int | None = None) -> tuple[Process, ...]:
-    """TREE LOCK: every run READING checkout *root* (:func:`reads_tree`) -- never one that only uses its venv."""
-    return _others(tuple(census()), lambda one: reads_tree(one, root), os.getpid() if me is None else me)
+    """TREE LOCK: every run READING checkout *root* (:func:`reads_tree`) -- never a venv user nor a hearer.
+
+    A process that only uses the venv, and an armed :data:`FORGE_HEARER`, read nothing of the tree.
+    """
+    return _others(
+        tuple(census()),
+        lambda one: not FORGE_HEARER.search(one.command_line or '') and reads_tree(one, root),
+        os.getpid() if me is None else me,
+    )
 
 
 def executing_from(prefix: Path | str, *, census: Census = processes, me: int | None = None) -> tuple[Process, ...]:
@@ -327,7 +346,8 @@ def _launch_chain(table: Sequence[Process], me: int) -> set[int]:
     """The asker and every ancestor handing on its very same arguments (dev-lab#791).
 
     A venv launcher re-spawns the base interpreter with them, so ``worktrees --remove`` refused itself as
-    ``live run: pid N (dev_lab.dev.worktrees)``. Any other ancestor -- a session, a shell -- still holds the tree.
+    ``live run: pid N (python -m dev_lab.dev.worktrees ...)``. Any other ancestor -- a session, a shell -- still
+    holds the tree.
     """
     by_pid = {one.pid: one for one in table}
     chain, at = {me}, me
@@ -340,82 +360,38 @@ def _launch_chain(table: Sequence[Process], me: int) -> set[int]:
     return chain
 
 
-#: A holder that is a whole agent SESSION, not a run: an ai-lab session wrapper or the Claude CLI itself.
-_SESSION: Final = re.compile(r'-m\s+ai_lab\.session\b|(?:^|[\\/\s"])claude(?:\.exe)?(?:"|\s|$)')
-_MODULE: Final = re.compile(r'\s-m\s+([\w.]+)')
+def tell_owner(
+    root: Path | str,
+    one: Process,
+    *,
+    environ: Callable[[int], dict[str, str] | None] = sessionowner.environ_of,
+    deliver: Callable[[str, str], None] = _forgefeed_inbox.deliver,
+) -> str:
+    """Tell the session owning *one* that it blocks *root*, through its forgefeed inbox; the line saying so.
 
-#: A ``forge watch``: a READER of the forge, yet its interpreter holds its venv's files open, so it still locks the
-#: venv. Its state lives on the forge, so stopping and re-arming it loses nothing: the refusal names both doors.
-WATCH: Final = re.compile(r'-m\s+dev_lab.dev\.forge\s+watch\b')
-
-
-#: An sshhold HOLDER (:mod:`dev_lab.dev._sshholder`): it carries no run signature, so ``stoprun`` refuses it; the
-#: session's own ``close`` verb ends it. Group 1 is the held destination.
-_SSH_HOLDER: Final = re.compile(r'-m\s+dev_lab\.dev\._sshholder\s+(\S+)')
-
-
-#: A session-bridge channel server (claude-code-config): a stdio child of one Claude session, run from
-#: ``<checkout>/claude_plugins/session-bridge/server.mjs``. Stopping it cuts that session off its Topic, so the door is
-#: claude-code-config's own update, which moves the checkout under it (the server serves from memory) and registers the
-#: runtime worktree for every next launch.
-_BRIDGE_SERVER: Final = re.compile(r'[\\/]claude_plugins[\\/]session-bridge[\\/]server\.mjs\b', re.IGNORECASE)
-
-
-def is_bridge_server(one: Process) -> bool:
-    """Whether *one* is a session-bridge channel server."""
-    return bool(_BRIDGE_SERVER.search(one.command_line or ''))
-
-
-def ssh_holder_dest(one: Process) -> str | None:
-    """The destination *one* holds when it is an sshhold holder, else ``None``."""
-    found = _SSH_HOLDER.search(one.command_line or '')
-    return found[1] if found else None
-
-
-#: A hook process: a ``dev_lab`` module started by a session hook (``agent_launcher.js``), alive for one tool call.
-_HOOK: Final = re.compile(r'agent_launcher\.js|-m\s+dev_lab\.[\w.]+\s+hook\b')
-
-
-def is_transient(one: Process) -> bool:
-    """Whether *one* holds an environment only in passing: an agent session or a hook it launched.
-
-    Neither is a verdict, and neither is the refused agent's to stop -- so the door is a new environment published
-    beside theirs (``dep --bootstrap ROOT``), never closing them (dev-lab #632: an upgrade never closes a session).
+    The owner is the native session its environment names (:mod:`dev_lab.dev.sessionowner`); its hooks read the
+    inbox. Where the environment names none or cannot be read, no channel reaches it, and the line says so plainly.
     """
-    return is_session(one) or bool(_HOOK.search(one.command_line or ''))
+    env = environ(one.pid) or {}
+    identity = native_session.current(env)
+    tail = 'a watcher run from a directory outside the checkout holds no tree.'
+    if not identity:
+        return (
+            f'Owner: unknown (pid {one.pid} names no agent session, or its environment cannot be read) -- '
+            f'no channel can tell it; {tail}'
+        )
+    deliver(
+        native_session.split(identity)[1],
+        f'{RULE_ID}: your pid {one.pid} ({command(one)}) holds {Path(root).as_posix()}, refusing another seat; '
+        f'stop it ({PYTHON_SLOT} -m dev_lab.dev.stoprun --pid {one.pid}) or re-run it from outside the checkout.',
+    )
+    return f'Owner: session {identity}, told through its forgefeed inbox; {tail}'
 
 
-def is_watch(one: Process) -> bool:
-    """Whether *one* is a ``forge watch``."""
-    return bool(WATCH.search(one.command_line or ''))
+def refusal(root: Path | str, runs: Sequence[Process], owner: str = '') -> str:
+    """The deny text, one door per line: who holds *root* (its command line, and the reap door), its *owner*, the exit.
 
-
-def is_session(one: Process) -> bool:
-    """Whether *one* is an agent session: worked around by another agent, never stopped by it."""
-    return bool(_SESSION.search(one.command_line or one.executable or ''))
-
-
-def label(one: Process) -> str:
-    """A short name for *one*: ``a Claude session``, else the module it runs (``app``), else its program."""
-    if is_session(one):
-        return 'a Claude session'
-    if is_watch(one):
-        return 'a forge watch'
-    if is_bridge_server(one):
-        return 'the session-bridge server'
-    words = (one.command_line or one.executable or '?').split()
-    program = Path(one.executable or words[0]).stem
-    module = _MODULE.search(one.command_line or '')
-    return module[1] if module else program
-
-
-def describe(runs: Iterable[Process]) -> str:
-    """One line per holder: its pid and short label -- what the reader waits for, never its full command line."""
-    return '\n'.join(f'  live run: pid {one.pid} ({label(one)})' for one in runs)
-
-
-def refusal(root: Path | str, runs: Sequence[Process]) -> str:
-    """The deny text in three lines: who holds *root*, the one exit, the details pointer.
+    *owner* is :func:`tell_owner`'s line about the first holder; ``''`` leaves it out (nobody asked).
 
     A SESSION holder is worked around in another worktree, never offered to ``stoprun``: it is another
     agent's live work, not a run the refused agent owns. An sshhold holder is offered ``sshhold close``, the
@@ -424,7 +400,8 @@ def refusal(root: Path | str, runs: Sequence[Process]) -> str:
     """
     rule = rules_by_id(DENY_RULES)[RULE_ID]
     first, more = runs[0], len(runs) - 1
-    who = f'pid {first.pid} ({label(first)})' + (f' and {more} more' if more else '')
+    shown = label(first) if is_session(first) or ssh_holder_dest(first) or is_bridge_server(first) else command(first)
+    who = f'pid {first.pid} ({shown})' + (f' and {more} more' if more else '')
     clause = f'{RULE_ID}: {Path(root).as_posix()} is in use by {who}; changing it or its .venv now corrupts that work.'
     stoppable = next((one for one in runs if not is_session(one)), None)
     if stoppable is None:
@@ -434,7 +411,7 @@ def refusal(root: Path | str, runs: Sequence[Process]) -> str:
         )
     elif all(is_bridge_server(one) for one in runs if not is_session(one)):
         exit_text = (
-            'Update it through its door, which moves the tree under the live server (no stop): '
+            'Work in another worktree, or move the tree under the live session-bridge server: '
             f'node {Path(root).as_posix()}/scripts/setup/setup.js --update.'
         )
     else:
@@ -442,14 +419,17 @@ def refusal(root: Path | str, runs: Sequence[Process]) -> str:
         door = (
             f'end your own held session: {PYTHON_SLOT} -m dev_lab.dev.sshhold close {dest}'
             if dest
-            else f'stop your own run: {PYTHON_SLOT} -m dev_lab.dev.stoprun --pid {stoppable.pid}'
+            else f'its owner stops it: {PYTHON_SLOT} -m dev_lab.dev.stoprun --pid {stoppable.pid}'
         )
-        exit_text = expand_interpreter(
-            f'Work in another worktree (git worktree add --detach .claude/worktrees/<name> <sha>), wait, or {door}.',
-            Path(root),
-            os_name=current_os_name(),
+        exit_text = (
+            f'Work in another worktree (git worktree add --detach .claude/worktrees/<name> <sha>), wait, or {door}.'
         )
-    return f'{clause}\n{exit_text}\n{rule.details}'
+    # The budget is per line and an interpreter slot expands to an absolute path of any depth, so a line carries at
+    # most ONE door: two on one line counted a deep worktree's path twice (416 chars). The reap door rides the cause
+    # line; the exit door has the second line to itself.
+    clause = f'{clause} Orphans: {PYTHON_SLOT} -m dev_lab.dev.reap.'
+    lines = [clause, *([owner] if owner else []), exit_text, str(rule.details)]
+    return expand_interpreter('\n'.join(lines), Path(root), os_name=current_os_name())
 
 
 def env_in_use(name: str, prefix: str, users: Sequence[Process]) -> str:
@@ -500,7 +480,7 @@ def _hook(stdin: TextIO, census: Census) -> int:
         decision = {
             'hookEventName': 'PreToolUse',
             'permissionDecision': 'deny',
-            'permissionDecisionReason': refusal(root, runs),
+            'permissionDecisionReason': refusal(root, runs, tell_owner(root, runs[0])),
         }
         emit(json.dumps({'hookSpecificOutput': decision}))
     return 0
@@ -519,8 +499,8 @@ def main(argv: Sequence[str] | None = None, *, stdin: TextIO | None = None, cens
     root = checkout_of(args.tree)
     # A dir no run of its checkout reads -- above all a worktree not yet created under .claude/ -- is judged by nobody.
     runs = live_runs(root, census=census) if root is not None and in_tree(args.tree, root) else ()
-    if runs:
-        emit(refusal(root, runs))
+    if runs and root is not None:
+        emit(refusal(root, runs, tell_owner(root, runs[0])))
         return 1
     return 0
 

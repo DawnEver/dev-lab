@@ -58,6 +58,7 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
 from dev_lab.dev import gitdirs
+from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.consentguard import refuse_write as refuse_consent_write
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.frozen import refuse_write as refuse_frozen_write
@@ -150,8 +151,14 @@ _RETIRED = '[tool.dev_lab.placement] of pyproject.toml'
 
 
 def admits(rel: str, code_roots: tuple[str, ...]) -> bool:
-    """THE ONE PREDICATE: may repo-relative POSIX *rel* live where it is? A non-code file always may."""
-    return Path(rel).suffix.lower() not in CODE_SUFFIXES or rel.startswith(code_roots)
+    """THE ONE PREDICATE: may repo-relative POSIX *rel* live where it is? A non-code file always may.
+
+    A file the agent kit installs (:data:`~dev_lab.dev.agent_wiring.KIT_INSTALLED`) may too: its path is the KIT's
+    fact, as DECLARED-LAYOUT reads it, never a code root a repo declares. Tracked or ignored is NOT the test -- the
+    walk exists to catch untracked code, so a leftover the kit no longer installs stays convicted until the follow
+    removes it (:mod:`dev_lab.dev.kitretired`).
+    """
+    return Path(rel).suffix.lower() not in CODE_SUFFIXES or rel.startswith(code_roots) or rel in KIT_INSTALLED
 
 
 def misplaced_code(root: Path, *, code_roots: Iterable[str], pruned_paths: Iterable[str] = ()) -> list[str]:
@@ -301,9 +308,19 @@ def scratch_placement(root: Path) -> Placement:
 
 
 def declared_misplaced(root: Path) -> list[str]:
-    """:func:`misplaced_code` over *root* with the placement *root* declares -- the adopter's scan."""
+    """:func:`misplaced_code` over *root* with the placement *root* declares -- the adopter's scan.
+
+    A file *root*'s own ``[layout]`` rows declare (every file under a declared crate root, #1911) is placed, as the
+    write hook judges it (:func:`_rows_admit`): one declaration, the same verdict from both callers.
+    """
     placement = declared_placement(root)
-    return misplaced_code(root, code_roots=placement.code_roots, pruned_paths=placement.pruned_paths)
+    found = misplaced_code(root, code_roots=placement.code_roots, pruned_paths=placement.pruned_paths)
+    table = importlib.import_module('dev_lab.dev.layout_table')
+    try:
+        layout = table.declared_layout(root)
+    except table.LayoutNotDeclared:
+        return found
+    return [rel for rel in found if not table.declares(rel, layout)]
 
 
 def _home_for(rel: str) -> str:
@@ -362,11 +379,16 @@ def _rows_admit(root: Path, rel: str) -> bool:
     A repo that places code by rows alone (a crate's ``src`` row allowing ``.rs``, no ``code_roots``) has declared
     it; the hint judges a file by the declarations of the repo holding it, never another checkout's.
     """
-    table = importlib.import_module('dev_lab.dev._layout_table')
+    table = importlib.import_module('dev_lab.dev.layout_table')
     try:
         return bool(table.declares(rel, table.declared_layout(root)))
     except table.LayoutNotDeclared:
         return False
+
+
+def _scratch_records() -> ModuleType:
+    """:mod:`dev_lab.dev.scratchrecords` reads this module`s scratch placement, so it loads when the hook runs."""
+    return importlib.import_module('dev_lab.dev.scratchrecords')
 
 
 def _layout_vendor() -> ModuleType:
@@ -377,7 +399,8 @@ def _layout_vendor() -> ModuleType:
 def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """The ``PreToolUse`` agent hook on Write/Edit/MultiEdit/NotebookEdit; the payload is *stdin*.
 
-    It refuses a report under ``output/``, a write into a write-prone root, a direct write onto a task ledger
+    It refuses a report under ``output/``, a record under ``scratch/`` (:mod:`dev_lab.dev.scratchrecords`), a write into
+    a write-prone root, a direct write onto a task ledger
     file (:mod:`dev_lab.dev.ledgerguard`) and a new module that cites none of its prior art
     (:mod:`dev_lab.dev.priorart`), and hints a misplaced code file.
     A payload naming no path is allowed: the hook judges a PATH, and such a payload names none. The stray
@@ -404,6 +427,7 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     refused = refused or refuse_ledger_write(path) or refuse_outside_tree(path) or refuse_consent_write(path)
     refused = refused or _layout().refuse_layout(path)
     refused = refused or refuse_frozen_write(path)
+    refused = refused or _scratch_records().refuse_record_in_scratch(path)
     content = tool_input.get('content') if isinstance(tool_input.get('content'), str) else ''
     refused = refused or refuse_new_module(path, content, FAMILY_HOMES['product source'])
     hint = refuse_write(path)

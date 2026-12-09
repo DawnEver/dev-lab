@@ -49,10 +49,11 @@ from typing import Final
 import lab_commons.launch as _door
 from lab_commons.log import emit
 
-from dev_lab.dev import metrics, venvpointer, walls
-from dev_lab.dev.githooks import fitting, inprocess
+from dev_lab.dev import familyroot, lockpins, metrics, venvpointer, walls
+from dev_lab.dev.githooks import fitting, inprocess, kitlag
 from dev_lab.dev.githooks._gitread import (
     PushLine,
+    clean_merge,
     git,
     parse_push_lines,
     pushed_paths,
@@ -60,16 +61,18 @@ from dev_lab.dev.githooks._gitread import (
     staged_paths,
     worktree_diff,
 )
-from dev_lab.dev.githooks.gitfailure import git_failed
+from dev_lab.dev.githooks._rowdoor import door_lines, known_door
+from dev_lab.dev.githooks.gitfailure import git_failed, git_timed_out
 from dev_lab.dev.githooks.table import ADVISORY, STAGES, Hook, hook_table
 
 __all__ = [
     'IMPORT_ERROR_ENV',
     'PUSH_URL_ENV',
+    'ROW_TIMEOUT_S',
     'borrowed_interpreter',
-    'door_lines',
     'in_process',
     'resolve',
+    'row_timed_out',
     'run_stage',
 ]
 
@@ -111,19 +114,37 @@ def _chunks(paths: Sequence[str]) -> list[list[str]]:
 Runner = Callable[[list[str], Path, str | None, Mapping[str, str]], tuple[int, str]]
 
 
-def _subprocess_runner(argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str]) -> tuple[int, str]:
-    done = _door.run(
-        argv,
-        cwd=cwd,
-        input=stdin,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.STDOUT,
-        text=True,
-        encoding='utf-8',
-        errors='replace',
-        check=False,
-        env={**os.environ, **env},
+#: The wall on one hook row's command: a row is a lint or a gate, never a build; a row that outruns it is stuck.
+ROW_TIMEOUT_S: Final = 900
+
+
+def row_timed_out(argv: Sequence[str], wall: float) -> str:
+    """The one line a row's command that outran *wall* leaves: the command, the wall, the door."""
+    return (
+        f'[githooks] GITHOOKS-ROW-TIMEOUT -- `{" ".join(argv)}` outran its {wall:g}s wall and was stopped. '
+        f'Door: run that command alone to see where it stalls (a lock, a network read, a prompt), fix it, '
+        f'and retry the git command.\n'
     )
+
+
+def _subprocess_runner(argv: list[str], cwd: Path, stdin: str | None, env: Mapping[str, str]) -> tuple[int, str]:
+    try:
+        done = _door.run(
+            argv,
+            cwd=cwd,
+            input=stdin,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            check=False,
+            env={**os.environ, **env},
+            timeout=ROW_TIMEOUT_S,
+        )
+    except subprocess.TimeoutExpired as slow:
+        said = slow.output if isinstance(slow.output, str) else ''
+        return 1, f'{said}{row_timed_out(argv, ROW_TIMEOUT_S)}'
     return done.returncode, done.stdout or ''
 
 
@@ -170,13 +191,24 @@ def _run_hook(
     run = runner or (_in_process_runner if in_process(hook) else _subprocess_runner)
     code, output = 0, ''
     for argv in argvs:
-        code, out = run(argv, root, stdin, {**env, **hook.env})
+        try:
+            code, out = run(argv, root, stdin, {**env, **hook.env})
+        except FileNotFoundError:
+            code, out = 1, missing_executable(hook, argv[0], root)
         output += out
         if code:
             break
     if hook.stage == 'pre-commit' and (after := worktree_diff(root)) != tree:
         return code or 1, f'{output}{rewrote_lines(hook, rewritten_paths(tree, after))}\n', after
     return code, output, tree
+
+
+def missing_executable(hook: Hook, executable: str, root: Path) -> str:
+    """Row *hook* names an *executable* that is not there (a half-built venv): the row, the file, the door."""
+    return (
+        f'{hook.wall_rule()}: {hook.stage} row {hook.id} could not start: its executable {executable} does not exist '
+        f'(a half-built venv?)\n  Door: python -m dev_lab.dev.dep --bootstrap {root.as_posix()}\n'
+    )
 
 
 def rewrote_lines(hook: Hook, paths: Sequence[str]) -> str:
@@ -224,7 +256,9 @@ def _selected(
         if python is not None
         else (
             f'no interpreter that imports dev_lab satisfies its requires-python {fitting.requires_python(root)!r} '
-            f'(this one is {platform.python_version()}): create a venv on a fitting Python with dev_lab, then run '
+            f'(this one is {platform.python_version()}): fetch a fitting Python with {sys.executable} -m '
+            f'dev_lab.dev.netverb -- uv python install "{fitting.requires_python(root)}", create a venv on it with '
+            'dev_lab, then run '
             f'<that python> -m dev_lab.dev.dep --bootstrap {root.as_posix()}'
         )
     )
@@ -243,12 +277,36 @@ def _selected(
             err=True,
         )
         return None
+    if said := _kit_behind_lock(stage, root, door):
+        emit(said, err=True)
+        return ()
     for hook in chosen:
         if hook.bootstraps:
             emit(
                 f'[githooks] {stage}: this checkout has no venv -- {hook.id} bootstraps it; else run: {door}', err=True
             )
     return tuple(hook for hook in chosen if hook.bootstraps)
+
+
+def _kit_behind_lock(stage: str, root: Path, door: str) -> str | None:
+    """ENV-BEHIND-LOCK at the borrowed fallback: the borrowed kit's git deps against *root*'s ``uv.lock``.
+
+    Consumer v1 #1557: a new worktree's post-checkout fell back to the main checkout's stale kit, whose follow
+    ignored ``lab.nativeBuild=false`` and detached a native build. A kit behind the target's lock launches nothing.
+    """
+    stale = lockpins.mismatches(lockpins.installed_git(), lockpins.locked_git(root / 'uv.lock'))
+    if not stale:
+        return None
+    lagging = '; '.join(f'{one.name} {one.commit[:12]}, lock pins {pin[:12]}' for one, pin in stale)
+    try:
+        main = familyroot.main_checkout(root).as_posix()
+    except RuntimeError:
+        main = '<main checkout>'
+    return (
+        f"[githooks] {stage}: ENV-BEHIND-LOCK -- the borrowed kit {sys.executable} is behind {root.as_posix()}'s "
+        f'lock ({lagging}), so nothing was launched. Bring the kit current: {sys.executable} -m '
+        f'dev_lab.dev.venvfollow --root {main}; then bootstrap this checkout with that current kit: {door}'
+    )
 
 
 def _report(stage: str, hook: Hook, code: int, output: str) -> int:
@@ -301,12 +359,35 @@ def run_stage(
         msg = f'unknown hook stage {stage!r}; the family runs {list(STAGES)}'
         raise ValueError(msg)
     try:
+        if lagging := kitlag.kit_behind_integration(stage, root):
+            emit(lagging, err=True)
+            return 1
         return _run_stage(
             stage, git_args, root=root, stdin=stdin, hooks=hooks, runner=runner, env=env, borrowed=borrowed
         )
     except subprocess.CalledProcessError as failed:
         emit(git_failed(stage, failed), err=True)
         return 1
+    except subprocess.TimeoutExpired as slow:
+        emit(git_timed_out(stage, slow), err=True)
+        return 1
+
+
+def _past_clean_merge(stage: str, root: Path, hooks: Sequence[Hook]) -> list[Hook]:
+    """*hooks* less, at a CLEAN merge (:func:`clean_merge`), the rows judging only what a commit writes -- said.
+
+    A clean merge writes only what its parents held: every pre-commit row, and a commit-msg row declaring
+    ``skip_clean_merge``, would judge content already judged on each side (v1 D394: ~4 min per merge commit).
+    """
+    if stage not in {'pre-commit', 'commit-msg'} or not clean_merge(root):
+        return list(hooks)
+    kept: list[Hook] = []
+    for hook in hooks:
+        if stage == 'pre-commit' or hook.skip_clean_merge:
+            _note(f'[githooks] {stage} {hook.id}: skipped -- a clean merge writes only what its parents held')
+        else:
+            kept.append(hook)
+    return kept
 
 
 def _run_stage(
@@ -330,7 +411,8 @@ def _run_stage(
         paths, tree = staged_paths(root), worktree_diff(root)
     failed: dict[str, str] = {}
     declared: dict[str, str] = {}
-    for hook in selected_hooks:
+    walked: dict[PushLine, tuple[str, ...]] = {}
+    for hook in _past_clean_merge(stage, root, selected_hooks):
         lines = push
         if hook.refs is not None:
             lines = tuple(line for line in push if not line.deleted and re.search(hook.refs, line.remote_ref))
@@ -338,7 +420,7 @@ def _run_stage(
                 _note(f'[githooks] {stage} {hook.id}: skipped -- no pushed ref matches {hook.refs!r}')
                 continue
         if stage == 'pre-push':
-            paths = pushed_paths(root, lines, git_args[0] if git_args else '')
+            paths = pushed_paths(root, lines, walked)
         chosen = [path for path in paths if hook.selects(path)]
         if stage != 'commit-msg' and not chosen and not hook.always_run:
             _note(f'[githooks] {stage} {hook.id}: skipped -- no path selected')
@@ -348,8 +430,9 @@ def _run_stage(
         code, output, tree = _run_hook(
             hook, argvs, root, hook_stdin, runner, env=_stage_env(stage, git_args, env), tree=tree
         )
-        if code and not hook.advisory and hook.remedy:
-            output = f'{output.rstrip()}\n{door_lines(stage, hook, chosen if hook.pass_files else ())}\n'
+        given = chosen if hook.pass_files else ()
+        if code and not hook.advisory and (hook.remedy or known_door(hook, given)):
+            output = f'{output.rstrip()}\n{door_lines(stage, hook, given)}\n'
         if _report(stage, hook, code, output):
             failed[hook.id] = output
             declared[hook.id] = hook.wall_rule() if hook.remedy else hook.rule
@@ -365,12 +448,6 @@ def _stage_env(stage: str, git_args: Sequence[str], env: Mapping[str, str] | Non
     """*env*, plus at pre-push :data:`PUSH_URL_ENV`."""
     pushed = {PUSH_URL_ENV: git_args[1]} if stage == 'pre-push' and len(git_args) > 1 else {}
     return {**(env or {}), **pushed}
-
-
-def door_lines(stage: str, hook: Hook, paths: Sequence[str] = ()) -> str:
-    """A failed row's declared door: ``<RULE>: <stage> row <id> failed`` and ``Door: <remedy> [paths]`` (#842)."""
-    door = ' '.join([hook.remedy, *paths])
-    return f'{hook.wall_rule()}: {stage} row {hook.id} failed on the findings above\n  Door: {door}'
 
 
 def _log(
@@ -406,7 +483,7 @@ def _log(
         )
     for hook_id, output in refused.items():
         rule = walls.hook_rule(hook_id, output, (declared or {}).get(hook_id, ''))
-        walls.refused(root, repo=repo, rule=rule, reason=stage, remedy=walls.has_remedy(output), cause=output)
+        walls.refused(root, repo=repo, rule=rule, reason=stage, remedy=walls.names_its_door(output), cause=output)
 
 
 def _verdict(stage: str, failed: Sequence[str]) -> int:

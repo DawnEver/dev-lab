@@ -18,13 +18,13 @@ _GB = 1024**3
 #: The incident's shape: files past the soft quota, bytes far from theirs.
 FULL_FILES = Usage(43 * _GB, 1000 * _GB, 2_019_981, 2_000_000)
 NEAR_FILES = Usage(43 * _GB, 1000 * _GB, 1_760_000, 2_000_000)
-NEAR_BYTES = Usage(900 * _GB, 1000 * _GB, 100_000, 2_000_000)
+NEAR_BYTES = Usage(850 * _GB, 1000 * _GB, 100_000, 2_000_000)
 CALM = Usage(43 * _GB, 1000 * _GB, 400_000, 2_000_000)
 
 
 def test_the_lines_are_declared_once_with_warn_below_refuse() -> None:
     policy = quotawatch.declared_lines({})
-    assert (policy.pressure, policy.refuse) == (0.85, 0.95)
+    assert (policy.pressure, policy.refuse) == (0.80, 0.90)
     assert quotawatch.declared_lines({'pressure': 0.5, 'refuse': 0.6}).refuse == 0.6
     with pytest.raises(ValueError, match='no key'):
         quotawatch.declared_lines({'warn': 0.5})
@@ -77,7 +77,7 @@ def test_the_serving_tick_states_usage_and_names_the_line_on_its_alarm(tmp_path:
     done = retention.serve_pass(
         Path(), cluster=True, home=tmp_path, account=tmp_path / 'lab',
         lock=tmp_path / 'retention.lock', table={'uv_prune': False},
-        usage=lambda: NEAR_FILES, live=set, say=said.append, run=lambda *_a, **_k: None,
+        usage=lambda: NEAR_FILES, live=lambda *_: (set(), []), say=said.append, run=lambda *_a, **_k: None,
         planner=lambda *_a, **_k: Plan(()),
     )  # fmt: skip
     assert done is not None
@@ -90,7 +90,7 @@ def test_planted_control_a_calm_tick_raises_no_alarm(tmp_path: Path) -> None:
     done = retention.serve_pass(
         Path(), cluster=True, home=tmp_path, account=tmp_path / 'lab',
         lock=tmp_path / 'retention.lock', table={'uv_prune': False},
-        usage=lambda: CALM, live=set, say=lambda _: None, run=lambda *_a, **_k: None,
+        usage=lambda: CALM, live=lambda *_: (set(), []), say=lambda _: None, run=lambda *_a, **_k: None,
         planner=lambda *_a, **_k: Plan(()),
     )  # fmt: skip
     assert done is not None

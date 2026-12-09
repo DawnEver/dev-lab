@@ -23,6 +23,7 @@ from dev_lab.dev.forgerecords import RECORDS_TAG, attach, listing
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.native_session import harness_keys
 from dev_lab.dev.relock import RelockFailed
+from dev_lab.dev.rules import RULES
 from dev_lab.dev.trialmerge import merged_at, trial
 
 _DECLARED = Policy(integration='integrate/main')  # every repo declares its integration branch (D83)
@@ -512,3 +513,46 @@ def test_a_sync_refuses_a_half_done_merge_naming_it_and_the_remedy(
     assert 'git commit --no-edit' in door
     assert 'git merge --abort' in door
     assert git_out(work, 'rev-parse', 'MERGE_HEAD') == pending, 'the half-done merge is reported, never discarded'
+
+
+def _lock(sha: str) -> str:
+    url = 'https://github.com/o/lab-commons?branch=integrate%2Fmain'
+    return f'[[package]]\nname = "lab-commons"\nsource = {{ git = "{url}#{sha}" }}\n'
+
+
+def test_a_sync_relock_says_each_pin_it_moved_and_why_integration_does_not_carry_it() -> None:
+    """2026-12-01 (a consumer's PR already 0 behind integration): sync left a relock commit and said only its names.
+
+    The line names each sibling's old and new commit, the manifest lines it changed, that integration does not
+    carry the commit, why it is there (PR-HEAD-IS-CURRENT) and the door that drops it.
+    PLANTED CONTROL: a sibling that did not move is not named.
+    """
+    before = _lock('a' * 40) + _lock('c' * 40).replace('lab-commons', 'stays')
+    after = _lock('b' * 40) + _lock('c' * 40).replace('lab-commons', 'stays')
+    said = forgesync.relock_said(before, after, ('-  "old-line",',))
+    assert 'lab-commons aaaaaaaa -> bbbbbbbb' in said
+    assert 'stays' not in said
+    assert 'pyproject.toml -  "old-line",' in said
+    assert 'integration does not carry it' in said
+    assert 'PR-HEAD-IS-CURRENT' in said
+    assert 'git reset --keep HEAD~1' in said
+
+
+def test_the_branch_rows_state_one_integration_branch_per_task() -> None:
+    """D558: each task keeps ONE branch pr/<task>/integration; one PR per feature and train/<module> are retired."""
+    by_id = {rule.id: rule.statement for rule in RULES}
+    for rule_id in (
+        'ONE-BRANCH-PER-SESSION',
+        'PRS-TARGET-INTEGRATION',
+        'DOWNSTREAM-SYNCS-INTEGRATION',
+        'MERGE-OR-DELETE',
+        'STACKED-ON-DECLARED',
+        'ONE-BRANCH-ONE-OWNER',
+        'PUSHED-HEAD-CARRIES-ITS-TASK',
+    ):
+        assert '/integration`' in by_id[rule_id], rule_id
+        assert 'D558' in by_id[rule_id], f'{rule_id} cites the ruling it states'
+    assert 'folded into' in by_id['PRS-TARGET-INTEGRATION'], 'the integrator closes a folded PR by cause'
+    for rule_id, statement in by_id.items():
+        assert 'one feature per PR' not in statement, f'{rule_id} keeps the retired per-feature flow'
+        assert 'train/<module>' not in statement or 'no `train/<module>`' in statement, rule_id

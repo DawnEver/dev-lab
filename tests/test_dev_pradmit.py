@@ -11,11 +11,12 @@ from __future__ import annotations
 import shutil
 import subprocess
 from pathlib import Path
+from typing import cast
 
 import pytest
 
-from dev_lab.dev import pradmit
-from dev_lab.dev.forgework import PullRequest
+from dev_lab.dev import pradmit, trialmerge
+from dev_lab.dev.forgework import Client, PullRequest
 from dev_lab.dev.labsession import TRAILER
 from dev_lab.dev.trialmerge import shares_unmerged
 
@@ -139,3 +140,63 @@ def test_a_head_carrying_another_open_head_whole_is_told_it_lands_it(repo: Path)
     grown = _head(repo, 'pr/first', ('feat: a2', 'session-one'), start=first)
     (said,) = pradmit.advice(repo, head=carrier, tip=_TIP, others=[_open(7, 'pr/first', grown)])
     assert 'stacked' in said
+
+
+def test_advice_spawns_a_bounded_number_of_git_processes_however_many_prs_are_open(repo: Path, monkeypatch) -> None:
+    """#1196: one git walk per open PR (each seconds on a big Windows repo) ate the 900 s verb deadline.
+
+    The advice reads the unmerged subgraph of every open head in ONE walk, so the spawn count is flat in the
+    number of open PRs. PLANTED CONTROL: the stacked head among them is still told.
+    """
+    first = _head(repo, 'pr/first', ('feat: a', 'session-one'))
+    stacked = _head(repo, 'pr/stacked', ('feat: b', 'session-two'), start='pr/first')
+    others = [_open(7, 'pr/first', first)]
+    others += [_open(n, f'pr/o{n}', _head(repo, f'pr/o{n}', (f'feat: {n}', 's'))) for n in range(8, 28)]
+    spawned: list[tuple[str, ...]] = []
+    real = trialmerge._git
+    monkeypatch.setattr(trialmerge, '_git', lambda root, *args, **kw: spawned.append(args) or real(root, *args, **kw))
+    (said,) = pradmit.advice(repo, head=stacked, tip=_TIP, others=others)
+    assert '#7' in said
+    assert len(spawned) <= 2, spawned
+
+
+def test_a_trial_merge_past_its_own_bound_is_not_judged_and_the_create_proceeds(repo: Path, monkeypatch) -> None:
+    """Consumer #1923: a 14-17 s local walk must not spend the verb's deadline, nor fail the create."""
+    first = _head(repo, 'pr/first', ('feat: a', 's'))
+    _head(repo, 'pr/stacked', ('feat: b', 's'), start=first)
+    monkeypatch.setattr(pradmit, 'pr_list', lambda _client: [_open(7, 'pr/first', first)])
+    real = trialmerge._git
+    bounds: list[float] = []
+
+    def slow(root: Path, *args: str, stdin: str | None = None, timeout_s: float = 0.0) -> subprocess.CompletedProcess:
+        bounds.append(timeout_s)
+        if args[0] == 'rev-list':
+            raise subprocess.TimeoutExpired(list(args), timeout_s)
+        return real(root, *args, stdin=stdin, timeout_s=timeout_s)
+
+    monkeypatch.setattr(trialmerge, '_git', slow)
+    client = cast('Client', object())  # pr_list is replaced above: the client is never asked
+    said = pradmit.create_advice(repo, client, head='pr/stacked', base='integrate/main', budget_s=5.0)
+    assert said == ('trial merge not judged (timed out after 5 s)',)
+    assert bounds
+    assert max(bounds) <= 5.0
+
+
+def test_one_walk_names_every_heads_fork_as_git_merge_base_does(repo: Path) -> None:
+    """A consumer 2026-12-03: ``forge queue`` asked one ``merge-base`` per open PR (seconds each on Windows).
+
+    PLANTED CONTROL, every shape against git's own answer: a head on an older integration tip, a head integration
+    already holds, and a head that merged integration in between (several edges: left to git, so absent).
+    """
+    old = _git(repo, 'rev-parse', _TIP)
+    plain = _head(repo, 'pr/a', ('a', ''))
+    _git(repo, 'checkout', '-q', 'integrate/main')
+    _git(repo, 'update-ref', _TIP, _commit(repo, 'moved on'))
+    held = old
+    _head(repo, 'pr/b', ('b1', ''), start=old)
+    _git(repo, 'merge', '-q', '--no-ff', '-m', 'sync', _TIP)
+    synced = _commit(repo, 'b2')
+    found = trialmerge.forks(repo, [plain, held, synced], _TIP)
+    assert found[plain] == _git(repo, 'merge-base', _TIP, plain) == old
+    assert found[held] == held
+    assert synced not in found, 'two edges into integration: git names the best, the caller asks it alone'

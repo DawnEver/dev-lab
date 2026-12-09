@@ -171,3 +171,7 @@ def main(argv: Sequence[str] | None = None, *, cwd: Path | None = None, client: 
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# MERGE-OR-DELETE executed: an orphaned PR is labeled to the integrator (2026-11-15)
+__provenance__ = ('original',)

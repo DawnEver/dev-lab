@@ -137,6 +137,7 @@ _ENFORCED = {
     'ORIGIN-HOLDS-ONLY-DECLARED-BRANCHES': (guard('tests/test_dev_sessionbranch.py'),),
     'PUSHED-HEAD-CARRIES-ITS-TASK': (guard('tests/test_dev_sessionbranch.py'),),
     'NO-PUSH-ONTO-A-CLOSED-PR': (guard('tests/test_dev_closedpush.py'),),
+    'PUSH-WAITS-FOR-ITS-LAND': (guard('tests/test_dev_landwait.py'),),
     'BASE-HOLDS-THE-MILESTONE': (guard('tests/test_dev_milestonebase.py'),),
     'VERSION-TAG-NEEDS-APPROVAL': (guard('tests/test_dev_milestonebase.py'),),
     'LANDED-BRANCH-CONTINUES': (guard('tests/test_dev_prcontinue.py'), guard('tests/test_dev_branchreview.py')),
@@ -207,6 +208,13 @@ _ENFORCED = {
     # Incident 2026-10-21: 28 open consumer-a PRs, one session spread over several, one stalled base holding a dozen.
     'ONE-BRANCH-ONE-OWNER': (guard('tests/test_dev_taskclaim.py'), guard('tests/test_dev_pradmit.py')),
     'NO-STACKED-PRS': (guard('tests/test_dev_pradmit.py'),),
+    # User directive 2026-11-30 (v1 #13 59279): the integrator plans and decides; a tracked issue closes on origin.
+    'INTEGRATOR-PLANS-AND-DECIDES': (guard('tests/test_dev_issuetracked.py'),),
+    'PRIOR-DECISIONS-FIRST': (guard('tests/test_dev_issuetracked.py'),),
+    'ONE-TASK-ONE-OWNER-FAN-OUT': (guard('tests/test_dev_issuetracked.py'),),
+    # User ruling D488 (option A): a task was split across seats by row-id parity.
+    'ASSIGN-BY-MODULE': (guard('tests/test_dev_taskbatch.py'),),
+    'CLOSE-ON-VERIFIED-ORIGIN': (guard('tests/test_dev_issuetracked.py'),),
     # User ruling 2026-11-01 (D53): an author's unfinished heads each spent a review round.
     'DRAFT-UNTIL-READY': (guard('tests/test_dev_forgedraft.py'),),
     # v1 #442 (D320, D322, D323, D335 (2)): the ready and break-glass gates; audit 2026-11-30, 55 unverdicted merges.

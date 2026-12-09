@@ -272,6 +272,27 @@ def test_a_non_serving_account_declaring_a_schedule_is_refused() -> None:
     assert not [line for line in admitted if '[schedule]' in line], admitted
 
 
+def test_a_verification_account_declaring_a_capability_is_refused() -> None:
+    """D510: forge tests run only in-house code, so a verification account declares no program it would run.
+
+    Each ``[capabilities.<name>]`` row is refused naming its door, a research account (D490/D491).
+    PLANTED CONTROL: the same rows on a research account are admitted.
+    """
+
+    def family(role: str) -> dict[str, object]:
+        return {'hpc': {'grant': [{'cluster': 'c', 'user': 'u', 'role': role, 'slurm_account': 'a'}]}}
+
+    host = {'deploy': {'host': 'login01'}, 'capabilities': {'mapdl': {}, 'openfoam': {'seats': 'unlimited'}}}
+    refused = [line for line in accounthost.check(Path('c-u.toml'), host, family('verification')) if 'D510' in line]
+    assert refused == [
+        f'[capabilities.{name}] on a verification account: forge tests run only in-house code, never a vendor '
+        'program -- move the capability to a research account (D490/D491/D510)'
+        for name in ('mapdl', 'openfoam')
+    ]
+    admitted = accounthost.check(Path('c-u.toml'), host, family('research'))
+    assert not [line for line in admitted if 'capabilities' in line], admitted
+
+
 def test_a_storage_remote_judges_its_keys_by_its_own_secret_keys(tmp_path: Path) -> None:
     """A remote's ``secret_keys`` is the one source of which of its keys are secret (hosts-config family.toml, D95).
 
@@ -389,7 +410,7 @@ def test_the_refusal_names_the_line_that_closes_the_gap(tmp_path: Path) -> None:
     assert [line for line in found if 'drop its repos line' in line and 'withheld = ["o/b"]' in line], found
 
 
-@pytest.mark.parametrize('row', ['', 'withheld = ["o/b"]\n', 'repos = ["o/a"]\nwithheld = ["o/b"]\n'])
+@pytest.mark.parametrize('row', ['', 'withheld = ["o/b"]\n'])
 def test_a_write_account_covering_every_forge_repo_or_withholding_by_name_passes(tmp_path: Path, row: str) -> None:
     """Control: the whole set (no repos), or a gap withheld BY NAME, is admitted."""
     assert check_host(_write(tmp_path, 'f.toml', _writer(row)), _write(tmp_path, 'family.toml', FORGE_FAMILY)) == []
@@ -399,4 +420,76 @@ def test_a_read_account_may_hold_a_subset() -> None:
     """Control: only a write account works on the repos; a reader's subset is its own business."""
     assert (
         configcheck.write_gaps({'repos': ['o/a', 'o/b'], 'accounts': {'r': {'role': 'read', 'repos': ['o/a']}}}) == []
+    )
+
+
+REPO_FAMILY = {
+    'family_repos': {'kit': {'remote': 'https://forge.example/o/kit.git', 'branch': 'integrate/main'}},
+    'hpc': {
+        'clusters': {'c': {'root': '/fs/{user}/lab'}},
+        'grant': [{'cluster': 'c', 'user': 'u', 'role': 'research'}],
+    },
+}
+
+
+def _account(row: dict[str, object]) -> dict[str, object]:
+    return {'deploy': {'host': 'login01', 'repos': [row]}}
+
+
+def test_an_account_repo_row_naming_a_family_repo_takes_its_remote_and_branch() -> None:
+    """A ``[deploy] repos`` row names a ``[family_repos]`` row; its url and ref are the family's (hosts-config #44)."""
+    assert accounthost.check(Path('c-u.toml'), _account({'name': 'kit'}), REPO_FAMILY) == []
+    resolved = accounthost.resolved_repos({'repos': [{'name': 'kit', 'verify': ['tests/*']}]}, REPO_FAMILY)
+    want = {'name': 'kit', 'url': 'https://forge.example/o/kit.git', 'ref': 'integrate/main', 'verify': ['tests/*']}
+    assert resolved == [want]
+    assert list(resolved[0]) == ['name', 'url', 'ref', 'verify']  # the render's row order is the stated one
+
+
+@pytest.mark.parametrize(
+    ('row', 'named'),
+    [
+        ({'name': 'kit', 'url': 'https://forge.example/o/kit.git'}, 'deploy.repos kit url restates [family_repos] kit'),
+        ({'name': 'kit', 'ref': 'integrate/main'}, 'deploy.repos kit ref restates [family_repos] kit'),
+    ],
+)
+def test_an_account_repo_row_restating_its_family_row_is_refused(row: dict[str, object], named: str) -> None:
+    """Planted: a url or ref equal to the family row's is a second copy of one fact; the refusal names the line."""
+    found = accounthost.check(Path('c-u.toml'), _account(row), REPO_FAMILY)
+    assert [line for line in found if named in line and 'drop it' in line], found
+
+
+def test_an_account_repo_row_may_follow_another_ref_than_the_family_branch() -> None:
+    """Control: a ref the family row does not hold is the account's own fact, kept (an override, not a copy)."""
+    assert accounthost.check(Path('c-u.toml'), _account({'name': 'kit', 'ref': 'main'}), REPO_FAMILY) == []
+
+
+def test_an_account_repo_row_naming_no_family_repo_and_no_url_is_refused_by_name() -> None:
+    """Planted: a row the family cannot complete names the repo and both doors."""
+    found = accounthost.check(Path('c-u.toml'), _account({'name': 'stray'}), REPO_FAMILY)
+    assert [line for line in found if 'stray' in line and '[family_repos]' in line and 'url' in line], found
+
+
+def test_a_forge_account_restating_the_forge_set_less_its_withheld_is_refused(tmp_path: Path) -> None:
+    """Planted: ``repos`` equal to what the login holds without it is a restated fact; the refusal names the line."""
+    host = _writer('repos = ["o/a"]\nwithheld = ["o/b"]\n')
+    found = check_host(_write(tmp_path, 'f.toml', host), _write(tmp_path, 'family.toml', FORGE_FAMILY))
+    assert [line for line in found if '[ops.forge.accounts.agent] repos restates' in line and 'drop' in line], found
+
+
+def test_an_allocation_in_any_host_file_is_refused_naming_the_task_door(tmp_path: Path) -> None:
+    """CONFIG-IS-ACCESS-TASK-IS-ALLOCATION: dev, account and server files alike; the door, not "undeclared"."""
+    door = 'python -m dev_lab.dev.task allocate <task> <host> <account|software>'
+    dev = check_host(_write(tmp_path, 'G.toml', DEV_HOST + '\n[capabilities.jmag]\nfor = "wdg"\n'))
+    server = check_host(_write(tmp_path, 'srv.toml', HOST + '\n[allocation]\nWS2 = "jmag"\n'))
+    for lines in (dev, server):
+        assert [line for line in lines if door in line], lines
+        assert not [line for line in lines if 'not a declared key' in line], lines
+    account = accounthost.check(Path('ada-u.toml'), {'deploy': {'host': 'h'}, 'scenario': {}}, {})
+    assert not [line for line in account if 'scenario is not an account table' in line]
+
+
+def test_a_value_naming_an_open_task_is_refused(tmp_path: Path) -> None:
+    host = _write(tmp_path, 'G.toml', DEV_HOST + 'os = "linux wdg-optimization"\n')
+    assert configcheck.check_slugs([host], ['wdg-optimization'])[0].startswith(
+        "G.toml: dev.os names the open task 'wdg-optimization'"
     )

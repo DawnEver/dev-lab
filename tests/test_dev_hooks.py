@@ -34,6 +34,7 @@ from dev_lab.dev.hooks import (
     DenyRule,
     Remedy,
     UnremediedRule,
+    bypass_door,
     denies,
     fires,
     rules_by_id,
@@ -144,7 +145,7 @@ def test_a_planted_remedyless_rule_is_refused() -> None:
     with pytest.raises(UnremediedRule, match='with no `needs` to fill it'):
         DenyRule(id='PLANTED', pattern=r'x', hazard='h', remedy=f'run {PLACEHOLDER}')
     clean = DenyRule(id='PLANTED', pattern=r'x', hazard='h', remedy=f'run {PLACEHOLDER}', needs='a-tool')
-    assert clean.reason(Remedy('a-tool', 'the-tool --go')) == 'PLANTED: h\nrun the-tool --go'
+    assert clean.reason(Remedy('a-tool', 'the-tool --go')) == f'PLANTED: h\nrun the-tool --go\n{bypass_door("PLANTED")}'
 
 
 def test_a_planted_uncompilable_pattern_is_refused() -> None:
@@ -303,6 +304,7 @@ ASKING_ROWS = {
     'USER-FROZEN-FILES': 'dev_lab.dev.frozen',
     'MACHINE-FILE-IS-RENDERED': 'dev_lab.dev.machineguard',
     'WRITES-STAY-IN-THE-TREE': 'dev_lab.dev.writeroots',
+    'RECORDS-NEVER-LAND-IN-SCRATCH': 'dev_lab.dev.scratchrecords',
     'HOOKS-ARE-WIRED': 'dev_lab.dev.hook_install',
 }
 

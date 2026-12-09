@@ -15,7 +15,8 @@ from _branch_repos import advance, clone_pair
 from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 
-from dev_lab.dev.branchdelete import DELETED_EVENT, sweep
+from dev_lab.dev._branch_sweep import sweep
+from dev_lab.dev.branchdelete import DELETED_EVENT
 from dev_lab.dev.forge import fetch_origin
 
 SESSION = 'session_aaaabbbbcccc'
@@ -158,3 +159,182 @@ def test_an_open_pr_whose_one_commit_only_relocks_is_neither_closed_nor_deleted(
     assert _on_origin(work, 'pr/relock')
     assert any('pr/relock' in line and 'uv.lock' in line for line in said), said
     assert alarms == []
+
+
+def test_a_claim_only_open_pr_is_neither_closed_nor_deleted(tmp_path: Path) -> None:
+    """``task start``'s EMPTY claim commit on integration's older tip wrote no file (4 PRs swept 2026-12-04).
+
+    It is not on integration, so ancestry fails, and "no file it wrote differs" is vacuously true: never landed.
+    """
+    work = _repo(tmp_path)
+    old = git_out(work, 'rev-parse', 'origin/integrate/main')
+    run_git(work, 'checkout', '-q', '--detach', old)
+    run_git(work, 'commit', '-q', '--no-verify', '--allow-empty', '-m', 'chore(claim): t/f')
+    head = git_out(work, 'rev-parse', 'HEAD')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{head}:refs/heads/pr/claimed')
+    advance(work, 'integrate/main', 'later.txt', 'later\n')
+    forge = StateForge()
+    number = forge.add_pull('pr/claimed', 'integrate/main', sha=head)
+    code, said, alarms = _sweep(work, forge)
+    assert code == 0, said
+    assert forge.pulls[number]['state'] == 'open', said
+    assert _on_origin(work, 'pr/claimed')
+    assert any('pr/claimed' in line and 'wrote nothing yet' in line for line in said), said
+    assert alarms == []
+
+
+class _LateForge(StateForge):
+    """Opens a PR on *head* the moment the sweep has listed the open PRs once (G-BG-BRANCH-GONE)."""
+
+    def __init__(self, head: str, sha: str) -> None:
+        super().__init__()
+        self.late, self.listed = (head, sha), 0
+
+    def call(self, method: str, path: str, body: object = None, durable: object = None) -> object:
+        answer = super().call(method, path, body, durable)
+        if method == 'GET' and path.partition('?')[0].endswith('/pulls') and self.late:
+            self.listed += 1
+            head, sha = self.late
+            self.late = None
+            self.add_pull(head, 'integrate/main', sha=sha)
+        return answer
+
+
+def test_a_landed_branch_an_open_pr_took_since_the_listing_is_kept(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/pr/late')
+    forge = _LateForge('pr/late', tip)
+    code, said, _ = _sweep(work, forge)
+    assert code == 0, said
+    assert _on_origin(work, 'pr/late'), 'an open PR head is never deleted'
+    assert any('pr/late' in line and 'open PR' in line for line in said), said
+
+
+def test_a_closed_unmerged_head_integration_holds_goes_and_only_an_unlanded_unfolded_one_stays(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
+    for name in ('pr/refused/x', 'pr/rescue/y', 'feat/done'):
+        run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/{name}')
+    unlanded = advance(work, 'pr/refused/kept', 'k.txt', 'k\n')
+    forge = StateForge()
+    for head, sha in (('pr/refused/x', tip), ('pr/refused/kept', unlanded)):
+        number = forge.add_pull(head, 'integrate/main', sha=sha)
+        forge.pulls[number] |= {'state': 'closed', 'merged': False}
+    code, said, _ = _sweep(work, forge)
+    assert code == 0, said
+    assert not _on_origin(work, 'pr/refused/x'), 'its tip is an ancestor of integration: lossless, whatever its PR'
+    assert _on_origin(work, 'pr/refused/kept'), 'closed unmerged, no fold note, unlanded commits: a refusal stays'
+    assert any('a refusal stays' in line and 'pr/refused/kept' in line for line in said), said
+    assert _on_origin(work, 'pr/rescue/y'), 'a rescue branch is dropped only by the discard door'
+    assert not _on_origin(work, 'feat/done'), 'PLANTED CONTROL: a landed branch with no such PR goes'
+    assert said[-1].startswith('summary  origin'), said[-1]
+
+
+def _closed_with_note(forge: StateForge, head: str, sha: str, note: str, *, in_body: bool = False) -> int:
+    number = forge.add_pull(head, 'integrate/main', sha=sha, body=note if in_body else '')
+    forge.pulls[number] |= {'state': 'closed', 'merged': False}
+    if not in_body:
+        forge.call('POST', f'{forge.repo}/issues/{number}/comments', {'body': note})
+    return number
+
+
+def test_a_head_closed_as_folded_into_a_merged_pr_goes_when_that_merge_holds_its_changes(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    advance(work, 'integrate/main', 'i.txt', 'i\n')
+    taken = advance(work, 'pr/fold/taken', 't.txt', 't\n')
+    noted = advance(work, 'pr/fold/noted', 'n.txt', 'n\n')
+    missing = advance(work, 'pr/fold/missing', 'm.txt', 'm\n')
+    plain = advance(work, 'pr/fold/plain', 'p.txt', 'p\n')
+    run_git(work, 'checkout', '-q', '-B', 'tmp-land', 'origin/integrate/main')
+    run_git(work, 'merge', '-q', '--squash', 'origin/pr/fold/taken', 'origin/pr/fold/noted')
+    run_git(work, 'commit', '-q', '--no-verify', '-m', 'task land')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', 'HEAD:refs/heads/integrate/main')
+    merge = git_out(work, 'rev-parse', 'HEAD').strip()
+    run_git(work, 'checkout', '-q', '--detach', 'origin/main')
+    forge = StateForge()
+    task = forge.add_pull('pr/elsewhere/integration', 'integrate/main', sha=merge)
+    forge.pulls[task] |= {'state': 'closed', 'merged': True, 'merge_commit_sha': merge}
+    _closed_with_note(forge, 'pr/fold/taken', taken, f'folded into #{task}')
+    _closed_with_note(forge, 'pr/fold/noted', noted, f'Closed: folded into #{task}.', in_body=True)
+    _closed_with_note(forge, 'pr/fold/missing', missing, f'folded into #{task}')
+    _closed_with_note(forge, 'pr/fold/plain', plain, 'not wanted')
+    said: list[str] = []
+    sweep(work, client=forge, session=SESSION, fetch=fetch_origin, say=said.append, dry_run=True)
+    assert any(line.startswith('would delete origin  pr/fold/taken') for line in said), said
+    assert any(line.startswith('would delete origin  pr/fold/noted') for line in said), said
+    assert any('pr/fold/missing' in line and f'not in #{task}' in line for line in said), said
+    assert any('pr/fold/plain' in line and 'a refusal stays' in line for line in said), said
+    summary = said[-1]
+    assert 'would delete (folded) 2' in summary, summary
+    assert 'kept (folded, changes not in the merged tree) 1' in summary, summary
+    assert 'kept (refusal) 1' in summary, summary
+    listings = [a for a in forge.asked if a.startswith(f'GET {forge.repo}/issues/comments')]
+    assert len(listings) == 1, f'the comments are read once per sweep, batched: {listings}'
+    code, said, _ = _sweep(work, forge)
+    assert code == 0, said
+    assert not _on_origin(work, 'pr/fold/taken'), said
+    assert not _on_origin(work, 'pr/fold/noted'), said
+    assert _on_origin(work, 'pr/fold/missing'), 'PLANTED CONTROL: its changes are not in the folding merge'
+    assert _on_origin(work, 'pr/fold/plain'), 'PLANTED CONTROL: no fold note, unlanded: a refusal'
+
+
+def test_a_dry_run_deletes_nothing_and_a_spent_budget_defers_every_branch(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/feat/done')
+    said: list[str] = []
+    sweep(work, client=StateForge(), session=SESSION, fetch=fetch_origin, say=said.append, dry_run=True)
+    assert any(line.startswith('would delete origin  feat/done') for line in said), said
+    assert _on_origin(work, 'feat/done'), 'a dry run touches nothing'
+    said.clear()
+    sweep(work, client=StateForge(), session=SESSION, fetch=fetch_origin, say=said.append, budget_s=0)
+    assert any(line.startswith('deferred origin  feat/done') for line in said), said
+    assert _on_origin(work, 'feat/done'), 'a deferred branch is never deleted'
+    assert 'deferred 1' in said[-1], said[-1]
+
+
+def test_an_unmerged_branch_idle_past_a_week_is_listed_stale_with_its_task_never_deleted(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    advance(work, 'pr/some-task/feature', 'u.txt', 'unlanded\n')
+    said: list[str] = []
+    later = lambda: 10**10  # noqa: E731 -- a clock far past every tip
+    sweep(work, client=StateForge(), session=SESSION, fetch=fetch_origin, say=said.append, clock=later)
+    stale = [line for line in said if line.startswith('stale    origin  pr/some-task/feature')]
+    assert stale, said
+    assert 'task some-task, seat' in stale[0], stale
+    assert _on_origin(work, 'pr/some-task/feature'), 'stale is listed, never deleted'
+    assert 'stale 1' in said[-1], said[-1]
+
+
+def test_a_closed_head_folded_into_a_merged_task_pr_goes_once_its_content_is_on_integration(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
+    run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/pr/folded/part')
+    unlanded = advance(work, 'pr/folded/open-part', 'o.txt', 'o\n')
+    forge = StateForge()
+    for head, sha in (('pr/folded/part', tip), ('pr/folded/open-part', unlanded)):
+        closed = forge.add_pull(head, 'integrate/main', sha=sha)
+        forge.pulls[closed] |= {'state': 'closed', 'merged': False}
+    task = forge.add_pull('pr/folded/integration', 'integrate/main', sha=tip)
+    forge.pulls[task] |= {'state': 'closed', 'merged': True}
+    code, said, _ = _sweep(work, forge)
+    assert code == 0, said
+    assert not _on_origin(work, 'pr/folded/part'), f'folded into merged #{task}, all on integration: it goes'
+    assert _on_origin(work, 'pr/folded/open-part'), 'PLANTED CONTROL: folded but unlanded content stays'
+
+
+def test_a_run_stopped_by_its_budget_resumes_where_it_stopped_and_a_dry_run_moves_nothing(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    tip = advance(work, 'integrate/main', 'i.txt', 'i\n')
+    for name in ('feat/a', 'feat/b'):
+        run_git(work, 'push', '-q', '--no-verify', 'origin', f'{tip}:refs/heads/{name}')
+    said: list[str] = []
+    sweep(work, client=StateForge(), session=SESSION, fetch=fetch_origin, say=said.append, budget_s=0, dry_run=True)
+    sweep(work, client=StateForge(), session=SESSION, fetch=fetch_origin, say=said.append, budget_s=0)
+    cursor = Path(git_out(work, 'rev-parse', '--path-format=absolute', '--git-common-dir').strip())
+    assert (cursor / 'dev_lab' / 'sweep-cursor').read_text(encoding='utf-8') == 'feat/a', said
+    said.clear()
+    code, said, _ = _sweep(work, StateForge())
+    assert code == 0, said
+    assert not (cursor / 'dev_lab' / 'sweep-cursor').exists(), 'a run that deferred nothing clears the cursor'

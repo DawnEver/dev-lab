@@ -85,6 +85,9 @@ class Hook:
     #: The door a failure of this row names, printed as ``<rule>: ...`` then ``Door: <remedy> [paths]`` (#842): a tool
     #: row (a linter) prints findings and no remedy line, so the row declares it.
     remedy: str = ''
+    #: commit-msg only: it judges what the commit WRITES, so a clean merge (its tree is the parents' own merge, every
+    #: side already judged) skips it. Every pre-commit row judges the staged content, so that whole stage skips.
+    skip_clean_merge: bool = False
 
     def wall_rule(self) -> str:
         """The rule this row's failure is recorded as when its output names none: :attr:`rule`, else the id."""
@@ -153,7 +156,7 @@ def _rows(table: dict[str, Any], origin: str) -> dict[str, tuple[dict[str, Any],
     if unknown:
         msg = f'{origin}: unknown hook stage(s) {sorted(unknown)}; the family runs {list(STAGES)}'
         raise HookTableError(msg)
-    out = {}
+    out: dict[str, tuple[dict[str, Any], ...]] = {}
     for stage, rows in table.items():
         if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
             msg = f'{origin}: `{stage}` must be an array of tables ([[...{stage}]])'

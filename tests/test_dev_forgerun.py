@@ -51,6 +51,7 @@ from dev_lab.dev import (
     forgeship,
     forgeslurm,
     forgesupersede,
+    forgewithdraw,
 )
 from dev_lab.dev.artifactfolder import FolderStore
 from dev_lab.dev.artifactindex import MemberFact
@@ -188,7 +189,7 @@ def home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 #: The integration branch the ``home`` fixture declares, and a PR head: NEWEST-HEAD-ONLY differs between them (D111).
 INTEGRATION_REF = 'integrate/main'
-PR_REF = 'pr/lane'
+PR_REF = 'pr/lane/integration'  # D558: a task's integration branch, the one landing PR head
 
 
 def _start(
@@ -1314,7 +1315,7 @@ def test_untagged_counts_only_jobs_that_are_not_the_forges_own(tmp_path: Path, m
     )
     snapshot = dataclasses.replace(_snapshot_untagged(), usage=parse_usage(squeue))
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: snapshot)
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     assert cluster.standing().facts['untagged'] == 2
 
@@ -1327,7 +1328,7 @@ def test_the_standing_carries_the_most_any_grant_gives(tmp_path: Path, monkeypat
     """
     capped = _snapshot_untagged()
     capped = dataclasses.replace(capped, quota=dataclasses.replace(capped.quota, mem_mb=240 * 1024))
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: capped)
     assert cluster.standing().ceiling_gb == 240.0
@@ -1344,7 +1345,7 @@ def test_a_cargo_part_is_admitted_once_the_prep_job_stamped_cargo_proven(
     probes none. PLANTED CONTROL: before the stamp, the same part waits ``lacking cargo``.
     """
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     part = Job('repo', 'a' * 40, 'tests/cargo', frozenset({'cargo'}))
     assert admit(part, {}, cluster.standing().supply).why == 'lacking cargo'
@@ -1363,7 +1364,7 @@ def test_a_proven_need_is_counted_as_well_as_listed(tmp_path: Path, monkeypatch:
     PLANTED CONTROL: before the stamp, the same demand waits ``lacking cargo``.
     """
     monkeypatch.setattr(forgeslurm, 'probe', lambda *_a: _snapshot_untagged())
-    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a')])
+    machine: Any = SimpleNamespace(grants=[SimpleNamespace(user='alice', slurm_account='a', concurrent_cores=None)])
     cluster = forgeslurm.SlurmCluster(tmp_path, machine, cast('Any', None), lambda _g: lambda *_a: '', lambda: None)
     needs = frozenset({'cargo'})
     part, demand = Job('repo', 'a' * 40, 'tests/cargo', needs), learned.CLUSTER_PRIOR.demand(needs)
@@ -1921,6 +1922,86 @@ def test_forge_run_supersede_is_a_door_verb(monkeypatch: pytest.MonkeyPatch, tmp
     assert lines == [f'{"b" * 12} tests/base: superseded by {"a" * 12}']
 
 
+def _withdraw_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    policy = SimpleNamespace(integration=INTEGRATION_REF, trunk='main')
+    monkeypatch.setattr(forgewithdraw, 'load_policy', lambda _root: policy)
+    monkeypatch.setattr(forgewithdraw, 'tip_of', lambda _root, _ref: SHA)
+
+
+def test_forge_run_withdraw_releases_a_pr_tips_claim_retryable_and_its_seat_cancels_the_unstarted_tasks(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """User ruling 2026-12-02: the tip's OWN claim is released RETRYABLE; the seat's next tick withdraws the run.
+
+    The forge write is the cancel request: the part is open again (never judged failed), and the owning seat
+    withdraws the run's pending tasks and drops it, posting nothing more.
+    """
+    store, alarms, slurm = _Store(), [], _Slurm(home / 'r')
+    _submitted_run(home, store, slurm, ref=PR_REF)
+    _withdraw_policy(monkeypatch)
+    posts = len(store.posts)
+    tip, released = forgewithdraw.withdraw_tip(Path(), cast('Any', _Client(store)), PR_REF, 'integration run')
+    assert (tip, released) == (SHA, ['tests/linux'])
+    post = store.posts[-1]
+    assert (post['status'], post['description'].startswith(forgewithdraw.WITHDRAWN)) == ('error', True)
+    assert post['description'].startswith(RETRYABLE), 'back to the queue, never judged failed'
+    release = CommitStatus(context='tests/linux', state='error', description=post['description'], url='')
+    assert assess([release], 'tests/linux', me=HERE, now=NOW)[0] == OPEN
+    assert _tick(store, slurm, alarms=alarms) is None
+    assert slurm.withdrawn[-1:] == ['4242'], 'its unstarted tasks are cancelled'
+    assert (slurm.cancelled, len(store.posts), alarms) == ([], posts + 1, [])
+    assert forgerunstate.live('https://f/o/r.git') == ()
+
+
+@pytest.mark.parametrize('ref', [INTEGRATION_REF, 'main'])
+def test_forge_run_withdraw_refuses_the_integration_branch_and_the_trunk_by_name(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, ref: str
+) -> None:
+    """Withdrawing integration (or the trunk) is never this verb's job: refused by name, nothing written."""
+    store = _Store()
+    store.add('pending', HERE.description())
+    _withdraw_policy(monkeypatch)
+    monkeypatch.setattr(forgerunshow, 'client_for', lambda _root, **_k: _Client(store))
+    lines: list[str] = []
+    monkeypatch.setattr(forgerunshow, 'emit', lambda line, **_k: lines.append(line))
+    assert forgerunshow.main(['withdraw', '--ref', ref], cwd=tmp_path) == 1
+    assert len(store.posts) == 1, 'nothing written'
+    [said] = lines
+    assert ref in said
+    assert ('integration branch' if ref == INTEGRATION_REF else 'trunk') in said
+
+
+def test_forge_run_withdraw_with_no_live_claim_is_a_no_op_that_says_so(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A tip whose part holds a verdict has no live claim: nothing is written, the line says so, exit 0."""
+    store = _Store()
+    store.add('success', 'scope=full ran=3 hands=')
+    _withdraw_policy(monkeypatch)
+    monkeypatch.setattr(forgerunshow, 'client_for', lambda _root, **_k: _Client(store))
+    lines: list[str] = []
+    monkeypatch.setattr(forgerunshow, 'emit', lambda line, **_k: lines.append(line))
+    assert forgerunshow.main(['withdraw', '--ref', PR_REF], cwd=tmp_path) == 0
+    assert len(store.posts) == 1
+    assert lines == [f'{PR_REF} at {SHA[:12]}: no live claim -- nothing withdrawn']
+
+
+def test_forge_run_withdraw_says_what_it_released_and_what_the_seat_will_cancel(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The door names each released claim, the cancel request the seat acts on next tick, and the re-offer."""
+    store = _Store()
+    store.add('pending', HERE.description())
+    _withdraw_policy(monkeypatch)
+    monkeypatch.setattr(forgerunshow, 'client_for', lambda _root, **_k: _Client(store))
+    lines: list[str] = []
+    monkeypatch.setattr(forgerunshow, 'emit', lambda line, **_k: lines.append(line))
+    assert forgerunshow.main(['withdraw', '--ref', PR_REF], cwd=tmp_path) == 0
+    assert lines[0] == f'{SHA[:12]} tests/linux: claim released retryable'
+    assert 'next tick' in lines[1]
+    assert lines[2] == f'{PR_REF} is offered again on a later tick'
+
+
 @pytest.mark.parametrize(
     ('scope', 'reach', 'narrowed'),
     [
@@ -2101,3 +2182,29 @@ def test_the_submit_reports_the_prep_job_and_round_zero_is_planned_by_a_gather_w
     planned = _prep_cluster(tmp_path, monkeypatch, {'rounds': [{'job_ids': ['10']}], 'prep_job': {'job_id': 9}})
     assert planned.gather(run) is None
     assert (len(gathered), settled) == (1, ['settle'])
+
+
+def test_a_held_run_of_a_per_feature_ref_is_cancelled_and_released_as_no_landing_candidate(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D558 and the user, 2026-12-07: the hosts spent their claims on per-feature heads while task tips starved.
+
+    A held run whose ref lands nothing has every job cancelled, started ones too, and its claim released naming
+    why. PLANTED CONTROL: the same run of a task's integration branch is kept.
+    """
+    for ref, kept in (('pr/v1/old-feature', False), (PR_REF, True)):
+        store, alarms, slurm = _Store(), [], _Slurm(home / ref.replace('/', '-'))
+        _submitted_run(home, store, slurm, ref=ref)
+        monkeypatch.setattr(forgerun, 'tip_of', lambda _root, _ref: SHA)
+        monkeypatch.setattr(forgesupersede, 'tip_of', lambda _root, _ref: SHA)
+        slurm.started = ['4242']
+        after = _tick(store, slurm, alarms=alarms)
+        if kept:
+            assert after is not None
+            assert slurm.cancelled == []
+            continue
+        assert after is None
+        assert slurm.cancelled == ['4242']
+        post = store.posts[-1]
+        assert post['status'] == 'error'
+        assert 'released: pr/v1/old-feature is not a landing candidate (D558)' in post['description']

@@ -61,9 +61,10 @@ from typing import Any, Final
 
 from lab_commons.log import emit
 
-from dev_lab.dev import devdeclared
+from dev_lab.dev import _netverb_push, devdeclared
 from dev_lab.dev._hook_admit import refusal, write_targets
 from dev_lab.dev._netverb_argv import NotANetworkVerb, program_of, spelled
+from dev_lab.dev._netverb_diverged import diverged_door, repo_of
 from dev_lab.dev._netverb_rows import REMEDIES, ROWS
 from dev_lab.dev.bounded import run_bounded
 from dev_lab.dev.pushwatch import heard_line, pushed_head
@@ -80,6 +81,7 @@ __all__ = [
     'is_retryable',
     'main',
     'run_network_verb',
+    'sanitized_tail',
 ]
 
 #: Three, and it is the number every repo in this family already states in prose. A ceiling on the
@@ -90,6 +92,25 @@ DEFAULT_ATTEMPTS: Final = 3
 #: DNS answer, not a server's maintenance window -- and a long backoff inside a five-minute deploy
 #: timer is a second way to miss the deploy.
 DEFAULT_BACKOFF_S: Final = 3.0
+
+#: How many trailing output lines a give-up report keeps: enough for git's cause, bounded for a sentence.
+TAIL_LINES: Final = 20
+
+#: What a git transcript can carry that must never reach a report: userinfo in a URL, a token in a
+#: query string, and an ``Authorization`` header's value (scheme and credential alike).
+_SECRETS: Final = (
+    (re.compile(r'(\b[a-z][a-z0-9+.-]*://)[^/\s@]+@', re.IGNORECASE), r'\1***@'),
+    (re.compile(r'([?&][\w-]*(?:token|key|secret|password)[\w-]*=)[^&\s]+', re.IGNORECASE), r'\1***'),
+    (re.compile(r'(authorization\s*[:=]\s*).*', re.IGNORECASE), r'\1***'),
+)
+
+
+def sanitized_tail(output: str, lines: int = TAIL_LINES) -> str:
+    """The last *lines* non-blank lines of *output*, credentials masked -- the cause, safe to repeat."""
+    text = '\n'.join([line.rstrip() for line in output.splitlines() if line.strip()][-lines:])
+    for pattern, mask in _SECRETS:
+        text = pattern.sub(mask, text)
+    return text
 
 
 class Diagnosis(StrEnum):
@@ -121,17 +142,32 @@ class Diagnosis(StrEnum):
     PYTHON_UNFIT = 'python-unfit'
     #: The project has no ``uv.lock``: a frozen sync has nothing to build.
     LOCK_ABSENT = 'lock-absent'
+    #: A volume is full -- the file's own, or SQLite's temp volume (TEMP/TMP): a retry writes into the same full disk.
+    DISK_FULL = 'disk-full'
     #: A git hook could not start (a module its interpreter lacks): only reinstalling the hooks changes it.
     HOOK_UNRUNNABLE = 'hook-unrunnable'
     #: The argv was refused by the program's own parser: the same argv is refused again.
     USAGE_REFUSED = 'usage-refused'
     #: The resolver proved no solution (or no wheel fits): the index answered, and answers the same.
     RESOLUTION_FAILED = 'resolution-failed'
+    #: rustup could not choose a toolchain (none declared, no default): the same process is answered the same.
+    TOOLCHAIN_UNCHOSEN = 'toolchain-unchosen'
+    #: rustc/cargo refused the source (``error[E....]``, ``could not compile``): the same source fails the same way.
+    COMPILE_FAILED = 'compile-failed'
     #: A compile or build-backend step failed: the same sources fail the same way.
     BUILD_FAILED = 'build-failed'
     #: The named ref does not exist where it was asked for.
     REF_ABSENT = 'ref-absent'
+    #: The branch and its upstream diverged: a fast-forward cannot move it, whatever the network does.
+    DIVERGED = 'diverged'
+    #: Another local process moved the ref between this command's read and its write: a later attempt can land.
+    REF_LOCK_CONTENTION = 'ref-lock-contention'
+    #: git found an index.lock: a live git finishes; one left behind is cleared by ``dev_lab.dev.indexlock``.
+    INDEX_LOCK = 'index-lock'
     STOPPED_BY_CALLER = 'stopped-by-caller'
+    #: Every allowed attempt failed retryably with the SAME output: whatever each was classified, a retry has been
+    #: shown not to change it (forge-a1 2026-12-07: three identical `uv lock` failures reported as "transient").
+    PERSISTENT = 'persistent'
 
 
 class Disposition(StrEnum):
@@ -158,8 +194,43 @@ _RETRYABLE: Final[frozenset[str]] = frozenset(name for name, retryable, _ in ROW
 }
 
 
+#: Digit runs, masked when comparing attempts: a duration or a counter is not a different answer.
+_DIGITS: Final = re.compile(r'\d+')
+#: How many identical failures make a run persistent: the default bound.
+_PERSISTS_AFTER: Final = DEFAULT_ATTEMPTS
+#: The diagnoses whose remedy is only "it may clear": a specific retryable (a ref race, an index lock) keeps its own.
+_GENERIC: Final = frozenset({Diagnosis.TRANSIENT, Diagnosis.UNCLASSIFIED})
+
+
+def _same_answer(attempts: Sequence[Attempt]) -> bool:
+    """Whether every attempt failed with a :data:`_GENERIC` diagnosis and one output, digits masked."""
+    said = {_DIGITS.sub('#', attempt.output.strip()) for attempt in attempts}
+    return len(said) == 1 and all(not attempt.ok and attempt.diagnosis in _GENERIC for attempt in attempts)
+
+
 #: The requirement uv names when no interpreter fits: ``... Python requirement: `>=3.13``` or ``for Python >=3.13``.
 _REQUIRES: Final = re.compile(r'(?i)python(?: requirement:)? `?(?P<spec>[<>=!~][^`\s]*)')
+#: The lines a refusing hook speaks in: the githooks runner's ``REFUSED:``/``Remedy:``, a family row's
+#: ``<RULE-ID>: <cause>`` with ``Door:``, and the runner's ``[githooks] ... failed: <ids>`` naming who refused.
+#: A hook may prefix each line with its own id (``memory-adds:   PUBLISHED-PROBE-OVER-BUDGET: ...``).
+_HOOK_LINE: Final = re.compile(
+    r'^(?:[a-z][a-z0-9-]*:\s+)?(?:REFUSED:|Remedy:|Door:|[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: |\[githooks\].*failed)'
+)
+#: A family rule's refusal line and its door line, as :func:`_speaks_as_hook` reads them.
+_HOOK_RULE: Final = re.compile(r'^(?:REFUSED:\s*)?[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+: ')
+_HOOK_DOOR: Final = re.compile(r'^(?:Door|Remedy):')
+#: How many trailing lines of an unrecognized hook refusal are quoted, so the cause is never dropped.
+_HOOK_TAIL: Final = 6
+#: A compiler's error line (rustc ``error[E0063]: ...``, cargo ``error: could not compile ...``) and the
+#: ``--> path:line:col`` that may follow it.
+_COMPILE_ERROR: Final = re.compile(r'^\s*(?P<error>error(?:\[E\d+\])?: .+?)\s*$(?:\n\s*--> (?P<at>\S+))?', re.MULTILINE)
+
+
+def _first_compile_error(output: str) -> str:
+    """The FIRST compiler error in *output* with its place (``error[E0063]: ... at src/lib.rs:1751:13``); ``''``."""
+    if (found := _COMPILE_ERROR.search(output)) is None:
+        return ''
+    return found['error'] + (f' at {found["at"]}' if found['at'] else '')
 
 
 def is_retryable(diagnosis: Diagnosis) -> bool:
@@ -175,11 +246,24 @@ def classify(output: str) -> Diagnosis:
     over the WHOLE combined output: a hook writes its refusal to stdout while git writes its own
     failure to stderr, and a reader of one is blind to the other.
     """
-    haystack = output.lower()
+    raw = output.lower()
+    haystacks = (raw, ' '.join(raw.split()))  # a wrapped line ("api rate\nlimit exceeded") reads whole too
     for name, _retryable, patterns in ROWS:
-        if any(pattern in haystack for pattern in patterns):
+        if any(pattern in haystack for haystack in haystacks for pattern in patterns):
             return Diagnosis(name)
+        if name == Diagnosis.HOOK_REFUSED.value and _speaks_as_hook(output):
+            return Diagnosis.HOOK_REFUSED
     return Diagnosis.UNCLASSIFIED
+
+
+def _speaks_as_hook(output: str) -> bool:
+    """Whether *output* carries a hook's ``<RULE-ID>: cause`` line AND its ``Door:``/``Remedy:`` line.
+
+    Read at the hook row, so git's own tail after a refusing hook ("Could not read from remote repository ...
+    the repository exists") is never read as remote-absent (2026-12-07, NO-PUSH-ONTO-A-CLOSED-PR).
+    """
+    lines = [line.strip() for line in output.splitlines()]
+    return any(_HOOK_RULE.match(line) for line in lines) and any(_HOOK_DOOR.match(line) for line in lines)
 
 
 @dataclass(frozen=True, slots=True)
@@ -225,6 +309,10 @@ class Report:
     argv: tuple[str, ...]
     attempts: tuple[Attempt, ...]
     allowed_attempts: int
+    bound: float | None = None
+    #: Whether identical generic failures read as :attr:`Diagnosis.PERSISTENT`. A forge HTTP call says False: its
+    #: 5xx/401 body is canonical, so three identical answers are no evidence a retry cannot clear it.
+    repeats_persist: bool = True
 
     @property
     def ok(self) -> bool:
@@ -243,8 +331,21 @@ class Report:
 
     @property
     def diagnosis(self) -> Diagnosis:
-        """The last attempt's diagnosis -- what the run FINALLY hit, not what it survived."""
-        return self.attempts[-1].diagnosis if self.attempts else Diagnosis.SUCCEEDED
+        """The last attempt's diagnosis -- what the run FINALLY hit, not what it survived.
+
+        :attr:`Diagnosis.PERSISTENT` instead (where :attr:`repeats_persist`) when all of at least
+        :data:`_PERSISTS_AFTER` allowed attempts were made, each a generic retryable (:data:`_GENERIC`), and all
+        answered the same (:func:`_same_answer`): the repetition itself is the evidence a retry cannot clear it.
+        """
+        if not self.attempts:
+            return Diagnosis.SUCCEEDED
+        if (
+            self.repeats_persist
+            and _PERSISTS_AFTER <= self.allowed_attempts == self.attempt_count
+            and _same_answer(self.attempts)
+        ):
+            return Diagnosis.PERSISTENT
+        return self.attempts[-1].diagnosis
 
     @property
     def disposition(self) -> Disposition:
@@ -256,9 +357,14 @@ class Report:
         return Disposition.EXHAUSTED
 
     def _hook_says(self) -> str:
-        """The hook's own ``REFUSED:``/``Remedy:`` lines from the last attempt -- its remedy, not ours."""
-        lines = (line.strip() for line in self.attempts[-1].output.splitlines())
-        return ' '.join(line for line in lines if line.startswith(('REFUSED:', 'Remedy:')))
+        """The hook's own cause and door lines from the last attempt (:data:`_HOOK_LINE`) -- its remedy, not ours.
+
+        A refusal in no known shape is quoted by its last :data:`_HOOK_TAIL` lines: a consumer measured a lease
+        delete refused with only "read the output", and no output (2026-12-01).
+        """
+        lines = [line.strip() for line in self.attempts[-1].output.splitlines() if line.strip()]
+        said = [line for line in lines if _HOOK_LINE.match(line)]
+        return ' | '.join(said or lines[-_HOOK_TAIL:])
 
     @property
     def remedy(self) -> str:
@@ -276,15 +382,33 @@ class Report:
             known = REMEDIES.get(self.diagnosis.value, 'read the output and fix what was refused')
             if self.diagnosis is Diagnosis.PYTHON_UNFIT and (wanted := _REQUIRES.search(self.attempts[-1].output)):
                 known = known.replace('<requires-python>', wanted['spec'])
+            if self.diagnosis is Diagnosis.COMPILE_FAILED and (first := _first_compile_error(self.attempts[-1].output)):
+                known = f'the first compile error: {first}; {known}'
+            if self.diagnosis is Diagnosis.PERSISTENT:
+                known = (
+                    f'every attempt answered the same (each classified {self.attempts[-1].diagnosis.value}), so the '
+                    f'cause is in this output, not the network; final exit {self.returncode}, output tail:\n'
+                    + sanitized_tail(self.attempts[-1].output)
+                )
             return (
                 f'{verb}: REFUSED on attempt {self.attempt_count} with diagnosis '
                 f'{self.diagnosis.value} -- retrying cannot change this answer; '
                 + (f'the hook says: {said}' if said else known)
             )
+        walled = (
+            f'each attempt ran past its {self.bound:g} s bound and was killed (pass --timeout above it); '
+            if self.diagnosis is Diagnosis.TIMED_OUT and self.bound is not None
+            else ''
+        )
         return (
             f'{verb}: gave up after {self.attempt_count} of {self.allowed_attempts} attempts, last '
-            f'diagnosis {self.diagnosis.value} -- the failure looks transient and did not clear, so '
-            f'report it with this output rather than repeating it'
+            f'diagnosis {self.diagnosis.value} -- {walled}'
+            + REMEDIES.get(
+                self.diagnosis.value,
+                'the failure looks transient and did not clear, so report it with this output rather than repeating it',
+            )
+            + f'; final exit {self.returncode}, output tail:\n'
+            + (sanitized_tail(self.attempts[-1].output) if self.attempts else '(no attempt ran)')
         )
 
     def as_dict(self) -> dict[str, object]:
@@ -297,6 +421,7 @@ class Report:
             'diagnosis': self.diagnosis.value,
             'attempt_count': self.attempt_count,
             'allowed_attempts': self.allowed_attempts,
+            'bound': self.bound,
             'remedy': self.remedy,
             'attempts': [attempt.as_dict() for attempt in self.attempts],
         }
@@ -384,7 +509,7 @@ def run_network_verb(
             break
         if index < attempts:
             sleep(backoff_s if deadline is None else max(0.0, min(backoff_s, deadline - time.monotonic())))
-    return Report(argv=argv, attempts=tuple(made), allowed_attempts=attempts)
+    return Report(argv=argv, attempts=tuple(made), allowed_attempts=attempts, bound=timeout)
 
 
 def _attempt(
@@ -400,7 +525,8 @@ def _attempt(
     try:
         done = run(list(argv), cwd=cwd, env=dict(env), text=True, encoding='utf-8', errors='replace', timeout=timeout)
     except subprocess.TimeoutExpired as expired:
-        return Attempt(index, 124, str(expired.output or ''), Diagnosis.TIMED_OUT)
+        said = str(expired.output or '') or f'(killed at its {timeout or 0:g} s bound before it printed anything)'
+        return Attempt(index, 124, said, Diagnosis.TIMED_OUT)
     output = (done.stdout or '') + (done.stderr or '')
     if done.returncode == 0:
         return Attempt(index, 0, output, Diagnosis.SUCCEEDED)
@@ -418,6 +544,33 @@ def _unwired_push(command: Sequence[str], cwd: Path) -> str | None:
         if tree.is_dir() and unwired(tree):
             return refusal(tree.resolve(), running_interpreter())
     return None
+
+
+def _chunked(report: Report, push: _netverb_push.Push, args: argparse.Namespace) -> Report:
+    """A timed-out push named by what it carried, then landed in first-parent chunks when its range is large.
+
+    Each chunk is ``git push <remote> <sha>:<dst>`` at an intermediate first-parent commit, retried as any push; the
+    original push runs last. The report returned is the original's (or the first chunk's that failed).
+    """
+    emit(f'[netverb] the push timed out carrying {_netverb_push.scope(push)}', err=True)
+    steps = _netverb_push.chunks(push)
+    git = report.argv[0]
+    if not steps:
+        bound = f'{report.bound:g} s' if report.bound is not None else 'no'
+        emit(f'[netverb] door: a larger bound (it ran with {bound} bound; pass --timeout N), or push in chunks: '
+             f'{git} -C {push.repo.as_posix()} push {push.remote} <sha>:{push.dst} at intermediate first-parent '
+             'commits', err=True)  # fmt: skip
+        return report
+    emit(f'[netverb] retrying in {len(steps)} first-parent chunk(s) of {_netverb_push.CHUNK_COMMITS} commits, '
+         'then the push itself', err=True)  # fmt: skip
+    for sha in steps:
+        chunk = [git, '-C', str(push.repo), 'push', push.remote, f'{sha}:{push.dst}']
+        done = run_network_verb(chunk, attempts=args.attempts, backoff_s=args.backoff, timeout=args.timeout)
+        emit(f'[netverb] chunk {sha[:12]}: {done.disposition.value}', err=True)
+        if not done.ok:
+            return done
+    return run_network_verb(report.argv, attempts=args.attempts, backoff_s=args.backoff, timeout=args.timeout,
+                            cwd=args.cwd)  # fmt: skip
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -438,15 +591,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     try:
         command = spelled(args.command)
+    # A REFUSAL is stdout's FIRST line and a non-zero exit, so a caller piping stdout through grep or head still sees
+    # it (v1 #3239 gap B); stderr alone vanished behind `2>/dev/null` and a pipe's exit status.
     except NotANetworkVerb as refused:
-        emit(str(refused), err=True)
+        emit(str(refused))
         return 2
     if unwired_refusal := _unwired_push(command, Path(args.cwd or Path.cwd())):
-        emit(unwired_refusal, err=True)
+        emit(unwired_refusal)
         return 2
     report = run_network_verb(
         command, attempts=args.attempts, backoff_s=args.backoff, timeout=args.timeout, cwd=args.cwd
     )
+    if report.diagnosis is Diagnosis.TIMED_OUT and (push := _netverb_push.parse(command, Path(args.cwd or '.'))):
+        report = _chunked(report, push, args)
     # The narrative goes to stderr and the machine-readable report to stdout, which is the split a
     # shell caller branches on; a logger here would send a CLI's own output through a sink nobody
     # asked for. Both halves go through ``emit`` rather than ``print``, which is what retired the
@@ -459,6 +616,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         if attempt.output:
             emit(attempt.output.removesuffix('\n'), err=True)
     emit(f'[netverb] {report.remedy}', err=True)
+    if report.diagnosis is Diagnosis.DIVERGED:
+        emit(f'[netverb] {diverged_door(repo_of(command, Path(args.cwd or Path.cwd())))}', err=True)
     if report.returncode == 0 and (head := pushed_head(Path(args.cwd or Path.cwd()), shlex.join(command))):
         emit(f'[netverb] {heard_line(head)}', err=True)  # PUSHED-HEAD-IS-WATCHED: who hears the pushed head
     if args.json:

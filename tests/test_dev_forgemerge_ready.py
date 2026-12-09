@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from _forge_fake import git_out, run_git
 from _forge_state import StateForge
 from _roles_fixtures import EVERY_CI, HPC_REVIEWED, carry
 from test_dev_forgemerge import _MANIFEST, _work
@@ -111,7 +112,9 @@ def test_a_checkout_declaring_no_integrator_refuses_a_pr_into_another_branch_nam
 
 def test_the_merge_noun_is_the_forge_cli_door(tmp_path: Path) -> None:
     work, forge, number, head = _pr(tmp_path)
-    assert forgecli.NOUNS['merge'] is forgemergeready.main
+    door = forgecli.NOUNS['merge']
+    assert isinstance(door, forgecli.Door)
+    assert door.target() is forgemergeready.main
     assert forgemergeready.main(['ready', '--pr', str(number)], cwd=work, client=forge) == 0
     assert _merge_ready(forge, head)[0] == 'success'
 
@@ -157,8 +160,10 @@ def test_on_gitea_the_merge_job_merges_a_ready_pr_only_where_merge_is_bound_to_c
     said = ready(work, forge, number)
     [(merged, body)] = forge.merges
     assert merged == number
-    assert (body['Do'], body['head_commit_id'], body['delete_branch_after_merge']) == ('merge', head, True)
-    assert said.endswith('; merged')
+    assert (body['Do'], body['head_commit_id'], body['delete_branch_after_merge']) == ('merge', head, False)
+    assert said.endswith(
+        '; merged; head branch pr/x deleted (its ' + head[:12] + ' is in integrate/main by merge eeeeeeeeeeee)'
+    )
 
 
 def test_with_no_pr_the_door_judges_every_open_pr_into_integration(tmp_path: Path) -> None:
@@ -257,7 +262,7 @@ def test_a_merged_pr_whose_head_branch_is_already_gone_is_merged(
     work, forge, number, _head = _hub_pr(tmp_path)
     _refusing_deletes(forge, monkeypatch, code, said)
     line = ready(work, forge, number)
-    assert line.endswith('; merged')
+    assert line.endswith(' is in integrate/main by merge eeeeeeeeeeee)'), 'already gone is the delete done'
     assert 'NOT merged' not in line
     assert [one[0] for one in forge.merges] == [number]
 
@@ -265,18 +270,17 @@ def test_a_merged_pr_whose_head_branch_is_already_gone_is_merged(
 def test_a_head_branch_delete_refused_for_another_reason_still_surfaces(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """PLANTED CONTROL: a 422 that is not "already gone" raises from the merge call and is named by the door.
-
-    The door says it as merged, because the forge holds the PR merged.
-    """
+    """PLANTED CONTROL: a 422 that is not "already gone" is SAID in the merge line, never raised: the merge stands."""
     carry(monkeypatch, EVERY_CI)  # the job merges where merge is bound to ci
     work, forge, number, _head = _hub_pr(tmp_path)
     _refusing_deletes(forge, monkeypatch, 422, 'Reference update failed')
-    with pytest.raises(ForgeCallFailed, match='Reference update failed'):
-        forgemergecall.merge(forge, number, head=forge.pr_view(number).head_sha, message='t', delete_branch=True)
+    said = forgemergecall.merge(forge, number, head=forge.pr_view(number).head_sha, message='t', delete_branch=True)
+    assert 'head branch pr/x NOT deleted' in said
+    assert 'Reference update failed' in said
     forge.pulls[number] |= {'state': 'open', 'merged': False}
+    forge.merges.clear()
     line = ready(work, forge, number)
-    assert '; merged, but after it:' in line
+    assert '; merged; head branch pr/x NOT deleted' in line
     assert 'Reference update failed' in line
     assert 'NOT merged' not in line
 
@@ -444,7 +448,7 @@ def test_an_internal_pr_over_its_dollar_budget_merges_warned(tmp_path: Path, mon
     [(merged, body)] = forge.merges
     assert merged == number
     assert 'Unreviewed: review budget reached: 11.00/10.00 USD' in body['commit_message']
-    assert said.endswith('merged')
+    assert '; merged; head branch pr/x deleted' in said
 
 
 @pytest.mark.parametrize('record', ['trusted', 'none'])
@@ -611,3 +615,18 @@ def test_a_decision_that_did_not_change_posts_nothing_new(tmp_path: Path) -> Non
     ready(work, forge, number)
     ready(work, forge, number)
     assert _decisions(forge, head) == ['pending', 'failure']
+
+
+def test_a_head_the_checkout_never_fetched_is_fetched_from_its_pull_ref_and_judged(tmp_path: Path) -> None:
+    """document-lab#170 at bda0a4f: merge-ready posted error while admission said admissible.
+
+    An earlier run read the PR's NEW head, which its checkout never fetched, and git could not compare it.
+    """
+    work, forge, number, head = _pr(tmp_path)
+    origin = Path(git_out(work, 'remote', 'get-url', 'origin'))
+    run_git(origin, 'update-ref', f'refs/pull/{number}/head', head)
+    stale = tmp_path / 'stale'
+    run_git(tmp_path, 'clone', '-q', '--single-branch', '-b', 'integrate/main', str(origin), str(stale))
+    (stale / 'pyproject.toml').write_text((work / 'pyproject.toml').read_text(encoding='utf-8'), encoding='utf-8')
+    ready(stale, forge, number)
+    assert _merge_ready(forge, head)[0] == 'success', _merge_ready(forge, head)

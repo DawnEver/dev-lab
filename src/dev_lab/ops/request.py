@@ -9,14 +9,46 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, Final
+from typing import Any, Final, cast
 
-__all__ = ['ACTIONS', 'Ack', 'Malformed', 'Merge', 'Open', 'Promote', 'Request', 'parse']
+__all__ = [
+    'ACTIONS',
+    'BOUNDS_JUDGED',
+    'Ack',
+    'Malformed',
+    'Merge',
+    'Open',
+    'Promote',
+    'Request',
+    'Status',
+    'parse',
+    'server_version',
+    'version_line',
+]
 
 #: Every action the role answers.
 ACTIONS: Final = ('open', 'merge', 'promote', 'close', 'ack', 'status')
 _SHA: Final = re.compile(r'^[0-9a-f]{40}([0-9a-f]{24})?$')
+
+#: The words a ``status`` answer carries when it judged a preflight's bounds; a server that ignores params lacks them.
+BOUNDS_JUDGED: Final = 'bounds judged by the ceilings'
+
+
+def version_line(version: str, params: object = None) -> str:
+    """The line naming the dev-lab sha a server runs (``unknown`` when none is recordable) and any bounds judged."""
+    said = f'break-glass server runs dev-lab {version or "unknown"}'
+    return f'{said}; {BOUNDS_JUDGED}: {json.dumps(params, sort_keys=True)}' if params is not None else said
+
+
+_RUNS: Final = re.compile(r'break-glass server runs dev-lab ([0-9a-f]{7,64}|unknown)')
+
+
+def server_version(said: str) -> str:
+    """The dev-lab sha a server's answer names (:func:`version_line`); ``unknown`` when it names none (too old)."""
+    found = _RUNS.search(said)
+    return found.group(1) if found else 'unknown'
 
 
 class Malformed(ValueError):
@@ -32,12 +64,21 @@ class Open:
 
 @dataclass(frozen=True)
 class Merge:
-    """``merge``: which PR, at which head, why."""
+    """``merge``: which PR, at which head, why -- and *at*, the EXACT commit that lands.
+
+    *at* is the head or its ancestor, landed as a merge commit of that very sha; ``''``: the forge's own PR merge.
+    """
 
     repo: str
     pr: int
     head: str
     reason: str
+    at: str = ''
+
+    @property
+    def landed(self) -> str:
+        """The commit this merge lands: *at* when named, else the head itself."""
+        return self.at or self.head
 
 
 @dataclass(frozen=True)
@@ -58,11 +99,18 @@ class Ack:
 
 
 @dataclass(frozen=True)
+class Status:
+    """``status``: optionally the wave bounds a preflight asks the ceilings to judge (``None`` = none)."""
+
+    params: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
 class Request:
-    """One parsed request: its action and that action's fields (``None`` for ``close`` / ``status``)."""
+    """One parsed request: its action and that action's fields (``None`` for ``close``)."""
 
     action: str
-    fields: Open | Merge | Promote | Ack | None
+    fields: Open | Merge | Promote | Ack | Status | None
 
 
 def _str(data: dict[str, Any], key: str, *, required: bool = True) -> str:
@@ -80,6 +128,50 @@ def _int(value: object, key: str) -> int:
     return value
 
 
+def _sha(data: dict[str, Any], key: str) -> str:
+    sha = _str(data, key)
+    if not _SHA.match(sha):
+        msg = f'{key} must be a full commit sha'
+        raise Malformed(msg)
+    return sha
+
+
+def _open(data: dict[str, Any]) -> Open:
+    credential = data.get('credential')
+    if not isinstance(credential, dict):
+        msg = 'credential must be the breakglass.wave consent credential (a JSON object)'
+        raise Malformed(msg)
+    return Open(credential)
+
+
+def _merge(data: dict[str, Any]) -> Merge:
+    head = _sha(data, 'head')
+    at = _sha(data, 'at') if 'at' in data else ''
+    return Merge(_str(data, 'repo'), _int(data.get('pr'), 'pr'), head, _str(data, 'reason'), at)
+
+
+def _promote(data: dict[str, Any]) -> Promote:
+    return Promote(_str(data, 'repo'), _sha(data, 'sha'), _str(data, 'reason'))
+
+
+def _ack(data: dict[str, Any]) -> Ack:
+    return Ack(_str(data, 'id', required=False), _str(data, 'by', required=False) or 'unnamed')
+
+
+def _status(data: dict[str, Any]) -> Status:
+    params = data.get('params')
+    if params is not None and not isinstance(params, dict):
+        msg = 'params must be the wave bounds (a JSON object of hours, max_merges)'
+        raise Malformed(msg)
+    return Status(params)
+
+
+#: Each action's field reader; an action absent here (``close``) carries no fields.
+_READERS: Final[dict[str, Callable[[dict[str, Any]], Open | Merge | Promote | Ack | Status]]] = {
+    'open': _open, 'merge': _merge, 'promote': _promote, 'ack': _ack, 'status': _status,
+}  # fmt: skip
+
+
 def parse(line: str) -> Request:
     """The request on *line*; raises :class:`Malformed` naming the first bad field."""
     try:
@@ -90,25 +182,7 @@ def parse(line: str) -> Request:
     if not isinstance(data, dict) or data.get('action') not in ACTIONS:
         msg = f'action must be one of {"|".join(ACTIONS)}'
         raise Malformed(msg)
-    action = data['action']
-    if action == 'open':
-        credential = data.get('credential')
-        if not isinstance(credential, dict):
-            msg = 'credential must be the breakglass.wave consent credential (a JSON object)'
-            raise Malformed(msg)
-        return Request(action, Open(credential))
-    if action == 'merge':
-        head = _str(data, 'head')
-        if not _SHA.match(head):
-            msg = 'head must be a full commit sha'
-            raise Malformed(msg)
-        return Request(action, Merge(_str(data, 'repo'), _int(data.get('pr'), 'pr'), head, _str(data, 'reason')))
-    if action == 'promote':
-        sha = _str(data, 'sha')
-        if not _SHA.match(sha):
-            msg = 'sha must be a full commit sha'
-            raise Malformed(msg)
-        return Request(action, Promote(_str(data, 'repo'), sha, _str(data, 'reason')))
-    if action == 'ack':
-        return Request(action, Ack(_str(data, 'id', required=False), _str(data, 'by', required=False) or 'unnamed'))
-    return Request(action, None)
+    fields = cast('dict[str, Any]', data)
+    action: str = fields['action']
+    read = _READERS.get(action)
+    return Request(action, None if read is None else read(fields))

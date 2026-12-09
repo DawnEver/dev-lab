@@ -15,11 +15,12 @@ fires, so no call site declares it and none can forget to. A verb whose WORK is 
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 import sysconfig
 import threading
 from pathlib import PurePath
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, cast
 
 from lab_commons.log import emit
 
@@ -27,13 +28,14 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from types import FrameType
 
-__all__ = ['DEADLINE_S', 'RULE_ID', 'WAITS', 'bounded', 'phase_of', 'refusal']
+__all__ = ['DEADLINE_S', 'RULE_ID', 'WAITS', 'bounded', 'child_of', 'phase_of', 'refusal']
 
 RULE_ID: Final = 'FORGE-VERB-DEADLINE'
 #: The whole time one forge verb may take, in seconds: every wait under it (network, git, lock, stdin) summed.
 DEADLINE_S: Final = 900.0
-#: The nouns whose work IS to wait or to build, each with its own bound: this deadline does not judge them.
-WAITS: Final = frozenset({'serve', 'tick', 'watch', 'try', 'sync', 'review'})
+#: The nouns whose work IS to wait or to build, each with its own bound (``land``: one per PR): this deadline does not
+#: judge them.
+WAITS: Final = frozenset({'serve', 'tick', 'watch', 'try', 'sync', 'review', 'land'})
 #: The stdlib files a stack waits in, by phase; the first phase with a file on the stack names it.
 _PHASES: Final = (
     ('git', frozenset({'subprocess.py'})),
@@ -80,18 +82,39 @@ def phase_of(frame: FrameType | None) -> tuple[str, str]:
     return named or 'working', where
 
 
+def child_of(frame: FrameType | None) -> str:
+    """The command line of the child process the stack ending at *frame* waits on, ``''`` when none."""
+    for one in _stack(frame):
+        if PurePath(one.f_code.co_filename).name != 'subprocess.py':
+            continue
+        owner: object = one.f_locals.get('self')
+        held: object = owner.args if isinstance(owner, subprocess.Popen) else None
+        args: object = held or one.f_locals.get('args') or one.f_locals.get('popenargs')
+        if isinstance(args, tuple) and len(cast('tuple[object, ...]', args)) == 1:  # run(*popenargs)
+            args = cast('tuple[object, ...]', args)[0]
+        if isinstance(args, (list, tuple)):
+            return ' '.join(str(word) for word in cast('Sequence[object]', args))[:300]
+        if args:
+            return str(args)[:300]
+    return ''
+
+
 def refusal(argv: Sequence[str], deadline_s: float, frame: FrameType | None) -> str:
     """The refusal of the verb *argv* stopped at *deadline_s*: its phase, where it waited, and the door."""
     phase, where = phase_of(frame)
+    child = child_of(frame) if phase == 'git' else ''
+    running = f', running `{child}`' if child else ''
     verb = ' '.join(['forge', *[word for word in argv[:2] if not word.startswith('-')]])
     return (
-        f'{RULE_ID}: {verb} ran past its {deadline_s:g} s deadline and was stopped in phase `{phase}` (at {where}); '
-        'a verb is never left hanging.\n'
+        f'{RULE_ID}: {verb} ran past its {deadline_s:g} s deadline and was stopped in phase `{phase}` (at {where}'
+        f'{running}); a verb is never left hanging.\n'
         'Door: clear what that phase waits on -- network wait: the forge is slow or unreachable '
-        '(`python -m dev_lab.dev.netverb -- git fetch origin` measures it); git: the git process or its credential '
-        'helper is stalled; lock wait: another run holds it; stdin: pass the text as a file -- then run the verb '
-        'again. A write is journaled: read first (`forge pr list --head <branch>`, `forge issue view N`) to see '
-        'whether it landed.'
+        '(`python -m dev_lab.dev.netverb -- git fetch origin` measures it); git: one git read stalled (its credential '
+        'helper, a locked object store) or a loop spawns git per item -- a spawn costs 0.3-1 s on a large Windows '
+        'checkout, so that loop is a defect of the named function: give it one batched walk and its own bound that '
+        'degrades to "not judged" (as `forge queue` and `pr create` do); lock wait: another run holds it; stdin: pass '
+        'the text as a file -- then run the verb again. A write is journaled: read first (`forge pr list --head '
+        '<branch>`, `forge issue view N`) to see whether it landed.'
     )
 
 
@@ -115,6 +138,7 @@ def bounded(
 
     def fire() -> None:
         emit(refusal(argv, deadline_s, sys._current_frames().get(main)), err=True, flush=True)  # noqa: SLF001
+        sys.stdout.flush()  # os._exit drops buffered output: what the verb already printed (a PR opened) is kept
         stop(1)
 
     timer = threading.Timer(deadline_s, fire)
@@ -124,3 +148,7 @@ def bounded(
         return verb()
     finally:
         timer.cancel()
+
+
+# ORIGINAL: 2026-12-01, one deadline over a forge verb after a create hung 70 minutes
+__provenance__ = ('original',)

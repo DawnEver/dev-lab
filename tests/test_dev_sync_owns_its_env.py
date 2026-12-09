@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from dev_lab.dev import _dep_project, dep
+from dev_lab.dev import _dep_project, _dep_python, dep
 from dev_lab.dev._dep_project import own_interpreter as real_own_interpreter
 
 
@@ -69,6 +69,26 @@ def test_the_lock_upgrade_command_refuses_a_foreign_interpreter(tmp_path) -> Non
         _dep_project.lock_upgrade_command(root, str(_foreign(tmp_path)), '0.0.0')
 
 
+def test_a_source_only_relock_resolves_without_bootstrapping_an_environment(tmp_path, monkeypatch) -> None:
+    root = _project(tmp_path / 'config')
+    foreign = _foreign(tmp_path)
+    before = _tree(foreign.parents[1])
+    monkeypatch.setattr(sys, 'executable', str(foreign))
+    monkeypatch.setattr(_dep_project, 'installed_uv_version', lambda _uv: _dep_project.uv_version())
+    calls: list[tuple[str, ...]] = []
+
+    def run(command, **_kwargs: object) -> SimpleNamespace:
+        calls.append(tuple(command))
+        return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+    assert dep.main(['--lock-upgrade', '--upgrade-package', 'dev-lab', '--lock-only'], cwd=root, run=run) == 0
+    (lock,) = [call for call in calls if call[1:2] == ('lock',)]
+    assert lock[lock.index('--python') + 1] == str(foreign)
+    assert not [call for call in calls if call[1:2] == ('sync',)]
+    assert not (root / '.venv').exists()
+    assert _tree(foreign.parents[1]) == before
+
+
 def test_the_checkouts_own_interpreter_proceeds(tmp_path, monkeypatch) -> None:
     root = _project(tmp_path / 'config')
     own = root / '.venvs' / 'abc' / 'Scripts' / 'python.exe'
@@ -91,15 +111,33 @@ def test_only_a_frozen_bootstrap_builds_under_the_invoking_interpreter(tmp_path,
         _dep_project.uv_command(root, missing, (), frozen=False)
 
 
-def test_a_bootstrap_the_caller_cannot_serve_asks_uv_for_the_targets_requires_python(tmp_path, monkeypatch) -> None:
+def test_a_bootstrap_the_caller_cannot_serve_builds_under_the_installed_fitting_interpreter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """MEASURED 2026-11-30 (v1 #442): a 3.13.15 caller bootstrapped a ``==3.14.*`` target under itself."""
     root = _project(tmp_path / 'config')
     (root / 'pyproject.toml').write_text(
         '[project]\nname="empty"\nversion="0"\nrequires-python = ">=99.0"\n', encoding='utf-8'
     )
     monkeypatch.setattr(_dep_project.shutil, 'which', lambda _name: 'uv')
+    monkeypatch.setattr(_dep_python, 'installed_python', lambda _uv, _spec: '/py/99/python')
     missing = str(root / '.venv' / 'Scripts' / 'python.exe')
     command = _dep_project.uv_command(root, missing, (), frozen=True)
-    assert command[command.index('--python') + 1] == '>=99.0'
+    assert command[command.index('--python') + 1] == '/py/99/python'
+
+
+def test_a_bootstrap_with_no_fitting_interpreter_installed_refuses_naming_both_versions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = _project(tmp_path / 'config')
+    (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = "==3.14.*"\n', encoding='utf-8')
+    monkeypatch.setattr(_dep_python, 'installed_python', lambda _uv, _spec: '')
+    with pytest.raises(_dep_python.NoFittingPythonRefused) as refused:
+        _dep_python.bootstrap_python(root, running=(3, 13, 15), uv='uv')
+    said = str(refused.value)
+    assert '3.13.15' in said
+    assert '==3.14.*' in said
+    assert 'python install' in said
 
 
 @pytest.mark.parametrize(
@@ -114,10 +152,14 @@ def test_a_bootstrap_the_caller_cannot_serve_asks_uv_for_the_targets_requires_py
         ((3, 12, 9), '>=3.12; nonsense', False),
     ],
 )
-def test_a_fitting_caller_builds_and_any_other_hands_uv_the_spec(tmp_path, running, spec, *, caller) -> None:
+def test_a_fitting_caller_builds_and_any_other_names_the_installed_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, running: tuple[int, ...], spec: str, *, caller: bool
+) -> None:
     root = _project(tmp_path / 'config')
     (root / 'pyproject.toml').write_text(f'[project]\nname="e"\nrequires-python = "{spec}"\n', encoding='utf-8')
-    assert _dep_project.bootstrap_python(root, running=running) == (sys.executable if caller else spec)
+    monkeypatch.setattr(_dep_python, 'installed_python', lambda _uv, _spec: '/py/fit/python')
+    chosen = _dep_python.bootstrap_python(root, running=running, uv='uv')
+    assert chosen == (sys.executable if caller else '/py/fit/python')
 
 
 def _own_env(root: Path, cfg: str) -> Path:
@@ -140,7 +182,7 @@ def _own_env(root: Path, cfg: str) -> Path:
     ],
 )
 def test_an_environments_python_is_read_from_its_pyvenv_cfg(tmp_path, cfg, version) -> None:
-    assert _dep_project.env_version(str(_own_env(tmp_path, cfg))) == version
+    assert _dep_python.env_version(str(_own_env(tmp_path, cfg))) == version
 
 
 def test_a_bootstrap_rebuilds_an_environment_its_requires_python_refuses(tmp_path, monkeypatch) -> None:
@@ -149,8 +191,9 @@ def test_a_bootstrap_rebuilds_an_environment_its_requires_python_refuses(tmp_pat
     (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = ">=99.0"\n', encoding='utf-8')
     unfit = str(_own_env(root, 'version_info = 3.15'))
     monkeypatch.setattr(_dep_project.shutil, 'which', lambda _name: 'uv')
+    monkeypatch.setattr(_dep_python, 'installed_python', lambda _uv, _spec: '/py/99/python')
     command = _dep_project.uv_command(root, unfit, (), frozen=True)
-    assert command[command.index('--python') + 1] == '>=99.0'
+    assert command[command.index('--python') + 1] == '/py/99/python'
 
 
 def test_a_sync_or_relock_under_an_unfit_environment_is_refused_naming_the_bootstrap(tmp_path) -> None:
@@ -184,9 +227,9 @@ def test_a_missing_interpreter_is_fetched_through_the_network_door(tmp_path, mon
     root = _project(tmp_path / 'config')
     (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = ">=99.0"\n', encoding='utf-8')
     monkeypatch.setattr(_dep_project.shutil, 'which', lambda _name: 'uv')
-    monkeypatch.setattr(_dep_project, '_found', lambda _uv, _spec: False)
+    monkeypatch.setattr(_dep_python, 'installed_python', lambda _uv, _spec: '')
     calls: list[tuple[str, ...]] = []
-    assert _dep_project.fetch_python(root, run=_uv_answers(0, '', calls), environment=None) == ''
+    assert _dep_python.fetch_python(root, run=_uv_answers(0, '', calls), environment=None) == ''
     assert calls == [('uv', 'python', 'install', '>=99.0')]
 
 
@@ -194,9 +237,9 @@ def test_a_failed_fetch_refuses_naming_the_spec_and_the_network_door(tmp_path, m
     root = _project(tmp_path / 'config')
     (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = ">=99.0"\n', encoding='utf-8')
     monkeypatch.setattr(_dep_project.shutil, 'which', lambda _name: 'uv')
-    monkeypatch.setattr(_dep_project, '_found', lambda _uv, _spec: False)
+    monkeypatch.setattr(_dep_python, 'installed_python', lambda _uv, _spec: '')
     run = _uv_answers(2, 'error: No interpreter found for Python >=99.0', [])
-    said = _dep_project.fetch_python(root, run=run, environment=None)
+    said = _dep_python.fetch_python(root, run=run, environment=None)
     assert '>=99.0' in said
     assert f'{sys.executable} -m dev_lab.dev.netverb -- uv python install ">=99.0"' in said
 
@@ -206,9 +249,9 @@ def test_a_host_holding_a_fitting_interpreter_fetches_nothing(tmp_path, monkeypa
     root = _project(tmp_path / 'config')
     (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = ">=3.0"\n', encoding='utf-8')
     monkeypatch.setattr(_dep_project.shutil, 'which', lambda _name: 'uv')
-    monkeypatch.setattr(_dep_project, '_found', lambda _uv, _spec: True)
+    monkeypatch.setattr(_dep_python, 'installed_python', lambda _uv, _spec: '/py/fit/python')
     calls: list[tuple[str, ...]] = []
-    assert _dep_project.fetch_python(root, run=_uv_answers(0, '', calls), environment=None) == ''
+    assert _dep_python.fetch_python(root, run=_uv_answers(0, '', calls), environment=None) == ''
     assert calls == []
 
 
@@ -223,5 +266,56 @@ def test_a_bootstrap_builds_on_requires_python_and_reuses_only_a_matching_env(
     monkeypatch.setattr(_dep_project.shutil, 'which', lambda _name: 'uv')
     command = _dep_project.uv_command(root, env, (), frozen=True)
     built_on = command[command.index('--python') + 1]
-    assert built_on == (env if reused else _dep_project.bootstrap_python(root))
+    assert built_on == (env if reused else _dep_python.bootstrap_python(root))
     assert built_on != env or reused, 'the 3.12 interpreter is never handed to uv'
+
+
+def test_a_failed_sync_on_an_unfit_python_names_the_fresh_bootstrap_door(tmp_path, capsys) -> None:
+    """#1253: `uv sync` failed as incompatible with requires-python, and the report named no door."""
+    root = _project(tmp_path / 'config')
+    (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = "==99.*"\n', encoding='utf-8')
+    unfit = str(_own_env(root, 'version_info = 3.13.9'))
+    command = ['uv', 'sync', '--project', str(root), '--python', unfit, '--frozen']
+    _dep_python.name_an_unfit_python(command, root, failed=True)
+    said = capsys.readouterr().out
+    assert 'ENV-FITS-ITS-PROJECT' in said, said
+    assert '3.13.9' in said, said
+    assert '==99.*' in said, said
+    assert '-m dev_lab.dev.dep --bootstrap' in said, 'the door: a new environment on a fitting interpreter'
+    assert 'uv python install' in said, 'and how to get a fitting interpreter where none is installed'
+
+
+def test_a_failed_sync_on_a_fitting_python_names_no_python_door(tmp_path, capsys) -> None:
+    """Planted control: a sync that failed for another reason is not blamed on its interpreter."""
+    root = _project(tmp_path / 'config')
+    (root / 'pyproject.toml').write_text('[project]\nname="e"\nrequires-python = ">=3.13"\n', encoding='utf-8')
+    fit = str(_own_env(root, 'version_info = 3.13.9'))
+    _dep_python.name_an_unfit_python(['uv', 'sync', '--python', fit], root, failed=True)
+    _dep_python.name_an_unfit_python(['uv', 'sync', '--python', fit], root, failed=False)
+    assert capsys.readouterr().out == ''
+
+
+def _pinned(root: Path, spec: str) -> Path:
+    root.mkdir(parents=True, exist_ok=True)
+    (root / 'pyproject.toml').write_text(f'[project]\nname="p"\nrequires-python="{spec}"\n', encoding='utf-8')
+    return root
+
+
+def test_a_child_uv_runs_the_declared_interpreter_whatever_the_ambient_pin(tmp_path, capsys) -> None:
+    """Consumer #1934: a user-wide UV_PYTHON=3.13 never selects the interpreter a repo pinned to 3.14 builds on."""
+    root = _pinned(tmp_path / 'r', '==3.14.*')
+    env = _dep_python.declared_env(root, {'UV_PYTHON': '3.13', 'PATH': 'p'})
+    assert env == {'UV_PYTHON': '==3.14.*', 'PATH': 'p'}
+    assert f'{_dep_python.DECLARED_RULE}: the inherited UV_PYTHON=3.13' in capsys.readouterr().err
+
+
+def test_a_fitting_or_absent_pin_is_set_from_the_declaration_silently(tmp_path, capsys) -> None:
+    root = _pinned(tmp_path / 'r', '==3.14.*')
+    assert _dep_python.declared_env(root, {'UV_PYTHON': '3.14'})['UV_PYTHON'] == '==3.14.*'
+    assert _dep_python.declared_env(root, {})['UV_PYTHON'] == '==3.14.*'
+    assert capsys.readouterr().err == ''
+
+
+def test_a_repo_declaring_no_python_leaves_the_child_env_alone(tmp_path) -> None:
+    root = _project(tmp_path / 'r')
+    assert _dep_python.declared_env(root, {'UV_PYTHON': '3.13'}) == {'UV_PYTHON': '3.13'}

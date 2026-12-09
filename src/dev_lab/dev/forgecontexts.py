@@ -12,6 +12,7 @@ from typing import Final
 __all__ = [
     'CONTEXT_PREFIX',
     'EVIDENCE_PREFIX',
+    'FIRST_REVIEW_CONTEXT',
     'HOLD_CONTEXT',
     'JUDGE_CHECK',
     'MERGE_READY_CONTEXT',
@@ -27,6 +28,11 @@ CONTEXT_PREFIX: Final = 'tests/'
 #: part -- :data:`NOT_PARTS` holds it, so no promotion waits on it; ADVISORY (user rulings 2026-11-11/12): no merge
 #: requires it, the merge decision reports it (:func:`dev_lab.dev.reviewgate.review_missing`).
 REVIEW_CONTEXT: Final = f'{CONTEXT_PREFIX}review'
+
+#: The SEAT FIRST REVIEW's aggregate context (:mod:`dev_lab.dev.forgefirstreview`): ONE status per head, ``success``
+#: when no seat's changes verdict stands, else ``failure`` naming those seats. Never a part; landing reads the
+#: verdict comments themselves (:data:`dev_lab.dev.forgelanding.FIRST_REVIEW`), never this status.
+FIRST_REVIEW_CONTEXT: Final = f'{CONTEXT_PREFIX}first-review'
 
 #: The review HOLD's context: posted ``pending`` on a head whose review could not run, released by a ``success`` a
 #: session posts once it reviewed the head. Never a part; the merge decision reports it with :data:`REVIEW_CONTEXT`
@@ -53,4 +59,11 @@ JUDGE_CHECK: Final = 'review/judge'
 EVIDENCE_PREFIX: Final = 'evidence/'
 
 #: The contexts under the prefix that are never a part.
-NOT_PARTS: Final = frozenset({REVIEW_CONTEXT, HOLD_CONTEXT, SECURITY_CONTEXT, MERGE_READY_CONTEXT})
+NOT_PARTS: Final = frozenset(
+    {REVIEW_CONTEXT, FIRST_REVIEW_CONTEXT, HOLD_CONTEXT, SECURITY_CONTEXT, MERGE_READY_CONTEXT}
+)
+
+
+# ORIGINAL: the forge's review/security gate, new here; and the in-kit splits of `metrics` and
+# `forge` (a split of a kit module supersedes no CONSUMER file, so it inherits the parent's kind).
+__provenance__ = ('original',)
