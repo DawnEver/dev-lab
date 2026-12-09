@@ -142,7 +142,7 @@ class Diagnosis(StrEnum):
     PYTHON_UNFIT = 'python-unfit'
     #: The project has no ``uv.lock``: a frozen sync has nothing to build.
     LOCK_ABSENT = 'lock-absent'
-    #: A volume is full -- the file's own, or SQLite's temp volume (TEMP/TMP): a retry writes into the same full disk.
+    #: A volume is full -- the file's own, or SQLite's temp volume (TEMP, TMP): a retry writes into the same full disk.
     DISK_FULL = 'disk-full'
     #: A git hook could not start (a module its interpreter lacks): only reinstalling the hooks changes it.
     HOOK_UNRUNNABLE = 'hook-unrunnable'

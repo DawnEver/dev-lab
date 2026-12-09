@@ -85,7 +85,7 @@ __all__ = [
 RULE_ID: Final = 'WRITES-STAY-IN-THE-TREE'
 HAZARD: Final = 'outside every checkout nothing scans, ignores or cleans a file, so it outlives the session.'
 #: A forge comment or PR body is text sent, never a file kept: the write refusals a body file meets name this
-#: door (MEASURED on a consumer: scratch/, output/logs and the job temp dir each refused it, none naming stdin).
+#: door (MEASURED on a consumer: scratch/, output/logs/<yy>/ and the job temp dir each refused it, none naming stdin).
 #: It names its interpreter by :data:`DOOR_SLOT` (a family door; famtests.remedypaths): the deny engine fills it,
 #: and a live refusal passes through :func:`expand_interpreter`.
 FORGE_BODY_DOOR: Final = (
