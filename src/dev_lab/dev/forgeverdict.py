@@ -68,3 +68,7 @@ def answered(host: str, digest: str) -> str:
         f'token authenticates now, so it was a transient read as a refusal. Do not re-store the token; report it '
         f'with {misreads_path()}'
     )
+
+
+# ORIGINAL: the refusal feedback of `forge auth` (2026-11-10); no consumer recorded a verdict.
+__provenance__ = ('original',)

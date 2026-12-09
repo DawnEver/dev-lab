@@ -16,12 +16,12 @@ from pathlib import Path
 
 import pytest
 
-from dev_lab.dev import _layout_table, codeplace, datedlog, floors, layout
-from dev_lab.dev._layout_table import REQUIRED, LayoutNotDeclared, declared_layout
+from dev_lab.dev import codeplace, datedlog, floors, layout, layout_table
 from dev_lab.dev.agent_wiring import KIT_INSTALLED
 from dev_lab.dev.codeplace import main
 from dev_lab.dev.famtests.layout import assert_layout_holds
 from dev_lab.dev.layout import layout_violations, refuse_layout, scan_refusal
+from dev_lab.dev.layout_table import REQUIRED, LayoutNotDeclared, declared_layout
 
 _HOMES = """'.' = ['.toml', '.md']
 src = ['.py']
@@ -104,12 +104,12 @@ apps = []
 def test_declares_reads_the_rows_never_the_disk(tmp_path) -> None:
     """A row declares a path whether it exists or not; an undeclared one is refused (PLANTED CONTROLS both ways)."""
     table = declared_layout(_checkout(tmp_path, _MIRRORED))
-    assert _layout_table.declares('apps/motor/sim', table)  # declared, never created
-    assert _layout_table.declares('tests/unit/motor/sim', table)  # a mirrored twin
-    assert _layout_table.declares('apps/motor/sim/run.py', table)  # a file its directory allows
-    assert not _layout_table.declares('apps/pump', table)  # no row
-    assert not _layout_table.declares('apps/motor/sim/run.json', table)  # a format the row does not allow
-    assert not _layout_table.declares('tests/unit/pump', table)  # a twin of nothing
+    assert layout_table.declares('apps/motor/sim', table)  # declared, never created
+    assert layout_table.declares('tests/unit/motor/sim', table)  # a mirrored twin
+    assert layout_table.declares('apps/motor/sim/run.py', table)  # a file its directory allows
+    assert not layout_table.declares('apps/pump', table)  # no row
+    assert not layout_table.declares('apps/motor/sim/run.json', table)  # a format the row does not allow
+    assert not layout_table.declares('tests/unit/pump', table)  # a twin of nothing
 
 
 def test_a_mirror_row_declares_exactly_the_twins_of_its_mirrored_root(tmp_path) -> None:
@@ -703,3 +703,13 @@ def test_an_undeclared_directory_alone_is_refused_under_declared_layout_only(tmp
     assert 'MERGE-OR-DELETE' not in refusal, 'the copy door is said only for a copy'
     _plant(root, 'scratch/old.patch')  # PLANTED CONTROL: a parked backup beside it names both rules
     assert (scan_refusal(root) or '').startswith('DECLARED-LAYOUT/NO-BACKUP-COPIES: 2 violation(s)')
+
+
+def test_a_stale_consent_tree_names_its_door(tmp_path) -> None:
+    """v1 c165012: frozen once drafted under output/consent/; the leftover names what to do."""
+    root = _checkout(tmp_path)
+    _plant(root, 'output/consent/freeze-draft/freeze.toml')
+    refusal = scan_refusal(root) or ''
+    assert 'output/consent/' in refusal, refusal
+    assert 'delete the directory' in refusal
+    assert 'frozen draft' in refusal

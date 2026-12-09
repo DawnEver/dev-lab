@@ -14,7 +14,7 @@ others still deploy (exit 2).
 AN ACCOUNT WITH NO KIT VENV IS FIRST INSTALLED (:func:`~dev_lab.dev.hpcaccount._fleet_kit.first_install`): a
 key-only account has no other door, so when ``~/<root>/dev-lab/.venv`` has no interpreter, the kit is cloned where
 missing (only the kit: a forge-hosted repo needs the reader credential placed later), then ONE Slurm job, waited for
-(``sbatch --wait``, :func:`~dev_lab.dev.hpcaccount._fleet_kit.in_job`),
+(submitted, then polled with its state said, :func:`~dev_lab.dev.hpcaccount._fleet_kit.in_job`),
 installs uv into ``~/.local/bin`` if absent and ``uv sync --frozen``-s the kit: nothing is built on the login node
 (ONE-LOGIN-POLLER, user ruling 2026-11-27). A kit with its venv skips the step.
 
@@ -64,7 +64,6 @@ from lab_commons import hostenv
 from lab_commons.config import CONFIG_ENV
 from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
-from lab_commons.log import emit
 
 from dev_lab.dev import accounthost
 from dev_lab.dev.credstore import READER_STORE, STORE, move_reader_command, reader_git, valid_host
@@ -72,15 +71,16 @@ from dev_lab.dev.datedlog import dated_log
 from dev_lab.dev.devdeclared import OWN_TABLE
 from dev_lab.dev.devhost import host_file
 from dev_lab.dev.devsource import config_source
+from dev_lab.dev.forgealarm import RUN, Alarm, sound
 from dev_lab.dev.hpcaccount import fleetcurrent
-from dev_lab.dev.hpcaccount._fleet_kit import first_install, move_kit, uv_cache_of
+from dev_lab.dev.hpcaccount._fleet_kit import first_install, move_kit, reaped, uv_cache_of
 from dev_lab.dev.hpcaccount.cimark import paused_guard
 from dev_lab.dev.hpcaccount.division import Division, division_of, reached_machine
 from dev_lab.dev.hpcaccount.fleetguard import deploy_root, serving_twice_refusal, stale_render
 from dev_lab.dev.hpcaccount.grantslice import grant_slice
 from dev_lab.dev.hpcaccount.spec import DEFAULT_TICK_WALL, KIT, paths_of_root, tick_wall_of
 from dev_lab.dev.hpcaccount.stayedbehind import Row, settled
-from dev_lab.dev.hpcaccount.transport import Started, describe, outcomes, start
+from dev_lab.dev.hpcaccount.transport import PROBE_S, Started, describe, live_host, outcomes, start
 from dev_lab.dev.machinehome import default_layout
 from dev_lab.dev.pythontoolchain import VERSION, minor_check
 from dev_lab.dev.venvpointer import shell_interpreter
@@ -123,16 +123,27 @@ Launch = Callable[[str, str, IO[Any]], int | Started]
 
 @dataclass(frozen=True)
 class Target:
-    """Where one account deploys: its declared login host, checkout root and role (``''``: undeclared)."""
+    """Where one account deploys: the login node it is reached on, checkout root and role (``''``: undeclared).
+
+    *host* is the node the probe picked (:func:`~dev_lab.dev.hpcaccount.transport.live_host`): one declaration covers
+    every login node of the grant (user 2026-12-05). A layer still naming a ``[deploy] host`` pins it during the move.
+
+    *undeployed* is the layer's ``[deploy] undeployed``: the reason (a ruling, ``"user 2026-12-04"``) an account
+    stays declared and reachable -- its host still read by ``look`` and the access doors -- while ``deploy-fleet``
+    skips it by name. ``''``: it deploys.
+    """
 
     host: str
     root: str
     role: str = ''
     repos: tuple[tuple[str, str, str], ...] = ()  # (name, https url, ref): what a first install clones
     tick_wall: int = DEFAULT_TICK_WALL  # seconds, the layer's [schedule] tick_wall: how long a live tick holds its lock
+    undeployed: str = ''
 
 
-def declared_target(grant: Grant, shell: Runner, *, as_deployed: bool = False) -> Target | str:
+def declared_target(
+    grant: Grant, shell: Runner, *, as_deployed: bool = False, live: Callable[[Grant], str] = live_host
+) -> Target | str:
     """*grant*'s ``[deploy]`` host and root as its REMOTE machine file declares them, read through *shell*.
 
     The read for the doors that act on an account as it stands (credential, forget, storage). deploy-fleet never
@@ -148,10 +159,20 @@ def declared_target(grant: Grant, shell: Runner, *, as_deployed: bool = False) -
     lines = [line for line in out if not line.startswith('#')]
     table = '\n'.join(lines[:1] + [line for line in lines[1:] if not line.startswith('[')])
     deploy = tomllib.loads(table).get('deploy', {}) if table.strip() else {}
-    return _checked(grant, deploy, looked, 'deploy it once by hand', as_deployed=as_deployed)
+    return _live(grant, _checked(grant, deploy, looked, 'deploy it once by hand', as_deployed=as_deployed), live)
 
 
-def layer_target(grant: Grant, source: ConfigSource) -> Target | str:
+def _live(grant: Grant, target: Target | str, live: Callable[[Grant], str]) -> Target | str:
+    """*target* on the node the probe picks when it names none; a node no probe reaches is the refusal."""
+    if isinstance(target, str) or target.host:
+        return target
+    try:
+        return replace(target, host=live(grant))
+    except (OSError, RuntimeError) as dead:  # Unreachable is a RuntimeError
+        return f'{grant.user}: refused -- {dead}; open a held session or wait for a login node'
+
+
+def layer_target(grant: Grant, source: ConfigSource, *, live: Callable[[Grant], str] = live_host) -> Target | str:
     """*grant*'s ``[deploy]`` from its account layer ``hosts/<cluster>-<user>.toml`` in *source* -- the one source.
 
     Read on THIS workstation, never from the account: its rendered machine file may be stale, and the deploy renders
@@ -166,7 +187,7 @@ def layer_target(grant: Grant, source: ConfigSource) -> Target | str:
     if isinstance(target, str):
         return target
     try:
-        return replace(target, tick_wall=tick_wall_of(path, layer.get('schedule', {})))
+        return _live(grant, replace(target, tick_wall=tick_wall_of(path, layer.get('schedule', {}))), live)
     except ValueError as why:
         return f'{grant.user}: refused -- {why}'
 
@@ -176,22 +197,30 @@ def _checked(
 ) -> Target | str:
     """The target *deploy* (read from *looked*) declares for *grant*; else why it cannot be deployed.
 
-    The host may name a grant login host in full or by its first DNS label (``login01``); a label resolves
-    to the ONE full host it names, and a label two login hosts share is refused rather than the first kept.
+    No host is the declaration (user 2026-12-05): its ``host`` stays ``''`` and the caller's probe picks the node.
+    A host still declared (during the move) may name a grant login host in full or by its first DNS label
+    (``login01``); a label resolves to the ONE full host it names, and a label two login hosts share is refused.
     """
+    if not deploy.get('root') and not set(deploy) - {'repos'}:
+        return f'{grant.user}: refused -- no [deploy] in {looked}; {door}'
     host = deploy.get('host', '')
-    if not host:
-        return f'{grant.user}: refused -- no [deploy] host in {looked}; {door}'
-    named = [login for login in grant.hosts if host in {login, login.split('.', 1)[0]}]
+    named = [login for login in grant.hosts if host in {login, login.split('.', 1)[0]}] if host else ['']
     if not named:
         return f'{grant.user}: refused -- its [deploy] host {host} is not a login host of its grant {list(grant.hosts)}'
     if len(named) > 1:
         return f'{grant.user}: refused -- its [deploy] host {host} is ambiguous: it names {named}; declare one in full'
+    undeployed = deploy.get('undeployed', '')
+    if not isinstance(undeployed, str):
+        return (
+            f'{grant.user}: refused -- [deploy] undeployed in {looked} is {undeployed!r}: state the reason it stays '
+            'undeployed (a ruling, "user 2026-12-04"), or delete the key to deploy it'
+        )
     root, refused = deploy_root(grant, deploy, as_deployed=as_deployed)
     if refused:
         return f'{grant.user}: refused -- {refused}'
     repos = tuple((r['name'], r['url'], r['ref']) for r in deploy.get('repos', ()) if {'name', 'url', 'ref'} <= set(r))
-    return Target(named[0], root, deploy.get('role') or grant.role, repos)  # unstated: the family grant's role
+    role = deploy.get('role') or grant.role  # unstated: the family grant's role
+    return Target(named[0], root, role, repos, undeployed=undeployed)
 
 
 @dataclass(frozen=True)
@@ -326,6 +355,8 @@ def deploy_command(grant: Grant, target: Target, source: ConfigSource, division:
     succeeds deploys. The deploy is passed its declared ``[hpc]`` slice
     (:func:`~dev_lab.dev.hpcaccount.grantslice.grant_slice`); with *division*, also the role and its table. It
     ends with :func:`~dev_lab.dev.hpcaccount.stayedbehind.settled`: a repo left behind its tip fails the account.
+    It starts with :func:`~dev_lab.dev.hpcaccount._fleet_kit.reaped`: an earlier deploy's orphans are reaped first,
+    and this one dies with its ssh session.
     """
     deploy = ['-u', '-m', 'dev_lab.dev.hpcaccount', 'deploy']  # -u: stdout and stderr reach the log in order
     deploy += ['--grant-table', json.dumps(grant_slice(grant), sort_keys=True)]
@@ -339,7 +370,7 @@ def deploy_command(grant: Grant, target: Target, source: ConfigSource, division:
     named = division is not None and division.named_reader(grant.user) == reader != ''
     rendered = render_command(grant, target, source, reader=reader, named=named)
     held = settled(f'{rendered} && {deployed}', grant, target.root, checkouts_of(target))
-    return f'{paused_guard(target.root)} && {refreshed} ; {held}'
+    return f'{reaped(grant)} ; {paused_guard(target.root)} && {refreshed} ; {held}'
 
 
 def refresh_kit(grant: Grant, target: Target) -> str:
@@ -384,10 +415,17 @@ def deploy_fleet(
     launch: Launch = start,
     division: Division | None = None,
     nap: Callable[[float], None] = time.sleep,
+    alarm: Callable[[Alarm], object] = sound,
 ) -> int:
     """Start each account's deploy on its declared host, then say each outcome as it ends (:func:`outcomes`).
 
+    An account whose layer states ``[deploy] undeployed`` is skipped by name (user ruling 2026-12-04: Cirrus stays
+    accessible, not deployed); naming it with ``--account`` is a refusal.
+
     2 when any account was refused, else 1 when any remote did not exit 0, else 0. *nap* is the wait between polls.
+    A run that starts no account is a refusal naming why (2026-12-04: a run read as exit 0 had touched none), and
+    the last line counts what started and how each ended. A run that refused or broke any account (not a dry run)
+    raises one ``run`` alarm keyed ``deploy-fleet`` carrying that last line (*alarm*): a failed upgrade reaches a human.
     """
     if why := serving_twice_refusal(grants, accounts, division):
         say(f'deploy-fleet: refused -- {why}')
@@ -401,32 +439,105 @@ def deploy_fleet(
     if not fleet:
         say('deploy-fleet: refused -- the machine file declares no [[hpc.grant]]')
         return 2
-    refused = 0
+    refused: list[str] = []
+    skipped: list[str] = []
+    chosen: list[str] = []
     started: list[tuple[str, Path, int | Started]] = []
     for user in accounts or sorted(fleet):
         grant = fleet[user]
         path = dated_log(home, f'{user}.log', base=_BASE, kind=KIND)
+        say(f'[deploy] {user}: target -- reading its layer; a login node is probed when it names none ...')
         target = _target(grant, source, division)
         if isinstance(target, str):
             say(target)
             _log_line(path, target, dry_run=dry_run)
-            refused += 1
+            refused.append(user)
+            continue
+        if target.undeployed:  # declared, reachable, never deployed; named by --account it is a refusal
+            layer = host_file(account_host(grant))
+            say(f'{user}: declared accessible, not deployed ({target.undeployed}) -- delete [deploy] undeployed '
+                f'in {layer} to deploy it')  # fmt: skip
+            (refused if user in accounts else skipped).append(user)
             continue
         dest, command = f'{grant.user}@{target.host}', deploy_command(grant, target, source, division)
         role = (division.role_of(user) if division else '') or target.role or 'role undeclared'
         said = f'{user} ({role}): {"would start" if dry_run else "started"} {describe(dest, command)}  log {path}'
         say(said)
         _log_line(path, said, dry_run=dry_run)
-        if not dry_run:
-            with path.open('a', encoding='utf-8') as log:
-                try:
-                    started.append((user, path, launch(dest, command, log)))
-                except (RuntimeError, OSError) as failed:  # HoldRefused is a RuntimeError
-                    log.write(f'[deploy-fleet] {user}: refused before the deploy ran -- {failed}\n')
-                    say(f'{user}: refused -- {failed}')
-                    refused += 1
+        handle = None if dry_run else _launched(user, path, dest, command, launch=launch, say=say)
+        if handle is not None:
+            started.append((user, path, handle))
+        (refused if not dry_run and handle is None else chosen).append(user)
+    if not chosen:
+        return _none_chosen(refused, skipped, url=source.url, dry_run=dry_run, say=say, alarm=alarm)
     broke = outcomes(started, say, kind=KIND, nap=nap)
+    _say_closing(chosen, broke, refused, url=source.url, dry_run=dry_run, say=say, alarm=alarm)
     return 2 if refused else 1 if broke else 0
+
+
+def _none_chosen(
+    refused: list[str],
+    skipped: list[str],
+    *,
+    url: str,
+    dry_run: bool,
+    say: Callable[[str], None],
+    alarm: Callable[[Alarm], object],
+) -> int:
+    """Say why no account started and, when any was refused (not a dry run), raise the ``deploy-fleet`` alarm; 2."""
+    none = _none_deployed(refused, skipped, dry_run=dry_run)
+    say(none)
+    if refused and not dry_run:
+        alarm(Alarm(RUN, url, 'deploy-fleet deployed no account', none, about='deploy-fleet'))
+    return 2
+
+
+def _say_closing(
+    chosen: list[str],
+    broke: int,
+    refused: list[str],
+    *,
+    url: str,
+    dry_run: bool,
+    say: Callable[[str], None],
+    alarm: Callable[[Alarm], object],
+) -> None:
+    """Say the closing count and, when any account was refused or broke (not a dry run), raise the alarm."""
+    closing = _closing(chosen, broke, refused, dry_run=dry_run)
+    say(closing)
+    if (refused or broke) and not dry_run:
+        alarm(Alarm(RUN, url, 'deploy-fleet did not deploy every account', closing, about='deploy-fleet'))
+
+
+def _launched(
+    user: str, path: Path, dest: str, command: str, *, launch: Launch, say: Callable[[str], None]
+) -> int | Started | None:
+    """*launch* the account's deploy into its log; ``None`` when it was refused before it ran (said and logged)."""
+    say(f'[deploy] {user}: remote -- proving the SSH path to {dest} (BatchMode, {PROBE_S:.0f} s), then starting ...')
+    with path.open('a', encoding='utf-8') as log:
+        try:
+            return launch(dest, command, log)
+        except (RuntimeError, OSError) as failed:  # HoldRefused is a RuntimeError
+            log.write(f'[deploy-fleet] {user}: refused before the deploy ran -- {failed}\n')
+            say(f'{user}: refused -- {failed}')
+            return None
+
+
+def _none_deployed(refused: Sequence[str], skipped: Sequence[str], *, dry_run: bool) -> str:
+    """The refusal of a run that started no account, naming each account's reason in brief."""
+    why = [f'{", ".join(refused)} refused'] if refused else []
+    why += [f'{", ".join(skipped)} declared accessible, not deployed'] if skipped else []
+    return (
+        f'deploy-fleet: refused -- no account {"would be" if dry_run else "was"} deployed: '
+        f'{"; ".join(why) or "none was selected"} (each line above names its cause)'
+    )
+
+
+def _closing(chosen: Sequence[str], broke: int, refused: Sequence[str], *, dry_run: bool) -> str:
+    """The run's last line: how many accounts started (or would), how each ended, and how many were refused."""
+    names = f'{len(chosen)} {"would start" if dry_run else "started"} ({", ".join(chosen)})'
+    ended = '' if dry_run else f': {len(chosen) - broke} exit 0' + (f', {broke} not 0' if broke else '')
+    return f'deploy-fleet: {names}{ended}' + (f'; {len(refused)} refused ({", ".join(refused)})' if refused else '')
 
 
 def _log_line(path: Path, line: str, *, dry_run: bool) -> None:
@@ -438,31 +549,6 @@ def _log_line(path: Path, line: str, *, dry_run: bool) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open('a', encoding='utf-8') as log:
             log.write(f'[deploy-fleet] {line}\n')
-
-
-def _from_the_kit(args: argparse.Namespace) -> int | None:
-    """The deploy runs the KIT's current code (:mod:`.fleetcurrent`): its exit when it must not go on, else ``None``.
-
-    ``--at-integration`` deploys from a worktree of the kit (dev-lab), never the consumer whose venv installs it,
-    cut at ONE resolved sha the inner run is judged against (``--pinned``). A refusal names every account it stops.
-    """
-    who = ', '.join(args.account) or 'every account'
-    found = fleetcurrent.kit_checkout()
-    if isinstance(found, str):
-        emit(f'deploy-fleet: refused, {who} not deployed -- {found}')
-        return 2
-    kit, running = found
-    if args.at_integration:
-        rest = [*(f'--account={a}' for a in args.account), *(['--dry-run'] if args.dry_run else [])]
-        return fleetcurrent.at_integration(kit, rest, say=emit, ref=args.ref)
-    why = fleetcurrent.kit_behind(kit, pinned=args.pinned) if running else (
-        f'{fleetcurrent.RULE}: this runs dev_lab installed in {sys.prefix}, not the kit checkout {kit}, so what it '
-        f'would deploy cannot be judged current: rerun with {fleetcurrent.AT_INTEGRATION}, or from {kit}'
-    )  # fmt: skip
-    if why:
-        emit(f'deploy-fleet: refused, {who} not deployed -- {why}')
-        return 2
-    return None
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -477,19 +563,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(fleetcurrent.PINNED, default='', help=argparse.SUPPRESS)  # the inner run's resolved sha
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
     if args.ref and not args.at_integration:
-        emit(f'deploy-fleet: refused -- --ref names the sha {fleetcurrent.AT_INTEGRATION} deploys; add that flag')
+        fleetcurrent.say(
+            f'deploy-fleet: refused -- --ref names the sha {fleetcurrent.AT_INTEGRATION} deploys; add that flag'
+        )
         return 2
-    if (gate := _from_the_kit(args)) is not None:
+    if (gate := fleetcurrent.deploy_gate(args)) is not None:
         return gate
     try:
         machine = reached_machine(args.account)
         live = machineconfig.machine()
         source = config_source_of(live)
     except (PermissionError, LookupError, ValueError) as refused:
-        emit(f'deploy-fleet: refused -- {refused}')
+        fleetcurrent.say(f'deploy-fleet: refused -- {refused}')
         return 2
     if why := stale_render(live):
-        emit(f'deploy-fleet: refused -- {why}')
+        fleetcurrent.say(f'deploy-fleet: refused -- {why}')
         return 2
     return deploy_fleet(
         machine.grants,
@@ -497,6 +585,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         home=Path.home(),
         source=source,
         dry_run=args.dry_run,
-        say=emit,
+        say=fleetcurrent.say,
         division=division_of(machine),
     )

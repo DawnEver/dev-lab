@@ -6,14 +6,13 @@ conftest gives each test its own machine home, so the ledger planted here is nev
 from __future__ import annotations
 
 import io
-import json
 import re
 from pathlib import Path
 
 import pytest
-from _task_ledger import on_branch, plant_ledger
+from _task_ledger import on_branch, plant_ledger, typed_payload
 
-from dev_lab.dev import task, taskauthority, taskbatch
+from dev_lab.dev import task, taskauthority, taskbatch, taskgrantstore
 from dev_lab.dev._task_io import TaskRefused
 
 _DAY = '2026-12-02'
@@ -46,13 +45,13 @@ class _NoBranches:
 @pytest.fixture
 def ledger(monkeypatch: pytest.MonkeyPatch) -> Path:
     for key, value in {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@x', 'GIT_COMMITTER_NAME': 't',
-                       'GIT_COMMITTER_EMAIL': 't@x'}.items():  # fmt: skip
+                       'GIT_COMMITTER_EMAIL': 't@x', 'CLAUDE_CODE_SESSION_ID': 's'}.items():  # fmt: skip
         monkeypatch.setenv(key, value)
     return plant_ledger()
 
 
 def _hook(prompt: str) -> None:
-    stdin = io.StringIO(json.dumps({'prompt': prompt, 'session_id': 's'}))
+    stdin = io.StringIO(typed_payload(prompt))
     assert taskauthority.main(['hook'], stdin=stdin) == 0
 
 
@@ -87,7 +86,7 @@ def test_one_approval_applies_a_mixed_batch_in_order(
     _hook(f'approve {code}')
     granted = [
         (e['verb'], e['slug'])
-        for e in taskauthority.events(ledger)
+        for e in taskgrantstore.events(ledger)
         if e.get('code') == code and e['event'] == 'granted'
     ]
     assert granted == [('open', 'new-a'), ('open', 'new-b'), ('close', 'old-a'), ('close', 'old-b')]
@@ -103,12 +102,12 @@ def test_one_approval_applies_a_mixed_batch_in_order(
 def test_one_invalid_item_refuses_the_whole_batch_naming_it(ledger: Path, tmp_path: Path) -> None:
     forge = _Forge()
     _open('live', forge)
-    before = taskauthority.events(ledger)
+    before = taskgrantstore.events(ledger)
     with pytest.raises(TaskRefused, match=r'item 2 \(close gone\) refused, so the whole batch is'):
         taskbatch.run('request', ['close', 'live', 'gone'], cwd=tmp_path)
     with pytest.raises(TaskRefused, match='named twice'):
         taskbatch.run('request', ['close', 'live', 'live'], cwd=tmp_path)
-    assert taskauthority.events(ledger) == before, 'nothing was requested'
+    assert taskgrantstore.events(ledger) == before, 'nothing was requested'
     said = taskbatch.run('request', ['close', 'live'], cwd=tmp_path)
     assert 'apply' in said, 'planted control: a valid batch is recorded'
 
@@ -117,7 +116,7 @@ def test_a_batch_file_names_its_wrong_table_or_field(ledger: Path, tmp_path: Pat
     del ledger
     bad = tmp_path / 'b.toml'
     bad.write_text('[[reopen]]\nslug = "x"\n', encoding='utf-8')
-    with pytest.raises(TaskRefused, match=r'its tables are \[\[open\]\] and \[\[close\]\]'):
+    with pytest.raises(TaskRefused, match=r'its tables are \[\[open\]\], \[\[close\]\], \[\[modules\]\], \[\[seat\]\]'):
         taskbatch.parse_file(bad)
     bad.write_text('[[close]]\nslug = "x"\ngoal = "why"\n', encoding='utf-8')
     with pytest.raises(TaskRefused, match='goal is no field of a close item'):
@@ -180,3 +179,181 @@ def test_a_batch_close_refuses_an_unknown_journal_only_decision(ledger: Path, tm
     bad.write_text('[[close]]\nslug = "kept"\njournal_only = ["D1", "D9"]\n', encoding='utf-8')
     with pytest.raises(TaskRefused, match='D9 is no decision of task kept'):
         taskbatch.run('request', ['batch', str(bad)], cwd=tmp_path)
+
+
+@pytest.mark.parametrize(
+    'seat',
+    [
+        'seat-a, seat-b',
+        'seat-a and seat-b',
+        'seat-a+seat-b',
+        'seat-a odd rows',
+        'seat-a (even)',
+        'seat-a parity',
+        'seat-a rows 1-40',
+        'seat-a #12-#30',
+    ],
+)
+def test_a_seat_splitting_a_task_is_refused_by_assign_by_module(ledger: Path, tmp_path: Path, seat: str) -> None:
+    forge = _Forge()
+    _open('live', forge, seat='seat-a')
+    before = taskgrantstore.events(ledger)
+    door = r'ASSIGN-BY-MODULE.*one seat per task.*user ruling.*task seat'
+    with pytest.raises(TaskRefused, match=door):
+        taskbatch.run('request', ['seat', 'live', seat], cwd=tmp_path)
+    with pytest.raises(TaskRefused, match=door):
+        taskbatch.set_seat('live', seat)
+    with pytest.raises(TaskRefused, match=door):
+        task.open_task('other', 'goal of other', seat=seat, forge=forge, date=_DAY)
+    assert taskgrantstore.events(ledger) == before, 'nothing was requested'
+    assert 'apply' in taskbatch.run('request', ['seat', 'live', 'seat-b'], cwd=tmp_path), (
+        'planted control: a whole-task move to one other seat is still requested'
+    )
+
+
+def test_the_modules_change_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D506: TASK.md ``modules:`` is the only home of assignment, written like the seat, under the user's grant."""
+    forge = _Forge()
+    _open('toolchain', forge, seat='seat-a')
+    with pytest.raises(taskauthority.AuthorityRefused, match='modules task toolchain'):
+        taskbatch.set_modules('toolchain', ['src/dev_lab/dev'])
+    assert task.main(['request', 'modules', 'toolchain', 'src/dev_lab/dev', 'tests/unit'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['modules', 'toolchain', 'src/dev_lab/dev', 'tests/unit'], cwd=tmp_path) == 0
+    head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
+    assert head.count('modules:') == 1
+    assert 'modules: ["src/dev_lab/dev", "tests/unit"]' in head
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: modules: src/dev_lab/dev, tests/unit (authority' in journal
+
+
+def test_a_module_another_open_task_claims_refuses_the_request_naming_both(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    forge = _Forge()
+    batch = tmp_path / 'batch.toml'
+    batch.write_text('[[open]]\nslug = "a"\ngoal = "build a"\nmodules = ["src/x", "src/y"]\n', encoding='utf-8')
+    assert task.main(['request', 'batch', str(batch)], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert taskbatch.apply(_code_of_last_request(ledger), tmp_path, forge=forge, date=_DAY)
+    assert 'modules: ["src/x", "src/y"]' in (ledger / 'a' / 'TASK.md').read_text(encoding='utf-8')
+    _open('b', forge)
+    assert task.main(['request', 'modules', 'b', 'src/y'], cwd=tmp_path) == 1
+    assert 'src/y is claimed by both a and b' in capsys.readouterr().err
+
+
+def _code_of_last_request(ledger: Path) -> str:
+    asked = [e for e in taskgrantstore.events(ledger) if e.get('event') == 'requested']
+    return str(asked[-1]['code'])
+
+
+def test_a_batch_cut_by_a_lock_timeout_keeps_its_request_and_resumes(
+    ledger: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Measured 2026-12-05: a 30 s ledger lock cut an approved batch part way and its request was burned."""
+    forge = _Forge()
+    code = taskauthority.request(ledger, [{'verb': 'open', 'slug': 'one', 'goal': 'g1'},
+                                          {'verb': 'open', 'slug': 'two', 'goal': 'g2'}])  # fmt: skip
+    _hook(f'approve {code}')
+    real = task.open_task
+
+    def _cut(slug: str, *args: object, **kwargs: object) -> Path:
+        if slug == 'two' and not kwargs.get('dry_run'):
+            msg = 'the task ledger stayed locked 30 s by another task verb; retry'
+            raise TaskRefused(msg)
+        return real(slug, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(task, 'open_task', _cut)
+    checkout = on_branch(tmp_path / 'repo', 'main')
+    with pytest.raises(TaskRefused, match=rf'(?s)stays pending.*task apply {code} resumes there') as cut:
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    assert 'open two' in str(cut.value)
+    assert (ledger / 'one').is_dir()
+    assert taskauthority.applied(ledger, code) == {('open', 'one')}
+    monkeypatch.setattr(task, 'open_task', real)
+    said = taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+    assert said[0] == '[task] already applied: open one'
+    assert said[1].startswith('[task] opened two')
+    with pytest.raises(TaskRefused, match='fully applied'):
+        taskbatch.apply(code, checkout, forge=forge, branches=_NoBranches(), date=_DAY)
+
+
+def test_a_modules_batch_file_records_one_request(ledger: Path, tmp_path: Path) -> None:
+    forge = _Forge()
+    _open('alpha', forge)
+    _open('beta', forge)
+    before = len(taskgrantstore.events(ledger))
+    batch = tmp_path / 'b.toml'
+    batch.write_text(
+        '[[modules]]\nslug = "alpha"\nmodules = ["src/a"]\n[[modules]]\nslug = "beta"\nmodules = ["src/b"]\n',
+        encoding='utf-8',
+    )
+    said = taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
+    assert 'apply' in said
+    assert len(taskgrantstore.events(ledger)) == before + 1, 'one request for the whole batch'
+
+
+def _clone(tmp_path: Path) -> Path:
+    clone = tmp_path / 'hosts-config'
+    (clone / 'hosts').mkdir(parents=True)
+    (clone / 'family.toml').write_text('', encoding='utf-8')
+    (clone / 'hosts' / 'boxa.toml').write_text(
+        '[dev]\nhpc = []\nref = "main"\n\n[dev.vendors.jmag]\nseats = 1\n', encoding='utf-8'
+    )
+    return clone
+
+
+def test_an_allocation_lands_in_task_md_only_through_the_users_grant(
+    ledger: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CONFIG-IS-ACCESS-TASK-IS-ALLOCATION: which host uses which software is the task's, not hosts-config's."""
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('toolchain', _Forge())
+    with pytest.raises(taskauthority.AuthorityRefused, match='allocate task toolchain'):
+        taskbatch.set_allocation('toolchain', 'boxa', 'jmag')
+    assert task.main(['request', 'allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    _hook(f'approve {_code(capsys.readouterr().out)}')
+    assert task.main(['allocate', 'toolchain', 'boxa', 'jmag'], cwd=tmp_path) == 0
+    head = (ledger / 'toolchain' / 'TASK.md').read_text(encoding='utf-8')
+    assert 'allocations: ["boxa:jmag"]' in head
+    assert taskbatch.allocations_of(head) == ['boxa:jmag']
+    journal = (ledger / 'toolchain' / 'JOURNAL.md').read_text(encoding='utf-8')
+    assert 'progress: allocation: boxa:jmag (authority' in journal
+    with pytest.raises(TaskRefused, match='already allocates boxa:jmag'):
+        taskbatch.set_allocation('toolchain', 'boxa', 'jmag')
+
+
+@pytest.mark.usefixtures('ledger')
+def test_an_allocation_hosts_config_does_not_reach_is_refused_naming_the_row(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('toolchain', _Forge())
+    with pytest.raises(TaskRefused, match=r'reach row hosts/boxa\.toml \[dev\.vendors\.femm\] seats'):
+        taskbatch.run('request', ['allocate', 'toolchain', 'boxa', 'femm'], cwd=tmp_path)
+
+
+@pytest.mark.usefixtures('ledger')
+def test_an_allocate_batch_file_records_one_request(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from dev_lab.dev import allocation  # noqa: PLC0415
+
+    clone = _clone(tmp_path)
+    monkeypatch.setattr(allocation, 'config_clone', lambda: clone)
+    _open('alpha', _Forge())
+    batch = tmp_path / 'b.toml'
+    batch.write_text('[[allocate]]\nslug = "alpha"\nhost = "boxa"\nwhat = "jmag"\n', encoding='utf-8')
+    assert taskbatch.parse_file(batch) == [{'verb': 'allocate', 'slug': 'alpha', 'host': 'boxa', 'what': 'jmag'}]
+    assert 'apply' in taskbatch.run('request', ['batch', str(batch)], cwd=tmp_path)
+
+
+def test_task_help_lists_allocate(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
+    assert task.main(['help'], cwd=tmp_path) == 0
+    assert 'allocate <slug> <host> <account|software>' in capsys.readouterr().out

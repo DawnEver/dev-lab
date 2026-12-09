@@ -99,6 +99,11 @@ def test_a_shim_runs_the_stage_through_the_checkout_venv() -> None:
     assert '-m dev_lab.dev.githooks run pre-push "$@"' in text
 
 
+def test_a_shim_probes_the_invoking_interpreter_before_the_recorded_one() -> None:
+    """v1 #2376: the tool spawning git hands its interpreter down as LAB_PYTHON; the shim tries it first."""
+    assert '"$(_current_env "$main")/bin/python" "${LAB_PYTHON:-}" "$fallback"' in shim('pre-push')
+
+
 def test_an_older_shim_of_ours_is_stale_and_replaced(repo: Path) -> None:
     directory = hooks_dir(repo)
     directory.mkdir(parents=True, exist_ok=True)

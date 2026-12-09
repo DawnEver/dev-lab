@@ -112,3 +112,39 @@ def test_a_stage_with_a_row_needing_the_venv_is_refused_naming_that_row_and_a_do
     assert 'names the holder' in said
     assert run_stage('pre-commit', root=repo, hooks=(kit,), runner=seen, borrowed=True) == 0, 'PLANTED CONTROL'
     assert seen.ran == ['-m dev_lab.dev.x']
+
+
+def _locked(repo: Path, pinned: str) -> None:
+    (repo / 'uv.lock').write_text(
+        'version = 1\n\n[[package]]\nname = "dev-lab"\nversion = "0.1"\n'
+        f'source = {{ git = "https://forge.example.org/Team/dev-lab.git?rev={pinned}#{pinned}" }}\n',
+        encoding='utf-8',
+    )
+
+
+@pytest.mark.parametrize(('pinned', 'launched'), [('b' * 40, ''), ('a' * 40, 'launched')])
+def test_a_borrowed_kit_behind_the_targets_lock_launches_no_bootstrap(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], pinned: str, launched: str
+) -> None:
+    """v1 #1557: a stale main kit's fallback follow detached a native build; a kit behind the lock launches nothing."""
+    from dev_lab.dev import lockpins  # noqa: PLC0415
+
+    monkeypatch.setattr(lockpins, 'installed_git', lambda: (lockpins.Installed('dev-lab', 'a' * 40),))
+    _locked(repo, pinned)
+    follow = Hook(
+        stage='post-checkout',
+        id='venv-follows-lock',
+        run=('python', '-m', 'x'),
+        always_run=True,
+        bootstraps=True,
+        isolate=True,
+        advisory=True,
+    )
+    seen = _Recorder()
+    assert run_stage('post-checkout', root=repo, hooks=(follow,), runner=seen, borrowed=True) == 0
+    said = capsys.readouterr().err
+    assert bool(seen.ran) is bool(launched), said
+    assert ('ENV-BEHIND-LOCK' in said) is not bool(launched)
+    if not launched:
+        assert 'dev_lab.dev.venvfollow --root' in said
+        assert 'dev_lab.dev.dep --bootstrap' in said

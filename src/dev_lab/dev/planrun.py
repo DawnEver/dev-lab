@@ -241,13 +241,16 @@ def run_plan(
             held.unlink()
         kept = 'spent, deleted' if used else f'NOT spent, kept: {held}'
         shown, handled = shown_output(step, said, status, home)
+        shown, echoed = shown.partition('\n')[::2]
+        echoed = f'\n{echoed}' if echoed else ''
         if status or not handled:
             how = f'refused (exit {status}): {shown}' if status else f'ran, but {shown}'
-            lines.append(f'{name}: STOPPED -- {how}; credential {kept} -- {_GRANT_SPENT if used else _GRANT_KEPT}')
+            door = _GRANT_SPENT if used else _GRANT_KEPT
+            lines.append(f'{name}: STOPPED -- {how}; credential {kept} -- {door}{echoed}')
             return False, lines
         done.add(index)
         write_private(record, json.dumps({'done': sorted(done)}) + '\n')
-        lines.append(f'{name}: ran ({shown}); credential {kept}')
+        lines.append(f'{name}: ran ({shown}); credential {kept}{echoed}')
     return True, [*lines, 'plan: every step ran']
 
 

@@ -128,7 +128,7 @@ def test_a_dead_holder_is_reported_and_its_state_removed() -> None:
 
 
 def test_the_cli_refuses_hours_above_the_ceiling(capsys: pytest.CaptureFixture[str]) -> None:
-    assert sshhold.main(['open', 'ops@x', '--hours', '99', '--code', '1']) == 2
+    assert sshhold.main(['open', 'ops@x', '--hours', '99']) == 2
     assert '[ssh.hold] ceiling' in capsys.readouterr().err
 
 
@@ -210,10 +210,10 @@ def test_the_cli_jump_rides_both_the_plain_and_the_planned_open(monkeypatch: pyt
         'open_planned',
         lambda *_a, routes, **_k: seen.append(routes('ops@inner')) or (True, ['granted', 'opened']),
     )
-    assert sshhold.main(['open', 'ops@inner', '--hours', '1', '--code', CODE, '--jump', 'ops@bastion']) == 0
+    assert sshhold.main(['open', 'ops@inner', '--hours', '1', '--jump', 'ops@bastion']) == 0
     plan = ['--plan', 'plan.json', '--digest', 'abc']
-    assert sshhold.main(['open', '--hours', '1', '--code', CODE, '--jump', 'ops@bastion', *plan]) == 0
-    assert sshhold.main(['open', 'ops@inner', '--hours', '1', '--code', CODE]) == 0
+    assert sshhold.main(['open', '--hours', '1', '--jump', 'ops@bastion', *plan]) == 0
+    assert sshhold.main(['open', 'ops@inner', '--hours', '1']) == 0
     assert seen == [('ssh', '-J', 'ops@bastion'), ('ssh', '-J', 'ops@bastion'), ('ssh',)]
 
 
@@ -268,7 +268,7 @@ def test_no_held_session_names_the_door_for_each_host_kind(monkeypatch: pytest.M
     text = str(refused.value)
     assert 'key-only' in text
     assert 'python -m lab_commons.hpc' in text
-    assert 'sshhold open alice@hpclogin01.example.org --hours N --code <code>' in text
+    assert 'sshhold open alice@hpclogin01.example.org --hours N' in text
     assert 'the code the user gives' not in text
 
 
@@ -373,13 +373,13 @@ def test_a_dest_without_its_user_is_refused_before_the_code_is_spent(
     """
     opened: list[str] = []
     monkeypatch.setattr(sshhold, 'open_session', lambda dest, *_a, **_k: opened.append(dest) or f'{dest}: open')
-    monkeypatch.setattr(sshhold, 'given_code', lambda _code: pytest.fail('the code must not be read'))
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **_k: pytest.fail('the code must not be read'))
     assert sshhold.main(['open', 'login.example', '--hours', '1']) == 2
     assert '<user>@login.example' in capsys.readouterr().err
     assert opened == []
-    monkeypatch.setattr(sshhold, 'given_code', lambda code: code or '1')
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **_k: '123456')
     monkeypatch.setattr(sshholdprobe, 'probe', lambda _dest, _ssh: 'proven')
-    assert sshhold.main(['open', 'alice@login.example', '--hours', '1', '--code', '1']) == 0
+    assert sshhold.main(['open', 'alice@login.example', '--hours', '1']) == 0
     assert opened == ['alice@login.example']
 
 
@@ -401,3 +401,27 @@ def test_a_frame_leaves_no_state_in_the_held_shell_for_the_next_one() -> None:
     first, rest = done.stdout.split('__SSHHOLD_a_0\n', 1)
     assert first.strip() == 'in:leaked'
     assert sshholdwire.split_marker(rest, 'b') == ('after:clean\n', 0)
+
+
+@pytest.mark.parametrize(
+    'said', ['sudo: a password is required\n', 'Failed to restart x.service: Interactive authentication required.\n']
+)
+def test_a_run_refused_by_sudo_or_polkit_names_the_allowed_systemctl_forms(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], said: str
+) -> None:
+    """A sudo or polkit refusal names the ops account's allowed systemctl forms.
+
+    MEASURED 2026-12-07 (forge-a1): `sudo -n <python> -m dev_lab.ops ... upgrade --follow` asked for a password.
+    """
+    from dev_lab.dev import sshhold  # noqa: PLC0415
+    from dev_lab.ops.installunits import RELOCK_NOW, UPGRADE_NOW  # noqa: PLC0415
+
+    monkeypatch.setattr(sshhold, 'run_command', lambda *_a, **_k: (said, 1))
+    assert sshhold.main(['run', 'ops@forge.example', 'sudo', '-n', 'x']) == 1
+    out = capsys.readouterr()
+    door = out.out + out.err
+    assert 'Door:' in door
+    assert UPGRADE_NOW in door
+    assert RELOCK_NOW in door
+    assert UPGRADE_NOW == 'sudo -n /usr/bin/systemctl restart --no-block dev-lab-ops-upgrade-follow.service'
+    assert RELOCK_NOW == 'sudo -n /usr/bin/systemctl restart --no-block dev-lab-ops-relock.service'

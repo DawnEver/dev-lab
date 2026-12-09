@@ -57,6 +57,8 @@ PARSE_SHAPES: dict[str, str] = {
     'Killed': '[gw2] Killed by the box: no output for 854 s',
     'MemoryError': '[gw1] node down: MemoryError',
     'Not properly terminated': '[gw3] node down: Not properly terminated',
+    '_CAPTURED': '----------------------------- Captured stdout call -----------------------------',
+    '_SECTION_END': '__________________________ test_a_run_is_read __________________________',
     '_COLLECTED': 'collected 307 items / 3 errors',
     '_COLLECTION_ERRORS': '3 errors during collection',
     '_COUNT': '=========== 3 failed, 304 passed, 2 xfailed in 14.8s ===========',

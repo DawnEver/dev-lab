@@ -10,8 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
-from dev_lab.dev._layout_table import LayoutNotDeclared, declared_layout, declares
 from dev_lab.dev.deptable import Declared
+from dev_lab.dev.layout_table import LayoutNotDeclared, declared_layout, declares
 
 __all__ = ['PythonTree', 'native_stage', 'owner_of_name', 'owner_of_path', 'package_path', 'python_tree', 'sibling_hop']
 

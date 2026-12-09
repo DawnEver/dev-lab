@@ -55,11 +55,13 @@ __all__ = [
     'MERGE_TREE_GIT',
     'PINNED_RUST',
     'association_refusal',
+    'broken_toolchain',
     'follow_uv',
     'login_files',
     'login_line',
     'merge_tree_refusal',
     'runs',
+    'said',
     'store_problem',
     'tool_plan',
 ]
@@ -81,6 +83,19 @@ INSTALLERS: Final = {
 
 #: Installs the toolchain the checkout's ``rust-toolchain.toml`` pins (rustup reads it from the working directory).
 PINNED_RUST: Final = 'rustup toolchain install'
+
+#: rustup's word for a toolchain an interrupted install left half-written (measured 2026-12-06: a full quota cut the
+#: install short, and every env build then failed in maturin's ``cargo metadata``).
+_BROKEN_TOOLCHAIN: Final = re.compile(
+    r"missing manifest in toolchain '(?P<a>[^']+)'|toolchain '(?P<b>[^']+)' is not installed"
+)
+
+
+def broken_toolchain(text: str) -> str:
+    """The rust toolchain *text* (a probe's or a build's output) reports corrupt or missing; ``''`` when none."""
+    found = _BROKEN_TOOLCHAIN.search(text)
+    return (found['a'] or found['b']) if found else ''
+
 
 #: The tools every account needs whatever its repos declare: ``uv`` runs every tick, ``rclone`` every store (D76).
 ALWAYS: Final = ('uv', 'rclone')
@@ -114,6 +129,23 @@ def runs(sh: Sequence[str], environment: str, tool: str) -> bool:
             return False
         return done.returncode == 0
     return False
+
+
+def said(sh: Sequence[str], environment: str, tool: str) -> str:
+    """What ``<tool> --version`` printed (stdout and stderr) under *environment*: why a probe of :func:`runs` failed."""
+    try:
+        done = _door.run(
+            [*sh, f'{environment}; {shlex.quote(tool)} --version'],
+            capture_output=True,
+            text=True,
+            encoding='utf-8',
+            errors='replace',
+            timeout=_PROBE_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as why:
+        return str(why)
+    return done.stdout + done.stderr
 
 
 def login_files(home: Path) -> list[Path]:

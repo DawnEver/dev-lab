@@ -58,3 +58,7 @@ def _login(client: Client) -> str:
         return client.whoami()
     except ForgeCallFailed:
         return '<this account>'
+
+
+# the refusal and its door, split from forgeci at the module-size band (2026-11-29)
+__provenance__ = ('original',)

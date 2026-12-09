@@ -2,7 +2,7 @@
 
 User ruling 2026-11-24 (v1-migration D35): the family spells US English. The config is ONE file dev-lab ships
 (:data:`~dev_lab.dev.spelling.CONFIG`), never a per-repo copy; dated memory written before the ruling is
-history and stays as written (:data:`~dev_lab.dev.spelling.MEMORY_CUTOFF`).
+history and stays as written (:data:`~dev_lab.dev.memoryentry.MEMORY_CUTOFF`).
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ import numpy as np
 import pytest
 
 from dev_lab.dev import spelling, verifysteps
+from dev_lab.dev.memoryentry import MEMORY_CUTOFF
 from dev_lab.dev.reports import read_lint
 
 _GIT = shutil.which('git') or 'git'
@@ -65,7 +66,7 @@ def test_us_spelling_passes(tmp_path: Path) -> None:
 
 
 def test_memory_dated_before_the_cutoff_is_history_and_unchecked(tmp_path: Path) -> None:
-    day = spelling.MEMORY_CUTOFF
+    day = MEMORY_CUTOFF
     old = f'.claude/memory/{day.year}/{day.month:02}/{day.day - 1:02}/entry.md'
     new = f'.claude/memory/{day.year}/{day.month:02}/{day.day:02}/entry.md'
     assert _check(_repo(tmp_path / 'old', {old: 'the colour\n'})) == spelling.CLEAN
@@ -120,7 +121,7 @@ def test_a_marked_block_is_not_checked(tmp_path: Path) -> None:
 
 
 def test_the_cutoff_is_the_ruling_date() -> None:
-    assert date(2026, 11, 24) == spelling.MEMORY_CUTOFF
+    assert date(2026, 11, 24) == MEMORY_CUTOFF
 
 
 def test_the_one_config_is_us_english() -> None:

@@ -41,7 +41,9 @@ def repo(tmp_path: Path) -> tuple[Path, dict[str, str]]:
     main = _commit(
         root, {'cases/x/references.lock': f'[[object]]\nsha256 = "{MAIN}"\n[[object]]\nsha256 = "{ABSENT}"\n'}
     )
-    side = _commit(root, {'cases/y/references.lock': f'{{"sha256": "{KEPT}"}}\n', 'uv.lock': f'hash = "{LOOSE}"\n'})
+    side = _commit(
+        root, {'cases/y/references.lock': f'{{"sha256": "{KEPT}"}}\n', 'uv.lock': f'hash = "sha256:{LOOSE}"\n'}
+    )
     _git(root, 'reset', '-q', '--hard', main)
     return root, {'main': main, 'pr/side': side}
 
@@ -215,3 +217,57 @@ def test_the_family_table_is_read_from_the_oraclegc_section() -> None:
         oraclegc.family_patterns({'repos': {'frozen': {'roots': [{'key': 'sha256'}]}}})
     with pytest.raises(oraclegc.PatternRefused, match='holds only repos'):
         oraclegc.family_patterns({'roots': []})
+
+
+LOCKED = ('1' * 64, '2' * 64, '3' * 64)
+
+
+@pytest.fixture
+def three_locks(tmp_path: Path) -> tuple[Path, dict[str, str]]:
+    """The offline control: three objects, each named by a different lock only."""
+    root = tmp_path / 'gamma'
+    root.mkdir()
+    _git(root, 'init', '-q')
+    sha = _commit(root, {
+        'data/cases/a/references.lock': f'{{"sha256": "{LOCKED[0]}"}}\n',
+        'tests/baselines.lock': f'{{"name": "t", "sha256": "{LOCKED[1]}"}}\n',
+        'migration/baselines.lock': f'{{"name": "m", "object": "{LOCKED[2]}"}}\n',
+    })  # fmt: skip
+    return root, {'main': sha}
+
+
+def test_every_tracked_object_lock_is_a_root_by_default(three_locks: tuple[Path, dict[str, str]]) -> None:
+    root, heads = three_locks
+    store = FakeStore([_row(sha, 1, 9) for sha in LOCKED])
+    found = report({'gamma': root}, FakeForge({'gamma': heads}), store, now=NOW)
+    assert found.unreferenced == ()
+    assert found.referenced == 3
+
+
+def test_a_named_lock_only_adds_to_the_root_set(three_locks: tuple[Path, dict[str, str]]) -> None:
+    root, heads = three_locks
+    store = FakeStore([_row(sha, 1, 9) for sha in LOCKED])
+    found = report({'gamma': root}, FakeForge({'gamma': heads}), store, now=NOW, names=('baselines.lock',))
+    assert found.unreferenced == ()
+
+
+def test_the_report_lists_the_lock_files_it_rooted(three_locks: tuple[Path, dict[str, str]]) -> None:
+    root, heads = three_locks
+    found = report({'gamma': root}, FakeForge({'gamma': heads}), FakeStore([]), now=NOW)
+    text = render(found, now=NOW)
+    for path in ('data/cases/a/references.lock', 'tests/baselines.lock', 'migration/baselines.lock'):
+        assert f'- `gamma:main:{path}`' in text
+
+
+def test_apply_refuses_a_repo_with_no_declared_lock_list(
+    three_locks: tuple[Path, dict[str, str]], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = three_locks
+    monkeypatch.setattr(oraclegc, 'repos', lambda: {'gamma': root})
+    assert oraclegc.main(['apply']) == 1
+    err = capsys.readouterr().err
+    assert 'gamma: declares no [tool.dev_lab.oraclegc] locks' in err
+    assert 'pyproject.toml' in err
+    _commit(root, {'pyproject.toml': '[tool.dev_lab.oraclegc]\nlocks = ["**/*.lock"]\n'})
+    assert oraclegc.undeclared_locks({'gamma': root}) == []
+    assert oraclegc.main(['apply']) == 1, 'a declared list still deletes nothing until the D86 ruling'

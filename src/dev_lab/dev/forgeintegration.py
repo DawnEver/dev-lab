@@ -393,3 +393,6 @@ def main(
     for line in lines or ['no open child branch']:
         emit(f'[integration] {line}')
     return 0
+
+
+__provenance__ = ('original',)

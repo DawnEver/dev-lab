@@ -407,6 +407,11 @@ def test_a_worktree_targeting_its_own_main_keeps_the_worktree_cause(tmp_path) ->
     with pytest.raises(ValueError, match='a worktree may not mutate main') as refused:
         _dep_project.target_root(main, lane)
     assert 'only from that checkout' not in str(refused.value)
+    target = main.resolve()
+    assert str(refused.value) == (
+        f'a worktree may not mutate main at {target}; bootstrap its own environment, or build the primary '
+        f"checkout's from inside it: cd {target} && {sys.executable} -m dev_lab.dev.dep --bootstrap {target}"
+    )
 
 
 def test_an_unknown_extra_refuses_before_sync(tmp_path) -> None:

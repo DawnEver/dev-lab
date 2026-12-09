@@ -46,7 +46,6 @@ from typing import TYPE_CHECKING, Final
 from lab_commons.log import emit
 
 from dev_lab.dev import depcites, deptable, pyfacts, rustdeps
-from dev_lab.dev._layout_table import Layout, LayoutNotDeclared, declared_layout, declares
 from dev_lab.dev._ownerdag_python import JSON_FLAG, elsewhere, runs_here
 from dev_lab.dev._ownerdag_tree import (
     PythonTree,
@@ -58,6 +57,7 @@ from dev_lab.dev._ownerdag_tree import (
     sibling_hop,
 )
 from dev_lab.dev.deptable import ALL, Declared, DependenciesError, Grant, edge_to, hop
+from dev_lab.dev.layout_table import Layout, LayoutNotDeclared, declared_layout, declares
 from dev_lab.dev.rules import tracked_files
 from dev_lab.dev.rustdeps import CRATES
 

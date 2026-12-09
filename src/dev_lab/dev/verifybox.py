@@ -14,7 +14,8 @@ the workers that claim declared (:func:`claimed_width` of the box's ``CPU_ENV``)
 
 :func:`ended_in_the_box` reads the box's RECORD back (``--outcome``, never the exit code, which is pytest's own):
 a refusal means nothing ran (raised, so the door reports INCONCLUSIVE naming the holder), a kill means the
-run was cut short and no record means the box itself crashed (each a truncation).
+run was cut short and no record means the box itself crashed (each a truncation). While the box queues the run,
+:func:`announced_queue` says whom it waits for and until when, at least once a minute: no wait is silent.
 """
 
 from __future__ import annotations
@@ -24,12 +25,17 @@ import importlib.util
 import itertools
 import math
 import os
+import sqlite3
 import sys
-from collections.abc import Mapping, Sequence
+import threading
+import time
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
-from lab_commons.box import CPU_ENV, GB, Capacity, ProcessEnd, Refused, command, inside_a_claim, read_ended
+from lab_commons.box import CPU_ENV, GB, Capacity, Holding, ProcessEnd, Refused, command, inside_a_claim, read_ended
 from lab_commons.box.ledger import holdings
 from lab_commons.box.supply import Reading, room
 from lab_commons.compute import learned
@@ -45,16 +51,22 @@ from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.platformparts import origin_url
 
 __all__ = [
+    'AT_CLAIM_SHARE',
     'MEASURE_WAIT_S',
+    'QUEUE_NOTICE_S',
     'SELECTION_WALL_S',
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
+    'announced_queue',
+    'box_what',
     'boxed',
+    'claimed_mem_gb',
     'claimed_width',
     'declared_wall_s',
     'declared_worker_gb',
     'ended_in_the_box',
     'free_room',
+    'holders_line',
     'learn_ended',
     'selection_demand',
     'selection_files',
@@ -225,18 +237,51 @@ def selection_producer(files: Sequence[str]) -> str:
     return 'verify:' + hashlib.sha256('|'.join(sorted(files)).encode()).hexdigest()[:16]
 
 
-def learn_ended(root: Path, argv: Sequence[str], record: Path | None) -> None:
-    """Keep what the box measured of this selection's whole tree, by how it ended.
+#: The share of its memory claim a nonzero exit's peak must reach to have died OUT OF MEMORY at that claim. On
+#: Windows the job's commit limit fails an allocation rather than the box killing the tree, so an xdist worker
+#: dies ('node down: Not properly terminated') and the record says ``exit`` (c163894, a 1.453 GB claim).
+AT_CLAIM_SHARE: Final = 0.9
+
+
+def claimed_mem_gb(argv: Sequence[str]) -> float:
+    """The ``--mem-gb`` a boxed *argv* (:func:`lab_commons.box.command`) claims; ``0.0`` unboxed."""
+    for flag, value in itertools.pairwise(argv):
+        if flag == '--':
+            break
+        if flag == '--mem-gb':
+            return float(value)
+    return 0.0
+
+
+def learn_ended(root: Path, argv: Sequence[str], record: Path | None, *, claim_gb: float = 0.0) -> tuple[str, ...]:
+    """Keep what the box measured of this selection's whole tree, by how it ended; the out-of-memory cause, named.
 
     ``record_run`` prices only an exit and a memory kill (a floor that grows): a run the wall cut stopped
-    mid-climb teaches nothing, so it never refuses the next measure for memory it was never shown to need.
+    mid-climb teaches nothing, so it never refuses the next measure for memory it was never shown to need. A
+    nonzero exit whose peak reached :data:`AT_CLAIM_SHARE` of its *claim_gb* died out of memory AT that claim
+    (a worker's allocation failed under the limit): it is learned as a memory kill, so the next claim is the next
+    size, and returned as the truncation naming the size and the doors.
     """
     ended = None if record is None else read_ended(record)
     if not isinstance(ended, ProcessEnd) or ended.peak_mem_bytes <= 0:
-        return
-    run = learned.Run(ended.peak_mem_bytes / GB, ended.cpu_s, max(ended.wall_s, 1e-3))
-    producer = selection_producer(selection_files(root, argv))
-    learned.record_run(_repo(root), producer, (), run, ended=ended.reason)
+        return ()
+    peak_gb = ended.peak_mem_bytes / GB
+    failed = ended.reason == 'exit' and ended.returncode != 0
+    starved = failed and claim_gb > 0 and peak_gb >= AT_CLAIM_SHARE * claim_gb
+    run = learned.Run(max(peak_gb, claim_gb) if starved else peak_gb, ended.cpu_s, max(ended.wall_s, 1e-3))
+    files = selection_files(root, argv)
+    repo, producer = _repo(root), selection_producer(files)
+    learned.record_run(repo, producer, (), run, ended=learned.MEMORY_KILLED if starved else ended.reason)
+    if not starved:
+        return ()
+    nxt = selection_mem_gb(repo, files, 1)
+    why = (
+        f'pytest ran out of memory at {claim_gb:g} GiB: it exited {ended.returncode} at a peak of {peak_gb:.3f} GiB '
+        f'of that claim (an xdist worker that died "node down" here died of it, collection included). Learned: the '
+        f'next run claims {nxt:g} GiB. Door: re-run verify (it asks the next size), or declare the measured peak '
+        f'in pyproject.toml [tool.dev_lab.verify] worker_mem = "<size> GiB".'
+    )
+    return (why,)
 
 
 def claimed_width(argv: Sequence[str], cpu: str | None, *, xdist: bool) -> list[str]:
@@ -305,10 +350,76 @@ def boxed(root: Path, argv: list[str], *, queue_s: float, outcome: Path) -> tupl
         declared_wall_s(root),
         queue_s,
         key=f'verify:{root}',
-        what=f'verify:{run_owner(root)}',
+        what=box_what(root),
         outcome=outcome,
         capacity=size,
     ), outcome
+
+
+def box_what(root: Path) -> str:
+    """The name *root*'s verify claims and queues under on the box ledger."""
+    return f'verify:{run_owner(root)}'
+
+
+#: The longest a queued verify stays silent, in seconds: it says whom it waits for at least this often.
+QUEUE_NOTICE_S: Final = 60.0
+
+
+def _when(epoch: float) -> str:
+    return datetime.fromtimestamp(epoch, UTC).isoformat(timespec='seconds')
+
+
+def holders_line(held: Sequence[Holding], *, mine: str) -> str:
+    """Who holds the box besides *mine*, the first to free its room first: ``what (pid N) until <time>, ...``."""
+    others = sorted((h for h in held if h.what != mine), key=lambda h: h.deadline)
+    named = ', '.join(f'{h.what} (pid {h.pid}) until {_when(h.deadline)}' for h in others)
+    return named or 'no claim on the ledger (the room is held outside it)'
+
+
+@contextmanager
+def announced_queue(
+    what: str,
+    queue_s: float,
+    *,
+    every_s: float = QUEUE_NOTICE_S,
+    read: Callable[[], Sequence[Holding]] = holdings,
+) -> Generator[None]:
+    """Say, every *every_s* while *what* waits in the box queue, whom it waits for and when it gives up.
+
+    The box's own ``_wait`` prints once (STUCK AT THE HEAD) and then nothing until its refusal: an agent read
+    that silence as a run. Admission is read off the ledger (a NEW claim named *what*), never off the child's text.
+    """
+    gives_up = time.time() + queue_s
+    stop = threading.Event()
+    try:  # a claim of the same name already held (a sibling run of this tree) is not this run's admission
+        before: set[int] | None = {h.id for h in read() if h.what == what}
+    except OSError, sqlite3.Error:
+        before = None
+
+    def watch() -> None:
+        if before is None:
+            return
+        while not stop.wait(min(every_s, 10.0)) and time.time() < gives_up:
+            try:
+                held = read()
+            except OSError, sqlite3.Error:
+                return
+            if any(h.what == what and h.id not in before for h in held):
+                return
+            emit(
+                f'verify: QUEUED for the box -- {what} waits for {holders_line(held, mine=what)}; '
+                f'it gives up at {_when(gives_up)}',
+                err=True,
+                flush=True,
+            )
+
+    thread = threading.Thread(target=watch, name='verify-queue', daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join(timeout=5)
 
 
 def _repo(root: Path) -> str:

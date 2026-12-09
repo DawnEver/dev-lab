@@ -29,18 +29,17 @@ from pathlib import Path
 
 from dev_lab.dev.planrunoffer import reproved
 from dev_lab.dev.sshholdstate import audit
-from dev_lab.dev.sshholdwire import HoldRefused
+from dev_lab.dev.sshholdwire import HoldRefused, PendingCode
 from dev_lab.dev.sshholdwire import held as live_hold
 from dev_lab.ops.consent.client import grant_plan
 from dev_lab.ops.consent.credential import ConsentRefused
-from dev_lab.ops.consent.door import CODE_PREFLIGHT_FRESH_S, green_age
 from dev_lab.ops.consent.plan import not_registered, parsed, unregistered
 
 __all__ = ['offered', 'open_planned']
 
 
 def open_planned(
-    hours: float, code: str, plan: Path, shown: str, *, routes: Callable[[str], tuple[str, ...]],
+    hours: float, code: str | PendingCode, plan: Path, shown: str, *, routes: Callable[[str], tuple[str, ...]],
     grant: Callable[[Path, str, str, str], list[Path]] = grant_plan,
     opener: Callable[..., str],
     clock: Callable[[], float] = time.monotonic,
@@ -57,7 +56,11 @@ def open_planned(
     other. Only once EVERY host is held does the code go to the issuer. A host that fails is a line naming it, and
     the code never reaches the issuer: the hosts that opened stay held, so the same command with a new code reuses
     them and spends that code on the failed hosts and the issuer -- the code is never sent twice to one verifier.
+
+    A :class:`PendingCode` (``--code-from``) is read once, by the first holder to warm; *received* then comes from
+    it, else it is when a *code* string was given.
     """
+    pending = code if isinstance(code, PendingCode) else PendingCode.given(code, received)
     found = parsed(json.loads(plan.read_text(encoding='utf-8')))
     if stale := unregistered(found):
         msg = f'the plan was not granted, no code sent: {not_registered(stale)}'
@@ -66,7 +69,7 @@ def open_planned(
 
     def one(dest: str) -> None:
         try:
-            said[dest] = opener(dest, hours, code, ssh=routes(dest))
+            said[dest] = opener(dest, hours, pending, ssh=routes(dest))
         except (HoldRefused, OSError) as refused:
             said[dest] = f'{dest}: NOT opened ({refused})'
 
@@ -82,12 +85,13 @@ def open_planned(
             f'that opened stay held -- re-run this same open with a new code: it opens {failed} and grants the plan'
         )
         return False, lines
-    given = clock()
+    text = pending.get()  # every host held already: read now, and sent at once
+    given, received = clock(), pending.received
     lines.append(
         f'code sent to the issuer {given - (given if received is None else received):.1f} s after it was given'
     )
     try:
-        written = grant(plan, shown, code, found.hosts[0])
+        written = grant(plan, shown, text, found.hosts[0])
     except ConsentRefused as refused:
         msg = f'the plan was not granted (every host is held): {refused}'
         raise HoldRefused(msg) from refused
@@ -96,9 +100,8 @@ def open_planned(
 
 
 def offered(
-    plan: Path, steps: Path | None = None, *, code_given: bool = False,
+    plan: Path, steps: Path | None = None, *,
     rerun: Callable[[Path, Path | None], list[str]] | None = None, held: Callable[[str], bool] | None = None,
-    home: Path | None = None, now: float | None = None,
 ) -> str:  # fmt: skip
     """Run *plan*'s preflight NOW, before its code is read; not green refuses ``no code used``, as :class:`HoldRefused`.
 
@@ -106,25 +109,13 @@ def offered(
     Every plan host is first proven LIVE-held or cleared (:func:`.sshholdwire.held`), so green means each host is
     reached through a live hold or is one the code will open -- never a dead hold read as reused.
 
-    A code GIVEN IN ADVANCE (*code_given*) is already counting down: a green recorded for the SAME digest within
-    :data:`~dev_lab.ops.consent.door.CODE_PREFLIGHT_FRESH_S` stands in for the re-run. Older (or none), the door
-    re-runs the preflight HERE and the code is sent right after it (issue #1064: refusing it unspent and asking the
-    user to re-run preflight wasted two codes); only a fresh preflight that is not green refuses it, ``no code used``.
-    A code asked at the prompt (asked only after this returns) always runs the preflight. Returns the line saying
-    which.
+    The code is asked only after this returns (READY, :func:`dev_lab.ops.consent.client.await_code`), so the
+    preflight always runs here; a code given in advance, which a re-run would have spent, no longer exists.
     """
     try:
         found = parsed(json.loads(plan.read_text(encoding='utf-8')))
         for dest in found.hosts:
             (held or live_hold)(dest)  # a dead hold goes BEFORE the preflight: its host is then one the code opens
-        if code_given:
-            age = green_age(found, home=home, now=now)
-            if age is not None and age <= CODE_PREFLIGHT_FRESH_S:
-                return f'preflight: recorded green {age:.0f} s ago (within {CODE_PREFLIGHT_FRESH_S:.0f} s): not re-run'
-            why = 'none recorded' if age is None else f'the recorded green was {age:.0f} s old'
-            (rerun or reproved)(plan, steps)
-            return (f'preflight: re-run here before the given code ({why}, past {CODE_PREFLIGHT_FRESH_S:.0f} s), '
-                    'green: the code is sent now')  # fmt: skip
         (rerun or reproved)(plan, steps)
     except (ConsentRefused, OSError, ValueError) as refused:
         raise HoldRefused(str(refused)) from refused

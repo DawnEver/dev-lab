@@ -29,8 +29,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from dev_lab.dev.codeplace import is_archived
-from dev_lab.dev.ephemeralrefs import DATED_MEMORY, Citation, Escapes, judge
+from dev_lab.dev.ephemeralrefs import Citation, Escapes, judge
 from dev_lab.dev.family import declared_table
+from dev_lab.dev.memoryentry import DATED_MEMORY
 from dev_lab.dev.rules import tracked_files
 
 if TYPE_CHECKING:

@@ -28,11 +28,12 @@ _PACKAGE: Final = Path(deploy.__file__).parent
 _SCHEDULER_DOORS: Final = {
     ('deploy.py', '_cron'): 'the serving deploy phase (only phases_of(serves=True) holds it)',
     ('deploy.py', 'deploy'): '`deploy --remove`: the explicit door dropping our marked lines',
-    ('deploy.py', '_uncron'): 'a non-serving deploy: writes no line, only removes a marked one left behind',
     ('cipause.py', 'ci_pause'): 'ci-pause of a serving account (refused unless the machine file serves)',
     ('cipause.py', 'ci_resume'): 'ci-resume of a serving account',
     ('drift.py', 'account_drift'): 'reads crontab only behind its VERIFICATION gate',
     ('steps.py', 'crontab'): 'the one writer every door above calls',
+    ('steps.py', 'uncrontab'): 'a non-serving deploy: writes no line, only removes a marked one left behind',
+    ('tickquota.py', '_sweep'): 'reads crontab only, so the quota sweep never removes a tree a cron line names',
 }
 _TOUCHES: Final = ('crontab', 'cron_lines')
 
