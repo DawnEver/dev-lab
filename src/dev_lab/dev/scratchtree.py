@@ -19,10 +19,11 @@ from typing import TYPE_CHECKING
 import lab_commons.launch as _door
 from lab_commons.proc import kill_process_tree
 
-from dev_lab.dev import heavybox, nativelane, venvcurrent, venvfollow
+from dev_lab.dev import heavybox, nativelane, sessionworktrees, venvcurrent, venvfollow
 from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
+from dev_lab.dev.native_session import session_of
 from dev_lab.dev.reclaim import (
     LIVE_REASON,
     declared_generated,
@@ -214,7 +215,15 @@ def _lane_refusal(main: Path, tree: Path, branch: str) -> str | None:
 
 
 def lane(
-    root: Path, name: str, branch: str, base: str, *, home: Path | None = None, venv: Callable[[Path], int] = bootstrap
+    root: Path,
+    name: str,
+    branch: str,
+    base: str,
+    *,
+    home: Path | None = None,
+    venv: Callable[[Path], int] = bootstrap,
+    session: Callable[[], str] = session_of,
+    cap: Callable[[], int | None] = sessionworktrees.declared_cap,
 ) -> str:
     """Make the lane ``<home>/<name>`` on a NEW *branch* cut from *base*, bootstrap its venv and wire its hooks.
 
@@ -226,12 +235,14 @@ def lane(
     if isinstance(place, str):
         return place
     main, tree = place
-    if (refused := _lane_refusal(main, tree, branch)) is not None:
+    owner, capped = sessionworktrees.claim(main, session, cap)
+    if (refused := _lane_refusal(main, tree, branch) or capped) is not None:
         return f'refused: {refused}'
     added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
     if added is None:
         return f'refused: {why}{_rolled_back(main, tree, branch)}'
     unbare(tree)
+    sessionworktrees.mark(tree, owner)
     try:
         exited = venv(tree)
     except subprocess.TimeoutExpired:

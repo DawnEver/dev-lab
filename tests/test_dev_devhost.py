@@ -100,12 +100,20 @@ def test_a_dev_host_file_passes_with_its_family(tmp_path: Path) -> None:
         (HOST.replace('[dev]\n', '[dev]\nref = "main"\n', 1), 'restates'),
         (HOST + '\n[consent]\nendpoint = "consent@elsewhere"\n', 'consent.endpoint restates'),
         (HOST + '\n[bogus_table]\nx = 1\n', 'bogus_table'),
+        (HOST.replace('[dev]\n', '[dev]\nsession_worktrees = "1"\n', 1), 'session_worktrees'),
+        (HOST.replace('[dev]\n', '[dev]\nsession_worktrees = 0\n', 1), 'session_worktrees'),
     ],
 )
 def test_a_dev_host_defect_is_refused_by_name(tmp_path: Path, host: str, named: str) -> None:
     clone = _clone(tmp_path, host)
     found = check_host(clone / 'hosts/ws.toml', clone / 'family.toml')
     assert [line for line in found if named in line], found
+
+
+def test_a_host_session_worktree_cap_passes_and_is_declared(tmp_path: Path) -> None:
+    clone = _clone(tmp_path, HOST.replace('[dev]\n', '[dev]\nsession_worktrees = 1\n', 1))
+    assert check_host(clone / 'hosts/ws.toml', clone / 'family.toml') == []
+    assert devhost.declared(clone / 'hosts/ws.toml', clone / 'family.toml')['session_worktrees'] == 1
 
 
 def test_a_host_forge_login_equal_to_the_family_one_is_refused(tmp_path: Path) -> None:

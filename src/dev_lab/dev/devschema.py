@@ -54,7 +54,12 @@ SCHEMA: Final = {
     'helpers': dict, 'channels': dict, 'bridge': dict, 'hooks': str, 'default': dict, 'apps': list,
     'client_keys': list, 'hostname': str, 'forge_reach': list, 'servers': dict,
     'operates_servers': bool, 'hpc_reach': dict, 'uv_cache': str, 'uv_python': str, 'native_build_env': dict,
+    'session_worktrees': int,
 }  # fmt: skip
+#: ``[dev] session_worktrees``: the most live linked worktrees one agent session holds per checkout -- the family
+#: default in ``family.toml``, a host may declare its own; enforced when a lane is cut
+#: (:mod:`dev_lab.dev.sessionworktrees`). Undeclared: no cap.
+SESSION_WORKTREES: Final = 'session_worktrees'
 #: ``[dev] forge_reach``: the transports this machine reaches the forge's approval doors (consent, break-glass) by,
 #: in its order of preference -- ``ssh`` (port 22) and/or ``https`` (443, :mod:`dev_lab.ops.httpsdoor`). Undeclared
 #: is ``["ssh"]``. Rendered as the machine file's ``[devhost] forge_reach``; read by
@@ -249,11 +254,18 @@ def _bridge(table: Mapping[str, Any], where: str) -> list[str]:
     return found
 
 
+def _cap_defects(table: Mapping[str, Any], where: str) -> list[str]:
+    cap = table.get(SESSION_WORKTREES)
+    if isinstance(cap, int) and not isinstance(cap, bool) and cap < 1:
+        return [f'{where}.{SESSION_WORKTREES} = {cap} must be a positive count of worktrees']
+    return []
+
+
 def _shape(table: Mapping[str, Any], where: str) -> list[str]:
     """Defects of one ``[dev]`` table (host or family) by itself."""
     found = [f'{where}: {said}' for said in family().refusals('field', table, '[dev]')]
     live = {key: value for key, value in table.items() if family().refusal('field', key, '[dev]') is None}
-    found += _typed(live, SCHEMA, where)
+    found += _typed(live, SCHEMA, where) + _cap_defects(table, where)
     hpc = table.get('hpc', [])
     if not (isinstance(hpc, list) and all(isinstance(role, str) and role for role in hpc)):
         found.append(f'{where}.hpc must list account role names (e.g. ["research"]), or be [] for none')

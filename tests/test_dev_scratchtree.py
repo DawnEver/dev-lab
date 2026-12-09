@@ -399,3 +399,31 @@ def test_a_bootstrap_never_admitted_is_backstopped_past_the_box_own_queue_bound(
     got, killed = _bootstrapped(monkeypatch, tmp_path, runs_s=bound + 60, admitted_at=float('inf'))
     assert isinstance(got, subprocess.TimeoutExpired), got
     assert killed == [4242]
+
+
+def test_a_session_at_its_worktree_cap_is_refused_a_new_lane_naming_the_cap_and_door(tmp_path: Path) -> None:
+    """SESSION-WORKTREE-CAP: ``[dev] session_worktrees`` bounds the live lanes one session holds in a checkout."""
+    work = _repo(tmp_path)
+
+    def cut(name: str, session: str) -> str:
+        return lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: session, cap=lambda: 1)
+
+    assert cut('first', 'sess-a').startswith('made')
+    refused = cut('second', 'sess-a')
+    assert _refused(refused, 'session_worktrees = 1'), refused
+    assert 'first' in refused
+    assert '--remove first' in refused
+    assert not (work / '.claude' / 'worktrees' / 'second').exists()
+    assert cut('other', 'sess-b').startswith('made'), 'another session holds its own count'
+    _run(work, 'worktree', 'remove', '--force', str(work / '.claude' / 'worktrees' / 'first'))
+    assert cut('second', 'sess-a').startswith('made'), 'a removed lane frees its seat'
+
+
+def test_no_declared_cap_or_no_session_cuts_freely(tmp_path: Path) -> None:
+    work = _repo(tmp_path)
+    for name in ('a', 'b'):
+        made = lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: 's', cap=lambda: None)
+        assert made.startswith('made'), made
+    for name in ('c', 'd'):
+        made = lane(work, name, f'pr/x/{name}', 'HEAD', venv=lambda _: 0, session=lambda: '', cap=lambda: 1)
+        assert made.startswith('made'), made
