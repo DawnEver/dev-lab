@@ -24,7 +24,6 @@ repos = []
 [ops.breakglass]
 account = "breakglass"
 keys = ["ssh-ed25519 AAAA agent"]
-repos = ["https://gitea.example/owner/alpha.git"]
 state = "/var/lib/forge-breakglass"
 log = "/var/log/forge-breakglass/audit.log"
 wave_ceiling = "24 h"
@@ -50,6 +49,7 @@ _PLANTED = {
     ('breakglass', 'max_merges'): ('glass', f'{_CAP} = 20'),
     ('breakglass', 'lockout_after'): ('glass', 'lockout_after = 5'),
     ('breakglass', 'lockout_minutes'): ('glass', 'lockout_minutes = 15.0'),
+    ('breakglass', 'repos'): ('glass', 'repos = ["https://gitea.example/owner/alpha.git"]'),
     ('forge', 'read_only'): ('tail', '[ops.forge]\nadmin = "admin"\nread_only = ["server-reader"]'),
 }
 

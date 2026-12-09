@@ -19,7 +19,7 @@ import pytest
 from lab_commons.hpc.cluster import Runner
 from lab_commons.hpc.grants import Grant
 
-from dev_lab.dev.hpcaccount import look, lookcheckout, lookmodule, lookslurm
+from dev_lab.dev.hpcaccount import look, lookcheckout, lookmodule, lookproc, lookslurm
 from dev_lab.dev.hpcaccount.fleet import Target
 from dev_lab.dev.hpcaccount.lookmodule import LICENSE_SOURCE
 from dev_lab.dev.hpcaccount.prep import ASSOC_COMMAND, NO_ROUTE
@@ -268,6 +268,65 @@ def test_runs_shows_each_runs_ages_repo_record_and_the_run_files_and_queue() -> 
                  'squeue --me'):  # fmt: skip
         assert read in line
     assert not _WRITES.search(line)
+
+
+def test_code_reads_the_imported_dev_lab_its_staleness_the_kit_head_and_the_venv_link() -> None:
+    line = look.command_of('code', '', ROOT)
+    assert 'dev_lab.__file__' in line
+    assert 'staleness' in line
+    assert f'git -C {ROOT}/repos/dev-lab rev-parse HEAD' in line
+    assert f'readlink -f {ROOT}/repos/dev-lab/.venv' in line
+
+
+@pytest.mark.parametrize('what', ['proc', 'stack'])
+@pytest.mark.parametrize('pid', ['', 'abc', '12;rm -rf ~', '$(id)', '-1', '0', '1 2', '1e3', '١٢'])
+def test_a_pid_read_refuses_a_non_integer_pid(what: str, pid: str) -> None:
+    with pytest.raises(ValueError, match=r'^look: .*look \.\.\. ticks'):
+        look.command_of(what, pid, ROOT)
+
+
+@pytest.mark.parametrize('what', ['proc', 'stack'])
+def test_a_pid_read_walks_to_a_tick_holder_before_it_reads(what: str) -> None:
+    line = look.command_of(what, '4242', ROOT)
+    guard, _, _ = line.partition(lookproc.OUTSIDE_TICK)
+    assert f'{ROOT}/serve' in guard
+    assert '.lock.holder' in guard
+    assert 'ps -o ppid= -p' in guard
+    assert 'p=4242' in guard
+
+
+def test_proc_reads_state_wchan_and_bounded_fds() -> None:
+    line = look.command_of('proc', '4242', ROOT)
+    assert 'ps -o pid,stat,%cpu,etime,wchan:30 -p 4242' in line
+    assert 'cat /proc/4242/wchan' in line
+    assert f'ls -l /proc/4242/fd 2>&1 | head -n {lookproc.FD_LINES}' in line
+
+
+def test_stack_dumps_with_py_spy_and_falls_back_to_proc() -> None:
+    line = look.command_of('stack', '4242', ROOT)
+    assert 'py-spy dump --pid 4242' in line
+    assert 'uvx py-spy dump --pid 4242' in line
+    assert 'py-spy unavailable' in line
+    assert lookproc.proc_command(4242) in line
+
+
+@pytest.mark.parametrize('what', ['proc', 'stack'])
+def test_a_pid_outside_the_ticks_tree_is_refused_naming_the_door(monkeypatch: pytest.MonkeyPatch, what: str) -> None:
+    said: list[str] = []
+    fleet = _fleet(monkeypatch, [])
+    fleet['pin'] = lambda _g, _h: lambda _c, _s: f'{lookproc.OUTSIDE_TICK} 999 is not under a tick holder\n'
+    assert look.look('u1', what, '999', say=said.append, **fleet) == 2
+    assert 'look ... ticks' in said[-1]
+
+
+@pytest.mark.parametrize('what', ['proc', 'stack'])
+def test_a_refused_pid_reaches_no_account(monkeypatch: pytest.MonkeyPatch, what: str) -> None:
+    ran: list[str] = []
+    said: list[str] = []
+    fleet = _fleet(monkeypatch, ran)
+    fleet['connect'] = _unreached
+    assert look.look('u1', what, 'x', say=said.append, **fleet) == 2
+    assert ran == []
 
 
 _LMSTAT = """lmutil - Copyright (c) 1989-2023 Flexera. All Rights Reserved.

@@ -43,9 +43,9 @@ __all__ = ['ALL', 'CHECKS', 'DOORS', 'LARGE_DOOR', 'Check', 'main']
 DEFAULT_MAX_KB: Final = 500
 #: What a large-file finding names: keep the file out, or narrow the check where the repo declares it.
 LARGE_DOOR: Final = (
-    'keep it out of git -- recorded data a test compares against goes to the run store '
+    'keep it out of git -- recorded data a test compares against goes to the object store '
     '(`python -m dev_lab.dev.baselines put <file> --name N --test T --command "<cmd>"`, one tests/baselines.lock '
-    'row; docs in dev_lab.dev.baselines) -- or narrow the check in the repo pyproject: a '
+    'lock row; docs in dev_lab.dev.baselines) -- or narrow the check in the repo pyproject: a '
     '[[tool.dev_lab.hooks.pre-commit]] row '
     'id = "filechecks" restating the base run with --exclude large-files=<path regex> or --max-kb N'
 )

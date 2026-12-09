@@ -7,9 +7,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from dev_lab.dev._forge_records import WIP_PREFIXES, draft_title, pull_of
+from dev_lab.dev._forge_records import draft_title, pull_of, ready_title
 from dev_lab.dev.branchset import declared_branchset
 from dev_lab.dev.forgepulls import pr_list
+from dev_lab.dev.forgework import GITHUB
 from dev_lab.dev.lanepolicy import load_policy
 
 if TYPE_CHECKING:
@@ -77,9 +78,9 @@ def pr_edit(
 ) -> PullRequest:
     """Retitle pull request *number* and/or set its body to *body* or add the *append* lines after the one it holds.
 
-    The body is READ before an append, so another writer's text stays. At most one body change; nothing to write at
-    all is refused before any call (consumer v1 #1735: a retitle had no door). A retitle of a PR whose title holds
-    a work-in-progress prefix keeps it, so the edit never readies a Gitea draft.
+    The body is READ before a retitle or append, so another writer's text stays and the draft state is kept: a
+    retitle never readies or drafts a PR (ready is its own decision, forge pr draft). At most one body change;
+    nothing to write at all is refused before any call (consumer v1 #1735: a retitle had no door).
     """
     retitle = (title or '').strip()
     if body is not None and append:
@@ -91,15 +92,31 @@ def pr_edit(
             'or lines (--append-line L)'
         )
         raise ValueError(said)
-    if retitle and client.pr_view(number).title.upper().startswith(WIP_PREFIXES):
-        retitle = draft_title(retitle)  # a retitle never readies a draft: ready is its own decision
-    fields: dict[str, str] = {'title': retitle} if retitle else {}
-    if append:
-        held = client.pr_view(number).body.rstrip('\n')
-        body = '\n'.join([*([held] if held else []), *append]) + '\n'
+    fields: dict[str, str] = {}
+    if retitle or append:
+        held = client.pr_view(number)
+        if retitle:
+            fields['title'] = _retitled(client, held, retitle)
+        if append:
+            previous = held.body.rstrip('\n')
+            body = '\n'.join([*([previous] if previous else []), *append]) + '\n'
     if body is not None:
         fields['body'] = body
     return pull_of(client.call('PATCH', f'{client.repo}/pulls/{number}', fields))
+
+
+def _retitled(client: Client, held: PullRequest, title: str) -> str:
+    """Change the visible title without moving the PR through the draft gate."""
+    title_draft = ready_title(held.title) != held.title
+    if held.draft and (client.backend is not GITHUB or title_draft):
+        return draft_title(title)
+    if ready_title(title) != title:
+        said = (
+            f'pr edit {held.number}: remove the draft marker from --title; '
+            f'use forge pr draft {held.number} to change state'
+        )
+        raise ValueError(said)
+    return title
 
 
 def pr_retarget(client: Client, number: int, base: str, *, allowed: Collection[str], reason: str) -> PullRequest:
