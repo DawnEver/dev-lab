@@ -25,7 +25,7 @@ from dev_lab.dev.forgepulls import comment_list, pr_list
 if TYPE_CHECKING:
     from dev_lab.dev.forgework import Client, PullRequest
 
-__all__ = ['LAND_WORD', 'Resolved', 'Verdict', 'resolve', 'sources', 'verdicts']
+__all__ = ['LAND_WORD', 'Resolved', 'Verdict', 'is_verdict_line', 'resolve', 'sources', 'verdicts']
 
 #: The verdict word a PR lands on; a bare ``LAND`` line says it too.
 LAND_WORD: Final = 'land'
@@ -33,6 +33,11 @@ _FIRST: Final = re.compile(r'FIRST-REVIEW:\s*([a-z-]+)')
 _LAND: Final = re.compile(r'^\W*LAND\b')
 _CITED: Final = re.compile(r'#(\d+)')
 _SHA: Final = re.compile(r'\b(?=[0-9a-f]*\d)[0-9a-f]{7,40}\b')
+
+
+def is_verdict_line(line: str) -> bool:
+    """Whether *line* is a reviewer's verdict line in the family's verdict grammar, whatever its word."""
+    return bool(_FIRST.search(line) or _LAND.match(line))
 
 
 @dataclass(frozen=True)
