@@ -25,7 +25,18 @@ from lab_commons.temp import TEMP_PREFIX
 from dev_lab.dev import buildidentity, gitdirs, heavybox, storage
 from dev_lab.dev.platformparts import origin_url
 
-__all__ = ['asked_jobs', 'fitted', 'main', 'manifest', 'scaled', 'spelled', 'targeted', 'unjobbed']
+__all__ = [
+    'asked_jobs',
+    'fitted',
+    'main',
+    'manifest',
+    'priced',
+    'priced_as',
+    'scaled',
+    'spelled',
+    'targeted',
+    'unjobbed',
+]
 
 _USAGE = 'usage: python -m dev_lab.dev.cargobox -- cargo <command> [args...]'
 
@@ -110,6 +121,35 @@ def manifest(args: Sequence[str], *, root: Path, cwd: Path) -> str:
     return 'Cargo.toml'
 
 
+def priced_as(args: Sequence[str], crate: str) -> str:
+    """The key the run is priced and learned under: *crate* (the manifest), plus the verb and packages it selects.
+
+    ``-p``/``--package`` before cargo's ``--`` narrows the build to those packages, so it is priced by its own
+    measure, not the workspace's (v1 c165803: ``check -p <crate>`` asked 10.7 GB); ``--workspace``/``--all`` or no
+    selection builds the whole manifest.
+    """
+    head = list(args[: list(args).index('--')] if '--' in args else args)
+    if '--workspace' in head or '--all' in head:
+        return crate
+    picked: set[str] = set()
+    for at, one in enumerate(head):
+        if one in {'-p', '--package'} and at + 1 < len(head):
+            picked.add(head[at + 1])
+        elif one.startswith('--package='):
+            picked.add(one[10:])
+        elif one.startswith('-p') and one != '-p':
+            picked.add(one[2:])
+    if not picked:
+        return crate
+    return f'{crate}#{_command(head)} ' + ' '.join(f'-p {one}' for one in sorted(picked))
+
+
+def priced(key: str, crate: str, *, repo: str, source: str) -> dict[str, float]:
+    """The uncapped claim of the run learned under *key* (:func:`priced_as`) on *crate*, cold priced by its scope."""
+    cold = heavybox.CARGO_MEM_GB if key == crate else heavybox.CARGO_PACKAGE_MEM_GB
+    return heavybox.cargo_cost(repo=repo, crate=key, source=source, cap_gb=float('inf'), cold_gb=cold)
+
+
 def targeted(args: Sequence[str], *, root: Path) -> list[str]:
     """*args* building into the machine's bound ``build`` root (``--target-dir`` after the subcommand), else as is.
 
@@ -152,9 +192,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         repo = ''
     crate = manifest(args, root=root, cwd=cwd)
     source = buildidentity.identity((root / crate).parent)
+    key = priced_as(args, crate)
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         usable = heavybox.usable_mem_gb()
-        learned = heavybox.cargo_cost(repo=repo, crate=crate, source=source, cap_gb=float('inf'))
+        learned = priced(key, crate, repo=repo, source=source)
         cost, said = fitted(learned, asked_jobs(args), usable)
         if said:
             emit(said, err=True)
@@ -164,7 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         code = _door.run(run, cwd=cwd, check=False).returncode
         if record is None:
             return code
-        heavybox.learn_cargo(repo, record, crate, source)
+        heavybox.learn_cargo(repo, record, key, source)
         if cut := heavybox.refused(record):
             emit(f'cargobox: {"; ".join(cut)}', err=True)
             return code or 1  # a refusal or a missing record never passes as the box's 0
