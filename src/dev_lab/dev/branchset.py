@@ -50,11 +50,13 @@ from lab_commons.log import emit
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
 from dev_lab.dev._branch_lines import BranchLines, branch_summary, drop_tag, header
+from dev_lab.dev._userwords import APPROVED_FILE_HELP, approval, record_in_utf8
 from dev_lab.dev.branchcensus import short_refs, unpushed_count
 from dev_lab.dev.branchfate import discard, settle
 from dev_lab.dev.checkout import ancestry, authority_for, git_out, origin_branches
 from dev_lab.dev.family import declared_table
 from dev_lab.dev.familymanifest import manifest_text
+from dev_lab.dev.lanepolicy import load_policy
 from dev_lab.dev.reclaim import QUIET_S, reclaim
 from dev_lab.dev.reclaimmemo import Memo
 from dev_lab.dev.venvpath import running_interpreter
@@ -284,9 +286,22 @@ def _bounds(table: dict, manifest: str) -> tuple[bool, float, int | None]:
     return prune, float(idle), ahead
 
 
+def _integration(root: Path) -> frozenset[str]:
+    """*root*'s declared integration branch (``[tool.dev_lab.integrator]``); none when the repo declares none."""
+    try:
+        return frozenset({load_policy(root).integration})
+    except OSError, ValueError:
+        return frozenset()
+
+
 def holders(root: Path, branchset: BranchSet) -> tuple[str, ...]:
-    """The refs whose history makes a tip safe to delete: the trunk's authority and every session."""
-    wanted = [r for s in sorted(branchset.sessions) for r in (f'refs/remotes/origin/{s}', f'refs/heads/{s}')]
+    """The refs whose history makes a tip safe to delete: the trunk's authority, the integration branch, every session.
+
+    The same law as origin's sweep (:mod:`dev_lab.dev._branch_sweep`): a tip integration or the trunk holds is landed,
+    whether or not a session names the integration branch.
+    """
+    named = sorted(branchset.sessions | _integration(root))
+    wanted = [r for s in named for r in (f'refs/remotes/origin/{s}', f'refs/heads/{s}')]
     listed = git_out(root, 'for-each-ref', '--format=%(refname)', *wanted) if wanted else ''
     present = frozenset((listed or '').split())
     return (authority_for(root, branchset.trunk), *(r for r in wanted if r in present))
@@ -425,6 +440,19 @@ def _local_line(
     return f'{"deleted " if done else "FAILED  "} local   {row.name}  ({sha[:10]})'
 
 
+def _discard_door(root: Path, args: argparse.Namespace) -> int:
+    """``--discard BRANCH``: the user's words read whole (never a console's ``????``), its line echoed UTF-8."""
+    record_in_utf8()  # the line echoes the user's --approved words: the record, byte-exact
+    try:
+        words = approval(args.approved, args.approved_file, speaker='branchset')
+    except ValueError as lost:
+        emit(str(lost), err=True)
+        return 2
+    code, line = discard(root, declared_branchset(root), args.discard, words)
+    emit(line)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     """List the merge-and-delete candidates; ``--apply`` deletes the deletable LOCAL ones. Exit 2: unread."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.branchset', description=main.__doc__)
@@ -441,6 +469,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument('--discard', metavar='BRANCH', help='remove ONE unlanded lane: its worktree and local branch')
     parser.add_argument('--approved', default='', help="with --discard: the user's words approving it (required)")
+    parser.add_argument('--approved-file', default='', metavar='PATH', help=f'with --discard: {APPROVED_FILE_HELP}')
     args = parser.parse_args(argv)
     top = git_out(args.root, 'rev-parse', '--show-toplevel')
     if top is None:
@@ -448,9 +477,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     root = Path(top.strip())
     if args.discard:
-        code, line = discard(root, declared_branchset(root), args.discard, args.approved)
-        emit(line)
-        return code
+        return _discard_door(root, args)
     if args.apply:
         emit(header(root), flush=True)
         budget = parse('--budget', args.budget, 'duration')

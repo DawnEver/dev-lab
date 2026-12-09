@@ -55,6 +55,7 @@ from dev_lab.dev.reclaimmemo import Memo, branch_tips
 from dev_lab.dev.reclaimmemo import key as memo_key
 
 __all__ = [
+    'ASIDE',
     'DEFERRED',
     'LIVE_REASON',
     'QUIET_S',
@@ -63,6 +64,7 @@ __all__ = [
     'blockers',
     'declared_generated',
     'delete_whole',
+    'half_removed',
     'orphan_reason',
     'reclaim',
     'reclaimable',
@@ -73,6 +75,12 @@ __all__ = [
     'unlanded_work',
     'untracked_work',
 ]
+
+#: The suffix :func:`delete_whole` moves a tree aside under before deleting it. A directory carrying it is a
+#: deletion ALREADY DECIDED (past the reclaim judgment or the user's approval) that stopped halfway: an interrupted
+#: ``worktrees --remove`` left ``x.reclaiming`` (and, renaming again, ``x.reclaiming.reclaiming``) that git lists
+#: nowhere. The reclaim pass and ``--reap-orphans`` finish it; :func:`delete_whole` resumes it, never renaming twice.
+ASIDE: Final = '.reclaiming'
 
 #: How many paths a kept line names before it counts the rest.
 _SHOWN: Final = 5
@@ -328,14 +336,22 @@ def runtime_of(tree: Path, runtimes: Mapping[str, Mapping[str, Any]]) -> str:
     )
 
 
+def half_removed(path: Path) -> bool:
+    """True when *path* is a deletion :func:`delete_whole` moved aside and did not finish (:data:`ASIDE`)."""
+    return path.name.endswith(ASIDE)
+
+
 def orphan_reason(orphan: Path, is_occupied: Callable[[Path], bool]) -> str:
     """Why *orphan* stays: occupied, or SEVERED -- it still has a ``.git`` file (incident 2026-10-27).
 
     A directory git no longer lists that holds a ``.git`` FILE was a linked worktree whose repository record is
-    gone (a deleted main checkout, a re-clone): nothing else holds what was never pushed.
+    gone (a deleted main checkout, a re-clone): nothing else holds what was never pushed. A :func:`half_removed`
+    home is no such copy -- its deletion was already decided -- so only a live process keeps it.
     """
     if is_occupied(orphan):
         return LIVE_REASON
+    if half_removed(orphan):
+        return ''
     return _SEVERED if (orphan / '.git').is_file() else ''
 
 
@@ -420,14 +436,23 @@ def delete_whole(tree: Path) -> str:
     tree a process holds an executable image of (:func:`dev_lab.dev.diskusage.held_file`) is kept untouched --
     Windows lets a directory whose ``python.exe`` runs be moved (measured 2026-12-04: a venv moved aside and gutted
     around its running interpreter), and nothing restores its untracked files. A free tree is MOVED ASIDE first,
-    and a deletion that still fails moves it back and restores its tracked files from HEAD.
+    and a deletion that still fails moves it back and restores its tracked files from HEAD. A tree already
+    carrying :data:`ASIDE` is a removal that stopped halfway: it is resumed in place, never renamed again.
     """
     if held := held_file(tree):
         return f'kept     {{label}}  (in use -- a process holds {held}; nothing was deleted)'
-    aside = tree.with_name(f'{tree.name}.reclaiming')
+    if half_removed(tree):
+        try:
+            remove_tree(tree)
+        except OSError as error:
+            return f'FAILED   {{label}}  ({error}; left half-deleted at {tree}, the next run resumes it)'
+        return ''
+    aside = tree.with_name(f'{tree.name}{ASIDE}')
     link = tree / '.git'
     gitfile = link.read_bytes() if link.is_file() else None
     try:
+        if aside.exists():  # an earlier removal of the same name stopped halfway: finish it first
+            remove_tree(aside)
         tree.rename(aside)
     except OSError as error:
         return f'kept     {{label}}  (in use -- {error}; nothing was deleted)'
@@ -542,7 +567,8 @@ def reclaim(
     counts = {'removed': 0, 'deferred': 0, 'failed': 0} if apply else {'prunable': 0, 'deferred': 0}
     kept: dict[str, int] = {}
     for lease in leases:
-        label = f'{lease.path}  [{lease.branch}]' if lease.branch else f'{lease.path}  (unregistered)'
+        bare = '(half-removed: finishing its deletion)' if half_removed(lease.path) else '(unregistered)'
+        label = f'{lease.path}  [{lease.branch}]' if lease.branch else f'{lease.path}  {bare}'
         line, verdict = _lease_line(root, lease, label, apply=apply, limit=limit, removed=counts.get('removed', 0))
         out.append(line)
         if say:

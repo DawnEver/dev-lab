@@ -211,3 +211,7 @@ def _research_refusal(account: str, pin: str, *, task: str, record: str | None, 
 def seat_collect(paths: Sequence[str]) -> str:
     """A request's selection as a cluster run's ``collect``: its paths, shell-quoted."""
     return shlex.join(paths)
+
+
+# ORIGINAL: 2026-12-03, a verification cluster seat running one bounded request
+__provenance__ = ('original',)

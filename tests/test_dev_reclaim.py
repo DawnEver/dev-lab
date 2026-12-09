@@ -362,3 +362,26 @@ def test_past_its_deadline_a_run_judges_nothing_more_and_defers_every_tree(tmp_p
     assert all(line.startswith('deferred') and 'time budget' in line for line in trees), trees
     assert all((home / name).is_dir() for name in ('landed', 'squashed')), 'a deferred tree is never removed'
     assert 'deferred 9' in lines[-1] or 'deferred' in lines[-1], lines[-1]
+
+
+def test_a_half_removed_tree_resumes_in_place_never_renamed_twice(tmp_path: Path, monkeypatch) -> None:
+    """An interrupted removal left ``lane.reclaiming``; deleting it again must not make ``.reclaiming.reclaiming``."""
+    monkeypatch.setattr(reclaim_module, 'held_file', lambda t: held_file(t, probe=lambda _path: False))
+    aside = tmp_path / 'lane.reclaiming'
+    (aside / 'sub').mkdir(parents=True)
+    (aside / 'sub' / 'f.txt').write_text('x', encoding='utf-8')
+    assert delete_whole(aside) == ''
+    assert not aside.exists()
+    assert not (tmp_path / 'lane.reclaiming.reclaiming').exists()
+
+
+def test_a_tree_whose_earlier_aside_still_stands_finishes_it_first(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setattr(reclaim_module, 'held_file', lambda t: held_file(t, probe=lambda _path: False))
+    tree, stale = tmp_path / 'lane', tmp_path / 'lane.reclaiming'
+    tree.mkdir()
+    (tree / 'a.txt').write_text('a', encoding='utf-8')
+    stale.mkdir()
+    (stale / 'b.txt').write_text('b', encoding='utf-8')
+    assert delete_whole(tree) == ''
+    assert not tree.exists()
+    assert not stale.exists()

@@ -4,9 +4,10 @@ The grant (:mod:`dev_lab.dev.hookbypass` states its subject and scope) is the co
 
 1. ``preflight <RULE-ID>:<target> --hours N`` writes the request to
    ``output/logs/<yy>/<mm>/<dd>/consent/hook-bypass-<rule>.json`` and runs the consent preflight on it, with no code
-   (a never-bypassable rule is refused HERE, naming why); green, the agent asks the USER for their TOTP code;
-2. ``python -m dev_lab.ops.consent grant <that file> --code <their code>`` -- the issuer signs the credential and the
-   client holds it in the consent state directory.
+   (a never-bypassable rule is refused HERE, naming why);
+2. ``python -m dev_lab.ops.consent grant <that file>`` -- it says READY, and only then does the agent ask the USER for
+   their TOTP code and write it to its code file; the issuer signs the credential and the client holds
+   it in the consent state directory.
 
 ``--admit`` is the engine's question (``deny-commands.cjs``, for a row rendered ``bypass``, only after it refuses):
 the payload ``{"rule", "command", "session", "cwd"}`` on stdin. Exit 0 admits -- a held ``hook-bypass`` credential
@@ -35,7 +36,7 @@ from dev_lab.dev.storage import output_path
 from dev_lab.ops.consent.client import preflight, public_key
 from dev_lab.ops.consent.credential import ConsentRefused, Credential, verify
 
-__all__ = ['admit', 'held', 'main', 'write_request']
+__all__ = ['admitting_grant', 'held', 'main', 'write_request']
 
 _REFUSED: Final = 2
 _NOT_ADMITTED: Final = 1
@@ -62,7 +63,7 @@ def held(now: float) -> list[Credential]:
     return found
 
 
-def admit(
+def admitting_grant(
     rule_id: str, command: str, *, root: Path, session: str | None, now: float, grants: Held = held
 ) -> Credential | None:  # fmt: skip
     """The live grant admitting *command* refused by *rule_id*, its audit line written at *root*; else ``None``."""
@@ -92,7 +93,7 @@ def _admit_stdin() -> int:
     if not isinstance(payload, dict):
         return _NOT_ADMITTED
     payload = cast('dict[str, Any]', payload)
-    found = admit(
+    found = admitting_grant(
         str(payload.get('rule') or ''), str(payload.get('command') or ''), root=Path(payload.get('cwd') or Path.cwd()),
         session=str(payload.get('session') or '') or None, now=time.time(),
     )  # fmt: skip
@@ -125,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
         emit(f'[hook-bypass] refused: {refused}', err=True)
         return _REFUSED
     emit(f'[hook-bypass] preflight green for {args.subject} ({args.hours:g} h): ask the user for their TOTP code, then '
-         f'{sys.executable} -m dev_lab.ops.consent grant {path.as_posix()} --code <their code>')  # fmt: skip
+         f'{sys.executable} -m dev_lab.ops.consent grant {path.as_posix()} (it says READY: only then ask for '
+         'the code)')  # fmt: skip
     return 0
 
 

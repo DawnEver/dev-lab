@@ -10,7 +10,10 @@ here reaches every session whose checkout carries this one row, however old the 
 The checks (:func:`run`): ``SessionStart`` -- :mod:`dev_lab.dev.sessioncheck`; ``Stop`` --
 :mod:`dev_lab.dev.sessionlanes`, then the machine's reclaim CLOCK (:func:`dev_lab.dev.machinereclaim.detach`: a
 bounded background pass over every ``[repos]`` checkout, at most once per interval; user ruling 2026-12-07).
-Without a stable environment the checks run in-process and say why. Always 0.
+Without a stable environment the checks run in-process and say why. A stable
+environment that cannot run them (a stale kit: measured, an old ``lab-commons`` failing an import) is said by name --
+its last error line and the door that refreshes the kit (``KIT-IMPORTS-OR-SAYS-SO``) -- then the checks run here.
+Always 0.
 """
 
 from __future__ import annotations
@@ -69,8 +72,23 @@ def _stable() -> str:
 
 
 def _spawn(argv: list[str], payload: str) -> str:
+    """*argv*'s stdout; a run that failed raises :class:`subprocess.CalledProcessError` carrying its stderr."""
     done = _door.run(argv, input=payload, capture_output=True, text=True, encoding='utf-8', check=False, timeout=_RUN_S)
+    if done.returncode:
+        raise subprocess.CalledProcessError(done.returncode, argv, done.stdout, done.stderr)
     return str(done.stdout)
+
+
+def _failed(python: str, failed: Exception) -> str:
+    """The named line for a machine environment that did not run its checks: its last error and the kit's door."""
+    from dev_lab.dev.forgefeedstatus import KIT_RULE, refresh_door  # noqa: PLC0415 -- run-time only, as _stable
+
+    err = str(getattr(failed, 'stderr', '') or '')
+    said = next((line.strip() for line in reversed(err.splitlines()) if line.strip()), str(failed))
+    return (
+        f'{KIT_RULE}: dev_lab.dev.machinehooks did not run in the machine environment {python} -- {said}. '
+        f'Door: refresh the kit: {refresh_door()}; checking here'
+    )
 
 
 def main(
@@ -102,7 +120,7 @@ def main(
     try:
         sink.write(spawn([python, '-m', 'dev_lab.dev.machinehooks', 'run', event], json.dumps(payload)))
     except (OSError, subprocess.SubprocessError) as failed:
-        sink.write(f'machinehooks: the machine environment {python} did not run ({failed}); checking here\n')
+        sink.write(_failed(python, failed) + '\n')
         run(event, payload, out=sink)
     return 0
 

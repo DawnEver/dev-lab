@@ -25,18 +25,22 @@ truncation, so the wait says what it waited for. No second lock: one ledger, one
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from math import ceil
 from pathlib import Path
 from typing import Final
 
 from lab_commons.box import GB, ProcessEnd, Refused, command, holdings, inside_a_claim, read_ended
 from lab_commons.box.machine import own_reserve, reserve_table
+from lab_commons.box.supply import Reading
 from lab_commons.compute import learned
 from lab_commons.config import section
+from lab_commons.proc import system_memory
 
+from dev_lab.dev import devdeclared
 from dev_lab.dev.gitdirs import run_owner
 from dev_lab.dev.verifybox import MEASURE_WAIT_S, WAIT_S
 
@@ -51,10 +55,17 @@ __all__ = [
     'CARGO_FLOOR_CPUS',
     'CARGO_FLOOR_GB',
     'CARGO_MEM_GB',
+    'CARGO_PACKAGE_MEM_GB',
     'CARGO_PRODUCER',
     'CARGO_WALL_S',
+    'JOBS_ENV',
+    'LEAN_ENV',
+    'LEAN_PROFILE',
+    'LEAN_SHARE',
     'LIGHT',
     'MEASURE_WAIT_S',
+    'NO_NATIVE_HERE_DOOR',
+    'OUT_OF_REACH',
     'SYNC_JOBS',
     'UNENFORCED_PLATFORMS',
     'WAIT_S',
@@ -63,14 +74,18 @@ __all__ = [
     'build_boxed',
     'build_cost',
     'build_env',
+    'build_reach_gb',
     'cargo_cost',
+    'fit_build',
     'jobs',
     'learn_build',
     'learn_cargo',
     'memory_killed',
     'never_fits',
+    'profile_id',
     'refused',
     'usable_cpus',
+    'usable_mem_gb',
 ]
 
 #: The cores a cargo build NEEDS, at most the box's usable ones (:func:`jobs`): the ``-j`` it runs at.
@@ -80,6 +95,9 @@ CARGO_FLOOR_CPUS: Final = 1
 #: The memory a cargo build declares, in GB, until the box measured it (:func:`cargo_cost`): the COLD default of a
 #: crate it never ran -- rustc and the linker of a workspace's test binaries.
 CARGO_MEM_GB: Final = 8.0
+#: The declared cold cost in GB of a cargo command on SELECTED packages (``-p``) never measured: one crate and its
+#: dependencies, not the workspace's test binaries (v1 c165803: ``check -p <crate>`` asked the workspace's 10.7 GB).
+CARGO_PACKAGE_MEM_GB: Final = 4.0
 #: The wall a cargo command declares, in seconds: killed past it.
 CARGO_WALL_S: Final = 3600
 #: The cargo commands that compile nothing, run unboxed.
@@ -95,6 +113,19 @@ def usable_cpus() -> float:
     """
     cores = float(os.cpu_count() or 1)
     return cores - own_reserve({'cpu': cores}, reserve_table(section('reserve')))['cpu']
+
+
+def usable_mem_gb() -> float:
+    """The memory the box can ever admit here, in GB: the host's total less the ``[reserve]`` margin.
+
+    The box's own :class:`lab_commons.box.Capacity` memory, read without probing its seats or devices. Unbounded when
+    the machine's memory cannot be read (the box then admits nothing anyway and says so itself).
+    """
+    memory = system_memory()
+    if memory is None:
+        return float('inf')
+    total = memory.total_bytes / GB
+    return total - own_reserve({'mem_gb': total}, reserve_table(section('reserve')))['mem_gb']
 
 
 def jobs() -> int:
@@ -115,20 +146,26 @@ CARGO_FLOOR_GB: Final = 1.0
 CARGO_PRODUCER: Final = 'verify:cargo'
 
 
-def cargo_cost(*, repo: str, crate: str, source: str) -> dict[str, float]:
+def cargo_cost(
+    *, repo: str, crate: str, source: str, cap_gb: float | None = None, cold_gb: float = CARGO_MEM_GB
+) -> dict[str, float]:
     """The claim of a cargo step on *crate* (its manifest) at *source* (:func:`dev_lab.dev.buildidentity.identity`).
 
     Its :func:`~lab_commons.compute.learned.demand`: a re-run of a measured source claims that measure, any other
     source of a measured crate the crate's largest (a rebuild) -- times
     :data:`~lab_commons.compute.learned.BOX_HEADROOM`, at least :data:`CARGO_FLOOR_GB`; a crate never measured (or
-    no *repo* to learn under) claims :data:`CARGO_COST`.
+    no *repo* to learn under) claims *cold_gb* (:data:`CARGO_MEM_GB`; :data:`CARGO_PACKAGE_MEM_GB` for a package
+    selection, :func:`dev_lab.dev.cargobox.priced_as`). Never above *cap_gb* (default :func:`usable_mem_gb`): a
+    claim larger than the box could never be admitted, so it would wait forever (WS5, 2026-12-08: 13.15 GB learned on
+    a 12.1 GB box).
     """
+    cap = usable_mem_gb() if cap_gb is None else cap_gb
     if not repo:
-        return dict(CARGO_COST)
-    cold = learned.Run(peak_mem_gb=CARGO_MEM_GB / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
+        return {**CARGO_COST, 'mem_gb': min(cold_gb, cap)}
+    cold = learned.Run(peak_mem_gb=cold_gb / learned.BOX_HEADROOM, cpu_s=1.0, wall_s=1.0)
     prior = learned.run_of(repo, CARGO_PRODUCER, (crate,)) or cold
     peak = learned.demand(repo, CARGO_PRODUCER, (crate, source), prior=prior)['mem_gb']
-    return {**CARGO_COST, 'mem_gb': max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3))}
+    return {**CARGO_COST, 'mem_gb': min(cap, max(CARGO_FLOOR_GB, round(peak * learned.BOX_HEADROOM, 3)))}
 
 
 def learn_cargo(repo: str, record: Path, crate: str, source: str) -> None:
@@ -167,24 +204,100 @@ BUILD_WAIT_S: Final = 900.0
 BUILD_WALL_S: Final = 30 * 60
 #: Under what the learned table keeps a repo's native build (:mod:`lab_commons.compute.learned`).
 BUILD_PRODUCER: Final = 'dep:native-build'
+#: The variable cargo reads a build's cores from: the claim's, unless a host's build profile declares its own.
+JOBS_ENV: Final = 'CARGO_BUILD_JOBS'
+
+
+def profile_id(env: Mapping[str, str]) -> str:
+    """The identity of a host's native build profile (``[dev] native_build_env``): ``''`` for the default.
+
+    A stable, order-free hash of the overrides, so each profile's builds are learned and priced apart.
+    """
+    if not env:
+        return ''
+    text = '\n'.join(f'{key}={env[key]}' for key in sorted(env))
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:12]
+
+
+def _build_keys(source: str, profile: str) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The learned keys (warm, cold) of a build of *source* under *profile*; the default profile's carry no profile."""
+    return ((f'{source}+{profile}',), (profile,)) if profile else ((source,), ())
+
+
+def _priced(repo: str, source: str, profile: str) -> float:
+    """The memory a build of *source* under *profile* claims: its warm measure, else at least the cold floor."""
+    warm_key, cold_key = _build_keys(source, profile)
+    warm = learned.run_of(repo, BUILD_PRODUCER, warm_key) if repo else None
+    if warm is not None:
+        return round(warm.peak_mem_gb * learned.BOX_HEADROOM, 3)
+    cold = learned.run_of(repo, BUILD_PRODUCER, cold_key) if repo else None
+    return max(BUILD_MEM_GB, 0.0 if cold is None else round(cold.peak_mem_gb * learned.BOX_HEADROOM, 3))
 
 
 def build_cost(*, native: bool, repo: str, source: str) -> dict[str, float]:
-    """The cores and memory a dependency sync's build of *native* code claims; nothing for a pure-Python one.
+    """The cores and memory a dependency sync's DEFAULT build of *native* code claims; nothing for a pure-Python one.
 
     *source* is the native inputs' identity (:func:`dev_lab.dev.buildidentity.identity`): a re-run of a source the box
     measured claims that measure times :data:`~lab_commons.compute.learned.BOX_HEADROOM`; any other is a COLD build
     and claims at least :data:`BUILD_MEM_GB` -- a warm run's tiny peak never prices a rebuild (v1 forge #1 73371).
-    Nothing inside a claim already holding this tree (never counted twice).
+    Nothing inside a claim already holding this tree (never counted twice). :func:`fit_build` picks the profile.
     """
     if not native or inside_a_claim():
         return {}
-    warm = learned.run_of(repo, BUILD_PRODUCER, (source,)) if repo else None
-    if warm is not None:
-        return {**BUILD_COST, 'mem_gb': round(warm.peak_mem_gb * learned.BOX_HEADROOM, 3)}
-    cold = learned.run_of(repo, BUILD_PRODUCER, ()) if repo else None
-    floor = 0.0 if cold is None else round(cold.peak_mem_gb * learned.BOX_HEADROOM, 3)
-    return {**BUILD_COST, 'mem_gb': max(BUILD_MEM_GB, floor)}
+    return {**BUILD_COST, 'mem_gb': _priced(repo, source, '')}
+
+
+#: A LEAN native build's claim as a share of the default one it replaces: ``-j 1``, no LTO, fewer codegen units
+#: (v1 #705 c163931: an 8.0 GB build on a box reaching 7.5 GB was refused forever). The declared estimate until the
+#: box measured a lean build, which is learned under its own profile (:data:`LEAN_PROFILE`).
+LEAN_SHARE: Final = 0.5
+#: What makes a build lean: cargo's release profile with LTO off and fewer codegen units (cargo reads it from env).
+LEAN_ENV: Final[dict[str, str]] = {'CARGO_PROFILE_RELEASE_LTO': 'off', 'CARGO_PROFILE_RELEASE_CODEGEN_UNITS': '4'}
+#: The profile a lean build is learned under: its measure never prices the default build, nor the reverse.
+LEAN_PROFILE: Final = 'lean'
+
+
+def build_reach_gb() -> float:
+    """The most memory a build could ever be admitted at here: free now plus every claim's own use, at most usable."""
+    held = holdings()
+    reading = Reading.now([one.pid for one in held])
+    released = sum(use.resident_bytes for pid, use in reading.usage.items() if pid in {one.pid for one in held})
+    return min(usable_mem_gb(), (reading.available_bytes + released) / GB)
+
+
+def fit_build(
+    cost: dict[str, float], *, repo: str, source: str, reach_gb: float
+) -> tuple[dict[str, float], str, dict[str, str], str]:
+    """``(claim, profile, env, note)``: the build profile of *source* and its claim, *cost* being the default's.
+
+    The ONE reading of a build profile. A host that declares ``[dev] native_build_env``
+    (:func:`~dev_lab.dev.devdeclared.native_build_env`) builds under it -- whatever the reach, even with no claim
+    of its own (*cost* ``{}``) -- priced by its own measures (:func:`profile_id`), at the cores its
+    :data:`JOBS_ENV` declares (declared == used). Otherwise *cost* stands when within *reach_gb*, else the build is
+    LEAN: its own measure times the headroom, else :data:`LEAN_SHARE` of *cost*, on one core, with :data:`LEAN_ENV`.
+    A claim still past the reach is returned anyway: the box refuses it OUT OF REACH and :func:`learn_build` names
+    the doors (:data:`NO_NATIVE_HERE_DOOR`).
+    """
+    declared = devdeclared.native_build_env()
+    if declared:
+        profile = profile_id(declared)
+        if not cost:
+            return cost, profile, declared, ''
+        claim = {**cost, 'mem_gb': _priced(repo, source, profile)}
+        if JOBS_ENV in declared:
+            claim['cpu'] = float(declared[JOBS_ENV])
+        return claim, profile, declared, ''
+    if not cost or cost['mem_gb'] <= reach_gb:
+        return cost, '', {}, ''
+    warm_key, _ = _build_keys(source, LEAN_PROFILE)
+    warm = learned.run_of(repo, BUILD_PRODUCER, warm_key) if repo else None
+    mem = round(warm.peak_mem_gb * learned.BOX_HEADROOM if warm else cost['mem_gb'] * LEAN_SHARE, 3)
+    claim = {**cost, 'cpu': 1.0, 'mem_gb': mem}
+    note = (
+        f'dep: the native build claims {cost["mem_gb"]:g} GB, past the {reach_gb:.1f} GB this box can reach: it builds '
+        f'lean (-j 1, LTO off, codegen-units {LEAN_ENV["CARGO_PROFILE_RELEASE_CODEGEN_UNITS"]}) at {mem:g} GB'
+    )
+    return claim, LEAN_PROFILE, dict(LEAN_ENV), note
 
 
 def build_boxed(argv: Sequence[str], cost: dict[str, float], *, root: Path, outcome: Path) -> list[str]:
@@ -199,13 +312,15 @@ def build_admitted(root: Path) -> bool:
     return any(one.key.startswith('dep:') and Path(one.key[4:]).resolve() == want for one in holdings())
 
 
-def learn_build(repo: str, record: Path, source: str) -> str | None:
-    """Keep what the box measured of the build of *source* recorded at *record*; why it did not build, or ``None``.
+def learn_build(repo: str, record: Path, source: str, *, profile: str = '') -> str | None:
+    """Keep what the box measured of the build of *source* under *profile*; why it did not build, or ``None``.
 
     The first build of a *source* is the repo's cold measure too. A memory kill is learned at no less than the cold
     floor, so the retry claims at least :data:`BUILD_MEM_GB`, never the claim it died at (v1 forge #1 73445).
     """
     ended = read_ended(record)
+    if isinstance(ended, Refused) and (never_fits(str(ended)) or OUT_OF_REACH in str(ended)):
+        return f'the box can never admit the native build here: {ended}. {NO_NATIVE_HERE_DOOR}'
     if isinstance(ended, Refused):
         return (
             f'the box did not admit the native build within {BUILD_WAIT_S:.0f} s (its bound): {ended}. '
@@ -217,11 +332,12 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
         killed = ended.reason == 'memory'  # died at its claim: the retry claims at least the cold floor, never the same
         peak_gb = max(ended.peak_mem_bytes / GB, BUILD_MEM_GB / learned.BOX_HEADROOM if killed else 0.0)
         run = learned.Run(peak_gb, ended.cpu_s, max(ended.wall_s, 1e-3))
-        cold = learned.run_of(repo, BUILD_PRODUCER, ())
-        new = learned.run_of(repo, BUILD_PRODUCER, (source,)) is None
+        warm_key, cold_key = _build_keys(source, profile)
+        cold = learned.run_of(repo, BUILD_PRODUCER, cold_key)
+        new = learned.run_of(repo, BUILD_PRODUCER, warm_key) is None
         if killed or (new and (cold is None or peak_gb > cold.peak_mem_gb)):
-            learned.record_run(repo, BUILD_PRODUCER, (), run, ended=ended.reason)
-        learned.record_run(repo, BUILD_PRODUCER, (source,), run, ended=ended.reason)
+            learned.record_run(repo, BUILD_PRODUCER, cold_key, run, ended=ended.reason)
+        learned.record_run(repo, BUILD_PRODUCER, warm_key, run, ended=ended.reason)
     if ended.reason == 'memory':
         return (
             f'the box killed the native build at its memory claim ({ended.peak_mem_bytes / GB:.1f} GB): the next '
@@ -236,7 +352,7 @@ def learn_build(repo: str, record: Path, source: str) -> str | None:
 
 def build_env(cost: dict[str, float]) -> dict[str, str]:
     """The environment that makes a sync's native build run at the cores *cost* declared (declared == used)."""
-    return {'CARGO_BUILD_JOBS': str(int(cost['cpu']))} if cost else {}
+    return {JOBS_ENV: str(int(cost['cpu']))} if cost else {}
 
 
 def boxed(
@@ -261,6 +377,19 @@ def boxed(
     return command(run, cost, CARGO_WALL_S, queue_s, key=f'cargo:{root}', what=what, outcome=outcome), outcome
 
 
+#: The words of the box's refusal of a claim that cannot start even once every claim ends (memory used outside it).
+OUT_OF_REACH: Final = 'OUT OF REACH'
+
+#: The door for a native build this box can never hold (v1 #705 c162294): waiting cannot open it, so the seat reads
+#: native evidence where it is produced, or hands the native step to a seat whose box holds it.
+NO_NATIVE_HERE_DOOR: Final = (
+    'Waiting cannot help on this box. Door: push, and read the native verdict from the forge part tests/rust '
+    '(VERDICTS-FROM-THE-FORGE); for a native step you must run, ask a native-capable seat CC (D632); stop '
+    're-queuing the build here with `python -m dev_lab.dev.nativelane off <root>` (a source-only lane); or install '
+    'the forge-published wheel instead of building: `[tool.dev_lab.native] prebuilt = true` in pyproject.toml '
+    '(dev-lab #1774).'
+)
+
 #: The words the box's at-once refusal carries (:func:`lab_commons.box.ledger.claim`): a claim it can NEVER admit.
 NEVER_FITS: Final = 'larger than this box'
 
@@ -283,7 +412,7 @@ def refused(record: Path | None) -> tuple[str, ...]:
                 '(heavybox.jobs caps cargo at the usable cores: relock a dev-lab that has it) or run on a producer '
                 'whose box is larger'
             )
-        elif 'OUT OF REACH' in str(ended):
+        elif OUT_OF_REACH in str(ended):
             door = (
                 'target one crate (`-p <crate> --lib`) and run it through `verify -- <paths>`, or declare the heavy '
                 'job as a `[tool.dev_lab.requests.<name>]` row with `mem = "<n> GiB"` (dev_lab.dev.forgerequest); '

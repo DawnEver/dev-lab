@@ -875,20 +875,52 @@ def _cat_file_probes(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return counts
 
 
-def test_the_published_probe_scales_with_distinct_trees_not_with_origin_refs(
-    repo: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """MEASURED 2026-12-07: 694 origin refs x 40 paths made one probe per (ref, path) and blew a 60 s budget.
+def _git_processes(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """Spy on every git process the hook launches through the launch door."""
+    seen: list[list[str]] = []
+    real = memoryadds._door.run
 
-    Refs sharing a commit or a memory subtree cost one probe: 200 refs onto one tip probe like one ref.
+    def spy(command: list[str], **kwargs: Any) -> Any:  # noqa: ANN401 -- a spy forwards launch.run verbatim
+        seen.append(command)
+        return real(command, **kwargs)
+
+    monkeypatch.setattr(memoryadds._door, 'run', spy)
+    return seen
+
+
+@pytest.mark.parametrize('refs', [0, 60])
+def test_the_published_probe_cost_does_not_grow_with_origin_refs(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, refs: int
+) -> None:
+    """MEASURED 2026-12-08: 705 origin refs x 28 paths overran the budget and blocked a task's push.
+
+    Each extra ref sits on its OWN commit with its own memory tree; the probe still reads only the fixed set
+    (integration, trunk, the pushed branch's counterpart), so processes and probe lines are equal at 0 and 60 refs.
     """
     head = _published_elsewhere(repo, (_TASK_MD, _TASK_TEXT), (_JOURNAL, '# J\n'))
     tip = _git(repo, 'rev-parse', 'refs/remotes/origin/integrate/main')
-    for at in range(200):
-        _git(repo, 'update-ref', f'refs/remotes/origin/pr/t{at}/integration', tip)
+    tree = _git(repo, 'rev-parse', f'{tip}^{{tree}}')
+    for at in range(refs):
+        commit = _git(repo, 'commit-tree', tree, '-p', tip, '-m', f'r{at}')
+        _git(repo, 'update-ref', f'refs/remotes/origin/pr/t{at}/integration', commit)
     counts = _cat_file_probes(monkeypatch)
     assert _push(repo, head) == ()
-    assert sum(counts) < 20, counts
+    assert len(counts) == 1, counts
+    assert counts[0] <= 4 * 2, counts  # (head + at most 3 refs) x 2 memory paths
+    seen = _git_processes(monkeypatch)
+    _push(repo, head)
+    assert not any('refs/remotes/origin' in command for command in seen), 'origin is never enumerated'
+
+
+def test_a_path_published_only_on_the_pushed_branch_counterpart_is_not_judged_again(repo: Path) -> None:
+    """The pushed branch's own origin ref is one of the published refs: what it already holds is not re-added."""
+    _lane(repo)
+    rel = '.claude/memory/2026/11/14/headless.md'
+    _write(repo, rel, _HEADLESS)
+    head = _commit(repo, 'lane adds headless', rel)
+    assert len(_push(repo, head)) == 1, 'planted control: unpublished, the headless add is refused'
+    _git(repo, 'update-ref', 'refs/remotes/origin/lane', head)
+    assert _push(repo, head) == ()
 
 
 def test_planted_a_published_probe_timeout_is_retried_once_then_refused_naming_the_door(
@@ -916,8 +948,9 @@ def test_planted_a_published_probe_timeout_is_retried_once_then_refused_naming_t
     assert timeouts == [2]
     message = str(caught.value)
     assert 'PUBLISHED-PROBE-OVER-BUDGET' in message
-    assert '1 origin refs' in message
+    assert 'against 3 published refs' in message  # integration, trunk, the counterpart
     assert 'rerun the push' in message
+    assert 'gc' in message
     assert 'prune' not in message
 
 
@@ -1094,9 +1127,8 @@ def test_planted_a_move_between_two_nested_scopes_is_refused() -> None:
     assert memoryentry.move_approved(SCOPED, ROOTED, [_move_note()])  # control: the root admits it
 
 
-def _published_by_probing(repo: Path, head: str, paths: list[str]) -> set[str]:
+def _published_by_probing(repo: Path, head: str, paths: list[str], refs: list[str]) -> set[str]:
     """The reference: one ``<rev>:<path>`` probe per revision and path, the old judgment that missed per absence."""
-    refs = _git(repo, 'for-each-ref', '--format=%(refname)', 'refs/remotes/origin').split()
     queries = '\n'.join(f'{rev}:{path}' for rev in (head, *refs) for path in paths)
     done = subprocess.run(
         [_GIT, '-C', str(repo), 'cat-file', '--batch-check=%(objectname)'],
@@ -1134,10 +1166,11 @@ def test_published_matches_the_per_path_probe_over_many_refs_where_most_paths_ar
         _commit(repo, f'ref {k}', *held)
         _git(repo, 'update-ref', f'refs/remotes/origin/pr/r{k}', 'HEAD')
     rows = [('A', '', path) for path in paths]
-    expected = _published_by_probing(repo, head, paths)
+    refs = [f'refs/remotes/origin/pr/r{k}' for k in range(16)]
+    expected = _published_by_probing(repo, head, paths, refs)
     assert expected, 'vacuous: no path is published'
     assert set(paths) - expected, 'vacuous: every path is published'
-    assert memoryadds._published(repo, head, rows) == expected
+    assert memoryadds._published(repo, head, rows, refs) == expected
 
 
 def test_a_git_timeout_refuses_naming_its_cause_and_door(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1165,7 +1198,7 @@ def _many_refs(repo: Path, count: int) -> tuple[str, list[tuple[str, str, str]],
 
 
 def test_published_over_many_refs_runs_one_probe_process(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """#pre-push hang (2026-12-06): ~920 origin refs made one ``ls-tree`` per ref, a silent 15 minutes."""
+    """#pre-push hang (2026-12-06): ~920 origin refs made one ``ls-tree`` per ref; only the fixed refs are read."""
     head, rows, expected = _many_refs(repo, 300)
     real = memoryadds._door.run
     calls: list[list[str]] = []
@@ -1175,12 +1208,14 @@ def test_published_over_many_refs_runs_one_probe_process(repo: Path, monkeypatch
         return real(cmd, **kwargs)
 
     monkeypatch.setattr(memoryadds._door, 'run', counted)
-    assert memoryadds._published(repo, head, rows) == expected
-    assert len(calls) == 2, [c[3:5] for c in calls]  # for-each-ref, then ONE cat-file over every ref
-    assert calls[1][3:5] == ['cat-file', '--batch-check=%(objectname)']
+    assert (
+        memoryadds._published(repo, head, rows, ['refs/remotes/origin/pr/r0', 'refs/remotes/origin/absent']) == expected
+    )
+    assert len(calls) == 1, [c[3:5] for c in calls]  # ONE cat-file over the fixed refs; origin never enumerated
+    assert calls[0][3:5] == ['cat-file', '--batch-check=%(objectname)']
 
 
-def test_published_past_its_budget_refuses_naming_the_prune_door(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_published_past_its_budget_refuses_naming_the_gc_door(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     head, rows, _ = _many_refs(repo, 3)
     real = memoryadds._door.run
 
@@ -1190,5 +1225,27 @@ def test_published_past_its_budget_refuses_naming_the_prune_door(repo: Path, mon
         return real(cmd, **kwargs)
 
     monkeypatch.setattr(memoryadds._door, 'run', slow_probe)
-    with pytest.raises(memoryadds.MemoryAddsError, match=r'PUBLISHED-PROBE-OVER-BUDGET.*fetch --prune origin'):
-        memoryadds._published(repo, head, rows)
+    monkeypatch.setattr(memoryadds, '_RETRY_BACKOFF_S', 0)
+    with pytest.raises(memoryadds.MemoryAddsError, match=r'PUBLISHED-PROBE-OVER-BUDGET.*git maintenance run') as caught:
+        memoryadds._published(repo, head, rows, ['refs/remotes/origin/pr/r0'])
+    assert 'prune' not in str(caught.value)
+
+
+def test_an_added_entry_whose_name_the_filesystem_cannot_stat_is_still_read(repo: Path) -> None:
+    """An added entry whose name the filesystem cannot stat is judged like any other.
+
+    ``git show <rev>:<path>`` stats its argument as a file and dies "failed to stat" on a name too long for the
+    filesystem (a deep worktree on Windows); the blob is read by object name, never as a path on disk.
+    """
+    base = _lane(repo)
+    long_name = f'.claude/memory/2026/10/31/{"x" * 300}.md'
+    blob = subprocess.run(
+        [_GIT, '-C', str(repo), 'hash-object', '-w', '--stdin'],
+        input='---\nname: new\ndescription: d\n---\n\nNew.\n',
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.strip()
+    _git(repo, 'update-index', '--add', '--cacheinfo', f'100644,{blob},{long_name}')
+    _git(repo, 'commit', '-q', '-m', 'add')
+    assert memoryadds.problems_between(repo, base, 'HEAD') == ()

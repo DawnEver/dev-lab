@@ -93,7 +93,7 @@ def test_an_hpc_clone_refuses_a_commit(tmp_path: Path) -> None:
     assert read_only(Step(Tools(git=(_GIT,)), dry=False), tmp_path / 'home', clone) == 0
     done = subprocess.run(
         [_GIT, '-C', str(clone), *who, 'commit', '-q', '--allow-empty', '-m', 'x'],
-        capture_output=True, text=True, check=False,
+        capture_output=True, text=True, encoding='utf-8', check=False,
     )  # fmt: skip
     assert done.returncode != 0, 'PLANTED CONTROL: the read-only clone took a commit'
     assert READ_ONLY in done.stderr

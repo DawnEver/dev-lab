@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 from dev_lab.dev.checkout import git_out
 
@@ -73,7 +74,7 @@ class Memo:
             rows = json.loads(path.read_text(encoding='utf-8'))
         except OSError, ValueError:
             rows = {}
-        return cls(path, rows if isinstance(rows, dict) else {})
+        return cls(path, cast('dict[str, list[str]]', rows) if isinstance(rows, dict) else {})
 
     def recall(self, space: str, tree: Path, stamp: str) -> str | None:
         """The KEEP reason remembered for *tree* under *stamp*, else ``None`` (judge it)."""
@@ -88,7 +89,7 @@ class Memo:
             self.rows.pop(f'{space}:{tree}', None)
 
     def save(self) -> None:
-        """Write the memo back (atomically); a write the OS refuses only costs the next pass a re-judgement."""
+        """Write the memo back (atomically); a write the OS refuses only costs the next pass a re-judgment."""
         if self.path is None:
             return
         part = self.path.with_name(self.path.name + '.part')

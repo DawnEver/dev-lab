@@ -44,6 +44,11 @@ family default and a repository overrides key by key (a table key by table key):
     prior_cost = "4 h"
     request_unadmitted = "6 h"         # a request waiting unclaimed this long is told why, once
 
+``daily_budget`` is an OPTIONAL per-ref meter of a day's core time; it is not the HPC limit. What a cluster seat may
+hold AT ONCE is each grant's ``concurrent_cores`` (``[[hpc.grant]]``: 16 by default on a verification grant, none
+on research unless declared; U-HPC-CONCURRENT, user rulings 2026-12-03/04),
+judged at admission as the supply's ``cpu`` (:mod:`dev_lab.dev.forgetake`).
+
 Every duration is a quantity string (:mod:`lab_commons.quantity`); the loader maps it onto
 :class:`~lab_commons.compute.model.Schedule`'s hour fields, and a retired unit-suffixed key (``prior_cost_h``,
 ``starve_after_hours``, ...) is refused with its new line (user ruling 2026-11-25).
@@ -92,7 +97,7 @@ from lab_commons.hpc.shell import FULL, INCREMENTAL
 from dev_lab.dev import cargostep
 from dev_lab.dev._forgeschedule_issues import optional
 from dev_lab.dev._forgeschedule_requests import request_candidates
-from dev_lab.dev._forgeschedule_since import waiting_since
+from dev_lab.dev._forgeschedule_since import waiting_since, walks
 from dev_lab.dev._schedule_durations import HOURS, SCHEDULE_RENAMED, in_hours, refuse_unit_keys
 from dev_lab.dev.fetchedrefs import commit_times, origin_tips, ref_usage
 from dev_lab.dev.forgealarm import STARVED, Alarm
@@ -109,7 +114,7 @@ from dev_lab.dev.forgework import GITEA, Client
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.partrefs import part_refs
 from dev_lab.dev.partrows import row_part
-from dev_lab.dev.roles import HPC, TESTS, optional_needs_at, optional_parts, roles_at
+from dev_lab.dev.roles import HPC, TESTS, optional_needs_each, optional_parts, roles_at
 from dev_lab.dev.vocabularies import vocabulary
 
 __all__ = [
@@ -208,7 +213,7 @@ def starving(queue: Sequence[Ranked], schedule: Schedule) -> list[tuple[int, Ran
     Measured 2026-12-07: every task integration tip waited unclaimed up to 31 h with no alarm: the alarm read only
     parts no host admits, and a tip ranked below a full pool carries no ``blocked`` reason at all.
     """
-    found = []
+    found: list[tuple[int, Ranked]] = []
     for position, item in enumerate(queue, start=1):
         bound = schedule.starve_after_hours.get(item.candidate.kind)
         if bound is not None and item.wait_h > bound and not item.blocked.startswith(WAITING_BEHIND):
@@ -339,8 +344,10 @@ def candidates(
     waived: Callable[[str], frozenset[str]] = lambda _: frozenset(),
     prefetch: Callable[[Iterable[str]], None] = lambda _: None,
     declare: Callable[..., Declared] = declared_request,
+    spent: Callable[[], bool] = lambda: False,
     judging: Callable[[], bool] = lambda: True,
     history: Callable[[str], Sequence[CommitStatus]] = lambda _: (),
+    prefetch_ages: Callable[[Iterable[str]], None] = lambda _: None,
 ) -> tuple[Candidate, ...]:
     """Every candidate, ONE per ref and part: the ref's newest sha (coalesced). Fetches nothing.
 
@@ -369,12 +376,18 @@ def candidates(
 
     A part's age runs from when its REF first waited for it, not from the tip's commit
     (:func:`~dev_lab.dev._forgeschedule_since.waiting_since`): a push never restarts a candidate's aging term.
+    Every ref's walk is read in one git pass (:func:`~dev_lab.dev._forgeschedule_since.walks`) and its commits are
+    handed to *prefetch_ages* before any row asks *history* of them (the reads it may make concurrently).
 
     A part needing a resource the sha's ``[tool.dev_lab.parts] optional_needs`` names is a LOCAL need, never a
-    candidate (user ruling 2026-12-04, :func:`~dev_lab.dev.roles.optional_needs_at`): never claimed nor starved.
+    candidate (user ruling 2026-12-04, :func:`~dev_lab.dev.roles.optional_needs_each`): never claimed nor starved.
 
     A repo whose serving checkout has ``tests`` bound to another kind than ``hpc`` (:mod:`dev_lab.dev.roles`)
     has NO candidate: that executor posts its parts, and no HPC host is ever offered one (D70-D72).
+
+    THE SWEEP IS WITHIN THE TICK'S SLICE: once *spent* says so, no further ref is swept but the integration branch,
+    and one line says how far it got (:data:`SLICE_SPENT`); the requests, read before the sweep, are all offered.
+    Measured 2026-12-03 (Ada): a serve swept for its whole 40-min wall, claimed nothing and said nothing.
     """
     if (tests := roles_at(root).kind(TESTS)) != HPC:
         say(f'[serve] the family binds {repo} tests to "{tests}": its parts are never offered here')
@@ -399,8 +412,15 @@ def candidates(
     whens = commit_times(root, (sha for _, sha, *_ in served))  # one git each for every sha, never one per row
     hosts = origin_hosts(root, (sha for _, sha, *_ in served))
     cargostep.prefetch(root, (sha for _, sha, *_ in served))  # a few git processes for every sha's workspaces
+    optional_needs = optional_needs_each(root, (sha for _, sha, *_ in served))  # one git for every sha's declaration
+    walked = walks(root, {sha: '' if ref == policy.integration else policy.integration for ref, sha, *_ in served})
+    prefetch_ages(sha for walk in walked.values() for sha, _ in walk)
     unjudged = 0
+    swept = 0
     for ref, sha, kind, labels, number, pr_author in served:
+        if ref != policy.integration and spent():
+            continue
+        swept += 1
         judged = judging()
         if not judged:  # the git budget is spent: its forge-derived parts, listed whole and unjudged
             unjudged += 1
@@ -410,7 +430,9 @@ def candidates(
             needed = [cargostep.PART] if cargostep.workspaces_at(root, sha) else []
         else:
             needed = _with_cargo(root, client, sha, parts(sha))
-        local = optional_parts(needed, optional_needs_at(root, sha))  # a local need: never forge work (2026-12-04)
+        local = optional_parts(
+            needed, optional_needs.get(sha, frozenset())
+        )  # a local need: never forge work (2026-12-04)
         needed = [row for row in needed if row not in local]
         if kind == PR and judged:
             skipped = waived(sha)
@@ -420,7 +442,11 @@ def candidates(
         by = (pr_author or head_login(client, sha)) if needed else ''
         stop = '' if ref == policy.integration else policy.integration
         tip_at = whens.get(sha, now)
-        since = waiting_since(root, sha, needed, history, integration=stop, tip_at=tip_at) if judged else {}
+        since = (
+            waiting_since(root, sha, needed, history, integration=stop, tip_at=tip_at, walked=walked.get(sha))
+            if judged
+            else {}
+        )
         found += [
             Candidate(
                 repo,
@@ -438,6 +464,8 @@ def candidates(
             )
             for platform in needed
         ]
+    if swept < len(served):
+        say(f'[serve] {SLICE_SPENT}: candidates swept {swept} of {len(served)} served refs; the rest next tick')
     if unjudged:
         say(f'[serve] {unjudged} of {len(served)} refs listed unjudged: the local git budget was spent')
     found += requested

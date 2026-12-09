@@ -24,7 +24,7 @@ one holder 45-59 s, a clean check ~6 s, and one environment's file walk 190 s --
   tips, read without a git call per tree) and only a changed tree is judged again;
 * the lanes phase reads ancestry in ONE batched ``for-each-ref --merged`` (:func:`dev_lab.dev.checkout.ancestry`);
 * an environment is only MOVED ASIDE (one rename) when judged; :func:`drain` deletes what was moved aside with the
-  time the pass has left, so a slow deletion never holds a judgement back;
+  time the pass has left, so a slow deletion never holds a judgment back;
 * :data:`BUDGET_S` bounds the pass and the next one RESUMES at the repository it stopped in (a cursor beside the
   stamp), so every repository is reached however large the first ones are.
 
@@ -88,7 +88,7 @@ MARGIN_BYTES: Final = 20 * _GIB
 #: Seconds one pass works before leaving the rest to the next one.
 BUDGET_S: Final = 600.0
 #: The least time between two passes the Stop hook starts (a volume under its floor starts one regardless).
-INTERVAL_S: Final = 900.0
+INTERVAL_S: Final = 6 * 3600.0  # every 6 h (user ruling D163)
 _LOCK: Final = 'dev-lab-machine-reclaim.lock'
 _STAMP: Final = 'dev-lab-machine-reclaim.stamp'
 _CURSOR: Final = 'dev-lab-machine-reclaim.next'
@@ -379,10 +379,13 @@ def _run(budget_s: float) -> str | None:
                 sink.write(line + '\n')
                 sink.flush()
 
+            def stopped_in(name: str) -> None:
+                cursor.write_text(name, encoding='utf-8')
+
             try:
                 return reclaim_pass(
                     home.repos(), floor_bytes=free_floor().bytes, budget_s=budget_s, say=say, memo=memo, start=start,
-                    on_stop=lambda name: cursor.write_text(name, encoding='utf-8'),
+                    on_stop=stopped_in,
                 )  # fmt: skip
             finally:
                 memo.save()

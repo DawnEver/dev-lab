@@ -40,6 +40,7 @@ from lab_commons.config import section
 from dev_lab.dev import devhost, devsource, forgesecrets, planrunupgrade, sshholdprobe, sshholdwire
 from dev_lab.dev import remote as ssh_remote
 from dev_lab.dev.forgefailure import ForgeCallFailed
+from dev_lab.dev.lanepolicy import FAMILY_INTEGRATION
 from dev_lab.dev.planremote import Remote
 from dev_lab.dev.planrunsources import declared_at, listed_at, text_at
 from dev_lab.dev.planrunsteps import (
@@ -66,6 +67,7 @@ from dev_lab.ops.upgrade import ACTION as UPGRADE_ACTION
 
 __all__ = [
     'BLOCKED',
+    'BLOCKED_DOOR',
     'HOLD_NEEDED',
     'RULE',
     'UNREAD',
@@ -147,7 +149,7 @@ def protect_target(argv: Sequence[str]) -> tuple[str, str]:
         raise ConsentRefused(msg)
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument('--repo')
-    parser.add_argument('--ref', default=forgeprotection.DEFAULT_REF)
+    parser.add_argument('--ref', default=FAMILY_INTEGRATION)
     found, _ = parser.parse_known_args(list(argv))
     return found.repo, found.ref
 
@@ -203,6 +205,8 @@ def _local_subject(step: Step, readers: Readers) -> tuple[str, str]:
 
 #: The last line of a blocked preflight.
 BLOCKED: Final = 'preflight: BLOCKED (fix the named blocker before asking for a code)'
+#: The door a blocked preflight's refusal names on a line of its own (EVERY-WALL-TEACHES).
+BLOCKED_DOOR: Final = 'Door: fix each blocker named above, then run preflight again; no code is asked until it is green'
 
 
 #: What a local derivation may refuse with; each names what it could not read.

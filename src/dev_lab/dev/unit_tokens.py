@@ -61,8 +61,6 @@ both tables (``tonne``, ``slug``, ``knot``) is OUT OF SCOPE rather than declared
 the guard is adding a row here, which is the whole point of the data/checks seam.
 """
 
-from __future__ import annotations
-
 from collections.abc import Mapping
 from typing import Final
 

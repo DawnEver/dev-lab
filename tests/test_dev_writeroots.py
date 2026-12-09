@@ -532,3 +532,18 @@ def test_a_writer_after_a_loop_keyword_is_judged(family: dict[str, Path]) -> Non
     """#1770: `do cp a /tmp/b` was a segment whose verb read `do`, so its write went unjudged."""
     line = 'for p in a b; do cp a /tmp/b; done'
     assert judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=()) is not None
+
+
+@pytest.mark.parametrize(
+    'line',
+    [
+        'for arm in 1 3; do echo x > scratch/abbox/abbox2-i$arm.toml; done',
+        'for arm in a b-c; do echo x > "scratch/${arm}/f.toml"; done',
+    ],
+)
+def test_a_loop_over_plain_literal_names_writes_inside_the_tree(
+    family: dict[str, Path], monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    """#1760: a literal word without a separator or `..` stays in the directory the path spells."""
+    monkeypatch.delenv('arm', raising=False)
+    assert judge(_payload(line, family['repo']), allowed=_fallback(family), admitted=()) is None

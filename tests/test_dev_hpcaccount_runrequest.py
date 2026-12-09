@@ -64,10 +64,11 @@ def test_the_pass_runs_the_accounts_own_tick_for_one_request(monkeypatch: pytest
 
 
 def _research_tick(monkeypatch: pytest.MonkeyPatch, role: str, request: int) -> tuple[int, list[list[str]]]:
-    spec, repo = SimpleNamespace(role=role, repos=()), SimpleNamespace(name='alpha', url='u')
+    spec, repo = SimpleNamespace(role=role, repos=(), root='/r'), SimpleNamespace(name='alpha', url='u')
     monkeypatch.setattr(tick, '_declared', lambda _n, _p: (spec, repo))
     monkeypatch.setattr(tick, '_refresh', lambda *_a: '')
     monkeypatch.setattr(tick, 'checkout_of', lambda _s, _r: Path('/r'))
+    monkeypatch.setattr(tick.tickquota, 'guard', lambda *_a, **_k: 'ok')  # the quota guard (#1594) has its own tests
     argvs: list[list[str]] = []
 
     def run(argv: list[str], **_kw: object) -> SimpleNamespace:

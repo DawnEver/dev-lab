@@ -9,9 +9,12 @@ ONE append-only JSONL store per task ledger (:mod:`dev_lab.dev.taskgrantstore`),
   approve, listing its ``items`` (each a ``verb``, ``slug`` and optional ``goal`` and ``seat``; several items are a
   BATCH, :mod:`dev_lab.dev.taskbatch`). It grants nothing by itself;
 * ``granted`` -- written ONLY by the ``UserPromptSubmit`` hook row (``python -m dev_lab.dev.taskauthority hook``,
-  :func:`main`) when the WHOLE prompt is ``/task open|close <slug> ...`` or ``approve <code>`` naming a live request
-  (:func:`grant_from_prompt`): ONE grant per item of the request. A grant lives :data:`TTL_S` and names exactly one
-  verb (``open``, ``close`` or ``seat``) and slug;
+  :func:`main`) when the WHOLE prompt is ``/task open|close <slug> ...``, or for every ``approve <code>`` the user
+  TYPED in it naming a live request (:func:`grant_from_prompt`, D145: several codes in one prompt, on one line or
+  many, beside other words): ONE grant per item of each request, each code at most once. A code in a block the user
+  pasted into the prompt grants too (D147): the prompt is the user's, whatever they pasted. A tool result, a peer
+  message or a notification never arrives as the prompt, so it never grants. A grant lives
+  :data:`TTL_S` and names exactly one verb (``open``, ``close``, ``seat`` or ``modules``) and slug;
 * ``consumed`` -- :func:`consume`, by the task door's open/close: the newest live unspent PROVEN grant for exactly
   that verb and slug, under a lock; its id goes into ``TASK.md`` ``authority:`` and the opened/closed journal line;
 * ``revoked`` -- ``python -m dev_lab.dev.taskauthority revoke <id> --reason "<why>"``, the USER's (an agent's call is
@@ -84,6 +87,7 @@ __all__ = [
     'TTL_S',
     'AuthorityRefused',
     'applied',
+    'approvals',
     'approve',
     'asks',
     'consume',
@@ -98,9 +102,9 @@ __all__ = [
 
 #: How long a grant or request lives, in seconds.
 TTL_S: Final = 30 * 60
-_COMMAND: Final = re.compile(r'^\s*/task\s+(open|close|seat|modules)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)')
+_COMMAND: Final = re.compile(r'^\s*/task\s+(open|close|seat|modules|allocate)\s+([a-z0-9]+(?:-[a-z0-9]+)*)(?:\s|$)')
 _APPROVE: Final = re.compile(
-    r'^\s*(?:/task\s+)?(?:approve|\u6279\u51c6|\u540c\u610f)\s+([0-9a-f]{6})\s*$',
+    r'(?<![\w/])(?:/task\s+)?(?:approve|\u6279\u51c6|\u540c\u610f)\s+([0-9a-f]{6})(?![0-9a-z])',
     re.IGNORECASE,
 )
 _ROW: Final = 'python -m dev_lab.dev.taskauthority hook'
@@ -127,6 +131,17 @@ _NOT_LIVE: Final = (
     "--lock-upgrade <repo>` in a lane, or take the forge's relock PR with `python -m dev_lab.dev.forge sync`), "
     're-sync its .venv (`python -m dev_lab.dev.dep --bootstrap <repo>`), and the user types the prompt again'
 )
+
+
+#: Why an ``approve`` typed while the agent works records nothing: the harness hands a message queued mid-turn to the
+#: running turn, and no ``UserPromptSubmit`` hook fires for it (only a prompt that starts a turn does), so the row
+#: never sees it and no grant is written. The door is a fresh prompt.
+_MID_TURN: Final = 'an approve sent while a turn runs is not seen -- send it as a fresh prompt after the turn ends'
+
+
+def approvals(prompt: str) -> list[str]:
+    """Every request code the user typed as ``approve <code>`` in *prompt*, once each; pasted blocks skipped."""
+    return list(dict.fromkeys(m[1].lower() for m in _APPROVE.finditer(prompt)))
 
 
 class AuthorityRefused(PermissionError):
@@ -178,7 +193,10 @@ def _why_absent(history: list[dict[str, object]], verb: str, slug: str, at: floa
         return f'request {code} was approved, and its grant is spent or past its {TTL_S // 60}-min life'
     if not _live(last, at):
         return f'request {code} is {_age(last, at)}, past its {TTL_S // 60}-min life: `approve {code}` grants nothing'
-    return f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}`, or {_NOT_LIVE}'
+    return (
+        f'request {code} ({_age(last, at)}) has no grant: the user has not replied `approve {code}` as a prompt '
+        f'({_MID_TURN}), or {_NOT_LIVE}'
+    )
 
 
 def request(ledger: Path, items: Sequence[dict[str, str]], *, now: float | None = None) -> str:
@@ -210,18 +228,20 @@ def grant_from_prompt(
     was not handed over by the harness. The grant records both, and :func:`consume` spends it only once proven.
     """
     at = time.time() if now is None else now
-    if (_COMMAND.match(prompt) or _APPROVE.match(prompt)) and (why := off_harness(transcript, session, prompting=True)):
+    codes = [] if _COMMAND.match(prompt) else approvals(prompt)
+    if (_COMMAND.match(prompt) or codes) and (why := off_harness(transcript, session, prompting=True)):
         msg = f"no grant recorded: {why}; a grant is recorded only from the harness's own prompt (its transcript)"
         raise AuthorityRefused(msg)
     if command := _COMMAND.match(prompt):
-        wanted, code = [(command[1], command[2])], None
-    elif approval := _APPROVE.match(prompt):
-        code = approval[1].lower()
-        if not (wanted := _asked(ledger, code, at)):
-            return None
-    else:
-        return None
-    return _record(ledger, wanted, code=code, prompt=prompt, session=session, transcript=transcript, at=at)
+        return _record(ledger, [(command[1], command[2])], code=None, prompt=prompt, session=session,
+                       transcript=transcript, at=at)  # fmt: skip
+    grants = [
+        grant
+        for code in codes
+        if (wanted := _asked(ledger, code, at))
+        for grant in _record(ledger, wanted, code=code, prompt=prompt, session=session, transcript=transcript, at=at)
+    ]
+    return grants or None
 
 
 def _asked(ledger: Path, code: str, at: float) -> list[tuple[str, str]]:
@@ -467,17 +487,17 @@ def _hook(ledger: Callable[[], Path], stdin: object) -> None:
         raw: object = json.load(stdin or sys.stdin)  # type: ignore[arg-type]
         payload = cast('dict[str, object]', raw) if isinstance(raw, dict) else {}
         prompt = payload.get('prompt')
-        if isinstance(prompt, str) and (_COMMAND.match(prompt) or _APPROVE.match(prompt)):
+        if isinstance(prompt, str) and (_COMMAND.match(prompt) or approvals(prompt)):
             grants = grant_from_prompt(ledger(), prompt, str(payload.get('session_id', '')),
                                        transcript=str(payload.get('transcript_path', '')))  # fmt: skip
             for grant in grants or ():
                 verb, slug = grant['verb'], grant['slug']
                 emit(f'[task] the user granted {verb} {slug} (authority {grant["id"]}, {TTL_S // 60} min): '
                      f'python -m dev_lab.dev.task {verb} {slug} ...')  # fmt: skip
-            if grants and 'code' in grants[0]:
-                emit(f'[task] or apply them in order: python -m dev_lab.dev.task apply {grants[0]["code"]}')
-            if grants is None and (approval := _APPROVE.match(prompt)):
-                code = approval[1].lower()
+            granted = list(dict.fromkeys(str(g['code']) for g in grants or () if 'code' in g))
+            for code in granted:
+                emit(f'[task] or apply them in order: python -m dev_lab.dev.task apply {code}')
+            for code in [] if _COMMAND.match(prompt) else [c for c in approvals(prompt) if c not in granted]:
                 why, asked = _unapproved(events(ledger()), code, time.time())
                 emit(f'[task] approve {code} granted nothing: {why}.\nDoor: python -m dev_lab.dev.task request '
                      f'{asked} "<goal>", and the user approves the new code')  # fmt: skip

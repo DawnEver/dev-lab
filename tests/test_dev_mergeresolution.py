@@ -274,3 +274,33 @@ def test_the_refusal_ends_with_ready_to_paste_lines_that_pass_once_filled(
     filled = [line.replace('<class>', 'simpler-side').replace('<why>', 'main holds the newer X') for line in pasted]
     message.write_text('merge lane\n\n' + '\n'.join(filled) + '\n', encoding='utf-8')
     assert mergeresolution.main([str(message)]) == 0, capsys.readouterr().err
+
+
+def test_the_refusal_line_a_summarizer_keeps_names_the_format_and_every_class(
+    conflicting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Netverb quotes only a hook's Remedy/Door lines; the class list lived on the problem lines and was dropped."""
+    from dev_lab.dev import netverb  # noqa: PLC0415 -- the summarizer whose filter this pins
+
+    monkeypatch.chdir(conflicting)
+    message = conflicting / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeresolution.main([str(message)]) == 1
+    kept = [line for line in capsys.readouterr().err.splitlines() if netverb._HOOK_LINE.match(line.strip())]
+    assert kept, 'no line survives the summary'
+    said = ' | '.join(kept)
+    assert '<path>: <class> -- <why>' in said, said
+    assert all(cls in said for cls in CLASSES), said
+
+
+def test_the_remedy_keeps_the_lines_in_merge_msg_so_one_retry_command_survives_a_later_abort(
+    conflicting: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """#1737 item 3: lines typed into ``-m`` are lost when a pre-commit row aborts; MERGE_MSG keeps them."""
+    monkeypatch.chdir(conflicting)
+    message = conflicting / 'MSG'
+    message.write_text('merge lane\n', encoding='utf-8')
+    assert mergeresolution.main([str(message)]) == 1
+    said = capsys.readouterr().err
+    assert 'MERGE_MSG' in said
+    assert 'git commit --no-edit' in said

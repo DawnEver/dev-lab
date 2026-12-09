@@ -6,6 +6,9 @@ under the host's work dir and temp prefix, with the promote credential; a failur
 
 from __future__ import annotations
 
+import os
+import shutil
+import subprocess
 from pathlib import Path
 from typing import cast
 
@@ -14,8 +17,9 @@ from _ops_fixtures import config, git, origin
 from lab_commons.temp import TEMP_PREFIX
 
 from dev_lab.ops import hostverbs, install
+from dev_lab.ops.clones import read_only_helper
 from dev_lab.ops.config import OpsConfig
-from dev_lab.ops.relock import Outcome, run
+from dev_lab.ops.relock import Outcome, credential_overlay, run
 
 
 def _host(tmp_path: Path, repos: list[str]) -> OpsConfig:
@@ -48,7 +52,7 @@ def test_the_checkout_pushes_with_the_promote_credential(tmp_path: Path) -> None
     helpers: list[str] = []
     run(host, relock=lambda _argv, tree: (helpers.append(git(tree, 'config', 'credential.helper')), (0, ''))[1])
     assert host.promote is not None
-    assert helpers == [f'store --file={host.promote.credentials}']
+    assert helpers == [read_only_helper(host.promote.credentials)]
 
 
 def test_a_failing_relock_is_a_failure_naming_what_it_said(tmp_path: Path) -> None:
@@ -96,3 +100,100 @@ def test_install_renders_the_hourly_relock_unit_as_the_promote_user(tmp_path: Pa
     assert 'User=promote' in service
     assert ' relock' in service
     assert 'OnCalendar=hourly' in timer
+
+
+def test_a_failure_leads_with_its_cause_before_the_tail(tmp_path: Path) -> None:
+    """forge-a1 2026-12-07: the alert showed only the tail -- the drift alarm -- and cut off the RelockFailed cause."""
+    url, _ = origin(tmp_path)
+    said = (
+        '::error title=relock failed::the integrate/main lock could not be relocked: uv pip install exited 1\n'
+        + 'noise\n' * 200
+        + 'Moved past the bound (2 days): ai-lab (29 behind)'
+    )
+    [outcome] = run(_host(tmp_path, [url]), relock=lambda _argv, _tree: (1, said))
+    assert outcome.detail.startswith(
+        'relock exit 1: the integrate/main lock could not be relocked: uv pip install exited 1 -- tail: '
+    )
+    assert outcome.detail.endswith('Moved past the bound (2 days): ai-lab (29 behind)')
+
+
+def test_every_git_the_verb_starts_reads_the_promote_credential(tmp_path: Path) -> None:
+    """forge-a1 2026-12-07: uv fetched a private dependency from its cache, outside the clone: no credential."""
+    env = {'PATH': os.environ['PATH'], **credential_overlay('/srv/creds')}
+    elsewhere = tmp_path / 'not-a-clone'
+    elsewhere.mkdir()
+    argv = [shutil.which('git') or 'git', 'config', '--get', 'credential.helper']
+    said = subprocess.run(argv, cwd=elsewhere, env=env, capture_output=True, text=True, check=True)
+    assert said.stdout.strip() == read_only_helper('/srv/creds')
+
+
+def _gitea_repo(root: Path) -> Path:
+    root.mkdir()
+    git_exe = shutil.which('git')
+    assert git_exe is not None
+    subprocess.run([git_exe, 'init', '-q', str(root)], check=True)
+    subprocess.run([git_exe, '-C', str(root), 'remote', 'add', 'origin', 'https://forge.example/o/r.git'], check=True)
+    (root / 'pyproject.toml').write_text('[project]\nname = "r"\n[tool.dev_lab]\nforge = "gitea"\n', 'utf-8')
+    return root
+
+
+def test_a_relock_render_reads_the_ops_family_layer_with_no_machine_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from _roles_fixtures import _SEATS_FAMILY  # noqa: PLC0415
+
+    from dev_lab.dev.ciworkflows import workflows  # noqa: PLC0415
+    from dev_lab.ops.relock import family_overlay  # noqa: PLC0415
+
+    family = tmp_path / 'family.toml'
+    family.write_text(_SEATS_FAMILY.replace('{rhea}', 'research'), encoding='utf-8')
+    repo = _gitea_repo(tmp_path / 'repo')
+    monkeypatch.delenv('DEV_LAB_ROLES', raising=False)
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(tmp_path / 'absent.toml'))  # the ops host: no machine file
+    held = tmp_path / 'held'
+    held.mkdir()
+    for key, value in family_overlay(family.as_posix(), held).items():
+        monkeypatch.setenv(key, value)
+    relocked = workflows(repo)
+    workstation = tmp_path / 'workstation.toml'  # a dev machine naming the same family layer
+    workstation.write_text(f'[family]\nsource = "{family.as_posix()}"\n', encoding='utf-8')
+    monkeypatch.setenv('LAB_COMMONS_CONFIG', str(workstation))
+    assert relocked == workflows(repo), 'the relock renders exactly what a workstation with the family layer renders'
+
+
+def test_a_host_naming_no_family_layer_carries_none() -> None:
+    from dev_lab.ops.relock import family_overlay  # noqa: PLC0415
+
+    assert family_overlay('', Path('unused')) == {}
+
+
+def test_the_promote_credential_is_read_and_never_written(tmp_path: Path) -> None:
+    """forge-a1 2026-12-08: the store helper could not lock its file in a root-owned dir, and git said ``fatal:``.
+
+    The overlay's helper answers ``get`` from the file and does nothing for ``store`` and ``erase``.
+    """
+    store = tmp_path / 'creds' / 'git-credentials'
+    store.parent.mkdir()
+    user, secret = 'promote', 'not-a-secret'  # composed: no credential-shaped URL sits in the tree
+    store.write_bytes(f'https://{user}:{secret}@forge.example\n'.encode())  # LF: the store reads no CRLF line
+    before = store.read_bytes()
+    home = tmp_path / 'home'
+    home.mkdir()
+    env = {
+        'PATH': os.environ['PATH'], 'HOME': str(home), 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_TERMINAL_PROMPT': '0',
+        **credential_overlay(store.as_posix()),
+    }  # fmt: skip
+    git_exe = shutil.which('git') or 'git'
+
+    def cred(verb: str, text: str) -> subprocess.CompletedProcess[str]:
+        argv = [git_exe, 'credential', verb]
+        return subprocess.run(argv, input=text, env=env, cwd=tmp_path, capture_output=True, text=True, check=False)
+
+    filled = cred('fill', 'protocol=https\nhost=forge.example\n\n')
+    assert f'password={secret}' in filled.stdout, filled.stderr
+    for verb in ('approve', 'reject'):
+        done = cred(verb, 'protocol=https\nhost=other.example\nusername=u\npassword=p\n\n')
+        assert (done.returncode, done.stderr) == (0, '')
+    assert store.read_bytes() == before
+    assert sorted(path.name for path in store.parent.iterdir()) == ['git-credentials'], 'no lock file, no write'

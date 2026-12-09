@@ -8,9 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from lab_commons.launch import run
-
 from dev_lab.dev._frozen_since import git
+from dev_lab.dev.indextree import IndexTreeError, index_tree
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -31,10 +30,9 @@ def index_object(root: Path, path: str) -> tuple[str, str] | None:
             return 'blob', meta.split()[1]
     if not staged:
         return None
-    tree = run(['git', 'write-tree', f'--prefix={path}/'], cwd=root, capture_output=True, check=False, timeout=60)
-    if tree.returncode != 0:
+    try:
+        # Read from a scratch copy of the index: `git write-tree` on the real one takes index.lock (v1 2026-12-07).
+        return 'tree', index_tree(root, path)
+    except IndexTreeError as error:
         # Staged descendants exist, so the path is PRESENT: a failed inspection is never a deletion (consumer #2048).
-        said = tree.stderr.decode('utf-8', 'replace').strip().splitlines()
-        msg = f'git write-tree --prefix={path}/ exited {tree.returncode}: {said[0][:200] if said else "no output"}'
-        raise InspectionFailed(msg)
-    return 'tree', tree.stdout.decode().strip()
+        raise InspectionFailed(str(error)) from error

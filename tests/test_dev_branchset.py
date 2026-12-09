@@ -171,3 +171,23 @@ def test_a_root_outside_any_checkout_is_refused_by_name(tmp_path: Path, capsys: 
     out = capsys.readouterr().out
     assert 'is not inside a git checkout' in out
     assert '--root' in out
+
+
+def test_a_tip_the_integration_branch_holds_is_deletable_though_no_session_declares_it(tmp_path: Path) -> None:
+    work = plant_checkout(tmp_path, trunk='main').work
+    _manifest(work, '[tool.dev_lab.integrator]\nintegration = "integ"\n')
+    _run(work, 'switch', '-q', '-c', 'integ')
+    _run(work, 'switch', '-q', '-c', 'landed-on-integ')
+    commit(work, 'landed.txt')
+    _run(work, 'switch', '-q', 'integ')
+    _run(work, 'merge', '-q', '--ff-only', 'landed-on-integ')
+    _run(work, 'switch', '-q', '-c', 'open', 'main')
+    commit(work, 'open.txt')
+    _run(work, 'switch', '-q', 'main')
+
+    rows = {
+        (row.name, row.where): row.deletable
+        for row in merge_candidates(work, BranchSet(trunk='main', sessions=frozenset())) or ()
+    }
+    assert rows[('landed-on-integ', 'local')] is True, 'the integration branch holds it: deletable, as on origin'
+    assert rows[('open', 'local')] is False, 'PLANTED CONTROL: an unlanded branch stays'

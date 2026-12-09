@@ -187,5 +187,5 @@ def test_grant_via_telegram_waits_for_the_press_and_writes_the_credential(host: 
 def test_the_grant_verb_refuses_a_code_beside_a_tap(tmp_path: Path) -> None:
     request_file = tmp_path / 'request.json'
     request_file.write_text(json.dumps(WAVE), encoding='utf-8')
-    argv = ['grant', str(request_file), '--via', 'telegram', '--code', '123456']
+    argv = ['grant', str(request_file), '--via', 'telegram', '--code-from', str(tmp_path / 'code')]
     assert consent_cli.main(argv, table={'endpoint': 'consent@issuer'}, send=lambda *_: (0, '')) == 2

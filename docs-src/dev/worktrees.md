@@ -60,8 +60,8 @@ each removal deletes a tree's `.venv` (~12.8k files, ~12 s measured 2026-11-17),
 trees outran an agent's 50-minute shell. The exact
 criteria are in [auto mode runs the doors](auto-doors.md).
 
-The machine reclaims ON A CLOCK too (user ruling 2026-12-07; PROPOSED): every `Stop` of every family session
-(`dev_lab.dev.machinehooks`) detaches `python -m dev_lab.dev.machinereclaim`, at most once per 15 min unless a
+The machine reclaims ON A CLOCK too (user ruling 2026-12-07, D163): every `Stop` of every family session
+(`dev_lab.dev.machinehooks`) detaches `python -m dev_lab.dev.machinereclaim`, at most once per 6 h unless a
 volume is under its `[storage]` floor. One pass walks every `[repos]` checkout -- merged, clean, idle lanes lose their
 `.venvs` first, then `venvprune`, then the reclaim and landed-branch delete above -- stops at its time budget or once
 free space holds the floor plus 20 GiB, never touches unlanded work, a live tree or origin, and ends with one census

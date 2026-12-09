@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from dev_lab.dev import _frozen_index, codeplace, frozen, walls
+from dev_lab.dev import _frozen_receipts, codeplace, frozen, indextree, walls
 from dev_lab.dev._deny_frozen_row import USER_FROZEN_FILES
 from dev_lab.dev.famtests import alwayson
 from dev_lab.ops.consent.actions import ACTIONS
@@ -41,6 +41,12 @@ def _credential(subject: str, *, key: Ed25519PrivateKey = _ISSUER, action: str =
     return json.dumps(sign(fields, key)).encode()
 
 
+def _whole_file(freeze: bytes, **kwargs: object) -> bytes:
+    """The receipt file holding the user's whole-file approval of *freeze* (per-row receipts, PROPOSED)."""
+    credential = json.loads(_credential(frozen.subject(_REPO, freeze), **kwargs))  # type: ignore[arg-type]
+    return _frozen_receipts.add(None, {'freeze': freeze.decode('utf-8'), 'credential': credential})
+
+
 def _git(root: Path, *args: str) -> None:
     subprocess.run(['git', *args], cwd=root, check=True, capture_output=True)  # noqa: S607
 
@@ -52,8 +58,7 @@ def _freeze(root: Path, **kwargs: object) -> None:
     lines = [f'"{path}" = "{oid}"' for path, oid in rows.items()]
     text = '[frozen]\n' + '\n'.join([*lines, f'"{frozen.FREEZE_FILE}" = "{frozen.SELF}"']) + '\n'
     (root / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
-    want = frozen.subject(_REPO, (root / frozen.FREEZE_FILE).read_bytes())
-    (root / frozen.RECEIPT_FILE).write_bytes(_credential(want, **kwargs))  # type: ignore[arg-type]
+    (root / frozen.RECEIPT_FILE).write_bytes(_whole_file((root / frozen.FREEZE_FILE).read_bytes(), **kwargs))
     _git(root, 'add', '.')
 
 
@@ -161,18 +166,18 @@ def test_a_failed_inspection_of_a_present_directory_is_not_a_deletion(
 
     PLANTED: write-tree exits nonzero while the directory's files are staged. CONTROL: a removed file is deleted.
     """
-    real = _frozen_index.run
+    real = indextree.run
 
     def failing(argv: list[str], **_kwargs: object) -> subprocess.CompletedProcess[bytes]:
-        """Only ``write-tree`` reaches ``run`` in an inspection (``ls-files`` goes through ``git``): it fails."""
+        """Only the scratch-index ``write-tree`` (and a ``rev-parse``) reaches ``run``: it fails."""
         return subprocess.CompletedProcess(argv, 128, b'', b'fatal: unable to write tree')
 
-    monkeypatch.setattr(_frozen_index, 'run', failing)
+    monkeypatch.setattr(indextree, 'run', failing)
     freeze = frozen.parse((repo / frozen.FREEZE_FILE).read_text(encoding='utf-8'))
     said = frozen.judge(freeze, lambda path: frozen.index_object(repo, path))
     assert any(f'{_DOCS} is frozen and could not be inspected' in line and 'exited 128' in line for line in said)
     assert not any(f'{_DOCS} is frozen and was deleted' in line for line in said)
-    monkeypatch.setattr(_frozen_index, 'run', real)
+    monkeypatch.setattr(indextree, 'run', real)
     _git(repo, 'rm', '-q', '-f', _SETTINGS)
     assert f'{_SETTINGS} is frozen and was deleted' in _commit_refusal(repo, monkeypatch)
 
@@ -208,7 +213,7 @@ def test_commit_refuses_a_receipt_for_another_digest(repo: Path, monkeypatch: py
     _freeze(repo)
     (repo / frozen.RECEIPT_FILE).write_bytes(old)  # the user approved the OLD freeze file
     _git(repo, 'add', '.')
-    assert 'the user approved another freeze.toml' in _commit_refusal(repo, monkeypatch)
+    assert f'no receipt covers the changed frozen row {_SETTINGS}' in _commit_refusal(repo, monkeypatch)
 
 
 def test_commit_refuses_a_forged_receipt(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -245,7 +250,8 @@ def test_a_repo_that_does_not_declare_is_never_judged(repo: Path, monkeypatch: p
 def test_request_writes_the_consent_request_for_the_draft(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.chdir(repo)
     out = io.BytesIO()
-    assert frozen.main(['request'], stdout=out) == 0
+    assert frozen.main(['request'], stdout=io.BytesIO()) == 1  # every changed row is already receipted
+    assert frozen.main(['request', '--whole-file'], stdout=out) == 0
     written = next((repo / 'output').rglob('freeze-*.json'))
     request = json.loads(written.read_text(encoding='utf-8'))
     assert request == {
@@ -281,7 +287,8 @@ def test_receipt_places_only_a_credential_for_the_draft(repo: Path, monkeypatch:
     good = repo / 'good.json'
     good.write_bytes(_credential(frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes())))
     assert frozen.main(['receipt', str(good)], stdout=io.BytesIO()) == 0
-    assert (repo / frozen.RECEIPT_FILE).read_bytes() == good.read_bytes()
+    entries = _frozen_receipts.entries_of((repo / frozen.RECEIPT_FILE).read_bytes())
+    assert json.loads(good.read_bytes()) in [entry['credential'] for entry in entries]
 
 
 # ---- layer 3: the always-on family check ----------------------------------------------------------------------------
@@ -439,8 +446,7 @@ def rows_repo(repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch:
     _git(repo, 'add', '.')
     text = (repo / frozen.FREEZE_FILE).read_text(encoding='utf-8') + f'"{_SCHEMA}" = {{ mode = "rows" }}\n'
     (repo / frozen.FREEZE_FILE).write_text(text, encoding='utf-8')
-    want = frozen.subject(_REPO, (repo / frozen.FREEZE_FILE).read_bytes())
-    (repo / frozen.RECEIPT_FILE).write_bytes(_credential(want))
+    (repo / frozen.RECEIPT_FILE).write_bytes(_whole_file((repo / frozen.FREEZE_FILE).read_bytes()))
     _git(repo, 'add', '.')
     _git(repo, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'chore: freeze')
     _git(repo, 'switch', '-qc', 'pr/v1-migration/rows')
@@ -633,7 +639,9 @@ def _draft(repo: Path, path: str, data: bytes) -> int:
 
 
 def _drafted_subject(repo: Path) -> str:
-    return frozen.subject(_REPO, (repo / frozen.DRAFT_DIR / frozen.FREEZE_FILE).read_bytes())
+    draft = frozen.drafted(repo)
+    assert draft is not None
+    return frozen.subject(_REPO, draft['freeze'].encode('utf-8'))
 
 
 def test_draft_request_receipt_apply_writes_the_exact_bytes(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -643,14 +651,14 @@ def test_draft_request_receipt_apply_writes_the_exact_bytes(repo: Path, monkeypa
     assert (repo / _SETTINGS).read_bytes() == _BYTES  # the draft never touches the frozen file
     assert frozen.main(['request'], stdout=io.BytesIO()) == 0
     request = json.loads(next((repo / 'output' / 'logs').rglob('freeze-*.json')).read_text(encoding='utf-8'))
-    assert request['subject'] == _drafted_subject(repo)
+    assert request['subject'] != _drafted_subject(repo)  # it names the changed rows, not the drafted file
     credential = repo / 'granted.json'
-    credential.write_bytes(_credential(_drafted_subject(repo)))
+    credential.write_bytes(_credential(request['subject']))
     assert frozen.main(['receipt', str(credential)], stdout=io.BytesIO()) == 0
     assert frozen.main(['apply'], stdout=io.BytesIO()) == 0
     assert (repo / _SETTINGS).read_bytes() == _NEW
     assert (repo / _DOCS / 'b.md').read_bytes() == b'# B\n'
-    assert not (repo / frozen.DRAFT_DIR).exists()
+    assert frozen.drafted(repo) is None
     _git(repo, 'add', '.')
     assert _commit_refusal(repo, monkeypatch) == ''
 
@@ -663,7 +671,7 @@ def test_apply_refuses_without_a_draft_or_a_matching_receipt(repo: Path, monkeyp
     assert _draft(repo, _SETTINGS, _NEW) == 0
     out = io.BytesIO()
     assert frozen.main(['apply'], stdout=out) == 1  # the old receipt approves the old freeze.toml
-    assert 'another freeze.toml' in out.getvalue().decode()
+    assert f'no receipt covers the changed frozen row {_SETTINGS}' in out.getvalue().decode()
     (repo / frozen.RECEIPT_FILE).write_bytes(_credential(frozen.subject(_REPO, b'another draft')))
     assert frozen.main(['apply'], stdout=io.BytesIO()) == 1
     assert (repo / _SETTINGS).read_bytes() == _BYTES

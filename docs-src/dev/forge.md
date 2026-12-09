@@ -207,7 +207,7 @@ heavy JMAG work is declared on the box's ledger (step 8), and a local run takes 
   never one of your dev checkouts (user ruling 2026-10-26). Check the drive first (`Get-PSDrive C`), leaving
   room for JMAG's own scratch.
 - The registry role: this machine's entry in the synced `hosts.json` carries role `"forge"`, and
-  `~/.config/lab-commons/config.toml` names it (`[workstation] registry = "<path>"`); see the rule below.
+  it is synced under this user's OneDrive sync root (`Sync/workstation/jmag-job-system/hosts.json`, found from `OneDriveCommercial`, `OneDrive` or `OneDriveConsumer`, never declared); see the rule below.
 
 **2. dev-lab serve checkout and bootstrap**, cloned straight to where the deploy keeps it:
 
@@ -256,9 +256,6 @@ A workstation declares no `[deploy]`: nothing moves its checkouts between deploy
 **6. The machine file a JMAG workstation ends with** (four seats):
 
 ```toml
-[workstation]
-registry = "<synced folder>/hosts.json"
-
 [capabilities.workstation]
 
 [capabilities.jmag]
@@ -298,10 +295,9 @@ also covers the work the person is ABOUT to start.
 Where a sha stands is read from the forge, from any machine: `python -m dev_lab.dev.forge queue`.
 
 **Which workstation may deploy is declared in ONE place**: the synced workstation registry `hosts.json`
-(`{"hosts": [{"name", "computer", "roles": [...], ...}]}`), named per machine by
-`[workstation] registry = "<path>"` in `~/.config/lab-commons/config.toml`. Its entry is the one whose `computer`
+(`{"hosts": [{"name", "computer", "roles": [...], ...}]}`), found per machine under this user's OneDrive sync root (`Sync/workstation/jmag-job-system/hosts.json`, found from `OneDriveCommercial`, `OneDrive` or `OneDriveConsumer`, never declared). Its entry is the one whose `computer`
 equals `COMPUTERNAME` (case-insensitive), else the one whose `name` does. `workstation deploy` refuses with no
-registry declared, and on a host whose entry lacks role `"forge"`, naming the registry and the role to add.
+registry found (naming where it looked and the OneDrive sync to do), and on a host whose entry lacks role `"forge"`, naming the registry and the role to add.
 The cluster serve (`lab_commons.hpc`) does not read the registry.
 
 ## Claims
@@ -590,6 +586,38 @@ identity. The mechanism is the module docstring of
   branch glob to gitea usernames (`jmag = ["alice"]`, `"lane/*" = ["bob"]`); each matching owner is
   @-mentioned in a `cc` line closing the issue body. No table, no mentions; a malformed name is refused.
 - A run's declared outputs travel separately, through [the artifact store](artifacts.md).
+
+## The native follows the tree (PROPOSED)
+
+A shared venv's native extension was built from whatever the trunk was at its last bootstrap, so after every Rust
+land it is stale: verify refuses it (`buildidentity.refusal`), a production verb crashes on a symbol the old binary
+lacks, and a seat that never builds native (D73, a source-only lane) has no door. What exists already: the build
+identity (`dev_lab.dev.buildidentity`, a hash of the native's tracked inputs, stamped into its `.dist-info`) names
+which binary a tree needs; `nativelane` publishes a Python-only env when a seat does not build; `nativescope` admits
+a targeted run that imports no native. `nativewheels` is for EXTERNAL users -- GitHub runners, trunk-keyed rolling
+releases, one version per name -- so it cannot key a binary by tree and a Gitea repo cannot render it.
+
+The smallest complete path, keyed by the identity that already exists:
+
+- **Switch.** `[tool.dev_lab.native] prebuilt = true` in the repo's `pyproject.toml`; absent, nothing changes.
+- **Publish.** After the native part (`tests/rust`) passes at an integration tip, the forge serve host that produced
+  it runs `python -m dev_lab.dev.nativeprebuilt publish`: it builds each declared native's wheel from the clean tree
+  (cargo `--locked`) and attaches it to the records home as `native-<identity>-<sha256[:16]>-<wheel>.zip` (a wheel
+  is a zip; Gitea refuses a `.whl` attachment). The identity is the key, the digest is checked on fetch. One host per platform the seats run on publishes (today Windows).
+- **Fetch.** `dep --sync` / `--bootstrap` (and so `venvfollow`, which runs it) asks for a fitting wheel of each
+  declared native whose stamp is not the tree's. With all of them it syncs the Python env without the natives,
+  installs the wheels into that env and stamps them; each carries a `BUILD_SOURCE` marker so the env key and verify
+  judge it as that tree's build. Wheels are cached under `.venvs/prebuilt/<identity>/`.
+- **No wheel yet.** A native-capable seat builds locally, as today. A no-build seat publishes the Python env and
+  hears `NATIVE-PREBUILT-ABSENT`, naming the door: push and read `tests/rust`, or ask the CC (D632) to publish.
+
+Built: the fetch side (`dev_lab.dev.nativeprebuilt`, `_dep_bootstrap.in_phases`), the publish verb, and its
+automatic run: the serve host's producer, after a `tests/rust` PASS at the integration tip, publishes from that clean
+tree before removing it (`nativeprebuilt.after_pass`), only an identity not yet held for its platform -- so a Rust
+tree change publishes once and any other land rebuilds nothing; a failed publication is said, never a changed verdict.
+Open for the receipt: (2) a retention row for `native-*` assets (they are not run records, so `forge records prune` keeps them -- keep the
+newest N identities); (3) `venvfollow` keying its staleness by the native identity too, so a Rust land alone (no
+`uv.lock` move) starts a follow -- today a seat follows at its next `dep --sync`.
 
 ## Issues and pull requests: the door
 

@@ -50,7 +50,8 @@ REMOTE_WRITE: dict[str, object] = {
     'matches': 'command',
     'hazard': 'a hand-written write to a remote host leaves no record of which door, host or reason changed it.',
     'remedy': f'dev_lab.ops (--subject too): {PYTHON_SLOT} -m dev_lab.dev.planrun preflight --plan P --steps S asks '
-    "hosts; sshhold open --hours H --plan P --digest D --code <the user's code>; planrun run. Else opsserver "
+    'hosts; sshhold open --hours H --plan P --digest D (it says READY: only then ask for the code); planrun '
+    'run. Else opsserver '
     '<server> <verb>, hpcaccount. Spell out $VAR; read-only ssh is open.',
     'needs': None,
     'refuses': (

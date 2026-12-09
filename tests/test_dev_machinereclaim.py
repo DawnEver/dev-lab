@@ -127,8 +127,12 @@ def test_an_unchanged_kept_lane_is_not_judged_again(repo: Path, monkeypatch: pyt
     first = machinereclaim.lane_envs(repo, occupied=lambda path: path.name == 'live', quiet_s=0.0, memo=memo)
     assert any('uncommitted' in line for line in first), first
 
-    def judged(*_args: object) -> str:
-        pytest.fail('a remembered lane was judged again')
+    real = machinereclaim.unlanded_work
+
+    def judged(tree: Path, *args: tuple[str, ...]) -> str:
+        if tree.name == 'edited':  # the KEPT lane; a removable one (live here) is never remembered
+            pytest.fail('a remembered lane was judged again')
+        return real(tree, *args)
 
     monkeypatch.setattr(machinereclaim, 'unlanded_work', judged)
     again = machinereclaim.lane_envs(repo, occupied=lambda path: path.name == 'live', quiet_s=0.0, memo=memo)
@@ -186,8 +190,12 @@ def test_an_unchanged_unlanded_tree_is_not_judged_landed_again(repo: Path, monke
     assert first is not None
     assert any('unlanded' in line and 'not landed' in line for line in first), first
 
-    def judged(*_args: object) -> bool:
-        pytest.fail('a remembered tree was judged again')
+    real = reclaim._landed
+
+    def judged(tree: Path, *args: object) -> bool:
+        if tree.name == 'unlanded':  # the KEPT tree; a removable one (merged, live) is never remembered
+            pytest.fail('a remembered tree was judged again')
+        return real(tree, *args)  # type: ignore[arg-type]
 
     monkeypatch.setattr(reclaim, '_landed', judged)
     again = reclaim.reclaim(repo, holders, occupied=lambda _p: False, apply=False, quiet_s=0.0, runtimes={}, memo=memo)

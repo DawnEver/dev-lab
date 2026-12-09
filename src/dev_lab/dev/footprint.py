@@ -220,75 +220,77 @@ def _dotted(dotted: str, roots: Iterable[str]) -> set[str]:
 
 
 def _parse(path: str, text: str, top: frozenset[str]) -> _Parsed:
-    """The import candidates of module *path*, and whether it reaches the repo by path."""
+    """The import candidates of module *path*, whether it reaches the repo by path, its import sites and dynamics.
+
+    ONE pass over the tree: three walks per module (its candidates, its import sites, its dynamic imports) were 24 s
+    of a v1 ``forge queue`` read (1249 modules, 2026-12-08).
+    """
     try:
         tree = ast.parse(text, filename=path)
     except SyntaxError, ValueError:
         return _Parsed(frozenset(), by_path=True)
     roots = ['src', *_ancestors(path)]
     found: set[str] = set()
-    by_path = False
-    sites = _sites(tree)
-    dynamic = _dynamic(tree)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                found |= _dotted(alias.name, roots) | {IMPORT + alias.name.split('.')[0]}
-                by_path = by_path or alias.name.split('.')[0] in _PATH_MODULES
-        elif isinstance(node, ast.ImportFrom):
-            found |= _from(path, node, roots)
-            imported = (node.module or '').split('.')[0] if node.level == 0 else ''
-            found |= {IMPORT + imported} if imported else set()
-            by_path = by_path or imported in _PATH_MODULES
-        elif isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id == 'pytest_plugins' for t in node.targets
-        ):
-            for item in ast.walk(node.value):
-                if isinstance(item, ast.Constant) and isinstance(item.value, str):
-                    found |= _dotted(item.value, roots) | {IMPORT + item.value.split('.')[0]}
-        by_path = by_path or _reads_by_path(node, top)
-    return _Parsed(frozenset(found), by_path=by_path, sites=sites, dynamic=dynamic)
-
-
-def _sites(tree: ast.Module) -> tuple[tuple[str, str], ...]:
-    """``(top-level name, where)`` of every absolute import in *tree*, ``where`` naming the enclosing function."""
     sites: dict[tuple[str, str], None] = {}
-
-    def visit(node: ast.AST, where: str) -> None:
-        for child in ast.iter_child_nodes(node):
-            if isinstance(child, ast.Import):
-                sites.update({(alias.name.split('.')[0], where): None for alias in child.names})
-            elif isinstance(child, ast.ImportFrom) and child.level == 0 and child.module:
-                sites[child.module.split('.')[0], where] = None
-            elif isinstance(child, ast.Assign) and any(
-                isinstance(t, ast.Name) and t.id == 'pytest_plugins' for t in child.targets
-            ):
-                for item in ast.walk(child.value):
-                    if isinstance(item, ast.Constant) and isinstance(item.value, str):
-                        sites[item.value.split('.')[0], where] = None
-            inner = f'inside {child.name}()' if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)) else where
-            visit(child, inner if where == 'at module level' else where)
-
-    visit(tree, 'at module level')
-    return tuple(sites)
+    by_path = False
+    dynamic, dynamic_depth = '', -1
+    module_level = 'at module level'
+    todo: list[tuple[ast.AST, str, int]] = [(tree, module_level, 0)]
+    while todo:  # preorder: the first dynamic at the shallowest depth is ast.walk's (breadth-first) first
+        node, where, depth = todo.pop()
+        by_path = _imports_of(node, path, roots, where=where, found=found, sites=sites) or by_path
+        by_path = by_path or _reads_by_path(node, top)
+        if (dynamic_depth < 0 or depth < dynamic_depth) and (mechanism := _dynamic_of(node)):
+            dynamic, dynamic_depth = mechanism, depth
+        inner = where
+        if where == module_level and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            inner = f'inside {node.name}()'
+        todo += [(child, inner, depth + 1) for child in reversed(list(ast.iter_child_nodes(node)))]
+    return _Parsed(frozenset(found), by_path=by_path, sites=tuple(sites), dynamic=dynamic)
 
 
-def _dynamic(tree: ast.Module) -> str:
-    """The first mechanism by which *tree* can import by a name the AST cannot see, else ``''``."""
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            hit = [a.name.split('.')[0] for a in node.names if a.name.split('.')[0] in _DYNAMIC_MODULES]
-            if hit:
-                return hit[0]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0:
-            if (top := (node.module or '').split('.')[0]) in _DYNAMIC_MODULES:
-                return top
-            if hit := [a.name for a in node.names if a.name in _DYNAMIC_NAMES]:
-                return hit[0]
-        elif isinstance(node, ast.Name) and node.id in _DYNAMIC_NAMES:
-            return node.id
-        elif isinstance(node, ast.Attribute) and node.attr in _DYNAMIC_NAMES:
-            return node.attr
+def _imports_of(
+    node: ast.AST, path: str, roots: list[str], *, where: str, found: set[str], sites: dict[tuple[str, str], None]
+) -> bool:
+    """Add what import *node* (at *where*) names to *found* and *sites*; whether it imports a by-path module."""
+    by_path = False
+    if isinstance(node, ast.Import):
+        for alias in node.names:
+            head = alias.name.split('.')[0]
+            found |= _dotted(alias.name, roots) | {IMPORT + head}
+            by_path = by_path or head in _PATH_MODULES
+            sites[head, where] = None
+    elif isinstance(node, ast.ImportFrom):
+        found |= _from(path, node, roots)
+        imported = (node.module or '').split('.')[0] if node.level == 0 else ''
+        if imported:
+            found.add(IMPORT + imported)
+            sites[imported, where] = None
+        by_path = imported in _PATH_MODULES
+    elif isinstance(node, ast.Assign) and any(
+        isinstance(t, ast.Name) and t.id == 'pytest_plugins' for t in node.targets
+    ):
+        for item in ast.walk(node.value):
+            if isinstance(item, ast.Constant) and isinstance(item.value, str):
+                found |= _dotted(item.value, roots) | {IMPORT + item.value.split('.')[0]}
+                sites[item.value.split('.')[0], where] = None
+    return by_path
+
+
+def _dynamic_of(node: ast.AST) -> str:
+    """The mechanism by which *node* can import by a name the AST cannot see, else ``''``."""
+    if isinstance(node, ast.Import):
+        hit = [a.name.split('.')[0] for a in node.names if a.name.split('.')[0] in _DYNAMIC_MODULES]
+        return hit[0] if hit else ''
+    if isinstance(node, ast.ImportFrom) and node.level == 0:
+        if (top := (node.module or '').split('.')[0]) in _DYNAMIC_MODULES:
+            return top
+        hit = [a.name for a in node.names if a.name in _DYNAMIC_NAMES]
+        return hit[0] if hit else ''
+    if isinstance(node, ast.Name) and node.id in _DYNAMIC_NAMES:
+        return node.id
+    if isinstance(node, ast.Attribute) and node.attr in _DYNAMIC_NAMES:
+        return node.attr
     return ''
 
 
@@ -331,21 +333,43 @@ class Footprints:
     everywhere: tuple[str, ...]
     reads: Mapping[str, tuple[str, ...]]
     pyproject: str
-    #: Each text's blob id (:meth:`at`); a module without one (:meth:`working`) is parsed for this object alone.
+    #: Each module's blob id (:meth:`at`), its text read only when no commit parsed it yet; a module without one
+    #: (:meth:`working`) is parsed for this object alone.
     oids: Mapping[str, str] = field(default_factory=dict[str, str])
     _parsed: dict[str, _Parsed] = field(default_factory=dict)
     _taint: dict[tuple[str, ...], frozenset[str]] = field(default_factory=dict)
     _graph: frozenset[str] | None = None
     _top: frozenset[str] | None = None
+    _modules: frozenset[str] | None = None
 
     @classmethod
     def at(cls, root: Path, sha: str) -> Footprints:
-        """The footprints of commit *sha* of *root*; raises :class:`ValueError` on a malformed declaration."""
-        tracked = frozenset(_git(root, 'ls-tree', '-r', '--name-only', '-z', sha).split('\0')) - {''}
-        pyproject = _git(root, 'show', f'{sha}:pyproject.toml') if 'pyproject.toml' in tracked else ''
+        """The footprints of commit *sha* of *root*; raises :class:`ValueError` on a malformed declaration.
+
+        TWO git processes: ``ls-tree`` names every path and blob id, and ONE ``cat-file --batch`` reads the
+        pyproject and only the modules no commit parsed yet (:data:`_PARSES`); a held parse is taken into this
+        object at once, so a later eviction never loses it. A forge read builds this at one earlier sha per
+        head, and reading every module's text each time cost most of a carry judgment (a consumer, 2026-12-03).
+        """
+        tracked: set[str] = set()
+        oids: dict[str, str] = {}
+        for entry in _git(root, 'ls-tree', '-r', '-z', sha).split('\0'):
+            meta, _, path = entry.partition('\t')
+            if not path:
+                continue
+            tracked.add(path)
+            kind, _, oid = meta.partition(' ')[2].partition(' ')
+            if kind == 'blob' and (path.endswith('.py') or path == 'pyproject.toml'):
+                oids[path] = oid
+        top = frozenset(path.split('/', 1)[0] for path in tracked)
+        held = {path: parse for path, oid in oids.items() if (parse := _held_parse(path, oid, top)) is not None}
+        wanted = sorted({oid for path, oid in oids.items() if path not in held})
+        read = _read_blobs(root, wanted)
+        pyproject = read.get(oids.get('pyproject.toml', ''), '')
         everywhere, reads = declared(pyproject)
-        texts, oids = _blobs(root, sha, sorted(p for p in tracked if p.endswith('.py')))
-        return cls(tracked, texts, everywhere, reads, pyproject, oids)
+        modules = {path: oid for path, oid in oids.items() if path.endswith('.py') and (path in held or oid in read)}
+        texts = {path: read[oid] for path, oid in modules.items() if path not in held and oid in read}
+        return cls(frozenset(tracked), texts, everywhere, reads, pyproject, modules, _parsed=held, _top=top)
 
     @classmethod
     def working(cls, root: Path) -> Footprints:
@@ -365,6 +389,13 @@ class Footprints:
         }
         return cls(tracked, texts, everywhere, reads, pyproject)
 
+    @property
+    def modules(self) -> frozenset[str]:
+        """Every Python module of this commit: those with a blob id, else those with a text (built once)."""
+        if self._modules is None:
+            self._modules = frozenset(self.oids or self.texts)
+        return self._modules
+
     def tests(self) -> tuple[str, ...]:
         """The test files of this commit (:func:`test_files`)."""
         return test_files(self.pyproject, sorted(self.tracked))
@@ -377,7 +408,7 @@ class Footprints:
         paths, globs, todo, seen = set(seeds) | ALWAYS | {LOCK}, list(self.everywhere), sorted(seeds), set()
         while todo:
             module = todo.pop()
-            if module in seen or module not in self.texts:
+            if module in seen or module not in self.modules:
                 continue
             seen.add(module)
             parsed = self._parse(module)
@@ -426,7 +457,7 @@ class Footprints:
         if any(fnmatchcase(path, glob) for path in hit for glob in self.everywhere):
             return True
         graph = self._closures()
-        if not {seed for seed in seeds if seed in self.texts} <= graph:  # not a test file this commit names
+        if not {seed for seed in seeds if seed in self.modules} <= graph:  # not a test file this commit names
             return self.of(test).reaches_any(hit)
         return not self._tainted(hit).isdisjoint(seeds)
 
@@ -436,7 +467,7 @@ class Footprints:
             changed, importers, tainted = frozenset(hit), {}, set()
             for module in self._closures():
                 parsed = self._parse(module)
-                for imported in parsed.candidates & self.texts.keys():
+                for imported in parsed.candidates & self.modules:
                     importers.setdefault(imported, []).append(module)
                 if not changed.isdisjoint(parsed.candidates) or (parsed.by_path and self._reads_reach(module, hit)):
                     tainted.add(module)
@@ -461,12 +492,12 @@ class Footprints:
         """Every module in some test file's closure, each walked once: the union of :meth:`of`'s walks."""
         if self._graph is None:
             seen: set[str] = set()
-            todo = [seed for test in self.tests() for seed in _seeds(test) if seed in self.texts]
+            todo = [seed for test in self.tests() for seed in _seeds(test) if seed in self.modules]
             while todo:
                 module = todo.pop()
                 if module not in seen:
                     seen.add(module)
-                    todo += [m for m in self._parse(module).candidates if m in self.texts and m not in seen]
+                    todo += [m for m in self._parse(module).candidates if m in self.modules and m not in seen]
             self._graph = frozenset(seen)
         return self._graph
 
@@ -492,26 +523,34 @@ def _shared_parse(path: str, text: str, top: frozenset[str], oid: str) -> _Parse
     return parsed
 
 
-def _blobs(root: Path, sha: str, paths: list[str]) -> tuple[dict[str, str], dict[str, str]]:
-    """``(text, blob id)`` of each of *paths* at *sha*, through ONE ``git cat-file --batch``."""
-    if not paths:
-        return {}, {}
+def _held_parse(path: str, oid: str, top: frozenset[str]) -> _Parsed | None:
+    """The parse :data:`_PARSES` holds for *path* at blob *oid*, marked recently used; ``None`` when none."""
+    key = (path, oid, top)
+    if key not in _PARSES:
+        return None
+    _PARSES.move_to_end(key)
+    return _PARSES[key]
+
+
+def _read_blobs(root: Path, oids: list[str]) -> dict[str, str]:
+    """The text of each blob of *oids*, by its id, through ONE ``git cat-file --batch``."""
+    if not oids:
+        return {}
     done = _door.run(
         [_GIT, '-C', str(root), 'cat-file', '--batch'],
-        input=''.join(f'{sha}:{path}\n' for path in paths).encode('utf-8'),
+        input=''.join(f'{oid}\n' for oid in oids).encode('utf-8'),
         capture_output=True,
         timeout=_GIT_TIMEOUT_S,
         check=True,
     )
-    out, texts, oids, at = done.stdout, dict[str, str](), dict[str, str](), 0
-    for path in paths:
+    out, texts, at = done.stdout, dict[str, str](), 0
+    for oid in oids:
         end = out.index(b'\n', at)
         header = out[at:end].split()
         at = end + 1
-        if header[1:2] != [b'blob']:  # 'missing' (a submodule, a race): no text, nothing parsed
+        if header[1:2] != [b'blob']:  # 'missing' (a race): no text, nothing parsed
             continue
         size = int(header[2])
-        texts[path] = out[at : at + size].decode('utf-8', errors='replace')
-        oids[path] = header[0].decode()
+        texts[oid] = out[at : at + size].decode('utf-8', errors='replace')
         at += size + 1
-    return texts, oids
+    return texts

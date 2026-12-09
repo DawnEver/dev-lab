@@ -815,6 +815,40 @@ def test_a_tree_spelled_through_an_unset_variable_is_judged_by_the_cwd_and_says_
     assert agenthooks.decide(line, rules, cwd=_checkout(tmp_path / 'idle')) is None
 
 
+def test_a_bridge_server_holder_names_the_update_door_not_stoprun(tree: Path) -> None:
+    """A session-bridge channel server is a stdio child of a session: stopping it cuts the session off its Topic.
+
+    Its door is claude-code-config's ``setup.js --update``, which moves the tree under it. PLANTED CONTROL: a
+    bridge server held together with an ordinary run is still offered stoprun for that run.
+    """
+    (tree / 'claude_plugins' / 'session-bridge').mkdir(parents=True)
+    (tree / 'claude_plugins' / 'session-bridge' / 'server.mjs').write_text('', encoding='utf-8')
+    server = _proc(7373, 'C:/nodejs/node.exe', cmd=f'node {tree}/claude_plugins/session-bridge/server.mjs', cwd=tree)
+    assert liverun.live_runs(tree, census=lambda: (server,), me=1) == (server,)
+    text = liverun.refusal(tree, [server])
+    assert problems(_own_words(text, tree), 'refusal') == []
+    assert 'pid 7373 (the session-bridge server)' in text
+    assert f'node {tree.as_posix()}/scripts/setup/setup.js --update' in text
+    assert 'stoprun' not in text
+    mixed = liverun.refusal(tree, [server, _proc(4242, _venv_python(tree))])
+    assert 'dev_lab.dev.stoprun --pid' in mixed
+    assert 'setup.js --update' not in mixed
+
+
+def test_a_viewer_of_a_tree_file_is_no_live_run_but_still_occupies_it(tree: Path) -> None:
+    """A ``tail -f`` of a scratch log executes no code of the tree: an edit may proceed, a removal may not.
+
+    Measured 2026-12-02: an orphaned ``tail -n +1 -f <tree>/scratch/.../digest_match.log`` locked a checkout
+    against every git and venv verb for a day.
+    """
+    log = tree / 'scratch' / 'digest.log'
+    log.parent.mkdir(parents=True)
+    log.write_text('')
+    tail = _proc(30, 'D:/Program Files/Git/usr/bin/tail.exe', cmd=f'"tail.exe" -n +1 -f {log.as_posix()}', cwd='C:/')
+    assert liverun.live_runs(tree, census=lambda: [tail], me=99) == ()
+    assert liverun.occupants(tree, census=lambda: [tail], me=99) == (tail,)
+
+
 def test_a_holder_is_described_by_its_command_line_truncated() -> None:
     """EVERY-WALL-TEACHES: a pid alone cannot be told apart; its command line says whose run it is."""
     wake = Process(36860, 1, r'C:\Program Files\Git\usr\bin\bash.exe', 'bash scratch/x/wake.sh', 1.0, '')

@@ -123,11 +123,12 @@ def test_an_unpublished_checkout_reclaims_its_stale_builds_and_names_what_it_kee
     assert f'kept     {held_env}  (1 holder(s)' in text
 
 
-def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_measured_gap(tmp_path) -> None:
-    """A reader sees the old env or the new one; on Windows, at most the measured gap.
+def test_a_reader_sees_the_old_env_or_the_new_one_never_a_missing_pointer(tmp_path) -> None:
+    """A reader sees the old env or the new one, never no ``.venv`` -- not even one raw lookup, without rereads.
 
-    POSIX swaps the symlink atomically; Windows replaces no directory atomically (module docstring), so a reader
-    there may find no ``.venv`` for the swap's few milliseconds -- and then names the bootstrap door.
+    POSIX swaps the symlink atomically; Windows retargets the junction IN PLACE (one reparse-point write), since a
+    removal and a rename left a gap in which a running process's lazy import found no file (``FileNotFoundError:
+    .venv/Lib/site-packages/dev_lab/ops/forgerunner.py`` mid ``dep --sync``).
     """
     root = tmp_path / 'main'
     _project(root)
@@ -138,9 +139,16 @@ def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_mea
     stop = threading.Event()
 
     def read() -> None:
+        link = root / venvpointer.POINTER
         while not stop.is_set():
-            env = venvpointer.named(root)
-            seen.add(env.name if env else None)
+            if sys.platform == 'win32':  # one raw lookup: the in-place swap leaves no gap to reread over
+                try:
+                    seen.add(link.resolve(strict=True).name)
+                except OSError:
+                    seen.add(None)
+            else:  # a lookup racing a rename may miss on APFS (CI run 44895307619): named() rereads it
+                env = venvpointer.named(root)
+                seen.add(env.name if env else None)
 
     reader = threading.Thread(target=read)
     reader.start()
@@ -150,7 +158,7 @@ def test_a_reader_sees_the_old_env_or_the_new_one_and_on_windows_at_most_the_mea
     finally:
         stop.set()
         reader.join()
-    allowed = {*names, 'old'} | ({None} if sys.platform == 'win32' else set())
+    allowed = {*names, 'old'}
     assert seen <= allowed, f'a partial or missing pointer was read: {seen - allowed}'
     assert set(names) <= seen, 'PLANTED CONTROL: the reader saw both publications'
 
