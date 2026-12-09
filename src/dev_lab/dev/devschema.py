@@ -12,7 +12,8 @@ from typing import Any, Final
 from lab_commons import config as machineconfig
 from lab_commons.quantity import QuantityRefused, Renamed, parse, refuse_renamed
 
-from dev_lab.dev import devservers, remote
+from dev_lab.dev import allocation, devservers, remote
+from dev_lab.dev.retired import family
 from dev_lab.ops import clientkeys
 
 __all__ = [
@@ -30,7 +31,6 @@ __all__ = [
     'MACHINE_TABLES',
     'RENAMED',
     'RESOURCES',
-    'RETIRED_KEYS',
     'SCHEMA',
     'SSH',
     'SSH_HOLD',
@@ -45,18 +45,6 @@ __all__ = [
     'usable',
 ]  # fmt: skip
 
-#: Retired ``[dev]`` keys, each with its remedy (refused by name, never read).
-RETIRED_KEYS: Final = {
-    'role': (
-        'retired (user correction 2026-11-12): the integrator is a SESSION identity, never a host one -- a host '
-        'declares only what the machine may reach, [dev] hpc; a session proves the integrator role with a consent '
-        'credential (dev_lab.dev.hpcaccount.session)'
-    ),
-    'key_account': (
-        'retired (user ruling 2026-12-06): a client key comment is no longer checked against '
-        '<key_account>@<hostname> -- delete the key'
-    ),
-}
 #: One vendor install's keys. ``seats`` (a positive int or "unlimited") is parsed by lab-commons ``seat_count`` in
 #: :func:`dev_lab.ops.configcheck.vendor_seat_defects`, not here: this module is on the hook path, the box is not.
 VENDOR: Final = {'seats': object, 'version': str, 'home': str, 'license_server': str, 'license_feature': str}
@@ -165,7 +153,8 @@ def _typed(
             except QuantityRefused as retired:
                 found.append(str(retired))
         elif key not in schema:
-            found.append(f'{where}.{key} is not a declared key')
+            if not allocation.is_allocation_key(key):  # allocation.key_refusals names its door
+                found.append(f'{where}.{key} is not a declared key')
         elif isinstance(schema[key], str):
             try:
                 parse(f'{where}.{key}', value, schema[key], positive=True)
@@ -259,8 +248,9 @@ def _bridge(table: Mapping[str, Any], where: str) -> list[str]:
 
 def _shape(table: Mapping[str, Any], where: str) -> list[str]:
     """Defects of one ``[dev]`` table (host or family) by itself."""
-    found = [f'{where}.{key} is {remedy}' for key, remedy in RETIRED_KEYS.items() if key in table]
-    found += _typed({k: v for k, v in table.items() if k not in RETIRED_KEYS}, SCHEMA, where)
+    found = [f'{where}: {said}' for said in family().refusals('field', table, '[dev]')]
+    live = {key: value for key, value in table.items() if family().refusal('field', key, '[dev]') is None}
+    found += _typed(live, SCHEMA, where)
     hpc = table.get('hpc', [])
     if not (isinstance(hpc, list) and all(isinstance(role, str) and role for role in hpc)):
         found.append(f'{where}.hpc must list account role names (e.g. ["research"]), or be [] for none')
@@ -336,7 +326,7 @@ def check(host: Mapping[str, Any], family: Mapping[str, Any] | None = None) -> l
     found += [f'[dev].hpc_reach.{name} names no family [hpc.clusters] cluster; declared: {sorted(clusters)}'
               for name in _table(host.get('dev', {}), 'hpc_reach') if name not in clusters]  # fmt: skip
     found += [f'[dev].{key} is required (host or family file)' for key in REQUIRED if key not in merged]
-    return found
+    return found + allocation.key_refusals(host)
 
 
 def check_family(family: Mapping[str, Any]) -> list[str]:
@@ -349,7 +339,7 @@ def check_family(family: Mapping[str, Any]) -> list[str]:
         nested = [key for key in (*FAMILY_ONLY, *HOST_ONLY) if key in default]
         found += [f'[dev].default.{key} may not be declared in the default profile' for key in nested]
         found += _shape({k: v for k, v in default.items() if k not in nested}, '[dev].default')
-    return found
+    return found + allocation.key_refusals(family)
 
 
 def app_tables(family: Mapping[str, Any]) -> tuple[str, ...]:

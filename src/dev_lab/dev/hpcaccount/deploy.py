@@ -104,6 +104,7 @@ from dev_lab.dev.hpcaccount.spec import (
     tick_dirs,
     tick_environment,
     tick_wait,
+    uv_placement,
 )
 from dev_lab.dev.hpcaccount.steps import (
     RESEARCH_NO_CRON,
@@ -116,6 +117,7 @@ from dev_lab.dev.hpcaccount.steps import (
     uncrontab,
     update,
 )
+from dev_lab.dev.hpcaccount.uvplacement import Placement
 from dev_lab.dev.venvpointer import shell_interpreter
 
 __all__ = ['deploy', 'femm_in_job', 'main', 'slurm_dirs']
@@ -180,6 +182,7 @@ def _serve_git(
     *,
     root: str,
     env: Sequence[tuple[str, str]] = (),
+    uv: Placement | None = None,
 ) -> int:
     """Prove the tick's git runs merge-tree IN the tick's environment; the grant's setup goes into *setup*.
 
@@ -190,7 +193,7 @@ def _serve_git(
     emit(f"[git] {MERGE_TREE_GIT}, in the tick's environment")
     user = step.read([*step.tools.id, '-un']).stdout.strip()
     loaded = grant_setup(path, user)
-    environment = tick_environment(home, root, slurm, loaded, env)
+    environment = tick_environment(home, root, slurm, loaded, env, uv=uv)
     with tempfile.TemporaryDirectory(prefix=TEMP_PREFIX) as scratch:
         why = _proves([*step.tools.sh, f'{environment}; exec git "$@"', 'git'], Path(scratch))
     if not why:
@@ -369,7 +372,7 @@ def femm_in_job(home: Path, *, config: Path | None = None, tools: Tools | None =
     if spec is None:
         emit(f'femm-build: refused -- {path} declares no [deploy]', err=True)
         return 2
-    environment = tick_environment(home, spec.root, (), setup, spec.env)
+    environment = tick_environment(home, spec.root, (), setup, spec.env, uv=uv_placement(spec))
     return femm.install(step, machine, environment=environment, tools_root=machinehome.tools(), home=home)
 
 
@@ -458,7 +461,9 @@ def deploy(
         'grant': lambda: grant(step, path, args.grant_table),
         'store': lambda: store(step, spec, path),
         'runs': lambda: runs(step),
-        'serve-git': lambda: _serve_git(step, home, path, slurm, setup, root=spec.root, env=spec.env),
+        'serve-git': lambda: _serve_git(
+            step, home, path, slurm, setup, root=spec.root, env=spec.env, uv=uv_placement(spec)
+        ),
         'headroom': lambda: headroom.check(step, spec, home),
         'checkouts': lambda: _each(step, spec, home, f'[checkouts] under {spec.root}', _checkout, refused=refused),
         'login': lambda: login(step, home, spec.root),

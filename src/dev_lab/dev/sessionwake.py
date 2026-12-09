@@ -131,19 +131,46 @@ def arm_notice(env: Mapping[str, str] | None = None) -> str | None:
     return f'{RULE}: arm the wake for this idle session ({ADAPTERS[agent].surface}): {ADAPTERS[agent].arm(native)}'
 
 
+_QUEUED_GOAL = re.compile(r'\A\s*(?:<pasted_content[^>]*>\s*)?/goal(?:\s+(?P<text>\S.*))?\Z', re.DOTALL)
+
+
+def _queued_goal(record: Mapping[str, object]) -> bool | None:
+    """Whether a queued ``/goal`` record is met: ``False`` for a goal, ``True`` for ``/goal clear``, else ``None``.
+
+    A ``/goal`` typed or pasted while a turn ran is queued and delivered as text, so Claude Code never runs it and
+    writes no ``goal_status`` (measured v1 #705, 2026-12-07).
+    """
+    if record.get('type') != 'queue-operation' or record.get('operation') != 'enqueue':
+        return None
+    matched = _QUEUED_GOAL.match(str(record.get('content') or ''))
+    if not matched:
+        return None
+    return (matched.group('text') or '').strip().lower() in {'', 'clear'}
+
+
 def goal_active(transcript: Path) -> bool:
-    """Whether *transcript*'s last ``goal_status`` attachment is unmet: Claude Code's record of an active goal."""
+    """Whether *transcript*'s last goal record is unmet.
+
+    A goal record is Claude Code's ``goal_status`` attachment or a ``/goal`` the user queued mid-turn
+    (:func:`_queued_goal`); the later one rules.
+    """
     met: bool | None = None
     try:
         with transcript.open(encoding='utf-8', errors='replace') as lines:
             for line in lines:
-                if '"goal_status"' not in line:
+                if '"goal_status"' not in line and '/goal' not in line:
                     continue
                 try:
                     record: object = json.loads(line)
                 except ValueError:
                     continue
-                found = cast('dict[str, object]', record).get('attachment') if isinstance(record, dict) else None
+                if not isinstance(record, dict):
+                    continue
+                entry = cast('dict[str, object]', record)
+                if (queued := _queued_goal(entry)) is not None:
+                    met = queued
+                    continue
+                found = entry.get('attachment')
                 attachment = cast('dict[str, object]', found) if isinstance(found, dict) else {}
                 if attachment.get('type') == 'goal_status':
                     met = bool(attachment.get('met'))

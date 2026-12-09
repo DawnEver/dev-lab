@@ -268,7 +268,7 @@ def _on_compute(grant: Grant, shell: Runner, probe: str) -> tuple[str, str]:
     if isinstance(routed, str):
         msg = f'look: {grant.user}: refused -- {routed}'
         raise ValueError(msg)  # noqa: TRY004 -- a refusal, not a type error
-    part = routed.partitions[0] if routed.partitions else 'default partition'
+    part = ','.join(routed.partitions) or 'default partition'
     return compute_step(routed, probe), f' (on a compute node: {part})'
 
 

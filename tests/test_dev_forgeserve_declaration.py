@@ -134,3 +134,24 @@ def test_a_verification_serve_withholds_every_vendor_program_naming_its_door() -
     research: list[str] = []
     assert forgeservedeclared.in_house(rows, 'research', research.append) == rows
     assert research == []
+
+
+def test_a_cluster_seat_never_serves_a_github_repo(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """User ruling 2026-12-06: an Ada account never verifies a GitHub repo -- GitHub CI is its verifier.
+
+    PLANTED CONTROL: the same seat on a Gitea remote reads its declaration; a workstation on GitHub is not refused here.
+    """
+    _host(monkeypatch, tmp_path)
+    for url in ('https://gitea.example/t/r.git', 'https://github.com/o/r.git'):
+        monkeypatch.setattr(forgeservedeclared, 'section', lambda _name: {'period': '5m'})
+        seat = ClusterAccount('c1', 'alice')
+        if 'gitea' in url:
+            monkeypatch.setattr(forgeservedeclared, 'declared', lambda *_a: ())
+            monkeypatch.setattr(forgeservedeclared, 'load', lambda *_a: None)
+            forgeservedeclared.declaration(url, seat, {'period': '5m'}, withhold=lambda _why: None)
+            continue
+        with pytest.raises(forgeservedeclared.DeclarationRefused) as refused:
+            forgeservedeclared.declaration(url, seat, {'period': '5m'}, withhold=lambda _why: None)
+        assert 'github.com' in str(refused.value)
+        assert 'GitHub CI is its verifier' in str(refused.value)
+        assert 'GITHUB-TESTS-ON-ACTIONS' in str(refused.value)

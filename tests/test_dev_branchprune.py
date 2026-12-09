@@ -398,3 +398,17 @@ def test_a_branch_an_open_pr_took_as_head_since_the_survey_is_kept(tmp_path: Pat
     assert 'lane/merged' in _on_origin(origin)
     assert any('kept lane/merged' in line and 'open PR' in line for line in said), said
     assert PRUNED not in {a.kind for a in alarms}
+
+
+def test_the_survey_prefetches_the_activity_of_every_branch_past_its_commit_bound(tmp_path: Path) -> None:
+    """The forge reads the survey needs are handed over at once (concurrent there), never asked one by one."""
+    root, _ = _planted(tmp_path)
+    prefetched: list[list[str]] = []
+    survey(
+        root, declared_branchset(root), load_policy(root), open_heads=frozenset({'lane/with-pr'}), now=NOW,
+        activity=ACTIVITY, prefetch=lambda names: prefetched.append(sorted(names)),
+    )  # fmt: skip
+    (asked,) = prefetched
+    assert 'lane/merged' in asked
+    assert 'lane/unmerged' in asked
+    assert 'integrate/main' not in asked

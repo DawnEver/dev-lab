@@ -139,13 +139,13 @@ def test_open_reads_no_code_until_partial_success_is_proven(
         return _ssh(255, answer[0])(argv)
 
     monkeypatch.setattr(sshholdprobe._door, 'run', answered)
-    monkeypatch.setattr(sshhold, 'given_code', lambda _code: pytest.fail('the code must not be read'))
-    assert sshhold.main(['open', DEST, '--hours', '1', '--code', '123456']) == 2
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **_k: pytest.fail('the code must not be read'))
+    assert sshhold.main(['open', DEST, '--hours', '1']) == 2
     assert 'publickey partial success' in capsys.readouterr().err
     assert opened == []
     answer[0] = PROVEN
-    monkeypatch.setattr(sshhold, 'given_code', lambda code: code)
-    assert sshhold.main(['open', DEST, '--hours', '1', '--code', '123456']) == 0
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **_k: '123456')
+    assert sshhold.main(['open', DEST, '--hours', '1']) == 0
     assert opened == [DEST]
 
 
@@ -154,7 +154,7 @@ def test_the_probe_verb_reads_no_code_and_says_the_proof(
 ) -> None:
     monkeypatch.setattr(sshhold, 'section', lambda _name: {})
     monkeypatch.setattr(sshholdprobe._door, 'run', _ssh(255, PROVEN))
-    monkeypatch.setattr(sshhold, 'given_code', lambda _code: pytest.fail('probe reads no code'))
+    monkeypatch.setattr(sshhold, 'await_code', lambda _path, **_k: pytest.fail('probe reads no code'))
     assert sshhold.main(['probe', DEST]) == 0
     assert IDENTITY in capsys.readouterr().out
     monkeypatch.setattr(sshholdprobe._door, 'run', _ssh(255, UNPROVEN))

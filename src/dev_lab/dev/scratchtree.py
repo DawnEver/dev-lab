@@ -35,6 +35,7 @@ from dev_lab.dev.sessioncheck import integration_wall
 from dev_lab.dev.venvpath import running_interpreter
 from dev_lab.dev.venvpointer import HOME, named
 from dev_lab.dev.worktreeplace import home as worktree_home
+from dev_lab.dev.worktreeunbare import unbare
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -68,8 +69,8 @@ def scratch(root: Path, name: str, sha: str, *, home: Path | None = None) -> str
     """Make a DETACHED tree ``<home>/<name>`` of *root*'s main checkout at *sha* and declare it DISPOSABLE.
 
     The throwaway comparison checkout (a base to diff tests against): its untracked and ignored content is scratch,
-    so :func:`discard` removes it, and :func:`reclaim` once it is quiet, with no landing to wait for. One line:
-    ``made ...`` or ``refused: ...``.
+    so :func:`discard` removes it, and :func:`reclaim` once it is quiet, with no landing to wait for. One line --
+    ``made ...`` or ``refused: ...`` quoting git, a failed add rolled back and its ``Door:`` line after.
     """
     place = _scratch_path(root, name, home, '--scratch {} <sha>')
     if isinstance(place, str):
@@ -77,8 +78,10 @@ def scratch(root: Path, name: str, sha: str, *, home: Path | None = None) -> str
     main, tree = place
     if tree.exists():
         return f'refused: {tree} already exists'
-    if git_out(main, 'worktree', 'add', '--detach', str(tree), sha) is None:
-        return f'refused: git worktree add --detach {tree} {sha} failed'
+    added, why = git_answer(main, 'worktree', 'add', '--detach', str(tree), sha, timeout=ADD_TIMEOUT_S)
+    if added is None:
+        return f'refused: {why}{_rolled_back(main, tree)}\n  Door: fix the cause git names, then --scratch {name} <sha>'
+    unbare(tree)
     commit = (git_out(tree, 'rev-parse', 'HEAD') or '').strip()
     declared = marker(tree)
     if not commit or declared is None:
@@ -107,18 +110,20 @@ def _has_branch(main: Path, branch: str) -> bool:
     return git_answer(main, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}')[0] is not None
 
 
-def _rolled_back(main: Path, tree: Path, branch: str) -> str:
-    """Undo a ``worktree add -b`` that failed part way; the clause saying nothing is left, or what still stands.
+def _rolled_back(main: Path, tree: Path, branch: str = '') -> str:
+    """Undo a ``worktree add`` that failed part way; the clause saying nothing is left, or what still stands.
 
-    Its registration (locked ``initializing`` or not), its directory and the branch it created all go.
+    Its registration (locked ``initializing`` or not), its directory and the *branch* it created (``-b``) all go.
     """
     git_answer(main, 'worktree', 'remove', '--force', '--force', str(tree))
     if tree.exists():
         delete_whole(tree)
     git_answer(main, 'worktree', 'prune')
-    if _has_branch(main, branch):
+    made = bool(branch) and _has_branch(main, branch)
+    if made:
         git_answer(main, 'branch', '-D', branch)
-    left = [f'tree {tree}'] * tree.exists() + [f'branch {branch}'] * _has_branch(main, branch)
+        made = _has_branch(main, branch)
+    left = [f'tree {tree}'] * tree.exists() + [f'branch {branch}'] * made
     return f'; left standing: {", ".join(left)}' if left else '; rolled back, nothing left'
 
 
@@ -226,6 +231,7 @@ def lane(
     added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
     if added is None:
         return f'refused: {why}{_rolled_back(main, tree, branch)}'
+    unbare(tree)
     try:
         exited = venv(tree)
     except subprocess.TimeoutExpired:

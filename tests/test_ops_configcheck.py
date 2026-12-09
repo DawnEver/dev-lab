@@ -469,3 +469,22 @@ def test_a_forge_account_restating_the_forge_set_less_its_withheld_is_refused(tm
     host = _writer('repos = ["o/a"]\nwithheld = ["o/b"]\n')
     found = check_host(_write(tmp_path, 'f.toml', host), _write(tmp_path, 'family.toml', FORGE_FAMILY))
     assert [line for line in found if '[ops.forge.accounts.agent] repos restates' in line and 'drop' in line], found
+
+
+def test_an_allocation_in_any_host_file_is_refused_naming_the_task_door(tmp_path: Path) -> None:
+    """CONFIG-IS-ACCESS-TASK-IS-ALLOCATION: dev, account and server files alike; the door, not "undeclared"."""
+    door = 'python -m dev_lab.dev.task allocate <task> <host> <account|software>'
+    dev = check_host(_write(tmp_path, 'G.toml', DEV_HOST + '\n[capabilities.jmag]\nfor = "wdg"\n'))
+    server = check_host(_write(tmp_path, 'srv.toml', HOST + '\n[allocation]\nWS2 = "jmag"\n'))
+    for lines in (dev, server):
+        assert [line for line in lines if door in line], lines
+        assert not [line for line in lines if 'not a declared key' in line], lines
+    account = accounthost.check(Path('ada-u.toml'), {'deploy': {'host': 'h'}, 'scenario': {}}, {})
+    assert not [line for line in account if 'scenario is not an account table' in line]
+
+
+def test_a_value_naming_an_open_task_is_refused(tmp_path: Path) -> None:
+    host = _write(tmp_path, 'G.toml', DEV_HOST + 'os = "linux wdg-optimization"\n')
+    assert configcheck.check_slugs([host], ['wdg-optimization'])[0].startswith(
+        "G.toml: dev.os names the open task 'wdg-optimization'"
+    )

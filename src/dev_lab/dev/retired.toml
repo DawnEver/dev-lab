@@ -1,0 +1,2496 @@
+# THE FAMILY BASE of the retired-name registry (D625; schema and reader: dev_lab.dev.retired).
+# Every name a family tool retired, one [[retired]] row each; a lab layers its own rows in retired.toml at its root.
+# kind: field | enum | verb | option | public-name. class: renamed (`new` names the successor) | baggage (nothing
+# was lost) | capability-dropped (`ruling` cites the user ruling). scope: "family" (retired everywhere) or the table,
+# command or record it was retired in. Renamed and capability-dropped rows are permanent.
+# TODO(D625 B pending): the pruning condition for baggage rows awaits the user; no row is pruned until it is ruled.
+
+[[retired]]
+kind = "public-name"
+old = "ONE-SESSION-ONE-PR"
+class = "renamed"
+new = "ONE-BRANCH-ONE-OWNER"
+door = "ONE-BRANCH-ONE-OWNER: one branch, one PR, one owner at a time; the claim is the branch (python -m dev_lab.dev.task start, dev_lab.dev.taskclaim); a session may hold several PRs"
+ruling = "user design 2026-11-29 (multi-session part C): ownership is per branch, never per session"
+since = "2026-11-29"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.components"
+class = "capability-dropped"
+door = "an engine is a locked dependency of the product (uv.lock is the pin, dev_lab.dev.relock moves it, dep --local NAME overlays a checkout); its table is refused by name in famtests.onboarding"
+ruling = "user ruling D125 2026-11-26: products do not mount engines as submodules under components/<name>"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "componentbump"
+class = "capability-dropped"
+door = "an engine is a locked dependency of the product (uv.lock is the pin, dev_lab.dev.relock moves it, dep --local NAME overlays a checkout); its table is refused by name in famtests.onboarding"
+ruling = "user ruling D125 2026-11-26: products do not mount engines as submodules under components/<name>"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "_dep_components"
+class = "capability-dropped"
+door = "an engine is a locked dependency of the product (uv.lock is the pin, dev_lab.dev.relock moves it, dep --local NAME overlays a checkout); its table is refused by name in famtests.onboarding"
+ruling = "user ruling D125 2026-11-26: products do not mount engines as submodules under components/<name>"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "components_of"
+class = "capability-dropped"
+door = "an engine is a locked dependency of the product (uv.lock is the pin, dev_lab.dev.relock moves it, dep --local NAME overlays a checkout); its table is refused by name in famtests.onboarding"
+ruling = "user ruling D125 2026-11-26: products do not mount engines as submodules under components/<name>"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "pr/components-bump"
+class = "capability-dropped"
+door = "an engine is a locked dependency of the product (uv.lock is the pin, dev_lab.dev.relock moves it, dep --local NAME overlays a checkout); its table is refused by name in famtests.onboarding"
+ruling = "user ruling D125 2026-11-26: products do not mount engines as submodules under components/<name>"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.SLOW"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.FAST"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.NO_DATA"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.Finding"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.over"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.unmarked_but_slow"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.marked_but_fast"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.unmeasured"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "durations.assert_the_readings_still_convict"
+class = "capability-dropped"
+door = "dev_lab.dev.testcost: cost is derived from the dev_lab.dev.durations ledger, never a hand-kept marker"
+ruling = "user ruling 2026-11-24 (T3/H1): the slow-marker ratchet retired; registered here, not by a module hook"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "session_entries"
+class = "renamed"
+new = "dev_lab.dev._scratch_owners"
+door = "dev_lab.dev._scratch_owners (an owner record per entry, claimed where it is made) and own_entries"
+ruling = "2026-11-25: a SessionStart snapshot diff named another live session's scratch entry as the stopping one's"
+since = "2026-11-25"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "scratch-sessions"
+class = "renamed"
+new = "dev_lab.dev._scratch_owners"
+door = "dev_lab.dev._scratch_owners (an owner record per entry, claimed where it is made) and own_entries"
+ruling = "2026-11-25: a SessionStart snapshot diff named another live session's scratch entry as the stopping one's"
+since = "2026-11-25"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "SESSION_DIR"
+class = "renamed"
+new = "dev_lab.dev._scratch_owners"
+door = "dev_lab.dev._scratch_owners (an owner record per entry, claimed where it is made) and own_entries"
+ruling = "2026-11-25: a SessionStart snapshot diff named another live session's scratch entry as the stopping one's"
+since = "2026-11-25"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "rulesinject"
+class = "renamed"
+new = "AGENTS.md"
+door = "AGENTS.md, the one always-loaded page every harness reads natively (dev_lab.dev.agentsection)"
+ruling = "2026-11-24: .claude/rules/ retired, so the SessionStart injection of it had nothing left to inject"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "remhome"
+class = "renamed"
+new = "dev_lab.dev.remretired"
+door = "dev_lab.dev.remretired (the leftovers refused, `migrate` per repo, `uninstall` per machine) and dev_lab.dev.memory (memory write and search); rem`s todo list is an entry like any other"
+ruling = "user rulings 2026-11-23: memory stays in each repo root; the rem plugin is archived and not installed"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "remconfig"
+class = "renamed"
+new = "dev_lab.dev.remretired"
+door = "dev_lab.dev.remretired (the leftovers refused, `migrate` per repo, `uninstall` per machine) and dev_lab.dev.memory (memory write and search); rem`s todo list is an entry like any other"
+ruling = "user rulings 2026-11-23: memory stays in each repo root; the rem plugin is archived and not installed"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "only_manual_tasks_updated"
+class = "renamed"
+new = "dev_lab.dev.remretired"
+door = "dev_lab.dev.remretired (the leftovers refused, `migrate` per repo, `uninstall` per machine) and dev_lab.dev.memory (memory write and search); rem`s todo list is an entry like any other"
+ruling = "user rulings 2026-11-23: memory stays in each repo root; the rem plugin is archived and not installed"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "forgeroute.reconcile"
+class = "capability-dropped"
+door = "alarms on the host card (forge queue); the audit of a break-glass wave in the wave ledger"
+ruling = "user ruling 2026-11-19: issues never record events (break-glass, starved, integration rows)"
+since = "2026-11-19"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "prwatcher"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed and TASK-HEARS-ITS-FORGE-EVENTS: one notification-feed read per forge, routed to tasks"
+ruling = "D79 (user, 2026-11-18): the hearer is named for what it reads, and a task, not a session, subscribes"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "SESSION-HEARS-ITS-PRS"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed and TASK-HEARS-ITS-FORGE-EVENTS: one notification-feed read per forge, routed to tasks"
+ruling = "D79 (user, 2026-11-18): the hearer is named for what it reads, and a task, not a session, subscribes"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "RETIRED_WIRING"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PUSHWATCH_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "SESSIONPRS_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PUSHSTOP_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "SWEEP_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PRESSURE_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "STRAY_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "HANDBACK_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "JOURNALDOOR_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "TASKBIND_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "WALLSPOST_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "WALLSSTOP_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "RECLAIM_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "REAPER_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "VENVFOLLOW_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "FORGEAUTH_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "AUTOMODE_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "SCRATCHSTOP_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "SCRATCHSNAP_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "DEVHOSTSTOP_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PRWATCHER_START_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PRWATCHER_INBOX_COMMAND"
+class = "renamed"
+new = "agent_wiring.WIRING"
+door = "agent_wiring.WIRING rows run by dev_lab.dev.hookdispatch; settings carry dispatch_command(event)"
+ruling = "dev-lab #640 (W1): one dispatcher per hook event; the renderer owns every launcher row"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "serve = false"
+class = "renamed"
+new = "the"
+door = "the family layer's [roles.<forge>] binding (dev_lab.dev.roles); a host serves the repos bound to its grant"
+ruling = "user ruling 2026-11-16, re-placed by D73 2026-11-18: who performs each role is a fact of the family instance"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.producers"
+class = "renamed"
+new = "dev_lab.dev.roles"
+door = "dev_lab.dev.roles (roles_for, roles_at, Unbound) and dev_lab.dev.rolecheck"
+ruling = "toolchain D73 2026-11-18: the family layer binds each role to an executor kind; a repo declares none"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "producercheck"
+class = "renamed"
+new = "dev_lab.dev.roles"
+door = "dev_lab.dev.roles (roles_for, roles_at, Unbound) and dev_lab.dev.rolecheck"
+ruling = "toolchain D73 2026-11-18: the family layer binds each role to an executor kind; a repo declares none"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "producer_from"
+class = "renamed"
+new = "dev_lab.dev.roles"
+door = "dev_lab.dev.roles (roles_for, roles_at, Unbound) and dev_lab.dev.rolecheck"
+ruling = "toolchain D73 2026-11-18: the family layer binds each role to an executor kind; a repo declares none"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "producer_at"
+class = "renamed"
+new = "dev_lab.dev.roles"
+door = "dev_lab.dev.roles (roles_for, roles_at, Unbound) and dev_lab.dev.rolecheck"
+ruling = "toolchain D73 2026-11-18: the family layer binds each role to an executor kind; a repo declares none"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "UndeclaredProducer"
+class = "renamed"
+new = "dev_lab.dev.roles"
+door = "dev_lab.dev.roles (roles_for, roles_at, Unbound) and dev_lab.dev.rolecheck"
+ruling = "toolchain D73 2026-11-18: the family layer binds each role to an executor kind; a repo declares none"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "ci_merges"
+class = "renamed"
+new = "roles_at"
+door = "roles_at(root).kind('merge') == 'ci' (dev_lab.dev.roles)"
+ruling = "toolchain D73 2026-11-18: the merge.yml opt-in is the family binding merge = \"ci\""
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "CI_MERGER"
+class = "renamed"
+new = "roles_at"
+door = "roles_at(root).kind('merge') == 'ci' (dev_lab.dev.roles)"
+ruling = "toolchain D73 2026-11-18: the merge.yml opt-in is the family binding merge = \"ci\""
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "SERVED_KEY"
+class = "renamed"
+new = "ciworkflowshape.ROLE_KEY"
+door = "ciworkflowshape.ROLE_KEY / BY_KEY: a job renders where the family binds its role to its kind (role_jobs)"
+ruling = "toolchain D73 2026-11-18: one render rule by role replaces the judge-only served mark"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "producer"
+class = "renamed"
+new = "the"
+door = "the family layer's [roles.<forge>] (dev_lab.dev.roles.retired_placement refuses the key by name)"
+ruling = "toolchain D73 2026-11-18: a repo declares no placement, migrated once"
+since = "2026-11-18"
+scope = "[tool.dev_lab.protection]"
+
+[[retired]]
+kind = "public-name"
+old = "forgereview_pointer"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "actionsartifact"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "trusted_bundle"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PREPARE_WORKFLOW"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "review_runs"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "RunsUnread"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "run_pulls_listed"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "forge review prepare"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "BUNDLE_CONTEXT"
+class = "renamed"
+new = "reviewbundle.fetched"
+door = "reviewbundle.fetched + reviewbundle.prepare on the judge host (forgereview_bundle.fetch_from)"
+ruling = "toolchain D77 2026-11-18: the judge fetches each head and prepares its own bundle; no CI job or pointer"
+since = "2026-11-18"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "check-case-conflict"
+class = "renamed"
+new = "the"
+door = "the one `filechecks` hook row (`dev_lab.dev.filechecks all`; a check is skipped or narrowed by name)"
+ruling = "toolchain H3 2026-11-16: ten per-check rows cost ten interpreters per commit (check-ast stays: it is pre-commit-hooks` own id, which the famconfig fixtures spell)"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "check-json"
+class = "renamed"
+new = "the"
+door = "the one `filechecks` hook row (`dev_lab.dev.filechecks all`; a check is skipped or narrowed by name)"
+ruling = "toolchain H3 2026-11-16: ten per-check rows cost ten interpreters per commit (check-ast stays: it is pre-commit-hooks` own id, which the famconfig fixtures spell)"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "check-merge-conflict"
+class = "renamed"
+new = "the"
+door = "the one `filechecks` hook row (`dev_lab.dev.filechecks all`; a check is skipped or narrowed by name)"
+ruling = "toolchain H3 2026-11-16: ten per-check rows cost ten interpreters per commit (check-ast stays: it is pre-commit-hooks` own id, which the famconfig fixtures spell)"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "check-toml"
+class = "renamed"
+new = "the"
+door = "the one `filechecks` hook row (`dev_lab.dev.filechecks all`; a check is skipped or narrowed by name)"
+ruling = "toolchain H3 2026-11-16: ten per-check rows cost ten interpreters per commit (check-ast stays: it is pre-commit-hooks` own id, which the famconfig fixtures spell)"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "pushstop"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "unwatched_refusal"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "red_refusal"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "stop_refusal"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "record_deadline"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "deadline_reached"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "pushed_by"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "pushed_at"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "arm_line"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "said_after"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "watch_session_command"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "post_push"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "post-push"
+class = "renamed"
+new = "forgefeed"
+door = "forgefeed, the one hearer of a task (D79); push doors print pushwatch.heard_line"
+ruling = "dev-lab #640 unwired the push journal, its Stop gate, the shell-line hooks and post-push; deleted after"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "stop_block"
+class = "renamed"
+new = "devhost"
+door = "devhost session-start, a once-per-session SessionStart notice (agent_wiring.WIRING)"
+ruling = "one trigger per check (2026-11-16): machine-file drift cannot change within a turn; no Stop re-reads it"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "devhost-stop"
+class = "renamed"
+new = "devhost"
+door = "devhost session-start, a once-per-session SessionStart notice (agent_wiring.WIRING)"
+ruling = "one trigger per check (2026-11-16): machine-file drift cannot change within a turn; no Stop re-reads it"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "worktree_outputs"
+class = "capability-dropped"
+door = "a removed worktree is deleted with its output/ (reclaim, worktrees --remove); results of record live in the run store"
+ruling = "NO-BACKUP-COPIES (user 2026-11-23): moving a tree outputs into the main checkout was a backup"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "home_outputs"
+class = "capability-dropped"
+door = "a removed worktree is deleted with its output/ (reclaim, worktrees --remove); results of record live in the run store"
+ruling = "NO-BACKUP-COPIES (user 2026-11-23): moving a tree outputs into the main checkout was a backup"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "archive-outputs"
+class = "capability-dropped"
+door = "a removed worktree is deleted with its output/ (reclaim, worktrees --remove); results of record live in the run store"
+ruling = "NO-BACKUP-COPIES (user 2026-11-23): moving a tree outputs into the main checkout was a backup"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "outputs not moved home"
+class = "capability-dropped"
+door = "a removed worktree is deleted with its output/ (reclaim, worktrees --remove); results of record live in the run store"
+ruling = "NO-BACKUP-COPIES (user 2026-11-23): moving a tree outputs into the main checkout was a backup"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "worktree_archive"
+class = "capability-dropped"
+door = "dev_lab.dev.worktree_outputs (outputs home only); unlanded work is listed with its doors (reclaim.unlanded_work, UNLANDED_DOORS); worktrees --remove removes a clean tree"
+ruling = "D31 (user 2026-11-17, restating 2026-11-05): a worktree is merged or cleaned, never parked in output/"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "worktree-archive"
+class = "capability-dropped"
+door = "dev_lab.dev.worktree_outputs (outputs home only); unlanded work is listed with its doors (reclaim.unlanded_work, UNLANDED_DOORS); worktrees --remove removes a clean tree"
+ruling = "D31 (user 2026-11-17, restating 2026-11-05): a worktree is merged or cleaned, never parked in output/"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "save_work"
+class = "capability-dropped"
+door = "dev_lab.dev.worktree_outputs (outputs home only); unlanded work is listed with its doors (reclaim.unlanded_work, UNLANDED_DOORS); worktrees --remove removes a clean tree"
+ruling = "D31 (user 2026-11-17, restating 2026-11-05): a worktree is merged or cleaned, never parked in output/"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "current_archive"
+class = "capability-dropped"
+door = "dev_lab.dev.worktree_outputs (outputs home only); unlanded work is listed with its doors (reclaim.unlanded_work, UNLANDED_DOORS); worktrees --remove removes a clean tree"
+ruling = "D31 (user 2026-11-17, restating 2026-11-05): a worktree is merged or cleaned, never parked in output/"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "archive_home"
+class = "capability-dropped"
+door = "dev_lab.dev.worktree_outputs (outputs home only); unlanded work is listed with its doors (reclaim.unlanded_work, UNLANDED_DOORS); worktrees --remove removes a clean tree"
+ruling = "D31 (user 2026-11-17, restating 2026-11-05): a worktree is merged or cleaned, never parked in output/"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "archive_door"
+class = "capability-dropped"
+door = "dev_lab.dev.worktree_outputs (outputs home only); unlanded work is listed with its doors (reclaim.unlanded_work, UNLANDED_DOORS); worktrees --remove removes a clean tree"
+ruling = "D31 (user 2026-11-17, restating 2026-11-05): a worktree is merged or cleaned, never parked in output/"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "ARCHIVE_TO"
+class = "capability-dropped"
+door = "dev_lab.dev.worktree_outputs (outputs home only); unlanded work is listed with its doors (reclaim.unlanded_work, UNLANDED_DOORS); worktrees --remove removes a clean tree"
+ruling = "D31 (user 2026-11-17, restating 2026-11-05): a worktree is merged or cleaned, never parked in output/"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "steward"
+class = "renamed"
+new = "integrator"
+door = "integrator"
+ruling = "user decision 2026-10-20 (lab-commons PR #175): the role keeps its name"
+since = "2026-10-20"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PR-REVIEW-IS-ADVISORY"
+class = "renamed"
+new = "PR-REVIEW-IS-ONE-SHOT-ADVICE"
+door = "PR-REVIEW-IS-ONE-SHOT-ADVICE"
+ruling = "user ruling 2026-10-26 (review redesign), then 2026-11-06: one review per PR, advice, only security blocks"
+since = "2026-10-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "PR-REVIEW-BLOCKS-ON-HIGH-OR-SECURITY"
+class = "renamed"
+new = "PR-REVIEW-IS-ONE-SHOT-ADVICE"
+door = "PR-REVIEW-IS-ONE-SHOT-ADVICE"
+ruling = "user ruling 2026-11-06: the review is a one-shot independent acceptance with advice; only security blocks"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "lock/fresh"
+class = "renamed"
+new = "lock/lag"
+door = "lock/lag (dev_lab.dev.forgeheadgate), with lockcheck.unrendered folded into it"
+ruling = "user ruling 2026-11-14 (issue #575): one lock freshness fact on a PR head, never two"
+since = "2026-11-14"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "LOCK_CONTEXT"
+class = "renamed"
+new = "lock/lag"
+door = "lock/lag (dev_lab.dev.forgeheadgate), with lockcheck.unrendered folded into it"
+ruling = "user ruling 2026-11-14 (issue #575): one lock freshness fact on a PR head, never two"
+since = "2026-11-14"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "LOCK_REMEDY"
+class = "renamed"
+new = "lock/lag"
+door = "lock/lag (dev_lab.dev.forgeheadgate), with lockcheck.unrendered folded into it"
+ruling = "user ruling 2026-11-14 (issue #575): one lock freshness fact on a PR head, never two"
+since = "2026-11-14"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "lock_verdict"
+class = "renamed"
+new = "lock/lag"
+door = "lock/lag (dev_lab.dev.forgeheadgate), with lockcheck.unrendered folded into it"
+ruling = "user ruling 2026-11-14 (issue #575): one lock freshness fact on a PR head, never two"
+since = "2026-11-14"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "forgereview_rounds"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "forgereview_judge"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "forgereview_dispose"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "AdjudicationRefused"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "FAMILY_MAX_ROUNDS"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "review dispose"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "review adjudicate"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "review-claims"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "capped_waiver"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "capped_line"
+class = "capability-dropped"
+door = "forgereview_advice / forgereview_identity / reviewcap.unreviewed_waiver / forge review again"
+ruling = "user ruling 2026-11-06: one review per PR -- no rounds, no re-judging, no claims to adjudicate"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "split the PR"
+class = "capability-dropped"
+door = "review again after growth; Scope.unread lists what the budget left out"
+ruling = "user ruling 2026-11-06: a PR is never split for its review; one session, one task, one PR"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "held over the cap"
+class = "capability-dropped"
+door = "review again after growth; Scope.unread lists what the budget left out"
+ruling = "user ruling 2026-11-06: a PR is never split for its review; one session, one task, one PR"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "structure-level review"
+class = "capability-dropped"
+door = "review again after growth; Scope.unread lists what the budget left out"
+ruling = "user ruling 2026-11-06: a PR is never split for its review; one session, one task, one PR"
+since = "2026-11-06"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "review_blocks"
+class = "renamed"
+new = "reviewgate.review_missing"
+door = "reviewgate.review_missing"
+ruling = "user ruling 2026-10-31 (every PR must get a review): one predicate, nothing advisory"
+since = "2026-10-31"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "review_hold"
+class = "renamed"
+new = "reviewgate.review_missing"
+door = "reviewgate.review_missing"
+ruling = "user ruling 2026-10-31 (every PR must get a review): one predicate, nothing advisory"
+since = "2026-10-31"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "disposition_text"
+class = "capability-dropped"
+door = "nothing: findings are advice (user ruling 2026-11-06)"
+ruling = "user ruling 2026-10-31, retired with the claims 2026-11-06: a one-shot review disposes of nothing"
+since = "2026-10-31"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "DisposeRefused"
+class = "capability-dropped"
+door = "nothing: findings are advice (user ruling 2026-11-06)"
+ruling = "user ruling 2026-10-31, retired with the claims 2026-11-06: a one-shot review disposes of nothing"
+since = "2026-10-31"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "review-disposition"
+class = "capability-dropped"
+door = "nothing: findings are advice (user ruling 2026-11-06)"
+ruling = "user ruling 2026-10-31, retired with the claims 2026-11-06: a one-shot review disposes of nothing"
+since = "2026-10-31"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "secret-env"
+class = "renamed"
+new = "--keys-env"
+door = "--keys-env AI_LAB_KEYS_<TASK> (dev_lab.dev.taskkeys)"
+ruling = "user-approved design 2026-11-05: a task carries ONE key bundle; dev-lab names no provider"
+since = "2026-11-05"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "ANTHROPIC_API_KEY"
+class = "renamed"
+new = "--keys-env"
+door = "--keys-env AI_LAB_KEYS_<TASK> (dev_lab.dev.taskkeys)"
+ruling = "user-approved design 2026-11-05: a task carries ONE key bundle; dev-lab names no provider"
+since = "2026-11-05"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "login anthropic"
+class = "renamed"
+new = "--keys-env"
+door = "--keys-env AI_LAB_KEYS_<TASK> (dev_lab.dev.taskkeys)"
+ruling = "user-approved design 2026-11-05: a task carries ONE key bundle; dev-lab names no provider"
+since = "2026-11-05"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "NO-PUSH-ONTO-A-LANDED-PR"
+class = "renamed"
+new = "NO-PUSH-ONTO-A-CLOSED-PR"
+door = "NO-PUSH-ONTO-A-CLOSED-PR (closedpush) and LANDED-BRANCH-CONTINUES (prcontinue)"
+ruling = "user-approved design 2026-11-07: a merged PR's branch is continued in a new PR; only a closed one refuses"
+since = "2026-11-07"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "landedpush"
+class = "renamed"
+new = "NO-PUSH-ONTO-A-CLOSED-PR"
+door = "NO-PUSH-ONTO-A-CLOSED-PR (closedpush) and LANDED-BRANCH-CONTINUES (prcontinue)"
+ruling = "user-approved design 2026-11-07: a merged PR's branch is continued in a new PR; only a closed one refuses"
+since = "2026-11-07"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "review capped, merge waits"
+class = "capability-dropped"
+door = "forgereview_claim.UNREVIEWED_STATUS (not reviewed, merges unreviewed)"
+ruling = "user ruling 2026-11-05: a capped review no longer holds the merge; it merges WARNED"
+since = "2026-11-05"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "OVER_CAP_TAKEOVER"
+class = "renamed"
+new = "Scope.unread"
+door = "Scope.unread"
+ruling = "D123 2026-10-31, then 2026-11-06: an oversize head is sliced, never held"
+since = "2026-10-31"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "breakglass enroll"
+class = "renamed"
+new = "consent"
+door = "consent enroll; a breakglass.wave consent credential whose params are hours and max_merges"
+ruling = "user-approved design 2026-11-07: the wave TOTP check moved onto consent credentials; no code path stays"
+since = "2026-11-07"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "wave_hours ="
+class = "renamed"
+new = "consent"
+door = "consent enroll; a breakglass.wave consent credential whose params are hours and max_merges"
+ruling = "user-approved design 2026-11-07: the wave TOTP check moved onto consent credentials; no code path stays"
+since = "2026-11-07"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "max_merges ="
+class = "renamed"
+new = "consent"
+door = "consent enroll; a breakglass.wave consent credential whose params are hours and max_merges"
+ruling = "user-approved design 2026-11-07: the wave TOTP check moved onto consent credentials; no code path stays"
+since = "2026-11-07"
+scope = "family"
+
+[[retired]]
+kind = "option"
+old = "--max-merges"
+class = "renamed"
+new = "consent"
+door = "consent enroll; a breakglass.wave consent credential whose params are hours and max_merges"
+ruling = "user-approved design 2026-11-07: the wave TOTP check moved onto consent credentials; no code path stays"
+since = "2026-11-07"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.areas"
+class = "renamed"
+new = "tool.dev_lab.areas"
+door = "tool.dev_lab.areas"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.automode"
+class = "renamed"
+new = "tool.dev_lab.automode"
+door = "tool.dev_lab.automode"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.branchset"
+class = "renamed"
+new = "tool.dev_lab.branchset"
+door = "tool.dev_lab.branchset"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.carry"
+class = "renamed"
+new = "tool.dev_lab.carry"
+door = "tool.dev_lab.carry"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.ci"
+class = "renamed"
+new = "tool.dev_lab.ci"
+door = "tool.dev_lab.ci"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.dep"
+class = "renamed"
+new = "tool.dev_lab.dep"
+door = "tool.dev_lab.dep"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.doors"
+class = "renamed"
+new = "tool.dev_lab.doors"
+door = "tool.dev_lab.doors"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.ephemeral_refs"
+class = "renamed"
+new = "tool.dev_lab.ephemeral_refs"
+door = "tool.dev_lab.ephemeral_refs"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.forge"
+class = "renamed"
+new = "tool.dev_lab.forge"
+door = "tool.dev_lab.forge"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.hooks"
+class = "renamed"
+new = "tool.dev_lab.hooks"
+door = "tool.dev_lab.hooks"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.integrator"
+class = "renamed"
+new = "tool.dev_lab.integrator"
+door = "tool.dev_lab.integrator"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.parts"
+class = "renamed"
+new = "tool.dev_lab.parts"
+door = "tool.dev_lab.parts"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.placement"
+class = "renamed"
+new = "tool.dev_lab.placement"
+door = "tool.dev_lab.placement"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.requests"
+class = "renamed"
+new = "tool.dev_lab.requests"
+door = "tool.dev_lab.requests"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.review"
+class = "renamed"
+new = "tool.dev_lab.review"
+door = "tool.dev_lab.review"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.stoprun"
+class = "renamed"
+new = "tool.dev_lab.stoprun"
+door = "tool.dev_lab.stoprun"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.verify"
+class = "renamed"
+new = "tool.dev_lab.verify"
+door = "tool.dev_lab.verify"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "field"
+old = "tool.lab_commons.worktrees"
+class = "renamed"
+new = "tool.dev_lab.worktrees"
+door = "tool.dev_lab.worktrees"
+ruling = "plan A3 2026-10-27: a table only dev-lab reads lives under [tool.dev_lab]; no fallback reads the old one"
+since = "2026-10-27"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "FORMATS-UPGRADE-ON-READ"
+class = "renamed"
+new = "FORMATS-MIGRATE-ONCE"
+door = "FORMATS-MIGRATE-ONCE (tests/test_arch_formats_migrate_once.py)"
+ruling = "user ruling 2026-11-11 (consumer-a D51/D52): migrate stored records once, refuse the rest"
+since = "2026-11-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "test_arch_formats_upgrade_on_read"
+class = "renamed"
+new = "FORMATS-MIGRATE-ONCE"
+door = "FORMATS-MIGRATE-ONCE (tests/test_arch_formats_migrate_once.py)"
+ruling = "user ruling 2026-11-11 (consumer-a D51/D52): migrate stored records once, refuse the rest"
+since = "2026-11-11"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "_dep_pending"
+class = "baggage"
+door = "dep --bootstrap publishes beside the live env (venvcurrent); a watch yields on venvpointer.superseded"
+ruling = "dev-lab #641 (epic #648): an environment is published beside the live one, so nothing queues or replays"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "when-free"
+class = "baggage"
+door = "dep --bootstrap publishes beside the live env (venvcurrent); a watch yields on venvpointer.superseded"
+ruling = "dev-lab #641 (epic #648): an environment is published beside the live one, so nothing queues or replays"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "when_free"
+class = "baggage"
+door = "dep --bootstrap publishes beside the live env (venvcurrent); a watch yields on venvpointer.superseded"
+ruling = "dev-lab #641 (epic #648): an environment is published beside the live one, so nothing queues or replays"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "update_waits"
+class = "baggage"
+door = "dep --bootstrap publishes beside the live env (venvcurrent); a watch yields on venvpointer.superseded"
+ruling = "dev-lab #641 (epic #648): an environment is published beside the live one, so nothing queues or replays"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "TransientlyHeldError"
+class = "baggage"
+door = "dep --bootstrap publishes beside the live env (venvcurrent); a watch yields on venvpointer.superseded"
+ruling = "dev-lab #641 (epic #648): an environment is published beside the live one, so nothing queues or replays"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "performPendingUpdate"
+class = "baggage"
+door = "dep --bootstrap publishes beside the live env (venvcurrent); a watch yields on venvpointer.superseded"
+ruling = "dev-lab #641 (epic #648): an environment is published beside the live one, so nothing queues or replays"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev-lab-pending-bootstrap"
+class = "baggage"
+door = "dep --bootstrap publishes beside the live env (venvcurrent); a watch yields on venvpointer.superseded"
+ruling = "dev-lab #641 (epic #648): an environment is published beside the live one, so nothing queues or replays"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "taskbinding bind"
+class = "renamed"
+new = "the"
+door = "the branch pr/<slug>/<feature> names the task (taskledger.task_of); python -m dev_lab.dev.task status"
+ruling = "H4 2026-11-16: a stale venv failed the binder and blocked every prompt; rem owns binding, the gate reads"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "taskbinding status"
+class = "renamed"
+new = "the"
+door = "the branch pr/<slug>/<feature> names the task (taskledger.task_of); python -m dev_lab.dev.task status"
+ruling = "H4 2026-11-16: a stale venv failed the binder and blocked every prompt; rem owns binding, the gate reads"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "binding_gap"
+class = "renamed"
+new = "the"
+door = "the branch pr/<slug>/<feature> names the task (taskledger.task_of); python -m dev_lab.dev.task status"
+ruling = "H4 2026-11-16: a stale venv failed the binder and blocked every prompt; rem owns binding, the gate reads"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "BIND_PROMPT"
+class = "renamed"
+new = "the"
+door = "the branch pr/<slug>/<feature> names the task (taskledger.task_of); python -m dev_lab.dev.task status"
+ruling = "H4 2026-11-16: a stale venv failed the binder and blocked every prompt; rem owns binding, the gate reads"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "servetask"
+class = "capability-dropped"
+door = "nothing: a workstation deploy keeps its checkouts current and deletes the retired Task (dev_lab.dev.workstation.RETIRED_TASK); `workstation serve` is refused by name (RETIRED_VERBS)"
+ruling = "user ruling 2026-11-16: a workstation never serves a merge's parts; only Actions and the HPC produce"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "servelanes"
+class = "capability-dropped"
+door = "nothing: a workstation deploy keeps its checkouts current and deletes the retired Task (dev_lab.dev.workstation.RETIRED_TASK); `workstation serve` is refused by name (RETIRED_VERBS)"
+ruling = "user ruling 2026-11-16: a workstation never serves a merge's parts; only Actions and the HPC produce"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "serve_lanes"
+class = "capability-dropped"
+door = "nothing: a workstation deploy keeps its checkouts current and deletes the retired Task (dev_lab.dev.workstation.RETIRED_TASK); `workstation serve` is refused by name (RETIRED_VERBS)"
+ruling = "user ruling 2026-11-16: a workstation never serves a merge's parts; only Actions and the HPC produce"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "serve_refusal"
+class = "capability-dropped"
+door = "nothing: a workstation deploy keeps its checkouts current and deletes the retired Task (dev_lab.dev.workstation.RETIRED_TASK); `workstation serve` is refused by name (RETIRED_VERBS)"
+ruling = "user ruling 2026-11-16: a workstation never serves a merge's parts; only Actions and the HPC produce"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "hpc_checkouts"
+class = "capability-dropped"
+door = "nothing: a workstation deploy keeps its checkouts current and deletes the retired Task (dev_lab.dev.workstation.RETIRED_TASK); `workstation serve` is refused by name (RETIRED_VERBS)"
+ruling = "user ruling 2026-11-16: a workstation never serves a merge's parts; only Actions and the HPC produce"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "RETIRED_SERVE_KEYS"
+class = "capability-dropped"
+door = "nothing: a workstation deploy keeps its checkouts current and deletes the retired Task (dev_lab.dev.workstation.RETIRED_TASK); `workstation serve` is refused by name (RETIRED_VERBS)"
+ruling = "user ruling 2026-11-16: a workstation never serves a merge's parts; only Actions and the HPC produce"
+since = "2026-11-16"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "delete_tags"
+class = "capability-dropped"
+door = "branchprune delete: a LOSSY branch is MERGED, or LANDED by a declared `git merge -s ours` PR and deleted; `delete-tag` and `delete --approved` are refused by name (branchprune.RETIRED)"
+ruling = "user ruling D22 2026-11-17: no tags -- either merge or delete (dev-lab O23)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "judge_tag"
+class = "capability-dropped"
+door = "branchprune delete: a LOSSY branch is MERGED, or LANDED by a declared `git merge -s ours` PR and deleted; `delete-tag` and `delete --approved` are refused by name (branchprune.RETIRED)"
+ruling = "user ruling D22 2026-11-17: no tags -- either merge or delete (dev-lab O23)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "TAG_DOOR"
+class = "capability-dropped"
+door = "branchprune delete: a LOSSY branch is MERGED, or LANDED by a declared `git merge -s ours` PR and deleted; `delete-tag` and `delete --approved` are refused by name (branchprune.RETIRED)"
+ruling = "user ruling D22 2026-11-17: no tags -- either merge or delete (dev-lab O23)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "_held_by_tag"
+class = "capability-dropped"
+door = "branchprune delete: a LOSSY branch is MERGED, or LANDED by a declared `git merge -s ours` PR and deleted; `delete-tag` and `delete --approved` are refused by name (branchprune.RETIRED)"
+ruling = "user ruling D22 2026-11-17: no tags -- either merge or delete (dev-lab O23)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "codeplace stray"
+class = "renamed"
+new = "python"
+door = "python -m dev_lab.dev.strays hook|check (the STRAY-FILE-REFUSED census is its own module)"
+ruling = "D40 2026-11-17: codeplace reached the 300-code-line band holding two rules; the stray rule split out"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "stray-check"
+class = "renamed"
+new = "python"
+door = "python -m dev_lab.dev.strays hook|check (the STRAY-FILE-REFUSED census is its own module)"
+ruling = "D40 2026-11-17: codeplace reached the 300-code-line band holding two rules; the stray rule split out"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "load_division"
+class = "baggage"
+door = "dev_lab.dev.hpcaccount.division.division_of (the reached Machine is the one reader of the division)"
+ruling = "D40 2026-11-17: a second reader of a raw [hpc] table no production path builds"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "UncensusedSiteError"
+class = "baggage"
+door = "nothing: no caller in dev-lab or any family repo"
+ruling = "D40 2026-11-17: dead public names removed (a never-raised error and four uncalled readers)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "hook_table_from"
+class = "baggage"
+door = "nothing: no caller in dev-lab or any family repo"
+ruling = "D40 2026-11-17: dead public names removed (a never-raised error and four uncalled readers)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "declares_groups"
+class = "baggage"
+door = "nothing: no caller in dev-lab or any family repo"
+ruling = "D40 2026-11-17: dead public names removed (a never-raised error and four uncalled readers)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "overdue_declared"
+class = "baggage"
+door = "nothing: no caller in dev-lab or any family repo"
+ruling = "D40 2026-11-17: dead public names removed (a never-raised error and four uncalled readers)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "page_path"
+class = "baggage"
+door = "nothing: no caller in dev-lab or any family repo"
+ruling = "D40 2026-11-17: dead public names removed (a never-raised error and four uncalled readers)"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "Ref.of("
+class = "renamed"
+new = "ref_of_entry"
+door = "artifactstores.ref_of_entry (the Ref is lab_commons.compute.store.Ref; .key is .ref)"
+ruling = "L3 Ref half 2026-11-19: one Ref for artifacts and large objects; run_id_of / manifest_of are functions"
+since = "2026-11-19"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "MERGE_OR_LAND"
+class = "renamed"
+new = "branchdelete.MERGE_OR_DISCARD"
+door = "branchdelete.MERGE_OR_DISCARD (merge it, or the user approves what branchprune discard drops)"
+ruling = "dev-lab #611 2026-11-26: an -s ours landing kept the commits as ancestors and lost their content"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "RETIRED_FILES"
+class = "renamed"
+new = "each"
+door = "each checkout's own `retired` rows in [tool.dev_lab.placement], passed to strays.retired_copies"
+ruling = "2026-11-17: the leaf scan's remedy -- a consumer's tree path is that consumer's data, never the leaf's"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "_adopt_plain_venv"
+class = "renamed"
+new = "dev_lab.dev.venvcurrent.publish"
+door = "dev_lab.dev.venvcurrent.publish sets a plain .venv aside; migrate removes .venv-current once"
+ruling = "2026-11-17: a held legacy .venv never drained; the follow retries the drain from the current environment"
+since = "2026-11-17"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "drift.STRAYS_IN_HOME"
+class = "renamed"
+new = "dev_lab.dev.oldcopies"
+door = "dev_lab.dev.oldcopies (STRAYS_IN_HOME, STRAYS_IN_ROOT, left_behind): one list, reported and deleted"
+ruling = "2026-11-22, user ruling \"deleting is the DEFAULT\": the old copies became a retention rule"
+since = "2026-11-22"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "drift.STRAYS_IN_ROOT"
+class = "renamed"
+new = "dev_lab.dev.oldcopies"
+door = "dev_lab.dev.oldcopies (STRAYS_IN_HOME, STRAYS_IN_ROOT, left_behind): one list, reported and deleted"
+ruling = "2026-11-22, user ruling \"deleting is the DEFAULT\": the old copies became a retention rule"
+since = "2026-11-22"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "old_copies"
+class = "renamed"
+new = "dev_lab.dev.oldcopies"
+door = "dev_lab.dev.oldcopies (STRAYS_IN_HOME, STRAYS_IN_ROOT, left_behind): one list, reported and deleted"
+ruling = "2026-11-22, user ruling \"deleting is the DEFAULT\": the old copies became a retention rule"
+since = "2026-11-22"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "taskbinding"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "session_binding"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "bound_sessions"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "take_task_pending"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "bound_task_extras"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "UnmigratedBindingError"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "RETIRED_BINDINGS"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "remplugin"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "binder_door"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "taskcarry"
+class = "renamed"
+new = "dev_lab.dev.taskledger"
+door = "dev_lab.dev.taskledger: ledger() (the global tasks repo) and task_of(cwd) (the task its branch pr/<slug>/<feature> names); _forgefeed_inbox.take_task_unread; depneeds.task_extras"
+ruling = "user ruling 2026-11-23: the task ledger is one global repo and the binding store is cancelled"
+since = "2026-11-23"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "monthsummary"
+class = "capability-dropped"
+door = "nothing: a plan lives in the task ledger (python -m dev_lab.dev.task) and dated memory entries"
+ruling = "user ruling 2026-11-24: the month summary files are retired entirely"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "MONTHLY-PLANS-CARRIED"
+class = "capability-dropped"
+door = "nothing: a plan lives in the task ledger (python -m dev_lab.dev.task) and dated memory entries"
+ruling = "user ruling 2026-11-24: the month summary files are retired entirely"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "is_month_summary"
+class = "capability-dropped"
+door = "nothing: a plan lives in the task ledger (python -m dev_lab.dev.task) and dated memory entries"
+ruling = "user ruling 2026-11-24: the month summary files are retired entirely"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "MONTH_SUMMARY"
+class = "capability-dropped"
+door = "nothing: a plan lives in the task ledger (python -m dev_lab.dev.task) and dated memory entries"
+ruling = "user ruling 2026-11-24: the month summary files are retired entirely"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "taskguard"
+class = "renamed"
+new = "dev_lab.dev.ledgerguard"
+door = "dev_lab.dev.ledgerguard (LEDGER-WRITES-THROUGH-ITS-DOOR): one guard of the task files and ledger dir"
+ruling = "2026-11-24 fold: two guards of one ledger became one"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "secret_names"
+class = "renamed"
+new = "dev_lab.dev.forgesecretnames.read"
+door = "dev_lab.dev.forgesecretnames.read: the one GET and parser of a forge answer of secret names"
+ruling = "2026-11-26 fold: two parsers and two GETs of one answer became one"
+since = "2026-11-26"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "tick.RERENDER"
+class = "renamed"
+new = "RERENDER"
+door = "dev_lab.dev.hpcaccount.grantslice.RERENDER, beside the grant refusal it completes"
+ruling = "2026-11-22: the grant slice owns its refusal and its remedy"
+since = "2026-11-22"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "RUFF_STEPS"
+class = "renamed"
+new = "dev_lab.dev.verifysteps.LINT_STEPS"
+door = "dev_lab.dev.verifysteps.LINT_STEPS and dev_lab.dev.reports.read_lint: typos joined ruff as a lint step"
+ruling = "user ruling 2026-11-24 (v1-migration D35): US-SPELLING-IS-CHECKED"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "read_ruff"
+class = "renamed"
+new = "dev_lab.dev.verifysteps.LINT_STEPS"
+door = "dev_lab.dev.verifysteps.LINT_STEPS and dev_lab.dev.reports.read_lint: typos joined ruff as a lint step"
+ruling = "user ruling 2026-11-24 (v1-migration D35): US-SPELLING-IS-CHECKED"
+since = "2026-11-24"
+scope = "family"
+
+# spelling-off: the retired British spellings are data, the names the US-English ruling replaced
+[[retired]]
+kind = "public-name"
+old = "names-match-behaviour"
+class = "renamed"
+new = "names-match-behavior"
+door = "names-match-behavior (the principle slug)"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "dev_lab.dev.artefacts"
+class = "renamed"
+new = "dev_lab.dev.artifacts"
+door = "dev_lab.dev.artifacts"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "artefactfolder"
+class = "renamed"
+new = "dev_lab.dev.artifactfolder"
+door = "dev_lab.dev.artifactfolder"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "artefactindex"
+class = "renamed"
+new = "dev_lab.dev.artifactindex"
+door = "dev_lab.dev.artifactindex"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "artefactpack"
+class = "renamed"
+new = "dev_lab.dev.artifactpack"
+door = "dev_lab.dev.artifactpack"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "artefactrestore"
+class = "renamed"
+new = "dev_lab.dev.artifactrestore"
+door = "dev_lab.dev.artifactrestore"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "artefactscan"
+class = "renamed"
+new = "dev_lab.dev.artifactscan"
+door = "dev_lab.dev.artifactscan"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "artefactstores"
+class = "renamed"
+new = "dev_lab.dev.artifactstores"
+door = "dev_lab.dev.artifactstores"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "forgeenrol"
+class = "renamed"
+new = "dev_lab.dev.forgeenroll"
+door = "dev_lab.dev.forgeenroll"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "ArtefactRefused"
+class = "renamed"
+new = "ArtifactRefused"
+door = "artifactstores.ArtifactRefused"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "ArtefactStore"
+class = "renamed"
+new = "ArtifactStore"
+door = "artifactstores.ArtifactStore"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "ArtefactReport"
+class = "renamed"
+new = "ArtifactReport"
+door = "famconfig.ArtifactReport"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "artefact_base"
+class = "renamed"
+new = "famconfig.artifact_base"
+door = "famconfig.artifact_base"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "assert_artefact_is_rendered"
+class = "renamed"
+new = "assert_artifact_is_rendered"
+door = "famtests.configrender.assert_artifact_is_rendered"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "ORDER_SENSITIVE_ARTEFACTS"
+class = "renamed"
+new = "ORDER_SENSITIVE_ARTIFACTS"
+door = "ORDER_SENSITIVE_ARTIFACTS"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "EnrolRefused"
+class = "renamed"
+new = "EnrollRefused"
+door = "forgeenroll.EnrollRefused"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "Enrolment"
+class = "renamed"
+new = "Enrollment"
+door = "forgeenroll.Enrollment"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "load_enrolment"
+class = "renamed"
+new = "load_enrollment"
+door = "forgeenroll.load_enrollment"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "add_enrol"
+class = "renamed"
+new = "forgeenroll.add_enroll"
+door = "forgeenroll.add_enroll"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "devprofile.enrolment"
+class = "renamed"
+new = "devprofile.enrollment"
+door = "devprofile.enrollment"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "devhost enrol"
+class = "renamed"
+new = "devhost"
+door = "devhost enroll (the CLI verb)"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "access enrol"
+class = "renamed"
+new = "access"
+door = "access enroll (the CLI verb)"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "consent enrol"
+class = "renamed"
+new = "consent"
+door = "consent enroll (the CLI verb)"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "verb"
+old = "breakglass enrol"
+class = "renamed"
+new = "breakglass"
+door = "breakglass enroll (the CLI verb)"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "licence_outage"
+class = "renamed"
+new = "producer.license_outage"
+door = "producer.license_outage"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "VENDOR_LICENCE"
+class = "renamed"
+new = "VENDOR_LICENSE"
+door = "producer.Owner.VENDOR_LICENSE"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "vendor-licence"
+class = "renamed"
+new = "vendor-license"
+door = "vendor-license (the producer release class)"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "licence_server"
+class = "renamed"
+new = "license_server"
+door = "license_server (a [dev] vendors key)"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "licence_feature"
+class = "renamed"
+new = "license_feature"
+door = "license_feature (a [dev] vendors key)"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "labelled_issues"
+class = "renamed"
+new = "labeled_issues"
+door = "labeled_issues"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "Judgement"
+class = "renamed"
+new = "Judgment"
+door = "forgesecurity.Judgment"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "normalise_distribution"
+class = "renamed"
+new = "normalize_distribution"
+door = "selfbuild.normalize_distribution"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+
+[[retired]]
+kind = "public-name"
+old = "amortised"
+class = "renamed"
+new = "amortized"
+door = "amortized"
+ruling = "user ruling 2026-11-24 (v1-migration D35): the family spells US English"
+since = "2026-11-24"
+scope = "family"
+# spelling-on
+
+# Scoped rows: a name retired inside one table, command or record (refused there; scanned as `<scope> <old>`).
+
+[[retired]]
+kind = "verb"
+old = "serve"
+class = "capability-dropped"
+door = "the executors the family layer binds each role to produce a merge's parts (dev_lab.dev.roles); read where a sha stands with `python -m dev_lab.dev.forge queue`, and re-run `python -m dev_lab.dev.workstation deploy` to delete a lab-forge-serve Task still installed"
+ruling = "user ruling 2026-11-16: a workstation never serves a merge's parts"
+since = "2026-11-16"
+scope = "workstation"
+
+[[retired]]
+kind = "option"
+old = "--root"
+class = "baggage"
+door = "checkouts are derived as <forge home>/repos/<repo> (dev_lab.dev.servelock.forge_home); drop the flag"
+since = "2026-11-16"
+scope = "workstation deploy"
+
+[[retired]]
+kind = "verb"
+old = "delete-tag"
+class = "capability-dropped"
+door = "tags are no place to keep work; a branch is merged or deleted: python -m dev_lab.dev.branchprune delete <branch> (a landed one)"
+ruling = "D22 (user 2026-11-17: no tags -- either merge or delete)"
+since = "2026-11-17"
+scope = "branchprune"
+
+[[retired]]
+kind = "option"
+old = "--approved"
+class = "capability-dropped"
+door = "no tag-held delete; a refused branch names its doors: MERGE it, or on the user words discard it: python -m dev_lab.dev.branchprune discard <branch> --approved \"<the user words>\"; a landed one: python -m dev_lab.dev.branchprune delete <branch>"
+ruling = "D22 (user 2026-11-17: no tags -- either merge or delete)"
+since = "2026-11-17"
+scope = "branchprune"
+
+[[retired]]
+kind = "field"
+old = "artefact"  # spelling-ignore-line
+class = "renamed"
+new = "artifact"
+door = "migrate the run files once: python -m dev_lab.dev.forgerunstate migrate --apply"
+ruling = "user ruling 2026-11-24: US spelling"
+since = "2026-11-24"
+scope = "run record"
+
+[[retired]]
+kind = "field"
+old = "role"
+class = "capability-dropped"
+door = "the integrator is a SESSION identity, never a host one -- a host declares only what the machine may reach, [dev] hpc; a session proves the integrator role with a consent credential (dev_lab.dev.hpcaccount.session)"
+ruling = "user correction 2026-11-12"
+since = "2026-11-12"
+scope = "[dev]"
+
+[[retired]]
+kind = "field"
+old = "key_account"
+class = "capability-dropped"
+door = "a client key comment is no longer checked against <key_account>@<hostname> -- delete the key"
+ruling = "user ruling 2026-12-06"
+since = "2026-12-06"
+scope = "[dev]"
+
+[[retired]]
+kind = "field"
+old = "max_tokens"
+class = "baggage"
+door = "the review command bounds its own output; delete the key"
+since = "2026-11-06"
+scope = "[tool.dev_lab.review]"
+
+[[retired]]
+kind = "field"
+old = "rules"
+class = "baggage"
+door = "the review command reads the rules and profiles of the method it packages; delete the key"
+since = "2026-11-06"
+scope = "[tool.dev_lab.review]"
+
+[[retired]]
+kind = "field"
+old = "max_rounds"
+class = "capability-dropped"
+door = "a PR is reviewed once: there are no rounds to cap; delete the key"
+ruling = "user ruling 2026-11-06"
+since = "2026-11-06"
+scope = "[tool.dev_lab.review]"
+
+[[retired]]
+kind = "field"
+old = "judge"
+class = "capability-dropped"
+door = "a one-shot review re-judges nothing and adjudicates no claim; delete the key"
+ruling = "user ruling 2026-11-06"
+since = "2026-11-06"
+scope = "[tool.dev_lab.review]"
+
+[[retired]]
+kind = "field"
+old = "where"
+class = "capability-dropped"
+door = "a repo declares no placement: bind review in the family layer's [roles.<forge>]"
+ruling = "D73 (user decision: a repo declares no placement)"
+since = "2026-11-12"
+scope = "[tool.dev_lab.review]"
+
+[[retired]]
+kind = "field"
+old = "preparers"
+class = "baggage"
+door = "the judge fetches each head and prepares its bundle itself (D77): no preparer is read; delete the key"
+since = "2026-11-13"
+scope = "[tool.dev_lab.review]"
+
+[[retired]]
+kind = "field"
+old = "merge.yml"
+class = "capability-dropped"
+door = "a repo declares no placement: bind merge = \"ci\" in the family layer's [roles.repos.\"<owner>/<repo>\"]"
+ruling = "D73 (user decision: a repo declares no placement)"
+since = "2026-11-12"
+scope = "[tool.dev_lab.ci]"
+
+[[retired]]
+kind = "field"
+old = "rust.crates"
+class = "baggage"
+door = "the crate graph derives from crate paths: put the crate at rust/crates/<owner path> and declare its edges in [python.owners] / [python.siblings.\"<package>\"]"
+since = "2026-11-28"
+scope = "dependencies.toml"
+
+[[retired]]
+kind = "field"
+old = "python.native"
+class = "baggage"
+door = "a native crate is the stage its path names (<package>_native.<owner>_<child> is rust/crates/<owner>/<child>); delete the table"
+since = "2026-11-28"
+scope = "dependencies.toml"
+
+[[retired]]
+kind = "field"
+old = "sharp_review"
+class = "baggage"
+door = "ai-lab packages the method: drop it (the family command needs none)"
+since = "2026-11-05"
+scope = "runtimes"
+
+[[retired]]
+kind = "field"
+old = "capabilities"
+class = "renamed"
+new = "runtimes"
+door = "write {runtimes.<name>.<key>} ([runtimes.<name>] <key> in the machine file)"
+since = "2026-11-05"
+scope = "machine file"
