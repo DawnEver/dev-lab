@@ -1,11 +1,12 @@
 """THE USER'S WORDS STAY WHOLE: a ruling in Chinese verifies as typed, and a mangled reason is refused, never stored.
 
-Measured 2026-12-06 (toolchain D137, v1-migration D561-D564): ``--reason "类型错误上限按平台分别记录"`` failed against a
-prompt holding exactly that, because a CJK run with no spaces counted as ONE word (so it verified only as a whole
-prompt) and the word-character boundary refused a phrase inside a CJK sentence. The ``"????"`` seen on the console was
-the cp1252 VIEW of the line (``lab_commons.log.emit`` replaces), not the journal. Words are compared after NFKC
-(full-width forms) and whitespace collapse on both sides; a CJK run counts one word per two characters; a reason
-carrying U+FFFD or a ``??`` run the transcript lacks refuses, naming ``--reason-file``.
+Measured 2026-12-06 (toolchain D137, v1-migration D561-D564): a ``--reason`` of twelve CJK characters (the
+``_REASON`` below) failed against a prompt holding exactly that, because a CJK run with no spaces counted as ONE
+word (so it verified only as a whole prompt) and the word-character boundary refused a phrase inside a CJK
+sentence. The ``"????"`` seen on the console was the cp1252 VIEW of the line (``lab_commons.log.emit``
+replaces), not the journal. Words are compared after NFKC (full-width forms) and whitespace collapse on both sides;
+a CJK run counts one word per two characters; a reason carrying U+FFFD or a ``??`` run the transcript lacks refuses,
+naming ``--reason-file``.
 """
 
 from __future__ import annotations
@@ -23,7 +24,9 @@ from dev_lab.dev._task_io import TaskRefused
 _DAY = '2026-12-06'
 _AT = datetime(2026, 12, 6, 11, 0, tzinfo=UTC).timestamp()
 _SLUG = 'toolchain'
-_PROMPT = '我重复过无数遍了\uff01 类型错误上限按平台分别记录 10 同意'
+#: The ruling's reason, written as escapes (NO-CJK-IN-TRACKED-SOURCE).
+_REASON = '\u7c7b\u578b\u9519\u8bef\u4e0a\u9650\u6309\u5e73\u53f0\u5206\u522b\u8bb0\u5f55'
+_PROMPT = '\u6211\u91cd\u590d\u8fc7\u65e0\u6570\u904d\u4e86\uff01 ' + _REASON + ' 10 \u540c\u610f'
 
 
 @pytest.fixture
@@ -47,14 +50,22 @@ def _journal(root: Path) -> str:
 
 def test_a_cjk_phrase_of_a_longer_prompt_verifies(ledger: Path) -> None:
     typed(_PROMPT, 'sess', at=_AT)
-    assert 'D1 ratified' in task.ratify(_SLUG, 1, reason='类型错误上限按平台分别记录', session='sess', date=_DAY)
-    assert 'user words: "类型错误上限按平台分别记录"' in _journal(ledger)
+    assert 'D1 ratified' in task.ratify(
+        _SLUG,
+        1,
+        reason='\u7c7b\u578b\u9519\u8bef\u4e0a\u9650\u6309\u5e73\u53f0\u5206\u522b\u8bb0\u5f55',
+        session='sess',
+        date=_DAY,
+    )
+    assert 'user words: "\u7c7b\u578b\u9519\u8bef\u4e0a\u9650\u6309\u5e73\u53f0\u5206\u522b\u8bb0\u5f55"' in _journal(
+        ledger
+    )
 
 
-@pytest.mark.parametrize('words', ['同意', '1 同意', '批准'])
+@pytest.mark.parametrize('words', ['\u540c\u610f', '1 \u540c\u610f', '\u6279\u51c6'])
 def test_a_short_cjk_reason_still_verifies_only_as_a_whole_prompt(ledger: Path, words: str) -> None:
     del ledger
-    typed('我不同意\uff0c1 同意吗\uff1f不批准', 'sess', at=_AT)
+    typed('\u6211\u4e0d\u540c\u610f\uff0c1 \u540c\u610f\u5417\uff1f\u4e0d\u6279\u51c6', 'sess', at=_AT)
     with pytest.raises(taskproof.Unsaid, match='verify only as a whole prompt'):
         taskproof.user_said(words)
     typed(words, 'sess', at=_AT)
@@ -63,8 +74,13 @@ def test_a_short_cjk_reason_still_verifies_only_as_a_whole_prompt(ledger: Path, 
 
 def test_full_width_forms_and_spacing_compare_alike_on_both_sides(ledger: Path) -> None:
     del ledger
-    typed('同意\uff0c按 A 方案\uff08推荐\uff09执行\u3000即可', 'sess', at=_AT)
-    assert taskproof.user_said('同意,按 A 方案(推荐)执行 即可').session == 'sess'
+    typed(
+        '\u540c\u610f\uff0c\u6309 A \u65b9\u6848\uff08\u63a8\u8350\uff09\u6267\u884c\u3000\u5373\u53ef', 'sess', at=_AT
+    )
+    assert (
+        taskproof.user_said('\u540c\u610f,\u6309 A \u65b9\u6848(\u63a8\u8350)\u6267\u884c \u5373\u53ef').session
+        == 'sess'
+    )
     typed('\uff2f\uff2b \uff47\uff4f \uff41\uff48\uff45\uff41\uff44 now', 'sess', at=_AT)
     assert taskproof.user_said('OK go ahead').session == 'sess'
 
@@ -78,7 +94,7 @@ def test_a_latin_phrase_keeps_its_word_boundary(ledger: Path) -> None:
 
 @pytest.mark.parametrize('mangled', ['????? ?? ???', '2 ?? ???????', 'ok �� go ahead'])
 def test_a_mangled_reason_is_refused_naming_the_file_door(ledger: Path, mangled: str) -> None:
-    typed('2 可以 加这个功能看看', 'sess', at=_AT)
+    typed('2 \u53ef\u4ee5 \u52a0\u8fd9\u4e2a\u529f\u80fd\u770b\u770b', 'sess', at=_AT)
     before = _journal(ledger)
     with pytest.raises(TaskRefused, match='--reason-file'):
         task.decide(_SLUG, 'a landing pause flag', reason=mangled, date=_DAY)
@@ -101,13 +117,20 @@ def test_the_cli_reads_the_reason_from_a_utf8_file_or_stdin(
     work = tmp_path / 'work'
     work.mkdir()
     words = tmp_path / 'words.txt'
-    words.write_text('类型错误上限按平台分别记录\n', encoding='utf-8')
+    words.write_text(
+        '\u7c7b\u578b\u9519\u8bef\u4e0a\u9650\u6309\u5e73\u53f0\u5206\u522b\u8bb0\u5f55\n', encoding='utf-8'
+    )
     argv = ['--task', _SLUG, 'ratify', 'D1', '--reason-file', str(words), '--session', 'sess']
     assert task.main(argv, cwd=work) == 0
-    assert 'user words: "类型错误上限按平台分别记录"' in _journal(ledger)
-    monkeypatch.setattr('sys.stdin', io.TextIOWrapper(io.BytesIO('我重复过无数遍了'.encode()), encoding='utf-8'))
+    assert 'user words: "\u7c7b\u578b\u9519\u8bef\u4e0a\u9650\u6309\u5e73\u53f0\u5206\u522b\u8bb0\u5f55"' in _journal(
+        ledger
+    )
+    monkeypatch.setattr(
+        'sys.stdin',
+        io.TextIOWrapper(io.BytesIO('\u6211\u91cd\u590d\u8fc7\u65e0\u6570\u904d\u4e86'.encode()), encoding='utf-8'),
+    )
     assert task.main(['--task', _SLUG, 'decide', 'per platform', '--reason-file', '-'], cwd=work) == 0
-    assert 'user words: "我重复过无数遍了"' in _journal(ledger)
+    assert 'user words: "\u6211\u91cd\u590d\u8fc7\u65e0\u6570\u904d\u4e86"' in _journal(ledger)
 
 
 def test_reason_and_reason_file_together_are_refused(ledger: Path, tmp_path: Path) -> None:

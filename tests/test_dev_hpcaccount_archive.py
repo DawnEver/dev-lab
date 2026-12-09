@@ -1,6 +1,6 @@
 """``hpcaccount archive-clean``: the locks' sha256s sent to the account, and delete only after the release.
 
-User ruling 2026-12-03 (option 甲): the whole-directory upload is retired (Oracle holds lock-named objects only);
+User ruling 2026-12-03 (option \u7532): the whole-directory upload is retired (Oracle holds lock-named objects only);
 the clean still runs only through ``lab_commons.hpc.clean``. The planted control: an account half that does NOT
 release the tree must leave the clean door uncalled.
 """

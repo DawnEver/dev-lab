@@ -1,7 +1,7 @@
 """``python -m dev_lab.dev.hpcaccount archive-clean --account <user> <path> [--regenerable '<why>'] [--apply]``.
 
 User ruling 2026-11-25: an account is cleaned completely, and its RESULTS OF RECORD are kept BEFORE the local copy
-is deleted. User ruling 2026-12-03 (option 甲): Oracle holds lock-named objects only (D332: case vendor references,
+is deleted. User ruling 2026-12-03 (option \u7532): Oracle holds lock-named objects only (D332: case vendor references,
 non-regenerable raw inputs, raw vendor results behind references), so a result of record is kept by publishing it
 through ``baselines put --lock`` -- the whole-directory upload is retired.
 
