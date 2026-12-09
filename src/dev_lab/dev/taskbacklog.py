@@ -49,7 +49,7 @@ from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev import native_session, taskjournal, taskledger, taskmodules
+from dev_lab.dev import native_session, taskjournal, taskledger, taskmodules, taskpublish
 from dev_lab.dev._task_io import TaskRefused, commit, locked
 from dev_lab.dev.checkout import git_out
 from dev_lab.dev.hpcaccount.session import INTEGRATOR, roles
@@ -171,6 +171,8 @@ def add(root: Path, slug: str, title: str, *, source: str, estimate: str, dry_ru
         msg = 'an item needs a title: task backlog add "<title>" --source <ref> --estimate <n>d'
         raise TaskRefused(msg)
     _open_task(root, slug)
+    if stale := taskpublish.refresh(root):  # number from origin's queue; publish renumbers what still races
+        emit(stale, err=True)
     with locked(root):
         queue = items(root, slug)
         n = max((int(i.id[1:]) for i in queue), default=0) + 1

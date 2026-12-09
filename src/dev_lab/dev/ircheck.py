@@ -183,11 +183,33 @@ def default_si(ir: IR, f: Field) -> object:
     return _si(ir, f, f.default, 'default', f.name) if f.type.kind == 'float' and f.quantity else f.default
 
 
+_EXCLUSIVE: Final = ('exclusive_minimum', 'exclusive_maximum')
+
+
+def enforced(ir: IR, f: Field) -> tuple[tuple[str, object], ...]:
+    """The constraints a generator enforces: ``finite`` omitted (the float rule), an exclusive bound in absolute SI.
+
+    An exclusive bound takes ``minimum``'s grammar (:func:`_si`); a float field's is a float, so both targets show it
+    as Python ``repr`` writes it (``0.0``), an int field's stays the int written.
+    """
+    real = f.type.kind == 'float'
+    return tuple(
+        (key, _si(ir, f, value, key, f.name) if key in _EXCLUSIVE and real else value)
+        for key, value in f.constraints
+        if key != 'finite'
+    )
+
+
 def _bounds(ir: IR, f: Field, where: str) -> None:
     low = _si(ir, f, f.minimum, 'minimum', where)
     high = _si(ir, f, f.maximum, 'maximum', where)
     if low is not None and high is not None and low > high:
         refuse('IR-FIELD-SPEC', where, f'`minimum` {f.minimum!r} exceeds `maximum` {f.maximum!r}')
+    written = dict(f.constraints)
+    above, below = (_si(ir, f, written.get(key), key, where) for key in _EXCLUSIVE)
+    if above is not None and below is not None and above >= below:
+        low, high = (written[key] for key in _EXCLUSIVE)
+        refuse('IR-FIELD-SPEC', where, f'`exclusive_minimum` {low!r} leaves no room below {high!r}')
 
 
 def _cycles(ir: IR) -> None:

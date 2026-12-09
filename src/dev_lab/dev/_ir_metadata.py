@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'CONSTRAINTS', 'NUMERIC', 'PROVENANCE', 'DefaultFrom', 'check_constraints', 'check_default', 'check_metadata',
-    'check_provenance', 'check_siblings', 'default_from', 'enforced', 'foreign', 'member', 'number', 'rest', 'signed',
+    'check_provenance', 'check_siblings', 'default_from', 'foreign', 'member', 'number', 'rest', 'signed',
     'string',
 ]  # fmt: skip
 
@@ -160,26 +160,11 @@ def check_constraints(row: dict[str, Any], kind: TypeRef, where: str) -> None:
     for key, applies in flags.items():
         if key in row and (row[key] is not True or not applies):
             refuse('IR-FIELD-SPEC', where, f'`{key} = true` does not apply to this {kind.kind} field')
-    bounds = [row.get(k) for k in ('exclusive_minimum', 'exclusive_maximum')]
-    for key, value in zip(('exclusive_minimum', 'exclusive_maximum'), bounds, strict=True):
-        if value is not None and (kind.kind not in NUMERIC or not number(value)):
-            refuse('IR-FIELD-SPEC', where, f'`{key}` is a number bounding an int or float field, got {value!r}')
-    if None not in bounds and cast('float', bounds[0]) >= cast('float', bounds[1]):
-        refuse('IR-FIELD-SPEC', where, f'`exclusive_minimum` {bounds[0]!r} leaves no room below {bounds[1]!r}')
-
-
-def enforced(f: Field) -> tuple[tuple[str, object], ...]:
-    """The constraints a generator enforces: ``finite`` omitted (the float rule), a bound of the field's kind.
-
-    A float field's exclusive bound is a float, so both targets show it as Python ``repr`` writes it (``0.0``).
-    """
-    bound = ('exclusive_minimum', 'exclusive_maximum')
-    real = f.type.kind == 'float'
-    return tuple(
-        (key, float(cast('float', value)) if key in bound and real else value)
-        for key, value in f.constraints
-        if key != 'finite'
-    )
+    for key in ('exclusive_minimum', 'exclusive_maximum'):
+        value = row.get(key)
+        written = number(value) or (isinstance(value, str) and bool(row.get('quantity')))
+        if value is not None and (kind.kind not in NUMERIC or not written):
+            refuse('IR-FIELD-SPEC', where, f'`{key}` bounds an int or float field like `minimum`, got {value!r}')
 
 
 def check_siblings(fields: dict[str, dict[str, Any]], by_name: dict[str, Field], where: str) -> None:

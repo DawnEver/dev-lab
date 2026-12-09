@@ -399,7 +399,9 @@ def run_stage(
         )
         return 0
     try:
-        if lagging := kitlag.kit_behind_integration(stage, root):
+        if lagging := (None if borrowed else kitlag.kit_behind_lock(stage, root)) or kitlag.kit_behind_integration(
+            stage, root
+        ):
             emit(lagging, err=True)
             return 1
         return _run_stage(
