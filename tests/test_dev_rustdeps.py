@@ -203,7 +203,10 @@ def test_a_parent_crate_depending_on_its_child_is_refused(tmp_path: Path) -> Non
 
 def test_a_crate_table_is_retired_with_its_door(tmp_path: Path) -> None:
     (tmp_path / deptable.FILE).write_text('[rust.crates]\nbase = []\n', encoding='utf-8')
-    with pytest.raises(deptable.DependenciesError, match=r'\[rust.crates\] is retired: the crate graph derives'):
+    with pytest.raises(
+        deptable.DependenciesError,
+        match=r'`dependencies.toml rust.crates` is retired \(baggage\): the crate graph derives',
+    ):
         deptable.load(tmp_path)
 
 
