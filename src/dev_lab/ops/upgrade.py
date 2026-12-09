@@ -60,6 +60,7 @@ __all__ = [
     'commit',
     'failed_check',
     'fetch_lock',
+    'install_locked',
     'locked_family',
     'planned',
     'run',
@@ -256,8 +257,10 @@ def _candidate_loads(config: OpsConfig, probe: Runner, candidate: Callable[[OpsC
         return failed_check(config, probe, file)
 
 
-def _install_locked(config: OpsConfig, ref: str, install: Runner, fetch: Fetcher) -> tuple[int, str]:
+def install_locked(config: OpsConfig, ref: str, install: Runner | None, fetch: Fetcher) -> tuple[int, str]:
     """Install dev-lab at the commit *ref* names, with that commit's locked family as overrides, then migrate.
+
+    *install* defaults to uv's.
 
     LEDGER-MIGRATES-ON-INSTALL: the installed lab-commons refuses an unmigrated box ledger, so it is migrated
     (:func:`dev_lab.dev.boxmigrate.migrate`) before anything -- the supervisor's next cycle -- opens it; a failed
@@ -270,7 +273,7 @@ def _install_locked(config: OpsConfig, ref: str, install: Runner, fetch: Fetcher
     with tempfile.TemporaryDirectory(prefix=f'{TEMP_PREFIX}overrides-') as scratch:
         override = Path(scratch) / 'family.txt'
         override.write_text(''.join(f'{line}\n' for line in locked_family(lock)), encoding='utf-8')
-        code, out = install(command(config, sha, override))
+        code, out = (install or _install)(command(config, sha, override))
     if code != 0:
         return code, out
     if rc := boxmigrate.migrate(config.python):
@@ -324,7 +327,7 @@ class _Attempt:
     def onto(self, *, rollback: bool) -> tuple[int, str]:
         """Install and self-check the tip; on a failed check reinstall *old* when *rollback*, else only report it."""
         config, probe = self.config, self.probe
-        code, out = _install_locked(config, upgrade_role(config).ref, self.install, self.fetch)
+        code, out = install_locked(config, upgrade_role(config).ref, self.install, self.fetch)
         if code != 0:
             return code, out.strip()
         new = commit(config, probe) or 'unknown'
@@ -340,7 +343,7 @@ class _Attempt:
         failed = f'{failed}; candidate {pending}' if pending != 'none' else failed
         if not rollback:
             return 1, f'self-check {failed} FAILED on tip {new}'
-        code, out = _install_locked(config, self.old, self.install, self.fetch)
+        code, out = install_locked(config, self.old, self.install, self.fetch)
         again = failed_check(config, probe) if code == 0 else 'reinstall'
         if again:
             return 1, (f'self-check {failed} FAILED on tip {new}; rollback to {self.old} ALSO FAILED ({again}): '
