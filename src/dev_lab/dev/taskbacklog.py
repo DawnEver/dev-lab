@@ -9,7 +9,11 @@ A task's backlog is ``<ledger>/<slug>/BACKLOG.md``, written only through the tas
 answers; *estimate* is in working days. The doors:
 
 * ``task backlog add "<title>" --source <ref> --estimate <n>d`` -- append an item (:func:`add`);
-* ``task next`` -- the session's unfinished claim, else the first open item, claimed by this session (:func:`claim`);
+* ``task next`` -- the session's unfinished claim, else the first open item, else the first open journal item
+  ``O<n>`` of the tasks sharing this task's ``seat:``, else the first open row of the checkout's integration
+  ``migration/maps/*.toml`` whose ``owner`` is one of those tasks or under their ``modules:`` (:func:`map_rows`),
+  claimed by this session (:func:`claim`); before it serves or lists, the ledger is fetched
+  (:func:`dev_lab.dev.taskpublish.refresh`) and a copy it cannot make fresh is named with how far behind it is;
 * ``task next --defer B<n> [--reason "<why>"]`` (PROPOSED, c164023) -- this session cannot take B<n>: a claim it
   holds on it is released, the journal records ``B<n> deferred by session <id> [item <digest>]: <why>`` and the next
   open item is handed out. DEFER-LIVES-WHILE-ITEM-UNCHANGED: a deferral binds only the deferring session and lives
@@ -32,25 +36,32 @@ import hashlib
 import json
 import re
 import sys
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TextIO, cast
 
 from lab_commons.log import emit
 
-from dev_lab.dev import native_session, taskledger
+from dev_lab.dev import native_session, taskjournal, taskledger, taskmodules
 from dev_lab.dev._task_io import TaskRefused, commit, locked
+from dev_lab.dev.checkout import git_out
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 __all__ = [
     'DOOR',
     'FILE',
+    'MAPS_DIR',
+    'MAPS_REF',
     'WEEK_DAYS',
     'Deferral',
     'Item',
+    'Row',
+    'Served',
     'add',
+    'assigned_seat',
     'check',
     'claim',
     'deferrals',
@@ -58,6 +69,7 @@ __all__ = [
     'items',
     'listed',
     'main',
+    'map_rows',
     'reopen',
     'session',
     'stop_check',
@@ -158,6 +170,158 @@ def add(root: Path, slug: str, title: str, *, source: str, estimate: str, dry_ru
     return item
 
 
+def _open_fields(root: Path) -> dict[str, dict[str, str]]:
+    """Each open task's frontmatter, by slug."""
+    found: dict[str, dict[str, str]] = {}
+    for head in sorted(root.glob('*/TASK.md')):
+        try:
+            taskledger.task_in(root, head.parent.name)
+            found[head.parent.name] = taskjournal.frontmatter(head.read_text(encoding='utf-8'))
+        except ValueError, OSError:
+            continue
+    return found
+
+
+def _open_items(root: Path, slug: str) -> list[taskjournal.Item]:
+    """*slug*'s open journal items ``O<n>`` not yet taken into its backlog, in the journal's order."""
+    path = root / slug / 'JOURNAL.md'
+    if not path.is_file():
+        return []
+    taken = {i.source for i in items(root, slug)}
+    return [o for o in taskjournal.scan(path.read_text(encoding='utf-8')).items if o.open and f'O{o.n}' not in taken]
+
+
+@dataclass(frozen=True)
+class Row:
+    """One open row of a locked map: its id, its ``owner`` (a module path, or a task slug) and its capability."""
+
+    id: str
+    owner: str
+    title: str
+
+
+#: The ref whose maps :func:`map_rows` reads: what integration holds, never the checkout's possibly stale branch.
+MAPS_REF: Final = 'refs/remotes/origin/integrate/main'
+#: The directory of locked maps (:mod:`dev_lab.dev.famtests.moduleowners`) in a consumer's tree.
+MAPS_DIR: Final = 'migration/maps'
+
+
+def map_rows(checkout: Path) -> list[Row]:
+    """Every ``status = "open"`` row with an ``id`` and ``owner`` in *checkout*'s integration maps, in file order."""
+    listed = git_out(checkout, 'ls-tree', '--name-only', f'{MAPS_REF}:{MAPS_DIR}')
+    rows: list[Row] = []
+    for name in sorted((listed or '').split()):
+        if not name.endswith('.toml') or (text := git_out(checkout, 'show', f'{MAPS_REF}:{MAPS_DIR}/{name}')) is None:
+            continue
+        try:
+            doc = tomllib.loads(text)
+        except tomllib.TOMLDecodeError:
+            continue
+        for table in doc.values():
+            for row in cast('list[object]', table) if isinstance(table, list) else []:
+                if not isinstance(row, dict):
+                    continue
+                cells = cast('dict[str, object]', row)
+                if cells.get('status') == 'open' and cells.get('id') and cells.get('owner'):
+                    rows.append(Row(str(cells['id']), str(cells['owner']), str(cells.get('capability', ''))))
+    return rows
+
+
+def _free_rows(root: Path, slug: str, fields: Mapping[str, str], rows: Sequence[Row]) -> list[Row]:
+    """The *rows* task *slug* owns (``owner`` is its slug or under its ``modules:``) not yet in its backlog."""
+    modules = taskmodules.modules_of(dict(fields))
+    taken = {i.source for i in items(root, slug)}
+    return [
+        r
+        for r in rows
+        if r.id not in taken and (r.owner == slug or any(r.owner == m or r.owner.startswith(f'{m}/') for m in modules))
+    ]
+
+
+def _nothing(
+    root: Path,
+    slug: str,
+    seat: str,
+    tasks: Mapping[str, Mapping[str, str]],
+    rows: Sequence[Row],
+    *,
+    skipped: Sequence[tuple[str, str]],
+) -> str:
+    """The refusal when nothing is left for this seat: what it skipped, what other seats hold, and the doors."""
+    whom = f'seat {seat}' if seat else f'{slug} (its TASK.md names no seat:)'
+    others: dict[str, int] = {}
+    for other, fields in tasks.items():
+        its = fields.get('seat', '').strip()
+        if other == slug or (seat and its == seat):
+            continue
+        if n := len(_open_items(root, other)) + len(_free_rows(root, other, fields, rows)):
+            others[its or '(no seat)'] = others.get(its or '(no seat)', 0) + n
+    elsewhere = (
+        f'{sum(others.values())} open item(s) for other seats: '
+        + ', '.join(f'{k} ({v})' for k, v in sorted(others.items()))
+        if others
+        else 'no other seat holds an open item either'
+    )
+    passed = f'; skipped as assigned to another seat: {", ".join(f"{i} ({s})" for i, s in skipped)}' if skipped else ''
+    return (
+        f"no open item for {whom}: the {slug} backlog, its tasks' journal items and their {MAPS_DIR} rows are all "
+        f'claimed or closed{passed}; {elsewhere}.\n'
+        f'Door: the integrator adds one: python -m dev_lab.dev.task backlog add "<title>" --task {slug} '
+        f'--source <#issue|D<n>> --estimate <n>d\n'
+        f'See the queue: python -m dev_lab.dev.task backlog --task {slug}'
+    )
+
+
+def assigned_seat(text: str, seats: Iterable[str], default: str) -> str:
+    """The seat *text* names (``seat: <s>``, ``for <s>`` or the bare seat name, any of *seats*), else *default*.
+
+    Seats are named today only in prose: a backlog title ``-- S-1 for the integrator's contracts module``, a
+    journal item's text, a map row's ``owner`` or ``capability``; so the known seats (every open task's ``seat:`` and
+    the caller's) are searched as whole words, the first in the text winning.
+    """
+    found = [(m.start(), s) for s in set(seats) if s and (m := re.search(rf'(?<![\w-]){re.escape(s)}(?![\w-])', text))]
+    return min(found)[1] if found else default
+
+
+def _take(root: Path, task: str, source: str, title: str, mine: str, *, dry_run: bool) -> Item:
+    """Enter *source* (``O<n>`` or a map row id) into *task*'s backlog, claimed (estimate ``0d``: unestimated)."""
+    queue = items(root, task)
+    n = max((int(i.id[1:]) for i in queue), default=0) + 1
+    item = Item(f'B{n}', mine, 0.0, source, ' '.join(title.split()) or source)
+    _write(root, task, [*queue, item], f'chore(tasks): {task} claim {source} as B{n}', dry_run=dry_run)
+    return item
+
+
+def _fallback(
+    root: Path,
+    tasks: Sequence[str],
+    fields: Mapping[str, Mapping[str, str]],
+    rows: Sequence[Row],
+    *,
+    mine: str,
+    other: Callable[[str, str, str], bool],
+    dry_run: bool,
+) -> tuple[str, Item] | None:
+    """The first open journal item, then map row, of *tasks* that *other* does not skip, now claimed."""
+    for task in tasks:
+        if found := next((o for o in _open_items(root, task) if not other(task, f'O{o.n}', o.text)), None):
+            return task, _take(root, task, f'O{found.n}', found.text, mine, dry_run=dry_run)
+    for task in tasks:
+        owned = _free_rows(root, task, fields.get(task, {}), rows)
+        if row := next((r for r in owned if not other(task, r.id, f'{r.owner} {r.title}')), None):
+            return task, _take(root, task, row.id, row.title, mine, dry_run=dry_run)
+    return None
+
+
+@dataclass(frozen=True)
+class Served:
+    """What :func:`claim` served: the task, the item, and every ``(id, seat)`` it skipped as another seat's."""
+
+    task: str
+    item: Item
+    skipped: tuple[tuple[str, str], ...] = ()
+
+
 def deferrals(root: Path, slug: str, queue: list[Item] | None = None) -> list[Deferral]:
     """The live deferrals of *slug*'s backlog under DEFER-LIVES-WHILE-ITEM-UNCHANGED, oldest first."""
     journal = root / slug / 'JOURNAL.md'
@@ -181,19 +345,26 @@ def claim(
     root: Path,
     slug: str,
     session: str,
+    rows: Sequence[Row] = (),
     *,
+    seat: str = '',
     defer: tuple[str, ...] = (),
     reason: str = '',
     dry_run: bool = False,
     skip: Callable[[Item], bool] | None = None,
     skipped: str = '',
-) -> Item:
-    """*session*'s unfinished claim on *slug*, else the first open item, now claimed by *session* (*dry_run*: not).
+) -> Served:
+    """*session*'s unfinished claim, else the first open item it may take, now claimed (:class:`Served`).
 
-    *defer* names items *session* cannot take, journaled with *reason*: a claim on one is released and it is skipped
-    while its deferral lives (:func:`deferrals`).
-    An open item *skip* passes over is never claimed; when every open item is skipped so, the refusal lists them and
-    ends with *skipped*, the caller's cause and door.
+    *seat* is the caller's seat, *slug*'s ``seat:`` when not given (no seat is derived, D480). The order: *slug*'s
+    backlog; then, over *slug* and the tasks whose ``seat:`` is *seat* (by slug), each task's open journal items
+    ``O<n>``; then the map *rows* (:func:`map_rows`) each task owns. An item whose text names another seat, or whose
+    task's ``seat:`` is another and its text names none (:func:`assigned_seat`), is skipped and listed. A journal
+    item or row is claimed by entering it into its task's backlog with that source, so ``task backlog done`` retires
+    it and no second session takes it. *defer* names *slug* items *session* cannot take, journaled with *reason*: a
+    claim on one is released and it is skipped while its deferral lives (:func:`deferrals`). *dry_run* writes nothing.
+    An item *skip* passes over (a weak host's native-heavy item) is never claimed; when nothing is served and *skip*
+    passed one over, the refusal lists them and ends with *skipped*, the caller's cause and door.
     """
     if not session:
         msg = 'no session to claim for; run inside a harness (CLAUDE_CODE_SESSION_ID)'
@@ -201,43 +372,71 @@ def claim(
     reason = ' '.join(reason.split())
     mine = f'claimed:{session}'
     with locked(root):
-        queue = items(root, slug)
-        named = {i.id: i for i in queue}
-        wanted = tuple(dict.fromkeys(d.upper() for d in defer))
-        if unknown := [d for d in wanted if d not in named or named[d].state == 'done']:
-            msg = f'cannot defer {", ".join(unknown)}: no unfinished item of the {slug} backlog; task backlog lists it'
-            raise TaskRefused(msg)
-        queue = [Item(i.id, 'open', i.days, i.source, i.title) if i.id in wanted and i.state == mine else i
-                 for i in queue]  # fmt: skip
-        new = [Deferral(d, session, reason) for d in wanted]
-        deferred = {d.id for d in [*deferrals(root, slug, queue), *new] if d.session == session}
-        held = next((i for i in queue if i.state == mine), None)
-        takeable = [i for i in queue if i.state == 'open' and i.id not in deferred]
-        free = held or next((i for i in takeable if skip is None or not skip(i)), None)
-        if free is None and takeable:
-            msg = f'every open item of the {slug} backlog is skipped here ({", ".join(i.id for i in takeable)}): '
-            raise TaskRefused(msg + skipped)
-        if free is None:
-            mine_now = [d for d in [*deferrals(root, slug, queue), *new] if d.session == session]
-            listed_ = ''.join(f'\n  {_deferred_line(d)}' for d in mine_now)
-            msg = (
-                f'the {slug} backlog holds no open item this session can take.{listed_}\n'
-                f'Door: the integrator adds one: python -m dev_lab.dev.task backlog add "<title>" '
-                f'--source <#issue|D<n>> --estimate <n>d'
-            )
-            raise TaskRefused(msg)
-        item = free if held else Item(free.id, mine, free.days, free.source, free.title)
-        if not held or wanted:
-            label = f'claim {item.id}' + (f', defer {" ".join(wanted)}' if wanted else '')
-            _write(root, slug, [item if i.id == item.id else i for i in queue], f'chore(tasks): {slug} {label}',
-                   dry_run=dry_run)  # fmt: skip
-    if wanted and not dry_run:
-        from dev_lab.dev._task_journal import append  # noqa: PLC0415 -- the journal door imports the ledger graph
+        fields = _open_fields(root)
+        seat = seat or fields.get(slug, {}).get('seat', '').strip()
+        known = [f.get('seat', '').strip() for f in fields.values()] + [seat]
+        tasks = [slug, *(t for t, f in fields.items() if seat and f.get('seat', '').strip() == seat and t != slug)]
+        passed: list[tuple[str, str]] = []
+        heavy: list[str] = []
 
-        for d in wanted:
-            append(slug, 'log', f'{d} deferred by session {session} [item {named[d].digest}]' +
-                   (f': {reason}' if reason else ''))  # fmt: skip
-    return item
+        def other(task: str, ref: str, text: str) -> bool:
+            owner = assigned_seat(text, known, fields.get(task, {}).get('seat', '').strip())
+            if seat and owner and owner != seat:
+                passed.append((ref if task == slug else f'{task}:{ref}', owner))
+                return True
+            if skip is not None and skip(Item(ref, 'open', 0, '', text)):
+                heavy.append(ref if task == slug else f'{task}:{ref}')
+                return True
+            return False
+
+        queue, wanted = _release(root, slug, defer, mine)
+        mine_now = [d for d in [*deferrals(root, slug, queue), *(Deferral(d, session, reason) for d in wanted)]
+                    if d.session == session]  # fmt: skip
+        deferred = {d.id for d in mine_now}
+        if queue != items(root, slug):  # a released claim is written first, whatever is served after
+            _write(root, slug, queue, f'chore(tasks): {slug} defer {" ".join(wanted)}', dry_run=dry_run)
+        served = next((Served(t, h) for t in tasks if (h := next((i for i in (queue if t == slug else items(root, t))
+                                                                 if i.state == mine), None))), None)  # fmt: skip
+        free = None if served else next(
+            (i for i in queue if i.state == 'open' and i.id not in deferred and not other(slug, i.id, i.title)), None
+        )  # fmt: skip
+        if free is not None:
+            item = Item(free.id, mine, free.days, free.source, free.title)
+            _write(root, slug, [item if i.id == free.id else i for i in queue], f'chore(tasks): {slug} claim {item.id}',
+                   dry_run=dry_run)  # fmt: skip
+            served = Served(slug, item, tuple(passed))
+        if served is None and (taken := _fallback(root, tasks, fields, rows, mine=mine, other=other, dry_run=dry_run)):
+            served = Served(*taken, skipped=tuple(passed))
+        if served is None:
+            listed_ = ''.join(f'\n  {_deferred_line(d)}' for d in mine_now)
+            weak = f'every open item for {slug} is skipped here ({", ".join(heavy)}): {skipped}' if heavy else ''
+            raise TaskRefused(weak or _nothing(root, slug, seat, fields, rows, skipped=passed) + listed_)
+    if not dry_run:
+        _journal_deferrals(slug, session, reason, [named for named in queue if named.id in wanted])
+    return served
+
+
+def _release(root: Path, slug: str, defer: tuple[str, ...], mine: str) -> tuple[list[Item], tuple[str, ...]]:
+    """*slug*'s queue with *mine* released on the deferred items, and those ids; an unknown or done one is refused."""
+    queue = items(root, slug)
+    named = {i.id: i for i in queue}
+    wanted = tuple(dict.fromkeys(d.upper() for d in defer))
+    if unknown := [d for d in wanted if d not in named or named[d].state == 'done']:
+        msg = f'cannot defer {", ".join(unknown)}: no unfinished item of the {slug} backlog; task backlog lists it'
+        raise TaskRefused(msg)
+    return [Item(i.id, 'open', i.days, i.source, i.title) if i.id in wanted and i.state == mine else i
+            for i in queue], wanted  # fmt: skip
+
+
+def _journal_deferrals(slug: str, session: str, reason: str, deferred: list[Item]) -> None:
+    """Journal each *deferred* item: ``B<n> deferred by session <id> [item <digest>]: <reason>``."""
+    if not deferred:
+        return
+    from dev_lab.dev._task_journal import append  # noqa: PLC0415 -- the journal door imports the ledger graph
+
+    for i in deferred:
+        append(slug, 'log', f'{i.id} deferred by session {session} [item {i.digest}]' +
+               (f': {reason}' if reason else ''))  # fmt: skip
 
 
 def done(root: Path, slug: str, item_id: str, *, dry_run: bool = False) -> Item:

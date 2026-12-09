@@ -220,10 +220,10 @@ VERBS: Final = (
     (
         'next',
         'agent',
-        '[--module <path>] [--defer B<n>]... [--reason "<why>"]',
+        '[--module <path>] [--seat <seat>] [--defer B<n>]... [--reason "<why>"]',
         (
-            "this session's claimed item, else the first open one, claimed; --defer skips items this session cannot "
-            'take, journaled with --reason, while the item is unchanged (PROPOSED)'
+            "this session's claimed item, else the first open one its seat may take, claimed; --defer skips items "
+            'this session cannot take, journaled with --reason, while the item is unchanged (PROPOSED)'
         ),
     ),
     ('status', 'agent', '[<slug>]', 'the task in <= 2 KB'),
@@ -467,7 +467,15 @@ def _backlog(args: argparse.Namespace, cwd: Path) -> str:
         said = f'[task] {args.module} -> module {owner.module} -> task {owner.task} -> seat {_seat_shown(owner.seat)}\n'
     else:
         slug = bound(cwd, args.task)
-    return said + _queue(args, root, slug, cwd)
+    stale = taskpublish.refresh(root) if args.verb == 'next' or not args.words else None
+    try:
+        answer = _queue(args, root, slug, cwd)
+    except TaskRefused as refused:
+        if stale:  # a queue read off a copy behind origin is no answer: say that first
+            msg = f'{stale}\n{refused}'
+            raise TaskRefused(msg) from None
+        raise
+    return said + (f'{stale}\n' if stale else '') + answer
 
 
 def _seat_shown(seat: str) -> str:
@@ -494,13 +502,19 @@ def _queue(args: argparse.Namespace, root: Path, slug: str, cwd: Path) -> str:
     if args.verb == 'next':
         fields = taskmodules.fields_of(root, slug)
         skip, skipped = _weak_skip(root, fields)
-        item = taskbacklog.claim(root, slug, taskbacklog.session(), defer=tuple(args.defer or ()),
-                                 reason=args.reason or '', dry_run=dry, skip=skip, skipped=skipped)  # fmt: skip
-        seat = _seat_shown(fields.get('seat', '').strip())
+        served = taskbacklog.claim(root, slug, taskbacklog.session(), taskbacklog.map_rows(cwd), seat=args.seat or '',
+                                   defer=tuple(args.defer or ()), reason=args.reason or '', dry_run=dry, skip=skip,
+                                   skipped=skipped)  # fmt: skip
+        item = served.item
+        seat = _seat_shown(args.seat or fields.get('seat', '').strip())
+        passed = ''.join(f'[task] skipped {ref}: assigned to {owner}\n' for ref, owner in served.skipped)
         if dry:
-            return _dry(f'[task] next for {slug} (seat {seat}) would claim: {item.line}', dry=dry)
-        said = (f'[task] next for {slug} (seat {seat}): {item.line}\n'
-                f'when done: python -m dev_lab.dev.task backlog done {item.id}')  # fmt: skip
+            return _dry(f'{passed}[task] next for {slug} (seat {seat}) would claim (from {served.task} {item.source}): '
+                        f'{item.line}', dry=dry)  # fmt: skip
+        said = (
+            f'{passed}[task] next for {slug} (seat {seat}) (from {served.task} {item.source}): {item.line}\n'
+            f'when done: python -m dev_lab.dev.task backlog done {item.id} --task {served.task}'
+        )
         fix = openfix.task_line(cwd, slug)
         return f'{said}\n{fix}' if fix else said
     if words[:1] == ['add'] and len(words) > 1 and args.source and args.estimate:
