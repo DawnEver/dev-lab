@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import lab_commons.launch as _door
+from lab_commons.compute.durable import durable_write
 from lab_commons.log import emit
 from lab_commons.temp import TEMP_PREFIX
 
@@ -155,9 +156,7 @@ def _fetch(  # noqa: PLR0917 -- one lookup's six inputs, private
         emit(f'[dep] prebuilt native {name}: its content does not hash to the digest its name carries; not used.')
         return None
     folder.mkdir(parents=True, exist_ok=True)
-    partial = folder / f'{wheel}.part'
-    partial.write_bytes(content)
-    return partial.replace(folder / wheel)
+    return durable_write(folder / wheel, content)
 
 
 def plan(
