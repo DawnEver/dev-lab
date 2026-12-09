@@ -108,7 +108,6 @@ from lab_commons.outcomes import Conclusion
 
 from dev_lab.dev.datedlog import dated_log
 from dev_lab.dev.family import declared_in
-from dev_lab.dev.famtests.alwayson import resource_nodes
 from dev_lab.dev.forge import forge_from_remote
 from dev_lab.dev.forgecontexts import CONTEXT_PREFIX, HOLD_CONTEXT, NOT_PARTS, REVIEW_CONTEXT
 from dev_lab.dev.forgeoutbox import Post, PostFailed, enqueue, flush, run_attempt
@@ -389,6 +388,8 @@ def select(
     *collect* takes a pytest marker expression (``''`` for none) and returns the node ids it collects
     in the consumer's checkout: once for everything, once per declared resource.
     """
+    from dev_lab.dev.famtests.alwayson import resource_nodes  # noqa: PLC0415 -- pulls pytest; only a split collects
+
     vocabulary = vocabulary_at(root, sha)
     selecting(vocabulary, part)  # a part that is no need-set over the vocabulary is refused by name
     ids = list(collect(''))

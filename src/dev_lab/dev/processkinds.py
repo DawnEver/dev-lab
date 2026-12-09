@@ -16,8 +16,8 @@ if TYPE_CHECKING:
     from lab_commons.census import Process
 
 __all__ = [
-    'COMMAND_WIDTH', 'FORGE_HEARER', 'WATCH', 'command', 'describe', 'is_session', 'is_transient', 'is_viewer',
-    'is_watch', 'label',
+    'COMMAND_WIDTH', 'FORGE_HEARER', 'WATCH', 'command', 'describe', 'is_bridge_server', 'is_session', 'is_transient',
+    'is_viewer', 'is_watch', 'label',
     'session_command', 'ssh_holder_dest',
 ]  # fmt: skip
 
@@ -49,6 +49,18 @@ WATCH: Final = re.compile(r'-m\s+dev_lab.dev\.forge\s+watch\b')
 #: An sshhold HOLDER (:mod:`dev_lab.dev._sshholder`): it carries no run signature, so ``stoprun`` refuses it; the
 #: session's own ``close`` verb ends it. Group 1 is the held destination.
 _SSH_HOLDER: Final = re.compile(r'-m\s+dev_lab\.dev\._sshholder\s+(\S+)')
+
+
+#: A session-bridge channel server (claude-code-config): a stdio child of one Claude session, run from
+#: ``<checkout>/claude_plugins/session-bridge/server.mjs``. Stopping it cuts that session off its Topic, so the door is
+#: claude-code-config's own update, which moves the checkout under it (the server serves from memory) and registers the
+#: runtime worktree for every next launch.
+_BRIDGE_SERVER: Final = re.compile(r'[\\/]claude_plugins[\\/]session-bridge[\\/]server\.mjs\b', re.IGNORECASE)
+
+
+def is_bridge_server(one: Process) -> bool:
+    """Whether *one* is a session-bridge channel server."""
+    return bool(_BRIDGE_SERVER.search(one.command_line or ''))
 
 
 def ssh_holder_dest(one: Process) -> str | None:
@@ -91,6 +103,8 @@ def label(one: Process) -> str:
         return 'a Claude session'
     if is_watch(one):
         return 'a forge watch'
+    if is_bridge_server(one):
+        return 'the session-bridge server'
     words = (one.command_line or one.executable or '?').split()
     program = Path(one.executable or words[0]).stem
     module = _MODULE.search(one.command_line or '')

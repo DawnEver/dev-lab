@@ -206,18 +206,46 @@ def login_argv(command: str) -> list[str]:
     return ['f=$(mktemp) && printf %s', *pieces, '| base64 -d > $f && bash -l $f; rc=$?; rm -f $f; exit $rc']
 
 
-def detached(argv: Sequence[str], log: IO[Any]) -> subprocess.Popen[Any]:
-    """Start *argv* detached from this session, everything it prints into *log*; returns the process."""
+#: The longest command line started here, below Windows' CreateProcess limit (32767) with margin.
+ARGV_LIMIT: Final = 30_000
+#: The remote half of a command sent on stdin: it reads the base64 text to EOF, then runs it as :func:`login_argv`.
+STDIN_LOGIN: Final = 'f=$(mktemp) && base64 -d > $f && bash -l $f </dev/null; rc=$?; rm -f $f; exit $rc'
+
+
+def launch_argv(target: str, command: str, *, batch: bool) -> tuple[list[str], bytes | None]:
+    """The ssh argv starting *command* on *target*, and the bytes to send on its stdin (``None``: none).
+
+    The argv form (:func:`ssh_argv`) while its command line fits :data:`ARGV_LIMIT`; past it the command travels
+    base64-encoded on stdin to :data:`STDIN_LOGIN` (measured 2026-12-09: a deploy line refused with
+    ``[WinError 206] The filename or extension is too long``). The command runs with stdin at ``/dev/null``.
+    """
+    argv = ssh_argv(target, command, batch=batch)
+    if len(subprocess.list2cmdline(argv)) < ARGV_LIMIT:
+        return argv, None
+    short = ssh_argv(target, 'true', batch=batch)
+    return [*short[: short.index(target) + 1], STDIN_LOGIN], base64.b64encode(command.encode('utf-8'))
+
+
+def detached(argv: Sequence[str], log: IO[Any], stdin: bytes | None = None) -> subprocess.Popen[Any]:
+    """Start *argv* detached from this session, everything it prints into *log*; returns the process.
+
+    *stdin*, when given, is written to the process and then closed (a command too long for its argv,
+    :func:`launch_argv`); else its stdin is the null device.
+    """
     # The door adds CREATE_NO_WINDOW; DETACHED_PROCESS would leave the windowless console the serve child inherits.
     flags = subprocess.CREATE_NEW_PROCESS_GROUP if os.name == 'nt' else 0
-    return _door.popen(
+    started = _door.popen(
         list(argv),
-        stdin=subprocess.DEVNULL,
+        stdin=subprocess.DEVNULL if stdin is None else subprocess.PIPE,
         stdout=log,
         stderr=subprocess.STDOUT,
         creationflags=flags,
         start_new_session=os.name != 'nt',
     )
+    if stdin is not None and started.stdin is not None:
+        started.stdin.write(stdin)
+        started.stdin.close()
+    return started
 
 
 def run(argv: Sequence[str], *, timeout_s: float) -> int:
