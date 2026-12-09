@@ -38,11 +38,13 @@ from dev_lab.ops.configretired import refuse as refuse_retired
 from dev_lab.ops.consentrole import Access, Consent, ConsentClient, SshCa
 from dev_lab.ops.forgerunner import ForgeRunner, runners
 from dev_lab.ops.giteaadmin import Forge
+from dev_lab.ops.giteaini import Gitea
 from dev_lab.ops.httpsdoor import HttpsDoor, behind_allowlist
 from dev_lab.ops.judgerole import Judge
 from dev_lab.ops.pgroles import Postgres
 from dev_lab.ops.placement import Placement
 from dev_lab.ops.proberole import Probe
+from dev_lab.ops.retireunits import UNIT_NAME
 from dev_lab.ops.served import served_by
 from dev_lab.supervise.config import ENV_PREFIX, load_config
 
@@ -54,6 +56,7 @@ __all__ = [
     'Forge',
     'OpsConfig',
     'Promote',
+    'Relock',
     'Supervise',
     'Upgrade',
     'load',
@@ -69,6 +72,19 @@ class Promote(Placement):
     schedule: str
     credentials: str
     memory_max: str = '1G'
+
+
+@dataclass(frozen=True)
+class Relock(Placement):
+    """The rolling relock of each repo in ``repos`` -- the ones the family binds ``relock`` to this host (D139).
+
+    It runs as the promote user with the promote credential (the host's one forge identity), so ``[ops.relock]``
+    without ``[ops.promote]`` is refused at load. ``schedule`` is the timer's ``OnCalendar``.
+    """
+
+    repos: tuple[str, ...]
+    schedule: str = 'hourly'
+    memory_max: str = '2G'
 
 
 #: The ref every host installs and releases from (user ruling 2026-11-06: every repo tracks integrate/main; nothing
@@ -133,6 +149,13 @@ class Upgrade:
     python_dir: str = '/opt/dev-lab/python'
 
 
+#: A break-glass wave's bounds (user ruling D495, 2026-12-04): a week and a thousand merges, BOTH the window and cap
+#: ``forge breakglass open`` asks for when none is named AND the role's default ceilings (``wave_ceiling``,
+#: ``max_merges_max``). The one source of either bound; a host may declare a lower ceiling.
+WAVE_HOURS: Final = 168.0
+WAVE_MERGES: Final = 1000
+
+
 @dataclass(frozen=True)
 class Breakglass(Placement, HttpsDoor):
     """The emergency merge: the restricted account and its keys, the repos it serves, a token per forge, the waves.
@@ -146,9 +169,9 @@ class Breakglass(Placement, HttpsDoor):
 
     ``state`` is a directory (the waves and their reports). A wave's window and merge cap are the params of the
     ``breakglass.wave`` consent credential that opens it (:mod:`dev_lab.ops.consent`); the role declares only their
-    CEILINGS (user ruling 2026-11-06): ``wave_ceiling`` the longest window (a duration, ``"24 h"``), ``max_merges_max``
-    the largest cap (``0`` = no ceiling). A non-positive or NaN window ceiling and a negative cap ceiling are refused at
-    load.
+    CEILINGS (user ruling 2026-11-06): ``wave_ceiling`` the longest window (a duration, default :data:`WAVE_HOURS`),
+    ``max_merges_max`` the largest cap (default :data:`WAVE_MERGES`; ``0`` = no ceiling). A non-positive or NaN window
+    ceiling and a negative cap ceiling are refused at load.
     ``tick`` is when the timer ends expired waves and resends a wave summary no alert channel delivered (a systemd
     ``OnCalendar``). ``family`` is the break-glass processes' lab-commons family layer, ``{source, file, max_age}``:
     a wave reads who produces each repo's tests from the family's roles binding (:mod:`dev_lab.dev.roles`, D73), so
@@ -165,8 +188,8 @@ class Breakglass(Placement, HttpsDoor):
     apps: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     keys: tuple[str, ...] = ()
     min_reason: int = 10
-    wave_ceiling: float = quantity('duration', 24 * 3600.0, retired=('wave_hours_max', 'h'))  # seconds
-    max_merges_max: int = 0
+    wave_ceiling: float = quantity('duration', WAVE_HOURS * 3600.0, retired=('wave_hours_max', 'h'))  # seconds
+    max_merges_max: int = WAVE_MERGES
     tick: str = 'hourly'
     family: Mapping[str, Any] = field(default_factory=dict)
 
@@ -232,6 +255,10 @@ class OpsConfig:
     postgres: Postgres | None = None
     runners: tuple[ForgeRunner, ...] = ()
     ssh_ca: SshCa | None = None
+    gitea: Gitea | None = None
+    relock: Relock | None = None
+    #: Units a live install disables and removes with their drop-ins (:mod:`dev_lab.ops.retireunits`).
+    retired_units: tuple[str, ...] = ()
 
     def checkout(self, url: str) -> Path:
         """Where the host keeps its clone of *url*."""
@@ -241,9 +268,9 @@ class OpsConfig:
 #: Every key ``[ops]`` declares: its scalars and its role tables (``config`` is :class:`ConfigSource`). A key
 #: outside it is refused at load, as each role refuses a key outside its own fields.
 OPS_KEYS: Final = frozenset({
-    'home', 'python', 'repos', 'environment_file',
+    'home', 'python', 'repos', 'environment_file', 'relock', 'retired_units',
     'promote', 'breakglass', 'consent', 'consent_client', 'backup', 'access', 'caddy', 'supervise', 'judge',
-    'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', clientkeys.TABLE,
+    'upgrade', 'probe', 'config', 'forge', 'status', 'postgres', 'runner', 'ssh_ca', 'gitea', clientkeys.TABLE,
 })  # fmt: skip
 
 
@@ -255,6 +282,7 @@ def repo_name(url: str) -> str:
 def _role[
     T: (
         Promote,
+        Relock,
         Breakglass,
         Consent,
         ConsentClient,
@@ -268,6 +296,7 @@ def _role[
         Probe,
         ConfigSource,
         Forge,
+        Gitea,
         Caddy,
         Status,
         Postgres,
@@ -283,7 +312,7 @@ def _role[
     if unknown := sorted(set(declared) - known - {'enabled'}):
         msg = f'{where} has unknown keys {unknown}; known: {sorted(known)}'
         raise ValueError(msg)
-    values = {
+    values: dict[str, Any] = {
         key: tuple(value) if isinstance(value, list) else value for key, value in declared.items() if key != 'enabled'
     }
     try:
@@ -368,6 +397,10 @@ def load(
             )
             raise ValueError(msg)
     repos = tuple(ops.get('repos', ()))
+    retired = tuple(str(unit) for unit in ops.get('retired_units', ()))
+    if wrong := [unit for unit in retired if not UNIT_NAME.fullmatch(unit)]:
+        msg = f'[ops] retired_units must each be a unit file name (name.service, name.timer, ...): {wrong}'
+        raise ValueError(msg)
     if len(set(names := [repo_name(url) for url in repos])) != len(names):
         msg = f'[ops] repos name one repository twice: {names}'
         raise ValueError(msg)
@@ -398,18 +431,32 @@ def load(
         postgres=_role(Postgres, ops.get('postgres'), '[ops.postgres]'),
         runners=runners(ops.get('runner')),
         ssh_ca=_role(SshCa, ops.get('ssh_ca'), '[ops.ssh_ca]'),
+        gitea=_role(Gitea, ops.get('gitea'), '[ops.gitea]'),
+        relock=_role(Relock, ops.get('relock'), '[ops.relock]'),
+        retired_units=retired,
     )
     found = _with_clients(found, ops.get(clientkeys.TABLE))
     doors = {name: role for name, role in (('consent', found.consent), ('breakglass', found.breakglass))
              if role is not None and role.https_port}  # fmt: skip
     behind_allowlist(doors, None if found.caddy is None else found.caddy.sites)
+    _refuse_unbacked(found)
+    return found
+
+
+def _refuse_unbacked(found: OpsConfig) -> None:
+    """Refuse a role declared without the role it stands on."""
+    if found.relock is not None and found.promote is None:
+        msg = (
+            "[ops.relock] runs as the promote user with its credential (the host's forge identity): declare "
+            '[ops.promote] { user, schedule, credentials } on this host too'
+        )
+        raise ValueError(msg)
     if found.status is not None and (found.caddy is None or found.supervise is None):
         msg = (
             '[ops.status] needs [ops.caddy] (the allowlist the card is served behind) and [ops.supervise] '
             '(the supervisor that writes it)'
         )
         raise ValueError(msg)
-    return found
 
 
 def _with_clients(found: OpsConfig, table: object) -> OpsConfig:

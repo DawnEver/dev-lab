@@ -145,6 +145,24 @@ def test_a_partition_naming_no_held_qos_takes_the_associations_default() -> None
     assert (gpu.partitions, gpu.qos) == (('gpu',), {'gpu': 'free'})
 
 
+def test_the_prep_route_keeps_every_declared_partition_on_the_first_ones_qos() -> None:
+    """2026-12-08: envprep jobs asked shortq ALONE and sat PENDING for hours on its drained nodes while defq was idle.
+
+    The route keeps every declared partition the association admits on the first one's QOS
+    (:func:`~dev_lab.dev.hpcaccount._fleet_kit.cpu_partitions`), so Slurm starts the job wherever it fits first.
+    PLANTED CONTROL: a partition reached under another QOS stays out of the one submission.
+    """
+    for account in ('acct-free', 'acct-costed'):
+        cpu = prep.route(_grant(account, ('shortq', 'defq', 'gpu'), {'gpu': 'free'}), ASSOC_FOUR)
+        assert isinstance(cpu, Grant)
+        assert (cpu.partitions, cpu.qos, cpu.account_qos) == (('shortq', 'defq'), {}, '')
+    named = prep.route(_grant('acct-free', ('shortq', 'defq', 'gpu'), {'shortq': 'dev', 'defq': 'dev'}), ASSOC_FOUR)
+    assert isinstance(named, Grant)
+    assert (named.partitions, named.qos, named.account_qos) == (
+        ('shortq', 'defq'), {'shortq': 'dev', 'defq': 'dev'}, 'dev'
+    )  # fmt: skip
+
+
 def test_no_legal_prep_route_is_refused_naming_the_association() -> None:
     """Refused before anything is submitted: the line names the account, its association rows and what was asked."""
     said = prep.route(_grant('acct-free', ('costed',), {'costed': 'costed'}), ASSOC_TWO)
@@ -249,6 +267,7 @@ def _cargo_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, built: int =
     monkeypatch.setattr(tick, 'follow_uv', lambda: '')
     monkeypatch.setattr(tick, 'declared', lambda _c: Builds(install='uv sync', needs=('cargo',)))
     monkeypatch.setattr(tick, '_runs', runs)
+    monkeypatch.setattr(tick, '_said', lambda *_a: '')
     monkeypatch.setattr(tick.Step, 'change', change)
     monkeypatch.setattr(tick, 'build', lambda *_a: built)
     monkeypatch.setattr(tick, 'prune_uv', lambda *_a: 0)
@@ -355,3 +374,91 @@ def test_the_prep_build_runs_cargo_locked(tmp_path: Path, monkeypatch: pytest.Mo
     monkeypatch.setattr(steps, '_beside', lambda _s, _n, _c, _i, env: seen.append(dict(env)) or 3)
     assert steps.build(steps.Step(steps.Tools(), dry=False), spec, tmp_path, spec.repos[1]) == 3
     assert seen[0]['MATURIN_PEP517_ARGS'] == '--locked'
+
+
+_BROKEN: Final = (
+    "error: missing manifest in toolchain 'stable-x86_64-unknown-linux-gnu'\n"
+    'help: this may happen if the toolchain installation was interrupted\n'
+)
+
+
+def _broken_node(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, heals: bool) -> tuple[Path, Path, list[str]]:
+    """A node whose stable toolchain lost its manifest (an install cut short by a full quota); *heals* the reinstall."""
+    checkout, machine, ran = _cargo_node(tmp_path, monkeypatch)
+    broken = {'now': True}
+
+    def change(step: tick.Step, _what: str, argv: list[str], **_kw: object) -> int:
+        ran.append(argv[-1])
+        if 'rustup toolchain uninstall' in argv[-1]:
+            broken['now'] = not heals
+        step.output = _BROKEN if broken['now'] else ''
+        return 1 if broken['now'] and 'rustup' in argv[-1] else 0
+
+    def runs(_sh: object, env: str, tool: str) -> bool:
+        ran.append(f'{env}; {tool} --version')
+        return tool != 'cargo' or not broken['now']
+
+    monkeypatch.setattr(tick.Step, 'change', change)
+    monkeypatch.setattr(tick, '_runs', runs)
+    monkeypatch.setattr(tick, '_said', lambda _sh, _env, tool: _BROKEN if broken['now'] and tool == 'cargo' else '')
+    return checkout, machine, ran
+
+
+def test_a_broken_toolchain_is_reinstalled_once_in_the_checkout_then_built(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """HPC 2026-12-06: every env build failed ``missing manifest in toolchain 'stable-...'`` (a quota-cut install).
+
+    The probe's message names the toolchain; the job uninstalls and reinstalls it IN THE CHECKOUT (its pin applies),
+    re-probes, and builds. PLANTED CONTROL: a toolchain that stays broken is refused by name with its door, unstamped.
+    """
+    checkout, machine, ran = _broken_node(tmp_path, monkeypatch, heals=True)
+    assert tick.prep_build('alpha', home=tmp_path, config=machine) == 0
+    here = f'cd {shlex.quote(str(checkout))}'
+    tc = 'stable-x86_64-unknown-linux-gnu'
+    heal = f'{here} && rustup toolchain uninstall {tc} && rustup toolchain install {tc} --profile minimal'
+    assert ran.count(heal) == 1, ran
+    assert not any('sh.rustup.rs' in line for line in ran), 'a healed cargo needs no installer'
+    assert prep.proven(checkout) == {'cargo'}
+    assert f'broken rust toolchain {tc}' in capsys.readouterr().out
+
+    stuck, machine, ran = _broken_node(tmp_path / 'b', monkeypatch, heals=False)
+    assert tick.prep_build('alpha', home=tmp_path, config=machine) == 2
+    assert sum('rustup toolchain uninstall' in line for line in ran) == 1, 'healed ONCE, never hammered'
+    err = capsys.readouterr().err
+    assert f'{tc} is still broken' in err
+    assert 'retention --account' in err
+    assert 'prep-retry --account' in err
+    assert prep.proven(stuck) == frozenset()
+
+
+def test_a_build_failing_on_a_broken_toolchain_heals_and_builds_once_more(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The env build (maturin's ``cargo metadata``) surfaces the same rustup error: the same heal, one rebuild.
+
+    PLANTED CONTROL: a build failing for another reason is returned as is, with no reinstall.
+    """
+    checkout, machine, ran = _broken_node(tmp_path, monkeypatch, heals=True)
+    monkeypatch.setattr(tick, '_said', lambda *_a: '')
+    monkeypatch.setattr(tick, '_runs', lambda *_a: True)
+    builds: list[int] = []
+
+    def build(step: tick.Step, *_a: object) -> int:
+        builds.append(1)
+        healed = any('rustup toolchain uninstall' in line for line in ran)
+        step.output = '' if healed else f'maturin failed\n{_BROKEN}'
+        return 0 if healed else 1
+
+    monkeypatch.setattr(tick, 'build', build)
+    assert tick.prep_build('alpha', home=tmp_path, config=machine) == 0
+    assert len(builds) == 2
+    assert sum('rustup toolchain uninstall' in line for line in ran) == 1
+    assert prep.proven(checkout) == {'cargo'}
+
+    _other, machine, ran = _broken_node(tmp_path / 'b', monkeypatch, heals=True)
+    monkeypatch.setattr(tick, '_said', lambda *_a: '')
+    monkeypatch.setattr(tick, '_runs', lambda *_a: True)
+    monkeypatch.setattr(tick, 'build', lambda step, *_a: setattr(step, 'output', 'link error') or 1)
+    assert tick.prep_build('alpha', home=tmp_path, config=machine) == 1
+    assert not any('rustup toolchain uninstall' in line for line in ran)

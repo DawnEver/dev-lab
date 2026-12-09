@@ -36,7 +36,7 @@ from dev_lab.dev.baselines import declared_locks, read_lock
 from dev_lab.dev.hpcaccount import archivestream
 from dev_lab.dev.hpcaccount.division import reached_machine
 from dev_lab.dev.hpcaccount.fleet import Target, declared_target, in_checkout
-from dev_lab.dev.hpcaccount.look import home_path
+from dev_lab.dev.hpcaccount.lookwords import home_path
 from dev_lab.dev.hpcaccount.storage import Pin, on_host
 from dev_lab.dev.hpcaccount.transport import grant_runner
 

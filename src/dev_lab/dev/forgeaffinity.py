@@ -11,13 +11,15 @@ workstation and a request are never gated):
 
 * an AFFINED seat orders a covered part before every other candidate (:func:`covers`, OR'd into its
   ``[priority]`` ordering, which stays as each machine file declares it), and claims it at once;
-* any other seat -- the research accounts -- never claims a part some LIVE affined card covers: it waits, named
-  :data:`DEFERRED`, for the verify accounts, however long it has waited and however many are queued
-  (:func:`defers`). With NO live affined card nothing is deferred, so a dark verify fleet never deadlocks the forge.
+* any other seat -- the research accounts -- never claims a ``tests/<part>`` at all (user ruling 2026-12-03:
+  research and verification accounts are strictly separate). It waits, named :data:`DEFERRED`, for the verify
+  accounts, however long it has waited and however many are queued (:func:`defers`). When no LIVE affined card
+  covers the part -- a dark verify fleet, or a part no ``verify`` row names -- it still waits, named
+  :data:`NO_VERIFY_SEAT`: the cure is a live verification seat, never a research fallback.
 
 The one way past it is the user's opt-in: ``verify->research`` in the expiring allocation record
 (:data:`lab_commons.hpc.allocation.VERIFY_BORROWS_RESEARCH`, written by ``python -m dev_lab.dev.hpcaccount allocate
---until <iso> --borrow verify->research``). While it is unexpired a research seat claims a covered part as any.
+--until <iso> --borrow verify->research``). While it is unexpired a research seat claims any part as any seat.
 
 An affined seat's own uncovered work -- another repo, research -- is never deferred. Nothing is reserved or
 preempted.
@@ -51,6 +53,7 @@ from dev_lab.dev.platformparts import part_context
 __all__ = [
     'DEFERRED',
     'HELD',
+    'NO_VERIFY_SEAT',
     'claims_of',
     'context_of',
     'covers',
@@ -66,6 +69,8 @@ __all__ = [
 
 #: How a covered part a non-affined seat waits on is blocked: on its queue row and its host card.
 DEFERRED: Final = 'deferred to the verify accounts'
+#: Why a part waits that no live affined card covers: a research seat still never claims it (user ruling 2026-12-03).
+NO_VERIFY_SEAT: Final = 'no verification seat live for'
 #: How a part this seat's ``[deploy]`` row narrows its claims away from waits (user ruling 2026-11-20).
 HELD: Final = "held by this seat's [deploy] claims"
 
@@ -113,17 +118,21 @@ def _bare(url: str) -> str:
     return url.strip().rstrip('/').removesuffix('.git').lower()
 
 
-def defers(*, hosts: Sequence[str], borrow: bool) -> str:
-    """Why a non-affined seat does not claim a part the live affined *hosts* cover, ``''`` when it may.
+def defers(context: str, *, hosts: Sequence[str], borrow: bool) -> str:
+    """Why a non-affined seat does not claim the part *context*, ``''`` when it may.
 
-    *borrow* is the user's unexpired ``verify->research`` opt-in. No live affined host defers nothing.
+    *hosts* are the live affined seats covering it; with none the part still waits, named :data:`NO_VERIFY_SEAT`.
+    *borrow* is the user's unexpired ``verify->research`` opt-in, the one way a research seat claims a part.
     """
-    if not hosts or borrow:
+    if borrow:
         return ''
-    return (
-        f'{DEFERRED} ({", ".join(sorted(hosts))}): a research seat never claims a verify part unless the user '
-        f'opts in (allocate --borrow {VERIFY_BORROWS_RESEARCH})'
+    door = (
+        'a research seat never claims a verify part unless the user opts in '
+        f'(allocate --borrow {VERIFY_BORROWS_RESEARCH})'
     )
+    if not hosts:
+        return f'{DEFERRED}: {NO_VERIFY_SEAT} {context} -- bring a verification seat up; {door}'
+    return f'{DEFERRED} ({", ".join(sorted(hosts))}): {door}'
 
 
 def deferral(
@@ -131,15 +140,15 @@ def deferral(
 ) -> Callable[[Candidate], str]:
     """Why this seat defers a candidate (:func:`defers`), the live affined cards read once.
 
-    *mine* is this seat's own affinity: a part it covers is never deferred.
+    *mine* is this seat's own affinity: an affined seat defers nothing, and a request is never deferred.
     """
     live = [card for card in cards if card.verify and not card.stale(now)]
 
     def defer(wanted: Candidate) -> str:
         context = context_of(wanted)
-        if covers(mine, context):
+        if not context or mine:
             return ''
-        return defers(hosts=[card.host for card in live if covers(card.verify, context)], borrow=borrow)
+        return defers(context, hosts=[card.host for card in live if covers(card.verify, context)], borrow=borrow)
 
     return defer
 
@@ -187,3 +196,7 @@ def opted_in(client: Client, now: datetime) -> bool:
         return VERIFY_BORROWS_RESEARCH in borrowing(None if raw is None else raw.decode('utf-8'), now=now)
     except OSError, ValueError, ForgeCallFailed:
         return False
+
+
+# HPC account affinity of verify parts, new here
+__provenance__ = ('original',)

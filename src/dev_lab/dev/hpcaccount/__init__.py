@@ -45,7 +45,9 @@ The three ``lab_commons.hpc`` verbs that launched the forge, moved here with it 
 * ``look --account <user> {processes|ticks|log|crontab|failed|job <id|name>|stuck <path>|inventory <path>}``
   (:mod:`~dev_lab.dev.hpcaccount.look`) is a READ-ONLY look at one account through its rate-limited key ssh: a closed
   set of reads, no free-form command; ``inventory`` judges every git checkout under a path pushed or NOT PUSHED
-  (:mod:`~dev_lab.dev.hpcaccount.inventory`).
+  (:mod:`~dev_lab.dev.hpcaccount.inventory`). Its reads are built by :mod:`~.lookwords` (the argument grammar),
+  :mod:`~.lookmodule` (the Lmod and license reads), :mod:`~.lookcheckout` (the compute-node checkout) and
+  :mod:`~.lookslurm` (job, runs and preps).
 * ``archive-clean --account <user> <path> [--regenerable '<why>'] [--apply]`` (:mod:`~dev_lab.dev.hpcaccount.archive`)
   deletes ``~/<path>`` through ``lab_commons.hpc clean`` only once every file under it is named by a declared lock
   (published through ``baselines put --lock``) or declared regenerable; else refused, naming the unpublished files.
@@ -87,7 +89,9 @@ Everything else about the cluster -- plan, submit, run, gather, clean -- stays `
 from __future__ import annotations
 
 import argparse
+import socket
 import sys
+import time
 from pathlib import Path
 
 from lab_commons.hpc.retired import refusal as retired_refusal
@@ -101,7 +105,7 @@ _USAGE = (
     'ci-resume[-fleet] [...] | forget [...] | retention [...] | credential [...] | keys [...] | look [...] | '
     'archive-clean [...] | salvage [...] | '
     'reclaim-foreign [...] | storage-check [...] | '
-    'tick-status [...] | tick-stop [...] | prep-retry [...] | '
+    'tick-status [...] | tick-stop [...] | prep-retry [...] | pass [...] | '
     'tick <repo>... [--lock <path> --wall-minutes <m>] | prep-build <repo> | femm-build | allocate [...]}'
 )
 
@@ -123,6 +127,7 @@ def main(argv: list[str] | None = None) -> int:
         prepretry,
         reclaim,
         salvage,
+        seatpass,
         storage,
         storagecheck,
         tickstop,
@@ -158,6 +163,7 @@ def main(argv: list[str] | None = None) -> int:
         'retention': storage.main,
         'storage-check': storagecheck.main,
         'allocate': allocate.allocate,
+        'pass': seatpass.main,
     }
     if verb in verbs:
         return verbs[verb](rest)
@@ -183,13 +189,23 @@ def _tick(argv: list[str]) -> int:
     parser.add_argument('repos', nargs='+')
     parser.add_argument('--lock', type=Path, help="this tick's lock; its holder record is written beside it")
     parser.add_argument('--wall-minutes', type=int, default=DEFAULT_TICK_WALL // 60)
+    parser.add_argument('--request', type=int, default=0, help='a research account: one pass claiming request N only')
     args = parser.parse_args(argv)
 
     def body(wall: tickwall.Wall | None) -> int:
-        return max(tick.tick(name, home=Path.home(), wall=wall) for name in args.repos)
+        if tick.skipped(args.repos, home=Path.home()):
+            return 0  # the reason is in the tick log; the cluster is slow, so this tick adds no load
+        return max(tick.tick(name, home=Path.home(), wall=wall, request=args.request) for name in args.repos)
 
     if args.lock is None:
         return body(None)
+    from dev_lab.dev.hpcaccount import cronowner  # noqa: PLC0415 -- the package imports no verb
+
+    node = socket.gethostname().split('.', 1)[0]
+    stale = 3 * args.wall_minutes * 60.0  # the owner ticks at least once a wall; three silent walls: it died
+    if why := cronowner.claim(cronowner.stamp_of(args.lock), node, now=time.time(), stale_after=stale):
+        emit(f'tick refused: {why}', err=True)
+        return 2
 
     def held(holder: tickholder.Holder) -> None:
         for name in args.repos:

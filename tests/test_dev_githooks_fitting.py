@@ -16,6 +16,7 @@ import pytest
 from dev_lab.dev.githooks import fitting
 from dev_lab.dev.githooks.runner import run_stage
 from dev_lab.dev.githooks.table import Hook
+from dev_lab.dev.harness import PYTHON_ENV
 
 _RUNNING = platform.python_version()
 
@@ -72,3 +73,19 @@ def test_with_nothing_fitting_the_refusal_names_the_bound(
     row = Hook(stage='pre-commit', id='x', run=('python', '-m', 'x'), always_run=True)
     assert run_stage('pre-commit', root=root, hooks=(row,), runner=lambda *_a, **_k: (0, ''), borrowed=True) == 1
     assert "requires-python '>=99'" in capsys.readouterr().err
+
+
+def test_the_interpreter_that_invoked_the_tool_is_a_candidate(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """v1 #2376: `task start` run on a fitting 3.14 venv was refused naming a 3.13 one -- the invoker was ignored.
+
+    A tool spawning git hands its own interpreter down as ``LAB_PYTHON``; the door resolver offers it first.
+    """
+    invoker = tmp_path / 'invoker' / 'python.exe'
+    monkeypatch.setenv(PYTHON_ENV, str(invoker))
+    assert fitting.candidates(tmp_path)[0] == invoker.as_posix()
+
+
+def test_planted_control_no_invoker_offers_none(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(PYTHON_ENV, raising=False)
+    monkeypatch.setattr(fitting.familyroot, 'main_checkout', lambda _root: tmp_path)
+    assert fitting.candidates(tmp_path) == []

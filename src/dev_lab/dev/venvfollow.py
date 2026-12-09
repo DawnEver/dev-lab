@@ -24,6 +24,9 @@ detaches when any of the three is due -- or when a legacy ``.venv`` directory th
 in place: the follow retries its drain (:func:`dev_lab.dev.venvcurrent.migrate`), which waits for no holder.
 The bootstrap it runs starts from the checkout's current environment, never the one the follow was launched from.
 
+A BROKEN VENV IS NEVER SILENT: ``--session-start`` names a published environment that holds no interpreter, with its
+rebuild door (:func:`dev_lab.dev.venvcurrent.interpreterless`); the follow it detaches rebuilds it.
+
 THE BEHIND NOTICE (``--session-start`` too, :func:`behind_notice`): one line when the trunk checkout's HEAD is
 behind its LAST-FETCHED ``origin/<trunk>``, or the venv's git-installed dev-lab is not the commit that ref's
 ``uv.lock`` pins. A behind HEAD names what the follow does about it, or what stops it
@@ -43,6 +46,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
 import tomllib
 from pathlib import Path
@@ -77,6 +81,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     'BOOTSTRAPPED',
+    'BOOTSTRAP_TIMEOUT_S',
     'CURRENT',
     'ENV_INPUTS',
     'ENV_STAMP',
@@ -84,6 +89,7 @@ __all__ = [
     'FAMILY_KIT',
     'SKIPPED',
     'behind_notice',
+    'bootstrap_timed_out',
     'busy',
     'detach_argv',
     'due',
@@ -182,7 +188,24 @@ def missing_python(checkout: Path) -> str:
 def _bootstrap(checkout: Path) -> int:
     """``dep --bootstrap`` IN *checkout* (it moves a primary checkout only from itself), from the current env."""
     argv = [current_interpreter(), '-m', 'dev_lab.dev.dep', '--bootstrap', str(checkout)]
-    return _door.run(argv, cwd=checkout, check=False).returncode
+    try:
+        return _door.run(argv, cwd=checkout, check=False, timeout=BOOTSTRAP_TIMEOUT_S).returncode
+    except subprocess.TimeoutExpired:
+        emit(bootstrap_timed_out(checkout), err=True)
+        return 1
+
+
+#: The wall on the follow's one bootstrap: a cold ``uv sync`` with native wheels, measured well under it.
+BOOTSTRAP_TIMEOUT_S: Final = 1800
+
+
+def bootstrap_timed_out(checkout: Path) -> str:
+    """The one line a follow's bootstrap that outran its wall leaves: the step, the wall, the door."""
+    return (
+        f'[venvfollow] VENV-FOLLOWS-THE-LOCK: `dep --bootstrap {checkout}` outran its {BOOTSTRAP_TIMEOUT_S}s wall '
+        f'and was stopped; the venv was NOT re-stamped. Door: run `python -m dev_lab.dev.dep --bootstrap {checkout}` '
+        f'in the foreground to see the step that stalls (a held lock names its holder), then retry.'
+    )
 
 
 def follow(
@@ -284,6 +307,14 @@ def _follow_checkout_files(root: Path) -> None:
             emit(said)
 
 
+def _session_notices(root: Path) -> None:
+    """What a session start says of *root*: a published venv without its interpreter, then the behind notice."""
+    if broken := venvcurrent.interpreterless(root):
+        emit(f'venv {root}: {broken}')
+    if notice := behind_notice(root):
+        emit(notice)
+
+
 def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
     """Follow integration, the lock and the hooks: inline, ``--background``, ``--checkout``, ``--session-start``."""
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.venvfollow', description=main.__doc__)
@@ -303,8 +334,8 @@ def main(argv: list[str] | None = None, *, stdin: TextIO | None = None) -> int:
                 emit(kept)
             if wanted and not detach_argv(root, ['-m', 'dev_lab.dev.venvfollow', '--root', str(root)]):
                 emit(f'venv {root}: {DIES_WITH_THE_HOOK} {root}')
-            if args.session_start and (notice := behind_notice(root)):
-                emit(notice)
+            if args.session_start:
+                _session_notices(root)
             return 0
         follow_lock(root).parent.mkdir(parents=True, exist_ok=True)
         with held(root, at=follow_lock(root)) as mine:

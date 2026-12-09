@@ -7,7 +7,8 @@ destination         admitted                                          refused
 ==================  ================================================  ===============================
 a lane              always -- a lane carries no result of its own      nothing
 an integration ref  always -- parts are produced FROM pushed shas      nothing
-the trunk           every required part of HEAD is a ``full`` PASS    anything else, or the forge down
+the trunk           every required part of HEAD is a ``full`` PASS,   anything else, or the forge down
+                    or ``incremental`` on a verified base chain
 ==================  ================================================  ===============================
 
 PARTS ARE PRODUCED FROM PUSHED SHAS. A pushed integration sha lacking its parts IS the request
@@ -15,7 +16,8 @@ PARTS ARE PRODUCED FROM PUSHED SHAS. A pushed integration sha lacking its parts 
 makes possible. The trunk is where everything must already be green: HEAD's ``tests/<part>``
 statuses (:mod:`dev_lab.dev.platformparts`) are read from the forge and composed -- every part a
 PASS of scope ``full``, every platform some part hands ids to present, no id runnable nowhere. An
-incremental part is a re-run of named ids and says nothing about the rest, so it is not a trunk part.
+incremental part alone says nothing about the rest, so it is a trunk part only on a base chain that stands
+(user ruling D141, :func:`dev_lab.dev.increment.stands`: each base an ancestor standing PASS, down to a full one).
 
 THE FORGE IS THE ONE SOURCE, AND THERE IS NO LOCAL FALLBACK. The run cache is this box's memory of
 its verify runs (:mod:`dev_lab.dev.runcache`) and decides no push: a result only this box can see is
@@ -37,6 +39,7 @@ disagreed. :mod:`dev_lab.dev.famtests.localadmission` refuses a consumer that ke
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import re
 import sys
 from dataclasses import dataclass
@@ -53,6 +56,7 @@ from dev_lab.dev.forgefailure import ForgeCallFailed
 from dev_lab.dev.forgeoutbox import unprompted_client
 from dev_lab.dev.forgestatus import CommitStatus, status_list
 from dev_lab.dev.githooks._gitread import parse_push_lines
+from dev_lab.dev.increment import Verdict, stands
 from dev_lab.dev.lanepolicy import Policy, load_policy
 from dev_lab.dev.logref import MARKER
 from dev_lab.dev.platformparts import standing
@@ -128,11 +132,18 @@ def parse_verdict_line(text: str) -> CitedVerdict | None:
     return CitedVerdict(tree=last['tree'], env=last['env'], tier=tier, result=last['result'].upper(), line=line)
 
 
-def decide(destination: str, *, head: str, statuses: Callable[[], Sequence[CommitStatus]]) -> Decision:
+def decide(
+    destination: str,
+    *,
+    head: str,
+    statuses: Callable[[], Sequence[CommitStatus]],
+    chain: Callable[[], Verdict] | None = None,
+) -> Decision:
     """Decide a push to *destination* by the table in this module's docstring.
 
     *statuses* reads HEAD's latest status per context from the forge; it is called only for the trunk,
-    and any failure to read is a refusal (the trunk waits), never a pass.
+    and any failure to read is a refusal (the trunk waits), never a pass. *chain* judges HEAD's incremental parts
+    on their bases (:func:`dev_lab.dev.increment.stands`); asked only when a part is not a full PASS.
     """
     if destination in {LANE, INTEGRATION}:
         return Decision(
@@ -155,6 +166,17 @@ def decide(destination: str, *, head: str, statuses: Callable[[], Sequence[Commi
         )
     judged = standing(found, head=head, scope=TRUNK_SCOPE)
     cited = judged.cited()
+    if judged.result is not Conclusion.PASS and chain is not None and any(part.base for part in judged.parts):
+        try:
+            linked = chain()
+        except (ForgeCallFailed, NoCredential, UnreadableRemote, OSError) as exc:
+            linked = Verdict(Conclusion.INCONCLUSIVE, (f'the base chain could not be read ({exc})',))
+        if linked.result is Conclusion.PASS:
+            return Decision(
+                allowed=True,
+                message=f'[pushgate] trunk: every part of HEAD {head} stands on a verified base chain ({cited}).',
+            )
+        judged = dataclasses.replace(judged, problems=(*judged.problems, *linked.problems))
     if judged.result is not Conclusion.PASS:
         problems = judged.problems or tuple(f'{part.platform} is {part.result.name}' for part in judged.parts)
         return Decision(
@@ -214,7 +236,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     for remote_ref, head in pushes:
         trunk = args.trunk_ref != 'none' and remote_ref == args.trunk_ref
         destination = TRUNK if trunk else destination_of(remote_ref, policy)
-        decided = decide(destination, head=head, statuses=lambda h=head: status_list(unprompted_client(args.root), h))
+        decided = decide(
+            destination,
+            head=head,
+            statuses=lambda h=head: status_list(unprompted_client(args.root), h),
+            chain=lambda h=head: stands(args.root, unprompted_client(args.root), h),
+        )
         emit(decided.message)
         allowed = allowed and decided.allowed
     return 0 if allowed else 1
@@ -222,3 +249,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == '__main__':
     raise SystemExit(main())
+
+
+# ORIGINAL in the kit: it absorbs consumer-local push-admission bodies, which live in other trees.
+__provenance__ = ('original',)

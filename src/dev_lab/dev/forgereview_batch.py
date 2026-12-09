@@ -155,3 +155,7 @@ def held_state(client: Client, number: int | Callable[[], int], head: str, trust
             if after and after != before.strip():
                 comment_upsert(client, number() if callable(number) else number, kind=Marker.REVIEW_BATCH, key=head,
                                text=f'{_SAID}\n\n```json\n{after}\n```')  # fmt: skip
+
+
+# the Batch API resume of a pending review, new here
+__provenance__ = ('original',)

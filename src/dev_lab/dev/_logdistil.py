@@ -77,6 +77,7 @@ KEEP_TOKENS: Final[tuple[str, ...]] = (
     'FAILED',
     'Interrupted',
     'KeyboardInterrupt',
+    'Captured',
     'SKIPPED',
     'collected',
     'deselected',
@@ -91,7 +92,9 @@ KEEP_TOKENS: Final[tuple[str, ...]] = (
 #: ``dev_lab.dev.reports._INTERRUPTED`` begins ``^!+\s*`` -- whose ``\s`` can cross a newline.
 #: Keeping any line that STARTS with one costs nothing, and it is what stops a banner split across
 #: two lines from surviving only in half.
-_BANNER_LEAD: Final = '!'
+#: pytest's section rules (``___ test ___``, ``=== banner ===``) are kept too: the truncation reader ends a
+#: ``Captured`` section at the next one, and a distillate without them reads a child's echo as this run's.
+_BANNER_LEAD: Final = ('!', '___', '===')
 
 
 def relevant(line: str) -> bool:

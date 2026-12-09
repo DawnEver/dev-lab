@@ -25,6 +25,7 @@ from dev_lab.dev.lockcheck import (
     DOOR,
     NOT_RENDERED,
     REMEDY,
+    UNREASONED_HOLD,
     UNRESOLVED,
     UV_PIN,
     lock_problems,
@@ -134,7 +135,7 @@ def test_pypi_is_held_at_latest_unless_a_declared_range_says_why(world: tuple[Pa
     assert lock_problems(root, reasoned) == (), 'a reasoned range is admitted below latest'
     bare = _locked(root, _manifest(kit, index, '"dep<2",'))
     (why,) = lock_problems(root, bare)
-    assert why == 'line 7: "dep<2" holds a requirement below the newest with no reason'
+    assert why == 'line 7: "dep<2" ' + UNREASONED_HOLD
 
 
 def test_a_resolution_that_cannot_reach_its_source_refuses_with_its_diagnosis(world: tuple[Path, Path, Path]) -> None:
@@ -180,20 +181,43 @@ def test_the_remedy_names_a_door_an_agent_guard_admits() -> None:
 
 def test_a_hold_names_its_reason_on_its_line_or_the_line_above() -> None:
     text = (
-        'requires-python = ">=3.13,<3.14"\n'
-        '# `<3.14`: the pyo3 ABI\n'
+        '[project]\n'
         'requires-python = ">=3.13,<3.14"\n'
         'dependencies = ["a>=1", "b==2", "c~=1.0  ; python_version < \'3.13\'", "d!=3"]\n'
+        '[project.optional-dependencies]\n'
         'x = ["lab @ git+https://h/o/lab.git@' + 'a' * 40 + '", "lab @ git+https://h/o/lab.git"]\n'
-        'install = "uv sync --frozen --all-extras"  # a reason-free non-requirement\n'
+        '[dependency-groups]\n'
         'y = ["e<2"]  # held: e 2 drops Windows\n'
+        '[tool.uv.sources]\n'
+        'f = { git = "https://h/o/f.git", rev = "' + 'b' * 40 + '" }\n'
+        '# pinned: g 2 is not yet released for us\n'
+        'g = { git = "https://h/o/g.git", tag = "v1" }\n'
+        '[tool.ci]\n'
+        'install = "uv sync --frozen --all-extras"\n'
     )
     assert unreasoned_holds(text) == (
-        'line 1: ">=3.13,<3.14"',
-        'line 4: "b==2"',
-        'line 4: "c~=1.0  ; python_version < \'3.13\'"',
+        'line 2: ">=3.13,<3.14"',
+        'line 3: "b==2"',
+        'line 3: "c~=1.0  ; python_version < \'3.13\'"',
         f'line 5: "lab @ git+https://h/o/lab.git@{"a" * 40}"',
+        f'line 9: "{"b" * 40}"',
     )
+
+
+def test_a_requirement_inside_a_ci_string_is_no_hold() -> None:
+    """A CI step's multi-line ``run`` string naming a pinned install is text, not a requirement (hosts-config)."""
+    text = (
+        '[project]\n'
+        'name = "hosts-config"\n'
+        'dependencies = ["dev-lab[ops]"]\n'
+        '[tool.ci.step]\n'
+        "run = '''\n"
+        'uv pip install "dev-lab[ops] @ git+https://h/o/dev-lab.git@main"\n'
+        'pin = "x==1"\n'
+        "'''\n"
+        'other = ["y<2"]\n'
+    )
+    assert unreasoned_holds(text) == ()
 
 
 def test_no_family_pre_push_row_reads_the_lock_or_the_branch_set() -> None:

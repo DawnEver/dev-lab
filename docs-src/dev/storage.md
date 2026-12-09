@@ -34,6 +34,9 @@ hide the real place from the cleaners and the guards, and break when the target 
 Moved: the forge outbox and intent journal, the run cache, the metrics and walls logs, the supervise journal
 and state, every dated log and the pytest base temp (`datedlog.dated_base`), a worktree's outputs going home, and
 the worktree home (`worktreeplace.home`: placement, the misplaced-tree detector, the shatree trees, orphan and
-retention scans, reclaim). Not moved: the venv layout -- its pointer rule has three twins (Python, the node
-resolver, the POSIX shell function) held to one answer, and a bound venv home needs all three to read it
-(task toolchain, D75).
+retention scans, reclaim), the venv home and cargobox's target (a Windows workstation, 2026-12-08: a full 63 GB profile
+volume, os error 112). A bound `venvs` puts each checkout's published environments at
+`<root>/<checkout name>/.venvs` (`venvpointer.home`, marked `.checkout` so an environment still names its
+checkout); the node and POSIX twins resolve the `.venv` link wherever it points, so only the Python writers read
+it. A bound `build` passes `--target-dir <root>` to `cargobox`. A DISK-FULL refusal names both keys and the
+`venvprune --apply` door. A plain legacy `.venv` is still set aside in-tree: a rename never crosses volumes.

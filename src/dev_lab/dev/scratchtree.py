@@ -12,25 +12,30 @@ installs the hooks of its detached tree. A tree the door could not wire is repor
 from __future__ import annotations
 
 import subprocess
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import lab_commons.launch as _door
+from lab_commons.proc import kill_process_tree
 
+from dev_lab.dev import heavybox, nativelane, venvcurrent, venvfollow
 from dev_lab.dev.checkout import git_answer, git_out, locked_trees, worktrees, worktrees_or_why
 from dev_lab.dev.disposable import disposable_base, marker
 from dev_lab.dev.hook_install import HookInstallError, install
 from dev_lab.dev.reclaim import (
-    _LIVE,
-    _removed,
+    LIVE_REASON,
     declared_generated,
+    delete_whole,
     occupancy,
     repository_at,
     scrap_unsaved,
 )
 from dev_lab.dev.sessioncheck import integration_wall
 from dev_lab.dev.venvpath import running_interpreter
+from dev_lab.dev.venvpointer import HOME, named
 from dev_lab.dev.worktreeplace import home as worktree_home
+from dev_lab.dev.worktreeunbare import unbare
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -64,8 +69,8 @@ def scratch(root: Path, name: str, sha: str, *, home: Path | None = None) -> str
     """Make a DETACHED tree ``<home>/<name>`` of *root*'s main checkout at *sha* and declare it DISPOSABLE.
 
     The throwaway comparison checkout (a base to diff tests against): its untracked and ignored content is scratch,
-    so :func:`discard` removes it, and :func:`reclaim` once it is quiet, with no landing to wait for. One line:
-    ``made ...`` or ``refused: ...``.
+    so :func:`discard` removes it, and :func:`reclaim` once it is quiet, with no landing to wait for. One line --
+    ``made ...`` or ``refused: ...`` quoting git, a failed add rolled back and its ``Door:`` line after.
     """
     place = _scratch_path(root, name, home, '--scratch {} <sha>')
     if isinstance(place, str):
@@ -73,8 +78,10 @@ def scratch(root: Path, name: str, sha: str, *, home: Path | None = None) -> str
     main, tree = place
     if tree.exists():
         return f'refused: {tree} already exists'
-    if git_out(main, 'worktree', 'add', '--detach', str(tree), sha) is None:
-        return f'refused: git worktree add --detach {tree} {sha} failed'
+    added, why = git_answer(main, 'worktree', 'add', '--detach', str(tree), sha, timeout=ADD_TIMEOUT_S)
+    if added is None:
+        return f'refused: {why}{_rolled_back(main, tree)}\n  Door: fix the cause git names, then --scratch {name} <sha>'
+    unbare(tree)
     commit = (git_out(tree, 'rev-parse', 'HEAD') or '').strip()
     declared = marker(tree)
     if not commit or declared is None:
@@ -103,30 +110,96 @@ def _has_branch(main: Path, branch: str) -> bool:
     return git_answer(main, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}')[0] is not None
 
 
-def _rolled_back(main: Path, tree: Path, branch: str) -> str:
-    """Undo a ``worktree add -b`` that failed part way; the clause saying nothing is left, or what still stands.
+def _rolled_back(main: Path, tree: Path, branch: str = '') -> str:
+    """Undo a ``worktree add`` that failed part way; the clause saying nothing is left, or what still stands.
 
-    Its registration (locked ``initializing`` or not), its directory and the branch it created all go.
+    Its registration (locked ``initializing`` or not), its directory and the *branch* it created (``-b``) all go.
     """
     git_answer(main, 'worktree', 'remove', '--force', '--force', str(tree))
     if tree.exists():
-        _removed(tree)
+        delete_whole(tree)
     git_answer(main, 'worktree', 'prune')
-    if _has_branch(main, branch):
+    made = bool(branch) and _has_branch(main, branch)
+    if made:
         git_answer(main, 'branch', '-D', branch)
-    left = [f'tree {tree}'] * tree.exists() + [f'branch {branch}'] * _has_branch(main, branch)
+        made = _has_branch(main, branch)
+    left = [f'tree {tree}'] * tree.exists() + [f'branch {branch}'] * made
     return f'; left standing: {", ".join(left)}' if left else '; rolled back, nothing left'
 
 
-#: Seconds a lane's venv bootstrap may take: a cold one resolves and installs the whole lock.
+#: Seconds of WORK a lane's venv bootstrap may take: a cold one resolves and installs the whole lock. The box queue is
+#: not work: the native build's wait for admission is bounded by the box itself (:data:`heavybox.BUILD_WAIT_S`).
 BOOTSTRAP_TIMEOUT_S = 1800
+#: Seconds between two reads of whether the child ended and whether the box admitted its native build.
+ADMISSION_POLL_S = 10.0
 
 
-def bootstrap(tree: Path) -> int:
-    """The tree's own venv, through the family door: ``<this python> -m dev_lab.dev.dep --bootstrap <tree>``."""
+def bootstrap(
+    tree: Path,
+    *,
+    admitted: Callable[[], bool] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    poll_s: float = ADMISSION_POLL_S,
+) -> int:
+    """The tree's own venv, through the family door: ``<this python> -m dev_lab.dev.dep --bootstrap <tree>``.
+
+    The deadline covers WORK, never the box queue (v1 #2366 122692: cargo was still compiling after a MEMORY-WAIT
+    when an 1800 s timer counting the wait fired). Until the box admits the native build (*admitted*, default
+    :func:`heavybox.build_admitted`) the bound is :data:`BOOTSTRAP_TIMEOUT_S` plus the box's own queue bound -- the
+    box decides admission and refuses past it, this only backstops; once admitted the work deadline restarts at
+    :data:`BOOTSTRAP_TIMEOUT_S`. Past it the child's tree is stopped and ``TimeoutExpired`` raised.
+    """
     argv = [running_interpreter(), '-m', 'dev_lab.dev.dep', '--bootstrap', str(tree)]
-    done: subprocess.CompletedProcess[bytes] = _door.run(argv, cwd=tree, check=False, timeout=BOOTSTRAP_TIMEOUT_S)
-    return 0 if done.returncode == 0 else 1
+    is_admitted = admitted or (lambda: heavybox.build_admitted(tree))
+    child = _door.popen(argv, cwd=tree)
+    deadline = clock() + BOOTSTRAP_TIMEOUT_S + heavybox.BUILD_WAIT_S
+    seen = False
+    while True:
+        try:
+            return 0 if child.wait(timeout=poll_s) == 0 else 1
+        except subprocess.TimeoutExpired:
+            pass
+        if not seen and is_admitted():
+            seen, deadline = True, clock() + BOOTSTRAP_TIMEOUT_S
+        if clock() >= deadline:
+            kill_process_tree(child.pid)
+            raise subprocess.TimeoutExpired(argv, BOOTSTRAP_TIMEOUT_S)
+
+
+def _timed_out(tree: Path, branch: str, base: str) -> str:
+    """The ``TIMEOUT`` line of a lane whose bootstrap outran its work deadline (v1 #2366): state, door.
+
+    The timer covers the whole bootstrap -- a native build queued for the box, a cross-volume copy, the bytecode
+    compile -- so a kit can land just before it fires, or a build it started can still be running. The line names the
+    tree and branch (kept), the published generation and whether it is current for the tree's inputs, and what the
+    wait was on (the build lock's holder, a build still marked :data:`~dev_lab.dev.venvcurrent.BUILDING`, or nothing).
+    A current kit is continued in place (its hooks wired); otherwise the door is the same lane's ``dep --bootstrap``
+    once the holder is gone -- never a discard, a second ``--add`` or a competing build.
+    """
+    env = named(tree)
+    current = env is not None and venvfollow.stale(tree) is None
+    builds = sorted(
+        str(mark.with_name(mark.name.removesuffix(venvcurrent.BUILDING)))
+        for mark in (tree / HOME).glob(f'*{venvcurrent.BUILDING}')
+        if venvcurrent.building(mark.with_name(mark.name.removesuffix(venvcurrent.BUILDING)))
+    )
+    holder = venvcurrent.build_holder(tree)
+    waits = holder or (f'a build still marked building: {", ".join(builds)}' if builds else 'nothing (no build runs)')
+    head = (
+        f'TIMEOUT  {tree} was made [{branch} from {base}, kept] but its bootstrap outran its '
+        f'{BOOTSTRAP_TIMEOUT_S} s work deadline (box queue not counted) and was stopped; '
+        f'venv generation {env.name if env else "(none published)"} '
+        f'({"current" if current else "NOT current"}); waiting on: {waits}; never discard the lane or rerun --add'
+    )
+    dep = f'`{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}`'
+    then = f'{"wait for it, then " if holder or builds else ""}run {dep}'
+    if not current:
+        return f'{head}; {then} then `{running_interpreter()} -m dev_lab.dev.hook_install --repo {tree} --install`'
+    if wired := _wire(tree):
+        return f'{head}; {wired}'
+    pending = nativelane.refusal(tree, env) if env is not None else None
+    tail = f'; {pending}' if pending else (f'; natives still building -- {then}' if holder or builds else '')
+    return f'{head}; the published kit is current, so the lane continues: hooks wired{tail}'
 
 
 def _lane_refusal(main: Path, tree: Path, branch: str) -> str | None:
@@ -158,7 +231,12 @@ def lane(
     added, why = git_answer(main, 'worktree', 'add', '-b', branch, str(tree), base, timeout=ADD_TIMEOUT_S)
     if added is None:
         return f'refused: {why}{_rolled_back(main, tree, branch)}'
-    if (exited := venv(tree)) != 0:
+    unbare(tree)
+    try:
+        exited = venv(tree)
+    except subprocess.TimeoutExpired:
+        return _timed_out(tree, branch, base)
+    if exited != 0:
         return (
             f'FAILED   {tree} was made but its venv was not: the bootstrap exited {exited}; run '
             f'`{running_interpreter()} -m dev_lab.dev.dep --bootstrap {tree}` then '
@@ -197,11 +275,11 @@ def discard(root: Path, name: str, *, home: Path | None = None, occupied: Callab
         )
         or ('locked (git worktree unlock first)' if tree in locked else '')
         or scrap_unsaved(tree, base, declared_generated(main))
-        or (_LIVE if (occupied or occupancy())(tree) else '')
+        or (LIVE_REASON if (occupied or occupancy())(tree) else '')
     )
     if reason:
         return f'refused: {tree} ({reason})'
-    if refused := _removed(tree):
+    if refused := delete_whole(tree):
         return refused.replace('{label}', str(tree))
     git_out(main, 'worktree', 'prune')
     return f'removed  {tree}'

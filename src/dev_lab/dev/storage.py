@@ -37,6 +37,7 @@ from typing import Final
 from lab_commons import launch as _door
 from lab_commons import objects as _objects
 from lab_commons import storage as _storage
+from lab_commons.compute.durable import durable_text
 from lab_commons.config import config_path
 from lab_commons.log import emit
 
@@ -49,6 +50,7 @@ __all__ = [
     'Run',
     'StaleTree',
     'StoreUnreached',
+    'bound_root',
     'check',
     'checkout_output_path',
     'kind_root',
@@ -99,6 +101,12 @@ def kind_root(kind: str, tree: Path, *, declared: _storage.Storage | None = None
     """Where *kind* of the checkout *tree* lives: bound by this machine, or its in-tree default."""
     main = main_of(tree)
     return _storage.root(kind, main.name, main, storage=declared)
+
+
+def bound_root(kind: str, tree: Path, *, declared: _storage.Storage | None = None) -> Path | None:
+    """Where this machine BINDS *kind* of the checkout *tree*; ``None`` when it is unbound (the caller's default)."""
+    held = declared if declared is not None else _storage.declared()
+    return kind_root(kind, tree, declared=held) if kind in held.roots else None
 
 
 def worktrees_root(tree: Path, *, declared: _storage.Storage | None = None) -> Path:
@@ -193,10 +201,7 @@ def publish(to: Path, *, declared: _storage.Storage | None = None) -> Path:
     """
     declared = _storage.declared() if declared is None else declared
     table = {kind: {'root': root, 'default': _storage.KINDS[kind]} for kind, root in sorted(declared.roots.items())}
-    to.parent.mkdir(parents=True, exist_ok=True)
-    temporary = to.with_name(f'{to.name}.{os.getpid()}.tmp')
-    temporary.write_text(f'{json.dumps(table, indent=2)}\n', encoding='utf-8')
-    temporary.replace(to)
+    durable_text(to, f'{json.dumps(table, indent=2)}\n')
     return to
 
 

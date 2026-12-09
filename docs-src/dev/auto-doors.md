@@ -1,6 +1,6 @@
 # Auto mode runs the doors
 
-In Claude Code and Codex auto mode, the family's checked doors run without a prompt or a classifier refusal
+In Claude Code, Codex and Antigravity auto mode, the family's checked doors run without a prompt or a classifier refusal
 (`AUTO-MODE-RUNS-THE-DOORS`). Use the door instead of the raw verb: each re-checks its precondition at the
 moment it acts. The forge PR lifecycle is a door the agent runs itself, never hands to the user
 (`FORGE-DOORS-ARE-CONSENT`). Local cleanup is a door; an origin branch is deleted only through LOSSLESS-DELETE (`branchprune delete`), and
@@ -88,8 +88,17 @@ deny rule's ID to the command that repo offers as its exit. Both clients are ren
   run it from the repository root.
 - **Codex**: one `prefix_rule(pattern = [...], decision = "allow")` per door in `.codex/rules/family-doors.rules`;
   `codex execpolicy check --rules <file> <cmd>` probes it.
+- **Antigravity (agy)**: no rendering of its own. It consumes the Claude rows: cc-config's hook bridge judges every
+  agy shell call by Claude's permission layers (user, project, project-local), and cc-config's setup projects the
+  user layer's shell allow and deny rows into agy's `settings.json` `permissions` as `command(...)` rules. agy applies
+  those outside its terminal sandbox too, so a door, or git, runs there without a prompt exactly when it would under
+  Claude (cc-config `docs/agy.md`).
 
 No rendering may promise a raw verb (`promises_raw`).
+
+Every `main` door the classifier is told about also renders its narrow `permissions.allow` row (user ruling
+D608): the classifier may refuse prose even after the user's words, the row does not. A door keeps its own bounds
+in code -- `forge pr breakglass` still needs the integrator role, an open wave and `--at` the current head.
 
 ## Auto-mode prose: `<repo>/.claude/automode.json` (machine-local, never committed)
 

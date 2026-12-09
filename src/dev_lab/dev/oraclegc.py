@@ -9,7 +9,10 @@ This lane is REPORT-ONLY: there is no delete verb. ``report`` writes, under
 ``<output>/<yy>/<mm>/<dd>/oraclegc/``, the objects no root names (size and age), the sha256s a lock names that the
 store does not hold, and totals. A later ``--apply`` is a separate user ruling.
 
-WHICH FILES NAME ROOTS. By default only :data:`LOCK_NAMES`, read whole. A repo whose objects are named by a field
+WHICH FILES NAME ROOTS. ALWAYS every tracked ``*.lock`` whose rows name an object by a bare sha256 (discovered by
+content: a package manager's ``sha256:<hex>`` digests do not count), plus :data:`LOCK_NAMES`, any ``--lock`` name and
+the repo's declared ``locks`` -- each source only ADDS to the root set, so a forgotten declaration can only keep more.
+The report names every file it rooted. A repo whose objects are named by a field
 in other tracked files declares them in its own pyproject, read at EACH branch tip (:data:`OWN_TABLE`, e.g.
 ``roots = [{ glob = "cases/**/*.toml", key = "sha256" }]``). A repo that cannot declare (a frozen pre-v1
 repo whose goldens and material cards carry ``sha256 = "..."`` until v1's migration re-homes them under D86) is
@@ -19,8 +22,9 @@ file. Not a host file or a local table: a root set that differs per machine woul
 box's live object. Not dev-lab's pyproject: a member's name is a
 private fact a tracked public file does not hold. A malformed pattern is :class:`PatternRefused`.
 
-``--apply`` (deleting what the report lists) does not exist and is not to be added on this module's say: it is
-gated on the user's ruling after the D86 re-homing, once the frozen repos' field-named roots live in locks.
+``--apply`` (deleting what the report lists) does not delete and is not to be made to on this module's say: it is
+gated on the user's ruling after the D86 re-homing. Its first gate is :func:`undeclared_locks`: a repo that does not
+declare its lock list explicitly (:data:`LOCKS_KEY`) refuses any delete, naming the key and the door.
 
 A PARTIAL ROOT SET IS REFUSED, never reported: a repo whose branches cannot be listed, or whose branch tip is not in
 the local checkout, would make every object only it names look like garbage. :class:`RootsUnread` names each such
@@ -57,6 +61,7 @@ __all__ = [
     'OWN_TABLE',
     'Forge',
     'GitForge',
+    'LocksUndeclared',
     'Missing',
     'Pattern',
     'PatternRefused',
@@ -71,6 +76,7 @@ __all__ = [
     'patterns_of',
     'render',
     'report',
+    'undeclared_locks',
 ]
 
 #: The basenames of the files that name stored objects by sha256, at any depth of a tree (the object door's locks).
@@ -89,10 +95,18 @@ OWN_TABLE: Final = '[tool.dev_lab.oraclegc] roots'
 #: Where the family declares them for a repo that cannot (a frozen one): the family file, rendered into every
 #: machine file.
 FAMILY_TABLE: Final = '[oraclegc.repos]'
+#: Where a repo declares its lock list explicitly (repo-relative globs); a delete refuses without it.
+LOCKS_KEY: Final = '[tool.dev_lab.oraclegc] locks'
+#: A package manager's digest (``sha256:<hex>``, e.g. uv.lock): not a run-store object name.
+_DIGEST: Final = re.compile(r'sha256:[0-9a-f]{64}')
 
 
 class RootsUnread(RuntimeError):
     """One or more repos could not be read; the root set would be partial, so no report is written."""
+
+
+class LocksUndeclared(RuntimeError):
+    """A delete was asked of a repo that does not declare its lock list explicitly."""
 
 
 class PatternRefused(RootsUnread):
@@ -185,6 +199,7 @@ class Report:
     unreferenced: tuple[Unreferenced, ...]
     missing: tuple[Missing, ...]
     foreign: tuple[str, ...] = field(default=())
+    rooted: tuple[str, ...] = field(default=())
 
 
 def _git(checkout: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -215,10 +230,37 @@ def patterns_of(table: object, where: str) -> tuple[Pattern, ...]:
         return ()
     held = cast('dict[str, object]', table) if isinstance(table, dict) else None
     roots = None if held is None else held.get('roots', [])
-    if held is None or set(held) - {'roots'} or not isinstance(roots, list):
-        msg = f'{where}: the table holds only roots = [{{ glob = ..., key = ... }}, ...], got {table!r}'
+    locks = None if held is None else held.get('locks', [])
+    bad_locks = not isinstance(locks, list) or not all(isinstance(g, str) and g for g in cast('list[object]', locks))
+    if held is None or set(held) - {'roots', 'locks'} or not isinstance(roots, list) or bad_locks:
+        msg = (
+            f'{where}: the table holds only roots = [{{ glob = ..., key = ... }}, ...] '
+            f'and locks = ["<glob>", ...], got {table!r}'
+        )
         raise PatternRefused(msg)
     return tuple(_pattern(entry, where) for entry in cast('list[object]', roots))
+
+
+def declared_locks(table: object) -> tuple[str, ...] | None:
+    """The ``locks`` globs of a repo's own ``oraclegc`` table, or None when it declares none."""
+    held = cast('dict[str, object]', table) if isinstance(table, dict) else {}
+    locks = held.get('locks')
+    return tuple(cast('list[str]', locks)) if isinstance(locks, list) else None
+
+
+def undeclared_locks(repos: Mapping[str, Path]) -> list[str]:
+    """Each repo whose checked-out pyproject declares no explicit lock list (:data:`LOCKS_KEY`), with its door."""
+    refused: list[str] = []
+    for name, checkout in sorted(repos.items()):
+        shown = _git(checkout, 'show', 'HEAD:pyproject.toml')
+        parsed: dict[str, Any] = tomllib.loads(shown.stdout) if shown.returncode == 0 else {}
+        own = cast('dict[str, Any]', cast('dict[str, Any]', parsed.get('tool', {})).get('dev_lab', {}))
+        if declared_locks(own.get('oraclegc')) is None:
+            refused.append(
+                f'{name}: declares no {LOCKS_KEY} -- declare it in its pyproject.toml, '
+                f'e.g. [tool.dev_lab.oraclegc] locks = ["**/references.lock", "tests/baselines.lock"]'
+            )
+    return refused
 
 
 def family_patterns(section: Mapping[str, Any]) -> dict[str, tuple[Pattern, ...]]:
@@ -251,14 +293,19 @@ def _roots_at(
         raise RootsUnread(msg)
     paths = listed.stdout.splitlines()
     patterns = list(family)
+    globs: tuple[str, ...] = ()
     if 'pyproject.toml' in paths:
         own = tomllib.loads(_show(checkout, sha, 'pyproject.toml')).get('tool', {}).get('dev_lab', {})
         patterns += patterns_of(own.get('oraclegc'), f'{name}@{sha[:12]} {OWN_TABLE}')
+        globs = declared_locks(own.get('oraclegc')) or ()
     found: dict[str, list[str]] = {}
     for path in paths:
         keys = [p.key for p in patterns if p.matches(path)]
-        if PurePosixPath(path).name in names:
-            found[path] = _SHA256.findall(_show(checkout, sha, path))
+        named = PurePosixPath(path).name in names or any(Pattern(g, 'sha256').matches(path) for g in globs)
+        if named or path.endswith('.lock'):
+            hits = _SHA256.findall(_DIGEST.sub('', _show(checkout, sha, path)))
+            if hits or named:
+                found[path] = hits
         elif keys:
             text = _show(checkout, sha, path)
             found[path] = [sha256 for key in keys for sha256 in _keyed(key).findall(text)]
@@ -322,6 +369,7 @@ def report(
 ) -> Report:
     """The roots first (a partial set raises before the store is asked), then the store against them."""
     roots, branches = collect_roots(repos, forge, names=names, family=family)
+    rooted = tuple(sorted({where for named in roots.values() for where in named}))
     stored, foreign = _listed(store.files())
     held = {item.sha256 for item in stored}
     unreferenced = tuple(
@@ -331,7 +379,7 @@ def report(
     )
     missing = tuple(Missing(sha, tuple(where)) for sha, where in sorted(roots.items()) if sha not in held)
     return Report(tuple(sorted(repos)), branches, tuple(stored), len(held & roots.keys()), unreferenced, missing,
-                  tuple(sorted(foreign)))  # fmt: skip
+                  tuple(sorted(foreign)), rooted)  # fmt: skip
 
 
 def _mib(size: int) -> str:
@@ -366,6 +414,10 @@ def render(found: Report, *, now: datetime) -> str:
         '## Not an object key',
         '',
         *(f'- `{path}`' for path in found.foreign),
+        '',
+        '## Rooted lock files',
+        '',
+        *(f'- `{where}`' for where in found.rooted),
     ]
     return '\n'.join(lines) + '\n'
 
@@ -389,14 +441,27 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='python -m dev_lab.dev.oraclegc', description=(__doc__ or '').splitlines()[0])
     verbs = parser.add_subparsers(dest='verb', required=True)
     verb = verbs.add_parser('report', help='write the report-only GC report; never deletes')
-    verb.add_argument('--lock', action='append', help=f'a lock basename (default {", ".join(LOCK_NAMES)})')
+    verb.add_argument('--lock', action='append', help='a further lock basename; adds to every tracked object lock')
+    verbs.add_parser('apply', help='refused: deleting is gated on an explicit lock list and the user ruling (D86)')
     args = parser.parse_args(argv)
+    if args.verb == 'apply':
+        refused = undeclared_locks(repos())
+        if refused:
+            emit('REFUSED: a delete needs every repo to declare its lock list:\n  ' + '\n  '.join(refused), err=True)
+            return 1
+        emit('REFUSED: deleting is not ruled yet (D86); run report and read its unreferenced list', err=True)
+        return 1
     tree = Path.cwd()
     now = datetime.now(UTC)
     try:
         family = family_patterns(section('oraclegc'))
         found = report(
-            repos(), GitForge(), _ObjectStore(tree), now=now, names=tuple(args.lock or LOCK_NAMES), family=family
+            repos(),
+            GitForge(),
+            _ObjectStore(tree),
+            now=now,
+            names=(*LOCK_NAMES, *cast('list[str]', args.lock or [])),
+            family=family,
         )
     except RootsUnread as cause:
         emit(f'REFUSED: {cause}', err=True)

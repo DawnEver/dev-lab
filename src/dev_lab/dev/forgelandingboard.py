@@ -188,3 +188,6 @@ def main(
     if posted:
         emit(f'landing board comment on #{args.post}: {posted}')
     return 0
+
+
+__provenance__ = ('original',)
