@@ -13,6 +13,7 @@ import io
 import json
 import os
 import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -406,3 +407,29 @@ def test_start_and_the_session_start_hook_replace_a_stalled_hearer_saying_so(
     said = capsys.readouterr().out
     assert 'STALLED' in said, 'the session sees the stalled hearer'
     assert 'replac' in said
+
+
+def test_a_kit_that_cannot_import_the_hearer_says_so_with_its_door(tmp_path: Path) -> None:
+    from dev_lab.dev.forgefeedstatus import kit_fault  # noqa: PLC0415
+
+    python = Path(sys.executable)
+    assert kit_fault(tmp_path, python, 'json') == '', 'PLANTED CONTROL: an importable module is silent'
+    said = kit_fault(tmp_path, python, 'lab_commons.no_such_module')
+    assert 'KIT-IMPORTS-OR-SAYS-SO' in said
+    assert "No module named 'lab_commons.no_such_module'" in said
+    assert f'git -C {tmp_path.as_posix()} pull --ff-only' in said
+    assert 'dep --sync' in said
+
+
+def test_ensure_refuses_and_records_a_hearer_its_kit_cannot_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started: list[object] = []
+    monkeypatch.setattr(forgefeed, 'current_hearer', lambda: False)
+    monkeypatch.setattr(forgefeed, 'stable_python', lambda: (tmp_path, tmp_path / 'python'))
+    monkeypatch.setattr(forgefeed, 'kit_fault', lambda *_a: 'KIT-IMPORTS-OR-SAYS-SO: boom. Door: refresh the kit')
+    monkeypatch.setattr(forgefeed, 'detach_argv', lambda *a, **_k: started.append(a))
+    with pytest.raises(NoStableInterpreter, match='KIT-IMPORTS-OR-SAYS-SO'):
+        forgefeed.ensure()
+    assert started == []
+    assert 'KIT-IMPORTS-OR-SAYS-SO' in forgefeed.crash_path().read_text(encoding='utf-8')
